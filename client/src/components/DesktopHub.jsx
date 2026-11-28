@@ -52,6 +52,7 @@ import {
   buildPendingPreviewSculptures
 } from '../utils/pendingApprovalPreview.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
 import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js';
 import AddLandItemModal from './AddLandItemModal.jsx';
 import AdminPanel from './AdminPanel.jsx';
@@ -2217,14 +2218,43 @@ export default function DesktopHub({
     [refreshData, refreshMyLands, getLiveLandName, user?.id]
   );
 
-  const handleOpenAddLandItem = useCallback((parcelOrId) => {
-    const pid =
-      typeof parcelOrId === 'string'
-        ? parcelOrId
-        : parcelOrId?.parcelId || '';
-    if (!pid) return;
-    setAddItemParcelId(String(pid).toUpperCase());
-  }, []);
+  const handleOpenAddLandItem = useCallback(
+    (parcelOrId) => {
+      const rawPid =
+        typeof parcelOrId === 'string'
+          ? parcelOrId
+          : parcelOrId?.parcelId || '';
+      if (!rawPid) return;
+      const pid = String(rawPid).toUpperCase();
+      const targetParcel =
+        ownedUserParcels.find((p) => String(p?.parcelId || '').toUpperCase() === pid) ||
+        parcels.find((p) => String(p?.parcelId || '').toUpperCase() === pid) ||
+        (visitedParcel?.parcel?.parcelId?.toUpperCase() === pid ? visitedParcel.parcel : null) ||
+        (typeof parcelOrId === 'object' ? parcelOrId : null);
+
+      if (targetParcel) {
+        const isOwned = isLandOwnedByUser(targetParcel, { user, ownedParcelIds });
+        const gate = evaluateDesktopLandModelPlacementGate({
+          parcel: targetParcel,
+          user,
+          isLandOwner: isOwned
+        });
+        if (!gate.canPlace) {
+          if (gate.code === 'login_required') {
+            notifySettingsSaved(gate.message, { tone: 'warning', durationMs: 5500 });
+            setLoginOpen(true);
+            return;
+          }
+          if (gate.code === 'land_unavailable' || (gate.code === 'land_frozen' && !isOwned)) {
+            notifySettingsSaved(gate.message, { tone: 'warning', durationMs: 5500 });
+            return;
+          }
+        }
+      }
+      setAddItemParcelId(pid);
+    },
+    [ownedParcelIds, ownedUserParcels, parcels, user, visitedParcel]
+  );
 
   useEffect(() => {
     if (!welcomeRequest?.type) return;

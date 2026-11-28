@@ -40,6 +40,7 @@ export default function StudioHudTopBar({
   voxels,
   onOpenInfo,
   onOpenCatalogSearch = null,
+  catalogSearchGate = null,
   hasPlacedCatalogItem = false,
   onOpenProfile = null,
   editingSculpture,
@@ -603,75 +604,92 @@ export default function StudioHudTopBar({
           </div>
         )}
 
-        {arSelectHint && !(isInteractingWithLand && arSelectHint.includes('Mapping complete')) && (
-          <div
-            className={`mobile-hud-banner hud-interactive ${
-              !isInteractingWithLand && originStatus.originBlocked
-                ? 'is-error'
-                : !isInteractingWithLand && sceneScan.optimal && arSelectHint.includes('Mapping complete')
-                ? 'is-success'
-                : ''
-            }`}
-            role="status"
-            aria-live="polite"
-          >
-            <span className="mobile-hud-banner-text">
-              <XeroIcon
-                emoji={
-                  isInteractingWithLand
-                    ? '👁️'
-                    : originStatus.originBlocked
-                    ? '⚠️'
-                    : sceneScan.optimal
-                    ? '✅'
-                    : '🔒'
-                }
-                size={14}
-              />
-              <span>{arSelectHint}</span>
-            </span>
-            <span className="mobile-hud-banner-actions">
-              {!user && arSelectHint.includes('Sign in') && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-xs"
-                  onClick={onOpenLoginFromHint}
-                >
-                  Sign In
-                </button>
-              )}
-              {hintNeedsCameraRetry && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-xs"
-                  onClick={onRetryCameraAccess}
-                >
-                  Retry Camera
-                </button>
-              )}
-              {hintNeedsGpsRetry && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-xs"
-                  onClick={onRetryLocation}
-                >
-                  Retry GPS
-                </button>
-              )}
-              {onDismissHint && (
-                <button
-                  type="button"
-                  className="btn btn-xs mobile-banner-dismiss"
-                  onClick={onDismissHint}
-                  aria-label="Dismiss notice"
-                  title="Dismiss"
-                >
-                  ✕
-                </button>
-              )}
-            </span>
-          </div>
-        )}
+        {arSelectHint &&
+          !(isInteractingWithLand && arSelectHint.includes('Mapping complete')) &&
+          (() => {
+            const hintLooksBlocked =
+              !isInteractingWithLand &&
+              (originStatus.originBlocked ||
+                /calibrat|frozen|camera|gps|location|walk inside|walk onto|cannot|could not|blocked|no longer active|sign in/i.test(
+                  arSelectHint || ''
+                ));
+            const hintIsMappingComplete =
+              !isInteractingWithLand &&
+              sceneScan.optimal &&
+              arSelectHint.includes('Mapping complete');
+            return (
+              <div
+                className={`mobile-hud-banner hud-interactive ${
+                  !isInteractingWithLand && originStatus.originBlocked
+                    ? 'is-error'
+                    : hintLooksBlocked
+                      ? 'is-warn'
+                      : hintIsMappingComplete
+                        ? 'is-success'
+                        : ''
+                }`}
+                data-testid="mobile-hud-hint-banner"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="mobile-hud-banner-text">
+                  <XeroIcon
+                    emoji={
+                      isInteractingWithLand
+                        ? '👁️'
+                        : originStatus.originBlocked || hintLooksBlocked
+                          ? '⚠️'
+                          : sceneScan.optimal
+                            ? '✅'
+                            : '🔒'
+                    }
+                    size={14}
+                  />
+                  <span>{arSelectHint}</span>
+                </span>
+                <span className="mobile-hud-banner-actions">
+                  {!user && arSelectHint.includes('Sign in') && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      onClick={onOpenLoginFromHint}
+                    >
+                      Sign In
+                    </button>
+                  )}
+                  {hintNeedsCameraRetry && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      onClick={onRetryCameraAccess}
+                    >
+                      Retry Camera
+                    </button>
+                  )}
+                  {hintNeedsGpsRetry && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      onClick={onRetryLocation}
+                    >
+                      Retry GPS
+                    </button>
+                  )}
+                  {onDismissHint && (
+                    <button
+                      type="button"
+                      className="btn btn-xs mobile-banner-dismiss"
+                      onClick={onDismissHint}
+                      aria-label="Dismiss notice"
+                      title="Dismiss"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })()}
 
         {!isInteractingWithLand && mode === 'draw' && originStatus.originBlocked && !arSelectHint && (
           <div
@@ -872,40 +890,64 @@ export default function StudioHudTopBar({
         );
       })()}
 
-      {!isInteractingWithLand && typeof onOpenCatalogSearch === 'function' && (
-        <button
-          type="button"
-          className={`floating-catalog-search-btn hud-interactive ${
-            hasPlacedCatalogItem ? 'is-active' : ''
-          }`}
-          data-testid="mobile-catalog-search-btn"
-          onClick={onOpenCatalogSearch}
-          aria-label="Search premade 3D items to place"
-          title="Search & place premade 3D models & emojis (SimReady, Pixels, XeroEmoji)"
-        >
-          <XeroIcon emoji="🔍" size={20} label="Search 3D" />
-          <span
-            className="floating-search-mini-badge"
-            data-testid="floating-search-blocks-badge"
-            aria-hidden="true"
-          >
-            <svg viewBox="0 0 18 18" width="13" height="13" fill="none">
-              {/* Top centered 3D block */}
-              <polygon points="9,1.2 12.6,3.1 9,5 5.4,3.1" fill="#00f5d4" />
-              <polygon points="5.4,3.1 9,5 9,8.4 5.4,6.5" fill="#00b89e" />
-              <polygon points="12.6,3.1 9,5 9,8.4 12.6,6.5" fill="#008f7a" />
-              {/* Bottom-left 3D block */}
-              <polygon points="5.2,8 8.8,9.9 5.2,11.8 1.6,9.9" fill="#ffd166" />
-              <polygon points="1.6,9.9 5.2,11.8 5.2,15.2 1.6,13.3" fill="#e0a82e" />
-              <polygon points="8.8,9.9 5.2,11.8 5.2,15.2 8.8,13.3" fill="#b88418" />
-              {/* Bottom-right 3D block */}
-              <polygon points="12.8,8 16.4,9.9 12.8,11.8 9.2,9.9" fill="#ff3e7f" />
-              <polygon points="9.2,9.9 12.8,11.8 12.8,15.2 9.2,13.3" fill="#d92662" />
-              <polygon points="16.4,9.9 12.8,11.8 12.8,15.2 16.4,13.3" fill="#a81a4a" />
-            </svg>
-          </span>
-        </button>
-      )}
+      {!isInteractingWithLand &&
+        typeof onOpenCatalogSearch === 'function' &&
+        (() => {
+          const catalogSearchBlocked = Boolean(catalogSearchGate && !catalogSearchGate.canPlace);
+          return (
+            <button
+              type="button"
+              className={`floating-catalog-search-btn hud-interactive ${
+                hasPlacedCatalogItem ? 'is-active' : ''
+              } ${catalogSearchBlocked ? 'is-blocked' : ''}`}
+              data-testid="mobile-catalog-search-btn"
+              data-placement-blocked={catalogSearchBlocked ? 'true' : 'false'}
+              data-block-code={catalogSearchBlocked ? catalogSearchGate.code : 'ready'}
+              onClick={onOpenCatalogSearch}
+              aria-label={
+                catalogSearchBlocked
+                  ? `3D model search unavailable: ${catalogSearchGate.shortHint || catalogSearchGate.title}`
+                  : 'Search premade 3D items to place'
+              }
+              title={
+                catalogSearchBlocked
+                  ? catalogSearchGate.message || 'Complete setup before placing 3D models'
+                  : 'Search & place premade 3D models & emojis (SimReady, Pixels, XeroEmoji)'
+              }
+            >
+              <XeroIcon emoji="🔍" size={20} label="Search 3D" />
+              <span
+                className="floating-search-mini-badge"
+                data-testid="floating-search-blocks-badge"
+                aria-hidden="true"
+              >
+                <svg viewBox="0 0 18 18" width="13" height="13" fill="none">
+                  {/* Top centered 3D block */}
+                  <polygon points="9,1.2 12.6,3.1 9,5 5.4,3.1" fill="#00f5d4" />
+                  <polygon points="5.4,3.1 9,5 9,8.4 5.4,6.5" fill="#00b89e" />
+                  <polygon points="12.6,3.1 9,5 9,8.4 12.6,6.5" fill="#008f7a" />
+                  {/* Bottom-left 3D block */}
+                  <polygon points="5.2,8 8.8,9.9 5.2,11.8 1.6,9.9" fill="#ffd166" />
+                  <polygon points="1.6,9.9 5.2,11.8 5.2,15.2 1.6,13.3" fill="#e0a82e" />
+                  <polygon points="8.8,9.9 5.2,11.8 5.2,15.2 8.8,13.3" fill="#b88418" />
+                  {/* Bottom-right 3D block */}
+                  <polygon points="12.8,8 16.4,9.9 12.8,11.8 9.2,9.9" fill="#ff3e7f" />
+                  <polygon points="9.2,9.9 12.8,11.8 12.8,15.2 9.2,13.3" fill="#d92662" />
+                  <polygon points="16.4,9.9 12.8,11.8 12.8,15.2 16.4,13.3" fill="#a81a4a" />
+                </svg>
+              </span>
+              {catalogSearchBlocked && (
+                <span
+                  className="floating-search-blocked-badge"
+                  data-testid="floating-search-blocked-badge"
+                  aria-hidden="true"
+                >
+                  🔒
+                </span>
+              )}
+            </button>
+          );
+        })()}
 
       {!isInteractingWithLand && (
         <button

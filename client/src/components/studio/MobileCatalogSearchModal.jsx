@@ -50,16 +50,51 @@ class CatalogSearchErrorBoundary extends Component {
   }
 }
 
+function getBlockedEmoji(code) {
+  switch (code) {
+    case 'camera_required':
+      return '📷';
+    case 'location_required':
+      return '📍';
+    case 'land_frozen':
+      return '❄️';
+    case 'land_out_of_range':
+      return '🚶';
+    case 'calibration_required':
+      return '📡';
+    default:
+      return '⚠️';
+  }
+}
+
 export default function MobileCatalogSearchModal({
   busy = false,
   disabled = false,
   disabledReason = '',
+  blockedGate = null,
+  placeError = '',
+  onClearPlaceError = null,
+  onBlockedAction = null,
   placedItem = null,
   onPlaceItem,
   onRemovePlacedItem = null,
   onClose
 }) {
   const [retryKey, setRetryKey] = useState(0);
+
+  const effectiveBlockedGate =
+    blockedGate && !blockedGate.canPlace
+      ? blockedGate
+      : disabled && disabledReason
+        ? {
+            canPlace: false,
+            code: 'placement_blocked',
+            title: 'Cannot Place 3D Models Yet',
+            message: disabledReason,
+            actionLabel: 'Return to Camera',
+            actionType: 'none'
+          }
+        : null;
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -99,7 +134,11 @@ export default function MobileCatalogSearchModal({
               data-testid="mobile-catalog-camera-paused-note"
             >
               <XeroIcon emoji="📷" size={11} />
-              <span>Camera hidden while browsing for smooth 3D search</span>
+              <span>
+                {effectiveBlockedGate
+                  ? '3D placement unavailable until the step below is complete'
+                  : 'Camera hidden while browsing for smooth 3D search'}
+              </span>
             </div>
           </div>
           <button
@@ -115,53 +154,99 @@ export default function MobileCatalogSearchModal({
         </div>
 
         <div className="mobile-catalog-search-body">
-          {placedItem && (
-            <div className="mobile-placed-catalog-banner" data-testid="mobile-placed-catalog-banner">
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
-                  Active in AR: {placedItem.title}
-                </div>
-                <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                  Picking another item replaces the current placed 3D item.
-                </div>
-              </div>
-              {onRemovePlacedItem && (
-                <button
-                  type="button"
-                  className="btn btn-xs btn-danger"
-                  onClick={onRemovePlacedItem}
-                >
-                  Remove
-                </button>
-              )}
-            </div>
-          )}
-
-          {disabled && disabledReason && (
+          {effectiveBlockedGate ? (
             <div
-              className="status-banner"
-              data-testid="mobile-catalog-calibration-notice"
-              style={{ marginBottom: 8, fontSize: 11.5 }}
+              className="mobile-catalog-blocked-card"
+              data-testid="mobile-catalog-blocked-view"
+              data-block-code={effectiveBlockedGate.code || 'blocked'}
+              role="alert"
             >
-              📡 {disabledReason} You can still browse now and place once calibrated.
+              <div className="mobile-catalog-blocked-icon" aria-hidden="true">
+                <XeroIcon emoji={getBlockedEmoji(effectiveBlockedGate.code)} size={32} />
+              </div>
+              <h4 className="mobile-catalog-blocked-title">
+                {effectiveBlockedGate.title || 'Cannot Place 3D Models Yet'}
+              </h4>
+              <p className="mobile-catalog-blocked-message">{effectiveBlockedGate.message}</p>
+              <button
+                type="button"
+                className="btn btn-primary mobile-catalog-blocked-action-btn"
+                data-testid="mobile-catalog-blocked-action-btn"
+                onClick={() => {
+                  if (typeof onBlockedAction === 'function') {
+                    onBlockedAction(effectiveBlockedGate);
+                  } else {
+                    onClose?.();
+                  }
+                }}
+              >
+                {effectiveBlockedGate.actionLabel || 'Return to Camera'}
+              </button>
             </div>
-          )}
+          ) : (
+            <>
+              {placedItem && (
+                <div className="mobile-placed-catalog-banner" data-testid="mobile-placed-catalog-banner">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
+                      Active in AR: {placedItem.title}
+                    </div>
+                    <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                      Picking another item replaces the current placed 3D item.
+                    </div>
+                  </div>
+                  {onRemovePlacedItem && (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-danger"
+                      onClick={onRemovePlacedItem}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              )}
 
-          <CatalogSearchErrorBoundary
-            key={retryKey}
-            onRetry={() => setRetryKey((k) => k + 1)}
-          >
-            <Catalog3DSearchBox
-              title="Search to Add"
-              actionLabel="✨ Place & Scale"
-              busy={busy}
-              disabled={disabled}
-              disabledReason={disabledReason}
-              limit={6}
-              compact
-              onPlaceItem={onPlaceItem}
-            />
-          </CatalogSearchErrorBoundary>
+              {placeError && (
+                <div
+                  className="mobile-catalog-place-error"
+                  data-testid="mobile-catalog-place-error"
+                  role="alert"
+                >
+                  <div className="mobile-catalog-place-error-content">
+                    <XeroIcon emoji="⚠️" size={16} />
+                    <span>{placeError}</span>
+                  </div>
+                  {typeof onClearPlaceError === 'function' && (
+                    <button
+                      type="button"
+                      className="btn btn-xs mobile-catalog-place-error-dismiss"
+                      aria-label="Dismiss placement error"
+                      onClick={() => onClearPlaceError()}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <CatalogSearchErrorBoundary
+                key={retryKey}
+                onRetry={() => setRetryKey((k) => k + 1)}
+              >
+                <Catalog3DSearchBox
+                  title="Search to Add"
+                  actionLabel="✨ Place & Scale"
+                  busy={busy}
+                  disabled={disabled}
+                  disabledReason={disabledReason}
+                  limit={6}
+                  compact
+                  onPlaceItem={onPlaceItem}
+                />
+              </CatalogSearchErrorBoundary>
+            </>
+          )}
         </div>
       </div>
     </div>

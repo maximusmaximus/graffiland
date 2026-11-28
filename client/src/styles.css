@@ -569,6 +569,29 @@ body.webxr-ar-active::backdrop,
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.5), 0 0 14px rgba(0, 245, 212, 0.35);
 }
 
+.floating-catalog-search-btn.is-blocked {
+  border-color: rgba(255, 209, 102, 0.58);
+  background: rgba(14, 18, 30, 0.78);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  opacity: 0.88;
+}
+
+.floating-search-blocked-badge {
+  position: absolute;
+  bottom: -4px;
+  right: -4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(44, 30, 6, 0.96);
+  border: 1.5px solid rgba(255, 209, 102, 0.85);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  line-height: 1;
+}
+
 .floating-catalog-search-btn:active {
   transform: scale(0.94);
   border-color: var(--accent);
@@ -16412,6 +16435,119 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   border-radius: 10px;
   background: rgba(0, 245, 212, 0.09);
   border: 1px solid rgba(0, 245, 212, 0.32);
+}
+
+.mobile-catalog-blocked-card {
+  margin: auto;
+  width: min(360px, 100%);
+  padding: 24px 20px;
+  border-radius: 16px;
+  background: rgba(12, 18, 34, 0.92);
+  border: 1px solid rgba(255, 209, 102, 0.48);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.mobile-catalog-blocked-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  background: rgba(255, 209, 102, 0.14);
+  border: 1px solid rgba(255, 209, 102, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mobile-catalog-blocked-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff3c4;
+}
+
+.mobile-catalog-blocked-message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.mobile-catalog-blocked-action-btn {
+  margin-top: 6px;
+  min-width: 180px;
+}
+
+.mobile-catalog-place-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: rgba(120, 18, 44, 0.92);
+  border: 1px solid rgba(255, 77, 109, 0.72);
+  color: #ffe4ea;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 500;
+}
+
+.mobile-catalog-place-error-content {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mobile-catalog-place-error-dismiss {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #ffe4ea;
+}
+
+.catalog-place-disabled-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  margin-top: 8px;
+  border-radius: 10px;
+  background: rgba(58, 36, 8, 0.72);
+  border: 1px solid rgba(255, 209, 102, 0.55);
+  color: #ffefc2;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.add-item-blocked-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 13px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(58, 36, 8, 0.72);
+  border: 1px solid rgba(255, 209, 102, 0.6);
+  color: #ffefc2;
+}
+
+.add-item-blocked-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  line-height: 1.42;
+  flex: 1 1 240px;
 }
 
 /* First-time Camera View Starter Tools Card (Draw / Paint / Add 3D Model) */
