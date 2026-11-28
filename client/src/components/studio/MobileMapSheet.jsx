@@ -7,6 +7,7 @@ import {
   buildSculptureShareUrl,
   copyToClipboard
 } from '../../utils/clipboard.js';
+import { evaluateArFloatingLandChatAccess } from '../../utils/arFloatingLandLabels.js';
 import {
   formatSculptureAssetMeta,
   formatShortDate,
@@ -54,6 +55,8 @@ export default function MobileMapSheet({
   onManageLand = null,
   onOpenSearchAdd = null,
   onRenameLand = null,
+  cameraReady = false,
+  onOpenLandChat = null,
   onShowHint,
   onClose,
   nowMsOverride = null
@@ -151,6 +154,20 @@ export default function MobileMapSheet({
       displayedLands[0] ||
       null,
     [displayedLands, effectiveSelectedParcelId]
+  );
+  const focusedLandChatAccess = useMemo(
+    () =>
+      focusedLand && typeof onOpenLandChat === 'function'
+        ? evaluateArFloatingLandChatAccess({
+            land: focusedLand,
+            user,
+            cameraReady: Boolean(cameraReady),
+            hasLocation: Boolean(location),
+            isDesktop: false,
+            unitSystem
+          })
+        : { showChatIcon: false, chatTarget: null },
+    [focusedLand, onOpenLandChat, user, cameraReady, location, unitSystem]
   );
 
   function markLandSeenById(parcelId) {
@@ -473,6 +490,12 @@ export default function MobileMapSheet({
             onSelectParcel={handleSelectParcelOnMap}
             onCopyLandShareLink={handleCopyLandShare}
             onOpenAddLandItem={onOpenSearchAdd ? handleOpenSearchAddForParcel : null}
+            canChatOnPrimaryLand={focusedLandChatAccess.showChatIcon}
+            onOpenLandChat={
+              focusedLandChatAccess.showChatIcon && typeof onOpenLandChat === 'function'
+                ? () => onOpenLandChat(focusedLand, focusedLandChatAccess.chatTarget)
+                : null
+            }
             onSelectSculpture={onSelectSculpture}
             onOpenSculptureView={onSelectSculpture}
           />

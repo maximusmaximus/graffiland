@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
+import { evaluateArFloatingLandChatAccess } from '../../utils/arFloatingLandLabels.js';
 import { evaluateLandChatAvailability } from '../../utils/landChatHelpers.js';
 import {
   formatDistance,
@@ -82,7 +83,9 @@ export default function StudioHudTopBar({
   isInteractingWithLand = false,
   nearbyCameraLand = null,
   nearbyCameraLandCount = 0,
+  webxrActive = false,
   onInspectArLand = null,
+  onOpenLandChat = null,
   onExitArLand = null,
   arExitLabel = 'Back to Draw',
   notifRefreshSignal = 0,
@@ -381,41 +384,71 @@ export default function StudioHudTopBar({
             const pillAria = isAddingArt
               ? `Adding art to ${nearbyCameraLand.displayName}`
               : `Inspect nearby land ${nearbyCameraLand.displayName}`;
+            const nearbyChatAccess =
+              typeof onOpenLandChat === 'function'
+                ? evaluateArFloatingLandChatAccess({
+                    land: nearbyCameraLand,
+                    user,
+                    cameraReady: Boolean(cameraReady || webxrActive),
+                    hasLocation: Boolean(location),
+                    isDesktop: false,
+                    unitSystem
+                  })
+                : { showChatIcon: false, chatTarget: null };
             return (
-              <button
-                type="button"
-                className={pillClass}
-                data-testid="ar-nearby-land-pill"
-                data-parcel-id={nearbyCameraLand.parcelId}
-                data-adding-to-land={isAddingArt && !isFrozenAdding ? 'true' : 'false'}
-                data-frozen-land={isFrozenAdding ? 'true' : 'false'}
-                data-land-name={nearbyCameraLand.displayName}
-                onClick={() => onInspectArLand?.(nearbyCameraLand)}
-                aria-label={pillAria}
-              >
-                <span className="ar-nearby-land-pill-main">
-                  <XeroIcon emoji={pillEmoji} size={13} />
-                  <span className="ar-nearby-land-pill-label">
-                    {pillPrefix}
-                    <strong>{nearbyCameraLand.displayName}</strong>
-                    {isFrozenAdding ? ' · View only' : ''}
+              <div className="ar-nearby-land-pill-row hud-interactive">
+                <button
+                  type="button"
+                  className={pillClass}
+                  data-testid="ar-nearby-land-pill"
+                  data-parcel-id={nearbyCameraLand.parcelId}
+                  data-adding-to-land={isAddingArt && !isFrozenAdding ? 'true' : 'false'}
+                  data-frozen-land={isFrozenAdding ? 'true' : 'false'}
+                  data-land-name={nearbyCameraLand.displayName}
+                  onClick={() => onInspectArLand?.(nearbyCameraLand)}
+                  aria-label={pillAria}
+                >
+                  <span className="ar-nearby-land-pill-main">
+                    <XeroIcon emoji={pillEmoji} size={13} />
+                    <span className="ar-nearby-land-pill-label">
+                      {pillPrefix}
+                      <strong>{nearbyCameraLand.displayName}</strong>
+                      {isFrozenAdding ? ' · View only' : ''}
+                    </span>
+                    {!nearbyCameraLand.isInside && nearbyCameraLand.edgeDistanceMeters !== undefined && (
+                      <span className="ar-nearby-land-pill-dist mono">
+                        {formatDistance(nearbyCameraLand.edgeDistanceMeters, unitSystem, { compact: true })}
+                      </span>
+                    )}
+                    {nearbyCameraLand.isOwned && (
+                      <span className="ar-nearby-land-pill-own">👑</span>
+                    )}
                   </span>
-                  {!nearbyCameraLand.isInside && nearbyCameraLand.edgeDistanceMeters !== undefined && (
-                    <span className="ar-nearby-land-pill-dist mono">
-                      {formatDistance(nearbyCameraLand.edgeDistanceMeters, unitSystem, { compact: true })}
+                  {onInspectArLand && (
+                    <span className="ar-nearby-land-pill-cta">
+                      {nearbyCameraLandCount > 1 ? `+${nearbyCameraLandCount - 1} · ` : ''}
+                      Details ▸
                     </span>
                   )}
-                  {nearbyCameraLand.isOwned && (
-                    <span className="ar-nearby-land-pill-own">👑</span>
-                  )}
-                </span>
-                {onInspectArLand && (
-                  <span className="ar-nearby-land-pill-cta">
-                    {nearbyCameraLandCount > 1 ? `+${nearbyCameraLandCount - 1} · ` : ''}
-                    Details ▸
-                  </span>
+                </button>
+                {nearbyChatAccess.showChatIcon && (
+                  <button
+                    type="button"
+                    className={`ar-nearby-land-chat-btn${nearbyCameraLand.isInside ? ' is-inside' : ''}`}
+                    data-testid="ar-nearby-land-chat-btn"
+                    data-parcel-id={nearbyCameraLand.parcelId}
+                    aria-label={`Enter Land Chat for ${nearbyCameraLand.displayName}`}
+                    title={`Enter Land Chat for ${nearbyCameraLand.displayName}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenLandChat(nearbyCameraLand, nearbyChatAccess.chatTarget);
+                    }}
+                  >
+                    <XeroIcon emoji="💬" size={14} />
+                    <span>Chat</span>
+                  </button>
                 )}
-              </button>
+              </div>
             );
           })()}
 

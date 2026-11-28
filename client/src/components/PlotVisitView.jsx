@@ -1733,6 +1733,10 @@ export default function PlotVisitView({
                 onSelectLand={handleSelectLandTarget}
                 onCopyLandShareLink={handleCopyShareLink}
                 onOpenAddLandItem={onOpenAddLandItem}
+                canChatOnPrimaryLand={canOpenPlotChat}
+                onOpenLandChat={
+                  canOpenPlotChat ? () => onOpenLandChat(plotChatLand, plotChatTarget) : null
+                }
                 onSelectParcel={handleSelectNeighborOnMap}
                 onSelectSculpture={handleSelectArtworkTarget}
                 onOpenSculptureView={onSelectSculpture}
@@ -1910,6 +1914,21 @@ export default function PlotVisitView({
                           <span className="plot-iso-land-dot" aria-hidden="true" />
                           <span>{landDisplayName}</span>
                         </button>
+                        {canOpenPlotChat && (
+                          <button
+                            type="button"
+                            className="plot-iso-land-chat-btn"
+                            data-testid="plot-land-label-chat-btn"
+                            aria-label={`Enter Land Chat for ${landDisplayName}`}
+                            title={`Enter Land Chat for ${landDisplayName}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenLandChat(plotChatLand, plotChatTarget);
+                            }}
+                          >
+                            <XeroIcon emoji="💬" size={14} />
+                          </button>
+                        )}
                         {onOpenAddLandItem && isLandPubliclyAddable(activeParcel) && (
                           <button
                             type="button"
