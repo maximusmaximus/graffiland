@@ -493,6 +493,17 @@ export default function Catalog3DSearchBox({
         </div>
       )}
 
+      {disabled && disabledReason && (
+        <div
+          className="catalog-place-disabled-banner"
+          data-testid="catalog-place-disabled-reason"
+          role="alert"
+        >
+          <XeroIcon emoji="⚠️" size={13} />
+          <span>{disabledReason}</span>
+        </div>
+      )}
+
       {selectedItem && (
         <div className="catalog-selected-footer" data-testid="catalog-selected-bar">
           <div className="catalog-selected-preview-wrap" data-testid="catalog-selected-preview">

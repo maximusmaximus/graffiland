@@ -49,6 +49,7 @@ import {
   describeCameraNeededAction,
   describeLocationNeededAction
 } from '../utils/permissionMessages.js';
+import { evaluateMobileModelPlacementGate } from '../utils/modelPlacementGate.js';
 import { markModalOpenedFromPointerUp } from '../utils/modalBackdropGuard.js';
 
 export const KEY_TOOLS = [
@@ -121,6 +122,10 @@ export function useVoxelBrush({
   sceneScan,
   calibrationReady,
   calibrationBlockReason = '',
+  calibrationLoss = null,
+  calibrationReadiness = null,
+  targetLand = null,
+  unitSystem = 'imperial',
   onRequireCalibration = null,
   polRef,
   rawOrientationRef,
@@ -408,6 +413,20 @@ export function useVoxelBrush({
         : `Scan space to 100% (${sceneScan.scannedCount}/${sceneScan.targetCount}). Pan phone around.`;
     }
 
+    const searchGate = evaluateMobileModelPlacementGate({
+      cameraReady,
+      webxrActive: Boolean(webxrActiveRef?.current),
+      location,
+      calibrationReady: effectiveCalibrationReady,
+      calibrationLoss,
+      calibrationReadiness,
+      sceneScan,
+      originBlocked,
+      originReason: originStatus.reason,
+      targetLand,
+      unitSystem
+    });
+
     return {
       brush: {
         usable: !calBlocked && !originBlocked,
@@ -464,12 +483,19 @@ export function useVoxelBrush({
       },
       recenter: { usable: true, reason: '' },
       drafts: { usable: true, reason: '' },
-      search: { usable: true, reason: '' },
+      search: {
+        usable: searchGate.canPlace,
+        reason: searchGate.canPlace ? '' : searchGate.message,
+        needsCalibration: searchGate.code === 'calibration_required',
+        blockCode: searchGate.code
+      },
       pair: { usable: true, reason: '' }
     };
   }, [
     effectiveCalibrationReady,
     calibrationBlockReason,
+    calibrationLoss,
+    calibrationReadiness,
     originStatus.originBlocked,
     originStatus.reason,
     hasVoxels,
@@ -477,9 +503,10 @@ export function useVoxelBrush({
     hasClearedBackup,
     location,
     cameraReady,
-    sceneScan?.optimal,
-    sceneScan?.scannedCount,
-    sceneScan?.targetCount,
+    webxrActiveRef,
+    sceneScan,
+    targetLand,
+    unitSystem,
     user,
     mode
   ]);

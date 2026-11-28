@@ -24,6 +24,10 @@ import {
   describeCameraNeededAction,
   describeLocationNeededAction
 } from '../utils/permissionMessages.js';
+import {
+  evaluateMobileModelPlacementGate,
+  formatModelPlacementError
+} from '../utils/modelPlacementGate.js';
 import { buildPendingPreviewSculpture } from '../utils/pendingApprovalPreview.js';
 import {
   countUnseenMapItems,
@@ -172,6 +176,7 @@ export default function MobileStudio({
   const [notifRefreshBump, setNotifRefreshBump] = useState(0);
   const [catalogSearchOpen, setCatalogSearchOpen] = useState(false);
   const [catalogPlaceBusy, setCatalogPlaceBusy] = useState(false);
+  const [catalogPlaceError, setCatalogPlaceError] = useState('');
   const [placedCatalogItem, setPlacedCatalogItem] = useState(null);
   const [cameraFirstToolsSeen, setCameraFirstToolsSeen] = useState(() =>
     loadBoolPreference(CAMERA_FIRST_TOOLS_SEEN_KEY, false)
@@ -253,10 +258,13 @@ export default function MobileStudio({
     };
   }, []);
 
-  const showTemporaryHint = useCallback((msg) => {
+  const showTemporaryHint = useCallback((msg, durationMs = 4200) => {
     setArSelectHint(msg);
     clearTimeout(hintTimerRef.current);
-    hintTimerRef.current = setTimeout(() => setArSelectHint(''), 4200);
+    hintTimerRef.current = setTimeout(
+      () => setArSelectHint(''),
+      Math.max(2000, Number(durationMs) || 4200)
+    );
   }, []);
 
   const onLocationUpdateBridgeRef = useRef(null);
@@ -304,13 +312,10 @@ export default function MobileStudio({
   }, []);
 
   recenterAimRef.current = pol.recenterAim;
-  openCatalogSearchRef.current = () => {
-    markModalOpenedFromPointerUp();
-    setDockOpen(false);
-    setCatalogSearchOpen(true);
-  };
+  const activeInsideLandRef = useRef(null);
+  const mobileModelPlacementGateRef = useRef({ canPlace: false, code: 'calibration_required', message: '' });
   const openCatalogSearchModal = useCallback(() => {
-    openCatalogSearchRef.current?.();
+    return openCatalogSearchRef.current?.();
   }, []);
   const arTargetedIdRef = useRef('');
   const setArTargetedSculptureBridgeRef = useRef(null);
@@ -413,6 +418,8 @@ export default function MobileStudio({
       pol.calibrationLoss?.summary ||
       pol.calibrationReadiness?.subHint ||
       'Calibrate AR space before adding art.',
+    calibrationLoss: pol.calibrationLoss,
+    calibrationReadiness: pol.calibrationReadiness,
     onRequireCalibration: () => pol.setScanBoxCollapsed(false),
     polRef: pol.polRef,
     rawOrientationRef: pol.rawOrientationRef,
@@ -457,15 +464,17 @@ export default function MobileStudio({
   const handlePlaceMobileCatalogItem = useCallback(
     async (item) => {
       if (!item) return;
-      if (!pol.calibrationReady) {
-        pol.setScanBoxCollapsed(false);
-        showTemporaryHint(
-          pol.calibrationLoss?.summary ||
-            pol.calibrationReadiness?.subHint ||
-            'Finish calibrating AR space before placing 3D items.'
-        );
+      const liveGate = mobileModelPlacementGateRef.current;
+      if (liveGate && !liveGate.canPlace) {
+        if (liveGate.actionType === 'expand_calibration') {
+          pol.setScanBoxCollapsed(false);
+        }
+        setCatalogPlaceError(liveGate.message);
+        showTemporaryHint(liveGate.message, 6000);
+        notifySettingsSaved(liveGate.message, { tone: 'warning', durationMs: 5500 });
         return;
       }
+      setCatalogPlaceError('');
       setCatalogPlaceBusy(true);
       try {
         // Compute natural world placement point in front of camera (or on locked surface anchor)
@@ -492,6 +501,10 @@ export default function MobileStudio({
         // Replace any previously staged catalog mesh cleanly (one at a time)
         clearPlacedCatalogItem();
 
+        const currentLandName = activeInsideLandRef.current
+          ? resolveLandDisplayName(activeInsideLandRef.current, { defaultName: '' })
+          : '';
+
         let loadedObj = null;
         let baseSize = { width: 1, height: 1, depth: 1 };
         try {
@@ -517,9 +530,13 @@ export default function MobileStudio({
           const isHeadlessTest =
             typeof navigator !== 'undefined' && /jsdom/i.test(String(navigator.userAgent || ''));
           if (!isHeadlessTest) {
-            showTemporaryHint(
-              `Could not load 3D model "${item.title}" (${loadErr?.message || 'network error'}). Try again or pick another item.`
-            );
+            const friendlyErr = formatModelPlacementError(loadErr, {
+              itemTitle: item.title,
+              landName: currentLandName
+            });
+            setCatalogPlaceError(friendlyErr);
+            showTemporaryHint(friendlyErr, 6000);
+            notifySettingsSaved(friendlyErr, { tone: 'warning', durationMs: 5500 });
             return;
           }
           // Headless jsdom fallback only (never shown as a solid block in live browsers)
@@ -533,7 +550,13 @@ export default function MobileStudio({
         }
 
         if (!loadedObj) {
-          showTemporaryHint(`Could not decode 3D model "${item.title}" — try another item.`);
+          const decodeErr = formatModelPlacementError(new Error('Could not decode 3D model'), {
+            itemTitle: item.title,
+            landName: currentLandName
+          });
+          setCatalogPlaceError(decodeErr);
+          showTemporaryHint(decodeErr, 6000);
+          notifySettingsSaved(decodeErr, { tone: 'warning', durationMs: 5500 });
           return;
         }
 
@@ -622,6 +645,13 @@ export default function MobileStudio({
   const handleSelectFirstCameraTool = useCallback(
     (toolId) => {
       if (!pol.calibrationReady) return;
+      if (toolId === 'search') {
+        const opened = openCatalogSearchModal();
+        if (opened === false) return;
+        dismissCameraFirstTools();
+        brush.selectKeyTool('search', { silent: true });
+        return;
+      }
       dismissCameraFirstTools();
       if (toolId === 'pencil') {
         brush.selectKeyTool('pencil', { silent: true });
@@ -631,9 +661,6 @@ export default function MobileStudio({
         saveBoolPreference(SPRAY_BRUSH_GUIDE_SEEN_KEY, true);
         brush.selectKeyTool('brush', { silent: true });
         showTemporaryHint('🖌️ Paint selected — hold & sweep your phone like a spray can!');
-      } else if (toolId === 'search') {
-        brush.selectKeyTool('search', { silent: true });
-        openCatalogSearchModal();
       }
     },
     [
@@ -1290,6 +1317,133 @@ export default function MobileStudio({
     if (ar.primaryCameraLand?.isInside) return ar.primaryCameraLand;
     return insideLands[0] || null;
   }, [ar.immediateCameraLands, ar.primaryCameraLand, preferredDrawLandId]);
+  activeInsideLandRef.current = activeInsideLand;
+
+  const mobileModelPlacementGate = useMemo(
+    () =>
+      evaluateMobileModelPlacementGate({
+        cameraReady: pol.cameraReady,
+        webxrActive: pol.webxrActive,
+        location: pol.location,
+        calibrationReady: pol.calibrationReady,
+        calibrationLoss: pol.calibrationLoss,
+        calibrationReadiness: pol.calibrationReadiness,
+        sceneScan: pol.sceneScan,
+        originBlocked: Boolean(brush.originStatus?.originBlocked),
+        originReason: brush.originStatus?.reason || '',
+        targetLand: activeInsideLand,
+        unitSystem
+      }),
+    [
+      pol.cameraReady,
+      pol.webxrActive,
+      pol.location,
+      pol.calibrationReady,
+      pol.calibrationLoss,
+      pol.calibrationReadiness,
+      pol.sceneScan,
+      brush.originStatus?.originBlocked,
+      brush.originStatus?.reason,
+      activeInsideLand,
+      unitSystem
+    ]
+  );
+  mobileModelPlacementGateRef.current = mobileModelPlacementGate;
+
+  const effectiveToolAvailability = useMemo(
+    () => ({
+      ...brush.toolAvailability,
+      search: {
+        ...(brush.toolAvailability?.search || {}),
+        usable: mobileModelPlacementGate.canPlace,
+        reason: mobileModelPlacementGate.canPlace ? '' : mobileModelPlacementGate.message,
+        needsCalibration: mobileModelPlacementGate.code === 'calibration_required',
+        blockCode: mobileModelPlacementGate.code
+      }
+    }),
+    [brush.toolAvailability, mobileModelPlacementGate]
+  );
+
+  const showPlacementBlockedGuidance = (gate, { targetLand = null, fromMap = false } = {}) => {
+    showTemporaryHint(gate.message, 6000);
+    notifySettingsSaved(gate.message, { tone: 'warning', durationMs: 5500 });
+    if (gate.actionType === 'expand_calibration') {
+      if (fromMap) {
+        if (targetLand?.parcelId) {
+          setPreferredDrawLandId(targetLand.parcelId);
+        }
+        ar.setMapOpen(false);
+      }
+      pol.setScanBoxCollapsed(false);
+    } else if (gate.actionType === 'retry_camera') {
+      if (fromMap) {
+        ar.setMapOpen(false);
+      }
+      pol.retryCameraAccess?.();
+    } else if (gate.actionType === 'retry_location') {
+      pol.refreshLocationNow?.({ notifyNearby: true, force: true });
+    }
+  };
+
+  openCatalogSearchRef.current = () => {
+    if (!mobileModelPlacementGate.canPlace) {
+      showPlacementBlockedGuidance(mobileModelPlacementGate);
+      return false;
+    }
+    setCatalogPlaceError('');
+    markModalOpenedFromPointerUp();
+    setDockOpen(false);
+    setCatalogSearchOpen(true);
+    return true;
+  };
+
+  const openCatalogSearchForLand = (land) => {
+    const gate = evaluateMobileModelPlacementGate({
+      cameraReady: pol.cameraReady,
+      webxrActive: pol.webxrActive,
+      location: pol.location,
+      calibrationReady: pol.calibrationReady,
+      calibrationLoss: pol.calibrationLoss,
+      calibrationReadiness: pol.calibrationReadiness,
+      sceneScan: pol.sceneScan,
+      originBlocked: Boolean(brush.originStatus?.originBlocked),
+      originReason: brush.originStatus?.reason || '',
+      targetLand: land,
+      requireInsideTargetLand: true,
+      unitSystem
+    });
+    if (!gate.canPlace) {
+      showPlacementBlockedGuidance(gate, { targetLand: land, fromMap: true });
+      return false;
+    }
+    setCatalogPlaceError('');
+    markModalOpenedFromPointerUp();
+    setDockOpen(false);
+    setCatalogSearchOpen(true);
+    return true;
+  };
+
+  const handleBlockedCatalogAction = useCallback(
+    (gate) => {
+      setCatalogPlaceError('');
+      setCatalogSearchOpen(false);
+      if (!gate) return;
+      if (gate.message) {
+        showTemporaryHint(gate.message, 6000);
+      }
+      if (gate.actionType === 'expand_calibration') {
+        pol.setScanBoxCollapsed(false);
+      } else if (gate.actionType === 'retry_camera') {
+        pol.retryCameraAccess?.();
+      } else if (gate.actionType === 'retry_location') {
+        pol.refreshLocationNow?.({ notifyNearby: true, force: true });
+      } else if (gate.actionType === 'manage_land' && gate.parcelId) {
+        lands.setLandManageParcelId(gate.parcelId);
+        lands.setLandManageOpen(true);
+      }
+    },
+    [lands, pol, showTemporaryHint]
+  );
 
   const liveLandChats = useMemo(() => {
     const candidates = [];
@@ -2506,7 +2660,8 @@ export default function MobileStudio({
             setInfoOpen(true);
           }}
           onOpenProfile={() => user && setProfileHandle(user.username || user.id)}
-          onOpenCatalogSearch={openCatalogSearchModal}
+          onOpenCatalogSearch={() => openCatalogSearchModal()}
+          catalogSearchGate={mobileModelPlacementGate}
           hasPlacedCatalogItem={Boolean(placedCatalogItem)}
           editingSculpture={lands.editingSculpture}
           savingCanvasEdit={lands.savingCanvasEdit}
@@ -2627,7 +2782,7 @@ export default function MobileStudio({
         {!isInteractingWithLand && (
           <ToolCarouselBar
             activeKeyTool={brush.activeKeyTool}
-            toolAvailability={brush.toolAvailability}
+            toolAvailability={effectiveToolAvailability}
             canTouch={canTouch}
             swipeDragPx={brush.swipeDragPx}
             isDraggingKey={brush.isDraggingKey}
@@ -2936,12 +3091,12 @@ export default function MobileStudio({
       {catalogSearchOpen && (
         <MobileCatalogSearchModal
           busy={catalogPlaceBusy}
-          disabled={!pol.calibrationReady}
-          disabledReason={
-            pol.calibrationLoss?.summary ||
-            pol.calibrationReadiness?.subHint ||
-            'Finish calibrating AR space before placing 3D items.'
-          }
+          disabled={!mobileModelPlacementGate.canPlace}
+          disabledReason={mobileModelPlacementGate.message}
+          blockedGate={!mobileModelPlacementGate.canPlace ? mobileModelPlacementGate : null}
+          placeError={catalogPlaceError}
+          onClearPlaceError={() => setCatalogPlaceError('')}
+          onBlockedAction={handleBlockedCatalogAction}
           placedItem={placedCatalogItem}
           onPlaceItem={handlePlaceMobileCatalogItem}
           onRemovePlacedItem={() => {
@@ -2951,7 +3106,10 @@ export default function MobileStudio({
             }
             showTemporaryHint('Removed placed 3D item');
           }}
-          onClose={() => setCatalogSearchOpen(false)}
+          onClose={() => {
+            setCatalogPlaceError('');
+            setCatalogSearchOpen(false);
+          }}
         />
       )}
 
@@ -3227,11 +3385,13 @@ export default function MobileStudio({
             lands.setLandManageOpen(true);
           }}
           onOpenSearchAdd={(land) => {
-            ar.setMapOpen(false);
-            if (land?.parcelId) {
-              setPreferredDrawLandId(land.parcelId);
+            const opened = openCatalogSearchForLand(land);
+            if (opened) {
+              ar.setMapOpen(false);
+              if (land?.parcelId) {
+                setPreferredDrawLandId(land.parcelId);
+              }
             }
-            openCatalogSearchModal();
           }}
           onRenameLand={handleRenameLandSynced}
           cameraReady={Boolean(pol.cameraReady || pol.webxrActive)}

@@ -12,6 +12,10 @@ import {
 import { api, API_BASE } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { isLandOwnedByUser } from '../utils/landMapHelpers.js';
+import {
+  evaluateDesktopLandModelPlacementGate,
+  formatModelPlacementError
+} from '../utils/modelPlacementGate.js';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import Catalog3DSearchBox from './Catalog3DSearchBox.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -217,16 +221,29 @@ export default function AddLandItemModal({
   const isFrozen = Boolean(parcel?.frozen || parcel?.settings?.frozen);
   const requiresApproval = Boolean(parcel?.requireApproval || parcel?.settings?.requireApproval);
   const isLandOwner = useMemo(() => {
-    if (!user?.id || !parcel) return true;
+    if (!user?.id || !parcel) return false;
     const hasOwnerInfo = Boolean(
       parcel.ownerSub ||
         parcel.stewardSub ||
         parcel.firstClaimantAddress ||
-        parcel.ownerAddress
+        parcel.ownerAddress ||
+        parcel.landDeed?.ownerSub ||
+        parcel.landDeed?.ownerAddress
     );
     if (!hasOwnerInfo) return true;
-    return isLandOwnedByUser(parcel, user);
+    return isLandOwnedByUser(parcel, { user });
   }, [parcel, user]);
+
+  const desktopPlacementGate = useMemo(
+    () =>
+      evaluateDesktopLandModelPlacementGate({
+        parcel,
+        user,
+        isFrozen,
+        isLandOwner
+      }),
+    [parcel, user, isFrozen, isLandOwner]
+  );
   const activeTypeInfo =
     SUPPORTED_ITEM_TYPES.find((t) => t.id === itemFormat) || SUPPORTED_ITEM_TYPES[0];
 
@@ -370,15 +387,19 @@ export default function AddLandItemModal({
 
   async function handleValidateAndUploadLink(e) {
     e?.preventDefault?.();
-    if (isFrozen) {
+    if (!desktopPlacementGate.canPlace) {
       setStatusIsError(true);
-      setStatusMsg('This land is frozen. Unfreeze it first to upload a new 3D model.');
+      setStatusMsg(desktopPlacementGate.message);
+      if (desktopPlacementGate.code === 'login_required') {
+        onRequestLogin?.();
+      }
       return;
     }
     setUploadBusy(true);
     setStatusMsg('');
     setStatusIsError(false);
     setServerFitHint(null);
+    const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
     try {
       const validated =
         validationState?.status === 'valid' && validationState?.data?.modelUrl === modelUrl.trim()
@@ -387,7 +408,6 @@ export default function AddLandItemModal({
       if (!validated) return;
 
       const resolvedFormat = validated.format || (itemFormat !== 'voxel' ? itemFormat : 'glb');
-      const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
       const finalTitle =
         itemTitle.trim() || validated.suggestedTitle || `3D ${resolvedFormat.toUpperCase()} Artwork`;
       const finalDescription =
@@ -426,13 +446,17 @@ export default function AddLandItemModal({
       }
     } catch (err) {
       setStatusIsError(true);
+      const formattedErr = formatModelPlacementError(err, {
+        itemTitle: itemTitle.trim(),
+        landName: landDisplayName
+      });
       if (err?.data?.maxSafeScale !== undefined) {
         setServerFitHint({
           maxSafeScale: Number(err.data.maxSafeScale || 0),
-          message: err?.data?.error || err?.message || '3D model exceeds land bounds.'
+          message: formattedErr
         });
       }
-      setStatusMsg(err?.data?.error || err?.message || '3D model upload failed.');
+      setStatusMsg(formattedErr);
     } finally {
       setUploadBusy(false);
     }
@@ -440,16 +464,13 @@ export default function AddLandItemModal({
 
   async function handlePlaceCatalogItem(item) {
     if (!item) return;
-    if (!user?.id) {
-      const landDisplay = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+    const landDisplay = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+    if (!desktopPlacementGate.canPlace) {
       setStatusIsError(true);
-      setStatusMsg(`Sign in with Google to place "${item.title}" on "${landDisplay}".`);
-      onRequestLogin?.();
-      return;
-    }
-    if (isFrozen) {
-      setStatusIsError(true);
-      setStatusMsg('This land is frozen. Unfreeze it first to place a new 3D item.');
+      setStatusMsg(desktopPlacementGate.message);
+      if (desktopPlacementGate.code === 'login_required') {
+        onRequestLogin?.();
+      }
       return;
     }
     setUploadBusy(true);
@@ -457,7 +478,6 @@ export default function AddLandItemModal({
     setStatusIsError(false);
     setServerFitHint(null);
     try {
-      const landDisplay = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
       const offsetObj = {
         dx: Number(dx || 0),
         dy: Number(dy || 0),
@@ -514,13 +534,17 @@ export default function AddLandItemModal({
       }
     } catch (err) {
       setStatusIsError(true);
+      const formattedErr = formatModelPlacementError(err, {
+        itemTitle: item.title,
+        landName: landDisplay
+      });
       if (err?.data?.maxSafeScale !== undefined) {
         setServerFitHint({
           maxSafeScale: Number(err.data.maxSafeScale || 0),
-          message: err?.data?.error || err?.message || '3D model exceeds land bounds.'
+          message: formattedErr
         });
       }
-      setStatusMsg(err?.data?.error || err?.message || 'Could not place 3D item on land.');
+      setStatusMsg(formattedErr);
     } finally {
       setUploadBusy(false);
     }
@@ -733,6 +757,49 @@ export default function AddLandItemModal({
           </div>
         </div>
 
+        {!desktopPlacementGate.canPlace && (
+          <div
+            className="add-item-blocked-banner"
+            data-testid="add-item-placement-blocked-banner"
+            data-block-code={desktopPlacementGate.code}
+            role="alert"
+          >
+            <div className="add-item-blocked-banner-text">
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <XeroIcon
+                  emoji={desktopPlacementGate.code === 'land_frozen' ? '❄️' : '⚠️'}
+                  size={15}
+                />
+                <span>{desktopPlacementGate.title}</span>
+              </strong>
+              <span>{desktopPlacementGate.message}</span>
+            </div>
+            {desktopPlacementGate.actionType === 'login' && onRequestLogin && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                data-testid="add-item-blocked-login-btn"
+                onClick={() => onRequestLogin()}
+              >
+                Sign in with Google
+              </button>
+            )}
+            {desktopPlacementGate.actionType === 'unfreeze_land' &&
+              isLandOwner &&
+              onToggleFreeze && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  data-testid="add-item-blocked-unfreeze-btn"
+                  disabled={freezeBusy}
+                  onClick={handleFreezeClick}
+                >
+                  {freezeBusy ? 'Saving…' : '🔓 Unfreeze Land'}
+                </button>
+              )}
+          </div>
+        )}
+
         {/* PRIMARY TOP SECTION: Clean AI Agent Prompt (MCP) with Clear Copy Validation */}
         <section
           className={`add-item-agent-card ${
@@ -866,8 +933,8 @@ export default function AddLandItemModal({
           subtitle={`Query SimReady Pile, Pixels Atlas & XeroEmoji Pile — preview and place one item at a time on ${landDisplayName}`}
           actionLabel={requiresApproval && !isLandOwner ? '+ Propose Item' : '+ Place on Land'}
           busy={uploadBusy}
-          disabled={isFrozen}
-          disabledReason={isFrozen ? 'Unfreeze this land first to place items.' : ''}
+          disabled={!desktopPlacementGate.canPlace}
+          disabledReason={desktopPlacementGate.canPlace ? '' : desktopPlacementGate.message}
           limit={6}
           onPlaceItem={handlePlaceCatalogItem}
         />
@@ -875,7 +942,8 @@ export default function AddLandItemModal({
         {statusMsg && (
           <div
             className={`status-banner ${statusIsError ? 'status-banner-error' : ''}`}
-            role="status"
+            data-testid="add-item-status-banner"
+            role={statusIsError ? 'alert' : 'status'}
             style={{ marginTop: 8 }}
           >
             {statusMsg}
