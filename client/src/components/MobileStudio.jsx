@@ -71,6 +71,7 @@ import {
   PairDesktopMcpModal,
   SavedDraftsModal
 } from './studio/AgentPairModals.jsx';
+import ARFloatingLandLabels from './studio/ARFloatingLandLabels.jsx';
 import ARLandGuidanceOverlay from './studio/ARLandGuidanceOverlay.jsx';
 import ARLandInspectorPanel, {
   evaluateArLandActionProximity
@@ -316,6 +317,8 @@ export default function MobileStudio({
   const onTapArLandBridgeRef = useRef(null);
   const onAutoEraseStaleDrawingBridgeRef = useRef(null);
   const isInteractingWithLandRef = useRef(false);
+  const floatingLabelRegistryRef = useRef({ pills: new Map(), leaders: new Map() });
+  const allowDockedInsideLabelRef = useRef(false);
 
   const clearPlacedCatalogItem = useCallback(() => {
     const mesh = placedCatalogMeshRef.current;
@@ -735,6 +738,7 @@ export default function MobileStudio({
     isArViewOnly
   });
   isInteractingWithLandRef.current = isInteractingWithLand;
+  allowDockedInsideLabelRef.current = Boolean(isInteractingWithLand);
   isArViewOnlyRef.current = isArViewOnly;
   isolatePublishArtRef.current = isolatePublishArt;
   fadeOtherItemsRef.current = shouldAutoFadeOtherArt({
@@ -2401,6 +2405,8 @@ export default function MobileStudio({
         mappingPausedRef={mappingPausedRef}
         backgroundCalibrationActiveRef={backgroundCalibrationActiveRef}
         walkingApproachRef={walkingApproachRef}
+        floatingLabelRegistryRef={floatingLabelRegistryRef}
+        allowDockedInsideLabelRef={allowDockedInsideLabelRef}
         mappingRestartRequired={Boolean(pol.mappingRestartPrompt)}
         setSceneScan={pol.setSceneScan}
         setUnmappedGrid={pol.setUnmappedGrid}
@@ -2451,6 +2457,26 @@ export default function MobileStudio({
           catalogSearchOpen || drafts.agentOpen || brush.mode === 'publish' || undefined
         }
       >
+        {!hasFullscreenOverlay &&
+          !catalogSearchOpen &&
+          !drafts.agentOpen &&
+          brush.mode !== 'publish' &&
+          (ar.visibleCameraLands?.length || 0) > 0 && (
+            <ARFloatingLandLabels
+              lands={ar.visibleCameraLands}
+              user={user}
+              cameraReady={Boolean(pol.cameraReady || pol.webxrActive)}
+              hasLocation={Boolean(pol.location)}
+              unitSystem={unitSystem}
+              selectedLandId={ar.activeArLand?.parcelId || ''}
+              labelRegistryRef={floatingLabelRegistryRef}
+              onInspectLand={(land) => handleInspectArLand(land, { expandDetails: true })}
+              onOpenLandChat={(targetLand, canonicalTarget) => {
+                openLandChatSafely(targetLand, canonicalTarget);
+              }}
+            />
+          )}
+
         <StudioHudTopBar
           user={user}
           mode={brush.mode}
@@ -2538,6 +2564,9 @@ export default function MobileStudio({
           sensorStatus={pol.sensorStatus}
           webxrActive={pol.webxrActive}
           onInspectArLand={(land) => handleInspectArLand(land, { expandDetails: true })}
+          onOpenLandChat={(targetLand, canonicalTarget) => {
+            openLandChatSafely(targetLand, canonicalTarget);
+          }}
           onExitArLand={handleExitArLand}
           arExitLabel={arExitLabel}
           notifRefreshSignal={lands.ownedLandCount + notifRefreshBump}
@@ -3205,6 +3234,11 @@ export default function MobileStudio({
             openCatalogSearchModal();
           }}
           onRenameLand={handleRenameLandSynced}
+          cameraReady={Boolean(pol.cameraReady || pol.webxrActive)}
+          onOpenLandChat={(targetLand, canonicalTarget) => {
+            ar.setMapOpen(false);
+            openLandChatSafely(targetLand, canonicalTarget);
+          }}
           onShowHint={showTemporaryHint}
           onClose={() => ar.setMapOpen(false)}
         />

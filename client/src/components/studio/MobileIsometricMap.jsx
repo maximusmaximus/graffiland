@@ -136,6 +136,8 @@ function MobileIsoSvgFallback({
   onSelectLand = null,
   onCopyLandShareLink = null,
   onOpenAddLandItem = null,
+  canChatOnPrimaryLand = false,
+  onOpenLandChat = null,
   onSelectSculpture = null,
   onOpenSculptureView = null,
   unitSystem = 'metric'
@@ -427,6 +429,21 @@ function MobileIsoSvgFallback({
                   <span className="plot-iso-land-dot" aria-hidden="true" />
                   <span>{landName}</span>
                 </button>
+                {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
+                  <button
+                    type="button"
+                    className="plot-iso-land-chat-btn"
+                    data-testid="plot-land-label-chat-btn"
+                    aria-label={`Enter Land Chat for ${landName}`}
+                    title={`Enter Land Chat for ${landName}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenLandChat(primaryEntry.parcel);
+                    }}
+                  >
+                    <XeroIcon emoji="💬" size={14} />
+                  </button>
+                )}
                 {onOpenAddLandItem && isLandPubliclyAddable(primaryEntry.parcel) && (
                   <button
                     type="button"
@@ -610,6 +627,8 @@ export default function MobileIsometricMap({
   onSelectLand = null,
   onCopyLandShareLink = null,
   onOpenAddLandItem = null,
+  canChatOnPrimaryLand = false,
+  onOpenLandChat = null,
   onSelectSculpture = null,
   onOpenSculptureView = null
 }) {
@@ -2181,6 +2200,21 @@ export default function MobileIsometricMap({
                     <span className="plot-iso-land-dot" aria-hidden="true" />
                     <span>{primaryLandLabel}</span>
                   </button>
+                  {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
+                    <button
+                      type="button"
+                      className="plot-iso-land-chat-btn"
+                      data-testid="plot-land-label-chat-btn"
+                      aria-label={`Enter Land Chat for ${primaryLandLabel}`}
+                      title={`Enter Land Chat for ${primaryLandLabel}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenLandChat(primaryEntry.parcel);
+                      }}
+                    >
+                      <XeroIcon emoji="💬" size={14} />
+                    </button>
+                  )}
                   {onOpenAddLandItem && isLandPubliclyAddable(primaryEntry.parcel) && (
                     <button
                       type="button"
@@ -2377,6 +2411,8 @@ export default function MobileIsometricMap({
           onSelectLand={onSelectLand}
           onCopyLandShareLink={handleCopyPrimaryLandLink}
           onOpenAddLandItem={onOpenAddLandItem}
+          canChatOnPrimaryLand={canChatOnPrimaryLand}
+          onOpenLandChat={onOpenLandChat}
           onSelectSculpture={onSelectSculpture}
           onOpenSculptureView={onOpenSculptureView}
           unitSystem={unitSystem}

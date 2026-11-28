@@ -6422,6 +6422,32 @@ body.webxr-ar-active::backdrop,
   outline: none;
 }
 
+.plot-iso-land-chat-btn {
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 245, 212, 0.2);
+  color: #ccfbf1;
+  padding: 6px 10px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.plot-iso-land-chat-btn:hover,
+.plot-iso-land-chat-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.38);
+  color: #ffffff;
+  outline: none;
+}
+
+.plot-iso-land-chat-btn:active {
+  transform: scale(0.94);
+}
+
 .plot-iso-land-nav-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
@@ -7003,6 +7029,10 @@ body.webxr-ar-active::backdrop,
   }
 
   .plot-iso-land-search-btn {
+    padding: 5px 8px;
+  }
+
+  .plot-iso-land-chat-btn {
     padding: 5px 8px;
   }
 
@@ -10058,6 +10088,167 @@ body.webxr-ar-active::backdrop,
   gap: 6px;
   padding: 7px 12px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+.ar-nearby-land-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(358px, calc(100vw - 24px));
+}
+
+.ar-nearby-land-pill-row .ar-nearby-land-pill {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.ar-nearby-land-chat-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(0, 245, 212, 0.85);
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.28), rgba(6, 26, 36, 0.94));
+  color: #eafffc;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48), 0 0 14px rgba(0, 245, 212, 0.28);
+  transition: transform 0.14s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ar-nearby-land-chat-btn.is-inside {
+  border-color: rgba(0, 245, 212, 0.98);
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.36), rgba(8, 38, 44, 0.96));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.52), 0 0 18px rgba(0, 245, 212, 0.4);
+}
+
+.ar-nearby-land-chat-btn:active {
+  transform: scale(0.95);
+}
+
+/* Live 3D-centered floating AR land name labels + permitted chat buttons */
+.ar-floating-land-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.ar-floating-land-leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.ar-floating-land-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: stretch;
+  max-width: min(260px, calc(100vw - 32px));
+  border-radius: 999px;
+  border: 1.5px solid rgba(0, 245, 212, 0.72);
+  background: rgba(7, 13, 25, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 0 14px rgba(0, 245, 212, 0.2);
+  overflow: hidden;
+  will-change: transform, opacity;
+  transition: opacity 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ar-floating-land-pill.is-inside,
+.ar-floating-land-pill.is-selected {
+  border-color: rgba(255, 209, 102, 0.92);
+  background: rgba(16, 14, 24, 0.92);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.58), 0 0 18px rgba(255, 209, 102, 0.28);
+}
+
+.ar-floating-land-name-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #f4faff;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.ar-floating-land-name-btn:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ar-floating-land-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.ar-floating-land-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ar-floating-land-chat-btn {
+  appearance: none;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 245, 212, 0.22);
+  color: #eafffc;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+
+.ar-floating-land-chat-btn.is-inside-cta {
+  padding: 6px 12px;
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.38), rgba(0, 178, 169, 0.28));
+  color: #ffffff;
+}
+
+.ar-floating-land-chat-btn:hover,
+.ar-floating-land-chat-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.42);
+  outline: none;
+}
+
+.ar-floating-land-chat-btn:active {
+  transform: scale(0.94);
+}
+
+.ar-floating-land-chat-text {
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
 }
 
 .ar-nearby-land-pill {

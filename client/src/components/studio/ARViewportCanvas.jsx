@@ -34,6 +34,7 @@ import {
   createWalkingApproachTracker,
   stepWalkingApproachTracker
 } from '../../utils/arWalkingApproach.js';
+import { projectArLandCenterLabels } from '../../utils/arFloatingLandLabels.js';
 import { tryLockPortraitOrientation } from '../../utils/mobilePortraitLock.js';
 import { startWebXrArSession } from '../../utils/webxrArSession.js';
 import XeroIcon from '../XeroIcon.jsx';
@@ -118,6 +119,8 @@ function ARViewportCanvasInner({
   mappingPausedRef = null,
   backgroundCalibrationActiveRef = null,
   walkingApproachRef = null,
+  floatingLabelRegistryRef = null,
+  allowDockedInsideLabelRef = null,
   mappingRestartRequired = false,
   setSceneScan,
   setUnmappedGrid,
@@ -1207,6 +1210,7 @@ function ARViewportCanvasInner({
       let selectedLandObj = null;
       let selectedLandApproach = null;
       let selectedLandLiveDist = null;
+      let trackedPrismNodes = [];
       const selectedLandId = arSelectedLandIdRef?.current || '';
 
       if (
@@ -1254,6 +1258,7 @@ function ARViewportCanvasInner({
             sculptureNodes.push(sub);
           }
         }
+        trackedPrismNodes = prismNodes;
 
         const nowWallMs = Date.now();
         const liveSpeedMps = Math.max(
@@ -1446,6 +1451,87 @@ function ARViewportCanvasInner({
           hasUnsavedDraft: (voxelsRef.current?.length || 0) > 0,
           updatedAt: nowWallMs
         };
+      }
+
+      // Live 60fps 3D-to-2D center-tracking for floating AR land name + permitted chat pills (zero React re-renders!)
+      const labelReg = floatingLabelRegistryRef?.current;
+      if (labelReg && (labelReg.pills?.size > 0 || labelReg.leaders?.size > 0)) {
+        const vw =
+          host.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0);
+        const vh =
+          host.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 0);
+        const projected =
+          !isPublishIsolatedFrame &&
+          !cameraHiddenRef.current &&
+          nearbyGroupRef.current?.visible !== false &&
+          trackedPrismNodes.length > 0 &&
+          vw > 0 &&
+          vh > 0
+            ? projectArLandCenterLabels({
+                prismNodes: trackedPrismNodes,
+                nearbyGroupMatrixWorld: nearbyGroupRef.current.matrixWorld,
+                camera,
+                viewportWidth: vw,
+                viewportHeight: vh,
+                selectedLandId,
+                allowDockedInside:
+                  allowDockedInsideLabelRef?.current !== undefined
+                    ? Boolean(allowDockedInsideLabelRef.current)
+                    : true
+              })
+            : [];
+        const byId = new Map();
+        for (const item of projected) {
+          byId.set(item.parcelId, item);
+        }
+        for (const [pid, pillEl] of labelReg.pills.entries()) {
+          const item = byId.get(pid);
+          if (item && item.visible) {
+            pillEl.style.transform = `translate3d(${item.pillX}px, ${item.pillY}px, 0) translate(-50%, -50%)`;
+            pillEl.style.opacity = '1';
+            pillEl.style.visibility = 'visible';
+            pillEl.style.pointerEvents = 'auto';
+            pillEl.dataset.trackingMode = item.mode;
+            pillEl.classList.toggle('is-docked-inside', item.mode === 'docked-inside');
+          } else {
+            pillEl.style.opacity = '0';
+            pillEl.style.visibility = 'hidden';
+            pillEl.style.pointerEvents = 'none';
+            pillEl.dataset.trackingMode = 'hidden';
+            pillEl.classList.remove('is-docked-inside');
+          }
+        }
+        for (const [pid, leaderGroup] of labelReg.leaders.entries()) {
+          const item = byId.get(pid);
+          if (item && item.visible && item.showLeader) {
+            leaderGroup.style.display = '';
+            const shadowLine = leaderGroup.children?.[0];
+            const mainLine = leaderGroup.children?.[1];
+            const dot = leaderGroup.children?.[2];
+            const y1 = String(item.pillY + 18);
+            const x1 = String(item.pillX);
+            const x2 = String(item.anchorX);
+            const y2 = String(item.anchorY);
+            if (shadowLine) {
+              shadowLine.setAttribute('x1', x1);
+              shadowLine.setAttribute('y1', y1);
+              shadowLine.setAttribute('x2', x2);
+              shadowLine.setAttribute('y2', y2);
+            }
+            if (mainLine) {
+              mainLine.setAttribute('x1', x1);
+              mainLine.setAttribute('y1', y1);
+              mainLine.setAttribute('x2', x2);
+              mainLine.setAttribute('y2', y2);
+            }
+            if (dot) {
+              dot.setAttribute('cx', x2);
+              dot.setAttribute('cy', y2);
+            }
+          } else {
+            leaderGroup.style.display = 'none';
+          }
+        }
       }
 
       if (now - lastGuidancePush > 90) {
@@ -1782,6 +1868,8 @@ function ARViewportCanvasInner({
     mappingPausedRef,
     backgroundCalibrationActiveRef,
     walkingApproachRef,
+    floatingLabelRegistryRef,
+    allowDockedInsideLabelRef,
     modeRef,
     nearbyGroupRef,
     notifyBlockedByPlacedItem,

@@ -1043,6 +1043,12 @@ export function useARPreview({
         distanceMeters: landDistMeters,
         baseHex,
         centerLocal: new THREE.Vector3(aimX, aimY, aimZ),
+        landCenterLocal: new THREE.Vector3(
+          prism.centerLocal.x,
+          Math.max(prism.baseY + 0.75, (prism.baseY + prism.topY) * 0.45),
+          prism.centerLocal.z
+        ),
+        topCenterLocal: new THREE.Vector3(prism.centerLocal.x, prism.topY, prism.centerLocal.z),
         cornersLocal: [...bPts, ...tPts],
         parcel: land,
         wireMat: wireSegments.material,
