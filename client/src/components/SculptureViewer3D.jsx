@@ -155,6 +155,7 @@ export default function SculptureViewer3D({
   moveRanges = null,
   placementBlocked = false,
   unitSystem = 'imperial',
+  minimalMobileHud = false,
   cornerTopLeftExtra = null,
   cornerTopRight = null,
   cornerBottomLeft = null,
@@ -1879,12 +1880,18 @@ export default function SculptureViewer3D({
     ? 'isometric'
     : 'solo';
 
+  const showGhostSiblingsBar = showLandBounds && (siblingBoxes || []).length > 0;
+  const showBottomLeftControls = !minimalMobileHud && Boolean(cornerBottomLeft);
+
   return (
     <div
-      className={`sculpture-viewer-wrap ${fillHeight ? 'is-fill-height' : ''}`.trim()}
+      className={`sculpture-viewer-wrap ${fillHeight ? 'is-fill-height' : ''} ${
+        minimalMobileHud ? 'is-mobile-clean-hud' : ''
+      }`.trim()}
       data-testid="sculpture-viewer-3d"
       data-camera-mode={resolvedCameraMode}
       data-camera-focus={cameraFocus}
+      data-mobile-clean-hud={minimalMobileHud ? 'true' : 'false'}
       data-target-viewport-area={
         targetViewportAreaFraction ? String(targetViewportAreaFraction) : ''
       }
@@ -1912,8 +1919,8 @@ export default function SculptureViewer3D({
     >
       <div ref={hostRef} style={{ width: '100%', height: '100%' }} />
 
-      {/* Top-Left Corner: Live vertical height, scale/dimensions & fit telemetry */}
-      {(showEditGizmo || isTilted || cornerTopLeftExtra) && (
+      {/* Top-Left Corner: Live vertical height, scale/dimensions & fit telemetry (hidden on mobile for clean 3D view) */}
+      {!minimalMobileHud && (showEditGizmo || isTilted || cornerTopLeftExtra) && (
         <div className="viewer-corner-stack is-top-left" data-testid="sculpture-viewer-corner-tl">
           {(showEditGizmo || isTilted) && (
             <div
@@ -1938,8 +1945,8 @@ export default function SculptureViewer3D({
         </div>
       )}
 
-      {/* Top-Right Corner: Valuable model & NFT stats tucked neatly into corner */}
-      {cornerTopRight && (
+      {/* Top-Right Corner: Valuable model & NFT stats tucked neatly into corner (hidden on mobile for clean 3D view) */}
+      {!minimalMobileHud && cornerTopRight && (
         <div className="viewer-corner-stack is-top-right" data-testid="sculpture-viewer-corner-tr">
           {cornerTopRight}
         </div>
@@ -1964,10 +1971,10 @@ export default function SculptureViewer3D({
         </div>
       )}
 
-      {/* Bottom-Left Corner: Scene Ghost Siblings + Camera Focus / Bounds / Gizmo controls */}
-      {(cornerBottomLeft || (showLandBounds && (siblingBoxes || []).length > 0)) && (
+      {/* Bottom-Left Corner: Scene Ghost Siblings + Camera Focus / Bounds / Gizmo controls (only ghost icons on mobile) */}
+      {(showBottomLeftControls || showGhostSiblingsBar) && (
         <div className="viewer-corner-stack is-bottom-left" data-testid="sculpture-viewer-corner-bl">
-          {showLandBounds && (siblingBoxes || []).length > 0 && (
+          {showGhostSiblingsBar && (
             <div
               className="viewer-ghost-siblings-bar"
               data-testid="viewer-ghost-siblings-bar"
@@ -2022,16 +2029,16 @@ export default function SculptureViewer3D({
               })}
             </div>
           )}
-          {cornerBottomLeft}
+          {showBottomLeftControls && cornerBottomLeft}
         </div>
       )}
 
-      {/* Bottom-Right Corner: Live 3D gizmo status / ghost hover prompt / drag legend */}
-      {(showEditGizmo || hoveredSibling) && (
+      {/* Bottom-Right Corner: Live 3D gizmo status / ghost hover prompt / drag legend (hidden on mobile) */}
+      {!minimalMobileHud && (showEditGizmo || hoveredSibling) && (
         <div
           className={`sculpture-gizmo-hud-chip ${
             gizmoStatusText || hoveredSibling ? 'is-dragging' : ''
-          } ${cornerBottomLeft || (showLandBounds && (siblingBoxes || []).length > 0) ? 'is-corner-br' : ''}`.trim()}
+          } ${showBottomLeftControls || showGhostSiblingsBar ? 'is-corner-br' : ''}`.trim()}
           data-testid="sculpture-gizmo-hud"
         >
           {gizmoStatusText

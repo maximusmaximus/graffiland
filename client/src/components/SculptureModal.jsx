@@ -58,6 +58,7 @@ import {
   useMeasurementUnits
 } from '../utils/measurementUnits.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import { isMobileDevice } from '../utils/device.js';
 import { GHOST_SELECT_VIEWPORT_AREA_FRACTION } from '../utils/isometricCameraFraming.js';
 import {
   applySculptureRedo,
@@ -138,6 +139,7 @@ export default function SculptureModal({
   onRejectPending = null,
   pendingApprovalBusy = false,
   pendingApprovalError = null,
+  isMobile = false,
   onClose
 }) {
   const [sculpture, setSculpture] = useState(initialSculpture);
@@ -147,6 +149,15 @@ export default function SculptureModal({
   const [previewViewMode, setPreviewViewMode] = useState('isometric'); // 'isometric' | 'land'
   const [previewSpin, setPreviewSpin] = useState(false);
   const [previewResetTick, setPreviewResetTick] = useState(0);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const scFallbackCoords =
     Number.isFinite(Number(sculpture?.lat)) && Number.isFinite(Number(sculpture?.lng))
       ? { lat: Number(sculpture.lat), lng: Number(sculpture.lng) }
@@ -1558,7 +1569,8 @@ export default function SculptureModal({
 
   const siblingCount = Math.max(0, placementItems.length - 1);
   const currentSavedScale = extractSculptureScale(sculpture);
-  const isCompactViewport = typeof window !== 'undefined' && window.innerWidth <= 640;
+  const isCompactViewport = viewportWidth <= 640;
+  const isMobileViewer = Boolean(isMobile || viewportWidth <= 768 || isMobileDevice());
 
   const updateEditScale = (nextScale, { label = 'Scale', coalesceKey = '' } = {}) => {
     const val = Number(nextScale);
@@ -1895,6 +1907,7 @@ export default function SculptureModal({
               moveRanges={moveRanges}
               placementBlocked={Boolean(!isPendingPreview && canModifySculpture && livePlacement && !livePlacement.ok)}
               unitSystem={unitSystem}
+              minimalMobileHud={!isPendingPreview && isMobileViewer}
               cornerTopLeftExtra={
                 !isPendingPreview ? (
                   <div className="viewer-corner-subrow">

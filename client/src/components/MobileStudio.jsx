@@ -3409,6 +3409,7 @@ export default function MobileStudio({
           sculpture={ar.mapSelectedSculpture}
           user={user}
           config={config}
+          isMobile
           userLocation={pol.location}
           allParcels={ar.mapParcels}
           allSculptures={ar.mapSculptures}

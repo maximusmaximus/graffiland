@@ -211,6 +211,47 @@ describe(
       seededSculptureId = pubRes?.sculpture?.id || '';
       seededParcelId = pubRes?.sculpture?.parcelId || '';
 
+      // Seed a second sibling sculpture on the same land so SculptureModal renders ghost icons
+      if (seededParcelId) {
+        await fetch(`${baseUrl}/api/sculptures/publish`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+            'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile'
+          },
+          body: JSON.stringify({
+            title: 'Sibling Ghost Buddy',
+            description: 'Second seeded sculpture on the same parcel to test ghost icon bar.',
+            termsAccepted: true,
+            parcelId: seededParcelId,
+            location: { lat: 37.77492, lng: -122.41938, altitude: 18, accuracy: 5 },
+            proofOfLocation: {
+              cameraFrames: 6,
+              gpsSamples: [
+                { lat: 37.77492, lng: -122.41938, t: Date.now() - 3000 },
+                { lat: 37.77493, lng: -122.41939, t: Date.now() - 500 }
+              ],
+              frameHashes: ['g1', 'g2', 'g3', 'g4'],
+              gyroSamples: [
+                { alpha: 2, beta: 3, gamma: 4 },
+                { alpha: 12, beta: 6, gamma: 3 }
+              ],
+              flowCorrelation: 0.85,
+              skyPalette: ['#ffd166'],
+              visualDHash: '0101010101010101',
+              frameCount: 6,
+              flowScore: 0.85
+            },
+            voxels: [
+              { x: 0, y: 0, z: 0, color: '#ffd166', material: 'neon' },
+              { x: 0, y: 0.05, z: 0, color: '#ff3e7f', material: 'matte' },
+              { x: 0.05, y: 0, z: 0, color: '#00f5d4', material: 'glass' }
+            ]
+          })
+        });
+      }
+
       browser = await chromium.launch({
         executablePath: CHROME_PATH,
         headless: true,
@@ -444,14 +485,65 @@ describe(
           await auditViewportContainment(page, `${vp.label}: LandArchiveModal`);
           await auditAllInfoTipsInScope(page, '.modal-card', `${vp.label}: LandArchiveModal`);
 
-          // 4) Open seeded SculptureModal (?sculpture=...) and audit containment + InfoTips
+          // 4) Open seeded SculptureModal (?sculpture=...) and audit containment + InfoTips + Mobile clean 3D HUD
           if (seededSculptureId) {
             await page.goto(`${baseUrl}/?sculpture=${encodeURIComponent(seededSculptureId)}`, {
               waitUntil: 'domcontentloaded'
             });
-            await page.locator('.modal-card').first().waitFor({ timeout: 12000 });
+            await page.locator('[data-testid="sculpture-modal"]').waitFor({ timeout: 12000 });
+            await page.locator('[data-testid="viewer-ghost-siblings-bar"]').waitFor({ timeout: 10000 });
             await auditViewportContainment(page, `${vp.label}: SculptureModal`);
             await auditAllInfoTipsInScope(page, '.modal-card', `${vp.label}: SculptureModal`);
+
+            const isMobileWidth = vp.width <= 768;
+            if (isMobileWidth) {
+              assert.equal(
+                await page.locator('[data-testid="sculpture-viewer-corner-tl"]').isVisible().catch(() => false),
+                false,
+                `${vp.label}: top-left icons/badges should be hidden in mobile model details 3D view`
+              );
+              assert.equal(
+                await page.locator('[data-testid="sculpture-viewer-corner-tr"]').isVisible().catch(() => false),
+                false,
+                `${vp.label}: top-right icons/badges should be hidden in mobile model details 3D view`
+              );
+              assert.equal(
+                await page.locator('[data-testid="sculpture-camera-controls"]').isVisible().catch(() => false),
+                false,
+                `${vp.label}: camera/bounds/gizmo buttons should be hidden in mobile model details 3D view`
+              );
+              assert.equal(
+                await page.locator('[data-testid="sculpture-gizmo-hud"]').isVisible().catch(() => false),
+                false,
+                `${vp.label}: gizmo HUD legend should be hidden in mobile model details 3D view`
+              );
+              assert.equal(
+                await page.locator('[data-testid="viewer-ghost-siblings-bar"]').isVisible(),
+                true,
+                `${vp.label}: ghost icons bar must stay visible in mobile model details 3D view`
+              );
+            } else {
+              assert.equal(
+                await page.locator('[data-testid="sculpture-viewer-corner-tl"]').isVisible(),
+                true,
+                `${vp.label}: desktop model details should keep top-left telemetry`
+              );
+              assert.equal(
+                await page.locator('[data-testid="sculpture-viewer-corner-tr"]').isVisible(),
+                true,
+                `${vp.label}: desktop model details should keep top-right stats`
+              );
+              assert.equal(
+                await page.locator('[data-testid="sculpture-camera-controls"]').isVisible(),
+                true,
+                `${vp.label}: desktop model details should keep camera buttons`
+              );
+              assert.equal(
+                await page.locator('[data-testid="viewer-ghost-siblings-bar"]').isVisible(),
+                true,
+                `${vp.label}: desktop model details should keep ghost icons bar`
+              );
+            }
           }
 
           // 5) Open seeded Plot / Land Visit (?p=...) and audit containment + InfoTips
