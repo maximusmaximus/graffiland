@@ -179,8 +179,8 @@ describe('Proof of Location server-side evidence', () => {
         title: 'SF Real Mobile Piece',
         description: 'Published in person in San Francisco after remote Tokyo land edit.',
         termsAccepted: true,
-        location: { lat: 37.7749, lng: -122.4194, accuracy: 5 },
-        proofOfLocation: evidenceAt(37.7749, -122.4194),
+        location: { lat: 37.779, lng: -122.415, accuracy: 5 },
+        proofOfLocation: evidenceAt(37.779, -122.415),
         deviceProfile: { isMobile: true },
         voxels: [{ x: 0, y: 0, z: 0, color: '#ff3e7f', material: 'neon' }]
       })

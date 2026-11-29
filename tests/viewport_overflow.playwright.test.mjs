@@ -225,6 +225,7 @@ describe(
             description: 'Second seeded sculpture on the same parcel to test ghost icon bar.',
             termsAccepted: true,
             parcelId: seededParcelId,
+            autoFit: true,
             location: { lat: 37.77492, lng: -122.41938, altitude: 18, accuracy: 5 },
             proofOfLocation: {
               cameraFrames: 6,

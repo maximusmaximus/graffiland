@@ -4,6 +4,11 @@ import {
   parseParcelParamFromLocation,
   resolveLandDisplayName
 } from '../../../shared/landVolume.mjs';
+import {
+  buildPlacementItemFromSculpture,
+  findAutoFitPlacementInParcel,
+  scaleVoxelsUniformly
+} from '../../../shared/sculpturePlacement.mjs';
 import { parseProfileParamFromLocation } from '../../../shared/profileRules.mjs';
 import { api, resolveApiUrl } from '../utils/api.js';
 import {
@@ -228,7 +233,9 @@ export default function MobileStudio({
   const isPublishingRef = useRef(false);
   isPublishingRef.current = publishing;
   const [publishError, setPublishError] = useState('');
+  const [publishFitIssue, setPublishFitIssue] = useState(null);
   const [publishPreviewUrl, setPublishPreviewUrl] = useState('');
+  const parcelSculpturesRef = useRef([]);
   const [mintReceipt, setMintReceipt] = useState(null);
   const [activeQuest, setActiveQuest] = useState(null);
   const [selectedPlinthSlot, setSelectedPlinthSlot] = useState(null);
@@ -464,6 +471,15 @@ export default function MobileStudio({
   const handlePlaceMobileCatalogItem = useCallback(
     async (item) => {
       if (!item) return;
+      // Strict separation: 3D models and drawn artwork cannot be combined into a single work
+      if (brush.voxelsRef?.current && brush.voxelsRef.current.length > 0) {
+        const separateMsg =
+          '3D models and drawn art cannot be combined — they must be separate works. Publish, save, or clear your current drawing before placing a 3D model.';
+        setCatalogPlaceError(separateMsg);
+        showTemporaryHint(separateMsg, 6000);
+        notifySettingsSaved(separateMsg, { tone: 'warning', durationMs: 5500 });
+        return;
+      }
       const liveGate = mobileModelPlacementGateRef.current;
       if (liveGate && !liveGate.canPlace) {
         if (liveGate.actionType === 'expand_calibration') {
@@ -560,9 +576,55 @@ export default function MobileStudio({
           return;
         }
 
-        // Normalize initial AR placement scale to comfortable ~0.75m size in front of user
+        // Normalize initial AR placement scale to comfortable ~0.75m size in front of user,
+        // and auto-fit to the current land's open non-intersecting space so placing a 3D model
+        // NEVER exceeds land bounds or affects any other models or artwork!
         const maxDim = Math.max(0.1, baseSize.width || 1, baseSize.height || 1, baseSize.depth || 1);
-        const initialScale = Number(Math.max(0.15, Math.min(2.0, 0.75 / maxDim)).toFixed(3));
+        let initialScale = Number(Math.max(0.15, Math.min(2.0, 0.75 / maxDim)).toFixed(3));
+        let parcelFitSummary = '';
+        const insideLand = activeInsideLandRef.current;
+        if (insideLand?.volume) {
+          const excludeId = String(editingSculptureIdRef.current || '');
+          const landExistingItems = (parcelSculpturesRef.current || [])
+            .filter((sc) => sc && String(sc.id || '') !== excludeId)
+            .map((sc) => buildPlacementItemFromSculpture(sc, insideLand.volume));
+          const loc = pol.locationRef?.current || pol.location;
+          const candidateForParcel = buildPlacementItemFromSculpture(
+            {
+              id: '__catalog_spawn__',
+              title: item.title || '3D Model',
+              lat: Number(loc?.lat ?? insideLand.volume.centerLat),
+              lng: Number(loc?.lng ?? insideLand.volume.centerLng),
+              modelType: 'custom-3d',
+              customModel: { format: item.modelFormat || 'glb', scale: initialScale },
+              meshStats: { bbox: baseSize },
+              anchorOffset: { dx: 0, dy: 0, dz: 0, yaw: 0, scale: initialScale }
+            },
+            insideLand.volume,
+            baseSize
+          );
+          const parcelFit = findAutoFitPlacementInParcel({
+            parcelVolume: insideLand.volume,
+            candidate: candidateForParcel,
+            existingItems: landExistingItems,
+            maxScaleCap: initialScale,
+            allowScaleDown: true,
+            landName: currentLandName
+          });
+          if (!parcelFit.ok) {
+            const fullMsg =
+              parcelFit.message ||
+              `No open space left inside "${currentLandName || 'this land'}" for "${item.title}" without intersecting existing artwork.`;
+            setCatalogPlaceError(fullMsg);
+            showTemporaryHint(fullMsg, 6000);
+            notifySettingsSaved(fullMsg, { tone: 'warning', durationMs: 5500 });
+            return;
+          }
+          if (parcelFit.scaled && parcelFit.scale < initialScale) {
+            initialScale = Number(parcelFit.scale.toFixed(3));
+            parcelFitSummary = ` (auto-sized to ${initialScale}× to fit cleanly)`;
+          }
+        }
 
         // Never spawn a newly placed 3D sculpture inside an existing sculpture in the scene
         const existingColliders = collectPlacedItemColliders(nearbyGroupRef.current, {
@@ -617,7 +679,7 @@ export default function MobileStudio({
         // preview, 2-finger rotate/scale/position in 3D, then tap ✅ Draw or 🚀 Publish!
         const shiftNote = nonColliding.shifted
           ? ` (placed beside "${nonColliding.avoidedTitle}" to avoid overlap)`
-          : '';
+          : parcelFitSummary;
         brush.enterTransformMode({
           pivotOverride: targetPos,
           hintOverride: `Previewing "${item.title}"${shiftNote} — 2-finger rotate, pinch & depth-move, or 1-finger drag to position!`
@@ -1319,6 +1381,24 @@ export default function MobileStudio({
   }, [ar.immediateCameraLands, ar.primaryCameraLand, preferredDrawLandId]);
   activeInsideLandRef.current = activeInsideLand;
 
+  const activeInsideLandSculptures = useMemo(() => {
+    if (!activeInsideLand?.parcelId) return [];
+    const pid = activeInsideLand.parcelId;
+    const seen = new Set();
+    const out = [];
+    for (const src of [ar.nearbySculptures, ar.mapSculptures, activeInsideLand.sculptures]) {
+      for (const sc of src || []) {
+        if (!sc?.id || seen.has(sc.id)) continue;
+        if (sc.parcelId === pid && !sc.hidden) {
+          seen.add(sc.id);
+          out.push(sc);
+        }
+      }
+    }
+    return out;
+  }, [activeInsideLand, ar.nearbySculptures, ar.mapSculptures]);
+  parcelSculpturesRef.current = activeInsideLandSculptures;
+
   const mobileModelPlacementGate = useMemo(
     () =>
       evaluateMobileModelPlacementGate({
@@ -1332,6 +1412,7 @@ export default function MobileStudio({
         originBlocked: Boolean(brush.originStatus?.originBlocked),
         originReason: brush.originStatus?.reason || '',
         targetLand: activeInsideLand,
+        hasDrawnVoxels: brush.voxels.length > 0,
         unitSystem
       }),
     [
@@ -1345,6 +1426,7 @@ export default function MobileStudio({
       brush.originStatus?.originBlocked,
       brush.originStatus?.reason,
       activeInsideLand,
+      brush.voxels.length,
       unitSystem
     ]
   );
@@ -1410,6 +1492,7 @@ export default function MobileStudio({
       originReason: brush.originStatus?.reason || '',
       targetLand: land,
       requireInsideTargetLand: true,
+      hasDrawnVoxels: brush.voxels.length > 0,
       unitSystem
     });
     if (!gate.canPlace) {
@@ -1428,6 +1511,12 @@ export default function MobileStudio({
       setCatalogPlaceError('');
       setCatalogSearchOpen(false);
       if (!gate) return;
+      if (gate.actionType === 'clear_drawing') {
+        brush.clearCanvas?.();
+        showTemporaryHint('Drawing cleared — you can now place a 3D model!');
+        setCatalogSearchOpen(true);
+        return;
+      }
       if (gate.message) {
         showTemporaryHint(gate.message, 6000);
       }
@@ -1442,7 +1531,7 @@ export default function MobileStudio({
         lands.setLandManageOpen(true);
       }
     },
-    [lands, pol, showTemporaryHint]
+    [brush, lands, pol, showTemporaryHint]
   );
 
   const liveLandChats = useMemo(() => {
@@ -1511,6 +1600,7 @@ export default function MobileStudio({
         return;
       }
       setPublishError('');
+      setPublishFitIssue(null);
       setMintReceipt(null);
       if (nearbyGroupRef.current) {
         nearbyGroupRef.current.visible = false;
@@ -1576,6 +1666,7 @@ export default function MobileStudio({
   const resetFormAfterPublish = useCallback(
     (resultPayload) => {
       drafts.markDraftPublished(drafts.activeDraftIdRef.current);
+      setPublishFitIssue(null);
       setMintReceipt(resultPayload);
       brush.setVoxels([]);
       clearPlacedCatalogItem();
@@ -1946,8 +2037,7 @@ export default function MobileStudio({
     [restartSceneMapping, showTemporaryHint]
   );
 
-  const handlePublishSubmit = async (e) => {
-    e.preventDefault();
+  const executePublishFlow = async ({ autoFit = false } = {}) => {
     if (!user) {
       pendingPublishAfterLoginRef.current = { skipVoxelCheck: true };
       setPendingPublishAfterLogin(true);
@@ -1956,6 +2046,7 @@ export default function MobileStudio({
     }
     setPublishing(true);
     setPublishError('');
+    setPublishFitIssue(null);
     try {
       const location = pol.location;
       if (!location) {
@@ -1966,9 +2057,14 @@ export default function MobileStudio({
           `"${activeInsideLand.displayName || 'This land'}" is frozen by its owner — new art cannot be added here.`
         );
       }
+      const placedCat = placedCatalogItemRef.current;
+      if (placedCat && brush.voxels.length > 0) {
+        throw new Error(
+          '3D models and drawn art cannot be combined — they must be published as separate works. Remove the 3D model or clear the drawing first.'
+        );
+      }
       const previewDataUrl = captureSculptureSnapshot({ autoFrame: true });
-      const placedCatForPreview = placedCatalogItemRef.current;
-      const effectivePublishPreview = previewDataUrl || placedCatForPreview?.previewImageUrl || '';
+      const effectivePublishPreview = previewDataUrl || placedCat?.previewImageUrl || '';
       if (effectivePublishPreview) {
         setPublishPreviewUrl(effectivePublishPreview);
       }
@@ -1989,12 +2085,13 @@ export default function MobileStudio({
           ? Math.min(3.0, Math.max(0.5, Number(brush.reachRef?.current || 1.8)))
           : 0;
       const headingRad = trueHeadingDeg !== null ? THREE.MathUtils.degToRad(trueHeadingDeg) : 0;
-      const placedCat = placedCatalogItemRef.current;
-      // Enforce non-overlapping sculpture placement right before publish as well
+
+      // Enforce non-overlapping sculpture placement right before publish — if blocked and not
+      // auto-fitting yet, offer the user a one-tap "Auto-Fit & Move to Open Spot" option!
       const publishColliders = collectPlacedItemColliders(nearbyGroupRef.current, {
         excludeSculptureId: editingSculptureIdRef.current || ''
       });
-      if (publishColliders.length > 0 && (placedCat || brush.voxels.length > 0)) {
+      if (!autoFit && publishColliders.length > 0 && (placedCat || brush.voxels.length > 0)) {
         const finalBox = computeCandidateDraftWorldBox({
           draftGroup: draftGroupRef.current,
           placedCatalogItem: placedCat,
@@ -2008,9 +2105,18 @@ export default function MobileStudio({
           marginMeters: 0.04
         });
         if (pubCol.blocked) {
-          throw new Error(
-            `Cannot place inside "${pubCol.blockedBy?.title || 'existing art'}" — move your sculpture to an open spot before publishing.`
-          );
+          const blockedTitle = pubCol.blockedBy?.title || 'existing art';
+          const blockMsg = `Cannot place inside "${blockedTitle}" — auto-fit & move your piece to an open spot inside this land, or reposition it manually.`;
+          setPublishError(blockMsg);
+          setPublishFitIssue({
+            code: 'intersects_existing_item',
+            message: blockMsg,
+            canAutoFit: true,
+            autoFitPlacement: {
+              summary: `Move to a clear open spot away from "${blockedTitle}" inside this land without affecting existing art.`
+            }
+          });
+          return;
         }
       }
       const placedCatYawRad = THREE.MathUtils.degToRad(Number(placedCat?.rotYDeg || 0));
@@ -2048,7 +2154,7 @@ export default function MobileStudio({
         title,
         description,
         termsAccepted,
-        voxels: brush.voxels,
+        voxels: placedCat ? [] : brush.voxels,
         ...(placedCat
           ? {
               catalogItemId: placedCat.id,
@@ -2059,6 +2165,7 @@ export default function MobileStudio({
             }
           : {}),
         anchorOffset,
+        autoFit: Boolean(autoFit),
         previewDataUrl,
         targetParcelId: activeInsideLand?.parcelId || '',
         questId: activeQuest?.id || '',
@@ -2143,9 +2250,115 @@ export default function MobileStudio({
         })
         .catch(() => {});
     } catch (err) {
-      setPublishError(describeApiErrorForMobile(err));
+      const msg = describeApiErrorForMobile(err);
+      setPublishError(msg);
+      if (err?.status === 409 && err?.data?.canAutoFit) {
+        setPublishFitIssue({
+          code: err.data.code || 'placement_conflict',
+          message: err.data.error || msg,
+          canAutoFit: true,
+          autoFitPlacement: err.data.autoFitPlacement || null,
+          maxSafeScale: err.data.maxSafeScale ?? null
+        });
+      } else {
+        setPublishFitIssue(null);
+      }
     } finally {
       setPublishing(false);
+    }
+  };
+
+  const handlePublishSubmit = async (e) => {
+    e?.preventDefault?.();
+    await executePublishFlow({ autoFit: false });
+  };
+
+  const handleAutoFitAndMoveForPublish = async ({ submitAfter = true } = {}) => {
+    const placedCat = placedCatalogItemRef.current;
+    const plan = publishFitIssue?.autoFitPlacement || null;
+    const colliders = collectPlacedItemColliders(nearbyGroupRef.current, {
+      excludeSculptureId: editingSculptureIdRef.current || ''
+    });
+
+    if (placedCat) {
+      const tr = brush.artTransformRef.current;
+      const curScale = Number(((placedCat.scale || 1) * (tr.scale || 1)).toFixed(3));
+      const nextScale =
+        plan?.scaled && Number(plan.scale) >= 0.001 ? Number(plan.scale) : curScale;
+      const curPos = {
+        x: Number((Number(placedCat.pos?.x || 0) + Number(tr.offsetX || 0)).toFixed(3)),
+        y: Number((Number(placedCat.pos?.y || 0) + Number(tr.offsetY || 0)).toFixed(3)),
+        z: Number((Number(placedCat.pos?.z || 0) + Number(tr.offsetZ || 0)).toFixed(3))
+      };
+      const nonCol = findNonCollidingPlacementPosition({
+        initialPos: curPos,
+        baseSize: placedCat.baseSize || { width: 1, height: 1, depth: 1 },
+        scale: nextScale,
+        colliders,
+        cameraPosition: cameraRef.current?.position || null
+      });
+      const updated = {
+        ...placedCat,
+        scale: Number(nextScale.toFixed(3)),
+        pos: nonCol.pos
+      };
+      placedCatalogItemRef.current = updated;
+      setPlacedCatalogItem(updated);
+      syncPlacedCatalogMesh(updated);
+      brush.resetArtTransformState();
+    } else if (brush.voxelsRef?.current?.length > 0) {
+      let nextVoxels = brush.voxelsRef.current;
+      if (plan?.scaled && Number(plan.scale) >= 0.001 && Number(plan.scale) < 0.999) {
+        nextVoxels = scaleVoxelsUniformly(nextVoxels, Number(plan.scale));
+        brush.setVoxels(nextVoxels);
+      }
+      if (colliders.length > 0) {
+        const tr = brush.artTransformRef.current;
+        const box = computeCandidateDraftWorldBox({
+          draftGroup: draftGroupRef.current,
+          placedCatalogItem: null,
+          voxels: nextVoxels,
+          pivot: brush.transformPivot,
+          artTransform: brush.mode === 'transform' ? tr : null
+        });
+        if (box && !box.isEmpty()) {
+          const size = new THREE.Vector3();
+          const center = new THREE.Vector3();
+          box.getSize(size);
+          box.getCenter(center);
+          const nonCol = findNonCollidingPlacementPosition({
+            initialPos: { x: center.x, y: box.min.y, z: center.z },
+            baseSize: {
+              width: Math.max(0.15, size.x),
+              height: Math.max(0.15, size.y),
+              depth: Math.max(0.15, size.z)
+            },
+            scale: 1,
+            colliders,
+            cameraPosition: cameraRef.current?.position || null
+          });
+          if (nonCol.shifted) {
+            const dxShift = Number((nonCol.pos.x - center.x).toFixed(3));
+            const dyShift = Number((nonCol.pos.y - box.min.y).toFixed(3));
+            const dzShift = Number((nonCol.pos.z - center.z).toFixed(3));
+            brush.setArtTransform((prev) => ({
+              ...prev,
+              offsetX: Number((Number(prev.offsetX || 0) + dxShift).toFixed(3)),
+              offsetY: Number((Number(prev.offsetY || 0) + dyShift).toFixed(3)),
+              offsetZ: Number((Number(prev.offsetZ || 0) + dzShift).toFixed(3))
+            }));
+          }
+        }
+      }
+    }
+
+    setPublishError('');
+    setPublishFitIssue(null);
+
+    if (submitAfter) {
+      await executePublishFlow({ autoFit: true });
+    } else {
+      showTemporaryHint('✨ Moved to an open spot inside the land without affecting existing art!');
     }
   };
 
@@ -2181,13 +2394,18 @@ export default function MobileStudio({
       const polSnap = pol.polRef.current.getSnapshot();
       const refinedAnchor = pol.polRef.current.getRefinedLocation(location) || location;
       const placedCat = placedCatalogItemRef.current;
+      if (placedCat && brush.voxels.length > 0) {
+        throw new Error(
+          '3D models and drawn art cannot be combined — they must be published as separate works.'
+        );
+      }
       const tr = brush.artTransformRef.current;
       const out = await api.createPublishSignatureRequest({
         pairingCode: activePairingCode,
         title,
         description,
         termsAccepted,
-        voxels: brush.voxels,
+        voxels: placedCat ? [] : brush.voxels,
         ...(placedCat
           ? {
               catalogItemId: placedCat.id,
@@ -2792,6 +3010,7 @@ export default function MobileStudio({
             voxelsLength={brush.voxels.length}
             placedCatalogItem={placedCatalogItem}
             transformCollision={brush.transformCollision}
+            onAutoFitPlacement={() => handleAutoFitAndMoveForPublish({ submitAfter: false })}
             onRemoveCatalogItem={() => {
               clearPlacedCatalogItem();
               if (brush.voxels.length === 0) {
@@ -3141,7 +3360,12 @@ export default function MobileStudio({
           setTermsAccepted={setTermsAccepted}
           publishing={publishing}
           publishError={publishError}
-          setPublishError={setPublishError}
+          setPublishError={(v) => {
+            setPublishError(v);
+            if (!v) setPublishFitIssue(null);
+          }}
+          publishFitIssue={publishFitIssue}
+          onAutoFitAndMove={handleAutoFitAndMoveForPublish}
           mintReceipt={mintReceipt}
           mcpPairingsState={pairing.mcpPairingsState}
           agentPublishPrompt={pairing.agentPublishPrompt}

@@ -450,9 +450,11 @@ export default function AddLandItemModal({
         itemTitle: itemTitle.trim(),
         landName: landDisplayName
       });
-      if (err?.data?.maxSafeScale !== undefined) {
+      if (err?.data?.maxSafeScale !== undefined || err?.data?.canAutoFit) {
         setServerFitHint({
           maxSafeScale: Number(err.data.maxSafeScale || 0),
+          canAutoFit: Boolean(err.data.canAutoFit),
+          autoFitPlacement: err.data.autoFitPlacement || null,
           message: formattedErr
         });
       }
@@ -498,7 +500,17 @@ export default function AddLandItemModal({
         })
         .catch(() => null);
 
-      if (
+      let finalOffset = { ...offsetObj };
+      if (validated?.landFit?.autoFitPlacement?.ok) {
+        const af = validated.landFit.autoFitPlacement;
+        chosenScale = Math.min(chosenScale, Number(af.scale || chosenScale));
+        finalOffset = {
+          ...offsetObj,
+          dx: Number(af.dx ?? offsetObj.dx),
+          dy: Number(af.dy ?? offsetObj.dy),
+          dz: Number(af.dz ?? offsetObj.dz)
+        };
+      } else if (
         validated?.landFit &&
         !validated.landFit.fits &&
         Number(validated.landFit.maxSafeScale) >= 0.001
@@ -519,7 +531,8 @@ export default function AddLandItemModal({
         modelFormat: item.modelFormat || 'glb',
         modelUrl: item.modelUrl,
         modelScale: chosenScale,
-        anchorOffset: offsetObj
+        anchorOffset: finalOffset,
+        autoFit: true
       });
 
       setStatusIsError(false);
@@ -538,9 +551,11 @@ export default function AddLandItemModal({
         itemTitle: item.title,
         landName: landDisplay
       });
-      if (err?.data?.maxSafeScale !== undefined) {
+      if (err?.data?.maxSafeScale !== undefined || err?.data?.canAutoFit) {
         setServerFitHint({
           maxSafeScale: Number(err.data.maxSafeScale || 0),
+          canAutoFit: Boolean(err.data.canAutoFit),
+          autoFitPlacement: err.data.autoFitPlacement || null,
           message: formattedErr
         });
       }
@@ -1086,18 +1101,27 @@ export default function AddLandItemModal({
                           validationState.data.stats.bbox.depth
                         ).toFixed(2)}×${Number(validationState.data.stats.bbox.height).toFixed(2)}m`
                       : ''}{' '}
-                    {liveLandFit && !liveLandFit.fits ? '— Exceeds land bounds at current scale' : '— Ready to upload!'}
+                    {liveLandFit && (!liveLandFit.fits || liveLandFit.strictFits === false)
+                      ? '— Needs auto-fit to stay inside land & clear existing art'
+                      : '— Ready to upload!'}
                   </div>
                 )}
-                {((liveLandFit && !liveLandFit.fits) || serverFitHint) && (() => {
+                {((liveLandFit && (!liveLandFit.fits || liveLandFit.strictFits === false)) || serverFitHint) && (() => {
+                  const needsFit = Boolean(liveLandFit && (!liveLandFit.fits || liveLandFit.strictFits === false));
                   const fitMsg =
-                    (liveLandFit && !liveLandFit.fits ? liveLandFit.message : '') ||
+                    (needsFit ? liveLandFit.message : '') ||
                     serverFitHint?.message ||
-                    'Model exceeds this land boundary at current scale.';
-                  const fitMaxScale =
-                    liveLandFit && !liveLandFit.fits
-                      ? Number(liveLandFit.maxSafeScale || 0)
-                      : Number(serverFitHint?.maxSafeScale || 0);
+                    'Model does not fit at its current size or position.';
+                  const autoFitPlan =
+                    (needsFit ? liveLandFit.autoFitPlacement : null) ||
+                    serverFitHint?.autoFitPlacement ||
+                    null;
+                  const fitMaxScale = autoFitPlan?.ok
+                    ? Number(autoFitPlan.scale || 0)
+                    : needsFit
+                    ? Number(liveLandFit.nonAffectingMaxSafeScale ?? liveLandFit.maxSafeScale ?? 0)
+                    : Number(serverFitHint?.maxSafeScale || 0);
+                  const canApplyFit = Boolean(autoFitPlan?.ok || fitMaxScale >= 0.001);
                   return (
                     <div
                       className="status-banner status-banner-error"
@@ -1106,19 +1130,28 @@ export default function AddLandItemModal({
                       style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}
                     >
                       <span>⚠️ {fitMsg}</span>
-                      {fitMaxScale >= 0.001 && (
+                      {canApplyFit && (
                         <button
                           type="button"
                           className="btn btn-xs btn-primary"
                           data-testid="fit-model-to-land-btn"
                           onClick={() => {
-                            setModelScale(fitMaxScale);
+                            if (fitMaxScale >= 0.001) {
+                              setModelScale(fitMaxScale);
+                            }
+                            if (autoFitPlan?.ok) {
+                              setDx(Number(autoFitPlan.dx || 0));
+                              setDy(Number(autoFitPlan.dy || 0));
+                              setDz(Number(autoFitPlan.dz || 0));
+                            }
                             setServerFitHint(null);
                             setStatusMsg('');
                             setStatusIsError(false);
                           }}
                         >
-                          📐 Fit to Land ({fitMaxScale}×)
+                          {autoFitPlan?.moved
+                            ? `✨ Fit to Land & Move (${fitMaxScale}×)`
+                            : `📐 Fit to Land (${fitMaxScale}×)`}
                         </button>
                       )}
                     </div>

@@ -223,7 +223,8 @@ import {
   updateLandSettings,
   updateSculptureOgPreview,
   upsertAnchorAndRevision,
-  upsertSculptureModelRow
+  upsertSculptureModelRow,
+  validateOrAutoFitMobilePublishOnLand
 } from '../shared/mcpService.mjs';
 import {
   b64ToModelBytes,
@@ -2869,7 +2870,7 @@ export function createAppServer(serverOptions = {}) {
       // Horizontally center newly drawn voxel clouds on their own local origin (0, 0)
       // and shift (lat, lng) by the centroid offset so the art ALWAYS fits dead-center inside its land.
       const centeredVoxelCloud = centerVoxelsHorizontally(validation.cleanVoxels);
-      const publishedVoxels = centeredVoxelCloud.voxels;
+      let publishedVoxels = centeredVoxelCloud.voxels;
       const shiftedGeo =
         centeredVoxelCloud.shiftX !== 0 || centeredVoxelCloud.shiftZ !== 0
           ? offsetLatLngByLocalXZ(
@@ -2879,8 +2880,8 @@ export function createAppServer(serverOptions = {}) {
               centeredVoxelCloud.shiftZ
             )
           : { lat: locationBundle.lat, lng: locationBundle.lng };
-      const publishedLat = Number.isFinite(shiftedGeo.lat) ? shiftedGeo.lat : locationBundle.lat;
-      const publishedLng = Number.isFinite(shiftedGeo.lng) ? shiftedGeo.lng : locationBundle.lng;
+      let publishedLat = Number.isFinite(shiftedGeo.lat) ? shiftedGeo.lat : locationBundle.lat;
+      let publishedLng = Number.isFinite(shiftedGeo.lng) ? shiftedGeo.lng : locationBundle.lng;
 
       const provisionalFittedVol = buildObjectFittedLandVolume({
         parcelId: locationBundle.parcelId,
@@ -2927,6 +2928,45 @@ export function createAppServer(serverOptions = {}) {
         return res.status(403).json({
           error: `Virtual Land "${frozenLabel}" is frozen by its owner — no new sculptures can be placed here.`
         });
+      }
+
+      let effectiveAnchorOffset = anchorCheck.offset;
+      let autoFitApplied = null;
+      if (resolvedTarget.matchedExisting) {
+        const fitRes = await validateOrAutoFitMobilePublishOnLand(chatDb, {
+          parcelId: effectiveParcelId,
+          geohash: effectiveGeohash,
+          bounds: effectiveParcelBounds,
+          landName: resolvedTarget.displayName || '',
+          title: validation.title,
+          lat: publishedLat,
+          lng: publishedLng,
+          voxels: publishedVoxels,
+          customModel: resolvedCustomModel,
+          anchorOffset: effectiveAnchorOffset,
+          autoFit: Boolean(req.body?.autoFit || req.body?.autoFitScale)
+        });
+        if (!fitRes.ok) {
+          return res.status(fitRes.status || 409).json({
+            error: fitRes.error,
+            code: fitRes.code,
+            canAutoFit: fitRes.canAutoFit,
+            autoFitPlacement: fitRes.autoFitPlacement,
+            maxSafeScale: fitRes.maxSafeScale,
+            suggestedScale: fitRes.suggestedScale,
+            collidingItems: fitRes.collidingItems,
+            collidingIds: fitRes.collidingIds,
+            parcelDimensions: fitRes.parcelDimensions
+          });
+        }
+        if (fitRes.autoFitted) {
+          publishedLat = fitRes.lat;
+          publishedLng = fitRes.lng;
+          publishedVoxels = fitRes.voxels;
+          effectiveAnchorOffset = fitRes.anchorOffset;
+          resolvedCustomModel = fitRes.customModel;
+          autoFitApplied = fitRes.autoFitPlacement;
+        }
       }
 
       const quotaRes = await checkAndConsumeRelayerQuota(chatDb, {
@@ -3148,8 +3188,8 @@ export function createAppServer(serverOptions = {}) {
         parcelId: effectiveParcelId,
         revNum: 1,
         anchorOffset: resolvedCustomModel
-          ? { ...anchorCheck.offset, scale: resolvedCustomModel.scale || 1 }
-          : anchorCheck.offset,
+          ? { ...effectiveAnchorOffset, scale: resolvedCustomModel.scale || 1 }
+          : effectiveAnchorOffset,
         erc4906TxHash: mintResult.txHash || '',
         meshStats: resolvedCustomModel
           ? {
@@ -3160,13 +3200,13 @@ export function createAppServer(serverOptions = {}) {
         editorUser: req.user,
         editorRole: 'owner',
         modelType: resolvedCustomModel ? 'custom-3d' : 'voxel',
-        voxels: validation.cleanVoxels,
+        voxels: publishedVoxels,
         title: validation.title,
         description: validation.description,
         ipfsMetadataCid: ipfsResult.metadataCid,
         ipfsModelCid: ipfsResult.modelCid,
         ipfsImageCid: ipfsResult.imageCid,
-        changeSummary: 'Initial mobile publish'
+        changeSummary: autoFitApplied ? 'Initial mobile publish (auto-fitted to open spot)' : 'Initial mobile publish'
       });
 
       const awakening = await awakenParcelByHumanVisit(chatDb, {
@@ -3174,7 +3214,7 @@ export function createAppServer(serverOptions = {}) {
         sculptureId,
         artistUser: req.user,
         artistAddress: recipientAddress,
-        voxelCount: validation.cleanVoxels.length,
+        voxelCount: publishedVoxels.length,
         isCustomModel: Boolean(resolvedCustomModel),
         questId: req.body?.questId || '',
         plinthSlotId: req.body?.plinthSlotId || '',
@@ -3210,7 +3250,8 @@ export function createAppServer(serverOptions = {}) {
         landDeed,
         addedToExistingLand: attachingToExistingLand,
         mintedNewLand: !attachingToExistingLand,
-        landDisplayName: resolvedTarget.displayName || ''
+        landDisplayName: resolvedTarget.displayName || '',
+        ...(autoFitApplied ? { autoFitApplied } : {})
       });
     } catch (err) {
       console.error('Publish failed:', err);

@@ -1590,16 +1590,35 @@ export function evaluateModelFitInParcel({
     heightMeters: round3(rotScaled.effH)
   };
 
+  const autoFitPlacement = findAutoFitPlacementInParcel({
+    parcelVolume: vol,
+    candidate: candidateItem,
+    existingItems: existingItems || [],
+    minGapMeters,
+    wallMargin
+  });
+  const strictCheck = checkStrictNonAffectingPlacement({
+    parcelVolume: vol,
+    candidate: candidateItem,
+    existingItems: existingItems || [],
+    minGapMeters,
+    wallMargin
+  });
+  const nonAffectingMaxSafeScale = autoFitPlacement.ok ? autoFitPlacement.scale : 0;
+
   if (placement.ok) {
     return {
       fits: true,
+      strictFits: strictCheck.ok,
       reason: null,
       parcelDimensions,
       modelNativeDimensions: dims,
       scaledDimensions,
       requestedScale: round4(scale),
       maxSafeScale,
-      suggestedScale: round4(scale),
+      nonAffectingMaxSafeScale,
+      suggestedScale: strictCheck.ok ? round4(scale) : nonAffectingMaxSafeScale || maxSafeScale,
+      autoFitPlacement: autoFitPlacement.ok ? autoFitPlacement : null,
       message: null
     };
   }
@@ -1611,14 +1630,477 @@ export function evaluateModelFitInParcel({
 
   return {
     fits: false,
+    strictFits: false,
     reason: placement.reason || 'exceeds_land_bounds',
     parcelDimensions,
     modelNativeDimensions: dims,
     scaledDimensions,
     requestedScale: round4(scale),
     maxSafeScale,
-    suggestedScale: maxSafeScale,
+    nonAffectingMaxSafeScale,
+    suggestedScale: nonAffectingMaxSafeScale || maxSafeScale,
+    autoFitPlacement: autoFitPlacement.ok ? autoFitPlacement : null,
     collidingIds: placement.collidingIds || [],
     message: `3D object (${scaledDimensions.widthMeters}×${scaledDimensions.depthMeters}×${scaledDimensions.heightMeters}m at ${round4(scale)}×) does not fit inside ${parcelDimensions.widthMeters}×${parcelDimensions.depthMeters}×${parcelDimensions.heightMeters}m land. ${fitHint}`
   };
+}
+
+/**
+ * Strictly checks whether a candidate artwork or 3D model fits inside `parcelVolume`
+ * AND does not intersect any existing item — WITHOUT moving, pushing, or affecting
+ * any existing models or artworks on the land.
+ *
+ * @param {{
+ *   parcelVolume: any,
+ *   candidate: any,
+ *   existingItems?: any[],
+ *   minGapMeters?: number,
+ *   wallMargin?: number,
+ *   landName?: string
+ * }} params
+ */
+export function checkStrictNonAffectingPlacement({
+  parcelVolume,
+  candidate,
+  existingItems = [],
+  minGapMeters = DEFAULT_ITEM_GAP_METERS,
+  wallMargin = DEFAULT_WALL_MARGIN_METERS,
+  landName = ''
+}) {
+  const vol = resolveParcelVolumeForPlacement({ volume: parcelVolume });
+  const halfVolW = vol.widthMeters / 2;
+  const halfVolD = vol.depthMeters / 2;
+  const volH = vol.heightMeters;
+  const gap = Math.max(0, Number(minGapMeters || 0));
+  const margin = Math.max(0, Number(wallMargin || 0));
+
+  const item = {
+    id: String(candidate?.id || '__candidate__'),
+    title: String(candidate?.title || 'Artwork'),
+    baseX: Number(candidate?.baseX || 0),
+    baseZ: Number(candidate?.baseZ || 0),
+    dx: Number(candidate?.dx || 0),
+    dy: Math.max(0, Number(candidate?.dy || 0)),
+    dz: Number(candidate?.dz || 0),
+    yaw: Number(candidate?.yaw || 0),
+    pitch: tiltToDegrees(candidate?.pitch || 0),
+    roll: tiltToDegrees(candidate?.roll || 0),
+    scale: Math.max(MIN_ARTWORK_SCALE, Number(candidate?.scale || 1)),
+    baseWidth: Math.max(0.05, Number(candidate?.baseWidth || 1)),
+    baseHeight: Math.max(0.05, Number(candidate?.baseHeight || 1)),
+    baseDepth: Math.max(0.05, Number(candidate?.baseDepth || 1))
+  };
+
+  const maxScaleForLand = computeMaxScaleForParcel(item, vol, { wallMargin: margin });
+  const box = computeItemLocalBox(item);
+  const availW = Math.max(0.1, vol.widthMeters - 2 * margin);
+  const availD = Math.max(0.1, vol.depthMeters - 2 * margin);
+  const availH = Math.max(0.1, volH - margin);
+  const exceedsSize =
+    box.effW > availW + EPS || box.effD > availD + EPS || box.effH > availH + EPS;
+  const outsideLandBounds = !isBoxInsideParcel(box, halfVolW, halfVolD, volH, margin);
+
+  const collidingItems = [];
+  for (const rawEx of existingItems || []) {
+    if (!rawEx || String(rawEx.id || '') === item.id) continue;
+    const exBox = computeItemLocalBox(rawEx);
+    const rawHits = hasRawBoxIntersection(box, exBox);
+    const restingFlushOnTop = !rawHits && box.minY >= exBox.maxY - 0.015;
+    if (!restingFlushOnTop && (computeBoxOverlap(box, exBox, gap).colliding || rawHits)) {
+      collidingItems.push({
+        id: String(rawEx.id || ''),
+        title: String(rawEx.title || 'existing art')
+      });
+    }
+  }
+
+  const landLabel = landName ? `"${landName}"` : 'this land';
+  if (exceedsSize) {
+    return {
+      ok: false,
+      reason: 'exceeds_land_bounds',
+      exceedsSize: true,
+      outsideLandBounds: true,
+      collidingItems,
+      collidingIds: collidingItems.map((c) => c.id),
+      box,
+      maxScaleForLand,
+      message: `Your piece (${round3(box.effW)}×${round3(box.effH)}×${round3(box.effD)}m) is too large for ${landLabel} (${round3(vol.widthMeters)}×${round3(vol.depthMeters)}×${round3(volH)}m).`
+    };
+  }
+  if (outsideLandBounds) {
+    return {
+      ok: false,
+      reason: 'outside_land_bounds',
+      exceedsSize: false,
+      outsideLandBounds: true,
+      collidingItems,
+      collidingIds: collidingItems.map((c) => c.id),
+      box,
+      maxScaleForLand,
+      message: `Your piece extends outside the boundary of ${landLabel}. Move it inside the land before placing.`
+    };
+  }
+  if (collidingItems.length > 0) {
+    const names = collidingItems
+      .slice(0, 2)
+      .map((c) => `"${c.title}"`)
+      .join(', ');
+    return {
+      ok: false,
+      reason: 'intersects_existing_item',
+      exceedsSize: false,
+      outsideLandBounds: false,
+      collidingItems,
+      collidingIds: collidingItems.map((c) => c.id),
+      box,
+      maxScaleForLand,
+      message: `Cannot place inside ${names} — overlaps existing artwork on ${landLabel}.`
+    };
+  }
+
+  return {
+    ok: true,
+    reason: null,
+    exceedsSize: false,
+    outsideLandBounds: false,
+    collidingItems: [],
+    collidingIds: [],
+    box,
+    maxScaleForLand,
+    message: null
+  };
+}
+
+/**
+ * Finds the best legal placement (open non-intersecting spot + auto-fitted scale if needed)
+ * inside `parcelVolume` WITHOUT moving, pushing, or affecting ANY existing model or artwork.
+ *
+ * Strategy:
+ * 1. If the candidate already fits cleanly at its requested transform, keep it untouched.
+ * 2. Try moving to the closest open non-intersecting pocket inside the land at the requested
+ *    scale (clamped to `maxScaleCap` & land size limit).
+ * 3. If no open pocket fits at that scale, binary-search for the largest scale that fits
+ *    cleanly inside an open pocket without touching any existing item or land boundary.
+ *
+ * @param {{
+ *   parcelVolume: any,
+ *   candidate: any,
+ *   existingItems?: any[],
+ *   minGapMeters?: number,
+ *   wallMargin?: number,
+ *   maxScaleCap?: number | null,
+ *   allowScaleDown?: boolean,
+ *   landName?: string
+ * }} params
+ */
+export function findAutoFitPlacementInParcel({
+  parcelVolume,
+  candidate,
+  existingItems = [],
+  minGapMeters = DEFAULT_ITEM_GAP_METERS,
+  wallMargin = DEFAULT_WALL_MARGIN_METERS,
+  maxScaleCap = null,
+  allowScaleDown = true,
+  landName = ''
+}) {
+  const vol = resolveParcelVolumeForPlacement({ volume: parcelVolume });
+  const halfVolW = vol.widthMeters / 2;
+  const halfVolD = vol.depthMeters / 2;
+  const volH = vol.heightMeters;
+  const gap = Math.max(0, Number(minGapMeters || 0));
+  const solveGap = gap + 0.003;
+  const margin = Math.max(0, Number(wallMargin || 0));
+
+  const baseCandidate = {
+    id: String(candidate?.id || '__candidate__'),
+    title: String(candidate?.title || 'Artwork'),
+    baseX: Number(candidate?.baseX || 0),
+    baseZ: Number(candidate?.baseZ || 0),
+    dx: Number(candidate?.dx || 0),
+    dy: Math.max(0, Number(candidate?.dy || 0)),
+    dz: Number(candidate?.dz || 0),
+    yaw: Number(candidate?.yaw || 0),
+    pitch: tiltToDegrees(candidate?.pitch || 0),
+    roll: tiltToDegrees(candidate?.roll || 0),
+    scale: Math.max(MIN_ARTWORK_SCALE, Number(candidate?.scale || 1)),
+    baseWidth: Math.max(0.05, Number(candidate?.baseWidth || 1)),
+    baseHeight: Math.max(0.05, Number(candidate?.baseHeight || 1)),
+    baseDepth: Math.max(0.05, Number(candidate?.baseDepth || 1))
+  };
+
+  const obstacles = (existingItems || []).filter(
+    (ex) => ex && String(ex.id || '') !== baseCandidate.id
+  );
+  const obstacleBoxes = obstacles.map((ex) => computeItemLocalBox(ex));
+
+  const origCx = baseCandidate.baseX + baseCandidate.dx;
+  const origCz = baseCandidate.baseZ + baseCandidate.dz;
+  const origDy = baseCandidate.dy;
+  const origScale = baseCandidate.scale;
+
+  const formatResult = (solved) => {
+    const worldGeo = parcelLocalOffsetToWorldLatLng(
+      vol.centerLat,
+      vol.centerLng,
+      solved.baseX + solved.dx,
+      solved.baseZ + solved.dz,
+      vol.rotationDeg || 0
+    );
+    const finalBox = computeItemLocalBox(solved);
+    const moved =
+      Math.hypot(solved.dx - baseCandidate.dx, solved.dy - origDy, solved.dz - baseCandidate.dz) > 0.01;
+    const scaled = Math.abs(solved.scale - origScale) > 0.002;
+    const landLabel = landName ? `"${landName}"` : 'this land';
+    let summary = `Fits cleanly inside ${landLabel}.`;
+    if (moved && scaled) {
+      summary = `Auto-fitted to ${round3(solved.scale)}× and moved to an open spot inside ${landLabel} without affecting existing art.`;
+    } else if (moved) {
+      summary = `Moved to an open spot inside ${landLabel} without affecting existing art.`;
+    } else if (scaled) {
+      summary = `Auto-fitted to ${round3(solved.scale)}× inside ${landLabel} without affecting existing art.`;
+    }
+    return {
+      ok: true,
+      moved,
+      scaled,
+      dx: solved.dx,
+      dy: solved.dy,
+      dz: solved.dz,
+      localX: round3(solved.baseX + solved.dx),
+      localZ: round3(solved.baseZ + solved.dz),
+      yaw: round4(solved.yaw),
+      pitch: tiltToDegrees(solved.pitch),
+      roll: tiltToDegrees(solved.roll),
+      scale: solved.scale,
+      worldLat: worldGeo.lat,
+      worldLng: worldGeo.lng,
+      box: finalBox,
+      dimensions: {
+        widthMeters: round3(finalBox.effW),
+        heightMeters: round3(finalBox.effH),
+        depthMeters: round3(finalBox.effD)
+      },
+      pushedSiblings: [],
+      summary
+    };
+  };
+
+  // Fast path: already strictly valid at requested position & scale (and within maxScaleCap)
+  const capOk =
+    maxScaleCap === null || maxScaleCap === undefined || !Number.isFinite(Number(maxScaleCap))
+      ? true
+      : origScale <= Number(maxScaleCap) + 1e-6;
+  if (capOk) {
+    const initialCheck = checkStrictNonAffectingPlacement({
+      parcelVolume: vol,
+      candidate: baseCandidate,
+      existingItems: obstacles,
+      minGapMeters: gap,
+      wallMargin: margin,
+      landName
+    });
+    if (initialCheck.ok) {
+      return formatResult({
+        ...baseCandidate,
+        dx: round3(baseCandidate.dx),
+        dy: round3(baseCandidate.dy),
+        dz: round3(baseCandidate.dz),
+        scale: round4(baseCandidate.scale)
+      });
+    }
+  }
+
+  const maxLandScale = computeMaxScaleForParcel(baseCandidate, vol, { wallMargin: margin });
+  if (!Number.isFinite(maxLandScale) || maxLandScale < MIN_ARTWORK_SCALE) {
+    return {
+      ok: false,
+      reason: 'exceeds_land_bounds',
+      message: 'This object is too large for this land even at minimum scale.'
+    };
+  }
+
+  const upperScale = Math.min(
+    origScale,
+    maxLandScale,
+    maxScaleCap !== null && maxScaleCap !== undefined && Number.isFinite(Number(maxScaleCap)) && Number(maxScaleCap) > 0
+      ? Number(maxScaleCap)
+      : maxLandScale
+  );
+
+  const tryPlaceAtScale = (scaleCandidate) => {
+    const sClean =
+      scaleCandidate < 0.1
+        ? Math.max(MIN_ARTWORK_SCALE, Math.floor(scaleCandidate * 10000) / 10000)
+        : Math.max(MIN_ARTWORK_SCALE, Math.floor(scaleCandidate * 1000) / 1000);
+    const probe = { ...baseCandidate, scale: sClean };
+    const unitBox = computeItemLocalBox(probe);
+    const availW = Math.max(0.05, vol.widthMeters - 2 * margin);
+    const availD = Math.max(0.05, vol.depthMeters - 2 * margin);
+    const availH = Math.max(0.05, volH - margin);
+    if (unitBox.effW > availW - 1e-4 || unitBox.effD > availD - 1e-4 || unitBox.effH > availH - 1e-4) {
+      return null;
+    }
+
+    // Try grounded elevation levels first (requested dy clamped, ground dy = 0, then clear vertical shelf if ground is full)
+    const maxDy = Math.max(0, round3(volH - margin - unitBox.effH - 0.005));
+    const elevCandidates = [Math.min(maxDy, Math.max(0, round3(origDy)))];
+    if (elevCandidates[0] > 0.01) elevCandidates.push(0);
+    for (const ob of obstacleBoxes) {
+      const aboveY = round3(ob.maxY + solveGap);
+      if (aboveY > 0.05 && aboveY <= maxDy && !elevCandidates.some((e) => Math.abs(e - aboveY) < 0.05)) {
+        elevCandidates.push(aboveY);
+      }
+    }
+
+    for (const dyCand of elevCandidates) {
+      const atY = { ...probe, dy: dyCand };
+
+      // 1) Try clamping directly into parcel bounds at current spot (minimum movement!)
+      const clampedCopy = { ...atY };
+      clampItemInsideParcel(clampedCopy, halfVolW, halfVolD, volH, margin);
+      clampedCopy.dx = round3(clampedCopy.dx);
+      clampedCopy.dz = round3(clampedCopy.dz);
+      clampedCopy.dy = round3(clampedCopy.dy);
+      const directCheck = checkStrictNonAffectingPlacement({
+        parcelVolume: vol,
+        candidate: clampedCopy,
+        existingItems: obstacles,
+        minGapMeters: gap,
+        wallMargin: margin,
+        landName
+      });
+      if (directCheck.ok) {
+        return clampedCopy;
+      }
+
+      // 2) Search closest open pocket around existing items & interior sweep grid
+      const pocket = findClosestClearPocketForItem(
+        atY,
+        origCx,
+        origCz,
+        obstacleBoxes,
+        halfVolW,
+        halfVolD,
+        volH,
+        margin,
+        solveGap
+      );
+      if (pocket) {
+        const solved = {
+          ...atY,
+          dx: round3(pocket.cx - atY.baseX),
+          dz: round3(pocket.cz - atY.baseZ),
+          dy: round3(dyCand)
+        };
+        const verified = checkStrictNonAffectingPlacement({
+          parcelVolume: vol,
+          candidate: solved,
+          existingItems: obstacles,
+          minGapMeters: gap,
+          wallMargin: margin,
+          landName
+        });
+        if (verified.ok) {
+          return solved;
+        }
+      }
+    }
+
+    return null;
+  };
+
+  // Try upperScale first (keeps original scale when it already fits in land bounds!)
+  const atUpper = tryPlaceAtScale(upperScale);
+  if (atUpper) {
+    return formatResult(atUpper);
+  }
+
+  if (!allowScaleDown) {
+    return {
+      ok: false,
+      reason: 'no_open_spot_at_scale',
+      message: 'No open spot inside this land fits at the current size without intersecting existing art.'
+    };
+  }
+
+  // Binary search for the largest scale that fits in an open spot WITHOUT touching any existing item
+  const atMin = tryPlaceAtScale(MIN_ARTWORK_SCALE);
+  if (!atMin) {
+    return {
+      ok: false,
+      reason: 'land_full',
+      message: 'This land has no open space left that fits without intersecting existing artwork.'
+    };
+  }
+
+  let lo = MIN_ARTWORK_SCALE;
+  let hi = upperScale;
+  let bestSolved = atMin;
+
+  for (let iter = 0; iter < 18; iter += 1) {
+    const mid = (lo + hi) / 2;
+    const trial = tryPlaceAtScale(mid);
+    if (trial) {
+      bestSolved = trial;
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  return formatResult(bestSolved);
+}
+
+/**
+ * Uniformly scales a drawn voxel cloud by `scaleFactor` (around its horizontal centroid
+ * and base `minY`) so an auto-fitted in-person drawing cleanly shrinks to fit inside land bounds
+ * or an open pocket while staying grounded and preserving proportions.
+ *
+ * @param {any[]} voxels
+ * @param {number} scaleFactor
+ */
+export function scaleVoxelsUniformly(voxels = [], scaleFactor = 1) {
+  if (!Array.isArray(voxels) || voxels.length === 0) return [];
+  const s = Number(scaleFactor);
+  if (!Number.isFinite(s) || s <= 0 || Math.abs(s - 1) < 1e-4) {
+    return voxels.map((v) => ({ ...v }));
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const v of voxels) {
+    const vx = Number(v?.x);
+    const vy = Number(v?.y);
+    const vz = Number(v?.z);
+    if (!Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)) continue;
+    if (vx < minX) minX = vx;
+    if (vx > maxX) maxX = vx;
+    if (vy < minY) minY = vy;
+    if (vz < minZ) minZ = vz;
+    if (vz > maxZ) maxZ = vz;
+  }
+  if (!Number.isFinite(minX)) return voxels.map((v) => ({ ...v }));
+
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  const baseHalf = (VOXEL_UNIT_METERS / 2) * s;
+
+  return voxels.map((v) => {
+    const vx = Number(v?.x || 0);
+    const vy = Number(v?.y || 0);
+    const vz = Number(v?.z || 0);
+    const prevScale = Number(v?.scale) > 0 ? Number(v.scale) : 1;
+    const nextScale = Math.max(0.25, Math.min(2, round4(prevScale * s)));
+    return {
+      ...v,
+      x: round3((vx - cx) * s),
+      y: round3(Math.max(baseHalf, (vy - minY) * s + baseHalf)),
+      z: round3((vz - cz) * s),
+      scale: nextScale
+    };
+  });
 }

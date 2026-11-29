@@ -83,7 +83,8 @@ import {
   updateLandOgSettings,
   updateLandSettings,
   updateSculptureOgPreview,
-  upsertSculptureModelRow
+  upsertSculptureModelRow,
+  validateOrAutoFitMobilePublishOnLand
 } from './mcp/landMutations.mjs';
 import {
   compactSignaturePayload,
@@ -197,7 +198,8 @@ export {
   updateLandSettings,
   updateSculptureOgPreview,
   upsertAnchorAndRevision,
-  upsertSculptureModelRow
+  upsertSculptureModelRow,
+  validateOrAutoFitMobilePublishOnLand
 };
 
 export async function handleMcpJsonRpc(

@@ -684,9 +684,9 @@ describe('3D Land Minting, Volume Editing, Overlap Checks & Location Search API'
         description: 'Second sculpture minted on the same land to notify owner and prior contributors.',
         termsAccepted: true,
         voxels: [
-          { x: 0.4, y: 0, z: 0.4, color: '#ff006e', material: 'neon' },
-          { x: 0.4, y: 0.2, z: 0.4, color: '#00f5d4', material: 'neon' },
-          { x: 0.4, y: 0.4, z: 0.4, color: '#ffd166', material: 'neon' }
+          { x: 2.5, y: 0, z: 2.5, color: '#ff006e', material: 'neon' },
+          { x: 2.5, y: 0.2, z: 2.5, color: '#00f5d4', material: 'neon' },
+          { x: 2.5, y: 0.4, z: 2.5, color: '#ffd166', material: 'neon' }
         ],
         location: { lat: 37.7749, lng: -122.4194, altitude: 10, accuracy: 5, heading: 90 },
         proofOfLocation: {

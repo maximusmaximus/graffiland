@@ -1159,6 +1159,7 @@ export async function signRequestByMobile(
       ? requestedOverrideScale
       : null;
 
+    let nextAutoFitPlacement = null;
     if (nextScale === null && autoFitScale) {
       try {
         if (row.action === 'create_sculpture') {
@@ -1184,6 +1185,9 @@ export async function signRequestByMobile(
         );
         if (preflightErr?.statusCode === 409 && candidateScale >= 0.001) {
           nextScale = candidateScale;
+          if (preflightErr?.extra?.autoFitPlacement?.ok) {
+            nextAutoFitPlacement = preflightErr.extra.autoFitPlacement;
+          }
         } else {
           throw preflightErr;
         }
@@ -1191,18 +1195,24 @@ export async function signRequestByMobile(
     }
 
     if (nextScale !== null && nextScale >= 0.001) {
+      const nextAnchorBase =
+        parsedPayload.anchorOffset && typeof parsedPayload.anchorOffset === 'object'
+          ? { ...parsedPayload.anchorOffset }
+          : {};
+      if (nextAutoFitPlacement) {
+        nextAnchorBase.dx = nextAutoFitPlacement.dx;
+        nextAnchorBase.dy = nextAutoFitPlacement.dy;
+        nextAnchorBase.dz = nextAutoFitPlacement.dz;
+      }
+      if (nextAnchorBase.scale !== undefined || nextAutoFitPlacement) {
+        nextAnchorBase.scale = nextScale;
+      }
       const adjustedPayload = {
         ...parsedPayload,
+        autoFit: true,
         modelScale: nextScale,
         ...(parsedPayload.scale !== undefined ? { scale: nextScale } : {}),
-        ...(parsedPayload.anchorOffset && typeof parsedPayload.anchorOffset === 'object'
-          ? {
-              anchorOffset: {
-                ...parsedPayload.anchorOffset,
-                ...(parsedPayload.anchorOffset.scale !== undefined ? { scale: nextScale } : {})
-              }
-            }
-          : {})
+        ...(Object.keys(nextAnchorBase).length > 0 ? { anchorOffset: nextAnchorBase } : {})
       };
       const nextPayloadHash = hashPayloadCanonical(adjustedPayload);
       const nextCanonicalMessage = buildLandActivityMessage({

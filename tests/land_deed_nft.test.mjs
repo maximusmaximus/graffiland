@@ -68,7 +68,7 @@ function makeVoxels(count = 5, baseColor = '#00f5d4') {
   }));
 }
 
-async function publishMobileArt({ token, title, description, lat, lng, parcelId = '', voxels }) {
+async function publishMobileArt({ token, title, description, lat, lng, parcelId = '', voxels, autoFit = false }) {
   return apiJson('/api/sculptures/publish', {
     method: 'POST',
     headers: {
@@ -80,6 +80,7 @@ async function publishMobileArt({ token, title, description, lat, lng, parcelId 
       description,
       termsAccepted: true,
       ...(parcelId ? { parcelId } : {}),
+      ...(autoFit ? { autoFit: true } : {}),
       voxels: voxels || makeVoxels(5),
       location: { lat, lng, accuracy: 6, altitude: 12 },
       proofOfLocation: makePolPayload(lat, lng),
@@ -265,7 +266,7 @@ describe('Transferable Virtual Land Deed NFTs (SLAND) — Contracts, Backend, MC
     assert.equal(tokenMeta.status, 200);
     assert.equal(tokenMeta.body.external_url, deedMeta.body.external_url);
 
-    // Guest artist adds a third-party artwork on the same open parcel
+    // Guest artist adds a third-party artwork on the same open parcel (auto-fits cleanly into parcel bounds)
     const guestPub = await publishMobileArt({
       token: guestArtist.token,
       title: 'Guest Street Tag',
@@ -273,6 +274,7 @@ describe('Transferable Virtual Land Deed NFTs (SLAND) — Contracts, Backend, MC
       lat: lat + 0.00001,
       lng: lng + 0.00001,
       parcelId,
+      autoFit: true,
       voxels: makeVoxels(5, '#ff4d6d')
     });
     assert.equal(guestPub.status, 201, `guest publish failed: ${JSON.stringify(guestPub.body)}`);
@@ -428,6 +430,7 @@ describe('Transferable Virtual Land Deed NFTs (SLAND) — Contracts, Backend, MC
       lat: lat + 0.00001,
       lng: lng + 0.00001,
       parcelId,
+      autoFit: true,
       voxels: makeVoxels(5, '#ff9f1c')
     });
     assert.equal(pubGuest.status, 201, `pubGuest failed: ${JSON.stringify(pubGuest.body)}`);
