@@ -34,6 +34,10 @@ import {
   updateThreeWireframeDepthFade
 } from '../utils/prismDepthFade.js';
 import {
+  buildViewerHudReservedRects,
+  computeViewerArtworkCallouts
+} from '../utils/viewerArtworkCallouts.js';
+import {
   buildVoxelGroup,
   disposeObject3D,
   VOXEL_STEP
@@ -156,6 +160,7 @@ export default function SculptureViewer3D({
   placementBlocked = false,
   unitSystem = 'imperial',
   minimalMobileHud = false,
+  showArtworkCallouts = true,
   cornerTopLeftExtra = null,
   cornerTopRight = null,
   cornerBottomLeft = null,
@@ -232,6 +237,15 @@ export default function SculptureViewer3D({
   sculptureRef.current = sculpture;
   const unitSystemRef = useRef(unitSystem);
   unitSystemRef.current = unitSystem;
+  const wrapRef = useRef(null);
+  const calloutSvgRef = useRef(null);
+  const calloutPillElsRef = useRef(new Map());
+  const calloutLineElsRef = useRef(new Map());
+  const artAnchorsRef = useRef([]);
+  const lastCalloutSigRef = useRef('');
+  const effectiveShowCallouts = Boolean(showArtworkCallouts && !minimalMobileHud && sculpture?.title);
+  const effectiveShowCalloutsRef = useRef(effectiveShowCallouts);
+  effectiveShowCalloutsRef.current = effectiveShowCallouts;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -828,6 +842,114 @@ export default function SculptureViewer3D({
       resizeObs.observe(host);
     }
 
+    const projVec = new THREE.Vector3();
+    const syncArtworkCallouts = () => {
+      if (!effectiveShowCalloutsRef.current) return;
+      const anchors = artAnchorsRef.current;
+      if (!anchors || anchors.length === 0) return;
+      const wrapEl = wrapRef.current;
+      const w = host.clientWidth || wrapEl?.clientWidth || 0;
+      const h = host.clientHeight || wrapEl?.clientHeight || 0;
+      if (w < 80 || h < 80) return;
+
+      const projectedItems = [];
+      let sig = `${w}x${h}`;
+      for (const a of anchors) {
+        if (!a || !Array.isArray(a.worldPos)) continue;
+        projVec.set(a.worldPos[0], a.worldPos[1], a.worldPos[2]);
+        projVec.project(camera);
+        const visible = projVec.z >= -1 && projVec.z <= 1;
+        const sx = (projVec.x * 0.5 + 0.5) * w;
+        const sy = (-projVec.y * 0.5 + 0.5) * h;
+        const inView = visible && sx >= -24 && sx <= w + 24 && sy >= -24 && sy <= h + 24;
+        const pillEl = calloutPillElsRef.current.get(a.id);
+        const measuredW = pillEl?.offsetWidth || 0;
+        const measuredH = pillEl?.offsetHeight || 0;
+        sig += `|${a.id}:${inView ? 1 : 0}:${Math.round(sx * 2)},${Math.round(sy * 2)}:${measuredW}x${measuredH}`;
+        projectedItems.push({
+          id: a.id,
+          title: a.title,
+          isPrimary: a.isPrimary,
+          canEdit: a.canEdit,
+          targetX: sx,
+          targetY: sy,
+          visible: inView,
+          pillWidth: measuredW,
+          pillHeight: measuredH
+        });
+      }
+
+      if (sig === lastCalloutSigRef.current) return;
+      lastCalloutSigRef.current = sig;
+
+      const svgEl = calloutSvgRef.current;
+      if (svgEl) {
+        svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      }
+
+      const reservedRects = [];
+      if (wrapEl && typeof wrapEl.getBoundingClientRect === 'function') {
+        const wrapRect = wrapEl.getBoundingClientRect();
+        wrapEl
+          .querySelectorAll('.viewer-corner-stack, .sculpture-gizmo-hud-chip, .sculpture-viewer-status-pill')
+          .forEach((node) => {
+            const r = node.getBoundingClientRect();
+            if (r.width > 1 && r.height > 1) {
+              reservedRects.push({
+                x: r.left - wrapRect.left,
+                y: r.top - wrapRect.top,
+                w: r.width,
+                h: r.height
+              });
+            }
+          });
+      }
+      const effectiveReserved =
+        reservedRects.length > 0
+          ? reservedRects
+          : buildViewerHudReservedRects({ viewportWidth: w, viewportHeight: h });
+
+      const layouts = computeViewerArtworkCallouts({
+        items: projectedItems,
+        viewportWidth: w,
+        viewportHeight: h,
+        reservedRects: effectiveReserved,
+        marginPx: 12
+      });
+      const layoutById = new Map(layouts.map((c) => [c.id, c]));
+
+      for (const a of anchors) {
+        const c = layoutById.get(a.id);
+        const pillEl = calloutPillElsRef.current.get(a.id);
+        const lineGroup = calloutLineElsRef.current.get(a.id);
+        if (!c) {
+          if (pillEl) pillEl.style.display = 'none';
+          if (lineGroup) lineGroup.style.display = 'none';
+          continue;
+        }
+        if (pillEl) {
+          pillEl.style.display = 'inline-flex';
+          pillEl.dataset.calloutSide = c.side;
+          pillEl.style.transform = `translate3d(${c.pillX}px, ${c.pillY}px, 0)`;
+        }
+        if (lineGroup) {
+          lineGroup.style.display = '';
+          lineGroup.dataset.calloutSide = c.side;
+          const halo = lineGroup.querySelector('.viewer-art-leader-halo');
+          const stem = lineGroup.querySelector('.viewer-art-leader-stem');
+          const arrow = lineGroup.querySelector('.viewer-art-leader-arrow');
+          const dot = lineGroup.querySelector('.viewer-art-leader-dot');
+          if (halo) halo.setAttribute('points', c.polylinePoints);
+          if (stem) stem.setAttribute('points', c.polylinePoints);
+          if (arrow) arrow.setAttribute('points', c.arrowPoints || '');
+          if (dot) {
+            dot.setAttribute('cx', String(c.targetX));
+            dot.setAttribute('cy', String(c.targetY));
+          }
+        }
+      }
+    };
+
     let rafId = 0;
     const loop = () => {
       rafId = requestAnimationFrame(loop);
@@ -835,6 +957,7 @@ export default function SculptureViewer3D({
       updateThreeWireframeDepthFade(landOverlay, camera.position);
       updateThreeWireframeDepthFade(gizmoOverlay, camera.position);
       renderer.render(scene, camera);
+      syncArtworkCallouts();
     };
     loop();
 
@@ -1424,6 +1547,7 @@ export default function SculptureViewer3D({
       const worldBox = new THREE.Box3().setFromObject(pivot);
       let boxW = footW;
       let boxH = footH;
+      let rawBoxH = footH;
       let boxD = footD;
       let boxCx = 0;
       let boxCz = 0;
@@ -1435,11 +1559,25 @@ export default function SculptureViewer3D({
         worldBox.getCenter(wCenter);
         boxW = Math.max(0.08, wSize.x);
         boxH = Math.max(0.08, wSize.y);
+        rawBoxH = Math.max(0.01, wSize.y);
         boxD = Math.max(0.08, wSize.z);
         boxCx = wCenter.x;
         boxCz = wCenter.z;
         boxMinY = worldBox.min.y;
       }
+
+      artAnchorsRef.current = sculpture?.title
+        ? [
+            {
+              id: scId || 'primary',
+              title: sculpture.title,
+              isPrimary: true,
+              canEdit: false,
+              worldPos: [boxCx, boxMinY + rawBoxH * 0.72, boxCz]
+            }
+          ]
+        : [];
+      lastCalloutSigRef.current = '';
 
       const targetFov = isometricFocus ? ISOMETRIC_PREVIEW_FOV_DEG : 42;
       const measuredH = fillHeight
@@ -1735,6 +1873,7 @@ export default function SculptureViewer3D({
     const liveWorldBox = new THREE.Box3().setFromObject(pivot);
     let modelW = footW;
     let modelH = footH;
+    let rawModelH = footH;
     let modelD = footD;
     let modelCx = baseX + dx;
     let modelCy = dy + footH * 0.48;
@@ -1747,12 +1886,44 @@ export default function SculptureViewer3D({
       liveWorldBox.getCenter(mCenter);
       modelW = Math.max(0.18, mSize.x);
       modelH = Math.max(0.18, mSize.y);
+      rawModelH = Math.max(0.01, mSize.y);
       modelD = Math.max(0.18, mSize.z);
       modelCx = mCenter.x;
       modelCy = liveWorldBox.min.y + modelH * 0.48;
       modelCz = mCenter.z;
       modelMinY = liveWorldBox.min.y;
     }
+
+    // Store live 3D world anchor points for the leader-line-with-label art callouts
+    const nextAnchors = [];
+    if (sculpture?.title) {
+      nextAnchors.push({
+        id: scId || 'primary',
+        title: sculpture.title,
+        isPrimary: true,
+        canEdit: false,
+        worldPos: [modelCx, modelMinY + rawModelH * 0.72, modelCz]
+      });
+    }
+    if (showLandBounds && Array.isArray(siblingBoxes) && siblingBoxes.length > 0) {
+      for (const sib of siblingBoxes) {
+        if (!sib?.id || !sib?.box) continue;
+        const b = sib.box;
+        const sh = Math.max(0.15, Number(b.sizeY || 0.5));
+        const anchorY = Number.isFinite(Number(b.maxY))
+          ? Math.max(0.06, Number(b.maxY) * 0.9)
+          : Math.max(0.06, Number(b.cy || 0) + sh * 0.42);
+        nextAnchors.push({
+          id: sib.id,
+          title: sib.title || 'Artwork',
+          isPrimary: false,
+          canEdit: Boolean(sib.canEdit && onSelectSiblingRef.current),
+          worldPos: [Number(b.cx || 0), anchorY, Number(b.cz || 0)]
+        });
+      }
+    }
+    artAnchorsRef.current = nextAnchors;
+    lastCalloutSigRef.current = '';
 
     const effectiveFocus = cameraFocus === 'land' ? 'land' : 'model';
     const areaKey =
@@ -1882,9 +2053,52 @@ export default function SculptureViewer3D({
 
   const showGhostSiblingsBar = showLandBounds && (siblingBoxes || []).length > 0;
   const showBottomLeftControls = !minimalMobileHud && Boolean(cornerBottomLeft);
+  const calloutSeedItems = effectiveShowCallouts
+    ? [
+        {
+          id: scId || 'primary',
+          title: sculpture?.title || '3D Artwork',
+          isPrimary: true,
+          canEdit: false,
+          targetX: 380,
+          targetY: Math.round((typeof height === 'number' ? height : 420) * 0.52),
+          visible: true
+        },
+        ...(showLandBounds
+          ? (siblingBoxes || [])
+              .filter((sib) => sib?.id)
+              .map((sib, idx) => ({
+                id: sib.id,
+                title: sib.title || 'Artwork',
+                isPrimary: false,
+                canEdit: Boolean(sib.canEdit && onSelectSibling),
+                targetX: idx % 2 === 0 ? 250 : 510,
+                targetY: Math.round((typeof height === 'number' ? height : 420) * 0.44) + idx * 24,
+                visible: true
+              }))
+          : [])
+      ]
+    : [];
+  const initialCallouts =
+    calloutSeedItems.length > 0
+      ? computeViewerArtworkCallouts({
+          items: calloutSeedItems,
+          viewportWidth: 760,
+          viewportHeight: typeof height === 'number' ? Math.max(220, height) : 440,
+          reservedRects: buildViewerHudReservedRects({
+            viewportWidth: 760,
+            viewportHeight: typeof height === 'number' ? Math.max(220, height) : 440,
+            hasTopLeft: Boolean(showEditGizmo || isTilted || cornerTopLeftExtra),
+            hasTopRight: Boolean(cornerTopRight),
+            hasBottomLeft: Boolean(showBottomLeftControls || showGhostSiblingsBar),
+            hasBottomRight: Boolean(showEditGizmo || hoveredSibling)
+          })
+        })
+      : [];
 
   return (
     <div
+      ref={wrapRef}
       className={`sculpture-viewer-wrap ${fillHeight ? 'is-fill-height' : ''} ${
         minimalMobileHud ? 'is-mobile-clean-hud' : ''
       }`.trim()}
@@ -1892,6 +2106,7 @@ export default function SculptureViewer3D({
       data-camera-mode={resolvedCameraMode}
       data-camera-focus={cameraFocus}
       data-mobile-clean-hud={minimalMobileHud ? 'true' : 'false'}
+      data-art-callouts={effectiveShowCallouts ? 'on' : 'off'}
       data-target-viewport-area={
         targetViewportAreaFraction ? String(targetViewportAreaFraction) : ''
       }
@@ -1918,6 +2133,99 @@ export default function SculptureViewer3D({
       }}
     >
       <div ref={hostRef} style={{ width: '100%', height: '100%' }} />
+
+      {/* Artwork Leader-Line & Label Callouts Pointing Directly to the Art on the Land */}
+      {effectiveShowCallouts && initialCallouts.length > 0 && (
+        <>
+          <svg
+            ref={calloutSvgRef}
+            className="viewer-art-callout-svg"
+            data-testid="viewer-art-callout-svg"
+            viewBox={`0 0 760 ${typeof height === 'number' ? Math.max(220, height) : 440}`}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            {initialCallouts.map((c) => (
+              <g
+                key={c.id}
+                ref={(el) => {
+                  if (el) calloutLineElsRef.current.set(c.id, el);
+                  else calloutLineElsRef.current.delete(c.id);
+                }}
+                className={`viewer-art-leader-group ${c.isPrimary ? 'is-primary' : 'is-sibling'}`}
+                data-testid="viewer-art-leader-line"
+                data-artwork-id={c.id}
+                data-primary={c.isPrimary ? 'true' : 'false'}
+                data-callout-side={c.side}
+              >
+                <polyline className="viewer-art-leader-halo" points={c.polylinePoints} fill="none" />
+                <polyline className="viewer-art-leader-stem" points={c.polylinePoints} fill="none" />
+                <polygon className="viewer-art-leader-arrow" points={c.arrowPoints || ''} />
+                <circle
+                  className="viewer-art-leader-dot"
+                  cx={c.targetX}
+                  cy={c.targetY}
+                  r={c.isPrimary ? 3.5 : 2.6}
+                />
+              </g>
+            ))}
+          </svg>
+          <div className="viewer-art-callout-layer" data-testid="viewer-art-callout-layer">
+            {initialCallouts.map((c) =>
+              c.isPrimary ? (
+                <div
+                  key={c.id}
+                  ref={(el) => {
+                    if (el) calloutPillElsRef.current.set(c.id, el);
+                    else calloutPillElsRef.current.delete(c.id);
+                  }}
+                  className="viewer-art-callout-pill is-primary"
+                  data-testid="viewer-art-callout-label"
+                  data-artwork-id={c.id}
+                  data-primary="true"
+                  data-callout-side={c.side}
+                  style={{ transform: `translate3d(${c.pillX}px, ${c.pillY}px, 0)` }}
+                  title={c.title}
+                >
+                  <span className="viewer-art-callout-icon" aria-hidden="true">🧊</span>
+                  <span className="viewer-art-callout-text">{c.displayTitle}</span>
+                </div>
+              ) : (
+                <button
+                  key={c.id}
+                  type="button"
+                  ref={(el) => {
+                    if (el) calloutPillElsRef.current.set(c.id, el);
+                    else calloutPillElsRef.current.delete(c.id);
+                  }}
+                  className={`viewer-art-callout-pill is-sibling ${
+                    c.canEdit ? 'is-editable' : 'is-readonly'
+                  }`}
+                  data-testid={`viewer-art-callout-label-${c.id}`}
+                  data-artwork-id={c.id}
+                  data-primary="false"
+                  data-callout-side={c.side}
+                  disabled={!c.canEdit || Boolean(switchingSiblingId)}
+                  style={{ transform: `translate3d(${c.pillX}px, ${c.pillY}px, 0)` }}
+                  onClick={() => {
+                    if (c.canEdit) onSelectSibling?.(c.id);
+                  }}
+                  title={
+                    c.canEdit
+                      ? `Save current edits and switch to "${c.title}"`
+                      : `"${c.title}" on this land`
+                  }
+                >
+                  <span className="viewer-art-callout-icon" aria-hidden="true">
+                    {c.canEdit ? '👻' : '🔒'}
+                  </span>
+                  <span className="viewer-art-callout-text">{c.displayTitle}</span>
+                </button>
+              )
+            )}
+          </div>
+        </>
+      )}
 
       {/* Top-Left Corner: Live vertical height, scale/dimensions & fit telemetry (hidden on mobile for clean 3D view) */}
       {!minimalMobileHud && (showEditGizmo || isTilted || cornerTopLeftExtra) && (
