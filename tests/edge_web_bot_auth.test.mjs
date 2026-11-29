@@ -5,6 +5,7 @@ import worker from '../worker/src/index.js';
 import {
   buildA2AAgentCard,
   buildAiCatalogManifest,
+  buildAuthMd,
   buildOAuthAuthorizationServerMetadata,
   buildPoppyManifest,
   buildRobotsTxt,
@@ -414,6 +415,20 @@ describe('isitagentready conformance builders', () => {
     assert.equal(as.issuer, 'https://api.spray.land');
     assert.equal(as.agent_auth.skill, 'https://spray.land/auth.md');
     assert.equal(as.agent_auth.register_uri, 'https://api.spray.land/api/agents/register');
+    assert.equal(as.agent_auth.identity_endpoint, as.agent_auth.register_uri);
+    assert.deepEqual(as.agent_auth.identity_types_supported, ['wallet_signature']);
+    assert.deepEqual(as.agent_auth.wallet_signature.signature_types_supported, ['eip191']);
+    assert.equal(as.agent_auth.challenge_uri, 'https://api.spray.land/api/agents/challenge');
+    const authMd = buildAuthMd(opts);
+    assert.match(authMd, /^# SPRAY\.LAND auth\.md$/m);
+    assert.match(authMd, /You are an agent/);
+    assert.match(authMd, /POST \/api\/agents\/register HTTP\/1\.1/);
+    assert.match(authMd, /Authorization: Bearer <token>/);
+    assert.match(authMd, /"register_uri": "https:\/\/api\.spray\.land\/api\/agents\/register"/);
+    assert.doesNotMatch(
+      authMd,
+      /id-jag|verified_email|identity_types_supported": \["anonymous"\]/i
+    );
 
     assert.deepEqual(buildPoppyManifest({ publicOrigin: 'https://www.spray.land' }).organization, {
       name: 'SPRAY.LAND',
