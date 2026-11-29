@@ -44,7 +44,7 @@ export default function FirstRunTutorialModal({ onClose }) {
     >
       <div className="modal-card tutorial-card" style={{ maxWidth: 430 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minWidth: 0, maxWidth: '100%' }}>
             <h3 className="modal-title" aria-label="SPRAY.LAND">
               <BrandLogo variant="lockup" height={30} />
             </h3>
@@ -78,7 +78,7 @@ export default function FirstRunTutorialModal({ onClose }) {
         </div>
 
         <div className="card" style={{ padding: 14, marginBottom: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 6, minWidth: 0, maxWidth: '100%' }}>
             <XeroIcon emoji={step.emoji} size={20} />
             <strong style={{ fontSize: 14 }}>{step.title}</strong>
             <InfoTip title={step.infoTitle}>{step.infoBody}</InfoTip>

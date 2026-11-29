@@ -1,4 +1,9 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  computeClampedPopoverLayout,
+  computeInlineContainmentGuard,
+  findContainmentBounds
+} from '../utils/viewportClamp.js';
 
 const tipCloseHandlers = new Map();
 
@@ -43,31 +48,54 @@ export default function InfoTip({
   className = ''
 }) {
   const [open, setOpen] = useState(false);
-  const [popoverShiftX, setPopoverShiftX] = useState(0);
+  const [popoverLayout, setPopoverLayout] = useState({ shiftX: 0, maxWidth: null });
+  const [inlineGuard, setInlineGuard] = useState({ needsClamp: false, shiftX: 0, maxWidth: null });
   const btnRef = useRef(null);
   const panelRef = useRef(null);
   const wasVisibleRef = useRef(false);
   const tipId = useId();
   const isInline = mode !== 'popover';
 
-  // Clamp toolbar popover mode strictly inside viewport bounds so it never clips off-screen
+  // Clamp BOTH popover & inline InfoTips strictly inside enclosing modal & viewport bounds
+  // so no tooltip or unfolded card can ever clip off-screen or create horizontal scrollbars.
   useLayoutEffect(() => {
-    if (!open || isInline || !panelRef.current || typeof window === 'undefined') {
-      setPopoverShiftX(0);
-      return;
+    if (!open || !panelRef.current || typeof window === 'undefined') {
+      setPopoverLayout({ shiftX: 0, maxWidth: null });
+      setInlineGuard({ needsClamp: false, shiftX: 0, maxWidth: null });
+      return undefined;
     }
-    const rect = panelRef.current.getBoundingClientRect();
-    const vw = window.innerWidth || 0;
-    if (!vw || rect.width <= 0) return;
-    const margin = 10;
-    let shift = 0;
-    if (rect.right > vw - margin) {
-      shift = vw - margin - rect.right;
-    }
-    if (rect.left + shift < margin) {
-      shift += margin - (rect.left + shift);
-    }
-    setPopoverShiftX(Math.round(shift));
+
+    const measure = () => {
+      const el = panelRef.current;
+      if (!el) return;
+      // Temporarily reset any prior inline transform before measuring natural layout rect
+      const prevTransform = el.style.transform;
+      el.style.transform = '';
+      const rect = el.getBoundingClientRect();
+      el.style.transform = prevTransform;
+      if (!rect || rect.width <= 0) return;
+
+      const bounds = findContainmentBounds(el, { margin: 10 });
+      if (isInline) {
+        const next = computeInlineContainmentGuard({ panelRect: rect, bounds });
+        setInlineGuard((prev) =>
+          prev.needsClamp === next.needsClamp &&
+          prev.shiftX === next.shiftX &&
+          prev.maxWidth === next.maxWidth
+            ? prev
+            : next
+        );
+      } else {
+        const next = computeClampedPopoverLayout({ panelRect: rect, bounds });
+        setPopoverLayout((prev) =>
+          prev.shiftX === next.shiftX && prev.maxWidth === next.maxWidth ? prev : next
+        );
+      }
+    };
+
+    measure();
+    window.addEventListener('resize', measure, { passive: true });
+    return () => window.removeEventListener('resize', measure);
   }, [open, isInline]);
 
   useEffect(() => {
@@ -187,6 +215,16 @@ export default function InfoTip({
             role="tooltip"
             data-info-tip-mode="inline"
             className="info-tip-unfold"
+            style={
+              inlineGuard.needsClamp
+                ? {
+                    maxWidth: inlineGuard.maxWidth ? `${inlineGuard.maxWidth}px` : undefined,
+                    transform: inlineGuard.shiftX
+                      ? `translateX(${inlineGuard.shiftX}px)`
+                      : undefined
+                  }
+                : undefined
+            }
           >
             <div className="info-tip-header">
               <strong>{title}</strong>
@@ -231,7 +269,12 @@ export default function InfoTip({
           role="tooltip"
           data-info-tip-mode="popover"
           className={`info-tip-popover align-${align}`}
-          style={popoverShiftX ? { transform: `translateX(${popoverShiftX}px)` } : undefined}
+          style={{
+            ...(popoverLayout.maxWidth ? { maxWidth: `${popoverLayout.maxWidth}px` } : {}),
+            ...(popoverLayout.shiftX
+              ? { transform: `translateX(${popoverLayout.shiftX}px)` }
+              : {})
+          }}
         >
           <div className="info-tip-header">
             <strong>{title}</strong>

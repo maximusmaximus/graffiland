@@ -674,7 +674,7 @@ export default function LandManagementModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <XeroIcon emoji="🗺️" size={21} />
             <span>Land Management</span>
             <InfoTip title="How Land Management Works">

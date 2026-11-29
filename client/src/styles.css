@@ -2031,9 +2031,11 @@ body.webxr-ar-active::backdrop,
 
 .modal-card {
   width: 100%;
-  max-width: 620px;
+  max-width: min(620px, calc(100vw - 16px));
   max-height: 90dvh;
   overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
   background: var(--surface-solid);
   border: 1px solid var(--border);
   border-radius: 18px;
@@ -2042,17 +2044,20 @@ body.webxr-ar-active::backdrop,
 }
 
 .modal-card.wide {
-  max-width: 1180px;
+  max-width: min(1180px, 96vw);
   width: min(1180px, 96vw);
   max-height: 92dvh;
 }
 
 .modal-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .modal-header-actions {
@@ -2068,6 +2073,10 @@ body.webxr-ar-active::backdrop,
   font-weight: 700;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  flex: 1 1 0%;
+  min-width: 0;
+  max-width: 100%;
   gap: 8px;
 }
 
@@ -2187,6 +2196,9 @@ body.webxr-ar-active::backdrop,
 .input,
 .textarea {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -4510,6 +4522,11 @@ body.webxr-ar-active::backdrop,
 .land-slider-label {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 11px;
   color: var(--muted);
 }
@@ -4557,10 +4574,38 @@ body.webxr-ar-active::backdrop,
   display: contents;
 }
 
+/* Systemic InfoTip containment shield: ANY container holding an open inline InfoTip must wrap
+   and stay strictly within its parent bounds — prevents clipped panels in existing & future views */
+:has(> .info-tip-wrap.is-inline > .info-tip-unfold) {
+  flex-wrap: wrap !important;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+:has(> .info-tip-wrap.is-inline > .info-tip-unfold):not(.modal-title):not(.modal-header):not(.modal-card):not(.modal-backdrop):not(body):not(html) {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+:has(> * > .info-tip-wrap.is-inline > .info-tip-unfold):not(.modal-card):not(.modal-backdrop):not(body):not(html) {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+[class*='grid'] > :has(.info-tip-unfold) {
+  grid-column: 1 / -1;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .info-tip-unfold {
   flex: 1 0 100%;
   display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   box-sizing: border-box;
   margin-top: 7px;
   padding: 9px 11px;
@@ -4573,6 +4618,8 @@ body.webxr-ar-active::backdrop,
   line-height: 1.48;
   text-align: left;
   white-space: normal;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
   word-break: break-word;
   animation: infoTipUnfold 150ms ease-out;
 }
@@ -4621,7 +4668,9 @@ body.webxr-ar-active::backdrop,
   position: absolute;
   top: calc(100% + 7px);
   z-index: 95;
-  width: min(295px, 82vw);
+  width: min(295px, calc(100vw - 24px));
+  max-width: calc(100vw - 20px);
+  box-sizing: border-box;
   padding: 10px 12px;
   border-radius: 11px;
   border: 1px solid rgba(0, 245, 212, 0.55);
@@ -4634,6 +4683,8 @@ body.webxr-ar-active::backdrop,
   line-height: 1.48;
   text-align: left;
   white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .info-tip-popover.align-left {
@@ -4673,6 +4724,14 @@ body.webxr-ar-active::backdrop,
 .info-tip-body {
   color: var(--text);
   display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.info-tip-body > * {
+  max-width: 100%;
+  min-width: 0;
 }
 
 .info-tip-body > div + div {
@@ -9147,6 +9206,9 @@ body.webxr-ar-active::backdrop,
   flex-direction: column;
   gap: 10px;
   overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
+  max-width: 100%;
   padding-right: 2px;
 }
 
@@ -15753,6 +15815,9 @@ html.mobile-portrait-locked .mobile-map-sheet {
   font-size: 13.5px;
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 6px;
 }
 
@@ -16920,11 +16985,17 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   border: 1px solid rgba(255, 209, 102, 0.32);
   background: rgba(15, 23, 42, 0.84);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .profile-feature-rating-left {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 6px;
   font-size: 12.5px;
 }
@@ -16998,6 +17069,9 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   background: rgba(0, 245, 212, 0.12);
   border: 1px solid rgba(0, 245, 212, 0.34);
   color: var(--accent);
+  max-width: 100%;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .profile-private-gate {
@@ -17556,6 +17630,9 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 .publish-field-label-group {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 5px;
 }
 
@@ -17563,6 +17640,9 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 8px;
   flex-wrap: wrap;
 }

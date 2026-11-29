@@ -689,7 +689,7 @@ export default function AddLandItemModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <span className="add-item-plus-badge">+</span>
             <span>Add 3D Item to {landDisplayName}</span>
             <InfoTip title="AI Agent Prompt, Search to Add & Manual Upload">
