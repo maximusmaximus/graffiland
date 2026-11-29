@@ -547,11 +547,19 @@ export function useProofOfLocation({
     async ({ reason = 'manual', force = false, isWatchdog = false } = {}) => {
       if (unmountedRef.current) return false;
       // While WebXR immersive-ar owns (or is acquiring) the hardware rear camera, never fight ARCore with getUserMedia
-      if ((webxrActiveRef.current || webxrStartingRef.current) && reason !== 'webxr_ended' && reason !== 'webxr_start_failed') {
+      if (
+        (webxrActiveRef.current || webxrStartingRef.current) &&
+        reason !== 'webxr_ended' &&
+        reason !== 'webxr_start_failed'
+      ) {
         setCameraReady(true);
         cameraReadyRef.current = true;
         setCameraRecovering(false);
         return true;
+      }
+
+      if (cameraSuspendedBridgeRef.current?.current && reason !== 'manual') {
+        return false;
       }
 
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -868,7 +876,9 @@ export function useProofOfLocation({
   useEffect(() => {
     unmountedRef.current = false;
     const initialVideoEl = videoRef.current;
-    refreshCamera({ reason: 'initial', force: true });
+    if (!cameraSuspendedBridgeRef.current?.current) {
+      refreshCamera({ reason: 'initial', force: true });
+    }
 
     let lastHealthCheckAt = 0;
     const samplerId = setInterval(() => {

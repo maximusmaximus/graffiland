@@ -181,7 +181,7 @@ describe('AR Drawing Visibility (WebXR Rig & DOM Overlay), Top Pill Removal & Re
     // Camera watchdog does not fight WebXR ARCore for rear camera
     assert.match(
       polSrc,
-      /if\s*\(\(?webxrActiveRef\.current(?:\s*\|\|\s*webxrStartingRef\.current\)?)?\s*&&\s*reason\s*!==\s*'webxr_ended'/
+      /if\s*\(\s*\(?webxrActiveRef\.current(?:\s*\|\|\s*webxrStartingRef\.current\)?)?\s*&&\s*reason\s*!==\s*'webxr_ended'/
     );
   });
 
