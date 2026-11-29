@@ -15764,6 +15764,55 @@ html.mobile-portrait-locked .mobile-map-sheet {
   }
 }
 
+/* Mobile Model Details 3D Stage: keep the 3D view clean — hide corner badges/icons and camera buttons, keeping only ghost icons */
+.sculpture-viewer-wrap.is-mobile-clean-hud .viewer-corner-stack.is-top-left,
+.sculpture-viewer-wrap.is-mobile-clean-hud .viewer-corner-stack.is-top-right,
+.sculpture-viewer-wrap.is-mobile-clean-hud .viewer-corner-controls,
+.sculpture-viewer-wrap.is-mobile-clean-hud .sculpture-gizmo-hud-chip {
+  display: none !important;
+}
+
+.sculpture-viewer-wrap.is-mobile-clean-hud .viewer-corner-stack.is-bottom-left {
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+  max-width: calc(100% - 16px);
+}
+
+.sculpture-viewer-wrap.is-mobile-clean-hud .viewer-ghost-siblings-bar {
+  max-width: 100%;
+  padding: 4px 6px;
+  gap: 4px;
+  max-height: 76px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+@media (max-width: 768px) {
+  .modal-card.sculpture-modal-card .viewer-corner-stack.is-top-left,
+  .modal-card.sculpture-modal-card .viewer-corner-stack.is-top-right,
+  .modal-card.sculpture-modal-card .viewer-corner-controls,
+  .modal-card.sculpture-modal-card .sculpture-gizmo-hud-chip {
+    display: none !important;
+  }
+
+  .modal-card.sculpture-modal-card .viewer-corner-stack.is-bottom-left {
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
+    max-width: calc(100% - 16px);
+  }
+
+  .modal-card.sculpture-modal-card .viewer-ghost-siblings-bar {
+    max-width: 100%;
+    padding: 4px 6px;
+    gap: 4px;
+    max-height: 76px;
+    overflow-y: auto;
+    box-sizing: border-box;
+  }
+}
+
 @media (max-width: 640px) {
   .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell {
     height: 244px;
