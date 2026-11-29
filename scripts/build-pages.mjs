@@ -5,7 +5,7 @@ import { generateAgentDiscoveryFiles } from './generate-agent-discovery.mjs';
 
 const basePath = process.env.VITE_BASE_PATH || '/';
 const apiBase =
-  process.env.VITE_API_BASE || 'https://graffiland-api.maxinfeld-artshow.workers.dev';
+  process.env.VITE_API_BASE || 'https://api.spray.land';
 const publicUrl = process.env.PUBLIC_URL || 'https://spray.land';
 
 execSync('npx vite build', {
@@ -26,6 +26,12 @@ const generatedFiles = await generateAgentDiscoveryFiles({
 if (!generatedFiles.includes('.well-known/agent-skills/index.json')) {
   throw new Error('Pages build verification failed: agent discovery manifests were not generated.');
 }
+
+// Workers Static Assets: hashed Vite bundles are immutable (ignored by GitHub Pages).
+fs.writeFileSync(
+  path.join(process.cwd(), 'dist', '_headers'),
+  '/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n'
+);
 
 // Guard against static replacement regressions (e.g. non-literal import.meta?.env skipping VITE_API_BASE)
 const assetsDir = path.join(process.cwd(), 'dist', 'assets');

@@ -170,7 +170,7 @@ describe('IsItAgentReady Full Stack — Discovery, Headers, Markdown Negotiation
       assert.equal(sk.digest, expectedDigest, `SHA-256 digest mismatch for ${sk.name}`);
     }
 
-    assert.ok(buildAuthMd().includes('POST https://graffiland-api.maxinfeld-artshow.workers.dev/api/agents/challenge'));
+    assert.ok(buildAuthMd().includes('POST https://api.spray.land/api/agents/challenge'));
     assert.ok(buildLlmsFullTxt().includes('Complete MCP Tool Catalog'));
     assert.ok(buildOpenSearchXml().includes('OpenSearchDescription'));
     assert.ok(buildAiCatalogManifest().resources.mcpServerCard);

@@ -111,12 +111,17 @@ import {
   buildProfileMarkdown,
   buildRobotsTxt,
   buildSculptureMarkdown,
+  buildPoppyManifest,
+  buildSearchResultsMarkdown,
   buildSitemapXml,
   DEFAULT_CONTENT_SIGNAL,
+  listSearchableAgentDocs,
   estimateMarkdownTokens,
   inspectWebBotAuthHeaders,
+  verifyWebBotAuthRequest,
   wantsMarkdownResponse,
-  WEB_BOT_AUTH_ACCEPT_SIGNATURE
+  WEB_BOT_AUTH_ACCEPT_SIGNATURE,
+  webBotAuthRateLimit
 } from '../../shared/agentDiscovery.mjs';
 import { buildSculptureGlb } from '../../shared/glb.mjs';
 import {
@@ -428,15 +433,64 @@ function jsonResponse(data, status = 200, request, extraHeaders = {}) {
   });
 }
 
-function buildDiscoveryBaseHeaders(request, origin, contentSignal = DEFAULT_CONTENT_SIGNAL) {
+function buildWebBotAuthHeaders(request, verdict = null) {
   const webBotAuth = inspectWebBotAuthHeaders(request?.headers);
+  if (!webBotAuth.present) return {};
   return {
-    Link: buildDiscoveryLinkHeader({ publicOrigin: origin, apiOrigin: origin }),
+    'X-Web-Bot-Auth-Received': webBotAuth.agent || 'rfc9421',
+    ...(verdict
+      ? { 'X-Web-Bot-Auth': verdict.verified ? 'verified' : `unverified; reason=${verdict.reason}` }
+      : {})
+  };
+}
+
+function buildDiscoveryBaseHeaders(
+  request,
+  origin,
+  contentSignal = DEFAULT_CONTENT_SIGNAL,
+  apiOrigin = origin,
+  webBotAuthVerdict = null
+) {
+  return {
+    Link: buildDiscoveryLinkHeader({ publicOrigin: origin, apiOrigin }),
     'Content-Signal': contentSignal,
     'Accept-Signature': WEB_BOT_AUTH_ACCEPT_SIGNATURE,
-    ...(webBotAuth.present ? { 'X-Web-Bot-Auth-Received': webBotAuth.agent || 'rfc9421' } : {}),
+    ...buildWebBotAuthHeaders(request, webBotAuthVerdict),
     ...corsHeaders(request)
   };
+}
+
+/**
+ * Hostnames that serve only the JSON API (workers.dev, api.*). Every other hostname routed to
+ * this Worker (spray.land, www.spray.land) is a frontend host served from Workers Static Assets.
+ */
+function isApiOnlyHost(hostname, env) {
+  const host = String(hostname || '').toLowerCase();
+  const extra = String(env?.API_HOSTS || '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  return (
+    host.endsWith('.workers.dev') ||
+    host.startsWith('api.') ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    extra.includes(host)
+  );
+}
+
+function isFrontendHost(hostname, env) {
+  return Boolean(env?.ASSETS || env?.FRONTEND_ORIGIN) && !isApiOnlyHost(hostname, env);
+}
+
+function applyFrontendDiscoveryHeaders(headers, { publicOrigin, apiOrigin, contentSignal }) {
+  headers.set('Link', buildDiscoveryLinkHeader({ publicOrigin, apiOrigin }));
+  headers.set('Content-Signal', contentSignal);
+  headers.set('Accept-Signature', WEB_BOT_AUTH_ACCEPT_SIGNATURE);
+  const existingVary = headers.get('Vary') || '';
+  if (!existingVary.toLowerCase().includes('accept')) {
+    headers.set('Vary', existingVary ? `${existingVary}, Accept` : 'Accept');
+  }
 }
 
 function makeGetOrHeadResponse(body, { status = 200, headers = {}, method = 'GET' } = {}) {
@@ -1303,6 +1357,23 @@ export default {
     const url = new URL(request.url);
     const pathname = url.pathname;
     const cfg = getRuntimeConfig(env);
+    const frontendHost = isFrontendHost(url.hostname, env);
+
+    // Canonical apex: www.spray.land -> https://spray.land (same path + query)
+    if (frontendHost && url.hostname.toLowerCase().startsWith('www.')) {
+      const target = new URL(request.url);
+      target.hostname = url.hostname.slice(4);
+      target.protocol = 'https:';
+      return new Response(null, {
+        status: 301,
+        headers: { Location: target.toString(), 'Cache-Control': 'public, max-age=3600' }
+      });
+    }
+
+    // Let the GitHub Pages fallback origin keep renewing its TLS certificate (HTTP-01 challenges).
+    if (frontendHost && pathname.startsWith('/.well-known/acme-challenge/')) {
+      return fetch(request);
+    }
 
     // Never sign sessions or encrypt custodial keys with the public dev fallbacks in a deployed
     // Worker: anyone could forge JWTs for any account.
@@ -1322,7 +1393,19 @@ export default {
     const contentSignal = String(env.CONTENT_SIGNAL || DEFAULT_CONTENT_SIGNAL).trim();
     const discoveryOrigin = url.origin;
     const discoveryApiOrigin = String(env.API_ORIGIN || url.origin).replace(/\/+$/, '');
-    const discoveryHeaders = () => buildDiscoveryBaseHeaders(request, discoveryOrigin, contentSignal);
+
+    // RFC 9421 Web Bot Auth: only signed requests pay for verification (JWKS cached in KV).
+    let webBotAuthVerdict = null;
+    if (inspectWebBotAuthHeaders(request.headers).present) {
+      webBotAuthVerdict = await verifyWebBotAuthRequest(request, { kv: env?.IPFS_KV }).catch(() => ({
+        present: true,
+        verified: false,
+        agent: '',
+        reason: 'verification_error'
+      }));
+    }
+    const discoveryHeaders = () =>
+      buildDiscoveryBaseHeaders(request, discoveryOrigin, contentSignal, discoveryApiOrigin, webBotAuthVerdict);
 
     if (isReadMethod && pathname === '/robots.txt') {
       const body = buildRobotsTxt({ publicOrigin: discoveryOrigin, contentSignal });
@@ -1604,6 +1687,97 @@ export default {
       });
     }
 
+    // Search for Agents: GET /.well-known/search?q={query} -> Markdown results across lands,
+    // published artworks, public profiles and agent docs.
+    if (isReadMethod && pathname === '/.well-known/search') {
+      const q = String(url.searchParams.get('q') || url.searchParams.get('query') || '')
+        .trim()
+        .slice(0, 120);
+      const searchHeaders = {
+        'Content-Type': 'text/markdown; charset=utf-8',
+        'Accept-Query': 'q',
+        Vary: 'Accept',
+        'Cache-Control': 'public, max-age=60',
+        ...discoveryHeaders()
+      };
+      if (!q) {
+        const body = `# Search results for: ""\n\nProvide a query: ${discoveryOrigin}/.well-known/search?q={query}\n`;
+        return makeGetOrHeadResponse(body, { status: 400, method: request.method, headers: searchHeaders });
+      }
+      const needle = q.toLowerCase();
+      const like = `%${needle.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      let lands = [];
+      let sculptures = [];
+      let profiles = [];
+      if (env?.DB) {
+        try {
+          const [lRes, sRes, uRes] = await Promise.all([
+            env.DB.prepare(
+              "SELECT parcel_id, slug, custom_name FROM land_parcels WHERE LOWER(COALESCE(custom_name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(slug, '')) LIKE ? ESCAPE '\\' OR LOWER(parcel_id) LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 10"
+            )
+              .bind(like, like, like)
+              .all(),
+            env.DB.prepare(
+              "SELECT id, title, description, place_name FROM sculptures WHERE hidden = 0 AND (LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(description) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(place_name, '')) LIKE ? ESCAPE '\\') ORDER BY created_at DESC LIMIT 10"
+            )
+              .bind(like, like, like)
+              .all(),
+            env.DB.prepare(
+              "SELECT username FROM users WHERE username != '' AND COALESCE(profile_public, 1) != 0 AND LOWER(username) LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 10"
+            )
+              .bind(like.replace(/^%@/, '%'))
+              .all()
+          ]);
+          lands = (lRes?.results || []).map((r) => ({
+            parcelId: r.parcel_id,
+            slug: r.slug,
+            customName: r.custom_name
+          }));
+          sculptures = (sRes?.results || []).map((r) => ({
+            id: r.id,
+            title: r.title,
+            description: r.description,
+            placeName: r.place_name
+          }));
+          profiles = (uRes?.results || []).map((r) => ({ username: r.username }));
+        } catch (err) {
+          logStructured('warn', 'agent_search_failed', { error: err?.message || String(err) });
+          return makeGetOrHeadResponse(`# Search results for: "${q.replace(/"/g, ' ')}"\n\nSearch is temporarily unavailable. Retry shortly.\n`, {
+            status: 503,
+            method: request.method,
+            headers: { ...searchHeaders, 'Retry-After': '30', 'Cache-Control': 'no-store' }
+          });
+        }
+      }
+      const docs = listSearchableAgentDocs({ publicOrigin: discoveryOrigin })
+        .filter((d) => `${d.title} ${d.description}`.toLowerCase().includes(needle))
+        .slice(0, 10);
+      const md = buildSearchResultsMarkdown({
+        publicOrigin: discoveryOrigin,
+        query: q,
+        lands,
+        sculptures,
+        profiles,
+        docs
+      });
+      return makeGetOrHeadResponse(md, {
+        method: request.method,
+        headers: { ...searchHeaders, 'x-markdown-tokens': String(estimateMarkdownTokens(md)) }
+      });
+    }
+
+    if (isReadMethod && pathname === '/.well-known/poppy.json') {
+      const body = JSON.stringify(buildPoppyManifest({ publicOrigin: discoveryOrigin }), null, 2);
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
     // Markdown Content Negotiation (Accept: text/markdown or ?format=md) on root & entity links
     if (
       isReadMethod &&
@@ -1739,8 +1913,8 @@ export default {
       });
     }
 
-    // Root index for direct API origin probes (when no FRONTEND_ORIGIN reverse proxy is configured)
-    if (isReadMethod && pathname === '/' && !env?.FRONTEND_ORIGIN) {
+    // Root index for API-only hosts (api.spray.land, workers.dev); frontend hosts serve the SPA
+    if (isReadMethod && pathname === '/' && !frontendHost) {
       const body = JSON.stringify(
         {
           name: 'SPRAY.LAND Protocol Edge API',
@@ -2718,11 +2892,15 @@ export default {
     if (pathname === '/api/geocode/search' && request.method === 'GET') {
       try {
         // Upstream Nominatim policy is ~1 req/s; don't let one client burn it for everyone.
+        const geocodeLimit = webBotAuthRateLimit(webBotAuthVerdict, {
+          key: clientIp(request),
+          maxRequests: 30
+        });
         await checkRateLimit(d1Adapter, {
           scope: 'geocode',
-          key: clientIp(request),
+          key: geocodeLimit.key,
           windowSec: 60,
-          maxRequests: 30
+          maxRequests: geocodeLimit.maxRequests
         });
         const out = await searchLocations({
           query: url.searchParams.get('q') || '',
@@ -3160,11 +3338,15 @@ export default {
       try {
         const pairingCode = extractPairingCode(request, rpcBody);
         const clientIp = request.headers.get('CF-Connecting-IP') || 'anon';
+        // Verified RFC 9421 signed agents get a higher MCP ceiling keyed by their agent origin.
+        const mcpLimit = pairingCode
+          ? { key: pairingCode, maxRequests: 120 }
+          : webBotAuthRateLimit(webBotAuthVerdict, { key: clientIp, maxRequests: 120 });
         await checkRateLimit(d1Adapter, {
           scope: 'mcp',
-          key: pairingCode || clientIp,
+          key: mcpLimit.key,
           windowSec: 60,
-          maxRequests: 120
+          maxRequests: mcpLimit.maxRequests
         });
         const caller = await getAuthUser(request, env, cfg);
         const out = await handleMcpJsonRpc(d1Adapter, {
@@ -5238,45 +5420,64 @@ export default {
       });
     }
 
-    // Optional Cloudflare Edge reverse-proxy for frontend hostnames (e.g., spray.land/* -> GitHub Pages)
-    // Injects RFC 8288 Link, Content-Signal, Vary: Accept, and Web Bot Auth headers on static/HTML responses.
-    if (
-      env?.FRONTEND_ORIGIN &&
-      (request.method === 'GET' || request.method === 'HEAD') &&
-      !pathname.startsWith('/api/') &&
-      !pathname.startsWith('/ipfs/')
-    ) {
-      try {
-        const upstreamBase = String(env.FRONTEND_ORIGIN).replace(/\/+$/, '');
-        const upstreamUrl = `${upstreamBase}${pathname}${url.search}`;
-        const upstreamRes = await fetch(upstreamUrl, {
-          method: request.method,
-          headers: {
-            Accept: request.headers.get('Accept') || '*/*',
-            'User-Agent': request.headers.get('User-Agent') || 'sprayland-edge'
-          },
-          redirect: 'follow'
-        });
-        const proxiedHeaders = new Headers(upstreamRes.headers);
-        const isHtml = (proxiedHeaders.get('Content-Type') || '').toLowerCase().includes('text/html');
-        if (isHtml || pathname === '/') {
-          proxiedHeaders.set(
-            'Link',
-            buildDiscoveryLinkHeader({ publicOrigin: url.origin, apiOrigin: discoveryApiOrigin })
-          );
-          proxiedHeaders.set('Content-Signal', contentSignal);
-          proxiedHeaders.set('Accept-Signature', WEB_BOT_AUTH_ACCEPT_SIGNATURE);
-          const existingVary = proxiedHeaders.get('Vary') || '';
-          if (!existingVary.toLowerCase().includes('accept')) {
-            proxiedHeaders.set('Vary', existingVary ? `${existingVary}, Accept` : 'Accept');
+    // Frontend hostnames (spray.land): serve the SPA from Workers Static Assets with agent
+    // discovery headers. API-only hosts (api.spray.land, workers.dev) keep JSON 404s.
+    if (frontendHost && isReadMethod && !pathname.startsWith('/api/') && !pathname.startsWith('/ipfs/')) {
+      if (env?.ASSETS) {
+        try {
+          const assetRes = await env.ASSETS.fetch(request);
+          const headers = new Headers(assetRes.headers);
+          const isHtml = (headers.get('Content-Type') || '').toLowerCase().includes('text/html');
+          if (isHtml) {
+            applyFrontendDiscoveryHeaders(headers, {
+              publicOrigin: url.origin,
+              apiOrigin: discoveryApiOrigin,
+              contentSignal
+            });
+            headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
           }
+          for (const [k, v] of Object.entries(buildWebBotAuthHeaders(request, webBotAuthVerdict))) {
+            headers.set(k, v);
+          }
+          return new Response(request.method === 'HEAD' ? null : assetRes.body, {
+            status: assetRes.status,
+            statusText: assetRes.statusText,
+            headers
+          });
+        } catch (err) {
+          logStructured('error', 'frontend_assets_failed', { error: err?.message || String(err) });
         }
-        return new Response(request.method === 'HEAD' ? null : upstreamRes.body, {
-          status: upstreamRes.status,
-          headers: proxiedHeaders
-        });
-      } catch {
-        // fall through to 404 JSON if upstream fetch fails
+      }
+
+      // Optional reverse-proxy fallback (e.g., spray.land/* -> GitHub Pages) when no assets are bound.
+      if (env?.FRONTEND_ORIGIN) {
+        try {
+          const upstreamBase = String(env.FRONTEND_ORIGIN).replace(/\/+$/, '');
+          const upstreamUrl = `${upstreamBase}${pathname}${url.search}`;
+          const upstreamRes = await fetch(upstreamUrl, {
+            method: request.method,
+            headers: {
+              Accept: request.headers.get('Accept') || '*/*',
+              'User-Agent': request.headers.get('User-Agent') || 'sprayland-edge'
+            },
+            redirect: 'follow'
+          });
+          const proxiedHeaders = new Headers(upstreamRes.headers);
+          const isHtml = (proxiedHeaders.get('Content-Type') || '').toLowerCase().includes('text/html');
+          if (isHtml || pathname === '/') {
+            applyFrontendDiscoveryHeaders(proxiedHeaders, {
+              publicOrigin: url.origin,
+              apiOrigin: discoveryApiOrigin,
+              contentSignal
+            });
+          }
+          return new Response(request.method === 'HEAD' ? null : upstreamRes.body, {
+            status: upstreamRes.status,
+            headers: proxiedHeaders
+          });
+        } catch {
+          // fall through to 404 JSON if upstream fetch fails
+        }
       }
     }
 

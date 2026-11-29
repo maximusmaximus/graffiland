@@ -3,8 +3,31 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
+# Keep https://graffiland-api.maxinfeld-artshow.workers.dev serving alongside the custom domains.
+workers_dev = true
+
+# api.spray.land is a Worker Custom Domain (Cloudflare manages its DNS record + certificate).
+# spray.land / www.spray.land are proxied (orange-cloud) records routed to this Worker; the
+# GitHub Pages A/AAAA/CNAME records stay underneath as the origin fallback.
+routes = [
+  { pattern = "api.spray.land", custom_domain = true },
+  { pattern = "spray.land/*", zone_name = "spray.land" },
+  { pattern = "www.spray.land/*", zone_name = "spray.land" }
+]
+
+# The SPA build (npm run build:pages -> dist/) is served from Workers Static Assets on frontend
+# hosts. The Worker runs first for everything except hashed bundles so it can add discovery
+# headers, negotiate Markdown, and serve live discovery/sitemap/API routes.
+[assets]
+directory = "../dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+html_handling = "auto-trailing-slash"
+run_worker_first = ["/*", "!/assets/*", "!/draco/*"]
+
 [vars]
 PUBLIC_URL = "https://spray.land"
+API_ORIGIN = "https://api.spray.land"
 ALLOW_DEV_GOOGLE_AUTH = "false"
 ROBINHOOD_NETWORK = "testnet"
 ROBINHOOD_RESALE_FEE_BPS = "500"

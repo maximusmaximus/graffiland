@@ -10,6 +10,7 @@ import { WebSocketServer } from 'ws';
 import { CONFIG, POLICY, ROOT_DIR } from './config.mjs';
 import {
   buildA2AAgentCard,
+  buildPoppyManifest,
   buildAgentSkillMarkdown,
   buildAgentSkillsIndex,
   buildAiCatalogManifest,
@@ -451,6 +452,11 @@ export function createAppServer(serverOptions = {}) {
   app.get('/.well-known/agent-card.json', (req, res) => {
     const { origin } = applyDiscoveryHeaders(req, res);
     res.json(buildA2AAgentCard({ publicOrigin: origin, apiOrigin: origin }));
+  });
+
+  app.get('/.well-known/poppy.json', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    res.json(buildPoppyManifest({ publicOrigin: origin }));
   });
 
   app.get('/.well-known/agent.json', (req, res) => {
