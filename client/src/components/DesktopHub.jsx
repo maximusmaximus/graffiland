@@ -6,13 +6,13 @@ import {
   computeOrientedFootprintLngLat,
   footprintsOverlap,
   normalizeRotationDeg,
-  parseParcelParamFromLocation,
   resolveLandDisplayName,
   validateAndNormalizeLandVolume
 } from '../../../shared/landVolume.mjs';
 import { buildPropertyOwnerPrompt } from '../../../shared/landSignatureMessage.mjs';
 import { parseProfileParamFromLocation } from '../../../shared/profileRules.mjs';
 import { api, API_BASE } from '../utils/api.js';
+import { parseDirectLinkTarget } from '../utils/directLinkOnboarding.js';
 import { useInAppBackHistory } from '../utils/inAppHistory.js';
 import {
   buildLandOgShareUrl,
@@ -258,7 +258,11 @@ export default function DesktopHub({
   const [landManageParcelId, setLandManageParcelId] = useState('');
   const [addItemParcelId, setAddItemParcelId] = useState('');
   const [titleModalTarget, setTitleModalTarget] = useState(null); // { mode: 'draft'|'owned', parcel }
-  const [visitedParcel, setVisitedParcel] = useState(null);
+  const [visitedParcel, setVisitedParcel] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    const direct = parseDirectLinkTarget(window.location.search, window.location.pathname);
+    return direct.kind === 'land' ? { loading: true, parcel: null, sculptures: [], error: '' } : null;
+  });
   const [mapFocusTarget, setMapFocusTarget] = useState(null);
   const [myLands, setMyLands] = useState({ parcelCount: 0, parcels: [] });
   const [adminOpen, setAdminOpen] = useState(false);
@@ -435,13 +439,10 @@ export default function DesktopHub({
     refreshData();
     refreshMyLands();
     const urlParams = new URLSearchParams(window.location.search);
-    const deepId = urlParams.get('sculpture');
-    const parsedParcel = parseParcelParamFromLocation(
-      window.location.search,
-      window.location.pathname
-    );
-    const deepParcel = parsedParcel.parcelId;
-    const deepSlug = parsedParcel.slug;
+    const directTarget = parseDirectLinkTarget(window.location.search, window.location.pathname);
+    const deepId = directTarget.sculptureId || urlParams.get('sculpture');
+    const deepParcel = directTarget.parcelId;
+    const deepSlug = directTarget.slug;
     const rawDeepLat = urlParams.get('lat');
     const rawDeepLng = urlParams.get('lng');
     const deepLat = rawDeepLat !== null && rawDeepLat !== '' ? Number(rawDeepLat) : NaN;

@@ -29,7 +29,8 @@ export default function SceneCoverageWidget({
   webxrActive = false,
   webxrStarting = false,
   onStartWebXrPreCal = null,
-  onSkipWebXrPreCal = null
+  onSkipWebXrPreCal = null,
+  onExploreLands = null
 }) {
   const { unitSystem } = useMeasurementUnits();
   const activeLoss = mappingRestartPrompt || calibrationLoss || null;
@@ -361,6 +362,16 @@ export default function SceneCoverageWidget({
                 <XeroIcon emoji="📷" size={13} /> Resume Camera
               </button>
             )}
+            {!cameraReady && onExploreLands && (
+              <button
+                type="button"
+                className="btn calibration-inline-cta"
+                data-testid="calibration-explore-lands-btn"
+                onClick={() => onExploreLands()}
+              >
+                <XeroIcon emoji="🗺️" size={13} /> Explore 3D Lands
+              </button>
+            )}
             {onRestartMapping && (
               <button
                 type="button"
@@ -387,15 +398,29 @@ export default function SceneCoverageWidget({
         </div>
       ) : (
         <>
-          {isCenteredOverlay && !cameraReady && onRetryCameraAccess && (
-            <button
-              type="button"
-              className="btn btn-primary calibration-inline-cta"
-              data-testid="calibration-retry-camera-btn"
-              onClick={() => onRetryCameraAccess()}
-            >
-              <XeroIcon emoji="📷" size={14} /> Enable / Retry Camera
-            </button>
+          {isCenteredOverlay && !cameraReady && (onRetryCameraAccess || onExploreLands) && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+              {onRetryCameraAccess && (
+                <button
+                  type="button"
+                  className="btn btn-primary calibration-inline-cta"
+                  data-testid="calibration-retry-camera-btn"
+                  onClick={() => onRetryCameraAccess()}
+                >
+                  <XeroIcon emoji="📷" size={14} /> Enable / Retry Camera
+                </button>
+              )}
+              {onExploreLands && (
+                <button
+                  type="button"
+                  className="btn calibration-inline-cta"
+                  data-testid="calibration-explore-lands-btn"
+                  onClick={() => onExploreLands()}
+                >
+                  <XeroIcon emoji="🗺️" size={14} /> Explore 3D Lands
+                </button>
+              )}
+            </div>
           )}
           {isCenteredOverlay && cameraReady && needsGyroTap && onEnableIosGyro && (
             <button

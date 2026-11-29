@@ -1,6 +1,4 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { parseParcelParamFromLocation } from '../../shared/landVolume.mjs';
-import { parseProfileParamFromLocation } from '../../shared/profileRules.mjs';
 import DirectLinkIntroOverlay from './components/DirectLinkIntroOverlay.jsx';
 import FirstVisitWelcomeOverlay from './components/FirstVisitWelcomeOverlay.jsx';
 import GoogleLoginGate from './components/GoogleLoginGate.jsx';
@@ -19,6 +17,13 @@ import {
 import { isMobileDevice } from './utils/device.js';
 import { installDesktopMapPinchZoom } from './utils/desktopMapPinchZoom.js';
 import {
+  createEngagementTimer,
+  DIRECT_LINK_ONBOARDING_ENGAGEMENT_MS,
+  isInAppBrowser,
+  parseDirectLinkTarget,
+  shouldDeferDirectLinkOnboarding
+} from './utils/directLinkOnboarding.js';
+import {
   installMobileViewportLock,
   isMobileLandscapeOrientation,
   syncPortraitLockClass
@@ -30,15 +35,7 @@ const MobileStudio = lazy(() => import('./components/MobileStudio.jsx'));
 
 function isDirectLinkLocation() {
   try {
-    const sp = new URLSearchParams(window.location.search);
-    const parsedParcel = parseParcelParamFromLocation(
-      window.location.search,
-      window.location.pathname
-    );
-    const parsedProfile = parseProfileParamFromLocation(window.location.search);
-    return Boolean(
-      sp.has('sculpture') || parsedParcel.parcelId || parsedParcel.slug || parsedProfile
-    );
+    return parseDirectLinkTarget(window.location.search, window.location.pathname).isDirectLink;
   } catch {
     return false;
   }
@@ -53,15 +50,17 @@ export default function App() {
   const [isLandscapeLocked, setIsLandscapeLocked] = useState(() =>
     isMobileDevice() ? isMobileLandscapeOrientation() : false
   );
+  const initialDirectLinkRef = useRef(isDirectLinkLocation());
   const [welcomeOpen, setWelcomeOpen] = useState(() => {
-    if (isDirectLinkLocation()) {
+    if (initialDirectLinkRef.current || isInAppBrowser()) {
       return false;
     }
     return !loadBoolPreference(WELCOME_OVERLAY_SEEN_KEY, false);
   });
-  const [directIntroOpen, setDirectIntroOpen] = useState(
-    () => isDirectLinkLocation() && !loadBoolPreference(DIRECT_LINK_INTRO_SEEN_KEY, false)
-  );
+  // Direct shared land/model links ALWAYS show the interactive 3D land/model FIRST — never
+  // immediately block the preview. In native browsers, onboarding appears after 30s of engagement.
+  const [directIntroOpen, setDirectIntroOpen] = useState(false);
+  const [directIntroTriggered, setDirectIntroTriggered] = useState(false);
   const [directLoginOpen, setDirectLoginOpen] = useState(false);
   const [desktopAction, setDesktopAction] = useState(null);
 
@@ -102,6 +101,42 @@ export default function App() {
   }, [isMobile]);
 
   useEffect(() => installWebMcpTools(), []);
+
+  // When a logged-out visitor opens a direct link to a land or 3D model in a native browser,
+  // let them immediately view & explore the 3D land/model first, then show onboarding after
+  // 30 seconds of active engagement (never auto-pop inside in-app WebView previews).
+  useEffect(() => {
+    if (loading || user || welcomeOpen || directIntroOpen || directIntroTriggered || directLoginOpen) {
+      return undefined;
+    }
+    const policy = shouldDeferDirectLinkOnboarding({
+      isDirectLink: initialDirectLinkRef.current,
+      isLoggedIn: Boolean(user),
+      hasSeenIntro: loadBoolPreference(DIRECT_LINK_INTRO_SEEN_KEY, false)
+    });
+    if (!policy.scheduleAfterEngagement) {
+      return undefined;
+    }
+    const customDelay =
+      typeof window !== 'undefined' &&
+      Number.isFinite(Number(window.__SPRAYLAND_DIRECT_ONBOARDING_DELAY_MS)) &&
+      Number(window.__SPRAYLAND_DIRECT_ONBOARDING_DELAY_MS) >= 0
+        ? Number(window.__SPRAYLAND_DIRECT_ONBOARDING_DELAY_MS)
+        : DIRECT_LINK_ONBOARDING_ENGAGEMENT_MS;
+
+    const timer = createEngagementTimer({
+      thresholdMs: customDelay,
+      onComplete: () => {
+        if (loadBoolPreference(DIRECT_LINK_INTRO_SEEN_KEY, false)) return;
+        setDirectIntroTriggered(true);
+        setDirectIntroOpen(true);
+      }
+    });
+    timer.start();
+    return () => {
+      timer.stop();
+    };
+  }, [loading, user, welcomeOpen, directIntroOpen, directIntroTriggered, directLoginOpen]);
 
   useEffect(() => {
     let active = true;

@@ -118,7 +118,7 @@ export function buildShareToXUrl({
     { customName: landName || parcelName || '' },
     { defaultName: 'SPRAY.LAND' }
   );
-  const text = `Check out "${title}" anchored on "${resolvedLand}" in 3D AR on SPRAY.LAND!`;
+  const text = `Check out "${title}" anchored on "${resolvedLand}" in 3D AR on Spray Land!`;
   return `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(shareUrl)}`;
 }
 
@@ -165,6 +165,6 @@ export function buildLandShareToXUrl({
     landName: resolvedLand,
     apiBase
   });
-  const text = `Check out "${resolvedLand}" on SPRAY.LAND! View it in 3D, add your own art, or have your AI agent add 3D models to it:`;
+  const text = `Check out "${resolvedLand}" on Spray Land! View it in 3D, add your own art, or have your AI agent add 3D models to it:`;
   return `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(shareUrl)}`;
 }

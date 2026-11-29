@@ -216,8 +216,8 @@ describe('Mobile 3D Search Stability, Camera Hide on Search, and First-Time Came
     );
     assert.match(
       mobileStudioSrc,
-      /cameraSuspendedRef\.current = Boolean\(catalogSearchOpen \|\| drafts\.agentOpen\)/,
-      'MobileStudio must mark cameraSuspendedRef true while catalogSearchOpen or drafts.agentOpen is active'
+      /cameraSuspendedRef\.current = Boolean\(\s*(?:hasFullscreenOverlay \|\|\s*)?catalogSearchOpen \|\| drafts\.agentOpen\s*\)/,
+      'MobileStudio must mark cameraSuspendedRef true while catalogSearchOpen, drafts.agentOpen, or a fullscreen overlay is active'
     );
     assert.match(
       mobileStudioSrc,

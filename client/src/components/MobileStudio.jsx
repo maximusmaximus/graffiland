@@ -1,9 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import {
-  parseParcelParamFromLocation,
-  resolveLandDisplayName
-} from '../../../shared/landVolume.mjs';
+import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import {
   buildPlacementItemFromSculpture,
   findAutoFitPlacementInParcel,
@@ -11,6 +8,10 @@ import {
 } from '../../../shared/sculpturePlacement.mjs';
 import { parseProfileParamFromLocation } from '../../../shared/profileRules.mjs';
 import { api, resolveApiUrl } from '../utils/api.js';
+import {
+  isInAppBrowser,
+  parseDirectLinkTarget
+} from '../utils/directLinkOnboarding.js';
 import {
   collectPlacedItemColliders,
   computeCandidateDraftWorldBox,
@@ -165,12 +166,36 @@ export default function MobileStudio({
   const [loginOpen, setLoginOpen] = useState(false);
   const [pendingPublishAfterLogin, setPendingPublishAfterLogin] = useState(false);
   const pendingPublishAfterLoginRef = useRef(null);
-  const [profileHandle, setProfileHandle] = useState(() =>
-    parseProfileParamFromLocation(typeof window !== 'undefined' ? window.location.search : '')
+  const initialDirectLink = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return {
+        isDirectLink: false,
+        kind: null,
+        parcelId: '',
+        slug: '',
+        sculptureId: '',
+        profileHandle: ''
+      };
+    }
+    return parseDirectLinkTarget(window.location.search, window.location.pathname);
+  }, []);
+  const inAppBrowser = useMemo(() => isInAppBrowser(), []);
+  const [profileHandle, setProfileHandle] = useState(
+    () =>
+      initialDirectLink.profileHandle ||
+      parseProfileParamFromLocation(typeof window !== 'undefined' ? window.location.search : '')
   );
   const [arSelectHint, setArSelectHint] = useState('');
   const [preferredDrawLandId, setPreferredDrawLandId] = useState('');
-  const [parcelVisit, setParcelVisit] = useState(null); // { loading, parcel, sculptures, error }
+  const [parcelVisit, setParcelVisit] = useState(() =>
+    initialDirectLink.kind === 'land'
+      ? { loading: true, parcel: null, sculptures: [], error: '' }
+      : null
+  ); // { loading, parcel, sculptures, error }
+  const [deepSculptureLoading, setDeepSculptureLoading] = useState(
+    () => initialDirectLink.kind === 'sculpture'
+  );
+  const [deepSculptureError, setDeepSculptureError] = useState('');
   const [arViewSession, setArViewSession] = useState(null); // { source: 'plot' | 'map', parcel, sculptures }
   const [arInspectorExpanded, setArInspectorExpanded] = useState(false);
   const [sprayBrushGuideOpen, setSprayBrushGuideOpen] = useState(false);
@@ -208,7 +233,8 @@ export default function MobileStudio({
     hasUnsavedDraft: false,
     updatedAt: 0
   });
-  const cameraSuspendedRef = useRef(false);
+  // Defer camera startup while immediately displaying a shared land, 3D model, or profile direct link
+  const cameraSuspendedRef = useRef(Boolean(initialDirectLink.isDirectLink));
   const editingSculptureIdRef = useRef('');
   const fadeOtherItemsRef = useRef(false);
   const isolatePublishArtRef = useRef(false);
@@ -1108,22 +1134,30 @@ export default function MobileStudio({
   }, [parcelVisit?.parcel, user?.id]);
 
   useEffect(() => {
-    const deepId = new URLSearchParams(window.location.search).get('sculpture');
+    const direct = parseDirectLinkTarget(window.location.search, window.location.pathname);
+    const deepId = direct.sculptureId;
     if (deepId) {
+      setDeepSculptureLoading(true);
+      setDeepSculptureError('');
       api
         .getSculpture(deepId)
         .then((res) => {
-          if (res?.sculpture) setMapSelectedSculpture(res.sculpture);
+          if (res?.sculpture) {
+            setMapSelectedSculpture(res.sculpture);
+            setDeepSculptureLoading(false);
+          } else {
+            setDeepSculptureLoading(false);
+            setDeepSculptureError('3D artwork not found.');
+          }
         })
-        .catch(() => {});
+        .catch((err) => {
+          setDeepSculptureLoading(false);
+          setDeepSculptureError(err?.message || 'Could not load shared 3D artwork.');
+        });
     }
-    const parsedParcel = parseParcelParamFromLocation(
-      window.location.search,
-      window.location.pathname
-    );
-    const targetToken = parsedParcel.parcelId || parsedParcel.slug;
+    const targetToken = direct.parcelId || direct.slug;
     if (targetToken) {
-      setParcelVisit({ loading: true, parcel: null, sculptures: [], error: '' });
+      setParcelVisit((prev) => prev || { loading: true, parcel: null, sculptures: [], error: '' });
       api
         .getLandDetail(targetToken)
         .then((res) => {
@@ -1250,7 +1284,6 @@ export default function MobileStudio({
   }, [drafts]);
   openAgentHandoffRef.current = openAgentPromptModal;
   openDraftsSheetRef.current = drafts.openDraftsSheet;
-  cameraSuspendedRef.current = Boolean(catalogSearchOpen || drafts.agentOpen);
 
   const lands = useLandManagement({
     user,
@@ -1818,6 +1851,8 @@ export default function MobileStudio({
   const hasFullscreenOverlay = Boolean(
     ar.mapOpen ||
       parcelVisit ||
+      deepSculptureLoading ||
+      deepSculptureError ||
       ar.mapSelectedSculpture ||
       lands.landManageOpen ||
       catalogSearchOpen ||
@@ -1830,6 +1865,9 @@ export default function MobileStudio({
       infoOpen ||
       archiveOpen ||
       loginOpen
+  );
+  cameraSuspendedRef.current = Boolean(
+    hasFullscreenOverlay || catalogSearchOpen || drafts.agentOpen
   );
   const showWebXrPreCalPrompt = shouldShowWebXrPreCalibrationPrompt({
     webxrSupported: pol.webxrSupported,
@@ -2748,6 +2786,7 @@ export default function MobileStudio({
         renderPaused={Boolean(
           ar.mapOpen ||
             parcelVisit ||
+            deepSculptureLoading ||
             lands.landManageOpen ||
             ar.mapSelectedSculpture ||
             catalogSearchOpen ||
@@ -3029,7 +3068,7 @@ export default function MobileStudio({
           />
         )}
 
-        {!isArViewOnly && !isTransformMode && (
+        {!hasFullscreenOverlay && !isArViewOnly && !isTransformMode && (
           <SceneCoverageWidget
             sceneScan={pol.sceneScan}
             orbStatus={pol.orbStatus}
@@ -3046,6 +3085,7 @@ export default function MobileStudio({
             needsGyroTap={pol.needsGyroTap}
             onEnableIosGyro={pol.enableIosGyro}
             onRetryCameraAccess={pol.retryCameraAccess}
+            onExploreLands={() => ar.openAreaMap()}
             sensorStatus={pol.sensorStatus}
             voxelCount={brush.voxels.length}
             showWebXrPreCalPrompt={showWebXrPreCalPrompt}
@@ -3066,6 +3106,7 @@ export default function MobileStudio({
         )}
 
         {!cameraFirstToolsSeen &&
+          !(inAppBrowser && !pol.cameraReady) &&
           !isWelcomeOpen &&
           !parcelVisit &&
           !hasFullscreenOverlay &&
@@ -3626,6 +3667,59 @@ export default function MobileStudio({
           onShowHint={showTemporaryHint}
           onClose={() => ar.setMapOpen(false)}
         />
+      )}
+
+      {(deepSculptureLoading || deepSculptureError) && !ar.mapSelectedSculpture && (
+        <div
+          className="mobile-parcel-visit-overlay"
+          data-testid="mobile-deep-sculpture-loading"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Loading 3D artwork"
+          style={{
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            textAlign: 'center',
+            gap: 14
+          }}
+        >
+          {deepSculptureLoading ? (
+            <>
+              <div style={{ fontSize: 16, fontWeight: 700, color: '#f3f6ff' }}>
+                Loading 3D Artwork…
+              </div>
+              <div style={{ fontSize: 13, color: 'var(--muted)', maxWidth: 280 }}>
+                Opening interactive 3D preview
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: 15, fontWeight: 700, color: '#ffb3c1' }}>
+                {deepSculptureError}
+              </div>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setDeepSculptureError('');
+                    ar.openAreaMap();
+                  }}
+                >
+                  Explore 3D Lands
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setDeepSculptureError('')}
+                >
+                  Close
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       )}
 
       {ar.mapSelectedSculpture && (

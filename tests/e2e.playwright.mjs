@@ -523,14 +523,12 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     await page.getByRole('button', { name: /Terms & Virtual Land/i }).click();
     await page.waitForSelector('text=Prohibited Content, Takedown & Virtual Land Dispute Process');
 
-    // Navigate via deep link ?sculpture=<id> (logged-out first visit shows clean direct-link intro)
+    // Navigate via deep link ?sculpture=<id> (logged-out visitor sees 3D model FIRST, no blocking intro!)
     assert.ok(seededSculptureId);
     await page.goto(`${baseUrl}/?sculpture=${encodeURIComponent(seededSculptureId)}`, {
       waitUntil: 'networkidle'
     });
-    await page.waitForSelector('[data-testid="direct-link-intro-card"]');
-    await page.locator('[data-testid="direct-link-intro-close-btn"]').click();
-    await page.waitForSelector('[data-testid="direct-link-intro-card"]', { state: 'detached' });
+    assert.equal(await page.locator('[data-testid="direct-link-intro-card"]').count(), 0);
     await page.waitForSelector('[data-testid="sculpture-header-copy-link-btn"]');
     const modalText = await page.textContent('.modal-card');
     assert.ok(modalText.includes('E2E Lighthouse Cube'));
@@ -1266,8 +1264,7 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     });
     const farPage = await farCtx.newPage();
     await farPage.goto(`${baseUrl}/?parcel=GLAND-9Q8YYK8Y`, { waitUntil: 'networkidle' });
-    await farPage.waitForSelector('[data-testid="direct-link-intro-card"]');
-    await farPage.locator('[data-testid="direct-link-intro-close-btn"]').click();
+    assert.equal(await farPage.locator('[data-testid="direct-link-intro-card"]').count(), 0);
     await farPage.waitForSelector('[data-testid="mobile-parcel-visit-view"]');
     await farPage.waitForSelector('[data-testid="parcel-proximity-far"]');
     await farPage.getByRole('link', { name: /Navigate/i }).waitFor();
@@ -1310,8 +1307,7 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     });
     const nearPage = await nearCtx.newPage();
     await nearPage.goto(`${baseUrl}/?parcel=GLAND-9Q8YYK8Y`, { waitUntil: 'networkidle' });
-    await nearPage.waitForSelector('[data-testid="direct-link-intro-card"]');
-    await nearPage.locator('[data-testid="direct-link-intro-close-btn"]').click();
+    assert.equal(await nearPage.locator('[data-testid="direct-link-intro-card"]').count(), 0);
     await nearPage.waitForSelector('[data-testid="parcel-proximity-near"]');
     await nearPage.getByRole('button', { name: /View in AR/i }).waitFor();
     await nearPage.getByRole('button', { name: /Make Art on This Property/i }).waitFor();
@@ -1831,8 +1827,7 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     const mayaPubCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mayaPubPage = await mayaPubCtx.newPage();
     await mayaPubPage.goto(`${baseUrl}/?u=maya_cyber`, { waitUntil: 'networkidle' });
-    await mayaPubPage.waitForSelector('[data-testid="direct-link-intro-card"]');
-    await mayaPubPage.locator('[data-testid="direct-link-intro-close-btn"]').click();
+    assert.equal(await mayaPubPage.locator('[data-testid="direct-link-intro-card"]').count(), 0);
     await mayaPubPage.waitForSelector('[data-testid="public-profile-banner"]', { timeout: 10000 });
     assert.ok(
       (await mayaPubPage.locator('[data-testid="profile-user-number"]').textContent()).includes(
@@ -1857,8 +1852,7 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     pubPage.on('pageerror', (err) => pubErrors.push(err.message));
 
     await pubPage.goto(`${baseUrl}/?u=mobile_owner`, { waitUntil: 'networkidle' });
-    await pubPage.waitForSelector('[data-testid="direct-link-intro-card"]');
-    await pubPage.locator('[data-testid="direct-link-intro-close-btn"]').click();
+    assert.equal(await pubPage.locator('[data-testid="direct-link-intro-card"]').count(), 0);
     await pubPage.waitForSelector('[data-testid="profile-modal"]', { timeout: 10000 });
     assert.equal(await pubPage.locator('[data-testid="profile-handle"]').textContent(), '@mobile_owner');
     assert.ok((await pubPage.locator('[data-testid="profile-bio"]').textContent()).includes('Mobile AR creator'));
@@ -1948,13 +1942,20 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     // 2) Logged-out Desktop visitor opens /?parcel=<parcelId> -> enters 3D isometric showcase automatically
     const guestCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const guestPage = await guestCtx.newPage();
+    await guestPage.addInitScript(() => {
+      globalThis.__SPRAYLAND_DIRECT_ONBOARDING_DELAY_MS = 600;
+    });
     const guestErrors = [];
     guestPage.on('pageerror', (err) => guestErrors.push(err.message));
 
     await guestPage.goto(`${baseUrl}/?parcel=${encodeURIComponent(parcelId)}`, {
       waitUntil: 'networkidle'
     });
-    // First visit to direct link while not signed in shows ultra-clean <=3-sentence intro
+    // First visit to direct link shows the 3D land immediately (NO blocking onboarding on load!)
+    await guestPage.waitForSelector('[data-testid="desktop-plot-visit-view"]', { timeout: 10000 });
+    assert.equal(await guestPage.locator('[data-testid="direct-link-intro-card"]').count(), 0);
+    // Engage with the model/site -> native browser triggers onboarding after engagement threshold
+    await guestPage.mouse.click(500, 320);
     await guestPage.waitForSelector('[data-testid="direct-link-intro-card"]', { timeout: 10000 });
     const introCopy = (
       await guestPage.locator('[data-testid="direct-link-intro-text"]').textContent()
@@ -1969,7 +1970,7 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
       state: 'detached',
       timeout: 5000
     });
-    // Reloading direct link must NOT re-show intro (first visit only)
+    // Reloading direct link must NOT re-show intro (already dismissed)
     await guestPage.reload({ waitUntil: 'networkidle' });
     await guestPage.waitForSelector('[data-testid="desktop-plot-visit-view"]', { timeout: 10000 });
     assert.equal(await guestPage.locator('[data-testid="direct-link-intro-card"]').count(), 0);
@@ -2089,13 +2090,20 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
       userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile'
     });
     const mobPage = await mobCtx.newPage();
+    await mobPage.addInitScript(() => {
+      globalThis.__SPRAYLAND_DIRECT_ONBOARDING_DELAY_MS = 600;
+    });
     const mobErrors = [];
     mobPage.on('pageerror', (err) => mobErrors.push(err.message));
 
     await mobPage.goto(`${baseUrl}/?parcel=${encodeURIComponent(parcelId)}`, {
       waitUntil: 'networkidle'
     });
-    // First-time logged-out mobile visitor on direct link sees intro & can dismiss by clicking off
+    // First-time logged-out mobile visitor sees the 3D land FIRST with zero blocking intro!
+    await mobPage.waitForSelector('[data-testid="mobile-parcel-visit-view"]', { timeout: 10000 });
+    assert.equal(await mobPage.locator('[data-testid="direct-link-intro-card"]').count(), 0);
+    // Engage on native mobile browser -> onboarding appears after engagement threshold & dismisses by clicking off
+    await mobPage.mouse.click(195, 320);
     await mobPage.waitForSelector('[data-testid="direct-link-intro-card"]', { timeout: 10000 });
     await mobPage.locator('[data-testid="direct-link-intro-backdrop"]').click({
       position: { x: 10, y: 10 }
@@ -2104,7 +2112,6 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
       state: 'detached',
       timeout: 5000
     });
-    await mobPage.waitForSelector('[data-testid="mobile-parcel-visit-view"]', { timeout: 10000 });
     await mobPage.waitForSelector('[data-testid="mobile-iso-3d-map"][data-map-mode="3d"]', {
       timeout: 10000
     });

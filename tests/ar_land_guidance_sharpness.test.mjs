@@ -480,7 +480,10 @@ describe('AR Land Guidance Overlay, Map Entry & High-Clarity Land Loading (React
       studioSrc,
       /mappingPausedRef\.current = Boolean\(\s*isAwayFromMappingView \|\| pol\.mappingRestartPrompt(?:\s*\|\|\s*showWebXrPreCalPrompt)?\s*\);/
     );
-    assert.match(studioSrc, /\{!isArViewOnly && !isTransformMode && \(\s*<SceneCoverageWidget/);
+    assert.match(
+      studioSrc,
+      /\{(?:!hasFullscreenOverlay && )?!isArViewOnly && !isTransformMode && \(\s*<SceneCoverageWidget/
+    );
     assert.match(studioSrc, /occlusionEnabled=\{brush\.occlusionEnabled\}/);
 
     // 4) useProofOfLocation stops redundant camera sampling once 100% locked & stationary (still allows post-return check or silent walking background calibration)
