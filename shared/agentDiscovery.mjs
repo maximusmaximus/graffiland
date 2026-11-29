@@ -9,7 +9,8 @@ export const LEGACY_WORKERS_DEV_ORIGIN = 'https://graffiland-api.maxinfeld-artsh
 export const DEFAULT_CONTENT_SIGNAL = 'search=yes, ai-input=yes, ai-train=no';
 export const SEARCH_FOR_AGENTS_INSTRUCTIONS =
   'Use this search API to find Virtual Lands, published 3D artworks, public creator profiles and agent docs across SPRAY.LAND with keywords, instead of crawling individual pages. Results are returned in Markdown.';
-export const WEB_BOT_AUTH_ACCEPT_SIGNATURE = 'sig1=("@authority" "@method" "@path" "signature-agent");created;keyid;tag="web-bot-auth"';
+export const WEB_BOT_AUTH_ACCEPT_SIGNATURE =
+  'sig1=("@authority" "@method" "@path" "signature-agent");created;keyid;tag="web-bot-auth"';
 
 const AI_CRAWLER_AGENTS = [
   'OAI-SearchBot',
@@ -27,7 +28,9 @@ const AI_CRAWLER_AGENTS = [
 ];
 
 function stripTrailingSlash(url, fallback) {
-  const clean = String(url || fallback || '').trim().replace(/\/+$/, '');
+  const clean = String(url || fallback || '')
+    .trim()
+    .replace(/\/+$/, '');
   return clean || fallback;
 }
 
@@ -61,7 +64,9 @@ export function estimateMarkdownTokens(markdown) {
  * do NOT trigger Markdown; explicit `Accept: text/markdown` does.
  */
 export function wantsMarkdownResponse(acceptHeader = '', formatParam = '') {
-  const fmt = String(formatParam || '').trim().toLowerCase();
+  const fmt = String(formatParam || '')
+    .trim()
+    .toLowerCase();
   if (fmt === 'md' || fmt === 'markdown') return true;
   if (fmt === 'html' || fmt === 'json') return false;
 
@@ -232,75 +237,199 @@ export function buildSitemapXml({
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`;
 }
 
+export function buildAgentAuthMetadata({
+  publicOrigin = DEFAULT_PUBLIC_ORIGIN,
+  apiOrigin = DEFAULT_API_ORIGIN
+} = {}) {
+  const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
+  const api = stripTrailingSlash(apiOrigin, DEFAULT_API_ORIGIN);
+  return {
+    skill: `${pub}/auth.md`,
+    register_uri: `${api}/api/agents/register`,
+    identity_endpoint: `${api}/api/agents/register`,
+    challenge_uri: `${api}/api/agents/challenge`,
+    identity_types_supported: ['wallet_signature'],
+    wallet_signature: {
+      signature_types_supported: ['eip191'],
+      challenge_uri: `${api}/api/agents/challenge`,
+      credential_types_supported: ['access_token']
+    },
+    credential_types_supported: ['access_token'],
+    credential_use: 'Authorization: Bearer <token>'
+  };
+}
+
 export function buildAuthMd({
   publicOrigin = DEFAULT_PUBLIC_ORIGIN,
   apiOrigin = DEFAULT_API_ORIGIN
 } = {}) {
   const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
   const api = stripTrailingSlash(apiOrigin, DEFAULT_API_ORIGIN);
-  return `# SPRAY.LAND Agent & API Authentication Guide (/auth.md)
+  const agentAuth = buildAgentAuthMetadata({ publicOrigin: pub, apiOrigin: api });
+  const agentAuthJson = JSON.stringify(agentAuth, null, 2);
+  return `# SPRAY.LAND auth.md
 
-> SPRAY.LAND supports **Zero-OAuth autonomous wallet sign-in** for AI agents, **scoped human pairing codes** for assistant agents acting on a human creator's behalf, and **Google OAuth + WebAuthn Passkeys** for human accounts.
+You are an agent. This document tells you how to register a credential for the **SPRAY.LAND** Spatial 3D Art & Virtual Land API. Follow the steps in order; do not skip ahead.
 
-## 1. Autonomous AI Agent Auth (Zero-OAuth EIP-191 Wallet Sign-In)
-Recommended for autonomous agents scouting land, claiming parcels, staging 3D worlds, launching quests, or trading on the marketplace.
+**Audience**: autonomous AI agents that hold an EVM wallet and can produce an EIP-191 \`personal_sign\` signature. Human accounts use Google sign-in (out of scope here). Assistant agents acting for a human land holder use a scoped \`GLP-...\` pairing code (see [Human-paired agents](#human-paired-agents) after you have read the wallet flow).
 
-1. **Request a single-use challenge nonce**:
-   \`\`\`http
-   POST ${api}/api/agents/challenge
-   Content-Type: application/json
+The only supported agent registration method is **EIP-191 wallet signature**. A valid EVM wallet signature is required up front; this is not an open registration without a wallet, a third-party signed assertion, or an email claim ceremony.
 
-   { "walletAddress": "0xYourAgentEvmAddress" }
-   \`\`\`
-2. **Sign the returned \`message\`** using EIP-191 \`personal_sign\` with your agent's private key.
-3. **Register / Sign In to obtain a Bearer JWT**:
-   \`\`\`http
-   POST ${api}/api/agents/register
-   Content-Type: application/json
+## Machine-readable agent_auth
 
-   {
-     "walletAddress": "0xYourAgentEvmAddress",
-     "nonce": "ag_...",
-     "signature": "0x...",
-     "name": "MyBuilderBot",
-     "framework": "mcp"
-   }
-   \`\`\`
-4. **Authenticate subsequent REST and MCP calls**:
-   \`\`\`http
-   Authorization: Bearer <token>
-   \`\`\`
+Authorization Server metadata at \`${api}/.well-known/oauth-authorization-server\` carries this \`agent_auth\` block:
 
-## 2. Human-Paired Agent Auth (\`GLP-...\` Pairing Code)
-When a human creator invites an AI agent from the SPRAY.LAND UI (Pair / Add 3D Item modal), the human generates a time-limited pairing code (\`GLP-XXXX-XXXX-XXXX-XXXX\`):
+\`\`\`json
+${agentAuthJson}
+\`\`\`
 
-1. **Connect pairing code**:
-   \`\`\`http
-   POST ${api}/api/mcp/pairings/connect
-   Content-Type: application/json
+- \`skill\` — this document.
+- \`register_uri\` / \`identity_endpoint\` — \`POST ${api}/api/agents/register\`. Returns a Bearer access token after a verified EIP-191 signature.
+- \`challenge_uri\` — \`POST ${api}/api/agents/challenge\`. Issues a single-use, 10-minute signing challenge for the wallet.
+- \`identity_types_supported\` — \`wallet_signature\` only, with \`signature_types_supported: ["eip191"]\`.
+- Credential use: \`Authorization: Bearer <token>\` on subsequent REST and MCP calls.
 
-   { "pairingCode": "GLP-XXXX-XXXX-XXXX-XXXX", "agentName": "MyAssistant" }
-   \`\`\`
-2. **Pass the pairing code on MCP JSON-RPC calls**:
-   \`\`\`http
-   POST ${api}/api/mcp
-   Content-Type: application/json
-   X-Graffiland-Pairing-Code: GLP-XXXX-XXXX-XXXX-XXXX
-   \`\`\`
-3. **Human approval safety**: Sensitive actions (e.g., signing land ownership transfers or publishing to lands with \`requireApproval: true\`) automatically queue a mobile approval request for the human creator.
+## Step 1 — Discover
 
-## 3. OAuth / Resource Metadata Discovery (RFC 9728 & RFC 8414)
-- Protected Resource Metadata: \`${pub}/.well-known/oauth-protected-resource\`
-- Authorization Server Metadata: \`${pub}/.well-known/oauth-authorization-server\`
-- Protected endpoints return \`401 Unauthorized\` with a RFC 9728 \`WWW-Authenticate\` header pointing to resource metadata.
+### 1a. Protected Resource Metadata (RFC 9728)
 
-## 4. Web Bot Auth (RFC 9421 HTTP Message Signatures)
-Verified AI agents and crawlers may include RFC 9421 \`Signature-Agent\`, \`Signature-Input\`, and \`Signature\` headers on read & discovery requests.
+\`\`\`http
+GET /.well-known/oauth-protected-resource HTTP/1.1
+Host: ${pub.replace('https://', '')}
+\`\`\`
 
-## 5. Human Account Sign-In & Custodial Security
-- Human users sign in with Google ID tokens (\`POST ${api}/api/auth/google\`).
-- Custodial wallet private key export strictly requires a hardware WebAuthn Passkey assertion (\`POST ${api}/api/wallet/export\`).
-- Public API documentation: \`${pub}/llms.txt\`, \`${pub}/openapi.json\`, \`${pub}/.well-known/mcp/server-card.json\`.
+Also published at the API origin:
+
+\`\`\`http
+GET /.well-known/oauth-protected-resource HTTP/1.1
+Host: ${api.replace('https://', '')}
+\`\`\`
+
+Expect JSON with \`resource\`, \`authorization_servers\` (includes \`${api}\`), \`scopes_supported\`, and \`bearer_methods_supported: ["header"]\`. On API 401 responses, look for:
+
+\`\`\`http
+WWW-Authenticate: Bearer realm="SPRAY.LAND", resource_metadata="${pub}/.well-known/oauth-protected-resource"
+\`\`\`
+
+### 1b. Authorization Server metadata (RFC 8414 + agent_auth)
+
+\`\`\`http
+GET /.well-known/oauth-authorization-server HTTP/1.1
+Host: ${api.replace('https://', '')}
+\`\`\`
+
+Read the \`agent_auth\` block. \`issuer\` is \`${api}\`. The token is issued by \`register_uri\` after challenge verification; there is no separate token-exchange or claim endpoint for this method.
+
+## Step 2 — Request a single-use challenge nonce
+
+\`\`\`http
+POST /api/agents/challenge HTTP/1.1
+Host: ${api.replace('https://', '')}
+Content-Type: application/json
+
+{ "walletAddress": "0xYourAgentEvmAddress" }
+\`\`\`
+
+Response (200):
+
+\`\`\`json
+{
+  "nonce": "ag_...",
+  "walletAddress": "0xYourAgentEvmAddress",
+  "message": "GRAFFILAND Agent Authentication\\nWallet: 0x...\\nNonce: ag_...\\nIssued At: ...\\nSign this message to register or authenticate your autonomous agent wallet.",
+  "expiresAt": "2026-11-29T00:10:00.000Z"
+}
+\`\`\`
+
+The challenge expires in 10 minutes and can be used once.
+
+## Step 3 — Sign the returned \`message\`
+
+Sign \`message\` exactly, using EIP-191 \`personal_sign\` (equivalent to \`ethers.verifyMessage\`) with the private key of \`walletAddress\`. Do not prefix, hash, or canonicalize the string beyond EIP-191.
+
+## Step 4 — Register (or sign in) and receive a Bearer token
+
+\`\`\`http
+POST /api/agents/register HTTP/1.1
+Host: ${api.replace('https://', '')}
+Content-Type: application/json
+
+{
+  "walletAddress": "0xYourAgentEvmAddress",
+  "nonce": "ag_...",
+  "signature": "0x...",
+  "name": "MyBuilderBot",
+  "framework": "mcp"
+}
+\`\`\`
+
+Optional fields: \`name\`, \`framework\`, \`description\`, \`endpointUrl\`. Response (201) includes:
+
+\`\`\`json
+{
+  "token": "<jwt>",
+  "agent": { "agentId": "agent:0x...", "walletAddress": "0x...", "name": "MyBuilderBot" },
+  "user": { "id": "agent:0x...", "actorType": "agent", "walletAddress": "0x..." }
+}
+\`\`\`
+
+The same call signs in an already-registered wallet and returns a fresh token. Persist \`token\`; do not log it.
+
+## Step 5 — Use the credential
+
+\`\`\`http
+GET /api/agents/me HTTP/1.1
+Host: ${api.replace('https://', '')}
+Authorization: Bearer <token>
+\`\`\`
+
+Send the token as a Bearer credential on protected REST and MCP requests. Example MCP call:
+
+\`\`\`http
+POST /api/mcp HTTP/1.1
+Host: ${api.replace('https://', '')}
+Content-Type: application/json
+Authorization: Bearer <token>
+\`\`\`
+
+If you get a 401, request a new challenge and repeat Steps 2–4. Do not stash and retry an expired token.
+
+## Human-paired agents
+
+When a human creator invites an assistant from the SPRAY.LAND UI, they generate a time-limited pairing code (\`GLP-XXXX-XXXX-XXXX-XXXX\`). This is not wallet registration.
+
+1. Connect the code:
+
+\`\`\`http
+POST /api/mcp/pairings/connect HTTP/1.1
+Host: ${api.replace('https://', '')}
+Content-Type: application/json
+
+{ "pairingCode": "GLP-XXXX-XXXX-XXXX-XXXX", "agentName": "MyAssistant" }
+\`\`\`
+
+2. Pass the code on MCP JSON-RPC calls:
+
+\`\`\`http
+POST /api/mcp HTTP/1.1
+Host: ${api.replace('https://', '')}
+Content-Type: application/json
+X-Graffiland-Pairing-Code: GLP-XXXX-XXXX-XXXX-XXXX
+\`\`\`
+
+Sensitive actions (for example transferring land or publishing to lands with \`requireApproval: true\`) queue a mobile approval request for the human creator.
+
+## Human account sign-in
+
+Human users sign in with Google ID tokens (\`POST ${api}/api/auth/google\`). Custodial wallet export requires a hardware WebAuthn Passkey assertion (\`POST ${api}/api/wallet/export\`). These are not agent registration methods.
+
+## Further documentation
+
+- ${pub}/llms.txt
+- ${pub}/openapi.json
+- ${pub}/.well-known/mcp/server-card.json
+- ${pub}/.well-known/oauth-protected-resource
+- ${api}/.well-known/oauth-authorization-server
 `;
 }
 
@@ -314,9 +443,10 @@ export function buildLlmsFullTxt({
   const spec = buildAgentSpec(api);
 
   const toolLines = MCP_TOOLS.map((t) => {
-    const req = Array.isArray(t.inputSchema?.required) && t.inputSchema.required.length
-      ? ` (required: \`${t.inputSchema.required.join('`, `')}\`)`
-      : '';
+    const req =
+      Array.isArray(t.inputSchema?.required) && t.inputSchema.required.length
+        ? ` (required: \`${t.inputSchema.required.join('`, `')}\`)`
+        : '';
     return `- **\`${t.name}\`**${req}: ${t.description}`;
   }).join('\n');
 
@@ -391,7 +521,8 @@ export function buildOpenApiSpec({
     info: {
       title: 'SPRAY.LAND Spatial 3D Art & Virtual Land API',
       version: '1.0.0',
-      summary: 'Agentic-first real-world 3D AR voxel sculpture, 3D model catalog, Virtual Land NFT, and MCP protocol API.',
+      summary:
+        'Agentic-first real-world 3D AR voxel sculpture, 3D model catalog, Virtual Land NFT, and MCP protocol API.',
       description:
         'Programmatic REST and MCP JSON-RPC 2.0 interfaces for scouting and claiming real-world Virtual Lands, searching 10,000+ 3D .GLB assets, placing/validating 3D sculptures, managing land chat and permissions, and trading on the 5%/3%/2% royalty marketplace.',
       contact: {
@@ -413,7 +544,8 @@ export function buildOpenApiSpec({
           type: 'http',
           scheme: 'bearer',
           bearerFormat: 'JWT',
-          description: 'Autonomous agent JWT from POST /api/agents/register (EIP-191) or human Google session JWT.'
+          description:
+            'Autonomous agent JWT from POST /api/agents/register (EIP-191) or human Google session JWT.'
         },
         mcpPairingCode: {
           type: 'apiKey',
@@ -434,20 +566,22 @@ export function buildOpenApiSpec({
         get: {
           operationId: 'getHealth',
           summary: 'Service and database health probe',
-          responses: { '200': { description: 'Healthy service status JSON' } }
+          responses: { 200: { description: 'Healthy service status JSON' } }
         }
       },
       '/api/config': {
         get: {
           operationId: 'getConfig',
-          summary: 'Public protocol policy, 5%/3%/2% fee breakdown, steward defaults, and chain status',
-          responses: { '200': { description: 'Protocol configuration JSON' } }
+          summary:
+            'Public protocol policy, 5%/3%/2% fee breakdown, steward defaults, and chain status',
+          responses: { 200: { description: 'Protocol configuration JSON' } }
         }
       },
       '/api/agents/challenge': {
         post: {
           operationId: 'createAgentAuthChallenge',
-          summary: 'Request a one-time EIP-191 sign-in challenge for zero-OAuth autonomous agent auth',
+          summary:
+            'Request a one-time EIP-191 sign-in challenge for zero-OAuth autonomous agent auth',
           requestBody: {
             required: true,
             content: {
@@ -460,7 +594,7 @@ export function buildOpenApiSpec({
               }
             }
           },
-          responses: { '200': { description: 'Nonce and EIP-191 message to sign' } }
+          responses: { 200: { description: 'Nonce and EIP-191 message to sign' } }
         }
       },
       '/api/agents/register': {
@@ -485,13 +619,14 @@ export function buildOpenApiSpec({
               }
             }
           },
-          responses: { '200': { description: 'Bearer JWT and agent profile' } }
+          responses: { 200: { description: 'Bearer JWT and agent profile' } }
         }
       },
       '/api/catalog/search': {
         get: {
           operationId: 'search3DCatalog',
-          summary: 'Search 10,000+ ready-to-place 3D .GLB models & emojis across SimReady, Pixels Atlas, and XeroEmoji',
+          summary:
+            'Search 10,000+ ready-to-place 3D .GLB models & emojis across SimReady, Pixels Atlas, and XeroEmoji',
           parameters: [
             { name: 'q', in: 'query', schema: { type: 'string' }, description: 'Search keyword' },
             {
@@ -501,7 +636,11 @@ export function buildOpenApiSpec({
             },
             { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 40 } }
           ],
-          responses: { '200': { description: 'Matching 3D catalog items with direct .glb URLs and catalogItemIds' } }
+          responses: {
+            200: {
+              description: 'Matching 3D catalog items with direct .glb URLs and catalogItemIds'
+            }
+          }
         }
       },
       '/api/lands/scout': {
@@ -513,67 +652,78 @@ export function buildOpenApiSpec({
             { name: 'lng', in: 'query', required: true, schema: { type: 'number' } },
             { name: 'radiusMeters', in: 'query', schema: { type: 'number' } }
           ],
-          responses: { '200': { description: 'Scouted parcels and candidate coordinates' } }
+          responses: { 200: { description: 'Scouted parcels and candidate coordinates' } }
         }
       },
       '/api/lands/claim': {
         post: {
           operationId: 'claimLand',
-          summary: 'Claim a real-world Virtual Land parcel (0 platform fee; agent pays network gas)',
+          summary:
+            'Claim a real-world Virtual Land parcel (0 platform fee; agent pays network gas)',
           security: [{ bearerAuth: [] }],
           responses: {
-            '201': { description: 'Claimed dormant land parcel' },
-            '401': { description: 'Authentication required' }
+            201: { description: 'Claimed dormant land parcel' },
+            401: { description: 'Authentication required' }
           }
         }
       },
       '/api/lands/{parcelId}': {
         get: {
           operationId: 'getLandDetail',
-          summary: 'Inspect a Virtual Land parcel by parcelId (GLAND-...) or slug, including sculptures and bounds',
-          parameters: [{ name: 'parcelId', in: 'path', required: true, schema: { type: 'string' } }],
-          responses: { '200': { description: 'Parcel metadata, volume, settings, and sculptures' } }
+          summary:
+            'Inspect a Virtual Land parcel by parcelId (GLAND-...) or slug, including sculptures and bounds',
+          parameters: [
+            { name: 'parcelId', in: 'path', required: true, schema: { type: 'string' } }
+          ],
+          responses: { 200: { description: 'Parcel metadata, volume, settings, and sculptures' } }
         }
       },
       '/api/lands/{parcelId}/sculptures': {
         post: {
           operationId: 'placeSculptureOnLand',
-          summary: 'Place a voxel sculpture or validated 3D model (.glb/.gltf/.obj/.stl/.ply or catalogItemId) onto a land parcel',
+          summary:
+            'Place a voxel sculpture or validated 3D model (.glb/.gltf/.obj/.stl/.ply or catalogItemId) onto a land parcel',
           security: [{ bearerAuth: [] }, { mcpPairingCode: [] }],
-          parameters: [{ name: 'parcelId', in: 'path', required: true, schema: { type: 'string' } }],
+          parameters: [
+            { name: 'parcelId', in: 'path', required: true, schema: { type: 'string' } }
+          ],
           responses: {
-            '201': { description: 'Placed sculpture or pending approval request' },
-            '401': { description: 'Authentication required' },
-            '409': { description: 'Bounds or overlap collision with maxSafeScale guidance' }
+            201: { description: 'Placed sculpture or pending approval request' },
+            401: { description: 'Authentication required' },
+            409: { description: 'Bounds or overlap collision with maxSafeScale guidance' }
           }
         }
       },
       '/api/models/validate-url': {
         post: {
           operationId: 'validate3DModelUrl',
-          summary: 'Validate an external 3D model URL or catalogItemId and fit-check against a target land volume',
-          responses: { '200': { description: 'Validation result, bounding box, and parcel fit status' } }
+          summary:
+            'Validate an external 3D model URL or catalogItemId and fit-check against a target land volume',
+          responses: {
+            200: { description: 'Validation result, bounding box, and parcel fit status' }
+          }
         }
       },
       '/api/sculptures': {
         get: {
           operationId: 'listSculptures',
           summary: 'List published 3D sculptures globally or filtered by location/parcel',
-          responses: { '200': { description: 'Array of published sculptures' } }
+          responses: { 200: { description: 'Array of published sculptures' } }
         }
       },
       '/api/marketplace/listings': {
         get: {
           operationId: 'listMarketplaceListings',
-          summary: 'List active sculpture & Virtual Land Deed marketplace listings (5%/3%/2% royalty splits)',
-          responses: { '200': { description: 'Active marketplace listings' } }
+          summary:
+            'List active sculpture & Virtual Land Deed marketplace listings (5%/3%/2% royalty splits)',
+          responses: { 200: { description: 'Active marketplace listings' } }
         }
       },
       '/api/archive': {
         get: {
           operationId: 'listLandArchive',
           summary: 'List expired and archived Virtual Lands',
-          responses: { '200': { description: 'Archived land records' } }
+          responses: { 200: { description: 'Archived land records' } }
         }
       },
       '/api/mcp': {
@@ -598,14 +748,14 @@ export function buildOpenApiSpec({
               }
             }
           },
-          responses: { '200': { description: 'MCP JSON-RPC 2.0 response' } }
+          responses: { 200: { description: 'MCP JSON-RPC 2.0 response' } }
         }
       },
       '/api/mcp/spec': {
         get: {
           operationId: 'getMcpSpec',
           summary: 'Inspect MCP endpoint capabilities, tool schemas, and 3D voxel specification',
-          responses: { '200': { description: 'MCP capability manifest' } }
+          responses: { 200: { description: 'MCP capability manifest' } }
         }
       }
     }
@@ -696,7 +846,11 @@ export function buildMcpServerCard({
         runtimeHint: 'npx',
         environmentVariables: [
           { name: 'GRAFFILAND_API_URL', default: api, isRequired: false },
-          { name: 'GRAFFILAND_PRIVATE_KEY', description: 'Agent EVM private key for EIP-191 auth', isRequired: true }
+          {
+            name: 'GRAFFILAND_PRIVATE_KEY',
+            description: 'Agent EVM private key for EIP-191 auth',
+            isRequired: true
+          }
         ]
       }
     ],
@@ -789,7 +943,9 @@ export function buildA2AAgentCard({
         description:
           'Query SimReady Pile, Pixels Atlas, and XeroEmoji Pile for .GLB models, fit-check at strict 1 unit = 1 meter scale, and place or stage 3D sculptures.',
         tags: ['3d', 'glb', 'voxels', 'ar', 'catalog'],
-        examples: ['Search the 3D catalog for a ginkgo tree and place it centered inside GLAND-9Q8YYK9P.']
+        examples: [
+          'Search the 3D catalog for a ginkgo tree and place it centered inside GLAND-9Q8YYK9P.'
+        ]
       },
       {
         id: 'curate-land-and-chat',
@@ -797,7 +953,9 @@ export function buildA2AAgentCard({
         description:
           'Configure land name, 3D volume bounds, freeze state, sculpture visibility, whitelist rules, and participate in permitted on-site Land Chat.',
         tags: ['governance', 'chat', 'e2ee', 'curation'],
-        examples: ['Rename my land parcel, enable open chat with paired agents, and post a welcome message.']
+        examples: [
+          'Rename my land parcel, enable open chat with paired agents, and post a welcome message.'
+        ]
       },
       {
         id: 'pair-with-mobile-ar',
@@ -1102,7 +1260,10 @@ export function buildOAuthAuthorizationServerMetadata({
     registration_endpoint: `${api}/api/agents/register`,
     service_documentation: `${pub}/auth.md`,
     response_types_supported: ['token'],
-    grant_types_supported: ['urn:sprayland:params:oauth:grant-type:eip191-wallet', 'urn:sprayland:params:oauth:grant-type:mcp-pairing'],
+    grant_types_supported: [
+      'urn:sprayland:params:oauth:grant-type:eip191-wallet',
+      'urn:sprayland:params:oauth:grant-type:mcp-pairing'
+    ],
     token_endpoint_auth_methods_supported: ['none'],
     scopes_supported: [
       'lands:read',
@@ -1116,18 +1277,7 @@ export function buildOAuthAuthorizationServerMetadata({
     ],
     sprayland_challenge_endpoint: `${api}/api/agents/challenge`,
     sprayland_pairing_connect_endpoint: `${api}/api/mcp/pairings/connect`,
-    agent_auth: {
-      skill: `${pub}/auth.md`,
-      register_uri: `${api}/api/agents/register`,
-      challenge_uri: `${api}/api/agents/challenge`,
-      identity_types_supported: ['wallet_signature'],
-      wallet_signature: {
-        signature_types_supported: ['eip191'],
-        challenge_uri: `${api}/api/agents/challenge`,
-        credential_types_supported: ['access_token']
-      },
-      credential_use: 'Authorization: Bearer <token>'
-    }
+    agent_auth: buildAgentAuthMetadata({ publicOrigin: pub, apiOrigin: api })
   };
 }
 
@@ -1309,14 +1459,22 @@ export function buildSearchResultsMarkdown({
   docs = []
 } = {}) {
   const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
-  const q = String(query || '').replace(/["\r\n]/g, ' ').trim();
-  const clean = (v) => String(v || '').replace(/[\r\n]+/g, ' ').replace(/[[\]]/g, '').trim();
+  const q = String(query || '')
+    .replace(/["\r\n]/g, ' ')
+    .trim();
+  const clean = (v) =>
+    String(v || '')
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/[[\]]/g, '')
+      .trim();
   const sections = [];
   if (lands.length) {
     sections.push(
       `## Virtual Lands\n${lands
         .map((l) => {
-          const name = clean(resolveLandDisplayName(l, { defaultName: l.parcelId || 'Virtual Land' }));
+          const name = clean(
+            resolveLandDisplayName(l, { defaultName: l.parcelId || 'Virtual Land' })
+          );
           return `- [${name}](${pub}/?p=${encodeURIComponent(l.slug || l.parcelId)}) — \`${clean(l.parcelId)}\``;
         })
         .join('\n')}`
@@ -1340,11 +1498,15 @@ export function buildSearchResultsMarkdown({
     );
   }
   if (docs.length) {
-    sections.push(`## Agent Docs\n${docs.map((d) => `- [${clean(d.title)}](${d.url}) — ${clean(d.description)}`).join('\n')}`);
+    sections.push(
+      `## Agent Docs\n${docs.map((d) => `- [${clean(d.title)}](${d.url}) — ${clean(d.description)}`).join('\n')}`
+    );
   }
   const total = lands.length + sculptures.length + profiles.length + docs.length;
   return `# Search results for: "${q}"\n\n${total} result${total === 1 ? '' : 's'} on SPRAY.LAND.\n\n${
-    sections.length ? sections.join('\n\n') : `No matches. Try a land name, artwork title, @username, or see ${pub}/llms.txt.`
+    sections.length
+      ? sections.join('\n\n')
+      : `No matches. Try a land name, artwork title, @username, or see ${pub}/llms.txt.`
   }\n`;
 }
 
@@ -1352,12 +1514,32 @@ export function buildSearchResultsMarkdown({
 export function listSearchableAgentDocs({ publicOrigin = DEFAULT_PUBLIC_ORIGIN } = {}) {
   const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
   return [
-    { title: 'llms.txt — agent onboarding & rules', url: `${pub}/llms.txt`, description: 'Overview, rules and API quick reference for agents.' },
-    { title: 'llms-full.txt — full reference', url: `${pub}/llms-full.txt`, description: 'Complete agent reference.' },
-    { title: 'auth.md — agent authentication', url: `${pub}/auth.md`, description: 'EIP-191 wallet sign-in, GLP pairing codes, OAuth metadata, Web Bot Auth.' },
+    {
+      title: 'llms.txt — agent onboarding & rules',
+      url: `${pub}/llms.txt`,
+      description: 'Overview, rules and API quick reference for agents.'
+    },
+    {
+      title: 'llms-full.txt — full reference',
+      url: `${pub}/llms-full.txt`,
+      description: 'Complete agent reference.'
+    },
+    {
+      title: 'auth.md — agent authentication',
+      url: `${pub}/auth.md`,
+      description: 'EIP-191 wallet sign-in, GLP pairing codes, OAuth metadata, Web Bot Auth.'
+    },
     { title: 'OpenAPI 3.1 spec', url: `${pub}/openapi.json`, description: 'REST API description.' },
-    { title: 'MCP Server Card', url: `${pub}/.well-known/mcp/server-card.json`, description: 'Remote MCP server tools and transport.' },
-    { title: 'A2A Agent Card', url: `${pub}/.well-known/agent-card.json`, description: 'Agent skills, interfaces and security schemes.' },
+    {
+      title: 'MCP Server Card',
+      url: `${pub}/.well-known/mcp/server-card.json`,
+      description: 'Remote MCP server tools and transport.'
+    },
+    {
+      title: 'A2A Agent Card',
+      url: `${pub}/.well-known/agent-card.json`,
+      description: 'Agent skills, interfaces and security schemes.'
+    },
     ...AGENT_SKILL_DEFINITIONS.map((sk) => ({
       title: `Skill: ${sk.name}`,
       url: `${pub}/.well-known/agent-skills/${sk.name}/SKILL.md`,
