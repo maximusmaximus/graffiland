@@ -1,0 +1,379 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import esbuild from 'esbuild';
+import { JSDOM } from 'jsdom';
+
+import {
+  capturePublishReturnView,
+  formatPublishReturnLabel,
+  shouldShowDrawDoneCheckbox
+} from '../client/src/utils/publishReturnView.js';
+
+const ROOT = path.resolve(process.cwd());
+
+describe('Drawing/Painting Done Checkbox & Publish Return-to-Previous-View Flow', () => {
+  describe('1. Pure Done-checkbox visibility & previous-view return snapshot helpers', () => {
+    test('shouldShowDrawDoneCheckbox appears only after user starts drawing/painting and hides in publish/transform', () => {
+      assert.equal(
+        shouldShowDrawDoneCheckbox({ voxelsLength: 0, mode: 'draw', hasDoneHandler: true }),
+        false
+      );
+      assert.equal(
+        shouldShowDrawDoneCheckbox({ voxelsLength: 1, mode: 'draw', hasDoneHandler: true }),
+        true
+      );
+      assert.equal(
+        shouldShowDrawDoneCheckbox({ voxelsLength: 12, mode: 'preview', hasDoneHandler: true }),
+        true
+      );
+      assert.equal(
+        shouldShowDrawDoneCheckbox({
+          voxelsLength: 0,
+          placedCatalogItem: { id: 'cat:1' },
+          mode: 'draw',
+          hasDoneHandler: true
+        }),
+        true
+      );
+      assert.equal(
+        shouldShowDrawDoneCheckbox({ voxelsLength: 5, mode: 'publish', hasDoneHandler: true }),
+        false
+      );
+      assert.equal(
+        shouldShowDrawDoneCheckbox({ voxelsLength: 5, mode: 'transform', hasDoneHandler: true }),
+        false
+      );
+      assert.equal(
+        shouldShowDrawDoneCheckbox({ voxelsLength: 5, mode: 'draw', hasDoneHandler: false }),
+        false
+      );
+    });
+
+    test('capturePublishReturnView and formatPublishReturnLabel preserve exact prior view & tool', () => {
+      const fromBrush = capturePublishReturnView({
+        mode: 'draw',
+        tool: 'brush',
+        activeKeyTool: 'brush'
+      });
+      assert.equal(fromBrush.mode, 'draw');
+      assert.equal(fromBrush.tool, 'brush');
+      assert.equal(fromBrush.label, 'Back to Painting');
+
+      const fromPencil = capturePublishReturnView({
+        mode: 'draw',
+        tool: 'pencil',
+        activeKeyTool: 'publish'
+      });
+      assert.equal(fromPencil.tool, 'pencil');
+      assert.equal(fromPencil.activeKeyTool, 'pencil');
+      assert.equal(fromPencil.label, 'Back to Drawing');
+
+      const fromReview = capturePublishReturnView({
+        mode: 'preview',
+        tool: 'brush',
+        activeKeyTool: 'preview'
+      });
+      assert.equal(fromReview.mode, 'preview');
+      assert.equal(fromReview.label, 'Back to Review');
+
+      const fromTransform = capturePublishReturnView({
+        mode: 'transform',
+        tool: 'brush',
+        activeKeyTool: 'transform'
+      });
+      assert.equal(fromTransform.mode, 'transform');
+      assert.equal(fromTransform.label, 'Back to Scale & Place');
+
+      const fromAgent = capturePublishReturnView({
+        mode: 'draw',
+        tool: 'brush',
+        originModal: 'agent'
+      });
+      assert.equal(fromAgent.originModal, 'agent');
+      assert.equal(fromAgent.label, 'Back to Agent Prompt');
+
+      assert.equal(formatPublishReturnLabel(null), 'Back to Drawing');
+    });
+  });
+
+  describe('2. React JSDOM UI: Done checkbox next to Brush/Pencil -> Publish -> Return to Previous View', () => {
+    let dom;
+    let React;
+    let RTL;
+    let cleanup;
+    let outTmpDir;
+
+    async function loadJsxModule(relPath) {
+      const absIn = path.join(ROOT, relPath);
+      const safeName = relPath.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const absOut = path.join(outTmpDir, `${safeName}.mjs`);
+      await esbuild.build({
+        entryPoints: [absIn],
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        packages: 'external',
+        jsx: 'automatic',
+        define: { 'import.meta.env': '{}' },
+        plugins: [
+          {
+            name: 'ignore-css-and-url',
+            setup(build) {
+              build.onResolve({ filter: /\.css$/ }, (args) => ({
+                path: args.path,
+                namespace: 'ignore-css'
+              }));
+              build.onLoad({ filter: /.*/, namespace: 'ignore-css' }, () => ({
+                contents: '',
+                loader: 'js'
+              }));
+              build.onResolve({ filter: /\?url$/ }, (args) => ({
+                path: args.path,
+                namespace: 'mock-url'
+              }));
+              build.onLoad({ filter: /.*/, namespace: 'mock-url' }, () => ({
+                contents: 'export default "";',
+                loader: 'js'
+              }));
+            }
+          }
+        ],
+        loader: { '.js': 'jsx', '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+        outfile: absOut
+      });
+      return import(`${pathToFileURL(absOut).href}?v=${Date.now()}_${Math.random()}`);
+    }
+
+    before(async () => {
+      outTmpDir = fs.mkdtempSync(path.join(ROOT, 'node_modules', '.cache-draw-done-'));
+      dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+        url: 'https://spray.land/'
+      });
+      globalThis.window = dom.window;
+      globalThis.document = dom.window.document;
+      globalThis.HTMLElement = dom.window.HTMLElement;
+      globalThis.Element = dom.window.Element;
+      globalThis.Node = dom.window.Node;
+      globalThis.Event = dom.window.Event;
+      globalThis.MouseEvent = dom.window.MouseEvent;
+      globalThis.PointerEvent = dom.window.PointerEvent || dom.window.MouseEvent;
+      globalThis.KeyboardEvent = dom.window.KeyboardEvent;
+      globalThis.CustomEvent = dom.window.CustomEvent;
+      globalThis.localStorage = dom.window.localStorage;
+      globalThis.sessionStorage = dom.window.sessionStorage;
+      globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+      globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
+      globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+      Object.defineProperty(globalThis, 'navigator', {
+        value: dom.window.navigator,
+        configurable: true
+      });
+      React = (await import('react')).default;
+      RTL = await import('@testing-library/react');
+      cleanup = RTL.cleanup;
+    });
+
+    after(() => {
+      try {
+        cleanup?.();
+      } catch {
+        // ignore
+      }
+      dom?.window?.close();
+      if (outTmpDir) fs.rmSync(outTmpDir, { recursive: true, force: true });
+    });
+
+    test('ToolCarouselBar renders Done checkbox right next to Brush/Pencil once voxels > 0 and triggers publish on click', async () => {
+      const { default: ToolCarouselBar } = await loadJsxModule(
+        'client/src/components/studio/ToolCarouselBar.jsx'
+      );
+
+      let doneClicks = 0;
+      const baseProps = {
+        activeKeyTool: 'brush',
+        toolAvailability: {
+          brush: { usable: true },
+          pencil: { usable: true },
+          stack: { usable: true },
+          erase: { usable: true }
+        },
+        canTouch: true,
+        swipeDragPx: 0,
+        isDraggingKey: false,
+        painting: false,
+        mode: 'draw',
+        dockOpen: false,
+        voxelsLength: 0,
+        artTransform: {
+          scale: 1,
+          rotXDeg: 0,
+          rotYDeg: 0,
+          rotZDeg: 0,
+          offsetX: 0,
+          offsetY: 0,
+          offsetZ: 0
+        },
+        onDonePublish: () => {
+          doneClicks += 1;
+        },
+        onSetArtTransform: () => {},
+        onToggleTransformLock: () => {},
+        onStepKeyTool: () => {},
+        onKeyPointerDown: () => {},
+        onKeyPointerMove: () => {},
+        onKeyPointerUp: () => {},
+        onKeyPointerCancel: () => {}
+      };
+
+      // Before drawing starts (0 voxels) -> Done checkbox must NOT appear
+      const view = RTL.render(React.createElement(ToolCarouselBar, baseProps));
+      assert.equal(view.queryByTestId('draw-done-publish-btn'), null);
+
+      // User starts painting (>= 1 voxel) -> Done checkbox appears right next to Brush caption
+      view.rerender(React.createElement(ToolCarouselBar, { ...baseProps, voxelsLength: 3 }));
+      const doneBtn = view.getByTestId('draw-done-publish-btn');
+      assert.ok(doneBtn.textContent.includes('Done'));
+      assert.ok(doneBtn.querySelector('.key-done-checkbox'));
+      assert.equal(doneBtn.parentElement?.className, 'key-tool-caption-row');
+
+      // Clicking Done triggers publishing callback
+      RTL.fireEvent.click(doneBtn);
+      assert.equal(doneClicks, 1);
+      cleanup();
+    });
+
+    test('End-to-end Done checkbox -> Publish view -> easy Back return restores exact prior view (Painting, Drawing, Review)', async () => {
+      const { default: ToolCarouselBar } = await loadJsxModule(
+        'client/src/components/studio/ToolCarouselBar.jsx'
+      );
+      const { default: PublishSculptureModal } = await loadJsxModule(
+        'client/src/components/studio/PublishSculptureModal.jsx'
+      );
+
+      function StudioFlowHarness() {
+        const [mode, setMode] = React.useState('draw');
+        const [tool, setTool] = React.useState('brush');
+        const [voxels] = React.useState([{ x: 0, y: 0, z: 0, color: '#00f5d4' }]);
+        const [returnSnap, setReturnSnap] = React.useState(() => capturePublishReturnView());
+
+        const openPublish = () => {
+          const snap = capturePublishReturnView({ mode, tool, activeKeyTool: mode === 'preview' ? 'preview' : tool });
+          setReturnSnap(snap);
+          setMode('publish');
+        };
+        const returnPrev = () => {
+          setMode(returnSnap.mode);
+          if (returnSnap.tool) setTool(returnSnap.tool);
+        };
+
+        return React.createElement(
+          'div',
+          { 'data-testid': 'harness-state', 'data-mode': mode, 'data-tool': tool },
+          React.createElement(
+            'button',
+            { type: 'button', 'data-testid': 'switch-to-pencil', onClick: () => { setMode('draw'); setTool('pencil'); } },
+            'Pencil'
+          ),
+          React.createElement(
+            'button',
+            { type: 'button', 'data-testid': 'switch-to-review', onClick: () => setMode('preview') },
+            'Review'
+          ),
+          React.createElement(ToolCarouselBar, {
+            activeKeyTool: mode === 'preview' ? 'preview' : tool,
+            toolAvailability: { brush: { usable: true }, pencil: { usable: true }, preview: { usable: true } },
+            canTouch: true,
+            swipeDragPx: 0,
+            isDraggingKey: false,
+            painting: false,
+            mode,
+            dockOpen: false,
+            voxelsLength: voxels.length,
+            artTransform: { scale: 1, rotXDeg: 0, rotYDeg: 0, rotZDeg: 0, offsetX: 0, offsetY: 0, offsetZ: 0 },
+            onDonePublish: openPublish,
+            onSetArtTransform: () => {},
+            onToggleTransformLock: () => {},
+            onStepKeyTool: () => {},
+            onKeyPointerDown: () => {},
+            onKeyPointerMove: () => {},
+            onKeyPointerUp: () => {},
+            onKeyPointerCancel: () => {}
+          }),
+          mode === 'publish'
+            ? React.createElement(PublishSculptureModal, {
+                config: { policy: { titleMax: 48, descriptionMax: 240, descriptionMaxWords: 45 } },
+                user: { id: 'u1', username: 'bigdog', walletAddress: '0x1111111111111111111111111111111111111111' },
+                voxels,
+                polStats: { frames: 12, flow: 90 },
+                location: { lat: 37.77, lng: -122.41 },
+                orbStatus: { keyframes: 2, features: 20 },
+                title: '',
+                setTitle: () => {},
+                description: '',
+                setDescription: () => {},
+                cluePrompt: '',
+                setCluePrompt: () => {},
+                clueAnswer: '',
+                setClueAnswer: () => {},
+                termsAccepted: false,
+                setTermsAccepted: () => {},
+                publishing: false,
+                publishError: '',
+                setPublishError: () => {},
+                mintReceipt: null,
+                mcpPairingsState: { mcpActive: false },
+                agentPublishPrompt: null,
+                draftsBusy: false,
+                draftStatusText: '',
+                onSubmitPublish: (e) => e.preventDefault(),
+                onCopyAgentPublishPrompt: () => {},
+                onManualSaveDraft: () => {},
+                onOpenInfo: () => {},
+                onOpenPair: () => {},
+                onOpenManageLand: () => {},
+                onViewInARPreview: () => setMode('preview'),
+                onShowHint: () => {},
+                returnLabel: returnSnap.label,
+                onClose: returnPrev
+              })
+            : null
+        );
+      }
+
+      const view = RTL.render(React.createElement(StudioFlowHarness));
+      const stateEl = view.getByTestId('harness-state');
+
+      // 1) Painting (Brush) -> Done checkbox -> Publish shows "Back to Painting" -> top Back returns to Brush
+      RTL.fireEvent.click(view.getByTestId('draw-done-publish-btn'));
+      assert.equal(stateEl.getAttribute('data-mode'), 'publish');
+      assert.equal(view.getByTestId('publish-back-btn').getAttribute('aria-label'), 'Back to Painting');
+      assert.match(view.getByTestId('publish-return-prev-btn').textContent, /Back to Painting/i);
+      RTL.fireEvent.click(view.getByTestId('publish-back-btn'));
+      assert.equal(stateEl.getAttribute('data-mode'), 'draw');
+      assert.equal(stateEl.getAttribute('data-tool'), 'brush');
+
+      // 2) Review mode -> Done checkbox -> Publish shows "Back to Review" -> bottom Return restores Review
+      RTL.fireEvent.click(view.getByTestId('switch-to-review'));
+      assert.equal(stateEl.getAttribute('data-mode'), 'preview');
+      RTL.fireEvent.click(view.getByTestId('draw-done-publish-btn'));
+      assert.equal(stateEl.getAttribute('data-mode'), 'publish');
+      assert.match(view.getByTestId('publish-return-prev-btn').textContent, /Back to Review/i);
+      RTL.fireEvent.click(view.getByTestId('publish-return-prev-btn'));
+      assert.equal(stateEl.getAttribute('data-mode'), 'preview');
+
+      // 3) Drawing (Pencil) -> Done checkbox -> Publish shows "Back to Drawing" -> Escape returns to Pencil
+      RTL.fireEvent.click(view.getByTestId('switch-to-pencil'));
+      RTL.fireEvent.click(view.getByTestId('draw-done-publish-btn'));
+      assert.equal(stateEl.getAttribute('data-mode'), 'publish');
+      assert.equal(view.getByTestId('publish-back-btn').getAttribute('aria-label'), 'Back to Drawing');
+      RTL.fireEvent.keyDown(globalThis.window, { key: 'Escape' });
+      assert.equal(stateEl.getAttribute('data-mode'), 'draw');
+      assert.equal(stateEl.getAttribute('data-tool'), 'pencil');
+
+      cleanup();
+    });
+  });
+});

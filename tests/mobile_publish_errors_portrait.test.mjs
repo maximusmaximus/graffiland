@@ -389,7 +389,10 @@ describe('Publish Sign-In Popup, Retry GPS HUD & Portrait Overlay (React + jsdom
       path.join(ROOT, 'client/src/components/MobileStudio.jsx'),
       'utf8'
     );
-    assert.match(studioSrc, /pendingPublishAfterLoginRef\.current\s*=\s*\{\s*skipVoxelCheck\s*\}/);
+    assert.match(
+      studioSrc,
+      /pendingPublishAfterLoginRef\.current\s*=\s*\{\s*skipVoxelCheck(?:,\s*originModal)?\s*\}/
+    );
     assert.match(studioSrc, /setLoginOpen\(true\)/);
     assert.match(studioSrc, /userOverride:\s*u/);
 
