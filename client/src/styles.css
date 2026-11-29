@@ -11819,9 +11819,15 @@ body.webxr-ar-active::backdrop,
   filter: brightness(1.08);
 }
 
+.map-container.is-mint-land-view .map3d-floating-pins-layer,
+.map-container.is-mint-land-view .map3d-floating-artwork-layer {
+  opacity: 0.25;
+  transition: opacity 0.16s ease;
+}
+
 .map-container.is-draft-interacting .map3d-floating-pins-layer,
 .map-container.is-draft-interacting .map3d-floating-artwork-layer {
-  opacity: 0.32;
+  opacity: 0.25;
   pointer-events: none !important;
   transition: opacity 0.14s ease;
 }
@@ -15764,11 +15770,138 @@ html.mobile-portrait-locked .mobile-map-sheet {
   }
 }
 
+/* Model Details 3D Viewer: Leader-Line & Label Callouts Pointing to Art on the Land */
+.viewer-art-callout-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.viewer-art-leader-group .viewer-art-leader-halo {
+  stroke: rgba(4, 10, 20, 0.8);
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.viewer-art-leader-group.is-primary .viewer-art-leader-stem {
+  stroke: #00f5d4;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 5px rgba(0, 245, 212, 0.72));
+}
+
+.viewer-art-leader-group.is-primary .viewer-art-leader-arrow {
+  fill: #00f5d4;
+  filter: drop-shadow(0 0 4px rgba(0, 245, 212, 0.7));
+}
+
+.viewer-art-leader-group.is-primary .viewer-art-leader-dot {
+  fill: #eafffc;
+  stroke: #00f5d4;
+  stroke-width: 1.4;
+  filter: drop-shadow(0 0 6px rgba(0, 245, 212, 0.85));
+}
+
+.viewer-art-leader-group.is-sibling .viewer-art-leader-stem {
+  stroke: rgba(96, 165, 250, 0.85);
+  stroke-width: 1.3;
+  stroke-dasharray: 4 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.viewer-art-leader-group.is-sibling .viewer-art-leader-arrow {
+  fill: rgba(96, 165, 250, 0.9);
+}
+
+.viewer-art-leader-group.is-sibling .viewer-art-leader-dot {
+  fill: #dbeafe;
+  stroke: rgba(96, 165, 250, 0.9);
+  stroke-width: 1.1;
+}
+
+.viewer-art-callout-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.viewer-art-callout-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(220px, calc(100% - 24px));
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-sizing: border-box;
+  backdrop-filter: blur(8px);
+  will-change: transform;
+}
+
+.viewer-art-callout-pill.is-primary {
+  pointer-events: none;
+  color: #eafffc;
+  background: rgba(6, 14, 28, 0.9);
+  border: 1.5px solid rgba(0, 245, 212, 0.82);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6), 0 0 12px rgba(0, 245, 212, 0.28);
+}
+
+.viewer-art-callout-pill.is-sibling {
+  pointer-events: auto;
+  color: #dbeafe;
+  background: rgba(15, 27, 56, 0.86);
+  border: 1px dashed rgba(96, 165, 250, 0.7);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.viewer-art-callout-pill.is-sibling.is-editable:hover {
+  background: rgba(0, 245, 212, 0.22);
+  border-style: solid;
+  border-color: rgba(0, 245, 212, 0.9);
+  color: #eafffc;
+}
+
+.viewer-art-callout-pill.is-sibling.is-readonly {
+  opacity: 0.72;
+  cursor: default;
+}
+
+.viewer-art-callout-icon {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.viewer-art-callout-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Mobile Model Details 3D Stage: keep the 3D view clean — hide corner badges/icons and camera buttons, keeping only ghost icons */
 .sculpture-viewer-wrap.is-mobile-clean-hud .viewer-corner-stack.is-top-left,
 .sculpture-viewer-wrap.is-mobile-clean-hud .viewer-corner-stack.is-top-right,
 .sculpture-viewer-wrap.is-mobile-clean-hud .viewer-corner-controls,
-.sculpture-viewer-wrap.is-mobile-clean-hud .sculpture-gizmo-hud-chip {
+.sculpture-viewer-wrap.is-mobile-clean-hud .sculpture-gizmo-hud-chip,
+.sculpture-viewer-wrap.is-mobile-clean-hud .viewer-art-callout-svg,
+.sculpture-viewer-wrap.is-mobile-clean-hud .viewer-art-callout-layer {
   display: none !important;
 }
 
@@ -15792,7 +15925,9 @@ html.mobile-portrait-locked .mobile-map-sheet {
   .modal-card.sculpture-modal-card .viewer-corner-stack.is-top-left,
   .modal-card.sculpture-modal-card .viewer-corner-stack.is-top-right,
   .modal-card.sculpture-modal-card .viewer-corner-controls,
-  .modal-card.sculpture-modal-card .sculpture-gizmo-hud-chip {
+  .modal-card.sculpture-modal-card .sculpture-gizmo-hud-chip,
+  .modal-card.sculpture-modal-card .viewer-art-callout-svg,
+  .modal-card.sculpture-modal-card .viewer-art-callout-layer {
     display: none !important;
   }
 

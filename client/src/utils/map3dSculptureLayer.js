@@ -356,6 +356,33 @@ export function createSculptureThreeLayer({
   const entries = new Map();
   let pendingInput = { sculptures: [], parcels: [], selectedSculptureId: '' };
   let selectedId = '';
+  let globalOpacity = 1;
+
+  function applyGlobalOpacityToRoot(rootObj, alpha) {
+    if (!rootObj) return;
+    const clamped = Math.max(0.02, Math.min(1, Number(alpha) || 1));
+    const isDimmed = clamped < 0.999;
+    rootObj.traverse((node) => {
+      if (!node?.material) return;
+      const mats = Array.isArray(node.material) ? node.material : [node.material];
+      for (const mat of mats) {
+        if (!mat || typeof mat !== 'object') continue;
+        if (!mat.userData) mat.userData = {};
+        if (mat.userData.__glOrigOpacity === undefined) {
+          mat.userData.__glOrigOpacity = Number.isFinite(Number(mat.opacity)) ? Number(mat.opacity) : 1;
+          mat.userData.__glOrigTransparent = Boolean(mat.transparent);
+          mat.userData.__glOrigDepthWrite = mat.depthWrite !== false;
+        }
+        const origOpacity = mat.userData.__glOrigOpacity;
+        mat.opacity = Number((origOpacity * clamped).toFixed(4));
+        mat.transparent = isDimmed ? true : mat.userData.__glOrigTransparent;
+        if (mat.depthWrite !== undefined) {
+          mat.depthWrite = isDimmed ? false : mat.userData.__glOrigDepthWrite;
+        }
+        mat.needsUpdate = true;
+      }
+    });
+  }
 
   const mapMatrix = new THREE.Matrix4();
   const modelMatrix = new THREE.Matrix4();
@@ -520,6 +547,9 @@ export function createSculptureThreeLayer({
     container.add(selectionRing);
 
     container.visible = false;
+    if (globalOpacity < 0.999) {
+      applyGlobalOpacityToRoot(container, globalOpacity);
+    }
     scene.add(container);
 
     entry.container = container;
@@ -627,6 +657,20 @@ export function createSculptureThreeLayer({
 
     setData(input) {
       syncData(input);
+    },
+
+    setGlobalOpacity(alpha = 1) {
+      const next = Math.max(0.02, Math.min(1, Number(alpha) || 1));
+      if (Math.abs(next - globalOpacity) < 0.001) return;
+      globalOpacity = next;
+      for (const entry of entries.values()) {
+        if (entry?.container) {
+          applyGlobalOpacityToRoot(entry.container, globalOpacity);
+        }
+      }
+      if (mapInstance && typeof mapInstance.triggerRepaint === 'function') {
+        mapInstance.triggerRepaint();
+      }
     },
 
     getTransform(scId) {

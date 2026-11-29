@@ -522,6 +522,11 @@ describe(
                 true,
                 `${vp.label}: ghost icons bar must stay visible in mobile model details 3D view`
               );
+              assert.equal(
+                await page.locator('[data-testid="viewer-art-callout-svg"]').isVisible().catch(() => false),
+                false,
+                `${vp.label}: mobile clean HUD should keep 3D viewer clear of extra art callout overlays`
+              );
             } else {
               assert.equal(
                 await page.locator('[data-testid="sculpture-viewer-corner-tl"]').isVisible(),
@@ -543,7 +548,102 @@ describe(
                 true,
                 `${vp.label}: desktop model details should keep ghost icons bar`
               );
+              assert.equal(
+                await page.locator('[data-testid="viewer-art-callout-svg"]').isVisible(),
+                true,
+                `${vp.label}: desktop model details must render leader line pointing to art on the land`
+              );
+              assert.equal(
+                await page.locator('[data-testid="viewer-art-callout-label"]').isVisible(),
+                true,
+                `${vp.label}: desktop model details must render label pointing to art on the land`
+              );
+              const calloutInsideViewer = await page.evaluate(() => {
+                const viewer = document.querySelector('[data-testid="sculpture-viewer-3d"]');
+                const pill = document.querySelector('[data-testid="viewer-art-callout-label"]');
+                if (!viewer || !pill) return false;
+                const vr = viewer.getBoundingClientRect();
+                const pr = pill.getBoundingClientRect();
+                return (
+                  pr.left >= vr.left - 2 &&
+                  pr.right <= vr.right + 2 &&
+                  pr.top >= vr.top - 2 &&
+                  pr.bottom <= vr.bottom + 2
+                );
+              });
+              assert.equal(
+                calloutInsideViewer,
+                true,
+                `${vp.label}: artwork callout pill must stay cleanly inside 3D viewer bounds`
+              );
             }
+          }
+
+          // 4b) On Desktop, open "Mint Land" view and verify other lands & labels are 75% transparent (0.25 opacity)
+          if (vp.width >= 1024) {
+            await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+            await page.locator('.sprayland-splash-overlay').waitFor({ state: 'detached', timeout: 8000 }).catch(() => {});
+            await page.locator('.map3d-stage').waitFor({ timeout: 10000 });
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              const backdrop = page.locator('.modal-backdrop').first();
+              if (!(await backdrop.isVisible().catch(() => false))) break;
+              const closeBtn = backdrop
+                .locator('button[aria-label*="Close"], button[aria-label*="close"], .modal-header button')
+                .last();
+              if (await closeBtn.isVisible().catch(() => false)) {
+                await closeBtn.click({ force: true });
+              } else {
+                await page.keyboard.press('Escape');
+              }
+              await page.waitForTimeout(220);
+            }
+            const mintBtn = page.getByRole('button', { name: /Mint Land/i }).first();
+            await mintBtn.waitFor({ timeout: 10000 });
+            await mintBtn.click();
+            await page.locator('.map3d-stage[data-mint-land-mode="on"]').waitFor({ timeout: 8000 });
+            await page.waitForTimeout(250);
+            const mintDimState = await page.evaluate(() => {
+              const stage = document.querySelector('.map3d-stage');
+              const pinsLayer = document.querySelector('[data-testid="map3d-floating-pins-layer"]');
+              const artLayer = document.querySelector('[data-testid="map3d-floating-artwork-layer"]');
+              return {
+                mintMode: stage?.getAttribute('data-mint-land-mode') || '',
+                otherOpacityAttr: stage?.getAttribute('data-other-lands-opacity') || '',
+                pinsOpacity: pinsLayer ? Number(window.getComputedStyle(pinsLayer).opacity) : -1,
+                artOpacity: artLayer ? Number(window.getComputedStyle(artLayer).opacity) : -1
+              };
+            });
+            assert.equal(mintDimState.mintMode, 'on', `${vp.label}: Mint Land mode should activate`);
+            assert.equal(mintDimState.otherOpacityAttr, '0.25', `${vp.label}: other lands opacity attribute should be 0.25`);
+            assert.ok(
+              Math.abs(mintDimState.pinsOpacity - 0.25) < 0.02,
+              `${vp.label}: floating land labels should be 0.25 opacity (75% transparent), got ${mintDimState.pinsOpacity}`
+            );
+            assert.ok(
+              Math.abs(mintDimState.artOpacity - 0.25) < 0.02,
+              `${vp.label}: floating artwork labels should be 0.25 opacity (75% transparent), got ${mintDimState.artOpacity}`
+            );
+            // Exit Mint Land -> verify labels restore back to full opacity (1.0)
+            const listBtn = page.getByRole('button', { name: /List/i }).first();
+            await listBtn.click();
+            await page.locator('.map3d-stage[data-mint-land-mode="off"]').waitFor({ timeout: 5000 });
+            await page.waitForTimeout(220);
+            const restoredState = await page.evaluate(() => {
+              const pinsLayer = document.querySelector('[data-testid="map3d-floating-pins-layer"]');
+              const artLayer = document.querySelector('[data-testid="map3d-floating-artwork-layer"]');
+              return {
+                pinsOpacity: pinsLayer ? Number(window.getComputedStyle(pinsLayer).opacity) : -1,
+                artOpacity: artLayer ? Number(window.getComputedStyle(artLayer).opacity) : -1
+              };
+            });
+            assert.ok(
+              Math.abs(restoredState.pinsOpacity - 1) < 0.02,
+              `${vp.label}: floating land labels should restore to 1.0 opacity after exiting Mint Land, got ${restoredState.pinsOpacity}`
+            );
+            assert.ok(
+              Math.abs(restoredState.artOpacity - 1) < 0.02,
+              `${vp.label}: floating artwork labels should restore to 1.0 opacity after exiting Mint Land, got ${restoredState.artOpacity}`
+            );
           }
 
           // 5) Open seeded Plot / Land Visit (?p=...) and audit containment + InfoTips

@@ -472,6 +472,8 @@ function drawGlowingPrism(
   }
 }
 
+const OTHER_LANDS_MINT_OPACITY = 0.25;
+
 export default function MapView3D({
   sculptures = [],
   parcels = [],
@@ -479,6 +481,7 @@ export default function MapView3D({
   ownedParcelIds = [],
   selectedDraftId = '',
   drawMode = false,
+  mintLandMode = false,
   viewMode = 'isometric',
   autoSwitchedHint = false,
   userLocation = null,
@@ -580,6 +583,9 @@ export default function MapView3D({
   const hoveredDraftIdRef = useRef(hoveredDraftId);
   const activeHandleRef = useRef(activeHandle);
   const drawModeRef = useRef(drawMode);
+  const isMintLandView = Boolean(mintLandMode || drawMode);
+  const isMintLandViewRef = useRef(isMintLandView);
+  isMintLandViewRef.current = isMintLandView;
   const showBuildingsRef = useRef(showBuildings);
   const showTerrainRef = useRef(showTerrain);
   const onSelectSculptureRef = useRef(onSelectSculpture);
@@ -785,7 +791,10 @@ export default function MapView3D({
       });
     }
     const mapPitch = Number(map.getPitch?.() || 0);
+    const otherLandAlpha = isMintLandViewRef.current ? OTHER_LANDS_MINT_OPACITY : 1;
     projectedParcels.sort((a, b) => (b.geom.avgDepth || 0) - (a.geom.avgDepth || 0));
+    ctx.save();
+    ctx.globalAlpha = otherLandAlpha;
     for (const item of projectedParcels) {
       const isElevated = Number(item.vol?.baseAltitudeM || 0) > 0.25;
       if (mapPitch >= 2 || isElevated) {
@@ -806,6 +815,7 @@ export default function MapView3D({
         });
       }
     }
+    ctx.restore();
 
     // 2) Considered draft parcels -> electric Cyber Cyan with interactive corner balls, edge bars & vertical rotate bars
     let activeGizmoCoords = null;
@@ -1022,6 +1032,8 @@ export default function MapView3D({
       });
 
       // Extend land leader line strictly to the exact top center of the land boundary
+      ctx.save();
+      ctx.globalAlpha = otherLandAlpha;
       drawFloatingCenterArrow(ctx, {
         fromX: anchor.roofCenter.x,
         fromY: pinBottomY,
@@ -1030,6 +1042,7 @@ export default function MapView3D({
         color: entry.outerColor,
         dotColor: entry.innerColor
       });
+      ctx.restore();
     }
 
     // PASS 2b: Floating artwork labels strictly ABOVE all wireframe & leader lines (z-index 10)
@@ -1156,6 +1169,8 @@ export default function MapView3D({
         plan.by
       )}px, 0) translate(-50%, -100%)`;
 
+      ctx.save();
+      ctx.globalAlpha = otherLandAlpha;
       if (parentBox) {
         drawArtworkCalloutLeader(ctx, {
           fromX: plan.fromX,
@@ -1181,10 +1196,11 @@ export default function MapView3D({
           dotColor: artDotColor
         });
       }
+      ctx.restore();
     }
 
     // PASS 2c: Off-screen clickable edge tags so lands & sculptures outside the viewport stay reachable on the edges
-    if (drawModeRef.current || (draftsRef.current || []).length > 0) {
+    if (isMintLandViewRef.current || drawModeRef.current || (draftsRef.current || []).length > 0) {
       if (edgeTagsSigRef.current !== '') {
         edgeTagsSigRef.current = '';
         setEdgeTags([]);
@@ -1479,6 +1495,7 @@ export default function MapView3D({
     }
 
     try {
+      const otherAlphaScale = isMintLandViewRef.current ? OTHER_LANDS_MINT_OPACITY : 1;
       if (!map.getSource('owned-lands')) {
         map.addSource('owned-lands', { type: 'geojson', data: EMPTY_FC });
       }
@@ -1491,7 +1508,7 @@ export default function MapView3D({
           source: 'owned-lands',
           paint: {
             'fill-color': ['get', 'color'],
-            'fill-opacity': 0.2
+            'fill-opacity': Number((0.2 * otherAlphaScale).toFixed(4))
           }
         });
       }
@@ -1504,7 +1521,7 @@ export default function MapView3D({
             'line-color': ['get', 'color'],
             'line-width': 7,
             'line-blur': 5,
-            'line-opacity': 0.34
+            'line-opacity': Number((0.34 * otherAlphaScale).toFixed(4))
           }
         });
       }
@@ -1516,7 +1533,7 @@ export default function MapView3D({
           paint: {
             'line-color': ['get', 'color'],
             'line-width': 2.4,
-            'line-opacity': 0.92
+            'line-opacity': Number((0.92 * otherAlphaScale).toFixed(4))
           }
         });
       }
@@ -1528,7 +1545,7 @@ export default function MapView3D({
           paint: {
             'line-color': ['get', 'innerColor'],
             'line-width': 1,
-            'line-opacity': 0.68
+            'line-opacity': Number((0.68 * otherAlphaScale).toFixed(4))
           }
         });
       }
@@ -1575,6 +1592,7 @@ export default function MapView3D({
             }
           });
           threeLayerRef.current = threeLayer;
+          threeLayer.setGlobalOpacity?.(otherAlphaScale);
           map.addLayer(threeLayer);
           threeMounted = Boolean(map.getLayer('sculptures-three-3d'));
         } catch {
@@ -1596,7 +1614,7 @@ export default function MapView3D({
             'fill-extrusion-height': ['get', 'heightMeters'],
             'fill-extrusion-base': ['get', 'baseMeters'],
             // Keep subtle invisible hit-proxy for click picking when real Three.js layer is active
-            'fill-extrusion-opacity': threeMounted ? 0.001 : 0.94,
+            'fill-extrusion-opacity': threeMounted ? 0.001 : Number((0.94 * otherAlphaScale).toFixed(4)),
             'fill-extrusion-vertical-gradient': true
           }
         });
@@ -1846,6 +1864,35 @@ export default function MapView3D({
     activeHandle,
     syncGeoJsonSources
   ]);
+
+  // Dim existing ("other") lands, sculptures, and labels to 75% transparent (0.25 opacity) in Mint Land view
+  useEffect(() => {
+    const otherAlphaScale = isMintLandView ? OTHER_LANDS_MINT_OPACITY : 1;
+    threeLayerRef.current?.setGlobalOpacity?.(otherAlphaScale);
+    const map = mapRef.current;
+    if (map && styleReadyRef.current) {
+      try {
+        if (map.getLayer('owned-lands-floor-fill')) {
+          map.setPaintProperty('owned-lands-floor-fill', 'fill-opacity', Number((0.2 * otherAlphaScale).toFixed(4)));
+        }
+        if (map.getLayer('owned-lands-floor-glow')) {
+          map.setPaintProperty('owned-lands-floor-glow', 'line-opacity', Number((0.34 * otherAlphaScale).toFixed(4)));
+        }
+        if (map.getLayer('owned-lands-floor-outline')) {
+          map.setPaintProperty('owned-lands-floor-outline', 'line-opacity', Number((0.92 * otherAlphaScale).toFixed(4)));
+        }
+        if (map.getLayer('owned-lands-floor-core')) {
+          map.setPaintProperty('owned-lands-floor-core', 'line-opacity', Number((0.68 * otherAlphaScale).toFixed(4)));
+        }
+        if (map.getLayer('sculptures-3d-extrusion') && !threeLayerRef.current) {
+          map.setPaintProperty('sculptures-3d-extrusion', 'fill-extrusion-opacity', Number((0.94 * otherAlphaScale).toFixed(4)));
+        }
+      } catch {
+        // ignore if style is reloading
+      }
+    }
+    drawWireframes();
+  }, [isMintLandView, drawWireframes]);
 
   // Apply building extrusion toggle
   useEffect(() => {
@@ -3708,6 +3755,8 @@ export default function MapView3D({
       data-pitch={Math.round(pitchDeg)}
       data-bearing={Math.round(bearingDeg)}
       data-draw-mode={drawMode ? 'on' : 'off'}
+      data-mint-land-mode={isMintLandView ? 'on' : 'off'}
+      data-other-lands-opacity={isMintLandView ? String(OTHER_LANDS_MINT_OPACITY) : '1'}
       data-canvas-drag={drawMode ? 'draw' : draftParcels.length > 0 ? draftCanvasDragMode : 'pan'}
       data-hold-draw={holdDrawActive ? 'active' : 'idle'}
       data-draft-count={draftParcels.length}
@@ -3732,7 +3781,9 @@ export default function MapView3D({
     >
       {/* Main 3D WebGL Map + Synchronized Wireframe & Gizmo Overlay */}
       <div
-        className={`map-container ${drawMode && !hoveredDraftId ? 'is-draw-mode' : ''} ${isGizmoDragging || drawMode ? 'is-draft-interacting' : ''}`}
+        className={`map-container ${drawMode && !hoveredDraftId ? 'is-draw-mode' : ''} ${
+          isGizmoDragging || drawMode ? 'is-draft-interacting' : ''
+        } ${isMintLandView ? 'is-mint-land-view' : ''}`.trim()}
         style={gizmoCursor ? { cursor: gizmoCursor } : undefined}
         onPointerDown={handleOverlayPointerDown}
         onPointerMove={handleOverlayPointerMove}
@@ -3747,8 +3798,18 @@ export default function MapView3D({
       >
         <div ref={mapHostRef} style={{ width: '100%', height: '100%' }} />
         <canvas ref={wireCanvasRef} className="map3d-wireframe-canvas" aria-hidden="true" />
-        <div ref={floatingPinsLayerRef} className="map3d-floating-pins-layer" />
-        <div ref={floatingArtworkLayerRef} className="map3d-floating-artwork-layer" />
+        <div
+          ref={floatingPinsLayerRef}
+          className="map3d-floating-pins-layer"
+          data-testid="map3d-floating-pins-layer"
+          data-mint-dimmed={isMintLandView ? 'true' : 'false'}
+        />
+        <div
+          ref={floatingArtworkLayerRef}
+          className="map3d-floating-artwork-layer"
+          data-testid="map3d-floating-artwork-layer"
+          data-mint-dimmed={isMintLandView ? 'true' : 'false'}
+        />
         <NeighborEdgeArrowsOverlay
           arrows={edgeTags}
           viewportWidth={edgeStageDims.width}

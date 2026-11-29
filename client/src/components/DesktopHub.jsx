@@ -2431,6 +2431,7 @@ export default function DesktopHub({
               ownedParcelIds={ownedParcelIds}
               selectedDraftId={selectedDraftId}
               drawMode={drawMode}
+              mintLandMode={sidebarTab === 'land' || drawMode}
               viewMode={viewMode}
               autoSwitchedHint={autoSwitchedHint}
               userLocation={userLocation}
