@@ -1061,12 +1061,14 @@ export function buildAiCatalogManifest({
  */
 export function buildOAuthProtectedResourceMetadata({
   publicOrigin = DEFAULT_PUBLIC_ORIGIN,
-  apiOrigin = DEFAULT_API_ORIGIN
+  apiOrigin = DEFAULT_API_ORIGIN,
+  // RFC 9728 §3.3: `resource` must equal the origin the metadata was fetched from.
+  resourceOrigin = ''
 } = {}) {
   const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
   const api = stripTrailingSlash(apiOrigin, DEFAULT_API_ORIGIN);
   return {
-    resource: api,
+    resource: stripTrailingSlash(resourceOrigin, api),
     authorization_servers: [api],
     bearer_methods_supported: ['header'],
     scopes_supported: [

@@ -69,7 +69,7 @@ export async function generateAgentDiscoveryFiles({
   emit('.well-known/poppy.json', `${JSON.stringify(buildPoppyManifest(opts), null, 2)}\n`);
   emit(
     '.well-known/oauth-protected-resource',
-    `${JSON.stringify(buildOAuthProtectedResourceMetadata(opts), null, 2)}\n`
+    `${JSON.stringify(buildOAuthProtectedResourceMetadata({ ...opts, resourceOrigin: publicOrigin }), null, 2)}\n`
   );
   emit(
     '.well-known/oauth-authorization-server',
