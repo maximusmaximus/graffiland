@@ -101,6 +101,7 @@ import StudioHudTopBar from './studio/StudioHudTopBar.jsx';
 import ToolCarouselBar from './studio/ToolCarouselBar.jsx';
 import { evaluateMobileArToolAccess } from '../utils/arSensorPermissions.js';
 import { loadCustomModelObject } from '../utils/customModelLoader.js';
+import { capturePublishReturnView } from '../utils/publishReturnView.js';
 import { disposeObject3D } from './VoxelEngine3D.js';
 import {
   computeRoomPossessionProof,
@@ -264,6 +265,8 @@ export default function MobileStudio({
   const [publishError, setPublishError] = useState('');
   const [publishFitIssue, setPublishFitIssue] = useState(null);
   const [publishPreviewUrl, setPublishPreviewUrl] = useState('');
+  const publishReturnViewRef = useRef(capturePublishReturnView());
+  const [publishReturnLabel, setPublishReturnLabel] = useState('Back to Drawing');
   const parcelSculpturesRef = useRef([]);
   const [mintReceipt, setMintReceipt] = useState(null);
   const [activeQuest, setActiveQuest] = useState(null);
@@ -1608,7 +1611,7 @@ export default function MobileStudio({
   }, [activeInsideLand, ar.immediateCameraLands, user, pol.cameraReady, pol.location, unitSystem]);
 
   const openPublishSheet = useCallback(
-    ({ skipVoxelCheck = false, userOverride = null } = {}) => {
+    ({ skipVoxelCheck = false, userOverride = null, originModal = '' } = {}) => {
       const hasAnyArt = Boolean(
         (brush.voxelsRef.current && brush.voxelsRef.current.length > 0) ||
           placedCatalogItemRef.current
@@ -1626,7 +1629,7 @@ export default function MobileStudio({
       }
       const activeUser = userOverride || user;
       if (!activeUser) {
-        pendingPublishAfterLoginRef.current = { skipVoxelCheck };
+        pendingPublishAfterLoginRef.current = { skipVoxelCheck, originModal };
         setPendingPublishAfterLogin(true);
         setLoginOpen(true);
         return;
@@ -1647,6 +1650,16 @@ export default function MobileStudio({
         );
         return;
       }
+      if (brush.modeRef.current !== 'publish') {
+        const prevView = capturePublishReturnView({
+          mode: brush.modeRef.current,
+          tool: brush.toolRef.current,
+          activeKeyTool: brush.activeKeyTool,
+          originModal
+        });
+        publishReturnViewRef.current = prevView;
+        setPublishReturnLabel(prevView.label);
+      }
       setPublishError('');
       setPublishFitIssue(null);
       setMintReceipt(null);
@@ -1665,6 +1678,35 @@ export default function MobileStudio({
     [activeInsideLand, brush, captureSculptureSnapshot, pol, user]
   );
   openPublishSheetRef.current = openPublishSheet;
+
+  const handleReturnFromPublish = useCallback(() => {
+    isolatePublishArtRef.current = false;
+    if (nearbyGroupRef.current) {
+      nearbyGroupRef.current.visible = true;
+    }
+    const prev = publishReturnViewRef.current;
+    const hasArt = Boolean(
+      (brush.voxelsRef.current && brush.voxelsRef.current.length > 0) ||
+        placedCatalogItemRef.current
+    );
+    if (prev?.originModal === 'agent') {
+      brush.setMode(prev.mode === 'preview' ? 'preview' : 'draw');
+      drafts.setAgentOpen(true);
+      return;
+    }
+    if (prev?.mode === 'preview') {
+      brush.setMode('preview');
+      return;
+    }
+    if (prev?.mode === 'transform' && hasArt) {
+      brush.setMode('transform');
+      return;
+    }
+    brush.setMode('draw');
+    if (prev?.tool) {
+      brush.selectKeyTool(prev.tool, { silent: true });
+    }
+  }, [brush, drafts]);
 
   useEffect(() => {
     if (brush.mode !== 'publish') {
@@ -2002,7 +2044,7 @@ export default function MobileStudio({
         return true;
       }
       if (brush.mode === 'publish') {
-        brush.setMode('draw');
+        handleReturnFromPublish();
         return true;
       }
       if (lands.landManageOpen) {
@@ -3120,6 +3162,10 @@ export default function MobileStudio({
                 brush.setMode('draw');
               }
             }}
+            onDonePublish={() => {
+              brush.stopBrushPainting();
+              openPublishSheet();
+            }}
             artTransform={brush.artTransform}
             onSetArtTransform={brush.setArtTransform}
             onToggleTransformLock={brush.toggleTransformLock}
@@ -3412,7 +3458,7 @@ export default function MobileStudio({
           onPublishOnPhone={() => {
             drafts.applyAgentSessionDraft(drafts.agentSession);
             drafts.setAgentOpen(false);
-            openPublishSheet({ skipVoxelCheck: true });
+            openPublishSheet({ skipVoxelCheck: true, originModal: 'agent' });
           }}
           onClose={() => drafts.setAgentOpen(false)}
         />
@@ -3502,7 +3548,8 @@ export default function MobileStudio({
             setLoginOpen(true);
           }}
           onShowHint={showTemporaryHint}
-          onClose={() => brush.setMode('draw')}
+          returnLabel={publishReturnLabel}
+          onClose={handleReturnFromPublish}
         />
       )}
 
@@ -4055,6 +4102,7 @@ export default function MobileStudio({
             if (pending) {
               openPublishSheet({
                 skipVoxelCheck: Boolean(pending.skipVoxelCheck),
+                originModal: pending.originModal || '',
                 userOverride: u
               });
             }

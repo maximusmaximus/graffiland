@@ -58,6 +58,7 @@ export default function PublishSculptureModal({
   onViewInARPreview,
   onRequestLogin = null,
   onShowHint,
+  returnLabel = 'Back to Drawing',
   onClose
 }) {
   const policy = config?.policy;
@@ -103,6 +104,17 @@ export default function PublishSculptureModal({
       }
     };
   }, [mintReceipt]);
+
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if (e.key === 'Escape' && !publishing) {
+        e.preventDefault();
+        onClose?.();
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose, publishing]);
 
   const recipientWallet = user?.activeMintRecipient || user?.walletAddress || '';
 
@@ -195,8 +207,24 @@ export default function PublishSculptureModal({
         className="modal-card"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal-header">
-          <h3 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div className="modal-header publish-modal-header">
+          <div className="publish-modal-title-group">
+            <button
+              type="button"
+              className="btn publish-back-btn"
+              data-testid="publish-back-btn"
+              disabled={publishing}
+              onClick={onClose}
+              aria-label={returnLabel}
+              title={returnLabel}
+            >
+              <span aria-hidden="true">←</span>
+              <span>Back</span>
+            </button>
+            <h3
+              className="modal-title"
+              style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}
+            >
             {activeTargetLand && !mintReceipt ? (
               <>
                 <XeroIcon emoji={targetLandFrozen ? '❄️' : '🎨'} size={20} />
@@ -225,6 +253,7 @@ export default function PublishSculptureModal({
               </InfoTip>
             )}
           </h3>
+          </div>
           <div className="modal-header-actions">
             <GlobalNotificationBell compact testId="publish-modal-notif-bell-btn" />
             {mintReceipt?.sculpture?.id && (
@@ -375,6 +404,14 @@ export default function PublishSculptureModal({
                 onClick={() => onOpenManageLand(mintReceipt.sculpture.parcelId || '')}
               >
                 <XeroIcon emoji="🗺️" size={16} /> Manage Land &amp; Contributors
+              </button>
+              <button
+                type="button"
+                className="btn"
+                data-testid="publish-return-prev-btn"
+                onClick={onClose}
+              >
+                <span aria-hidden="true">←</span> {returnLabel}
               </button>
             </div>
           </div>
@@ -734,6 +771,15 @@ export default function PublishSculptureModal({
               >
                 <XeroIcon emoji="💾" size={15} />
                 <span>{draftsBusy ? 'Saving...' : 'Save Draft'}</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                data-testid="publish-return-prev-btn"
+                disabled={publishing}
+                onClick={onClose}
+              >
+                <span aria-hidden="true">←</span> {returnLabel}
               </button>
             </div>
 

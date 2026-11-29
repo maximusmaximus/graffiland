@@ -1,5 +1,7 @@
 import React from 'react';
 import { KEY_CAROUSEL_SLOT_PX, KEY_TOOLS } from '../../hooks/useVoxelBrush.js';
+import { markModalOpenedFromPointerUp } from '../../utils/modalBackdropGuard.js';
+import { shouldShowDrawDoneCheckbox } from '../../utils/publishReturnView.js';
 import XeroIcon from '../XeroIcon.jsx';
 
 export default function ToolCarouselBar({
@@ -17,6 +19,7 @@ export default function ToolCarouselBar({
   transformCollision = null,
   onAutoFitPlacement = null,
   onRemoveCatalogItem = null,
+  onDonePublish = null,
   artTransform,
   onSetArtTransform,
   onToggleTransformLock,
@@ -35,22 +38,50 @@ export default function ToolCarouselBar({
   const slots = [-2, -1, 0, 1, 2];
   const activeAvail = toolAvailability[activeItem.id] || { usable: true, reason: '' };
   const activeUnavailable = !activeAvail.usable;
+  const showDonePublishCheckbox = shouldShowDrawDoneCheckbox({
+    voxelsLength,
+    placedCatalogItem,
+    mode,
+    hasDoneHandler: typeof onDonePublish === 'function'
+  });
 
   return (
     <>
       <div className="key-carousel hud-interactive" data-testid="key-carousel">
-        <div className={`key-tool-caption ${activeUnavailable ? 'is-unavailable' : ''}`}>
-          <XeroIcon emoji={activeUnavailable ? '🔒' : '🔑'} size={12} />
-          <span>{activeItem.label}</span>
-          <span className="key-tool-hint">
-            {activeUnavailable
-              ? '· Tap for fix'
-              : activeAvail.needsAuth
-              ? '· Tap to sign in'
-              : canTouch
-              ? '· Swipe'
-              : '· Arrows / Swipe'}
-          </span>
+        <div className="key-tool-caption-row">
+          <div className={`key-tool-caption ${activeUnavailable ? 'is-unavailable' : ''}`}>
+            <XeroIcon emoji={activeUnavailable ? '🔒' : '🔑'} size={12} />
+            <span>{activeItem.label}</span>
+            <span className="key-tool-hint">
+              {activeUnavailable
+                ? '· Tap for fix'
+                : activeAvail.needsAuth
+                ? '· Tap to sign in'
+                : canTouch
+                ? '· Swipe'
+                : '· Arrows / Swipe'}
+            </span>
+          </div>
+          {showDonePublishCheckbox && (
+            <button
+              type="button"
+              className="key-done-publish-btn hud-interactive"
+              data-testid="draw-done-publish-btn"
+              aria-label="Done drawing or painting — go to Publish view"
+              title="Done — go to Publish view"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                markModalOpenedFromPointerUp();
+                onDonePublish?.();
+              }}
+            >
+              <span className="key-done-checkbox" aria-hidden="true">
+                ✓
+              </span>
+              <span>Done</span>
+            </button>
+          )}
         </div>
         <div className="key-carousel-row">
           {!canTouch && (
