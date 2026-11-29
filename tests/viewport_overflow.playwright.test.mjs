@@ -1,0 +1,471 @@
+/* global document, window */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { chromium } from 'playwright-core';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+
+const hasChrome = fs.existsSync(CHROME_PATH);
+const hasDist = fs.existsSync(path.join(ROOT, 'dist', 'index.html'));
+
+/**
+ * Audits the currently rendered page in real Chromium for any element, form field,
+ * InfoTip panel, or modal body overflowing past its enclosing modal or viewport edge.
+ */
+async function auditViewportContainment(page, contextLabel) {
+  const issues = await page.evaluate(() => {
+    const violations = [];
+    const vw = window.innerWidth;
+
+    const isVisible = (el) => {
+      if (!el) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+        return false;
+      }
+      const r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
+    };
+
+    // 1. Page-level horizontal overflow
+    const docOverflow = document.documentElement.scrollWidth - vw;
+    if (docOverflow > 2) {
+      violations.push(`Page horizontal overflow: scrollWidth=${document.documentElement.scrollWidth} > innerWidth=${vw}`);
+    }
+
+    // 2. Modal cards & modal scrollable bodies must never spawn horizontal scrollbars or exceed viewport
+    const containers = document.querySelectorAll('.modal-card, .profile-modal-body, .spray-guide-card');
+    for (const box of containers) {
+      if (!isVisible(box)) continue;
+      const r = box.getBoundingClientRect();
+      if (r.left < -2 || r.right > vw + 2) {
+        violations.push(
+          `Container "${box.className}" outside viewport: [${Math.round(r.left)}, ${Math.round(r.right)}] vs [0, ${vw}]`
+        );
+      }
+      const xOverflow = box.scrollWidth - box.clientWidth;
+      if (xOverflow > 3) {
+        violations.push(
+          `Container "${box.className}" has horizontal overflow: scrollWidth=${box.scrollWidth} > clientWidth=${box.clientWidth}`
+        );
+      }
+    }
+
+    // 3. Every visible InfoTip panel, form field, and chip inside dialogs must stay within its dialog + viewport
+    const checkedSelectors = [
+      '.info-tip-unfold',
+      '.info-tip-popover',
+      '.profile-feature-done-chip',
+      '.modal-card input:not([type="file"]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"])',
+      '.modal-card textarea',
+      '.modal-card select'
+    ].join(', ');
+
+    for (const el of document.querySelectorAll(checkedSelectors)) {
+      if (!isVisible(el)) continue;
+      if (el.closest('.catalog-results-carousel')) continue;
+
+      const r = el.getBoundingClientRect();
+      const dialog = el.closest('.modal-card, .spray-guide-card, [role="dialog"]');
+      const bounds = dialog
+        ? dialog.getBoundingClientRect()
+        : { left: 0, right: vw };
+
+      if (r.right > bounds.right + 2 || r.left < bounds.left - 2 || r.right > vw + 2 || r.left < -2) {
+        const snippet = String(el.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.className)
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60);
+        violations.push(
+          `Element <${el.tagName.toLowerCase()} class="${el.className}"> ("${snippet}") overflows bounds [${Math.round(bounds.left)}, ${Math.round(bounds.right)}] / vw=${vw}: rect=[${Math.round(r.left)}, ${Math.round(r.right)}]`
+        );
+      }
+    }
+
+    return violations;
+  });
+
+  assert.deepEqual(
+    issues,
+    [],
+    `Viewport/modal overflow detected in [${contextLabel}]:\n  - ${issues.join('\n  - ')}`
+  );
+}
+
+/**
+ * Clicks every visible InfoTip button inside `scopeSelector`, verifies zero horizontal
+ * overflow while open, then closes it cleanly.
+ */
+async function auditAllInfoTipsInScope(page, scopeSelector, contextLabel) {
+  const buttons = page.locator(`${scopeSelector} .info-tip-btn`);
+  const count = await buttons.count();
+  for (let i = 0; i < count; i += 1) {
+    const btn = buttons.nth(i);
+    if (!(await btn.isVisible().catch(() => false))) continue;
+    const label = (await btn.getAttribute('aria-label')) || `tip-${i}`;
+    await btn.scrollIntoViewIfNeeded().catch(() => {});
+    await btn.click({ force: true });
+    await page.waitForTimeout(60);
+    await auditViewportContainment(page, `${contextLabel} -> ${label}`);
+    // Close the opened tip before moving on
+    const closeBtn = page.locator('.info-tip-close').first();
+    if (await closeBtn.isVisible().catch(() => false)) {
+      await closeBtn.click({ force: true });
+      await page.waitForTimeout(30);
+    } else {
+      await page.keyboard.press('Escape');
+    }
+  }
+}
+
+describe(
+  'App-Wide Multi-Viewport Overflow & InfoTip Containment E2E (Headless Chrome)',
+  { skip: !hasChrome || !hasDist },
+  () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graffiland-overflow-e2e-'));
+    let srv;
+    let baseUrl;
+    let browser;
+    let authToken = '';
+    let seededParcelId = '';
+    let seededSculptureId = '';
+
+    before(async () => {
+      process.env.GRAFFILAND_DB_PATH = path.join(tmpDir, 'overflow.sqlite');
+      process.env.GRAFFILAND_IPFS_DIR = path.join(tmpDir, 'ipfs');
+      process.env.PINATA_JWT = '';
+      process.env.ROBINHOOD_CONTRACT_ADDRESS = '';
+      process.env.ROBINHOOD_RELAYER_PRIVATE_KEY = '';
+
+      const { createAppServer } = await import('../server/index.mjs');
+      const { app, server } = createAppServer();
+      app.use(express.static(path.join(ROOT, 'dist')));
+      srv = server;
+      await new Promise((resolve) => {
+        srv.listen(0, '127.0.0.1', () => {
+          baseUrl = `http://127.0.0.1:${srv.address().port}`;
+          resolve();
+        });
+      });
+
+      // Seed a realistic power-user profile with lands, sculptures & bio so every card + chip renders
+      const loginRes = await fetch(`${baseUrl}/api/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ devProfile: { email: 'bigdog@graffiland.test', name: 'Big Dog' } })
+      }).then((r) => r.json());
+      authToken = loginRes.token;
+
+      await fetch(`${baseUrl}/api/profile`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({
+          username: 'bigdog_test',
+          bio: 'We know who the big dog is here! Testing full viewport layout containment across all modals.'
+        })
+      });
+
+      const pubRes = await fetch(`${baseUrl}/api/sculptures/publish`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile'
+        },
+        body: JSON.stringify({
+          title: 'Parking Lot Sculpture',
+          description: 'Seeded sculpture to exercise profile, land management, add item, and sculpture views.',
+          termsAccepted: true,
+          location: { lat: 37.7749, lng: -122.4194, altitude: 18, accuracy: 5 },
+          proofOfLocation: {
+            cameraFrames: 6,
+            gpsSamples: [
+              { lat: 37.7749, lng: -122.4194, t: Date.now() - 3000 },
+              { lat: 37.77491, lng: -122.41941, t: Date.now() - 500 }
+            ],
+            frameHashes: ['f1', 'f2', 'f3', 'f4'],
+            gyroSamples: [
+              { alpha: 1, beta: 2, gamma: 3 },
+              { alpha: 11, beta: 5, gamma: 2 }
+            ],
+            flowCorrelation: 0.85,
+            skyPalette: ['#00f5d4'],
+            visualDHash: '1010101010101010',
+            frameCount: 6,
+            flowScore: 0.85
+          },
+          voxels: [
+            { x: 0, y: 0, z: 0, color: '#00f5d4', material: 'neon' },
+            { x: 0, y: 0.05, z: 0, color: '#ffd166', material: 'matte' },
+            { x: 0.05, y: 0, z: 0, color: '#ff3e7f', material: 'glass' }
+          ]
+        })
+      }).then((r) => r.json());
+      seededSculptureId = pubRes?.sculpture?.id || '';
+      seededParcelId = pubRes?.sculpture?.parcelId || '';
+
+      browser = await chromium.launch({
+        executablePath: CHROME_PATH,
+        headless: true,
+        args: ['--no-sandbox', '--disable-gpu']
+      });
+    });
+
+    after(async () => {
+      await browser?.close?.();
+      if (srv) {
+        await new Promise((resolve) => srv.close(resolve));
+      }
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // ignore temp cleanup
+      }
+    });
+
+    async function createAuthedPage(viewport) {
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      const proxyToLocal = async (route, originPrefix) => {
+        try {
+          const req = route.request();
+          const target = req.url().replace(originPrefix, baseUrl);
+          const fwdHeaders = { ...req.headers() };
+          delete fwdHeaders.host;
+          delete fwdHeaders['content-length'];
+          const res = await fetch(target, {
+            method: req.method(),
+            headers: fwdHeaders,
+            body: ['GET', 'HEAD'].includes(req.method()) ? undefined : req.postDataBuffer()
+          });
+          const body = Buffer.from(await res.arrayBuffer());
+          const respHeaders = Object.fromEntries(res.headers.entries());
+          delete respHeaders['content-encoding'];
+          delete respHeaders['transfer-encoding'];
+          respHeaders['access-control-allow-origin'] = '*';
+          await route.fulfill({ status: res.status, headers: respHeaders, body });
+        } catch {
+          await route.abort().catch(() => {});
+        }
+      };
+      // Proxy production API calls to our local test server cleanly across https -> http
+      await page.route('https://api.spray.land/**', (route) =>
+        proxyToLocal(route, 'https://api.spray.land')
+      );
+      await page.route('https://graffiland-api.maxinfeld-artshow.workers.dev/**', (route) =>
+        proxyToLocal(route, 'https://graffiland-api.maxinfeld-artshow.workers.dev')
+      );
+      // Avoid slow external map tile / CDN stalls during headless layout verification
+      await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost|api\.spray\.land|graffiland-api\.)/, (route) =>
+        route.abort()
+      );
+      await page.addInitScript((token) => {
+        window.localStorage.setItem('graffiland_jwt', token);
+        window.localStorage.setItem('graffiland_welcome_seen', '1');
+        window.localStorage.setItem('graffiland_tutorial_seen', '1');
+        window.localStorage.setItem('graffiland_direct_link_intro_seen', '1');
+      }, authToken);
+      return { context, page };
+    }
+
+    for (const vp of [
+      { label: 'Desktop-1280', width: 1280, height: 800 },
+      { label: 'Compact-640', width: 640, height: 820 },
+      { label: 'Mobile-390', width: 390, height: 844 }
+    ]) {
+      test(`Zero horizontal overflow across ProfileModal (Feature Rating + Settings + Edit), LandManagement, AddItem, InfoTerms, Archive & Sculpture at ${vp.label}`, async () => {
+        const { context, page } = await createAuthedPage({ width: vp.width, height: vp.height });
+        try {
+          // 1) Open ProfileModal directly via ?u=bigdog_test
+          await page.goto(`${baseUrl}/?u=bigdog_test`, { waitUntil: 'domcontentloaded' });
+          await page.locator('[data-testid="profile-feature-rating"]').waitFor({ timeout: 12000 });
+          await page
+            .locator('.launch-splash-overlay, [data-testid="launch-splash"]')
+            .first()
+            .waitFor({ state: 'detached', timeout: 4000 })
+            .catch(() => {});
+          await auditViewportContainment(page, `${vp.label}: ProfileModal initial`);
+
+          // Explicitly verify Feature Rating InfoTip unfolds strictly inside ProfileModal with zero clipping
+          const featureTipBtn = page
+            .locator('[data-testid="profile-feature-rating"] .info-tip-btn')
+            .first();
+          await featureTipBtn.click();
+          await page.locator('[data-testid="profile-feature-rating-tips"]').waitFor({ timeout: 5000 });
+          await auditViewportContainment(page, `${vp.label}: ProfileModal Feature Rating open`);
+          if (process.env.OVERFLOW_PROOF_SHOT && vp.label === 'Compact-640') {
+            await page.waitForTimeout(300);
+            await page.screenshot({ path: process.env.OVERFLOW_PROOF_SHOT });
+          }
+          await page.keyboard.press('Escape');
+          await page.waitForTimeout(50);
+
+          // Open EVERY remaining InfoTip in ProfileModal (including Land Mints Allowed & Share Profile)
+          await auditAllInfoTipsInScope(page, '.profile-modal-card', `${vp.label}: ProfileModal`);
+
+          // Open Settings panel inside ProfileModal & audit every InfoTip & input inside it
+          const settingsBtn = page.locator('[data-testid="profile-settings-toggle-btn"]');
+          if (await settingsBtn.isVisible().catch(() => false)) {
+            await settingsBtn.click();
+            await page.waitForTimeout(80);
+            await auditViewportContainment(page, `${vp.label}: ProfileModal Settings`);
+            await auditAllInfoTipsInScope(page, '.profile-settings-panel', `${vp.label}: ProfileSettings`);
+            await settingsBtn.click();
+          }
+
+          // Open Edit Profile form & audit all inputs + InfoTips
+          const editBtn = page.locator('[data-testid="profile-edit-btn"]');
+          if (await editBtn.isVisible().catch(() => false)) {
+            await editBtn.click();
+            await page.waitForTimeout(80);
+            await auditViewportContainment(page, `${vp.label}: ProfileModal Edit Form`);
+            await auditAllInfoTipsInScope(page, '.profile-modal-card', `${vp.label}: ProfileEditForm`);
+          }
+
+          // 2) Open Desktop modals (Welcome Overlay, InfoTerms, LandManagement) when on Desktop shell
+          if (vp.width >= 640) {
+            await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+            await page.waitForTimeout(450);
+
+            // Audit & dismiss Welcome Overlay if displayed
+            const welcomeBackdrop = page.locator('[data-testid="first-visit-intro-backdrop"]');
+            if (await welcomeBackdrop.isVisible().catch(() => false)) {
+              await auditViewportContainment(page, `${vp.label}: WelcomeOverlay`);
+              await auditAllInfoTipsInScope(
+                page,
+                '[data-testid="first-visit-intro-backdrop"]',
+                `${vp.label}: WelcomeOverlay`
+              );
+              await page.keyboard.press('Escape');
+              await page.waitForTimeout(150);
+              if (await welcomeBackdrop.isVisible().catch(() => false)) {
+                const closeWelcome = welcomeBackdrop
+                  .locator('button[aria-label*="Close"], button:has-text("Explore"), button:has-text("Skip"), button:has-text("Got it")')
+                  .first();
+                if (await closeWelcome.isVisible().catch(() => false)) {
+                  await closeWelcome.click({ force: true });
+                  await page.waitForTimeout(150);
+                }
+              }
+            }
+
+            await auditViewportContainment(page, `${vp.label}: DesktopHub main view`);
+
+            // Info & Terms modal
+            const infoBtn = page.locator('button[title="Info & Guide"], button[aria-label*="Info"]').first();
+            if (
+              !(await welcomeBackdrop.isVisible().catch(() => false)) &&
+              (await infoBtn.isVisible().catch(() => false))
+            ) {
+              await infoBtn.click();
+              await page.waitForTimeout(150);
+              if (await page.locator('.modal-card').first().isVisible().catch(() => false)) {
+                await auditViewportContainment(page, `${vp.label}: InfoTermsModal`);
+                await auditAllInfoTipsInScope(page, '.modal-card', `${vp.label}: InfoTermsModal`);
+                const closeInfo = page
+                  .locator('.modal-card .modal-header button[aria-label*="Close"], .modal-card .modal-header .btn')
+                  .last();
+                if (await closeInfo.isVisible().catch(() => false)) {
+                  await closeInfo.click({ force: true });
+                } else {
+                  await page.keyboard.press('Escape');
+                }
+                await page
+                  .locator('.modal-backdrop')
+                  .first()
+                  .waitFor({ state: 'detached', timeout: 3000 })
+                  .catch(() => {});
+              }
+            }
+
+            // Land Management modal
+            const manageBtn = page
+              .locator('[data-testid="desktop-land-manage-btn"], button[aria-label*="Manage"]')
+              .first();
+            if (
+              !(await page.locator('.modal-backdrop').first().isVisible().catch(() => false)) &&
+              (await manageBtn.isVisible().catch(() => false))
+            ) {
+              await manageBtn.click();
+              await page.waitForTimeout(200);
+              if (await page.locator('.land-mgmt-modal').first().isVisible().catch(() => false)) {
+                await auditViewportContainment(page, `${vp.label}: LandManagementModal`);
+                await auditAllInfoTipsInScope(page, '.land-mgmt-modal', `${vp.label}: LandManagementModal`);
+                const closeMgmt = page
+                  .locator('.land-mgmt-modal .modal-header button[aria-label*="Close"], .land-mgmt-modal .modal-header .btn')
+                  .last();
+                if (await closeMgmt.isVisible().catch(() => false)) {
+                  await closeMgmt.click({ force: true });
+                } else {
+                  await page.keyboard.press('Escape');
+                }
+                await page
+                  .locator('.land-mgmt-modal')
+                  .first()
+                  .waitFor({ state: 'detached', timeout: 3000 })
+                  .catch(() => {});
+              }
+            }
+
+            // Add 3D Item modal (plus expanded Add Manually form fields)
+            const addItemBtn = page
+              .locator('[data-testid="desktop-add-item-btn"], button[title*="Add 3D Item"]')
+              .first();
+            if (
+              !(await page.locator('.modal-backdrop').first().isVisible().catch(() => false)) &&
+              (await addItemBtn.isVisible().catch(() => false))
+            ) {
+              await addItemBtn.click();
+              await page.waitForTimeout(200);
+              const addCard = page.locator('[data-testid="add-item-modal-card"]');
+              if (await addCard.isVisible().catch(() => false)) {
+                await auditViewportContainment(page, `${vp.label}: AddLandItemModal`);
+                await auditAllInfoTipsInScope(page, '[data-testid="add-item-modal-card"]', `${vp.label}: AddLandItemModal`);
+                const manualToggle = page.locator('[data-testid="add-item-manual-toggle"]');
+                if (await manualToggle.isVisible().catch(() => false)) {
+                  await manualToggle.click();
+                  await page.waitForTimeout(120);
+                  await auditViewportContainment(page, `${vp.label}: AddLandItemModal Add Manually`);
+                }
+              }
+            }
+          }
+
+          // 3) Open seeded Land Archive (?archive=1) and audit containment
+          await page.goto(`${baseUrl}/?archive=1`, { waitUntil: 'domcontentloaded' });
+          await page.locator('.modal-card').first().waitFor({ timeout: 10000 });
+          await auditViewportContainment(page, `${vp.label}: LandArchiveModal`);
+          await auditAllInfoTipsInScope(page, '.modal-card', `${vp.label}: LandArchiveModal`);
+
+          // 4) Open seeded SculptureModal (?sculpture=...) and audit containment + InfoTips
+          if (seededSculptureId) {
+            await page.goto(`${baseUrl}/?sculpture=${encodeURIComponent(seededSculptureId)}`, {
+              waitUntil: 'domcontentloaded'
+            });
+            await page.locator('.modal-card').first().waitFor({ timeout: 12000 });
+            await auditViewportContainment(page, `${vp.label}: SculptureModal`);
+            await auditAllInfoTipsInScope(page, '.modal-card', `${vp.label}: SculptureModal`);
+          }
+
+          // 5) Open seeded Plot / Land Visit (?p=...) and audit containment + InfoTips
+          if (seededParcelId) {
+            await page.goto(`${baseUrl}/?p=${encodeURIComponent(seededParcelId)}`, {
+              waitUntil: 'domcontentloaded'
+            });
+            await page.waitForTimeout(450);
+            await auditViewportContainment(page, `${vp.label}: PlotVisitView`);
+          }
+        } finally {
+          await context.close();
+        }
+      });
+    }
+  }
+);

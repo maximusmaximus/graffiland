@@ -46,7 +46,7 @@ export default function SprayBrushIntroModal({ onClose }) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="spray-guide-header">
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minWidth: 0, maxWidth: '100%' }}>
             <h2 id="spray-brush-guide-title" className="spray-guide-title">
               <BrandLogo variant="mark" size={26} decorative /> Spray Paint in 3D
             </h2>
