@@ -8,6 +8,32 @@ import express from 'express';
 import { ethers } from 'ethers';
 import { WebSocketServer } from 'ws';
 import { CONFIG, POLICY, ROOT_DIR } from './config.mjs';
+import {
+  buildA2AAgentCard,
+  buildAgentSkillMarkdown,
+  buildAgentSkillsIndex,
+  buildAiCatalogManifest,
+  buildApiCatalogLinkset,
+  buildAuthMd,
+  buildDiscoveryLinkHeader,
+  buildHomeMarkdown,
+  buildLandMarkdown,
+  buildLlmsFullTxt,
+  buildMcpServerCard,
+  buildOAuthAuthorizationServerMetadata,
+  buildOAuthProtectedResourceMetadata,
+  buildOpenApiSpec,
+  buildOpenSearchXml,
+  buildProfileMarkdown,
+  buildRobotsTxt,
+  buildSculptureMarkdown,
+  buildSitemapXml,
+  DEFAULT_CONTENT_SIGNAL,
+  estimateMarkdownTokens,
+  inspectWebBotAuthHeaders,
+  wantsMarkdownResponse,
+  WEB_BOT_AUTH_ACCEPT_SIGNATURE
+} from '../shared/agentDiscovery.mjs';
 import { verifyPayoutLinkSignature } from '../shared/payoutLinkMessage.mjs';
 import { STEWARD_DEFAULTS, TRANSACTION_FEES } from '../shared/constants.mjs';
 import {
@@ -311,15 +337,274 @@ export function createAppServer(serverOptions = {}) {
   app.use(cors());
   app.use(express.json({ limit: '12mb' }));
 
-  app.get('/llms.txt', (req, res) => {
-    const apiOrigin = `${req.protocol}://${req.get('host')}`;
+  const applyDiscoveryHeaders = (req, res) => {
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const contentSignal = String(process.env.CONTENT_SIGNAL || DEFAULT_CONTENT_SIGNAL).trim();
+    const webBotAuth = inspectWebBotAuthHeaders(req.headers);
+    res.setHeader('Link', buildDiscoveryLinkHeader({ publicOrigin: origin, apiOrigin: origin }));
+    res.setHeader('Content-Signal', contentSignal);
+    res.setHeader('Accept-Signature', WEB_BOT_AUTH_ACCEPT_SIGNATURE);
+    if (webBotAuth.present) {
+      res.setHeader('X-Web-Bot-Auth-Received', webBotAuth.agent || 'rfc9421');
+    }
+    return { origin, contentSignal };
+  };
+
+  // Attach RFC 9728 WWW-Authenticate resource metadata pointer on 401 responses
+  app.use((req, res, next) => {
+    const origStatus = res.status.bind(res);
+    res.status = (code) => {
+      if (Number(code) === 401 && !res.getHeader('WWW-Authenticate')) {
+        const origin = `${req.protocol}://${req.get('host')}`;
+        res.setHeader(
+          'WWW-Authenticate',
+          `Bearer realm="SPRAY.LAND", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+        );
+      }
+      return origStatus(code);
+    };
+    next();
+  });
+
+  app.get('/robots.txt', (req, res) => {
+    const { origin, contentSignal } = applyDiscoveryHeaders(req, res);
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.send(buildLlmsTxt(apiOrigin));
+    res.send(buildRobotsTxt({ publicOrigin: origin, contentSignal }));
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    let parcels = [];
+    let sculptures = [];
+    let profiles = [];
+    try {
+      parcels = db
+        .prepare('SELECT parcel_id, slug, updated_at, created_at FROM land_parcels ORDER BY updated_at DESC LIMIT 1000')
+        .all();
+      sculptures = db
+        .prepare('SELECT id, created_at FROM sculptures WHERE hidden = 0 ORDER BY created_at DESC LIMIT 1000')
+        .all();
+      profiles = db
+        .prepare(
+          "SELECT username, created_at FROM users WHERE username IS NOT NULL AND username != '' AND COALESCE(profile_public, 1) != 0 ORDER BY created_at DESC LIMIT 500"
+        )
+        .all();
+    } catch {
+      // serve core sitemap even if optional table not ready
+    }
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.send(buildSitemapXml({ publicOrigin: origin, parcels, sculptures, profiles }));
+  });
+
+  app.get('/llms.txt', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    const body = buildLlmsTxt(origin);
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('x-markdown-tokens', String(estimateMarkdownTokens(body)));
+    res.send(body);
+  });
+
+  app.get('/llms-full.txt', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    const body = buildLlmsFullTxt({ publicOrigin: origin, apiOrigin: origin });
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('x-markdown-tokens', String(estimateMarkdownTokens(body)));
+    res.send(body);
+  });
+
+  app.get('/auth.md', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    const body = buildAuthMd({ publicOrigin: origin, apiOrigin: origin });
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('x-markdown-tokens', String(estimateMarkdownTokens(body)));
+    res.send(body);
+  });
+
+  app.get('/opensearch.xml', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    res.setHeader('Content-Type', 'application/opensearchdescription+xml; charset=utf-8');
+    res.send(buildOpenSearchXml({ publicOrigin: origin, apiOrigin: origin }));
+  });
+
+  app.get('/openapi.json', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    res.setHeader('Content-Type', 'application/openapi+json; charset=utf-8');
+    res.send(JSON.stringify(buildOpenApiSpec({ publicOrigin: origin, apiOrigin: origin }), null, 2));
+  });
+
+  app.get('/.well-known/api-catalog', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    res.setHeader(
+      'Content-Type',
+      'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"; charset=utf-8'
+    );
+    res.send(
+      JSON.stringify(buildApiCatalogLinkset({ publicOrigin: origin, apiOrigin: origin }), null, 2)
+    );
+  });
+
+  app.get('/.well-known/mcp/server-card.json', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    res.json(buildMcpServerCard({ publicOrigin: origin, apiOrigin: origin }));
+  });
+
+  app.get('/.well-known/agent-card.json', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    res.json(buildA2AAgentCard({ publicOrigin: origin, apiOrigin: origin }));
   });
 
   app.get('/.well-known/agent.json', (req, res) => {
-    const apiOrigin = `${req.protocol}://${req.get('host')}`;
-    res.json(buildWellKnownAgentCard(apiOrigin));
+    const { origin } = applyDiscoveryHeaders(req, res);
+    res.json(buildWellKnownAgentCard(origin));
+  });
+
+  app.get('/.well-known/agent-skills/index.json', async (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    const idx = await buildAgentSkillsIndex({ publicOrigin: origin, apiOrigin: origin });
+    res.json(idx);
+  });
+
+  app.get('/.well-known/agent-skills/:skillName/SKILL.md', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    const md = buildAgentSkillMarkdown(String(req.params.skillName || '').trim(), {
+      publicOrigin: origin,
+      apiOrigin: origin
+    });
+    if (!md) return res.status(404).json({ error: 'Skill not found' });
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('x-markdown-tokens', String(estimateMarkdownTokens(md)));
+    return res.send(md);
+  });
+
+  app.get('/.well-known/ai-catalog.json', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    res.json(buildAiCatalogManifest({ publicOrigin: origin, apiOrigin: origin }));
+  });
+
+  app.get(['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/*'], (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    res.json(buildOAuthProtectedResourceMetadata({ publicOrigin: origin, apiOrigin: origin }));
+  });
+
+  app.get('/.well-known/oauth-authorization-server', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    res.json(buildOAuthAuthorizationServerMetadata({ publicOrigin: origin, apiOrigin: origin }));
+  });
+
+  // Markdown content negotiation (Accept: text/markdown or ?format=md) on root & entity links
+  app.get('/', async (req, res, next) => {
+    if (!wantsMarkdownResponse(req.get('Accept'), req.query?.format)) {
+      applyDiscoveryHeaders(req, res);
+      res.setHeader('Vary', 'Accept');
+      return next();
+    }
+    const { origin } = applyDiscoveryHeaders(req, res);
+    const parcelParam = String(req.query?.p || req.query?.parcel || '').trim();
+    const sculptureParam = String(req.query?.sculpture || req.query?.s || '').trim();
+    const userParam = String(req.query?.u || '').trim();
+    let md = '';
+
+    if (parcelParam) {
+      try {
+        const pRow = db
+          .prepare('SELECT * FROM land_parcels WHERE UPPER(parcel_id) = UPPER(?) OR LOWER(slug) = LOWER(?) LIMIT 1')
+          .get(parcelParam, parcelParam);
+        if (pRow) {
+          const scRows = db
+            .prepare(
+              'SELECT id, title, model_format, voxel_count FROM sculptures WHERE parcel_id = ? AND hidden = 0 ORDER BY created_at DESC LIMIT 40'
+            )
+            .all(pRow.parcel_id);
+          let vol = null;
+          try {
+            vol = pRow.volume_json ? JSON.parse(pRow.volume_json) : null;
+          } catch {
+            vol = null;
+          }
+          md = buildLandMarkdown({
+            publicOrigin: origin,
+            apiOrigin: origin,
+            parcel: {
+              parcelId: pRow.parcel_id,
+              slug: pRow.slug,
+              customName: pRow.custom_name,
+              description: pRow.description,
+              lat: pRow.center_lat,
+              lng: pRow.center_lng,
+              volume: vol
+            },
+            sculptures: scRows.map((r) => ({
+              id: r.id,
+              title: r.title,
+              modelFormat: r.model_format,
+              voxelCount: r.voxel_count
+            }))
+          });
+        }
+      } catch {
+        // fallback
+      }
+    } else if (sculptureParam) {
+      try {
+        const sRow = db
+          .prepare(
+            'SELECT id, title, description, parcel_id, model_format, voxel_count, creator_name FROM sculptures WHERE id = ? AND hidden = 0 LIMIT 1'
+          )
+          .get(sculptureParam);
+        if (sRow) {
+          md = buildSculptureMarkdown({
+            publicOrigin: origin,
+            apiOrigin: origin,
+            sculpture: {
+              id: sRow.id,
+              title: sRow.title,
+              description: sRow.description,
+              parcelId: sRow.parcel_id,
+              modelFormat: sRow.model_format,
+              voxelCount: sRow.voxel_count,
+              creatorName: sRow.creator_name
+            }
+          });
+        }
+      } catch {
+        // fallback
+      }
+    } else if (userParam) {
+      try {
+        const prof = await getPublicProfile(chatDb, userParam);
+        if (prof) {
+          md = buildProfileMarkdown({ publicOrigin: origin, apiOrigin: origin, profile: prof });
+        }
+      } catch {
+        // fallback
+      }
+    }
+
+    if (!md) {
+      let stats = null;
+      let featuredLands = [];
+      try {
+        const lc = db.prepare('SELECT COUNT(*) AS cnt FROM land_parcels').get();
+        const sc = db.prepare('SELECT COUNT(*) AS cnt FROM sculptures WHERE hidden = 0').get();
+        const topLands = db
+          .prepare('SELECT parcel_id, slug, custom_name FROM land_parcels ORDER BY updated_at DESC LIMIT 10')
+          .all();
+        stats = { landCount: lc?.cnt || 0, sculptureCount: sc?.cnt || 0 };
+        featuredLands = topLands.map((r) => ({
+          parcelId: r.parcel_id,
+          slug: r.slug,
+          customName: r.custom_name
+        }));
+      } catch {
+        // optional
+      }
+      md = buildHomeMarkdown({ publicOrigin: origin, apiOrigin: origin, stats, featuredLands });
+    }
+
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('x-markdown-tokens', String(estimateMarkdownTokens(md)));
+    res.setHeader('Vary', 'Accept');
+    return res.send(md);
   });
 
   // Ensure server responds cleanly to health checks

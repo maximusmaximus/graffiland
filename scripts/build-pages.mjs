@@ -1,10 +1,12 @@
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { generateAgentDiscoveryFiles } from './generate-agent-discovery.mjs';
 
 const basePath = process.env.VITE_BASE_PATH || '/';
 const apiBase =
   process.env.VITE_API_BASE || 'https://graffiland-api.maxinfeld-artshow.workers.dev';
+const publicUrl = process.env.PUBLIC_URL || 'https://spray.land';
 
 execSync('npx vite build', {
   stdio: 'inherit',
@@ -14,6 +16,16 @@ execSync('npx vite build', {
     VITE_API_BASE: apiBase
   }
 });
+
+// Emit static agent-readiness manifests (robots.txt, sitemap.xml, llms.txt, /.well-known/*)
+const generatedFiles = await generateAgentDiscoveryFiles({
+  outDir: path.join(process.cwd(), 'dist'),
+  publicOrigin: publicUrl,
+  apiOrigin: apiBase
+});
+if (!generatedFiles.includes('.well-known/agent-skills/index.json')) {
+  throw new Error('Pages build verification failed: agent discovery manifests were not generated.');
+}
 
 // Guard against static replacement regressions (e.g. non-literal import.meta?.env skipping VITE_API_BASE)
 const assetsDir = path.join(process.cwd(), 'dist', 'assets');

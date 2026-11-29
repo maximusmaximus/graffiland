@@ -92,6 +92,32 @@ import {
   getAgentSession,
   submitAgentSculpture
 } from '../../shared/agentService.mjs';
+import {
+  buildA2AAgentCard,
+  buildAgentSkillMarkdown,
+  buildAgentSkillsIndex,
+  buildAiCatalogManifest,
+  buildApiCatalogLinkset,
+  buildAuthMd,
+  buildDiscoveryLinkHeader,
+  buildHomeMarkdown,
+  buildLandMarkdown,
+  buildLlmsFullTxt,
+  buildMcpServerCard,
+  buildOAuthAuthorizationServerMetadata,
+  buildOAuthProtectedResourceMetadata,
+  buildOpenApiSpec,
+  buildOpenSearchXml,
+  buildProfileMarkdown,
+  buildRobotsTxt,
+  buildSculptureMarkdown,
+  buildSitemapXml,
+  DEFAULT_CONTENT_SIGNAL,
+  estimateMarkdownTokens,
+  inspectWebBotAuthHeaders,
+  wantsMarkdownResponse,
+  WEB_BOT_AUTH_ACCEPT_SIGNATURE
+} from '../../shared/agentDiscovery.mjs';
 import { buildSculptureGlb } from '../../shared/glb.mjs';
 import {
   buildContractMetadata,
@@ -371,21 +397,50 @@ function corsHeaders(request) {
   const origin = request.headers.get('Origin') || '*';
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Graffiland-Pairing-Code',
+    'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers':
+      'Content-Type, Accept, Authorization, X-Graffiland-Pairing-Code, Signature, Signature-Input, Signature-Agent',
+    'Access-Control-Expose-Headers':
+      'Link, Content-Signal, x-markdown-tokens, WWW-Authenticate, Accept-Signature',
     'Access-Control-Max-Age': '86400'
   };
 }
 
-function jsonResponse(data, status = 200, request) {
+function jsonResponse(data, status = 200, request, extraHeaders = {}) {
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...corsHeaders(request),
+    ...extraHeaders
+  };
+  if (status === 401 && request?.url && !headers['WWW-Authenticate']) {
+    try {
+      const origin = new URL(request.url).origin;
+      headers['WWW-Authenticate'] =
+        `Bearer realm="SPRAY.LAND", resource_metadata="${origin}/.well-known/oauth-protected-resource"`;
+    } catch {
+      // ignore invalid request URL
+    }
+  }
   return new Response(JSON.stringify(data), {
     status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      ...corsHeaders(request)
-    }
+    headers
   });
+}
+
+function buildDiscoveryBaseHeaders(request, origin, contentSignal = DEFAULT_CONTENT_SIGNAL) {
+  const webBotAuth = inspectWebBotAuthHeaders(request?.headers);
+  return {
+    Link: buildDiscoveryLinkHeader({ publicOrigin: origin, apiOrigin: origin }),
+    'Content-Signal': contentSignal,
+    'Accept-Signature': WEB_BOT_AUTH_ACCEPT_SIGNATURE,
+    ...(webBotAuth.present ? { 'X-Web-Bot-Auth-Received': webBotAuth.agent || 'rfc9421' } : {}),
+    ...corsHeaders(request)
+  };
+}
+
+function makeGetOrHeadResponse(body, { status = 200, headers = {}, method = 'GET' } = {}) {
+  return new Response(method === 'HEAD' ? null : body, { status, headers });
 }
 
 function getRuntimeConfig(env) {
@@ -1262,19 +1317,452 @@ export default {
       return jsonResponse({ error: 'Service misconfigured. Please try again later.' }, 503, request);
     }
 
-    // LLM & A2A Agent Discovery Manifests
-    if (pathname === '/llms.txt' && request.method === 'GET') {
-      return new Response(buildLlmsTxt(url.origin), {
-        status: 200,
+    // Agent Readiness Discovery, Manifests, Sitemap & Markdown Negotiation (GET + HEAD)
+    const isReadMethod = request.method === 'GET' || request.method === 'HEAD';
+    const contentSignal = String(env.CONTENT_SIGNAL || DEFAULT_CONTENT_SIGNAL).trim();
+    const discoveryOrigin = url.origin;
+    const discoveryApiOrigin = String(env.API_ORIGIN || url.origin).replace(/\/+$/, '');
+    const discoveryHeaders = () => buildDiscoveryBaseHeaders(request, discoveryOrigin, contentSignal);
+
+    if (isReadMethod && pathname === '/robots.txt') {
+      const body = buildRobotsTxt({ publicOrigin: discoveryOrigin, contentSignal });
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
         headers: {
           'Content-Type': 'text/plain; charset=utf-8',
-          ...corsHeaders(request)
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
         }
       });
     }
 
-    if (pathname === '/.well-known/agent.json' && request.method === 'GET') {
-      return jsonResponse(buildWellKnownAgentCard(url.origin), 200, request);
+    if (isReadMethod && pathname === '/sitemap.xml') {
+      let parcels = [];
+      let sculptures = [];
+      let profiles = [];
+      if (env?.DB) {
+        try {
+          const [pRes, sRes, uRes] = await Promise.all([
+            env.DB.prepare(
+              'SELECT parcel_id, slug, updated_at, created_at FROM land_parcels ORDER BY updated_at DESC LIMIT 1000'
+            ).all(),
+            env.DB.prepare(
+              'SELECT id, created_at FROM sculptures WHERE hidden = 0 ORDER BY created_at DESC LIMIT 1000'
+            ).all(),
+            env.DB.prepare(
+              "SELECT username, created_at FROM users WHERE username IS NOT NULL AND username != '' AND COALESCE(profile_public, 1) != 0 ORDER BY created_at DESC LIMIT 500"
+            ).all()
+          ]);
+          parcels = pRes?.results || [];
+          sculptures = sRes?.results || [];
+          profiles = uRes?.results || [];
+        } catch {
+          // Serve core sitemap even if optional D1 tables aren't present in unit mocks
+        }
+      }
+      const xml = buildSitemapXml({
+        publicOrigin: discoveryOrigin,
+        parcels,
+        sculptures,
+        profiles
+      });
+      return makeGetOrHeadResponse(xml, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Cache-Control': 'public, max-age=900',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/llms.txt') {
+      const body = buildLlmsTxt(discoveryApiOrigin);
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'x-markdown-tokens': String(estimateMarkdownTokens(body)),
+          'Cache-Control': 'public, max-age=900',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/llms-full.txt') {
+      const body = buildLlmsFullTxt({
+        publicOrigin: discoveryOrigin,
+        apiOrigin: discoveryApiOrigin
+      });
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'x-markdown-tokens': String(estimateMarkdownTokens(body)),
+          'Cache-Control': 'public, max-age=900',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/auth.md') {
+      const body = buildAuthMd({
+        publicOrigin: discoveryOrigin,
+        apiOrigin: discoveryApiOrigin
+      });
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'x-markdown-tokens': String(estimateMarkdownTokens(body)),
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/opensearch.xml') {
+      const xml = buildOpenSearchXml({
+        publicOrigin: discoveryOrigin,
+        apiOrigin: discoveryApiOrigin
+      });
+      return makeGetOrHeadResponse(xml, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/opensearchdescription+xml; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/openapi.json') {
+      const body = JSON.stringify(
+        buildOpenApiSpec({ publicOrigin: discoveryOrigin, apiOrigin: discoveryApiOrigin }),
+        null,
+        2
+      );
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/openapi+json; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/.well-known/api-catalog') {
+      const body = JSON.stringify(
+        buildApiCatalogLinkset({ publicOrigin: discoveryOrigin, apiOrigin: discoveryApiOrigin }),
+        null,
+        2
+      );
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type':
+            'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/.well-known/mcp/server-card.json') {
+      const body = JSON.stringify(
+        buildMcpServerCard({ publicOrigin: discoveryOrigin, apiOrigin: discoveryApiOrigin }),
+        null,
+        2
+      );
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=900',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/.well-known/agent-card.json') {
+      const body = JSON.stringify(
+        buildA2AAgentCard({ publicOrigin: discoveryOrigin, apiOrigin: discoveryApiOrigin }),
+        null,
+        2
+      );
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=900',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/.well-known/agent.json') {
+      const body = JSON.stringify(buildWellKnownAgentCard(discoveryApiOrigin));
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=900',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/.well-known/agent-skills/index.json') {
+      const idx = await buildAgentSkillsIndex({
+        publicOrigin: discoveryOrigin,
+        apiOrigin: discoveryApiOrigin
+      });
+      return makeGetOrHeadResponse(JSON.stringify(idx, null, 2), {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    const agentSkillMatch = pathname.match(/^\/\.well-known\/agent-skills\/([a-z0-9-]+)\/SKILL\.md$/);
+    if (isReadMethod && agentSkillMatch) {
+      const md = buildAgentSkillMarkdown(agentSkillMatch[1], {
+        publicOrigin: discoveryOrigin,
+        apiOrigin: discoveryApiOrigin
+      });
+      if (!md) return jsonResponse({ error: 'Skill not found' }, 404, request);
+      return makeGetOrHeadResponse(md, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'x-markdown-tokens': String(estimateMarkdownTokens(md)),
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/.well-known/ai-catalog.json') {
+      const body = JSON.stringify(
+        buildAiCatalogManifest({ publicOrigin: discoveryOrigin, apiOrigin: discoveryApiOrigin }),
+        null,
+        2
+      );
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (
+      isReadMethod &&
+      (pathname === '/.well-known/oauth-protected-resource' ||
+        pathname.startsWith('/.well-known/oauth-protected-resource/'))
+    ) {
+      const body = JSON.stringify(
+        buildOAuthProtectedResourceMetadata({
+          publicOrigin: discoveryOrigin,
+          apiOrigin: discoveryApiOrigin
+        }),
+        null,
+        2
+      );
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/.well-known/oauth-authorization-server') {
+      const body = JSON.stringify(
+        buildOAuthAuthorizationServerMetadata({
+          publicOrigin: discoveryOrigin,
+          apiOrigin: discoveryApiOrigin
+        }),
+        null,
+        2
+      );
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    // Markdown Content Negotiation (Accept: text/markdown or ?format=md) on root & entity links
+    if (
+      isReadMethod &&
+      pathname === '/' &&
+      wantsMarkdownResponse(request.headers.get('Accept'), url.searchParams.get('format'))
+    ) {
+      const parcelParam = (url.searchParams.get('p') || url.searchParams.get('parcel') || '').trim();
+      const sculptureParam = (url.searchParams.get('sculpture') || url.searchParams.get('s') || '').trim();
+      const userParam = (url.searchParams.get('u') || '').trim();
+      let md = '';
+
+      if (parcelParam && env?.DB) {
+        try {
+          const pRow = await env.DB.prepare(
+            'SELECT * FROM land_parcels WHERE UPPER(parcel_id) = UPPER(?) OR LOWER(slug) = LOWER(?) LIMIT 1'
+          )
+            .bind(parcelParam, parcelParam)
+            .first();
+          if (pRow) {
+            const scRes = await env.DB.prepare(
+              'SELECT id, title, model_format, voxel_count, parcel_id FROM sculptures WHERE parcel_id = ? AND hidden = 0 ORDER BY created_at DESC LIMIT 40'
+            )
+              .bind(pRow.parcel_id)
+              .all();
+            let vol = null;
+            try {
+              vol = pRow.volume_json ? JSON.parse(pRow.volume_json) : null;
+            } catch {
+              vol = null;
+            }
+            md = buildLandMarkdown({
+              publicOrigin: discoveryOrigin,
+              apiOrigin: discoveryApiOrigin,
+              parcel: {
+                parcelId: pRow.parcel_id,
+                slug: pRow.slug,
+                customName: pRow.custom_name,
+                description: pRow.description,
+                lat: pRow.center_lat,
+                lng: pRow.center_lng,
+                volume: vol
+              },
+              sculptures: (scRes?.results || []).map((r) => ({
+                id: r.id,
+                title: r.title,
+                modelFormat: r.model_format,
+                voxelCount: r.voxel_count
+              }))
+            });
+          }
+        } catch {
+          // fall back to home markdown
+        }
+      } else if (sculptureParam && env?.DB) {
+        try {
+          const sRow = await env.DB.prepare(
+            'SELECT id, title, description, parcel_id, model_format, voxel_count, creator_name FROM sculptures WHERE id = ? AND hidden = 0 LIMIT 1'
+          )
+            .bind(sculptureParam)
+            .first();
+          if (sRow) {
+            md = buildSculptureMarkdown({
+              publicOrigin: discoveryOrigin,
+              apiOrigin: discoveryApiOrigin,
+              sculpture: {
+                id: sRow.id,
+                title: sRow.title,
+                description: sRow.description,
+                parcelId: sRow.parcel_id,
+                modelFormat: sRow.model_format,
+                voxelCount: sRow.voxel_count,
+                creatorName: sRow.creator_name
+              }
+            });
+          }
+        } catch {
+          // fall back to home markdown
+        }
+      } else if (userParam && env?.DB) {
+        try {
+          const prof = await getPublicProfile(createResilientD1Adapter(env.DB), userParam);
+          if (prof) {
+            md = buildProfileMarkdown({
+              publicOrigin: discoveryOrigin,
+              apiOrigin: discoveryApiOrigin,
+              profile: prof
+            });
+          }
+        } catch {
+          // fall back to home markdown
+        }
+      }
+
+      if (!md) {
+        let stats = null;
+        let featuredLands = [];
+        if (env?.DB) {
+          try {
+            const [lc, sc, topLands] = await Promise.all([
+              env.DB.prepare('SELECT COUNT(*) AS cnt FROM land_parcels').first(),
+              env.DB.prepare('SELECT COUNT(*) AS cnt FROM sculptures WHERE hidden = 0').first(),
+              env.DB.prepare(
+                'SELECT parcel_id, slug, custom_name FROM land_parcels ORDER BY updated_at DESC LIMIT 10'
+              ).all()
+            ]);
+            stats = { landCount: lc?.cnt || 0, sculptureCount: sc?.cnt || 0 };
+            featuredLands = (topLands?.results || []).map((r) => ({
+              parcelId: r.parcel_id,
+              slug: r.slug,
+              customName: r.custom_name
+            }));
+          } catch {
+            // optional stats
+          }
+        }
+        md = buildHomeMarkdown({
+          publicOrigin: discoveryOrigin,
+          apiOrigin: discoveryApiOrigin,
+          stats,
+          featuredLands
+        });
+      }
+
+      return makeGetOrHeadResponse(md, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'x-markdown-tokens': String(estimateMarkdownTokens(md)),
+          Vary: 'Accept',
+          'Cache-Control': 'public, max-age=120',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    // Root index for direct API origin probes (when no FRONTEND_ORIGIN reverse proxy is configured)
+    if (isReadMethod && pathname === '/' && !env?.FRONTEND_ORIGIN) {
+      const body = JSON.stringify(
+        {
+          name: 'SPRAY.LAND Protocol Edge API',
+          homepage: cfg.publicUrl || 'https://spray.land',
+          agentReady: true,
+          discovery: buildAiCatalogManifest({
+            publicOrigin: discoveryOrigin,
+            apiOrigin: discoveryApiOrigin
+          }).resources
+        },
+        null,
+        2
+      );
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          Vary: 'Accept',
+          'Cache-Control': 'public, max-age=300',
+          ...discoveryHeaders()
+        }
+      });
     }
 
     // WebSocket Pairing Gateway
@@ -4748,6 +5236,48 @@ export default {
           ...corsHeaders(request)
         }
       });
+    }
+
+    // Optional Cloudflare Edge reverse-proxy for frontend hostnames (e.g., spray.land/* -> GitHub Pages)
+    // Injects RFC 8288 Link, Content-Signal, Vary: Accept, and Web Bot Auth headers on static/HTML responses.
+    if (
+      env?.FRONTEND_ORIGIN &&
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      !pathname.startsWith('/api/') &&
+      !pathname.startsWith('/ipfs/')
+    ) {
+      try {
+        const upstreamBase = String(env.FRONTEND_ORIGIN).replace(/\/+$/, '');
+        const upstreamUrl = `${upstreamBase}${pathname}${url.search}`;
+        const upstreamRes = await fetch(upstreamUrl, {
+          method: request.method,
+          headers: {
+            Accept: request.headers.get('Accept') || '*/*',
+            'User-Agent': request.headers.get('User-Agent') || 'sprayland-edge'
+          },
+          redirect: 'follow'
+        });
+        const proxiedHeaders = new Headers(upstreamRes.headers);
+        const isHtml = (proxiedHeaders.get('Content-Type') || '').toLowerCase().includes('text/html');
+        if (isHtml || pathname === '/') {
+          proxiedHeaders.set(
+            'Link',
+            buildDiscoveryLinkHeader({ publicOrigin: url.origin, apiOrigin: discoveryApiOrigin })
+          );
+          proxiedHeaders.set('Content-Signal', contentSignal);
+          proxiedHeaders.set('Accept-Signature', WEB_BOT_AUTH_ACCEPT_SIGNATURE);
+          const existingVary = proxiedHeaders.get('Vary') || '';
+          if (!existingVary.toLowerCase().includes('accept')) {
+            proxiedHeaders.set('Vary', existingVary ? `${existingVary}, Accept` : 'Accept');
+          }
+        }
+        return new Response(request.method === 'HEAD' ? null : upstreamRes.body, {
+          status: upstreamRes.status,
+          headers: proxiedHeaders
+        });
+      } catch {
+        // fall through to 404 JSON if upstream fetch fails
+      }
     }
 
     return jsonResponse({ error: 'Not found' }, 404, request);
