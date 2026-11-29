@@ -23,6 +23,7 @@ import {
   isMobileLandscapeOrientation,
   syncPortraitLockClass
 } from './utils/mobilePortraitLock.js';
+import { installWebMcpTools } from './utils/webMcpBridge.js';
 
 const DesktopHub = lazy(() => import('./components/DesktopHub.jsx'));
 const MobileStudio = lazy(() => import('./components/MobileStudio.jsx'));
@@ -99,6 +100,8 @@ export default function App() {
     }
     return installDesktopMapPinchZoom();
   }, [isMobile]);
+
+  useEffect(() => installWebMcpTools(), []);
 
   useEffect(() => {
     let active = true;
