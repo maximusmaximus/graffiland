@@ -54,14 +54,17 @@ import {
 } from '../model3d.mjs';
 import {
   buildPlacementItemFromSculpture,
+  checkStrictNonAffectingPlacement,
   computeMaxFeasibleScale,
   computeRotatedBoxDimensions,
   evaluateModelFitInParcel,
   extractSculptureBaseDimensions,
   extractSculptureScale,
+  findAutoFitPlacementInParcel,
   normalizeBaseDimensions,
   resolveParcelVolumeForPlacement,
   resolveSculpturePlacement,
+  scaleVoxelsUniformly,
   tiltToDegrees
 } from '../sculpturePlacement.mjs';
 import {
@@ -615,6 +618,162 @@ export async function inspectParcelFitForModel(
     anchorOffset,
     existingItems
   });
+}
+
+/**
+ * Strictly verifies that an in-person mobile publish (drawn voxel art OR 3D model)
+ * stays inside the target existing Virtual Land's bounds and does NOT intersect or
+ * affect any existing model/artwork on that land.
+ *
+ * When the placement does not fit:
+ *  - Computes an auto-fit + open-spot plan via `findAutoFitPlacementInParcel` (leaving
+ *    all existing sculptures completely untouched).
+ *  - If `autoFit` is true and a valid spot exists, applies the non-affecting transform
+ *    (and scales voxels or model scale if needed) and returns `{ ok: true, autoFitted: true, ... }`.
+ *  - Otherwise returns `{ ok: false, status: 409, code, error, canAutoFit, autoFitPlacement, ... }`
+ *    so the client can offer a one-tap "Auto-Fit & Move to Open Spot" action.
+ */
+export async function validateOrAutoFitMobilePublishOnLand(
+  db,
+  {
+    parcelId,
+    geohash = '',
+    bounds = null,
+    landName = '',
+    title = '3D Artwork',
+    lat,
+    lng,
+    voxels = [],
+    customModel = null,
+    anchorOffset = /** @type {any} */ ({}),
+    autoFit = false
+  }
+) {
+  const cleanId = normalizeParcelId(parcelId);
+  const { parcelVolume, existingItems } = await loadParcelVolumeAndSiblings(db, {
+    parcelId: cleanId,
+    geohash,
+    bounds
+  });
+
+  const cleanAnchor = {
+    dx: Number.isFinite(Number(anchorOffset?.dx)) ? Number(anchorOffset.dx) : 0,
+    dy: Number.isFinite(Number(anchorOffset?.dy)) ? Math.max(0, Number(anchorOffset.dy)) : 0,
+    dz: Number.isFinite(Number(anchorOffset?.dz)) ? Number(anchorOffset.dz) : 0,
+    yaw: Number.isFinite(Number(anchorOffset?.yaw)) ? Number(anchorOffset.yaw) : 0,
+    pitch: tiltToDegrees(anchorOffset?.pitch || 0),
+    roll: tiltToDegrees(anchorOffset?.roll || 0),
+    ...(anchorOffset?.scale !== undefined ? { scale: Number(anchorOffset.scale) } : {})
+  };
+
+  const targetScale = customModel
+    ? extractSculptureScale({
+        scale: customModel.scale ?? cleanAnchor.scale ?? 1
+      })
+    : 1;
+
+  const candidateDims = customModel
+    ? normalizeBaseDimensions(customModel.stats?.bbox) || { width: 1.4, height: 1.4, depth: 1.4 }
+    : extractSculptureBaseDimensions({ voxels });
+
+  const candidateItem = buildPlacementItemFromSculpture(
+    {
+      id: '__mobile_publish_candidate__',
+      title,
+      lat,
+      lng,
+      modelType: customModel ? 'custom-3d' : 'voxel',
+      customModel: customModel ? { format: customModel.format, scale: targetScale } : null,
+      voxels,
+      voxelCount: Array.isArray(voxels) ? voxels.length : 0,
+      meshStats: customModel?.stats || {},
+      anchorOffset: { ...cleanAnchor, scale: targetScale }
+    },
+    parcelVolume,
+    candidateDims
+  );
+
+  const strictCheck = checkStrictNonAffectingPlacement({
+    parcelVolume,
+    candidate: candidateItem,
+    existingItems,
+    landName
+  });
+
+  if (strictCheck.ok) {
+    return {
+      ok: true,
+      autoFitted: false,
+      autoFitPlacement: null,
+      lat,
+      lng,
+      voxels,
+      anchorOffset: customModel ? { ...cleanAnchor, scale: targetScale } : cleanAnchor,
+      customModel: customModel ? { ...customModel, scale: targetScale } : null,
+      parcelVolume
+    };
+  }
+
+  const autoFitPlan = findAutoFitPlacementInParcel({
+    parcelVolume,
+    candidate: candidateItem,
+    existingItems,
+    allowScaleDown: true,
+    landName
+  });
+
+  if (autoFit && autoFitPlan.ok) {
+    const nextLat = Number(parcelVolume.centerLat);
+    const nextLng = Number(parcelVolume.centerLng);
+    let nextVoxels = voxels;
+    let nextCustomModel = customModel ? { ...customModel, scale: autoFitPlan.scale } : null;
+    const nextAnchorOffset = {
+      ...cleanAnchor,
+      dx: autoFitPlan.localX,
+      dy: autoFitPlan.dy,
+      dz: autoFitPlan.localZ,
+      yaw: autoFitPlan.yaw,
+      pitch: autoFitPlan.pitch,
+      roll: autoFitPlan.roll,
+      ...(nextCustomModel ? { scale: autoFitPlan.scale } : {})
+    };
+
+    if (!nextCustomModel && autoFitPlan.scaled && Array.isArray(voxels) && voxels.length > 0) {
+      nextVoxels = scaleVoxelsUniformly(voxels, autoFitPlan.scale);
+    }
+
+    return {
+      ok: true,
+      autoFitted: true,
+      autoFitPlacement: autoFitPlan,
+      lat: Number.isFinite(nextLat) ? nextLat : lat,
+      lng: Number.isFinite(nextLng) ? nextLng : lng,
+      voxels: nextVoxels,
+      anchorOffset: nextAnchorOffset,
+      customModel: nextCustomModel,
+      parcelVolume
+    };
+  }
+
+  const maxSafeScale = autoFitPlan.ok ? autoFitPlan.scale : strictCheck.maxScaleForLand;
+  return {
+    ok: false,
+    status: 409,
+    code: strictCheck.reason,
+    error: strictCheck.message,
+    canAutoFit: Boolean(autoFitPlan.ok),
+    autoFitPlacement: autoFitPlan.ok ? autoFitPlan : null,
+    maxSafeScale,
+    suggestedScale: maxSafeScale,
+    collidingItems: strictCheck.collidingItems || [],
+    collidingIds: strictCheck.collidingIds || [],
+    parcelDimensions: {
+      widthMeters: Number(parcelVolume.widthMeters),
+      depthMeters: Number(parcelVolume.depthMeters),
+      heightMeters: Number(parcelVolume.heightMeters)
+    },
+    parcelVolume
+  };
 }
 
 async function resolveCustomModelBytes(customModel) {
@@ -1507,6 +1666,14 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload }) {
   if (modelExtract.error) {
     throw new McpServiceError(modelExtract.error, 400);
   }
+  const hasPayloadVoxels = Array.isArray(payload.voxels) && payload.voxels.length > 0;
+  if (modelExtract.provided && hasPayloadVoxels) {
+    throw new McpServiceError(
+      '3D models and drawn artwork cannot be combined — they must be published as separate works.',
+      400,
+      { code: 'separate_works_required' }
+    );
+  }
 
   let cleanVoxels = JSON.parse(sculptureRow.voxels_json || '[]');
   let activeCustomModel = null;
@@ -2050,6 +2217,14 @@ export async function preflightCreateSculptureOnLand(db, { parcelCtx, payload })
   if (modelExtract.error) {
     throw new McpServiceError(modelExtract.error, 400);
   }
+  const hasPayloadVoxels = Array.isArray(payload.voxels) && payload.voxels.length > 0;
+  if (modelExtract.provided && hasPayloadVoxels) {
+    throw new McpServiceError(
+      '3D models and drawn artwork cannot be combined — they must be published as separate works.',
+      400,
+      { code: 'separate_works_required' }
+    );
+  }
 
   let title = '';
   let description = '';
@@ -2178,77 +2353,149 @@ export async function preflightCreateSculptureOnLand(db, { parcelCtx, payload })
     candidateNativeDims
   );
 
-  const placementItems = [...existingItems, candidateItem];
-  const placement = resolveSculpturePlacement({
+  const wantsAutoFit = Boolean(payload.autoFit || payload.autoFitScale);
+  const hasExplicitPosition =
+    hasPayloadLat ||
+    hasPayloadLng ||
+    (payload.anchorOffset &&
+      typeof payload.anchorOffset === 'object' &&
+      (payload.anchorOffset.dx !== undefined ||
+        payload.anchorOffset.dy !== undefined ||
+        payload.anchorOffset.dz !== undefined));
+  const landLabel = await getLatestParcelDisplayName(db, parcelCtx.parcelId);
+
+  const strictCheck = checkStrictNonAffectingPlacement({
     parcelVolume,
-    targetId: sculptureId,
-    targetTransform: {
-      dx: anchorOffset.dx,
-      dy: anchorOffset.dy,
-      dz: anchorOffset.dz,
-      yaw: anchorOffset.yaw,
-      pitch: anchorOffset.pitch || 0,
-      roll: anchorOffset.roll || 0,
-      scale: targetScale
-    },
-    items: placementItems
+    candidate: candidateItem,
+    existingItems,
+    landName: landLabel
   });
 
-  if (!placement.ok) {
-    const maxSafeScale = computeMaxFeasibleScale({
-      parcelVolume,
-      targetId: sculptureId,
-      targetTransform: {
-        dx: anchorOffset.dx,
-        dy: anchorOffset.dy,
-        dz: anchorOffset.dz,
-        yaw: anchorOffset.yaw,
-        pitch: anchorOffset.pitch || 0,
-        roll: anchorOffset.roll || 0
-      },
-      items: placementItems
-    });
-    const scaledDims = candidateNativeDims
-      ? {
-          widthMeters: Math.round(candidateNativeDims.width * targetScale * 1000) / 1000,
-          depthMeters: Math.round(candidateNativeDims.depth * targetScale * 1000) / 1000,
-          heightMeters: Math.round(candidateNativeDims.height * targetScale * 1000) / 1000
-        }
-      : null;
-    const fitGuidance =
-      maxSafeScale >= 0.001
+  let finalTransform = {
+    dx: anchorOffset.dx,
+    dy: anchorOffset.dy,
+    dz: anchorOffset.dz,
+    yaw: anchorOffset.yaw,
+    pitch: anchorOffset.pitch || 0,
+    roll: anchorOffset.roll || 0,
+    scale: targetScale
+  };
+  let resolvedAutoFit = null;
+
+  if (!strictCheck.ok) {
+    if (wantsAutoFit) {
+      const autoFitRes = findAutoFitPlacementInParcel({
+        parcelVolume,
+        candidate: candidateItem,
+        existingItems,
+        allowScaleDown: true,
+        landName: landLabel
+      });
+      if (autoFitRes.ok) {
+        resolvedAutoFit = autoFitRes;
+        finalTransform = {
+          dx: autoFitRes.dx,
+          dy: autoFitRes.dy,
+          dz: autoFitRes.dz,
+          yaw: autoFitRes.yaw,
+          pitch: autoFitRes.pitch,
+          roll: autoFitRes.roll,
+          scale: autoFitRes.scale
+        };
+      }
+    } else if (!hasExplicitPosition && strictCheck.reason === 'intersects_existing_item') {
+      // Caller didn't request an exact coordinate (default center is occupied) — place in the
+      // closest open non-intersecting pocket without moving or affecting existing artwork!
+      const openPocket = findAutoFitPlacementInParcel({
+        parcelVolume,
+        candidate: candidateItem,
+        existingItems,
+        allowScaleDown: false,
+        landName: landLabel
+      });
+      if (openPocket.ok) {
+        resolvedAutoFit = openPocket;
+        finalTransform = {
+          dx: openPocket.dx,
+          dy: openPocket.dy,
+          dz: openPocket.dz,
+          yaw: openPocket.yaw,
+          pitch: openPocket.pitch,
+          roll: openPocket.roll,
+          scale: openPocket.scale
+        };
+      }
+    }
+
+    if (!resolvedAutoFit) {
+      const autoFitCandidate = findAutoFitPlacementInParcel({
+        parcelVolume,
+        candidate: candidateItem,
+        existingItems,
+        allowScaleDown: true,
+        landName: landLabel
+      });
+      const maxSafeScale = autoFitCandidate.ok
+        ? autoFitCandidate.scale
+        : strictCheck.maxScaleForLand;
+      const scaledDims = candidateNativeDims
+        ? {
+            widthMeters: Math.round(candidateNativeDims.width * targetScale * 1000) / 1000,
+            depthMeters: Math.round(candidateNativeDims.depth * targetScale * 1000) / 1000,
+            heightMeters: Math.round(candidateNativeDims.height * targetScale * 1000) / 1000
+          }
+        : null;
+      const fitGuidance = autoFitCandidate.ok
+        ? ` Auto-fit can place this cleanly at ${autoFitCandidate.scale}× without affecting existing art.`
+        : maxSafeScale >= 0.001
         ? ` Maximum safe scale for this land is ${maxSafeScale}×.`
         : ' Object is too large even at minimum scale (0.001×) — re-export smaller in meters.';
-    throw new McpServiceError(`${placement.message}${fitGuidance}`, 409, {
-      code: placement.reason,
-      maxSafeScale,
-      suggestedScale: maxSafeScale,
-      parcelDimensions: {
-        widthMeters: Number(parcelVolume.widthMeters),
-        depthMeters: Number(parcelVolume.depthMeters),
-        heightMeters: Number(parcelVolume.heightMeters)
-      },
-      modelNativeDimensions: candidateNativeDims,
-      scaledDimensions: scaledDims,
-      requestedScale: targetScale,
-      collidingIds: placement.collidingIds || []
-    });
+      throw new McpServiceError(`${strictCheck.message}${fitGuidance}`, 409, {
+        code: strictCheck.reason,
+        maxSafeScale,
+        suggestedScale: maxSafeScale,
+        canAutoFit: Boolean(autoFitCandidate.ok),
+        autoFitPlacement: autoFitCandidate.ok ? autoFitCandidate : null,
+        parcelDimensions: {
+          widthMeters: Number(parcelVolume.widthMeters),
+          depthMeters: Number(parcelVolume.depthMeters),
+          heightMeters: Number(parcelVolume.heightMeters)
+        },
+        modelNativeDimensions: candidateNativeDims,
+        scaledDimensions: scaledDims,
+        requestedScale: targetScale,
+        collidingIds: strictCheck.collidingIds || [],
+        collidingItems: strictCheck.collidingItems || []
+      });
+    }
   }
 
   anchorOffset = {
-    dx: placement.target.dx,
-    dy: placement.target.dy,
-    dz: placement.target.dz,
-    yaw: placement.target.yaw,
-    pitch: placement.target.pitch,
-    roll: placement.target.roll,
-    scale: placement.target.scale
+    dx: finalTransform.dx,
+    dy: finalTransform.dy,
+    dz: finalTransform.dz,
+    yaw: finalTransform.yaw,
+    pitch: finalTransform.pitch,
+    roll: finalTransform.roll,
+    scale: finalTransform.scale
   };
-  targetScale = placement.target.scale;
+  targetScale = finalTransform.scale;
   if (activeCustomModel) {
     activeCustomModel.scale = targetScale;
+  } else if (resolvedAutoFit?.scaled && cleanVoxels.length > 0) {
+    cleanVoxels = scaleVoxelsUniformly(cleanVoxels, targetScale);
+    anchorOffset.scale = 1;
+    targetScale = 1;
   }
-  const pushedSiblings = placement.pushedSiblings || [];
+
+  // Strictly non-affecting placement: placing a new 3D model or artwork NEVER moves or affects existing siblings!
+  const pushedSiblings = [];
+  const placement = {
+    ok: true,
+    target: { ...anchorOffset },
+    pushedSiblings,
+    autoFitApplied: resolvedAutoFit
+  };
 
   return {
     sculptureId,

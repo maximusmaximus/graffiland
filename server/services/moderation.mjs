@@ -151,7 +151,11 @@ export function validatePublishPayload(body) {
   );
   const rawVoxels = Array.isArray(body?.voxels) ? body.voxels : [];
   let cleanVoxels = [];
-  if (rawVoxels.length > 0 || !hasCustomModel) {
+  if (hasCustomModel && rawVoxels.length > 0) {
+    errors.push(
+      '3D models and drawn artwork cannot be combined — they must be published as separate works.'
+    );
+  } else if (rawVoxels.length > 0 || !hasCustomModel) {
     const voxelValidation = sanitizeVoxels(body?.voxels);
     errors.push(...voxelValidation.errors);
     cleanVoxels = voxelValidation.cleanVoxels;

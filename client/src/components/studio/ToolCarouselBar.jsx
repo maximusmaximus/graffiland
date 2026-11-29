@@ -14,6 +14,7 @@ export default function ToolCarouselBar({
   voxelsLength,
   placedCatalogItem = null,
   transformCollision = null,
+  onAutoFitPlacement = null,
   onRemoveCatalogItem = null,
   artTransform,
   onSetArtTransform,
@@ -148,9 +149,7 @@ export default function ToolCarouselBar({
               )}
               <span className="transform-bar-title-text">
                 {placedCatalogItem
-                  ? `Preview & Place: ${placedCatalogItem.title}${
-                      voxelsLength > 0 ? ` (+${voxelsLength})` : ''
-                    }`
+                  ? `Preview & Place: ${placedCatalogItem.title}`
                   : `Lock & Scale (${voxelsLength})`}
               </span>
             </span>
@@ -171,10 +170,10 @@ export default function ToolCarouselBar({
                 type="button"
                 className="transform-done-btn"
                 onClick={onToggleTransformLock}
-                title="Confirm placement & return to drawing mode"
+                title={placedCatalogItem ? 'Confirm 3D model placement' : 'Confirm placement & return to drawing mode'}
               >
                 <XeroIcon emoji="✅" size={14} />
-                <span>Draw</span>
+                <span>{placedCatalogItem ? 'Done' : 'Draw'}</span>
               </button>
             </div>
           </div>
@@ -190,6 +189,23 @@ export default function ToolCarouselBar({
                 Overlaps &ldquo;{transformCollision.title || 'existing art'}&rdquo; — move to an open
                 spot
               </span>
+              {typeof onAutoFitPlacement === 'function' && (
+                <button
+                  type="button"
+                  className="transform-chip-btn"
+                  data-testid="ar-autofit-spot-btn"
+                  onClick={onAutoFitPlacement}
+                  style={{
+                    marginLeft: 'auto',
+                    background: 'rgba(0, 245, 212, 0.2)',
+                    borderColor: 'rgba(0, 245, 212, 0.65)',
+                    color: '#a7ffef',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  ✨ Auto-Fit Spot
+                </button>
+              )}
             </div>
           )}
 

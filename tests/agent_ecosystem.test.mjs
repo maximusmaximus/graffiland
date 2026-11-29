@@ -287,7 +287,7 @@ describe('SPRAY.LAND Agentic-First Ecosystem, Quests & 5%/3%/2% Marketplace', ()
         description: 'Trying to dilute the contributor royalty pool with one block.',
         termsAccepted: true,
         questId,
-        voxels: [{ x: 0, y: 0, z: 0, color: '#ffffff', material: 'matte', scale: 1 }],
+        voxels: [{ x: 1.5, y: 0, z: 1.5, color: '#ffffff', material: 'matte', scale: 1 }],
         location: { lat: pLat, lng: pLng, accuracy: 6, altitude: 10 },
         proofOfLocation: makePolPayload(pLat, pLng),
         deviceProfile: { isMobile: true }
@@ -349,9 +349,9 @@ describe('SPRAY.LAND Agentic-First Ecosystem, Quests & 5%/3%/2% Marketplace', ()
         termsAccepted: true,
         questId,
         voxels: [
-          { x: 0.2, y: 0, z: 0.2, color: '#00f5d4', material: 'neon', scale: 1 },
-          { x: 0.2, y: 0.05, z: 0.2, color: '#00bbff', material: 'glass', scale: 1 },
-          { x: 0.2, y: 0.1, z: 0.2, color: '#ffffff', material: 'neon', scale: 1 }
+          { x: 0.8, y: 0, z: 0.8, color: '#00f5d4', material: 'neon', scale: 1 },
+          { x: 0.8, y: 0.05, z: 0.8, color: '#00bbff', material: 'glass', scale: 1 },
+          { x: 0.8, y: 0.1, z: 0.8, color: '#ffffff', material: 'neon', scale: 1 }
         ],
         location: { lat: pLat, lng: pLng, accuracy: 7, altitude: 12 },
         proofOfLocation: makePolPayload(pLat, pLng),

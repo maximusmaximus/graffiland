@@ -145,6 +145,7 @@ describe('Land Chat Access Policy (Default Everyone On Site + Paired Agentic Use
         title: 'Contrib Flower',
         description: 'Collaborative voxel flower placed on the open land.',
         targetParcelId: parcelId,
+        autoFit: true,
         voxels: [
           { x: 0.5, y: 0, z: 0, color: '#ff3e7f', material: 'matte' },
           { x: 0.5, y: 0.05, z: 0, color: '#ffd166', material: 'neon' },

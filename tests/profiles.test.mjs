@@ -174,6 +174,8 @@ describe('Usernames, Onboarding Validation, Bio & Public Profiles', () => {
     }).then((r) => r.json());
     assert.ok(claimLand.parcelId);
 
+    const pubLat = Number(claimLand.volume?.centerLat ?? 37.775);
+    const pubLng = Number(claimLand.volume?.centerLng ?? -122.419);
     const pubSculpture = await fetch(`${baseUrl}/api/sculptures/publish`, {
       method: 'POST',
       headers: {
@@ -185,12 +187,12 @@ describe('Usernames, Onboarding Validation, Bio & Public Profiles', () => {
         title: 'Alice Sky Spire',
         description: 'Glowing AR spire',
         termsAccepted: true,
-        location: { lat: 37.775, lng: -122.419, altitude: 12, accuracy: 6 },
+        location: { lat: pubLat, lng: pubLng, altitude: 12, accuracy: 6 },
         proofOfLocation: {
           cameraFrames: 6,
           gpsSamples: [
-            { lat: 37.775, lng: -122.419, t: Date.now() - 2500 },
-            { lat: 37.77501, lng: -122.41901, t: Date.now() - 400 }
+            { lat: pubLat, lng: pubLng, t: Date.now() - 2500 },
+            { lat: pubLat + 0.00001, lng: pubLng + 0.00001, t: Date.now() - 400 }
           ],
           frameHashes: ['p1', 'p2', 'p3', 'p4'],
           gyroSamples: [

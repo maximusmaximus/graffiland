@@ -815,6 +815,7 @@ describe('SPRAY.LAND Full-Stack Verification', () => {
         title: 'Second Piece On Same Land',
         description: 'Verifies one shared land chat across all artworks on this parcel.',
         termsAccepted: true,
+        autoFit: true,
         location: { lat: sharedLat, lng: sharedLng, altitude: 16, accuracy: 4, heading: 90 },
         voxels: [
           { x: 0.6, y: 0, z: 0.6, color: '#ff006e', material: 'neon' },
@@ -2595,6 +2596,8 @@ describe('SPRAY.LAND Full-Stack Verification', () => {
         })
       ).json();
       const postQuotaPub = async (idx) => {
+        const qLat = 37.754 + idx * 0.001;
+        const qLng = -122.443 + idx * 0.001;
         const res = await fetch(`${qBase}/api/sculptures/publish`, {
           method: 'POST',
           headers: {
@@ -2606,8 +2609,8 @@ describe('SPRAY.LAND Full-Stack Verification', () => {
             title: `Quota Art ${idx}`,
             description: 'Testing daily sponsored relayer gas limit.',
             termsAccepted: true,
-            location: { lat: 37.754, lng: -122.443, altitude: 12, accuracy: 5 },
-            proofOfLocation: { ...pol16, ...polEvidenceAt(37.754, -122.443) },
+            location: { lat: qLat, lng: qLng, altitude: 12, accuracy: 5 },
+            proofOfLocation: { ...pol16, ...polEvidenceAt(qLat, qLng) },
             voxels: [{ x: 0, y: 0, z: 0, color: '#00f5d4', material: 'neon' }]
           })
         });

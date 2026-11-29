@@ -42,6 +42,8 @@ export default function PublishSculptureModal({
   publishing,
   publishError,
   setPublishError,
+  publishFitIssue = null,
+  onAutoFitAndMove = null,
   mintReceipt,
   mcpPairingsState,
   agentPublishPrompt,
@@ -124,12 +126,9 @@ export default function PublishSculptureModal({
     : isoCubes.length > 0
     ? 'voxel-iso'
     : 'model-card';
-  const isolatedPreviewTitle =
-    placedCatalogItem && safeVoxels.length > 0
-      ? 'Your Art & Placed 3D Model'
-      : placedCatalogItem
-      ? placedCatalogItem.title || 'Your Placed 3D Model'
-      : mintReceipt?.sculpture?.title || title.trim() || 'Your New Art';
+  const isolatedPreviewTitle = placedCatalogItem
+    ? placedCatalogItem.title || 'Your Placed 3D Model'
+    : mintReceipt?.sculpture?.title || title.trim() || 'Your New Art';
 
   const isolatedArtPreviewBlock = showIsolatedPreview ? (
     <div
@@ -176,14 +175,8 @@ export default function PublishSculptureModal({
           </div>
         )}
         <span className="publish-art-preview-pill">
-          <XeroIcon emoji={placedCatalogItem && safeVoxels.length === 0 ? '🧊' : '🎨'} size={12} />
-          <span>
-            {placedCatalogItem && safeVoxels.length > 0
-              ? 'Your Art + 3D Model'
-              : placedCatalogItem
-              ? 'Your Placed 3D Model'
-              : 'Your New Art'}
-          </span>
+          <XeroIcon emoji={placedCatalogItem ? '🧊' : '🎨'} size={12} />
+          <span>{placedCatalogItem ? 'Your Placed 3D Model' : 'Your New Art'}</span>
         </span>
         <span className="publish-art-preview-tag mono">Only your piece</span>
       </div>
@@ -276,6 +269,23 @@ export default function PublishSculptureModal({
                   )}" & minted NFT!`
                 : 'Minted directly to your wallet!'}
             </div>
+            {mintReceipt.autoFitApplied && (
+              <div
+                className="badge"
+                data-testid="publish-autofit-applied-badge"
+                style={{
+                  alignSelf: 'flex-start',
+                  background: 'rgba(0, 245, 212, 0.14)',
+                  borderColor: 'rgba(0, 245, 212, 0.45)',
+                  color: 'var(--accent)',
+                  fontSize: 11.5
+                }}
+              >
+                <XeroIcon emoji="✨" size={13} />{' '}
+                {mintReceipt.autoFitApplied.summary ||
+                  'Auto-fitted and placed in an open spot inside this land without affecting existing art.'}
+              </div>
+            )}
             <div className="card" style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 5 }}>
               <div><strong>Title:</strong> {mintReceipt.sculpture.title}</div>
               <div>
@@ -609,8 +619,49 @@ export default function PublishSculptureModal({
             </div>
 
             {publishError && (
-              <div style={{ color: '#ffb3c1', fontSize: 12 }}>
-                <XeroIcon emoji="⚠️" size={14} /> {publishError}
+              <div
+                role="alert"
+                data-testid="publish-error-banner"
+                style={{
+                  color: '#ffb3c1',
+                  fontSize: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  padding: publishFitIssue?.canAutoFit ? '10px 12px' : 0,
+                  borderRadius: publishFitIssue?.canAutoFit ? 10 : 0,
+                  background: publishFitIssue?.canAutoFit ? 'rgba(255, 62, 127, 0.12)' : 'transparent',
+                  border: publishFitIssue?.canAutoFit ? '1px solid rgba(255, 117, 151, 0.45)' : 'none'
+                }}
+              >
+                <div>
+                  <XeroIcon emoji="⚠️" size={14} /> {publishError}
+                </div>
+                {publishFitIssue?.canAutoFit && typeof onAutoFitAndMove === 'function' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontSize: 11.5, color: 'rgba(255, 255, 255, 0.85)', lineHeight: 1.35 }}>
+                      {publishFitIssue.autoFitPlacement?.summary ||
+                        'Auto-fit can resize (if needed) and move your piece to a clear open spot inside this land without affecting any existing models or art.'}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        data-testid="publish-autofit-move-btn"
+                        disabled={publishing}
+                        style={{ flex: '1 1 200px', fontSize: 12, padding: '8px 12px' }}
+                        onClick={() => onAutoFitAndMove({ submitAfter: true })}
+                      >
+                        <XeroIcon emoji="✨" size={14} />{' '}
+                        {publishing
+                          ? 'Auto-Fitting & Publishing...'
+                          : publishFitIssue.autoFitPlacement?.scaled
+                          ? `Auto-Fit (${publishFitIssue.autoFitPlacement.scale}×) & Move to Open Spot`
+                          : 'Auto-Fit & Move to Open Spot'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

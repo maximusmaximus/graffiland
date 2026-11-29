@@ -638,14 +638,24 @@ describe('Desktop "Search to Add" & Mobile Search -> Auto-Scale UI (jsdom + Test
     assert.ok(flowView.getByRole('region', { name: /Scale and transform art piece/i }).textContent.includes('Dragon Egg'));
     assert.equal(latestBrush.toolAvailability.publish.usable, true, 'Publish must be enabled after placing a 3D catalog item');
 
-    // Adjust scale and tap ✅ Draw -> commits transform and resumes draw mode cleanly
+    // Adjust scale and tap ✅ Done -> commits transform cleanly while keeping draw tools blocked (separate works)
+    assert.equal(
+      latestBrush.toolAvailability.brush.usable,
+      false,
+      'Brush drawing must be blocked while a 3D model is staged (separate works)'
+    );
     await RTL.act(async () => {
       latestBrush.setArtTransform((prev) => ({ ...prev, scale: 1.45, rotYDeg: 30 }));
     });
     await RTL.act(async () => {
-      RTL.fireEvent.click(flowView.getByRole('button', { name: /^Draw$/i }));
+      RTL.fireEvent.click(flowView.getByRole('button', { name: /^Done$/i }));
     });
-    assert.equal(latestBrush.mode, 'draw', 'Expected return to draw mode so user can paint more or mint');
+    assert.equal(latestBrush.mode, 'draw', 'Expected transform lock exit after confirming 3D model');
+    assert.equal(
+      latestBrush.toolAvailability.brush.usable,
+      false,
+      'Brush drawing remains blocked while 3D model is staged until published or removed'
+    );
     assert.equal(committedTransforms.length, 1);
     assert.equal(committedTransforms[0].scale, 1.45);
     assert.equal(committedTransforms[0].rotYDeg, 30);

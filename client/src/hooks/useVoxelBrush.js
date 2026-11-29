@@ -424,24 +424,37 @@ export function useVoxelBrush({
       originBlocked,
       originReason: originStatus.reason,
       targetLand,
+      hasDrawnVoxels: hasVoxels,
       unitSystem
     });
 
+    const modelBlocked = Boolean(hasPlacedCatalogItem);
+    const modelBlockedMsg =
+      '3D models and drawn art must be separate works — publish or remove your staged 3D model before drawing blocks.';
+
     return {
       brush: {
-        usable: !calBlocked && !originBlocked,
-        reason: calBlocked ? calMsg : originBlocked ? originMsg : '',
-        needsCalibration: calBlocked
+        usable: !calBlocked && !originBlocked && !modelBlocked,
+        reason: modelBlocked ? modelBlockedMsg : calBlocked ? calMsg : originBlocked ? originMsg : '',
+        needsCalibration: !modelBlocked && calBlocked
       },
       pencil: {
-        usable: !calBlocked && !originBlocked,
-        reason: calBlocked ? calMsg : originBlocked ? originMsg : '',
-        needsCalibration: calBlocked
+        usable: !calBlocked && !originBlocked && !modelBlocked,
+        reason: modelBlocked ? modelBlockedMsg : calBlocked ? calMsg : originBlocked ? originMsg : '',
+        needsCalibration: !modelBlocked && calBlocked
       },
       stack: {
-        usable: !calBlocked && !originBlocked && hasVoxels,
-        reason: calBlocked ? calMsg : originBlocked ? originMsg : !hasVoxels ? 'Draw at least 1 block first.' : '',
-        needsCalibration: calBlocked
+        usable: !calBlocked && !originBlocked && !modelBlocked && hasVoxels,
+        reason: modelBlocked
+          ? modelBlockedMsg
+          : calBlocked
+          ? calMsg
+          : originBlocked
+          ? originMsg
+          : !hasVoxels
+          ? 'Draw at least 1 block first.'
+          : '',
+        needsCalibration: !modelBlocked && calBlocked
       },
       erase: {
         usable: true,
@@ -500,6 +513,7 @@ export function useVoxelBrush({
     originStatus.reason,
     hasVoxels,
     hasDraftArt,
+    hasPlacedCatalogItem,
     hasClearedBackup,
     location,
     cameraReady,
@@ -1019,6 +1033,12 @@ export function useVoxelBrush({
   const applyVoxelBatch = useCallback(
     (targets) => {
       if (!Array.isArray(targets) || targets.length === 0) return;
+      if (hasPlacedCatalogRef.current) {
+        showTemporaryHint(
+          '3D models and drawn art must be separate works — publish or remove your staged 3D model before drawing.'
+        );
+        return;
+      }
       if (!calibrationReadyRef.current) {
         onRequireCalibrationRef.current?.();
         showTemporaryHint(calibrationBlockReasonRef.current);

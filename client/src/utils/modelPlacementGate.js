@@ -55,6 +55,7 @@ function resolveTargetLandEdgeDistanceMeters(targetLand, location) {
  *   originReason?: string,
  *   targetLand?: any,
  *   requireInsideTargetLand?: boolean,
+ *   hasDrawnVoxels?: boolean,
  *   unitSystem?: 'imperial' | 'metric',
  *   userAgent?: string
  * }} [options]
@@ -71,9 +72,24 @@ export function evaluateMobileModelPlacementGate({
   originReason = '',
   targetLand = null,
   requireInsideTargetLand = false,
+  hasDrawnVoxels = false,
   unitSystem = 'imperial',
   userAgent
 } = {}) {
+  if (hasDrawnVoxels) {
+    return {
+      canPlace: false,
+      code: 'drawing_in_progress',
+      title: 'Finish or Clear Your Drawing First',
+      message:
+        '3D models and drawn art cannot be combined — they must be separate works. Publish, save, or clear your current drawing before placing a 3D model.',
+      shortHint: 'Publish or clear drawing first',
+      actionLabel: 'Clear Drawing',
+      actionType: 'clear_drawing',
+      parcelId: targetLand?.parcelId || ''
+    };
+  }
+
   const cameraLive = Boolean(cameraReady || webxrActive);
   if (!cameraLive) {
     const action = describeCameraNeededAction({ userAgent });
