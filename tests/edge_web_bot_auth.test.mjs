@@ -408,3 +408,119 @@ describe('isitagentready conformance builders', () => {
     assert.match(buildSearchResultsMarkdown({ query: 'x' }), /^# Search results for: "x"/);
   });
 });
+
+describe('Live D1 discovery queries match the production schema', () => {
+  // Production land_parcels has no slug/custom_name/created_at; names live in parcel_curations.
+  const PROD_COLUMNS = {
+    land_parcels: [
+      'parcel_id',
+      'geohash',
+      'center_lat',
+      'center_lng',
+      'sculpture_count',
+      'updated_at'
+    ],
+    sculptures: [
+      'id',
+      'title',
+      'description',
+      'place_name',
+      'voxel_count',
+      'parcel_id',
+      'hidden',
+      'created_at'
+    ]
+  };
+  function strictDb() {
+    const assertColumns = (sql) => {
+      if (/\bslug\b|model_format|lp\.created_at|land_parcels\.created_at/i.test(sql)) {
+        throw new Error(`D1_ERROR: no such column in: ${sql}`);
+      }
+      if (/SELECT parcel_id, slug|SELECT \* FROM land_parcels WHERE/i.test(sql))
+        throw new Error('D1_ERROR');
+      return PROD_COLUMNS;
+    };
+    return {
+      prepare(sql) {
+        assertColumns(sql);
+        return {
+          bind() {
+            return this;
+          },
+          async first() {
+            if (/COUNT/i.test(sql)) return { cnt: 3 };
+            if (/FROM land_parcels lp LEFT JOIN parcel_curations/i.test(sql)) {
+              return {
+                parcel_id: 'GLAND-9R165834',
+                center_lat: 39.7,
+                center_lng: -121.8,
+                custom_name: 'Chico Wall',
+                curation_note: 'Open wall'
+              };
+            }
+            return null;
+          },
+          async all() {
+            if (/FROM land_parcels/i.test(sql)) {
+              return {
+                results: [
+                  {
+                    parcel_id: 'GLAND-9R165834',
+                    custom_name: 'Chico Wall',
+                    sculpture_count: 2,
+                    updated_at: '2026-11-28'
+                  }
+                ]
+              };
+            }
+            if (/FROM sculptures/i.test(sql))
+              return {
+                results: [
+                  { id: 'sc-9', title: 'Chico Mural', voxel_count: 10, created_at: '2026-11-28' }
+                ]
+              };
+            if (/FROM users/i.test(sql))
+              return { results: [{ username: 'maxi', created_at: '2026-11-28' }] };
+            return { results: [] };
+          }
+        };
+      }
+    };
+  }
+
+  test('sitemap, search, home and land Markdown return live rows', async () => {
+    const env = makeEnv({ DB: strictDb() });
+    const sitemap = await (
+      await worker.fetch(new Request('https://spray.land/sitemap.xml'), env, {})
+    ).text();
+    assert.match(sitemap, /\?p=GLAND-9R165834/);
+    assert.match(sitemap, /\?sculpture=sc-9/);
+    assert.match(sitemap, /\?u=maxi/);
+
+    const search = await (
+      await worker.fetch(new Request('https://spray.land/.well-known/search?q=chico'), env, {})
+    ).text();
+    assert.match(search, /Chico Wall/);
+    assert.match(search, /Chico Mural/);
+
+    const home = await (
+      await worker.fetch(
+        new Request('https://spray.land/', { headers: { Accept: 'text/markdown' } }),
+        env,
+        {}
+      )
+    ).text();
+    assert.match(home, /Chico Wall/);
+
+    const land = await (
+      await worker.fetch(
+        new Request('https://spray.land/?p=GLAND-9R165834', {
+          headers: { Accept: 'text/markdown' }
+        }),
+        env,
+        {}
+      )
+    ).text();
+    assert.match(land, /Chico Wall/);
+  });
+});

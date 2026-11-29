@@ -1425,9 +1425,10 @@ export default {
       let profiles = [];
       if (env?.DB) {
         try {
-          const [pRes, sRes, uRes] = await Promise.all([
+          // allSettled: one missing table/column must not blank the whole live sitemap.
+          const [pRes, sRes, uRes] = await Promise.allSettled([
             env.DB.prepare(
-              'SELECT parcel_id, slug, updated_at, created_at FROM land_parcels ORDER BY updated_at DESC LIMIT 1000'
+              'SELECT parcel_id, updated_at FROM land_parcels ORDER BY updated_at DESC LIMIT 1000'
             ).all(),
             env.DB.prepare(
               'SELECT id, created_at FROM sculptures WHERE hidden = 0 ORDER BY created_at DESC LIMIT 1000'
@@ -1436,9 +1437,9 @@ export default {
               "SELECT username, created_at FROM users WHERE username IS NOT NULL AND username != '' AND COALESCE(profile_public, 1) != 0 ORDER BY created_at DESC LIMIT 500"
             ).all()
           ]);
-          parcels = pRes?.results || [];
-          sculptures = sRes?.results || [];
-          profiles = uRes?.results || [];
+          parcels = pRes.status === 'fulfilled' ? pRes.value?.results || [] : [];
+          sculptures = sRes.status === 'fulfilled' ? sRes.value?.results || [] : [];
+          profiles = uRes.status === 'fulfilled' ? uRes.value?.results || [] : [];
         } catch {
           // Serve core sitemap even if optional D1 tables aren't present in unit mocks
         }
@@ -1713,9 +1714,9 @@ export default {
         try {
           const [lRes, sRes, uRes] = await Promise.all([
             env.DB.prepare(
-              "SELECT parcel_id, slug, custom_name FROM land_parcels WHERE LOWER(COALESCE(custom_name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(slug, '')) LIKE ? ESCAPE '\\' OR LOWER(parcel_id) LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 10"
+              "SELECT lp.parcel_id, pc.custom_name FROM land_parcels lp LEFT JOIN parcel_curations pc ON pc.parcel_id = lp.parcel_id WHERE LOWER(COALESCE(pc.custom_name, '')) LIKE ? ESCAPE '\\' OR LOWER(lp.parcel_id) LIKE ? ESCAPE '\\' ORDER BY lp.updated_at DESC LIMIT 10"
             )
-              .bind(like, like, like)
+              .bind(like, like)
               .all(),
             env.DB.prepare(
               "SELECT id, title, description, place_name FROM sculptures WHERE hidden = 0 AND (LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(description) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(place_name, '')) LIKE ? ESCAPE '\\') ORDER BY created_at DESC LIMIT 10"
@@ -1730,8 +1731,7 @@ export default {
           ]);
           lands = (lRes?.results || []).map((r) => ({
             parcelId: r.parcel_id,
-            slug: r.slug,
-            customName: r.custom_name
+            customName: r.custom_name || ''
           }));
           sculptures = (sRes?.results || []).map((r) => ({
             id: r.id,
@@ -1792,13 +1792,13 @@ export default {
       if (parcelParam && env?.DB) {
         try {
           const pRow = await env.DB.prepare(
-            'SELECT * FROM land_parcels WHERE UPPER(parcel_id) = UPPER(?) OR LOWER(slug) = LOWER(?) LIMIT 1'
+            "SELECT lp.*, pc.custom_name, pc.curation_note FROM land_parcels lp LEFT JOIN parcel_curations pc ON pc.parcel_id = lp.parcel_id WHERE UPPER(lp.parcel_id) = UPPER(?) OR LOWER(REPLACE(TRIM(COALESCE(pc.custom_name, '')), ' ', '-')) = LOWER(?) LIMIT 1"
           )
-            .bind(parcelParam, parcelParam)
+            .bind(parcelParam, parcelParam.replace(/\s+/g, '-'))
             .first();
           if (pRow) {
             const scRes = await env.DB.prepare(
-              'SELECT id, title, model_format, voxel_count, parcel_id FROM sculptures WHERE parcel_id = ? AND hidden = 0 ORDER BY created_at DESC LIMIT 40'
+              'SELECT id, title, voxel_count, parcel_id FROM sculptures WHERE parcel_id = ? AND hidden = 0 ORDER BY created_at DESC LIMIT 40'
             )
               .bind(pRow.parcel_id)
               .all();
@@ -1813,9 +1813,8 @@ export default {
               apiOrigin: discoveryApiOrigin,
               parcel: {
                 parcelId: pRow.parcel_id,
-                slug: pRow.slug,
-                customName: pRow.custom_name,
-                description: pRow.description,
+                customName: pRow.custom_name || '',
+                description: pRow.curation_note || '',
                 lat: pRow.center_lat,
                 lng: pRow.center_lng,
                 volume: vol
@@ -1823,7 +1822,6 @@ export default {
               sculptures: (scRes?.results || []).map((r) => ({
                 id: r.id,
                 title: r.title,
-                modelFormat: r.model_format,
                 voxelCount: r.voxel_count
               }))
             });
@@ -1880,14 +1878,14 @@ export default {
               env.DB.prepare('SELECT COUNT(*) AS cnt FROM land_parcels').first(),
               env.DB.prepare('SELECT COUNT(*) AS cnt FROM sculptures WHERE hidden = 0').first(),
               env.DB.prepare(
-                'SELECT parcel_id, slug, custom_name FROM land_parcels ORDER BY updated_at DESC LIMIT 10'
+                'SELECT lp.parcel_id, lp.sculpture_count, pc.custom_name FROM land_parcels lp LEFT JOIN parcel_curations pc ON pc.parcel_id = lp.parcel_id ORDER BY lp.updated_at DESC LIMIT 10'
               ).all()
             ]);
             stats = { landCount: lc?.cnt || 0, sculptureCount: sc?.cnt || 0 };
             featuredLands = (topLands?.results || []).map((r) => ({
               parcelId: r.parcel_id,
-              slug: r.slug,
-              customName: r.custom_name
+              customName: r.custom_name || '',
+              sculptureCount: Number(r.sculpture_count || 0)
             }));
           } catch {
             // optional stats
