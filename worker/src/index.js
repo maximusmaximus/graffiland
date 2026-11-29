@@ -1654,7 +1654,8 @@ export default {
       const body = JSON.stringify(
         buildOAuthProtectedResourceMetadata({
           publicOrigin: discoveryOrigin,
-          apiOrigin: discoveryApiOrigin
+          apiOrigin: discoveryApiOrigin,
+          resourceOrigin: discoveryOrigin
         }),
         null,
         2
@@ -5426,6 +5427,13 @@ export default {
           const assetRes = await env.ASSETS.fetch(request);
           const headers = new Headers(assetRes.headers);
           const isHtml = (headers.get('Content-Type') || '').toLowerCase().includes('text/html');
+          // Never answer machine-readable paths (/.well-known/*, *.json, *.txt, ...) with the SPA
+          // shell: agents must see a real 404 instead of a soft-404 HTML page.
+          const lastSegment = pathname.split('/').pop() || '';
+          const looksLikeFile = /\.[a-z0-9]+$/i.test(lastSegment) && !/\.html?$/i.test(lastSegment);
+          if (isHtml && (pathname.startsWith('/.well-known/') || looksLikeFile)) {
+            return jsonResponse({ error: 'Not found' }, 404, request);
+          }
           if (isHtml) {
             applyFrontendDiscoveryHeaders(headers, {
               publicOrigin: url.origin,

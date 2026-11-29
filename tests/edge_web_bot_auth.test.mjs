@@ -323,7 +323,25 @@ describe('Cloudflare edge: spray.land via Workers Static Assets + api.spray.land
       {}
     );
     assert.match(prm.headers.get('Content-Type'), /^application\/json/);
-    assert.equal((await prm.json()).resource, 'https://api.spray.land');
+    const prmJson = await prm.json();
+    assert.equal(prmJson.resource, 'https://spray.land');
+    assert.deepEqual(prmJson.authorization_servers, ['https://api.spray.land']);
+    const apiPrm = await worker.fetch(
+      new Request('https://api.spray.land/.well-known/oauth-protected-resource'),
+      env,
+      {}
+    );
+    assert.equal((await apiPrm.json()).resource, 'https://api.spray.land');
+
+    for (const soft404 of [
+      '/.well-known/http-message-signatures-directory',
+      '/.well-known/ucp',
+      '/missing.json'
+    ]) {
+      const miss = await worker.fetch(new Request(`https://spray.land${soft404}`), env, {});
+      assert.equal(miss.status, 404, soft404);
+      assert.match(miss.headers.get('Content-Type'), /application\/json/);
+    }
   });
 
   test('www redirects to the apex; api/workers.dev hosts stay JSON-only', async () => {
