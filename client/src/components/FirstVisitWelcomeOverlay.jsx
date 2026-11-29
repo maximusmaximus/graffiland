@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
+import { AR_WALKTHROUGH_SENSORS } from '../utils/arSensorPermissions.js';
 import BrandLogo from './BrandLogo.jsx';
 import InfoTip from './InfoTip.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -95,44 +96,81 @@ function WalkthroughIllustration({ step }) {
     );
   }
 
-  // Step 3: Share Spot + Team Up
+  if (step === 2) {
+    // Step 3: Share Spot + Team Up
+    return (
+      <svg
+        className="welcome-step-svg"
+        viewBox="0 0 280 124"
+        role="img"
+        aria-label="Illustration of sharing spots and building together"
+      >
+        {/* Connection curves */}
+        <path d="M74 62 Q140 24 206 62" fill="none" stroke="#00f5d4" strokeWidth="2" strokeDasharray="4 3" />
+        <path d="M74 62 Q140 100 206 62" fill="none" stroke="#ffd166" strokeWidth="2" strokeDasharray="4 3" />
+
+        {/* Left: You Node */}
+        <circle cx="62" cy="62" r="24" fill="rgba(0,245,212,0.14)" stroke="#00f5d4" strokeWidth="2" />
+        <circle cx="62" cy="55" r="7" fill="#00f5d4" />
+        <path d="M49 74 C51 66 73 66 75 74" fill="#00f5d4" />
+        <text x="62" y="100" textAnchor="middle" fill="#c7f9ee" fontSize="9.5" fontWeight="700">
+          You
+        </text>
+
+        {/* Center: Shareable Pin */}
+        <circle cx="140" cy="62" r="20" fill="rgba(6,10,20,0.95)" stroke="#ffffff" strokeWidth="1.8" />
+        <path d="M140 49 C133 49 129 54 129 60 C129 68 140 76 140 76 C140 76 151 68 151 60 C151 54 147 49 140 49 Z" fill="#ffd166" />
+        <circle cx="140" cy="59" r="3.6" fill="#060a14" />
+        <text x="140" y="100" textAnchor="middle" fill="#ffd166" fontSize="9.5" fontWeight="700">
+          Share
+        </text>
+
+        {/* Right: AI Helper Node */}
+        <circle cx="218" cy="62" r="24" fill="rgba(255,62,127,0.16)" stroke="#ff3e7f" strokeWidth="2" />
+        <rect x="206" y="51" width="24" height="20" rx="5" fill="#ff3e7f" />
+        <circle cx="213" cy="60" r="2.5" fill="#ffffff" />
+        <circle cx="223" cy="60" r="2.5" fill="#ffffff" />
+        <line x1="218" y1="45" x2="218" y2="51" stroke="#ff3e7f" strokeWidth="2" />
+        <circle cx="218" cy="44" r="2.5" fill="#ffd166" />
+        <text x="218" y="100" textAnchor="middle" fill="#ffc2d6" fontSize="9.5" fontWeight="700">
+          AI Helper
+        </text>
+      </svg>
+    );
+  }
+
+  // Step 4: Multiple Device Sensors Powering Real-World AR
   return (
     <svg
       className="welcome-step-svg"
       viewBox="0 0 280 124"
       role="img"
-      aria-label="Illustration of sharing spots and building together"
+      aria-label="Illustration of phone camera, gyroscope motion, compass, and GPS sensors powering real-world AR"
     >
-      {/* Connection curves */}
-      <path d="M74 62 Q140 24 206 62" fill="none" stroke="#00f5d4" strokeWidth="2" strokeDasharray="4 3" />
-      <path d="M74 62 Q140 100 206 62" fill="none" stroke="#ffd166" strokeWidth="2" strokeDasharray="4 3" />
+      {/* Radar rings */}
+      <circle cx="140" cy="62" r="50" fill="none" stroke="rgba(0,245,212,0.16)" strokeWidth="1.2" strokeDasharray="4 4" />
+      <circle cx="140" cy="62" r="34" fill="none" stroke="rgba(0,187,249,0.28)" strokeWidth="1.2" />
+      {/* Center Phone */}
+      <rect x="122" y="28" width="36" height="68" rx="8" fill="#0d1526" stroke="#00f5d4" strokeWidth="2" />
+      <rect x="127" y="36" width="26" height="48" rx="4" fill="rgba(0,245,212,0.1)" stroke="rgba(255,255,255,0.16)" strokeWidth="1" />
+      <circle cx="140" cy="60" r="7" fill="rgba(0,245,212,0.28)" stroke="#00f5d4" strokeWidth="1.6" />
+      <circle cx="140" cy="60" r="2.5" fill="#ffd166" />
+      {/* Sensor Nodes: Camera (TL), Motion (TR), Compass (BL), GPS (BR) */}
+      <line x1="76" y1="34" x2="122" y2="48" stroke="#00f5d4" strokeWidth="1.4" strokeDasharray="3 3" />
+      <rect x="26" y="20" width="54" height="24" rx="12" fill="rgba(0,245,212,0.16)" stroke="#00f5d4" strokeWidth="1.4" />
+      <text x="53" y="35" textAnchor="middle" fill="#c7f9ee" fontSize="9" fontWeight="700">Camera</text>
 
-      {/* Left: You Node */}
-      <circle cx="62" cy="62" r="24" fill="rgba(0,245,212,0.14)" stroke="#00f5d4" strokeWidth="2" />
-      <circle cx="62" cy="55" r="7" fill="#00f5d4" />
-      <path d="M49 74 C51 66 73 66 75 74" fill="#00f5d4" />
-      <text x="62" y="100" textAnchor="middle" fill="#c7f9ee" fontSize="9.5" fontWeight="700">
-        You
-      </text>
+      <line x1="204" y1="34" x2="158" y2="48" stroke="#38bdf8" strokeWidth="1.4" strokeDasharray="3 3" />
+      <rect x="200" y="20" width="56" height="24" rx="12" fill="rgba(56,189,248,0.16)" stroke="#38bdf8" strokeWidth="1.4" />
+      <text x="228" y="35" textAnchor="middle" fill="#bae6fd" fontSize="9" fontWeight="700">Motion</text>
 
-      {/* Center: Shareable Pin */}
-      <circle cx="140" cy="62" r="20" fill="rgba(6,10,20,0.95)" stroke="#ffffff" strokeWidth="1.8" />
-      <path d="M140 49 C133 49 129 54 129 60 C129 68 140 76 140 76 C140 76 151 68 151 60 C151 54 147 49 140 49 Z" fill="#ffd166" />
-      <circle cx="140" cy="59" r="3.6" fill="#060a14" />
-      <text x="140" y="100" textAnchor="middle" fill="#ffd166" fontSize="9.5" fontWeight="700">
-        Share
-      </text>
+      <line x1="76" y1="90" x2="122" y2="76" stroke="#ffd166" strokeWidth="1.4" strokeDasharray="3 3" />
+      <rect x="22" y="78" width="58" height="24" rx="12" fill="rgba(255,209,102,0.16)" stroke="#ffd166" strokeWidth="1.4" />
+      <text x="51" y="93" textAnchor="middle" fill="#fde68a" fontSize="9" fontWeight="700">Compass</text>
 
-      {/* Right: AI Helper Node */}
-      <circle cx="218" cy="62" r="24" fill="rgba(255,62,127,0.16)" stroke="#ff3e7f" strokeWidth="2" />
-      <rect x="206" y="51" width="24" height="20" rx="5" fill="#ff3e7f" />
-      <circle cx="213" cy="60" r="2.5" fill="#ffffff" />
-      <circle cx="223" cy="60" r="2.5" fill="#ffffff" />
-      <line x1="218" y1="45" x2="218" y2="51" stroke="#ff3e7f" strokeWidth="2" />
-      <circle cx="218" cy="44" r="2.5" fill="#ffd166" />
-      <text x="218" y="100" textAnchor="middle" fill="#ffc2d6" fontSize="9.5" fontWeight="700">
-        AI Helper
-      </text>
+      <line x1="204" y1="90" x2="158" y2="76" stroke="#ff3e7f" strokeWidth="1.4" strokeDasharray="3 3" />
+      <rect x="200" y="78" width="54" height="24" rx="12" fill="rgba(255,62,127,0.16)" stroke="#ff3e7f" strokeWidth="1.4" />
+      <text x="227" y="93" textAnchor="middle" fill="#fbcfe8" fontSize="9" fontWeight="700">GPS</text>
     </svg>
   );
 }
@@ -140,7 +178,7 @@ function WalkthroughIllustration({ step }) {
 const WALKTHROUGH_STEPS = [
   {
     stepNum: 1,
-    badge: 'Step 1 of 3',
+    badge: 'Step 1 of 4',
     title: 'Claim Free 3D Land',
     summary: 'Pick a spot on the map and shape your space.',
     techTitle: '3D Land Controls & Free Claims',
@@ -148,7 +186,7 @@ const WALKTHROUGH_STEPS = [
   },
   {
     stepNum: 2,
-    badge: 'Step 2 of 3',
+    badge: 'Step 2 of 4',
     title: 'Make Art — Mint Free Land',
     summary: 'Paint 3D art in person IRL or add 3D models.',
     techTitle: 'Mobile AR & 3D Model Formats',
@@ -157,21 +195,35 @@ const WALKTHROUGH_STEPS = [
   },
   {
     stepNum: 3,
-    badge: 'Step 3 of 3',
+    badge: 'Step 3 of 4',
     title: 'Invite & Develop Together',
     summary: 'Invite friends IRL or connect AI agents to build.',
     techTitle: 'Sharing, Pairing & Sale Split',
     techDetails:
       'Share land links for IRL Mobile AR visits, pair AI agents via Pairing or npx graffiland-mcp, approve pending art from Notifications, and split marketplace sales 90% Seller · 5% Platform · 3% AI Agent · 2% Human Artists.'
+  },
+  {
+    stepNum: 4,
+    badge: 'Step 4 of 4',
+    title: 'Sensors Power Real-World AR',
+    summary:
+      'AR uses your Camera, Motion/Gyro, Compass & GPS so art locks accurately into real space.',
+    isSensorsStep: true,
+    techTitle: 'Why Multiple AR Sensors Are Needed',
+    techDetails:
+      'SPRAY.LAND fuses rear camera frames, gyroscope/motion orientation, magnetic compass heading, and high-accuracy GPS to lock your 3D art in physical space. Drawing & 3D item tools stay hidden until permissions are granted and space calibration finishes — or you can skip straight to the 3D Map anytime.'
   }
 ];
 
 export default function FirstVisitWelcomeOverlay({
   isMobile = false,
   onExplore,
+  onSkipToMap = null,
+  onActivateSensors = null,
   onConnectAgent
 }) {
   const [stepIndex, setStepIndex] = useState(0);
+  const [activatingSensors, setActivatingSensors] = useState(false);
   const startedInsideCardRef = useRef(false);
 
   useEffect(() => {
@@ -189,7 +241,30 @@ export default function FirstVisitWelcomeOverlay({
   }, [onExplore, stepIndex]);
 
   const currentStep = WALKTHROUGH_STEPS[stepIndex] || WALKTHROUGH_STEPS[0];
-  const isLastStep = stepIndex === WALKTHROUGH_STEPS.length - 1;
+  const totalSteps = WALKTHROUGH_STEPS.length;
+  const isLastStep = stepIndex === totalSteps - 1;
+
+  const handleSkipToMapClick = () => {
+    if (typeof onSkipToMap === 'function') {
+      onSkipToMap(true);
+    } else {
+      onExplore?.(true);
+    }
+  };
+
+  const handleActivateSensorsClick = () => {
+    if (activatingSensors) return;
+    setActivatingSensors(true);
+    try {
+      if (typeof onActivateSensors === 'function') {
+        onActivateSensors(true);
+      } else {
+        onExplore?.(true);
+      }
+    } finally {
+      setActivatingSensors(false);
+    }
+  };
 
   return (
     <div
@@ -327,6 +402,28 @@ export default function FirstVisitWelcomeOverlay({
             <InfoTip title={currentStep.techTitle}>{currentStep.techDetails}</InfoTip>
           </div>
           <p className="welcome-step-summary">{currentStep.summary}</p>
+
+          {currentStep.isSensorsStep && (
+            <div className="welcome-sensors-checklist" data-testid="welcome-sensors-checklist">
+              <div className="welcome-sensors-grid">
+                {AR_WALKTHROUGH_SENSORS.map((sensor) => (
+                  <div key={sensor.id} className="welcome-sensor-chip" data-sensor-id={sensor.id}>
+                    <span className="welcome-sensor-icon" aria-hidden="true">
+                      <XeroIcon emoji={sensor.emoji} size={14} />
+                    </span>
+                    <div className="welcome-sensor-copy">
+                      <strong>{sensor.label}</strong>
+                      <span>{sensor.reason}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="welcome-sensors-note" data-testid="welcome-sensors-note">
+                Tools stay hidden until sensors are enabled &amp; calibrated. You can skip to the 3D
+                Map anytime.
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="welcome-actions-row">
@@ -355,9 +452,9 @@ export default function FirstVisitWelcomeOverlay({
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => setStepIndex((i) => Math.min(WALKTHROUGH_STEPS.length - 1, i + 1))}
+              onClick={() => setStepIndex((i) => Math.min(totalSteps - 1, i + 1))}
             >
-              Next Step ({stepIndex + 2}/3) →
+              Next Step ({stepIndex + 2}/{totalSteps}) →
             </button>
           ) : (
             isMobile && (
@@ -365,12 +462,24 @@ export default function FirstVisitWelcomeOverlay({
                 type="button"
                 className="btn btn-magenta"
                 data-testid="welcome-get-started-btn"
-                onClick={() => onExplore?.(true)}
+                data-activate-sensors="true"
+                disabled={activatingSensors}
+                onClick={handleActivateSensorsClick}
               >
-                <XeroIcon emoji="🚀" size={15} /> Get Started
+                <XeroIcon emoji="✨" size={15} />{' '}
+                {activatingSensors ? 'Activating Sensors…' : 'Activate Sensors & Start'}
               </button>
             )
           )}
+
+          <button
+            type="button"
+            className="btn"
+            data-testid="welcome-skip-to-map-btn"
+            onClick={handleSkipToMapClick}
+          >
+            <XeroIcon emoji="🗺️" size={15} /> Skip to Map
+          </button>
 
           {!isMobile && onConnectAgent && (
             <button

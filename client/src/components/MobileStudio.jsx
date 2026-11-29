@@ -99,6 +99,7 @@ import SprayBrushIntroModal from './studio/SprayBrushIntroModal.jsx';
 import StudioDockDrawer from './studio/StudioDockDrawer.jsx';
 import StudioHudTopBar from './studio/StudioHudTopBar.jsx';
 import ToolCarouselBar from './studio/ToolCarouselBar.jsx';
+import { evaluateMobileArToolAccess } from '../utils/arSensorPermissions.js';
 import { loadCustomModelObject } from '../utils/customModelLoader.js';
 import { disposeObject3D } from './VoxelEngine3D.js';
 import {
@@ -115,6 +116,8 @@ export default function MobileStudio({
   user,
   onUserUpdate,
   onLogout,
+  onboardingAction = null,
+  activateSensorsBridgeRef = null,
   isWelcomeOpen = false
 }) {
   const initialDraftRef = useRef(undefined);
@@ -304,6 +307,13 @@ export default function MobileStudio({
   const onCameraRefreshedBridgeRef = useRef(null);
   const onNetworkReconnectBridgeRef = useRef(null);
 
+  const lastHandledOnboardingTsRef = useRef(0);
+  const pendingSkipToMap = Boolean(
+    onboardingAction?.type === 'skip_to_map' &&
+      onboardingAction.ts &&
+      onboardingAction.ts !== lastHandledOnboardingTsRef.current
+  );
+
   const pol = useProofOfLocation({
     user,
     dirLightRef,
@@ -313,8 +323,13 @@ export default function MobileStudio({
     mappingPausedRef,
     cameraSuspendedRef,
     backgroundCalibrationActiveRef,
-    walkingApproachRef
+    walkingApproachRef,
+    sensorsDeferred: Boolean(isWelcomeOpen || pendingSkipToMap)
   });
+
+  if (activateSensorsBridgeRef) {
+    activateSensorsBridgeRef.current = () => pol.activateArSensors();
+  }
 
   useEffect(() => {
     if (pol.location) {
@@ -1889,6 +1904,50 @@ export default function MobileStudio({
     !hasFullscreenOverlay && !catalogSearchOpen && !drafts.agentOpen && brush.mode !== 'publish'
   );
 
+  const mobileToolAccess = useMemo(
+    () =>
+      evaluateMobileArToolAccess({
+        cameraReady: Boolean(pol.cameraReady || pol.webxrActive),
+        cameraPermission: pol.cameraPermission,
+        motionReady: Boolean(pol.motionReady || pol.webxrActive),
+        motionPermission: pol.motionPermission,
+        needsGyroTap: pol.needsGyroTap,
+        locationReady: Boolean(pol.location),
+        locationPermission: pol.locationPermission,
+        calibrationReady: pol.calibrationReady
+      }),
+    [
+      pol.calibrationReady,
+      pol.cameraPermission,
+      pol.cameraReady,
+      pol.location,
+      pol.locationPermission,
+      pol.motionPermission,
+      pol.motionReady,
+      pol.needsGyroTap,
+      pol.webxrActive
+    ]
+  );
+  const canShowDrawTools = mobileToolAccess.canShowDrawTools;
+  const canShowAddItemTools = mobileToolAccess.canShowAddItemTools;
+
+  useEffect(() => {
+    if (!canShowDrawTools && dockOpen) {
+      setDockOpen(false);
+    }
+  }, [canShowDrawTools, dockOpen]);
+
+  useEffect(() => {
+    if (
+      onboardingAction?.type === 'skip_to_map' &&
+      onboardingAction.ts &&
+      onboardingAction.ts !== lastHandledOnboardingTsRef.current
+    ) {
+      lastHandledOnboardingTsRef.current = onboardingAction.ts;
+      ar.openAreaMap();
+    }
+  }, [ar, onboardingAction]);
+
   const mobileActiveViewKey = loginOpen
     ? 'login'
     : ar.mapSelectedSculpture
@@ -2918,6 +2977,8 @@ export default function MobileStudio({
           }}
           onOpenProfile={() => user && setProfileHandle(user.username || user.id)}
           onOpenCatalogSearch={() => openCatalogSearchModal()}
+          hideCatalogSearch={!canShowAddItemTools}
+          hideAgentPrompt={!canShowAddItemTools}
           catalogSearchGate={mobileModelPlacementGate}
           hasPlacedCatalogItem={Boolean(placedCatalogItem)}
           editingSculpture={lands.editingSculpture}
@@ -3006,7 +3067,7 @@ export default function MobileStudio({
           onNotificationAction={handleMobileNotificationAction}
         />
 
-        {!isInteractingWithLand && !isArViewOnly && brush.mode === 'draw' && (
+        {canShowDrawTools && !isInteractingWithLand && !isArViewOnly && brush.mode === 'draw' && (
           <DrawVolumeMeter
             active={brush.toolHolding}
             painting={brush.painting}
@@ -3017,7 +3078,8 @@ export default function MobileStudio({
           />
         )}
 
-        {!isInteractingWithLand &&
+        {canShowDrawTools &&
+          !isInteractingWithLand &&
           !hasFullscreenOverlay &&
           !catalogSearchOpen &&
           !drafts.agentOpen &&
@@ -3036,10 +3098,11 @@ export default function MobileStudio({
             />
           )}
 
-        {!isInteractingWithLand && (
+        {canShowDrawTools && !isInteractingWithLand && (
           <ToolCarouselBar
             activeKeyTool={brush.activeKeyTool}
             toolAvailability={effectiveToolAvailability}
+            allowSearchTool={canShowAddItemTools}
             canTouch={canTouch}
             swipeDragPx={brush.swipeDragPx}
             isDraggingKey={brush.isDraggingKey}
@@ -3083,8 +3146,12 @@ export default function MobileStudio({
             calibrationJustLocked={pol.calibrationJustLocked}
             cameraReady={pol.cameraReady}
             needsGyroTap={pol.needsGyroTap}
+            motionPermission={pol.motionPermission}
+            locationPermission={pol.locationPermission}
+            onActivateSensors={pol.activateArSensors}
             onEnableIosGyro={pol.enableIosGyro}
             onRetryCameraAccess={pol.retryCameraAccess}
+            onRetryLocation={() => pol.refreshLocationNow({ notifyNearby: true, force: true })}
             onExploreLands={() => ar.openAreaMap()}
             sensorStatus={pol.sensorStatus}
             voxelCount={brush.voxels.length}
@@ -3105,7 +3172,9 @@ export default function MobileStudio({
           />
         )}
 
-        {!cameraFirstToolsSeen &&
+        {canShowDrawTools &&
+          pol.calibrationReady &&
+          !cameraFirstToolsSeen &&
           !(inAppBrowser && !pol.cameraReady) &&
           !isWelcomeOpen &&
           !parcelVisit &&
@@ -3120,12 +3189,13 @@ export default function MobileStudio({
               calibrationProgressPct={
                 pol.calibrationReadiness?.progressPct ?? pol.sceneScan?.coveragePct ?? 0
               }
+              allowAddModel={canShowAddItemTools}
               onSelectTool={handleSelectFirstCameraTool}
               onDismiss={dismissCameraFirstTools}
             />
           )}
 
-        {!isInteractingWithLand && (
+        {canShowDrawTools && !isInteractingWithLand && (
           <StudioDockDrawer
             dockOpen={dockOpen}
             onToggleDock={() => setDockOpen((v) => !v)}

@@ -63,6 +63,8 @@ export default function App() {
   const [directIntroTriggered, setDirectIntroTriggered] = useState(false);
   const [directLoginOpen, setDirectLoginOpen] = useState(false);
   const [desktopAction, setDesktopAction] = useState(null);
+  const [mobileOnboardingAction, setMobileOnboardingAction] = useState(null);
+  const mobileActivateSensorsRef = useRef(null);
 
   useEffect(() => {
     const syncViewportState = () => {
@@ -211,6 +213,20 @@ export default function App() {
     <FirstVisitWelcomeOverlay
       isMobile={isMobile}
       onExplore={dismissWelcome}
+      onSkipToMap={(dontShow) => {
+        dismissWelcome(dontShow);
+        if (isMobile) {
+          setMobileOnboardingAction({ type: 'skip_to_map', ts: Date.now() });
+        }
+      }}
+      onActivateSensors={(dontShow) => {
+        if (isMobile) {
+          // Invoke synchronously inside click gesture so iOS/Android preserve user activation
+          // for DeviceOrientationEvent.requestPermission(), Camera, and GPS prompts.
+          mobileActivateSensorsRef.current?.();
+        }
+        dismissWelcome(dontShow);
+      }}
       onConnectAgent={(dontShow) => {
         dismissWelcome(dontShow);
         setDesktopAction({ type: 'agent', ts: Date.now() });
@@ -262,6 +278,8 @@ export default function App() {
             user={user}
             onUserUpdate={setUser}
             onLogout={handleLogout}
+            onboardingAction={mobileOnboardingAction}
+            activateSensorsBridgeRef={mobileActivateSensorsRef}
             isWelcomeOpen={
               welcomeOpen || showDirectIntro || directLoginOpen || Boolean(onboardingModal)
             }

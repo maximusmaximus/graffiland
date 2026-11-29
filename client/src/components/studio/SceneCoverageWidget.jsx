@@ -21,8 +21,12 @@ export default function SceneCoverageWidget({
   calibrationJustLocked = false,
   cameraReady = true,
   needsGyroTap = false,
+  motionPermission = 'prompt',
+  locationPermission = 'prompt',
+  onActivateSensors = null,
   onEnableIosGyro = null,
   onRetryCameraAccess = null,
+  onRetryLocation = null,
   sensorStatus = null,
   voxelCount = 0,
   showWebXrPreCalPrompt = false,
@@ -398,16 +402,48 @@ export default function SceneCoverageWidget({
         </div>
       ) : (
         <>
-          {isCenteredOverlay && !cameraReady && (onRetryCameraAccess || onExploreLands) && (
+          {isCenteredOverlay &&
+            (!cameraReady || needsGyroTap || motionPermission === 'denied') && (
+              <div
+                className="calibration-signal-chips"
+                data-testid="calibration-sensor-status-row"
+                style={{ justifyContent: 'center' }}
+              >
+                <span className={`cal-chip ${cameraReady ? 'ok' : 'warn'}`}>
+                  {cameraReady ? '✓' : '·'} Cam
+                </span>
+                <span
+                  className={`cal-chip ${
+                    checks?.motion && !needsGyroTap && motionPermission !== 'denied' ? 'ok' : 'warn'
+                  }`}
+                >
+                  {checks?.motion && !needsGyroTap && motionPermission !== 'denied' ? '✓' : '·'}{' '}
+                  Motion
+                </span>
+                <span
+                  className={`cal-chip ${
+                    hasGps && locationPermission !== 'denied'
+                      ? 'ok'
+                      : locationPermission === 'denied'
+                      ? 'warn'
+                      : 'muted'
+                  }`}
+                >
+                  {hasGps ? '✓ GPS' : locationPermission === 'denied' ? '· GPS Off' : '· GPS'}
+                </span>
+              </div>
+            )}
+          {isCenteredOverlay && !cameraReady && (onActivateSensors || onRetryCameraAccess || onExploreLands) && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
-              {onRetryCameraAccess && (
+              {(onActivateSensors || onRetryCameraAccess) && (
                 <button
                   type="button"
                   className="btn btn-primary calibration-inline-cta"
                   data-testid="calibration-retry-camera-btn"
-                  onClick={() => onRetryCameraAccess()}
+                  onClick={() => (onActivateSensors ? onActivateSensors() : onRetryCameraAccess?.())}
                 >
-                  <XeroIcon emoji="📷" size={14} /> Enable / Retry Camera
+                  <XeroIcon emoji={onActivateSensors ? '✨' : '📷'} size={14} />{' '}
+                  {onActivateSensors ? 'Activate AR Sensors' : 'Enable / Retry Camera'}
                 </button>
               )}
               {onExploreLands && (
@@ -417,21 +453,27 @@ export default function SceneCoverageWidget({
                   data-testid="calibration-explore-lands-btn"
                   onClick={() => onExploreLands()}
                 >
-                  <XeroIcon emoji="🗺️" size={14} /> Explore 3D Lands
+                  <XeroIcon emoji="🗺️" size={14} /> Explore 3D Lands / Map
                 </button>
               )}
             </div>
           )}
-          {isCenteredOverlay && cameraReady && needsGyroTap && onEnableIosGyro && (
-            <button
-              type="button"
-              className="btn btn-primary calibration-inline-cta"
-              data-testid="calibration-enable-motion-btn"
-              onClick={() => onEnableIosGyro()}
-            >
-              <XeroIcon emoji="🧭" size={14} /> Allow Motion Access
-            </button>
-          )}
+          {isCenteredOverlay &&
+            cameraReady &&
+            (needsGyroTap || motionPermission === 'denied') &&
+            (onEnableIosGyro || onActivateSensors) && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary calibration-inline-cta"
+                  data-testid="calibration-enable-motion-btn"
+                  onClick={() => (onEnableIosGyro ? onEnableIosGyro() : onActivateSensors?.())}
+                >
+                  <XeroIcon emoji="🧭" size={14} />{' '}
+                  {motionPermission === 'denied' ? 'Retry Motion Access' : 'Allow Motion Access'}
+                </button>
+              </div>
+            )}
 
           {/* Interactive 4x3 tile grid that reveals the SPRAY.LAND site logo as you scan around */}
           <div
@@ -495,6 +537,29 @@ export default function SceneCoverageWidget({
             <div className="calibration-gate-note">
               Drawing unlocks automatically once calibrated
             </div>
+          )}
+
+          {isCenteredOverlay && cameraReady && onExploreLands && (
+            <button
+              type="button"
+              className="btn btn-xs calibration-skip-map-btn"
+              data-testid="calibration-skip-to-map-btn"
+              onClick={() => onExploreLands()}
+            >
+              <XeroIcon emoji="🗺️" size={12} /> Skip to 3D Map
+            </button>
+          )}
+
+          {!isCenteredOverlay && !hasGps && onRetryLocation && (
+            <button
+              type="button"
+              className="btn btn-xs"
+              data-testid="calibration-enable-gps-btn"
+              style={{ width: '100%', padding: '4px 6px', fontSize: 10.5, marginTop: 4 }}
+              onClick={() => onRetryLocation()}
+            >
+              <XeroIcon emoji="📍" size={11} /> Enable GPS to Add 3D Models
+            </button>
           )}
 
           {!isCenteredOverlay && mode === 'preview' && onRefreshOrbRescan && (

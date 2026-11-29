@@ -33,10 +33,14 @@ export const FIRST_CAMERA_TOOLS = [
 export default function CameraFirstToolsPrompt({
   calibrationReady = false,
   calibrationProgressPct = 0,
+  allowAddModel = true,
   onSelectTool,
   onDismiss
 }) {
   const clampedPct = Math.max(0, Math.min(100, Math.round(Number(calibrationProgressPct) || 0)));
+  const visibleTools = allowAddModel
+    ? FIRST_CAMERA_TOOLS
+    : FIRST_CAMERA_TOOLS.filter((t) => t.id !== 'search');
 
   return (
     <section
@@ -78,7 +82,7 @@ export default function CameraFirstToolsPrompt({
       </div>
 
       <div className="camera-first-tools-grid" role="group" aria-label="Starting creation tools">
-        {FIRST_CAMERA_TOOLS.map((tool) => (
+        {visibleTools.map((tool) => (
           <button
             key={tool.id}
             type="button"

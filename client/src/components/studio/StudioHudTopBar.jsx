@@ -40,6 +40,8 @@ export default function StudioHudTopBar({
   voxels,
   onOpenInfo,
   onOpenCatalogSearch = null,
+  hideCatalogSearch = false,
+  hideAgentPrompt = false,
   catalogSearchGate = null,
   hasPlacedCatalogItem = false,
   onOpenProfile = null,
@@ -891,6 +893,7 @@ export default function StudioHudTopBar({
       })()}
 
       {!isInteractingWithLand &&
+        !hideCatalogSearch &&
         typeof onOpenCatalogSearch === 'function' &&
         (() => {
           const catalogSearchBlocked = Boolean(catalogSearchGate && !catalogSearchGate.canPlace);
@@ -966,7 +969,10 @@ export default function StudioHudTopBar({
         </button>
       )}
 
-      {!isInteractingWithLand && !dockOpen && typeof onOpenAgentHandoff === 'function' && (
+      {!isInteractingWithLand &&
+        !hideAgentPrompt &&
+        !dockOpen &&
+        typeof onOpenAgentHandoff === 'function' && (
         <button
           type="button"
           className="floating-agent-prompt-btn hud-interactive"

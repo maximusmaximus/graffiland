@@ -164,6 +164,7 @@ export class ProofOfLocationTracker {
     this.fineRows = 12;
     this.fineMapped = new Uint8Array(this.fineCols * this.fineRows);
     this.anchorYawDeg = null;
+    this.anchorYawSource = null;
     this.latestPose = null;
     this.sceneContrast = 0;
     this.latestGray = null;
@@ -206,6 +207,7 @@ export class ProofOfLocationTracker {
     this.scanSectors = new Array(this.scanCols * this.scanRows).fill(false);
     this.fineMapped = new Uint8Array(this.fineCols * this.fineRows);
     this.anchorYawDeg = null;
+    this.anchorYawSource = null;
     this.latestPose = null;
     this.sceneContrast = 0;
     this.latestGray = null;
@@ -404,12 +406,47 @@ export class ProofOfLocationTracker {
     this.latestGyro = { alpha, beta, gamma: gamma || 0, t: Date.now() };
   }
 
-  recordViewPose({ yawDeg, pitchDeg, hasCamera = false }) {
+  recordViewPose({
+    yawDeg,
+    pitchDeg,
+    hasCamera = false,
+    hasMotion = true,
+    poseSource = 'gyro'
+  }) {
     if (!Number.isFinite(yawDeg) || !Number.isFinite(pitchDeg)) {
       return this.getSceneCoverage();
     }
+    if (!hasMotion) {
+      return this.getSceneCoverage();
+    }
+
+    const sourceRank = (src) => {
+      if (src === 'webxr') return 4;
+      if (src === 'fused') return 3;
+      if (src === 'gyro') return 2;
+      if (src === 'fallback') return 1;
+      return 0;
+    };
+
+    const incomingRank = sourceRank(poseSource);
+    const currentRank = sourceRank(this.anchorYawSource);
+    const scannedSoFar = this.scanSectors.filter(Boolean).length;
+
     if (this.anchorYawDeg === null) {
       this.anchorYawDeg = yawDeg;
+      this.anchorYawSource = poseSource;
+    } else if (incomingRank > currentRank && scannedSoFar <= 2) {
+      // Re-anchor cleanly when real hardware gyro/compass/WebXR initializes after a default 0° pose
+      // so users facing East/South/West are never pinned to the edge of the scan window.
+      const jump = Math.abs(shortestAngleDeltaDeg(yawDeg, this.anchorYawDeg) || 0);
+      if (jump > 25 || currentRank <= 1) {
+        this.anchorYawDeg = yawDeg;
+        this.anchorYawSource = poseSource;
+        this.scanSectors = new Array(this.scanCols * this.scanRows).fill(false);
+        this.fineMapped = new Uint8Array(this.fineCols * this.fineRows);
+      } else {
+        this.anchorYawSource = poseSource;
+      }
     }
 
     let relYaw = yawDeg - this.anchorYawDeg;
