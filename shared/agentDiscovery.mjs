@@ -4,8 +4,11 @@ import { buildAgentSpec, buildLlmsTxt, buildWellKnownAgentCard } from './agentSe
 import { resolveLandDisplayName } from './landVolume.mjs';
 
 export const DEFAULT_PUBLIC_ORIGIN = 'https://spray.land';
-export const DEFAULT_API_ORIGIN = 'https://graffiland-api.maxinfeld-artshow.workers.dev';
+export const DEFAULT_API_ORIGIN = 'https://api.spray.land';
+export const LEGACY_WORKERS_DEV_ORIGIN = 'https://graffiland-api.maxinfeld-artshow.workers.dev';
 export const DEFAULT_CONTENT_SIGNAL = 'search=yes, ai-input=yes, ai-train=no';
+export const SEARCH_FOR_AGENTS_INSTRUCTIONS =
+  'Use this search API to find Virtual Lands, published 3D artworks, public creator profiles and agent docs across SPRAY.LAND with keywords, instead of crawling individual pages. Results are returned in Markdown.';
 export const WEB_BOT_AUTH_ACCEPT_SIGNATURE = 'sig1=("@authority" "@method" "@path" "signature-agent");created;keyid;tag="web-bot-auth"';
 
 const AI_CRAWLER_AGENTS = [
@@ -87,28 +90,14 @@ export function wantsMarkdownResponse(acceptHeader = '', formatParam = '') {
   return mdQ > 0 && mdQ >= htmlQ;
 }
 
-/**
- * Inspects RFC 9421 Web Bot Auth headers without throwing on malformed input.
- */
-export function inspectWebBotAuthHeaders(headers) {
-  if (!headers) return { present: false, agent: '', hasSignature: false, hasInput: false };
-  const get = (name) =>
-    typeof headers.get === 'function'
-      ? String(headers.get(name) || '').trim()
-      : String(headers[name] || headers[name.toLowerCase()] || '').trim();
-
-  const signatureAgent = get('Signature-Agent');
-  const signatureInput = get('Signature-Input');
-  const signature = get('Signature');
-  const present = Boolean(signatureAgent || (signatureInput && signature));
-  return {
-    present,
-    agent: signatureAgent.replace(/^"|"$/g, ''),
-    hasSignature: Boolean(signature),
-    hasInput: Boolean(signatureInput),
-    isWebBotAuthTag: /tag="web-bot-auth"/i.test(signatureInput)
-  };
-}
+// RFC 9421 Web Bot Auth: synchronous header inspection plus full Ed25519 signature verification
+// against the agent's `/.well-known/http-message-signatures-directory` JWKS (see ./webBotAuth.mjs).
+export {
+  inspectWebBotAuthHeaders,
+  verifyWebBotAuthRequest,
+  webBotAuthRateLimit,
+  WEB_BOT_AUTH_DIRECTORY_PATH
+} from './webBotAuth.mjs';
 
 /**
  * RFC 8288 HTTP Link discovery header pointing agents straight to machine-readable endpoints.
@@ -167,6 +156,7 @@ export function buildRobotsTxt({
   }
 
   lines.push(`Sitemap: ${pub}/sitemap.xml`);
+  lines.push(`Agentmap: ${pub}/.well-known/ai-catalog.json`);
   return `${lines.join('\n')}\n`;
 }
 
@@ -745,6 +735,15 @@ export function buildA2AAgentCard({
     name: 'SPRAY.LAND Protocol',
     version: '1.0.0',
     url: `${api}/api/mcp`,
+    preferredTransport: 'JSONRPC',
+    supportedInterfaces: [
+      {
+        url: `${api}/api/mcp`,
+        protocolBinding: 'JSONRPC',
+        transport: 'JSONRPC',
+        protocolVersion: '0.3.0'
+      }
+    ],
     homepage: pub,
     documentationUrl: `${pub}/llms.txt`,
     provider: {
@@ -970,7 +969,68 @@ export function buildAiCatalogManifest({
 } = {}) {
   const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
   const api = stripTrailingSlash(apiOrigin, DEFAULT_API_ORIGIN);
+  const host = (() => {
+    try {
+      return new URL(pub).hostname;
+    } catch {
+      return 'spray.land';
+    }
+  })();
+  const entries = [
+    {
+      identifier: `urn:air:${host}:mcp:sprayland`,
+      displayName: 'SPRAY.LAND MCP Server',
+      type: 'application/mcp-server-card+json',
+      url: `${pub}/.well-known/mcp/server-card.json`,
+      description: `Remote MCP server (${MCP_TOOLS.length} tools) at ${api}/api/mcp for scouting/claiming Virtual Lands, searching the 3D catalog and placing artworks.`,
+      representativeQueries: [
+        'find unclaimed virtual land near a real-world location',
+        'place a 3D glb model on a virtual land parcel',
+        'search a 3D model catalog for street art assets'
+      ]
+    },
+    {
+      identifier: `urn:air:${host}:agent:sprayland`,
+      displayName: 'SPRAY.LAND A2A Agent',
+      type: 'application/a2a-agent-card+json',
+      url: `${pub}/.well-known/agent-card.json`,
+      description: 'A2A agent card describing SPRAY.LAND skills, interfaces and auth schemes.',
+      representativeQueries: [
+        'which agent can claim real-world AR art land',
+        'agent for publishing 3D AR graffiti in the real world'
+      ]
+    },
+    {
+      identifier: `urn:air:${host}:openapi:sprayland`,
+      displayName: 'SPRAY.LAND REST API (OpenAPI 3.1)',
+      type: 'application/openapi+json',
+      url: `${pub}/openapi.json`,
+      description: 'OpenAPI 3.1 description of the public SPRAY.LAND REST API.',
+      representativeQueries: [
+        'REST API for location-based 3D AR art',
+        'list sculptures placed near latitude longitude'
+      ]
+    },
+    {
+      identifier: `urn:air:${host}:skills:sprayland`,
+      displayName: 'SPRAY.LAND Agent Skills',
+      type: 'application/json',
+      url: `${pub}/.well-known/agent-skills/index.json`,
+      description: 'Agent Skills index with SHA-256 digests for each SKILL.md.',
+      representativeQueries: [
+        'how should an agent authenticate to SPRAY.LAND',
+        'skills for scouting and claiming virtual land'
+      ]
+    }
+  ];
   return {
+    specVersion: '1.0',
+    host: {
+      displayName: 'SPRAY.LAND',
+      identifier: `did:web:${host}`,
+      url: pub
+    },
+    entries,
     version: '1.0',
     name: 'SPRAY.LAND',
     description:
@@ -1053,7 +1113,19 @@ export function buildOAuthAuthorizationServerMetadata({
       'mcp:tools'
     ],
     sprayland_challenge_endpoint: `${api}/api/agents/challenge`,
-    sprayland_pairing_connect_endpoint: `${api}/api/mcp/pairings/connect`
+    sprayland_pairing_connect_endpoint: `${api}/api/mcp/pairings/connect`,
+    agent_auth: {
+      skill: `${pub}/auth.md`,
+      register_uri: `${api}/api/agents/register`,
+      challenge_uri: `${api}/api/agents/challenge`,
+      identity_types_supported: ['wallet_signature'],
+      wallet_signature: {
+        signature_types_supported: ['eip191'],
+        challenge_uri: `${api}/api/agents/challenge`,
+        credential_types_supported: ['access_token']
+      },
+      credential_use: 'Authorization: Bearer <token>'
+    }
   };
 }
 
@@ -1086,6 +1158,11 @@ url: ${pub}/
 api: ${api}
 mcp: ${api}/api/mcp
 content_signal: ${DEFAULT_CONTENT_SIGNAL}
+agent:
+  instructions: "${SEARCH_FOR_AGENTS_INSTRUCTIONS}"
+  endpoint: "${pub}/.well-known/search?q={query}"
+  method: "GET"
+  documentation: "${pub}/llms.txt"
 ---
 
 # SPRAY.LAND — Spatial 3D Art & Virtual Land Protocol
@@ -1216,4 +1293,91 @@ ${profile?.bio ? `${profile.bio}\n` : ''}
 - **Published Sculptures**: ${sculptures.length}
 - **Profile API**: \`GET ${api}/api/profiles/${encodeURIComponent(handle)}\`
 `;
+}
+
+/**
+ * Search for Agents (`GET /.well-known/search?q=`) Markdown results.
+ */
+export function buildSearchResultsMarkdown({
+  publicOrigin = DEFAULT_PUBLIC_ORIGIN,
+  query = '',
+  lands = [],
+  sculptures = [],
+  profiles = [],
+  docs = []
+} = {}) {
+  const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
+  const q = String(query || '').replace(/["\r\n]/g, ' ').trim();
+  const clean = (v) => String(v || '').replace(/[\r\n]+/g, ' ').replace(/[[\]]/g, '').trim();
+  const sections = [];
+  if (lands.length) {
+    sections.push(
+      `## Virtual Lands\n${lands
+        .map((l) => {
+          const name = clean(resolveLandDisplayName(l, { defaultName: l.parcelId || 'Virtual Land' }));
+          return `- [${name}](${pub}/?p=${encodeURIComponent(l.slug || l.parcelId)}) — \`${clean(l.parcelId)}\``;
+        })
+        .join('\n')}`
+    );
+  }
+  if (sculptures.length) {
+    sections.push(
+      `## 3D Artworks\n${sculptures
+        .map((sc) => {
+          const place = clean(sc.placeName);
+          return `- [${clean(sc.title) || 'Untitled'}](${pub}/?sculpture=${encodeURIComponent(sc.id)})${place ? ` — ${place}` : ''}${sc.description ? `: ${clean(sc.description).slice(0, 160)}` : ''}`;
+        })
+        .join('\n')}`
+    );
+  }
+  if (profiles.length) {
+    sections.push(
+      `## Creator Profiles\n${profiles
+        .map((u) => `- [@${clean(u.username)}](${pub}/?u=${encodeURIComponent(u.username)})`)
+        .join('\n')}`
+    );
+  }
+  if (docs.length) {
+    sections.push(`## Agent Docs\n${docs.map((d) => `- [${clean(d.title)}](${d.url}) — ${clean(d.description)}`).join('\n')}`);
+  }
+  const total = lands.length + sculptures.length + profiles.length + docs.length;
+  return `# Search results for: "${q}"\n\n${total} result${total === 1 ? '' : 's'} on SPRAY.LAND.\n\n${
+    sections.length ? sections.join('\n\n') : `No matches. Try a land name, artwork title, @username, or see ${pub}/llms.txt.`
+  }\n`;
+}
+
+/** Static agent docs matched by Search for Agents. */
+export function listSearchableAgentDocs({ publicOrigin = DEFAULT_PUBLIC_ORIGIN } = {}) {
+  const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
+  return [
+    { title: 'llms.txt — agent onboarding & rules', url: `${pub}/llms.txt`, description: 'Overview, rules and API quick reference for agents.' },
+    { title: 'llms-full.txt — full reference', url: `${pub}/llms-full.txt`, description: 'Complete agent reference.' },
+    { title: 'auth.md — agent authentication', url: `${pub}/auth.md`, description: 'EIP-191 wallet sign-in, GLP pairing codes, OAuth metadata, Web Bot Auth.' },
+    { title: 'OpenAPI 3.1 spec', url: `${pub}/openapi.json`, description: 'REST API description.' },
+    { title: 'MCP Server Card', url: `${pub}/.well-known/mcp/server-card.json`, description: 'Remote MCP server tools and transport.' },
+    { title: 'A2A Agent Card', url: `${pub}/.well-known/agent-card.json`, description: 'Agent skills, interfaces and security schemes.' },
+    ...AGENT_SKILL_DEFINITIONS.map((sk) => ({
+      title: `Skill: ${sk.name}`,
+      url: `${pub}/.well-known/agent-skills/${sk.name}/SKILL.md`,
+      description: sk.description
+    }))
+  ];
+}
+
+/**
+ * Personal Agent Protocol (Poppy) website-only discovery (`/.well-known/poppy.json`).
+ */
+export function buildPoppyManifest({ publicOrigin = DEFAULT_PUBLIC_ORIGIN } = {}) {
+  const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
+  let domain = 'spray.land';
+  try {
+    domain = new URL(pub).hostname.replace(/^www\./, '');
+  } catch {
+    // keep default
+  }
+  return {
+    protocol_version: '0.1',
+    organization: { name: 'SPRAY.LAND', domain },
+    web: {}
+  };
 }

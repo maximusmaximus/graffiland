@@ -16,6 +16,7 @@ import {
   buildOAuthProtectedResourceMetadata,
   buildOpenApiSpec,
   buildOpenSearchXml,
+  buildPoppyManifest,
   buildRobotsTxt,
   buildSitemapXml,
   DEFAULT_API_ORIGIN,
@@ -65,6 +66,7 @@ export async function generateAgentDiscoveryFiles({
   emit('.well-known/agent-card.json', `${JSON.stringify(buildA2AAgentCard(opts), null, 2)}\n`);
   emit('.well-known/agent.json', `${JSON.stringify(buildWellKnownAgentCard(apiOrigin), null, 2)}\n`);
   emit('.well-known/ai-catalog.json', `${JSON.stringify(buildAiCatalogManifest(opts), null, 2)}\n`);
+  emit('.well-known/poppy.json', `${JSON.stringify(buildPoppyManifest(opts), null, 2)}\n`);
   emit(
     '.well-known/oauth-protected-resource',
     `${JSON.stringify(buildOAuthProtectedResourceMetadata(opts), null, 2)}\n`

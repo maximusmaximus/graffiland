@@ -5,7 +5,7 @@ import { generateAgentDiscoveryFiles } from './generate-agent-discovery.mjs';
 
 const basePath = process.env.VITE_BASE_PATH || '/';
 const apiBase =
-  process.env.VITE_API_BASE || 'https://graffiland-api.maxinfeld-artshow.workers.dev';
+  process.env.VITE_API_BASE || 'https://api.spray.land';
 const publicUrl = process.env.PUBLIC_URL || 'https://spray.land';
 
 execSync('npx vite build', {
