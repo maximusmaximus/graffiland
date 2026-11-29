@@ -5,6 +5,7 @@ import XeroIcon from '../XeroIcon.jsx';
 export default function ToolCarouselBar({
   activeKeyTool,
   toolAvailability,
+  allowSearchTool = true,
   canTouch,
   swipeDragPx,
   isDraggingKey,
@@ -25,7 +26,9 @@ export default function ToolCarouselBar({
   onKeyPointerUp,
   onKeyPointerCancel
 }) {
-  const visibleTools = KEY_TOOLS;
+  const visibleTools = allowSearchTool
+    ? KEY_TOOLS
+    : KEY_TOOLS.filter((t) => t.id !== 'search');
   const idx = visibleTools.findIndex((t) => t.id === activeKeyTool);
   const safeIdx = idx >= 0 ? idx : 0;
   const activeItem = visibleTools[safeIdx] || visibleTools[0];

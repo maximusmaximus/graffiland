@@ -53,7 +53,8 @@ export function useProofOfLocation({
   mappingPausedRef = null,
   cameraSuspendedRef = null,
   backgroundCalibrationActiveRef = null,
-  walkingApproachRef = null
+  walkingApproachRef = null,
+  sensorsDeferred = false
 }) {
   const videoRef = useRef(null);
   const polRef = useRef(new ProofOfLocationTracker());
@@ -131,12 +132,18 @@ export function useProofOfLocation({
 
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraRecovering, setCameraRecovering] = useState(false);
+  const [cameraPermission, setCameraPermission] = useState('prompt');
+  const [motionPermission, setMotionPermission] = useState('prompt');
+  const [locationPermission, setLocationPermission] = useState('prompt');
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine !== false
   );
   const [sensorBanner, setSensorBanner] = useState('');
   const [needsGyroTap, setNeedsGyroTap] = useState(false);
   const [gyroFallbackActive, setGyroFallbackActive] = useState(false);
+  const sensorsDeferredRef = useRef(Boolean(sensorsDeferred));
+  sensorsDeferredRef.current = Boolean(sensorsDeferred);
+  const gyroFallbackProbeTimerRef = useRef(null);
   const [location, setLocation] = useState(null);
   const [polStats, setPolStats] = useState({ frames: 0, gyro: 0, flow: 0 });
   const [sceneScan, setSceneScan] = useState({
@@ -235,6 +242,7 @@ export function useProofOfLocation({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         if (unmountedRef.current) return;
+        setLocationPermission('granted');
         polRef.current.recordGps(pos);
         orientationFusionRef.current.setLocation(pos.coords.latitude, pos.coords.longitude);
         const kalmanLoc = positionFilterRef.current.updateGps(pos);
@@ -270,8 +278,13 @@ export function useProofOfLocation({
         }
       },
       (err) => {
-        if (!unmountedRef.current && !locationRef.current) {
-          setSensorBanner(describeGeolocationError(err));
+        if (!unmountedRef.current) {
+          if (err && Number(err.code) === 1) {
+            setLocationPermission('denied');
+          }
+          if (!locationRef.current) {
+            setSensorBanner(describeGeolocationError(err));
+          }
         }
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
@@ -677,6 +690,7 @@ export function useProofOfLocation({
             startRvfcWatcher(videoEl);
             setCameraReady(true);
             cameraReadyRef.current = true;
+            setCameraPermission('granted');
             setSensorBanner('');
             onCameraRefreshedRef.current?.({ reason, isWatchdog });
           }
@@ -691,6 +705,7 @@ export function useProofOfLocation({
 
           if (isPermissionDeniedError(err)) {
             permissionBlockedRef.current = true;
+            setCameraPermission('denied');
             setSensorBanner(describeCameraError(err));
           } else if (isTransientHardwareError(err)) {
             const backoff = getRetryBackoffMs(cameraRetryAttemptRef.current);
@@ -876,7 +891,7 @@ export function useProofOfLocation({
   useEffect(() => {
     unmountedRef.current = false;
     const initialVideoEl = videoRef.current;
-    if (!cameraSuspendedBridgeRef.current?.current) {
+    if (!cameraSuspendedBridgeRef.current?.current && !sensorsDeferredRef.current) {
       refreshCamera({ reason: 'initial', force: true });
     }
 
@@ -1393,7 +1408,22 @@ export function useProofOfLocation({
     });
   }, []);
 
+  const prevSensorsDeferredRef = useRef(Boolean(sensorsDeferred));
   useEffect(() => {
+    const wasDeferred = prevSensorsDeferredRef.current;
+    prevSensorsDeferredRef.current = Boolean(sensorsDeferred);
+    if (wasDeferred && !sensorsDeferred && !cameraSuspendedBridgeRef.current?.current) {
+      setCalibrationStartedAt(Date.now());
+      if (!cameraReadyRef.current && !hasEverStartedCameraRef.current) {
+        refreshCamera({ reason: 'initial', force: true });
+      }
+    }
+  }, [refreshCamera, sensorsDeferred]);
+
+  useEffect(() => {
+    if (sensorsDeferred) {
+      return undefined;
+    }
     if (!navigator.geolocation) {
       setSensorBanner('GPS unsupported. Open in Safari or Chrome.');
       return undefined;
@@ -1402,6 +1432,7 @@ export function useProofOfLocation({
     let lastFetchAt = 0;
     const watchId = navigator.geolocation.watchPosition(
       async (pos) => {
+        setLocationPermission('granted');
         polRef.current.recordGps(pos);
         orientationFusionRef.current.setLocation(pos.coords.latitude, pos.coords.longitude);
         orientationFusionRef.current.updateFromGpsCourse({
@@ -1462,13 +1493,16 @@ export function useProofOfLocation({
         }
       },
       (err) => {
+        if (err && Number(err.code) === 1) {
+          setLocationPermission('denied');
+        }
         setSensorBanner(describeGeolocationError(err));
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
     );
 
-    return () => navigator.geolocation.clearWatch(watchId);
-  }, [dirLightRef, syncSensorStatus]);
+    return () => navigator.geolocation?.clearWatch?.(watchId);
+  }, [dirLightRef, sensorsDeferred, syncSensorStatus]);
 
   const attachOrientation = useCallback(() => {
     if (orientationDetachRef.current) {
@@ -1505,6 +1539,8 @@ export function useProofOfLocation({
         trueNorthLocked: true
       });
       polRef.current.recordGyro(alpha, beta, gamma);
+      setMotionPermission('granted');
+      setNeedsGyroTap(false);
       setGyroFallbackActive(false);
     };
 
@@ -1526,46 +1562,64 @@ export function useProofOfLocation({
 
     const absOrientationHandler = (e) => {
       if (e.alpha === null && e.beta === null) return;
+      const safeAlpha = Number.isFinite(Number(e.alpha)) ? Number(e.alpha) : 0;
+      const safeBeta = Number.isFinite(Number(e.beta)) ? Number(e.beta) : 90;
+      const safeGamma = Number.isFinite(Number(e.gamma)) ? Number(e.gamma) : 0;
       lastOrientationEventTsRef.current = Date.now();
       hasOrientationHardwareRef.current = true;
       if (!absSensorActive) {
         orientationFusionRef.current.updateFromDeviceOrientation(
           {
-            alpha: e.alpha,
-            beta: e.beta,
-            gamma: e.gamma,
+            alpha: safeAlpha,
+            beta: safeBeta,
+            gamma: safeGamma,
             absolute: true
           },
           getScreenAngle()
         );
       }
       rawOrientationRef.current = {
-        alpha: e.alpha || 0,
-        beta: e.beta || 0,
-        gamma: e.gamma || 0,
+        alpha: safeAlpha,
+        beta: safeBeta,
+        gamma: safeGamma,
         absolute: true
       };
       if (orientationFusionRef.current.initialized) {
         polRef.current.recordFusedHeading({
           headingDeg: orientationFusionRef.current.getTrueHeadingDeg(),
-          pitchDeg: (e.beta || 90) - 90,
+          pitchDeg: safeBeta - 90,
           source: orientationFusionRef.current.source,
           trueNorthLocked: orientationFusionRef.current.trueNorthLocked
         });
       }
+      setMotionPermission('granted');
+      setNeedsGyroTap(false);
       setGyroFallbackActive(false);
-      polRef.current.recordGyro(e.alpha, e.beta, e.gamma);
+      polRef.current.recordGyro(safeAlpha, safeBeta, safeGamma);
     };
 
     const orientationHandler = (e) => {
       if (e.alpha === null && e.beta === null) return;
+      const safeAlpha = Number.isFinite(Number(e.alpha)) ? Number(e.alpha) : 0;
+      const safeBeta = Number.isFinite(Number(e.beta)) ? Number(e.beta) : 90;
+      const safeGamma = Number.isFinite(Number(e.gamma)) ? Number(e.gamma) : 0;
       lastOrientationEventTsRef.current = Date.now();
       hasOrientationHardwareRef.current = true;
-      orientationFusionRef.current.updateFromDeviceOrientation(e, getScreenAngle());
+      orientationFusionRef.current.updateFromDeviceOrientation(
+        {
+          alpha: safeAlpha,
+          beta: safeBeta,
+          gamma: safeGamma,
+          absolute: e.absolute,
+          webkitCompassHeading: e.webkitCompassHeading,
+          webkitCompassAccuracy: e.webkitCompassAccuracy
+        },
+        getScreenAngle()
+      );
       rawOrientationRef.current = {
-        alpha: e.alpha || 0,
-        beta: e.beta || 0,
-        gamma: e.gamma || 0,
+        alpha: safeAlpha,
+        beta: safeBeta,
+        gamma: safeGamma,
         absolute: Boolean(e.absolute || typeof e.webkitCompassHeading === 'number'),
         webkitCompassHeading: e.webkitCompassHeading,
         webkitCompassAccuracy: e.webkitCompassAccuracy
@@ -1573,13 +1627,15 @@ export function useProofOfLocation({
       if (orientationFusionRef.current.initialized) {
         polRef.current.recordFusedHeading({
           headingDeg: orientationFusionRef.current.getTrueHeadingDeg(),
-          pitchDeg: (e.beta || 90) - 90,
+          pitchDeg: safeBeta - 90,
           source: orientationFusionRef.current.source,
           trueNorthLocked: orientationFusionRef.current.trueNorthLocked
         });
       }
+      setMotionPermission('granted');
+      setNeedsGyroTap(false);
       setGyroFallbackActive(false);
-      polRef.current.recordGyro(e.alpha, e.beta, e.gamma);
+      polRef.current.recordGyro(safeAlpha, safeBeta, safeGamma);
     };
 
     const motionHandler = (e) => {
@@ -1627,57 +1683,223 @@ export function useProofOfLocation({
     return detach;
   }, [syncSensorStatus]);
 
+  const scheduleGyroFallbackProbe = useCallback((delayMs = 2400) => {
+    if (gyroFallbackProbeTimerRef.current) {
+      clearTimeout(gyroFallbackProbeTimerRef.current);
+      gyroFallbackProbeTimerRef.current = null;
+    }
+    gyroFallbackProbeTimerRef.current = setTimeout(async () => {
+      gyroFallbackProbeTimerRef.current = null;
+      if (unmountedRef.current) return;
+      if (rawOrientationRef.current || orientationFusionRef.current.initialized) return;
+      // Never bypass an explicitly denied browser motion permission with touch fallback
+      try {
+        const perm = await navigator.permissions?.query?.({ name: 'gyroscope' });
+        if (perm?.state === 'denied') {
+          setMotionPermission('denied');
+          setNeedsGyroTap(true);
+          setGyroFallbackActive(false);
+          setSensorBanner(describeMotionError('denied'));
+          return;
+        }
+      } catch {
+        // Permissions API gyroscope name unsupported on Safari/Firefox
+      }
+      setMotionPermission('fallback');
+      setGyroFallbackActive(true);
+    }, delayMs);
+  }, []);
+
   useEffect(() => {
+    if (sensorsDeferred) {
+      return undefined;
+    }
+    let cancelled = false;
+    let probeCleanup = null;
+
     if (
       typeof DeviceOrientationEvent !== 'undefined' &&
       typeof DeviceOrientationEvent.requestPermission === 'function'
     ) {
-      setNeedsGyroTap(true);
+      // Check if motion events are ALREADY streaming or already granted (e.g. Chrome/Android or
+      // returning Safari session) so we never trap users behind an unnecessary Allow Motion card.
+      let receivedLiveEvent = false;
+      const probeHandler = (e) => {
+        if (cancelled || receivedLiveEvent) return;
+        if (e.alpha !== null || e.beta !== null) {
+          receivedLiveEvent = true;
+          probeCleanup?.();
+          setMotionPermission('granted');
+          setNeedsGyroTap(false);
+          setGyroFallbackActive(false);
+          attachOrientation();
+        }
+      };
+      window.addEventListener('deviceorientationabsolute', probeHandler, true);
+      window.addEventListener('deviceorientation', probeHandler, true);
+      const probeTimer = setTimeout(() => {
+        probeCleanup?.();
+        if (!cancelled && !receivedLiveEvent && !rawOrientationRef.current) {
+          setNeedsGyroTap(true);
+        }
+      }, 450);
+      probeCleanup = () => {
+        clearTimeout(probeTimer);
+        window.removeEventListener('deviceorientationabsolute', probeHandler, true);
+        window.removeEventListener('deviceorientation', probeHandler, true);
+      };
+
+      navigator.permissions
+        ?.query?.({ name: 'gyroscope' })
+        .then((perm) => {
+          if (cancelled || receivedLiveEvent) return;
+          if (perm?.state === 'granted') {
+            receivedLiveEvent = true;
+            probeCleanup?.();
+            setMotionPermission('granted');
+            setNeedsGyroTap(false);
+            attachOrientation();
+            scheduleGyroFallbackProbe(2400);
+          } else if (perm?.state === 'denied') {
+            probeCleanup?.();
+            setMotionPermission('denied');
+            setNeedsGyroTap(true);
+          }
+        })
+        .catch(() => {});
+
       return () => {
+        cancelled = true;
+        probeCleanup?.();
+        if (gyroFallbackProbeTimerRef.current) {
+          clearTimeout(gyroFallbackProbeTimerRef.current);
+          gyroFallbackProbeTimerRef.current = null;
+        }
         if (orientationDetachRef.current) {
           orientationDetachRef.current();
           orientationDetachRef.current = null;
         }
       };
     }
+
     const detach = attachOrientation();
-    const fallbackProbe = setTimeout(() => {
-      if (!rawOrientationRef.current && !orientationFusionRef.current.initialized) {
-        setGyroFallbackActive(true);
-      }
-    }, 2400);
+    navigator.permissions
+      ?.query?.({ name: 'gyroscope' })
+      .then((perm) => {
+        if (cancelled) return;
+        if (perm?.state === 'denied') {
+          setMotionPermission('denied');
+          setNeedsGyroTap(true);
+          setGyroFallbackActive(false);
+        } else if (perm?.state === 'granted') {
+          setMotionPermission('granted');
+        }
+      })
+      .catch(() => {});
+    scheduleGyroFallbackProbe(2400);
     return () => {
-      clearTimeout(fallbackProbe);
+      cancelled = true;
+      if (gyroFallbackProbeTimerRef.current) {
+        clearTimeout(gyroFallbackProbeTimerRef.current);
+        gyroFallbackProbeTimerRef.current = null;
+      }
       detach();
     };
-  }, [attachOrientation]);
+  }, [attachOrientation, scheduleGyroFallbackProbe, sensorsDeferred]);
 
   const enableIosGyro = useCallback(async () => {
+    const withTimeout = (promise, ms = 4000) =>
+      Promise.race([
+        promise,
+        new Promise((resolve) => setTimeout(() => resolve('timeout'), ms))
+      ]);
+
+    const hasRequestPerm =
+      typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function';
+
+    if (hasRequestPerm) {
+      // IMPORTANT: Invoke DeviceOrientationEvent.requestPermission() FIRST synchronously inside
+      // the user tap gesture (before screen.orientation.lock / enterFullscreen) so iOS Safari and
+      // Chromium never lose the user activation token or stall permission resolution.
+      try {
+        const res = await withTimeout(DeviceOrientationEvent.requestPermission(), 4000);
+        if (
+          typeof DeviceMotionEvent !== 'undefined' &&
+          typeof DeviceMotionEvent.requestPermission === 'function'
+        ) {
+          await withTimeout(
+            DeviceMotionEvent.requestPermission().catch(() => 'ignored'),
+            3000
+          );
+        }
+        enterFullscreen();
+        if (res === 'granted') {
+          setMotionPermission('granted');
+          setNeedsGyroTap(false);
+          setGyroFallbackActive(false);
+          setSensorBanner((prev) => (prev && /motion|gyro/i.test(prev) ? '' : prev));
+          attachOrientation();
+          scheduleGyroFallbackProbe(2600);
+          return true;
+        }
+        if (res === 'denied') {
+          setMotionPermission('denied');
+          setNeedsGyroTap(true);
+          setGyroFallbackActive(false);
+          setSensorBanner(describeMotionError('denied'));
+          return false;
+        }
+        // Timeout or non-standard response: still attempt attaching orientation listeners so
+        // browsers whose requestPermission shim doesn't resolve can still calibrate smoothly.
+        setNeedsGyroTap(false);
+        attachOrientation();
+        scheduleGyroFallbackProbe(1800);
+        return true;
+      } catch {
+        enterFullscreen();
+        // If requestPermission threw (e.g. non-iOS shim), attach orientation listeners and probe
+        setNeedsGyroTap(false);
+        attachOrientation();
+        scheduleGyroFallbackProbe(1800);
+        return false;
+      }
+    }
+
+    // Standard browsers without requestPermission: re-check Permissions API & re-attach listeners
     enterFullscreen();
     try {
-      const res = await DeviceOrientationEvent.requestPermission();
-      if (
-        typeof DeviceMotionEvent !== 'undefined' &&
-        typeof DeviceMotionEvent.requestPermission === 'function'
-      ) {
-        // Request DeviceMotion permission on the same user tap for 60Hz gyro + gravity + steps
-        await DeviceMotionEvent.requestPermission().catch(() => {});
-      }
-      if (res === 'granted') {
-        setNeedsGyroTap(false);
+      const perm = await navigator.permissions?.query?.({ name: 'gyroscope' });
+      if (perm?.state === 'denied') {
+        setMotionPermission('denied');
+        setNeedsGyroTap(true);
         setGyroFallbackActive(false);
-        attachOrientation();
-      } else {
-        setNeedsGyroTap(false);
-        setGyroFallbackActive(true);
         setSensorBanner(describeMotionError('denied'));
+        return false;
       }
     } catch {
-      setNeedsGyroTap(false);
-      setGyroFallbackActive(true);
-      setSensorBanner(describeMotionError('unavailable'));
+      // ignore unsupported permission descriptor
     }
-  }, [attachOrientation, enterFullscreen]);
+    setNeedsGyroTap(false);
+    setGyroFallbackActive(false);
+    setSensorBanner((prev) => (prev && /motion|gyro/i.test(prev) ? '' : prev));
+    attachOrientation();
+    scheduleGyroFallbackProbe(2400);
+    return true;
+  }, [attachOrientation, enterFullscreen, scheduleGyroFallbackProbe]);
+
+  // Unified single-tap sensor activation used by the onboarding walkthrough & sensor gate card.
+  // Calls motion permission FIRST synchronously inside the user gesture, then starts Camera + GPS.
+  const activateArSensors = useCallback(async () => {
+    setCalibrationStartedAt(Date.now());
+    const motionPromise = enableIosGyro();
+    const cameraPromise = cameraReadyRef.current
+      ? Promise.resolve(true)
+      : refreshCamera({ reason: 'manual', force: true });
+    refreshLocationNow({ notifyNearby: true, force: true });
+    const [motionOk, camOk] = await Promise.all([motionPromise, cameraPromise]);
+    return { motionOk: Boolean(motionOk), cameraOk: Boolean(camOk) };
+  }, [enableIosGyro, refreshCamera, refreshLocationNow]);
 
   const resetSpatialDrawOrigin = useCallback(() => {
     const pf = positionFilterRef.current;
@@ -1903,6 +2125,7 @@ export function useProofOfLocation({
         sceneContrast: polRef.current.sceneContrast || 0,
         horizonLuminance: polRef.current.horizonLuminance ?? 128,
         needsGyroTap,
+        motionPermission,
         orientationInitialized: Boolean(
           orientationFusionRef.current?.initialized ||
             rawOrientationRef.current ||
@@ -1926,6 +2149,7 @@ export function useProofOfLocation({
       polStats.frames,
       polStats.gyro,
       needsGyroTap,
+      motionPermission,
       gyroFallbackActive,
       webxrActive,
       sceneScan?.scannedCount,
@@ -2058,6 +2282,7 @@ export function useProofOfLocation({
   );
 
   const calibrationReady = calibrationState === 'calibrated';
+  const motionReady = Boolean(calibrationReadiness?.checks?.motion);
 
   return {
     videoRef,
@@ -2087,6 +2312,11 @@ export function useProofOfLocation({
     cameraReadyRef,
     cameraReady,
     cameraRecovering,
+    cameraPermission,
+    motionPermission,
+    locationPermission,
+    motionReady,
+    activateArSensors,
     isOnline,
     retryCameraAccess: initCamera,
     refreshCamera,

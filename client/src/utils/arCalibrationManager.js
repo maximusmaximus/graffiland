@@ -153,6 +153,7 @@ export function evaluateCalibrationReadiness({
   sceneContrast = 0,
   horizonLuminance = 128,
   needsGyroTap = false,
+  motionPermission = 'unknown',
   orientationInitialized = false,
   gyroSamples = 0,
   gyroFallbackActive = false,
@@ -178,10 +179,13 @@ export function evaluateCalibrationReadiness({
     cameraReady && frames >= CALIBRATION_MIN_CAMERA_FRAMES && !lensOccluded
   );
 
-  // On iOS, tapping Enable Motion is mandatory. On devices with sensors, wait for first reading.
-  // On sensorless desktops/tablets (gyroFallbackActive after probe), allow sweep once sectors advance.
+  const motionDenied = motionPermission === 'denied';
+  // On iOS/permission-gated browsers, granting Motion access is mandatory. On devices with sensors,
+  // wait for first reading. On sensorless desktops/tablets (gyroFallbackActive after probe, never when denied),
+  // allow sweep once sectors advance via touch drag.
   const motionOk = Boolean(
     !needsGyroTap &&
+      !motionDenied &&
       (webxrActive ||
         orientationInitialized ||
         gyroSamples > 0 ||
@@ -227,10 +231,20 @@ export function evaluateCalibrationReadiness({
     blockingStep = 'occluded';
     headline = 'Camera View Too Dark';
     subHint = 'Uncover the back camera and point it at a lit area.';
+  } else if (motionDenied) {
+    blockingStep = 'motion';
+    headline = 'Motion Access Blocked';
+    subHint =
+      'Enable Motion Sensors in your browser site settings, then tap Retry Motion — or skip to the 3D Map.';
   } else if (needsGyroTap) {
     blockingStep = 'motion';
     headline = 'Allow Motion Access';
-    subHint = 'Tap the button below so your phone can follow how you aim.';
+    subHint = 'Tap Allow Motion Access above so your phone can follow how you aim.';
+  } else if (!motionOk && gyroFallbackActive) {
+    blockingStep = 'motion';
+    headline = 'Swipe Screen to Scan';
+    subHint =
+      'No motion sensor detected — drag left, right, and up/down on the camera view to finish setup.';
   } else if (!motionOk) {
     blockingStep = 'motion';
     headline = 'Waking Up Tracking…';

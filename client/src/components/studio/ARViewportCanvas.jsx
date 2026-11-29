@@ -1056,10 +1056,24 @@ function ARViewportCanvasInner({
               videoRef.current.videoWidth > 0 &&
               !videoRef.current.paused)
         );
+        const hasFallbackDrag =
+          Math.abs(fallbackEulerRef.current?.yaw || 0) > 0.001 ||
+          Math.abs(fallbackEulerRef.current?.pitch || 0) > 0.001;
+        const poseSource = activeXrSession
+          ? 'webxr'
+          : orientationFusionRef?.current?.initialized
+          ? 'fused'
+          : rawOrientationRef.current
+          ? 'gyro'
+          : hasFallbackDrag
+          ? 'fallback'
+          : 'none';
         const cov = polRef.current.recordViewPose({
           yawDeg,
           pitchDeg,
-          hasCamera: hasLiveCameraFrame
+          hasCamera: hasLiveCameraFrame,
+          hasMotion: poseSource !== 'none',
+          poseSource
         });
         const prev = lastScanUiRef.current;
         if (cov.optimal) {

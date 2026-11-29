@@ -568,8 +568,10 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     const scrollW = await page1.evaluate(() => globalThis.document.documentElement.scrollWidth);
     assert.ok(scrollW <= 391, `Expected mobile overlay width <= 391px, got ${scrollW}`);
 
-    await page1.getByRole('button', { name: /Next Step \(2\/3\)/i }).click();
-    await page1.getByRole('button', { name: /Next Step \(3\/3\)/i }).click();
+    await page1.getByRole('button', { name: /Next Step \(2\/4\)/i }).click();
+    await page1.getByRole('button', { name: /Next Step \(3\/4\)/i }).click();
+    await page1.getByRole('button', { name: /Next Step \(4\/4\)/i }).click();
+    await page1.waitForSelector('[data-testid="welcome-sensors-checklist"]');
     await page1.getByTestId('welcome-get-started-btn').click();
     await page1.waitForSelector('[aria-label="SPRAY.LAND first-visit overview"]', {
       state: 'detached'
@@ -1097,12 +1099,15 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
 
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
 
-    // 1) Click through all 3 illustrated walkthrough steps on first visit
+    // 1) Click through all 4 illustrated walkthrough steps on first visit (including Sensors step)
     await page.waitForSelector('[data-testid="welcome-step-1"]');
-    await page.getByRole('button', { name: /Next Step \(2\/3\)/i }).click();
+    await page.getByRole('button', { name: /Next Step \(2\/4\)/i }).click();
     await page.waitForSelector('[data-testid="welcome-step-2"]');
-    await page.getByRole('button', { name: /Next Step \(3\/3\)/i }).click();
+    await page.getByRole('button', { name: /Next Step \(3\/4\)/i }).click();
     await page.waitForSelector('[data-testid="welcome-step-3"]');
+    await page.getByRole('button', { name: /Next Step \(4\/4\)/i }).click();
+    await page.waitForSelector('[data-testid="welcome-step-4"]');
+    await page.waitForSelector('[data-testid="welcome-sensors-checklist"]');
     await page.getByRole('button', { name: /Quick Start/i }).click();
     await page.waitForSelector('[aria-label="SPRAY.LAND first-visit overview"]', {
       state: 'detached'
