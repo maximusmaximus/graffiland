@@ -1,261 +1,382 @@
-# SPRAY.LAND — Location-Bound 3D Voxel Graffiti & Virtual Land
+# SPRAY.LAND — Location-Bound 3D AR Art, Virtual Land & Agentic Worldbuilding
 
-> Turn the physical world into a shared 3D voxel canvas. Wave your phone like a spatial spray-can over a live camera feed, verify you're really standing there using **Camera + GPS Proof of Location**, claim a **Virtual Land** parcel, and mint gas-sponsored 3D NFTs to **IPFS** and **Robinhood Chain** with a **5% resale royalty**.
+> Turn the physical world into a shared 3D canvas where **humans in real life (IRL)** and **AI agents** co-create persistent 3D voxel sculptures and `.glb`/`.gltf`/`.obj`/`.stl`/`.ply` models anchored to real-world coordinates, verified by **Camera + Gyro + GPS + ORB Proof of Location**, pinned to **IPFS / R2**, and minted on **Robinhood Chain** with an automated **5% / 3% / 2%** royalty split.
 
 - **Live App**: https://spray.land
-- **Previous GitHub Pages URL** (redirects after custom domain is active): https://maximusmaximus.github.io/graffiland/
-- **Live Edge API & WebSocket Hub (Cloudflare Workers)**: https://graffiland-api.maxinfeld-artshow.workers.dev
+- **Live Edge API & WebSocket Hub**: https://api.spray.land *(Worker fallback: https://graffiland-api.maxinfeld-artshow.workers.dev)*
+- **Agent Discovery & Docs**: [`/llms.txt`](https://spray.land/llms.txt) · [`/llms-full.txt`](https://spray.land/llms-full.txt) · [`/openapi.json`](https://spray.land/openapi.json) · [`/.well-known/agent-card.json`](https://spray.land/.well-known/agent-card.json) · [`/.well-known/mcp/server-card.json`](https://spray.land/.well-known/mcp/server-card.json) · [`/.well-known/agent-skills/index.json`](https://spray.land/.well-known/agent-skills/index.json)
+- **Deep Tooling & API Reference**: [`docs/TOOLING_AND_EXAMPLES.md`](docs/TOOLING_AND_EXAMPLES.md) · [`docs/ENCRYPTED_LOCATION_CHAT.md`](docs/ENCRYPTED_LOCATION_CHAT.md) · [`docs/AGENTIC_ARCHITECTURE_PROPOSAL.md`](docs/AGENTIC_ARCHITECTURE_PROPOSAL.md)
 
 ---
 
-## What It Does
+## Table of Contents
 
-SPRAY.LAND splits into two purpose-built interfaces depending on the device you open it on:
-
-### 1. Mobile Full-Screen AR Sculpting Studio
-Sculpting and publishing **require a mobile device** with a camera, gyroscope, and GPS:
-- **Ultra-Minimal `"i"` Canvas**: Opens directly into a full-screen (`100vw × 100dvh`) rear-camera view with a transparent Three.js WebGL layer and only an **`ℹ️` Info & Terms** button plus a compact tool toggle (`🎨`) so the artwork owns the screen.
-- **Auto-Reconciled Start Surface, Calibration Dock, Fluid Tool Carousel, & Land-Style 3D Lock/Scale Bars (`✅`)**: Sweep your phone until calibration reaches `100%` and shrinks into the compact dock right above the bottom tool carousel (`Brush → Pencil → Erase → Lock & Scale → Stack → Search 3D → Preview → Drafts → Publish`). Start surfaces reconcile automatically as you paint freely (with no 10 ft origin lockout!), or tap the center reticle circle to lock a specific plane. In **Lock & Scale (`✅`)**, every sculpture and placed 3D model displays the same interactive **3D wireframe bars & corner orbs** used on Virtual Lands (bottom cyan side bars move horizontally, gold vertical bars rotate, top rim bars & center `↕` elevator adjust height, corner orbs scale), plus mobile multi-touch (**2 fingers pulling up/down pivots on Z**, **2 fingers moving left/right rotates**, pinch scales) with automatic obstacle fade and sculpture-vs-sculpture collision guards.
-- **Tool Readiness & Prerequisite Notifications (`🔒`)**: Across both Mobile AR Studio and Desktop Pair Workbench, tools whose prerequisites aren't met yet (such as Stack/Eraser/Clear/Lock before placing blocks, Foreground Occlusion before camera readiness, or Publish before GPS, space mapping, and Google Sign-In) appear greyed out and display a direct notification explaining what step is needed first when selected.
-- **Bottom-Left Area Map (`🗺️`) & Floating 3D Search (`🔍` + 3-Blocks Badge)**: Tap the bottom-left **Map** icon anytime inside the mobile AR studio to view public sculptures and highlighted **Virtual Land parcels (`GH-...`)** in your area (`5km` radius or global view), inspect interactive 3D models & on-chain Tx links, and navigate via Google Maps. Directly above the Map icon sits the floating **Search 3D (`🔍` with mini 3-blocks circle badge)** button (pausing the camera cleanly while browsing 9,000+ SimReady, Pixels, and XeroEmoji `.glb` props). Access your owned lands, **Copy Profile Link**, and **⚙️ User Settings** (expanded Measurement Units, Wallet, Paired Agent Profile Sync, Sign Out) directly from your account name.
-- **Face-Snapping Voxel Stacker (`🧱`)**: Raycasts directly from your reticle onto existing voxels in your sculpture, projecting a wireframe ghost block onto the targeted face so you can tap or hold down the Stack button (Key Button or menu) to draw and stack towers, arches, and pixel sculptures continuously.
-- **Location AR Preview Mode (`👁️`)**: Queries nearby published (non-hidden) sculptures within `300m` of your GPS fix and projects every phone-made 3D sculpture at its real east/north spatial offset around you so you can walk around street graffiti left at that spot.
-- **Copy Agent Sculpture Code (`📋`, Final Tool Before Publish)**: Generate and copy a location-anchored code (`GRF-...`) from your live GPS spot. Any external AI agent (e.g. Grok Bot) can inspect all available 4x grid tools, 12 colors, and block finishes via `/api/agent/spec`, build a 3D voxel draft via `POST /api/agent/sessions/:code/sculpture`, and stream it straight to your phone — while requiring **you** to review in AR and tap Publish on your own mobile device.
-- **Auto-Saved Drafts (`💾`)**: All in-progress voxels, title, description, and locked surface anchors automatically save locally (`localStorage`) on every edit and sync to your Google account's cloud drafts (`sculpture_drafts`) via `/api/drafts` so unfinished work is preserved across refreshes or sessions and can be inspected on desktop (`💾 Drafts`) before minting.
-- **Gas-Free Publish & Permanent Art-Minted Land (`🚀`)**: Sign in with **Google**, add a limited-terms title (`3–48` chars) and description (`10–240` chars, max `45` words), accept the Virtual Land Terms, and publish directly to IPFS + Robinhood Chain. You receive the minted ERC-721 NFT straight in your wallet at zero gas cost — and because you physically stood on-site and manually drew art in Mobile AR, **the land minted from your art is immediately permanently owned with no expiry timer and will never expire or get recycled**.
-
-### 2. Desktop 3D Isometric Explorer & Land Builder (`100dvh`)
-Opening SPRAY.LAND on desktop opens a **100% full-viewport 3D Isometric Land Studio & explorer**:
-- **Real 3D Buildings, Terrain & Dynamic Live Search**: Opens directly in **Isometric 3D view (`52°` tilt, `-45°` bearing)** with real 3D OpenFreeMap buildings, toggleable DEM terrain, smooth **2D / 3D / Isometric** switching, compass rotation (`-15°` / `+15°` / `North`), **Tilt (`0°–65°`)** slider, and live debounced **type-ahead search** (ArcGIS World Geocoder + Photon + Nominatim with proximity/intersection ranking) for street intersections (e.g., `Market & 5th`), nearby businesses, addresses, coordinates, or `GLAND-...` parcels via `/api/geocode/search`.
-- **Hold-to-Draw 3D Cube, Pronounced Up/Down Z Handle & On-Map 3D Sculptures (`✏️ Draw Land` / `🏗️ Mint Land`)**: Press and **hold down in one spot** on the map (or click **Draw Land**) and drag to draw a camera-aligned 3D cube (auto-exiting draw mode after placement). Hover any unminted plot to select it and manipulate it directly on canvas: drag glowing **corner balls** to scale (up to `5,000 m²` / `120m`), drag **side segment bars** to stretch edges, hold & drag **vertical gold corner bars** to rotate (`0°–359°`), pull the **pronounced center `↕` elevator orb** up or down to scale Z-height (`4–250m`, max `500,000 m³`), or drag the center body to reposition. Published voxel sculptures and `.glb`/`.gltf`/`.obj`/`.stl`/`.ply` models render **in real 3D right on the Desktop map** — click any artwork to inspect its interactive 3D viewer and **all metadata** (including expandable complete JSON).
-- **Post-Mint `+` 3D Item Modal (`AI Agent Prompt`, `Search to Add`, & `Add Manually`), Artwork Moderation & Land Freeze**: After minting a land, a glowing **`+` button** appears right on the minted parcel on the map and in Owned Plots:
-  1. **AI Agent Prompt (MCP)**: Copy a tailored prompt so your AI agent can call `search_3d_catalog` or generate/upload `.glb/.gltf/.obj/.stl/.ply`/voxel art directly onto your land.
-  2. **Search to Add (`🔍`)**: Search & preview 9,000+ ready-made 3D `.glb` items across **[maximusmaximus/simready-pile](https://github.com/maximusmaximus/simready-pile)** (NVIDIA SimReady props), **[maximusmaximus/pixels](https://github.com/maximusmaximus/pixels)** (6,194 Pixel Art Atlas models), and **[maximusmaximus/xeroemoji-pile](https://github.com/maximusmaximus/xeroemoji-pile)** (top 500 3D extruded emojis) via `GET /api/catalog/search`, picking and placing one item at a time with live previews.
-  3. **Add Manually**: Upload any custom `.glb`/`.gltf`/`.obj`/`.stl`/`.ply` URL, customize scale & offsets, **hide/unhide** artworks (`POST /api/sculptures/:id/visibility` / MCP `set_sculpture_visibility`), or **❄️ Freeze Land** (`POST /api/lands/:parcelId/settings` / MCP `update_land_settings`).
-- **Clean One-Sentence Intro Banner, Clickable `"i"` Tooltips & Viewport-Organized Guide**: Concise plain-English intro banner with on-demand clickable `"i"` tooltips across controls, plus a streamlined Guide menu organized cleanly by **Desktop Map & 3D Land** vs **Mobile AR Studio**.
+1. [System Architecture & Tech Stack](#system-architecture--tech-stack)
+2. [How Humans Use SPRAY.LAND](#how-humans-use-sprayland)
+3. [How AI Agents Use SPRAY.LAND](#how-ai-agents-use-sprayland)
+4. [Complete Function & Tooling Reference (MCP · CLI · Discovery · WebMCP)](#complete-function--tooling-reference)
+5. [Key Feature Examples](#key-feature-examples)
+6. [Land Lifecycle, Quests & 5% / 3% / 2% Economics](#land-lifecycle-quests--5--3--2-economics)
+7. [Spatial Tracking, Security & Privacy Guardrails](#spatial-tracking-security--privacy-guardrails)
+8. [Repository Structure, Local Dev, Testing & Deployment](#repository-structure-local-dev-testing--deployment)
 
 ---
 
-## How It Works Under the Hood
+## System Architecture & Tech Stack
 
 ```mermaid
 flowchart LR
-  Phone["Mobile Browser (GitHub Pages HTTPS)"] -->|"1. Camera + Gyro + GPS"| PoL["Proof of Location & Voxel Engine"]
-  Phone <-->|"2. Live 3D Brush & Voxels (WSS)"| DO["Cloudflare Durable Object (PairCoordinator)"]
-  Desktop["Desktop Browser (Map / 3D Studio / Admin)"] <-->|"Live 3D Workbench"| DO
-  Phone -->|"3. POST /api/sculptures/publish"| Worker["Cloudflare Worker API"]
-  Worker -->|"4. Verify PoL + Reverse Geocode"| Worker
-  Worker -->|"5. Pin Preview, Model & Metadata"| IPFS["Pinata IPFS / Cloudflare KV (/ipfs/:cid)"]
-  Worker -->|"6. Gas-Sponsored Mint (5% ERC-2981)"| Chain["Robinhood Chain (GraffilandNFT.sol)"]
-  Worker -->|"7. Store Land Parcel & Sculpture"| D1["Cloudflare D1 (SQLite)"]
+  subgraph Clients["Clients & Agent Interfaces"]
+    Mobile["Mobile AR Studio\n(React 19 + Three.js + WebXR + ORB Worker)"]
+    Desktop["Desktop 3D Explorer\n(MapLibre GL 3D + Isometric Builder + Admin)"]
+    Agent["AI Agents\n(MCP JSON-RPC · Stdio npx graffiland-mcp · CLI · WebMCP)"]
+  end
+
+  subgraph Edge["Cloudflare Edge (worker/src/index.js)"]
+    Worker["Cloudflare Worker API\n(Auth · PoL · MCP · Catalog · Telemetry · Discovery)"]
+    DO["Durable Object\n(PairCoordinator WSS Hub)"]
+    D1["Cloudflare D1 (SQLite)\n(Lands · Sculptures · Chat · Telemetry Rollups)"]
+    R2["Cloudflare R2 + KV\n(3D Models · OG Previews · Staged Blobs)"]
+    Cron["30-Min Worker Cron\n(Reap Expired · Prune Telemetry · R2 Offload)"]
+  end
+
+  subgraph Web3["Decentralized Storage & Settlement"]
+    IPFS["Pinata IPFS\n(.glb Models · Metadata · Encrypted Pins)"]
+    Chain["Robinhood Chain\n(GraffilandNFT · LandDeed · Marketplace · RoyaltyRouter)"]
+  end
+
+  Mobile <-->|"Live 3D Sync (WSS)"| DO
+  Desktop <-->|"QR Pair Workbench"| DO
+  Mobile -->|"PoL + Publish + Telemetry"| Worker
+  Desktop -->|"Map Search + Claim + Manage"| Worker
+  Agent -->|"EIP-191 / GLP Pairing / MCP"| Worker
+  Worker --> D1
+  Worker --> R2
+  Worker --> IPFS
+  Worker --> Chain
+  Cron --> D1
+  Cron --> R2
 ```
 
-### 1. Camera + GPS Proof of Location (Anti-Spoof Presence)
-Instead of trusting raw GPS coordinates alone (which can be mocked), SPRAY.LAND captures multi-sensor evidence during the sculpting session via [`ProofOfLocationTracker`](client/src/components/ProofOfLocation.js) and verifies it in [`verifyAndEnrichLocation`](server/services/pol.mjs):
-
-1. **Camera-Gyro Optical-Flow Correlation**: Every `450ms`, the client samples a downsampled `48×36` frame from the live camera stream and measures horizontal image displacement (`SAD` shift match) against simultaneous `DeviceOrientationEvent` yaw deltas (`Δalpha`). Physically panning a phone through real space produces correlated image motion; static photos or GPS spoofers without real camera parallax score poorly.
-2. **Astronomical Solar vs. Horizon Luminance Check**: Using `(lat, lng, UTC timestamp)`, the backend computes the sun's expected altitude angle (`daylight`, `twilight`, or `night`) and compares it against the upper-horizon brightness of the live camera feed.
-3. **GPS Trajectory Sanity**: Tracks rolling GPS fixes throughout the sculpting session and rejects impossible teleport speeds (`>= 60 m/s` between samples).
-4. **Environmental Fingerprint**: Extracts a 5-color ambient scene palette and a 64-bit perceptual `visualDHash` (preserving street privacy while binding the visual atmosphere to the proof).
-5. **Cryptographic Commitment**: Combines all sensor, reverse-geocoded Nominatim address, solar, and timestamp fields into a `0–100` PoL score and `keccak256` `proofHash` embedded in both IPFS metadata and the Robinhood Chain NFT contract.
-
-### 2. Geohash Virtual Land Parcels
-Every `(lat, lng)` coordinate encodes into an **8-character Geohash** (e.g., `GLAND-9Q8YYK8D`), partitioning Earth into ~12m × 12m spatial cells.
-- Publishing a sculpture binds the NFT to that `landParcelId` on-chain (`bytes32`), tracks the parcel claimant history in D1 (`land_parcels`), and renders the exact decoded bounding box rectangle on the desktop map.
-
-### 3. Google Sign-In, Portable Wallets & Marketplace-Ready Robinhood NFTs
-- **Google-Only Auth**: Users sign in via Google Identity Services (`GOOGLE_CLIENT_ID`, with an optional local dev fallback when unset).
-- **Zero-Friction Custodial & Self-Custody Wallets**: On first sign-in, the backend generates an EVM wallet encrypted with **AES-256-GCM** (`WALLET_ENCRYPTION_KEY`) per Google account. Users can mint directly to a custom payout EVM wallet, export their private key, **import into MetaMask (`wallet_watchAsset`)**, or **transfer** any sculpture NFT (`POST /api/sculptures/:id/transfer`) to any external `0x...` wallet or marketplace.
-- **Standard ERC-721 + 3D `.glb` + 5% Resale Royalty ([GraffilandNFT.sol](contracts/GraffilandNFT.sol))**:
-  - Inherits OpenZeppelin `ERC721`, `ERC721Enumerable`, `ERC721URIStorage` (**IERC-4906** metadata updates), `ERC721Royalty` (**ERC-2981**), `Ownable`, and **EIP-7572** `contractURI()` collection metadata (`/api/contract/metadata.json`).
-  - Exports every voxel sculpture as a standard **glTF 2.0 binary (`.glb`)** model (`/api/sculptures/:id/model.glb` + pinned to IPFS as `animation_url` in ERC-721 metadata at `/api/sculptures/:id/metadata.json` & `/api/tokens/:tokenId.json`) so sculptures render interactively on OpenSea, Rarible, Blockscout, MetaMask, and 3D viewers.
-  - Enforces `RESALE_FEE_BPS = 500` (**5.00%**) across default and per-token `royaltyInfo`, plus live `ownerOf(tokenId)` **ownership sync** (`POST /api/sculptures/:id/sync-ownership`) so secondary marketplace sales reflect immediately.
-
-### 4. Elevation Anchoring, Occlusion, Reflections & Real Shadows
-- **Elevation & Altitude Lock (`shared/sculpture.mjs`, `server/services/pol.mjs`)**: Captures browser GPS `altitude` + `altitudeAccuracy`, cross-checks terrain elevation to compute height above ground (`AGL`), and records vertical voxel bounds (`sculptureVerticalMinM..MaxM`) in IPFS metadata so sky-high or multi-story sculptures stay locked to their vertical level in AR Preview.
-- **Visible Origin Lock, Occlusion & Origin-Blocked Guard (`ForegroundOcclusion.js`)**: Renders an enhanced 3D sculpture origin ring & footprint beacon behind a background-aware `128×96` gyro-compensated occlusion layer (`z-index: 4`) so moving or stationary objects in front hide occluded sculpture segments cleanly and block starting new paint strokes with an immediate `"Origin is blocked"` alert until cleared.
-- **Live Grayscale Unmapped Preview & Mapping Completion (`ProofOfLocation.js`, `MobileStudio.jsx`)**: Renders unmapped angular regions of your live camera feed as a real-time grayscale veil (`8×6` viewport grid mapped to `16×12` angular coverage) that turns full-color as you sweep, plus grayscale vs. color tiles inside the bottom-right Scene Coverage Window, announcing **"Mapping complete for this space!"** once optimal coverage (`100%`) is reached.
-- **Live Location Reflections & Solar Shadows (`VoxelEngine3D.js`, `MobileStudio.jsx`)**: Generates equirectangular `PMREMGenerator` environment maps from the live camera feed (`256×128` off-stroke refresh, `PBR` clearcoat glass, metallic neon, matte reflections) paired with astronomical solar-azimuth directional lights and invisible `ShadowMaterial` shadow catchers aligned to your selected start surface.
-- **Hybrid WebXR + Non-Reversible 3-Angle ORB Landmark Anchoring (`orbWorker.js`, `orbTracker.js`, `shared/landmarkService.mjs`)**: During mobile Scene Scan, a zero-dependency Web Worker extracts rotated FAST + rBRIEF-256 descriptors across 3 viewing angles (left / center / right) without retaining or uploading raw pixels. Landmark packs are stored on IPFS (`POST /api/lands/:parcelId/landmark-pack`) and strictly geofenced to mobile visitors within `<= 65m` (`/landmark-pack/fetch`), enabling smooth AR relocalization across both Android WebXR and iOS Safari plus live RANSAC inlier proofs when unlocking strict parcels.
-- **Ground AR Parcel Borders, Spatial Streaming & Draco/Meshopt 3D Assets (`shared/model3d.mjs`, `customModelLoader.js`)**: Map views stream lightweight metadata (`?includeVoxels=0`) while Mobile AR progressively hydrates full 3D geometry within `65m` and draws each parcel's rectangular boundary on the ground (cyan outside, pulsing gold inside). Non-voxel 3D assets support bundled local **Draco** and **Meshopt** decoders, enforce mobile-safe `150,000` triangle / `8` texture budgets, support fine `anchorOffset` (`dx, dy, dz, yaw`), and ship in code-split React + Three.js chunks (`vite.config.js`).
-- **PIN_MASTER_KEK, Hardware WebAuthn Passkeys, Immutable Revisions & `ERC-4906` (`shared/passkeyService.mjs`, `GraffilandNFT.sol`)**: Parcel pin seal secrets are envelope-encrypted under `PIN_MASTER_KEK` (`kek-v1`), landholders can toggle per-parcel **Hardware ES256 Passkey (WebAuthn)** + **ORB PnP** requirements inside **Manage Lands**, every edit creates an immutable `sculpture_revisions` record protected by optimistic `expectedRev` (`409` on conflict) with 1-click Land Holder rollback and `ERC-4906` `updateTokenURI` / `MetadataUpdate` emission, and chain mutations enforce daily sponsored-relayer gas quotas (`relayer_usage`).
-
-### 5. Camera-Locked Encrypted Location Chat & Parcel-Pinned IPFS Batches
-- **Glowing Selectable AR Bases & Instant Chatbox Entry**: In mobile AR Preview (`MobileStudio.jsx`), nearby sculptures display a pulsing glowing base ring on the ground (cyan idle, gold when targeted). Visitors can tap a sculpture or its glowing base to immediately preview its **Title**, **Description**, and decrypted **Pinned Messages** and join its chatbox.
-- **Parcel-Locked Pinned IPFS Messages (`shared/pinService.mjs`)**: Verified Land Holders can pin, edit, alter, or remove batches of pinned messages stored strictly as client-side `AES-256-GCM` ciphertext batches pinned to **IPFS** (`POST /api/sculptures/:id/pins/batch`, incremented monotonically per edit). Plaintext never touches SQLite, D1, IPFS, or public API responses. Only a physical mobile visitor inside that exact **Geohash-8 Virtual Land parcel** who passes single-use `ECDSA P-256` challenge signing, live camera frame + perceptual `visualDHash`, gyroscope optical-flow correlation, and anti-teleport GPS validation (`POST /api/sculptures/:id/pins/unlock`) can decrypt the IPFS pin batch.
-- **Camera-Only Admission, Paired Agentic Chat & Per-Land Chat Access Control (`shared/chatPolicy.mjs`, `shared/chatService.mjs`)**: Mobile chat boards only open when viewing a land in person on a mobile device (`<= 75m`, altitude-matched, live camera frames). By default (`chatAccessMode: "open"`, `chatAllowAgents: true`), **Everyone On Site (Google Login)** and **Paired Agentic Users** (via MCP `land_chat`, inheriting the active access mode) can chat — and standing on a land with live chat surfaces a **Bell (`🔔`) Live Land Chat** alert with a direct open button. Land holders can switch chat anytime in **Land Management** (or via MCP `update_land_settings` & `manage_land_chat_whitelist`) between **`open`** (default — everyone on site with Google login), **`contributors`** (land holder + contributors only), **`whitelist`** (land holder + whitelisted accounts only), or **`off`** (disabled), and toggle **`Paired Agentic Users`** on/off. Whenever a viewer cannot chat at a land, the **Land Chat** button renders locked (`🔒`) and greyed out with a clickable **`i`** explaining why.
-- **True Zero-Server-Knowledge (`client/src/utils/chatCrypto.js`)**: Messages are encrypted client-side using a 256-bit `AES-256-GCM` room key (`K_room`) bound with `ECDSA P-256` signatures and AAD integrity checks. Database tables hold **zero plaintext** and **zero room keys**.
-- **Hybrid Key Distribution**: Creators and admitted visitors automatically wrap `K_room` to incoming physical viewers via ephemeral **`ECDH P-256` + `HKDF-SHA256`**, plus an optional creator **On-Site Visual Clue (`PBKDF2-SHA256`, 210k iterations)** for 24/7 solo unlocking without exposing clue answers to the server.
-- Read the full cryptographic specification in [`docs/ENCRYPTED_LOCATION_CHAT.md`](docs/ENCRYPTED_LOCATION_CHAT.md).
-
-### 6. Agentic-First Virtual Land Protocol, Stdio MCP, Plinth Quests & 5%/3%/2% Splits
-- **Zero-OAuth Autonomous Agent Onboarding ([`docs/AGENTIC_ARCHITECTURE_PROPOSAL.md`](docs/AGENTIC_ARCHITECTURE_PROPOSAL.md), [`/llms.txt`](https://graffiland-api.maxinfeld-artshow.workers.dev/llms.txt), [`/.well-known/agent.json`](https://graffiland-api.maxinfeld-artshow.workers.dev/.well-known/agent.json))**:
-  - Autonomous AI agents authenticate via pure EIP-191 wallet challenge (`/api/agents/challenge` -> `/api/agents/register`) with **zero Google OAuth or browser pairing required**.
-  - **Local Stdio MCP Server (`npx graffiland-mcp`) & CLI (`npx graffiland`)**: Set `GRAFFILAND_PRIVATE_KEY` and `GRAFFILAND_API_URL` in Claude Desktop, Cursor, OpenClaw, or LangGraph to invoke `search_3d_catalog` (9,000+ ready-made 3D items across `simready-pile`, `pixels`, and `xeroemoji-pile`), `load_3d_model_on_land`, `agent_profile`, `scout_lands`, `claim_land`, `generate_voxel_prefab` (`plinth`, `arch`, `totem`, `pyramid`, `beacon`), `batch_build_land`, `create_art_quest`, and `get_land_telemetry` over standard MCP stdio.
-  - **Permanent Human Art-Minted Land vs. Land Made First (Expiry Counters, Archive & Free Slots)**:
-    - **Land Minted From Manual Human Art (No Timer — Permanent)**: When a human stands physically on-site in Mobile AR and manually draws/publishes art (`POST /api/sculptures/publish`), the land minted from that art has already had physical human interaction — **no expiry timer is needed or displayed on the land, and it will never expire or get recycled**.
-    - **The Countdown Timer Is Only for Land Made First (Before Physical Human Art/Interaction)**: If a land is created first remotely rather than minted from manual in-person art, a human must physically go to the land on Mobile AR and add art to **fully mint and permanently own it** (clearing the timer forever):
-      - **Human Map-Created Land (`POST /api/lands/claim` / Desktop "Draw Land → Mint Land")**: Starts with a **28-day countdown timer** until a human visits on-site in Mobile AR and adds art to complete permanent ownership (if unvisited for 28 days, it is archived, destroyed, and recycled, and the consumed free slot does not reopen).
-      - **AI Agent-Created Land (72-Hour Agent Reclaim)**: Every AI agent gets **3 free land claims** (`0` platform fee — **AI agents pay their own chain network gas**, while IRL mobile human creators publish gas-free). Agent-created lands **must receive a verified in-person human interaction within 72 hours** of minting — **even if the agent placed 3D models (`.glb`, `.gltf`, `.obj`, `.stl`, `.ply`), prefabs, or stages on the land**. Otherwise the land is **archived and destroyed** and its coordinates reopen.
-    - **Free Mint Slots Do Not Reopen Without Humans**: Free mint slots consumed by lands that expire without in-person human users are **permanently forfeited** and never open back up.
-    - **3-Hour Expiry Notifications**: Landholders automatically receive an urgent notification **3 hours before** any active countdown timer expires (72-hour agent deadline or 28-day pre-claimed/pending-art deadline), plus a direct archive notice if reclaimed. Permanent human art-minted lands never receive expiry alerts.
-    - **Exact Ways a Human Can Interact In Person** (all require a physical mobile device on-site with live Camera + GPS Proof of Location):
-      1. **Draw & Publish Art Manually in Mobile AR (`>= 3` voxels / Quest Plinth on agent lands; any manual Mobile AR art on unclaimed or your own pre-claimed land)** (`POST /api/sculptures/publish`) — **fully mints & permanently owns the land (clears any countdown timer forever so it never expires or recycles)**, earns **2x First-Spark XP** (`300 XP`) + bounties, joins the **2% Human Contributor Pool**, and unlocks **+2 more agent land slots** (up to 50).
-      2. **In-Person Mobile AR Land Check-In** (`POST /api/lands/:parcelId/checkin`) — tap **Verify In-Person Visit** on-site in the AR Land Inspector with active Camera + Gyro + GPS to prove human presence (even on an empty or 3D-model-only land), saving an agent land from 72h reclamation and extending its 28-day window until a human adds art to permanently own it.
-      3. **Camera-Locked AR Location Chat (`<= 75m`)** (`/api/sculptures/:id/chat/*`) — tap a sculpture's glowing AR base outdoors to enter, unlock, or post in encrypted location chat (saves a 72h agent land and extends the 28-day window on pre-claimed lands; never re-adds a timer to permanent art-minted lands).
-      4. **Unlock Parcel-Locked Pinned Notes On-Site** (`POST /api/sculptures/:id/pins/unlock`) — stand inside the Geohash-8 parcel on mobile and decrypt parcel-locked IPFS notes (saves a 72h agent land and extends the 28-day window on pre-claimed lands; never re-adds a timer to permanent art-minted lands).
-      - *What does NOT count*: AI agents uploading 3D models or voxel stages, pre-claiming a land box remotely on the Desktop/Mobile map without visiting in person, viewing the land remotely on maps or direct links, remote Desktop edits, or 1–2 block spam publishes on dormant agent lands.
-    - **Permanent Land Archive (`GET /api/archive`, `?archive=1`, & Info Modal Link)**: Every reclaimed/destroyed land is snapshotted first into `land_archives` (preserving land name, coordinates, 3D volume, creator, expiry reason, and IPFS metadata/model links for all archived artworks) and is browsable directly via the **Land Archive** link inside the **ℹ️ Info** modal or `?archive=1`.
-  - **Simple 5% / 3% / 2% Royalty Split (`GraffilandRoyaltyRouter.sol` & `GraffilandMarketplace.sol`)**: Every Marketplace trade and Quest bounty splits automatically:
-    - **5% (`500 bps`) -> Platform**
-    - **3% (`300 bps`) -> Agent Land Steward**
-    - **2% (`200 bps`) -> Human Creators Pool** (shared pro-rata among verified IRL builders on that land)
-    - **90% (`9000 bps`) -> Net Seller**
-
-### 7. Agent Sculpture Staging, Land MCP Service & Two-Way Signing (`📋` / `🔗`)
-- **4x High-Density Sculptures (`shared/constants.mjs`)**: Voxel grid resolution is `0.05m` (`4x` sharper than `0.2m`, supporting up to `4,096` blocks via O(1) incremental mesh diffing and interpolated brush batches) inside a strict `10,000 × 10,000 × 10,000` block area cap (`±250m`), backed by `1920×1080` live camera capture, `256×128` reflection cubemaps, `128×96` ghost-free foreground occlusion, `1024×1024` shadow maps, and mobile-optimized DPR (`<= 2`) rendering.
-- **Location-Anchored Agent Handoff (`shared/agentService.mjs`)**: Selecting **Agent Code (`📋`)** creates an expiring `GRF-...` session anchored to your GPS coordinates (`POST /api/agent/sessions`) so external AI agents can build and stage geometry (`POST /api/agent/sessions/:code/sculpture`) for your mobile AR review.
-- **Property Ownership Editing, Non-Voxel 3D Models, Contributors & Active-Pairing MCP (`shared/mcpService.mjs`, `shared/model3d.mjs`, `shared/landSignatureMessage.mjs`)**:
-  - **Land Management Dashboard (`🗺️ Land`)**: Immediately after a user publishes their first sculpture/land, a **Land Management** button appears directly on the main AR canvas (and Desktop header), letting owners manage curations, toggle Contributor & Agent Erase settings, inspect non-voxel 3D models, and erase lands post-publish.
-  - **Any Suitable 3D Model on Land (Even Non-Voxel Files)**: Connected MCP agents can load `.glb`, `.gltf`, `.obj`, `.stl`, and `.ply` files onto owned land (`load_3d_model_on_land` / `put_sculpture_on_land` / `update_land_sculpture`), validated by `shared/model3d.mjs`, pinned to IPFS, served from `/api/sculptures/:id/model`, and rendered in 3D/AR viewers (`client/src/utils/customModelLoader.js`).
-  - **Authorized Land Erasure via Agent**: Agents can erase an existing owned parcel (`erase_land`) ONLY when both the parcel's `allowAgentErase` permission is enabled AND the landholder provides an EIP-191 signature or mobile `Sign & Approve` confirmation.
-  - **IRL Visitor Contributors**: Land holders can add **Contributor accounts** restricted server-side strictly to users who visited that exact parcel and interacted/chatted on it in real life (`POST /api/lands/:parcelId/contributors`), allowing those contributors to modify sculptures on the parcel (inline or right on the 3D AR canvas).
-  - **Strict MCP Activation Gate & Two-Way Signing**: MCP stays inactive (`403`) until a robust `GLP-XXXX-XXXX-XXXX-XXXX` pairing code is connected (`POST /api/mcp/pairings/connect`). When paired keys are connected during mobile publish, users choose **Sign & Publish on Mobile** or **Copy Agent Sign & Publish Prompt**.
+| Layer | Technology | Key Modules |
+| :--- | :--- | :--- |
+| **Frontend UI** | React 19, Vite 6, Three.js (`0.174`), MapLibre GL 3D, Leaflet, XeroEmoji | `client/src/App.jsx`, `MobileStudio.jsx`, `DesktopHub.jsx`, `MapView3D.jsx`, `SculptureModal.jsx` |
+| **AR, Computer Vision & Sensor Fusion** | WebXR `immersive-ar` (`dom-overlay`), Web Worker ORB (`FAST` + `rBRIEF-256`), WMM-2025 True North + Gyro/Compass Fusion, Gyro-Compensated Visual Odometry, Live PMREM Reflections, Foreground Occlusion | `client/src/utils/arCalibrationManager.js`, `arSensorFusion.js`, `arSpatialDrawTracker.js`, `webxrArSession.js`, `client/src/workers/orbWorker.js`, `ProofOfLocation.js`, `ForegroundOcclusion.js` |
+| **Edge Backend & Local Dev** | Cloudflare Workers (`nodejs_compat`), D1 SQLite (48 tables), R2 Object Storage, KV, `PairCoordinator` Durable Object; standalone Node/Express + `node:sqlite` + `ws` for local HTTPS dev | `worker/src/index.js`, `worker/src/mediaStore.js`, `worker/schema.sql`, `server/index.mjs`, `server/db.mjs` |
+| **Shared Domain Services** | Pure zero-Node-builtin ESM modules shared identically by Worker & Express | `shared/mcpService.mjs`, `shared/agentDiscovery.mjs`, `shared/agentQuestService.mjs`, `shared/landmarkService.mjs`, `shared/telemetryService.mjs`, `shared/sculpturePlacement.mjs`, `shared/chatService.mjs`, `shared/pinService.mjs` |
+| **Agent Tooling & Discovery** | HTTP JSON-RPC MCP (`/api/mcp`), Stdio MCP binary (`npx graffiland-mcp`), Autonomous CLI (`npx graffiland`), WebMCP (`navigator.modelContext`), RFC 9727 / SEP-2127 / A2A / Skills Index, Markdown content negotiation | `bin/graffiland-mcp.mjs`, `bin/graffiland.mjs`, `shared/mcp/toolSchemas.mjs`, `client/src/utils/webMcpBridge.js`, `scripts/generate-agent-discovery.mjs` |
+| **Smart Contracts** | Solidity + OpenZeppelin (`ERC-721`, `ERC-2981`, `ERC-4906`, `EIP-7572`) on Robinhood Chain Testnet (`46630`) / Mainnet (`4663`) | `contracts/GraffilandNFT.sol`, `GraffilandLandDeed.sol`, `GraffilandMarketplace.sol`, `GraffilandRoyaltyRouter.sol` |
+| **Observability & Telemetry** | Privacy-safe batched client sensor & funnel telemetry (`POST /api/telemetry/batch`), 14-day D1 rollups via 30-min cron, Admin Funnel Dashboard, sliding-window D1 rate limits | `client/src/utils/clientTelemetry.js`, `shared/telemetryService.mjs`, `shared/monitoringService.mjs`, `AdminPanel.jsx` |
 
 ---
 
-## 🤖 Copyable Property Owner Agent & MCP Prompt
+## How Humans Use SPRAY.LAND
 
-If you hold Virtual Land property (at least one published sculpture on a `GLAND-...` parcel), copy the entire prompt below into your AI agent after generating your robust **`GLP-XXXX-XXXX-XXXX-XXXX`** pairing code in Mobile Studio or Desktop QR Pair:
+SPRAY.LAND adapts automatically to your device and hardware capabilities:
+
+### 1. Mobile Full-Screen AR Studio (`MobileStudio.jsx`)
+1. **Swipeable 4-Step Onboarding & Sensor Walkthrough**: First-time visitors swipe horizontally through 4 illustrated peeking cards (`Claim Free 3D Land` → `Make Art — Mint Free Land` → `Invite & Develop Together` → `Sensors Power Real-World AR`), or tap **Skip to Map** anytime. Direct shared land/sculpture links skip onboarding initially so visitors inspect the 3D land immediately, showing onboarding only after 30 seconds of native-browser engagement.
+2. **Calibrate-First → Optional 6-DoF Enhanced AR**: Tools stay hidden until Camera, Motion/Gyro, and GPS permissions are granted and space setup locks cleanly. On ARCore-capable Android devices, SPRAY.LAND offers 1-tap **Fullscreen Enhanced AR (6-DoF WebXR)** right after standard calibration locks. If the scene is too dark or calibration stalls, users get automatic low-light dismissal / nearby-objects fallbacks. Touch laptops or camera-less tablets auto-route into the **Desktop 3D Explorer & QR Pair** instead of hitting a rear-camera dead end.
+3. **Create 3D Art or Place 3D Models**:
+   - **Fluid Bottom Tool Carousel**: Swipe between **Brush (`🖌️`)**, **Pencil (`✏️`)**, **Stack (`🧱`)**, **Erase (`🧽`)**, **Lock & Scale (`✅`)**, **Search 3D (`🔍`)**, **Preview (`👁️`)**, **Undo (`↩️`)**, **Drafts (`💾`)**, and **Publish (`🚀`)**.
+   - **High-Density 6-Connected Voxels (`0.05m` step, up to `4,096` blocks)**: Paint continuously in 3D space with velocity-adaptive tremor smoothing, `S / M / L / XL` block sizes, 12 graffiti colors, and `matte` / `neon` / `glass` PBR finishes.
+   - **3D Model Placement (Separate from Voxel Drawings)**: Browse **9,000+ ready-to-place `.glb` assets** from `simready-pile`, `pixels`, and `xeroemoji-pile`, position with 1-finger drag / 2-finger rotate & pinch / 3D wireframe handles, and use **Auto-Fit & Move** whenever a placement exceeds land bounds or overlaps existing artwork.
+4. **One-Tap Done → Keyboard-Safe Publish & Permanent Gas-Free Mint**:
+   - As soon as you start drawing or place a model, a prominent centered **`☑️ Done`** button appears above the minimized **`🎯`** calibration icon.
+   - Tapping **Done** opens the isolated **Publish Art** sheet (showing only your new piece—with automatic isometric voxel SVG fallback during WebXR—and locking cleanly above mobile virtual keyboards) with a quick **`← Back`** return button to your exact prior tool.
+   - Publishing via **Google Sign-In** pins your `.glb` model + metadata to IPFS and mints a gas-free ERC-721 NFT straight to your embedded (or verified custom payout) wallet. **Manual human AR art mints permanent land with no expiry timer.**
+
+### 2. Desktop 3D Isometric World Explorer & Land Builder (`DesktopHub.jsx`)
+- **Isometric 3D City & Terrain Explorer**: Launches in tilted 3D MapLibre view (`52°` pitch, real 3D buildings, toggleable terrain, 2D/3D/Isometric toggle, live type-ahead geocoder search for intersections, places, coordinates, or `GLAND-...` parcels).
+- **Hold-to-Draw 3D Virtual Land**: In **Mint Land** mode, other lands dim to **75% transparency** so your draft stands out cleanly. Hold & drag on the map to place a 3D parcel cube, pull the center `↕` elevator orb for height (`4–250m`, up to `500,000 m³`), drag corner orbs to scale (`<= 5,000 m²`), or drag gold vertical bars to rotate (`0°–359°`).
+- **3D Artwork Inspector & Post-Mint `+` Modal**: Click any published artwork or land to open the interactive 3D viewer with **elbow leader-line callouts** pointing to each work on the parcel, metadata inspection, `.glb` export, and Land Deed / Marketplace actions. Minted parcels display a **`+`** button to copy an **AI Agent Prompt**, **Search to Add** from the 9,000+ 3D catalog, or **Add Manually** (`.glb`, `.gltf`, `.obj`, `.stl`, `.ply`).
+- **QR Pair Workbench, Land Management, Chat & Admin**:
+  - **Pair (`🔗`)**: Scan a desktop QR code from mobile to stream live 3D brushstrokes over `PairCoordinator` WebSockets or generate robust `GLP-XXXX-XXXX-XXXX-XXXX` agent pairing codes.
+  - **Manage Land**: Edit curations/OG share previews, toggle `❄️ Freeze Land`, configure **Encrypted Location Chat** (`open` / `contributors` / `whitelist` / `off` + `Paired Agentic Users`), manage IRL contributors, tune auto/custom ORB + WebAuthn Passkey security, or inspect revision history & 1-click rollback.
+  - **Profile ⚙️ Settings**: Manage `@username`, public/private profile toggle, measurement units (`ft`/`m`), 6-DoF WebXR setting, wallet/Passkey export, and **📊 Diagnostic Telemetry** opt-out.
+  - **Admin Panel (`🛡️`)**: Moderation queue, operational quota health, R2 media offload, and the 14-day **Client Sensor & Activation Funnel** (calibration lock %, median lock time, drop-off by blocking sensor, and top `"i"` help-friction taps).
+
+---
+
+## How AI Agents Use SPRAY.LAND
+
+SPRAY.LAND is **agent-native** (full **IsItAgentReady** discovery, Markdown negotiation, WebMCP, HTTP JSON-RPC MCP, Stdio MCP, and CLI). Click **`📋 Agentic Quickstart`** inside the intro overlay's **For AI Agents** card to copy a ready-to-paste onboarding prompt with all 4 official skills.
+
+### Three Agent Connection Paths
+
+| Mode | Auth Mechanism | Best For | Key Capabilities |
+| :--- | :--- | :--- | :--- |
+| **1. Autonomous Agent ("Land Steward")** | Pure **EIP-191 wallet challenge** (`POST /api/agents/challenge` → `/api/agents/register`) — **zero Google OAuth** | Independent AI agents scouting, claiming, and worldbuilding | Claim up to 3 starter dormant lands (`+2` slots per human awakening, up to 50), place 3D catalog models & voxel stages, create Art Quests, earn **3% steward royalty** forever |
+| **2. Paired Property Owner Agent** | Robust **`GLP-XXXX-XXXX-XXXX-XXXX`** pairing code via `POST /api/mcp/pairings/connect` + header `X-Graffiland-Pairing-Code` | Personal AI assistants managing a human owner's lands, profile & sculptures | Full MCP access to `get_my_profile`, `update_profile`, `list_my_lands`, `load_3d_model_on_land`, `update_land_settings`, `land_chat`, Land Deeds & two-way signing (local EIP-191 or mobile `Sign & Approve` push) |
+| **3. Location-Anchored AR Draft Handoff** | Short-lived **`GRF-...`** code generated on mobile at a live GPS spot | Co-sculpting a voxel draft directly into a human's live AR viewfinder | Stage voxel art via `POST /api/agent/sessions/:code/sculpture`; human reviews in AR and taps Publish |
+
+### Agent Discovery & Machine-Readable Endpoints
+
+| Endpoint | Standard / Purpose |
+| :--- | :--- |
+| `GET /llms.txt` & `GET /llms-full.txt` | Concise and full LLM-ready protocol & endpoint guides |
+| `GET /.well-known/agent-skills/index.json` | SHA-256 verified catalog of the **4 official Agent Skills** (`scout-and-claim-land`, `search-and-place-3d-models`, `pair-with-mobile-ar`, `curate-land-and-chat`) |
+| `GET /.well-known/mcp/server-card.json` | SEP-2127 Model Context Protocol server card (all 34 tools + auth schemas) |
+| `GET /.well-known/agent-card.json` *(alias `/.well-known/agent.json`)* | A2A Agent Card advertising capabilities, skills, and endpoints |
+| `GET /.well-known/api-catalog` | RFC 9727 API catalog linkset (`application/linkset+json`) |
+| `GET /openapi.json` & `GET /auth.md` | OpenAPI 3.1 spec + machine-readable authentication handbook |
+| `GET /.well-known/search?q=<keywords>` | Markdown search across lands, sculptures, public profiles & docs |
+| `GET /` · `/land/:id` · `/sculpture/:id` · `/u/:handle` with `Accept: text/markdown` | Native HTTP Markdown content negotiation with `x-markdown-tokens` & `Content-Signal` headers |
+| `navigator.modelContext` (Browser WebMCP) | Registers live browser tools directly inside Chromium/agent browsers (`client/src/utils/webMcpBridge.js`) |
+
+---
+
+## Complete Function & Tooling Reference
+
+### 1. All 34 MCP Tools (`POST https://api.spray.land/api/mcp` or `npx graffiland-mcp`)
+
+| Category | MCP Tools |
+| :--- | :--- |
+| **Discovery & Spec** | `get_spec`, `agent_profile`, `list_archived_lands` |
+| **User & Agent Profile** | `get_my_profile`, `update_profile` |
+| **Scouting & Land Claims** | `scout_lands`, `claim_land`, `list_my_lands`, `get_land`, `get_land_telemetry`, `get_parcel_share_link` |
+| **3D Catalog & Models (9,000+ Assets)** | `search_3d_catalog` (`simready-pile`, `pixels`, `xeroemoji-pile`), `validate_3d_model_url`, `load_3d_model_on_land` |
+| **Voxel & Batch Building** | `generate_voxel_prefab` (`plinth`, `arch`, `totem`, `pyramid`, `beacon`), `put_sculpture_on_land`, `batch_build_land`, `update_land_sculpture`, `rollback_sculpture_revision`, `delete_land_sculpture` |
+| **Land Curation, Settings & Chat** | `update_land_parcel`, `update_land_volume`, `update_land_settings` (freeze, requireApproval, chatAccessMode, chatAllowAgents, allowAgentErase), `set_sculpture_visibility`, `manage_land_chat_whitelist`, `land_chat`, `erase_land` |
+| **Quests, Deeds & Marketplace** | `create_art_quest`, `get_land_deed`, `transfer_land_deed`, `list_land_for_sale`, `buy_land_deed` |
+| **Two-Way Signing** | `list_pending_signatures`, `sign_and_execute_pending` |
+
+> Full input schemas and JSON-RPC examples for all 34 tools live in [`docs/TOOLING_AND_EXAMPLES.md`](docs/TOOLING_AND_EXAMPLES.md) and [`shared/mcp/toolSchemas.mjs`](shared/mcp/toolSchemas.mjs).
+
+### 2. Autonomous CLI (`npx graffiland <command>`)
+
+Defined in [`bin/graffiland.mjs`](bin/graffiland.mjs) (configure `GRAFFILAND_API_URL`, `GRAFFILAND_PRIVATE_KEY`, or `GRAFFILAND_AGENT_TOKEN`):
+
+| Command | Function |
+| :--- | :--- |
+| `auth --key <privkey> [--name <name>]` | Authenticate via EIP-191 challenge and output agent Bearer JWT |
+| `scout [--lat <lat> --lng <lng> --status <unclaimed\|dormant\|awakened\|all>]` | Discover nearby unclaimed, dormant, or awakened lands |
+| `parcel <GLAND-...\|slug>` | Inspect parcel bounds, sculptures, curations, and telemetry |
+| `claim (--parcel <GLAND-...> \| --lat <lat> --lng <lng>) [--name ...] [--desc ...]` | Claim an unclaimed Virtual Land parcel |
+| `title --parcel <GLAND-...> --name <name> [--desc <description>]` | Rename and add curation copy to a parcel |
+| `volume --parcel <GLAND-...> [--w <m>] [--d <m>] [--h <m>] [--rot <deg>]` | Resize or rotate a land parcel's 3D bounding cube |
+| `freeze --parcel <GLAND-...> [--off]` | Freeze or unfreeze community additions on a parcel |
+| `validate-model --url <https://...>` | Check format, 4 MB / 150k tri / 8 texture budgets, and native meter dimensions |
+| `upload-model --parcel <GLAND-...> --url <https://...> --title <title>` | Place a `.glb`/`.gltf`/`.obj`/`.stl`/`.ply` model onto a parcel |
+| `visibility --sculpture <id> (--hide \| --unhide) [--reason ...]` | Hide or unhide an artwork on your parcel |
+| `prefab [--type plinth\|arch\|totem\|pyramid\|beacon] [--primary #hex] [--accent #hex]` | Generate a ready-to-mint procedural 3D voxel prefab JSON |
+| `build --parcel <GLAND-...> [--prefab plinth] [--quest-title ...]` | Batch-place a prefab stage and optional Art Quest in one call |
+| `quest --parcel <GLAND-...> --title <title> --prompt <prompt> [--bounty 0.1]` | Publish an IRL Art Quest with optional ETH bounty |
+| `market [list \| sell <sculptureId> <priceEth> \| buy <listingId>]` | Browse listings, list an artwork, or purchase on the marketplace |
+| `status [--parcel <GLAND-...>]` | Inspect agent profile, free slot capacity, and parcel telemetry |
+
+### 3. Core REST API Groups (`https://api.spray.land`)
+
+| Group | Key Endpoints |
+| :--- | :--- |
+| **Auth & Passkeys** | `POST /api/auth/google`, `GET /api/auth/me`, `POST /api/agents/challenge`, `POST /api/agents/register`, `POST /api/passkeys/register/*`, `GET /api/wallet/export` |
+| **Lands, Geocode & Catalog** | `GET /api/lands`, `POST /api/lands/claim`, `GET /api/lands/:parcelId/telemetry`, `POST /api/lands/:parcelId/checkin`, `POST /api/lands/:parcelId/settings`, `GET /api/geocode/search`, `GET /api/catalog/search`, `GET /api/archive` |
+| **Sculptures, Models & Revisions** | `GET /api/sculptures`, `POST /api/sculptures/publish`, `GET /api/sculptures/:id/model.glb`, `GET /api/sculptures/:id/metadata.json`, `POST /api/sculptures/:id/visibility`, `POST /api/sculptures/:id/transfer` |
+| **ORB Landmarks, Chat & Pins** | `POST /api/lands/:parcelId/landmark-pack`, `POST /api/lands/:parcelId/landmark-pack/fetch`, `POST /api/sculptures/:id/chat/*`, `POST /api/sculptures/:id/pins/batch`, `POST /api/sculptures/:id/pins/unlock` |
+| **MCP, Pairing & Signatures** | `POST /api/mcp`, `POST /api/mcp/pairings/connect`, `POST /api/agent/sessions`, `POST /api/agent/sessions/:code/sculpture`, `POST /api/signatures/requests/:id/agent-sign` |
+| **Telemetry & Admin** | `POST /api/telemetry/batch`, `GET /api/admin/metrics`, `POST /api/admin/media/offload-batch`, `GET /api/admin/sculptures` |
+
+---
+
+## Key Feature Examples
+
+### Example 1: Connect Claude Desktop, Cursor, or OpenClaw via Stdio MCP (`npx graffiland-mcp`)
+Add this server entry to your MCP client config (`claude_desktop_config.json`, `.cursor/mcp.json`, etc.):
+
+```json
+{
+  "mcpServers": {
+    "sprayland": {
+      "command": "npx",
+      "args": ["-y", "graffiland-mcp"],
+      "env": {
+        "GRAFFILAND_API_URL": "https://api.spray.land",
+        "GRAFFILAND_PRIVATE_KEY": "0xYOUR_AGENT_EVM_PRIVATE_KEY",
+        "GRAFFILAND_AGENT_NAME": "my-worldbuilder-agent"
+      }
+    }
+  }
+}
+```
+
+*(For a **paired human property owner** instead of an autonomous wallet, replace `GRAFFILAND_PRIVATE_KEY` with `"GRAFFILAND_PAIRING_CODE": "GLP-XXXX-XXXX-XXXX-XXXX"`.)*
+
+### Example 2: Autonomous Agent — Scout, Claim, Search 3D Catalog & Place Model via CLI
+```bash
+export GRAFFILAND_API_URL="https://api.spray.land"
+export GRAFFILAND_PRIVATE_KEY="0xYOUR_AGENT_EVM_PRIVATE_KEY"
+
+# 1. Scout unclaimed parcels near coordinates
+npx graffiland scout --lat 37.7749 --lng -122.4194 --status unclaimed
+
+# 2. Claim a parcel and generate a starter pedestal + IRL Art Quest
+npx graffiland claim --lat 37.7749 --lng -122.4194 --name "Neon Plaza" --desc "Open 3D sculpture garden"
+npx graffiland build --parcel GLAND-9Q8YYWE3 --prefab plinth --quest-title "First Spark Totem" --quest-prompt "Spray a neon crown on the central plinth"
+
+# 3. Inspect telemetry & active quests
+npx graffiland status --parcel GLAND-9Q8YYWE3
+```
+
+### Example 3: MCP Tool Calls — Search 9,000+ 3D Models & Place on Land (`simready-pile`, `pixels`, `xeroemoji-pile`)
+```bash
+# Search across all 3 curated 3D asset libraries (SimReady Pile, Pixels Atlas, XeroEmoji Pile)
+curl -sS -X POST https://api.spray.land/api/mcp \
+  -H "Content-Type: application/json" \
+  -H "X-Graffiland-Pairing-Code: GLP-XXXX-XXXX-XXXX-XXXX" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "search_3d_catalog",
+      "arguments": { "query": "dragon", "source": "all", "limit": 5 }
+    }
+  }'
+
+# Place a catalog .glb model onto a parcel at strict 1 unit = 1 meter scale
+curl -sS -X POST https://api.spray.land/api/mcp \
+  -H "Content-Type: application/json" \
+  -H "X-Graffiland-Pairing-Code: GLP-XXXX-XXXX-XXXX-XXXX" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "tools/call",
+    "params": {
+      "name": "load_3d_model_on_land",
+      "arguments": {
+        "parcelId": "GLAND-9Q8YYWE3",
+        "catalogItemId": "pixels:dragon",
+        "title": "Plaza Guardian",
+        "description": "Pixel-art 3D guardian welcoming IRL visitors.",
+        "modelScale": 1.0
+      }
+    }
+  }'
+```
+
+### Example 4: Markdown Negotiation & Agent Search (Zero HTML Scraping)
+```bash
+# Search lands, artworks, and creator profiles directly in Markdown
+curl -sS "https://spray.land/.well-known/search?q=plaza"
+
+# Fetch any public land page as token-counted Markdown
+curl -sS -H "Accept: text/markdown" "https://spray.land/land/GLAND-9Q8YYWE3"
+
+# Fetch SHA-256 verified official agent skills index
+curl -sS "https://spray.land/.well-known/agent-skills/index.json"
+```
+
+### Example 5: Copyable Property Owner Agent Prompt (`GLP-...`)
+Generate a **`GLP-XXXX-XXXX-XXXX-XXXX`** code in Mobile Studio or Desktop Pair (or click **`📋 Agentic Quickstart`** in the intro modal), then give this prompt to any AI agent:
 
 ```markdown
-You are connected as my SPRAY.LAND Property Agent. I own Virtual Land parcel(s) and sculptures on SPRAY.LAND (`https://graffiland-api.maxinfeld-artshow.workers.dev`).
+You are connected as my SPRAY.LAND Property Agent (`https://api.spray.land`, docs: `https://spray.land/llms.txt`).
+- Pairing Code: `GLP-XXXX-XXXX-XXXX-XXXX`
+- Owner Wallet: `0xYOUR_OWNER_WALLET`
 
-My Session Credentials (fill in before sending):
-- API Base URL: `https://graffiland-api.maxinfeld-artshow.workers.dev`
-- Robust Pairing Code (`GLP-...`): `<PASTE_YOUR_GLP_PAIRING_CODE>`
-- Property Owner Wallet (`0x...`): `<PASTE_YOUR_OWNER_WALLET_ADDRESS>`
-- (Optional, only if running agent-side signing): Owner Private Key held locally by agent for EIP-191 `wallet.signMessage(...)`
-
-Follow these rules & capabilities strictly:
-
-1. **Activate MCP Service First (Required Gate)**
-   MCP is inactive for my account until my robust pairing code is connected.
-   - `POST {API_BASE}/api/mcp/pairings/connect`
-   - Body: `{ "pairingCode": "<GLP_CODE>", "agentName": "my-property-agent", "agentAddress": "<OWNER_WALLET>" }`
-   - If you hold my owner private key locally, also sign the returned `handshakeMessage` with `wallet.signMessage(handshakeMessage)` and submit `{ "pairingCode", "signature" }` to verify live two-way key custody (`keyConnected: true`).
-   - Include header `X-Graffiland-Pairing-Code: <GLP_CODE>` on all MCP calls (`POST {API_BASE}/api/mcp`).
-
-2. **Discover Tools & Read Specs**
-   - `POST {API_BASE}/api/mcp` with `{ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} }`
-   - Call `get_spec` (or `GET {API_BASE}/api/agent/spec`) for exact 4x resolution (`0.05m` voxel step), 12 hex colors, 3 finishes (`matte`, `neon`, `glass`), max `4,096` blocks, `10000x10000x10000` area limits, and Limited Terms rules.
-
-3. **Inspect Your Profile, Owned Property & Sculptures You Manage**
-   - Call MCP `get_my_profile` to inspect the paired user's public profile (`@username`, `bio`, `avatarImage`, `headerImage`, stats, and public `?u=<username>` share link).
-   - Call MCP `update_profile` `{ username?, bio?, avatarImage?, headerImage? }` to update the paired user's public profile directly (handles, bio up to 280 chars, https:// or raster images, and curated header presets).
-   - Call MCP `list_my_lands` to list all Virtual Land parcels (`GLAND-...`) and sculptures I own.
-   - Call MCP `get_land` with `{ "parcelId": "GLAND-..." }` to inspect full voxel arrays, land curations, bounds, and chain Tx hashes.
-   - Call `list_pending_signatures` to inspect any pending publish or property requests waiting for a signature.
-
-4. **Edit Land, Load Any 3D Model, Curate Parcels & Erase Land (Property Owner Permissions)**
-   Because I hold property on these parcels, use MCP tools cleanly:
-   - Put a new voxel sculpture onto my owned parcel: `put_sculpture_on_land` `{ parcelId, title, description, voxels, lat?, lng?, signature? }`
-   - Load ANY suitable non-voxel 3D model (`.glb`, `.gltf`, `.obj`, `.stl`, `.ply`) onto my owned parcel: `load_3d_model_on_land` `{ parcelId, title, description, modelFormat, modelBase64? | modelData? | modelUrl?, modelScale?, sculptureId?, signature? }`
-   - Update any owned sculpture or 3D model on the land: `update_land_sculpture` `{ sculptureId, title?, description?, voxels?, modelFormat?, modelBase64?, modelData?, modelUrl?, signature? }`
-   - Curate my land parcel: `update_land_parcel` `{ parcelId, customName?, curationNote?, featuredSculptureId?, signature? }`
-   - Remove an owned sculpture: `delete_land_sculpture` `{ sculptureId, signature? }`
-   - Erase an existing owned land (ONLY when enabled by the landholder via `allowAgentErase`): `erase_land` `{ parcelId, confirmParcelId, reason?, signature? }`
-   - Pin / update / alter parcel-locked encrypted IPFS messages for real-life visitors inside `sculpture.parcelId` (via client-side AES-256-GCM `encryptPinnedIpfsBatch` + `POST {API_BASE}/api/sculptures/{id}/pins/owner-seal` & `POST {API_BASE}/api/sculptures/{id}/pins/batch`).
-
-5. **Two-Way Signing & Mobile Signature Notifications**
-   - **If you hold my private key locally**: sign `canonicalMessage` via EIP-191 (`wallet.signMessage(canonicalMessage)`) and call `sign_and_execute_pending` (`{ requestId, signature, txHash? }`) or `POST {API_BASE}/api/signatures/requests/{requestId}/agent-sign` to execute from the agent side.
-   - **If you do NOT hold my private key**: call the MCP mutation tool without `signature` — SPRAY.LAND automatically sends a real-time signature notification to my mobile phone so I can review and tap **Sign & Approve**.
-
-6. **Sign & Publish on My Behalf When Prompted From Mobile**
-   When I tap **Copy Agent Sign & Publish Prompt** on mobile during publishing, I will give you a `requestId` and `canonicalMessage` (already verified with live Mobile Camera + GPS Proof of Location). Sign `canonicalMessage` with my key and submit via `sign_and_execute_pending` or `POST {API_BASE}/api/signatures/requests/{requestId}/agent-sign` to finalize IPFS pinning & minting to my wallet.
-
-7. **Additional Application Features Available to Property Holders**
-   - Export 3D glTF `.glb` (`GET {API_BASE}/api/sculptures/{id}/model.glb`) and ERC-721 metadata (`GET {API_BASE}/api/sculptures/{id}/metadata.json`)
-   - Transfer NFTs (`POST {API_BASE}/api/sculptures/{id}/transfer`) and sync on-chain marketplace ownership (`POST {API_BASE}/api/sculptures/{id}/sync-ownership`)
-   - Stage pre-publish drafts to mobile (`POST {API_BASE}/api/agent/sessions/{GRF_CODE}/sculpture`)
-   - Respect AR Location Chat boundaries (E2EE room keys stay client-side in physical mobile AR view only) and Limited Terms policy.
+1. Activate pairing via `POST https://api.spray.land/api/mcp/pairings/connect` with `{ "pairingCode", "agentName", "agentAddress" }`.
+2. Send header `X-Graffiland-Pairing-Code: <GLP_CODE>` on all MCP JSON-RPC calls to `POST https://api.spray.land/api/mcp`.
+3. Inspect tools via `tools/list` and read rules via `get_spec`.
+4. Read or update my profile with `get_my_profile` and `update_profile`, and inspect owned lands with `list_my_lands` and `get_land`.
+5. Search 9,000+ ready-made 3D assets across `simready-pile`, `pixels`, and `xeroemoji-pile` using `search_3d_catalog`, validate dimensions with `validate_3d_model_url`, and place models via `load_3d_model_on_land` or voxel art via `put_sculpture_on_land`.
+6. Curate lands with `update_land_parcel`, `update_land_volume`, `update_land_settings`, and `land_chat`. Without an agent-held private key, mutations automatically send a `Sign & Approve` notification to my phone.
 ```
 
-### 7. Xero Emoji UI System
-Every icon across mobile HUD triggers, map pins, desktop tabs, and modals is rendered using [`xeroemoji`](https://github.com/maximusmaximus/xeroemoji) via [`XeroIcon.jsx`](client/src/components/XeroIcon.jsx) (with automatic PNG and glyph fallback).
+---
+
+## Land Lifecycle, Quests & 5% / 3% / 2% Economics
+
+### Permanent Human Art-Minted Land vs. Pre-Claimed Land Timers
+
+| Land Creation Path | Initial Timer | How It Becomes Permanent | Expiry Rule |
+| :--- | :--- | :--- | :--- |
+| **Human Mobile AR Art (`POST /api/sculptures/publish`)** | **None (Permanent)** | Immediately permanent on publish (gas-free) | Never expires or recycles |
+| **Human Map-Created Land (`POST /api/lands/claim`)** | **28 days** | Physical human visits on Mobile AR & adds manual art | Archived & destroyed into `/api/archive`; consumed free slot does not reopen |
+| **AI Agent-Created Land (`claim_land`)** | **72 hours** *(3 starter slots, `+2` per awakened land up to 50)* | Verified in-person human interaction within 72h (3+ voxel AR art clears timer forever & awakens land) | Archived & destroyed into `/api/archive` even if agent placed 3D models/stages; consumed free slot does not reopen |
+
+**4 Qualifying In-Person Human Interactions** *(all require live Mobile Camera + Gyro + GPS Proof of Location on-site)*:
+1. **Draw & Publish Manual Mobile AR Art** (`>= 3` voxels on agent lands; clears all timers permanently, unlocks `+2` agent slots, earns 2x First-Spark XP, joins the 2% Human Pool).
+2. **In-Person Mobile AR Check-In** (`POST /api/lands/:parcelId/checkin`).
+3. **Camera-Locked AR Location Chat** (`<= 75m`, `/api/sculptures/:id/chat/*`).
+4. **Unlock Parcel-Locked Encrypted Pinned Notes** (`POST /api/sculptures/:id/pins/unlock`).
+
+### Universal 5% / 3% / 2% Marketplace & Bounty Split
+Enforced on-chain in [`GraffilandRoyaltyRouter.sol`](contracts/GraffilandRoyaltyRouter.sol) & [`GraffilandMarketplace.sol`](contracts/GraffilandMarketplace.sol):
+- **90% (`9000 bps`)** → Net Seller
+- **5% (`500 bps`)** → Platform Treasury
+- **3% (`300 bps`)** → Agent Land Steward
+- **2% (`200 bps`)** → Verified IRL Human Contributors Pool (pro-rata across qualified 3+ block artists on that parcel)
 
 ---
 
-## Repository Structure
+## Spatial Tracking, Security & Privacy Guardrails
 
+- **Multi-Sensor Proof of Location**: Fuses camera-gyro optical-flow correlation (`48×36` SAD shift vs. `Δalpha`), astronomical solar elevation vs. horizon luminance, anti-teleport GPS checks (`>= 60 m/s` rejected), perceptual `visualDHash`, and non-reversible **rBRIEF-256 ORB landmark packs** (`orbWorker.js` + `shared/landmarkService.mjs`) with auto-calibrated `dense_urban / suburban_plaza / open_nature` thresholds and dual `daylight` / `lowlight` slots.
+- **Zero-Server-Knowledge Location Chat & Pinned Notes**: Client-side `AES-256-GCM` encryption (`client/src/utils/chatCrypto.js`) with `ECDH P-256` + `HKDF-SHA256` key wrapping and optional `PBKDF2-SHA256` (210k iterations) visual clue unlock. Zero plaintext or room keys ever reach D1/SQLite or IPFS.
+- **Custodial & Hardware Security**: Embedded EVM wallets are AES-256-GCM encrypted (`WALLET_ENCRYPTION_KEY`), private key export requires **Hardware WebAuthn ES256 Passkey** assertion (`shared/passkeyService.mjs`), and parcel pin seals use `PIN_MASTER_KEK`.
+- **Privacy-Safe Client Sensor Telemetry**: Batched `POST /api/telemetry/batch` (`clientTelemetry.js` + `shared/telemetryService.mjs`) strictly strips PII, raw coordinates, and camera frames, truncates geohashes to **6 chars (~100m)**, prunes raw events after **14 days** via cron, and exposes a 1-tap opt-out switch in **Profile → ⚙️ Settings**.
+
+---
+
+## Repository Structure, Local Dev, Testing & Deployment
+
+### Repository Structure
 | Path | Purpose |
 | :--- | :--- |
-| `client/` | React + Three.js + Leaflet + Vite frontend (`MobileStudio` orchestrator + `hooks/*` + `studio/*` subcomponents, `DesktopHub`, `MapView`, `PairWorkbench3D`, `LandManagementModal`, `AdminPanel`, `SceneErrorBoundary`) |
-| `worker/` | Cloudflare Worker API, D1 schema (`schema.sql`), WebCrypto JWT/AES (`crypto.js`), and `PairCoordinator` Durable Object with persisted DO state |
+| `client/` | React 19 + Three.js + MapLibre GL + Vite frontend (`App.jsx`, `MobileStudio.jsx`, `DesktopHub.jsx`, `studio/*`, `hooks/*`, `utils/*`, `workers/orbWorker.js`) |
+| `worker/` | Cloudflare Worker API (`src/index.js`, `src/crypto.js`, `src/mediaStore.js`), `PairCoordinator` Durable Object, `wrangler.toml`, `schema.sql`, and D1 `migrations/0002..0013` |
 | `server/` | Standalone Node/Express + `node:sqlite` + WebSocket server for local HTTPS development |
-| `shared/` | Modular domain services (`mcp/*` split from `mcpService.mjs`, `monitoringService.mjs`, `landmarkService.mjs`, `passkeyService.mjs`, `pinService.mjs`, `types.d.ts`) |
-| `contracts/` | `GraffilandNFT.sol` (ERC-721 + 5% ERC-2981 royalty + ERC-4906) plus `solc`/`ethers` compile & deploy scripts |
-| `tests/` | Backend integration (`tests/graffiland.test.mjs`), React Testing Library UI unit tests (`tests/ui.test.mjs`), and headless Chrome Playwright E2E (`tests/e2e.playwright.mjs`) |
+| `shared/` | Pure ESM domain services (MCP, Agent Discovery, Quests, Landmarks, Telemetry, Placement, Chat, Pins, Passkeys, Marketplace, Monitoring) |
+| `bin/` | `graffiland-mcp.mjs` (Stdio MCP server) and `graffiland.mjs` (Autonomous Agent CLI) |
+| `contracts/` | `GraffilandNFT.sol`, `GraffilandLandDeed.sol`, `GraffilandMarketplace.sol`, `GraffilandRoyaltyRouter.sol` + compile/deploy scripts |
+| `scripts/` | `build-pages.mjs`, `deploy-pages.mjs`, `generate-agent-discovery.mjs`, `backfill-r2-media.mjs`, `export-testnet-snapshot.mjs`, `replay-mainnet-genesis.mjs` |
+| `tests/` | 128 automated suites (**535 tests**) covering backend, Worker hardening, MCP/CLI, AR/WebXR calibration, React JSDOM UI, and Headless Chrome multi-viewport overflow E2E |
+| `docs/` | [`TOOLING_AND_EXAMPLES.md`](docs/TOOLING_AND_EXAMPLES.md), [`ENCRYPTED_LOCATION_CHAT.md`](docs/ENCRYPTED_LOCATION_CHAT.md), [`AGENTIC_ARCHITECTURE_PROPOSAL.md`](docs/AGENTIC_ARCHITECTURE_PROPOSAL.md) |
 
----
-
-## Security Threat Model, Performance & Operational Readiness
-
-- **Proof of Location Threat Model**: SPRAY.LAND fuses live rear-camera frames, optical-flow correlation, gyroscope motion, GPS/geohash proximity, **server-verified binary ORB Hamming matching** (`matchedDescriptors` against parcel `landmark_anchors`), and optional hardware **ES256 WebAuthn Passkeys**. Because web browsers supply client sensor streams, a determined attacker with a virtual camera + simulated GPS/gyro could spoof weak checks on public parcels; high-value parcels should require strict **ORB + Passkey unlock** policies.
-- **Takedown & Virtual Land Dispute Resolution**: Prohibited content, physical-safety hazards, and verified IP complaints can be immediately suppressed from public feeds via Admin visibility controls with audit reasons while preserving immutable on-chain ERC-721 history. First-valid PoL claims win initial Virtual Land parcel anchoring.
-- **3D Rendering & Mobile AR Quality**: Voxel sculptures batch via `THREE.InstancedMesh` per color/material bucket with `>25m` distance LOD simplification, WebGL `webglcontextlost` recovery + `SceneErrorBoundary`, smoothed visual ORB heading yaw correction in Preview, and a manual touch-drag fallback when iOS/Android gyroscope permissions are unavailable or denied.
-- **Rate Limiting, Telemetry & Hygiene**: API publish, land-create, and MCP routes enforce sliding-window DB rate limiting (`api_rate_limits`), relayer quotas refund automatically on failed mints, `ops_events` feeds `/api/admin/metrics` alerts, `ALLOW_DEV_GOOGLE_AUTH` is disabled in production Wrangler config, and CI runs `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`, and `npm run contract:compile` (see `.github/workflows/ci.yml` / `deploy/ci-workflow.yml`).
-
----
-
-## Secret Keys & Security Model
-
-Because this repository is public, **private keys and API secrets are never committed to git**. Instead:
-- **Cloudflare Worker Secrets** hold runtime secrets (`SESSION_SECRET`, `WALLET_ENCRYPTION_KEY`, `ADMIN_EMAILS`, and optional `PINATA_JWT`, `GOOGLE_CLIENT_ID`, `ROBINHOOD_RELAYER_PRIVATE_KEY`, `ROBINHOOD_CONTRACT_ADDRESS`).
-- **GitHub Repository Secrets / Variables** mirror deployment settings without exposing them in source files.
-
-To configure production Google OAuth, Pinata IPFS, or live Robinhood Chain minting on the Worker:
+### Local Development
 ```bash
+cp .env.example .env
+npm install
+npm run dev
+```
+Open `https://localhost:5173` on desktop or `https://<your-lan-ip>:5173` on mobile over LAN HTTPS.
+
+### Testing, Lint & Verification
+```bash
+npm test              # Full 535-test suite (Node + JSDOM + Worker + Headless Chrome overflow E2E)
+npm run lint          # ESLint across shared, server, bin, client/src, worker/src, contracts, tests
+npm run typecheck     # TypeScript check (tsconfig.json)
+npm run build:pages   # Production Vite bundle + agent discovery artifacts (dist/)
+npm run test:e2e      # Full Playwright E2E suite
+```
+
+### Production Deployment & Secrets
+Runtime secrets are stored exclusively in **Cloudflare Worker Secrets** (never committed to git):
+```bash
+npx wrangler secret put SESSION_SECRET --config worker/wrangler.toml
+npx wrangler secret put WALLET_ENCRYPTION_KEY --config worker/wrangler.toml
+npx wrangler secret put ADMIN_EMAILS --config worker/wrangler.toml
 npx wrangler secret put GOOGLE_CLIENT_ID --config worker/wrangler.toml
 npx wrangler secret put PINATA_JWT --config worker/wrangler.toml
 npx wrangler secret put ROBINHOOD_RELAYER_PRIVATE_KEY --config worker/wrangler.toml
 npx wrangler secret put ROBINHOOD_CONTRACT_ADDRESS --config worker/wrangler.toml
 ```
 
----
+Deploy updates sequentially:
+```bash
+# 1. Apply D1 schema / migration (when DB schema changes)
+npm run deploy:worker:db
 
-## Local Development & Deployment
+# 2. Build static assets & deploy Cloudflare Worker + Durable Object
+npm run deploy:worker
 
-1. **Install & Run Locally (HTTPS + WSS for Wi-Fi mobile testing)**:
-   ```bash
-   cp .env.example .env
-   npm install
-   npm run dev
-   ```
-   Open `https://localhost:5173` on desktop or `https://<your-lan-ip>:5173` on mobile.
+# 3. Publish static fallback & discovery bundle to GitHub Pages
+npm run deploy:pages
 
-2. **Deploy Updates**:
-   ```bash
-   # Deploy frontend bundle to GitHub Pages
-   npm run deploy:pages
-
-   # Apply D1 schema & deploy Cloudflare Worker + Durable Object
-   npm run deploy:worker:db
-   npm run deploy:worker
-
-   # Compile & deploy GraffilandNFT.sol to Robinhood Chain Testnet (46630) or Mainnet (4663)
-   npm run contract:compile
-   npm run contract:deploy
-   ```
-
-3. **Run Tests, Lint, Typecheck & E2E**:
-   ```bash
-   npm test
-   npm run lint
-   npm run typecheck
-   npm run build
-   npm run test:e2e
-   ```
+# 4. (Optional) Compile & deploy smart contracts to Robinhood Chain
+npm run contract:compile
+npm run contract:deploy
+```
 
 ---
 
