@@ -132,5 +132,12 @@ describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guar
     const total =
       srcs.kenney.count + srcs.quaternius.count + srcs.nasa.count + srcs.khronos.count;
     assert.ok(total >= 6000, `Expected >= 6,000 pinned CC0/PD GLBs, got ${total}`);
+
+    // Verify sync-catalog-manifest.mjs skips timestamp-only rewrites when sources are unchanged
+    const syncSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'sync-catalog-manifest.mjs'), 'utf8');
+    assert.ok(
+      syncSrc.includes('JSON.stringify(existing.sources) === JSON.stringify(nextSources)'),
+      'sync-catalog-manifest.mjs must skip rewriting shared/catalogManifest.mjs on timestamp-only runs'
+    );
   });
 });
