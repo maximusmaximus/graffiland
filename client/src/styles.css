@@ -1135,24 +1135,49 @@ body.webxr-ar-active::backdrop,
   white-space: nowrap;
 }
 
+.draw-done-center-dock {
+  position: absolute;
+  left: 50%;
+  bottom: calc(max(14px, calc(env(safe-area-inset-bottom) + 8px)) + 162px);
+  transform: translateX(-50%);
+  z-index: 27;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.draw-done-center-dock.hide-on-dock-mobile {
+  display: none;
+}
+
 .key-done-publish-btn {
   appearance: none;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 10px 3px 6px;
+  justify-content: center;
+  gap: 9px;
+  min-height: 46px;
+  min-width: 122px;
+  padding: 9px 22px 9px 15px;
   border-radius: 999px;
-  border: 1.5px solid rgba(0, 245, 212, 0.82);
-  background: linear-gradient(135deg, rgba(0, 245, 212, 0.28), rgba(0, 187, 249, 0.22));
-  color: #e6fffa;
-  font-size: 11.5px;
+  border: 2px solid rgba(0, 245, 212, 0.9);
+  background: linear-gradient(135deg, rgba(6, 28, 38, 0.92), rgba(0, 175, 196, 0.42));
+  color: #f0fdfa;
+  font-size: 15.5px;
   font-weight: 800;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
   white-space: nowrap;
   cursor: pointer;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 4px 16px rgba(0, 245, 212, 0.24);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52), 0 0 22px rgba(0, 245, 212, 0.34);
   transition: transform 0.14s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.key-done-publish-btn:hover {
+  background: linear-gradient(135deg, rgba(8, 38, 48, 0.96), rgba(0, 200, 215, 0.52));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56), 0 0 26px rgba(0, 245, 212, 0.45);
 }
 
 .key-done-publish-btn:active {
@@ -1163,15 +1188,101 @@ body.webxr-ar-active::backdrop,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 4px;
-  background: #00f5d4;
-  color: #04101a;
-  font-size: 11px;
-  font-weight: 900;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(0, 245, 212, 0.18);
   line-height: 1;
   flex-shrink: 0;
+}
+
+html.webxr-ar-active.mobile-portrait-locked,
+body.webxr-ar-active.mobile-portrait-locked,
+html.webxr-ar-active.mobile-portrait-locked #root,
+#root:xr-overlay {
+  height: 100% !important;
+  max-height: none !important;
+}
+
+/* Seal the Publish modal solidly edge-to-edge above the mobile keyboard, even inside
+   WebXR immersive-ar DOM overlay where html/#root normally stay transparent for passthrough. */
+html.publish-modal-open,
+body.publish-modal-open,
+html.publish-modal-open #root,
+html.webxr-ar-active.publish-modal-open,
+body.webxr-ar-active.publish-modal-open,
+html.webxr-ar-active.publish-modal-open #root,
+html.webxr-ar-active.publish-modal-open #root:xr-overlay {
+  background: #070b16 !important;
+  height: 100% !important;
+  max-height: none !important;
+}
+
+.modal-backdrop.publish-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  height: 100%;
+  background: rgba(7, 11, 22, 0.96);
+  backdrop-filter: none;
+  overscroll-behavior: contain;
+  touch-action: manipulation;
+  user-select: text;
+  z-index: 2200;
+}
+
+.modal-backdrop.publish-modal-backdrop .publish-modal-card {
+  max-height: 100%;
+  box-sizing: border-box;
+  -webkit-overflow-scrolling: touch;
+}
+
+.modal-backdrop.publish-modal-backdrop.is-keyboard-open,
+.modal-backdrop.publish-modal-backdrop.is-compact-viewport {
+  padding: 0;
+  align-items: stretch;
+  justify-content: stretch;
+  background: #070b16;
+}
+
+.modal-backdrop.publish-modal-backdrop.is-keyboard-open .publish-modal-card,
+.modal-backdrop.publish-modal-backdrop.is-compact-viewport .publish-modal-card {
+  max-width: none;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  padding: calc(max(10px, env(safe-area-inset-top)) + 2px) 14px calc(14px + env(safe-area-inset-bottom));
+}
+
+.modal-backdrop.publish-modal-backdrop.is-keyboard-open .publish-art-preview-stage {
+  height: 102px;
+  padding: 8px;
+}
+
+.modal-backdrop.publish-modal-backdrop.is-keyboard-open .publish-art-preview-svg {
+  max-height: 86px;
+}
+
+@media (max-width: 640px) {
+  .modal-backdrop.publish-modal-backdrop {
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+    background: #070b16;
+  }
+
+  .modal-backdrop.publish-modal-backdrop .publish-modal-card {
+    max-width: none;
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+    padding: calc(max(12px, env(safe-area-inset-top)) + 2px) 14px calc(18px + env(safe-area-inset-bottom));
+  }
 }
 
 .publish-modal-header {
