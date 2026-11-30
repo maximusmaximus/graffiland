@@ -202,7 +202,7 @@ describe('Mobile 3D Model Preview, Multi-Axis 2-Finger Rotate/Position, Scene Fa
           id: 'kenney:compat_mesh',
           customModel: {
             format: 'glb',
-            modelUrl: 'https://cdn.jsdelivr.net/gh/shorepine/kenney@main/3d/furniture/chair.glb'
+            modelUrl: 'https://cdn.jsdelivr.net/gh/maximusmaximus/kenney@main/3d/furniture/chair.glb'
           }
         },
         { applyCustomScale: false }

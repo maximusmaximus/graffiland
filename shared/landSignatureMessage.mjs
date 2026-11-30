@@ -544,7 +544,7 @@ export function buildLandAdd3DItemAgentPrompt({
     '',
     '## Step 1.5 — Search Ready-Made 3D Models First (Optional Shortcut)',
     'Before building a 3D model from scratch, call `search_3d_catalog` (or `GET ' +
-      `${base}/api/catalog/search?q=cactus\`) to search 13,000+ ready-to-place CC0 & open 3D \`.glb\` props from Kenney (\`shorepine/kenney\`), Quaternius (\`trebeljahr/quaternius-showcase\`), NASA 3D (\`nasa/NASA-3D-Resources\`), Khronos PBR (\`KhronosGroup/glTF-Sample-Assets\`), Pixels Atlas (\`maximusmaximus/pixels\`), and 3D XeroEmojis (\`maximusmaximus/xeroemoji-pile\`). Pass any returned \`catalogItemId\` (e.g. \`"kenney:blaster/blaster-a"\`, \`"quaternius:animals_pack/Alpaca"\`, \`"pixels:bonsai_tree"\`, \`"xeroemoji:1f525"\`) or \`modelUrl\` directly into \`load_3d_model_on_land\`.`,
+      `${base}/api/catalog/search?q=cactus\`) to search 13,000+ ready-to-place CC0 & open 3D \`.glb\` props from Kenney (\`maximusmaximus/kenney\`), Quaternius (\`maximusmaximus/quaternius-showcase\`), NASA 3D (\`nasa/NASA-3D-Resources\`), Khronos PBR (\`KhronosGroup/glTF-Sample-Assets\`), Pixels Atlas (\`maximusmaximus/pixels\`), and 3D XeroEmojis (\`maximusmaximus/xeroemoji-pile\`). Pass any returned \`catalogItemId\` (e.g. \`"kenney:blaster/blaster-a"\`, \`"quaternius:animals_pack/Alpaca"\`, \`"pixels:bonsai_tree"\`, \`"xeroemoji:1f525"\`) or \`modelUrl\` directly into \`load_3d_model_on_land\`.`,
     '',
     '## Step 2 — Place the New 3D Item on This Land',
     '```json',

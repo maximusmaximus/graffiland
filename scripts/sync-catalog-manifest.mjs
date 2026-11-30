@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Syncs the pinned CC0 / Public-Domain 3D GLB catalog manifest (`shared/catalogManifest.mjs`)
- * from verified upstream public GitHub repositories:
- *   - shorepine/kenney (CC0 1.0)
- *   - trebeljahr/quaternius-showcase (CC0 1.0)
+ * from verified public GitHub repositories & owned mirrors:
+ *   - maximusmaximus/kenney (CC0 1.0 mirror of Kenney 3D)
+ *   - maximusmaximus/quaternius-showcase (CC0 1.0 mirror of Quaternius)
  *   - nasa/NASA-3D-Resources (US Public Domain)
  *   - KhronosGroup/glTF-Sample-Assets (CC0 / CC-BY / Apache-2.0)
  *
@@ -105,7 +105,7 @@ function packCompactSource({ repo, branch, commit, license, basePrefix, rawEntri
 }
 
 async function syncKenney() {
-  const repo = 'shorepine/kenney';
+  const repo = 'maximusmaximus/kenney';
   const branch = 'main';
   const basePrefix = '3d/';
   const { commit, tree } = await fetchRepoTree(repo, branch);
@@ -133,7 +133,7 @@ async function syncKenney() {
 }
 
 async function syncQuaternius() {
-  const repo = 'trebeljahr/quaternius-showcase';
+  const repo = 'maximusmaximus/quaternius-showcase';
   const branch = 'main';
   const basePrefix = 'public/glb/';
   const { commit, tree } = await fetchRepoTree(repo, branch);

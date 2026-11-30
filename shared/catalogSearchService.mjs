@@ -14,23 +14,23 @@ export const CATALOG_SOURCES = Object.freeze({
     id: 'kenney',
     name: 'Kenney 3D (CC0)',
     shortName: 'Kenney',
-    repo: MANIFEST_SOURCES.kenney?.repo || 'shorepine/kenney',
-    repoUrl: `https://github.com/${MANIFEST_SOURCES.kenney?.repo || 'shorepine/kenney'}`,
+    repo: MANIFEST_SOURCES.kenney?.repo || 'maximusmaximus/kenney',
+    repoUrl: `https://github.com/${MANIFEST_SOURCES.kenney?.repo || 'maximusmaximus/kenney'}`,
     license: MANIFEST_SOURCES.kenney?.license || 'CC0-1.0',
     commit: manifestCommit('kenney'),
     description: `${MANIFEST_SOURCES.kenney?.count || 4812} CC0 low-poly 3D GLB props, buildings, vehicles, furniture & nature kits`,
-    glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.kenney?.repo || 'shorepine/kenney'}@${manifestCommit('kenney')}/${MANIFEST_SOURCES.kenney?.basePrefix || '3d/'}`
+    glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.kenney?.repo || 'maximusmaximus/kenney'}@${manifestCommit('kenney')}/${MANIFEST_SOURCES.kenney?.basePrefix || '3d/'}`
   },
   quaternius: {
     id: 'quaternius',
     name: 'Quaternius (CC0)',
     shortName: 'Quaternius',
-    repo: MANIFEST_SOURCES.quaternius?.repo || 'trebeljahr/quaternius-showcase',
-    repoUrl: `https://github.com/${MANIFEST_SOURCES.quaternius?.repo || 'trebeljahr/quaternius-showcase'}`,
+    repo: MANIFEST_SOURCES.quaternius?.repo || 'maximusmaximus/quaternius-showcase',
+    repoUrl: `https://github.com/${MANIFEST_SOURCES.quaternius?.repo || 'maximusmaximus/quaternius-showcase'}`,
     license: MANIFEST_SOURCES.quaternius?.license || 'CC0-1.0',
     commit: manifestCommit('quaternius'),
     description: `${MANIFEST_SOURCES.quaternius?.count || 1545} CC0 stylized animals, characters, sci-fi, fantasy & nature 3D GLBs`,
-    glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.quaternius?.repo || 'trebeljahr/quaternius-showcase'}@${manifestCommit('quaternius')}/${MANIFEST_SOURCES.quaternius?.basePrefix || 'public/glb/'}`
+    glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.quaternius?.repo || 'maximusmaximus/quaternius-showcase'}@${manifestCommit('quaternius')}/${MANIFEST_SOURCES.quaternius?.basePrefix || 'public/glb/'}`
   },
   nasa: {
     id: 'nasa',
