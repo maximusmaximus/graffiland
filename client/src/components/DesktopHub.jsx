@@ -16,10 +16,15 @@ import { parseDirectLinkTarget } from '../utils/directLinkOnboarding.js';
 import { useInAppBackHistory } from '../utils/inAppHistory.js';
 import {
   buildLandOgShareUrl,
+  buildSculptureOgShareUrl,
   buildSculptureShareUrl,
   buildShareToXUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
+import {
+  DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
+  DESKTOP_MAP_MODEL_MIN_ZOOM
+} from '../utils/map3dSculptureLayer.js';
 import {
   formatDistance,
   formatRadiusLabel,
@@ -57,6 +62,7 @@ import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js'
 import AddLandItemModal from './AddLandItemModal.jsx';
 import AdminPanel from './AdminPanel.jsx';
 import BrandLogo from './BrandLogo.jsx';
+import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import DesktopLandBuilderPanel from './DesktopLandBuilderPanel.jsx';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
 import InfoTermsModal from './InfoTermsModal.jsx';
@@ -122,12 +128,10 @@ function summarizeSculptureSnapshot(sc) {
     customModel: sc.customModel || null,
     parcelBounds: sc.parcelBounds,
     voxelCount: sc.voxelCount,
-    voxels: Array.isArray(sc.voxels) ? sc.voxels.slice(0, 4096) : [],
     polScore: sc.polScore,
     chain: sc.chain,
     ipfs: sc.ipfs,
     ownerAddress: sc.ownerAddress,
-    ownerUserId: sc.ownerUserId,
     createdAt: sc.createdAt
   };
 }
@@ -258,6 +262,11 @@ export default function DesktopHub({
   const [landManageParcelId, setLandManageParcelId] = useState('');
   const [addItemParcelId, setAddItemParcelId] = useState('');
   const [titleModalTarget, setTitleModalTarget] = useState(null); // { mode: 'draft'|'owned', parcel }
+  const [deleteConfirmSculpture, setDeleteConfirmSculpture] = useState(null);
+  const [deleteConfirmBusy, setDeleteConfirmBusy] = useState(false);
+  const [deleteConfirmError, setDeleteConfirmError] = useState('');
+  const hydratedProximityVoxelIdsRef = useRef(new Set());
+  const proximityHydrateInFlightRef = useRef('');
   const [visitedParcel, setVisitedParcel] = useState(() => {
     if (typeof window === 'undefined') return null;
     const direct = parseDirectLinkTarget(window.location.search, window.location.pathname);
@@ -395,14 +404,28 @@ export default function DesktopHub({
 
   const refreshData = useCallback(async () => {
     try {
+      // Load lightweight global metadata first; full 3D voxel geometry and custom models
+      // hydrate lazily only when within ~3–4 city blocks of the active map viewport.
       const [sRes, pRes, mRes, lRes] = await Promise.all([
-        api.listSculptures({ includeVoxels: true }),
+        api.listSculptures({ includeVoxels: false }),
         api.listParcels(),
         api.listMarketplaceListings().catch(() => ({ listings: [] })),
         api.getAgentLeaderboard(25).catch(() => ({ aiStewards: [], humanArtists: [] }))
       ]);
       const nextList = sRes.sculptures || [];
-      setSculptures(nextList);
+      setSculptures((prev) => {
+        const prevVoxelsById = new Map();
+        for (const item of prev || []) {
+          if (item?.id && Array.isArray(item.voxels) && item.voxels.length > 0) {
+            prevVoxelsById.set(item.id, item.voxels);
+          }
+        }
+        return nextList.map((item) => {
+          if (Array.isArray(item.voxels) && item.voxels.length > 0) return item;
+          const cached = prevVoxelsById.get(item.id);
+          return cached ? { ...item, voxels: cached } : item;
+        });
+      });
       setParcels(pRes.parcels || []);
       setListings(mRes.listings || []);
       setDualLeaders({
@@ -417,12 +440,88 @@ export default function DesktopHub({
       setSelected((prev) => {
         if (!prev?.id) return prev;
         const fresh = nextList.find((item) => item.id === prev.id);
-        return fresh ? { ...prev, ...fresh } : prev;
+        if (!fresh) return prev;
+        return {
+          ...prev,
+          ...fresh,
+          ...(Array.isArray(prev.voxels) && prev.voxels.length > 0 && !fresh.voxels
+            ? { voxels: prev.voxels }
+            : {})
+        };
       });
     } catch {
       // ignore transient error
     }
   }, []);
+
+  // Proximity-gated 3D voxel hydration: only fetch full voxel geometry for sculptures within
+  // ~3–4 city blocks (DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS) at neighborhood zoom.
+  useEffect(() => {
+    const vLat = Number(mapViewport?.lat);
+    const vLng = Number(mapViewport?.lng);
+    const vZoom = Number(mapViewport?.zoom);
+    if (!Number.isFinite(vLat) || !Number.isFinite(vLng)) return undefined;
+    if (Number.isFinite(vZoom) && vZoom < DESKTOP_MAP_MODEL_MIN_ZOOM) return undefined;
+
+    const neededIds = [];
+    for (const sc of sculptures || []) {
+      if (!sc?.id || sc.hidden || sc.isPendingPreview) continue;
+      if (sc.modelType === 'custom-3d' || sc.customModel?.format) continue;
+      if (Array.isArray(sc.voxels) && sc.voxels.length > 0) continue;
+      if (hydratedProximityVoxelIdsRef.current.has(sc.id)) continue;
+      const lat = Number(sc.lat);
+      const lng = Number(sc.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      if (haversineMeters(vLat, vLng, lat, lng) <= DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS) {
+        neededIds.push(sc.id);
+      }
+    }
+    if (neededIds.length === 0) return undefined;
+
+    const batchKey = neededIds.slice().sort().join(',');
+    if (proximityHydrateInFlightRef.current === batchKey) return undefined;
+    proximityHydrateInFlightRef.current = batchKey;
+
+    let cancelled = false;
+    api
+      .listSculptures({
+        lat: vLat,
+        lng: vLng,
+        radiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
+        includeVoxels: true
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const hydrated = Array.isArray(res?.sculptures) ? res.sculptures : [];
+        const voxelMap = new Map();
+        for (const item of hydrated) {
+          if (item?.id && Array.isArray(item.voxels)) {
+            voxelMap.set(item.id, item.voxels);
+            hydratedProximityVoxelIdsRef.current.add(item.id);
+          }
+        }
+        for (const id of neededIds) {
+          hydratedProximityVoxelIdsRef.current.add(id);
+        }
+        if (voxelMap.size > 0) {
+          setSculptures((prev) =>
+            prev.map((sc) => (voxelMap.has(sc.id) ? { ...sc, voxels: voxelMap.get(sc.id) } : sc))
+          );
+        }
+      })
+      .catch(() => {
+        // non-fatal; retry on next pan/refresh
+      })
+      .finally(() => {
+        if (proximityHydrateInFlightRef.current === batchKey) {
+          proximityHydrateInFlightRef.current = '';
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mapViewport, sculptures]);
 
   const refreshMyLands = useCallback(() => {
     if (!user?.id) {
@@ -2192,6 +2291,46 @@ export default function DesktopHub({
     });
   }, [getLiveLandName]);
 
+  const handleCopySculptureShareLink = useCallback(async (sc) => {
+    if (!sc?.id) return;
+    const shareUrl =
+      buildSculptureOgShareUrl({ sculptureId: sc.id }) || buildSculptureShareUrl(sc.id);
+    const ok = await copyToClipboard(shareUrl);
+    const label = String(sc.title || 'Artwork').trim() || 'Artwork';
+    const msg = ok ? `Copied direct link for "${label}"!` : shareUrl;
+    setLandStatus({ text: msg });
+    if (ok) notifySettingsSaved(msg);
+  }, []);
+
+  const handleConfirmDeleteSculpture = useCallback(async () => {
+    if (!deleteConfirmSculpture?.id || deleteConfirmBusy) return;
+    const target = deleteConfirmSculpture;
+    setDeleteConfirmBusy(true);
+    setDeleteConfirmError('');
+    try {
+      await api.deleteSculpture(target.id);
+      setSculptures((prev) => prev.filter((s) => s.id !== target.id));
+      setVisitedParcel((prev) =>
+        prev
+          ? {
+              ...prev,
+              sculptures: (prev.sculptures || []).filter((s) => s.id !== target.id)
+            }
+          : prev
+      );
+      setSelected((prev) => (prev?.id === target.id ? null : prev));
+      setLastSculpture((prev) => (prev?.id === target.id ? null : prev));
+      setDeleteConfirmSculpture(null);
+      notifySettingsSaved(`Deleted "${target.title || 'Artwork'}" permanently.`);
+      refreshData();
+      refreshMyLands();
+    } catch (err) {
+      setDeleteConfirmError(err?.message || 'Could not delete artwork.');
+    } finally {
+      setDeleteConfirmBusy(false);
+    }
+  }, [deleteConfirmSculpture, deleteConfirmBusy, refreshData, refreshMyLands]);
+
   const handleSaveOwnedTitle = useCallback(
     async (parcelId, { customName, description }) => {
       await api.updateLandParcel(parcelId, {
@@ -2429,6 +2568,7 @@ export default function DesktopHub({
               sculptures={mapViewSculptures}
               parcels={parcels}
               draftParcels={draftParcels}
+              user={user}
               ownedParcelIds={ownedParcelIds}
               selectedDraftId={selectedDraftId}
               drawMode={drawMode}
@@ -2450,6 +2590,12 @@ export default function DesktopHub({
               onViewportChange={handleViewportChange}
               config={config}
               onSelectSculpture={openSculpture}
+              onEditSculpture={openSculpture}
+              onDeleteSculpture={(sc) => {
+                setDeleteConfirmError('');
+                setDeleteConfirmSculpture(sc);
+              }}
+              onCopySculptureLink={handleCopySculptureShareLink}
               onSelectParcel={handleLandNameActivate}
               onNavigateParcel={focusLandOnMap}
               onNavigateSculpture={(sc) => {
@@ -3774,6 +3920,22 @@ export default function DesktopHub({
           onClose={() => {
             setArchiveOpen(false);
             setArchiveInitialId('');
+          }}
+        />
+      )}
+
+      {deleteConfirmSculpture && (
+        <DeleteArtworkConfirmModal
+          sculpture={deleteConfirmSculpture}
+          landName={getLiveLandName(deleteConfirmSculpture)}
+          busy={deleteConfirmBusy}
+          error={deleteConfirmError}
+          onConfirm={handleConfirmDeleteSculpture}
+          onCancel={() => {
+            if (!deleteConfirmBusy) {
+              setDeleteConfirmSculpture(null);
+              setDeleteConfirmError('');
+            }
           }}
         />
       )}

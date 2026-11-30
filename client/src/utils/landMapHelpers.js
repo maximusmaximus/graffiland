@@ -787,3 +787,44 @@ export function isLandPubliclyAddable(parcel) {
   if (status === 'expired' || status === 'archived') return false;
   return !isFrozen && !requiresApproval;
 }
+
+/**
+ * Determines whether a sculpture belongs to (or is owned/moderatable by) the currently
+ * authenticated user — either as creator, NFT wallet owner, or owner of its host land.
+ * Always returns `false` for unauthenticated visitors or pending previews.
+ * @param {any} sculpture
+ * @param {{ user?: any, ownedParcelIds?: string[] }} [options]
+ * @returns {boolean}
+ */
+export function isSculptureOwnedByUser(sculpture, { user = null, ownedParcelIds = [] } = {}) {
+  if (!user?.id || !sculpture || typeof sculpture !== 'object' || sculpture.isPendingPreview) {
+    return false;
+  }
+  const uid = String(user.id).trim();
+  if (sculpture.creatorSub && String(sculpture.creatorSub).trim() === uid) {
+    return true;
+  }
+  const ownerAddr = String(sculpture.recipientAddress || sculpture.ownerAddress || '')
+    .trim()
+    .toLowerCase();
+  if (ownerAddr) {
+    const userWallets = [user.walletAddress, user.customPayoutAddress, user.activeMintRecipient]
+      .filter(Boolean)
+      .map((a) => String(a).trim().toLowerCase());
+    if (userWallets.includes(ownerAddr)) {
+      return true;
+    }
+  }
+  if (sculpture.viewerIsLandOwner === true) {
+    return true;
+  }
+  const pid = String(sculpture.parcelId || '').trim().toUpperCase();
+  if (
+    pid &&
+    Array.isArray(ownedParcelIds) &&
+    ownedParcelIds.some((id) => String(id || '').trim().toUpperCase() === pid)
+  ) {
+    return true;
+  }
+  return false;
+}

@@ -52,12 +52,13 @@ export function buildViewerHudReservedRects({
   return rects;
 }
 
-function estimatePillWidth(title, viewportWidth) {
+function estimatePillWidth(title, viewportWidth, extraWidthPx = 0) {
   const clean = String(title || '3D Artwork').trim();
   const capped = clean.length > 26 ? `${clean.slice(0, 25).trimEnd()}…` : clean;
-  const maxW = Math.max(108, Math.min(220, Math.round(viewportWidth * 0.34)));
-  const est = Math.round(42 + capped.length * 6.8);
-  return clamp(est, 92, maxW);
+  const extra = Math.max(0, Number(extraWidthPx) || 0);
+  const maxW = Math.max(108 + extra, Math.min(220 + extra, Math.round(viewportWidth * 0.44)));
+  const est = Math.round(42 + capped.length * 6.8 + extra);
+  return clamp(est, 92 + extra, maxW);
 }
 
 export function buildArrowheadPoints(fromX, fromY, toX, toY, headLen = 7, spreadRad = 0.45) {
@@ -100,7 +101,10 @@ export function computeViewerArtworkCallouts({
     const ty = clamp(Number(item.targetY), pad, h - pad);
     const title = String(item.title || '3D Artwork').trim() || '3D Artwork';
     const displayTitle = title.length > 26 ? `${title.slice(0, 25).trimEnd()}…` : title;
-    const pillW = Number(item.pillWidth) > 0 ? Number(item.pillWidth) : estimatePillWidth(displayTitle, w);
+    const pillW =
+      Number(item.pillWidth) > 0
+        ? Number(item.pillWidth)
+        : estimatePillWidth(displayTitle, w, item.extraWidthPx);
     const pillH = Number(item.pillHeight) > 0 ? Number(item.pillHeight) : 28;
 
     const minX = pad;

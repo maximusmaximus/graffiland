@@ -2280,13 +2280,19 @@ describe('SPRAY.LAND Full-Stack Verification', () => {
     });
     assert.equal(grantRes.status, 200);
 
-    // Now visitor appears in eligibleVisitors and can be added as Contributor
+    // Now visitor appears in eligibleVisitors (without leaking private email) and can be added as Contributor
     const listContribs = await apiJson(`/api/lands/${parcelId}/contributors`, {
       headers: { Authorization: `Bearer ${holderToken}` }
     });
     assert.equal(listContribs.status, 200);
-    assert.ok(
-      listContribs.body.eligibleVisitors.some((v) => v.email === 'm3d-visitor@graffiland.test')
+    const matchedVisitor = listContribs.body.eligibleVisitors.find(
+      (v) => v.userId === visitorAuth.body.user.id
+    );
+    assert.ok(matchedVisitor, 'IRL chat visitor should appear in eligibleVisitors');
+    assert.equal(
+      matchedVisitor.email,
+      undefined,
+      'eligibleVisitors must never leak other users private emails'
     );
 
     const addContrib = await apiJson(`/api/lands/${parcelId}/contributors`, {

@@ -868,7 +868,6 @@ function formatChatWhitelistRow(row) {
     id: row.id,
     parcelId: row.parcel_id,
     userSub: row.user_sub,
-    email: row.email || '',
     username,
     avatarImage,
     name: resolvePublicUserHandle(
@@ -893,7 +892,6 @@ function formatContributorRow(row) {
     id: row.id,
     parcelId: row.parcel_id,
     contributorSub: row.contributor_sub,
-    email: row.contributor_email || '',
     username,
     avatarImage,
     name: resolvePublicUserHandle(
@@ -950,7 +948,7 @@ async function resolveUserAccountByIdentifier(db, body = {}) {
 async function findEligibleParcelVisitors(db, { parcelId, ownerSub = '' }) {
   const cleanId = normalizeParcelId(parcelId);
   const rows = await db.all(
-    `SELECT DISTINCT u.id AS userId, u.email, u.username, u.avatar_image AS avatarImage,
+    `SELECT DISTINCT u.id AS userId, u.username, u.avatar_image AS avatarImage,
             u.user_number AS userNumber, u.wallet_address AS walletAddress,
             u.custom_payout_address AS customPayoutAddress,
             EXISTS (
@@ -986,7 +984,6 @@ async function findEligibleParcelVisitors(db, { parcelId, ownerSub = '' }) {
     const username = String(r.username || '').trim();
     return {
       userId: r.userId,
-      email: r.email || '',
       username,
       avatarImage: resolveSafeUserAvatar(r.avatarImage || ''),
       name: resolvePublicUserHandle(
@@ -1050,7 +1047,7 @@ async function findEligibleParcelVisitorsMap(db, { parcelIds = [], ownerSub = ''
   const uidList = [...allUserIds];
   const userRows = await db
     .all(
-      `SELECT id AS userId, email, username, avatar_image AS avatarImage,
+      `SELECT id AS userId, username, avatar_image AS avatarImage,
               user_number AS userNumber, wallet_address AS walletAddress,
               custom_payout_address AS customPayoutAddress, created_at
        FROM users
@@ -1064,7 +1061,6 @@ async function findEligibleParcelVisitorsMap(db, { parcelIds = [], ownerSub = ''
     const username = String(r.username || '').trim();
     return {
       userId: r.userId,
-      email: r.email || '',
       username,
       avatarImage: resolveSafeUserAvatar(r.avatarImage || ''),
       name: resolvePublicUserHandle(

@@ -140,6 +140,11 @@ function MobileIsoSvgFallback({
   onOpenLandChat = null,
   onSelectSculpture = null,
   onOpenSculptureView = null,
+  canOwnerManageSculpture = null,
+  onEditSculpture = null,
+  onDeleteSculpture = null,
+  onCopySculptureLink = null,
+  copiedSculptureId = '',
   unitSystem = 'metric'
 }) {
   const vol = primaryEntry?.volume;
@@ -573,31 +578,95 @@ function MobileIsoSvgFallback({
                   👁️
                 </button>
               ) : (
-                <a
-                  href={c.sculptureUrl}
-                  className="plot-iso-callout-open-btn"
-                  data-testid="plot-artwork-view-btn"
-                  data-sculpture-id={c.sculptureId}
-                  aria-label={`Open 3D art link for ${c.title}`}
-                  title={`Open link for "${c.title}" (${c.sculptureUrl})`}
-                  onClick={(e) => {
-                    const openHandler = onOpenSculptureView || onSelectSculpture;
-                    if (
-                      openHandler &&
-                      !e.metaKey &&
-                      !e.ctrlKey &&
-                      !e.shiftKey &&
-                      !e.altKey &&
-                      e.button === 0
-                    ) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      openHandler(c.sculpture);
-                    }
-                  }}
-                >
-                  ↗
-                </a>
+                <>
+                  {isDesktop && canOwnerManageSculpture?.(c.sculpture) && (
+                    <span
+                      className="plot-iso-owner-actions"
+                      data-testid="plot-artwork-owner-actions"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {onEditSculpture && (
+                        <button
+                          type="button"
+                          className="plot-iso-owner-action-btn"
+                          data-testid="plot-artwork-label-edit-btn"
+                          data-sculpture-id={c.sculptureId}
+                          aria-label={`Edit ${c.title}`}
+                          title={`Edit "${c.title}"`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditSculpture(c.sculpture);
+                          }}
+                        >
+                          ✏️
+                        </button>
+                      )}
+                      {onDeleteSculpture && (
+                        <button
+                          type="button"
+                          className="plot-iso-owner-action-btn is-danger"
+                          data-testid="plot-artwork-label-delete-btn"
+                          data-sculpture-id={c.sculptureId}
+                          aria-label={`Delete ${c.title}`}
+                          title={`Delete "${c.title}"`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteSculpture(c.sculpture);
+                          }}
+                        >
+                          🗑️
+                        </button>
+                      )}
+                      {onCopySculptureLink && (
+                        <button
+                          type="button"
+                          className={`plot-iso-owner-action-btn ${
+                            copiedSculptureId === c.sculptureId ? 'is-copied' : ''
+                          }`.trim()}
+                          data-testid="plot-artwork-label-copy-btn"
+                          data-sculpture-id={c.sculptureId}
+                          aria-label={`Copy link to ${c.title}`}
+                          title={
+                            copiedSculptureId === c.sculptureId
+                              ? 'Copied link!'
+                              : `Copy direct link to "${c.title}"`
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCopySculptureLink(c.sculpture);
+                          }}
+                        >
+                          {copiedSculptureId === c.sculptureId ? '✓' : '🔗'}
+                        </button>
+                      )}
+                    </span>
+                  )}
+                  <a
+                    href={c.sculptureUrl}
+                    className="plot-iso-callout-open-btn"
+                    data-testid="plot-artwork-view-btn"
+                    data-sculpture-id={c.sculptureId}
+                    aria-label={`Open 3D art link for ${c.title}`}
+                    title={`Open link for "${c.title}" (${c.sculptureUrl})`}
+                    onClick={(e) => {
+                      const openHandler = onOpenSculptureView || onSelectSculpture;
+                      if (
+                        openHandler &&
+                        !e.metaKey &&
+                        !e.ctrlKey &&
+                        !e.shiftKey &&
+                        !e.altKey &&
+                        e.button === 0
+                      ) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openHandler(c.sculpture);
+                      }
+                    }}
+                  >
+                    ↗
+                  </a>
+                </>
               )}
             </div>
           ))}
@@ -630,7 +699,12 @@ export default function MobileIsometricMap({
   canChatOnPrimaryLand = false,
   onOpenLandChat = null,
   onSelectSculpture = null,
-  onOpenSculptureView = null
+  onOpenSculptureView = null,
+  canOwnerManageSculpture = null,
+  onEditSculpture = null,
+  onDeleteSculpture = null,
+  onCopySculptureLink = null,
+  copiedSculptureId = ''
 }) {
   const rootRef = useRef(null);
   const mapHostRef = useRef(null);
@@ -2352,31 +2426,95 @@ export default function MobileIsometricMap({
                         👁️
                       </button>
                     ) : (
-                      <a
-                        href={sculptureUrl}
-                        className="plot-iso-callout-open-btn"
-                        data-testid="plot-artwork-view-btn"
-                        data-sculpture-id={sc.id}
-                        aria-label={`Open 3D art link for ${sc.title || '3D Artwork'}`}
-                        title={`Open link for "${sc.title || '3D Artwork'}" (${sculptureUrl})`}
-                        onClick={(e) => {
-                          const openHandler = onOpenSculptureView || onSelectSculpture;
-                          if (
-                            openHandler &&
-                            !e.metaKey &&
-                            !e.ctrlKey &&
-                            !e.shiftKey &&
-                            !e.altKey &&
-                            e.button === 0
-                          ) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            openHandler(sc);
-                          }
-                        }}
-                      >
-                        ↗
-                      </a>
+                      <>
+                        {isDesktop && canOwnerManageSculpture?.(sc) && (
+                          <span
+                            className="plot-iso-owner-actions"
+                            data-testid="plot-artwork-owner-actions"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {onEditSculpture && (
+                              <button
+                                type="button"
+                                className="plot-iso-owner-action-btn"
+                                data-testid="plot-artwork-label-edit-btn"
+                                data-sculpture-id={sc.id}
+                                aria-label={`Edit ${sc.title || '3D Artwork'}`}
+                                title={`Edit "${sc.title || '3D Artwork'}"`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onEditSculpture(sc);
+                                }}
+                              >
+                                ✏️
+                              </button>
+                            )}
+                            {onDeleteSculpture && (
+                              <button
+                                type="button"
+                                className="plot-iso-owner-action-btn is-danger"
+                                data-testid="plot-artwork-label-delete-btn"
+                                data-sculpture-id={sc.id}
+                                aria-label={`Delete ${sc.title || '3D Artwork'}`}
+                                title={`Delete "${sc.title || '3D Artwork'}"`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteSculpture(sc);
+                                }}
+                              >
+                                🗑️
+                              </button>
+                            )}
+                            {onCopySculptureLink && (
+                              <button
+                                type="button"
+                                className={`plot-iso-owner-action-btn ${
+                                  copiedSculptureId === sc.id ? 'is-copied' : ''
+                                }`.trim()}
+                                data-testid="plot-artwork-label-copy-btn"
+                                data-sculpture-id={sc.id}
+                                aria-label={`Copy link to ${sc.title || '3D Artwork'}`}
+                                title={
+                                  copiedSculptureId === sc.id
+                                    ? 'Copied link!'
+                                    : `Copy direct link to "${sc.title || '3D Artwork'}"`
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCopySculptureLink(sc);
+                                }}
+                              >
+                                {copiedSculptureId === sc.id ? '✓' : '🔗'}
+                              </button>
+                            )}
+                          </span>
+                        )}
+                        <a
+                          href={sculptureUrl}
+                          className="plot-iso-callout-open-btn"
+                          data-testid="plot-artwork-view-btn"
+                          data-sculpture-id={sc.id}
+                          aria-label={`Open 3D art link for ${sc.title || '3D Artwork'}`}
+                          title={`Open link for "${sc.title || '3D Artwork'}" (${sculptureUrl})`}
+                          onClick={(e) => {
+                            const openHandler = onOpenSculptureView || onSelectSculpture;
+                            if (
+                              openHandler &&
+                              !e.metaKey &&
+                              !e.ctrlKey &&
+                              !e.shiftKey &&
+                              !e.altKey &&
+                              e.button === 0
+                            ) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              openHandler(sc);
+                            }
+                          }}
+                        >
+                          ↗
+                        </a>
+                      </>
                     )}
                   </div>
                 );
@@ -2415,6 +2553,11 @@ export default function MobileIsometricMap({
           onOpenLandChat={onOpenLandChat}
           onSelectSculpture={onSelectSculpture}
           onOpenSculptureView={onOpenSculptureView}
+          canOwnerManageSculpture={canOwnerManageSculpture}
+          onEditSculpture={onEditSculpture}
+          onDeleteSculpture={onDeleteSculpture}
+          onCopySculptureLink={onCopySculptureLink}
+          copiedSculptureId={copiedSculptureId}
           unitSystem={unitSystem}
         />
       )}

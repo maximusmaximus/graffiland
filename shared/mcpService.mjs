@@ -833,10 +833,17 @@ export async function handleMcpJsonRpc(
           const cleanHandle = String(args.username || '').replace(/^@+/, '').trim().toLowerCase();
           const cleanEmail = String(args.email || '').trim().toLowerCase();
           const cleanWallet = String(args.walletAddress || '').trim().toLowerCase();
+          let emailMatchedSub = '';
+          if (cleanEmail) {
+            const emailUser = await db
+              .get('SELECT id FROM users WHERE LOWER(email) = ?', [cleanEmail])
+              .catch(() => null);
+            emailMatchedSub = String(emailUser?.id || '').trim();
+          }
           const match = (currentList.whitelist || []).find(
             (m) =>
               (cleanHandle && m.username?.toLowerCase() === cleanHandle) ||
-              (cleanEmail && m.email?.toLowerCase() === cleanEmail) ||
+              (emailMatchedSub && m.userSub === emailMatchedSub) ||
               (cleanWallet && m.walletAddress?.toLowerCase() === cleanWallet)
           );
           removeSub = match?.userSub || '';
