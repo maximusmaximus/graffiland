@@ -103,7 +103,7 @@ jobs:
           node scripts/smoke-check-prod.mjs --url https://spray.land --api https://api.spray.land || rollback
 
       - name: Upload built dist/ artifact for GitHub Pages fallback sync
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
