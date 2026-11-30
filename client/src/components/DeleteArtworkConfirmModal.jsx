@@ -1,0 +1,105 @@
+import React, { useEffect } from 'react';
+import XeroIcon from './XeroIcon.jsx';
+
+/**
+ * Shared confirmation warning modal required before permanently deleting an owned artwork
+ * from a Desktop artwork label (3D Viewer callout, 3D Map label, or Plot Visit label).
+ */
+export default function DeleteArtworkConfirmModal({
+  sculpture = null,
+  landName = '',
+  busy = false,
+  error = '',
+  onConfirm,
+  onCancel
+}) {
+  useEffect(() => {
+    if (!sculpture) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !busy) {
+        e.stopPropagation();
+        onCancel?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [sculpture, busy, onCancel]);
+
+  if (!sculpture) return null;
+  const title = String(sculpture.title || 'this artwork').trim() || 'this artwork';
+  const targetLand = String(landName || sculpture.landDisplayName || sculpture.parcelName || 'this Virtual Land').trim();
+
+  return (
+    <div
+      className="modal-backdrop delete-artwork-confirm-backdrop"
+      data-testid="delete-sculpture-confirm-backdrop"
+      onClick={() => {
+        if (!busy) onCancel?.();
+      }}
+    >
+      <div
+        className="modal-card delete-artwork-confirm-card"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-artwork-confirm-title"
+        aria-describedby="delete-artwork-confirm-desc"
+        data-testid="delete-sculpture-confirm-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-header">
+          <h3 id="delete-artwork-confirm-title" className="modal-title" style={{ color: '#ff8da1' }}>
+            <XeroIcon emoji="⚠️" size={18} />
+            <span>Delete Artwork Permanently?</span>
+          </h3>
+          <button
+            type="button"
+            className="btn btn-xs"
+            aria-label="Cancel delete"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            ✕
+          </button>
+        </div>
+
+        <div id="delete-artwork-confirm-desc" className="delete-artwork-confirm-body">
+          <p style={{ margin: '0 0 10px', fontSize: 13.5, lineHeight: 1.5 }}>
+            Are you sure you want to permanently delete <strong>&ldquo;{title}&rdquo;</strong> from{' '}
+            <strong>{targetLand}</strong>?
+          </p>
+          <div className="delete-artwork-warning-box" role="note">
+            <strong>Warning:</strong> This permanently removes the artwork from this Virtual Land
+            and cannot be undone.
+          </div>
+          {error && (
+            <div className="mono" role="alert" style={{ marginTop: 10, fontSize: 12, color: '#ff708d' }}>
+              {error}
+            </div>
+          )}
+        </div>
+
+        <div className="delete-artwork-confirm-actions">
+          <button
+            type="button"
+            className="btn"
+            data-testid="delete-sculpture-cancel-btn"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger"
+            data-testid="delete-sculpture-confirm-btn"
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            <XeroIcon emoji="🗑️" size={14} />{' '}
+            {busy ? 'Deleting…' : 'Delete Permanently'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

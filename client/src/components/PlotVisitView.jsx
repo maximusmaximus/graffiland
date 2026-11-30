@@ -29,6 +29,7 @@ import {
   formatShortDate,
   isLandOwnedByUser,
   isLandPubliclyAddable,
+  isSculptureOwnedByUser,
   resolveLandColorTheme
 } from '../utils/landMapHelpers.js';
 import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
@@ -48,6 +49,7 @@ import { buildPendingPreviewSculptures } from '../utils/pendingApprovalPreview.j
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { recordUserAction } from '../utils/userHistory.js';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
+import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
@@ -618,6 +620,73 @@ export default function PlotVisitView({
       selectedArtwork &&
       (isLandOwner || isSelectedArtworkOwner || selectedArtwork.viewerCanEdit)
   );
+
+  const [labelDeleteTarget, setLabelDeleteTarget] = useState(null);
+  const [labelDeleteBusy, setLabelDeleteBusy] = useState(false);
+  const [labelDeleteError, setLabelDeleteError] = useState('');
+  const [copiedLabelArtworkId, setCopiedLabelArtworkId] = useState('');
+
+  const canOwnerManageLabelArtwork = useCallback(
+    (sc) =>
+      Boolean(
+        isDesktop &&
+          isSculptureOwnedByUser(sc, {
+            user,
+            ownedParcelIds: isLandOwner && activeParcel?.parcelId ? [activeParcel.parcelId] : []
+          })
+      ),
+    [isDesktop, user, isLandOwner, activeParcel?.parcelId]
+  );
+
+  const handleCopyLabelArtworkLink = useCallback(async (sc) => {
+    if (!sc?.id) return;
+    const shareUrl =
+      buildSculptureOgShareUrl({ sculptureId: sc.id }) || buildSculptureShareUrl(sc.id);
+    const ok = await copyToClipboard(shareUrl);
+    if (ok) {
+      setCopiedLabelArtworkId(sc.id);
+      setTimeout(() => setCopiedLabelArtworkId((cur) => (cur === sc.id ? '' : cur)), 1800);
+      notifySettingsSaved(`Copied direct link for "${sc.title || 'Artwork'}"!`);
+    }
+  }, []);
+
+  const handleEditLabelArtwork = useCallback(
+    (sc) => {
+      if (!sc) return;
+      if (typeof onSelectSculpture === 'function') {
+        onSelectSculpture(sc);
+        return;
+      }
+      setSelectedTarget('artwork');
+      setSelectedSculptureId(sc.id);
+      setEditingArtworkId(sc.id);
+      setDetailsExpanded(true);
+    },
+    [onSelectSculpture]
+  );
+
+  const handleConfirmLabelDeleteArtwork = useCallback(async () => {
+    if (!labelDeleteTarget?.id || labelDeleteBusy) return;
+    const target = labelDeleteTarget;
+    setLabelDeleteBusy(true);
+    setLabelDeleteError('');
+    try {
+      await api.deleteSculpture(target.id);
+      const nextList = (localSculptures || []).filter((s) => s.id !== target.id);
+      setLocalSculptures(nextList);
+      if (selectedSculptureId === target.id) {
+        setSelectedSculptureId('');
+        setSelectedTarget('land');
+      }
+      setLabelDeleteTarget(null);
+      notifySettingsSaved(`Deleted "${target.title || 'Artwork'}" permanently.`);
+      onPlotUpdated?.({ parcel: activeParcel, sculptures: nextList });
+    } catch (err) {
+      setLabelDeleteError(err?.message || 'Could not delete artwork.');
+    } finally {
+      setLabelDeleteBusy(false);
+    }
+  }, [labelDeleteTarget, labelDeleteBusy, localSculptures, selectedSculptureId, onPlotUpdated, activeParcel]);
 
   const distanceMeters = useMemo(() => {
     if (
@@ -1740,6 +1809,14 @@ export default function PlotVisitView({
                 onSelectParcel={handleSelectNeighborOnMap}
                 onSelectSculpture={handleSelectArtworkTarget}
                 onOpenSculptureView={onSelectSculpture}
+                canOwnerManageSculpture={canOwnerManageLabelArtwork}
+                onEditSculpture={handleEditLabelArtwork}
+                onDeleteSculpture={(sc) => {
+                  setLabelDeleteError('');
+                  setLabelDeleteTarget(sc);
+                }}
+                onCopySculptureLink={handleCopyLabelArtworkLink}
+                copiedSculptureId={copiedLabelArtworkId}
               />
             ) : (
               <>
@@ -2061,31 +2138,90 @@ export default function PlotVisitView({
                           👁️
                         </button>
                       ) : (
-                        <a
-                          href={c.sculptureUrl}
-                          className="plot-iso-callout-open-btn"
-                          data-testid="plot-artwork-view-btn"
-                          data-sculpture-id={c.sculptureId}
-                          aria-label={`Open 3D art link for ${c.title}`}
-                          title={`Open link for "${c.title}" (${c.sculptureUrl})`}
-                          onClick={(e) => {
-                            const openHandler = onSelectSculpture || handleSelectArtworkTarget;
-                            if (
-                              openHandler &&
-                              !e.metaKey &&
-                              !e.ctrlKey &&
-                              !e.shiftKey &&
-                              !e.altKey &&
-                              e.button === 0
-                            ) {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              openHandler(c.sculpture);
-                            }
-                          }}
-                        >
-                          ↗
-                        </a>
+                        <>
+                          {canOwnerManageLabelArtwork(c.sculpture) && (
+                            <span
+                              className="plot-iso-owner-actions"
+                              data-testid="plot-artwork-owner-actions"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                className="plot-iso-owner-action-btn"
+                                data-testid="plot-artwork-label-edit-btn"
+                                data-sculpture-id={c.sculptureId}
+                                aria-label={`Edit ${c.title}`}
+                                title={`Edit "${c.title}"`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleEditLabelArtwork(c.sculpture);
+                                }}
+                              >
+                                ✏️
+                              </button>
+                              <button
+                                type="button"
+                                className="plot-iso-owner-action-btn is-danger"
+                                data-testid="plot-artwork-label-delete-btn"
+                                data-sculpture-id={c.sculptureId}
+                                aria-label={`Delete ${c.title}`}
+                                title={`Delete "${c.title}"`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setLabelDeleteError('');
+                                  setLabelDeleteTarget(c.sculpture);
+                                }}
+                              >
+                                🗑️
+                              </button>
+                              <button
+                                type="button"
+                                className={`plot-iso-owner-action-btn ${
+                                  copiedLabelArtworkId === c.sculptureId ? 'is-copied' : ''
+                                }`.trim()}
+                                data-testid="plot-artwork-label-copy-btn"
+                                data-sculpture-id={c.sculptureId}
+                                aria-label={`Copy link to ${c.title}`}
+                                title={
+                                  copiedLabelArtworkId === c.sculptureId
+                                    ? 'Copied link!'
+                                    : `Copy direct link to "${c.title}"`
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCopyLabelArtworkLink(c.sculpture);
+                                }}
+                              >
+                                {copiedLabelArtworkId === c.sculptureId ? '✓' : '🔗'}
+                              </button>
+                            </span>
+                          )}
+                          <a
+                            href={c.sculptureUrl}
+                            className="plot-iso-callout-open-btn"
+                            data-testid="plot-artwork-view-btn"
+                            data-sculpture-id={c.sculptureId}
+                            aria-label={`Open 3D art link for ${c.title}`}
+                            title={`Open link for "${c.title}" (${c.sculptureUrl})`}
+                            onClick={(e) => {
+                              const openHandler = onSelectSculpture || handleSelectArtworkTarget;
+                              if (
+                                openHandler &&
+                                !e.metaKey &&
+                                !e.ctrlKey &&
+                                !e.shiftKey &&
+                                !e.altKey &&
+                                e.button === 0
+                              ) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                openHandler(c.sculpture);
+                              }
+                            }}
+                          >
+                            ↗
+                          </a>
+                        </>
                       )}
                     </div>
                   ))}
@@ -3332,6 +3468,22 @@ export default function PlotVisitView({
             </div>
           )}
         </>
+      )}
+
+      {labelDeleteTarget && (
+        <DeleteArtworkConfirmModal
+          sculpture={labelDeleteTarget}
+          landName={landDisplayName}
+          busy={labelDeleteBusy}
+          error={labelDeleteError}
+          onConfirm={handleConfirmLabelDeleteArtwork}
+          onCancel={() => {
+            if (!labelDeleteBusy) {
+              setLabelDeleteTarget(null);
+              setLabelDeleteError('');
+            }
+          }}
+        />
       )}
     </div>
   );

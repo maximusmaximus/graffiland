@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import {
   computeRotatedBoxDimensions,
   extractSculptureRotation,
@@ -15,6 +16,71 @@ import {
   loadCustomModelObject
 } from './customModelLoader.js';
 import { resolveTerrainGroundMeters } from './map3dProjection.js';
+
+/**
+ * Neighborhood proximity gating for Desktop 3D Map model loading (~3–4 city blocks).
+ * Models outside this radius stay unloaded until the viewer zooms/pans within a few blocks,
+ * with distance & zoom hysteresis so panning near the edge never thrashes GPU allocations.
+ */
+export const DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS = 350;
+export const DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS = 460;
+export const DESKTOP_MAP_MODEL_MIN_ZOOM = 14.5;
+export const DESKTOP_MAP_MODEL_EVICT_ZOOM = 13.5;
+
+/**
+ * Pure predicate determining whether a sculpture's 3D model should be loaded/kept mounted
+ * in the Desktop 3D Map Three.js layer given the current map focus center and zoom.
+ * @param {{
+ *   scLat?: number,
+ *   scLng?: number,
+ *   viewCenterLat?: number,
+ *   viewCenterLng?: number,
+ *   viewZoom?: number,
+ *   isSelected?: boolean,
+ *   isPendingPreview?: boolean,
+ *   currentlyLoaded?: boolean,
+ *   loadRadiusMeters?: number,
+ *   evictRadiusMeters?: number,
+ *   minZoom?: number,
+ *   evictZoom?: number
+ * }} params
+ * @returns {boolean}
+ */
+export function shouldLoadDesktopMapModel({
+  scLat,
+  scLng,
+  viewCenterLat,
+  viewCenterLng,
+  viewZoom,
+  isSelected = false,
+  isPendingPreview = false,
+  currentlyLoaded = false,
+  loadRadiusMeters = DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
+  evictRadiusMeters = DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS,
+  minZoom = DESKTOP_MAP_MODEL_MIN_ZOOM,
+  evictZoom = DESKTOP_MAP_MODEL_EVICT_ZOOM
+} = {}) {
+  const lat = Number(scLat);
+  const lng = Number(scLng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (isSelected || isPendingPreview) return true;
+
+  const vLat = Number(viewCenterLat);
+  const vLng = Number(viewCenterLng);
+  if (!Number.isFinite(vLat) || !Number.isFinite(vLng)) return false;
+
+  const z = Number(viewZoom);
+  const hasZoom = Number.isFinite(z);
+  const dist = haversineMeters(vLat, vLng, lat, lng);
+
+  if (currentlyLoaded) {
+    if (hasZoom && z < evictZoom) return false;
+    return dist <= evictRadiusMeters;
+  }
+
+  if (hasZoom && z < minZoom) return false;
+  return dist <= loadRadiusMeters;
+}
 
 const ROTATION_X_90 = new THREE.Matrix4().makeRotationAxis(
   new THREE.Vector3(1, 0, 0),
@@ -253,7 +319,12 @@ export function createSculptureThreeLayer({
   resolveUrlFn = (u) => u,
   onStatsChange = null,
   maxConcurrentLoads = 6,
-  maxAnisotropyCap = 16
+  maxAnisotropyCap = 16,
+  proximityGating = false,
+  loadRadiusMeters = DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
+  evictRadiusMeters = DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS,
+  minZoom = DESKTOP_MAP_MODEL_MIN_ZOOM,
+  evictZoom = DESKTOP_MAP_MODEL_EVICT_ZOOM
 } = {}) {
   let mapInstance = null;
   let renderer = null;
@@ -265,6 +336,7 @@ export function createSculptureThreeLayer({
   let maxAnisotropy = Math.min(maxAnisotropyCap, 8);
   let disposed = false;
   let inFlightLoads = 0;
+  let currentViewport = null;
   const loadQueue = [];
   const loadConcurrency = Math.max(1, Math.floor(Number(maxConcurrentLoads) || 6));
 
@@ -563,6 +635,28 @@ export function createSculptureThreeLayer({
     }
   }
 
+  function readActiveViewport() {
+    if (
+      currentViewport &&
+      Number.isFinite(Number(currentViewport.lat)) &&
+      Number.isFinite(Number(currentViewport.lng))
+    ) {
+      return currentViewport;
+    }
+    if (mapInstance && typeof mapInstance.getCenter === 'function') {
+      try {
+        const c = mapInstance.getCenter();
+        const z = typeof mapInstance.getZoom === 'function' ? Number(mapInstance.getZoom()) : NaN;
+        if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
+          return { lat: Number(c.lat), lng: Number(c.lng), zoom: z };
+        }
+      } catch {
+        // ignore map query error during teardown
+      }
+    }
+    return null;
+  }
+
   function syncData(input = {}) {
     pendingInput = {
       sculptures: Array.isArray(input.sculptures) ? input.sculptures : [],
@@ -573,6 +667,7 @@ export function createSculptureThreeLayer({
 
     if (!scene || disposed) return;
 
+    const activeViewport = proximityGating ? readActiveViewport() : null;
     const volumeByParcelId = new Map();
     for (const p of pendingInput.parcels) {
       if (p?.parcelId && p?.volume) {
@@ -596,6 +691,33 @@ export function createSculptureThreeLayer({
 
       const pid = String(sc.parcelId || '').toUpperCase();
       const parcelVolume = pid ? volumeByParcelId.get(pid) || null : null;
+
+      if (proximityGating) {
+        const scLat = Number.isFinite(Number(sc.lat))
+          ? Number(sc.lat)
+          : Number(parcelVolume?.centerLat);
+        const scLng = Number.isFinite(Number(sc.lng))
+          ? Number(sc.lng)
+          : Number(parcelVolume?.centerLng);
+        const withinRange = shouldLoadDesktopMapModel({
+          scLat,
+          scLng,
+          viewCenterLat: activeViewport?.lat,
+          viewCenterLng: activeViewport?.lng,
+          viewZoom: activeViewport?.zoom,
+          isSelected: selectedId === scId,
+          isPendingPreview: Boolean(sc.isPendingPreview),
+          currentlyLoaded: entries.has(scId),
+          loadRadiusMeters,
+          evictRadiusMeters,
+          minZoom,
+          evictZoom
+        });
+        if (!withinRange) {
+          continue;
+        }
+      }
+
       const sig = buildSculptureSignature(sc, parcelVolume);
 
       nextIds.add(scId);
@@ -657,6 +779,25 @@ export function createSculptureThreeLayer({
 
     setData(input) {
       syncData(input);
+    },
+
+    setViewport(vp) {
+      if (!vp || !Number.isFinite(Number(vp.lat)) || !Number.isFinite(Number(vp.lng))) return;
+      const next = {
+        lat: Number(vp.lat),
+        lng: Number(vp.lng),
+        zoom: Number.isFinite(Number(vp.zoom)) ? Number(vp.zoom) : NaN
+      };
+      const prev = currentViewport;
+      currentViewport = next;
+      if (!proximityGating || !scene || disposed) return;
+      const movedEnough =
+        !prev ||
+        haversineMeters(prev.lat, prev.lng, next.lat, next.lng) >= 20 ||
+        Math.abs((prev.zoom || 0) - (next.zoom || 0)) >= 0.25;
+      if (movedEnough) {
+        syncData(pendingInput);
+      }
     },
 
     setGlobalOpacity(alpha = 1) {

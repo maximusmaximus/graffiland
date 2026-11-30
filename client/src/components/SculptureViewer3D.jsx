@@ -168,7 +168,12 @@ export default function SculptureViewer3D({
   onTransformStart = null,
   onTransformChange = null,
   onSelectSibling = null,
-  switchingSiblingId = ''
+  switchingSiblingId = '',
+  isOwner = false,
+  onEditArtwork = null,
+  onRequestDeleteArtwork = null,
+  onCopyArtworkLink = null,
+  linkCopied = false
 }) {
   const hostRef = useRef(null);
   const groupRef = useRef(null);
@@ -2053,6 +2058,7 @@ export default function SculptureViewer3D({
 
   const showGhostSiblingsBar = showLandBounds && (siblingBoxes || []).length > 0;
   const showBottomLeftControls = !minimalMobileHud && Boolean(cornerBottomLeft);
+  const showOwnerCalloutActions = !minimalMobileHud && Boolean(isOwner);
   const calloutSeedItems = effectiveShowCallouts
     ? [
         {
@@ -2060,6 +2066,7 @@ export default function SculptureViewer3D({
           title: sculpture?.title || '3D Artwork',
           isPrimary: true,
           canEdit: false,
+          extraWidthPx: showOwnerCalloutActions ? 92 : 0,
           targetX: 380,
           targetY: Math.round((typeof height === 'number' ? height : 420) * 0.52),
           visible: true
@@ -2179,16 +2186,76 @@ export default function SculptureViewer3D({
                     if (el) calloutPillElsRef.current.set(c.id, el);
                     else calloutPillElsRef.current.delete(c.id);
                   }}
-                  className="viewer-art-callout-pill is-primary"
+                  className={`viewer-art-callout-pill is-primary ${
+                    showOwnerCalloutActions ? 'is-owner' : ''
+                  }`.trim()}
                   data-testid="viewer-art-callout-label"
                   data-artwork-id={c.id}
                   data-primary="true"
+                  data-owner={showOwnerCalloutActions ? 'true' : undefined}
                   data-callout-side={c.side}
                   style={{ transform: `translate3d(${c.pillX}px, ${c.pillY}px, 0)` }}
                   title={c.title}
                 >
                   <span className="viewer-art-callout-icon" aria-hidden="true">🧊</span>
                   <span className="viewer-art-callout-text">{c.displayTitle}</span>
+                  {showOwnerCalloutActions && (
+                    <span
+                      className="viewer-art-callout-actions"
+                      data-testid="viewer-art-callout-owner-actions"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {onEditArtwork && (
+                        <button
+                          type="button"
+                          className="viewer-art-callout-action-btn"
+                          data-testid="viewer-art-callout-edit-btn"
+                          aria-label={`Edit ${c.title}`}
+                          title={`Edit "${c.title}"`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditArtwork();
+                          }}
+                        >
+                          ✏️
+                        </button>
+                      )}
+                      {onRequestDeleteArtwork && (
+                        <button
+                          type="button"
+                          className="viewer-art-callout-action-btn is-danger"
+                          data-testid="viewer-art-callout-delete-btn"
+                          aria-label={`Delete ${c.title}`}
+                          title={`Delete "${c.title}"`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRequestDeleteArtwork();
+                          }}
+                        >
+                          🗑️
+                        </button>
+                      )}
+                      {onCopyArtworkLink && (
+                        <button
+                          type="button"
+                          className={`viewer-art-callout-action-btn ${
+                            linkCopied ? 'is-copied' : ''
+                          }`.trim()}
+                          data-testid="viewer-art-callout-copy-btn"
+                          aria-label={`Copy link to ${c.title}`}
+                          title={linkCopied ? 'Copied artwork link!' : `Copy direct link to "${c.title}"`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCopyArtworkLink();
+                          }}
+                        >
+                          {linkCopied ? '✓' : '🔗'}
+                        </button>
+                      )}
+                    </span>
+                  )}
                 </div>
               ) : (
                 <button

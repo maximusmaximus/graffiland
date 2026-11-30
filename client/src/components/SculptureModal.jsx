@@ -6,6 +6,7 @@ import xeroemoji from 'xeroemoji';
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import { HUMAN_MAX_DRAW_SPAN_METERS } from '../../../shared/constants.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
+import { buildSafePublicSculptureMetadata } from '../../../shared/sculpture.mjs';
 import {
   buildPlacementItemFromSculpture,
   computeItemLocalBox,
@@ -73,6 +74,7 @@ import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import EthAddressBadge from './EthAddressBadge.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import SculptureViewer3D from './SculptureViewer3D.jsx';
+import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import SculptureRevisionsPanel from './SculptureRevisionsPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -231,6 +233,8 @@ export default function SculptureModal({
   const [studioCameraFocus, setStudioCameraFocus] = useState('model'); // 'model' | 'land'
   const [ghostFocusedSculptureId, setGhostFocusedSculptureId] = useState('');
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [deleteConfirmModalOpen, setDeleteConfirmModalOpen] = useState(false);
+  const studioPanelRef = useRef(null);
   const [parcelFrozen, setParcelFrozen] = useState(Boolean(initialSculpture?.parcelFrozen));
   const [showAllMetadata, setShowAllMetadata] = useState(false);
   const [metadataCopied, setMetadataCopied] = useState(false);
@@ -1345,12 +1349,43 @@ export default function SculptureModal({
     }
   }
 
+  async function handleCopySculptureShareLink() {
+    if (!sculpture?.id) return;
+    const shareUrl =
+      buildSculptureOgShareUrl({ sculptureId: sculpture.id }) ||
+      buildSculptureShareUrl(sculpture.id);
+    const ok = await copyToClipboard(shareUrl);
+    if (ok) {
+      setShareLinkCopied(true);
+      setTimeout(() => setShareLinkCopied(false), 1800);
+    }
+    const msg = ok ? 'Copied direct share link to artwork!' : 'Copy unavailable';
+    setPropNotice(msg);
+    if (ok) notifySettingsSaved(msg);
+  }
+
+  function handleFocusOwnerEdit() {
+    setStudioOpen(true);
+    setShowGizmoHandles(true);
+    setStudioCameraFocus('model');
+    setTimeout(() => {
+      try {
+        studioPanelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        const titleInput = studioPanelRef.current?.querySelector?.('input[aria-label="Artwork title"]');
+        titleInput?.focus?.();
+      } catch {
+        // ignore jsdom / layout edge cases
+      }
+    }, 30);
+  }
+
   async function handleDeleteOwnedSculpture() {
     setPropBusy('delete');
     setPropNotice('');
     setPropError('');
     try {
       await api.deleteSculpture(sculpture.id);
+      setDeleteConfirmModalOpen(false);
       onSculptureDeleted?.(sculpture.id);
       onClose?.();
     } catch (err) {
@@ -2081,6 +2116,13 @@ export default function SculptureModal({
               onTransformChange={!isPendingPreview && canModifySculpture ? handleGizmoTransformChange : null}
               onSelectSibling={!isPendingPreview && user?.id ? handleSwitchToSiblingSculpture : null}
               switchingSiblingId={switchingSiblingId}
+              isOwner={!isPendingPreview && canModerateLand}
+              onEditArtwork={!isPendingPreview && canModerateLand ? handleFocusOwnerEdit : null}
+              onRequestDeleteArtwork={
+                !isPendingPreview && canModerateLand ? () => setDeleteConfirmModalOpen(true) : null
+              }
+              onCopyArtworkLink={!isPendingPreview && sculpture?.id ? handleCopySculptureShareLink : null}
+              linkCopied={shareLinkCopied}
             />
 
             {isPendingPreview && (
@@ -2241,6 +2283,7 @@ export default function SculptureModal({
         {/* Immediate Logged-In Artwork Studio (Modify, Scale, Move, Rotate, Hide & Remove) */}
         {canModifySculpture ? (
           <div
+            ref={studioPanelRef}
             className="card sculpture-transform-studio"
             data-testid="sculpture-transform-studio"
             data-unit-system={unitSystem}
@@ -3233,57 +3276,34 @@ export default function SculptureModal({
             )}
           </div>
 
-          {showAllMetadata && (
-            <div className="sculpture-raw-meta-wrap" data-testid="sculpture-all-metadata">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <strong style={{ fontSize: 12, color: 'var(--accent)' }}>Complete Artwork Metadata (JSON)</strong>
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  onClick={async () => {
-                    const metaClean = { ...sculpture };
-                    delete metaClean.voxels;
-                    delete metaClean.previewDataUrl;
-                    const ok = await copyToClipboard(JSON.stringify(metaClean, null, 2));
-                    setMetadataCopied(ok);
-                  }}
-                >
-                  {metadataCopied ? '✅ Copied JSON' : '📋 Copy Metadata JSON'}
-                </button>
+          {showAllMetadata && (() => {
+            const safePublicMeta = buildSafePublicSculptureMetadata(sculpture, {
+              ownerAddress: ownerAddr,
+              elevation,
+              parcelFrozen
+            });
+            return (
+              <div className="sculpture-raw-meta-wrap" data-testid="sculpture-all-metadata">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <strong style={{ fontSize: 12, color: 'var(--accent)' }}>Complete Artwork Metadata (JSON)</strong>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    data-testid="sculpture-copy-metadata-btn"
+                    onClick={async () => {
+                      const ok = await copyToClipboard(JSON.stringify(safePublicMeta, null, 2));
+                      setMetadataCopied(ok);
+                    }}
+                  >
+                    {metadataCopied ? '✅ Copied JSON' : '📋 Copy Metadata JSON'}
+                  </button>
+                </div>
+                <pre className="desktop-prompt-preview mono" style={{ maxHeight: 220 }}>
+                  {JSON.stringify(safePublicMeta, null, 2)}
+                </pre>
               </div>
-              <pre className="desktop-prompt-preview mono" style={{ maxHeight: 220 }}>
-                {JSON.stringify(
-                  {
-                    id: sculpture.id,
-                    title: sculpture.title,
-                    description: sculpture.description,
-                    creatorName: sculpture.creatorName,
-                    ownerAddress: ownerAddr,
-                    parcelId: sculpture.parcelId,
-                    geohash: sculpture.geohash,
-                    coordinates: { lat: sculpture.lat, lng: sculpture.lng, altitude: sculpture.altitude },
-                    elevation,
-                    modelType: sculpture.modelType,
-                    voxelCount: sculpture.voxelCount,
-                    customModel: sculpture.customModel || null,
-                    meshStats: sculpture.meshStats || null,
-                    anchorOffset: sculpture.anchorOffset || { dx: 0, dy: 0, dz: 0, yaw: 0 },
-                    layerRole: sculpture.layerRole,
-                    currentRev: sculpture.currentRev || 1,
-                    hidden: Boolean(sculpture.hidden),
-                    parcelFrozen: Boolean(parcelFrozen),
-                    polScore: sculpture.polScore,
-                    proofHash: sculpture.proofHash,
-                    ipfs: sculpture.ipfs,
-                    chain: sculpture.chain,
-                    createdAt: sculpture.createdAt
-                  },
-                  null,
-                  2
-                )}
-              </pre>
-            </div>
-          )}
+            );
+          })()}
 
           <div
             style={{
@@ -3702,6 +3722,17 @@ export default function SculptureModal({
         )}
         </div>
       </div>
+
+      {deleteConfirmModalOpen && (
+        <DeleteArtworkConfirmModal
+          sculpture={sculpture}
+          landName={scLandDisplayName}
+          busy={propBusy === 'delete'}
+          error={propError}
+          onConfirm={handleDeleteOwnedSculpture}
+          onCancel={() => setDeleteConfirmModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

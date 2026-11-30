@@ -16462,6 +16462,136 @@ html.mobile-portrait-locked .mobile-map-sheet {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6), 0 0 12px rgba(0, 245, 212, 0.28);
 }
 
+.viewer-art-callout-pill.is-primary.is-owner {
+  pointer-events: auto;
+  max-width: min(320px, calc(100% - 24px));
+  padding-right: 5px;
+}
+
+.viewer-art-callout-actions,
+.map3d-artwork-owner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  padding-left: 5px;
+  border-left: 1px solid rgba(0, 245, 212, 0.28);
+  flex: 0 0 auto;
+}
+
+.viewer-art-callout-action-btn,
+.map3d-artwork-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #eafffc;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.viewer-art-callout-action-btn:hover,
+.map3d-artwork-action-btn:hover {
+  background: rgba(0, 245, 212, 0.26);
+  border-color: rgba(0, 245, 212, 0.85);
+  transform: scale(1.06);
+}
+
+.viewer-art-callout-action-btn.is-danger:hover,
+.map3d-artwork-action-btn.is-danger:hover {
+  background: rgba(255, 77, 109, 0.34);
+  border-color: rgba(255, 112, 141, 0.92);
+}
+
+.viewer-art-callout-action-btn.is-copied,
+.map3d-artwork-action-btn.is-copied {
+  background: rgba(0, 245, 212, 0.32);
+  border-color: #00f5d4;
+  color: #04131c;
+  font-weight: 800;
+}
+
+.map3d-sculpture-marker.is-owned {
+  max-width: 290px;
+  padding-right: 5px;
+}
+
+.plot-iso-owner-actions {
+  display: inline-flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  border-left: 1px solid rgba(0, 245, 212, 0.24);
+}
+
+.plot-iso-owner-action-btn {
+  flex: 0 0 auto;
+  width: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.05);
+  border: none;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  color: #eafffc;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.plot-iso-owner-action-btn:hover {
+  background: rgba(0, 245, 212, 0.24);
+}
+
+.plot-iso-owner-action-btn.is-danger:hover {
+  background: rgba(255, 77, 109, 0.32);
+}
+
+.plot-iso-owner-action-btn.is-copied {
+  background: rgba(0, 245, 212, 0.3);
+  color: #04131c;
+  font-weight: 800;
+}
+
+.delete-artwork-confirm-backdrop {
+  z-index: 12000;
+}
+
+.delete-artwork-confirm-card {
+  max-width: 440px;
+  width: min(440px, calc(100vw - 28px));
+  padding: 18px;
+  border: 1.5px solid rgba(255, 94, 126, 0.55);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.72), 0 0 24px rgba(255, 77, 109, 0.22);
+}
+
+.delete-artwork-confirm-body {
+  margin: 12px 0 16px;
+}
+
+.delete-artwork-warning-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 77, 109, 0.14);
+  border: 1px solid rgba(255, 94, 126, 0.45);
+  color: #ffd5de;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.delete-artwork-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .viewer-art-callout-pill.is-sibling {
   pointer-events: auto;
   color: #dbeafe;

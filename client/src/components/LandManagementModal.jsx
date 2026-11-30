@@ -461,7 +461,7 @@ export default function LandManagementModal({
       }
       onWorkspaceChanged?.();
       setNotice(
-        `Added ${res?.contributor?.name || res?.contributor?.email || 'visitor'} as Contributor.`
+        `Added ${res?.contributor?.name || 'visitor'} as Contributor.`
       );
     } catch (err) {
       setErrorMsg(err.message || 'Could not add contributor');

@@ -32,6 +32,7 @@ import {
   computeClosestLandsPerimeterFit,
   formatSimpleLandLabel,
   isLandPubliclyAddable,
+  isSculptureOwnedByUser,
   resolveLandColorTheme,
   resolveLandCoords
 } from '../utils/landMapHelpers.js';
@@ -478,6 +479,7 @@ export default function MapView3D({
   sculptures = [],
   parcels = [],
   draftParcels = [],
+  user = null,
   ownedParcelIds = [],
   selectedDraftId = '',
   drawMode = false,
@@ -492,6 +494,9 @@ export default function MapView3D({
   config = null,
   onViewportChange = null,
   onSelectSculpture = null,
+  onEditSculpture = null,
+  onDeleteSculpture = null,
+  onCopySculptureLink = null,
   onSelectParcel = null,
   onAddDraftRectangle = null,
   onSelectDraft = null,
@@ -589,6 +594,9 @@ export default function MapView3D({
   const showBuildingsRef = useRef(showBuildings);
   const showTerrainRef = useRef(showTerrain);
   const onSelectSculptureRef = useRef(onSelectSculpture);
+  const onEditSculptureRef = useRef(onEditSculpture);
+  const onDeleteSculptureRef = useRef(onDeleteSculpture);
+  const onCopySculptureLinkRef = useRef(onCopySculptureLink);
   const onSelectParcelRef = useRef(onSelectParcel);
   const onNavigateParcelRef = useRef(onNavigateParcel);
   const onNavigateSculptureRef = useRef(onNavigateSculpture);
@@ -660,6 +668,15 @@ export default function MapView3D({
   useEffect(() => {
     onSelectSculptureRef.current = onSelectSculpture;
   }, [onSelectSculpture]);
+  useEffect(() => {
+    onEditSculptureRef.current = onEditSculpture;
+  }, [onEditSculpture]);
+  useEffect(() => {
+    onDeleteSculptureRef.current = onDeleteSculpture;
+  }, [onDeleteSculpture]);
+  useEffect(() => {
+    onCopySculptureLinkRef.current = onCopySculptureLink;
+  }, [onCopySculptureLink]);
   useEffect(() => {
     onSelectParcelRef.current = onSelectParcel;
   }, [onSelectParcel]);
@@ -1451,6 +1468,11 @@ export default function MapView3D({
       sculpturesSrc.setData(sc3d.geojson);
     }
     if (threeLayerRef.current && typeof threeLayerRef.current.setData === 'function') {
+      const c = typeof map.getCenter === 'function' ? map.getCenter() : null;
+      const z = typeof map.getZoom === 'function' ? Number(map.getZoom()) : NaN;
+      if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
+        threeLayerRef.current.setViewport?.({ lat: Number(c.lat), lng: Number(c.lng), zoom: z });
+      }
       threeLayerRef.current.setData({
         sculptures: sculpturesRef.current || [],
         parcels: parcelsRef.current || [],
@@ -1586,6 +1608,7 @@ export default function MapView3D({
             id: 'sculptures-three-3d',
             maplibregl,
             resolveUrlFn: resolveApiUrl,
+            proximityGating: true,
             onStatsChange: (stats) => {
               setLoadedThree3dCount(stats?.loadedCount || 0);
               drawWireframes();
@@ -1779,6 +1802,7 @@ export default function MapView3D({
       const lat = Number(c.lat.toFixed(6));
       const lng = Number(c.lng.toFixed(6));
       setLiveCamera({ lat, lng, zoom: z });
+      threeLayerRef.current?.setViewport?.({ lat, lng, zoom: z });
       onViewportChangeRef.current?.({
         lat,
         lng,
@@ -2193,14 +2217,21 @@ export default function MapView3D({
 
         const isSelected = sc.id === selectedSculptureId;
         const isPendingPreview = Boolean(sc.isPendingPreview);
+        const isOwnedArtwork =
+          !isPendingPreview && isSculptureOwnedByUser(sc, { user, ownedParcelIds });
         const iconEmoji = isPendingPreview ? '⏳' : isSelected ? '📍' : '🧊';
         const iconSize = isSelected ? 20 : 17;
         const emojiEntry = xeroemoji.get(iconEmoji);
-        const el = document.createElement('button');
-        el.type = 'button';
+        const el = document.createElement(isOwnedArtwork ? 'div' : 'button');
+        if (!isOwnedArtwork) {
+          el.type = 'button';
+        } else {
+          el.setAttribute('role', 'group');
+          el.dataset.owner = 'true';
+        }
         el.className = `map3d-sculpture-marker map3d-ui-stop ${isSelected ? 'is-selected' : ''} ${
           isPendingPreview ? 'is-pending-preview' : ''
-        }`.trim();
+        } ${isOwnedArtwork ? 'is-owned' : ''}`.trim();
         el.dataset.sculptureId = sc.id;
         el.dataset.testid = isPendingPreview ? 'map3d-preview-label' : 'map3d-artwork-label';
         if (isPendingPreview) {
@@ -2271,6 +2302,65 @@ export default function MapView3D({
           el.appendChild(labelSpan);
         }
 
+        if (isOwnedArtwork) {
+          const actionsWrap = document.createElement('span');
+          actionsWrap.className = 'map3d-artwork-owner-actions';
+          actionsWrap.dataset.testid = 'map3d-artwork-owner-actions';
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'map3d-artwork-action-btn';
+          editBtn.dataset.testid = 'map3d-artwork-edit-btn';
+          editBtn.dataset.sculptureId = sc.id;
+          editBtn.setAttribute('aria-label', `Edit ${sc.title || 'artwork'}`);
+          editBtn.title = `Edit "${sc.title || '3D Artwork'}"`;
+          editBtn.textContent = '✏️';
+          editBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+          editBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            (onEditSculptureRef.current || onSelectSculptureRef.current)?.(sc);
+          });
+          actionsWrap.appendChild(editBtn);
+
+          const deleteBtn = document.createElement('button');
+          deleteBtn.type = 'button';
+          deleteBtn.className = 'map3d-artwork-action-btn is-danger';
+          deleteBtn.dataset.testid = 'map3d-artwork-delete-btn';
+          deleteBtn.dataset.sculptureId = sc.id;
+          deleteBtn.setAttribute('aria-label', `Delete ${sc.title || 'artwork'}`);
+          deleteBtn.title = `Delete "${sc.title || '3D Artwork'}"`;
+          deleteBtn.textContent = '🗑️';
+          deleteBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+          deleteBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            onDeleteSculptureRef.current?.(sc);
+          });
+          actionsWrap.appendChild(deleteBtn);
+
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'map3d-artwork-action-btn';
+          copyBtn.dataset.testid = 'map3d-artwork-copy-btn';
+          copyBtn.dataset.sculptureId = sc.id;
+          copyBtn.setAttribute('aria-label', `Copy link to ${sc.title || 'artwork'}`);
+          copyBtn.title = `Copy direct link to "${sc.title || '3D Artwork'}"`;
+          copyBtn.textContent = '🔗';
+          copyBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+          copyBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            onCopySculptureLinkRef.current?.(sc);
+            copyBtn.textContent = '✓';
+            copyBtn.classList.add('is-copied');
+            setTimeout(() => {
+              copyBtn.textContent = '🔗';
+              copyBtn.classList.remove('is-copied');
+            }, 1600);
+          });
+          actionsWrap.appendChild(copyBtn);
+
+          el.appendChild(actionsWrap);
+        }
+
         el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
         el.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -2308,7 +2398,7 @@ export default function MapView3D({
       }
       artMap.clear();
     };
-  }, [sculptures, parcels, userLocation, selectedSculptureId, config, drawWireframes]);
+  }, [sculptures, parcels, user, ownedParcelIds, userLocation, selectedSculptureId, config, drawWireframes]);
 
   // Render floating action & label pins strictly above wireframes (+, Title, Copy Share Link for owned; Copy Link for public)
   useEffect(() => {

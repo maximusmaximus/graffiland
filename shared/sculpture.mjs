@@ -309,10 +309,14 @@ export function serializeSculptureRow(
           }
         }
       : {}),
-    ...(includeAdminFields || Boolean(row.hidden)
+    ...(includeAdminFields
       ? {
           hiddenReason: row.hidden_reason || '',
           hiddenBy: row.hidden_by || ''
+        }
+      : row.hidden
+      ? {
+          hiddenReason: row.hidden_reason || ''
         }
       : {}),
     ...(viewerCanContribute !== undefined
@@ -324,6 +328,54 @@ export function serializeSculptureRow(
     ...(parcelFrozen !== undefined ? { parcelFrozen: Boolean(parcelFrozen) } : {}),
     termsAcceptedVersion: row.terms_accepted_version,
     createdAt: row.created_at
+  };
+}
+
+/**
+ * Builds a strictly public, PII-free metadata object for UI inspection & clipboard export.
+ * Explicitly excludes private/admin/internal fields (`creatorEmail`, `creatorSub`, `hiddenBy`,
+ * `hiddenReason`, `viewerIsLandOwner`, `viewerCanContribute`, raw `voxels`, `previewDataUrl`).
+ * @param {any} sculpture
+ * @param {{ ownerAddress?: string, elevation?: any, parcelFrozen?: boolean }} [options]
+ */
+export function buildSafePublicSculptureMetadata(
+  sculpture,
+  { ownerAddress = '', elevation = null, parcelFrozen = false } = {}
+) {
+  if (!sculpture || typeof sculpture !== 'object') return {};
+  const resolvedOwnerAddr =
+    ownerAddress || sculpture.recipientAddress || sculpture.ownerAddress || '';
+  const resolvedElevation =
+    elevation ?? sculpture.elevation ?? sculpture.proofOfLocation?.elevation ?? null;
+  return {
+    id: sculpture.id,
+    title: sculpture.title,
+    description: sculpture.description,
+    creatorName: sculpture.creatorName,
+    creatorUsername: sculpture.creatorUsername || '',
+    ownerAddress: resolvedOwnerAddr,
+    parcelId: sculpture.parcelId,
+    geohash: sculpture.geohash,
+    coordinates: {
+      lat: sculpture.lat,
+      lng: sculpture.lng,
+      altitude: sculpture.altitude
+    },
+    elevation: resolvedElevation,
+    modelType: sculpture.modelType,
+    voxelCount: sculpture.voxelCount,
+    customModel: sculpture.customModel || null,
+    meshStats: sculpture.meshStats || null,
+    anchorOffset: sculpture.anchorOffset || { dx: 0, dy: 0, dz: 0, yaw: 0 },
+    layerRole: sculpture.layerRole,
+    currentRev: sculpture.currentRev || 1,
+    hidden: Boolean(sculpture.hidden),
+    parcelFrozen: Boolean(parcelFrozen),
+    polScore: sculpture.polScore,
+    proofHash: sculpture.proofHash,
+    ipfs: sculpture.ipfs,
+    chain: sculpture.chain,
+    createdAt: sculpture.createdAt
   };
 }
 
