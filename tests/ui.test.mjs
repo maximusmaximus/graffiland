@@ -503,22 +503,39 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.ok(view.getByRole('tooltip').textContent.includes('graffiland-mcp'));
     assert.equal(exploreCalls.length, 0);
 
-    // Click through all 4 illustrated walkthrough steps (including Sensors step) and verify Back + Skip to Map
+    // Swipe through all 4 illustrated walkthrough steps (no Next Step / Back buttons) and verify Skip to Map
     assert.ok(view.getByTestId('welcome-skip-to-map-btn'));
-    RTL.fireEvent.click(view.getByRole('button', { name: /Next Step \(2\/4\)/i }));
-    assert.ok(view.getByTestId('welcome-step-2'));
-    assert.ok(view.getByText(/Make Art — Mint Free Land/i));
+    assert.equal(Boolean(view.queryByRole('button', { name: /Next Step/i })), false);
+    assert.equal(Boolean(view.queryByRole('button', { name: /Back/i })), false);
+    assert.ok(view.getByTestId('welcome-swipe-hint').textContent.includes('Swipe left'));
 
-    RTL.fireEvent.click(view.getByRole('button', { name: /Next Step \(3\/4\)/i }));
+    const swipeViewport = view.getByTestId('welcome-swipe-viewport');
+    const swipeStage = (el, fromX, toX) => {
+      RTL.fireEvent.touchStart(el, { touches: [{ clientX: fromX, clientY: 160 }] });
+      RTL.fireEvent.touchMove(el, { touches: [{ clientX: toX, clientY: 162 }] });
+      RTL.fireEvent.touchEnd(el, { changedTouches: [{ clientX: toX, clientY: 162 }] });
+    };
+
+    swipeStage(swipeViewport, 300, 140);
+    assert.ok(view.getByTestId('welcome-step-2'));
+    assert.equal(view.getByTestId('welcome-slide-2').getAttribute('data-active'), 'true');
+    assert.ok(view.getByText(/Make Art — Mint Free Land/i));
+    assert.equal(Boolean(view.queryByRole('button', { name: /Next Step/i })), false);
+    assert.equal(Boolean(view.queryByRole('button', { name: /Back/i })), false);
+
+    swipeStage(swipeViewport, 300, 140);
     assert.ok(view.getByTestId('welcome-step-3'));
+    assert.equal(view.getByTestId('welcome-slide-3').getAttribute('data-active'), 'true');
     assert.ok(view.getByText(/Invite & Develop Together/i));
 
-    RTL.fireEvent.click(view.getByRole('button', { name: /Next Step \(4\/4\)/i }));
+    swipeStage(swipeViewport, 300, 140);
     assert.ok(view.getByTestId('welcome-step-4'));
+    assert.equal(view.getByTestId('welcome-slide-4').getAttribute('data-active'), 'true');
     assert.ok(view.getByText(/Sensors Power Real-World AR/i));
     assert.ok(view.getByTestId('welcome-sensors-checklist'));
 
-    RTL.fireEvent.click(view.getByRole('button', { name: /Back/i }));
+    // Swiping right returns to Step 3 cleanly
+    swipeStage(swipeViewport, 120, 290);
     assert.ok(view.getByTestId('welcome-step-3'));
     assert.equal(exploreCalls.length, 0);
 
@@ -563,7 +580,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     cleanup();
 
     // Mobile onboarding offers Skip to Map on every step, explains AR sensors on Step 4,
-    // and activates sensors cleanly via Next Step -> Next Step -> Next Step -> Activate Sensors & Start
+    // and activates sensors cleanly via swiping Steps 1 -> 2 -> 3 -> 4 -> Activate Sensors & Start
     const mobileExploreCalls = [];
     const mobileSkipCalls = [];
     const mobileActivateCalls = [];
@@ -585,10 +602,16 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.equal(Boolean(mobileView.queryByRole('button', { name: /Quick Camera Guide/i })), false);
     assert.equal(Boolean(mobileView.queryByRole('button', { name: /Skip to Camera/i })), false);
     assert.equal(Boolean(mobileView.queryByRole('button', { name: /Guide & Help/i })), false);
+    assert.equal(Boolean(mobileView.queryByRole('button', { name: /Next Step/i })), false);
+    assert.equal(Boolean(mobileView.queryByRole('button', { name: /Back/i })), false);
     assert.ok(mobileView.getByTestId('welcome-skip-to-map-btn'));
-    RTL.fireEvent.click(mobileView.getByRole('button', { name: /Next Step \(2\/4\)/i }));
-    RTL.fireEvent.click(mobileView.getByRole('button', { name: /Next Step \(3\/4\)/i }));
-    RTL.fireEvent.click(mobileView.getByRole('button', { name: /Next Step \(4\/4\)/i }));
+    const mobileSwipeViewport = mobileView.getByTestId('welcome-swipe-viewport');
+    swipeStage(mobileSwipeViewport, 300, 120);
+    assert.ok(mobileView.getByTestId('welcome-step-2'));
+    swipeStage(mobileSwipeViewport, 300, 120);
+    assert.ok(mobileView.getByTestId('welcome-step-3'));
+    swipeStage(mobileSwipeViewport, 300, 120);
+    assert.ok(mobileView.getByTestId('welcome-step-4'));
     assert.ok(mobileView.getByTestId('welcome-sensors-checklist'));
     const getStartedBtn = mobileView.getByTestId('welcome-get-started-btn');
     assert.ok(getStartedBtn.className.includes('btn-magenta'));

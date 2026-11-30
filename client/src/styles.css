@@ -4155,8 +4155,18 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
 
   .welcome-walkthrough-stage {
     margin: 4px 0 8px;
-    padding: 9px 11px;
+    padding: 9px 10px;
     gap: 6px;
+  }
+
+  .welcome-swipe-slide {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+
+  .welcome-swipe-hint {
+    padding: 5px 10px;
+    font-size: 11.5px;
   }
 
   .welcome-step-svg {
@@ -6104,7 +6114,7 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
   }
 }
 
-/* 3-Step First-Visit Walkthrough with Simple Illustrations */
+/* 4-Step Swipeable First-Visit Walkthrough Deck */
 .welcome-walkthrough-stage {
   margin: 8px 0 12px;
   padding: 12px 14px;
@@ -6114,6 +6124,8 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow: hidden;
+  max-width: 100%;
 }
 
 .welcome-step-top {
@@ -6165,6 +6177,255 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
   width: 24px;
   border-color: var(--accent);
   background: linear-gradient(90deg, #00f5d4, #00bbf9);
+}
+
+.welcome-swipe-viewport {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  border-radius: 12px;
+}
+
+.welcome-swipe-viewport.is-dragging {
+  cursor: grabbing;
+}
+
+.welcome-swipe-nudge-wrap {
+  width: 100%;
+}
+
+.welcome-swipe-nudge-wrap.has-intro-nudge {
+  animation: welcomeSwipeIntroNudge 1.05s cubic-bezier(0.36, 0.07, 0.19, 0.97) 0.45s 1 both;
+}
+
+.welcome-swipe-track {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  will-change: transform;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.welcome-swipe-track.is-dragging {
+  transition: none;
+}
+
+.welcome-swipe-slide {
+  position: relative;
+  flex: 0 0 86%;
+  width: 86%;
+  margin-right: 3%;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(9, 15, 29, 0.78);
+  border: 1px solid rgba(0, 245, 212, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition:
+    transform 0.26s ease,
+    opacity 0.26s ease,
+    border-color 0.26s ease,
+    box-shadow 0.26s ease;
+}
+
+.welcome-swipe-slide:last-child {
+  margin-right: 0;
+}
+
+.welcome-swipe-slide.is-active {
+  opacity: 1;
+  transform: scale(1);
+  border-color: rgba(0, 245, 212, 0.44);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.welcome-swipe-slide.is-peeking {
+  opacity: 0.56;
+  transform: scale(0.96);
+  cursor: pointer;
+}
+
+.welcome-swipe-slide.is-peeking:hover {
+  opacity: 0.78;
+}
+
+.welcome-slide-peek-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.18);
+  border: 1px solid rgba(0, 245, 212, 0.48);
+  color: #a7f3d0;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.welcome-swipe-edge-cue {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 34px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.welcome-swipe-edge-cue.is-right {
+  right: 0;
+  background: linear-gradient(90deg, rgba(9, 15, 29, 0), rgba(9, 15, 29, 0.72));
+}
+
+.welcome-swipe-edge-cue.is-left {
+  left: 0;
+  background: linear-gradient(270deg, rgba(9, 15, 29, 0), rgba(9, 15, 29, 0.72));
+}
+
+.welcome-swipe-edge-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.2);
+  border: 1px solid rgba(0, 245, 212, 0.62);
+  color: #00f5d4;
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 0 12px rgba(0, 245, 212, 0.32);
+}
+
+.welcome-swipe-edge-cue.is-right .welcome-swipe-edge-chevron {
+  animation: welcomeSwipeChevronRight 1.5s ease-in-out infinite;
+}
+
+.welcome-swipe-edge-cue.is-left .welcome-swipe-edge-chevron {
+  animation: welcomeSwipeChevronLeft 1.5s ease-in-out infinite;
+}
+
+.welcome-swipe-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(0, 245, 212, 0.12), rgba(0, 187, 249, 0.12));
+  border: 1px solid rgba(0, 245, 212, 0.34);
+  color: #ccfbf1;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-align: center;
+  user-select: none;
+}
+
+.welcome-swipe-hint.is-complete {
+  background: rgba(0, 245, 212, 0.08);
+  border-color: rgba(0, 245, 212, 0.24);
+  color: #a7f3d0;
+}
+
+.welcome-swipe-hand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.welcome-swipe-hand.is-glide-left {
+  animation: welcomeSwipeHandLeft 1.5s ease-in-out infinite;
+}
+
+.welcome-swipe-hand.is-glide-both {
+  animation: welcomeSwipeHandBoth 1.8s ease-in-out infinite;
+}
+
+.welcome-swipe-chevrons {
+  color: #00f5d4;
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+@keyframes welcomeSwipeIntroNudge {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  45% {
+    transform: translate3d(-18px, 0, 0);
+  }
+}
+
+@keyframes welcomeSwipeHandLeft {
+  0%,
+  100% {
+    transform: translateX(4px);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translateX(-5px);
+    opacity: 1;
+  }
+}
+
+@keyframes welcomeSwipeHandBoth {
+  0%,
+  100% {
+    transform: translateX(-4px);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+}
+
+@keyframes welcomeSwipeChevronRight {
+  0%,
+  100% {
+    transform: translateX(0);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translateX(-3px);
+    opacity: 1;
+  }
+}
+
+@keyframes welcomeSwipeChevronLeft {
+  0%,
+  100% {
+    transform: translateX(0);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translateX(3px);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-swipe-nudge-wrap.has-intro-nudge,
+  .welcome-swipe-hand.is-glide-left,
+  .welcome-swipe-hand.is-glide-both,
+  .welcome-swipe-edge-cue.is-right .welcome-swipe-edge-chevron,
+  .welcome-swipe-edge-cue.is-left .welcome-swipe-edge-chevron {
+    animation: none;
+  }
 }
 
 .welcome-illustration-frame {

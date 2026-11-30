@@ -568,9 +568,23 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     const scrollW = await page1.evaluate(() => globalThis.document.documentElement.scrollWidth);
     assert.ok(scrollW <= 391, `Expected mobile overlay width <= 391px, got ${scrollW}`);
 
-    await page1.getByRole('button', { name: /Next Step \(2\/4\)/i }).click();
-    await page1.getByRole('button', { name: /Next Step \(3\/4\)/i }).click();
-    await page1.getByRole('button', { name: /Next Step \(4\/4\)/i }).click();
+    assert.equal(await page1.getByRole('button', { name: /Next Step/i }).count(), 0);
+    assert.equal(await page1.getByRole('button', { name: /Back/i }).count(), 0);
+    const mobileSwipeBox = await page1.getByTestId('welcome-swipe-viewport').boundingBox();
+    assert.ok(mobileSwipeBox && mobileSwipeBox.width > 120, 'Expected swipe viewport on mobile');
+    const swipeLeftMobile = async () => {
+      const y = mobileSwipeBox.y + mobileSwipeBox.height * 0.45;
+      await page1.mouse.move(mobileSwipeBox.x + mobileSwipeBox.width * 0.78, y);
+      await page1.mouse.down();
+      await page1.mouse.move(mobileSwipeBox.x + mobileSwipeBox.width * 0.18, y, { steps: 8 });
+      await page1.mouse.up();
+    };
+    await swipeLeftMobile();
+    await page1.waitForSelector('[data-testid="welcome-step-2"]');
+    await swipeLeftMobile();
+    await page1.waitForSelector('[data-testid="welcome-step-3"]');
+    await swipeLeftMobile();
+    await page1.waitForSelector('[data-testid="welcome-step-4"]');
     await page1.waitForSelector('[data-testid="welcome-sensors-checklist"]');
     await page1.getByTestId('welcome-get-started-btn').click();
     await page1.waitForSelector('[aria-label="SPRAY.LAND first-visit overview"]', {
@@ -1099,13 +1113,24 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
 
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
 
-    // 1) Click through all 4 illustrated walkthrough steps on first visit (including Sensors step)
+    // 1) Swipe through all 4 illustrated walkthrough steps on first visit (no Next Step / Back buttons)
     await page.waitForSelector('[data-testid="welcome-step-1"]');
-    await page.getByRole('button', { name: /Next Step \(2\/4\)/i }).click();
+    assert.equal(await page.getByRole('button', { name: /Next Step/i }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: /Back/i }).count(), 0);
+    const desktopSwipeBox = await page.getByTestId('welcome-swipe-viewport').boundingBox();
+    assert.ok(desktopSwipeBox && desktopSwipeBox.width > 200, 'Expected swipe viewport on desktop');
+    const swipeLeftDesktop = async () => {
+      const y = desktopSwipeBox.y + desktopSwipeBox.height * 0.45;
+      await page.mouse.move(desktopSwipeBox.x + desktopSwipeBox.width * 0.76, y);
+      await page.mouse.down();
+      await page.mouse.move(desktopSwipeBox.x + desktopSwipeBox.width * 0.2, y, { steps: 8 });
+      await page.mouse.up();
+    };
+    await swipeLeftDesktop();
     await page.waitForSelector('[data-testid="welcome-step-2"]');
-    await page.getByRole('button', { name: /Next Step \(3\/4\)/i }).click();
+    await swipeLeftDesktop();
     await page.waitForSelector('[data-testid="welcome-step-3"]');
-    await page.getByRole('button', { name: /Next Step \(4\/4\)/i }).click();
+    await swipeLeftDesktop();
     await page.waitForSelector('[data-testid="welcome-step-4"]');
     await page.waitForSelector('[data-testid="welcome-sensors-checklist"]');
     await page.getByRole('button', { name: /Quick Start/i }).click();
