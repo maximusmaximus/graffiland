@@ -169,9 +169,13 @@ describe('Public Land Search Icon & Search-to-Add Random 6 Wheel/Swipe Carousel'
     assert.equal(new Set(idsB).size, 6, 'Run B must have 6 unique items');
     assert.notDeepEqual(idsA, idsB, 'Fresh loads must show different random 6 items');
 
-    // Balanced across all 3 libraries when source === "all"
+    // Balanced across all 6 libraries when source === "all"
     const sourcesA = new Set(runA.items.map((i) => i.source));
-    assert.equal(sourcesA.size, 3, 'Random 6 should span SimReady, Pixels & XeroEmoji');
+    assert.equal(
+      sourcesA.size,
+      6,
+      'Random 6 should span Kenney, Quaternius, NASA, Khronos, Pixels & XeroEmoji'
+    );
   });
 
   test('3. Land labels show magnifying glass ONLY on publicly-addable lands and clicking it opens "Add 3D Item..."', async () => {

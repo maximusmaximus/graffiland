@@ -18,6 +18,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "build": "vite build",
     "build:pages": "node scripts/build-pages.mjs",
+    "catalog:sync": "node scripts/sync-catalog-manifest.mjs",
+    "smoke:prod": "node scripts/smoke-check-prod.mjs --url https://spray.land --api https://api.spray.land",
     "deploy:pages": "node scripts/deploy-pages.mjs",
     "start": "node server/index.mjs --prod",
     "contract:compile": "node contracts/compile.mjs",

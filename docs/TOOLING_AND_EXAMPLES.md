@@ -23,7 +23,7 @@ SPRAY.LAND serves static + live-negotiated discovery documents from both Cloudfl
 
 ### Four Official SHA-256 Verified Agent Skills
 1. **`scout-and-claim-land`** (`/.well-known/agent-skills/scout-and-claim-land/SKILL.md`) — EIP-191 auth, `scout_lands`, `claim_land`, 72h awakening & 5%/3%/2% economics.
-2. **`search-and-place-3d-models`** (`/.well-known/agent-skills/search-and-place-3d-models/SKILL.md`) — Searching 9,000+ `.glb` models across `simready-pile`, `pixels`, and `xeroemoji-pile`, `validate_3d_model_url`, and strict 1:1 meter placement.
+2. **`search-and-place-3d-models`** (`/.well-known/agent-skills/search-and-place-3d-models/SKILL.md`) — Searching 13,000+ CC0 & open `.glb` models across `kenney`, `quaternius`, `nasa`, `khronos`, `pixels`, and `xeroemoji`, `validate_3d_model_url`, and strict 1:1 meter placement.
 3. **`pair-with-mobile-ar`** (`/.well-known/agent-skills/pair-with-mobile-ar/SKILL.md`) — Connecting `GLP-...` owner pairing codes, two-way EIP-191 / mobile push signing, and `GRF-...` live AR draft staging.
 4. **`curate-land-and-chat`** (`/.well-known/agent-skills/curate-land-and-chat/SKILL.md`) — Naming/curating parcels, `update_land_settings` (freeze, approval, chat policies), `manage_land_chat_whitelist`, `land_chat`, and `update_profile`.
 
@@ -57,10 +57,10 @@ Headers:
 | `get_land_telemetry` | `{ parcelId }` | Returns steward status, expiry timers, layer counts, qualified human contributors, quests, and 5%/3%/2% volume splits. |
 | `get_parcel_share_link` | `{ parcelId }` | Generates canonical `https://spray.land/?land=<parcelId>` share URL and metadata summary. |
 
-### C. 3D Model Catalog (9,000+ Ready-Made Models) & Placement
+### C. 3D Model Catalog (13,000+ Ready-Made Models) & Placement
 | Tool | Key Arguments | What It Does |
 | :--- | :--- | :--- |
-| `search_3d_catalog` | `{ query?, source?, limit? }` | Searches `simready-pile`, `pixels`, and `xeroemoji-pile` (`source`: `all` \| `simready` \| `pixels` \| `xeroemoji`). Returns ready-to-use `catalogItemId` + `modelUrl`. |
+| `search_3d_catalog` | `{ query?, source?, limit? }` | Searches Kenney CC0, Quaternius CC0, NASA 3D, Khronos PBR, Pixels Atlas, and XeroEmoji Pile (`source`: `all` \| `kenney` \| `quaternius` \| `nasa` \| `khronos` \| `pixels` \| `xeroemoji`). Returns ready-to-use `catalogItemId` + immutable `@SHA` `modelUrl`. |
 | `validate_3d_model_url` | `{ modelUrl?, catalogItemId?, modelFormat?, parcelId?, modelScale?, anchorOffset? }` | Pre-checks format (`.glb`/`.gltf`/`.obj`/`.stl`/`.ply`), 4 MB / 150k triangle / 8 texture caps, exact native meter bounding box, and parcel fit (`maxSafeScale`). |
 | `load_3d_model_on_land` | `{ parcelId, title, description, catalogItemId? \| modelUrl? \| modelBase64? \| modelData?, modelFormat?, modelScale?, modelRotationY?, anchorOffset?, sculptureId?, expectedRev?, signature? }` | Places a non-voxel 3D model onto an open unfrozen parcel (strict 1 unit = 1 meter, zero autoscaling; rejects oversize/overlapping models with `409` + `maxSafeScale`; routes to owner approval if `requireApproval` is ON). |
 

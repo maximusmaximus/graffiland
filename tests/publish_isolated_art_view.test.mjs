@@ -468,9 +468,9 @@ describe('Publish Isolated Art View — Only Newly Made Art or Placed 3D Model V
         ...baseProps,
         voxels: [],
         placedCatalogItem: {
-          id: 'simready:neon-chair',
+          id: 'kenney:neon-chair',
           title: 'Neon Cyber Chair',
-          sourceName: 'SimReady Pile',
+          sourceName: 'Kenney 3D (CC0)',
           modelFormat: 'glb',
           modelUrl: 'https://assets.spray.land/chair.glb',
           previewImageUrl: 'https://assets.spray.land/chair.png'

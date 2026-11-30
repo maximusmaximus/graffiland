@@ -1,16 +1,58 @@
 import xeroemoji from 'xeroemoji';
+import { CATALOG_MANIFEST } from './catalogManifest.mjs';
 import { buildEmojiGlbFromPngBytes } from './glb.mjs';
 
+/** @type {Record<string, any>} */
+const MANIFEST_SOURCES = CATALOG_MANIFEST?.sources || {};
+
+function manifestCommit(key) {
+  return String(MANIFEST_SOURCES?.[key]?.commit || 'main');
+}
+
 export const CATALOG_SOURCES = Object.freeze({
-  simready: {
-    id: 'simready',
-    name: 'SimReady Pile',
-    shortName: 'SimReady',
-    repo: 'maximusmaximus/simready-pile',
-    repoUrl: 'https://github.com/maximusmaximus/simready-pile',
-    description: 'Decimated NVIDIA SimReady 3D GLB props & real-world objects',
-    indexUrl: 'https://raw.githubusercontent.com/maximusmaximus/simready-pile/main/assets.json',
-    glbBaseUrl: 'https://cdn.jsdelivr.net/gh/maximusmaximus/simready-pile@main/glb'
+  kenney: {
+    id: 'kenney',
+    name: 'Kenney 3D (CC0)',
+    shortName: 'Kenney',
+    repo: MANIFEST_SOURCES.kenney?.repo || 'shorepine/kenney',
+    repoUrl: `https://github.com/${MANIFEST_SOURCES.kenney?.repo || 'shorepine/kenney'}`,
+    license: MANIFEST_SOURCES.kenney?.license || 'CC0-1.0',
+    commit: manifestCommit('kenney'),
+    description: `${MANIFEST_SOURCES.kenney?.count || 4812} CC0 low-poly 3D GLB props, buildings, vehicles, furniture & nature kits`,
+    glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.kenney?.repo || 'shorepine/kenney'}@${manifestCommit('kenney')}/${MANIFEST_SOURCES.kenney?.basePrefix || '3d/'}`
+  },
+  quaternius: {
+    id: 'quaternius',
+    name: 'Quaternius (CC0)',
+    shortName: 'Quaternius',
+    repo: MANIFEST_SOURCES.quaternius?.repo || 'trebeljahr/quaternius-showcase',
+    repoUrl: `https://github.com/${MANIFEST_SOURCES.quaternius?.repo || 'trebeljahr/quaternius-showcase'}`,
+    license: MANIFEST_SOURCES.quaternius?.license || 'CC0-1.0',
+    commit: manifestCommit('quaternius'),
+    description: `${MANIFEST_SOURCES.quaternius?.count || 1545} CC0 stylized animals, characters, sci-fi, fantasy & nature 3D GLBs`,
+    glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.quaternius?.repo || 'trebeljahr/quaternius-showcase'}@${manifestCommit('quaternius')}/${MANIFEST_SOURCES.quaternius?.basePrefix || 'public/glb/'}`
+  },
+  nasa: {
+    id: 'nasa',
+    name: 'NASA 3D',
+    shortName: 'NASA',
+    repo: MANIFEST_SOURCES.nasa?.repo || 'nasa/NASA-3D-Resources',
+    repoUrl: `https://github.com/${MANIFEST_SOURCES.nasa?.repo || 'nasa/NASA-3D-Resources'}`,
+    license: MANIFEST_SOURCES.nasa?.license || 'Public Domain (NASA)',
+    commit: manifestCommit('nasa'),
+    description: `${MANIFEST_SOURCES.nasa?.count || 233} public-domain NASA spacecraft, rovers, moons, asteroids & planetary GLBs`,
+    glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.nasa?.repo || 'nasa/NASA-3D-Resources'}@${manifestCommit('nasa')}/${(MANIFEST_SOURCES.nasa?.basePrefix || '3D Models/').split('/').map(encodeURIComponent).join('/')}`
+  },
+  khronos: {
+    id: 'khronos',
+    name: 'Khronos PBR',
+    shortName: 'Khronos',
+    repo: MANIFEST_SOURCES.khronos?.repo || 'KhronosGroup/glTF-Sample-Assets',
+    repoUrl: `https://github.com/${MANIFEST_SOURCES.khronos?.repo || 'KhronosGroup/glTF-Sample-Assets'}`,
+    license: MANIFEST_SOURCES.khronos?.license || 'CC0 / CC-BY / Apache-2.0',
+    commit: manifestCommit('khronos'),
+    description: `${MANIFEST_SOURCES.khronos?.count || 86} reference PBR glTF 2.0 binary (.glb) showcase models`,
+    glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.khronos?.repo || 'KhronosGroup/glTF-Sample-Assets'}@${manifestCommit('khronos')}/${MANIFEST_SOURCES.khronos?.basePrefix || 'Models/'}`
   },
   pixels: {
     id: 'pixels',
@@ -18,6 +60,7 @@ export const CATALOG_SOURCES = Object.freeze({
     shortName: 'Pixels',
     repo: 'maximusmaximus/pixels',
     repoUrl: 'https://github.com/maximusmaximus/pixels',
+    license: 'Open Catalog',
     description: '6,194 Pixel Art Atlas 3D GLB models (meshopt + WebP)',
     indexUrl: 'https://raw.githubusercontent.com/maximusmaximus/pixels/main/src/data/atlas-ids.json',
     glbBaseUrl: 'https://huggingface.co/datasets/codepawl/pixel-atlas-glb/resolve/main/objects'
@@ -28,27 +71,23 @@ export const CATALOG_SOURCES = Object.freeze({
     shortName: 'XeroEmoji',
     repo: 'maximusmaximus/xeroemoji-pile',
     repoUrl: 'https://github.com/maximusmaximus/xeroemoji-pile',
+    license: 'Open Catalog',
     description: 'Top 500 ranked 3D extruded Xero Emojis',
     indexUrl: 'https://raw.githubusercontent.com/maximusmaximus/xeroemoji-pile/main/src/data/top500.ts',
     cdnBaseUrl: 'https://cdn.jsdelivr.net/gh/maximusmaximus/xeroemoji@v1.0.2'
   }
 });
 
-// Curated fallback items if upstream raw GitHub indexes are temporarily unreachable
-const FALLBACK_SIMREADY_IDS = [
-  'appliance_toaster_a01',
-  'appliance_refrigerator_a01',
-  'chair_office_a01',
-  'chair_dining_a01',
-  'food_produce_banana_m01',
-  'food_produce_apple_a01',
-  'plant_potted_a01',
-  'table_coffee_a01',
-  'lamp_desk_a01',
-  'cone_traffic_a01',
-  'barrel_steel_a01',
-  'bin_waste_a01'
-];
+export const ACTIVE_CATALOG_SOURCE_IDS = Object.freeze([
+  'kenney',
+  'quaternius',
+  'nasa',
+  'khronos',
+  'pixels',
+  'xeroemoji'
+]);
+
+const MANIFEST_SOURCE_IDS = Object.freeze(['kenney', 'quaternius', 'nasa', 'khronos']);
 
 const FALLBACK_PIXELS_IDS = [
   'acoustic_guitar',
@@ -77,9 +116,9 @@ const FALLBACK_XEROEMOJI_TOP_IDS = [
 ];
 
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const UPSTREAM_FETCH_TIMEOUT_MS = 3500; // Fast circuit-breaker so external slowdowns never stall search
 
 const indexCache = {
-  simready: { loadedAt: 0, entries: null, promise: null },
   pixels: { loadedAt: 0, entries: null, promise: null },
   xeroemoji: { loadedAt: 0, entries: null, promise: null }
 };
@@ -87,30 +126,45 @@ const indexCache = {
 function toTitleCaseWord(word) {
   const w = String(word || '').trim();
   if (!w) return '';
-  if (/^[A-Z0-9]{2,4}$/.test(w)) return w; // Keep short acronyms like TV, CT, IV, UFO
+  if (/^[A-Z0-9]{2,5}$/.test(w)) return w; // Keep acronyms like NASA, ISS, UFO, PBR, TV
   return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
 }
 
-export function formatSimReadyLabel(rawId) {
-  const clean = String(rawId || '').trim();
-  if (!clean) return 'SimReady Prop';
-  // Split camelCase and strip trailing variant suffix like _a01, _b02, _m01
-  const withoutVariant = clean.replace(/_[a-z]\d{2}$/i, '');
-  const tokens = withoutVariant
-    .replace(/([a-z])([A-Z])/g, '$1_$2')
+function encodePathSegments(pathStr) {
+  return String(pathStr || '')
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+/**
+ * Formats a repository relative model path (without `.glb`) into a clean display label.
+ */
+export function formatCatalogPathLabel(relPath, customLabel = '') {
+  if (customLabel && String(customLabel).trim()) {
+    return String(customLabel).trim();
+  }
+  const clean = String(relPath || '').trim();
+  if (!clean) return '3D Model';
+  const segments = clean.split('/').filter(Boolean);
+  let base = segments[segments.length - 1] || clean;
+  // For Khronos `Avocado/glTF-Binary/Avocado` or NASA `Folder/Model`, keep crisp filename
+  if (base.toLowerCase() === 'scene' && segments.length > 1) {
+    base = segments[segments.length - 2];
+  }
+  const tokens = base
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .split(/[_\-\s]+/)
     .filter(Boolean);
-  if (tokens.length === 0) return clean;
-  // Deduplicate adjacent identical tokens (e.g. airSystem_air_filter -> Air System Filter)
+  if (tokens.length === 0) return base;
   const deduped = [];
   for (const tok of tokens) {
     if (deduped.length === 0 || deduped[deduped.length - 1].toLowerCase() !== tok.toLowerCase()) {
       deduped.push(tok);
     }
   }
-  const title = deduped.map(toTitleCaseWord).join(' ');
-  const variantMatch = clean.match(/_([a-z]\d{2})$/i);
-  return variantMatch ? `${title} (${variantMatch[1].toUpperCase()})` : title;
+  return deduped.map(toTitleCaseWord).join(' ');
 }
 
 export function formatPixelsLabel(rawId) {
@@ -175,28 +229,67 @@ function getXeroLookup() {
   return cachedXeroLookup;
 }
 
-function buildSimReadyEntry(rawId) {
-  const id = String(rawId || '').trim();
-  const title = formatSimReadyLabel(id);
-  const tokens = id
+function buildManifestEntry(sourceId, relPath, category, customLabel = '') {
+  const srcMeta = CATALOG_SOURCES[sourceId];
+  const manifestSrc = MANIFEST_SOURCES[sourceId];
+  const title = formatCatalogPathLabel(relPath, customLabel);
+  const pathTokens = String(relPath || '')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/[_-]+/g, ' ')
+    .replace(/[/._-]+/g, ' ')
     .toLowerCase();
-  const category = tokens.split(' ')[0] || 'prop';
+  const cleanCat = String(category || sourceId).replace(/[_-]+/g, ' ').toLowerCase();
+  const fullRepoPath = `${manifestSrc.basePrefix}${relPath}.glb`;
+  const modelUrl = `https://cdn.jsdelivr.net/gh/${manifestSrc.repo}@${manifestSrc.commit}/${encodePathSegments(fullRepoPath)}`;
+  const sourceKeywords =
+    sourceId === 'kenney'
+      ? 'kenney cc0 lowpoly prop kit'
+      : sourceId === 'quaternius'
+      ? 'quaternius cc0 stylized game pack'
+      : sourceId === 'nasa'
+      ? 'nasa space spacecraft rocket planet public domain'
+      : 'khronos gltf pbr showcase';
+
   return {
-    id: `simready:${id}`,
-    rawId: id,
-    source: 'simready',
-    sourceName: CATALOG_SOURCES.simready.name,
-    repoUrl: CATALOG_SOURCES.simready.repoUrl,
+    id: `${sourceId}:${relPath}`,
+    rawId: relPath,
+    source: sourceId,
+    sourceName: srcMeta.name,
+    repoUrl: srcMeta.repoUrl,
+    license: srcMeta.license || '',
     title,
-    category,
-    searchText: `${title.toLowerCase()} ${tokens} simready prop`,
+    category: cleanCat,
+    searchText: `${title.toLowerCase()} ${cleanCat} ${pathTokens} ${sourceKeywords}`,
     modelFormat: 'glb',
-    modelUrl: `${CATALOG_SOURCES.simready.glbBaseUrl}/${encodeURIComponent(id)}.glb`,
+    modelUrl,
     previewImageUrl: null,
     recommendedScale: 1
   };
+}
+
+let cachedManifestIndex = null;
+function getManifestIndex() {
+  if (cachedManifestIndex) return cachedManifestIndex;
+  const bySource = {};
+  const byFullId = new Map();
+  for (const srcId of MANIFEST_SOURCE_IDS) {
+    const src = MANIFEST_SOURCES[srcId];
+    const cats = Array.isArray(src?.categories) ? src.categories : [];
+    const rawItems = Array.isArray(src?.items) ? src.items : [];
+    const list = [];
+    for (const tuple of rawItems) {
+      if (!Array.isArray(tuple) || tuple.length < 2) continue;
+      const cat = cats[tuple[0]] || srcId;
+      const relPath = String(tuple[1] || '').trim();
+      const customLabel = tuple[2] ? String(tuple[2]) : '';
+      if (!relPath) continue;
+      const entry = buildManifestEntry(srcId, relPath, cat, customLabel);
+      list.push(entry);
+      byFullId.set(entry.id.toLowerCase(), entry);
+    }
+    bySource[srcId] = list;
+  }
+  cachedManifestIndex = { bySource, byFullId };
+  return cachedManifestIndex;
 }
 
 function buildPixelsEntry(rawId) {
@@ -209,6 +302,7 @@ function buildPixelsEntry(rawId) {
     source: 'pixels',
     sourceName: CATALOG_SOURCES.pixels.name,
     repoUrl: CATALOG_SOURCES.pixels.repoUrl,
+    license: CATALOG_SOURCES.pixels.license,
     title,
     category: 'pixel-art',
     searchText: `${title.toLowerCase()} ${tokens} pixel pixels voxel art`,
@@ -244,6 +338,7 @@ function buildXeroEmojiEntry(rawId, rank = 9999, apiOrigin = '') {
     source: 'xeroemoji',
     sourceName: CATALOG_SOURCES.xeroemoji.name,
     repoUrl: CATALOG_SOURCES.xeroemoji.repoUrl,
+    license: CATALOG_SOURCES.xeroemoji.license,
     title: meta.emoji ? `${meta.emoji} ${cleanTitle}` : cleanTitle,
     plainTitle: cleanTitle,
     emoji: meta.emoji || '',
@@ -258,7 +353,11 @@ function buildXeroEmojiEntry(rawId, rank = 9999, apiOrigin = '') {
   };
 }
 
-async function fetchJsonOrTextWithTimeout(url, fetchImpl = globalThis.fetch, timeoutMs = 8000) {
+async function fetchJsonOrTextWithTimeout(
+  url,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = UPSTREAM_FETCH_TIMEOUT_MS
+) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
@@ -272,37 +371,6 @@ async function fetchJsonOrTextWithTimeout(url, fetchImpl = globalThis.fetch, tim
   } finally {
     if (timer) clearTimeout(timer);
   }
-}
-
-async function loadSimReadyEntries(fetchImpl = globalThis.fetch) {
-  const slot = indexCache.simready;
-  if (slot.entries && Date.now() - slot.loadedAt < CACHE_TTL_MS) return slot.entries;
-  if (slot.promise) return slot.promise;
-
-  slot.promise = (async () => {
-    try {
-      const txt = await fetchJsonOrTextWithTimeout(CATALOG_SOURCES.simready.indexUrl, fetchImpl);
-      const ids = JSON.parse(txt);
-      if (Array.isArray(ids) && ids.length > 0) {
-        slot.entries = ids
-          .filter((id) => typeof id === 'string' && id.trim())
-          .map(buildSimReadyEntry);
-        slot.loadedAt = Date.now();
-        return slot.entries;
-      }
-    } catch {
-      // Fall back to curated offline list
-    }
-    if (!slot.entries) {
-      slot.entries = FALLBACK_SIMREADY_IDS.map(buildSimReadyEntry);
-      slot.loadedAt = Date.now() - CACHE_TTL_MS + 60_000; // retry upstream in 60s
-    }
-    return slot.entries;
-  })().finally(() => {
-    slot.promise = null;
-  });
-
-  return slot.promise;
 }
 
 async function loadPixelsEntries(fetchImpl = globalThis.fetch) {
@@ -367,7 +435,7 @@ async function loadXeroEmojiEntries(fetchImpl = globalThis.fetch) {
     let extraRank = ordered.length;
     for (const [file, meta] of lookup.entries()) {
       if (seen.has(file)) continue;
-      if (/(?:1f3fb|1f3fc|1f3fd|1f3fe|1f3ff)/.test(file)) continue; // keep base emojis concise like xeroemoji-pile
+      if (/(?:1f3fb|1f3fc|1f3fd|1f3fe|1f3ff)/.test(file)) continue;
       seen.add(file);
       ordered.push(buildXeroEmojiEntry(meta.file, extraRank));
       extraRank += 1;
@@ -448,6 +516,7 @@ function attachApiOriginToItem(entry, apiOrigin = '') {
     source: entry.source,
     sourceName: entry.sourceName,
     repoUrl: entry.repoUrl,
+    license: entry.license || '',
     title: entry.title,
     category: entry.category,
     emoji: entry.emoji || '',
@@ -480,7 +549,6 @@ function pickRandomSample(list, count, rng) {
   const take = Math.min(n, count);
   const chosenIndices = new Set();
   const out = [];
-  // Fast collision-free sampling without cloning huge 6k-element arrays
   let attempts = 0;
   while (out.length < take && attempts < take * 12) {
     attempts += 1;
@@ -511,9 +579,39 @@ function shuffleArrayInPlace(arr, rng) {
   return arr;
 }
 
+function pickFeaturedFromList(list, preferredSubstrings, limit) {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const picked = [];
+  const seen = new Set();
+  for (const needle of preferredSubstrings) {
+    const low = needle.toLowerCase();
+    const found = list.find(
+      (item) =>
+        !seen.has(item.id) &&
+        (item.rawId.toLowerCase() === low ||
+          item.rawId.toLowerCase().includes(low) ||
+          item.title.toLowerCase().includes(low))
+    );
+    if (found) {
+      seen.add(found.id);
+      picked.push(found);
+    }
+  }
+  if (picked.length < limit) {
+    for (const item of list) {
+      if (picked.length >= limit) break;
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        picked.push(item);
+      }
+    }
+  }
+  return picked;
+}
+
 /**
- * Searches across maximusmaximus/simready-pile, maximusmaximus/pixels, and
- * maximusmaximus/xeroemoji-pile, returning ranked, preview-ready 3D catalog items.
+ * Searches across Kenney 3D (CC0), Quaternius (CC0), NASA 3D (Public Domain),
+ * Khronos PBR, Pixels Atlas, and XeroEmoji Pile, returning ranked, preview-ready 3D catalog items.
  */
 export async function search3dAssetCatalog({
   query = '',
@@ -524,9 +622,8 @@ export async function search3dAssetCatalog({
   apiOrigin = '',
   fetchImpl = globalThis.fetch
 } = {}) {
-  const cleanSource = ['simready', 'pixels', 'xeroemoji'].includes(String(source || '').toLowerCase())
-    ? String(source).toLowerCase()
-    : 'all';
+  const normalizedSrc = String(source || '').toLowerCase();
+  const cleanSource = ACTIVE_CATALOG_SOURCE_IDS.includes(normalizedSrc) ? normalizedSrc : 'all';
   const clampedLimit = Math.max(1, Math.min(40, Math.round(Number(limit) || 12)));
   const cleanQuery = String(query || '').trim();
   const queryLower = cleanQuery.toLowerCase();
@@ -536,15 +633,19 @@ export async function search3dAssetCatalog({
     String(random).toLowerCase() !== 'false' &&
     String(random) !== '0';
 
-  const wantedSources =
-    cleanSource === 'all' ? ['simready', 'pixels', 'xeroemoji'] : [cleanSource];
+  const wantedSources = cleanSource === 'all' ? [...ACTIVE_CATALOG_SOURCE_IDS] : [cleanSource];
+  const manifestIdx = getManifestIndex();
 
   const loadedBySource = {};
   await Promise.all(
     wantedSources.map(async (src) => {
-      if (src === 'simready') loadedBySource.simready = await loadSimReadyEntries(fetchImpl);
-      else if (src === 'pixels') loadedBySource.pixels = await loadPixelsEntries(fetchImpl);
-      else if (src === 'xeroemoji') loadedBySource.xeroemoji = await loadXeroEmojiEntries(fetchImpl);
+      if (MANIFEST_SOURCE_IDS.includes(src)) {
+        loadedBySource[src] = manifestIdx.bySource[src] || [];
+      } else if (src === 'pixels') {
+        loadedBySource.pixels = await loadPixelsEntries(fetchImpl);
+      } else if (src === 'xeroemoji') {
+        loadedBySource.xeroemoji = await loadXeroEmojiEntries(fetchImpl);
+      }
     })
   );
 
@@ -594,8 +695,10 @@ export async function search3dAssetCatalog({
       sources: Object.values(CATALOG_SOURCES).map((s) => ({
         id: s.id,
         name: s.name,
+        shortName: s.shortName,
         repo: s.repo,
         repoUrl: s.repoUrl,
+        license: s.license || '',
         count: loadedBySource[s.id]?.length || 0
       })),
       items: chosen.slice(0, clampedLimit).map((e) => attachApiOriginToItem(e, apiOrigin))
@@ -604,49 +707,28 @@ export async function search3dAssetCatalog({
 
   // Empty query -> return balanced featured picks across requested sources
   if (!cleanQuery) {
-    const featuredSimready = [
-      'food_produce_banana_m01',
-      'appliance_toaster_a01',
-      'chair_office_a01',
-      'plant_potted_a01',
-      'cone_traffic_a01',
-      'barrel_steel_a01',
-      'lamp_desk_a01',
-      'table_coffee_a01'
-    ];
-    const featuredPixels = [
-      'acoustic_guitar',
-      'arcade_machine',
-      'bonsai_tree',
-      'cactus',
-      'dragon_egg',
-      'rocket',
-      'skateboard',
-      'treasure_chest'
-    ];
-    const featuredXero = ['1f525', '1f680', '1f451', '1f48e', '1f308', '1f355', '1f47b', '1f3a8'];
+    const featuredBySource = {
+      kenney: ['tree', 'building', 'car', 'chair', 'lamp', 'bench', 'crate', 'rocket'],
+      quaternius: ['alpaca', 'fox', 'tree', 'robot', 'dragon', 'sword', 'house', 'cat'],
+      nasa: ['apollo', 'mars', 'voyager', 'hubble', 'iss', 'curiosity', 'shuttle', 'rover'],
+      khronos: ['avocado', 'duck', 'lantern', 'boombox', 'damagedhelmet', 'waterbottle', 'fox'],
+      pixels: [
+        'acoustic_guitar',
+        'arcade_machine',
+        'bonsai_tree',
+        'cactus',
+        'dragon_egg',
+        'rocket',
+        'skateboard',
+        'treasure_chest'
+      ],
+      xeroemoji: ['1f525', '1f680', '1f451', '1f48e', '1f308', '1f355', '1f47b', '1f3a8']
+    };
 
     const buckets = [];
     for (const src of wantedSources) {
       const list = loadedBySource[src] || [];
-      const picks =
-        src === 'simready'
-          ? featuredSimready
-          : src === 'pixels'
-          ? featuredPixels
-          : featuredXero;
-      const byRaw = new Map(list.map((e) => [e.rawId, e]));
-      const picked = [];
-      for (const id of picks) {
-        if (byRaw.has(id)) picked.push(byRaw.get(id));
-      }
-      if (picked.length < clampedLimit) {
-        for (const item of list) {
-          if (picked.length >= clampedLimit) break;
-          if (!picked.includes(item)) picked.push(item);
-        }
-      }
-      buckets.push(picked);
+      buckets.push(pickFeaturedFromList(list, featuredBySource[src] || [], clampedLimit));
     }
 
     const merged = [];
@@ -671,8 +753,10 @@ export async function search3dAssetCatalog({
       sources: Object.values(CATALOG_SOURCES).map((s) => ({
         id: s.id,
         name: s.name,
+        shortName: s.shortName,
         repo: s.repo,
         repoUrl: s.repoUrl,
+        license: s.license || '',
         count: loadedBySource[s.id]?.length || 0
       })),
       items: merged
@@ -694,8 +778,7 @@ export async function search3dAssetCatalog({
     scoredBySource[src] = hits;
   }
 
-  // Interleave top hits from each matching source when source === 'all' so the user sees relevant
-  // items across SimReady, Pixels, and XeroEmoji without one huge repo drowning out the others
+  // Interleave top hits across matching sources so no single huge catalog drowns out others
   let chosen = [];
   if (cleanSource === 'all') {
     const queues = wantedSources
@@ -703,7 +786,6 @@ export async function search3dAssetCatalog({
       .filter((q) => q.length > 0)
       .sort((a, b) => b[0].score - a[0].score);
     const taken = new Set();
-    // Round-robin top 2 from each matching source first, then strictly by highest score
     for (let round = 0; round < 2 && chosen.length < clampedLimit; round += 1) {
       for (const q of queues) {
         if (round < q.length && chosen.length < clampedLimit) {
@@ -737,8 +819,10 @@ export async function search3dAssetCatalog({
     sources: Object.values(CATALOG_SOURCES).map((s) => ({
       id: s.id,
       name: s.name,
+      shortName: s.shortName,
       repo: s.repo,
       repoUrl: s.repoUrl,
+      license: s.license || '',
       count: loadedBySource[s.id]?.length || 0,
       matches: scoredBySource[s.id]?.length || 0
     })),
@@ -765,8 +849,9 @@ export function extractCatalogEmojiId({ catalogItemId = '', modelUrl = '' } = {}
 }
 
 /**
- * Resolves a `catalogItemId` (e.g., `simready:appliance_toaster_a01`, `pixels:acoustic_guitar`,
- * `xeroemoji:1f525`) into its canonical modelUrl, title, and metadata.
+ * Resolves a `catalogItemId` (e.g., `kenney:blaster/blaster-a`, `quaternius:animals_pack/Alpaca`,
+ * `nasa:...`, `khronos:Avocado/glTF-Binary/Avocado`, `pixels:acoustic_guitar`, `xeroemoji:1f525`)
+ * into its canonical modelUrl, title, and metadata.
  */
 export function resolveCatalogItemReference({ catalogItemId = '', apiOrigin = '' } = {}) {
   const raw = String(catalogItemId || '').trim();
@@ -776,9 +861,11 @@ export function resolveCatalogItemReference({ catalogItemId = '', apiOrigin = ''
   const itemId = raw.slice(colonIdx + 1).trim();
   if (!itemId) return null;
 
-  if (source === 'simready') {
-    if (!/^[a-zA-Z0-9._-]+$/.test(itemId)) return null;
-    return attachApiOriginToItem(buildSimReadyEntry(itemId), apiOrigin);
+  if (MANIFEST_SOURCE_IDS.includes(source)) {
+    const manifestIdx = getManifestIndex();
+    const matched = manifestIdx.byFullId.get(`${source}:${itemId}`.toLowerCase());
+    if (!matched) return null;
+    return attachApiOriginToItem(matched, apiOrigin);
   }
   if (source === 'pixels') {
     if (!/^[a-zA-Z0-9._-]+$/.test(itemId)) return null;

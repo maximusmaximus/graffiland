@@ -439,7 +439,7 @@ export async function handleMcpJsonRpc(
         : null;
       if (args.catalogItemId && !catItem) {
         throw new McpServiceError(
-          `Invalid catalogItemId "${args.catalogItemId}". Expected simready:<id>, pixels:<id>, or xeroemoji:<id>.`,
+          `Invalid catalogItemId "${args.catalogItemId}". Expected kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, pixels:<id>, or xeroemoji:<id>.`,
           400
         );
       }

@@ -1,0 +1,39 @@
+# Copy to .github/workflows/dependabot-automerge.yml (requires a GitHub token with `workflow` scope).
+# Requires GitHub Repository Settings -> General -> "Allow auto-merge" enabled,
+# and Branch Protection on `main` requiring the `CI / verify` status check.
+name: Dependabot Auto-Merge
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  automerge:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch Dependabot metadata
+        id: meta
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: "${{ secrets.GITHUB_TOKEN }}"
+
+      - name: Approve and enable auto-merge for safe minor/patch updates
+        if: |
+          steps.meta.outputs.update-type == 'version-update:semver-patch' ||
+          (steps.meta.outputs.update-type == 'version-update:semver-minor' &&
+           !contains(steps.meta.outputs.dependency-names, 'three') &&
+           !contains(steps.meta.outputs.dependency-names, 'maplibre-gl') &&
+           !contains(steps.meta.outputs.dependency-names, 'ethers') &&
+           !contains(steps.meta.outputs.dependency-names, 'react') &&
+           !contains(steps.meta.outputs.dependency-names, 'vite'))
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          gh pr review --approve "$PR_URL"
+          gh pr merge --auto --squash "$PR_URL"

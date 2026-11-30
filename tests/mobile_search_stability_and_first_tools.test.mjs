@@ -122,10 +122,10 @@ describe('Mobile 3D Search Stability, Camera Hide on Search, and First-Time Came
           json: async () => ({
             items: [
               {
-                id: 'simready:cactus_pot',
+                id: 'kenney:cactus_pot',
                 rawId: 'cactus_pot',
-                source: 'simready',
-                sourceName: 'SimReady Pile',
+                source: 'kenney',
+                sourceName: 'Kenney 3D (CC0)',
                 title: 'Painted Pot Cactus',
                 modelFormat: 'glb',
                 modelUrl: 'https://cdn.example.com/cactus.glb',
@@ -160,7 +160,7 @@ describe('Mobile 3D Search Stability, Camera Hide on Search, and First-Time Came
 
       // Wait for catalog results to mount inside the search view
       await RTL.waitFor(() => {
-        assert.ok(view.queryByTestId('catalog-item-card-simready:cactus_pot'));
+        assert.ok(view.queryByTestId('catalog-item-card-kenney:cactus_pot'));
       });
 
       // Simulate delayed ghost clicks & direct backdrop pointerdown/click even after ghost window expires!

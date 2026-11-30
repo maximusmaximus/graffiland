@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { CATALOG_MANIFEST } from '../shared/catalogManifest.mjs';
+import {
+  CHUNK_SKEW_COOLDOWN_MS,
+  CHUNK_SKEW_RELOAD_KEY,
+  handleVitePreloadError
+} from '../client/src/utils/chunkSkewGuard.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guard & Pinned Catalog Manifest', () => {
+  test('worker/schema.sql and additive migration 0013_client_telemetry.sql apply cleanly and idempotently on fresh SQLite', () => {
+    const schemaPath = path.join(ROOT, 'worker', 'schema.sql');
+    const telemetryMigPath = path.join(ROOT, 'worker', 'migrations', '0013_client_telemetry.sql');
+    const schemaSql = fs.readFileSync(schemaPath, 'utf8');
+    const telemetrySql = fs.readFileSync(telemetryMigPath, 'utf8');
+
+    const db = new DatabaseSync(':memory:');
+    try {
+      // First apply: fresh database
+      db.exec(schemaSql);
+      db.exec(telemetrySql);
+
+      // Second apply: verify complete idempotency (zero duplicate-table / duplicate-index crashes)
+      db.exec(schemaSql);
+      db.exec(telemetrySql);
+
+      const tables = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all()
+        .map((r) => r.name);
+
+      assert.ok(tables.includes('users'));
+      assert.ok(tables.includes('sculptures'));
+      assert.ok(tables.includes('land_parcels'));
+      assert.ok(tables.includes('client_telemetry_events'));
+      assert.ok(tables.includes('telemetry_daily_rollups'));
+
+      // Verify all worker/migrations/*.sql files are strictly additive (no DROP TABLE / DROP COLUMN)
+      const migDir = path.join(ROOT, 'worker', 'migrations');
+      const migFiles = fs.readdirSync(migDir).filter((f) => f.endsWith('.sql'));
+      assert.ok(migFiles.length > 0);
+      for (const f of migFiles) {
+        const sql = fs.readFileSync(path.join(migDir, f), 'utf8');
+        assert.ok(
+          !/\bDROP\s+TABLE\b/i.test(sql) && !/\bDROP\s+COLUMN\b/i.test(sql),
+          `Migration ${f} must be strictly additive (no DROP TABLE / DROP COLUMN) for zero-downtime canary deploys`
+        );
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  test('chunkSkewGuard reloads once on vite:preloadError, respects cooldown, and skips active unsaved AR drafts', () => {
+    const memSession = new Map();
+    const memLocal = new Map();
+    const sessionStorageImpl = {
+      getItem: (k) => (memSession.has(k) ? memSession.get(k) : null),
+      setItem: (k, v) => memSession.set(k, String(v))
+    };
+    const localStorageImpl = {
+      getItem: (k) => (memLocal.has(k) ? memLocal.get(k) : null),
+      setItem: (k, v) => memLocal.set(k, String(v))
+    };
+
+    let reloads = 0;
+    let prevented = 0;
+    const fakeEvent = { preventDefault: () => (prevented += 1) };
+
+    // 1. Clean session, no draft -> reloads once
+    const r1 = handleVitePreloadError(fakeEvent, {
+      now: 1_000_000,
+      sessionStorageImpl,
+      localStorageImpl,
+      reloadFn: () => (reloads += 1)
+    });
+    assert.equal(r1.action, 'reloaded');
+    assert.equal(reloads, 1);
+    assert.equal(prevented, 1);
+    assert.equal(memSession.get(CHUNK_SKEW_RELOAD_KEY), '1000000');
+
+    // 2. Immediate second preload error within cooldown -> skipped (no infinite reload loop)
+    const r2 = handleVitePreloadError(fakeEvent, {
+      now: 1_000_000 + 5_000,
+      sessionStorageImpl,
+      localStorageImpl,
+      reloadFn: () => (reloads += 1)
+    });
+    assert.equal(r2.action, 'skipped_cooldown');
+    assert.equal(reloads, 1);
+
+    // 3. After cooldown expires, if user has active unsaved voxel draft -> skipped to protect work
+    memLocal.set('graffiland_local_draft', JSON.stringify({ voxels: [{ x: 0, y: 0, z: 0 }] }));
+    const r3 = handleVitePreloadError(fakeEvent, {
+      now: 1_000_000 + CHUNK_SKEW_COOLDOWN_MS + 1000,
+      sessionStorageImpl,
+      localStorageImpl,
+      reloadFn: () => (reloads += 1)
+    });
+    assert.equal(r3.action, 'skipped_unsaved_draft');
+    assert.equal(reloads, 1);
+
+    // 4. Draft cleared & cooldown elapsed -> reloads cleanly again
+    memLocal.delete('graffiland_local_draft');
+    const r4 = handleVitePreloadError(fakeEvent, {
+      now: 1_000_000 + CHUNK_SKEW_COOLDOWN_MS + 2000,
+      sessionStorageImpl,
+      localStorageImpl,
+      reloadFn: () => (reloads += 1)
+    });
+    assert.equal(r4.action, 'reloaded');
+    assert.equal(reloads, 2);
+  });
+
+  test('Pinned CC0 / Public-Domain catalog manifest contains verified immutable 40-char SHAs and zero SimReady entries', () => {
+    const srcs = CATALOG_MANIFEST?.sources || {};
+    assert.equal(srcs.simready, undefined);
+    for (const key of ['kenney', 'quaternius', 'nasa', 'khronos']) {
+      const s = srcs[key];
+      assert.ok(s, `Missing manifest source ${key}`);
+      assert.match(String(s.commit || ''), /^[a-f0-9]{40}$/i, `${key} must pin an immutable 40-char Git SHA`);
+      assert.ok(Array.isArray(s.items) && s.items.length > 0, `${key} must contain pinned GLB items`);
+      assert.equal(s.count, s.items.length);
+    }
+    const total =
+      srcs.kenney.count + srcs.quaternius.count + srcs.nasa.count + srcs.khronos.count;
+    assert.ok(total >= 6000, `Expected >= 6,000 pinned CC0/PD GLBs, got ${total}`);
+  });
+});

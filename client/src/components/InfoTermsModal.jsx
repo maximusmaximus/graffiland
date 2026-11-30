@@ -511,21 +511,23 @@ export default function InfoTermsModal({
                     <div className="info-simple-title">
                       <XeroIcon emoji="🔍" size={15} />
                       <strong>Search to Add 3D Items</strong>
-                      <InfoTip title="9,000+ Ready-to-Place 3D Assets">
+                      <InfoTip title="13,000+ Ready-to-Place 3D Assets">
                         Click <strong>+</strong> (or <strong>🔍</strong> on open public-add lands)
-                        to open <strong>Add 3D Item</strong> and browse 9,000+ ready-made{' '}
-                        <code>.glb</code> props from <strong>SimReady Pile</strong>,{' '}
-                        <strong>Pixels Atlas</strong>, and <strong>XeroEmoji Pile</strong>. Scroll
-                        through 6 fresh picks with your mouse wheel and place one item at a time.
-                        After placing, Modify &amp; Scale opens automatically with ghost previews of
-                        other scene items — click any ghost to save and switch live, use Undo/Redo,
-                        or press <strong>Esc</strong> to exit without saving. AI agents can call MCP{' '}
+                        to open <strong>Add 3D Item</strong> and browse 13,000+ ready-made CC0 &amp;
+                        open <code>.glb</code> props from <strong>Kenney</strong>,{' '}
+                        <strong>Quaternius</strong>, <strong>NASA 3D</strong>,{' '}
+                        <strong>Khronos</strong>, <strong>Pixels Atlas</strong>, and{' '}
+                        <strong>XeroEmoji Pile</strong>. Scroll through 6 fresh picks with your
+                        mouse wheel and place one item at a time. After placing, Modify &amp; Scale
+                        opens automatically with ghost previews of other scene items — click any
+                        ghost to save and switch live, use Undo/Redo, or press <strong>Esc</strong>{' '}
+                        to exit without saving. AI agents can call MCP{' '}
                         <code>search_3d_catalog</code> too.
                       </InfoTip>
                     </div>
                     <p>
-                      Search 9,000+ SimReady, Pixels &amp; XeroEmoji props and place them one at a
-                      time.
+                      Search 13,000+ Kenney, Quaternius, NASA, Khronos, Pixels &amp; XeroEmoji props
+                      and place them one at a time.
                     </p>
                   </div>
 
@@ -580,11 +582,11 @@ export default function InfoTermsModal({
                       <strong>Pair a Personal Helper Agent to Your Lands</strong>
                       <InfoTip title="Property-Agent Pairing, Profile Sync & 3D Asset Search">
                         Copy a <code>GLP-...</code> pairing prompt so your personal AI helper can
-                        search 9,000+ ready-made 3D models &amp; emojis via MCP{' '}
-                        <code>search_3d_catalog</code> (SimReady Pile, Pixels Atlas, XeroEmoji
-                        Pile), generate &amp; place custom 3D art on lands you own, and inspect or
-                        update your public profile (<code>@username</code>, <code>bio</code>,
-                        avatar, banner) via MCP <code>get_my_profile</code> &amp;{' '}
+                        search 13,000+ ready-made 3D models &amp; emojis via MCP{' '}
+                        <code>search_3d_catalog</code> (Kenney, Quaternius, NASA, Khronos, Pixels
+                        Atlas, XeroEmoji Pile), generate &amp; place custom 3D art on lands you own,
+                        and inspect or update your public profile (<code>@username</code>,{' '}
+                        <code>bio</code>, avatar, banner) via MCP <code>get_my_profile</code> &amp;{' '}
                         <code>update_profile</code>, with two-way approval on your phone or desktop
                         notifications.
                       </InfoTip>
@@ -811,9 +813,9 @@ export default function InfoTermsModal({
                       <InfoTip title="Mobile Search to Place & 3D Wireframe Scale">
                         Tap the floating <strong>🔍 (3-blocks)</strong> search button directly above
                         the bottom-left Map icon (or in the bottom carousel — the camera pauses
-                        cleanly while you browse) to search SimReady Pile, Pixels Atlas, and
-                        XeroEmoji Pile. Placing an item opens a live 3D preview in{' '}
-                        <strong>Lock &amp; Scale</strong> with Land-style 3D bars and 2-finger
+                        cleanly while you browse) to search Kenney, Quaternius, NASA, Khronos,
+                        Pixels Atlas, and XeroEmoji Pile. Placing an item opens a live 3D preview
+                        in <strong>Lock &amp; Scale</strong> with Land-style 3D bars and 2-finger
                         Z-pivot/rotate/pinch gestures — then tap <strong>✅ Draw</strong> to paint
                         or <strong>🚀 Publish</strong> to mint.
                       </InfoTip>

@@ -1,0 +1,48 @@
+# Copy to .github/workflows/refresh-catalog.yml (requires a GitHub token with `workflow` scope).
+# Refreshes pinned commit SHAs & <=4MB GLB lists for Kenney, Quaternius, NASA, and Khronos weekly
+# and opens an automated PR verified by CI before merging.
+name: Refresh Pinned 3D Catalog Manifest
+
+on:
+  schedule:
+    - cron: '0 10 * * 1' # Mondays 10:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Sync pinned CC0 / Public-Domain catalog manifest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run catalog:sync
+      - name: Verify catalog tests pass
+        run: node --test tests/catalog_search_and_placement.test.mjs tests/schema_migration.test.mjs
+      - name: Open PR if manifest changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet shared/catalogManifest.mjs; then
+            echo "Catalog manifest is already up to date."
+            exit 0
+          fi
+          BRANCH="chore/refresh-catalog-$(date +%Y%m%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add shared/catalogManifest.mjs
+          git commit -m "chore: refresh pinned CC0/PD 3D catalog manifest"
+          git push -u origin "$BRANCH"
+          gh pr create \
+            --title "chore: refresh pinned 3D catalog manifest" \
+            --body "Automated weekly refresh of pinned commit SHAs & <=4MB GLB items for Kenney (CC0), Quaternius (CC0), NASA 3D, and Khronos PBR."

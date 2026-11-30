@@ -626,13 +626,16 @@ export function buildOpenApiSpec({
         get: {
           operationId: 'search3DCatalog',
           summary:
-            'Search 10,000+ ready-to-place 3D .GLB models & emojis across SimReady, Pixels Atlas, and XeroEmoji',
+            'Search 13,000+ ready-to-place CC0 & open 3D .GLB models & emojis across Kenney, Quaternius, NASA, Khronos, Pixels Atlas, and XeroEmoji',
           parameters: [
             { name: 'q', in: 'query', schema: { type: 'string' }, description: 'Search keyword' },
             {
               name: 'source',
               in: 'query',
-              schema: { type: 'string', enum: ['all', 'simready', 'pixels', 'xeroemoji'] }
+              schema: {
+                type: 'string',
+                enum: ['all', 'kenney', 'quaternius', 'nasa', 'khronos', 'pixels', 'xeroemoji']
+              }
             },
             { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 40 } }
           ],
@@ -939,9 +942,9 @@ export function buildA2AAgentCard({
       },
       {
         id: 'search-and-place-3d-models',
-        name: 'Search 10k+ 3D Catalog & Place Models on Land',
+        name: 'Search 13k+ CC0 & Open 3D Catalog & Place Models on Land',
         description:
-          'Query SimReady Pile, Pixels Atlas, and XeroEmoji Pile for .GLB models, fit-check at strict 1 unit = 1 meter scale, and place or stage 3D sculptures.',
+          'Query Kenney 3D (CC0), Quaternius (CC0), NASA 3D (Public Domain), Khronos PBR, Pixels Atlas, and XeroEmoji Pile for .GLB models, fit-check at strict 1 unit = 1 meter scale, and place or stage 3D sculptures.',
         tags: ['3d', 'glb', 'voxels', 'ar', 'catalog'],
         examples: [
           'Search the 3D catalog for a ginkgo tree and place it centered inside GLAND-9Q8YYK9P.'
@@ -1014,9 +1017,9 @@ description: Search 10,000+ ready-to-place 3D .GLB models and emojis, validate s
 1. **Inspect the target land first**:
    - Call MCP \`get_land\` (or \`GET ${apiOrigin}/api/lands/<parcelId>\`) to read its \`volume\` (width, depth, height in meters), \`frozen\` flag, and existing \`sculptures\`.
    - Never attempt placement on a \`frozen: true\` parcel unless you own it and unfreeze it first.
-2. **Search built-in 3D libraries** (SimReady Pile, Pixels Atlas, XeroEmoji Pile):
+2. **Search built-in 3D libraries** (Kenney 3D CC0, Quaternius CC0, NASA 3D Public Domain, Khronos PBR, Pixels Atlas, XeroEmoji Pile):
    - Call MCP \`search_3d_catalog\` (or \`GET ${apiOrigin}/api/catalog/search?q=<keyword>&limit=12\`).
-   - Pick an item's \`catalogItemId\` (e.g., \`pixels:ginkgo_tree\`, \`xeroemoji:1f525\`, \`simready:chair_office_a01\`).
+   - Pick an item's \`catalogItemId\` (e.g., \`kenney:blaster/blaster-a\`, \`quaternius:animals_pack/Alpaca\`, \`pixels:ginkgo_tree\`, \`xeroemoji:1f525\`).
 3. **Fit-check before placing** (strict 1 unit = 1 meter scale, zero autoscaling):
    - Call MCP \`validate_3d_model_url\` (or \`POST ${apiOrigin}/api/models/validate-url\`) with \`parcelId\`, \`catalogItemId\` (or \`modelUrl\`), \`modelScale\`, and \`anchorOffset\`.
    - If \`landFit.fits === false\`, adjust \`modelScale <= landFit.maxSafeScale\` or move \`anchorOffset\`.
@@ -1290,7 +1293,7 @@ export function buildHomeMarkdown({
   const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
   const api = stripTrailingSlash(apiOrigin, DEFAULT_API_ORIGIN);
   const statsLines = stats
-    ? `\n## Live Network Snapshot\n- **Active Virtual Lands**: ${Number(stats.landCount || 0)}\n- **Published 3D Sculptures**: ${Number(stats.sculptureCount || 0)}\n- **Ready-to-Place 3D Catalog Assets**: 10,000+ (SimReady Pile, Pixels Atlas, XeroEmoji Pile)\n`
+    ? `\n## Live Network Snapshot\n- **Active Virtual Lands**: ${Number(stats.landCount || 0)}\n- **Published 3D Sculptures**: ${Number(stats.sculptureCount || 0)}\n- **Ready-to-Place 3D Catalog Assets**: 13,000+ (Kenney CC0, Quaternius CC0, NASA 3D, Khronos PBR, Pixels Atlas, XeroEmoji Pile)\n`
     : '';
   const landsSection =
     Array.isArray(featuredLands) && featuredLands.length > 0

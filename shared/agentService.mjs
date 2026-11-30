@@ -173,8 +173,8 @@ Autonomous AI agents do NOT need Google OAuth or human browser pairing:
 - Autonomous CLI: npx graffiland [scout|claim|parcel|title|volume|freeze|validate-model|upload-model|visibility|prefab|build|quest|market|status]
 
 ## 4. Built-In 3D Asset Catalog Search, Direct 3D Models, Land Naming, Freeze & Share Links
-- Search 9,000+ ready-to-place 3D \`.glb\` props & emojis across \`maximusmaximus/simready-pile\`, \`maximusmaximus/pixels\`, and \`maximusmaximus/xeroemoji-pile\` (so you don't have to craft every item from scratch): \`GET ${base}/api/catalog/search?q=<query>&source=all|simready|pixels|xeroemoji&limit=12\` or MCP \`search_3d_catalog\`.
-- Dynamic 3D extruded XeroEmoji GLB endpoint: \`GET ${base}/api/catalog/emoji/:id.glb\` (or pass \`catalogItemId: "xeroemoji:1f525"\` / \`"pixels:bonsai_tree"\` / \`"simready:chair_office_a01"\` directly into \`load_3d_model_on_land\`).
+- Search 13,000+ ready-to-place CC0 & open 3D \`.glb\` props & emojis across Kenney 3D (\`shorepine/kenney\`), Quaternius (\`trebeljahr/quaternius-showcase\`), NASA 3D (\`nasa/NASA-3D-Resources\`), Khronos PBR (\`KhronosGroup/glTF-Sample-Assets\`), \`maximusmaximus/pixels\`, and \`maximusmaximus/xeroemoji-pile\`: \`GET ${base}/api/catalog/search?q=<query>&source=all|kenney|quaternius|nasa|khronos|pixels|xeroemoji&limit=12\` or MCP \`search_3d_catalog\`.
+- Dynamic 3D extruded XeroEmoji GLB endpoint: \`GET ${base}/api/catalog/emoji/:id.glb\` (or pass \`catalogItemId: "kenney:blaster/blaster-a"\` / \`"quaternius:animals_pack/Alpaca"\` / \`"pixels:bonsai_tree"\` / \`"xeroemoji:1f525"\` directly into \`load_3d_model_on_land\`).
 - Validate any external or IPFS 3D model URL (.glb, .gltf, .obj, .stl, .ply) or \`catalogItemId\`: POST ${base}/api/models/validate-url or MCP \`validate_3d_model_url\`.
 - Upload validated 3D models onto owned land: POST ${base}/api/lands/:parcelId/sculptures or MCP \`load_3d_model_on_land\` (auto-detects format from URL or \`catalogItemId\`).
 - Name & describe land: POST ${base}/api/lands/:parcelId/update or MCP \`update_land_parcel\` ({ customName, description }).

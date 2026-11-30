@@ -275,16 +275,16 @@ describe('Desktop Placement Auto-Edit, Scene Ghost Switching, Undo/Redo & Esc Ex
           json: async () => ({
             items: [
               {
-                id: 'cat-banana',
+                id: 'kenney:food/crate-banana',
                 title: 'Banana Crate',
-                sourceId: 'simready-pile',
-                sourceName: 'SimReady',
+                sourceId: 'kenney',
+                sourceName: 'Kenney 3D (CC0)',
                 modelFormat: 'glb',
                 modelUrl: 'https://example.com/banana.glb',
                 recommendedScale: 1
               }
             ],
-            sources: [{ id: 'simready-pile', name: 'SimReady' }],
+            sources: [{ id: 'kenney', name: 'Kenney 3D (CC0)' }],
             total: 1
           })
         };
@@ -360,7 +360,7 @@ describe('Desktop Placement Auto-Edit, Scene Ghost Switching, Undo/Redo & Esc Ex
 
       // Wait for catalog item card to load inside AddLandItemModal, select it, then click Place
       const itemCard = await RTL.waitFor(() => {
-        const card = document.querySelector('[data-testid="catalog-item-card-cat-banana"]');
+        const card = document.querySelector('[data-testid="catalog-item-card-kenney:food/crate-banana"]');
         assert.ok(card, 'Catalog item card should render');
         return card;
       });
