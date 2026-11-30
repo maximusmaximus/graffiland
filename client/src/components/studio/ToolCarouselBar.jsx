@@ -47,6 +47,34 @@ export default function ToolCarouselBar({
 
   return (
     <>
+      {showDonePublishCheckbox && (
+        <div
+          className={`draw-done-center-dock hud-interactive ${dockOpen ? 'hide-on-dock-mobile' : ''}`}
+          data-testid="draw-done-center-dock"
+          data-placement="above-calibration-fab"
+        >
+          <button
+            type="button"
+            className="key-done-publish-btn hud-interactive"
+            data-testid="draw-done-publish-btn"
+            data-placement="above-calibration-fab"
+            aria-label="Done drawing or painting — go to Publish view"
+            title="Done — go to Publish view"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              markModalOpenedFromPointerUp();
+              onDonePublish?.();
+            }}
+          >
+            <span className="key-done-checkbox" aria-hidden="true">
+              <XeroIcon emoji="☑️" size={22} />
+            </span>
+            <span>Done</span>
+          </button>
+        </div>
+      )}
+
       <div className="key-carousel hud-interactive" data-testid="key-carousel">
         <div className="key-tool-caption-row">
           <div className={`key-tool-caption ${activeUnavailable ? 'is-unavailable' : ''}`}>
@@ -62,26 +90,6 @@ export default function ToolCarouselBar({
                 : '· Arrows / Swipe'}
             </span>
           </div>
-          {showDonePublishCheckbox && (
-            <button
-              type="button"
-              className="key-done-publish-btn hud-interactive"
-              data-testid="draw-done-publish-btn"
-              aria-label="Done drawing or painting — go to Publish view"
-              title="Done — go to Publish view"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                markModalOpenedFromPointerUp();
-                onDonePublish?.();
-              }}
-            >
-              <span className="key-done-checkbox" aria-hidden="true">
-                ✓
-              </span>
-              <span>Done</span>
-            </button>
-          )}
         </div>
         <div className="key-carousel-row">
           {!canTouch && (

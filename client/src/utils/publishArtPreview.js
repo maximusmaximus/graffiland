@@ -31,6 +31,12 @@ export function captureIsolatedDraftSnapshot({
   if (!renderer || !scene || !camera || typeof renderer.render !== 'function') {
     return '';
   }
+  // During an active WebXR immersive-ar session, Three.js renders to the XR framebuffer rather than
+  // the default DOM canvas, so reading `domElement.toDataURL()` yields a blank transparent image.
+  // Return '' so PublishSculptureModal displays its crisp isometric voxel/3D preview instead.
+  if (renderer.xr?.isPresenting) {
+    return '';
+  }
 
   const savedVisibility = [];
   const seen = new Set();

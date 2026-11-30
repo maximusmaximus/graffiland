@@ -188,7 +188,7 @@ export default function SceneCoverageWidget({
           }
         >
           <span className={`calibration-dot ${isRelocalizing ? 'pulsing' : 'locked'}`} />
-          <XeroIcon emoji={isRelocalizing ? '📡' : '✅'} size={15} />
+          <XeroIcon emoji={isRelocalizing ? '📡' : '🎯'} size={15} />
         </button>
         {onRestartMapping && (
           <button

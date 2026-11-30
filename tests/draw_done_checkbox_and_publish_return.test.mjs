@@ -232,17 +232,174 @@ describe('Drawing/Painting Done Checkbox & Publish Return-to-Previous-View Flow'
       const view = RTL.render(React.createElement(ToolCarouselBar, baseProps));
       assert.equal(view.queryByTestId('draw-done-publish-btn'), null);
 
-      // User starts painting (>= 1 voxel) -> Done checkbox appears right next to Brush caption
+      // User starts painting (>= 1 voxel) -> larger Done check button appears centered above minimized calibration FAB with distinct emoji
       view.rerender(React.createElement(ToolCarouselBar, { ...baseProps, voxelsLength: 3 }));
+      const doneDock = view.getByTestId('draw-done-center-dock');
       const doneBtn = view.getByTestId('draw-done-publish-btn');
+      assert.equal(doneDock.getAttribute('data-placement'), 'above-calibration-fab');
+      assert.equal(doneBtn.getAttribute('data-placement'), 'above-calibration-fab');
+      assert.equal(doneBtn.parentElement, doneDock);
       assert.ok(doneBtn.textContent.includes('Done'));
-      assert.ok(doneBtn.querySelector('.key-done-checkbox'));
-      assert.equal(doneBtn.parentElement?.className, 'key-tool-caption-row');
+      const checkIconWrap = doneBtn.querySelector('.key-done-checkbox');
+      assert.ok(checkIconWrap, 'Expected check emoji container inside Done button');
+      assert.ok(
+        checkIconWrap.innerHTML.includes('2611') || checkIconWrap.textContent.includes('☑️'),
+        'Done button must use distinct ☑️ emoji (not the calibration icon)'
+      );
 
       // Clicking Done triggers publishing callback
       RTL.fireEvent.click(doneBtn);
       assert.equal(doneClicks, 1);
       cleanup();
+    });
+
+    test('Minimized calibration FAB uses distinct target emoji, PublishSculptureModal pins to visualViewport when keyboard opens, and WebXR snapshot falls back to voxel preview', async () => {
+      const { default: SceneCoverageWidget } = await loadJsxModule(
+        'client/src/components/studio/SceneCoverageWidget.jsx'
+      );
+      const { default: PublishSculptureModal } = await loadJsxModule(
+        'client/src/components/studio/PublishSculptureModal.jsx'
+      );
+      const { captureIsolatedDraftSnapshot } = await import(
+        '../client/src/utils/publishArtPreview.js'
+      );
+
+      // 1) Minimized calibration FAB uses 🎯 (not ✅/☑️) so Done button above it is visually distinct
+      const calView = RTL.render(
+        React.createElement(SceneCoverageWidget, {
+          sceneScan: { scannedCount: 7, targetCount: 7, coveragePct: 100, optimal: true },
+          orbStatus: { keyframes: 2, engine: 'Gyro+ORB' },
+          scanBoxCollapsed: true,
+          calibrationState: 'calibrated',
+          onToggleCollapse: () => {}
+        })
+      );
+      const minFab = calView.getByTestId('calibration-minimized-fab');
+      assert.ok(
+        minFab.innerHTML.includes('1f3af') || minFab.textContent.includes('🎯'),
+        'Minimized calibration button must use 🎯 emoji distinct from Done check button'
+      );
+      cleanup();
+
+      // 2) WebXR presenting renderer must NOT produce a blank transparent PNG snapshot
+      const blankXrSnap = captureIsolatedDraftSnapshot({
+        renderer: {
+          xr: { isPresenting: true },
+          render: () => {},
+          domElement: { toDataURL: () => 'data:image/png;base64,BLANK' }
+        },
+        scene: {},
+        camera: {}
+      });
+      assert.equal(blankXrSnap, '');
+
+      // 3) PublishSculptureModal pins cleanly to visualViewport when mobile virtual keyboard opens
+      const vvListeners = new Map();
+      const mockVv = {
+        width: 390,
+        height: 844,
+        offsetTop: 0,
+        offsetLeft: 0,
+        addEventListener: (ev, fn) => {
+          if (!vvListeners.has(ev)) vvListeners.set(ev, new Set());
+          vvListeners.get(ev).add(fn);
+        },
+        removeEventListener: (ev, fn) => {
+          vvListeners.get(ev)?.delete(fn);
+        }
+      };
+      const prevInnerH = globalThis.window.innerHeight;
+      const prevInnerW = globalThis.window.innerWidth;
+      const prevVv = globalThis.window.visualViewport;
+      Object.defineProperty(globalThis.window, 'innerWidth', { value: 390, configurable: true });
+      Object.defineProperty(globalThis.window, 'innerHeight', { value: 844, configurable: true });
+      Object.defineProperty(globalThis.window, 'visualViewport', {
+        value: mockVv,
+        configurable: true
+      });
+
+      try {
+        const pubView = RTL.render(
+          React.createElement(PublishSculptureModal, {
+            config: { policy: { titleMax: 48, descriptionMax: 240, descriptionMaxWords: 45 } },
+            user: {
+              id: 'u1',
+              username: 'bigdog',
+              walletAddress: '0x1111111111111111111111111111111111111111'
+            },
+            voxels: [{ x: 0, y: 0, z: 0, color: '#00f5d4' }],
+            polStats: { frames: 12, flow: 90 },
+            location: { lat: 37.77, lng: -122.41 },
+            orbStatus: { keyframes: 2, features: 20 },
+            title: '',
+            setTitle: () => {},
+            description: '',
+            setDescription: () => {},
+            cluePrompt: '',
+            setCluePrompt: () => {},
+            clueAnswer: '',
+            setClueAnswer: () => {},
+            termsAccepted: false,
+            setTermsAccepted: () => {},
+            publishing: false,
+            publishError: '',
+            setPublishError: () => {},
+            mintReceipt: null,
+            mcpPairingsState: { mcpActive: false },
+            agentPublishPrompt: null,
+            draftsBusy: false,
+            draftStatusText: '',
+            onSubmitPublish: (e) => e.preventDefault(),
+            onCopyAgentPublishPrompt: () => {},
+            onManualSaveDraft: () => {},
+            onOpenInfo: () => {},
+            onOpenPair: () => {},
+            onOpenManageLand: () => {},
+            onViewInARPreview: () => {},
+            onShowHint: () => {},
+            returnLabel: 'Back to Painting',
+            onClose: () => {}
+          })
+        );
+
+        assert.equal(globalThis.document.body.style.overflow, 'hidden');
+        assert.ok(globalThis.document.documentElement.classList.contains('publish-modal-open'));
+        assert.ok(globalThis.document.body.classList.contains('publish-modal-open'));
+        const backdrop = pubView.getByTestId('publish-sculpture-modal');
+        // When visualViewport matches layout innerHeight (Android resizes-content / WebXR :xr-overlay),
+        // backdrop uses full CSS inset: 0 (no stale pixel clamp cutting off above keyboard)
+        assert.equal(backdrop.style.height, '');
+        assert.equal(backdrop.getAttribute('data-keyboard-open'), 'false');
+
+        // Simulate mobile virtual keyboard shrinking visualViewport below layout innerHeight & shifting offsetTop
+        await RTL.act(async () => {
+          mockVv.height = 470;
+          mockVv.offsetTop = 24;
+          for (const fn of vvListeners.get('resize') || []) fn();
+        });
+        assert.equal(backdrop.style.height, '470px');
+        assert.equal(backdrop.style.top, '24px');
+        assert.equal(backdrop.getAttribute('data-keyboard-open'), 'true');
+        assert.ok(backdrop.className.includes('is-keyboard-open'));
+
+        cleanup();
+        assert.equal(globalThis.document.body.style.overflow, '');
+        assert.equal(globalThis.document.documentElement.classList.contains('publish-modal-open'), false);
+        assert.equal(globalThis.document.body.classList.contains('publish-modal-open'), false);
+      } finally {
+        Object.defineProperty(globalThis.window, 'innerWidth', {
+          value: prevInnerW,
+          configurable: true
+        });
+        Object.defineProperty(globalThis.window, 'innerHeight', {
+          value: prevInnerH,
+          configurable: true
+        });
+        Object.defineProperty(globalThis.window, 'visualViewport', {
+          value: prevVv,
+          configurable: true
+        });
+      }
     });
 
     test('End-to-end Done checkbox -> Publish view -> easy Back return restores exact prior view (Painting, Drawing, Review)', async () => {

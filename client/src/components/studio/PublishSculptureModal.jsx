@@ -7,6 +7,7 @@ import {
 } from '../../utils/clipboard.js';
 import { isWebAuthnSupported } from '../../utils/passkeyClient.js';
 import { useSafeBackdropClose } from '../../utils/modalBackdropGuard.js';
+import { useVisualViewportLayout } from '../../hooks/useVisualViewportLayout.js';
 import { projectVoxelsToIsoCubes } from '../../utils/sculptureThumbnailRenderer.js';
 import { EmojiInput, EmojiTextarea } from '../EmojiField.jsx';
 import EthAddressBadge from '../EthAddressBadge.jsx';
@@ -74,10 +75,33 @@ export default function PublishSculptureModal({
   const targetLandFrozen = Boolean(activeTargetLand?.isFrozen);
   const backdropCloseProps = useSafeBackdropClose(onClose);
   const [shareLinkCopied, setShareLinkCopied] = useState(false);
+  const viewport = useVisualViewportLayout(true);
   const modalCardRef = useRef(null);
   const titleInputRef = useRef(null);
 
+  // Lock background page scroll & mark document as publish-modal-open so mobile virtual
+  // keyboards (including Android WebXR :xr-overlay) resize the Publish sheet cleanly to 100%
+  // of the visible area above the keyboard without exposing the live AR camera underneath.
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html?.style?.overflow || '';
+    const prevBodyOverflow = body?.style?.overflow || '';
+    if (html?.style) html.style.overflow = 'hidden';
+    if (body?.style) body.style.overflow = 'hidden';
+    html?.classList?.add('publish-modal-open');
+    body?.classList?.add('publish-modal-open');
+    return () => {
+      html?.classList?.remove('publish-modal-open');
+      body?.classList?.remove('publish-modal-open');
+      if (html?.style) html.style.overflow = prevHtmlOverflow;
+      if (body?.style) body.style.overflow = prevBodyOverflow;
+    };
+  }, []);
+
   // Always start publish sheet at top with focus cleanly on Title (never Description!)
+  // using preventScroll: true so mobile keyboards never shove the viewport upward.
   useEffect(() => {
     if (mintReceipt) return undefined;
     if (modalCardRef.current) {
@@ -87,10 +111,13 @@ export default function PublishSculptureModal({
       const el = titleInputRef.current;
       if (el && typeof el.focus === 'function') {
         try {
-          el.focus({ preventScroll: false });
+          el.focus({ preventScroll: true });
         } catch {
           el.focus();
         }
+      }
+      if (modalCardRef.current) {
+        modalCardRef.current.scrollTop = 0;
       }
     };
     focusTitle();
@@ -104,6 +131,25 @@ export default function PublishSculptureModal({
       }
     };
   }, [mintReceipt]);
+
+  const layoutInnerH =
+    typeof window !== 'undefined' && Number.isFinite(Number(window.innerHeight))
+      ? Math.round(Number(window.innerHeight))
+      : 0;
+  const needsVisualViewportPin =
+    viewport.top > 0 ||
+    viewport.left > 0 ||
+    (viewport.height > 0 && layoutInnerH > 0 && viewport.height < layoutInnerH - 20);
+  const backdropStyle = needsVisualViewportPin
+    ? {
+        top: `${viewport.top}px`,
+        left: `${viewport.left}px`,
+        height: `${viewport.height}px`,
+        width: viewport.width > 0 ? `${viewport.width}px` : '100%',
+        bottom: 'auto',
+        right: 'auto'
+      }
+    : undefined;
 
   useEffect(() => {
     function handleKeyDown(e) {
@@ -197,14 +243,18 @@ export default function PublishSculptureModal({
 
   return (
     <div
-      className="modal-backdrop publish-modal-backdrop"
+      className={`modal-backdrop publish-modal-backdrop ${
+        viewport.keyboardOpen ? 'is-keyboard-open' : ''
+      } ${viewport.compact ? 'is-compact-viewport' : ''}`.trim()}
       data-testid="publish-sculpture-modal"
       data-publish-isolated="true"
+      data-keyboard-open={viewport.keyboardOpen ? 'true' : 'false'}
+      style={backdropStyle}
       {...backdropCloseProps}
     >
       <div
         ref={modalCardRef}
-        className="modal-card"
+        className="modal-card publish-modal-card"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header publish-modal-header">
