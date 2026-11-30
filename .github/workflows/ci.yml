@@ -1,0 +1,30 @@
+# Copy to .github/workflows/ci.yml (requires a GitHub token with `workflow` scope).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run contract:compile
+      - run: npm test
+      - run: npm run build:pages
+      - name: Audit production dependencies for high/critical CVEs
+        run: npm audit --omit=dev --audit-level=high
