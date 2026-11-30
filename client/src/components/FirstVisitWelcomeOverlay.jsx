@@ -1,12 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { buildAgenticQuickStartPrompt } from '../../../shared/landSignatureMessage.mjs';
 import { API_BASE } from '../utils/api.js';
 import { AR_WALKTHROUGH_SENSORS } from '../utils/arSensorPermissions.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import {
+  applyWelcomeSwipeRubberBand,
+  getWelcomeSwipeTrackOffsetPct,
+  resolveWelcomeSwipeStep
+} from '../utils/welcomeSwipe.js';
 import BrandLogo from './BrandLogo.jsx';
-import InfoTip from './InfoTip.jsx';
+import InfoTip, { closeAllInfoTips } from './InfoTip.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 function WalkthroughIllustration({ step }) {
@@ -229,14 +234,47 @@ export default function FirstVisitWelcomeOverlay({
   const [stepIndex, setStepIndex] = useState(0);
   const [activatingSensors, setActivatingSensors] = useState(false);
   const [agentPromptCopied, setAgentPromptCopied] = useState(false);
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [hasInteracted, setHasInteracted] = useState(false);
   const startedInsideCardRef = useRef(false);
   const copyFeedbackTimerRef = useRef(null);
+  const suppressClickTimerRef = useRef(null);
+  const wheelLockUntilRef = useRef(0);
+  const suppressClickRef = useRef(false);
+  const dragRef = useRef({
+    active: false,
+    source: null,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    startTime: 0,
+    axis: null
+  });
+
+  const totalSteps = WALKTHROUGH_STEPS.length;
+
+  const goToStep = useCallback(
+    (nextIndex) => {
+      const clamped = Math.max(0, Math.min(totalSteps - 1, Number(nextIndex) || 0));
+      setHasInteracted(true);
+      closeAllInfoTips();
+      setStepIndex(clamped);
+    },
+    [totalSteps]
+  );
 
   useEffect(() => {
     return () => {
       if (copyFeedbackTimerRef.current) {
         clearTimeout(copyFeedbackTimerRef.current);
         copyFeedbackTimerRef.current = null;
+      }
+      if (suppressClickTimerRef.current) {
+        clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
       }
     };
   }, []);
@@ -278,19 +316,223 @@ export default function FirstVisitWelcomeOverlay({
     function onKeyDown(e) {
       if (e.key === 'Escape') {
         onExplore?.(true);
-      } else if (e.key === 'ArrowRight' && stepIndex < WALKTHROUGH_STEPS.length - 1) {
-        setStepIndex((i) => Math.min(WALKTHROUGH_STEPS.length - 1, i + 1));
+      } else if (e.key === 'ArrowRight' && stepIndex < totalSteps - 1) {
+        goToStep(stepIndex + 1);
       } else if (e.key === 'ArrowLeft' && stepIndex > 0) {
-        setStepIndex((i) => Math.max(0, i - 1));
+        goToStep(stepIndex - 1);
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onExplore, stepIndex]);
+  }, [goToStep, onExplore, stepIndex, totalSteps]);
+
+  const beginSwipeDrag = ({ source, pointerId = null, clientX, clientY, target }) => {
+    if (dragRef.current.active) return false;
+    suppressClickRef.current = false;
+    if (suppressClickTimerRef.current) {
+      clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
+    if (target?.closest?.('button, a, input, textarea, [role="tooltip"]')) {
+      return false;
+    }
+    dragRef.current = {
+      active: true,
+      source,
+      pointerId,
+      startX: clientX,
+      startY: clientY,
+      lastX: clientX,
+      lastY: clientY,
+      startTime: Date.now(),
+      axis: null
+    };
+    return true;
+  };
+
+  const moveSwipeDrag = ({ source, pointerId = null, clientX, clientY }) => {
+    const drag = dragRef.current;
+    if (!drag.active || drag.source !== source) return;
+    if (source === 'pointer' && drag.pointerId !== null && pointerId !== drag.pointerId) return;
+
+    const dx = clientX - drag.startX;
+    const dy = clientY - drag.startY;
+    drag.lastX = clientX;
+    drag.lastY = clientY;
+
+    if (!drag.axis) {
+      if (Math.abs(dx) >= 8 && Math.abs(dx) >= Math.abs(dy) * 1.1) {
+        drag.axis = 'x';
+        setIsDragging(true);
+        setHasInteracted(true);
+      } else if (Math.abs(dy) >= 10 && Math.abs(dy) > Math.abs(dx)) {
+        drag.axis = 'y';
+        return;
+      } else {
+        return;
+      }
+    }
+
+    if (drag.axis === 'x') {
+      setDragOffsetPx(applyWelcomeSwipeRubberBand(dx, stepIndex, totalSteps));
+    }
+  };
+
+  const finishSwipeDrag = ({ source, pointerId = null, clientX = null, clientY = null, cancelled = false }) => {
+    const drag = dragRef.current;
+    if (!drag.active || drag.source !== source) return;
+    if (source === 'pointer' && drag.pointerId !== null && pointerId !== null && pointerId !== drag.pointerId) {
+      return;
+    }
+
+    const endX = typeof clientX === 'number' && Number.isFinite(clientX) ? clientX : drag.lastX;
+    const endY = typeof clientY === 'number' && Number.isFinite(clientY) ? clientY : drag.lastY;
+    const finalDx = endX - drag.startX;
+    const finalDy = endY - drag.startY;
+    const durationMs = Math.max(1, Date.now() - drag.startTime);
+    const wasHorizontal =
+      drag.axis === 'x' ||
+      (drag.axis === null && Math.abs(finalDx) >= 36 && Math.abs(finalDx) >= Math.abs(finalDy) * 1.1);
+
+    dragRef.current = {
+      active: false,
+      source: null,
+      pointerId: null,
+      startX: 0,
+      startY: 0,
+      lastX: 0,
+      lastY: 0,
+      startTime: 0,
+      axis: null
+    };
+    setIsDragging(false);
+    setDragOffsetPx(0);
+
+    if (!cancelled && wasHorizontal) {
+      // Only suppress the synthetic click emitted after a pointer/mouse drag release
+      if (source === 'pointer') {
+        suppressClickRef.current = true;
+        if (suppressClickTimerRef.current) {
+          clearTimeout(suppressClickTimerRef.current);
+        }
+        suppressClickTimerRef.current = setTimeout(() => {
+          suppressClickRef.current = false;
+          suppressClickTimerRef.current = null;
+        }, 60);
+      }
+      const targetStep = resolveWelcomeSwipeStep({
+        currentIndex: stepIndex,
+        totalSteps,
+        deltaX: finalDx,
+        durationMs
+      });
+      if (targetStep !== stepIndex) {
+        goToStep(targetStep);
+      }
+    }
+  };
+
+  const handleViewportPointerDown = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const started = beginSwipeDrag({
+      source: 'pointer',
+      pointerId: e.pointerId ?? 0,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      target: e.target
+    });
+    if (started && e.pointerType === 'mouse') {
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // ignore in synthetic test environments
+      }
+    }
+  };
+
+  const handleViewportPointerMove = (e) => {
+    moveSwipeDrag({
+      source: 'pointer',
+      pointerId: e.pointerId ?? 0,
+      clientX: e.clientX,
+      clientY: e.clientY
+    });
+  };
+
+  const handleViewportPointerUp = (e) => {
+    finishSwipeDrag({
+      source: 'pointer',
+      pointerId: e.pointerId ?? 0,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      cancelled: false
+    });
+  };
+
+  const handleViewportPointerCancel = (e) => {
+    finishSwipeDrag({
+      source: 'pointer',
+      pointerId: e.pointerId ?? 0,
+      cancelled: true
+    });
+  };
+
+  const handleViewportTouchStart = (e) => {
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    beginSwipeDrag({
+      source: 'touch',
+      clientX: touch.clientX,
+      clientY: touch.clientY,
+      target: e.target
+    });
+  };
+
+  const handleViewportTouchMove = (e) => {
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    moveSwipeDrag({
+      source: 'touch',
+      clientX: touch.clientX,
+      clientY: touch.clientY
+    });
+  };
+
+  const handleViewportTouchEnd = (e) => {
+    const touch = e.changedTouches?.[0];
+    finishSwipeDrag({
+      source: 'touch',
+      clientX: touch?.clientX ?? null,
+      clientY: touch?.clientY ?? null,
+      cancelled: false
+    });
+  };
+
+  const handleViewportTouchCancel = () => {
+    finishSwipeDrag({
+      source: 'touch',
+      cancelled: true
+    });
+  };
+
+  const handleViewportWheel = (e) => {
+    const absX = Math.abs(e.deltaX || 0);
+    const absY = Math.abs(e.deltaY || 0);
+    if (absX < 24 || absX <= absY * 1.15) return;
+    suppressClickRef.current = false;
+    const now = Date.now();
+    if (now < wheelLockUntilRef.current) return;
+    wheelLockUntilRef.current = now + 420;
+    if (e.deltaX > 0 && stepIndex < totalSteps - 1) {
+      goToStep(stepIndex + 1);
+    } else if (e.deltaX < 0 && stepIndex > 0) {
+      goToStep(stepIndex - 1);
+    }
+  };
 
   const currentStep = WALKTHROUGH_STEPS[stepIndex] || WALKTHROUGH_STEPS[0];
-  const totalSteps = WALKTHROUGH_STEPS.length;
   const isLastStep = stepIndex === totalSteps - 1;
+  const trackOffsetPct = getWelcomeSwipeTrackOffsetPct(stepIndex, totalSteps);
 
   const handleSkipToMapClick = () => {
     if (typeof onSkipToMap === 'function') {
@@ -445,8 +687,13 @@ export default function FirstVisitWelcomeOverlay({
           </section>
         </div>
 
-        {/* Compact 3-Step Visual Click-Through Stage */}
-        <div className="welcome-walkthrough-stage" data-testid={`welcome-step-${currentStep.stepNum}`}>
+        {/* Swipeable 4-Step Visual Walkthrough Deck (Steps 1–4) */}
+        <div
+          className="welcome-walkthrough-stage is-swipeable"
+          data-testid={`welcome-step-${currentStep.stepNum}`}
+          data-active-step={currentStep.stepNum}
+          data-swipeable="true"
+        >
           <div className="welcome-step-top">
             <span className="badge teal">{currentStep.badge}</span>
             <div className="welcome-step-dots" role="tablist" aria-label="Walkthrough steps">
@@ -458,43 +705,152 @@ export default function FirstVisitWelcomeOverlay({
                   aria-selected={stepIndex === idx}
                   aria-label={`Step ${st.stepNum}: ${st.title}`}
                   className={`welcome-step-dot ${stepIndex === idx ? 'is-active' : ''}`}
-                  onClick={() => setStepIndex(idx)}
+                  onClick={() => goToStep(idx)}
                 />
               ))}
             </div>
           </div>
 
-          <div className="welcome-illustration-frame">
-            <WalkthroughIllustration step={stepIndex} />
-          </div>
+          <div
+            className={`welcome-swipe-viewport ${isDragging ? 'is-dragging' : ''}`}
+            data-testid="welcome-swipe-viewport"
+            role="region"
+            aria-roledescription="carousel"
+            aria-label="Swipe through intro steps 1 to 4"
+            onPointerDown={handleViewportPointerDown}
+            onPointerMove={handleViewportPointerMove}
+            onPointerUp={handleViewportPointerUp}
+            onPointerCancel={handleViewportPointerCancel}
+            onTouchStart={handleViewportTouchStart}
+            onTouchMove={handleViewportTouchMove}
+            onTouchEnd={handleViewportTouchEnd}
+            onTouchCancel={handleViewportTouchCancel}
+            onWheel={handleViewportWheel}
+          >
+            <div
+              className={`welcome-swipe-nudge-wrap ${
+                stepIndex === 0 && !hasInteracted && !isDragging ? 'has-intro-nudge' : ''
+              }`}
+            >
+              <div
+                className={`welcome-swipe-track ${isDragging ? 'is-dragging' : ''}`}
+                data-testid="welcome-swipe-track"
+                style={{
+                  transform: `translate3d(calc(${trackOffsetPct}% + ${dragOffsetPx}px), 0, 0)`
+                }}
+              >
+                {WALKTHROUGH_STEPS.map((st, idx) => {
+                  const isActive = idx === stepIndex;
+                  return (
+                    <article
+                      key={st.stepNum}
+                      className={`welcome-swipe-slide ${isActive ? 'is-active' : 'is-peeking'}`}
+                      data-testid={`welcome-slide-${st.stepNum}`}
+                      data-active={isActive ? 'true' : 'false'}
+                      aria-hidden={!isActive}
+                      onClick={() => {
+                        if (suppressClickRef.current) {
+                          suppressClickRef.current = false;
+                          return;
+                        }
+                        if (!isActive) {
+                          goToStep(idx);
+                        }
+                      }}
+                    >
+                      {!isActive && (
+                        <div className="welcome-slide-peek-badge" aria-hidden="true">
+                          <span>{st.badge}</span>
+                        </div>
+                      )}
+                      <div className="welcome-illustration-frame">
+                        <WalkthroughIllustration step={idx} />
+                      </div>
 
-          <div className="welcome-step-title-row">
-            <h3 className="welcome-step-title">{currentStep.title}</h3>
-            <InfoTip title={currentStep.techTitle}>{currentStep.techDetails}</InfoTip>
-          </div>
-          <p className="welcome-step-summary">{currentStep.summary}</p>
+                      <div className="welcome-step-title-row">
+                        <h3 className="welcome-step-title">{st.title}</h3>
+                        {isActive && <InfoTip title={st.techTitle}>{st.techDetails}</InfoTip>}
+                      </div>
+                      <p className="welcome-step-summary">{st.summary}</p>
 
-          {currentStep.isSensorsStep && (
-            <div className="welcome-sensors-checklist" data-testid="welcome-sensors-checklist">
-              <div className="welcome-sensors-grid">
-                {AR_WALKTHROUGH_SENSORS.map((sensor) => (
-                  <div key={sensor.id} className="welcome-sensor-chip" data-sensor-id={sensor.id}>
-                    <span className="welcome-sensor-icon" aria-hidden="true">
-                      <XeroIcon emoji={sensor.emoji} size={14} />
-                    </span>
-                    <div className="welcome-sensor-copy">
-                      <strong>{sensor.label}</strong>
-                      <span>{sensor.reason}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="welcome-sensors-note" data-testid="welcome-sensors-note">
-                Tools stay hidden until sensors are enabled &amp; calibrated. You can skip to the 3D
-                Map anytime.
+                      {st.isSensorsStep && isActive && (
+                        <div className="welcome-sensors-checklist" data-testid="welcome-sensors-checklist">
+                          <div className="welcome-sensors-grid">
+                            {AR_WALKTHROUGH_SENSORS.map((sensor) => (
+                              <div key={sensor.id} className="welcome-sensor-chip" data-sensor-id={sensor.id}>
+                                <span className="welcome-sensor-icon" aria-hidden="true">
+                                  <XeroIcon emoji={sensor.emoji} size={14} />
+                                </span>
+                                <div className="welcome-sensor-copy">
+                                  <strong>{sensor.label}</strong>
+                                  <span>{sensor.reason}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="welcome-sensors-note" data-testid="welcome-sensors-note">
+                            Tools stay hidden until sensors are enabled &amp; calibrated. You can skip to the 3D
+                            Map anytime.
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
             </div>
-          )}
+
+            {stepIndex > 0 && (
+              <div className="welcome-swipe-edge-cue is-left" aria-hidden="true">
+                <span className="welcome-swipe-edge-chevron">‹</span>
+              </div>
+            )}
+            {stepIndex < totalSteps - 1 && (
+              <div className="welcome-swipe-edge-cue is-right" aria-hidden="true">
+                <span className="welcome-swipe-edge-chevron">›</span>
+              </div>
+            )}
+          </div>
+
+          <div
+            className={`welcome-swipe-hint ${isLastStep ? 'is-complete' : ''}`}
+            data-testid="welcome-swipe-hint"
+            aria-live="polite"
+          >
+            {stepIndex === 0 ? (
+              <>
+                <span className="welcome-swipe-hand is-glide-left" aria-hidden="true">
+                  <XeroIcon emoji="👈" size={14} />
+                </span>
+                <span className="welcome-swipe-chevrons is-left" aria-hidden="true">
+                  ‹‹
+                </span>
+                <span>Swipe left for Step 2 of {totalSteps}</span>
+              </>
+            ) : !isLastStep ? (
+              <>
+                <span className="welcome-swipe-chevrons is-left" aria-hidden="true">
+                  ‹
+                </span>
+                <span className="welcome-swipe-hand is-glide-both" aria-hidden="true">
+                  <XeroIcon emoji="👆" size={14} />
+                </span>
+                <span>
+                  Swipe left or right · {stepIndex + 1} of {totalSteps}
+                </span>
+                <span className="welcome-swipe-chevrons is-right" aria-hidden="true">
+                  ›
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="welcome-swipe-chevrons is-right" aria-hidden="true">
+                  ›
+                </span>
+                <span>Swipe right to review · All {totalSteps} steps viewed</span>
+              </>
+            )}
+          </div>
         </div>
 
         <div className="welcome-actions-row">
@@ -509,38 +865,18 @@ export default function FirstVisitWelcomeOverlay({
             </button>
           )}
 
-          {stepIndex > 0 && (
+          {isLastStep && isMobile && (
             <button
               type="button"
-              className="btn"
-              onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
+              className="btn btn-magenta"
+              data-testid="welcome-get-started-btn"
+              data-activate-sensors="true"
+              disabled={activatingSensors}
+              onClick={handleActivateSensorsClick}
             >
-              ← Back
+              <XeroIcon emoji="✨" size={15} />{' '}
+              {activatingSensors ? 'Activating Sensors…' : 'Activate Sensors & Start'}
             </button>
-          )}
-
-          {!isLastStep ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setStepIndex((i) => Math.min(totalSteps - 1, i + 1))}
-            >
-              Next Step ({stepIndex + 2}/{totalSteps}) →
-            </button>
-          ) : (
-            isMobile && (
-              <button
-                type="button"
-                className="btn btn-magenta"
-                data-testid="welcome-get-started-btn"
-                data-activate-sensors="true"
-                disabled={activatingSensors}
-                onClick={handleActivateSensorsClick}
-              >
-                <XeroIcon emoji="✨" size={15} />{' '}
-                {activatingSensors ? 'Activating Sensors…' : 'Activate Sensors & Start'}
-              </button>
-            )
           )}
 
           <button
