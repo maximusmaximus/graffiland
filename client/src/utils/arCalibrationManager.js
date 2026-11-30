@@ -159,9 +159,18 @@ export function isCameraSceneTooDark({
   cameraFrames = 0,
   meanLuminance = null,
   horizonLuminance = 128,
-  sceneContrast = 0
+  sceneContrast = 0,
+  webxrActive = false
 } = {}) {
   const frames = Math.max(0, finiteNum(cameraFrames) ?? 0);
+  // In WebXR immersive-ar, ARCore owns the hardware rear camera exclusively (<video> frames = 0).
+  if (webxrActive && frames < 2) {
+    return {
+      tooDark: false,
+      lensOccluded: false,
+      effectiveLuminance: 128
+    };
+  }
   const contrast = Math.max(0, finiteNum(sceneContrast) ?? 0);
   const effectiveLuminance = Math.max(
     0,
@@ -218,17 +227,20 @@ export function evaluateCalibrationReadiness({
   const orbCount = Math.max(0, finiteNum(orbKeyframes) ?? 0);
   const elapsedMs = Math.max(0, finiteNum(elapsedScanningMs) ?? 0);
 
+  const effectiveCameraReady = Boolean(cameraReady || webxrActive);
   const lightCheck = isCameraSceneTooDark({
-    cameraReady,
+    cameraReady: effectiveCameraReady,
     cameraFrames: frames,
     meanLuminance,
     horizonLuminance,
-    sceneContrast
+    sceneContrast,
+    webxrActive
   });
   const lensOccluded = lightCheck.lensOccluded;
   const cameraTooDark = lightCheck.tooDark;
   const cameraOk = Boolean(
-    cameraReady && frames >= CALIBRATION_MIN_CAMERA_FRAMES && !lensOccluded && !cameraTooDark
+    webxrActive ||
+      (cameraReady && frames >= CALIBRATION_MIN_CAMERA_FRAMES && !lensOccluded && !cameraTooDark)
   );
 
   const motionDenied = motionPermission === 'denied';
@@ -247,12 +259,14 @@ export function evaluateCalibrationReadiness({
   const sweepTarget = webxrActive ? CALIBRATION_WEBXR_MIN_SECTORS : CALIBRATION_MIN_SECTORS;
   const orbTarget = webxrActive ? 1 : CALIBRATION_MIN_ORB_KEYFRAMES;
 
-  // Prevent soft-locks on completely blank walls or environments without Web Workers (e.g. legacy WebViews/jsdom)
+  // Prevent soft-locks on completely blank walls or environments without Web Workers (e.g. legacy WebViews/jsdom).
+  // In WebXR immersive-ar, ARCore 6-DoF SLAM natively tracks visual-inertial landmarks on the hardware camera.
   const orbFallbackEligible = Boolean(
     !orbWorkerSupported || elapsedMs >= CALIBRATION_ORB_FALLBACK_WAIT_MS
   );
   const orbOk = Boolean(
-    orbCount >= orbTarget ||
+    webxrActive ||
+      orbCount >= orbTarget ||
       (orbFallbackEligible &&
         sectors >= CALIBRATION_FALLBACK_SECTORS &&
         frames >= CALIBRATION_MIN_CAMERA_FRAMES)
@@ -262,7 +276,7 @@ export function evaluateCalibrationReadiness({
   const sufficient = Boolean(cameraOk && motionOk && sweepOk && orbOk);
 
   // Weighted progress bar (0..100%) so the user always sees smooth forward feedback
-  const camWeight = cameraReady ? (lensOccluded || cameraTooDark ? 0.05 : 0.15) : 0;
+  const camWeight = effectiveCameraReady ? (lensOccluded || cameraTooDark ? 0.05 : 0.15) : 0;
   const motionWeight = motionOk ? 0.15 : 0;
   const sweepFrac = Math.min(1, sectors / Math.max(1, sweepTarget));
   const orbFrac = orbOk ? 1 : Math.min(1, orbCount / Math.max(1, orbTarget));
@@ -275,7 +289,7 @@ export function evaluateCalibrationReadiness({
   let headline = 'Ready to Spray!';
   let subHint = 'Your space is lined up — start drawing in 3D!';
 
-  if (!cameraReady) {
+  if (!effectiveCameraReady) {
     blockingStep = 'camera';
     headline = 'Camera Needed';
     subHint = 'Allow camera access so we can line up your surroundings.';
@@ -304,7 +318,11 @@ export function evaluateCalibrationReadiness({
   } else if (!sweepOk) {
     blockingStep = 'sweep';
     headline = 'Look Around to Set Up';
-    subHint = sweepHint || 'Move your phone slowly left, right, and up/down to reveal the logo.';
+    const cleanSweepHint =
+      sweepHint && !/allow camera access/i.test(String(sweepHint))
+        ? sweepHint
+        : 'Move your phone slowly left, right, and up/down to reveal the logo.';
+    subHint = cleanSweepHint;
   } else if (!orbOk) {
     blockingStep = 'orb';
     headline = 'Almost Ready';

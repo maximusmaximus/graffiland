@@ -1362,7 +1362,11 @@ export default function MobileStudio({
       await pol.releaseCameraForWebXr?.();
       await ctrl.start();
       setWebxrPromptDismissed(true);
-      showTemporaryHint('✨ Enhanced AR active — look around to line up your space!');
+      showTemporaryHint(
+        pol.calibrationReady
+          ? '✨ Fullscreen Enhanced AR active — ready to paint & place!'
+          : '✨ Fullscreen Enhanced AR active — look around to finish setup!'
+      );
       return true;
     } catch (err) {
       pol.cancelWebXrCameraHold?.();
@@ -1395,7 +1399,9 @@ export default function MobileStudio({
 
   const handleSkipWebxrPreCalibration = useCallback(() => {
     setWebxrPromptDismissed(true);
-    showTemporaryHint('Using standard AR calibration — toggle 6-DoF anytime in Profile ⚙️ Settings.');
+    showTemporaryHint(
+      'Staying in standard calibrated view — switch to Fullscreen 6-DoF anytime in Profile ⚙️ Settings.'
+    );
   }, [showTemporaryHint]);
 
   // If the user disables 6-DoF ARCore in Settings while a WebXR session is running, stop it cleanly
@@ -3269,6 +3275,7 @@ export default function MobileStudio({
             sensorStatus={pol.sensorStatus}
             voxelCount={brush.voxels.length}
             showWebXrPreCalPrompt={showWebXrPreCalPrompt}
+            webxrSupported={pol.webxrSupported}
             webxrActive={pol.webxrActive}
             webxrStarting={webxrStarting}
             onStartWebXrPreCal={handleStartWebxrPreCalibration}
@@ -3344,6 +3351,7 @@ export default function MobileStudio({
 
         {canShowDrawTools &&
           pol.calibrationReady &&
+          !showWebXrPreCalPrompt &&
           !cameraFirstToolsSeen &&
           !(inAppBrowser && !pol.cameraReady) &&
           !isWelcomeOpen &&

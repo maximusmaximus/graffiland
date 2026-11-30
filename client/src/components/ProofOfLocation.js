@@ -140,6 +140,7 @@ export class ProofOfLocationTracker {
     this.gpsSamples = [];
     this.gyroSamples = 0;
     this.cameraFrames = 0;
+    this.webxrFrames = 0;
     this.prevFrame = null;
     this.prevGyro = null;
     this.latestGyro = null;
@@ -176,6 +177,15 @@ export class ProofOfLocationTracker {
     this.scanTargetCount = this.webxrActive
       ? CALIBRATION_WEBXR_MIN_SECTORS
       : CALIBRATION_MIN_SECTORS;
+    if (this.webxrActive) {
+      // ARCore WebXR owns the hardware camera directly (<video> is released), so ensure
+      // stale pre-WebXR zero contrast / zero luminance values never block WebXR scan progress.
+      if (this.cameraFrames === 0) {
+        this.sceneContrast = Math.max(this.sceneContrast, 12);
+        this.meanLuminance = Math.max(this.meanLuminance, 128);
+        this.horizonLuminance = Math.max(this.horizonLuminance, 128);
+      }
+    }
   }
 
   recordFusedHeading({ headingDeg, pitchDeg = null, source = 'fused', trueNorthLocked = false } = {}) {
@@ -199,6 +209,7 @@ export class ProofOfLocationTracker {
       this.gpsSamples = [];
     }
     this.cameraFrames = 0;
+    this.webxrFrames = 0;
     this.prevFrame = null;
     this.prevGyro = null;
     this.flowMatches = 0;
@@ -478,9 +489,18 @@ export class ProofOfLocationTracker {
       t: Date.now()
     };
 
+    const isWebxrPose = Boolean(this.webxrActive || poseSource === 'webxr');
+    if (hasCamera && isWebxrPose) {
+      this.webxrFrames += 1;
+    }
     const isTooDarkScene =
-      this.meanLuminance < 18 || (this.meanLuminance < 28 && this.sceneContrast < 4.2);
-    if (hasCamera && !isTooDarkScene && (this.sceneContrast >= 1.0 || this.cameraFrames >= 2)) {
+      !isWebxrPose &&
+      (this.meanLuminance < 18 || (this.meanLuminance < 28 && this.sceneContrast < 4.2));
+    if (
+      hasCamera &&
+      !isTooDarkScene &&
+      (isWebxrPose || this.sceneContrast >= 1.0 || this.cameraFrames >= 2)
+    ) {
       this.scanSectors[row * this.scanCols + col] = true;
       this._markFinePatch(relYaw, pitchDeg);
     }
@@ -558,13 +578,23 @@ export class ProofOfLocationTracker {
     const scannedCount = this.scanSectors.filter(Boolean).length;
     const targetCount = this.scanTargetCount;
     const sweepProgress = Math.min(1, scannedCount / targetCount);
-    const hasCamera = this.cameraFrames > 0;
-    const flowFactor = this.flowTotal >= 2 ? 1 : Math.min(0.85, this.cameraFrames / 5);
+    const effectiveFrames = this.webxrActive
+      ? Math.max(this.cameraFrames, this.webxrFrames)
+      : this.cameraFrames;
+    const hasCamera = this.webxrActive || effectiveFrames > 0;
+    const flowFactor =
+      this.webxrActive
+        ? 1
+        : this.flowTotal >= 2
+        ? 1
+        : Math.min(0.85, effectiveFrames / 5);
     const gpsBonus = this.gpsSamples.length > 0 ? 1 : 0.6;
     const stability = Math.min(1, flowFactor * 0.7 + gpsBonus * 0.3);
 
     const rawPct = hasCamera ? Math.round((sweepProgress * 0.88 + stability * 0.12) * 100) : 0;
-    const optimal = scannedCount >= targetCount && this.cameraFrames >= 4;
+    const optimal = this.webxrActive
+      ? scannedCount >= targetCount
+      : scannedCount >= targetCount && this.cameraFrames >= 4;
     const coveragePct = optimal ? 100 : Math.min(99, rawPct);
 
     // Count missing regions to guide physical phone movement

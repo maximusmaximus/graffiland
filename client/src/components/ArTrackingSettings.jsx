@@ -90,8 +90,8 @@ export default function ArTrackingSettings({
     flashSaved(
       nextVal ? 'Prompt ON' : 'Prompt OFF',
       nextVal
-        ? '6-DoF ARCore pre-calibration prompt turned ON.'
-        : '6-DoF ARCore pre-calibration prompt turned OFF.'
+        ? 'Fullscreen 6-DoF AR prompt after calibration turned ON.'
+        : 'Fullscreen 6-DoF AR prompt after calibration turned OFF.'
     );
   };
 
@@ -156,16 +156,17 @@ export default function ArTrackingSettings({
 
         <div className="ar-settings-toggle-row">
           <div className="ar-settings-toggle-copy">
-            <strong>Pre-Calibration 6-DoF Prompt</strong>
+            <strong>Fullscreen AR Prompt After Calibration</strong>
             <span>
-              Show the 6-DoF ARCore prompt first before regular calibration on supported devices.
+              Offer to switch to Fullscreen 6-DoF AR right after calibration finishes on supported
+              devices.
             </span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={settings.autoPreCalibrationPrompt && settings.useWebXr6Dof}
-            aria-label="Toggle Pre-Calibration 6-DoF Prompt"
+            aria-label="Toggle Fullscreen AR Prompt After Calibration"
             data-testid="setting-toggle-webxr-prompt"
             disabled={!settings.useWebXr6Dof}
             className={`btn btn-xs ar-setting-switch-btn ${
