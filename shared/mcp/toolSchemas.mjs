@@ -66,7 +66,7 @@ export const MCP_TOOLS = [
         catalogItemId: {
           type: 'string',
           description:
-            'Optional ready-made 3D catalog item ID from search_3d_catalog (simready:<id>, pixels:<id>, or xeroemoji:<id>). Auto-resolves modelUrl and .glb format.'
+            'Optional ready-made 3D catalog item ID from search_3d_catalog (kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, pixels:<id>, or xeroemoji:<id>). Auto-resolves modelUrl and .glb format.'
         },
         modelBase64: { type: 'string' },
         modelData: { type: 'string' },
@@ -85,19 +85,19 @@ export const MCP_TOOLS = [
   {
     name: 'search_3d_catalog',
     description:
-      'Search 9,000+ ready-to-place 3D .glb props, pixel-art 3D models, and 3D extruded emojis across maximusmaximus/simready-pile (SimReady Pile), maximusmaximus/pixels (Pixels Atlas), and maximusmaximus/xeroemoji-pile (XeroEmoji Pile) so AI agents do not have to build every 3D item from scratch. Returns ready-to-use `catalogItemId` and `modelUrl` values you can pass directly into `validate_3d_model_url` or `load_3d_model_on_land`.',
+      'Search 13,000+ ready-to-place CC0 & open 3D .glb props, animals, spacecraft, pixel-art models, and 3D extruded emojis across Kenney 3D (CC0), Quaternius (CC0), NASA 3D (Public Domain), Khronos PBR, Pixels Atlas, and XeroEmoji Pile so AI agents do not have to build every 3D item from scratch. Returns ready-to-use `catalogItemId` and `modelUrl` values you can pass directly into `validate_3d_model_url` or `load_3d_model_on_land`.',
     inputSchema: {
       type: 'object',
       properties: {
         query: {
           type: 'string',
           description:
-            'Search keywords (e.g. "chair", "cactus", "guitar", "dragon", "fire", "pizza", "rocket"). Leave empty to list curated featured picks across all 3 libraries.'
+            'Search keywords (e.g. "tree", "alpaca", "apollo", "cactus", "guitar", "dragon", "fire"). Leave empty to list curated featured picks across all 6 libraries.'
         },
         source: {
           type: 'string',
-          enum: ['all', 'simready', 'pixels', 'xeroemoji'],
-          description: 'Filter by asset library: all (default), simready, pixels, or xeroemoji.'
+          enum: ['all', 'kenney', 'quaternius', 'nasa', 'khronos', 'pixels', 'xeroemoji'],
+          description: 'Filter by asset library: all (default), kenney, quaternius, nasa, khronos, pixels, or xeroemoji.'
         },
         limit: {
           type: 'number',
@@ -120,7 +120,7 @@ export const MCP_TOOLS = [
         catalogItemId: {
           type: 'string',
           description:
-            'Optional ready-made 3D catalog item ID returned by search_3d_catalog (simready:<id>, pixels:<id>, or xeroemoji:<id>).'
+            'Optional ready-made 3D catalog item ID returned by search_3d_catalog (kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, pixels:<id>, or xeroemoji:<id>).'
         },
         modelFormat: { type: 'string', enum: ['glb', 'gltf', 'obj', 'stl', 'ply'] },
         modelBase64: { type: 'string' },
@@ -148,7 +148,7 @@ export const MCP_TOOLS = [
         modelUrl: { type: 'string' },
         catalogItemId: {
           type: 'string',
-          description: 'Optional catalog item ID from search_3d_catalog (simready:<id>, pixels:<id>, or xeroemoji:<id>).'
+          description: 'Optional catalog item ID from search_3d_catalog (kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, pixels:<id>, or xeroemoji:<id>).'
         },
         modelFormat: { type: 'string', enum: ['glb', 'gltf', 'obj', 'stl', 'ply'] },
         parcelId: { type: 'string' },

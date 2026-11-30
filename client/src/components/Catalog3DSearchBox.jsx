@@ -5,14 +5,20 @@ import InfoTip from './InfoTip.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const SOURCE_TABS = [
-  { id: 'all', label: 'All (10k+)' },
-  { id: 'simready', label: 'SimReady' },
+  { id: 'all', label: 'All (13k+)' },
+  { id: 'kenney', label: 'Kenney' },
+  { id: 'quaternius', label: 'Quaternius' },
+  { id: 'nasa', label: 'NASA' },
+  { id: 'khronos', label: 'Khronos' },
   { id: 'pixels', label: 'Pixels' },
   { id: 'xeroemoji', label: 'XeroEmoji' }
 ];
 
 const SOURCE_META = {
-  simready: { badge: 'SimReady', emoji: '📦', accent: '#00f5d4' },
+  kenney: { badge: 'Kenney', emoji: '🧱', accent: '#00f5d4' },
+  quaternius: { badge: 'Quaternius', emoji: '🦊', accent: '#38bdf8' },
+  nasa: { badge: 'NASA', emoji: '🚀', accent: '#fb7185' },
+  khronos: { badge: 'Khronos', emoji: '💎', accent: '#34d399' },
   pixels: { badge: 'Pixels', emoji: '🕹️', accent: '#a855f7' },
   xeroemoji: { badge: 'XeroEmoji', emoji: '✨', accent: '#ffd166' }
 };
@@ -44,7 +50,7 @@ function detectTouchPointer(compactProp) {
 
 function CatalogItemThumb({ item, onThumbReady = null }) {
   const [glbThumb, setGlbThumb] = useState(null);
-  const meta = SOURCE_META[item?.source] || SOURCE_META.simready;
+  const meta = SOURCE_META[item?.source] || SOURCE_META.kenney;
 
   useEffect(() => {
     if (!item || item.previewImageUrl || !item.modelUrl) return undefined;
@@ -90,8 +96,11 @@ function CatalogItemThumb({ item, onThumbReady = null }) {
 }
 
 /**
- * Reusable "Search to Add" box querying:
- * - maximusmaximus/simready-pile (SimReady 3D GLBs)
+ * Reusable "Search to Add" box querying CC0 & public-domain 3D libraries:
+ * - shorepine/kenney (4,812 CC0 low-poly GLBs)
+ * - trebeljahr/quaternius-showcase (1,545 CC0 stylized packs)
+ * - nasa/NASA-3D-Resources (233 public-domain NASA space models)
+ * - KhronosGroup/glTF-Sample-Assets (PBR showcase GLBs)
  * - maximusmaximus/pixels (6,194 Pixel Art Atlas 3D GLBs)
  * - maximusmaximus/xeroemoji-pile (XeroEmoji 3D extruded GLBs)
  *
@@ -101,7 +110,7 @@ function CatalogItemThumb({ item, onThumbReady = null }) {
  */
 export default function Catalog3DSearchBox({
   title = 'Search to Add',
-  subtitle = '6 fresh picks each load — scroll with mouse wheel or search SimReady, Pixels & XeroEmoji',
+  subtitle = '6 fresh picks each load — scroll with mouse wheel or search Kenney, Quaternius, NASA, Khronos, Pixels & XeroEmoji',
   actionLabel = '+ Place on Land',
   busy = false,
   disabled = false,
@@ -303,11 +312,11 @@ export default function Catalog3DSearchBox({
             <XeroIcon emoji="🔍" size={15} />
             <span>{title}</span>
             <InfoTip title="3D Item Search Libraries">
-              Search 10,000+ ready-to-place 3D models &amp; emojis across three open libraries:{' '}
-              <strong>SimReady Pile</strong> (<code>maximusmaximus/simready-pile</code>),{' '}
-              <strong>Pixels Atlas</strong> (<code>maximusmaximus/pixels</code>), and{' '}
-              <strong>XeroEmoji Pile</strong> (<code>maximusmaximus/xeroemoji-pile</code>). Every
-              time you open this menu it loads <strong>6 fresh random picks</strong> —{' '}
+              Search 13,000+ ready-to-place CC0 &amp; open 3D models &amp; emojis across six public
+              libraries: <strong>Kenney 3D</strong> (CC0), <strong>Quaternius</strong> (CC0),{' '}
+              <strong>NASA 3D</strong> (Public Domain), <strong>Khronos PBR</strong>,{' '}
+              <strong>Pixels Atlas</strong>, and <strong>XeroEmoji Pile</strong>. Every time you
+              open this menu it loads <strong>6 fresh random picks</strong> —{' '}
               {isTouchMode ? 'swipe left/right' : 'scroll with your mouse wheel'} to browse, or tap{' '}
               <strong>🎲 New 6</strong> for another batch.
             </InfoTip>
@@ -388,7 +397,7 @@ export default function Catalog3DSearchBox({
 
       {loading && items.length === 0 ? (
         <div className="catalog-search-empty" role="status">
-          ⏳ Loading {limit} fresh 3D items from SimReady, Pixels &amp; XeroEmoji…
+          ⏳ Loading {limit} fresh 3D items from Kenney, Quaternius, NASA, Khronos, Pixels &amp; XeroEmoji…
         </div>
       ) : items.length === 0 ? (
         <div className="catalog-search-empty" role="status">
@@ -421,7 +430,7 @@ export default function Catalog3DSearchBox({
           >
             {items.map((item, idx) => {
               const isSelected = selectedId === item.id;
-              const meta = SOURCE_META[item.source] || SOURCE_META.simready;
+              const meta = SOURCE_META[item.source] || SOURCE_META.kenney;
               return (
                 <button
                   key={item.id}

@@ -1,0 +1,48 @@
+# Copy to .github/dependabot.yml (requires a GitHub token with `workflow` scope).
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Los_Angeles"
+    open-pull-requests-limit: 6
+    labels:
+      - "dependencies"
+      - "automated"
+    groups:
+      # Safe minor/patch runtime & dev tooling updates eligible for automated merge after CI passes
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+        exclude-patterns:
+          - "three"
+          - "maplibre-gl"
+          - "ethers"
+          - "react"
+          - "react-dom"
+          - "vite"
+      # Rendering / crypto / framework packages grouped separately for explicit review
+      rendering-and-web3:
+        patterns:
+          - "three"
+          - "maplibre-gl"
+          - "ethers"
+          - "react"
+          - "react-dom"
+          - "vite"
+        update-types: ["minor", "patch"]
+    ignore:
+      # Hold major breaking upgrades for manual review PRs
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "github-actions"

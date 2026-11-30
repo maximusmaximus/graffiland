@@ -48,17 +48,6 @@ const TINY_PNG_BYTES = Uint8Array.from([
 function makeMockCatalogFetch() {
   return async (url) => {
     const u = String(url);
-    if (u.includes('simready-pile/main/assets.json')) {
-      return new Response(
-        JSON.stringify([
-          'chair_office_a01',
-          'appliance_toaster_a01',
-          'food_produce_banana_m01',
-          'plant_cactus_a01'
-        ]),
-        { status: 200 }
-      );
-    }
     if (u.includes('pixels/main/src/data/atlas-ids.json')) {
       return new Response(
         JSON.stringify(['acoustic_guitar', 'cactus', 'dragon_egg', 'fire_sword', 'office_chair']),
@@ -82,11 +71,20 @@ function makeMockCatalogFetch() {
 }
 
 describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integration', () => {
-  test('1. search3dAssetCatalog queries SimReady, Pixels, and XeroEmoji with ranked results & source filters', async () => {
+  test('1. search3dAssetCatalog queries Kenney, Quaternius, NASA, Khronos, Pixels & XeroEmoji (and excludes SimReady)', async () => {
     resetCatalogCacheForTests();
     const fetchImpl = makeMockCatalogFetch();
 
-    // Empty query returns balanced featured items across all 3 repos
+    // SimReady must be completely removed from CATALOG_SOURCES
+    assert.equal(CATALOG_SOURCES.simready, undefined);
+    assert.equal(CATALOG_SOURCES.kenney.repo, 'shorepine/kenney');
+    assert.equal(CATALOG_SOURCES.quaternius.repo, 'trebeljahr/quaternius-showcase');
+    assert.equal(CATALOG_SOURCES.nasa.repo, 'nasa/NASA-3D-Resources');
+    assert.equal(CATALOG_SOURCES.khronos.repo, 'KhronosGroup/glTF-Sample-Assets');
+    assert.equal(CATALOG_SOURCES.pixels.repo, 'maximusmaximus/pixels');
+    assert.equal(CATALOG_SOURCES.xeroemoji.repo, 'maximusmaximus/xeroemoji-pile');
+
+    // Empty query returns balanced featured items across all 6 active libraries
     const featured = await search3dAssetCatalog({
       query: '',
       source: 'all',
@@ -96,25 +94,63 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
     });
     assert.equal(featured.items.length, 6);
     const featuredSources = new Set(featured.items.map((it) => it.source));
-    assert.ok(featuredSources.has('simready'));
+    assert.ok(featuredSources.has('kenney'));
+    assert.ok(featuredSources.has('quaternius'));
+    assert.ok(featuredSources.has('nasa'));
+    assert.ok(featuredSources.has('khronos'));
     assert.ok(featuredSources.has('pixels'));
     assert.ok(featuredSources.has('xeroemoji'));
+    assert.ok(!featuredSources.has('simready'));
 
-    // Cross-repo keyword search ("cactus" matches SimReady, Pixels, and XeroEmoji 🌵 1f335!)
+    // Cross-repo keyword search ("cactus" matches Kenney, Pixels, and XeroEmoji 🌵 1f335!)
     const cactusRes = await search3dAssetCatalog({
       query: 'cactus',
       source: 'all',
+      limit: 12,
+      apiOrigin: 'https://api.spray.land',
+      fetchImpl
+    });
+    assert.ok(cactusRes.items.length >= 3, `Expected matches across multiple repos, got ${cactusRes.items.length}`);
+    const cactusSources = new Set(cactusRes.items.map((it) => it.source));
+    assert.ok(cactusSources.has('kenney') || cactusSources.has('quaternius'), 'Expected CC0 manifest cactus match');
+    assert.ok(cactusSources.has('pixels'), 'Expected Pixels cactus match');
+    assert.ok(cactusSources.has('xeroemoji'), 'Expected XeroEmoji cactus match');
+
+    // Source-filtered search for Kenney CC0 returns immutable @<40-char SHA> jsDelivr URL
+    const onlyKenney = await search3dAssetCatalog({
+      query: 'blaster',
+      source: 'kenney',
       limit: 6,
       apiOrigin: 'https://api.spray.land',
       fetchImpl
     });
-    assert.ok(cactusRes.items.length >= 3, `Expected matches across all 3 repos, got ${cactusRes.items.length}`);
-    const cactusSources = new Set(cactusRes.items.map((it) => it.source));
-    assert.ok(cactusSources.has('simready'), 'Expected SimReady cactus match');
-    assert.ok(cactusSources.has('pixels'), 'Expected Pixels cactus match');
-    assert.ok(cactusSources.has('xeroemoji'), 'Expected XeroEmoji cactus match');
+    assert.ok(onlyKenney.items.length > 0);
+    assert.equal(onlyKenney.items[0].source, 'kenney');
+    assert.match(
+      onlyKenney.items[0].modelUrl,
+      /^https:\/\/cdn\.jsdelivr\.net\/gh\/shorepine\/kenney@[a-f0-9]{40}\/3d\/.+\.glb$/i
+    );
 
-    // Source-filtered search
+    // Source-filtered search for Quaternius & NASA
+    const onlyQuat = await search3dAssetCatalog({
+      query: 'alpaca',
+      source: 'quaternius',
+      limit: 4,
+      fetchImpl
+    });
+    assert.ok(onlyQuat.items.length > 0);
+    assert.equal(onlyQuat.items[0].source, 'quaternius');
+
+    const onlyNasa = await search3dAssetCatalog({
+      query: 'apollo',
+      source: 'nasa',
+      limit: 4,
+      fetchImpl
+    });
+    assert.ok(onlyNasa.items.length > 0);
+    assert.equal(onlyNasa.items[0].source, 'nasa');
+
+    // Source-filtered search for Pixels
     const onlyPixels = await search3dAssetCatalog({
       query: 'guitar',
       source: 'pixels',
@@ -140,9 +176,6 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
     assert.ok(fire, 'Expected Fire emoji (1f525)');
     assert.equal(fire.modelUrl, 'https://api.spray.land/api/catalog/emoji/1f525.glb');
     assert.ok(fire.previewImageUrl.includes('xeroemoji'));
-    assert.equal(CATALOG_SOURCES.simready.repo, 'maximusmaximus/simready-pile');
-    assert.equal(CATALOG_SOURCES.pixels.repo, 'maximusmaximus/pixels');
-    assert.equal(CATALOG_SOURCES.xeroemoji.repo, 'maximusmaximus/xeroemoji-pile');
   });
 
   test('2. buildEmojiGlbFromPngBytes & buildCatalogEmojiGlb produce valid 1m glTF 2.0 .glb binaries & resolveCatalogItemReference works', async () => {
@@ -169,13 +202,17 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
     assert.equal(refEmoji?.modelUrl, 'https://api.spray.land/api/catalog/emoji/1f525.glb');
     assert.equal(extractCatalogEmojiId({ modelUrl: refEmoji.modelUrl }), '1f525');
 
-    // extractCustomModelInput accepts catalogItemId cleanly
-    const extracted = extractCustomModelInput({ catalogItemId: 'simready:chair_office_a01', modelScale: 1.5 });
+    // extractCustomModelInput accepts pinned CC0 catalogItemId cleanly and rejects removed simready:* IDs
+    const extracted = extractCustomModelInput({ catalogItemId: 'kenney:blaster/blaster-a', modelScale: 1.5 });
     assert.equal(extracted.provided, true);
     assert.equal(extracted.error, null);
     assert.equal(extracted.customModel.format, 'glb');
     assert.equal(extracted.customModel.scale, 1.5);
-    assert.ok(extracted.customModel.externalUrl.includes('simready-pile@main/glb/chair_office_a01.glb'));
+    assert.match(
+      extracted.customModel.externalUrl,
+      /^https:\/\/cdn\.jsdelivr\.net\/gh\/shorepine\/kenney@[a-f0-9]{40}\/3d\/blaster\/blaster-a\.glb$/i
+    );
+    assert.equal(resolveCatalogItemReference({ catalogItemId: 'simready:chair_office_a01' }), null);
   });
 
   test('3. inspectCustomModelStats honors KHR_mesh_quantization normalized SHORT accessors & mobile publish validation accepts catalog items', () => {
@@ -238,19 +275,22 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
     assert.ok(vol.heightMeters >= 7.1 && vol.heightMeters <= 7.3, `Expected ~7.2m height, got ${vol.heightMeters}`);
   });
 
-  test('4. MCP tool schemas, AI agent prompts, /llms.txt, agent.json & README advertise search_3d_catalog and all 3 repos', () => {
+  test('4. MCP tool schemas, AI agent prompts, /llms.txt, agent.json & README advertise search_3d_catalog and CC0 repos', () => {
     const searchTool = MCP_TOOLS.find((t) => t.name === 'search_3d_catalog');
     assert.ok(searchTool, 'MCP_TOOLS must register search_3d_catalog');
-    assert.ok(searchTool.description.includes('simready-pile'));
-    assert.ok(searchTool.description.includes('pixels'));
-    assert.ok(searchTool.description.includes('xeroemoji-pile'));
+    assert.ok(searchTool.description.includes('Kenney'));
+    assert.ok(searchTool.description.includes('Quaternius'));
+    assert.ok(searchTool.description.includes('NASA'));
+    assert.ok(searchTool.description.includes('Pixels'));
+    assert.ok(searchTool.description.includes('XeroEmoji'));
+    assert.ok(!searchTool.description.toLowerCase().includes('simready'));
 
     const loadTool = MCP_TOOLS.find((t) => t.name === 'load_3d_model_on_land');
     assert.ok(loadTool.inputSchema.properties.catalogItemId, 'load_3d_model_on_land must accept catalogItemId');
 
     const addPrompt = buildLandAdd3DItemAgentPrompt({ parcel: { parcelId: 'GLAND-TEST1' } });
     assert.ok(addPrompt.includes('search_3d_catalog'));
-    assert.ok(addPrompt.includes('simready-pile'));
+    assert.ok(addPrompt.includes('shorepine/kenney'));
 
     const ownerPrompt = buildPropertyOwnerPrompt({ pairingCode: 'GLP-TEST', ownerAddress: '0x0' });
     assert.ok(ownerPrompt.includes('search_3d_catalog'));
@@ -266,7 +306,7 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
     assert.equal(card.endpoints.catalogSearch, 'https://api.spray.land/api/catalog/search');
 
     const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
-    assert.ok(readme.includes('simready-pile'));
+    assert.ok(readme.includes('shorepine/kenney'));
     assert.ok(readme.includes('pixels'));
     assert.ok(readme.includes('xeroemoji-pile'));
     assert.ok(readme.includes('search_3d_catalog'));
@@ -366,13 +406,13 @@ describe('Desktop "Search to Add" & Mobile Search -> Auto-Scale UI (jsdom + Test
             totalMatches: 3,
             items: [
               {
-                id: 'simready:plant_cactus_a01',
-                rawId: 'plant_cactus_a01',
-                source: 'simready',
-                sourceName: 'SimReady Pile',
-                title: 'Plant Cactus (A01)',
+                id: 'kenney:nature/cactus-short',
+                rawId: 'nature/cactus-short',
+                source: 'kenney',
+                sourceName: 'Kenney 3D (CC0)',
+                title: 'Cactus Short',
                 modelFormat: 'glb',
-                modelUrl: 'https://cdn.jsdelivr.net/gh/maximusmaximus/simready-pile@main/glb/plant_cactus_a01.glb',
+                modelUrl: 'https://cdn.jsdelivr.net/gh/shorepine/kenney@main/3d/nature/cactus-short.glb',
                 previewImageUrl: null,
                 recommendedScale: 1
               },

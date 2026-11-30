@@ -48,17 +48,17 @@ export function buildWebMcpTools({ apiClient = api } = {}) {
     {
       name: 'sprayland_search_3d_catalog',
       description:
-        'Search 10,000+ ready-to-place 3D .GLB props, pixel models, and extruded emojis across SimReady Pile, Pixels Atlas, and XeroEmoji Pile.',
+        'Search 13,000+ ready-to-place CC0 & open 3D .GLB props, animals, spacecraft, pixel models, and extruded emojis across Kenney, Quaternius, NASA, Khronos, Pixels Atlas, and XeroEmoji Pile.',
       inputSchema: {
         type: 'object',
         properties: {
           query: {
             type: 'string',
-            description: 'Search keywords such as "ginkgo", "cactus", "chair", "dragon", or "fire".'
+            description: 'Search keywords such as "tree", "alpaca", "apollo", "cactus", "dragon", or "fire".'
           },
           source: {
             type: 'string',
-            enum: ['all', 'simready', 'pixels', 'xeroemoji'],
+            enum: ['all', 'kenney', 'quaternius', 'nasa', 'khronos', 'pixels', 'xeroemoji'],
             description: 'Optional asset repository filter.'
           },
           limit: {

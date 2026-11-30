@@ -80,7 +80,7 @@ SPRAY.LAND adapts automatically to your device and hardware capabilities:
 3. **Create 3D Art or Place 3D Models**:
    - **Fluid Bottom Tool Carousel**: Swipe between **Brush (`🖌️`)**, **Pencil (`✏️`)**, **Stack (`🧱`)**, **Erase (`🧽`)**, **Lock & Scale (`✅`)**, **Search 3D (`🔍`)**, **Preview (`👁️`)**, **Undo (`↩️`)**, **Drafts (`💾`)**, and **Publish (`🚀`)**.
    - **High-Density 6-Connected Voxels (`0.05m` step, up to `4,096` blocks)**: Paint continuously in 3D space with velocity-adaptive tremor smoothing, `S / M / L / XL` block sizes, 12 graffiti colors, and `matte` / `neon` / `glass` PBR finishes.
-   - **3D Model Placement (Separate from Voxel Drawings)**: Browse **9,000+ ready-to-place `.glb` assets** from `simready-pile`, `pixels`, and `xeroemoji-pile`, position with 1-finger drag / 2-finger rotate & pinch / 3D wireframe handles, and use **Auto-Fit & Move** whenever a placement exceeds land bounds or overlaps existing artwork.
+   - **3D Model Placement (Separate from Voxel Drawings)**: Browse **13,000+ ready-to-place CC0 & open `.glb` assets** from **Kenney 3D** (`shorepine/kenney`, CC0), **Quaternius** (`trebeljahr/quaternius-showcase`, CC0), **NASA 3D** (`nasa/NASA-3D-Resources`, Public Domain), **Khronos PBR** (`KhronosGroup/glTF-Sample-Assets`), `pixels`, and `xeroemoji-pile`, position with 1-finger drag / 2-finger rotate & pinch / 3D wireframe handles, and use **Auto-Fit & Move** whenever a placement exceeds land bounds or overlaps existing artwork.
 4. **One-Tap Done → Keyboard-Safe Publish & Permanent Gas-Free Mint**:
    - As soon as you start drawing or place a model, a prominent centered **`☑️ Done`** button appears above the minimized **`🎯`** calibration icon.
    - Tapping **Done** opens the isolated **Publish Art** sheet (showing only your new piece—with automatic isometric voxel SVG fallback during WebXR—and locking cleanly above mobile virtual keyboards) with a quick **`← Back`** return button to your exact prior tool.
@@ -135,7 +135,7 @@ SPRAY.LAND is **agent-native** (full **IsItAgentReady** discovery, Markdown nego
 | **Discovery & Spec** | `get_spec`, `agent_profile`, `list_archived_lands` |
 | **User & Agent Profile** | `get_my_profile`, `update_profile` |
 | **Scouting & Land Claims** | `scout_lands`, `claim_land`, `list_my_lands`, `get_land`, `get_land_telemetry`, `get_parcel_share_link` |
-| **3D Catalog & Models (9,000+ Assets)** | `search_3d_catalog` (`simready-pile`, `pixels`, `xeroemoji-pile`), `validate_3d_model_url`, `load_3d_model_on_land` |
+| **3D Catalog & Models (13,000+ Assets)** | `search_3d_catalog` (`kenney`, `quaternius`, `nasa`, `khronos`, `pixels`, `xeroemoji`), `validate_3d_model_url`, `load_3d_model_on_land` |
 | **Voxel & Batch Building** | `generate_voxel_prefab` (`plinth`, `arch`, `totem`, `pyramid`, `beacon`), `put_sculpture_on_land`, `batch_build_land`, `update_land_sculpture`, `rollback_sculpture_revision`, `delete_land_sculpture` |
 | **Land Curation, Settings & Chat** | `update_land_parcel`, `update_land_volume`, `update_land_settings` (freeze, requireApproval, chatAccessMode, chatAllowAgents, allowAgentErase), `set_sculpture_visibility`, `manage_land_chat_whitelist`, `land_chat`, `erase_land` |
 | **Quests, Deeds & Marketplace** | `create_art_quest`, `get_land_deed`, `transfer_land_deed`, `list_land_for_sale`, `buy_land_deed` |
@@ -217,9 +217,9 @@ npx graffiland build --parcel GLAND-9Q8YYWE3 --prefab plinth --quest-title "Firs
 npx graffiland status --parcel GLAND-9Q8YYWE3
 ```
 
-### Example 3: MCP Tool Calls — Search 9,000+ 3D Models & Place on Land (`simready-pile`, `pixels`, `xeroemoji-pile`)
+### Example 3: MCP Tool Calls — Search 13,000+ CC0 & Open 3D Models & Place on Land (`kenney`, `quaternius`, `nasa`, `khronos`, `pixels`, `xeroemoji`)
 ```bash
-# Search across all 3 curated 3D asset libraries (SimReady Pile, Pixels Atlas, XeroEmoji Pile)
+# Search across all 6 curated 3D asset libraries (Kenney CC0, Quaternius CC0, NASA 3D, Khronos PBR, Pixels Atlas, XeroEmoji Pile)
 curl -sS -X POST https://api.spray.land/api/mcp \
   -H "Content-Type: application/json" \
   -H "X-Graffiland-Pairing-Code: GLP-XXXX-XXXX-XXXX-XXXX" \
@@ -278,7 +278,7 @@ You are connected as my SPRAY.LAND Property Agent (`https://api.spray.land`, doc
 2. Send header `X-Graffiland-Pairing-Code: <GLP_CODE>` on all MCP JSON-RPC calls to `POST https://api.spray.land/api/mcp`.
 3. Inspect tools via `tools/list` and read rules via `get_spec`.
 4. Read or update my profile with `get_my_profile` and `update_profile`, and inspect owned lands with `list_my_lands` and `get_land`.
-5. Search 9,000+ ready-made 3D assets across `simready-pile`, `pixels`, and `xeroemoji-pile` using `search_3d_catalog`, validate dimensions with `validate_3d_model_url`, and place models via `load_3d_model_on_land` or voxel art via `put_sculpture_on_land`.
+5. Search 13,000+ ready-made CC0 & open 3D assets across `kenney`, `quaternius`, `nasa`, `khronos`, `pixels`, and `xeroemoji` using `search_3d_catalog`, validate dimensions with `validate_3d_model_url`, and place models via `load_3d_model_on_land` or voxel art via `put_sculpture_on_land`.
 6. Curate lands with `update_land_parcel`, `update_land_volume`, `update_land_settings`, and `land_chat`. Without an agent-held private key, mutations automatically send a `Sign & Approve` notification to my phone.
 ```
 

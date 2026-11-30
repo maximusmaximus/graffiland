@@ -709,9 +709,9 @@ export default function AddLandItemModal({
             <span>Add 3D Item to {landDisplayName}</span>
             <InfoTip title="AI Agent Prompt, Search to Add & Manual Upload">
               Copy the ready-to-paste MCP prompt below so your AI agent can search &amp; place 3D
-              items, use <strong>Search to Add</strong> to pick ready-made 3D props &amp; emojis
-              from SimReady Pile, Pixels Atlas, and XeroEmoji Pile one at a time, or expand{' '}
-              <strong>Add Manually</strong> to upload any custom 3D model URL
+              items, use <strong>Search to Add</strong> to pick ready-made CC0 &amp; open 3D props
+              from Kenney, Quaternius, NASA, Khronos, Pixels Atlas, and XeroEmoji Pile one at a
+              time, or expand <strong>Add Manually</strong> to upload any custom 3D model URL
               (.glb/.gltf/.obj/.stl/.ply).
             </InfoTip>
           </h2>
@@ -942,10 +942,10 @@ export default function AddLandItemModal({
           />
         </section>
 
-        {/* MIDDLE SECTION: Search to Add (SimReady Pile, Pixels Atlas & XeroEmoji Pile — pick & place one at a time) */}
+        {/* MIDDLE SECTION: Search to Add (Kenney, Quaternius, NASA, Khronos, Pixels & XeroEmoji) */}
         <Catalog3DSearchBox
           title="Search to Add"
-          subtitle={`Query SimReady Pile, Pixels Atlas & XeroEmoji Pile — preview and place one item at a time on ${landDisplayName}`}
+          subtitle={`Query Kenney, Quaternius, NASA, Khronos, Pixels & XeroEmoji — preview and place one item at a time on ${landDisplayName}`}
           actionLabel={requiresApproval && !isLandOwner ? '+ Propose Item' : '+ Place on Land'}
           busy={uploadBusy}
           disabled={!desktopPlacementGate.canPlace}

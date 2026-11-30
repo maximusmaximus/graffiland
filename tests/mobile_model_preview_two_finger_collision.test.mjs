@@ -179,7 +179,7 @@ describe('Mobile 3D Model Preview, Multi-Axis 2-Finger Rotate/Position, Scene Fa
     try {
       const loaded = await loadCustomModelObject(
         {
-          id: 'simready:cactus_pot',
+          id: 'kenney:cactus_pot',
           modelGlbUrl: '/api/catalog/emoji/1f335.glb',
           customModel: {
             format: 'glb',
@@ -199,10 +199,10 @@ describe('Mobile 3D Model Preview, Multi-Axis 2-Finger Rotate/Position, Scene Fa
       // Verify defensive fallback when caller passes modelUrl-only + options object as 2nd arg
       const loadedCompat = await loadCustomModelObject(
         {
-          id: 'simready:compat_mesh',
+          id: 'kenney:compat_mesh',
           customModel: {
             format: 'glb',
-            modelUrl: 'https://cdn.jsdelivr.net/gh/maximusmaximus/simready-pile@main/glb/chair.glb'
+            modelUrl: 'https://cdn.jsdelivr.net/gh/shorepine/kenney@main/3d/furniture/chair.glb'
           }
         },
         { applyCustomScale: false }
@@ -350,7 +350,7 @@ describe('Mobile 3D Model Preview, Multi-Axis 2-Finger Rotate/Position, Scene Fa
     let latestBrush = null;
     const hints = [];
     const stagedItem = {
-      id: 'simready:neon_chair',
+      id: 'kenney:neon_chair',
       title: 'Neon Chair',
       previewImageUrl: 'data:image/png;base64,iVBORw0KGgo=',
       scale: 1,

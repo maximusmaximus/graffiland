@@ -928,7 +928,7 @@ export default function StudioHudTopBar({
               title={
                 catalogSearchBlocked
                   ? catalogSearchGate.message || 'Complete setup before placing 3D models'
-                  : 'Search & place premade 3D models & emojis (SimReady, Pixels, XeroEmoji)'
+                  : 'Search & place premade CC0 & open 3D models & emojis (Kenney, Quaternius, NASA, Khronos, Pixels, XeroEmoji)'
               }
             >
               <XeroIcon emoji="🔍" size={20} label="Search 3D" />

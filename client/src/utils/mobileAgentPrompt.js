@@ -82,7 +82,7 @@ export function buildMobileLocationAgentPrompt({
   if (isOnExistingLand) {
     lines.push(
       `1. **Add Art or 3D Models to "${landName}" (${landId})**:`,
-      '   - Search 10,000+ ready-made 3D GLB models & emojis first using MCP `search_3d_catalog` (`simready-pile`, `pixels`, `xeroemoji-pile`), then place via `load_3d_model_on_land` with `parcelId: "' +
+      '   - Search 13,000+ ready-made CC0 & open 3D GLB models & emojis first using MCP `search_3d_catalog` (`kenney`, `quaternius`, `nasa`, `khronos`, `pixels`, `xeroemoji`), then place via `load_3d_model_on_land` with `parcelId: "' +
         landId +
         '"` and `catalogItemId`.',
       '   - Or build a custom voxel sculpture (or prefab via `generate_voxel_prefab`) and stage it to this session so I can inspect & publish in AR.',
@@ -96,7 +96,7 @@ export function buildMobileLocationAgentPrompt({
       hasCoords
         ? `   - Call MCP \`scout_lands\` around \`{ "lat": ${lat}, "lng": ${lng} }\` to verify this spot is unclaimed, then call \`claim_land\` (0 platform fee; agent wallet pays its own chain gas) with a customName, description, and 3D volume.`
         : '   - Call MCP `scout_lands` to find an unclaimed parcel at my spot, then call `claim_land` (0 platform fee) with customName, description, and 3D volume.',
-      '   - Search 10,000+ ready-made 3D GLB models & emojis using `search_3d_catalog` (`simready-pile`, `pixels`, `xeroemoji-pile`) and deploy a showcase with `load_3d_model_on_land` or `batch_build_land` (prefabs + 3D models + Art Quest in 1 call).',
+      '   - Search 13,000+ ready-made CC0 & open 3D GLB models & emojis using `search_3d_catalog` (`kenney`, `quaternius`, `nasa`, `khronos`, `pixels`, `xeroemoji`) and deploy a showcase with `load_3d_model_on_land` or `batch_build_land` (prefabs + 3D models + Art Quest in 1 call).',
       '2. **Stage Art Directly for My Phone / Engage Like a Human**:',
       '   - Stage a 3D voxel sculpture right at my current spot so I can inspect and mint it in AR with $0 gas, or scout & engage with nearby lands, quests, and artworks.'
     );

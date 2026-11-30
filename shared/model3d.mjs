@@ -821,7 +821,7 @@ export function extractCustomModelInput(input = {}) {
   if (catalogItemId && !catalogResolved) {
     return {
       provided: true,
-      error: `Invalid catalogItemId "${catalogItemId}". Expected simready:<id>, pixels:<id>, or xeroemoji:<id>.`,
+      error: `Invalid catalogItemId "${catalogItemId}". Expected kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, pixels:<id>, or xeroemoji:<id>.`,
       customModel: null
     };
   }
