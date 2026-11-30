@@ -1,6 +1,7 @@
 # Copy to .github/workflows/refresh-catalog.yml (requires a GitHub token with `workflow` scope).
-# Refreshes pinned commit SHAs & <=4MB GLB lists for Kenney, Quaternius, NASA, and Khronos weekly
-# and opens an automated PR verified by CI before merging.
+# Refreshes pinned commit SHAs & <=4MB GLB lists for Kenney, Quaternius, NASA, and Khronos weekly.
+# Skips PR creation when upstream sources are unchanged (no timestamp-only PRs) and dispatches CI
+# cleanly even when using the default GITHUB_TOKEN.
 name: Refresh Pinned 3D Catalog Manifest
 
 on:
@@ -11,12 +12,15 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 jobs:
   sync-catalog:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.WORKFLOW_PAT || secrets.GITHUB_TOKEN }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -24,25 +28,51 @@ jobs:
       - run: npm ci
       - name: Sync pinned CC0 / Public-Domain catalog manifest
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.WORKFLOW_PAT || secrets.GITHUB_TOKEN }}
         run: npm run catalog:sync
-      - name: Verify catalog tests pass
-        run: node --test tests/catalog_search_and_placement.test.mjs tests/schema_migration.test.mjs
-      - name: Open PR if manifest changed
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check for real catalog changes
+        id: changes
         run: |
           if git diff --quiet shared/catalogManifest.mjs; then
-            echo "Catalog manifest is already up to date."
-            exit 0
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Catalog manifest is already up to date — skipping PR."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-          BRANCH="chore/refresh-catalog-$(date +%Y%m%d)"
+      - name: Run full verification before opening PR
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build:pages
+      - name: Open or update refresh PR & trigger CI
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.WORKFLOW_PAT || secrets.GITHUB_TOKEN }}
+          HAS_WORKFLOW_PAT: ${{ secrets.WORKFLOW_PAT != '' }}
+        run: |
+          BRANCH="chore/refresh-catalog"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
+          git checkout -B "$BRANCH"
           git add shared/catalogManifest.mjs
           git commit -m "chore: refresh pinned CC0/PD 3D catalog manifest"
-          git push -u origin "$BRANCH"
-          gh pr create \
-            --title "chore: refresh pinned 3D catalog manifest" \
-            --body "Automated weekly refresh of pinned commit SHAs & <=4MB GLB items for Kenney (CC0), Quaternius (CC0), NASA 3D, and Khronos PBR."
+          git push --force-with-lease -u origin "$BRANCH"
+
+          EXISTING_PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$EXISTING_PR" ]; then
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --label "automated" \
+              --title "chore: refresh pinned 3D catalog manifest" \
+              --body "Automated weekly refresh of pinned commit SHAs & <=4MB GLB items for Kenney (CC0), Quaternius (CC0), NASA 3D, and Khronos PBR."
+          else
+            echo "Updated existing open refresh PR #$EXISTING_PR."
+          fi
+
+          # Default GITHUB_TOKEN PRs don't emit pull_request events; dispatch CI explicitly on the branch.
+          if [ "$HAS_WORKFLOW_PAT" != "true" ]; then
+            gh workflow run ci.yml --ref "$BRANCH" || true
+          fi

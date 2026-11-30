@@ -19,7 +19,7 @@
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -235,7 +235,18 @@ async function syncKhronos() {
   });
 }
 
+async function readExistingManifest(filePath) {
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const mod = await import(`${pathToFileURL(filePath).href}?t=${Date.now()}`);
+    return mod?.CATALOG_MANIFEST || mod?.default || null;
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
+  const forceWrite = process.argv.includes('--force');
   console.log('Syncing pinned CC0 / Public-Domain 3D GLB catalog manifest...');
   const [kenney, quaternius, nasa, khronos] = await Promise.all([
     syncKenney(),
@@ -244,16 +255,34 @@ async function main() {
     syncKhronos()
   ]);
 
+  const nextSources = {
+    kenney,
+    quaternius,
+    nasa,
+    khronos
+  };
+
+  const existing = await readExistingManifest(OUT_FILE);
+  if (
+    !forceWrite &&
+    existing &&
+    Number(existing.version) === 1 &&
+    Number(existing.maxBytes) === MAX_GLB_BYTES &&
+    JSON.stringify(existing.sources) === JSON.stringify(nextSources)
+  ) {
+    const totalCount = kenney.count + quaternius.count + nasa.count + khronos.count;
+    console.log(
+      `No upstream catalog changes detected (${totalCount} pinned models unchanged); ` +
+        `keeping ${path.relative(ROOT, OUT_FILE)} untouched.`
+    );
+    return;
+  }
+
   const manifest = {
     version: 1,
     generatedAt: new Date().toISOString(),
     maxBytes: MAX_GLB_BYTES,
-    sources: {
-      kenney,
-      quaternius,
-      nasa,
-      khronos
-    }
+    sources: nextSources
   };
 
   const totalCount = kenney.count + quaternius.count + nasa.count + khronos.count;
