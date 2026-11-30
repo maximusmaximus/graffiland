@@ -105,6 +105,8 @@ export function useARPreview({
 
   const [mapOpen, setMapOpen] = useState(false);
   const [mapInitialDimensionMode, setMapInitialDimensionMode] = useState('3d');
+  const [mapInitialListTab, setMapInitialListTab] = useState('lands');
+  const [mapFallbackReason, setMapFallbackReason] = useState('');
   const [areaFilterMode, setAreaFilterMode] = useState('nearby');
   const [mapSculptures, setMapSculptures] = useState([]);
   const [mapParcels, setMapParcels] = useState([]);
@@ -1389,12 +1391,19 @@ export function useARPreview({
   const openAreaMap = useCallback(
     (opts = {}) => {
       const initialMode = opts?.initialDimensionMode === '2d' ? '2d' : '3d';
+      const initialListTab = opts?.initialListTab === 'objects' ? 'objects' : 'lands';
+      const fallbackReason =
+        opts?.fallbackReason === 'too_dark' || opts?.fallbackReason === 'calibration_stuck'
+          ? opts.fallbackReason
+          : '';
       const targetParcelId = String(opts?.focusParcelId || '').trim();
       stopBrushPainting();
       if (modeRef.current === 'transform') {
         commitTransformAndExit('draw');
       }
       setMapInitialDimensionMode(initialMode);
+      setMapInitialListTab(initialListTab);
+      setMapFallbackReason(fallbackReason);
       if (targetParcelId) {
         setMapSelectedParcelId(targetParcelId);
         setMapFocusParcelTick((n) => n + 1);
@@ -1473,6 +1482,9 @@ export function useARPreview({
     mapOpen,
     setMapOpen,
     mapInitialDimensionMode,
+    mapInitialListTab,
+    mapFallbackReason,
+    setMapFallbackReason,
     areaFilterMode,
     setAreaFilterMode,
     mapSculptures,
