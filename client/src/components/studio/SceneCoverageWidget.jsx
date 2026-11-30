@@ -34,7 +34,10 @@ export default function SceneCoverageWidget({
   webxrStarting = false,
   onStartWebXrPreCal = null,
   onSkipWebXrPreCal = null,
-  onExploreLands = null
+  onExploreLands = null,
+  onOpenNearbyObjects = null,
+  dismissedReason = '',
+  stuckHint = false
 }) {
   const { unitSystem } = useMeasurementUnits();
   const activeLoss = mappingRestartPrompt || calibrationLoss || null;
@@ -43,6 +46,9 @@ export default function SceneCoverageWidget({
     ? 'lost'
     : calibrationState || (sceneScan?.optimal ? 'calibrated' : 'calibrating');
   const isCalibrated = resolvedState === 'calibrated';
+  if (dismissedReason && !isCalibrated) {
+    return null;
+  }
   const isRelocalizing = resolvedState === 'relocalizing';
   const isWebXrPreCal = Boolean(
     showWebXrPreCalPrompt && !needsRestart && !isCalibrated && !webxrActive
@@ -537,6 +543,17 @@ export default function SceneCoverageWidget({
             <div className="calibration-gate-note">
               Drawing unlocks automatically once calibrated
             </div>
+          )}
+
+          {isCenteredOverlay && stuckHint && onOpenNearbyObjects && (
+            <button
+              type="button"
+              className="btn btn-xs calibration-stuck-objects-btn"
+              data-testid="calibration-stuck-nearby-objects-btn"
+              onClick={() => onOpenNearbyObjects()}
+            >
+              <XeroIcon emoji="🧊" size={12} /> Having trouble? Browse Nearby Objects
+            </button>
           )}
 
           {isCenteredOverlay && cameraReady && onExploreLands && (

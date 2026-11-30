@@ -122,6 +122,7 @@ function ARViewportCanvasInner({
   floatingLabelRegistryRef = null,
   allowDockedInsideLabelRef = null,
   mappingRestartRequired = false,
+  mappingDismissed = false,
   setSceneScan,
   setUnmappedGrid,
   setOrbStatus,
@@ -2000,6 +2001,7 @@ function ARViewportCanvasInner({
           {!isArViewOnly &&
             !isTransformMode &&
             !isPublishIsolated &&
+            !mappingDismissed &&
             cameraReady &&
             !sceneScanOptimal &&
             !mappingRestartRequired && (

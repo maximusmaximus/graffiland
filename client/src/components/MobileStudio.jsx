@@ -76,6 +76,7 @@ import { NotificationProvider } from './NotificationCenter.jsx';
 import ProfileModal from './ProfileModal.jsx';
 import SculptureChatDrawer from './SculptureChatDrawer.jsx';
 import SculptureModal from './SculptureModal.jsx';
+import XeroIcon from './XeroIcon.jsx';
 import {
   AgentHandoffModal,
   PairDesktopMcpModal,
@@ -88,6 +89,7 @@ import ARLandInspectorPanel, {
 } from './studio/ARLandInspectorPanel.jsx';
 import ARModeSwitchToggle from './studio/ARModeSwitchToggle.jsx';
 import ARViewportCanvas from './studio/ARViewportCanvas.jsx';
+import CalibrationLowLightModal from './studio/CalibrationLowLightModal.jsx';
 import CameraFirstToolsPrompt from './studio/CameraFirstToolsPrompt.jsx';
 import DrawVolumeMeter from './studio/DrawVolumeMeter.jsx';
 import MobileCatalogSearchModal from './studio/MobileCatalogSearchModal.jsx';
@@ -218,6 +220,10 @@ export default function MobileStudio({
   const { settings: arSettings } = useArSettings();
   const [webxrPromptDismissed, setWebxrPromptDismissed] = useState(false);
   const [webxrStarting, setWebxrStarting] = useState(false);
+  const [calibrationLowLightNotice, setCalibrationLowLightNotice] = useState(null);
+  const lastHandledTooDarkTsRef = useRef(0);
+  const lastHandledStuckTsRef = useRef(0);
+  const calibrationPausedRef = useRef(false);
   const placedCatalogItemRef = useRef(null);
   placedCatalogItemRef.current = placedCatalogItem;
   const placedCatalogPivotRef = useRef(null);
@@ -327,6 +333,7 @@ export default function MobileStudio({
     cameraSuspendedRef,
     backgroundCalibrationActiveRef,
     walkingApproachRef,
+    calibrationPausedRef,
     sensorsDeferred: Boolean(isWelcomeOpen || pendingSkipToMap)
   });
 
@@ -1921,7 +1928,8 @@ export default function MobileStudio({
       profileHandle ||
       infoOpen ||
       archiveOpen ||
-      loginOpen
+      loginOpen ||
+      calibrationLowLightNotice
   );
   cameraSuspendedRef.current = Boolean(
     hasFullscreenOverlay || catalogSearchOpen || drafts.agentOpen
@@ -1939,6 +1947,13 @@ export default function MobileStudio({
   );
   mappingPausedRef.current = Boolean(
     isAwayFromMappingView || pol.mappingRestartPrompt || showWebXrPreCalPrompt
+  );
+  calibrationPausedRef.current = Boolean(
+    isWelcomeOpen ||
+      hasFullscreenOverlay ||
+      isArViewOnly ||
+      isTransformMode ||
+      showWebXrPreCalPrompt
   );
   // Keep silent background calibration running in EVERY camera-open mode (draw, transform,
   // preview, View in AR, Inspecting a Land) whenever no fullscreen overlay is covering the camera.
@@ -1990,7 +2005,51 @@ export default function MobileStudio({
     }
   }, [ar, onboardingAction]);
 
-  const mobileActiveViewKey = loginOpen
+  const handleLowLightGoToNearbyLands = useCallback(() => {
+    setCalibrationLowLightNotice(null);
+    pol.dismissCalibrationFallback('too_dark');
+    ar.openAreaMap({ initialListTab: 'lands', fallbackReason: 'too_dark' });
+  }, [ar, pol]);
+
+  const handleOpenNearbyObjectsFromCalibration = useCallback(() => {
+    setCalibrationLowLightNotice(null);
+    pol.dismissCalibrationFallback('stuck');
+    ar.openAreaMap({ initialListTab: 'objects', fallbackReason: 'calibration_stuck' });
+  }, [ar, pol]);
+
+  const handleRetryCalibrationFromFallback = useCallback(async () => {
+    setCalibrationLowLightNotice(null);
+    ar.setMapFallbackReason('');
+    ar.setMapOpen(false);
+    pol.clearCalibrationDismissed();
+    await restartSceneMapping({ reason: 'fallback_retry', refreshCameraFeed: true });
+    showTemporaryHint('Calibration restarted — move your phone slowly in a well-lit area.');
+  }, [ar, pol, restartSceneMapping, showTemporaryHint]);
+
+  useEffect(() => {
+    const ev = pol.calibrationTooDarkEvent;
+    if (!ev?.ts || ev.ts === lastHandledTooDarkTsRef.current) return;
+    lastHandledTooDarkTsRef.current = ev.ts;
+    setDockOpen(false);
+    setCalibrationLowLightNotice(ev);
+  }, [pol.calibrationTooDarkEvent]);
+
+  useEffect(() => {
+    const ev = pol.calibrationStuckEvent;
+    if (!ev?.ts || ev.ts === lastHandledStuckTsRef.current) return;
+    lastHandledStuckTsRef.current = ev.ts;
+    setDockOpen(false);
+    setCalibrationLowLightNotice(null);
+    ar.openAreaMap({ initialListTab: 'objects', fallbackReason: 'calibration_stuck' });
+    showTemporaryHint(
+      'Calibration paused here — showing nearby objects so you can explore right away.',
+      5500
+    );
+  }, [ar, pol.calibrationStuckEvent, showTemporaryHint]);
+
+  const mobileActiveViewKey = calibrationLowLightNotice
+    ? 'calibration-low-light'
+    : loginOpen
     ? 'login'
     : ar.mapSelectedSculpture
     ? `sculpture:${ar.mapSelectedSculpture.id || 'item'}`
@@ -2029,6 +2088,10 @@ export default function MobileStudio({
   useInAppBackHistory({
     activeViewKey: mobileActiveViewKey,
     onBackStep: () => {
+      if (calibrationLowLightNotice) {
+        handleLowLightGoToNearbyLands();
+        return true;
+      }
       if (loginOpen) {
         pendingPublishAfterLoginRef.current = null;
         setPendingPublishAfterLogin(false);
@@ -2920,6 +2983,7 @@ export default function MobileStudio({
         floatingLabelRegistryRef={floatingLabelRegistryRef}
         allowDockedInsideLabelRef={allowDockedInsideLabelRef}
         mappingRestartRequired={Boolean(pol.mappingRestartPrompt)}
+        mappingDismissed={Boolean(calibrationLowLightNotice || pol.calibrationDismissedReason)}
         setSceneScan={pol.setSceneScan}
         setUnmappedGrid={pol.setUnmappedGrid}
         setOrbStatus={pol.setOrbStatus}
@@ -3199,6 +3263,9 @@ export default function MobileStudio({
             onRetryCameraAccess={pol.retryCameraAccess}
             onRetryLocation={() => pol.refreshLocationNow({ notifyNearby: true, force: true })}
             onExploreLands={() => ar.openAreaMap()}
+            onOpenNearbyObjects={handleOpenNearbyObjectsFromCalibration}
+            dismissedReason={pol.calibrationDismissedReason}
+            stuckHint={pol.calibrationStuckHint}
             sensorStatus={pol.sensorStatus}
             voxelCount={brush.voxels.length}
             showWebXrPreCalPrompt={showWebXrPreCalPrompt}
@@ -3217,6 +3284,63 @@ export default function MobileStudio({
             }}
           />
         )}
+
+        {!hasFullscreenOverlay &&
+          !isArViewOnly &&
+          !isTransformMode &&
+          !pol.calibrationReady &&
+          Boolean(pol.calibrationDismissedReason) && (
+            <div
+              className="calibration-paused-fallback-bar hud-interactive"
+              data-testid="calibration-paused-fallback-bar"
+              data-reason={pol.calibrationDismissedReason}
+              role="status"
+            >
+              <div className="calibration-paused-fallback-copy">
+                <XeroIcon
+                  emoji={pol.calibrationDismissedReason === 'too_dark' ? '🌙' : '📡'}
+                  size={14}
+                />
+                <span>
+                  {pol.calibrationDismissedReason === 'too_dark'
+                    ? 'Too dark for placement items — try again when well lit.'
+                    : 'Calibration paused — explore nearby objects or retry.'}
+                </span>
+              </div>
+              <div className="calibration-paused-fallback-actions">
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary"
+                  data-testid="calibration-fallback-retry-btn"
+                  onClick={() => handleRetryCalibrationFromFallback()}
+                >
+                  <XeroIcon emoji="🔄" size={11} />{' '}
+                  {pol.calibrationDismissedReason === 'too_dark' ? 'Try When Lit' : 'Retry'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  data-testid="calibration-fallback-browse-btn"
+                  onClick={() =>
+                    pol.calibrationDismissedReason === 'too_dark'
+                      ? ar.openAreaMap({ initialListTab: 'lands', fallbackReason: 'too_dark' })
+                      : ar.openAreaMap({
+                          initialListTab: 'objects',
+                          fallbackReason: 'calibration_stuck'
+                        })
+                  }
+                >
+                  <XeroIcon
+                    emoji={pol.calibrationDismissedReason === 'too_dark' ? '🗺️' : '🧊'}
+                    size={11}
+                  />{' '}
+                  {pol.calibrationDismissedReason === 'too_dark'
+                    ? 'Nearby Lands'
+                    : 'Nearby Objects'}
+                </button>
+              </div>
+            </div>
+          )}
 
         {canShowDrawTools &&
           pol.calibrationReady &&
@@ -3714,6 +3838,13 @@ export default function MobileStudio({
         />
       )}
 
+      {calibrationLowLightNotice && (
+        <CalibrationLowLightModal
+          onGoToNearbyLands={handleLowLightGoToNearbyLands}
+          onRetryCalibration={handleRetryCalibrationFromFallback}
+        />
+      )}
+
       {ar.mapOpen && (
         <MobileMapSheet
           user={user}
@@ -3732,6 +3863,10 @@ export default function MobileStudio({
           selectedParcelId={ar.mapSelectedParcelId}
           focusParcelTick={ar.mapFocusParcelTick}
           initialDimensionMode={ar.mapInitialDimensionMode}
+          initialListTab={ar.mapInitialListTab}
+          fallbackReason={ar.mapFallbackReason}
+          onDismissFallbackBanner={() => ar.setMapFallbackReason('')}
+          onRetryCalibration={handleRetryCalibrationFromFallback}
           onSelectParcel={ar.focusMapParcel}
           onSelectSculpture={ar.setMapSelectedSculpture}
           onMarkLandSeen={markSeenLand}

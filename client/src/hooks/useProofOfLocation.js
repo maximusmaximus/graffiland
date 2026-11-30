@@ -4,9 +4,12 @@ import {
   CALIBRATION_MIN_SECTORS,
   buildCalibrationLossDetails,
   createCalibrationHealthState,
+  createCalibrationProgressMonitorState,
   evaluateCalibrationReadiness,
+  isCameraSceneTooDark,
   isSessionOrbRelockMatch,
-  stepCalibrationHealthMonitor
+  stepCalibrationHealthMonitor,
+  stepCalibrationProgressMonitor
 } from '../utils/arCalibrationManager.js';
 import {
   acquireRearCameraStream,
@@ -54,6 +57,7 @@ export function useProofOfLocation({
   cameraSuspendedRef = null,
   backgroundCalibrationActiveRef = null,
   walkingApproachRef = null,
+  calibrationPausedRef = null,
   sensorsDeferred = false
 }) {
   const videoRef = useRef(null);
@@ -83,6 +87,7 @@ export function useProofOfLocation({
   const cameraSuspendedBridgeRef = useRef(cameraSuspendedRef);
   const backgroundCalBridgeRef = useRef(backgroundCalibrationActiveRef);
   const walkingApproachBridgeRef = useRef(walkingApproachRef);
+  const calibrationPausedBridgeRef = useRef(calibrationPausedRef);
 
   const cameraOpIdRef = useRef(0);
   const unmountedRef = useRef(false);
@@ -120,6 +125,7 @@ export function useProofOfLocation({
     cameraSuspendedBridgeRef.current = cameraSuspendedRef;
     backgroundCalBridgeRef.current = backgroundCalibrationActiveRef;
     walkingApproachBridgeRef.current = walkingApproachRef;
+    calibrationPausedBridgeRef.current = calibrationPausedRef;
   }, [
     onLocationUpdate,
     onCameraRefreshed,
@@ -127,7 +133,8 @@ export function useProofOfLocation({
     mappingPausedRef,
     cameraSuspendedRef,
     backgroundCalibrationActiveRef,
-    walkingApproachRef
+    walkingApproachRef,
+    calibrationPausedRef
   ]);
 
   const [cameraReady, setCameraReady] = useState(false);
@@ -173,6 +180,10 @@ export function useProofOfLocation({
   const [calibrationJustLocked, setCalibrationJustLocked] = useState(false);
   const [calibrationStartedAt, setCalibrationStartedAt] = useState(() => Date.now());
   const [calibrationElapsedTick, setCalibrationElapsedTick] = useState(0);
+  const [calibrationDismissedReason, setCalibrationDismissedReason] = useState('');
+  const [calibrationTooDarkEvent, setCalibrationTooDarkEvent] = useState(null);
+  const [calibrationStuckEvent, setCalibrationStuckEvent] = useState(null);
+  const [calibrationStuckHint, setCalibrationStuckHint] = useState(false);
   const [passkeyCount, setPasskeyCount] = useState(0);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [webxrSupported, setWebxrSupported] = useState(false);
@@ -186,6 +197,13 @@ export function useProofOfLocation({
   const mappingRestartPromptRef = useRef(null);
   const calibrationStateRef = useRef('calibrating');
   const calibrationHealthRef = useRef(createCalibrationHealthState());
+  const calibrationProgressMonitorRef = useRef(createCalibrationProgressMonitorState());
+  const calibrationDismissedReasonRef = useRef('');
+  const calibrationReadinessRef = useRef(null);
+  const cameraPermissionRef = useRef('prompt');
+  const motionPermissionRef = useRef('prompt');
+  cameraPermissionRef.current = cameraPermission;
+  motionPermissionRef.current = motionPermission;
   const calibratedAnchorLocRef = useRef(null);
   const lastOrientationEventTsRef = useRef(0);
   const hasOrientationHardwareRef = useRef(false);
@@ -1041,18 +1059,117 @@ export function useProofOfLocation({
                 });
             }
           } else if (healthResult.status === 'lost' && healthResult.loss) {
-            calibrationStateRef.current = 'lost';
-            setCalibrationState('lost');
-            setCalibrationLoss(healthResult.loss);
-            mappingRestartPromptRef.current = healthResult.loss;
-            setMappingRestartPrompt(healthResult.loss);
-            setScanBoxCollapsed(false);
-            lastUnmappedMaskRef.current = '0'.repeat(48);
-            setUnmappedGrid(Array(48).fill(false));
+            if (healthResult.loss.code === 'camera_occluded') {
+              calibrationStateRef.current = 'calibrating';
+              setCalibrationState('calibrating');
+              setCalibrationLoss(null);
+              mappingRestartPromptRef.current = null;
+              setMappingRestartPrompt(null);
+              calibrationDismissedReasonRef.current = 'too_dark';
+              setCalibrationDismissedReason('too_dark');
+              setCalibrationStuckHint(false);
+              lastUnmappedMaskRef.current = '0'.repeat(48);
+              setUnmappedGrid(Array(48).fill(false));
+              setCalibrationTooDarkEvent({
+                ts: nowMs,
+                luminance: polRef.current.meanLuminance ?? polRef.current.horizonLuminance ?? 0,
+                contrast: polRef.current.sceneContrast || 0
+              });
+            } else {
+              calibrationStateRef.current = 'lost';
+              setCalibrationState('lost');
+              setCalibrationLoss(healthResult.loss);
+              mappingRestartPromptRef.current = healthResult.loss;
+              setMappingRestartPrompt(healthResult.loss);
+              setScanBoxCollapsed(false);
+              lastUnmappedMaskRef.current = '0'.repeat(48);
+              setUnmappedGrid(Array(48).fill(false));
+            }
           }
         }
 
         if (!checkPendingReturn) return;
+      }
+
+      // Monitor active calibration for sustained low-light (too dark) or stalling/getting stuck
+      if (curCalState === 'calibrating') {
+        const calPaused = Boolean(
+          sensorsDeferredRef.current ||
+            calibrationPausedBridgeRef.current?.current ||
+            mappingPausedBridgeRef.current?.current
+        );
+        const activeDismissed = calibrationDismissedReasonRef.current;
+        if (activeDismissed === 'too_dark' && !calPaused && nowMs - lastHealthCheckAt >= 900) {
+          lastHealthCheckAt = nowMs;
+          const vEl = videoRef.current;
+          if (vEl && vEl.readyState >= 2 && vEl.videoWidth > 0 && !vEl.paused) {
+            polRef.current.sampleLightHealth(vEl);
+          }
+        }
+        const liveReadiness = calibrationReadinessRef.current;
+        const covNow = polRef.current.getSceneCoverage();
+        const directLight = isCameraSceneTooDark({
+          cameraReady: cameraReadyRef.current,
+          cameraFrames: polRef.current.cameraFrames || 0,
+          meanLuminance: polRef.current.meanLuminance,
+          horizonLuminance: polRef.current.horizonLuminance,
+          sceneContrast: polRef.current.sceneContrast
+        });
+        const progRes = stepCalibrationProgressMonitor(calibrationProgressMonitorRef.current, {
+          nowMs,
+          isCalibrating: true,
+          isPaused: calPaused,
+          cameraReady: cameraReadyRef.current,
+          cameraFrames: polRef.current.cameraFrames || 0,
+          cameraTooDark: Boolean(directLight.tooDark),
+          lensOccluded: Boolean(directLight.lensOccluded),
+          blockingStep: liveReadiness?.blockingStep || 'camera',
+          progressPct: liveReadiness?.progressPct ?? covNow?.coveragePct ?? 0,
+          scannedCount: covNow?.scannedCount || 0,
+          orbKeyframes: orbKeyframesRef.current.size,
+          cameraPermission: cameraPermissionRef.current,
+          motionPermission: motionPermissionRef.current,
+          dismissedReason: activeDismissed
+        });
+        if (progRes.action === 'too_dark') {
+          calibrationDismissedReasonRef.current = 'too_dark';
+          setCalibrationDismissedReason('too_dark');
+          setCalibrationStuckHint(false);
+          lastUnmappedMaskRef.current = '0'.repeat(48);
+          setUnmappedGrid(Array(48).fill(false));
+          setCalibrationTooDarkEvent({
+            ts: nowMs,
+            luminance: polRef.current.meanLuminance ?? polRef.current.horizonLuminance ?? 0,
+            contrast: polRef.current.sceneContrast || 0
+          });
+          return;
+        }
+        if (progRes.action === 'stuck') {
+          calibrationDismissedReasonRef.current = 'stuck';
+          setCalibrationDismissedReason('stuck');
+          setCalibrationStuckHint(false);
+          lastUnmappedMaskRef.current = '0'.repeat(48);
+          setUnmappedGrid(Array(48).fill(false));
+          setCalibrationStuckEvent({
+            ts: nowMs,
+            blockingStep: progRes.blockingStep || 'sweep',
+            progressPct: progRes.progressPct || 0,
+            scannedCount: covNow?.scannedCount || 0
+          });
+          return;
+        }
+        if (progRes.action === 'bright_recovered') {
+          calibrationDismissedReasonRef.current = '';
+          setCalibrationDismissedReason('');
+          setCalibrationStuckHint(false);
+          calibrationProgressMonitorRef.current = createCalibrationProgressMonitorState();
+          setCalibrationStartedAt(nowMs);
+        } else {
+          setCalibrationStuckHint(Boolean(progRes.showStuckHint));
+        }
+        if (calibrationDismissedReasonRef.current) {
+          return;
+        }
       }
 
       const uiMappingPaused = Boolean(mappingPausedBridgeRef.current?.current);
@@ -1891,6 +2008,10 @@ export function useProofOfLocation({
   // Unified single-tap sensor activation used by the onboarding walkthrough & sensor gate card.
   // Calls motion permission FIRST synchronously inside the user gesture, then starts Camera + GPS.
   const activateArSensors = useCallback(async () => {
+    calibrationDismissedReasonRef.current = '';
+    setCalibrationDismissedReason('');
+    setCalibrationStuckHint(false);
+    calibrationProgressMonitorRef.current = createCalibrationProgressMonitorState();
     setCalibrationStartedAt(Date.now());
     const motionPromise = enableIosGyro();
     const cameraPromise = cameraReadyRef.current
@@ -2124,6 +2245,7 @@ export function useProofOfLocation({
         cameraFrames: Math.max(polStats.frames, polRef.current.cameraFrames || 0),
         sceneContrast: polRef.current.sceneContrast || 0,
         horizonLuminance: polRef.current.horizonLuminance ?? 128,
+        meanLuminance: polRef.current.meanLuminance ?? null,
         needsGyroTap,
         motionPermission,
         orientationInitialized: Boolean(
@@ -2163,6 +2285,26 @@ export function useProofOfLocation({
       sensorStatus?.magneticInterference
     ]
   );
+  calibrationReadinessRef.current = calibrationReadiness;
+
+  const dismissCalibrationFallback = useCallback((reason = 'too_dark') => {
+    const clean = String(reason || 'too_dark');
+    calibrationDismissedReasonRef.current = clean;
+    setCalibrationDismissedReason(clean);
+    setCalibrationStuckHint(false);
+    mappingRestartPromptRef.current = null;
+    setMappingRestartPrompt(null);
+    setCalibrationLoss(null);
+    lastUnmappedMaskRef.current = '0'.repeat(48);
+    setUnmappedGrid(Array(48).fill(false));
+  }, []);
+
+  const clearCalibrationDismissed = useCallback(() => {
+    calibrationDismissedReasonRef.current = '';
+    setCalibrationDismissedReason('');
+    setCalibrationStuckHint(false);
+    calibrationProgressMonitorRef.current = createCalibrationProgressMonitorState();
+  }, []);
 
   const prevCalibrationReadyRef = useRef(false);
   useEffect(() => {
@@ -2171,6 +2313,10 @@ export function useProofOfLocation({
       calibrationStateRef.current = 'calibrated';
       setCalibrationState('calibrated');
       setCalibrationLoss(null);
+      calibrationDismissedReasonRef.current = '';
+      setCalibrationDismissedReason('');
+      setCalibrationStuckHint(false);
+      calibrationProgressMonitorRef.current = createCalibrationProgressMonitorState();
       calibrationHealthRef.current = createCalibrationHealthState();
       calibratedAnchorLocRef.current = locationRef.current ? { ...locationRef.current } : null;
       setScanBoxCollapsed(true);
@@ -2221,6 +2367,10 @@ export function useProofOfLocation({
       setMappingRestartPrompt(null);
       setCalibrationLoss(null);
       setCalibrationJustLocked(false);
+      calibrationDismissedReasonRef.current = '';
+      setCalibrationDismissedReason('');
+      setCalibrationStuckHint(false);
+      calibrationProgressMonitorRef.current = createCalibrationProgressMonitorState();
       calibrationHealthRef.current = createCalibrationHealthState();
       calibratedAnchorLocRef.current = null;
       calibrationStateRef.current = 'calibrating';
@@ -2348,6 +2498,12 @@ export function useProofOfLocation({
     calibrationReadiness,
     calibrationLoss,
     calibrationJustLocked,
+    calibrationDismissedReason,
+    calibrationTooDarkEvent,
+    calibrationStuckEvent,
+    calibrationStuckHint,
+    dismissCalibrationFallback,
+    clearCalibrationDismissed,
     markCalibrationLost,
     notifyMappingViewLeft,
     notifyMappingViewReturned,

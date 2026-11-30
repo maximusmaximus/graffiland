@@ -17,6 +17,15 @@ export const CALIBRATION_MAG_INTERFERENCE_MS = 4500;
 export const CALIBRATION_ORB_FALLBACK_WAIT_MS = 8500;
 export const CALIBRATION_ORB_RELOCK_MIN_INLIERS = 6;
 export const CALIBRATION_ORB_RELOCK_MAX_REPROJ_PX = 12;
+export const CALIBRATION_DARK_LUMA_HARD = 18;
+export const CALIBRATION_DARK_LUMA_SOFT = 28;
+export const CALIBRATION_DARK_CONTRAST_MAX = 4.2;
+export const CALIBRATION_MIN_DARK_FRAMES = 4;
+export const CALIBRATION_TOO_DARK_TRIGGER_MS = 2400;
+export const CALIBRATION_BRIGHT_RECOVER_MS = 1400;
+export const CALIBRATION_STUCK_HINT_MS = 7000;
+export const CALIBRATION_STUCK_TRIGGER_MS = 14000;
+export const CALIBRATION_STUCK_DENIED_TRIGGER_MS = 9000;
 
 function finiteNum(val) {
   if (val === null || val === undefined || val === '') return null;
@@ -141,6 +150,42 @@ export function buildCalibrationLossDetails(code, meta = {}) {
 }
 
 /**
+ * Evaluates whether the live camera scene is too dark (or covered) for reliable AR calibration
+ * and item positioning. Uses full-frame `meanLuminance` when available, falling back to
+ * `horizonLuminance` for compatibility.
+ */
+export function isCameraSceneTooDark({
+  cameraReady = false,
+  cameraFrames = 0,
+  meanLuminance = null,
+  horizonLuminance = 128,
+  sceneContrast = 0
+} = {}) {
+  const frames = Math.max(0, finiteNum(cameraFrames) ?? 0);
+  const contrast = Math.max(0, finiteNum(sceneContrast) ?? 0);
+  const effectiveLuminance = Math.max(
+    0,
+    finiteNum(meanLuminance) ?? finiteNum(horizonLuminance) ?? 128
+  );
+  const lensOccluded = Boolean(
+    cameraReady && frames >= 2 && contrast < 0.45 && effectiveLuminance < 10
+  );
+  const tooDark = Boolean(
+    cameraReady &&
+      frames >= 2 &&
+      (lensOccluded ||
+        effectiveLuminance < CALIBRATION_DARK_LUMA_HARD ||
+        (effectiveLuminance < CALIBRATION_DARK_LUMA_SOFT &&
+          contrast < CALIBRATION_DARK_CONTRAST_MAX))
+  );
+  return {
+    tooDark,
+    lensOccluded,
+    effectiveLuminance
+  };
+}
+
+/**
  * Evaluates Balanced Smart Calibration readiness (Visual + Motion lock to unlock
  * drawing; GPS refines asynchronously and is enforced at Publish time).
  *
@@ -152,6 +197,7 @@ export function evaluateCalibrationReadiness({
   cameraFrames = 0,
   sceneContrast = 0,
   horizonLuminance = 128,
+  meanLuminance = null,
   needsGyroTap = false,
   motionPermission = 'unknown',
   orientationInitialized = false,
@@ -168,15 +214,21 @@ export function evaluateCalibrationReadiness({
   sweepHint = 'Pan phone slowly around your space'
 } = {}) {
   const frames = Math.max(0, finiteNum(cameraFrames) ?? 0);
-  const contrast = Math.max(0, finiteNum(sceneContrast) ?? 0);
-  const luma = Math.max(0, finiteNum(horizonLuminance) ?? 128);
   const sectors = Math.max(0, finiteNum(scannedCount) ?? 0);
   const orbCount = Math.max(0, finiteNum(orbKeyframes) ?? 0);
   const elapsedMs = Math.max(0, finiteNum(elapsedScanningMs) ?? 0);
 
-  const lensOccluded = Boolean(cameraReady && frames >= 2 && contrast < 0.45 && luma < 10);
+  const lightCheck = isCameraSceneTooDark({
+    cameraReady,
+    cameraFrames: frames,
+    meanLuminance,
+    horizonLuminance,
+    sceneContrast
+  });
+  const lensOccluded = lightCheck.lensOccluded;
+  const cameraTooDark = lightCheck.tooDark;
   const cameraOk = Boolean(
-    cameraReady && frames >= CALIBRATION_MIN_CAMERA_FRAMES && !lensOccluded
+    cameraReady && frames >= CALIBRATION_MIN_CAMERA_FRAMES && !lensOccluded && !cameraTooDark
   );
 
   const motionDenied = motionPermission === 'denied';
@@ -210,7 +262,7 @@ export function evaluateCalibrationReadiness({
   const sufficient = Boolean(cameraOk && motionOk && sweepOk && orbOk);
 
   // Weighted progress bar (0..100%) so the user always sees smooth forward feedback
-  const camWeight = cameraReady ? (lensOccluded ? 0.05 : 0.15) : 0;
+  const camWeight = cameraReady ? (lensOccluded || cameraTooDark ? 0.05 : 0.15) : 0;
   const motionWeight = motionOk ? 0.15 : 0;
   const sweepFrac = Math.min(1, sectors / Math.max(1, sweepTarget));
   const orbFrac = orbOk ? 1 : Math.min(1, orbCount / Math.max(1, orbTarget));
@@ -227,10 +279,10 @@ export function evaluateCalibrationReadiness({
     blockingStep = 'camera';
     headline = 'Camera Needed';
     subHint = 'Allow camera access so we can line up your surroundings.';
-  } else if (lensOccluded) {
+  } else if (lensOccluded || cameraTooDark) {
     blockingStep = 'occluded';
     headline = 'Camera View Too Dark';
-    subHint = 'Uncover the back camera and point it at a lit area.';
+    subHint = 'Area is too dark — try again to use placement items when the scene is well lit.';
   } else if (motionDenied) {
     blockingStep = 'motion';
     headline = 'Motion Access Blocked';
@@ -268,6 +320,8 @@ export function evaluateCalibrationReadiness({
     sweepTarget,
     orbTarget,
     lensOccluded,
+    cameraTooDark,
+    effectiveLuminance: lightCheck.effectiveLuminance,
     checks: {
       camera: cameraOk,
       motion: motionOk,
@@ -277,6 +331,225 @@ export function evaluateCalibrationReadiness({
       gpsAccuracyM: finiteNum(gpsAccuracyM),
       magneticInterference: Boolean(magneticInterference)
     }
+  };
+}
+
+function calibrationStepRank(step) {
+  switch (step) {
+    case 'camera':
+      return 0;
+    case 'occluded':
+      return 1;
+    case 'motion':
+      return 2;
+    case 'sweep':
+      return 3;
+    case 'orb':
+      return 4;
+    case 'ready':
+      return 5;
+    default:
+      return 0;
+  }
+}
+
+export function createCalibrationProgressMonitorState() {
+  return {
+    darkSinceMs: 0,
+    brightSinceMs: 0,
+    stuckSinceMs: 0,
+    lastProgressPct: -1,
+    lastScannedCount: -1,
+    lastOrbKeyframes: -1,
+    lastBlockingStep: '',
+    tooDarkTriggered: false,
+    stuckTriggered: false
+  };
+}
+
+/**
+ * Monitors active AR calibration for two real-world blockers:
+ * 1) Sustained too-dark camera view -> dismisses the mapping view and alerts the user
+ *    that full AR placement items require brighter lighting (clicking off routes to Nearby Lands).
+ * 2) Calibration stalled/stuck at any point without forward progress -> redirects the user
+ *    to the Nearby Objects view so they are never trapped on the calibration card.
+ */
+export function stepCalibrationProgressMonitor(
+  monitorState,
+  {
+    nowMs = Date.now(),
+    isCalibrating = true,
+    isPaused = false,
+    cameraReady = false,
+    cameraFrames = 0,
+    cameraTooDark = false,
+    lensOccluded = false,
+    blockingStep = 'camera',
+    progressPct = 0,
+    scannedCount = 0,
+    orbKeyframes = 0,
+    cameraPermission = 'prompt',
+    motionPermission = 'prompt',
+    dismissedReason = ''
+  } = {}
+) {
+  const st = monitorState || createCalibrationProgressMonitorState();
+
+  if (!isCalibrating) {
+    st.darkSinceMs = 0;
+    st.brightSinceMs = 0;
+    st.stuckSinceMs = 0;
+    st.tooDarkTriggered = false;
+    st.stuckTriggered = false;
+    return {
+      action: 'none',
+      darkElapsedMs: 0,
+      stuckElapsedMs: 0,
+      showStuckHint: false,
+      brightRecovered: false
+    };
+  }
+
+  // When an overlay, walkthrough, map, or tab hide pauses calibration, never accumulate stall time
+  if (isPaused) {
+    st.darkSinceMs = 0;
+    st.brightSinceMs = 0;
+    st.stuckSinceMs = 0;
+    return {
+      action: 'none',
+      darkElapsedMs: 0,
+      stuckElapsedMs: 0,
+      showStuckHint: false,
+      brightRecovered: false
+    };
+  }
+
+  const frames = Math.max(0, finiteNum(cameraFrames) ?? 0);
+  const pct = Math.max(0, finiteNum(progressPct) ?? 0);
+  const sectors = Math.max(0, finiteNum(scannedCount) ?? 0);
+  const orbs = Math.max(0, finiteNum(orbKeyframes) ?? 0);
+  const isDarkNow = Boolean(
+    cameraReady && frames >= CALIBRATION_MIN_DARK_FRAMES && (cameraTooDark || lensOccluded)
+  );
+
+  // If calibration was previously dismissed due to darkness, watch for well-lit recovery
+  if (dismissedReason === 'too_dark') {
+    st.stuckSinceMs = 0;
+    if (cameraReady && frames >= 2 && !cameraTooDark && !lensOccluded) {
+      if (!st.brightSinceMs) st.brightSinceMs = nowMs;
+      if (nowMs - st.brightSinceMs >= CALIBRATION_BRIGHT_RECOVER_MS) {
+        st.brightSinceMs = 0;
+        st.darkSinceMs = 0;
+        st.tooDarkTriggered = false;
+        st.stuckTriggered = false;
+        return {
+          action: 'bright_recovered',
+          darkElapsedMs: 0,
+          stuckElapsedMs: 0,
+          showStuckHint: false,
+          brightRecovered: true
+        };
+      }
+    } else {
+      st.brightSinceMs = 0;
+    }
+    return {
+      action: 'none',
+      darkElapsedMs: 0,
+      stuckElapsedMs: 0,
+      showStuckHint: false,
+      brightRecovered: false
+    };
+  }
+
+  if (dismissedReason === 'stuck') {
+    st.darkSinceMs = 0;
+    st.stuckSinceMs = 0;
+    return {
+      action: 'none',
+      darkElapsedMs: 0,
+      stuckElapsedMs: 0,
+      showStuckHint: false,
+      brightRecovered: false
+    };
+  }
+
+  // 1) Sustained too-dark camera detection during calibration
+  if (isDarkNow) {
+    st.brightSinceMs = 0;
+    if (!st.darkSinceMs) st.darkSinceMs = nowMs;
+    const darkElapsedMs = Math.max(0, nowMs - st.darkSinceMs);
+    if (!st.tooDarkTriggered && darkElapsedMs >= CALIBRATION_TOO_DARK_TRIGGER_MS) {
+      st.tooDarkTriggered = true;
+      return {
+        action: 'too_dark',
+        darkElapsedMs,
+        stuckElapsedMs: 0,
+        showStuckHint: false,
+        brightRecovered: false
+      };
+    }
+    return {
+      action: 'none',
+      darkElapsedMs,
+      stuckElapsedMs: 0,
+      showStuckHint: false,
+      brightRecovered: false
+    };
+  }
+  st.darkSinceMs = 0;
+
+  // 2) Stuck-at-point detector during active calibration
+  const prevRank = calibrationStepRank(st.lastBlockingStep);
+  const curRank = calibrationStepRank(blockingStep);
+  const hasAdvanced =
+    st.stuckSinceMs === 0 ||
+    pct > st.lastProgressPct ||
+    sectors > st.lastScannedCount ||
+    orbs > st.lastOrbKeyframes ||
+    curRank > prevRank;
+
+  if (hasAdvanced) {
+    st.lastProgressPct = Math.max(st.lastProgressPct, pct);
+    st.lastScannedCount = Math.max(st.lastScannedCount, sectors);
+    st.lastOrbKeyframes = Math.max(st.lastOrbKeyframes, orbs);
+    st.lastBlockingStep = blockingStep;
+    st.stuckSinceMs = nowMs;
+    return {
+      action: 'none',
+      darkElapsedMs: 0,
+      stuckElapsedMs: 0,
+      showStuckHint: false,
+      brightRecovered: false
+    };
+  }
+
+  const stuckElapsedMs = Math.max(0, nowMs - st.stuckSinceMs);
+  const triggerMs =
+    cameraPermission === 'denied' || motionPermission === 'denied'
+      ? CALIBRATION_STUCK_DENIED_TRIGGER_MS
+      : CALIBRATION_STUCK_TRIGGER_MS;
+  const showStuckHint = stuckElapsedMs >= CALIBRATION_STUCK_HINT_MS;
+
+  if (!st.stuckTriggered && stuckElapsedMs >= triggerMs) {
+    st.stuckTriggered = true;
+    return {
+      action: 'stuck',
+      darkElapsedMs: 0,
+      stuckElapsedMs,
+      blockingStep,
+      progressPct: pct,
+      showStuckHint: true,
+      brightRecovered: false
+    };
+  }
+
+  return {
+    action: 'none',
+    darkElapsedMs: 0,
+    stuckElapsedMs,
+    showStuckHint,
+    brightRecovered: false
   };
 }
 

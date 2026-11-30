@@ -18,6 +18,7 @@ import {
   resolveLandCoords
 } from '../../utils/landMapHelpers.js';
 import {
+  formatDistance,
   formatRadiusLabel,
   useMeasurementUnits
 } from '../../utils/measurementUnits.js';
@@ -47,6 +48,10 @@ export default function MobileMapSheet({
   selectedParcelId = '',
   focusParcelTick = 0,
   initialDimensionMode = '3d',
+  initialListTab = 'lands',
+  fallbackReason = '',
+  onDismissFallbackBanner = null,
+  onRetryCalibration = null,
   onSelectParcel,
   onSelectSculpture,
   onFindLandInAR = null,
@@ -65,6 +70,10 @@ export default function MobileMapSheet({
   const [mapDimensionMode, setMapDimensionMode] = useState(() =>
     initialDimensionMode === '2d' ? '2d' : '3d'
   ); // '3d' | '2d'
+  const [listTab, setListTab] = useState(() =>
+    initialListTab === 'objects' ? 'objects' : 'lands'
+  ); // 'lands' | 'objects'
+  const [bannerDismissed, setBannerDismissed] = useState(false);
   const [localSelectedParcelId, setLocalSelectedParcelId] = useState(selectedParcelId || '');
   const [localFocusTick, setLocalFocusTick] = useState(0);
   const [expandedLandIds, setExpandedLandIds] = useState({});
@@ -82,6 +91,14 @@ export default function MobileMapSheet({
   useEffect(() => {
     setLocalSelectedParcelId(selectedParcelId || '');
   }, [selectedParcelId]);
+
+  useEffect(() => {
+    setListTab(initialListTab === 'objects' ? 'objects' : 'lands');
+  }, [initialListTab]);
+
+  useEffect(() => {
+    setBannerDismissed(false);
+  }, [fallbackReason]);
 
   const effectiveSelectedParcelId = localSelectedParcelId;
 
@@ -135,6 +152,54 @@ export default function MobileMapSheet({
 
   const displayedLands = grouped.displayedLands;
   const totalSculpturesInView = grouped.displayedSculptures.length;
+  const nearbyObjectsList = useMemo(() => {
+    const items = [];
+    const seenIds = new Set();
+    const landById = new Map();
+    for (const land of displayedLands) {
+      if (land?.parcelId) landById.set(land.parcelId, land);
+      for (const sc of land?.sculptures || []) {
+        if (!sc?.id || seenIds.has(sc.id)) continue;
+        seenIds.add(sc.id);
+        const distM = Number.isFinite(Number(sc.distanceMeters))
+          ? Number(sc.distanceMeters)
+          : Number.isFinite(Number(land.distanceMeters))
+          ? Number(land.distanceMeters)
+          : null;
+        items.push({
+          sculpture: sc,
+          land,
+          distanceMeters: distM,
+          distanceLabel:
+            distM !== null ? formatDistance(distM, unitSystem) : land.distanceLabel || ''
+        });
+      }
+    }
+    const fallbackPool =
+      grouped.displayedSculptures.length > 0 ? grouped.displayedSculptures : effectiveSculptures;
+    for (const sc of fallbackPool || []) {
+      if (!sc?.id || seenIds.has(sc.id)) continue;
+      seenIds.add(sc.id);
+      const parentLand = sc.parcelId ? landById.get(sc.parcelId) || null : null;
+      const distM = Number.isFinite(Number(sc.distanceMeters))
+        ? Number(sc.distanceMeters)
+        : Number.isFinite(Number(parentLand?.distanceMeters))
+        ? Number(parentLand.distanceMeters)
+        : null;
+      items.push({
+        sculpture: sc,
+        land: parentLand,
+        distanceMeters: distM,
+        distanceLabel:
+          distM !== null ? formatDistance(distM, unitSystem) : parentLand?.distanceLabel || ''
+      });
+    }
+    items.sort((a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity));
+    return items;
+  }, [displayedLands, effectiveSculptures, grouped.displayedSculptures, unitSystem]);
+  const showFallbackBanner = Boolean(
+    !bannerDismissed && (fallbackReason === 'too_dark' || fallbackReason === 'calibration_stuck')
+  );
   const pendingPreviewSculptures = useMemo(
     () =>
       buildPendingPreviewSculptures(pendingSignatures, {
@@ -410,11 +475,15 @@ export default function MobileMapSheet({
         <>
           <div className="mobile-map-header">
             <div className="mobile-map-title-group">
-              <XeroIcon emoji="🗺️" size={20} />
+              <XeroIcon emoji={listTab === 'objects' ? '🧊' : '🗺️'} size={20} />
               <div style={{ minWidth: 0 }}>
-                <div className="mobile-map-title">Nearest Lands</div>
+                <div className="mobile-map-title">
+                  {listTab === 'objects' ? 'Nearby Objects' : 'Nearest Lands'}
+                </div>
                 <div className="mobile-map-subtitle">
-                  Closest parcels · Sculptures · Expiry · Navigate
+                  {listTab === 'objects'
+                    ? 'Closest 3D models & art · Tap to inspect in 3D'
+                    : 'Closest parcels · Sculptures · Expiry · Navigate'}
                 </div>
               </div>
             </div>
@@ -431,6 +500,48 @@ export default function MobileMapSheet({
               </button>
             </div>
           </div>
+
+          {showFallbackBanner && (
+            <div
+              className="mobile-map-calibration-banner"
+              data-testid="mobile-map-calibration-banner"
+              data-reason={fallbackReason}
+              role="status"
+            >
+              <div className="mobile-map-calibration-banner-copy">
+                <XeroIcon emoji={fallbackReason === 'too_dark' ? '🌙' : '📡'} size={14} />
+                <span>
+                  {fallbackReason === 'too_dark'
+                    ? 'Area is too dark for AR placement — browse nearby lands here, and try again when the scene is well lit.'
+                    : 'Calibration paused here — browse nearby objects below, or retry calibration anytime.'}
+                </span>
+              </div>
+              <div className="mobile-map-calibration-banner-actions">
+                {onRetryCalibration && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    data-testid="mobile-map-retry-calibration-btn"
+                    onClick={() => onRetryCalibration()}
+                  >
+                    <XeroIcon emoji="🔄" size={11} />{' '}
+                    {fallbackReason === 'too_dark' ? 'Try When Lit' : 'Retry Calibration'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  aria-label="Dismiss calibration notice"
+                  onClick={() => {
+                    setBannerDismissed(true);
+                    onDismissFallbackBanner?.();
+                  }}
+                >
+                  <XeroIcon emoji="✕" size={11} />
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="mobile-map-controls">
             <div className="mobile-map-segmented" role="group" aria-label="Distance filter">
@@ -628,11 +739,17 @@ export default function MobileMapSheet({
       )}
 
       {!isFullMap && (
-      <div className="mobile-map-list" data-testid="mobile-nearest-lands-list">
+      <div
+        className="mobile-map-list"
+        data-testid="mobile-nearest-lands-list"
+        data-list-tab={listTab}
+      >
         <div className="mobile-map-summary">
           <div className="mobile-map-summary-left">
             <strong>
-              {grouped.autoFallbackToAll
+              {listTab === 'objects'
+                ? `Nearby Objects (${nearbyObjectsList.length})`
+                : grouped.autoFallbackToAll
                 ? `Closest Lands (${displayedLands.length})`
                 : areaFilterMode === 'nearby' && location
                 ? `Nearest Lands (${displayedLands.length})`
@@ -645,10 +762,34 @@ export default function MobileMapSheet({
             )}
           </div>
           <div className="mobile-map-summary-stats">
-            <span className="badge">
-              <XeroIcon emoji="🎨" size={11} /> {totalSculpturesInView}
-            </span>
-            {grouped.expiringCount > 0 && (
+            <div className="mobile-map-view-tabs" role="tablist" aria-label="Browse nearby view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={listTab === 'lands'}
+                className={`btn btn-xs ${listTab === 'lands' ? 'btn-primary' : ''}`}
+                data-testid="mobile-map-tab-lands"
+                onClick={() => setListTab('lands')}
+              >
+                <XeroIcon emoji="🗺️" size={11} /> Lands ({displayedLands.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={listTab === 'objects'}
+                className={`btn btn-xs ${listTab === 'objects' ? 'btn-primary' : ''}`}
+                data-testid="mobile-map-tab-objects"
+                onClick={() => setListTab('objects')}
+              >
+                <XeroIcon emoji="🧊" size={11} /> Objects ({nearbyObjectsList.length})
+              </button>
+            </div>
+            {listTab === 'lands' && (
+              <span className="badge">
+                <XeroIcon emoji="🎨" size={11} /> {totalSculpturesInView}
+              </span>
+            )}
+            {listTab === 'lands' && grouped.expiringCount > 0 && (
               <span className="badge gold">
                 <XeroIcon emoji="⏳" size={11} /> {grouped.expiringCount} expiring
               </span>
@@ -656,7 +797,112 @@ export default function MobileMapSheet({
           </div>
         </div>
 
-        {mapLoading && displayedLands.length === 0 ? (
+        {listTab === 'objects' ? (
+          mapLoading && nearbyObjectsList.length === 0 ? (
+            <div className="card mobile-land-empty-state">Loading nearby 3D objects...</div>
+          ) : nearbyObjectsList.length === 0 ? (
+            <div className="card mobile-land-empty-state">
+              No 3D objects placed nearby yet. Switch to Lands to explore parcels or try AR again when ready!
+            </div>
+          ) : (
+            <div className="mobile-land-sculpture-list" data-testid="mobile-nearby-objects-list">
+              {nearbyObjectsList.map(({ sculpture: sc, land, distanceLabel }) => {
+                const assetMeta = formatSculptureAssetMeta(sc);
+                const isFeatured =
+                  Boolean(land?.featuredSculptureId) && sc.id === land.featuredSculptureId;
+                const roleLabel = isFeatured
+                  ? '⭐ Featured'
+                  : sc.layerRole === 'steward_stage'
+                  ? '🏛️ Stage'
+                  : '🎨 Artwork';
+                return (
+                  <div
+                    key={sc.id}
+                    className="mobile-land-sculpture-item mobile-nearby-object-card"
+                    data-testid="nearby-object-item"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      if (land?.parcelId) markLandSeenById(land.parcelId);
+                      onSelectSculpture?.(sc);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (land?.parcelId) markLandSeenById(land.parcelId);
+                        onSelectSculpture?.(sc);
+                      }
+                    }}
+                  >
+                    <SculptureThumbnail
+                      sculpture={sc}
+                      variant="square"
+                      size={48}
+                      hideBadge
+                      className="mobile-land-sculpture-thumb"
+                      testId="mobile-nearby-object-thumb"
+                    />
+                    <div className="mobile-land-sculpture-info">
+                      <div className="mobile-land-sculpture-title-row">
+                        <span className="mobile-land-sculpture-title">
+                          {sc.title || 'Untitled Sculpture'}
+                        </span>
+                        <span className="mobile-land-sculpture-role">{roleLabel}</span>
+                      </div>
+                      {sc.description && (
+                        <div className="mobile-land-sculpture-desc">{sc.description}</div>
+                      )}
+                      <div className="mobile-land-sculpture-meta">
+                        {distanceLabel && (
+                          <span className="mobile-sc-chip is-accent">
+                            <XeroIcon emoji="📍" size={10} /> {distanceLabel}
+                          </span>
+                        )}
+                        {land?.displayName && (
+                          <button
+                            type="button"
+                            className="mobile-sc-chip is-link"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleFocusLandOnMap(land.parcelId);
+                            }}
+                            title={`Focus ${land.displayName} on map`}
+                          >
+                            <XeroIcon emoji="🗺️" size={10} /> {land.displayName}
+                          </button>
+                        )}
+                        {assetMeta && (
+                          <span className="mobile-sc-chip">
+                            <XeroIcon
+                              emoji={sc.modelType === 'custom-3d' ? '📦' : '🧱'}
+                              size={10}
+                            />{' '}
+                            {assetMeta}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mobile-land-sculpture-actions">
+                      <button
+                        type="button"
+                        className="btn btn-xs mobile-land-share-btn"
+                        title="Copy object link"
+                        aria-label={`Copy share link for ${sc.title}`}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          const ok = await copyToClipboard(buildSculptureShareUrl(sc.id));
+                          onShowHint?.(ok ? 'Copied sculpture link!' : 'Copy unavailable');
+                        }}
+                      >
+                        <XeroIcon emoji="📋" size={16} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : mapLoading && displayedLands.length === 0 ? (
           <div className="card mobile-land-empty-state">Loading nearest lands &amp; sculptures...</div>
         ) : displayedLands.length === 0 ? (
           <div className="card mobile-land-empty-state">

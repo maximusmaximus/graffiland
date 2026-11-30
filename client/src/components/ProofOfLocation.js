@@ -146,6 +146,7 @@ export class ProofOfLocationTracker {
     this.flowMatches = 0;
     this.flowTotal = 0;
     this.horizonLuminance = 128;
+    this.meanLuminance = 128;
     this.ambientPalette = ['#00f5d4', '#1b263b', '#ffd166'];
     this.visualDHash = '';
     this.cameraResolution = 'unknown';
@@ -210,6 +211,8 @@ export class ProofOfLocationTracker {
     this.anchorYawSource = null;
     this.latestPose = null;
     this.sceneContrast = 0;
+    this.meanLuminance = 128;
+    this.horizonLuminance = 128;
     this.latestGray = null;
     return this.getSceneCoverage();
   }
@@ -475,7 +478,9 @@ export class ProofOfLocationTracker {
       t: Date.now()
     };
 
-    if (hasCamera && (this.sceneContrast >= 1.0 || this.cameraFrames >= 2)) {
+    const isTooDarkScene =
+      this.meanLuminance < 18 || (this.meanLuminance < 28 && this.sceneContrast < 4.2);
+    if (hasCamera && !isTooDarkScene && (this.sceneContrast >= 1.0 || this.cameraFrames >= 2)) {
       this.scanSectors[row * this.scanCols + col] = true;
       this._markFinePatch(relYaw, pitchDeg);
     }
@@ -651,6 +656,7 @@ export class ProofOfLocationTracker {
       }
       const meanLuminance = Math.round(lumSum / (24 * 18));
       const sceneContrast = edgeSamples ? edgeSum / edgeSamples : 0;
+      this.meanLuminance = meanLuminance;
       this.horizonLuminance = meanLuminance;
       this.sceneContrast = sceneContrast;
       return { meanLuminance, sceneContrast };
@@ -692,21 +698,25 @@ export class ProofOfLocationTracker {
     }
     this.horizonLuminance = Math.round(topLumSum / (topRows * 48));
 
-    // Quantized 5-color ambient palette + texture contrast check
+    // Quantized 5-color ambient palette + full-frame luminance + texture contrast check
     const buckets = new Map();
     const gray = new Float32Array(48 * 36);
+    let fullLumSum = 0;
     for (let i = 0; i < 48 * 36; i++) {
       const idx = i * 4;
       const r = imgData[idx];
       const g = imgData[idx + 1];
       const b = imgData[idx + 2];
-      gray[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      gray[i] = luma;
+      fullLumSum += luma;
       const qr = Math.min(240, Math.round(r / 32) * 32);
       const qg = Math.min(240, Math.round(g / 32) * 32);
       const qb = Math.min(240, Math.round(b / 32) * 32);
       const hex = `#${[qr, qg, qb].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
       buckets.set(hex, (buckets.get(hex) || 0) + 1);
     }
+    this.meanLuminance = Math.round(fullLumSum / (48 * 36));
     let edgeSum = 0;
     let edgeSamples = 0;
     for (let y = 1; y < 35; y += 2) {
@@ -718,10 +728,12 @@ export class ProofOfLocationTracker {
     }
     this.sceneContrast = edgeSamples ? edgeSum / edgeSamples : 0;
     this.latestGray = gray;
-    if (this.latestPose && (this.sceneContrast >= 1.0 || this.cameraFrames >= 2)) {
+    const isTooDarkFrame =
+      this.meanLuminance < 18 || (this.meanLuminance < 28 && this.sceneContrast < 4.2);
+    if (!isTooDarkFrame && this.latestPose && (this.sceneContrast >= 1.0 || this.cameraFrames >= 2)) {
       this.scanSectors[this.latestPose.row * this.scanCols + this.latestPose.col] = true;
       this._markFinePatch(this.latestPose.relYaw, this.latestPose.pitchDeg);
-    } else if (!this.latestPose && (this.sceneContrast >= 1.0 || this.cameraFrames >= 2)) {
+    } else if (!isTooDarkFrame && !this.latestPose && (this.sceneContrast >= 1.0 || this.cameraFrames >= 2)) {
       // Seed center sector cleanly on initial stationary startup frames
       this.scanSectors[this.scanCols + 1] = true;
       this._markFinePatch(0, 0);
@@ -803,6 +815,7 @@ export class ProofOfLocationTracker {
       cameraFrames: this.cameraFrames,
       opticalFlowCorrelation: this.getOpticalFlowCorrelation(),
       horizonLuminance: this.horizonLuminance,
+      meanLuminance: this.meanLuminance,
       ambientPalette: this.ambientPalette,
       visualDHash: this.visualDHash,
       cameraFacingMode: this.cameraFacingMode,
