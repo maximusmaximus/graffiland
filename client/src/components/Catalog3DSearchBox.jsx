@@ -97,8 +97,8 @@ function CatalogItemThumb({ item, onThumbReady = null }) {
 
 /**
  * Reusable "Search to Add" box querying CC0 & public-domain 3D libraries:
- * - shorepine/kenney (4,812 CC0 low-poly GLBs)
- * - trebeljahr/quaternius-showcase (1,545 CC0 stylized packs)
+ * - maximusmaximus/kenney (4,812 CC0 low-poly GLBs)
+ * - maximusmaximus/quaternius-showcase (1,545 CC0 stylized packs)
  * - nasa/NASA-3D-Resources (233 public-domain NASA space models)
  * - KhronosGroup/glTF-Sample-Assets (PBR showcase GLBs)
  * - maximusmaximus/pixels (6,194 Pixel Art Atlas 3D GLBs)

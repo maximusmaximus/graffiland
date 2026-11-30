@@ -77,8 +77,8 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
 
     // SimReady must be completely removed from CATALOG_SOURCES
     assert.equal(CATALOG_SOURCES.simready, undefined);
-    assert.equal(CATALOG_SOURCES.kenney.repo, 'shorepine/kenney');
-    assert.equal(CATALOG_SOURCES.quaternius.repo, 'trebeljahr/quaternius-showcase');
+    assert.equal(CATALOG_SOURCES.kenney.repo, 'maximusmaximus/kenney');
+    assert.equal(CATALOG_SOURCES.quaternius.repo, 'maximusmaximus/quaternius-showcase');
     assert.equal(CATALOG_SOURCES.nasa.repo, 'nasa/NASA-3D-Resources');
     assert.equal(CATALOG_SOURCES.khronos.repo, 'KhronosGroup/glTF-Sample-Assets');
     assert.equal(CATALOG_SOURCES.pixels.repo, 'maximusmaximus/pixels');
@@ -128,7 +128,7 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
     assert.equal(onlyKenney.items[0].source, 'kenney');
     assert.match(
       onlyKenney.items[0].modelUrl,
-      /^https:\/\/cdn\.jsdelivr\.net\/gh\/shorepine\/kenney@[a-f0-9]{40}\/3d\/.+\.glb$/i
+      /^https:\/\/cdn\.jsdelivr\.net\/gh\/maximusmaximus\/kenney@[a-f0-9]{40}\/3d\/.+\.glb$/i
     );
 
     // Source-filtered search for Quaternius & NASA
@@ -140,6 +140,10 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
     });
     assert.ok(onlyQuat.items.length > 0);
     assert.equal(onlyQuat.items[0].source, 'quaternius');
+    assert.match(
+      onlyQuat.items[0].modelUrl,
+      /^https:\/\/cdn\.jsdelivr\.net\/gh\/maximusmaximus\/quaternius-showcase@[a-f0-9]{40}\/public\/glb\/.+\.glb$/i
+    );
 
     const onlyNasa = await search3dAssetCatalog({
       query: 'apollo',
@@ -210,7 +214,7 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
     assert.equal(extracted.customModel.scale, 1.5);
     assert.match(
       extracted.customModel.externalUrl,
-      /^https:\/\/cdn\.jsdelivr\.net\/gh\/shorepine\/kenney@[a-f0-9]{40}\/3d\/blaster\/blaster-a\.glb$/i
+      /^https:\/\/cdn\.jsdelivr\.net\/gh\/maximusmaximus\/kenney@[a-f0-9]{40}\/3d\/blaster\/blaster-a\.glb$/i
     );
     assert.equal(resolveCatalogItemReference({ catalogItemId: 'simready:chair_office_a01' }), null);
   });
@@ -290,7 +294,7 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
 
     const addPrompt = buildLandAdd3DItemAgentPrompt({ parcel: { parcelId: 'GLAND-TEST1' } });
     assert.ok(addPrompt.includes('search_3d_catalog'));
-    assert.ok(addPrompt.includes('shorepine/kenney'));
+    assert.ok(addPrompt.includes('maximusmaximus/kenney'));
 
     const ownerPrompt = buildPropertyOwnerPrompt({ pairingCode: 'GLP-TEST', ownerAddress: '0x0' });
     assert.ok(ownerPrompt.includes('search_3d_catalog'));
@@ -306,7 +310,7 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
     assert.equal(card.endpoints.catalogSearch, 'https://api.spray.land/api/catalog/search');
 
     const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
-    assert.ok(readme.includes('shorepine/kenney'));
+    assert.ok(readme.includes('maximusmaximus/kenney'));
     assert.ok(readme.includes('pixels'));
     assert.ok(readme.includes('xeroemoji-pile'));
     assert.ok(readme.includes('search_3d_catalog'));
@@ -412,7 +416,7 @@ describe('Desktop "Search to Add" & Mobile Search -> Auto-Scale UI (jsdom + Test
                 sourceName: 'Kenney 3D (CC0)',
                 title: 'Cactus Short',
                 modelFormat: 'glb',
-                modelUrl: 'https://cdn.jsdelivr.net/gh/shorepine/kenney@main/3d/nature/cactus-short.glb',
+                modelUrl: 'https://cdn.jsdelivr.net/gh/maximusmaximus/kenney@main/3d/nature/cactus-short.glb',
                 previewImageUrl: null,
                 recommendedScale: 1
               },
