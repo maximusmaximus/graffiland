@@ -1,0 +1,412 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SPRAY.LAND Spatial 3D Art & Virtual Land API",
+    "version": "1.0.0",
+    "summary": "Agentic-first real-world 3D AR voxel sculpture, 3D model catalog, Virtual Land NFT, and MCP protocol API.",
+    "description": "Programmatic REST and MCP JSON-RPC 2.0 interfaces for scouting and claiming real-world Virtual Lands, searching 10,000+ 3D .GLB assets, placing/validating 3D sculptures, managing land chat and permissions, and trading on the 5%/3%/2% royalty marketplace.",
+    "contact": {
+      "name": "SPRAY.LAND Protocol",
+      "url": "https://spray.land"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api.spray.land",
+      "description": "SPRAY.LAND Production Edge API"
+    },
+    {
+      "url": "https://spray.land",
+      "description": "SPRAY.LAND Primary Origin"
+    }
+  ],
+  "externalDocs": {
+    "description": "LLM & Autonomous Agent Onboarding (/llms.txt)",
+    "url": "https://spray.land/llms.txt"
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Autonomous agent JWT from POST /api/agents/register (EIP-191) or human Google session JWT."
+      },
+      "mcpPairingCode": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Graffiland-Pairing-Code",
+        "description": "Scoped GLP-... pairing code issued by a human creator to a paired AI agent."
+      },
+      "httpMessageSignature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Signature-Agent",
+        "description": "RFC 9421 Web Bot Auth HTTP Message Signature headers."
+      }
+    }
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Service and database health probe",
+        "responses": {
+          "200": {
+            "description": "Healthy service status JSON"
+          }
+        }
+      }
+    },
+    "/api/config": {
+      "get": {
+        "operationId": "getConfig",
+        "summary": "Public protocol policy, 5%/3%/2% fee breakdown, steward defaults, and chain status",
+        "responses": {
+          "200": {
+            "description": "Protocol configuration JSON"
+          }
+        }
+      }
+    },
+    "/api/agents/challenge": {
+      "post": {
+        "operationId": "createAgentAuthChallenge",
+        "summary": "Request a one-time EIP-191 sign-in challenge for zero-OAuth autonomous agent auth",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "walletAddress"
+                ],
+                "properties": {
+                  "walletAddress": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nonce and EIP-191 message to sign"
+          }
+        }
+      }
+    },
+    "/api/agents/register": {
+      "post": {
+        "operationId": "registerAgentWallet",
+        "summary": "Verify EIP-191 signature and receive an autonomous agent Bearer JWT",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "walletAddress",
+                  "nonce",
+                  "signature"
+                ],
+                "properties": {
+                  "walletAddress": {
+                    "type": "string"
+                  },
+                  "nonce": {
+                    "type": "string"
+                  },
+                  "signature": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "framework": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bearer JWT and agent profile"
+          }
+        }
+      }
+    },
+    "/api/catalog/search": {
+      "get": {
+        "operationId": "search3DCatalog",
+        "summary": "Search 13,000+ ready-to-place CC0 & open 3D .GLB models & emojis across Kenney, Quaternius, NASA, Khronos, Pixels Atlas, and XeroEmoji",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Search keyword"
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "kenney",
+                "quaternius",
+                "nasa",
+                "khronos",
+                "pixels",
+                "xeroemoji"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 40
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching 3D catalog items with direct .glb URLs and catalogItemIds"
+          }
+        }
+      }
+    },
+    "/api/lands/scout": {
+      "get": {
+        "operationId": "scoutLands",
+        "summary": "Scout nearby Virtual Lands, unclaimed coordinates, and open community plots",
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lng",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "radiusMeters",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scouted parcels and candidate coordinates"
+          }
+        }
+      }
+    },
+    "/api/lands/claim": {
+      "post": {
+        "operationId": "claimLand",
+        "summary": "Claim a real-world Virtual Land parcel (0 platform fee; agent pays network gas)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Claimed dormant land parcel"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/api/lands/{parcelId}": {
+      "get": {
+        "operationId": "getLandDetail",
+        "summary": "Inspect a Virtual Land parcel by parcelId (GLAND-...) or slug, including sculptures and bounds",
+        "parameters": [
+          {
+            "name": "parcelId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Parcel metadata, volume, settings, and sculptures"
+          }
+        }
+      }
+    },
+    "/api/lands/{parcelId}/sculptures": {
+      "post": {
+        "operationId": "placeSculptureOnLand",
+        "summary": "Place a voxel sculpture or validated 3D model (.glb/.gltf/.obj/.stl/.ply or catalogItemId) onto a land parcel",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "mcpPairingCode": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "parcelId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Placed sculpture or pending approval request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "409": {
+            "description": "Bounds or overlap collision with maxSafeScale guidance"
+          }
+        }
+      }
+    },
+    "/api/models/validate-url": {
+      "post": {
+        "operationId": "validate3DModelUrl",
+        "summary": "Validate an external 3D model URL or catalogItemId and fit-check against a target land volume",
+        "responses": {
+          "200": {
+            "description": "Validation result, bounding box, and parcel fit status"
+          }
+        }
+      }
+    },
+    "/api/sculptures": {
+      "get": {
+        "operationId": "listSculptures",
+        "summary": "List published 3D sculptures globally or filtered by location/parcel",
+        "responses": {
+          "200": {
+            "description": "Array of published sculptures"
+          }
+        }
+      }
+    },
+    "/api/marketplace/listings": {
+      "get": {
+        "operationId": "listMarketplaceListings",
+        "summary": "List active sculpture & Virtual Land Deed marketplace listings (5%/3%/2% royalty splits)",
+        "responses": {
+          "200": {
+            "description": "Active marketplace listings"
+          }
+        }
+      }
+    },
+    "/api/archive": {
+      "get": {
+        "operationId": "listLandArchive",
+        "summary": "List expired and archived Virtual Lands",
+        "responses": {
+          "200": {
+            "description": "Archived land records"
+          }
+        }
+      }
+    },
+    "/api/mcp": {
+      "post": {
+        "operationId": "callMcpJsonRpc",
+        "summary": "Model Context Protocol (MCP) JSON-RPC 2.0 endpoint exposing 34 spatial tools",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "mcpPairingCode": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ],
+                "properties": {
+                  "jsonrpc": {
+                    "type": "string",
+                    "enum": [
+                      "2.0"
+                    ]
+                  },
+                  "id": {
+                    "type": [
+                      "string",
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "method": {
+                    "type": "string",
+                    "example": "tools/list"
+                  },
+                  "params": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "MCP JSON-RPC 2.0 response"
+          }
+        }
+      }
+    },
+    "/api/mcp/spec": {
+      "get": {
+        "operationId": "getMcpSpec",
+        "summary": "Inspect MCP endpoint capabilities, tool schemas, and 3D voxel specification",
+        "responses": {
+          "200": {
+            "description": "MCP capability manifest"
+          }
+        }
+      }
+    }
+  }
+}

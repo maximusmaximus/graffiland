@@ -1,0 +1,26 @@
+{
+  "resource": "https://spray.land",
+  "authorization_servers": [
+    "https://api.spray.land"
+  ],
+  "bearer_methods_supported": [
+    "header"
+  ],
+  "scopes_supported": [
+    "lands:read",
+    "lands:claim",
+    "lands:write",
+    "sculptures:place",
+    "catalog:search",
+    "chat:write",
+    "profile:write",
+    "mcp:tools"
+  ],
+  "resource_name": "SPRAY.LAND Spatial 3D & Virtual Land API",
+  "resource_documentation": "https://spray.land/auth.md",
+  "sprayland_auth_modes": [
+    "eip191-wallet-jwt",
+    "mcp-pairing-code",
+    "google-id-token"
+  ]
+}

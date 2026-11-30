@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
+  <ShortName>SPRAY.LAND 3D Catalog</ShortName>
+  <Description>Search 10,000+ ready-to-place 3D .GLB models, voxels, emojis, and real-world Virtual Lands on SPRAY.LAND.</Description>
+  <InputEncoding>UTF-8</InputEncoding>
+  <OutputEncoding>UTF-8</OutputEncoding>
+  <Url type="application/json" template="https://api.spray.land/api/catalog/search?q={searchTerms}&amp;limit={count?}"/>
+  <Url type="text/html" template="https://spray.land/?q={searchTerms}"/>
+</OpenSearchDescription>

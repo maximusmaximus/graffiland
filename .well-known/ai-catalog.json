@@ -1,0 +1,76 @@
+{
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "SPRAY.LAND",
+    "identifier": "did:web:spray.land",
+    "url": "https://spray.land"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:spray.land:mcp:sprayland",
+      "displayName": "SPRAY.LAND MCP Server",
+      "type": "application/mcp-server-card+json",
+      "url": "https://spray.land/.well-known/mcp/server-card.json",
+      "description": "Remote MCP server (34 tools) at https://api.spray.land/api/mcp for scouting/claiming Virtual Lands, searching the 3D catalog and placing artworks.",
+      "representativeQueries": [
+        "find unclaimed virtual land near a real-world location",
+        "place a 3D glb model on a virtual land parcel",
+        "search a 3D model catalog for street art assets"
+      ]
+    },
+    {
+      "identifier": "urn:air:spray.land:agent:sprayland",
+      "displayName": "SPRAY.LAND A2A Agent",
+      "type": "application/a2a-agent-card+json",
+      "url": "https://spray.land/.well-known/agent-card.json",
+      "description": "A2A agent card describing SPRAY.LAND skills, interfaces and auth schemes.",
+      "representativeQueries": [
+        "which agent can claim real-world AR art land",
+        "agent for publishing 3D AR graffiti in the real world"
+      ]
+    },
+    {
+      "identifier": "urn:air:spray.land:openapi:sprayland",
+      "displayName": "SPRAY.LAND REST API (OpenAPI 3.1)",
+      "type": "application/openapi+json",
+      "url": "https://spray.land/openapi.json",
+      "description": "OpenAPI 3.1 description of the public SPRAY.LAND REST API.",
+      "representativeQueries": [
+        "REST API for location-based 3D AR art",
+        "list sculptures placed near latitude longitude"
+      ]
+    },
+    {
+      "identifier": "urn:air:spray.land:skills:sprayland",
+      "displayName": "SPRAY.LAND Agent Skills",
+      "type": "application/json",
+      "url": "https://spray.land/.well-known/agent-skills/index.json",
+      "description": "Agent Skills index with SHA-256 digests for each SKILL.md.",
+      "representativeQueries": [
+        "how should an agent authenticate to SPRAY.LAND",
+        "skills for scouting and claiming virtual land"
+      ]
+    }
+  ],
+  "version": "1.0",
+  "name": "SPRAY.LAND",
+  "description": "Real-world 3D AR voxel art & Virtual Land platform with MCP tools, A2A agent card, 10k+ 3D model catalog, and zero-OAuth EIP-191 agent onboarding.",
+  "homepage": "https://spray.land",
+  "contentSignal": "search=yes, ai-input=yes, ai-train=no",
+  "resources": {
+    "llmsTxt": "https://spray.land/llms.txt",
+    "llmsFullTxt": "https://spray.land/llms-full.txt",
+    "authMd": "https://spray.land/auth.md",
+    "openApi": "https://spray.land/openapi.json",
+    "openSearch": "https://spray.land/opensearch.xml",
+    "apiCatalog": "https://spray.land/.well-known/api-catalog",
+    "mcpServerCard": "https://spray.land/.well-known/mcp/server-card.json",
+    "mcpEndpoint": "https://api.spray.land/api/mcp",
+    "a2aAgentCard": "https://spray.land/.well-known/agent-card.json",
+    "agentSkillsIndex": "https://spray.land/.well-known/agent-skills/index.json",
+    "oauthProtectedResource": "https://spray.land/.well-known/oauth-protected-resource",
+    "oauthAuthorizationServer": "https://spray.land/.well-known/oauth-authorization-server",
+    "sitemap": "https://spray.land/sitemap.xml",
+    "robots": "https://spray.land/robots.txt"
+  }
+}

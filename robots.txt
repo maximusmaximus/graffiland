@@ -1,0 +1,102 @@
+# SPRAY.LAND — Agent-Ready Robots & Content Signals Policy
+# Standards: RFC 9309 (robots.txt) + Content Signals (search / ai-input / ai-train)
+
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /auth.md
+Allow: /openapi.json
+Allow: /opensearch.xml
+Allow: /.well-known/
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: OAI-SearchBot
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: GPTBot
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: ChatGPT-User
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: ClaudeBot
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: Claude-User
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: Claude-SearchBot
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: PerplexityBot
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: Perplexity-User
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: Google-Extended
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: Applebot-Extended
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: Amazonbot
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+User-agent: DuckAssistBot
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/auth/
+Disallow: /api/wallet/
+Disallow: /api/admin/
+
+Sitemap: https://spray.land/sitemap.xml
+Agentmap: https://spray.land/.well-known/ai-catalog.json

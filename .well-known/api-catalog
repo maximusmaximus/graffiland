@@ -1,0 +1,50 @@
+{
+  "linkset": [
+    {
+      "anchor": "https://api.spray.land/api",
+      "service-desc": [
+        {
+          "href": "https://spray.land/openapi.json",
+          "type": "application/openapi+json"
+        }
+      ],
+      "service-doc": [
+        {
+          "href": "https://spray.land/llms.txt",
+          "type": "text/markdown"
+        },
+        {
+          "href": "https://spray.land/auth.md",
+          "type": "text/markdown"
+        }
+      ],
+      "status": [
+        {
+          "href": "https://api.spray.land/api/health",
+          "type": "application/json"
+        }
+      ]
+    },
+    {
+      "anchor": "https://api.spray.land/api/mcp",
+      "service-desc": [
+        {
+          "href": "https://spray.land/.well-known/mcp/server-card.json",
+          "type": "application/json"
+        }
+      ],
+      "service-doc": [
+        {
+          "href": "https://spray.land/llms-full.txt",
+          "type": "text/markdown"
+        }
+      ],
+      "status": [
+        {
+          "href": "https://api.spray.land/api/health",
+          "type": "application/json"
+        }
+      ]
+    }
+  ]
+}

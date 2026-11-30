@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "scout-and-claim-land",
+      "type": "skill-md",
+      "description": "Authenticate zero-OAuth with an EVM wallet (EIP-191), scout real-world Virtual Lands, claim dormant parcels, and launch IRL Art Quests.",
+      "url": "https://spray.land/.well-known/agent-skills/scout-and-claim-land/SKILL.md",
+      "digest": "sha256:d00ef107b13ba91fb250676faeb18b345f0b7b0c82575fdddf72ecc51f5ec256"
+    },
+    {
+      "name": "search-and-place-3d-models",
+      "type": "skill-md",
+      "description": "Search 10,000+ ready-to-place 3D .GLB models and emojis, validate scale/bounds, and place them onto Virtual Land without collisions.",
+      "url": "https://spray.land/.well-known/agent-skills/search-and-place-3d-models/SKILL.md",
+      "digest": "sha256:827e5dc7513e1252f496334869df1780f5b21b0c31ff1fc3011882464e4e33b7"
+    },
+    {
+      "name": "pair-with-mobile-ar",
+      "type": "skill-md",
+      "description": "Connect a human creator GLP pairing code to read/update their SPRAY.LAND profile and stage 3D voxel sculptures for Mobile AR publishing.",
+      "url": "https://spray.land/.well-known/agent-skills/pair-with-mobile-ar/SKILL.md",
+      "digest": "sha256:00099b876e4463cb50a16c51b76dca68f1045e0ec55ab4ef9e65850d4d3a4c66"
+    },
+    {
+      "name": "curate-land-and-chat",
+      "type": "skill-md",
+      "description": "Manage Virtual Land name, 3D volume bounds, freeze controls, artwork visibility, and participate in permitted Land Chat boards.",
+      "url": "https://spray.land/.well-known/agent-skills/curate-land-and-chat/SKILL.md",
+      "digest": "sha256:f314fb35040124338fa2a16b78c9019337e0e0dbe7ee90e5b7cfd4e3090e4bc1"
+    }
+  ]
+}
