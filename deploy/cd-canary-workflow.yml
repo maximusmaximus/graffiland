@@ -52,16 +52,46 @@ jobs:
 
       - name: Apply idempotent D1 schema baseline & additive migrations
         run: |
-          npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/schema.sql --yes
-          npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0013_client_telemetry.sql --yes
+          retry_d1() {
+            for attempt in 1 2 3; do
+              if "$@"; then return 0; fi
+              if [ "$attempt" -lt 3 ]; then
+                DELAY=$((attempt * 10))
+                echo "::warning::D1 command failed (attempt $attempt/3); retrying in ${DELAY}s..."
+                sleep "$DELAY"
+              fi
+            done
+            return 1
+          }
+          retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/schema.sql --yes
+          retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0013_client_telemetry.sql --yes
 
       - name: Upload immutable Worker + Static Assets version
         id: upload
         run: |
-          OUT=$(npx wrangler versions upload --config worker/wrangler.toml --message "SHA ${{ github.sha }}" 2>&1 | tee /dev/stderr)
-          VERSION_ID=$(echo "$OUT" | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | tail -n 1)
+          VERSION_ID=""
+          TMP_OUT=$(mktemp)
+          for attempt in 1 2 3 4; do
+            set +e
+            npx wrangler versions upload --config worker/wrangler.toml --message "SHA ${{ github.sha }}" >"$TMP_OUT" 2>&1
+            STATUS=$?
+            set -e
+            cat "$TMP_OUT"
+            if [ "$STATUS" -eq 0 ]; then
+              VERSION_ID=$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$TMP_OUT" | tail -n 1 || true)
+              if [ -n "$VERSION_ID" ]; then
+                break
+              fi
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              DELAY=$((attempt * 15))
+              echo "::warning::wrangler versions upload failed (attempt $attempt/4, exit $STATUS); retrying in ${DELAY}s..."
+              sleep "$DELAY"
+            fi
+          done
+          rm -f "$TMP_OUT"
           if [ -z "$VERSION_ID" ]; then
-            echo "Could not parse uploaded Worker version ID"
+            echo "Could not parse uploaded Worker version ID after 4 attempts"
             exit 1
           fi
           echo "version_id=$VERSION_ID" >> "$GITHUB_OUTPUT"
