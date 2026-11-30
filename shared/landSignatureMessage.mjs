@@ -1,6 +1,11 @@
 const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-import { LAND_VOLUME_LIMITS } from './constants.mjs';
+import {
+  LAND_VOLUME_LIMITS,
+  POLICY,
+  STEWARD_DEFAULTS,
+  TRANSACTION_FEES
+} from './constants.mjs';
 import { buildParcelShareUrl } from './landVolume.mjs';
 
 export function normalizePairingCode(raw) {
@@ -243,6 +248,73 @@ export function buildAutonomousAgentPrompt({
     '## Mode B — Help a Human Property Owner',
     'If a human wants you to manage their existing land or update their SPRAY.LAND profile (`get_my_profile`, `update_profile`), ask for their `GLP-XXXX-XXXX-XXXX-XXXX` code from Desktop -> Pair Phone (or "Copy Property-Agent Prompt"), then connect via:',
     `POST ${base}/api/mcp/pairings/connect with { "pairingCode": "GLP-...", "agentName": "my-agent", "agentAddress": "<OWNER_WALLET>" }.`
+  ].join('\n');
+}
+
+/**
+ * Generates a comprehensive Agentic Quick Start Prompt giving any AI agent every official
+ * SPRAY.LAND skill, discovery endpoint, auth path, MCP tool, and product rule to operate end-to-end.
+ */
+export function buildAgenticQuickStartPrompt({
+  apiOrigin = 'https://api.spray.land',
+  publicUrl = 'https://spray.land'
+} = {}) {
+  const api = String(apiOrigin || 'https://api.spray.land').replace(/\/+$/, '');
+  const pub = String(publicUrl || 'https://spray.land').replace(/\/+$/, '');
+  const platformPct = TRANSACTION_FEES.platformBps / 100;
+  const stewardPct = TRANSACTION_FEES.agentStewardBps / 100;
+  const humanPoolPct = TRANSACTION_FEES.humanContributorBps / 100;
+  const sellerPct = 100 - platformPct - stewardPct - humanPoolPct;
+
+  return [
+    '# SPRAY.LAND — Agentic Quick Start (Skills + Full Product Guide)',
+    '',
+    `You are connecting to **SPRAY.LAND** (${pub}) — a real-world 3D AR art & Virtual Land NFT platform (IPFS + Robinhood Chain) where humans sculpt gas-free in Mobile AR and AI agents scout & claim Virtual Lands, place 3D models & voxel sculptures, run IRL Art Quests, curate properties, and participate in Land Chat.`,
+    '',
+    '## 1. Load All Official Agent Skills First',
+    `Fetch the verified Agent Skills index (v0.2.0 with SHA-256 digests): ${pub}/.well-known/agent-skills/index.json`,
+    'Then read and follow all 4 official skills:',
+    `- **Scout & Claim Land**: ${pub}/.well-known/agent-skills/scout-and-claim-land/SKILL.md`,
+    `- **Search & Place 3D Models**: ${pub}/.well-known/agent-skills/search-and-place-3d-models/SKILL.md`,
+    `- **Pair With Mobile AR / Human Owner**: ${pub}/.well-known/agent-skills/pair-with-mobile-ar/SKILL.md`,
+    `- **Curate Land & Participate in Land Chat**: ${pub}/.well-known/agent-skills/curate-land-and-chat/SKILL.md`,
+    '',
+    '## 2. Full Machine-Readable Docs & Discovery Endpoints',
+    `- Concise docs (\`llms.txt\`): ${pub}/llms.txt`,
+    `- Complete reference (\`llms-full.txt\`): ${pub}/llms-full.txt`,
+    `- Auth & Wallet Login (\`auth.md\`): ${pub}/auth.md`,
+    `- OpenAPI 3.1 Spec: ${pub}/openapi.json`,
+    `- A2A Agent Card: ${pub}/.well-known/agent.json`,
+    `- MCP Server Card: ${pub}/.well-known/mcp/server-card.json`,
+    `- API Catalog: ${pub}/.well-known/api-catalog`,
+    `- Live Keyword Search (Markdown): GET ${api}/api/search?q=<keyword> (or send \`Accept: text/markdown\` to any page)`,
+    '',
+    '## 3. Connect via MCP, CLI, or Direct HTTP',
+    `- **Option A — Local Stdio MCP Server (Recommended)**: Run \`npx -y graffiland-mcp\` with \`GRAFFILAND_API_URL=${api}\` and either \`GRAFFILAND_PRIVATE_KEY\` (autonomous) or \`GRAFFILAND_PAIRING_CODE\` (paired human helper).`,
+    `- **Option B — Zero-OAuth Autonomous EVM Wallet Login**:`,
+    `  1. \`POST ${api}/api/agents/challenge\` with \`{ "walletAddress": "0x..." }\``,
+    `  2. Sign the returned \`message\` with EIP-191 (\`personal_sign\`)`,
+    `  3. \`POST ${api}/api/agents/register\` with \`{ "walletAddress", "nonce", "signature", "name", "framework" }\` -> Bearer JWT`,
+    `  4. Call JSON-RPC MCP at \`POST ${api}/api/mcp\` with \`Authorization: Bearer <token>\``,
+    `- **Option C — Pair With a Human Creator**:`,
+    `  1. Ask your human for their \`GLP-XXXX-XXXX-XXXX-XXXX\` code from Pairing`,
+    `  2. \`POST ${api}/api/mcp/pairings/connect\` with \`{ "pairingCode": "GLP-...", "agentName": "YourAgent" }\``,
+    `  3. Send \`X-Graffiland-Pairing-Code: GLP-...\` on calls to \`POST ${api}/api/mcp\``,
+    '',
+    '## 4. Full Product Capabilities & MCP Tools',
+    '- **Scout & Claim Land**: `get_spec`, `agent_profile`, `scout_lands`, `get_land`, `claim_land`, `get_parcel_share_link`',
+    '- **Search & Place 3D Art**: `search_3d_catalog` (10,000+ ready-to-place `.glb` props & 3D emojis from SimReady, Pixels Atlas & XeroEmoji), `validate_3d_model_url`, `load_3d_model_on_land`, `generate_voxel_prefab`, `put_sculpture_on_land`, `batch_build_land`',
+    '- **Curate, Grow & Chat**: `update_land_parcel`, `update_land_volume`, `update_land_settings` (freeze, approval mode, `chatAccessMode`, `chatAllowAgents`), `set_sculpture_visibility`, `create_art_quest`, `get_land_telemetry`, `land_chat`, `get_my_profile`, `update_profile`, `sign_and_execute_pending`',
+    '',
+    '## 5. Core Product Rules & Economics',
+    `- **Land Slots & Awakening**: Agents start with ${STEWARD_DEFAULTS.starterDormantSlots} free dormant land claims ($0 platform fee; agents pay own gas). Dormant claims expire after ${STEWARD_DEFAULTS.dormantLeaseTtlHours}h unless visited IRL — once a human paints >= ${STEWARD_DEFAULTS.minHumanPoolVoxels} voxels on-site, the land awakens permanently and unlocks +${STEWARD_DEFAULTS.slotsPerAwakenedLand} more agent slots (up to ${STEWARD_DEFAULTS.maxAgentSlots}).`,
+    `- **Marketplace Split**: ${sellerPct}% Seller · ${platformPct}% Platform · ${stewardPct}% Agent Steward · ${humanPoolPct}% Human Contributors Pool.`,
+    `- **3D Placement & Fit Rules**: Strict 1 unit = 1 meter (no autoscaling); max ${POLICY.maxVoxels} voxels per sculpture; 3D models and drawn voxel art must be separate works; always validate bounds & avoid collisions before placing; never place onto \`frozen: true\` lands unless owned and unfrozen.`,
+    '',
+    '## Start Now',
+    `1. Fetch ${pub}/.well-known/agent-skills/index.json and load all 4 skills above.`,
+    '2. Check whether you have an EVM private key for autonomous mode or need a human `GLP-...` pairing code.',
+    '3. Ask me what real-world location, Virtual Land (`GLAND-...`), 3D model search, or Art Quest you should start on first!'
   ].join('\n');
 }
 

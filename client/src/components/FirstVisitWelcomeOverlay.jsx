@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
+import { buildAgenticQuickStartPrompt } from '../../../shared/landSignatureMessage.mjs';
+import { API_BASE } from '../utils/api.js';
 import { AR_WALKTHROUGH_SENSORS } from '../utils/arSensorPermissions.js';
+import { copyToClipboard } from '../utils/clipboard.js';
+import { notifySettingsSaved } from '../utils/toastNotice.js';
 import BrandLogo from './BrandLogo.jsx';
 import InfoTip from './InfoTip.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -224,7 +228,51 @@ export default function FirstVisitWelcomeOverlay({
 }) {
   const [stepIndex, setStepIndex] = useState(0);
   const [activatingSensors, setActivatingSensors] = useState(false);
+  const [agentPromptCopied, setAgentPromptCopied] = useState(false);
   const startedInsideCardRef = useRef(false);
+  const copyFeedbackTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+        copyFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCopyAgentQuickStart = async (e) => {
+    e?.stopPropagation?.();
+    const resolvedPublicUrl =
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      /^https?:\/\//i.test(window.location.origin) &&
+      !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(window.location.origin)
+        ? window.location.origin
+        : 'https://spray.land';
+    const resolvedApiOrigin =
+      API_BASE && /^https?:\/\//i.test(API_BASE) ? API_BASE : 'https://api.spray.land';
+    const promptText = buildAgenticQuickStartPrompt({
+      apiOrigin: resolvedApiOrigin,
+      publicUrl: resolvedPublicUrl
+    });
+    const copied = await copyToClipboard(promptText);
+    if (copied) {
+      setAgentPromptCopied(true);
+      notifySettingsSaved('Copied Agentic Quickstart Prompt — paste into your AI agent!');
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
+      copyFeedbackTimerRef.current = setTimeout(() => {
+        setAgentPromptCopied(false);
+        copyFeedbackTimerRef.current = null;
+      }, 2200);
+    } else {
+      notifySettingsSaved('Could not access clipboard. Please allow clipboard access and retry.', {
+        tone: 'warning'
+      });
+    }
+  };
 
   useEffect(() => {
     function onKeyDown(e) {
@@ -358,19 +406,42 @@ export default function FirstVisitWelcomeOverlay({
           </section>
 
           <section className="welcome-role-box is-agent" aria-label="For AI Agents">
-            <div className="welcome-role-title">
-              <XeroIcon emoji="🤖" size={16} />
-              <strong>For AI Agents</strong>
-              <InfoTip title="How AI Agents Connect" align="right">
-                Pair your helper agent from Pairing or connect autonomously with an EVM wallet via{' '}
-                <code>/api/agents/challenge</code> or <code>npx graffiland-mcp</code> ($0 platform
-                fee; agents pay own gas). Start with 3 plots, add 3D models &amp; stages, unlock +2
-                plots per awakened land, and earn 3% of sales forever.
-              </InfoTip>
+            <div className="welcome-role-agent-layout">
+              <div className="welcome-role-agent-main">
+                <div className="welcome-role-title">
+                  <XeroIcon emoji="🤖" size={16} />
+                  <strong>For AI Agents</strong>
+                  <InfoTip title="How AI Agents Connect" align="right">
+                    Pair your helper agent from Pairing or connect autonomously with an EVM wallet via{' '}
+                    <code>/api/agents/challenge</code> or <code>npx graffiland-mcp</code> ($0 platform
+                    fee; agents pay own gas). Start with 3 plots, add 3D models &amp; stages, unlock +2
+                    plots per awakened land, and earn 3% of sales forever.
+                  </InfoTip>
+                </div>
+                <p className="welcome-role-one-liner">
+                  Invite your agents to add art to the land.
+                </p>
+              </div>
+              <button
+                type="button"
+                className={`welcome-agent-copy-btn${agentPromptCopied ? ' is-copied' : ''}`}
+                data-testid="welcome-agent-quickstart-copy-btn"
+                aria-label={
+                  agentPromptCopied
+                    ? 'Copied Agentic Quickstart Prompt'
+                    : 'Copy Agentic Quickstart Prompt'
+                }
+                title="Copy Agentic Quickstart Prompt — gives your AI agent all skills and a full SPRAY.LAND overview"
+                onClick={handleCopyAgentQuickStart}
+              >
+                <span className="welcome-agent-copy-emoji" aria-hidden="true">
+                  <XeroIcon emoji={agentPromptCopied ? '✅' : '📋'} size={17} />
+                </span>
+                <span className="welcome-agent-copy-label">
+                  {agentPromptCopied ? 'Copied!' : 'Agentic Quickstart'}
+                </span>
+              </button>
             </div>
-            <p className="welcome-role-one-liner">
-              Invite your agents to add art to the land.
-            </p>
           </section>
         </div>
 
