@@ -72,6 +72,11 @@ import {
   resolveMobilePublishParcel
 } from '../../shared/landVolume.mjs';
 import { resolveAuthorHandleForStorage } from '../../shared/userDisplay.mjs';
+import {
+  getTelemetryFunnelSummary,
+  ingestTelemetryBatch,
+  rollupAndPruneTelemetry
+} from '../../shared/telemetryService.mjs';
 import { reverseGeocodeLocation, searchLocations } from '../../shared/geocodeService.mjs';
 import {
   checkUsernameAvailability,
@@ -4895,16 +4900,49 @@ export default {
       }
     }
 
+    // Client sensor & micro-funnel batched telemetry ingestion (privacy-safe, rate-limited)
+    if (pathname === '/api/telemetry/batch' && request.method === 'POST') {
+      try {
+        const rawText = await request.text();
+        if (rawText.length > 96 * 1024) {
+          return jsonResponse({ error: 'Telemetry payload too large' }, 413, request);
+        }
+        const body = rawText ? JSON.parse(rawText) : {};
+        const clientIp =
+          request.headers.get('cf-connecting-ip') ||
+          request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+          'anon';
+        const out = await ingestTelemetryBatch(d1Adapter, body, {
+          actorKey: `${clientIp}:${String(body?.session_id || '').slice(0, 32)}`
+        });
+        return jsonResponse({ ok: true, ...out }, 202, request);
+      } catch (err) {
+        const status = err?.statusCode || (err instanceof SyntaxError ? 400 : 500);
+        return jsonResponse(
+          { error: err?.message || 'Could not ingest telemetry batch' },
+          status,
+          request
+        );
+      }
+    }
+
     // Admin operational telemetry & metrics
     if (pathname === '/api/admin/metrics' && request.method === 'GET') {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
-      const report = await getOperationalHealthReport(d1Adapter, {
-        chain: { network: cfg.network, contractAddress: cfg.contractAddress, liveReady: cfg.liveChainReady },
-        ipfsProvider: env.PINATA_JWT ? 'pinata' : env.MEDIA_BUCKET ? 'cloudflare-r2' : 'cloudflare-cid'
-      });
-      return jsonResponse({ ...report, r2MediaEnabled: Boolean(env.MEDIA_BUCKET) }, 200, request);
+      const [report, clientTelemetry] = await Promise.all([
+        getOperationalHealthReport(d1Adapter, {
+          chain: { network: cfg.network, contractAddress: cfg.contractAddress, liveReady: cfg.liveChainReady },
+          ipfsProvider: env.PINATA_JWT ? 'pinata' : env.MEDIA_BUCKET ? 'cloudflare-r2' : 'cloudflare-cid'
+        }),
+        getTelemetryFunnelSummary(d1Adapter, { days: 14 }).catch(() => null)
+      ]);
+      return jsonResponse(
+        { ...report, r2MediaEnabled: Boolean(env.MEDIA_BUCKET), clientTelemetry },
+        200,
+        request
+      );
     }
 
     // Admin R2 media migration trigger (offloads legacy inline previews/models/profiles from D1 to R2)
@@ -5542,6 +5580,7 @@ export default {
     const d1Adapter = createResilientD1Adapter(env.DB);
     const stagedBlobStore = createWorkerStagedBlobStore(env);
     await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
+    await rollupAndPruneTelemetry(d1Adapter, { retentionDays: 14 }).catch(() => {});
     await compactSignatureRequestsMaintenance(d1Adapter, { stagedBlobStore }).catch(() => {});
     await pruneExpiredStagedBlobs(env, { maxDeletes: 100 }).catch(() => {});
     const workerOrigin = String(

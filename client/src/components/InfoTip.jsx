@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { trackTelemetryEvent } from '../utils/clientTelemetry.js';
 import {
   computeClampedPopoverLayout,
   computeInlineContainmentGuard,
@@ -185,6 +186,9 @@ export default function InfoTip({
     const next = !open;
     if (next) {
       closeAllInfoTips(tipId);
+      trackTelemetryEvent('hud_help_friction', {
+        tip_title: String(title || 'Details').slice(0, 80)
+      });
     }
     setOpen(next);
   };

@@ -102,6 +102,8 @@ import StudioDockDrawer from './studio/StudioDockDrawer.jsx';
 import StudioHudTopBar from './studio/StudioHudTopBar.jsx';
 import ToolCarouselBar from './studio/ToolCarouselBar.jsx';
 import { evaluateMobileArToolAccess } from '../utils/arSensorPermissions.js';
+import { trackTelemetryEvent } from '../utils/clientTelemetry.js';
+import { isPhoneUserAgent } from '../utils/device.js';
 import { loadCustomModelObject } from '../utils/customModelLoader.js';
 import { capturePublishReturnView } from '../utils/publishReturnView.js';
 import { disposeObject3D } from './VoxelEngine3D.js';
@@ -121,6 +123,7 @@ export default function MobileStudio({
   onLogout,
   onboardingAction = null,
   activateSensorsBridgeRef = null,
+  onFallbackToDesktopExplorer = null,
   isWelcomeOpen = false
 }) {
   const initialDraftRef = useRef(undefined);
@@ -748,6 +751,49 @@ export default function MobileStudio({
       title
     ]
   );
+
+  const prevPaintingForTelemetryRef = useRef(false);
+  const strokeStartVoxelsRef = useRef(0);
+  const autoDesktopFallbackFiredRef = useRef(false);
+
+  useEffect(() => {
+    const isNowPainting = Boolean(brush.painting);
+    const wasPainting = prevPaintingForTelemetryRef.current;
+    prevPaintingForTelemetryRef.current = isNowPainting;
+    if (isNowPainting && !wasPainting) {
+      strokeStartVoxelsRef.current = brush.voxelsRef.current?.length || 0;
+    } else if (!isNowPainting && wasPainting) {
+      const endCount = brush.voxelsRef.current?.length || 0;
+      const delta = Math.max(0, endCount - strokeStartVoxelsRef.current);
+      if (delta > 0) {
+        const maxVoxels = Number(config?.policy?.maxVoxels || 4096);
+        const remainingPct = Math.max(
+          0,
+          Math.round(((maxVoxels - endCount) / Math.max(1, maxVoxels)) * 1000) / 10
+        );
+        trackTelemetryEvent('stroke_completed', {
+          points_used: delta,
+          total_voxels: endCount,
+          budget_remaining_pct: remainingPct,
+          tool: String(brush.tool || 'brush')
+        });
+      }
+    }
+  }, [brush.painting, brush.tool, brush.voxelsRef, config?.policy?.maxVoxels]);
+
+  useEffect(() => {
+    if (autoDesktopFallbackFiredRef.current || !onFallbackToDesktopExplorer || pol.cameraReady) {
+      return;
+    }
+    const bannerText = String(pol.sensorBanner || '');
+    if (
+      /no (rear )?camera|camera not found|open on a phone/i.test(bannerText) &&
+      !isPhoneUserAgent()
+    ) {
+      autoDesktopFallbackFiredRef.current = true;
+      onFallbackToDesktopExplorer();
+    }
+  }, [onFallbackToDesktopExplorer, pol.cameraReady, pol.sensorBanner]);
 
   useEffect(() => {
     if (!cameraFirstToolsSeen && (brush.voxels.length > 0 || Boolean(placedCatalogItem))) {
@@ -1676,6 +1722,11 @@ export default function MobileStudio({
       setPublishError('');
       setPublishFitIssue(null);
       setMintReceipt(null);
+      trackTelemetryEvent('land_mint_funnel', {
+        step_num: 'publish_opened',
+        voxel_count: brush.voxelsRef.current?.length || 0,
+        has_placed_model: Boolean(placedCatalogItemRef.current)
+      });
       if (nearbyGroupRef.current) {
         nearbyGroupRef.current.visible = false;
       }
@@ -1771,6 +1822,11 @@ export default function MobileStudio({
       drafts.markDraftPublished(drafts.activeDraftIdRef.current);
       setPublishFitIssue(null);
       setMintReceipt(resultPayload);
+      trackTelemetryEvent('land_mint_funnel', {
+        step_num: 'mint_confirmed',
+        parcel_id: String(resultPayload?.sculpture?.parcelId || resultPayload?.parcelId || '').slice(0, 40),
+        voxel_count: Number(resultPayload?.sculpture?.voxelCount || brush.voxelsRef.current?.length || 0)
+      });
       brush.setVoxels([]);
       clearPlacedCatalogItem();
       pol.resetSpatialDrawOrigin();
@@ -3115,6 +3171,7 @@ export default function MobileStudio({
           onRetryCameraAccess={pol.retryCameraAccess}
           onRetryLocation={() => pol.refreshLocationNow({ notifyNearby: true, force: true })}
           onCameraRefreshNeeded={pol.refreshCamera}
+          onFallbackToDesktopExplorer={onFallbackToDesktopExplorer}
           sensorBanner={pol.sensorBanner}
           onDismissSensorBanner={() => pol.setSensorBanner('')}
           arTargetedSculpture={ar.arTargetedSculpture}
