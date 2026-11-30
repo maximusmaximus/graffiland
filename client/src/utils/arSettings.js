@@ -4,9 +4,9 @@ export const AR_SETTINGS_STORAGE_KEY = 'sprayland_ar_settings_v1';
 export const AR_SETTINGS_CHANGED_EVENT = 'sprayland:ar-settings-changed';
 
 export const DEFAULT_AR_SETTINGS = Object.freeze({
-  /** Use 6-DoF ARCore / WebXR tracking for tighter calibration & world lock when supported. */
+  /** Use 6-DoF ARCore / WebXR tracking for tighter world lock when supported. */
   useWebXr6Dof: true,
-  /** Show the 6-DoF ARCore startup prompt by default before standard calibration on page load. */
+  /** Show the Fullscreen Enhanced AR (6-DoF) prompt right after standard calibration completes. */
   autoPreCalibrationPrompt: true
 });
 
@@ -62,10 +62,14 @@ export function resetArSettings() {
 }
 
 /**
- * Determines whether the pre-calibration 6-DoF ARCore message should appear
- * by default BEFORE standard sweep calibration when the user lands on the page.
+ * Determines whether the Fullscreen Enhanced AR (6-DoF ARCore / WebXR) upgrade prompt
+ * should appear AFTER standard calibration completes on supported devices.
+ *
+ * Calibrating FIRST on the standard live `<video>` camera guarantees full brightness/low-light
+ * detection, ORB landmark capture, and smooth sector tracking before transferring the hardware
+ * camera to WebXR fullscreen passthrough.
  */
-export function shouldShowWebXrPreCalibrationPrompt({
+export function shouldShowWebXrFullscreenPrompt({
   webxrSupported = false,
   webxrActive = false,
   arSettings = DEFAULT_AR_SETTINGS,
@@ -78,10 +82,12 @@ export function shouldShowWebXrPreCalibrationPrompt({
   if (!cfg.useWebXr6Dof || !cfg.autoPreCalibrationPrompt) return false;
   if (webxrActive) return false;
   if (dismissed) return false;
-  if (calibrationReady) return false;
+  if (!calibrationReady) return false;
   if (isWelcomeOpen) return false;
   return true;
 }
+
+export const shouldShowWebXrPreCalibrationPrompt = shouldShowWebXrFullscreenPrompt;
 
 /**
  * React hook subscribed to AR tracking & calibration settings across all modals and views.

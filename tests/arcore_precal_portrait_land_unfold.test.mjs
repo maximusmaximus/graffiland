@@ -377,11 +377,12 @@ describe('Align AR Removal, Land Management Ordered Unfold, Portrait-Only Lock &
     assert.match(viewportSrc, /tryLockPortraitOrientation\(\)/);
   });
 
-  test('4. Default 6-DoF ARCore pre-calibration prompt runs BEFORE standard calibration when supported, and Settings toggle controls it', async () => {
+  test('4. Calibrate-First then Fullscreen 6-DoF ARCore prompt activates AFTER calibration completes, and Settings toggle controls it', async () => {
     const {
       resetArSettings,
       saveArSettings,
       loadArSettings,
+      shouldShowWebXrFullscreenPrompt,
       shouldShowWebXrPreCalibrationPrompt
     } = await loadJsxModule('client/src/utils/arSettings.js');
     const { default: SceneCoverageWidget } = await loadJsxModule(
@@ -400,59 +401,75 @@ describe('Align AR Removal, Land Management Ordered Unfold, Portrait-Only Lock &
     assert.equal(
       defaults.autoPreCalibrationPrompt,
       true,
-      'Pre-calibration 6-DoF prompt setting must default to ON'
+      'Fullscreen 6-DoF prompt setting must default to ON'
     );
+    assert.equal(shouldShowWebXrPreCalibrationPrompt, shouldShowWebXrFullscreenPrompt);
 
-    // Prompt activates by default BEFORE calibration when device supports 6-DoF ARCore
+    // Must NOT hijack calibration BEFORE calibration finishes (calibrate FIRST!)
     assert.equal(
-      shouldShowWebXrPreCalibrationPrompt({
+      shouldShowWebXrFullscreenPrompt({
         webxrSupported: true,
         webxrActive: false,
         arSettings: defaults,
         dismissed: false,
         calibrationReady: false
       }),
+      false
+    );
+    // Activates cleanly RIGHT AFTER standard calibration completes on WebXR-capable devices
+    assert.equal(
+      shouldShowWebXrFullscreenPrompt({
+        webxrSupported: true,
+        webxrActive: false,
+        arSettings: defaults,
+        dismissed: false,
+        calibrationReady: true
+      }),
       true
     );
     // Does not show on unsupported devices or once active or when turned OFF in settings
     assert.equal(
-      shouldShowWebXrPreCalibrationPrompt({
+      shouldShowWebXrFullscreenPrompt({
         webxrSupported: false,
         webxrActive: false,
-        arSettings: defaults
+        arSettings: defaults,
+        calibrationReady: true
       }),
       false
     );
     assert.equal(
-      shouldShowWebXrPreCalibrationPrompt({
+      shouldShowWebXrFullscreenPrompt({
         webxrSupported: true,
         webxrActive: true,
-        arSettings: defaults
+        arSettings: defaults,
+        calibrationReady: true
       }),
       false
     );
     assert.equal(
-      shouldShowWebXrPreCalibrationPrompt({
+      shouldShowWebXrFullscreenPrompt({
         webxrSupported: true,
         webxrActive: false,
-        arSettings: { useWebXr6Dof: false, autoPreCalibrationPrompt: true }
+        arSettings: { useWebXr6Dof: false, autoPreCalibrationPrompt: true },
+        calibrationReady: true
       }),
       false
     );
 
-    // SceneCoverageWidget shows 6-DoF ARCore Ready prompt FIRST before standard sweep grid
+    // SceneCoverageWidget shows Fullscreen Enhanced AR prompt AFTER calibration completes
     let startedXr = 0;
     let skippedXr = 0;
     const calView = RTL.render(
       React.createElement(SceneCoverageWidget, {
-        sceneScan: { scannedCount: 0, targetCount: 7, coveragePct: 0, optimal: false },
-        orbStatus: { keyframes: 0, engine: 'Gyro+ORB' },
-        scanBoxCollapsed: false,
+        sceneScan: { scannedCount: 7, targetCount: 7, coveragePct: 100, optimal: true },
+        orbStatus: { keyframes: 2, engine: 'Gyro+ORB' },
+        scanBoxCollapsed: true,
         onToggleCollapse: () => {},
         dockOpen: false,
         mode: 'draw',
-        calibrationState: 'calibrating',
+        calibrationState: 'calibrated',
         showWebXrPreCalPrompt: true,
+        webxrSupported: true,
         webxrActive: false,
         onStartWebXrPreCal: () => {
           startedXr += 1;
@@ -465,19 +482,19 @@ describe('Align AR Removal, Land Management Ordered Unfold, Portrait-Only Lock &
     assert.ok(calView.getByTestId('webxr-precalibration-prompt'));
     assert.equal(
       calView.getByTestId('scene-coverage-widget').getAttribute('data-calibration-phase'),
-      'webxr-precalibration'
+      'webxr-fullscreen-upgrade'
     );
     RTL.fireEvent.click(calView.getByTestId('webxr-precalibration-start-btn'));
     RTL.fireEvent.click(calView.getByTestId('webxr-precalibration-skip-btn'));
     assert.equal(startedXr, 1);
     assert.equal(skippedXr, 1);
 
-    // Once 6-DoF ARCore is active, standard calibration proceeds cleanly without main-view jargon,
-    // and tapping the "i" technical info button reveals the ✓ 6-DoF telemetry chip!
+    // If calibration runs while 6-DoF ARCore is active, standard calibration proceeds cleanly without
+    // "Allow camera access" errors or main-view jargon, and tapping "i" reveals the ✓ 6-DoF chip!
     calView.rerender(
       React.createElement(SceneCoverageWidget, {
         sceneScan: { scannedCount: 2, targetCount: 4, coveragePct: 50, optimal: false },
-        orbStatus: { keyframes: 1, engine: 'WebXR+ORB' },
+        orbStatus: { keyframes: 0, engine: 'WebXR+ORB' },
         scanBoxCollapsed: false,
         onToggleCollapse: () => {},
         dockOpen: false,

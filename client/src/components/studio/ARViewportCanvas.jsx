@@ -1115,10 +1115,17 @@ function ARViewportCanvasInner({
         }
 
         const orbIntervalMs = calibrationReadyRef.current ? 1100 : 520;
+        const hasVideoPixelsForOrb = Boolean(
+          !activeXrSession &&
+            videoRef.current &&
+            videoRef.current.readyState >= 2 &&
+            videoRef.current.videoWidth > 0 &&
+            !videoRef.current.paused
+        );
         if (
           now - lastOrbExtractPush > orbIntervalMs &&
           !orbExtractBusy &&
-          hasLiveCameraFrame &&
+          hasVideoPixelsForOrb &&
           orbKeyframesRef.current.size < 3
         ) {
           // Use scan-relative yaw so left/center/right ORB anchors capture facing ANY compass direction!

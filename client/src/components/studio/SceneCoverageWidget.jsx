@@ -30,6 +30,7 @@ export default function SceneCoverageWidget({
   sensorStatus = null,
   voxelCount = 0,
   showWebXrPreCalPrompt = false,
+  webxrSupported = false,
   webxrActive = false,
   webxrStarting = false,
   onStartWebXrPreCal = null,
@@ -50,10 +51,12 @@ export default function SceneCoverageWidget({
     return null;
   }
   const isRelocalizing = resolvedState === 'relocalizing';
-  const isWebXrPreCal = Boolean(
-    showWebXrPreCalPrompt && !needsRestart && !isCalibrated && !webxrActive
+  const isWebXrFullscreenUpgrade = Boolean(
+    showWebXrPreCalPrompt && !needsRestart && isCalibrated && !webxrActive
   );
-  const isCenteredOverlay = isWebXrPreCal || resolvedState === 'calibrating' || resolvedState === 'lost';
+  const isCenteredOverlay =
+    isWebXrFullscreenUpgrade || resolvedState === 'calibrating' || resolvedState === 'lost';
+  const effectiveCameraReady = Boolean(cameraReady || webxrActive);
 
   const progressPct = Number.isFinite(calibrationReadiness?.progressPct)
     ? calibrationReadiness.progressPct
@@ -111,9 +114,9 @@ export default function SceneCoverageWidget({
               </span>
             )}
             <span
-              className={`cal-chip ${cameraReady && !calibrationReadiness?.lensOccluded ? 'ok' : 'warn'}`}
+              className={`cal-chip ${effectiveCameraReady && !calibrationReadiness?.lensOccluded ? 'ok' : 'warn'}`}
             >
-              {cameraReady ? '✓' : '·'} Cam
+              {effectiveCameraReady ? '✓' : '·'} Cam
             </span>
             <span className={`cal-chip ${checks?.motion !== false && !needsGyroTap ? 'ok' : 'warn'}`}>
               {checks?.motion !== false && !needsGyroTap ? '✓' : '·'} Motion
@@ -203,33 +206,34 @@ export default function SceneCoverageWidget({
     );
   }
 
-  // Default pre-calibration prompt shown FIRST on ARCore-capable devices
-  // before standard sweep calibration (configurable on/off in Profile ⚙️ Settings).
-  if (isWebXrPreCal) {
+  // Post-calibration Fullscreen Enhanced AR prompt shown AFTER standard calibration locks
+  // on ARCore-capable devices (configurable on/off in Profile ⚙️ Settings).
+  if (isWebXrFullscreenUpgrade) {
     return (
       <div
-        className={`scene-scan-box hud-interactive is-centered is-webxr-precal scanning ${
+        className={`scene-scan-box hud-interactive is-centered is-webxr-precal optimal ${
           dockOpen || mode === 'transform' ? 'hide-on-dock-mobile' : ''
         }`}
         data-testid="scene-coverage-widget"
         data-placement="center"
-        data-calibration-state="webxr-precalibration"
-        data-calibration-phase="webxr-precalibration"
+        data-calibration-state="calibrated"
+        data-calibration-phase="webxr-fullscreen-upgrade"
         data-needs-restart="false"
         role="dialog"
-        aria-label="Enable Enhanced AR for setup"
+        aria-label="Enter Fullscreen Enhanced AR"
       >
         <div className="scene-scan-header" data-testid="webxr-precalibration-prompt">
           <div className="scene-scan-title">
             <XeroIcon emoji="✨" size={15} />
-            <span className="calibration-card-heading">Enhanced AR Ready</span>
+            <span className="calibration-card-heading">Calibrated — Fullscreen AR</span>
+            <span className="scene-scan-tag">READY</span>
           </div>
           <div className="scene-scan-header-actions">{renderTechnicalInfoTip({ preCal: true })}</div>
         </div>
         <div className="webxr-precal-body">
           <p className="webxr-precal-copy">
-            Your phone supports smoother, steadier AR tracking. Turn it on before looking around
-            your space.
+            Your space is lined up! Switch to Fullscreen Enhanced AR for steadier 6-DoF world lock,
+            or stay in standard view.
           </p>
           <div className="webxr-precal-actions">
             <button
@@ -240,7 +244,7 @@ export default function SceneCoverageWidget({
               onClick={() => onStartWebXrPreCal?.()}
             >
               <XeroIcon emoji="✨" size={14} />{' '}
-              {webxrStarting ? 'Starting Enhanced AR…' : 'Turn On Enhanced AR'}
+              {webxrStarting ? 'Entering Fullscreen AR…' : 'Enter Fullscreen AR'}
             </button>
             <button
               type="button"
@@ -249,7 +253,7 @@ export default function SceneCoverageWidget({
               disabled={webxrStarting}
               onClick={() => onSkipWebXrPreCal?.()}
             >
-              Use Standard Scan
+              Stay in Standard View
             </button>
           </div>
           <div className="calibration-gate-note">
@@ -276,11 +280,15 @@ export default function SceneCoverageWidget({
     ? activeLoss?.title || 'Line Up Your Space'
     : calibrationReadiness?.headline || 'Look Around to Set Up';
 
-  const activeHint = needsRestart
+  const rawHint = needsRestart
     ? activeLoss?.summary || 'Move your phone slowly around you to line things back up.'
     : calibrationReadiness?.subHint ||
       sceneScan?.hint ||
       'Move your phone slowly around you to reveal the logo';
+  const activeHint =
+    !needsRestart && effectiveCameraReady && /allow camera access/i.test(String(rawHint || ''))
+      ? 'Move your phone slowly around you to reveal the logo'
+      : rawHint;
 
   return (
     <div
@@ -362,7 +370,7 @@ export default function SceneCoverageWidget({
             </div>
           )}
           <div className="calibration-action-row">
-            {!cameraReady && onRetryCameraAccess && (
+            {!effectiveCameraReady && onRetryCameraAccess && (
               <button
                 type="button"
                 className="btn btn-primary calibration-inline-cta"
@@ -372,7 +380,7 @@ export default function SceneCoverageWidget({
                 <XeroIcon emoji="📷" size={13} /> Resume Camera
               </button>
             )}
-            {!cameraReady && onExploreLands && (
+            {!effectiveCameraReady && onExploreLands && (
               <button
                 type="button"
                 className="btn calibration-inline-cta"
@@ -409,14 +417,14 @@ export default function SceneCoverageWidget({
       ) : (
         <>
           {isCenteredOverlay &&
-            (!cameraReady || needsGyroTap || motionPermission === 'denied') && (
+            (!effectiveCameraReady || needsGyroTap || motionPermission === 'denied') && (
               <div
                 className="calibration-signal-chips"
                 data-testid="calibration-sensor-status-row"
                 style={{ justifyContent: 'center' }}
               >
-                <span className={`cal-chip ${cameraReady ? 'ok' : 'warn'}`}>
-                  {cameraReady ? '✓' : '·'} Cam
+                <span className={`cal-chip ${effectiveCameraReady ? 'ok' : 'warn'}`}>
+                  {effectiveCameraReady ? '✓' : '·'} Cam
                 </span>
                 <span
                   className={`cal-chip ${
@@ -439,7 +447,7 @@ export default function SceneCoverageWidget({
                 </span>
               </div>
             )}
-          {isCenteredOverlay && !cameraReady && (onActivateSensors || onRetryCameraAccess || onExploreLands) && (
+          {isCenteredOverlay && !effectiveCameraReady && (onActivateSensors || onRetryCameraAccess || onExploreLands) && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
               {(onActivateSensors || onRetryCameraAccess) && (
                 <button
@@ -465,7 +473,7 @@ export default function SceneCoverageWidget({
             </div>
           )}
           {isCenteredOverlay &&
-            cameraReady &&
+            effectiveCameraReady &&
             (needsGyroTap || motionPermission === 'denied') &&
             (onEnableIosGyro || onActivateSensors) && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
@@ -556,7 +564,7 @@ export default function SceneCoverageWidget({
             </button>
           )}
 
-          {isCenteredOverlay && cameraReady && onExploreLands && (
+          {isCenteredOverlay && effectiveCameraReady && onExploreLands && (
             <button
               type="button"
               className="btn btn-xs calibration-skip-map-btn"
@@ -564,6 +572,20 @@ export default function SceneCoverageWidget({
               onClick={() => onExploreLands()}
             >
               <XeroIcon emoji="🗺️" size={12} /> Skip to 3D Map
+            </button>
+          )}
+
+          {!isCenteredOverlay && isCalibrated && webxrSupported && !webxrActive && onStartWebXrPreCal && (
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              data-testid="calibration-popover-fullscreen-ar-btn"
+              disabled={webxrStarting}
+              style={{ width: '100%', padding: '5px 8px', fontSize: 11, marginTop: 6 }}
+              onClick={() => onStartWebXrPreCal()}
+            >
+              <XeroIcon emoji="✨" size={11} />{' '}
+              {webxrStarting ? 'Entering Fullscreen AR…' : 'Enter Fullscreen AR (6-DoF)'}
             </button>
           )}
 

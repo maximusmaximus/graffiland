@@ -978,17 +978,18 @@ export function useProofOfLocation({
             polRef.current.sampleLightHealth(videoEl);
           }
 
+          const xrLive = Boolean(webxrActiveRef.current);
           const hasSessionOrb = orbKeyframesRef.current.size > 0;
           const healthResult = stepCalibrationHealthMonitor(calibrationHealthRef.current, {
             nowMs,
             isVisible: true,
-            cameraReady: cameraReadyRef.current && videoLive,
-            cameraRecovering: Boolean(inFlightCameraRef.current),
-            sceneContrast: polRef.current.sceneContrast,
-            horizonLuminance: polRef.current.horizonLuminance,
+            cameraReady: xrLive ? true : Boolean(cameraReadyRef.current && videoLive),
+            cameraRecovering: Boolean(inFlightCameraRef.current || webxrStartingRef.current),
+            sceneContrast: xrLive && !videoLive ? 12 : polRef.current.sceneContrast,
+            horizonLuminance: xrLive && !videoLive ? 120 : polRef.current.horizonLuminance,
             hasOrientationHardware: hasOrientationHardwareRef.current,
             lastOrientationEventTs: lastOrientationEventTsRef.current,
-            webxrActive: webxrActiveRef.current,
+            webxrActive: xrLive,
             magneticInterference: Boolean(orientationFusionRef.current?.magneticInterference),
             anchorLocation: calibratedAnchorLocRef.current,
             currentLocation: locationRef.current,
@@ -1106,23 +1107,28 @@ export function useProofOfLocation({
             polRef.current.sampleLightHealth(vEl);
           }
         }
+        const xrLive = Boolean(webxrActiveRef.current);
         const liveReadiness = calibrationReadinessRef.current;
         const covNow = polRef.current.getSceneCoverage();
+        const effectiveFramesNow = xrLive
+          ? Math.max(4, polRef.current.cameraFrames || 0, polRef.current.webxrFrames || 0)
+          : polRef.current.cameraFrames || 0;
         const directLight = isCameraSceneTooDark({
-          cameraReady: cameraReadyRef.current,
-          cameraFrames: polRef.current.cameraFrames || 0,
+          cameraReady: Boolean(cameraReadyRef.current || xrLive),
+          cameraFrames: effectiveFramesNow,
           meanLuminance: polRef.current.meanLuminance,
           horizonLuminance: polRef.current.horizonLuminance,
-          sceneContrast: polRef.current.sceneContrast
+          sceneContrast: polRef.current.sceneContrast,
+          webxrActive: xrLive
         });
         const progRes = stepCalibrationProgressMonitor(calibrationProgressMonitorRef.current, {
           nowMs,
           isCalibrating: true,
           isPaused: calPaused,
-          cameraReady: cameraReadyRef.current,
-          cameraFrames: polRef.current.cameraFrames || 0,
-          cameraTooDark: Boolean(directLight.tooDark),
-          lensOccluded: Boolean(directLight.lensOccluded),
+          cameraReady: Boolean(cameraReadyRef.current || xrLive),
+          cameraFrames: effectiveFramesNow,
+          cameraTooDark: xrLive ? false : Boolean(directLight.tooDark),
+          lensOccluded: xrLive ? false : Boolean(directLight.lensOccluded),
           blockingStep: liveReadiness?.blockingStep || 'camera',
           progressPct: liveReadiness?.progressPct ?? covNow?.coveragePct ?? 0,
           scannedCount: covNow?.scannedCount || 0,
@@ -1195,6 +1201,14 @@ export function useProofOfLocation({
       ) {
         const snap = polRef.current.sampleCameraFrame(videoRef.current);
         if (snap) {
+          // Self-heal cameraReady whenever live decoded video frames are actively arriving
+          // (prevents false "Camera Needed" state after fullscreen / viewport transitions)
+          if (!cameraReadyRef.current) {
+            cameraReadyRef.current = true;
+            setCameraReady(true);
+            setCameraRecovering(false);
+            setCameraPermission('granted');
+          }
           if (checkPendingReturn) {
             const checkpoint = leaveCheckpointRef.current;
             pendingReturnCheckRef.current = false;
@@ -2099,6 +2113,10 @@ export function useProofOfLocation({
         cameraReadyRef.current = true;
         setCameraReady(true);
         setCameraRecovering(false);
+        setCameraPermission('granted');
+        setSensorBanner((prev) => (prev && /camera/i.test(prev) ? '' : prev));
+        calibrationHealthRef.current.cameraDownSinceMs = 0;
+        calibrationHealthRef.current.occludedSinceMs = 0;
         // Ensure no lingering getUserMedia camera track fights Android Camera2 ARCore passthrough
         tearingDownCameraRef.current = true;
         detachTrackListeners();
@@ -2241,8 +2259,10 @@ export function useProofOfLocation({
   const calibrationReadiness = useMemo(
     () =>
       evaluateCalibrationReadiness({
-        cameraReady,
-        cameraFrames: Math.max(polStats.frames, polRef.current.cameraFrames || 0),
+        cameraReady: Boolean(cameraReady || webxrActive),
+        cameraFrames: webxrActive
+          ? Math.max(4, polStats.frames, polRef.current.cameraFrames || 0, polRef.current.webxrFrames || 0)
+          : Math.max(polStats.frames, polRef.current.cameraFrames || 0),
         sceneContrast: polRef.current.sceneContrast || 0,
         horizonLuminance: polRef.current.horizonLuminance ?? 128,
         meanLuminance: polRef.current.meanLuminance ?? null,
