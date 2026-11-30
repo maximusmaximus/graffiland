@@ -27,6 +27,7 @@ import {
 } from '../utils/landMapHelpers.js';
 import { prepareProfileImageFile } from '../utils/profileImageHelper.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
+import { isTelemetryOptedOut, setTelemetryOptedOut } from '../utils/clientTelemetry.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
   clearLastViewedItems,
@@ -113,6 +114,24 @@ export default function ProfileModal({
   });
   const [saving, setSaving] = useState(false);
   const [privacyBusy, setPrivacyBusy] = useState(false);
+  const [telemetryEnabled, setTelemetryEnabled] = useState(() => !isTelemetryOptedOut());
+
+  useEffect(() => {
+    const syncPref = () => setTelemetryEnabled(!isTelemetryOptedOut());
+    window.addEventListener('sprayland-telemetry-pref', syncPref);
+    return () => window.removeEventListener('sprayland-telemetry-pref', syncPref);
+  }, []);
+
+  const handleToggleTelemetry = () => {
+    const nextEnabled = !telemetryEnabled;
+    setTelemetryOptedOut(!nextEnabled);
+    setTelemetryEnabled(nextEnabled);
+    notifySettingsSaved(
+      nextEnabled
+        ? 'Diagnostic telemetry ON — anonymous sensor metrics help improve AR accuracy.'
+        : 'Diagnostic telemetry OFF — no diagnostic events will be sent from this browser.'
+    );
+  };
   const [saveError, setSaveError] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
@@ -1102,6 +1121,38 @@ export default function ProfileModal({
                       onEnableWebxr={onEnableWebxr}
                       onDisableWebxr={onDisableWebxr}
                     />
+
+                    <div
+                      className="unit-setting-card profile-telemetry-setting-card"
+                      data-testid="profile-telemetry-setting"
+                      data-telemetry-enabled={telemetryEnabled ? 'true' : 'false'}
+                    >
+                      <div className="ar-settings-toggle-row" style={{ borderTop: 'none', paddingTop: 0 }}>
+                        <div className="ar-settings-toggle-copy">
+                          <strong>
+                            <XeroIcon emoji="📊" size={13} /> Diagnostic Telemetry
+                          </strong>
+                          <span>
+                            {telemetryEnabled
+                              ? 'Anonymous sensor & calibration metrics (coarse 6-char geohash, zero video frames) help improve AR lock accuracy.'
+                              : 'Opted out — no diagnostic or funnel events are sent from this browser.'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={telemetryEnabled}
+                          aria-label="Toggle Diagnostic Telemetry"
+                          data-testid="setting-toggle-telemetry"
+                          className={`btn btn-xs ar-setting-switch-btn ${
+                            telemetryEnabled ? 'btn-primary is-on' : ''
+                          }`}
+                          onClick={handleToggleTelemetry}
+                        >
+                          {telemetryEnabled ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+                    </div>
 
                     <div className="profile-settings-agent-note" data-testid="profile-agent-sync-note">
                       <XeroIcon emoji="🤖" size={13} />

@@ -38,6 +38,10 @@ import {
 } from '../utils/arSensorFusion.js';
 import { ArSpatialDrawTracker } from '../utils/arSpatialDrawTracker.js';
 import { isWebXrArSupported } from '../utils/webxrArSession.js';
+import {
+  registerCalibrationAbandonmentProvider,
+  trackTelemetryEvent
+} from '../utils/clientTelemetry.js';
 import { ProofOfLocationTracker } from '../components/ProofOfLocation.js';
 import { computeSolarLightVector } from '../components/VoxelEngine3D.js';
 
@@ -227,9 +231,73 @@ export function useProofOfLocation({
     mappingRestartPromptRef.current = mappingRestartPrompt;
   }, [mappingRestartPrompt]);
 
+  const prevTelemetryCalStateRef = useRef('init');
+  const everCalibratedTelemetryRef = useRef(false);
+  const calTelemetryStartRef = useRef(Date.now());
+
   useEffect(() => {
     calibrationStateRef.current = calibrationState;
+    const prevState = prevTelemetryCalStateRef.current;
+    if (prevState !== calibrationState) {
+      prevTelemetryCalStateRef.current = calibrationState;
+      const nowMs = Date.now();
+      if (calibrationState === 'calibrating') {
+        calTelemetryStartRef.current = nowMs;
+      }
+      if (calibrationState === 'calibrated') {
+        everCalibratedTelemetryRef.current = true;
+      }
+      const elapsedMs = Math.max(0, nowMs - (calTelemetryStartRef.current || nowMs));
+      const readiness = calibrationReadinessRef.current;
+      trackTelemetryEvent('calibration_stage_change', {
+        from_state: prevState,
+        to_state: calibrationState,
+        elapsed_ms: elapsedMs,
+        orb_keyframes: orbKeyframesRef.current?.size || 0,
+        avg_luminance: Math.round(
+          Number(polRef.current?.meanLuminance ?? polRef.current?.horizonLuminance ?? 0)
+        ),
+        gps_accuracy_m: Number.isFinite(Number(locationRef.current?.accuracy))
+          ? Math.round(Number(locationRef.current.accuracy) * 10) / 10
+          : -1,
+        webxr_active: Boolean(webxrActiveRef.current),
+        blocking_sensor: readiness?.blockingStep || ''
+      });
+    }
   }, [calibrationState]);
+
+  useEffect(() => {
+    return registerCalibrationAbandonmentProvider(() => {
+      if (everCalibratedTelemetryRef.current || calibrationStateRef.current === 'calibrated') {
+        return { abandoned: false };
+      }
+      const dismissed = calibrationDismissedReasonRef.current;
+      const camPerm = cameraPermissionRef.current;
+      const motPerm = motionPermissionRef.current;
+      const readiness = calibrationReadinessRef.current;
+      let blockingSensor = 'scan_incomplete';
+      if (dismissed === 'too_dark') blockingSensor = 'low_light';
+      else if (camPerm === 'denied') blockingSensor = 'camera_denied';
+      else if (motPerm === 'denied') blockingSensor = 'motion_denied';
+      else if (/no (rear )?camera|camera not found/i.test(String(sensorBanner || ''))) {
+        blockingSensor = 'no_rear_camera';
+      } else if (readiness?.blockingStep) {
+        blockingSensor = String(readiness.blockingStep);
+      }
+      return {
+        abandoned: true,
+        props: {
+          last_state: calibrationStateRef.current || 'calibrating',
+          total_wait_ms: Math.max(0, Date.now() - (calTelemetryStartRef.current || Date.now())),
+          blocking_sensor: blockingSensor,
+          orb_keyframes: orbKeyframesRef.current?.size || 0,
+          avg_luminance: Math.round(
+            Number(polRef.current?.meanLuminance ?? polRef.current?.horizonLuminance ?? 0)
+          )
+        }
+      };
+    });
+  }, [sensorBanner]);
 
   useEffect(() => {
     return () => {
@@ -1025,7 +1093,15 @@ export function useProofOfLocation({
                 ?.matchLiveFrame(videoEl, sessionPack)
                 .then((matchRes) => {
                   if (unmountedRef.current || calibrationStateRef.current !== 'relocalizing') return;
-                  if (isSessionOrbRelockMatch(matchRes)) {
+                  const relocMatched = isSessionOrbRelockMatch(matchRes);
+                  trackTelemetryEvent('relocalization_outcome', {
+                    locked_bool: relocMatched,
+                    orb_inliers: Number(matchRes?.inlierCount || 0),
+                    reproj_err_px: Number.isFinite(Number(matchRes?.reprojectionErrorPx))
+                      ? Math.round(Number(matchRes.reprojectionErrorPx) * 10) / 10
+                      : 999
+                  });
+                  if (relocMatched) {
                     if (
                       Number.isFinite(matchRes.poseCorrectionYawRad) &&
                       Math.abs(matchRes.poseCorrectionYawRad) <= 0.45

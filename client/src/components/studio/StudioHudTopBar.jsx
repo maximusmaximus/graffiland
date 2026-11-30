@@ -58,6 +58,7 @@ export default function StudioHudTopBar({
   onRetryCameraAccess,
   onRetryLocation = null,
   onCameraRefreshNeeded = null,
+  onFallbackToDesktopExplorer = null,
   sensorBanner,
   onDismissSensorBanner = null,
   arTargetedSculpture,
@@ -554,6 +555,18 @@ export default function StudioHudTopBar({
                   Retry Camera
                 </button>
               )}
+              {!cameraReady &&
+                onFallbackToDesktopExplorer &&
+                /no (rear )?camera|camera not found|open on a phone/i.test(String(sensorBanner || '')) && (
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    data-testid="camera-fallback-desktop-btn"
+                    onClick={onFallbackToDesktopExplorer}
+                  >
+                    <XeroIcon emoji="🗺️" size={12} /> 3D Explorer &amp; QR
+                  </button>
+                )}
               {sensorNeedsGpsRetry && (
                 <button
                   type="button"

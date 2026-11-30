@@ -14,7 +14,17 @@ import {
   TUTORIAL_SEEN_KEY,
   WELCOME_OVERLAY_SEEN_KEY
 } from './utils/clipboard.js';
-import { isMobileDevice } from './utils/device.js';
+import {
+  isMobileDevice,
+  probeCameraHardware,
+  shouldAutoFallbackToDesktopExplorer
+} from './utils/device.js';
+import {
+  detectClientTelemetryEnv,
+  installTelemetryLifecycleListeners,
+  trackTelemetryEvent
+} from './utils/clientTelemetry.js';
+import { notifySettingsSaved } from './utils/toastNotice.js';
 import { installDesktopMapPinchZoom } from './utils/desktopMapPinchZoom.js';
 import {
   createEngagementTimer,
@@ -46,7 +56,9 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isMobile, setIsMobile] = useState(() => isMobileDevice());
+  const [forcedDesktopExplorer, setForcedDesktopExplorer] = useState(false);
   const wasMobileRef = useRef(isMobile);
+  const effectiveMobile = isMobile && !forcedDesktopExplorer;
   const [isLandscapeLocked, setIsLandscapeLocked] = useState(() =>
     isMobileDevice() ? isMobileLandscapeOrientation() : false
   );
@@ -96,13 +108,48 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (isMobile) {
+    if (effectiveMobile) {
       return installMobileViewportLock();
     }
     return installDesktopMapPinchZoom();
-  }, [isMobile]);
+  }, [effectiveMobile]);
 
   useEffect(() => installWebMcpTools(), []);
+
+  // Install privacy-safe telemetry lifecycle listeners (beacon flush on pagehide/background)
+  // and probe camera hardware at boot to auto-route camera-less touch laptops to Desktop 3D Explorer.
+  useEffect(() => {
+    const cleanupLifecycle = installTelemetryLifecycleListeners();
+    let cancelled = false;
+    probeCameraHardware().then((hw) => {
+      if (cancelled) return;
+      const env = detectClientTelemetryEnv();
+      const autoFallback = shouldAutoFallbackToDesktopExplorer({
+        isMobile: isMobileDevice(),
+        videoInputCount: hw.videoInputCount,
+        hasLikelyRearCamera: hw.hasLikelyRearCamera
+      });
+      if (autoFallback) {
+        setForcedDesktopExplorer(true);
+        notifySettingsSaved('No rear camera detected — opened 3D World Explorer & QR Pair.');
+      }
+      const routedMode = autoFallback
+        ? 'desktop_fallback_no_rear_cam'
+        : isMobileDevice()
+          ? 'ar_canvas'
+          : 'desktop_explorer';
+      trackTelemetryEvent('session_hardware_cap', {
+        ...env,
+        has_rear_cam: hw.hasLikelyRearCamera === true,
+        video_input_count: hw.videoInputCount ?? -1,
+        routed_mode: routedMode
+      });
+    });
+    return () => {
+      cancelled = true;
+      cleanupLifecycle();
+    };
+  }, []);
 
   // When a logged-out visitor opens a direct link to a land or 3D model in a native browser,
   // let them immediately view & explore the 3D land/model first, then show onboarding after
@@ -211,16 +258,16 @@ export default function App() {
 
   const welcomeOverlay = welcomeOpen ? (
     <FirstVisitWelcomeOverlay
-      isMobile={isMobile}
+      isMobile={effectiveMobile}
       onExplore={dismissWelcome}
       onSkipToMap={(dontShow) => {
         dismissWelcome(dontShow);
-        if (isMobile) {
+        if (effectiveMobile) {
           setMobileOnboardingAction({ type: 'skip_to_map', ts: Date.now() });
         }
       }}
       onActivateSensors={(dontShow) => {
-        if (isMobile) {
+        if (effectiveMobile) {
           // Invoke synchronously inside click gesture so iOS/Android preserve user activation
           // for DeviceOrientationEvent.requestPermission(), Camera, and GPS prompts.
           mobileActivateSensorsRef.current?.();
@@ -271,7 +318,7 @@ export default function App() {
             background: '#060a14'
           }}
         />
-      ) : isMobile ? (
+      ) : effectiveMobile ? (
         <Suspense fallback={lazyFallback}>
           <MobileStudio
             config={config}
@@ -280,6 +327,14 @@ export default function App() {
             onLogout={handleLogout}
             onboardingAction={mobileOnboardingAction}
             activateSensorsBridgeRef={mobileActivateSensorsRef}
+            onFallbackToDesktopExplorer={() => {
+              setForcedDesktopExplorer(true);
+              notifySettingsSaved('Switched to 3D World Explorer & QR Pair.');
+              trackTelemetryEvent('session_hardware_cap', {
+                routed_mode: 'desktop_fallback_no_rear_cam',
+                has_rear_cam: false
+              });
+            }}
             isWelcomeOpen={
               welcomeOpen || showDirectIntro || directLoginOpen || Boolean(onboardingModal)
             }
@@ -301,7 +356,7 @@ export default function App() {
       {!loading && directLinkIntroOverlay}
       {!loading && directLoginModal}
       {!loading && onboardingModal}
-      {isMobile && isLandscapeLocked && <MobilePortraitLockOverlay />}
+      {effectiveMobile && isLandscapeLocked && <MobilePortraitLockOverlay />}
       <LaunchSplashOverlay appReady={!loading} />
       <SettingsSavedToast />
     </>

@@ -85,6 +85,10 @@ import {
   resolveMobilePublishParcel
 } from '../shared/landVolume.mjs';
 import { resolveAuthorHandleForStorage } from '../shared/userDisplay.mjs';
+import {
+  getTelemetryFunnelSummary,
+  ingestTelemetryBatch
+} from '../shared/telemetryService.mjs';
 import { reverseGeocodeLocation, searchLocations } from '../shared/geocodeService.mjs';
 import {
   checkUsernameAvailability,
@@ -3261,14 +3265,46 @@ export function createAppServer(serverOptions = {}) {
     }
   });
 
+  // Client sensor & micro-funnel batched telemetry ingestion (accepts JSON + sendBeacon text/plain)
+  app.post(
+    '/api/telemetry/batch',
+    express.text({ type: 'text/plain', limit: '96kb' }),
+    async (req, res) => {
+      try {
+        const body =
+          typeof req.body === 'string'
+            ? req.body
+              ? JSON.parse(req.body)
+              : {}
+            : req.body && typeof req.body === 'object'
+              ? req.body
+              : {};
+        const clientIp =
+          String(req.headers['x-forwarded-for'] || req.ip || 'anon')
+            .split(',')[0]
+            .trim() || 'anon';
+        const out = await ingestTelemetryBatch(chatDb, body, {
+          actorKey: `${clientIp}:${String(body?.session_id || '').slice(0, 32)}`
+        });
+        res.status(202).json({ ok: true, ...out });
+      } catch (err) {
+        const status = err?.statusCode || (err instanceof SyntaxError ? 400 : 500);
+        res.status(status).json({ error: err?.message || 'Could not ingest telemetry batch' });
+      }
+    }
+  );
+
   // Admin Moderation & Operational Metrics Endpoints
   app.get('/api/admin/metrics', requireAdmin, async (_req, res) => {
     try {
-      const report = await getOperationalHealthReport(chatDb, {
-        chain: getChainStatus(),
-        ipfsProvider: CONFIG.pinataJwt ? 'pinata' : CONFIG.ipfsApiUrl ? 'kubo' : 'local-cid'
-      });
-      res.json(report);
+      const [report, clientTelemetry] = await Promise.all([
+        getOperationalHealthReport(chatDb, {
+          chain: getChainStatus(),
+          ipfsProvider: CONFIG.pinataJwt ? 'pinata' : CONFIG.ipfsApiUrl ? 'kubo' : 'local-cid'
+        }),
+        getTelemetryFunnelSummary(chatDb, { days: 14 }).catch(() => null)
+      ]);
+      res.json({ ...report, clientTelemetry });
     } catch (err) {
       res.status(500).json({ error: err.message || 'Could not compute metrics' });
     }

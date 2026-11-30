@@ -140,6 +140,78 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
         </div>
       )}
 
+      {metrics?.clientTelemetry && (
+        <div
+          className="card"
+          data-testid="admin-client-telemetry-card"
+          style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <strong style={{ fontSize: 13 }}>
+              <XeroIcon emoji="📊" size={14} /> Client Sensor &amp; Activation Funnel ({metrics.clientTelemetry.windowDays || 14}d)
+            </strong>
+            <span className="badge teal">
+              {metrics.clientTelemetry.totalSessions || 0} sessions · {metrics.clientTelemetry.totalEvents || 0} events
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8, fontSize: 12 }}>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>Calibration Lock %</div>
+              <div className="mono" style={{ fontWeight: 700, color: 'var(--accent)' }}>
+                {metrics.clientTelemetry.funnel?.calibrationLockPct ?? 0}% ({metrics.clientTelemetry.funnel?.calibrationLocked ?? 0}/
+                {metrics.clientTelemetry.funnel?.calibrationStarted ?? 0})
+              </div>
+            </div>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>Median Lock Time</div>
+              <div className="mono" style={{ fontWeight: 700 }}>
+                {metrics.clientTelemetry.funnel?.medianLockMs != null
+                  ? `${(metrics.clientTelemetry.funnel.medianLockMs / 1000).toFixed(1)}s`
+                  : '—'}
+              </div>
+            </div>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>First Stroke / Mint</div>
+              <div className="mono" style={{ fontWeight: 700 }}>
+                {metrics.clientTelemetry.funnel?.firstStrokeSessions ?? 0} / {metrics.clientTelemetry.funnel?.mintConfirmedSessions ?? 0}
+              </div>
+            </div>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>Reloc / Desktop Fallback</div>
+              <div className="mono" style={{ fontWeight: 700 }}>
+                {metrics.clientTelemetry.relocalization?.successPct ?? 0}% · {metrics.clientTelemetry.desktopFallbackSessions ?? 0} fb
+              </div>
+            </div>
+          </div>
+
+          {metrics.clientTelemetry.byBlockingSensor?.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+              <strong style={{ color: 'var(--muted)' }}>Calibration Drop-Off by Blocking Sensor:</strong>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {metrics.clientTelemetry.byBlockingSensor.slice(0, 6).map((row) => (
+                  <span key={row.blockingSensor} className="badge gold">
+                    {row.blockingSensor}: {row.abandonedSessions} ({row.avgWaitSec}s avg)
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {metrics.clientTelemetry.topHelpFriction?.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+              <strong style={{ color: 'var(--muted)' }}>Top &ldquo;i&rdquo; Help Friction Taps:</strong>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {metrics.clientTelemetry.topHelpFriction.slice(0, 6).map((row) => (
+                  <span key={row.tipTitle} className="badge">
+                    {row.tipTitle}: {row.taps}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="card" style={{ fontSize: 12, color: 'var(--muted)' }}>
         <strong style={{ color: 'var(--text)' }}>
           <XeroIcon emoji="📜" size={13} /> Takedown &amp; Virtual Land Dispute Policy:
