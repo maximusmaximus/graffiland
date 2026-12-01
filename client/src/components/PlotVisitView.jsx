@@ -2166,8 +2166,16 @@ export default function PlotVisitView({
                             type="button"
                             className="plot-iso-land-chat-btn"
                             data-testid="plot-land-label-chat-btn"
-                            aria-label={`Enter Land Chat for ${landDisplayName}`}
-                            title={`Enter Land Chat for ${landDisplayName}`}
+                            aria-label={
+                              isDesktop
+                                ? `Enter Land Chat for ${landDisplayName}`
+                                : `Enter Chat for ${landDisplayName}`
+                            }
+                            title={
+                              isDesktop
+                                ? `Enter Land Chat for ${landDisplayName}`
+                                : `Enter Chat for ${landDisplayName}`
+                            }
                             onClick={(e) => {
                               e.stopPropagation();
                               onOpenLandChat(plotChatLand, plotChatTarget);
@@ -3386,7 +3394,7 @@ export default function PlotVisitView({
                                   data-locked="false"
                                   onClick={() => onOpenLandChat(plotChatLand, plotChatTarget)}
                                 >
-                                  <XeroIcon emoji="💬" size={16} /> Land Chat
+                                  <XeroIcon emoji="💬" size={16} /> Chat
                                   {plotChatSummary.messageCount > 0
                                     ? ` (${plotChatSummary.messageCount})`
                                     : ''}
@@ -3405,7 +3413,7 @@ export default function PlotVisitView({
                                     title={plotChatAvailability.reason}
                                     onClick={notifyPlotChatLocked}
                                   >
-                                    <XeroIcon emoji="🔒" size={15} /> Land Chat
+                                    <XeroIcon emoji="🔒" size={15} /> Chat
                                     {plotChatSummary.messageCount > 0
                                       ? ` (${plotChatSummary.messageCount})`
                                       : ''}
@@ -3413,7 +3421,7 @@ export default function PlotVisitView({
                                   <span data-testid="plot-land-chat-lock-info">
                                     <InfoTip
                                       title={
-                                        plotChatAvailability.title || 'Why Land Chat is locked'
+                                        plotChatAvailability.title || 'Why Chat is locked'
                                       }
                                       mode="popover"
                                       align="right"

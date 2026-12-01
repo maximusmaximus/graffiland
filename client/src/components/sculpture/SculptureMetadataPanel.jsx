@@ -3,6 +3,7 @@ import { buildSafePublicSculptureMetadata } from '../../../../shared/sculpture.m
 import { resolveApiUrl } from '../../utils/api.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
 import EthAddressBadge from '../EthAddressBadge.jsx';
+import InfoTip from '../InfoTip.jsx';
 import SculptureRevisionsPanel from '../SculptureRevisionsPanel.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
@@ -19,6 +20,7 @@ export default function SculptureMetadataPanel({
   parcelFrozen = false,
   config = null,
   isPropertyOwner = false,
+  isMobile = false,
   glbUrl = '',
   tokenMetaUrl = '',
   explorerContractUrl = '',
@@ -34,6 +36,12 @@ export default function SculptureMetadataPanel({
   const [panelOpen, setPanelOpen] = useState(true);
   const [showAllMetadata, setShowAllMetadata] = useState(false);
   const [metadataCopied, setMetadataCopied] = useState(false);
+  const hasIpfsDetails = Boolean(
+    sculpture.ipfs?.metadataUri ||
+      sculpture.ipfs?.gatewayUrl ||
+      sculpture.ipfs?.modelUri ||
+      sculpture.ipfs?.imageUri
+  );
 
   return (
     <section
@@ -52,6 +60,42 @@ export default function SculptureMetadataPanel({
             <span className="badge mono" style={{ fontSize: 10 }}>
               #{sculpture.chain.tokenId}
             </span>
+          )}
+          {!isMobile && hasIpfsDetails && (
+            <InfoTip title="IPFS Storage" mode="popover">
+              <div
+                style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                data-testid="desktop-object-ipfs-details"
+              >
+                {sculpture.ipfs?.metadataUri && (
+                  <div className="mono" style={{ fontSize: 11, wordBreak: 'break-all' }}>
+                    <strong>Metadata:</strong>{' '}
+                    {sculpture.ipfs?.gatewayUrl ? (
+                      <a
+                        href={resolveApiUrl(sculpture.ipfs.gatewayUrl)}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        {sculpture.ipfs.metadataUri}
+                      </a>
+                    ) : (
+                      sculpture.ipfs.metadataUri
+                    )}
+                  </div>
+                )}
+                {sculpture.ipfs?.modelUri && (
+                  <div className="mono" style={{ fontSize: 11, wordBreak: 'break-all' }}>
+                    <strong>3D Asset:</strong> {sculpture.ipfs.modelUri}
+                  </div>
+                )}
+                {sculpture.ipfs?.imageUri && (
+                  <div className="mono" style={{ fontSize: 11, wordBreak: 'break-all' }}>
+                    <strong>Preview:</strong> {sculpture.ipfs.imageUri}
+                  </div>
+                )}
+              </div>
+            </InfoTip>
           )}
         </div>
         <button
@@ -109,19 +153,6 @@ export default function SculptureMetadataPanel({
                 </td>
               </tr>
               <tr>
-                <th>IPFS Metadata</th>
-                <td className="mono" style={{ wordBreak: 'break-all' }}>
-                  <a
-                    href={resolveApiUrl(sculpture.ipfs?.gatewayUrl)}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    {sculpture.ipfs?.metadataUri}
-                  </a>
-                </td>
-              </tr>
-              <tr>
                 <th>Version &amp; ERC-4906</th>
                 <td className="mono">
                   Rev v{sculpture.currentRev || 1}
@@ -156,6 +187,7 @@ export default function SculptureMetadataPanel({
             lastErc4906TxHash={sculpture.lastErc4906TxHash || ''}
             explorerUrl={config?.chain?.network?.explorerUrl || ''}
             canRollback={isPropertyOwner}
+            isMobile={isMobile}
             onRolledBack={onRolledBack}
           />
 

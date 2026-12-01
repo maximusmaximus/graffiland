@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { buildShareToXUrl } from '../../utils/clipboard.js';
 import { formatShortLength } from '../../utils/measurementUnits.js';
+import BarcodeIcon from '../BarcodeIcon.jsx';
+import InstagramIcon from '../InstagramIcon.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 /**
@@ -23,7 +25,10 @@ export default function SculptureOverviewPanel({
   explorerTxUrl = '',
   chainLinks = {},
   showResetOriginButton = false,
-  onResetOverviewMap = null
+  onResetOverviewMap = null,
+  onOpenQrShare = null,
+  onOpenInstaStory = null,
+  onOpenPublishedArt = null
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -67,6 +72,43 @@ export default function SculptureOverviewPanel({
           >
             𝕏 Share
           </a>
+          {typeof onOpenQrShare === 'function' && (
+            <button
+              type="button"
+              className="btn btn-xs"
+              data-testid="overview-share-qr-btn"
+              aria-label="Show QR code to share"
+              title="Show QR code to share"
+              onClick={onOpenQrShare}
+            >
+              <BarcodeIcon size={13} />
+            </button>
+          )}
+          {typeof onOpenInstaStory === 'function' && (
+            <button
+              type="button"
+              className="btn btn-xs is-instagram"
+              data-testid="overview-share-insta-btn"
+              aria-label="Share to Instagram Story"
+              title="Share to Instagram Story"
+              onClick={onOpenInstaStory}
+            >
+              <InstagramIcon size={13} />
+            </button>
+          )}
+          {typeof onOpenPublishedArt === 'function' && (
+            <button
+              type="button"
+              className="btn btn-xs"
+              data-testid="overview-published-art-btn"
+              aria-label="Open Published Art showcase"
+              title="Open Published Art showcase"
+              onClick={onOpenPublishedArt}
+            >
+              <XeroIcon emoji="🎊" size={12} />
+              <span>Published Art</span>
+            </button>
+          )}
           {explorerTxUrl ? (
             <a className="btn btn-xs" href={explorerTxUrl} target="_blank" rel="noreferrer">
               <XeroIcon emoji="⛓️" size={12} />

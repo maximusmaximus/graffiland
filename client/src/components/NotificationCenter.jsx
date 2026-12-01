@@ -8,6 +8,7 @@ import React, {
   useState
 } from 'react';
 import { createPortal } from 'react-dom';
+import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { api } from '../utils/api';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
@@ -233,8 +234,10 @@ function useNotificationEngine({
     [allNotifications, resolvedRequestIds, pendingById, hasPendingSync, open, viewedWhileOpenIds]
   );
 
+  const isMobileVariant = variant === 'mobile';
   const activeLiveLandChatNotifs = useMemo(() => {
     const list = Array.isArray(liveLandChats) ? liveLandChats : [];
+    const chatWord = isMobileVariant ? 'Chat' : 'Land Chat';
     return list
       .filter((entry) => entry && entry.parcelId && !dismissedLiveChatIds.has(entry.parcelId))
       .map((entry) => ({
@@ -244,10 +247,10 @@ function useNotificationEngine({
         read: seenLiveChatIds.has(entry.parcelId),
         category: 'live_land_chat',
         severity: 'action',
-        title: entry.title || `Live Land Chat at ${entry.displayName || 'this land'}`,
+        title: entry.title || `Live ${chatWord} at ${entry.displayName || 'this land'}`,
         message:
           entry.message ||
-          `You're on ${entry.displayName || 'this land'} — encrypted Land Chat is live here.`,
+          `You're on ${entry.displayName || 'this land'} — encrypted ${chatWord} is live here.`,
         parcelId: entry.parcelId,
         displayName: entry.displayName || 'this land',
         land: entry.land || null,
@@ -261,14 +264,14 @@ function useNotificationEngine({
         messageCount: Number(entry.messageCount || 0),
         pinCount: Number(entry.pinCount || 0),
         actionType: 'open_land_chat',
-        actionLabel: 'Open Land Chat',
+        actionLabel: isMobileVariant ? 'Open Chat' : 'Open Land Chat',
         createdAt: '',
         meta: {
           parcelId: entry.parcelId,
           landTitle: entry.displayName || ''
         }
       }));
-  }, [liveLandChats, dismissedLiveChatIds, seenLiveChatIds]);
+  }, [liveLandChats, dismissedLiveChatIds, isMobileVariant, seenLiveChatIds]);
 
   // Prune dismissed/seen live land chat entries once the user leaves those lands so re-entering alerts fresh
   useEffect(() => {
@@ -999,10 +1002,14 @@ function useNotificationEngine({
         };
         const showLockedLiveChatToast = () => {
           notifySettingsSaved(
-            liveChatAvail.reason || 'Land Chat is currently locked here.',
+            liveChatAvail.reason ||
+              (isMobileVariant
+                ? 'Chat is currently locked here.'
+                : 'Land Chat is currently locked here.'),
             buildLandChatLockNoticeOptions(liveChatAvail, {
               land: item.land,
-              onResolve: resolveLockedLiveChat
+              onResolve: resolveLockedLiveChat,
+              isDesktop: !isMobileVariant
             })
           );
         };
@@ -1163,11 +1170,14 @@ function useNotificationEngine({
                             showLockedLiveChatToast();
                           }}
                         >
-                          <XeroIcon emoji="🔒" size={12} /> Land Chat
+                          <XeroIcon emoji="🔒" size={12} /> {isMobileVariant ? 'Chat' : 'Land Chat'}
                         </button>
                         <span data-testid="notif-land-chat-lock-info">
                           <InfoTip
-                            title={liveChatAvail.title || 'Why Land Chat is locked'}
+                            title={
+                              liveChatAvail.title ||
+                              (isMobileVariant ? 'Why Chat is locked' : 'Why Land Chat is locked')
+                            }
                             mode="popover"
                             align="right"
                           >
@@ -1202,7 +1212,7 @@ function useNotificationEngine({
                           handleNotificationAction(item, { actionType: 'open_land_chat' });
                         }}
                       >
-                        💬 {item.actionLabel || 'Open Land Chat'} →
+                        💬 {item.actionLabel || (isMobileVariant ? 'Open Chat' : 'Open Land Chat')} →
                       </button>
                     )
                   ) : isApprovalLink && effectiveReq ? (
@@ -1629,8 +1639,9 @@ function useNotificationEngine({
       </div>
     ) : null;
 
+  const notifPortalRoot = getOverlayPortalRoot();
   const portalElement =
-    usePortal && open && canShowBell && typeof document !== 'undefined' && document.body
+    usePortal && open && canShowBell && notifPortalRoot
       ? createPortal(
           <>
             <div
@@ -1644,7 +1655,7 @@ function useNotificationEngine({
             />
             {popoverNode}
           </>,
-          document.body
+          notifPortalRoot
         )
       : null;
 

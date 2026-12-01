@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { getOverlayPortalRoot } from '../../utils/portalRoot.js';
 import BrandLogo from '../BrandLogo.jsx';
 
 export const PUBLISH_CELEBRATION_DURATION_MS = 1250;
@@ -105,8 +106,9 @@ export default function PublishCelebrationBurst({
     </div>
   );
 
-  if (typeof document !== 'undefined' && document.body) {
-    return createPortal(node, document.body);
+  const portalRoot = getOverlayPortalRoot();
+  if (portalRoot) {
+    return createPortal(node, portalRoot);
   }
   return node;
 }

@@ -84,7 +84,7 @@ export function useLandManagement({
       const editedTitle = editingSculpture.title;
       setEditingSculpture(null);
       setVoxels([]);
-      showTemporaryHint(`Saved modification to "${editedTitle}" on IPFS & Land.`);
+      showTemporaryHint(`Saved modification to "${editedTitle}" on Land.`);
       await refreshMyLands();
     } catch (err) {
       showTemporaryHint(err.message || 'Could not save sculpture modification');

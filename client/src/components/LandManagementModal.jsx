@@ -60,12 +60,14 @@ export default function LandManagementModal({
   user,
   initialParcelId = '',
   userLocation = null,
+  isMobile = false,
   onSelectSculpture,
   onOpenAddLandItem = null,
   onFocusParcel = null,
   onWorkspaceChanged,
   onClose
 }) {
+  const chatTitle = isMobile ? 'Chat' : 'Land Chat';
   const [workspace, setWorkspace] = useState(null);
   const [selectedParcelId, setSelectedParcelId] = useState(initialParcelId || '');
   const selectedParcelIdRef = useRef(selectedParcelId);
@@ -545,7 +547,7 @@ export default function LandManagementModal({
       }
       onWorkspaceChanged?.();
       const addedLabel = res?.member?.name || res?.member?.username || 'user';
-      const msg = `Whitelisted ${addedLabel} for Land Chat.`;
+      const msg = `Whitelisted ${addedLabel} for ${chatTitle}.`;
       setNotice(msg);
       notifySettingsSaved(msg);
     } catch (err) {
@@ -585,7 +587,7 @@ export default function LandManagementModal({
         await loadWorkspace();
       }
       onWorkspaceChanged?.();
-      const msg = 'Removed user from Land Chat whitelist.';
+      const msg = `Removed user from ${chatTitle} whitelist.`;
       setNotice(msg);
       notifySettingsSaved(msg);
     } catch (err) {
@@ -1026,10 +1028,10 @@ export default function LandManagementModal({
                     <div className="land-mgmt-chat-policy-row">
                       <div className="land-mgmt-heading">
                         <XeroIcon emoji="💬" size={14} />
-                        <strong style={{ fontSize: 12.5 }}>Land Chat Access</strong>
+                        <strong style={{ fontSize: 12.5 }}>{chatTitle} Access</strong>
                         <InfoTip title="Who Can Chat on This Land">
                           <strong>Everyone On Site (Google Login · Default):</strong> Any signed-in
-                          Google visitor on site (within 75m) can join encrypted Land Chat.
+                          Google visitor on site (within 75m) can join encrypted {chatTitle}.
                           <br />
                           <strong>Contributors Only:</strong> You (land holder) + any user who
                           contributed art to this land (or is in Contributors / Chat Whitelist).
@@ -1037,13 +1039,13 @@ export default function LandManagementModal({
                           <strong>Whitelist Only:</strong> Only you and accounts you add to the Chat
                           Whitelist below can chat.
                           <br />
-                          <strong>Off (Disabled):</strong> Turns Land Chat off completely on this
+                          <strong>Off (Disabled):</strong> Turns {chatTitle} off completely on this
                           land.
                         </InfoTip>
                       </div>
                       <select
                         className="input land-chat-access-select"
-                        aria-label="Land Chat Access"
+                        aria-label={`${chatTitle} Access`}
                         data-testid="land-chat-access-select"
                         value={chatAccessMode}
                         onChange={(e) => setChatAccessMode(normalizeLandChatAccessMode(e.target.value))}
@@ -1075,12 +1077,12 @@ export default function LandManagementModal({
                           Checked by default. When enabled, users who have paired an AI agent via
                           MCP can let their agent chat on this land following the access rule above
                           (<strong>Everyone On Site</strong>, <strong>Contributors Only</strong>, or{' '}
-                          <strong>Whitelist Only</strong>). Uncheck to keep Land Chat humans-only.
+                          <strong>Whitelist Only</strong>). Uncheck to keep {chatTitle} humans-only.
                         </InfoTip>
                       </div>
                       <span className="land-mgmt-chat-agents-hint">
                         {chatAccessMode === 'off'
-                          ? 'Disabled while Land Chat is Off'
+                          ? `Disabled while ${chatTitle} is Off`
                           : chatAllowAgents
                           ? 'Follows selected access rule'
                           : 'Humans only'}
@@ -1370,11 +1372,11 @@ export default function LandManagementModal({
                             Whitelist Only Active
                           </span>
                         )}
-                        <InfoTip title="Land Chat Whitelist">
+                        <InfoTip title={`${chatTitle} Whitelist`}>
                           Add specific accounts by <strong>@username</strong>, email, or{' '}
                           <code>0x</code> wallet so they can chat on this land. In{' '}
                           <strong>Whitelist Only</strong> mode, only you and accounts listed here
-                          can join Land Chat. In <strong>Contributors Only</strong> mode, art
+                          can join {chatTitle}. In <strong>Contributors Only</strong> mode, art
                           contributors and whitelisted users are admitted. By default (
                           <strong>Everyone On Site</strong>), any signed-in Google visitor on site
                           can already join.
@@ -1521,7 +1523,7 @@ export default function LandManagementModal({
                         Artwork Contributors ({activeParcel.contributors?.length || 0})
                       </strong>
                       <InfoTip title="How Contributors Work">
-                        Anyone who places artwork on this land can also join Land Chat when set to{' '}
+                        Anyone who places artwork on this land can also join {chatTitle} when set to{' '}
                         <strong>Contributors Only</strong> (by default,{' '}
                         <strong>Everyone On Site</strong> with Google login can chat). Add art
                         contributors or accounts that physically visited this parcel in person here
@@ -1668,7 +1670,8 @@ export default function LandManagementModal({
                       <InfoTip title="3D Items, Uploads & Revisions">
                         Add 3D items by URL or AI prompt with <strong>+ Add 3D Item</strong>, upload
                         a local <code>.glb/.gltf/.obj/.stl/.ply</code> file (max 5 MB), hide or
-                        restore visitor pieces, or roll back immutable IPFS revisions.
+                        restore visitor pieces, or roll back{' '}
+                        {isMobile ? 'saved revisions.' : 'immutable IPFS revisions.'}
                       </InfoTip>
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1702,9 +1705,11 @@ export default function LandManagementModal({
                           Local 3D File (.GLB / .GLTF / .OBJ / .STL / .PLY)
                         </strong>
                         <InfoTip title="Local 3D Upload Specs">
-                          Uploads directly to IPFS (max 5 MB, up to 150,000 triangles and 8
-                          textures; Draco &amp; Meshopt supported). Use dx/dy/dz/yaw to fine-tune
-                          placement on your parcel.
+                          {isMobile
+                            ? 'Upload your 3D model'
+                            : 'Uploads directly to IPFS'}{' '}
+                          (max 5 MB, up to 150,000 triangles and 8 textures; Draco &amp; Meshopt
+                          supported). Use dx/dy/dz/yaw to fine-tune placement on your parcel.
                         </InfoTip>
                       </div>
                       <input
@@ -1982,6 +1987,7 @@ export default function LandManagementModal({
                               currentRev={sc.currentRev || 1}
                               lastErc4906TxHash={sc.lastErc4906TxHash || ''}
                               canRollback
+                              isMobile={isMobile}
                               onRolledBack={async (res) => {
                                 await loadWorkspace();
                                 onWorkspaceChanged?.();

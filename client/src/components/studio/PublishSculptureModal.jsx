@@ -45,19 +45,19 @@ export default function PublishSculptureModal({
   passkeyCount,
   passkeyBusy,
   onEnrollPasskey,
-  title,
-  setTitle,
-  description,
-  setDescription,
-  cluePrompt,
-  setCluePrompt,
-  clueAnswer,
-  setClueAnswer,
-  termsAccepted,
-  setTermsAccepted,
-  publishing,
-  publishError,
-  setPublishError,
+  title = '',
+  setTitle = () => {},
+  description = '',
+  setDescription = () => {},
+  cluePrompt = '',
+  setCluePrompt = () => {},
+  clueAnswer = '',
+  setClueAnswer = () => {},
+  termsAccepted = false,
+  setTermsAccepted = () => {},
+  publishing = false,
+  publishError = '',
+  setPublishError = () => {},
   publishFitIssue = null,
   onAutoFitAndMove = null,
   mintReceipt,
@@ -75,6 +75,8 @@ export default function PublishSculptureModal({
   onRequestLogin = null,
   onShowHint,
   returnLabel = 'Back to Drawing',
+  elevated = false,
+  isMobile = false,
   onClose
 }) {
   const policy = config?.policy;
@@ -115,6 +117,36 @@ export default function PublishSculptureModal({
     setShowReceiptMore(false);
     setQrShareOpen(false);
     setInstaStoryOpen(false);
+    if (!mintReceiptId) return undefined;
+    // Blur any open text input so virtual keyboard collapses immediately, and snap the
+    // Published Art card right back to scrollTop=0 so "🎊 Published Art" + square 3D
+    // showcase are always front-and-center (never left scrolled below the fold!).
+    try {
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      if (activeEl && typeof activeEl.blur === 'function') {
+        activeEl.blur();
+      }
+      if (typeof window !== 'undefined' && (window.scrollX || window.scrollY)) {
+        window.scrollTo?.(0, 0);
+      }
+    } catch {
+      // ignore non-DOM environments
+    }
+    const scrollToTop = () => {
+      if (modalCardRef.current) {
+        modalCardRef.current.scrollTop = 0;
+      }
+    };
+    scrollToTop();
+    const rafId =
+      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(scrollToTop)
+        : 0;
+    return () => {
+      if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
   }, [mintReceiptId]);
 
   // Lock background page scroll, exit DOM fullscreen if active (no-op in WebXR :xr-overlay),
@@ -215,14 +247,15 @@ export default function PublishSculptureModal({
 
   useEffect(() => {
     function handleKeyDown(e) {
-      if (e.key === 'Escape' && !publishing) {
+      if (e.key === 'Escape' && !publishing && !qrShareOpen && !instaStoryOpen) {
         e.preventDefault();
+        if (elevated) e.stopPropagation();
         onClose?.();
       }
     }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, publishing]);
+    window.addEventListener('keydown', handleKeyDown, Boolean(elevated));
+    return () => window.removeEventListener('keydown', handleKeyDown, Boolean(elevated));
+  }, [elevated, instaStoryOpen, onClose, publishing, qrShareOpen]);
 
   const recipientWallet = user?.activeMintRecipient || user?.walletAddress || '';
 
@@ -485,6 +518,7 @@ export default function PublishSculptureModal({
               }
             >
               <LazySculptureViewer3D
+                key={isPublishedView ? `published-showcase-${mintReceiptId || 'art'}` : 'draft-publish-preview'}
                 sculpture={previewSculptureObj}
                 voxels={previewSourceVoxels}
                 height={isPublishedView ? 320 : viewport.keyboardOpen ? 116 : 204}
@@ -559,7 +593,7 @@ export default function PublishSculptureModal({
   return (
     <>
       <div
-        className="publish-modal-opaque-shield"
+        className={`publish-modal-opaque-shield ${elevated ? 'is-elevated-showcase' : ''}`.trim()}
         data-testid="publish-opaque-shield"
         aria-hidden="true"
       />
@@ -568,7 +602,7 @@ export default function PublishSculptureModal({
           viewport.keyboardOpen ? 'is-keyboard-open' : ''
         } ${viewport.compact ? 'is-compact-viewport' : ''} ${
           vkOverlayActive ? 'is-vk-overlay' : ''
-        }`.trim()}
+        } ${elevated ? 'is-elevated-showcase' : ''}`.trim()}
         data-testid="publish-sculpture-modal"
         data-publish-isolated="true"
         data-keyboard-open={viewport.keyboardOpen ? 'true' : 'false'}
@@ -622,7 +656,11 @@ export default function PublishSculptureModal({
             {!mintReceipt && (
               <InfoTip title="Publish & Chain Details" mode="inline">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div>Mints gas-free on IPFS &amp; Robinhood Chain (5% resale royalty).</div>
+                  <div>
+                    {isMobile
+                      ? 'Mints gas-free on Robinhood Chain (5% resale royalty).'
+                      : 'Mints gas-free on IPFS & Robinhood Chain (5% resale royalty).'}
+                  </div>
                   <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
                     {safeVoxels.length} voxels · {polStats?.frames ?? 0} frames / {polStats?.flow ?? 0}% flow
                     {location?.altitude != null ? ` · ${Math.round(location.altitude)}m alt` : ''}
@@ -733,7 +771,7 @@ export default function PublishSculptureModal({
                   <div>
                     <strong>Resale Fee:</strong> 5% (ERC-2981)
                   </div>
-                  {mintReceipt.ipfs?.metadataCid && (
+                  {!isMobile && mintReceipt.ipfs?.metadataCid && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <strong>IPFS CID:</strong>{' '}
                       <EthAddressBadge
@@ -796,15 +834,17 @@ export default function PublishSculptureModal({
               </div>
             )}
             <div className="publish-receipt-actions-row">
-              <button
-                type="button"
-                className="btn btn-primary"
-                data-testid="publish-ar-btn"
-                aria-label="View in AR"
-                onClick={onViewInARPreview}
-              >
-                <XeroIcon emoji="👁️" size={16} /> AR
-              </button>
+              {typeof onViewInARPreview === 'function' && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  data-testid="publish-ar-btn"
+                  aria-label="View in AR"
+                  onClick={onViewInARPreview}
+                >
+                  <XeroIcon emoji="👁️" size={16} /> AR
+                </button>
+              )}
               <a
                 className="btn"
                 data-testid="publish-share-x-btn"
@@ -839,14 +879,16 @@ export default function PublishSculptureModal({
               >
                 <InstagramIcon size={17} />
               </button>
-              <button
-                type="button"
-                className="btn"
-                style={{ borderColor: 'rgba(255, 209, 102, 0.6)', color: 'var(--accent-gold)' }}
-                onClick={() => onOpenManageLand(mintReceipt.sculpture.parcelId || '')}
-              >
-                <XeroIcon emoji="🗺️" size={16} /> Manage Land &amp; Contributors
-              </button>
+              {typeof onOpenManageLand === 'function' && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ borderColor: 'rgba(255, 209, 102, 0.6)', color: 'var(--accent-gold)' }}
+                  onClick={() => onOpenManageLand(mintReceipt.sculpture.parcelId || '')}
+                >
+                  <XeroIcon emoji="🗺️" size={16} /> Manage Land &amp; Contributors
+                </button>
+              )}
               <button
                 type="button"
                 className="btn"

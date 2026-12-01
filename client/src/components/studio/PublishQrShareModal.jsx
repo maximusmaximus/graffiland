@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { copyToClipboard } from '../../utils/clipboard.js';
+import { getOverlayPortalRoot } from '../../utils/portalRoot.js';
 import BarcodeIcon from '../BarcodeIcon.jsx';
 import BrandLogo from '../BrandLogo.jsx';
 import CopyLinkIcon from '../CopyLinkIcon.jsx';
@@ -183,8 +184,9 @@ export default function PublishQrShareModal({
     </div>
   );
 
-  if (typeof document !== 'undefined' && document.body) {
-    return createPortal(node, document.body);
+  const portalRoot = getOverlayPortalRoot();
+  if (portalRoot) {
+    return createPortal(node, portalRoot);
   }
   return node;
 }

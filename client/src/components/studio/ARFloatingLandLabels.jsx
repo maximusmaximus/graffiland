@@ -214,8 +214,8 @@ export default function ARFloatingLandLabels({
                 className={`ar-floating-land-chat-btn${isInside ? ' is-inside-cta' : ''}`}
                 data-testid="ar-floating-land-chat-btn"
                 data-parcel-id={land.parcelId}
-                aria-label={`Enter Land Chat for ${displayName}`}
-                title={`Enter Land Chat for ${displayName}`}
+                aria-label={`Enter Chat for ${displayName}`}
+                title={`Enter Chat for ${displayName}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onOpenLandChat(land, chatAccess.chatTarget);

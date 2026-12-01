@@ -1398,12 +1398,20 @@ html.publish-modal-open .webgl-overlay {
   padding: calc(max(10px, env(safe-area-inset-top)) + 2px) 14px calc(14px + env(safe-area-inset-bottom));
 }
 
-.modal-backdrop.publish-modal-backdrop.is-keyboard-open .publish-art-preview-stage {
+.publish-modal-opaque-shield.is-elevated-showcase {
+  z-index: 2649;
+}
+
+.modal-backdrop.publish-modal-backdrop.is-elevated-showcase {
+  z-index: 2650;
+}
+
+.modal-backdrop.publish-modal-backdrop.is-keyboard-open .publish-art-preview-stage:not(.is-published-square) {
   height: 102px;
   padding: 8px;
 }
 
-.modal-backdrop.publish-modal-backdrop.is-keyboard-open .publish-art-preview-svg {
+.modal-backdrop.publish-modal-backdrop.is-keyboard-open .publish-art-preview-svg:not(.is-published-square) {
   max-height: 86px;
 }
 
@@ -21016,6 +21024,8 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   width: 100%;
   max-width: 336px;
   aspect-ratio: 1 / 1;
+  height: auto;
+  flex-shrink: 0;
   margin: 0 auto;
   border-radius: 18px;
   border: 1px solid rgba(0, 245, 212, 0.36);
@@ -21026,12 +21036,18 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 }
 
 .publish-art-preview-stage.is-published-square {
+  position: relative;
   width: 100%;
-  height: 100%;
+  aspect-ratio: 1 / 1;
+  height: auto;
   padding: 0;
 }
 
 .publish-art-preview-card.is-published-square .publish-art-preview-3d-wrap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   border-radius: 0;
 }
 
@@ -21580,6 +21596,111 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 .insta-story-actions .btn-primary {
   flex: 1 1 130px;
   justify-content: center;
+}
+
+/* Saved Drafts cloud rows with square art preview on the left */
+.draft-cloud-row {
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.draft-cloud-thumb {
+  width: 56px;
+  height: 56px;
+  aspect-ratio: 1 / 1;
+  flex: 0 0 56px;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 42%, rgba(0, 245, 212, 0.16), rgba(9, 13, 28, 0.94));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.draft-cloud-thumb-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.draft-cloud-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.draft-cloud-thumb-empty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.72;
+}
+
+.draft-cloud-meta {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.draft-cloud-title {
+  font-weight: 700;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-cloud-badges {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.draft-cloud-time {
+  font-size: 10px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-cloud-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+@media (max-width: 440px) {
+  .draft-cloud-row {
+    gap: 8px;
+    padding: 9px;
+  }
+
+  .draft-cloud-thumb {
+    width: 50px;
+    height: 50px;
+    flex: 0 0 50px;
+    border-radius: 9px;
+  }
+
+  .draft-cloud-actions {
+    gap: 5px;
+  }
+
+  .draft-cloud-actions .btn {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
 }
 
 /* Respect the OS "reduce motion" setting. */

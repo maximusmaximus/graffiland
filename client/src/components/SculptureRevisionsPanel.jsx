@@ -9,6 +9,7 @@ export default function SculptureRevisionsPanel({
   lastErc4906TxHash = '',
   explorerUrl = '',
   canRollback = false,
+  isMobile = false,
   onRolledBack
 }) {
   const [revisions, setRevisions] = useState([]);
@@ -63,7 +64,7 @@ export default function SculptureRevisionsPanel({
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)' }}>
-          <XeroIcon emoji="📜" size={12} /> Immutable IPFS Revisions (Current: v{currentRev || 1})
+          <XeroIcon emoji="📜" size={12} /> Revisions (Current: v{currentRev || 1})
         </span>
         {lastErc4906TxHash && (
           <span className="badge teal" style={{ fontSize: 10 }}>
@@ -94,7 +95,7 @@ export default function SculptureRevisionsPanel({
         </div>
       ) : revisions.length === 0 ? (
         <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-          Initial v{currentRev || 1} anchored on IPFS &amp; Robinhood Chain.
+          Initial v{currentRev || 1} anchored on Robinhood Chain.
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -134,7 +135,9 @@ export default function SculptureRevisionsPanel({
                     />
                     <span>
                       ({rev.editorRole}) ·{' '}
-                      {rev.ipfsMetadataCid ? `${rev.ipfsMetadataCid.slice(0, 12)}...` : 'local'} ·{' '}
+                      {!isMobile && rev.ipfsMetadataCid
+                        ? `${rev.ipfsMetadataCid.slice(0, 12)}... · `
+                        : ''}
                       {rev.modelType === 'custom-3d' ? '3D asset' : `${rev.voxelCount} voxels`}
                     </span>
                   </div>

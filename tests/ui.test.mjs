@@ -5273,10 +5273,11 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       })
     );
 
-    // Strictly ONE chat icon/button on the entire land panel
+    // Strictly ONE chat icon/button on the entire land panel (mobile uses "Chat", not "Land Chat")
     const chatButtons = view.getAllByTestId('ar-land-chat-btn');
-    assert.equal(chatButtons.length, 1, 'Expected strictly one Land Chat button per land');
-    assert.ok(chatButtons[0].textContent.includes('Land Chat (3)'));
+    assert.equal(chatButtons.length, 1, 'Expected strictly one Chat button per land');
+    assert.ok(chatButtons[0].textContent.includes('Chat (3)'));
+    assert.ok(!chatButtons[0].textContent.includes('Land Chat'));
 
     // Zero chat buttons inside the sculptures section (none per artwork!)
     const sculpturesSection = view.getByTestId('ar-land-sculptures-list');
@@ -5334,7 +5335,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       })
     );
     assert.equal(drawerView.container.querySelector('.chat-board-title')?.textContent, 'Farmers Market');
-    assert.ok(drawerView.container.textContent.includes('Land Chat'));
+    assert.ok(drawerView.container.textContent.includes('Chat'));
+    assert.ok(!drawerView.container.textContent.includes('Land Chat'));
     cleanup();
   });
 
@@ -7873,7 +7875,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       assert.ok(toasts[0].message.includes('Visit DismalLand in person to draw on this land'));
       assert.equal(toasts[0].tone, 'warning');
       assert.ok(toasts[0].actionLabel.includes('Navigate'));
-      assert.ok(toasts[1].message.includes('Visit DismalLand in person to join Land Chat'));
+      assert.ok(toasts[1].message.includes('Visit DismalLand in person to join Chat'));
+      assert.ok(!toasts[1].message.includes('Land Chat'));
       assert.ok(toasts[2].message.includes('Visit DismalLand in person to check in IRL'));
 
       // Remote-allowed controls (Manage + View 3D artwork) continue working cleanly

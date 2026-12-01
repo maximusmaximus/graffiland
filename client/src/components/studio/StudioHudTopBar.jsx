@@ -445,8 +445,8 @@ export default function StudioHudTopBar({
                     className={`ar-nearby-land-chat-btn${nearbyCameraLand.isInside ? ' is-inside' : ''}`}
                     data-testid="ar-nearby-land-chat-btn"
                     data-parcel-id={nearbyCameraLand.parcelId}
-                    aria-label={`Enter Land Chat for ${nearbyCameraLand.displayName}`}
-                    title={`Enter Land Chat for ${nearbyCameraLand.displayName}`}
+                    aria-label={`Enter Chat for ${nearbyCameraLand.displayName}`}
+                    title={`Enter Chat for ${nearbyCameraLand.displayName}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       onOpenLandChat(nearbyCameraLand, nearbyChatAccess.chatTarget);
@@ -807,7 +807,8 @@ export default function StudioHudTopBar({
           notifySettingsSaved(
             targetChatAvail.reason,
             buildLandChatLockNoticeOptions(targetChatAvail, {
-              onResolve: resolveTargetChatLock
+              onResolve: resolveTargetChatLock,
+              isDesktop: false
             })
           );
         };
@@ -843,7 +844,7 @@ export default function StudioHudTopBar({
                     onOpenCameraSelectedChat(targetSc, arTargetedSculpture.distanceM, activePin);
                   }}
                 >
-                  <XeroIcon emoji="💬" size={14} /> Land Chat
+                  <XeroIcon emoji="💬" size={14} /> Chat
                 </button>
               ) : (
                 <span
@@ -863,11 +864,11 @@ export default function StudioHudTopBar({
                       notifyTargetChatLocked();
                     }}
                   >
-                    <XeroIcon emoji="🔒" size={13} /> Land Chat
+                    <XeroIcon emoji="🔒" size={13} /> Chat
                   </button>
                   <span data-testid="ar-select-land-chat-lock-info">
                     <InfoTip
-                      title={targetChatAvail.title || 'Why Land Chat is locked'}
+                      title={targetChatAvail.title || 'Why Chat is locked'}
                       mode="popover"
                       align="right"
                     >
@@ -899,25 +900,20 @@ export default function StudioHudTopBar({
 
             {activePin?.status === 'loading' && (
               <div className="ar-select-pin locked">
-                <XeroIcon emoji="⏳" size={12} /> Unlocking parcel-pinned IPFS messages...
+                <XeroIcon emoji="⏳" size={12} /> Unlocking pinned messages...
               </div>
             )}
 
             {activePin?.status === 'unlocked' && activePin.pins.length > 0 && (
-              <div className="ar-select-pin unlocked">
+              <div className="ar-select-pin unlocked" data-testid="ar-select-pinned-message">
                 <div style={{ fontWeight: 700, fontSize: 11, color: 'var(--accent-gold)', marginBottom: 2 }}>
-                  <XeroIcon emoji="📌" size={12} /> Pinned IPFS Message ({activePin.pins.length})
+                  <XeroIcon emoji="📌" size={12} /> Pinned Message ({activePin.pins.length})
                 </div>
                 {activePin.pins.slice(0, 2).map((p) => (
                   <div key={p.id} style={{ fontSize: 12, lineHeight: 1.35 }}>
                     &ldquo;{p.text}&rdquo;
                   </div>
                 ))}
-                {activePin.meta?.ipfsCid && (
-                  <div className="mono" style={{ fontSize: 9.5, color: 'var(--muted)', marginTop: 2 }}>
-                    ipfs://{activePin.meta.ipfsCid.slice(0, 14)}... · v{activePin.batchSeq}
-                  </div>
-                )}
               </div>
             )}
 

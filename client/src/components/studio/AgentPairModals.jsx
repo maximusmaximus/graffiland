@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   buildAutonomousAgentPrompt,
   buildPropertyOwnerPrompt,
@@ -10,6 +10,11 @@ import { copyToClipboard } from '../../utils/clipboard.js';
 import { buildMobileLocationAgentPrompt } from '../../utils/mobileAgentPrompt.js';
 import { useSafeBackdropClose } from '../../utils/modalBackdropGuard.js';
 import { parseDesktopPairQrText } from '../../utils/qrPairScanner.js';
+import {
+  projectVoxelsToIsoCubes,
+  resolveDirectPreviewUrl
+} from '../../utils/sculptureThumbnailRenderer.js';
+import InfoTip from '../InfoTip.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import DesktopQrScanner from './DesktopQrScanner.jsx';
@@ -527,6 +532,60 @@ export function AgentHandoffModal({
   );
 }
 
+function DraftSquarePreview({ draft }) {
+  const title = draft?.title || 'Untitled Draft';
+  const rawVoxels = draft?.voxels;
+  const isoCubes = useMemo(() => {
+    const voxels = Array.isArray(rawVoxels) ? rawVoxels : [];
+    return voxels.length > 0
+      ? projectVoxelsToIsoCubes(voxels, {
+          width: 64,
+          height: 64,
+          maxCubes: 140,
+          marginFraction: 0.14
+        })
+      : [];
+  }, [rawVoxels]);
+  const previewUrl = useMemo(() => resolveDirectPreviewUrl(draft), [draft]);
+
+  return (
+    <div
+      className="draft-cloud-thumb"
+      data-testid="draft-cloud-thumb"
+      aria-label={`Square preview of ${title}`}
+    >
+      {isoCubes.length > 0 ? (
+        <svg
+          viewBox="0 0 64 64"
+          className="draft-cloud-thumb-svg"
+          data-testid="draft-thumb-svg"
+          role="img"
+          aria-label={`3D preview of ${title}`}
+        >
+          {isoCubes.map((cube, idx) => (
+            <g key={idx}>
+              <polygon points={cube.left} fill={cube.leftFill} />
+              <polygon points={cube.right} fill={cube.rightFill} />
+              <polygon points={cube.top} fill={cube.topFill} />
+            </g>
+          ))}
+        </svg>
+      ) : previewUrl ? (
+        <img
+          src={previewUrl}
+          alt={`Preview of ${title}`}
+          className="draft-cloud-thumb-img"
+          data-testid="draft-thumb-img"
+        />
+      ) : (
+        <span className="draft-cloud-thumb-empty" data-testid="draft-thumb-empty" aria-hidden="true">
+          <XeroIcon emoji="🎨" size={22} />
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function SavedDraftsModal({
   user,
   title,
@@ -549,8 +608,16 @@ export function SavedDraftsModal({
     <div className="modal-backdrop" {...backdropCloseProps}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3 className="modal-title">
-            <XeroIcon emoji="💾" size={22} /> Saved Drafts
+          <h3
+            className="modal-title"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+          >
+            <XeroIcon emoji="💾" size={22} />
+            <span>Saved Drafts</span>
+            <InfoTip title="How Saved Drafts Work" mode="popover">
+              Your canvas auto-saves on this device as you work, and syncs to your account when
+              signed in so you never lose unfinished sculptures before publishing.
+            </InfoTip>
           </h3>
           <div className="modal-header-actions">
             <GlobalNotificationBell compact />
@@ -559,11 +626,6 @@ export function SavedDraftsModal({
             </button>
           </div>
         </div>
-
-        <p style={{ fontSize: 13, color: 'var(--muted)', marginTop: 0 }}>
-          Your canvas auto-saves on this device as you work, and syncs to your account when
-          signed in so you never lose unfinished sculptures before publishing.
-        </p>
 
         <div className="card" style={{ padding: 12, marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -633,21 +695,18 @@ export function SavedDraftsModal({
               cloudDrafts.map((d) => (
                 <div
                   key={d.id}
-                  className="card"
+                  className="card draft-cloud-row"
+                  data-testid="draft-cloud-row"
                   style={{
-                    padding: 10,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
                     borderColor: d.id === activeDraftId ? 'var(--accent)' : undefined
                   }}
                 >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <DraftSquarePreview draft={d} />
+                  <div className="draft-cloud-meta">
+                    <div className="draft-cloud-title">
                       {d.title || 'Untitled Draft'}
                     </div>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                    <div className="draft-cloud-badges">
                       <span className="badge teal">
                         <XeroIcon emoji="🧱" size={11} /> {d.voxelCount} blocks
                       </span>
@@ -660,12 +719,14 @@ export function SavedDraftsModal({
                           )}
                         </span>
                       )}
-                      <span className="mono" style={{ fontSize: 10, color: 'var(--muted)', alignSelf: 'center' }}>
-                        {d.updatedAt ? new Date(d.updatedAt).toLocaleString() : ''}
-                      </span>
                     </div>
+                    {d.updatedAt && (
+                      <div className="mono draft-cloud-time">
+                        {new Date(d.updatedAt).toLocaleString()}
+                      </div>
+                    )}
                   </div>
-                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  <div className="draft-cloud-actions">
                     <button
                       type="button"
                       className="btn btn-primary"

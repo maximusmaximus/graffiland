@@ -204,14 +204,16 @@ export function evaluateLandChatAvailability({
     uid && (land?.isOwned || land?.ownerSub === uid || land?.stewardSub === uid)
   );
 
+  const chatLabel = isDesktop ? 'Land Chat' : 'Chat';
+
   if (chatAccessMode === 'off') {
     return {
       canChat: false,
       code: 'chat_disabled',
       chatAccessMode: 'off',
       chatAllowAgents,
-      title: 'Land Chat Is Turned Off',
-      reason: `The land holder has turned off Land Chat on ${label}.`,
+      title: `${chatLabel} Is Turned Off`,
+      reason: `The land holder has turned off ${chatLabel} on ${label}.`,
       resolution: isLandHolder
         ? { actionType: 'manage_land', label: '⚙️ Manage Chat Settings', href: '' }
         : { actionType: 'view_land', label: '🗺️ View Land', href: '' }
@@ -241,7 +243,7 @@ export function evaluateLandChatAvailability({
       chatAccessMode,
       chatAllowAgents,
       title: 'Enable Location to Chat',
-      reason: `Enable GPS location and stand within ${withinLabel} of ${label} to unlock Land Chat.`,
+      reason: `Enable GPS location and stand within ${withinLabel} of ${label} to unlock Chat.`,
       resolution: {
         actionType: 'enable_gps',
         label: '📍 Enable Location',
@@ -259,7 +261,7 @@ export function evaluateLandChatAvailability({
         chatAccessMode,
         chatAllowAgents,
         title: 'Move Closer to Chat',
-        reason: `You're ${distLabel} away — walk within ${withinLabel} of ${label} in person with your AR camera to unlock Land Chat.`,
+        reason: `You're ${distLabel} away — walk within ${withinLabel} of ${label} in person with your AR camera to unlock Chat.`,
         resolution: directionsUrl
           ? { actionType: 'get_directions', label: '🧭 Get Directions', href: directionsUrl }
           : { actionType: 'open_map', label: '🗺️ View on Map', href: '' }
@@ -271,7 +273,7 @@ export function evaluateLandChatAvailability({
       chatAccessMode,
       chatAllowAgents,
       title: 'Enable Location to Chat',
-      reason: `Enable GPS location and visit ${label} in person (within ${withinLabel}) to unlock Land Chat.`,
+      reason: `Enable GPS location and visit ${label} in person (within ${withinLabel}) to unlock Chat.`,
       resolution: {
         actionType: 'enable_gps',
         label: '📍 Enable Location',
@@ -287,7 +289,7 @@ export function evaluateLandChatAvailability({
       chatAccessMode,
       chatAllowAgents,
       title: 'Turn On AR Camera to Chat',
-      reason: `Turn on your live mobile AR camera at ${label} to confirm you're here and unlock Land Chat.`,
+      reason: `Turn on your live mobile AR camera at ${label} to confirm you're here and unlock Chat.`,
       resolution: {
         actionType: 'enable_camera',
         label: '📷 Enable AR Camera',
@@ -303,7 +305,7 @@ export function evaluateLandChatAvailability({
       chatAccessMode,
       chatAllowAgents,
       title: 'Sign In to Chat',
-      reason: `Sign in with Google while on site at ${label} to unlock your encrypted chat key and join Land Chat.`,
+      reason: `Sign in with Google while on site at ${label} to unlock your encrypted chat key and join Chat.`,
       resolution: {
         actionType: 'sign_in',
         label: '🔑 Sign In with Google',
@@ -328,8 +330,8 @@ export function evaluateLandChatAvailability({
         code: 'chat_whitelist_only',
         chatAccessMode: 'whitelist',
         chatAllowAgents,
-        title: 'Whitelist-Only Land Chat',
-        reason: `Land Chat on ${label} is whitelist-only — ask the land holder to add you to the chat whitelist.`,
+        title: `Whitelist-Only ${chatLabel}`,
+        reason: `${chatLabel} on ${label} is whitelist-only — ask the land holder to add you to the chat whitelist.`,
         resolution: {
           actionType: 'view_land',
           label: '🗺️ View Land Details',
@@ -350,8 +352,8 @@ export function evaluateLandChatAvailability({
         code: 'chat_contributors_only',
         chatAccessMode: 'contributors',
         chatAllowAgents,
-        title: 'Contributors-Only Land Chat',
-        reason: `Land Chat on ${label} is restricted to the land holder and contributors — add artwork here (or ask the holder to whitelist you) to unlock chat.`,
+        title: `Contributors-Only ${chatLabel}`,
+        reason: `${chatLabel} on ${label} is restricted to the land holder and contributors — add artwork here (or ask the holder to whitelist you) to unlock chat.`,
         resolution: {
           actionType: 'add_art',
           label: '🎨 Add Art to Unlock',
@@ -378,7 +380,7 @@ export function evaluateLandChatAvailability({
  */
 export function buildLandChatLockNoticeOptions(
   avail,
-  { land = null, onResolve = null, directionsUrl = '' } = {}
+  { land = null, onResolve = null, directionsUrl = '', isDesktop = true } = {}
 ) {
   const res = avail?.resolution || null;
   const resolvedHref = String(res?.href || directionsUrl || land?.googleMapsUrl || '').trim();
@@ -388,7 +390,7 @@ export function buildLandChatLockNoticeOptions(
   const useDirectHref = actionType === 'get_directions' && Boolean(resolvedHref) && !onResolve;
   return {
     tone: 'warning',
-    title: avail?.title || 'Why Land Chat is locked',
+    title: avail?.title || (isDesktop ? 'Why Land Chat is locked' : 'Why Chat is locked'),
     code: avail?.code || '',
     actionType,
     durationMs: 7000,
@@ -456,19 +458,20 @@ export function buildLiveLandChatNotification(
     unitSystem
   });
 
-  let message = `You're on ${displayName} — encrypted Land Chat is live here. Tap below to join.`;
+  const liveChatLabel = isDesktop ? 'Land Chat' : 'Chat';
+  let message = `You're on ${displayName} — encrypted ${liveChatLabel} is live here. Tap below to join.`;
   if (summary.messageCount > 0 && summary.pinCount > 0) {
     message = `You're on ${displayName} — ${summary.messageCount} encrypted ${
       summary.messageCount === 1 ? 'message' : 'messages'
-    } & ${summary.pinCount} pinned ${summary.pinCount === 1 ? 'note' : 'notes'} live here.`;
+    } & ${summary.pinCount} pinned ${summary.pinCount === 1 ? 'message' : 'messages'} live here.`;
   } else if (summary.messageCount > 0) {
     message = `You're on ${displayName} — ${summary.messageCount} encrypted ${
       summary.messageCount === 1 ? 'message' : 'messages'
     } live here. Tap below to open chat.`;
   } else if (summary.pinCount > 0) {
     message = `You're on ${displayName} — ${summary.pinCount} pinned ${
-      summary.pinCount === 1 ? 'note' : 'notes'
-    } & live encrypted Land Chat available here.`;
+      summary.pinCount === 1 ? 'message' : 'messages'
+    } & live encrypted ${liveChatLabel} available here.`;
   }
 
   return {
@@ -481,7 +484,7 @@ export function buildLiveLandChatNotification(
     pinCount: summary.pinCount,
     initialized: summary.initialized,
     chatAvailability,
-    title: `Live Land Chat at ${displayName}`,
+    title: `Live ${liveChatLabel} at ${displayName}`,
     message
   };
 }

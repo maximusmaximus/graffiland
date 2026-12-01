@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
+import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { buildLandDirectionsQrUrl } from '../utils/landDirectionsQr.js';
 import { buildGoogleMapsLandUrl, resolveLandCoords } from '../utils/landMapHelpers.js';
@@ -189,8 +190,9 @@ export default function LandQrCodePopover({ parcel = null, onClose = null }) {
     </div>
   );
 
-  if (typeof document !== 'undefined' && document.body) {
-    return createPortal(content, document.body);
+  const portalRoot = getOverlayPortalRoot();
+  if (portalRoot) {
+    return createPortal(content, portalRoot);
   }
   return content;
 }

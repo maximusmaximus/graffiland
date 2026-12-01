@@ -143,8 +143,9 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
     assert.ok(liveNotif);
     assert.equal(liveNotif.parcelId, 'GLAND-LIVE01');
     assert.ok(liveNotif.title.includes('Stibblez Land'));
+    assert.ok(!liveNotif.title.includes('Land Chat'), 'Mobile live chat title must not say Land Chat');
     assert.ok(liveNotif.message.includes('4 encrypted messages'));
-    assert.ok(liveNotif.message.includes('1 pinned note'));
+    assert.ok(liveNotif.message.includes('1 pinned message'));
     assert.equal(liveNotif.chatAvailability.canChat, true);
 
     // Not inside -> no on-land live chat notification
@@ -256,10 +257,11 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
     const badge = view.getByTestId('notif-unread-badge');
     assert.equal(badge.textContent.trim(), '1');
 
-    // Open bell -> Inbox shows the Live Land Chat card with Open Land Chat button
+    // Open bell -> Inbox shows the Live Chat card on mobile (no "Land Chat" wording)
     RTL.fireEvent.click(view.getByTestId('live-chat-bell-btn'));
     const liveItem = view.getByTestId('notif-live-land-chat-item');
-    assert.ok(liveItem.textContent.includes('Live Land Chat at Stibblez Land'));
+    assert.ok(liveItem.textContent.includes('Live Chat at Stibblez Land'));
+    assert.ok(!liveItem.textContent.includes('Land Chat'));
     assert.ok(view.getByTestId('notif-live-chat-pill').textContent.includes('Live'));
 
     const openChatBtn = view.getByTestId('notif-open-land-chat-btn');
@@ -353,7 +355,8 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
     assert.equal(farBtn.getAttribute('data-locked'), 'true');
     assert.equal(farBtn.getAttribute('aria-disabled'), 'true');
     assert.ok(farBtn.className.includes('is-action-locked'));
-    assert.ok(farBtn.textContent.includes('Land Chat (2)'));
+    assert.ok(farBtn.textContent.includes('Chat (2)'));
+    assert.ok(!farBtn.textContent.includes('Land Chat'));
 
     const farInfoWrap = farView.getByTestId('ar-land-chat-lock-info');
     const farInfoBtn = farInfoWrap.querySelector('.info-tip-btn');
