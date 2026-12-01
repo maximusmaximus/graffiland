@@ -53,9 +53,18 @@ export function matchVirtualLandsLocally(
   if (qLower.length < 2 || !Array.isArray(parcels) || parcels.length === 0) return [];
 
   const maxResults = Math.max(1, Math.min(20, Number(limit) || 5));
-  const bLat = Number(bias?.lat);
-  const bLng = Number(bias?.lng);
-  const hasBias = Number.isFinite(bLat) && Number.isFinite(bLng);
+  const hasBias =
+    bias != null &&
+    bias.lat !== null &&
+    bias.lat !== undefined &&
+    bias.lat !== '' &&
+    bias.lng !== null &&
+    bias.lng !== undefined &&
+    bias.lng !== '' &&
+    Number.isFinite(Number(bias.lat)) &&
+    Number.isFinite(Number(bias.lng));
+  const bLat = hasBias ? Number(bias.lat) : NaN;
+  const bLng = hasBias ? Number(bias.lng) : NaN;
 
   // Build quick map of visible sculpture titles by parcelId
   const artTitlesByPid = new Map();

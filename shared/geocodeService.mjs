@@ -204,6 +204,16 @@ function extractLandSearchCoords(land) {
   return null;
 }
 
+function parseOptionalBiasCoords(lat, lng) {
+  if (lat === null || lat === undefined || lat === '' || lng === null || lng === undefined || lng === '') {
+    return { bLat: NaN, bLng: NaN, hasBias: false };
+  }
+  const bLat = Number(lat);
+  const bLng = Number(lng);
+  const hasBias = Number.isFinite(bLat) && Number.isFinite(bLng) && bLat >= -85 && bLat <= 85 && bLng >= -180 && bLng <= 180;
+  return { bLat, bLng, hasBias };
+}
+
 /**
  * Pure, privacy-safe Virtual Land matcher shared by backend DB search and instant client filtering.
  * Matches custom land name, display name, parcel ID (`GLAND-...`), description/curation note,
@@ -216,9 +226,7 @@ export function searchVirtualLandsList(lands = [], { query = '', lat = null, lng
   const maxResults = Math.max(1, Math.min(20, Number(limit) || 6));
   if (qLower.length < 2 || !Array.isArray(lands) || lands.length === 0) return [];
 
-  const bLat = Number(lat);
-  const bLng = Number(lng);
-  const hasBias = Number.isFinite(bLat) && Number.isFinite(bLng);
+  const { bLat, bLng, hasBias } = parseOptionalBiasCoords(lat, lng);
 
   const tokens = qLower
     .split(/[^a-z0-9@_-]+/)
@@ -652,9 +660,7 @@ export async function resolveGooglePlaceDetails({
     throw createGeocodeError('Google Maps API key is not configured', 503);
   }
 
-  const bLat = Number(lat);
-  const bLng = Number(lng);
-  const hasBias = Number.isFinite(bLat) && Number.isFinite(bLng);
+  const { bLat, bLng, hasBias } = parseOptionalBiasCoords(lat, lng);
 
   const detailUrl = `${GOOGLE_PLACES_DETAILS_BASE_URL}${encodeURIComponent(cleanId)}`;
   const place = await safeFetchJson(
@@ -751,9 +757,7 @@ export async function searchLocations({
     return { query: q, results: [], provider: 'none' };
   }
 
-  const bLat = Number(lat);
-  const bLng = Number(lng);
-  const hasBias = Number.isFinite(bLat) && Number.isFinite(bLng);
+  const { bLat, bLng, hasBias } = parseOptionalBiasCoords(lat, lng);
 
   // 1. Direct parcel ID shortcut (GLAND-...) — enrich with claimed land name/owner if present in DB/list
   if (/^GLAND-[0-9A-Z]{6,10}$/i.test(q)) {
@@ -828,10 +832,24 @@ export async function searchLocations({
   }
 
   // 3. Search Virtual Lands in parallel with Google Maps APIs (or fallback geocoders)
+  const biasLatOrNull = hasBias ? bLat : null;
+  const biasLngOrNull = hasBias ? bLng : null;
   const landSearchPromise = Array.isArray(lands)
-    ? Promise.resolve(searchVirtualLandsList(lands, { query: q, lat: bLat, lng: bLng, limit: Math.min(5, maxResults) }))
+    ? Promise.resolve(
+        searchVirtualLandsList(lands, {
+          query: q,
+          lat: biasLatOrNull,
+          lng: biasLngOrNull,
+          limit: Math.min(5, maxResults)
+        })
+      )
     : db
-    ? searchVirtualLandsInDb(db, { query: q, lat: bLat, lng: bLng, limit: Math.min(5, maxResults) })
+    ? searchVirtualLandsInDb(db, {
+        query: q,
+        lat: biasLatOrNull,
+        lng: biasLngOrNull,
+        limit: Math.min(5, maxResults)
+      })
     : Promise.resolve([]);
 
   const hasGoogleKey = Boolean(String(googleMapsApiKey || '').trim());
