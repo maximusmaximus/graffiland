@@ -1167,7 +1167,7 @@ export default function MobileStudio({
     if (!sc?.id) return;
     const landLabel = resolveLandDisplayName(
       { customName: sc.parcelName || sc.landDisplayName || '', firstSculptureTitle: sc.title || '' },
-      { defaultName: 'Virtual Land' }
+      { defaultName: 'Land' }
     );
     recordLastViewedItem(user?.id, {
       kind: 'sculpture',
@@ -1192,7 +1192,7 @@ export default function MobileStudio({
   useEffect(() => {
     const parcel = parcelVisit?.parcel;
     if (!parcel?.parcelId) return;
-    const title = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+    const title = resolveLandDisplayName(parcel, { defaultName: 'Land' });
     recordLastViewedItem(user?.id, {
       kind: 'land',
       id: parcel.parcelId,
@@ -1253,7 +1253,7 @@ export default function MobileStudio({
             loading: false,
             parcel: res?.parcel || null,
             sculptures: res?.sculptures || [],
-            error: res?.parcel ? '' : 'Virtual Land parcel not found.',
+            error: res?.parcel ? '' : 'Land parcel not found.',
             directionsMode: wantDirections
           });
         })
@@ -1262,7 +1262,7 @@ export default function MobileStudio({
             loading: false,
             parcel: null,
             sculptures: [],
-            error: err?.message || 'Could not load shared Virtual Land parcel.',
+            error: err?.message || 'Could not load shared Land parcel.',
             directionsMode: wantDirections
           });
         });
@@ -1919,7 +1919,7 @@ export default function MobileStudio({
           loading: false,
           parcel: res?.parcel || localMatch,
           sculptures: res?.sculptures || [],
-          error: res?.parcel || localMatch ? '' : 'Virtual Land parcel not found.'
+          error: res?.parcel || localMatch ? '' : 'Land parcel not found.'
         });
       } catch (err) {
         if (!localMatch) {
@@ -1927,7 +1927,7 @@ export default function MobileStudio({
             loading: false,
             parcel: null,
             sculptures: [],
-            error: err?.message || 'Could not load Virtual Land parcel.'
+            error: err?.message || 'Could not load Land parcel.'
           });
         }
       }
@@ -3969,7 +3969,7 @@ export default function MobileStudio({
             brush.setMode('draw');
             maybeShowSprayBrushGuide();
             showTemporaryHint(
-              `Adding art to ${resolveLandDisplayName(visitedParcel, { defaultName: 'Virtual Land' })}!`
+              `Adding art to ${resolveLandDisplayName(visitedParcel, { defaultName: 'Land' })}!`
             );
           }}
           cameraReady={Boolean(pol.cameraReady || pol.webxrActive)}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../utils/api.js';
 
 /**
- * Manages the user's claimed Virtual Land parcels, contributor modal state,
+ * Manages the user's claimed Land parcels, contributor modal state,
  * and editing published sculptures directly in the mobile 3D canvas.
  */
 export function useLandManagement({
@@ -84,7 +84,7 @@ export function useLandManagement({
       const editedTitle = editingSculpture.title;
       setEditingSculpture(null);
       setVoxels([]);
-      showTemporaryHint(`Saved modification to "${editedTitle}" on IPFS & Virtual Land.`);
+      showTemporaryHint(`Saved modification to "${editedTitle}" on IPFS & Land.`);
       await refreshMyLands();
     } catch (err) {
       showTemporaryHint(err.message || 'Could not save sculpture modification');

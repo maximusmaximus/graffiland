@@ -219,7 +219,7 @@ export default function ProfileModal({
       unbuiltParcels: unbuiltFromLands.map((l) => ({
         parcelId: l.parcelId,
         customName: l.customName || '',
-        displayName: resolveLandDisplayName(l, { defaultName: 'Virtual Land' })
+        displayName: resolveLandDisplayName(l, { defaultName: 'Land' })
       })),
       canMintDesktop: remainingSlots > 0,
       usedPct: Math.min(100, Math.round((Math.min(usedSlots, defaultMax) / defaultMax) * 100))
@@ -1024,7 +1024,7 @@ export default function ProfileModal({
                     <a
                       className="btn btn-xs"
                       href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(
-                        `Explore @${profile.username}'s 3D Virtual Lands & AR sculptures on SPRAY.LAND!`
+                        `Explore @${profile.username}'s 3D Lands & AR sculptures on SPRAY.LAND!`
                       )}&url=${encodeURIComponent(publicProfileUrl)}`}
                       target="_blank"
                       rel="noreferrer"
@@ -1758,7 +1758,7 @@ export default function ProfileModal({
             {activeTab === 'lands' && (
               <div className="profile-section-list" data-testid="profile-lands-list">
                 {lands.length === 0 ? (
-                  <div className="profile-empty-box">No Virtual Lands claimed by this account yet.</div>
+                  <div className="profile-empty-box">No Lands claimed by this account yet.</div>
                 ) : (
                   lands.map((land) => {
                     const landUrl = resolveLandUrl(land);
@@ -1769,7 +1769,7 @@ export default function ProfileModal({
                         <div className="profile-item-head">
                           <div style={{ minWidth: 0 }}>
                             <div className="profile-item-title">
-                              {resolveLandDisplayName(land, { defaultName: 'Virtual Land' })}
+                              {resolveLandDisplayName(land, { defaultName: 'Land' })}
                             </div>
                           </div>
                           {exp.state !== 'permanent' && (
@@ -1926,7 +1926,7 @@ export default function ProfileModal({
                                   customName: sc.parcelName || sc.landDisplayName || '',
                                   firstSculptureTitle: sc.title || ''
                                 },
-                                { defaultName: 'Virtual Land' }
+                                { defaultName: 'Land' }
                               )}{' '}
                               · {formatShortDate(sc.createdAt)}
                             </div>
@@ -2037,7 +2037,7 @@ export default function ProfileModal({
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div className="profile-action-title">{item.title}</div>
                           <div className="profile-action-meta">
-                            {isLandItem ? 'Virtual Land' : 'Sculpture'}
+                            {isLandItem ? 'Land' : 'Sculpture'}
                             {item.subtitle ? ` · ${item.subtitle}` : ''}
                             {item.viewedAt ? ` · ${formatShortDate(item.viewedAt)}` : ''}
                           </div>

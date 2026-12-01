@@ -72,7 +72,7 @@ export function evaluateArLandActionProximity(land) {
 }
 
 /**
- * Resolves the single canonical chat target for a Virtual Land so all visitors and
+ * Resolves the single canonical chat target for a Land so all visitors and
  * artworks on that land share one chat room (preferring an initialized board, else
  * the earliest sculpture on the land, else the parcel itself for an empty land).
  */
@@ -125,7 +125,7 @@ export function resolveLandChatTarget(land, displayName = '') {
 }
 
 /**
- * Aggregates whether a Virtual Land currently has a live/initialized Land Chat board,
+ * Aggregates whether a Land currently has a live/initialized Land Chat board,
  * encrypted messages, or pinned IPFS notes.
  */
 export function getLandChatLiveSummary(land) {

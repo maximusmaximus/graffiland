@@ -358,7 +358,7 @@ export default function SculptureModal({
     };
   }, [initialScId, initialScPending, initialSculpture, loadSculptureIntoEditor, user?.id]);
 
-  // Load parent Virtual Land 3D volume + sibling artworks for live bounds & non-intersecting push preview
+  // Load parent Land 3D volume + sibling artworks for live bounds & non-intersecting push preview
   const scParcelId = sculpture?.parcelId || '';
   useEffect(() => {
     if (!scParcelId) {
@@ -413,7 +413,7 @@ export default function SculptureModal({
       firstSculptureTitle: sculpture?.title || '',
       placeName: sculpture?.placeName || ''
     },
-    { defaultName: 'Virtual Land' }
+    { defaultName: 'Land' }
   );
 
   // Live 3D land bounds & non-intersecting collision-push solver state
@@ -1299,7 +1299,7 @@ export default function SculptureModal({
       const nextHidden = !sculpture.hidden;
       const res = await api.setSculptureVisibility(sculpture.id, {
         hidden: nextHidden,
-        reason: nextHidden ? 'Hidden by Virtual Land owner' : ''
+        reason: nextHidden ? 'Hidden by Land owner' : ''
       });
       if (res?.sculpture) {
         setSculpture((prev) => ({ ...prev, ...res.sculpture }));
@@ -1358,7 +1358,7 @@ export default function SculptureModal({
           displayName: res?.parcel?.displayName || '',
           firstSculptureTitle: sculpture.title || ''
         },
-        { defaultName: 'Virtual Land' }
+        { defaultName: 'Land' }
       );
       setLandCustomName(persistedCustomName || '');
       setLandCurationNote(persistedDesc || '');
@@ -2461,7 +2461,7 @@ export default function SculptureModal({
                           setStudioCameraFocus('land');
                           setPreviewResetTick((t) => t + 1);
                         }}
-                        title="Pull back to see the full Virtual Land envelope"
+                        title="Pull back to see the full Land envelope"
                       >
                         📦 Fit Land
                       </button>
@@ -2694,7 +2694,7 @@ export default function SculptureModal({
           </div>
         ) : (
         <>
-        {/* 1. Overview (FIRST panel on screen — formerly "Location & Virtual Land", with "More" unfolding stats under map) */}
+        {/* 1. Overview (FIRST panel on screen — formerly "Location & Land", with "More" unfolding stats under map) */}
         <SculptureOverviewPanel
           sculpture={sculpture}
           scLandDisplayName={scLandDisplayName}

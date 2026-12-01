@@ -53,7 +53,7 @@ export default function ARLandGuidanceOverlay({
   if (land.isInside || guidance?.isInside) return null;
 
   if (land.outOfArRange) {
-    const outName = land.displayName || 'Virtual Land';
+    const outName = land.displayName || 'Land';
     const outDist = Number.isFinite(Number(land.edgeDistanceMeters ?? land.distanceMeters))
       ? formatDistanceMeters(land.edgeDistanceMeters ?? land.distanceMeters, unitSystem)
       : land.distanceLabel || '';

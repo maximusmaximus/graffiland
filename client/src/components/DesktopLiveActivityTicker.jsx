@@ -7,7 +7,7 @@ import XeroIcon from './XeroIcon.jsx';
  * Sits between the brand logo (left) and action buttons (right), framed by
  * left and right edge gradients. Auto-scrolls smoothly while allowing users to
  * scroll freely (wheel, scrollbar, or drag) and click directly into any actor's
- * profile or the corresponding Virtual Land / artwork.
+ * profile or the corresponding Land / artwork.
  */
 export default function DesktopLiveActivityTicker({
   actions = [],
@@ -279,11 +279,11 @@ export default function DesktopLiveActivityTicker({
                     onClick={(e) => handleTargetClick(e, item)}
                     title={
                       item.sculptureId
-                        ? `Open "${item.targetName}" on ${item.parcelName || 'Virtual Land'}`
+                        ? `Open "${item.targetName}" on ${item.parcelName || 'Land'}`
                         : `Jump to ${item.parcelName || item.targetName}`
                     }
                   >
-                    {item.targetName || item.parcelName || 'Virtual Land'}
+                    {item.targetName || item.parcelName || 'Land'}
                   </button>
 
                   {showSeparateLandLink && (

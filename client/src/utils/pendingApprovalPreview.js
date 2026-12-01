@@ -155,7 +155,7 @@ export function buildPendingPreviewSculpture(
         matchedParcel?.customName || req.parcelName || req.landDisplayName || existing?.parcelName || '',
       displayName: matchedParcel?.displayName || req.landDisplayName || ''
     },
-    { defaultName: 'Virtual Land' }
+    { defaultName: 'Land' }
   );
 
   const rawTitle = String(

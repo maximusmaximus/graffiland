@@ -27,7 +27,7 @@ export default function DeleteArtworkConfirmModal({
 
   if (!sculpture) return null;
   const title = String(sculpture.title || 'this artwork').trim() || 'this artwork';
-  const targetLand = String(landName || sculpture.landDisplayName || sculpture.parcelName || 'this Virtual Land').trim();
+  const targetLand = String(landName || sculpture.landDisplayName || sculpture.parcelName || 'this Land').trim();
 
   return (
     <div
@@ -68,7 +68,7 @@ export default function DeleteArtworkConfirmModal({
             <strong>{targetLand}</strong>?
           </p>
           <div className="delete-artwork-warning-box" role="note">
-            <strong>Warning:</strong> This permanently removes the artwork from this Virtual Land
+            <strong>Warning:</strong> This permanently removes the artwork from this Land
             and cannot be undone.
           </div>
           {error && (

@@ -223,7 +223,7 @@ function MobileIsoSvgFallback({
   const fill = primaryTheme.fillRgba;
   const landName = primaryEntry
     ? showcaseMode
-      ? resolveLandDisplayName(primaryEntry.parcel, { defaultName: 'Virtual Land' })
+      ? resolveLandDisplayName(primaryEntry.parcel, { defaultName: 'Land' })
       : formatSimpleLandLabel(primaryEntry.parcel, primaryEntry.rankIndex, { maxLength: 24 })
     : '3D Isometric Land';
   const landDims = vol
@@ -2368,9 +2368,9 @@ export default function MobileIsometricMap({
 
   const primaryLandLabel = primaryEntry
     ? showcaseMode
-      ? resolveLandDisplayName(primaryEntry.parcel, { defaultName: 'Virtual Land' })
+      ? resolveLandDisplayName(primaryEntry.parcel, { defaultName: 'Land' })
       : formatSimpleLandLabel(primaryEntry.parcel, primaryEntry.rankIndex, { maxLength: 24 })
-    : 'Virtual Land';
+    : 'Land';
 
   const primaryLandDims = primaryEntry?.volume
     ? formatDimensionTriple(

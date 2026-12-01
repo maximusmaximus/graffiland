@@ -747,7 +747,7 @@ export default function StudioHudTopBar({
             displayName: targetSc.landDisplayName || '',
             firstSculptureTitle: targetSc.title || ''
           },
-          { defaultName: 'Virtual Land' }
+          { defaultName: 'Land' }
         );
         const targetChatAvail = evaluateLandChatAvailability({
           land: {

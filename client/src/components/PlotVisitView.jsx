@@ -98,7 +98,7 @@ function getApprovalActionEmoji(action = '') {
 
 /**
  * Unified Isometric Plot Link Showcase used on BOTH Desktop and Mobile whenever
- * a user visits a direct link to a Virtual Land plot (?parcel=..., /land/<slug>).
+ * a user visits a direct link to a Land plot (?parcel=..., /land/<slug>).
  *
  * - Automatically opens in 3D Isometric mode with glowing land wireframe + floating Land Label
  *   and left/right side callout labels with glowing elbow pointers aimed at every 3D artwork.
@@ -374,7 +374,7 @@ export default function PlotVisitView({
       ...activeParcel,
       firstSculptureTitle: visibleSculptures[0]?.title || activeSculptures[0]?.title || ''
     },
-    { defaultName: 'Virtual Land' }
+    { defaultName: 'Land' }
   );
   const landDimensions = formatLandDimensions(activeParcel, unitSystem);
   const activeParcelVolume = useMemo(
@@ -579,7 +579,7 @@ export default function PlotVisitView({
       if (typeof onRequestLogin === 'function') {
         onRequestLogin();
       } else {
-        flashStatus('Sign in to buy this Virtual Land Deed NFT.', true);
+        flashStatus('Sign in to buy this Land Deed NFT.', true);
       }
       return;
     }
@@ -1288,7 +1288,7 @@ export default function PlotVisitView({
         }
         if (otherLayer) {
           otherLayer
-            .bindTooltip(resolveLandDisplayName(other, { defaultName: 'Virtual Land' }))
+            .bindTooltip(resolveLandDisplayName(other, { defaultName: 'Land' }))
             .on('click', () => handleSelectNeighborOnMap(other))
             .addTo(layer);
         }
@@ -1537,7 +1537,7 @@ export default function PlotVisitView({
     try {
       const res = await api.setSculptureVisibility(sc.id, {
         hidden: nextHidden,
-        reason: nextHidden ? 'Hidden by Virtual Land owner' : ''
+        reason: nextHidden ? 'Hidden by Land owner' : ''
       });
       const updatedSc = res?.sculpture ? { ...sc, ...res.sculpture } : { ...sc, hidden: nextHidden };
       const nextList = activeSculptures.map((item) => (item.id === sc.id ? updatedSc : item));
@@ -1759,7 +1759,7 @@ export default function PlotVisitView({
                   className="badge teal mono"
                   data-testid="plot-land-deed-badge"
                   style={{ fontSize: 10, flexShrink: 0 }}
-                  title={`Permanent ERC-721 Virtual Land Deed NFT #${activeParcel.landDeed.tokenId}`}
+                  title={`Permanent ERC-721 Land Deed NFT #${activeParcel.landDeed.tokenId}`}
                 >
                   🏷️ Deed #{activeParcel.landDeed.tokenId}
                 </span>

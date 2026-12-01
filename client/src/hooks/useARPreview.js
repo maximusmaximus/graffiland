@@ -937,7 +937,7 @@ export function useARPreview({
       );
     }
 
-    // Render interactive 3D Holographic Virtual Land Volume Prisms strictly < 300 ft in exact 1:1 perspective
+    // Render interactive 3D Holographic Land Volume Prisms strictly < 300 ft in exact 1:1 perspective
     const nextPrisms = [];
     for (const land of landsToRender) {
       const landDistMeters = land.edgeDistanceMetersExact ?? land.edgeDistanceMeters ?? land.distanceMeters ?? 0;

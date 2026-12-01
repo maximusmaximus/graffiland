@@ -193,7 +193,7 @@ export function projectArLandCenterLabels({
 
         results.push({
           parcelId,
-          displayName: ud.displayName || ud.parcel?.displayName || 'Virtual Land',
+          displayName: ud.displayName || ud.parcel?.displayName || 'Land',
           visible: true,
           mode: 'tracking',
           isInside,
@@ -214,7 +214,7 @@ export function projectArLandCenterLabels({
     if (isInside && allowDockedInside) {
       results.push({
         parcelId,
-        displayName: ud.displayName || ud.parcel?.displayName || 'Virtual Land',
+        displayName: ud.displayName || ud.parcel?.displayName || 'Land',
         visible: true,
         mode: 'docked-inside',
         isInside: true,

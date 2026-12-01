@@ -21,7 +21,7 @@ export default function LandQrCodePopover({ parcel = null, onClose = null }) {
 
   const parcelId = String(parcel?.parcelId || '').trim();
   const landName = useMemo(
-    () => (parcel ? resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' }) : 'Virtual Land'),
+    () => (parcel ? resolveLandDisplayName(parcel, { defaultName: 'Land' }) : 'Land'),
     [parcel]
   );
 

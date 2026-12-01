@@ -752,7 +752,7 @@ export default function SculptureChatDrawer({
       firstSculptureTitle: sculpture.title || '',
       placeName: sculpture.placeName || ''
     },
-    { defaultName: 'Virtual Land' }
+    { defaultName: 'Land' }
   );
   const isUnlocked = Boolean(roomKeyB64);
   const hasPinsTab = Boolean(

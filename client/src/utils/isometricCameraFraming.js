@@ -29,6 +29,7 @@ export function computeIsometricModelFraming({
   fovDeg = ISOMETRIC_PREVIEW_FOV_DEG,
   aspect = 1.6,
   fillRatio = 0.74,
+  fitMarginFraction = 0,
   azimuthDeg = ISOMETRIC_AZIMUTH_DEG,
   elevationDeg = ISOMETRIC_ELEVATION_DEG
 } = {}) {
@@ -38,15 +39,18 @@ export function computeIsometricModelFraming({
   const safeAspect = Math.max(0.55, clampPositive(aspect, 1.6));
   const safeFov = Math.max(20, Math.min(75, clampPositive(fovDeg, ISOMETRIC_PREVIEW_FOV_DEG)));
   const safeFill = Math.max(0.45, Math.min(0.88, clampPositive(fillRatio, 0.74)));
+  const rawMargin = Number(fitMarginFraction);
+  const safeMargin = Number.isFinite(rawMargin) && rawMargin > 0 ? Math.min(0.35, rawMargin) : 0;
 
   const cx = Number.isFinite(Number(centerX)) ? Number(centerX) : 0;
   const cz = Number.isFinite(Number(centerZ)) ? Number(centerZ) : 0;
   const baseMinY = Number.isFinite(Number(minY)) ? Number(minY) : 0;
-  // Aim slightly below exact vertical center so the model sits grounded with comfortable headroom
+  // When enforcing symmetric margins (e.g. >=15% on all 4 sides during 360° spin), center vertically
+  // at exact midpoint; otherwise aim slightly below center so grounded sculptures feel anchored.
   const cy =
     centerY !== null && centerY !== undefined && Number.isFinite(Number(centerY))
       ? Number(centerY)
-      : baseMinY + h * 0.48;
+      : baseMinY + h * (safeMargin > 0 ? 0.5 : 0.48);
 
   const az = (Number(azimuthDeg) * Math.PI) / 180;
   const el = (Number(elevationDeg) * Math.PI) / 180;
@@ -71,18 +75,32 @@ export function computeIsometricModelFraming({
   const hh = h / 2;
   const hd = d / 2;
 
-  // Exact projected half-extents of the bounding box onto camera screen X, screen Y, and view depth
-  const projHalfW = hw * Math.abs(rx) + hd * Math.abs(rz);
-  const projHalfH = hw * Math.abs(ux) + hh * Math.abs(uy) + hd * Math.abs(uz);
-  const projHalfDepth = hw * Math.abs(vx) + hh * Math.abs(vy) + hd * Math.abs(vz);
-
   const vFovRad = (safeFov * Math.PI) / 180;
   const tanHalfV = Math.tan(vFovRad / 2);
   const tanHalfH = tanHalfV * safeAspect;
 
-  const distV = projHalfH / (tanHalfV * safeFill);
-  const distH = projHalfW / (tanHalfH * safeFill);
-  const distance = Math.max(0.65, Math.max(distV, distH) + projHalfDepth * 0.92);
+  let distance;
+  if (safeMargin > 0) {
+    // 360° Y-axis rotational cylinder envelope guarantees EVERY bounding-box corner stays strictly
+    // inside [safeMargin, 1 - safeMargin] on all 4 edges (left, right, top, bottom) throughout a
+    // full 360° spin regardless of azimuth angle or perspective foreshortening.
+    const rotRadiusXZ = Math.hypot(hw, hd);
+    const spinHalfW = rotRadiusXZ;
+    const spinHalfH = rotRadiusXZ * Math.abs(sinEl) + hh * Math.abs(cosEl);
+    const spinHalfDepth = rotRadiusXZ * Math.abs(cosEl) + hh * Math.abs(sinEl);
+    const maxNdcSpan = Math.max(0.2, 1 - 2 * safeMargin - 0.01);
+    const distV = spinHalfH / (tanHalfV * maxNdcSpan);
+    const distH = spinHalfW / (tanHalfH * maxNdcSpan);
+    distance = Math.max(0.65, Math.max(distV, distH) + spinHalfDepth);
+  } else {
+    // Exact projected half-extents of the bounding box onto camera screen X, screen Y, and view depth
+    const projHalfW = hw * Math.abs(rx) + hd * Math.abs(rz);
+    const projHalfH = hw * Math.abs(ux) + hh * Math.abs(uy) + hd * Math.abs(uz);
+    const projHalfDepth = hw * Math.abs(vx) + hh * Math.abs(vy) + hd * Math.abs(vz);
+    const distV = projHalfH / (tanHalfV * safeFill);
+    const distH = projHalfW / (tanHalfH * safeFill);
+    distance = Math.max(0.65, Math.max(distV, distH) + projHalfDepth * 0.92);
+  }
 
   const position = [cx + vx * distance, cy + vy * distance, cz + vz * distance];
   const target = [cx, cy, cz];
@@ -112,7 +130,7 @@ export function computeIsometricModelFraming({
 }
 
 /**
- * Computes a close-up camera framing focused directly on the model inside its Virtual Land,
+ * Computes a close-up camera framing focused directly on the model inside its Land,
  * filling the viewport window with the model while allowing free zoom right into its details
  * or all the way back out to inspect the entire land bounds envelope.
  */

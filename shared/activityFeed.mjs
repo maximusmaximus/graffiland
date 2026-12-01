@@ -127,7 +127,7 @@ export function buildPublicActivityFeed({
         actorAvatar: isAgent ? '' : String(row.avatar_image || ''),
         targetName: row.title || '3D Art',
         parcelId: row.parcel_id || '',
-        parcelName: parcelName || 'Virtual Land',
+        parcelName: parcelName || 'Land',
         sculptureId: row.id,
         detail: '',
         createdAt: row.created_at
@@ -168,7 +168,7 @@ export function buildPublicActivityFeed({
 
   for (const row of awakenedLands || []) {
     if (!row || !row.parcel_id || !row.awakened_at) continue;
-    const landName = String(row.custom_name || '').trim() || 'Virtual Land';
+    const landName = String(row.custom_name || '').trim() || 'Land';
     const actorHandle = sanitizePublicActorHandle({ username: row.username });
     const actorProfileId = sanitizePublicProfileId({
       username: row.username,
@@ -195,7 +195,7 @@ export function buildPublicActivityFeed({
 
   for (const row of questCompletions || []) {
     if (!row || !row.id) continue;
-    const landName = String(row.custom_name || '').trim() || 'Virtual Land';
+    const landName = String(row.custom_name || '').trim() || 'Land';
     const actorHandle = sanitizePublicActorHandle({ username: row.username });
     const actorProfileId = sanitizePublicProfileId({ username: row.username, userId: row.artist_sub });
     const xp = Number(row.xp_awarded || 0);
@@ -240,7 +240,7 @@ export function buildPublicActivityFeed({
         actorAvatar: String((isSold ? row.buyer_avatar : row.seller_avatar) || ''),
         targetName: row.sculpture_title || '3D Art',
         parcelId: row.parcel_id || '',
-        parcelName: String(row.custom_name || '').trim() || 'Virtual Land',
+        parcelName: String(row.custom_name || '').trim() || 'Land',
         sculptureId: row.sculpture_id || '',
         detail: price > 0 ? `${price} ETH` : '',
         createdAt: isSold ? row.sold_at : row.created_at
@@ -251,7 +251,7 @@ export function buildPublicActivityFeed({
   for (const row of landListings || []) {
     if (!row || !row.id) continue;
     const isSold = String(row.status || '') === 'sold' && Boolean(row.sold_at);
-    const landName = String(row.custom_name || '').trim() || 'Virtual Land';
+    const landName = String(row.custom_name || '').trim() || 'Land';
     const actorHandle = sanitizePublicActorHandle({
       username: isSold ? row.buyer_username : row.seller_username
     });
@@ -297,7 +297,7 @@ export function buildPublicActivityFeed({
         actorAvatar: String(row.avatar_image || ''),
         targetName: row.sculpture_title || 'NFT Art',
         parcelId: row.parcel_id || '',
-        parcelName: String(row.custom_name || '').trim() || 'Virtual Land',
+        parcelName: String(row.custom_name || '').trim() || 'Land',
         sculptureId: row.sculpture_id || '',
         detail: '',
         createdAt: row.created_at
@@ -307,7 +307,7 @@ export function buildPublicActivityFeed({
 
   for (const row of landTransfers || []) {
     if (!row || !row.id) continue;
-    const landName = String(row.custom_name || '').trim() || 'Virtual Land';
+    const landName = String(row.custom_name || '').trim() || 'Land';
     const actorHandle = sanitizePublicActorHandle({ username: row.username });
     const actorProfileId = sanitizePublicProfileId({
       username: row.username,
@@ -350,7 +350,7 @@ export function buildPublicActivityFeed({
         actorAvatar: String(row.avatar_image || ''),
         targetName: row.sculpture_title || '3D Art',
         parcelId: row.parcel_id || '',
-        parcelName: String(row.custom_name || '').trim() || 'Virtual Land',
+        parcelName: String(row.custom_name || '').trim() || 'Land',
         sculptureId: row.sculpture_id || '',
         detail: `v${row.rev_num}`,
         createdAt: row.created_at

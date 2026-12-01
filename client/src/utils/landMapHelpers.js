@@ -246,7 +246,7 @@ export const LAND_LIFECYCLE_COLORS = {
 };
 
 /**
- * Resolve the visual color theme for a Virtual Land parcel across 3D map, 2D map,
+ * Resolve the visual color theme for a Land parcel across 3D map, 2D map,
  * isometric previews, neighbor pointers, and Mobile AR prisms.
  * - Permanent lands (no expiry timer, IRL human art minted) -> Neon Pink (#ff1f8f)
  * - Lands needing human IRL artwork (72h agent or 28d countdown) -> Solar Amber (#ff9f1c)
@@ -564,7 +564,7 @@ export function extractParcelPerimeterPoints(parcel) {
  */
 export function formatSimpleLandLabel(parcel, rankIndex = null, { maxLength = 20 } = {}) {
   const cap = Math.max(8, Number(maxLength) || 20);
-  let base = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+  let base = resolveLandDisplayName(parcel, { defaultName: 'Land' });
   if (base.length > cap) {
     base = `${base.slice(0, cap - 1).trimEnd()}…`;
   }

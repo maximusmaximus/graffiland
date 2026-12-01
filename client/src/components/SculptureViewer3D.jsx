@@ -149,7 +149,10 @@ export default function SculptureViewer3D({
   height = 300,
   fillHeight = false,
   autoRotate = true,
+  autoRotateSpeed = 1.4,
   autoRotateResumeDelayMs = 2000,
+  fitMarginFraction = 0,
+  cleanShowcase = false,
   isometricFocus = false,
   cameraFocus = 'model', // 'model' | 'land'
   targetViewportAreaFraction = null,
@@ -221,6 +224,8 @@ export default function SculptureViewer3D({
   fillHeightRef.current = fillHeight;
   const autoRotateRef = useRef(autoRotate);
   autoRotateRef.current = autoRotate;
+  const autoRotateSpeedRef = useRef(autoRotateSpeed);
+  autoRotateSpeedRef.current = autoRotateSpeed;
   const autoRotateResumeDelayRef = useRef(autoRotateResumeDelayMs);
   autoRotateResumeDelayRef.current = autoRotateResumeDelayMs;
   const autoRotateDesiredRef = useRef(Boolean(autoRotate));
@@ -331,7 +336,8 @@ export default function SculptureViewer3D({
     controls.minDistance = 0.12;
     controls.maxDistance = 360;
     controls.autoRotate = Boolean(autoRotateRef.current);
-    controls.autoRotateSpeed = 1.4;
+    controls.autoRotateSpeed =
+      Number(autoRotateSpeedRef.current) > 0 ? Number(autoRotateSpeedRef.current) : 1.4;
 
     const clearAutoRotateResumeTimer = () => {
       if (autoRotateResumeTimerRef.current) {
@@ -1517,6 +1523,8 @@ export default function SculptureViewer3D({
     if (controlsRef.current) {
       controlsRef.current.autoRotate =
         desiredAutoRotate && !autoRotatePausedByUserRef.current;
+      controlsRef.current.autoRotateSpeed =
+        Number(autoRotateSpeed) > 0 ? Number(autoRotateSpeed) : 1.4;
     }
 
     const baseX = hasLand ? Number(liveTransform?.baseX || 0) : 0;
@@ -1834,20 +1842,26 @@ export default function SculptureViewer3D({
       const camAspect =
         cameraRef.current?.aspect ||
         Math.max(0.8, (hostRef.current?.clientWidth || 560) / measuredH);
+      const safeFitMargin =
+        Number.isFinite(Number(fitMarginFraction)) && Number(fitMarginFraction) > 0
+          ? Number(fitMarginFraction)
+          : 0;
       const framing = computeIsometricModelFraming({
         width: boxW,
         height: boxH,
         depth: boxD,
         centerX: boxCx,
-        centerY: boxMinY + boxH * 0.48,
+        centerY: boxMinY + boxH * (safeFitMargin > 0 ? 0.5 : 0.48),
         centerZ: boxCz,
         minY: boxMinY,
         fovDeg: targetFov,
         aspect: camAspect,
-        fillRatio: isometricFocus ? 0.76 : 0.74
+        fillRatio: isometricFocus ? 0.76 : 0.74,
+        fitMarginFraction: safeFitMargin
       });
 
       if (gridRef.current) {
+        gridRef.current.visible = !cleanShowcase;
         gridRef.current.position.set(boxCx, framing.groundY, boxCz);
         gridRef.current.scale.setScalar(framing.gridScale);
       }
@@ -1870,7 +1884,7 @@ export default function SculptureViewer3D({
         keyLightRef.current.shadow.camera.updateProjectionMatrix();
       }
 
-      const soloKey = `${isometricFocus ? 'iso' : 'solo'}:${scId}:${modelBoundsVersion}:${resetViewTick}:${dblClickFocusTick}`;
+      const soloKey = `${isometricFocus ? 'iso' : 'solo'}:${scId}:${safeFitMargin}:${cleanShowcase ? 1 : 0}:${modelBoundsVersion}:${resetViewTick}:${dblClickFocusTick}`;
       if (!liveCursor && framedModeKeyRef.current !== soloKey && controlsRef.current && cameraRef.current) {
         framedModeKeyRef.current = soloKey;
         const cam = cameraRef.current;
@@ -2246,6 +2260,9 @@ export default function SculptureViewer3D({
     showEditGizmo,
     placementBlocked,
     autoRotate,
+    autoRotateSpeed,
+    fitMarginFraction,
+    cleanShowcase,
     isometricFocus,
     cameraFocus,
     targetViewportAreaFraction,

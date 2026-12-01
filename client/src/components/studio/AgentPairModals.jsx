@@ -285,11 +285,11 @@ export function AgentHandoffModal({
 
   const isOnLand = Boolean(activeLand?.parcelId);
   const landDisplayName = isOnLand
-    ? resolveLandDisplayName(activeLand, { defaultName: 'Virtual Land' })
+    ? resolveLandDisplayName(activeLand, { defaultName: 'Land' })
     : agentSession?.parcelName || agentSession?.landDisplayName
     ? resolveLandDisplayName(
         { customName: agentSession.parcelName || agentSession.landDisplayName || '' },
-        { defaultName: 'Virtual Land' }
+        { defaultName: 'Land' }
       )
     : '';
   const hasCoords =
@@ -656,7 +656,7 @@ export function SavedDraftsModal({
                           <XeroIcon emoji="📍" size={11} />{' '}
                           {resolveLandDisplayName(
                             { customName: d.parcelName || d.landDisplayName || '' },
-                            { defaultName: 'Virtual Land' }
+                            { defaultName: 'Land' }
                           )}
                         </span>
                       )}

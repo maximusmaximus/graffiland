@@ -3281,6 +3281,10 @@ export function createAppServer(serverOptions = {}) {
       }
 
       const saved = db.prepare(`${SCULPTURE_SELECT_SQL} WHERE s.id = ?`).get(sculptureId);
+      const parcelCountRow = db
+        .prepare('SELECT COUNT(*) AS cnt FROM sculptures WHERE parcel_id = ? AND hidden = 0')
+        .get(effectiveParcelId);
+      const parcelSculptureCount = Math.max(1, Number(parcelCountRow?.cnt || 1));
       res.status(201).json({
         sculpture: serializeSculptureRow(saved, { includeVoxels: true }),
         mint: mintResult,
@@ -3289,6 +3293,7 @@ export function createAppServer(serverOptions = {}) {
         landDeed,
         addedToExistingLand: attachingToExistingLand,
         mintedNewLand: !attachingToExistingLand,
+        parcelSculptureCount,
         landDisplayName: resolvedTarget.displayName || '',
         ...(autoFitApplied ? { autoFitApplied } : {})
       });

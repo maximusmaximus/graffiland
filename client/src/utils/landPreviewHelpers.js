@@ -309,7 +309,7 @@ export function computeIsometricCameraFit(
 
 /**
  * Resolves the exact world coordinates (lat, lng) and 3D bounding size of a sculpture/object
- * placed inside a Virtual Land parcel, honoring live Three.js transform or parcel anchorOffset.
+ * placed inside a Land parcel, honoring live Three.js transform or parcel anchorOffset.
  */
 export function resolveSculptureWorldTarget(sculpture, volume = null, liveTransform = null) {
   if (!sculpture && !liveTransform) return null;
@@ -754,7 +754,7 @@ export function buildParcelGeoSummary(
 
 /**
  * Resolves the authoritative oriented land boundary polygon (Leaflet [lat, lng] corners),
- * SW/NE extent, center, and world-offset sculpture pin for the "Location & Virtual Land" mini-map.
+ * SW/NE extent, center, and world-offset sculpture pin for the "Location & Land" mini-map.
  * Always prefers the actual parcel volume footprint over legacy geohash parcelBounds.
  */
 export function resolveMiniMapLandBoundary({

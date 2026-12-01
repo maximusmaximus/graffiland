@@ -7,7 +7,7 @@ export const NOTIFICATION_CATEGORIES = [
     key: 'sculpture_on_land',
     label: 'New art on your lands & contributions',
     description:
-      'Alerts with direct links whenever new art is minted on any Virtual Land you own or have contributed to.'
+      'Alerts with direct links whenever new art is minted on any Land you own or have contributed to.'
   },
   {
     key: 'mint_slots_unlocked',
@@ -28,7 +28,7 @@ export const NOTIFICATION_CATEGORIES = [
   {
     key: 'land_activity',
     label: 'Marketplace & land activity',
-    description: 'Sales, royalties, quests, and collaborator milestones on your Virtual Lands.'
+    description: 'Sales, royalties, quests, and collaborator milestones on your Lands.'
   }
 ];
 
@@ -555,7 +555,7 @@ export async function notifyLandApprovalExecuted(db, { userSub, request, result 
     const info = await resolveParcelOwnerInfo(db, resolvedParcelId).catch(() => null);
     landTitle = info?.landTitle || '';
   }
-  if (!landTitle) landTitle = 'Virtual Land';
+  if (!landTitle) landTitle = 'Land';
 
   const action = String(request?.action || '').trim();
   const isMint = action === 'create_sculpture' || action === 'publish_sculpture';
@@ -601,7 +601,7 @@ export async function notifyLandApprovalExecuted(db, { userSub, request, result 
 }
 
 /**
- * Emits a confirmation notification when a Virtual Land parcel is freshly minted,
+ * Emits a confirmation notification when a Land parcel is freshly minted,
  * with a direct "Go to Land" navigation button.
  */
 export async function notifyLandMinted(
@@ -614,7 +614,7 @@ export async function notifyLandMinted(
 
   const safeTitle = resolveLandDisplayName(
     { customName: landTitle || '' },
-    { defaultName: 'Virtual Land' }
+    { defaultName: 'Land' }
   );
   const dims =
     volume &&
@@ -969,8 +969,8 @@ export async function notifyAfterSculpturePublished(
       severity: 'info',
       title: `🎨 New art "${safeScTitle}" on "${info.landTitle}"`,
       message: isOwner
-        ? `${safeCreatorName} minted "${safeScTitle}" on your Virtual Land "${info.landTitle}".`
-        : `${safeCreatorName} minted "${safeScTitle}" on "${info.landTitle}", a Virtual Land you contributed to.`,
+        ? `${safeCreatorName} minted "${safeScTitle}" on your Land "${info.landTitle}".`
+        : `${safeCreatorName} minted "${safeScTitle}" on "${info.landTitle}", a Land you contributed to.`,
       parcelId: info.parcelId,
       sculptureId: cleanSculptureId,
       actionType: cleanSculptureId ? 'open_sculpture' : 'open_land',
@@ -1103,7 +1103,7 @@ export async function notifyLandMarketplaceSale(
       category: 'land_activity',
       severity: 'success',
       title: `💰 Royalty earned on "${info.landTitle}"`,
-      message: `"${sculptureTitle}" sold for ${priceEth} ETH on your Virtual Land "${info.landTitle}".`,
+      message: `"${sculptureTitle}" sold for ${priceEth} ETH on your Land "${info.landTitle}".`,
       parcelId: info.parcelId,
       sculptureId,
       actionType: 'open_land',

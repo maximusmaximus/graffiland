@@ -52,7 +52,7 @@ export function isNativeBrowser(userAgent) {
 }
 
 /**
- * Parses whether the current URL is a direct shared link to a Virtual Land, a 3D Sculpture/Model,
+ * Parses whether the current URL is a direct shared link to a Land, a 3D Sculpture/Model,
  * or a Public Profile.
  *
  * @param {string} [search]

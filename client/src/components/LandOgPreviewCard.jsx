@@ -24,7 +24,7 @@ import BrandLogo from './BrandLogo.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 /**
- * Renders the ACTUAL Open Graph / Social Share Preview card (1200×630, 1.91:1) for a Virtual Land
+ * Renders the ACTUAL Open Graph / Social Share Preview card (1200×630, 1.91:1) for a Land
  * with the SPRAY.LAND logotype centered in the middle.
  * - For all viewers: shows exactly what X.com, Facebook, Discord & iMessage render when shared.
  * - For the Land Holder: automatically refreshes stale 3D low-angle snapshots, lets them upload
@@ -89,7 +89,7 @@ export default function LandOgPreviewCard({
   );
 
   const landDisplayName = useMemo(
-    () => resolveLandDisplayName(effectiveParcel || {}, { defaultName: 'Virtual Land' }),
+    () => resolveLandDisplayName(effectiveParcel || {}, { defaultName: 'Land' }),
     [effectiveParcel]
   );
 

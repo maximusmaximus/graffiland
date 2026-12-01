@@ -214,7 +214,7 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
 
       <div className="card" style={{ fontSize: 12, color: 'var(--muted)' }}>
         <strong style={{ color: 'var(--text)' }}>
-          <XeroIcon emoji="📜" size={13} /> Takedown &amp; Virtual Land Dispute Policy:
+          <XeroIcon emoji="📜" size={13} /> Takedown &amp; Land Dispute Policy:
         </strong>{' '}
         Physical-property safety complaints, DMCA/IP takedown notices, or severe policy violations can be hidden immediately with an explicit audit reason below. All on-chain ERC-721 provenance and IPFS revisions remain transparent while public map/AR feeds suppress hidden items.
       </div>
@@ -261,7 +261,7 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
                           firstSculptureTitle: item.title || '',
                           placeName: item.placeName || ''
                         },
-                        { defaultName: 'Virtual Land' }
+                        { defaultName: 'Land' }
                       )}{' '}
                       · {item.lat}, {item.lng}
                     </div>

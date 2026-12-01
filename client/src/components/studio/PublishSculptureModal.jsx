@@ -10,12 +10,18 @@ import { isWebAuthnSupported } from '../../utils/passkeyClient.js';
 import { useSafeBackdropClose } from '../../utils/modalBackdropGuard.js';
 import { useVisualViewportLayout } from '../../hooks/useVisualViewportLayout.js';
 import { projectVoxelsToIsoCubes } from '../../utils/sculptureThumbnailRenderer.js';
+import { resolvePublishedShareTarget } from '../../utils/publishedShareHelpers.js';
 import { EmojiInput, EmojiTextarea } from '../EmojiField.jsx';
+import BarcodeIcon from '../BarcodeIcon.jsx';
 import CopyLinkIcon from '../CopyLinkIcon.jsx';
 import EthAddressBadge from '../EthAddressBadge.jsx';
 import InfoTip from '../InfoTip.jsx';
+import InstagramIcon from '../InstagramIcon.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
 import XeroIcon from '../XeroIcon.jsx';
+import InstagramStoryShareModal from './InstagramStoryShareModal.jsx';
+import PublishCelebrationBurst from './PublishCelebrationBurst.jsx';
+import PublishQrShareModal from './PublishQrShareModal.jsx';
 
 const LazySculptureViewer3D = React.lazy(() => import('../SculptureViewer3D.jsx'));
 
@@ -76,11 +82,14 @@ export default function PublishSculptureModal({
     [description]
   );
   const targetLandName = activeTargetLand
-    ? resolveLandDisplayName(activeTargetLand, { defaultName: 'Virtual Land' })
+    ? resolveLandDisplayName(activeTargetLand, { fallback: 'Land' })
     : '';
   const targetLandFrozen = Boolean(activeTargetLand?.isFrozen);
   const backdropCloseProps = useSafeBackdropClose(onClose);
   const [shareLinkCopied, setShareLinkCopied] = useState(false);
+  const [showReceiptMore, setShowReceiptMore] = useState(false);
+  const [qrShareOpen, setQrShareOpen] = useState(false);
+  const [instaStoryOpen, setInstaStoryOpen] = useState(false);
   const [webglReady] = useState(() => hasWebGLSupport());
   const [previewYaw, setPreviewYaw] = useState(0);
   const [previewPitch, setPreviewPitch] = useState(0);
@@ -94,6 +103,13 @@ export default function PublishSculptureModal({
   const viewport = useVisualViewportLayout(true);
   const modalCardRef = useRef(null);
   const titleInputRef = useRef(null);
+
+  const mintReceiptId = String(mintReceipt?.sculpture?.id || mintReceipt?.mint?.tokenId || '');
+  useEffect(() => {
+    setShowReceiptMore(false);
+    setQrShareOpen(false);
+    setInstaStoryOpen(false);
+  }, [mintReceiptId]);
 
   // Lock background page scroll & mark document as publish-modal-open so mobile virtual
   // keyboards (including Android WebXR :xr-overlay) resize the Publish sheet cleanly to 100%
@@ -180,6 +196,15 @@ export default function PublishSculptureModal({
 
   const recipientWallet = user?.activeMintRecipient || user?.walletAddress || '';
 
+  const isPublishedView = Boolean(mintReceipt);
+  const publishedShareTarget = useMemo(
+    () => (mintReceipt ? resolvePublishedShareTarget(mintReceipt) : null),
+    [mintReceipt]
+  );
+  const celebrationKey = mintReceipt
+    ? String(mintReceipt?.sculpture?.id || mintReceipt?.mint?.tokenId || 'published-art')
+    : '';
+
   const isolatedPreviewUrl = mintReceipt
     ? mintReceipt.sculpture?.previewDataUrl || artPreviewUrl || ''
     : artPreviewUrl || placedCatalogItem?.previewImageUrl || '';
@@ -190,11 +215,31 @@ export default function PublishSculptureModal({
         : safeVoxels,
     [mintReceipt, safeVoxels]
   );
-  const useInteractive3dPreview = Boolean(
-    webglReady && !mintReceipt && (previewSourceVoxels.length > 0 || placedCatalogItem)
+  const publishedCustomModel = mintReceipt?.sculpture?.customModel || null;
+  const has3dModelData = Boolean(
+    previewSourceVoxels.length > 0 || placedCatalogItem || publishedCustomModel?.format
   );
+  const useInteractive3dPreview = Boolean(webglReady && has3dModelData);
   const previewSculptureObj = useMemo(() => {
     if (!useInteractive3dPreview) return null;
+    if (mintReceipt?.sculpture) {
+      if (publishedCustomModel?.format && previewSourceVoxels.length === 0) {
+        return {
+          ...mintReceipt.sculpture,
+          modelType: 'custom-3d',
+          voxels: [],
+          customModel: publishedCustomModel
+        };
+      }
+      return {
+        ...mintReceipt.sculpture,
+        id: mintReceipt.sculpture.id || 'published-art-voxels',
+        title: mintReceipt.sculpture.title || title.trim() || 'Published Art',
+        modelType: 'voxels',
+        voxelCount: previewSourceVoxels.length,
+        voxels: previewSourceVoxels
+      };
+    }
     if (placedCatalogItem && previewSourceVoxels.length === 0) {
       return {
         id: `draft-publish-${placedCatalogItem.id || 'model'}`,
@@ -215,25 +260,37 @@ export default function PublishSculptureModal({
       voxelCount: previewSourceVoxels.length,
       voxels: previewSourceVoxels
     };
-  }, [placedCatalogItem, previewSourceVoxels, title, useInteractive3dPreview]);
+  }, [mintReceipt, placedCatalogItem, previewSourceVoxels, publishedCustomModel, title, useInteractive3dPreview]);
   const isoCubes = useMemo(() => {
     if (previewSourceVoxels.length === 0) return [];
-    if (isolatedPreviewUrl && !thumbInteracted && !useInteractive3dPreview) return [];
+    if (!isPublishedView && isolatedPreviewUrl && !thumbInteracted && !useInteractive3dPreview) {
+      return [];
+    }
     return projectVoxelsToIsoCubes(previewSourceVoxels, {
       width: 280,
-      height: 170,
+      height: isPublishedView ? 280 : 170,
       maxCubes: 260,
       yawDeg: previewYaw,
-      pitchDeg: previewPitch
+      pitchDeg: previewPitch,
+      marginFraction: isPublishedView ? 0.16 : 0.14,
+      spinSafe: isPublishedView
     });
-  }, [isolatedPreviewUrl, previewPitch, previewSourceVoxels, previewYaw, thumbInteracted, useInteractive3dPreview]);
+  }, [
+    isPublishedView,
+    isolatedPreviewUrl,
+    previewPitch,
+    previewSourceVoxels,
+    previewYaw,
+    thumbInteracted,
+    useInteractive3dPreview
+  ]);
   const showIsolatedPreview = Boolean(
     useInteractive3dPreview || isolatedPreviewUrl || isoCubes.length > 0 || placedCatalogItem
   );
   const showInteractiveSvg = Boolean(
     !useInteractive3dPreview &&
       isoCubes.length > 0 &&
-      (!isolatedPreviewUrl || thumbInteracted)
+      (isPublishedView || !isolatedPreviewUrl || thumbInteracted)
   );
   const isolatedPreviewKind = useInteractive3dPreview
     ? 'interactive-3d'
@@ -245,9 +302,7 @@ export default function PublishSculptureModal({
   const isolatedPreviewTitle = placedCatalogItem
     ? placedCatalogItem.title || 'Your Placed 3D Model'
     : mintReceipt?.sculpture?.title || title.trim() || 'Your New Art';
-  const canThumbRotatePreview = Boolean(
-    !mintReceipt && (previewSourceVoxels.length > 0 || placedCatalogItem)
-  );
+  const canThumbRotatePreview = Boolean(has3dModelData);
 
   // Clean up any pending 2-second auto-spin resume timer on unmount
   useEffect(() => {
@@ -259,16 +314,18 @@ export default function PublishSculptureModal({
     };
   }, []);
 
-  // Auto-spin the non-WebGL SVG fallback preview smoothly when not paused by user interaction
+  // Auto-spin the non-WebGL SVG fallback preview smoothly (slow 360° showcase loop)
   useEffect(() => {
     if (!canThumbRotatePreview || useInteractive3dPreview || !showInteractiveSvg || autoSpinPaused) {
       return undefined;
     }
+    const stepDeg = isPublishedView ? 2 : 3;
+    const intervalMs = isPublishedView ? 100 : 90;
     const timer = setInterval(() => {
-      setPreviewYaw((prev) => (prev + 3) % 360);
-    }, 90);
+      setPreviewYaw((prev) => (prev + stepDeg) % 360);
+    }, intervalMs);
     return () => clearInterval(timer);
-  }, [autoSpinPaused, canThumbRotatePreview, showInteractiveSvg, useInteractive3dPreview]);
+  }, [autoSpinPaused, canThumbRotatePreview, isPublishedView, showInteractiveSvg, useInteractive3dPreview]);
 
   const pauseAutoSpinForInteraction = () => {
     if (spinResumeTimerRef.current) {
@@ -349,9 +406,13 @@ export default function PublishSculptureModal({
 
   const isolatedArtPreviewBlock = showIsolatedPreview ? (
     <div
-      className={`publish-art-preview-card ${canThumbRotatePreview ? 'is-thumb-rotatable' : ''}`.trim()}
+      className={`publish-art-preview-card ${canThumbRotatePreview ? 'is-thumb-rotatable' : ''} ${
+        isPublishedView ? 'is-published-square' : ''
+      }`.trim()}
       data-testid="publish-isolated-art-preview"
       data-isolated-only="true"
+      data-published-square={isPublishedView ? 'true' : 'false'}
+      data-fit-margin={isPublishedView ? '0.15' : '0'}
       data-preview-kind={isolatedPreviewKind}
       data-thumb-interactive={canThumbRotatePreview ? 'true' : 'false'}
       data-auto-spin={autoSpinPaused ? 'paused' : 'active'}
@@ -360,7 +421,7 @@ export default function PublishSculptureModal({
       data-preview-pitch={String(previewPitch)}
     >
       <div
-        className="publish-art-preview-stage"
+        className={`publish-art-preview-stage ${isPublishedView ? 'is-published-square' : ''}`.trim()}
         onPointerDown={handleThumbPointerDown}
         onPointerMove={handleThumbPointerMove}
         onPointerUp={handleThumbPointerUp}
@@ -385,22 +446,27 @@ export default function PublishSculptureModal({
               <LazySculptureViewer3D
                 sculpture={previewSculptureObj}
                 voxels={previewSourceVoxels}
-                height={viewport.keyboardOpen ? 116 : 204}
+                height={isPublishedView ? 320 : viewport.keyboardOpen ? 116 : 204}
+                fillHeight={isPublishedView}
                 autoRotate={true}
+                autoRotateSpeed={isPublishedView ? 0.85 : 1.4}
                 autoRotateResumeDelayMs={PREVIEW_SPIN_RESUME_DELAY_MS}
+                fitMarginFraction={isPublishedView ? 0.15 : 0}
+                cleanShowcase={isPublishedView}
                 isometricFocus={true}
                 cameraFocus="model"
                 showLandBounds={false}
                 showEditGizmo={false}
+                showArtworkCallouts={false}
                 minimalMobileHud={true}
               />
             </Suspense>
           </div>
         ) : showInteractiveSvg ? (
           <svg
-            className="publish-art-preview-svg"
+            className={`publish-art-preview-svg ${isPublishedView ? 'is-published-square' : ''}`.trim()}
             data-testid="publish-art-preview-voxel-svg"
-            viewBox="0 0 280 170"
+            viewBox={isPublishedView ? '0 0 280 280' : '0 0 280 170'}
             role="img"
             aria-label={`Isolated preview of ${isolatedPreviewTitle}`}
           >
@@ -425,20 +491,26 @@ export default function PublishSculptureModal({
             data-testid="publish-art-preview-model-fallback"
           >
             <XeroIcon emoji="🧊" size={34} />
-            <strong>{placedCatalogItem?.title || 'Placed 3D Model'}</strong>
+            <strong>{placedCatalogItem?.title || isolatedPreviewTitle || 'Placed 3D Model'}</strong>
             <span className="mono">
-              {String(placedCatalogItem?.modelFormat || 'GLB').toUpperCase()}
+              {String(
+                placedCatalogItem?.modelFormat || publishedCustomModel?.format || 'GLB'
+              ).toUpperCase()}
               {placedCatalogItem?.sourceName ? ` · ${placedCatalogItem.sourceName}` : ''}
             </span>
           </div>
         )}
-        <span className="publish-art-preview-pill">
-          <XeroIcon emoji={placedCatalogItem ? '🧊' : '🎨'} size={12} />
-          <span>{placedCatalogItem ? 'Your Placed 3D Model' : 'Your New Art'}</span>
-        </span>
-        <span className="publish-art-preview-tag mono">
-          {canThumbRotatePreview ? '👆 Drag to inspect' : 'Only your piece'}
-        </span>
+        {!isPublishedView && (
+          <>
+            <span className="publish-art-preview-pill">
+              <XeroIcon emoji={placedCatalogItem ? '🧊' : '🎨'} size={12} />
+              <span>{placedCatalogItem ? 'Your Placed 3D Model' : 'Your New Art'}</span>
+            </span>
+            <span className="publish-art-preview-tag mono">
+              {canThumbRotatePreview ? '👆 Drag to inspect' : 'Only your piece'}
+            </span>
+          </>
+        )}
       </div>
     </div>
   ) : null;
@@ -484,7 +556,12 @@ export default function PublishSculptureModal({
               className="modal-title"
               style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}
             >
-            {activeTargetLand && !mintReceipt ? (
+            {mintReceipt ? (
+              <>
+                <XeroIcon emoji="🎊" size={20} />
+                <span>Published Art</span>
+              </>
+            ) : activeTargetLand ? (
               <>
                 <XeroIcon emoji={targetLandFrozen ? '❄️' : '🎨'} size={20} />
                 <span>
@@ -542,20 +619,17 @@ export default function PublishSculptureModal({
 
         {mintReceipt ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <PublishCelebrationBurst triggerKey={celebrationKey} />
             {isolatedArtPreviewBlock}
-            <div className="badge teal" style={{ alignSelf: 'flex-start' }}>
-              <XeroIcon emoji="✅" size={15} />{' '}
+            <div
+              className="badge teal publish-congrats-badge"
+              data-testid="publish-congrats-badge"
+              style={{ alignSelf: 'flex-start' }}
+            >
+              <XeroIcon emoji="🎊" size={15} />{' '}
               {mintReceipt.addedToExistingLand
-                ? `Added art to "${resolveLandDisplayName(
-                    {
-                      customName: mintReceipt.sculpture.parcelName || '',
-                      displayName:
-                        mintReceipt.landDisplayName || mintReceipt.sculpture.landDisplayName || '',
-                      firstSculptureTitle: mintReceipt.sculpture.title || ''
-                    },
-                    { defaultName: 'Virtual Land' }
-                  )}" & minted NFT!`
-                : 'Minted directly to your wallet!'}
+                ? `Congrats! Added art to "${publishedShareTarget?.landName || 'Land'}" & minted artwork!`
+                : 'Congrats! Minted artwork directly to your wallet!'}
             </div>
             {mintReceipt.autoFitApplied && (
               <div
@@ -574,51 +648,77 @@ export default function PublishSculptureModal({
                   'Auto-fitted and placed in an open spot inside this land without affecting existing art.'}
               </div>
             )}
-            <div className="card" style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <div><strong>Title:</strong> {mintReceipt.sculpture.title}</div>
+            <div
+              className="card publish-receipt-card"
+              data-testid="publish-receipt-card"
+              style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 6 }}
+            >
               <div>
-                <strong>Virtual Land:</strong>{' '}
-                <span>
-                  {resolveLandDisplayName(
-                    {
-                      customName: mintReceipt.sculpture.parcelName || '',
-                      displayName: mintReceipt.sculpture.landDisplayName || '',
-                      firstSculptureTitle: mintReceipt.sculpture.title || ''
-                    },
-                    { defaultName: 'Virtual Land' }
-                  )}
-                </span>
+                <strong>Title:</strong> {mintReceipt.sculpture.title}
               </div>
-              <div><strong>Token ID:</strong> <span className="mono">#{mintReceipt.mint.tokenId}</span></div>
-              <div><strong>Resale Fee:</strong> 5% (ERC-2981)</div>
-              {mintReceipt.ipfs?.metadataCid && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <strong>IPFS CID:</strong>{' '}
-                  <EthAddressBadge
-                    address={mintReceipt.ipfs.metadataCid}
-                    prefixChars={8}
-                    suffixChars={6}
-                    testId="publish-receipt-cid"
-                    copyTestId="publish-receipt-cid-copy-btn"
-                    onCopied={(ok) => onShowHint?.(ok ? 'Copied IPFS CID!' : 'Copy unavailable')}
-                  />
+              <div className="publish-hosted-land-row">
+                <div>
+                  <strong>Hosted Land:</strong>{' '}
+                  <span data-testid="publish-hosted-land-name">
+                    {publishedShareTarget?.landName || 'Land'}
+                  </span>
                 </div>
-              )}
-              {mintReceipt.mint?.txHash && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <strong>Tx Hash:</strong>{' '}
-                  <EthAddressBadge
-                    address={mintReceipt.mint.txHash}
-                    testId="publish-receipt-tx-hash"
-                    copyTestId="publish-receipt-tx-copy-btn"
-                    onCopied={(ok) => onShowHint?.(ok ? 'Copied tx hash!' : 'Copy unavailable')}
-                  />
+                <button
+                  type="button"
+                  className="publish-receipt-more-btn"
+                  data-testid="publish-receipt-more-btn"
+                  aria-expanded={showReceiptMore}
+                  onClick={() => setShowReceiptMore((prev) => !prev)}
+                >
+                  <span>{showReceiptMore ? 'Less' : 'More'}</span>
+                  <span aria-hidden="true">{showReceiptMore ? '▴' : '▾'}</span>
+                </button>
+              </div>
+              {showReceiptMore && (
+                <div
+                  className="publish-receipt-more-panel"
+                  data-testid="publish-receipt-more-panel"
+                >
+                  {mintReceipt.mint?.tokenId !== undefined && mintReceipt.mint?.tokenId !== null && (
+                    <div>
+                      <strong>Token ID:</strong>{' '}
+                      <span className="mono">#{mintReceipt.mint.tokenId}</span>
+                    </div>
+                  )}
+                  <div>
+                    <strong>Resale Fee:</strong> 5% (ERC-2981)
+                  </div>
+                  {mintReceipt.ipfs?.metadataCid && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <strong>IPFS CID:</strong>{' '}
+                      <EthAddressBadge
+                        address={mintReceipt.ipfs.metadataCid}
+                        prefixChars={8}
+                        suffixChars={6}
+                        testId="publish-receipt-cid"
+                        copyTestId="publish-receipt-cid-copy-btn"
+                        onCopied={(ok) => onShowHint?.(ok ? 'Copied IPFS CID!' : 'Copy unavailable')}
+                      />
+                    </div>
+                  )}
+                  {mintReceipt.mint?.txHash && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <strong>Tx Hash:</strong>{' '}
+                      <EthAddressBadge
+                        address={mintReceipt.mint.txHash}
+                        testId="publish-receipt-tx-hash"
+                        copyTestId="publish-receipt-tx-copy-btn"
+                        onCopied={(ok) => onShowHint?.(ok ? 'Copied tx hash!' : 'Copy unavailable')}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </div>
             {mintReceipt.awakening && (
               <div
-                className="card"
+                className="card publish-xp-card"
+                data-testid="publish-xp-card"
                 style={{
                   fontSize: 12,
                   borderColor: mintReceipt.awakening.awakenedParcel
@@ -626,29 +726,47 @@ export default function PublishSculptureModal({
                     : 'rgba(0, 245, 212, 0.4)'
                 }}
               >
-                <div style={{ fontWeight: 700, color: mintReceipt.awakening.awakenedParcel ? '#ff9f1c' : 'var(--accent)' }}>
-                  {mintReceipt.awakening.awakenedParcel
-                    ? `🔥 First-Spark Awakening! (+${mintReceipt.awakening.xpAwarded} XP · 2x Rush)`
-                    : `⚡ Published to Virtual Land (+${mintReceipt.awakening.xpAwarded} XP)`}
-                </div>
-                <div style={{ color: 'var(--muted)', marginTop: 4 }}>
-                  {mintReceipt.awakening.qualifiesForContributorPool
-                    ? '✅ Qualified for permanent 2% Human Contributor Pool share on this parcel.'
-                    : `Sculpt at least ${mintReceipt.awakening.minVoxelsRequired || 3} voxels next time to unlock the 2% Human Pool share.`}
-                  {mintReceipt.awakening.slotsUnlockedForAgent > 0 &&
-                    ` AI Steward unlocked +${mintReceipt.awakening.slotsUnlockedForAgent} more free land slots!`}
+                <div className="publish-xp-header-row">
+                  <span
+                    style={{
+                      fontWeight: 700,
+                      color: mintReceipt.awakening.awakenedParcel ? '#ff9f1c' : 'var(--accent)'
+                    }}
+                  >
+                    {mintReceipt.awakening.awakenedParcel
+                      ? `🔥 First-Spark Awakening! (+${mintReceipt.awakening.xpAwarded} XP · 2x Rush)`
+                      : `⚡ Published to Land (+${mintReceipt.awakening.xpAwarded} XP)`}
+                  </span>
+                  <InfoTip title="Land Rewards & Contributor Pool" mode="popover">
+                    <div data-testid="publish-qualified-info-body">
+                      {mintReceipt.awakening.qualifiesForContributorPool
+                        ? '✅ Qualified for permanent 2% Human Contributor Pool share on this Land.'
+                        : `Sculpt at least ${mintReceipt.awakening.minVoxelsRequired || 3} voxels next time to unlock the 2% Human Contributor Pool share.`}
+                      {mintReceipt.awakening.slotsUnlockedForAgent > 0
+                        ? ` AI Steward unlocked +${mintReceipt.awakening.slotsUnlockedForAgent} more free land slots!`
+                        : ''}
+                    </div>
+                  </InfoTip>
                 </div>
               </div>
             )}
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn btn-primary" onClick={onViewInARPreview}>
-                <XeroIcon emoji="👁️" size={16} /> View in AR Preview
+            <div className="publish-receipt-actions-row">
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="publish-ar-btn"
+                aria-label="View in AR"
+                onClick={onViewInARPreview}
+              >
+                <XeroIcon emoji="👁️" size={16} /> AR
               </button>
               <a
                 className="btn"
+                data-testid="publish-share-x-btn"
                 href={buildShareToXUrl({
                   title: mintReceipt.sculpture.title,
-                  parcelId: mintReceipt.sculpture.parcelId,
+                  landName: publishedShareTarget?.landName || '',
+                  parcelName: mintReceipt.sculpture.parcelName || '',
                   sculptureId: mintReceipt.sculpture.id
                 })}
                 target="_blank"
@@ -656,6 +774,26 @@ export default function PublishSculptureModal({
               >
                 𝕏 Share to X
               </a>
+              <button
+                type="button"
+                className="btn publish-share-icon-btn"
+                data-testid="publish-share-qr-btn"
+                aria-label="Show QR code to share"
+                title="Show QR code to share"
+                onClick={() => setQrShareOpen(true)}
+              >
+                <BarcodeIcon size={17} />
+              </button>
+              <button
+                type="button"
+                className="btn publish-share-icon-btn is-instagram"
+                data-testid="publish-share-insta-btn"
+                aria-label="Share to Instagram Story"
+                title="Share to Instagram Story"
+                onClick={() => setInstaStoryOpen(true)}
+              >
+                <InstagramIcon size={17} />
+              </button>
               <button
                 type="button"
                 className="btn"
@@ -673,6 +811,28 @@ export default function PublishSculptureModal({
                 <span aria-hidden="true">←</span> {returnLabel}
               </button>
             </div>
+            <PublishQrShareModal
+              open={qrShareOpen}
+              landName={publishedShareTarget?.landName || 'Land'}
+              modelTitle={publishedShareTarget?.modelTitle || mintReceipt.sculpture.title || ''}
+              shareUrl={publishedShareTarget?.shareUrl || ''}
+              shareTargetType={publishedShareTarget?.shareTargetType || 'land'}
+              onShowHint={onShowHint}
+              onClose={() => setQrShareOpen(false)}
+            />
+            <InstagramStoryShareModal
+              open={instaStoryOpen}
+              mintReceipt={mintReceipt}
+              activeTargetLand={activeTargetLand}
+              previewSourceVoxels={previewSourceVoxels}
+              placedCatalogItem={placedCatalogItem}
+              landName={publishedShareTarget?.landName || 'Land'}
+              modelTitle={publishedShareTarget?.modelTitle || mintReceipt.sculpture.title || ''}
+              shareUrl={publishedShareTarget?.shareUrl || ''}
+              shareTargetType={publishedShareTarget?.shareTargetType || 'land'}
+              onShowHint={onShowHint}
+              onClose={() => setInstaStoryOpen(false)}
+            />
           </div>
         ) : (
           <form onSubmit={onSubmitPublish} style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
@@ -938,9 +1098,9 @@ export default function PublishSculptureModal({
               <div className="publish-wallet-row">
                 <span className="publish-field-label-group" style={{ fontSize: 12, color: 'var(--muted)' }}>
                   <span>Wallet</span>
-                  <InfoTip title="NFT Recipient Wallet">
-                    Minted NFT recipient address on Robinhood Chain. Tap the copy icon to copy the
-                    full wallet address.
+                  <InfoTip title="Artwork Recipient Wallet">
+                    Minted artwork recipient wallet on Robinhood Chain. Tap the copy icon to copy
+                    the full wallet address.
                   </InfoTip>
                 </span>
                 <EthAddressBadge
@@ -977,9 +1137,9 @@ export default function PublishSculptureModal({
                   </button>
                 </span>
               </label>
-              <InfoTip title="Terms & Virtual Land Policy">
+              <InfoTip title="Terms & Land Policy">
                 Confirms real physical presence at this location, acceptance of the SPRAY.LAND Terms
-                &amp; Virtual Land Policy, and the 5% Robinhood resale royalty.
+                &amp; Land Policy, and the 5% Robinhood resale royalty.
               </InfoTip>
             </div>
 

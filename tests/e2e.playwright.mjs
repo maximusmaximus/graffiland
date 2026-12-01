@@ -520,8 +520,8 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     // Open Info modal and confirm Threat Model + Policy
     await page.getByRole('button', { name: /^Info$/i }).click();
     await page.waitForSelector('text=Proof of Location Threat Model');
-    await page.getByRole('button', { name: /Terms & Virtual Land/i }).click();
-    await page.waitForSelector('text=Prohibited Content, Takedown & Virtual Land Dispute Process');
+    await page.getByRole('button', { name: /Terms & Land/i }).click();
+    await page.waitForSelector('text=Prohibited Content, Takedown & Land Dispute Process');
 
     // Navigate via deep link ?sculpture=<id> (logged-out visitor sees 3D model FIRST, no blocking intro!)
     assert.ok(seededSculptureId);

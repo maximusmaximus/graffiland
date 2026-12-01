@@ -75,7 +75,7 @@ function writeStore(userId, nextStore) {
 }
 
 /**
- * Record a sculpture or virtual land viewed by the user.
+ * Record a sculpture or land viewed by the user.
  * Deduplicates by kind + id and bubbles the latest view to the top.
  */
 export function recordLastViewedItem(userId, item) {
@@ -93,7 +93,7 @@ export function recordLastViewedItem(userId, item) {
     key,
     id: rawId,
     kind,
-    title: String(item.title || (kind === 'land' ? 'Virtual Land' : 'Sculpture')).slice(0, 80),
+    title: String(item.title || (kind === 'land' ? 'Land' : 'Sculpture')).slice(0, 80),
     subtitle: String(item.subtitle || '').slice(0, 120),
     parcelId: String(item.parcelId || (kind === 'land' ? rawId : '')),
     sculptureId: String(item.sculptureId || (kind === 'sculpture' ? rawId : '')),

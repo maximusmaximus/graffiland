@@ -146,7 +146,7 @@ export function buildLandOgShareUrl({
 }
 
 /**
- * Builds a clean X (Twitter) intent URL for sharing a Virtual Land property tag with its OG card,
+ * Builds a clean X (Twitter) intent URL for sharing a Land property tag with its OG card,
  * clearly telling prospective users they can view/add to the land or have their AI agent add 3D models.
  */
 export function buildLandShareToXUrl({

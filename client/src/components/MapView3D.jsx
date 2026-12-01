@@ -1127,7 +1127,7 @@ export default function MapView3D({
       }
       const badgeEl = el.querySelector('[data-testid="map3d-land-label"]');
       if (badgeEl) {
-        const labelLandName = badgeEl.dataset.landName || 'Virtual Land';
+        const labelLandName = badgeEl.dataset.landName || 'Land';
         const labelTheme = badgeEl.dataset.landThemeLabel || '';
         const themeSuffix = labelTheme ? ` (${labelTheme})` : '';
         badgeEl.dataset.focused = isFocusedPin ? 'true' : 'false';
@@ -2205,7 +2205,7 @@ export default function MapView3D({
       }
       const badgeEl = el.querySelector('[data-testid="map3d-land-label"]');
       if (badgeEl) {
-        const labelLandName = badgeEl.dataset.landName || 'Virtual Land';
+        const labelLandName = badgeEl.dataset.landName || 'Land';
         const labelTheme = badgeEl.dataset.landThemeLabel || '';
         const themeSuffix = labelTheme ? ` (${labelTheme})` : '';
         badgeEl.dataset.focused = isFocusedPin ? 'true' : 'false';
@@ -2466,7 +2466,7 @@ export default function MapView3D({
             firstSculptureTitle: sc.title || '',
             placeName: sc.placeName || ''
           },
-          { defaultName: 'Virtual Land' }
+          { defaultName: 'Land' }
         );
         const assetMeta =
           sc.modelType === 'custom-3d'
@@ -2642,7 +2642,7 @@ export default function MapView3D({
         sculptureCountByParcel.get(pid) || 0
       );
       const isEmptyLand = itemCount === 0;
-      const landName = resolveLandDisplayName(p, { defaultName: 'Virtual Land' });
+      const landName = resolveLandDisplayName(p, { defaultName: 'Land' });
       const isFocusedLand = Boolean(
         selectedParcelIdRef.current && String(selectedParcelIdRef.current).toUpperCase() === pid
       );
@@ -2903,7 +2903,7 @@ export default function MapView3D({
     return () => document.removeEventListener('pointerdown', onDocPointerDown);
   }, []);
 
-  // Live debounced dynamic autocomplete search (instant Virtual Lands + Google Maps APIs)
+  // Live debounced dynamic autocomplete search (instant Lands + Google Maps APIs)
   const executeSearch = useCallback(
     async (rawQuery, { autoJumpIfSubmit = false } = {}) => {
       const q = String(rawQuery || '').trim();
@@ -2918,7 +2918,7 @@ export default function MapView3D({
       const c = mapRef.current?.getCenter?.();
       const bias = c ? { lat: c.lat, lng: c.lng } : userLocationRef.current;
 
-      // Instant zero-latency client Virtual Land matching while remote Google Maps + DB search runs
+      // Instant zero-latency client Land matching while remote Google Maps + DB search runs
       const localLands = matchVirtualLandsLocally(parcelsRef.current || [], {
         query: q,
         sculptures: sculpturesRef.current || [],
@@ -3020,7 +3020,7 @@ export default function MapView3D({
     setActiveSearchIdx(-1);
     userAdjustedRef.current = true;
 
-    // Selecting a Virtual Land directly focuses & selects that land on the 3D/2D map
+    // Selecting a Land directly focuses & selects that land on the 3D/2D map
     if (item.isVirtualLand || item.category === 'land') {
       const pidUpper = String(item.parcelId || '').toUpperCase();
       const matchedParcel =
@@ -3841,7 +3841,7 @@ export default function MapView3D({
         } else {
           const hoveredParcel = hitTestMintedParcelAtScreenPt(px, py);
           if (hoveredParcel) {
-            const pName = resolveLandDisplayName(hoveredParcel, { defaultName: 'Virtual Land' });
+            const pName = resolveLandDisplayName(hoveredParcel, { defaultName: 'Land' });
             setGizmoCursor('pointer');
             setGizmoHint(`🗺️ ${pName} · Click for detailed view`);
           } else if (

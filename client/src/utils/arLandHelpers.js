@@ -118,7 +118,7 @@ export function computeParcelEdgeDistanceMeters(lat, lng, volume) {
 }
 
 /**
- * Enriches and ranks virtual lands visible from the user's live mobile camera view.
+ * Enriches and ranks lands visible from the user's live mobile camera view.
  * Marks whether the user is physically inside or right near each land so the AR camera
  * drawing view can render glowing 3D land prisms and instant tap-to-inspect pills.
  * @param {{

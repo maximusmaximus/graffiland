@@ -492,7 +492,7 @@ export function centerVoxelsHorizontally(voxels = []) {
 }
 
 /**
- * Fits a 3D Virtual Land volume centered directly on a drawn 3D object with symmetric
+ * Fits a 3D Land volume centered directly on a drawn 3D object with symmetric
  * padding (default 10% on every side => 1.20x total span) in all three dimensions (W, D, H).
  * Accounts for BOTH `anchorOffset` AND the voxel cloud's actual `(midX, midZ)` centroid
  * so off-origin AR drawings always land dead-center inside their parcel footprint.
@@ -1143,7 +1143,7 @@ function reconstructParcelVolumeFromDbRow(row) {
 }
 
 /**
- * Resolves the authoritative Virtual Land parcel for a mobile AR sculpture publish.
+ * Resolves the authoritative Land parcel for a mobile AR sculpture publish.
  * Guarantees that publishing inside (or overlapping) an existing active land ALWAYS
  * attaches the sculpture to that existing land (or blocks with `blockedOverlap: true`)
  * rather than minting a nested or overlapping new land parcel.
@@ -1257,7 +1257,7 @@ export async function resolveMobilePublishParcel(
         customName: row.custom_name || '',
         firstSculptureTitle: row.first_sculpture_title || ''
       },
-      { defaultName: 'Virtual Land' }
+      { defaultName: 'Land' }
     );
     const isRequested = Boolean(cleanRequestedId && row.parcel_id === cleanRequestedId);
     const overlapsFitted = Boolean(fittedVolume && vol && footprintsOverlap(fittedVolume, vol, 0.15));
@@ -1798,7 +1798,7 @@ export function resizeDraftFromEdge({
 }
 
 /**
- * Validates and normalizes a human-chosen Virtual Land title.
+ * Validates and normalizes a human-chosen Land title.
  * Disallows blank names, internal GLAND-* codes, overly short/long names, and prohibited terms.
  */
 export function validateLandTitle(rawTitle = '') {
@@ -1862,7 +1862,7 @@ export function isInternalParcelCode(value = '') {
 }
 
 /**
- * Resolves the latest human-friendly name for a Virtual Land set by its owner.
+ * Resolves the latest human-friendly name for a Land set by its owner.
  * NEVER returns internal `GLAND-...` codes as a user-facing land name.
  *
  * Priority:

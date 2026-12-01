@@ -122,8 +122,8 @@ export default function LandManagementModal({
       setWorkspace(res);
       setPasskeys(pkRes?.passkeys || []);
       const list = [...(res?.parcels || [])].sort((a, b) => {
-        const nameA = resolveLandDisplayName(a, { defaultName: 'Virtual Land' });
-        const nameB = resolveLandDisplayName(b, { defaultName: 'Virtual Land' });
+        const nameA = resolveLandDisplayName(a, { defaultName: 'Land' });
+        const nameB = resolveLandDisplayName(b, { defaultName: 'Land' });
         const byName = nameA.localeCompare(nameB, undefined, {
           numeric: true,
           sensitivity: 'base'
@@ -163,7 +163,7 @@ export default function LandManagementModal({
         setSelectedParcelId('');
       }
     } catch (err) {
-      setErrorMsg(err.message || 'Could not load Virtual Land workspace');
+      setErrorMsg(err.message || 'Could not load Land workspace');
     } finally {
       setLoading(false);
     }
@@ -176,8 +176,8 @@ export default function LandManagementModal({
   const orderedParcels = useMemo(() => {
     const raw = Array.isArray(workspace?.parcels) ? workspace.parcels : [];
     return [...raw].sort((a, b) => {
-      const nameA = resolveLandDisplayName(a, { defaultName: 'Virtual Land' });
-      const nameB = resolveLandDisplayName(b, { defaultName: 'Virtual Land' });
+      const nameA = resolveLandDisplayName(a, { defaultName: 'Land' });
+      const nameB = resolveLandDisplayName(b, { defaultName: 'Land' });
       const byName = nameA.localeCompare(nameB, undefined, {
         numeric: true,
         sensitivity: 'base'
@@ -338,7 +338,7 @@ export default function LandManagementModal({
     setUploadFitError(null);
     const activeLandLabel = resolveLandDisplayName(
       { ...activeParcel, customName: customName || activeParcel.customName },
-      { defaultName: 'Virtual Land' }
+      { defaultName: 'Land' }
     );
     try {
       const res = await api.createSculptureOnLand(activeParcel.parcelId, {
@@ -418,7 +418,7 @@ export default function LandManagementModal({
       onWorkspaceChanged?.();
       const savedLabel = resolveLandDisplayName(
         { ...activeParcel, customName: customName || activeParcel.customName },
-        { defaultName: 'Virtual Land' }
+        { defaultName: 'Land' }
       );
       const savedMsg = `Saved settings for "${savedLabel}".`;
       setNotice(savedMsg);
@@ -503,7 +503,7 @@ export default function LandManagementModal({
       onWorkspaceChanged?.();
       const activeLandLabel = resolveLandDisplayName(
         { ...activeParcel, customName: customName || activeParcel.customName },
-        { defaultName: 'Virtual Land' }
+        { defaultName: 'Land' }
       );
       setNotice(`Removed contributor from "${activeLandLabel}".`);
     } catch (err) {
@@ -620,7 +620,7 @@ export default function LandManagementModal({
       setPromptCopied(true);
       const activeLandLabel = resolveLandDisplayName(
         { ...activeParcel, customName: customName || activeParcel.customName },
-        { defaultName: 'Virtual Land' }
+        { defaultName: 'Land' }
       );
       setNotice(`Copied MCP Agent Prompt for "${activeLandLabel}" (${code}).`);
     } catch (err) {
@@ -634,7 +634,7 @@ export default function LandManagementModal({
     if (!activeParcel) return;
     const activeLandLabel = resolveLandDisplayName(
       { ...activeParcel, customName: customName || activeParcel.customName },
-      { defaultName: 'Virtual Land' }
+      { defaultName: 'Land' }
     );
     const typed = eraseConfirmInput.trim();
     const matchesConfirm =
@@ -679,7 +679,7 @@ export default function LandManagementModal({
             <XeroIcon emoji="🗺️" size={21} />
             <span>Land Management</span>
             <InfoTip title="How Land Management Works">
-              Manage your minted Virtual Land parcels in one place: edit land name &amp; description,
+              Manage your minted Land parcels in one place: edit land name &amp; description,
               share visit links, freeze placements, add verified IRL contributors, upload or curate
               3D artworks, and configure unlock security.
             </InfoTip>
@@ -693,11 +693,11 @@ export default function LandManagementModal({
                 data-testid="land-mgmt-header-copy-link-btn"
                 aria-label={`Copy share link for ${resolveLandDisplayName(
                   { ...activeParcel, customName: customName || activeParcel.customName },
-                  { defaultName: 'Virtual Land' }
+                  { defaultName: 'Land' }
                 )}`}
                 title={`Copy share link for ${resolveLandDisplayName(
                   { ...activeParcel, customName: customName || activeParcel.customName },
-                  { defaultName: 'Virtual Land' }
+                  { defaultName: 'Land' }
                 )}`}
                 onClick={async () => {
                   const shareUrl = buildParcelShareUrl({
@@ -755,7 +755,7 @@ export default function LandManagementModal({
                     </span>
                     {activeParcel && (
                       <span className="land-mgmt-unfold-current">
-                        · {resolveLandDisplayName(activeParcel, { defaultName: 'Virtual Land' })}
+                        · {resolveLandDisplayName(activeParcel, { defaultName: 'Land' })}
                       </span>
                     )}
                   </span>
@@ -811,7 +811,7 @@ export default function LandManagementModal({
                   <div className="land-mgmt-lands-scroll">
                     {orderedParcels.map((p, idx) => {
                       const isActive = activeParcel?.parcelId === p.parcelId;
-                      const landLabel = resolveLandDisplayName(p, { defaultName: 'Virtual Land' });
+                      const landLabel = resolveLandDisplayName(p, { defaultName: 'Land' });
                       const isFrozenParcel = Boolean(p.frozen || p.settings?.frozen);
                       return (
                         <button
@@ -1935,7 +1935,7 @@ export default function LandManagementModal({
                                   try {
                                     await api.setSculptureVisibility(sc.id, {
                                       hidden: !sc.hidden,
-                                      reason: sc.hidden ? '' : 'Hidden by Virtual Land owner'
+                                      reason: sc.hidden ? '' : 'Hidden by Land owner'
                                     });
                                     await loadWorkspace();
                                     onWorkspaceChanged?.();
@@ -1997,7 +1997,7 @@ export default function LandManagementModal({
                   )}
                 </div>
 
-                {/* 3.5) Transferable Virtual Land Deed NFT & Marketplace Panel */}
+                {/* 3.5) Transferable Land Deed NFT & Marketplace Panel */}
                 <LandDeedPanel
                   parcel={activeParcel}
                   onDeedChanged={async () => {
@@ -2018,7 +2018,7 @@ export default function LandManagementModal({
                     <strong style={{ fontSize: 12.5, color: 'var(--danger, #ff5e7e)' }}>
                       Erase Land
                     </strong>
-                    <InfoTip title="Erase Virtual Land">
+                    <InfoTip title="Erase Land">
                       Removes your active sculptures, custom 3D models, curations, and contributor
                       access on{' '}
                       <strong>

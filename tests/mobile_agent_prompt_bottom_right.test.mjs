@@ -331,7 +331,7 @@ describe('Bottom-Right Copy Agent Prompt Button, Camera-Hidden View, and Copy Co
 
       assert.equal(viewOpenSpot.getByTestId('agent-location-context').getAttribute('data-on-land'), 'false');
       const previewOpen = viewOpenSpot.getByTestId('agent-prompt-preview').textContent;
-      assert.match(previewOpen, /Claim a New 3D Virtual Land/i);
+      assert.match(previewOpen, /Claim a New 3D Land/i);
       assert.match(previewOpen, /claim_land/);
       assert.match(previewOpen, /39\.740100, -121\.851200/);
       assert.match(previewOpen, /Engage Like a Human/i);
