@@ -3,6 +3,7 @@ import { CID } from 'multiformats/cid';
 import * as raw from 'multiformats/codecs/raw';
 import { sha256 } from 'multiformats/hashes/sha2';
 import { POLICY, ROBINHOOD_NETWORKS, STEWARD_DEFAULTS, TRANSACTION_FEES } from '../../shared/constants.mjs';
+import { queryPublicActivityFeed } from '../../shared/activityFeed.mjs';
 import {
   createLowNoiseJsonRpcProvider,
   extractTokenIdFromLogs,
@@ -1961,6 +1962,25 @@ export default {
         );
       } catch (err) {
         return jsonResponse({ ok: false, error: err?.message || 'D1 check failed' }, 500, request);
+      }
+    }
+
+    if (pathname === '/api/activity' && request.method === 'GET') {
+      try {
+        const limit = Math.max(1, Math.min(40, Number(url.searchParams.get('limit')) || 25));
+        const actions = await queryPublicActivityFeed(createResilientD1Adapter(env.DB), { limit });
+        return jsonResponse(
+          { ok: true, actions, fetchedAt: new Date().toISOString() },
+          200,
+          request,
+          { 'Cache-Control': 'public, max-age=10' }
+        );
+      } catch (err) {
+        return jsonResponse(
+          { ok: false, actions: [], error: err?.message || 'Activity feed failed' },
+          500,
+          request
+        );
       }
     }
 

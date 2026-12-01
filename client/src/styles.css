@@ -2562,14 +2562,251 @@ html.publish-modal-open .webgl-overlay {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 12px 24px;
+  gap: 14px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--border);
-  background: rgba(8, 10, 18, 0.85);
+  background: rgba(8, 10, 18, 0.92);
   backdrop-filter: blur(14px);
   position: sticky;
   top: 0;
   z-index: 40;
+  min-width: 0;
+}
+
+.desktop-nav .brand {
+  flex: 0 0 auto;
+}
+
+.desktop-nav-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 1360px) {
+  .desktop-brand-mode-badge {
+    display: none;
+  }
+}
+
+/* ================= Desktop Topbar Live Game Activity Ticker ================= */
+.desktop-activity-ticker {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 160px;
+  max-width: 100%;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(14, 21, 38, 0.88), rgba(8, 13, 25, 0.92));
+  border: 1px solid rgba(0, 245, 212, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 4px 16px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+}
+
+.desktop-activity-fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 44px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.desktop-activity-fade.is-left {
+  left: 0;
+  background: linear-gradient(90deg, rgba(8, 12, 24, 0.98) 0%, rgba(8, 12, 24, 0.78) 46%, rgba(8, 12, 24, 0) 100%);
+}
+
+.desktop-activity-fade.is-right {
+  right: 0;
+  background: linear-gradient(270deg, rgba(8, 12, 24, 0.98) 0%, rgba(8, 12, 24, 0.78) 46%, rgba(8, 12, 24, 0) 100%);
+}
+
+.desktop-activity-scroller {
+  width: 100%;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  display: flex;
+  align-items: center;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 245, 212, 0.32) transparent;
+  cursor: grab;
+  scroll-behavior: auto;
+  padding: 0 26px;
+  box-sizing: border-box;
+}
+
+.desktop-activity-scroller.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.desktop-activity-scroller::-webkit-scrollbar {
+  height: 4px;
+}
+
+.desktop-activity-scroller::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.desktop-activity-scroller::-webkit-scrollbar-thumb {
+  background: rgba(0, 245, 212, 0.34);
+  border-radius: 999px;
+}
+
+.desktop-activity-scroller:hover::-webkit-scrollbar-thumb {
+  background: rgba(0, 245, 212, 0.62);
+}
+
+.desktop-activity-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  padding-right: 28px;
+}
+
+.desktop-activity-live-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #9bfcf0;
+  background: rgba(0, 245, 212, 0.14);
+  border: 1px solid rgba(0, 245, 212, 0.42);
+}
+
+.desktop-activity-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #00f5d4;
+  box-shadow: 0 0 8px #00f5d4;
+  animation: activityLivePulse 2s ease-in-out infinite;
+}
+
+@keyframes activityLivePulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+.desktop-activity-empty {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 0 6px;
+}
+
+.desktop-activity-item {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: #dbe8f8;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.desktop-activity-item:hover {
+  border-color: rgba(0, 245, 212, 0.45);
+  background: rgba(0, 245, 212, 0.09);
+}
+
+.desktop-activity-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.desktop-activity-link {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 1px 4px;
+  margin: -1px -2px;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.desktop-activity-link.is-actor {
+  color: #5efce8;
+}
+
+.desktop-activity-link.is-actor:hover {
+  background: rgba(0, 245, 212, 0.18);
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+.desktop-activity-link.is-target {
+  color: #ffffff;
+}
+
+.desktop-activity-link.is-target:hover {
+  background: rgba(255, 209, 102, 0.18);
+  color: #ffe8a3;
+  text-decoration: underline;
+}
+
+.desktop-activity-link.is-land {
+  color: #ffd166;
+}
+
+.desktop-activity-link.is-land:hover {
+  background: rgba(255, 209, 102, 0.2);
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+.desktop-activity-actor-text {
+  font-weight: 700;
+  color: #9debe0;
+}
+
+.desktop-activity-verb {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.desktop-activity-detail {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(255, 209, 102, 0.16);
+  color: #ffe8a3;
+  border: 1px solid rgba(255, 209, 102, 0.34);
+}
+
+.desktop-activity-time {
+  font-size: 10px;
+  color: rgba(164, 184, 210, 0.72);
+  margin-left: 2px;
 }
 
 .brand {
@@ -2759,45 +2996,87 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .map-land-simple-label {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  transform: translate(-50%, -50%);
-  padding: 2px 4px 2px 8px;
+  gap: 0;
+  transform: translate(
+    calc(-50% + var(--label-nudge-x, 0px)),
+    calc(-50% + var(--label-nudge-y, 0px))
+  );
+  padding: 0;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 800;
-  line-height: 1.25;
+  line-height: 1.2;
   letter-spacing: 0.01em;
   color: #f8fafc;
-  background: rgba(6, 10, 20, 0.9);
-  border: 1.5px solid rgba(0, 245, 212, 0.72);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  background: rgba(6, 10, 20, 0.94);
+  border: 1.5px solid rgba(0, 245, 212, 0.78);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.62);
   white-space: nowrap;
-  max-width: 210px;
+  max-width: min(360px, calc(100vw - 24px));
+  overflow: visible;
   cursor: pointer;
 }
 
+/* Lift 2D land labels cleanly OUTSIDE the parcel polygon (above northern edge, or below southern edge near HUD) */
+.map-land-simple-label.is-outside-parcel {
+  transform: translate(
+    calc(-50% + var(--label-nudge-x, 0px)),
+    calc(-100% - 14px + var(--label-nudge-y, 0px))
+  );
+}
+
+.map-land-simple-label.is-outside-parcel::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 2px;
+  height: 12px;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, rgba(0, 245, 212, 0.9), rgba(0, 245, 212, 0.25));
+  pointer-events: none;
+}
+
+.map-land-simple-label.is-outside-parcel.is-below-parcel {
+  transform: translate(
+    calc(-50% + var(--label-nudge-x, 0px)),
+    calc(14px + var(--label-nudge-y, 0px))
+  );
+}
+
+.map-land-simple-label.is-outside-parcel.is-below-parcel::after {
+  top: auto;
+  bottom: 100%;
+  background: linear-gradient(0deg, rgba(0, 245, 212, 0.9), rgba(0, 245, 212, 0.25));
+}
+
 .map-land-simple-label-text {
+  padding: 7px 11px 7px 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 126px;
+  max-width: 156px;
 }
 
 .map-land-label-copy-btn {
   border: none;
-  border-radius: 999px;
-  padding: 3px 7px;
-  background: rgba(0, 245, 212, 0.16);
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 0 999px 999px 0;
+  min-width: 38px;
+  min-height: 36px;
+  padding: 6px 11px;
+  background: rgba(0, 245, 212, 0.18);
   color: #9bfcf0;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 800;
   line-height: 1.15;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -2805,13 +3084,33 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .map-land-label-copy-btn:hover {
-  background: rgba(0, 245, 212, 0.32);
+  background: rgba(0, 245, 212, 0.34);
   color: #ffffff;
 }
 
 .map-land-label-copy-btn.is-copied {
   background: #00f5d4;
   color: #04101a;
+}
+
+@media (max-width: 768px) {
+  .map-land-simple-label {
+    font-size: 12.5px;
+    max-width: min(340px, calc(100vw - 20px));
+  }
+
+  .map-land-simple-label-text {
+    max-width: 124px;
+    padding: 8px 10px 8px 12px;
+  }
+
+  .map-land-label-copy-btn,
+  .map-land-label-search-btn,
+  .map-land-label-qr-btn {
+    min-width: 40px;
+    min-height: 38px;
+    padding: 7px 11px;
+  }
 }
 
 .map-land-simple-label.is-dormant {
@@ -3534,7 +3833,9 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .desktop-land-item-title {
-  font-size: 13px;
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.25;
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3550,8 +3851,9 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .desktop-land-item-desc {
-  font-size: 11px;
-  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: rgba(218, 230, 246, 0.84);
   text-align: left;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -3562,33 +3864,38 @@ html.publish-modal-open .webgl-overlay {
 .desktop-land-item-actions {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: wrap;
-  margin-top: 2px;
+  margin-top: 3px;
 }
 
 .desktop-nearby-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   overflow-y: auto;
-  padding-right: 2px;
-  flex: 1;
+  overflow-x: hidden;
+  min-height: 0;
+  padding: 2px 4px 12px 0;
+  flex: 1 1 auto;
 }
 
 .desktop-nearby-item {
   width: 100%;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  padding: 11px 12px;
+  border-radius: 13px;
   border: 1px solid var(--border);
   background: rgba(255, 255, 255, 0.03);
   color: var(--text);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
 }
 
 .desktop-nearby-item:hover {
@@ -5736,23 +6043,25 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .map3d-land-label-pill.is-focused .map3d-owned-plus-tag {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 800;
-  padding: 5px 11px;
+  padding: 7px 13px;
 }
 
 .map3d-owned-plus-tag {
-  padding: 3px 8px;
+  padding: 6px 11px;
   border: none;
   border-radius: 0;
   background: transparent;
   color: var(--land-tag-text, #fff3c4);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   font-weight: 700;
   white-space: nowrap;
   pointer-events: auto;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
   transition: background 0.14s ease, color 0.14s ease;
 }
 
@@ -5766,9 +6075,11 @@ html.publish-modal-open .webgl-overlay {
 .map3d-land-label-search-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(0, 245, 212, 0.16);
+  background: rgba(0, 245, 212, 0.18);
   color: #9bfcf0;
-  padding: 4px 8px;
+  min-width: 38px;
+  min-height: 36px;
+  padding: 7px 11px;
   line-height: 1;
   pointer-events: auto;
   cursor: pointer;
@@ -5788,11 +6099,14 @@ html.publish-modal-open .webgl-overlay {
 .map-land-label-search-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(0, 245, 212, 0.16);
+  background: rgba(0, 245, 212, 0.18);
   color: #9bfcf0;
-  padding: 3px 7px;
+  min-width: 38px;
+  min-height: 36px;
+  padding: 6px 10px;
   line-height: 1;
   cursor: pointer;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5807,9 +6121,11 @@ html.publish-modal-open .webgl-overlay {
 .map-land-label-qr-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.11);
   color: #e8f6ff;
-  padding: 4px 8px;
+  min-width: 38px;
+  min-height: 36px;
+  padding: 7px 11px;
   line-height: 1;
   pointer-events: auto;
   cursor: pointer;
@@ -5821,7 +6137,7 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .map-land-label-qr-btn {
-  padding: 3px 7px;
+  padding: 6px 10px;
 }
 
 .map3d-land-label-qr-btn:hover,
@@ -5841,9 +6157,11 @@ html.publish-modal-open .webgl-overlay {
 .map3d-land-label-nav-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 209, 102, 0.12);
+  background: rgba(255, 209, 102, 0.15);
   color: #ffe8a3;
-  padding: 4px 8px;
+  min-width: 38px;
+  min-height: 36px;
+  padding: 7px 11px;
   line-height: 1;
   text-decoration: none;
   pointer-events: auto;
@@ -5864,11 +6182,13 @@ html.publish-modal-open .webgl-overlay {
 .map3d-land-label-copy-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(0, 245, 212, 0.12);
+  background: rgba(0, 245, 212, 0.16);
   color: #9bfcf0;
-  padding: 4px 8px;
+  min-width: 38px;
+  min-height: 36px;
+  padding: 7px 11px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 800;
   line-height: 1.1;
   white-space: nowrap;
@@ -5877,12 +6197,12 @@ html.publish-modal-open .webgl-overlay {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 5px;
   transition: background 0.14s ease, color 0.14s ease;
 }
 
 .map3d-land-label-copy-btn.is-empty-land {
-  background: rgba(0, 245, 212, 0.2);
+  background: rgba(0, 245, 212, 0.22);
   color: #d4fff7;
 }
 
@@ -5901,9 +6221,11 @@ html.publish-modal-open .webgl-overlay {
 .map3d-land-label-x-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.08);
   color: #e6f0ff;
-  padding: 4px 8px;
+  min-width: 38px;
+  min-height: 36px;
+  padding: 7px 11px;
   line-height: 1;
   text-decoration: none;
   pointer-events: auto;
@@ -7260,8 +7582,9 @@ html.publish-modal-open .webgl-overlay {
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(0, 245, 212, 0.18);
   color: #9bfcf0;
-  padding: 8px 12px;
-  min-width: 38px;
+  padding: 9px 13px;
+  min-width: 42px;
+  min-height: 40px;
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
@@ -7283,7 +7606,9 @@ html.publish-modal-open .webgl-overlay {
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(0, 245, 212, 0.2);
   color: #ccfbf1;
-  padding: 6px 10px;
+  padding: 9px 13px;
+  min-width: 42px;
+  min-height: 40px;
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
@@ -7309,7 +7634,9 @@ html.publish-modal-open .webgl-overlay {
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 209, 102, 0.14);
   color: #ffe8a3;
-  padding: 6px 10px;
+  padding: 9px 13px;
+  min-width: 42px;
+  min-height: 40px;
   line-height: 1;
   text-decoration: none;
   cursor: pointer;
@@ -7332,8 +7659,9 @@ html.publish-modal-open .webgl-overlay {
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.1);
   color: #e8f6ff;
-  padding: 8px 11px;
-  min-width: 36px;
+  padding: 9px 13px;
+  min-width: 42px;
+  min-height: 40px;
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
@@ -7525,9 +7853,10 @@ html.publish-modal-open .webgl-overlay {
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(0, 245, 212, 0.14);
   color: #9bfcf0;
-  padding: 8px 12px;
-  min-width: 38px;
-  font-size: 12.5px;
+  padding: 9px 13px;
+  min-width: 42px;
+  min-height: 40px;
+  font-size: 13px;
   font-weight: 800;
   line-height: 1.15;
   white-space: nowrap;
@@ -7557,7 +7886,9 @@ html.publish-modal-open .webgl-overlay {
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.08);
   color: #e8f1ff;
-  padding: 6px 10px;
+  padding: 9px 13px;
+  min-width: 42px;
+  min-height: 40px;
   line-height: 1;
   text-decoration: none;
   cursor: pointer;
@@ -7648,7 +7979,9 @@ html.publish-modal-open .webgl-overlay {
 
 .plot-iso-callout-open-btn {
   flex: 0 0 auto;
-  width: 24px;
+  width: 34px;
+  min-width: 34px;
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7657,7 +7990,7 @@ html.publish-modal-open .webgl-overlay {
   border-left: 1px solid rgba(0, 245, 212, 0.32);
   color: #00f5d4;
   text-decoration: none;
-  font-size: 12px;
+  font-size: 15px;
   font-weight: 800;
   cursor: pointer;
   padding: 0;
@@ -8086,27 +8419,40 @@ html.publish-modal-open .webgl-overlay {
   }
 
   .plot-iso-land-search-btn {
-    padding: 7px 11px;
-    min-width: 38px;
+    padding: 9px 13px;
+    min-width: 44px;
+    min-height: 42px;
   }
 
   .plot-iso-land-chat-btn {
-    padding: 7px 10px;
+    padding: 9px 13px;
+    min-width: 44px;
+    min-height: 42px;
   }
 
   .plot-iso-land-nav-btn {
-    padding: 7px 10px;
+    padding: 9px 13px;
+    min-width: 44px;
+    min-height: 42px;
   }
 
   .plot-iso-land-qr-btn {
-    padding: 7px 10px;
-    min-width: 36px;
+    padding: 9px 13px;
+    min-width: 44px;
+    min-height: 42px;
   }
 
   .plot-iso-land-copy-btn {
-    font-size: 12px;
-    padding: 7px 11px;
-    min-width: 38px;
+    font-size: 13px;
+    padding: 9px 13px;
+    min-width: 44px;
+    min-height: 42px;
+  }
+
+  .plot-iso-land-x-btn {
+    padding: 9px 13px;
+    min-width: 44px;
+    min-height: 42px;
   }
 
   .plot-iso-land-dims {
@@ -8119,12 +8465,21 @@ html.publish-modal-open .webgl-overlay {
   }
 
   .plot-iso-callout-main {
-    padding: 4px 6px;
+    padding: 6px 8px;
   }
 
   .plot-iso-callout-open-btn {
-    width: 21px;
-    font-size: 11px;
+    width: 36px;
+    min-width: 36px;
+    min-height: 40px;
+    font-size: 15px;
+  }
+
+  .plot-iso-owner-action-btn {
+    width: 36px;
+    min-width: 36px;
+    min-height: 40px;
+    font-size: 15px;
   }
 
   .plot-iso-callout-title {
@@ -11285,14 +11640,16 @@ html.publish-modal-open .webgl-overlay {
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(0, 245, 212, 0.22);
   color: #eafffc;
-  padding: 6px 10px;
-  font-size: 12px;
+  min-width: 42px;
+  min-height: 40px;
+  padding: 8px 13px;
+  font-size: 13.5px;
   font-weight: 800;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   flex-shrink: 0;
   cursor: pointer;
   transition: background 0.14s ease, transform 0.12s ease;
@@ -16999,17 +17356,17 @@ html.mobile-portrait-locked .mobile-map-sheet {
 
 .viewer-art-callout-pill.is-primary.is-owner {
   pointer-events: auto;
-  max-width: min(320px, calc(100% - 24px));
-  padding-right: 5px;
+  max-width: min(380px, calc(100% - 20px));
+  padding-right: 6px;
 }
 
 .viewer-art-callout-actions,
 .map3d-artwork-owner-actions {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  margin-left: 4px;
-  padding-left: 5px;
+  gap: 5px;
+  margin-left: 6px;
+  padding-left: 7px;
   border-left: 1px solid rgba(0, 245, 212, 0.28);
   flex: 0 0 auto;
 }
@@ -17019,14 +17376,16 @@ html.mobile-portrait-locked .mobile-map-sheet {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.1);
   color: #eafffc;
-  font-size: 11px;
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
@@ -17054,8 +17413,8 @@ html.mobile-portrait-locked .mobile-map-sheet {
 }
 
 .map3d-sculpture-marker.is-owned {
-  max-width: 290px;
-  padding-right: 5px;
+  max-width: 360px;
+  padding-right: 6px;
 }
 
 .plot-iso-owner-actions {
@@ -17067,18 +17426,41 @@ html.mobile-portrait-locked .mobile-map-sheet {
 
 .plot-iso-owner-action-btn {
   flex: 0 0 auto;
-  width: 24px;
+  width: 34px;
+  min-width: 34px;
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.06);
   border: none;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  border-right: 1px solid rgba(255, 255, 255, 0.1);
   color: #eafffc;
-  font-size: 11px;
+  font-size: 15px;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
+}
+
+@media (max-width: 768px) {
+  .viewer-art-callout-action-btn,
+  .map3d-artwork-action-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    font-size: 16px;
+  }
+
+  .map3d-land-label-search-btn,
+  .map3d-land-label-qr-btn,
+  .map3d-land-label-nav-btn,
+  .map3d-land-label-copy-btn,
+  .map3d-land-label-x-btn {
+    min-width: 42px;
+    min-height: 40px;
+    padding: 8px 12px;
+  }
 }
 
 .plot-iso-owner-action-btn:hover {
@@ -18822,8 +19204,24 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 .desktop-land-item.has-preview-bg,
 .mobile-land-card.has-preview-bg {
   position: relative;
+  flex: 0 0 auto;
+  flex-shrink: 0;
   overflow: hidden;
   isolation: isolate;
+  box-sizing: border-box;
+}
+
+.desktop-land-item.has-preview-bg {
+  min-height: 104px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: #09101f;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+.desktop-land-item.has-preview-bg:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 245, 212, 0.3);
 }
 
 .desktop-land-card-bg {

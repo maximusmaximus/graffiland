@@ -103,6 +103,8 @@ export const api = {
     }),
   getContractMetadata: () => request('/api/contract/metadata.json'),
   listParcels: () => request('/api/parcels'),
+  listActivity: (limit = 25) =>
+    request(`/api/activity?limit=${encodeURIComponent(Math.max(1, Math.min(40, Number(limit) || 25)))}`),
   publishSculpture: (payload) =>
     request('/api/sculptures/publish', { method: 'POST', body: JSON.stringify(payload) }),
   adminListSculptures: () => request('/api/admin/sculptures'),

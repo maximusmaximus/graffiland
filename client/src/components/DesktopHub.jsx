@@ -10,6 +10,7 @@ import {
   validateAndNormalizeLandVolume
 } from '../../../shared/landVolume.mjs';
 import { buildPropertyOwnerPrompt } from '../../../shared/landSignatureMessage.mjs';
+import { deriveActivityFromClientState } from '../../../shared/activityFeed.mjs';
 import { parseProfileParamFromLocation } from '../../../shared/profileRules.mjs';
 import { api, API_BASE } from '../utils/api.js';
 import { parseDirectLinkTarget } from '../utils/directLinkOnboarding.js';
@@ -63,6 +64,7 @@ import AddLandItemModal from './AddLandItemModal.jsx';
 import AdminPanel from './AdminPanel.jsx';
 import BrandLogo from './BrandLogo.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
+import DesktopLiveActivityTicker from './DesktopLiveActivityTicker.jsx';
 import DesktopLandBuilderPanel from './DesktopLandBuilderPanel.jsx';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
 import InfoTermsModal from './InfoTermsModal.jsx';
@@ -216,6 +218,7 @@ export default function DesktopHub({
   const [recentlyMintedParcels, setRecentlyMintedParcels] = useState([]);
   const [mintLimitError, setMintLimitError] = useState(null);
   const [notifRefreshSignal, setNotifRefreshSignal] = useState(0);
+  const [activityFeed, setActivityFeed] = useState([]);
   const [agentPairExpanded, setAgentPairExpanded] = useState(true);
   const [agentPairPromptPreview, setAgentPairPromptPreview] = useState('');
   const [copiedMcpCode, setCopiedMcpCode] = useState(false);
@@ -406,13 +409,17 @@ export default function DesktopHub({
     try {
       // Load lightweight global metadata first; full 3D voxel geometry and custom models
       // hydrate lazily only when within ~3–4 city blocks of the active map viewport.
-      const [sRes, pRes, mRes, lRes] = await Promise.all([
+      const [sRes, pRes, mRes, lRes, actRes] = await Promise.all([
         api.listSculptures({ includeVoxels: false }),
         api.listParcels(),
         api.listMarketplaceListings().catch(() => ({ listings: [] })),
-        api.getAgentLeaderboard(25).catch(() => ({ aiStewards: [], humanArtists: [] }))
+        api.getAgentLeaderboard(25).catch(() => ({ aiStewards: [], humanArtists: [] })),
+        api.listActivity(28).catch(() => ({ actions: [] }))
       ]);
       const nextList = sRes.sculptures || [];
+      if (Array.isArray(actRes?.actions) && actRes.actions.length > 0) {
+        setActivityFeed(actRes.actions);
+      }
       setSculptures((prev) => {
         const prevVoxelsById = new Map();
         for (const item of prev || []) {
@@ -453,6 +460,33 @@ export default function DesktopHub({
       // ignore transient error
     }
   }, []);
+
+  // Poll live game actions every 25s while the tab is visible so the desktop header ticker stays live
+  useEffect(() => {
+    let cancelled = false;
+    const pollActivity = async () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const res = await api.listActivity(28);
+        if (!cancelled && Array.isArray(res?.actions) && res.actions.length > 0) {
+          setActivityFeed(res.actions);
+        }
+      } catch {
+        // non-fatal; keep existing ticker feed
+      }
+    };
+    const timer = setInterval(pollActivity, 25000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const liveActivityActions = useMemo(() => {
+    if (Array.isArray(activityFeed) && activityFeed.length > 0) return activityFeed;
+    return deriveActivityFromClientState({ sculptures, parcels, listings, limit: 25 });
+  }, [activityFeed, sculptures, parcels, listings]);
 
   // Proximity-gated 3D voxel hydration: only fetch full voxel geometry for sculptures within
   // ~3–4 city blocks (DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS) at neighborhood zoom.
@@ -2426,10 +2460,51 @@ export default function DesktopHub({
       <header className="desktop-nav">
         <div className="brand">
           <BrandLogo variant="lockup" height={34} />
-          <span className="badge teal">Desktop Map Explorer</span>
+          <span className="badge teal desktop-brand-mode-badge">Desktop Map Explorer</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <DesktopLiveActivityTicker
+          actions={liveActivityActions}
+          onOpenProfile={(handle) => {
+            if (handle) setProfileHandle(handle);
+          }}
+          onOpenLand={(item) => {
+            if (!item?.parcelId) return;
+            const match =
+              (parcels || []).find(
+                (p) => String(p.parcelId || '').toUpperCase() === String(item.parcelId).toUpperCase()
+              ) || { parcelId: item.parcelId, customName: item.parcelName || '' };
+            focusLandOnMap(match);
+            openLandShowcase(match);
+          }}
+          onOpenSculpture={async (item) => {
+            if (!item?.sculptureId) return;
+            const existing = (sculptures || []).find((s) => s.id === item.sculptureId);
+            if (existing) {
+              openSculpture(existing);
+              return;
+            }
+            try {
+              const res = await api.getSculpture(item.sculptureId);
+              if (res?.sculpture) {
+                openSculpture(res.sculpture);
+                return;
+              }
+            } catch {
+              // fall back to opening the parent land
+            }
+            if (item.parcelId) {
+              const match =
+                (parcels || []).find(
+                  (p) => String(p.parcelId || '').toUpperCase() === String(item.parcelId).toUpperCase()
+                ) || { parcelId: item.parcelId, customName: item.parcelName || '' };
+              focusLandOnMap(match);
+              openLandShowcase(match);
+            }
+          }}
+        />
+
+        <div className="desktop-nav-actions">
           {pendingApprovals.length > 0 && (
             <button
               type="button"
@@ -3104,7 +3179,7 @@ export default function DesktopHub({
                               type="button"
                               className={`btn btn-xs ${copiedId === land.parcelId ? 'is-copy-confirmed' : ''}`}
                               data-testid="desktop-land-copy-link-btn"
-                              style={{ padding: '2px 6px' }}
+                              style={{ padding: '4px 8px', minWidth: 30, minHeight: 28 }}
                               onClick={async (e) => {
                                 e.stopPropagation();
                                 await handleCopyParcelShareLink(land);
@@ -3114,7 +3189,7 @@ export default function DesktopHub({
                               aria-label={`Copy share link for ${liveTitle}`}
                               title={`Copy share link for ${liveTitle}`}
                             >
-                              {copiedId === land.parcelId ? '✓' : <XeroIcon emoji="📋" size={14} />}
+                              {copiedId === land.parcelId ? '✓' : <XeroIcon emoji="📋" size={15} />}
                             </button>
                           </div>
                         </div>
@@ -3166,20 +3241,20 @@ export default function DesktopHub({
                           <button
                             type="button"
                             className="btn btn-primary"
-                            style={{ padding: '3px 9px', fontSize: 10.5 }}
+                            style={{ padding: '5px 11px', fontSize: 11.5 }}
                             data-testid="desktop-land-inspect-btn"
                             onClick={(e) => {
                               e.stopPropagation();
                               openLandShowcase(land);
                             }}
                           >
-                            <XeroIcon emoji="🧊" size={11} /> Inspect Land
+                            <XeroIcon emoji="🧊" size={13} /> Inspect Land
                           </button>
                           {isOwned && (
                             <button
                               type="button"
                               className="btn"
-                              style={{ padding: '3px 8px', fontSize: 10.5 }}
+                              style={{ padding: '5px 10px', fontSize: 11.5 }}
                               data-testid="desktop-land-manage-btn"
                               onClick={(e) => {
                                 e.stopPropagation();
