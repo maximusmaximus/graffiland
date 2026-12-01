@@ -14127,16 +14127,53 @@ button.user-handle-badge:hover .user-handle-text {
 
 .sculpture-modal-header {
   margin-bottom: 8px;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
   gap: 8px;
+  min-width: 0;
 }
 
 .sculpture-modal-title-group {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 7px;
+  flex-wrap: nowrap;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
+}
+
+.sculpture-modal-header .modal-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  gap: 6px;
+  font-size: 16px;
+}
+
+.sculpture-modal-title-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sculpture-modal-top-actions {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+
+.sculpture-section-anchor {
+  scroll-margin-top: 88px;
 }
 
 .sculpture-sticky-toolbar {
@@ -16740,48 +16777,124 @@ html.mobile-portrait-locked .mobile-map-sheet {
 }
 
 @media (max-width: 959px) {
-  .modal-card.sculpture-modal-card.is-studio-split .sculpture-modal-header {
+  /* Unified single-scroll mobile sheet: eliminates trapped nested scroll boxes even on >25ft artworks */
+  .modal-card.sculpture-modal-card.is-mobile-unified-scroll {
+    display: block;
+    width: min(calc(100vw - 12px), 640px);
+    max-height: 94dvh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .sculpture-mobile-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: linear-gradient(180deg, rgba(13, 20, 38, 0.98) 0%, rgba(9, 14, 28, 0.96) 100%);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid rgba(0, 245, 212, 0.24);
+    box-shadow: 0 6px 18px rgba(2, 6, 16, 0.65);
+    padding: 9px 10px 7px;
+  }
+
+  .sculpture-mobile-topbar .sculpture-modal-header {
+    margin-bottom: 6px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .sculpture-mobile-topbar .sculpture-modal-header .modal-title {
+    font-size: 15px;
+  }
+
+  .sculpture-mobile-topbar .sculpture-modal-title-group .user-handle-badge {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 108px;
+  }
+
+  .sculpture-mobile-topbar .sculpture-modal-title-group .user-handle-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sculpture-mobile-topbar .sculpture-modal-top-actions {
+    gap: 4px;
+  }
+
+  .sculpture-mobile-topbar .sculpture-modal-top-actions .btn,
+  .sculpture-mobile-topbar .sculpture-modal-top-actions button {
+    min-width: 32px;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+  }
+
+  .sculpture-section-nav {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: nowrap;
-    margin-bottom: 6px;
+    gap: 5px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    padding-bottom: 1px;
   }
 
-  .modal-card.sculpture-modal-card.is-studio-split .sculpture-modal-title-group {
-    min-width: 0;
-    flex: 1 1 auto;
+  .sculpture-section-nav::-webkit-scrollbar {
+    display: none;
   }
 
-  .modal-card.sculpture-modal-card.is-studio-split .sculpture-modal-top-actions {
-    flex-shrink: 0;
-    gap: 4px;
+  .sculpture-section-nav-chip {
+    flex: 0 0 auto;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
+    color: #d6e4f7;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.15;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .sculpture-section-nav-chip.is-active,
+  .sculpture-section-nav-chip:hover,
+  .sculpture-section-nav-chip:active {
+    background: rgba(0, 245, 212, 0.18);
+    border-color: rgba(0, 245, 212, 0.62);
+    color: #ffffff;
+  }
+
+  .modal-card.sculpture-modal-card.is-mobile-unified-scroll .sculpture-modal-sticky-stage {
+    position: static;
+    flex: none;
+    overflow: visible;
+    padding: 8px 10px 6px;
+    border-bottom: none;
+    box-shadow: none;
+    background: transparent;
+  }
+
+  .modal-card.sculpture-modal-card.is-mobile-unified-scroll .sculpture-modal-scroll-body {
+    flex: none;
+    overflow: visible;
+    padding: 6px 10px 24px;
+    gap: 10px;
   }
 
   .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell {
     position: relative;
-    height: 232px;
-    transition: height 140ms ease;
-  }
-
-  .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell.is-mobile-shrunk .sculpture-viewer-wrap.is-fill-height {
-    min-height: 96px;
-  }
-
-  .sculpture-mobile-expand-stage-btn {
-    position: absolute;
-    right: 8px;
-    bottom: 8px;
-    z-index: 18;
-    background: rgba(8, 14, 28, 0.88);
-    border: 1px solid rgba(0, 245, 212, 0.56);
-    color: #ccfbf1;
-    padding: 4px 9px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    height: 204px;
   }
 
   .viewer-corner-stack.is-top-right {
@@ -17102,8 +17215,8 @@ html.mobile-portrait-locked .mobile-map-sheet {
 }
 
 @media (max-width: 640px) {
-  .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell {
-    height: 244px;
+  .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell:not(.has-large-art-3d-map) {
+    height: 204px;
   }
 
   .viewer-corner-pill {
@@ -19365,19 +19478,19 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   }
 
   .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell.has-large-art-3d-map .sculpture-viewer-wrap.is-fill-height {
-    height: 215px !important;
-    min-height: 195px;
+    height: 196px !important;
+    min-height: 184px;
     flex: 0 0 auto;
   }
 
   .sculpture-large-art-3d-map-wrap {
-    flex: 0 0 150px;
-    min-height: 150px;
-    height: 150px;
+    flex: 0 0 132px;
+    min-height: 132px;
+    height: 132px;
   }
 
   .sculpture-large-art-3d-map-wrap .mobile-iso-map-root {
-    min-height: 150px;
+    min-height: 132px;
   }
 
   .sculpture-identity-fields {
@@ -19391,6 +19504,7 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  scroll-margin-top: 88px;
 }
 
 .sculpture-panel-header {
