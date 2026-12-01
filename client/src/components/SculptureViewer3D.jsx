@@ -46,6 +46,7 @@ import {
   VOXEL_STEP
 } from './VoxelEngine3D.js';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
+import XeroIcon from './XeroIcon.jsx';
 
 function clearGroup(group) {
   if (!group) return;
@@ -164,6 +165,8 @@ export default function SculptureViewer3D({
   placementBlocked = false,
   unitSystem = 'imperial',
   minimalMobileHud = false,
+  viewLabel = '',
+  onMobileResetOrigin = null,
   showArtworkCallouts = true,
   cornerTopLeftExtra = null,
   cornerTopRight = null,
@@ -2502,9 +2505,48 @@ export default function SculptureViewer3D({
         </>
       )}
 
+      {/* Mobile clean top-left label ("Model") & top-right Reset Origin View emoji button */}
+      {minimalMobileHud && viewLabel && (
+        <span
+          className="viewport-corner-view-label"
+          data-testid="viewer-view-label"
+          aria-label={`${viewLabel} view`}
+        >
+          <XeroIcon emoji="🧊" size={12} />
+          <span>{viewLabel}</span>
+        </span>
+      )}
+      {minimalMobileHud && typeof onMobileResetOrigin === 'function' && (
+        <button
+          type="button"
+          className="btn viewport-reset-origin-btn"
+          data-testid="mobile-model-reset-origin-btn"
+          aria-label="Reset model origin view"
+          title="Reset to origin view"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onMobileResetOrigin();
+          }}
+        >
+          <XeroIcon emoji="🎯" size={16} />
+        </button>
+      )}
+
       {/* Top-Left Corner: Live vertical height, scale/dimensions & fit telemetry (hidden on mobile for clean 3D view) */}
-      {!minimalMobileHud && (showEditGizmo || isTilted || cornerTopLeftExtra) && (
+      {!minimalMobileHud && (viewLabel || showEditGizmo || isTilted || cornerTopLeftExtra) && (
         <div className="viewer-corner-stack is-top-left" data-testid="sculpture-viewer-corner-tl">
+          {viewLabel && (
+            <span
+              className="viewer-corner-pill is-view-label"
+              data-testid="viewer-view-label"
+              aria-label={`${viewLabel} view`}
+            >
+              <XeroIcon emoji="🧊" size={11} /> {viewLabel}
+            </span>
+          )}
           {(showEditGizmo || isTilted) && (
             <div
               className="sculpture-vertical-ruler-badge mono"

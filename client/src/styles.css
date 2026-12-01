@@ -20004,6 +20004,71 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   min-height: 175px;
 }
 
+/* Top-Left "Model" / "Land" viewport badge & Mobile Top-Right Reset Origin View emoji button */
+.viewport-corner-view-label {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(6, 11, 24, 0.84);
+  border: 1px solid rgba(0, 245, 212, 0.36);
+  color: #eafffc;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+  user-select: none;
+}
+
+.viewer-corner-pill.is-view-label {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-color: rgba(0, 245, 212, 0.42);
+  color: #eafffc;
+}
+
+.viewport-reset-origin-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 28;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 11, 24, 0.86);
+  border: 1px solid rgba(0, 245, 212, 0.45);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+.viewport-reset-origin-btn:hover,
+.viewport-reset-origin-btn:active {
+  background: rgba(0, 245, 212, 0.18);
+  border-color: rgba(0, 245, 212, 0.85);
+}
+
+.mini-land-map-stage .viewport-corner-view-label,
+.mini-land-map-stage .viewport-reset-origin-btn {
+  z-index: 650;
+}
+
 @media (max-width: 959px) {
   .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell.has-large-art-3d-map {
     height: auto;
