@@ -78,7 +78,11 @@ import {
   ingestTelemetryBatch,
   rollupAndPruneTelemetry
 } from '../../shared/telemetryService.mjs';
-import { reverseGeocodeLocation, searchLocations } from '../../shared/geocodeService.mjs';
+import {
+  resolveGooglePlaceDetails,
+  reverseGeocodeLocation,
+  searchLocations
+} from '../../shared/geocodeService.mjs';
 import {
   checkUsernameAvailability,
   getPublicProfile,
@@ -2001,7 +2005,8 @@ export default {
             resaleFeeBps: cfg.resaleFeeBps,
             resaleFeePercent: cfg.resaleFeePercent
           },
-          ipfsProvider: env.PINATA_JWT ? 'pinata' : 'cloudflare-cid'
+          ipfsProvider: env.PINATA_JWT ? 'pinata' : 'cloudflare-cid',
+          googleMapsSearchEnabled: Boolean(String(env.GOOGLE_MAPS_API_KEY || '').trim())
         },
         200,
         request
@@ -2916,10 +2921,10 @@ export default {
 
     if (pathname === '/api/geocode/search' && request.method === 'GET') {
       try {
-        // Upstream Nominatim policy is ~1 req/s; don't let one client burn it for everyone.
+        const googleMapsApiKey = String(env.GOOGLE_MAPS_API_KEY || '').trim();
         const geocodeLimit = webBotAuthRateLimit(webBotAuthVerdict, {
           key: clientIp(request),
-          maxRequests: 30
+          maxRequests: googleMapsApiKey ? 60 : 30
         });
         await checkRateLimit(d1Adapter, {
           scope: 'geocode',
@@ -2931,12 +2936,43 @@ export default {
           query: url.searchParams.get('q') || '',
           lat: url.searchParams.has('lat') ? Number(url.searchParams.get('lat')) : null,
           lng: url.searchParams.has('lng') ? Number(url.searchParams.get('lng')) : null,
-          limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : 6
+          limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : 8,
+          googleMapsApiKey,
+          db: d1Adapter
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return jsonResponse(
           { error: err.message || 'Location search failed' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/geocode/place' && request.method === 'GET') {
+      try {
+        const googleMapsApiKey = String(env.GOOGLE_MAPS_API_KEY || '').trim();
+        const geocodeLimit = webBotAuthRateLimit(webBotAuthVerdict, {
+          key: clientIp(request),
+          maxRequests: 45
+        });
+        await checkRateLimit(d1Adapter, {
+          scope: 'geocode-place',
+          key: geocodeLimit.key,
+          windowSec: 60,
+          maxRequests: geocodeLimit.maxRequests
+        });
+        const out = await resolveGooglePlaceDetails({
+          placeId: url.searchParams.get('placeId') || '',
+          googleMapsApiKey,
+          lat: url.searchParams.has('lat') ? Number(url.searchParams.get('lat')) : null,
+          lng: url.searchParams.has('lng') ? Number(url.searchParams.get('lng')) : null
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Place lookup failed' },
           err?.statusCode || 400,
           request
         );
@@ -2953,7 +2989,8 @@ export default {
         });
         const out = await reverseGeocodeLocation({
           lat: url.searchParams.has('lat') ? Number(url.searchParams.get('lat')) : null,
-          lng: url.searchParams.has('lng') ? Number(url.searchParams.get('lng')) : null
+          lng: url.searchParams.has('lng') ? Number(url.searchParams.get('lng')) : null,
+          googleMapsApiKey: String(env.GOOGLE_MAPS_API_KEY || '').trim()
         });
         return jsonResponse(out, 200, request);
       } catch (err) {

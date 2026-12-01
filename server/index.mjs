@@ -90,7 +90,11 @@ import {
   getTelemetryFunnelSummary,
   ingestTelemetryBatch
 } from '../shared/telemetryService.mjs';
-import { reverseGeocodeLocation, searchLocations } from '../shared/geocodeService.mjs';
+import {
+  resolveGooglePlaceDetails,
+  reverseGeocodeLocation,
+  searchLocations
+} from '../shared/geocodeService.mjs';
 import {
   checkUsernameAvailability,
   getPublicProfile,
@@ -655,7 +659,8 @@ export function createAppServer(serverOptions = {}) {
         ? 'pinata'
         : CONFIG.ipfsApiUrl
         ? 'kubo'
-        : 'local-cid'
+        : 'local-cid',
+      googleMapsSearchEnabled: Boolean(String(CONFIG.googleMapsApiKey || '').trim())
     });
   });
 
@@ -1669,7 +1674,21 @@ export function createAppServer(serverOptions = {}) {
         query: String(req.query?.q || ''),
         lat: req.query?.lat !== undefined ? Number(req.query.lat) : null,
         lng: req.query?.lng !== undefined ? Number(req.query.lng) : null,
-        limit: req.query?.limit ? Number(req.query.limit) : 6
+        limit: req.query?.limit ? Number(req.query.limit) : 8,
+        googleMapsApiKey: CONFIG.googleMapsApiKey,
+        db: chatDb
+      })
+    )
+  );
+
+  app.get(
+    '/api/geocode/place',
+    handleChatRoute((req) =>
+      resolveGooglePlaceDetails({
+        placeId: String(req.query?.placeId || ''),
+        googleMapsApiKey: CONFIG.googleMapsApiKey,
+        lat: req.query?.lat !== undefined ? Number(req.query.lat) : null,
+        lng: req.query?.lng !== undefined ? Number(req.query.lng) : null
       })
     )
   );
@@ -1679,7 +1698,8 @@ export function createAppServer(serverOptions = {}) {
     handleChatRoute((req) =>
       reverseGeocodeLocation({
         lat: req.query?.lat !== undefined ? Number(req.query.lat) : null,
-        lng: req.query?.lng !== undefined ? Number(req.query.lng) : null
+        lng: req.query?.lng !== undefined ? Number(req.query.lng) : null,
+        googleMapsApiKey: CONFIG.googleMapsApiKey
       })
     )
   );

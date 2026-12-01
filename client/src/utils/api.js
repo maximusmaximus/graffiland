@@ -396,13 +396,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ volume })
     }),
-  searchLocations: (query, bias = null) => {
-    const qs = new URLSearchParams({ q: String(query || '') });
+  searchLocations: (query, bias = null, limit = 8) => {
+    const qs = new URLSearchParams({ q: String(query || ''), limit: String(limit) });
     if (bias && Number.isFinite(Number(bias.lat)) && Number.isFinite(Number(bias.lng))) {
       qs.set('lat', String(bias.lat));
       qs.set('lng', String(bias.lng));
     }
     return request(`/api/geocode/search?${qs.toString()}`);
+  },
+  resolvePlace: (placeId, bias = null) => {
+    const qs = new URLSearchParams({ placeId: String(placeId || '') });
+    if (bias && Number.isFinite(Number(bias.lat)) && Number.isFinite(Number(bias.lng))) {
+      qs.set('lat', String(bias.lat));
+      qs.set('lng', String(bias.lng));
+    }
+    return request(`/api/geocode/place?${qs.toString()}`);
   },
   reverseGeocode: (lat, lng) => {
     const qs = new URLSearchParams({

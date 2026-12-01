@@ -764,6 +764,16 @@ describe('3D Land Minting, Volume Editing, Overlap Checks & Location Search API'
     const parcelBody = await parcelRes.json();
     assert.equal(parcelRes.status, 200);
     assert.ok(parcelBody.results.some((r) => r.parcelId === firstClaimedParcelId));
+
+    const landNameRes = await fetch(`${baseUrl}/api/geocode/search?q=${encodeURIComponent('Civic 3D Prism')}`);
+    const landNameBody = await landNameRes.json();
+    assert.equal(landNameRes.status, 200);
+    assert.ok(
+      landNameBody.results.some(
+        (r) => r.isVirtualLand === true && r.category === 'land' && r.parcelId === firstClaimedParcelId
+      ),
+      'Searching by Virtual Land custom name must return the claimed parcel from DB'
+    );
   });
 
   test('buildSculptures3DGeoJson converts voxel sculptures and custom 3D models into MapLibre 3D extrusions', () => {

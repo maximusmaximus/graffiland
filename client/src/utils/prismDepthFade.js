@@ -5,6 +5,101 @@ export const DEFAULT_BOUNDARY_FAR_ALPHA = 0.32; // ~68% fade at farthest corner 
 export const MIN_FAR_BOUNDARY_FADE_FRACTION = 0.25;
 export const CLOSEUP_NEAR_MIN_ALPHA = 0.04;
 
+export const DEFAULT_3D_DISTANCE_FADE = {
+  landNearRatio: 1.04,
+  landFarRatio: 2.25,
+  labelNearRatio: 1.02,
+  labelFarRatio: 1.56,
+  minVisibleLandAlpha: 0.02,
+  minVisibleLabelAlpha: 0.06,
+  minInteractiveLabelAlpha: 0.22
+};
+
+/**
+ * Computes strictly linear 3D distance fade for a land parcel and its floating label
+ * in a pitched 3D map view (`pitchDeg >= 2`).
+ *
+ * - Close / foreground lands (at or in front of camera focus depth, or explicitly selected)
+ *   stay at full `1.0` focus for both the land wireframe/floor and its label.
+ * - As lands recede into the 3D distance (`depthRatio = avgDepth / focusDepth`), the land
+ *   opacity fades strictly linearly from `1.0` down to `0.0` across `[landNearRatio, landFarRatio]`.
+ * - Labels fade linearly over a tighter focus band `[labelNearRatio, labelFarRatio]` with subtle
+ *   scale/blur softening so ONLY close lands remain sharp and in focus while distant labels clear out.
+ * - In flat 2D mode (`pitchDeg < 2`), returns full `1.0` opacity with no 3D distance fade.
+ */
+export function compute3DLandDistanceFade({
+  avgDepth = 0,
+  focusDepth = 0,
+  pitchDeg = 0,
+  screenCenterX = null,
+  screenCenterY = null,
+  viewportWidth = 0,
+  viewportHeight = 0,
+  isSelected = false,
+  landNearRatio = DEFAULT_3D_DISTANCE_FADE.landNearRatio,
+  landFarRatio = DEFAULT_3D_DISTANCE_FADE.landFarRatio,
+  labelNearRatio = DEFAULT_3D_DISTANCE_FADE.labelNearRatio,
+  labelFarRatio = DEFAULT_3D_DISTANCE_FADE.labelFarRatio
+} = {}) {
+  if (isSelected || Number(pitchDeg) < 2) {
+    return {
+      landAlpha: 1,
+      labelAlpha: 1,
+      labelScale: 1,
+      labelBlurPx: 0,
+      isFocused: true,
+      depthRatio: 1,
+      effectiveDistance: 1
+    };
+  }
+
+  const d = Number(avgDepth);
+  const f = Number(focusDepth);
+  const hasValidDepth = Number.isFinite(d) && d > 0 && Number.isFinite(f) && f > 0;
+  const depthRatio = hasValidDepth ? d / f : 1;
+
+  // At shallow 3D tilt (<45°), add gentle screen-radial distance assist so far edge lands also fade linearly
+  const clampedPitch = Math.max(0, Math.min(85, Number(pitchDeg) || 0));
+  const lowPitchWeight = Math.max(0, Math.min(1, (45 - Math.min(45, clampedPitch)) / 35));
+  let radialProxy = 1;
+  if (
+    (lowPitchWeight > 0 || !hasValidDepth) &&
+    Number(viewportWidth) > 0 &&
+    Number(viewportHeight) > 0 &&
+    Number.isFinite(Number(screenCenterX)) &&
+    Number.isFinite(Number(screenCenterY))
+  ) {
+    const rx = (Number(screenCenterX) - Number(viewportWidth) * 0.5) / (Number(viewportWidth) * 0.5);
+    const ry = (Number(screenCenterY) - Number(viewportHeight) * 0.58) / (Number(viewportHeight) * 0.58);
+    radialProxy = 0.85 + Math.hypot(rx, ry) * 0.85;
+  }
+
+  const effectiveDistance = hasValidDepth
+    ? Math.max(depthRatio, depthRatio * (1 - lowPitchWeight) + radialProxy * lowPitchWeight)
+    : radialProxy;
+
+  const landSpan = Math.max(1e-4, Number(landFarRatio) - Number(landNearRatio));
+  const landT = Math.max(0, Math.min(1, (effectiveDistance - Number(landNearRatio)) / landSpan));
+  const landAlpha = Number((1 - landT).toFixed(4));
+
+  const labelSpan = Math.max(1e-4, Number(labelFarRatio) - Number(labelNearRatio));
+  const labelT = Math.max(0, Math.min(1, (effectiveDistance - Number(labelNearRatio)) / labelSpan));
+  const labelAlpha = Number((1 - labelT).toFixed(4));
+  const labelScale = Number((0.9 + 0.1 * labelAlpha).toFixed(4));
+  const labelBlurPx = labelAlpha >= 0.85 ? 0 : Number(((1 - labelAlpha) * 1.4).toFixed(2));
+  const isFocused = labelAlpha >= 0.72;
+
+  return {
+    landAlpha,
+    labelAlpha,
+    labelScale,
+    labelBlurPx,
+    isFocused,
+    depthRatio: Number(depthRatio.toFixed(4)),
+    effectiveDistance: Number(effectiveDistance.toFixed(4))
+  };
+}
+
 /**
  * Evaluates whether a screen-projected 8-corner 3D land prism is fully contained inside the
  * active viewport. When the user zooms in close in 3D review mode so the prism extends past
@@ -221,8 +316,7 @@ export function computePrismCornerFadeAlphas(
     span > 1e-6 ? rawDepths.map((d) => Math.max(0, Math.min(1, (d - minD) / span))) : [0, 0, 0, 0];
 
   const columnAlphas = columnDepthT.map((t) => {
-    const eased = Math.pow(t, 0.92);
-    const baseAlpha = clampedNear - (clampedNear - clampedFar) * eased;
+    const baseAlpha = clampedNear - (clampedNear - clampedFar) * t;
     return applyCloseUpNearLineFade(baseAlpha, t, nearFadeStrength);
   });
 
@@ -851,8 +945,7 @@ export function computeThreeCornersDepthAlphas(
 
   return rawDepths.map((d) => {
     const t = Math.max(0, Math.min(1, (d - minD) / span));
-    const eased = Math.pow(t, 0.92);
-    const baseAlpha = clampedNear - (clampedNear - clampedFar) * eased;
+    const baseAlpha = clampedNear - (clampedNear - clampedFar) * t;
     return applyCloseUpNearLineFade(baseAlpha, t, nearFadeStrength);
   });
 }
