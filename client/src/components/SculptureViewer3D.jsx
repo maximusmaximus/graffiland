@@ -149,6 +149,7 @@ export default function SculptureViewer3D({
   height = 300,
   fillHeight = false,
   autoRotate = true,
+  autoRotateResumeDelayMs = 2000,
   isometricFocus = false,
   cameraFocus = 'model', // 'model' | 'land'
   targetViewportAreaFraction = null,
@@ -220,6 +221,11 @@ export default function SculptureViewer3D({
   fillHeightRef.current = fillHeight;
   const autoRotateRef = useRef(autoRotate);
   autoRotateRef.current = autoRotate;
+  const autoRotateResumeDelayRef = useRef(autoRotateResumeDelayMs);
+  autoRotateResumeDelayRef.current = autoRotateResumeDelayMs;
+  const autoRotateDesiredRef = useRef(Boolean(autoRotate));
+  const autoRotatePausedByUserRef = useRef(false);
+  const autoRotateResumeTimerRef = useRef(null);
   const isometricFocusRef = useRef(isometricFocus);
   isometricFocusRef.current = isometricFocus;
   const [gizmoStatusText, setGizmoStatusText] = useState('');
@@ -326,6 +332,42 @@ export default function SculptureViewer3D({
     controls.maxDistance = 360;
     controls.autoRotate = Boolean(autoRotateRef.current);
     controls.autoRotateSpeed = 1.4;
+
+    const clearAutoRotateResumeTimer = () => {
+      if (autoRotateResumeTimerRef.current) {
+        clearTimeout(autoRotateResumeTimerRef.current);
+        autoRotateResumeTimerRef.current = null;
+      }
+    };
+    const onControlsStart = () => {
+      clearAutoRotateResumeTimer();
+      autoRotatePausedByUserRef.current = true;
+      controls.autoRotate = false;
+    };
+    const onControlsEnd = () => {
+      clearAutoRotateResumeTimer();
+      const delayMs = Math.max(0, Number(autoRotateResumeDelayRef.current ?? 2000));
+      if (!autoRotateDesiredRef.current) {
+        autoRotatePausedByUserRef.current = false;
+        return;
+      }
+      if (delayMs <= 0) {
+        autoRotatePausedByUserRef.current = false;
+        if (!isDraggingGizmoRef.current) {
+          controls.autoRotate = true;
+        }
+        return;
+      }
+      autoRotateResumeTimerRef.current = setTimeout(() => {
+        autoRotateResumeTimerRef.current = null;
+        autoRotatePausedByUserRef.current = false;
+        if (autoRotateDesiredRef.current && !isDraggingGizmoRef.current) {
+          controls.autoRotate = true;
+        }
+      }, delayMs);
+    };
+    controls.addEventListener('start', onControlsStart);
+    controls.addEventListener('end', onControlsEnd);
 
     scene.add(new THREE.HemisphereLight(0xd9f0ff, 0x1e2438, 0.85));
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
@@ -1156,6 +1198,10 @@ export default function SculptureViewer3D({
       hoveredFaceIdRef.current = '';
       activeFaceIdRef.current = '';
       isDraggingGizmoRef.current = false;
+      clearAutoRotateResumeTimer();
+      controls.removeEventListener('start', onControlsStart);
+      controls.removeEventListener('end', onControlsEnd);
+      autoRotatePausedByUserRef.current = false;
       controls.dispose();
       envRT.dispose();
       pmremGenerator.dispose();
@@ -1466,8 +1512,11 @@ export default function SculptureViewer3D({
       siblingGhostGroupRef.current.visible = Boolean(hasLand);
     }
 
+    const desiredAutoRotate = hasLand || showEditGizmo ? false : Boolean(autoRotate);
+    autoRotateDesiredRef.current = desiredAutoRotate;
     if (controlsRef.current) {
-      controlsRef.current.autoRotate = hasLand || showEditGizmo ? false : autoRotate;
+      controlsRef.current.autoRotate =
+        desiredAutoRotate && !autoRotatePausedByUserRef.current;
     }
 
     const baseX = hasLand ? Number(liveTransform?.baseX || 0) : 0;
