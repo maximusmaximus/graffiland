@@ -756,6 +756,8 @@ export default function MobileIsometricMap({
   onCopySculptureLink = null,
   copiedSculptureId = '',
   hideControls = false,
+  viewLabel = '',
+  showResetOriginButton = false,
   searchFocusLocation = null
 }) {
   const rootRef = useRef(null);
@@ -1168,10 +1170,27 @@ export default function MobileIsometricMap({
     });
     const placedRects = [];
 
+    // When controls/labels are hidden (e.g. embedded Land 3D map inside Model view),
+    // omit ALL land label arrows, artwork leader lines, canvas labels, and edge arrows so
+    // no orphaned yellow/pink label lines appear over the land map.
+    if (hideControlsRef.current) {
+      if (landLabelBtnRef.current) landLabelBtnRef.current.style.display = 'none';
+      for (const btn of calloutBtnMapRef.current.values()) {
+        if (btn) btn.style.display = 'none';
+      }
+      latestCalloutsRef.current = [];
+      latestLandHitTargetsRef.current = [];
+      if (neighborArrowsSigRef.current !== '') {
+        neighborArrowsSigRef.current = '';
+        setNeighborArrows([]);
+      }
+      return;
+    }
+
     // Pass 2: Position clickable floating Land Label (linked strictly to top center of land boundary)
     // and Left/Right Side Artwork Callout Labels + elbow pointers with direct sculpture links FIRST
     // so secondary distant land labels never block primary land or artwork labels.
-    if (!hideControlsRef.current) {
+    {
       const landBtn = landLabelBtnRef.current;
       if (primaryGeom) {
         if (landBtn && landBtn.style.display === 'none') {
@@ -2753,6 +2772,35 @@ export default function MobileIsometricMap({
           unitSystem={unitSystem}
           hideCallouts={hideControls}
         />
+      )}
+
+      {/* Optional top-left viewport label (e.g. "Land" on stacked Model/Land mobile views) */}
+      {viewLabel && (
+        <span
+          className="viewport-corner-view-label"
+          data-testid="land-map-view-label"
+          aria-label={`${viewLabel} view`}
+        >
+          <XeroIcon emoji="🗺️" size={12} />
+          <span>{viewLabel}</span>
+        </span>
+      )}
+
+      {/* Optional top-right Reset Origin View emoji button when embedded with hideControls=true on mobile */}
+      {hideControls && showResetOriginButton && (
+        <button
+          type="button"
+          className="btn viewport-reset-origin-btn"
+          data-testid="mobile-land-reset-origin-btn"
+          aria-label="Reset land origin view"
+          title="Reset to origin view"
+          onPointerDown={stopMapGestureLeak}
+          onTouchStart={stopMapGestureLeak}
+          onMouseDown={stopMapGestureLeak}
+          onClick={handleFitLand}
+        >
+          <XeroIcon emoji="🎯" size={16} />
+        </button>
       )}
 
       {/* Top-Right Touch-Safe Floating Map Action Bar (omitted when hideControls=true) */}

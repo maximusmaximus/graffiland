@@ -623,7 +623,129 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
       assert.equal(largeMapWrap.querySelector('[data-testid="mobile-map-2d-toggle-btn"]'), null);
       assert.equal(largeMapWrap.querySelector('[data-testid="mobile-map-fit-btn"]'), null);
       assert.equal(largeMapWrap.querySelector('[data-testid="mobile-map-theme-toggle-btn"]'), null);
+      assert.equal(largeMapWrap.querySelector('[data-testid="land-map-view-label"]')?.textContent?.trim(), 'Land');
+      assert.equal(view.getByTestId('viewer-view-label').textContent.trim(), 'Model');
     } finally {
+      globalThis.fetch = origFetch;
+      cleanup();
+    }
+  });
+
+  test('Mobile view labels each view Model / Land at top-left, puts Reset Origin emoji at top-right of each map, and hides Land label lines when hideControls=true', async () => {
+    const origInnerWidth = globalThis.window.innerWidth;
+    Object.defineProperty(globalThis.window, 'innerWidth', { value: 390, configurable: true, writable: true });
+
+    const { default: SculptureModal } = await loadJsxModule('client/src/components/SculptureModal.jsx');
+    const user = { id: 'owner-m1', username: 'sebuh', walletAddress: '0x1111111111111111111111111111111111111111' };
+    const parcel = {
+      parcelId: 'GLAND-LARGE-M1',
+      customName: 'Infsol, Inc. Headquarters',
+      ownerSub: 'owner-m1',
+      centerLat: 34.1808,
+      centerLng: -118.309,
+      volume: {
+        parcelId: 'GLAND-LARGE-M1',
+        centerLat: 34.1808,
+        centerLng: -118.309,
+        widthMeters: 24,
+        depthMeters: 24,
+        heightMeters: 18,
+        rotationDeg: 0,
+        corners: [
+          [-118.3091, 34.1807],
+          [-118.3089, 34.1807],
+          [-118.3089, 34.1809],
+          [-118.3091, 34.1809]
+        ],
+        ring: [
+          [-118.3091, 34.1807],
+          [-118.3089, 34.1807],
+          [-118.3089, 34.1809],
+          [-118.3091, 34.1809],
+          [-118.3091, 34.1807]
+        ]
+      }
+    };
+    const sculpture = {
+      id: 'sc-large-mobile-1',
+      title: 'Spiraling out',
+      description: 'Large spiral hallway drawing',
+      creatorSub: 'owner-m1',
+      creatorUsername: 'sebuh',
+      parcelId: 'GLAND-LARGE-M1',
+      lat: 34.1808,
+      lng: -118.309,
+      voxelCount: 2,
+      voxels: [
+        { x: -5, y: 0, z: 0, color: '#00f5d4', material: 'matte' },
+        { x: 5, y: 2, z: 0, color: '#ff3e7f', material: 'matte' }
+      ],
+      chain: { tokenId: '1', txHash: '0x709aea1234', networkName: 'Robinhood Testnet', simulated: false },
+      ipfs: {},
+      proofOfLocation: { score: 92 }
+    };
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/api/lands/')) {
+        return new Response(JSON.stringify({ parcel, sculptures: [sculpture], userRole: 'owner' }), { status: 200 });
+      }
+      if (u.includes('/chat/board')) {
+        return new Response(JSON.stringify({ initialized: false, messageCount: 0 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    try {
+      const view = RTL.render(
+        React.createElement(SculptureModal, {
+          sculpture,
+          user,
+          config: {},
+          isMobile: true,
+          allParcels: [parcel],
+          allSculptures: [sculpture],
+          onClose: () => {}
+        })
+      );
+
+      const largeMapWrap = await RTL.waitFor(() => view.getByTestId('sculpture-large-art-3d-map'));
+
+      // Top-left labels on Model view, Land 3D map, and Overview Land map
+      assert.equal(view.getByTestId('viewer-view-label').textContent.trim(), 'Model');
+      assert.equal(largeMapWrap.querySelector('[data-testid="land-map-view-label"]')?.textContent?.trim(), 'Land');
+      assert.equal(view.getByTestId('overview-map-view-label').textContent.trim(), 'Land');
+
+      // Top-right Reset Origin View emoji button on EACH mobile map/view
+      const modelResetBtn = view.getByTestId('mobile-model-reset-origin-btn');
+      const landResetBtn = largeMapWrap.querySelector('[data-testid="mobile-land-reset-origin-btn"]');
+      const overviewResetBtn = view.getByTestId('mobile-overview-map-reset-origin-btn');
+      assert.ok(modelResetBtn, 'Expected top-right Reset Origin button on Model view');
+      assert.ok(landResetBtn, 'Expected top-right Reset Origin button on Land 3D map');
+      assert.ok(overviewResetBtn, 'Expected top-right Reset Origin button on Overview Land map');
+      assert.equal(
+        largeMapWrap.querySelectorAll('button').length,
+        1,
+        'Embedded Land 3D map on mobile must ONLY show the single Reset Origin emoji button'
+      );
+
+      // Clicking Reset Origin buttons triggers cleanly without throwing
+      RTL.fireEvent.click(modelResetBtn);
+      RTL.fireEvent.click(landResetBtn);
+      RTL.fireEvent.click(overviewResetBtn);
+
+      // Static verification: MobileIsometricMap returns early when hideControlsRef.current is true
+      // BEFORE drawing artwork leader lines (yellow line + white dot) or floating land labels
+      const mobIsoSrc = fs.readFileSync(
+        path.join(ROOT, 'client', 'src', 'components', 'studio', 'MobileIsometricMap.jsx'),
+        'utf8'
+      );
+      const earlyGuardIdx = mobIsoSrc.indexOf('if (hideControlsRef.current) {');
+      const calloutLeaderIdx = mobIsoSrc.indexOf('drawArtworkCalloutLeader(ctx, c)');
+      assert.ok(earlyGuardIdx > 0 && calloutLeaderIdx > earlyGuardIdx, 'hideControls early return must precede drawArtworkCalloutLeader');
+    } finally {
+      Object.defineProperty(globalThis.window, 'innerWidth', { value: origInnerWidth, configurable: true, writable: true });
       globalThis.fetch = origFetch;
       cleanup();
     }

@@ -21,7 +21,9 @@ export default function SculptureOverviewPanel({
   googleMapsUrl = '',
   distanceLabel = '',
   explorerTxUrl = '',
-  chainLinks = {}
+  chainLinks = {},
+  showResetOriginButton = false,
+  onResetOverviewMap = null
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -87,6 +89,32 @@ export default function SculptureOverviewPanel({
         >
           <div className="mini-land-map-stage">
             <div ref={landMapHostRef} className="mini-land-map" />
+            <span
+              className="viewport-corner-view-label"
+              data-testid="overview-map-view-label"
+              aria-label="Land view"
+            >
+              <XeroIcon emoji="🗺️" size={12} />
+              <span>Land</span>
+            </span>
+            {showResetOriginButton && typeof onResetOverviewMap === 'function' && (
+              <button
+                type="button"
+                className="btn viewport-reset-origin-btn"
+                data-testid="mobile-overview-map-reset-origin-btn"
+                aria-label="Reset overview map origin view"
+                title="Reset to origin view"
+                onPointerDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onResetOverviewMap();
+                }}
+              >
+                <XeroIcon emoji="🎯" size={16} />
+              </button>
+            )}
           </div>
           <div className="mini-land-map-caption">
             <span>

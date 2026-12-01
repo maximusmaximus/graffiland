@@ -559,6 +559,17 @@ export default function SculptureModal({
   const { mapTheme } = useMapTheme();
   const miniMapRef = useRef(null);
   const miniMapOverlayRef = useRef(null);
+  const miniMapFitToLandRef = useRef(null);
+
+  const handleResetOverviewMapOrigin = useCallback(() => {
+    miniMapFitToLandRef.current?.();
+  }, []);
+
+  const handleResetModelOriginView = useCallback(() => {
+    setGhostFocusedSculptureId('');
+    setStudioCameraFocus('model');
+    setPreviewResetTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
     const host = landMapHostRef.current;
@@ -639,9 +650,15 @@ export default function SculptureModal({
       }
     };
 
+    miniMapFitToLandRef.current = fitToLand;
     fitToLand();
     const timer = setTimeout(fitToLand, 90);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (miniMapFitToLandRef.current === fitToLand) {
+        miniMapFitToLandRef.current = null;
+      }
+    };
   }, [miniMapBoundary, scLandDisplayName, mapTheme]);
 
   const pol = sculpture?.proofOfLocation || {};
@@ -2313,6 +2330,8 @@ export default function SculptureModal({
               placementBlocked={Boolean(!isPendingPreview && canModifySculpture && livePlacement && !livePlacement.ok)}
               unitSystem={unitSystem}
               minimalMobileHud={!isPendingPreview && isMobileViewer}
+              viewLabel="Model"
+              onMobileResetOrigin={!isPendingPreview && isMobileViewer ? handleResetModelOriginView : null}
               cornerTopLeftExtra={
                 !isPendingPreview ? (
                   <div className="viewer-corner-subrow">
@@ -2511,6 +2530,8 @@ export default function SculptureModal({
                   isDesktop={!isMobileViewer}
                   showcaseMode={false}
                   hideControls={true}
+                  viewLabel="Land"
+                  showResetOriginButton={Boolean(isMobileViewer || isCompactViewport)}
                 />
               </div>
             )}
@@ -2688,6 +2709,8 @@ export default function SculptureModal({
           distanceLabel={distanceLabel}
           explorerTxUrl={explorerTxUrl}
           chainLinks={chainLinks}
+          showResetOriginButton={Boolean(isMobileViewer || isCompactViewport)}
+          onResetOverviewMap={handleResetOverviewMapOrigin}
         />
 
         {/* 2. Modify Panel (starts collapsed; auto-opens on clicking the 3D model, dragging a gizmo, or expanding manually) */}
