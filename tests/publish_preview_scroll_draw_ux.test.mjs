@@ -102,15 +102,29 @@ describe('Publish Thumb-Through Preview, :tm: + OBEY Emojis, Save Camera Fix, Mo
     assert.equal(resolveExactEmojiShortcode('skull'), '💀');
   });
 
-  test('2. PublishSculptureModal supports thumb-through angle inspection and solid opaque camera shield', async () => {
+  test('2. PublishSculptureModal auto-spins preview with 2s pause on interaction, gates Secret Spot Question behind toggle + "i", adds Passkey "i", and pins header Bell/Close flush right', async () => {
     const { default: PublishSculptureModal } = await loadJsxModule(
       'client/src/components/studio/PublishSculptureModal.jsx'
     );
+
+    const prevPKC = globalThis.window.PublicKeyCredential;
+    const prevCreds = globalThis.navigator?.credentials;
+    globalThis.window.PublicKeyCredential = function PublicKeyCredential() {};
+    Object.defineProperty(globalThis.navigator, 'credentials', {
+      value: { create: async () => ({}), get: async () => ({}) },
+      configurable: true
+    });
+
+    let clearedPrompt = 'unset';
+    let clearedAnswer = 'unset';
 
     const view = RTL.render(
       React.createElement(PublishSculptureModal, {
         config: { policy: { maxVoxels: 5000 } },
         user: { id: 'u1', walletAddress: '0x1111111111111111111111111111111111111111' },
+        passkeyCount: 2,
+        passkeyBusy: false,
+        onEnrollPasskey: async () => {},
         voxels: [
           { x: 0, y: 0, z: 0, color: '#00f5d4', material: 'matte', scale: 1 },
           { x: 0.05, y: 0.05, z: 0.05, color: '#ff3e7f', material: 'neon', scale: 1 },
@@ -122,9 +136,13 @@ describe('Publish Thumb-Through Preview, :tm: + OBEY Emojis, Save Camera Fix, Mo
         description: '',
         setDescription: () => {},
         cluePrompt: '',
-        setCluePrompt: () => {},
+        setCluePrompt: (v) => {
+          clearedPrompt = v;
+        },
         clueAnswer: '',
-        setClueAnswer: () => {},
+        setClueAnswer: (v) => {
+          clearedAnswer = v;
+        },
         termsAccepted: true,
         setTermsAccepted: () => {},
         publishing: false,
@@ -142,30 +160,109 @@ describe('Publish Thumb-Through Preview, :tm: + OBEY Emojis, Save Camera Fix, Mo
       })
     );
 
-    // Solid full-viewport opaque shield sits behind Publish modal so camera NEVER bleeds through
-    assert.ok(view.getByTestId('publish-opaque-shield'));
-    const preview = view.getByTestId('publish-isolated-art-preview');
-    assert.equal(preview.getAttribute('data-thumb-interactive'), 'true');
+    try {
+      // Solid full-viewport opaque shield sits behind Publish modal so camera NEVER bleeds through
+      assert.ok(view.getByTestId('publish-opaque-shield'));
+      const preview = view.getByTestId('publish-isolated-art-preview');
+      assert.equal(preview.getAttribute('data-thumb-interactive'), 'true');
+      assert.equal(preview.getAttribute('data-auto-spin'), 'active');
+      assert.equal(preview.getAttribute('data-spin-resume-ms'), '2000');
 
-    // Clicking angle pills lets user thumb through Side / Back / Top angles to confirm art
-    assert.ok(view.getByTestId('publish-preview-angle-bar'));
-    RTL.fireEvent.click(view.getByTestId('publish-preview-angle-side'));
-    assert.equal(preview.getAttribute('data-preview-yaw'), '90');
-    assert.ok(view.getByTestId('publish-art-preview-voxel-svg'));
+      // Orientation buttons (Front / Side / Back / Top) are removed
+      assert.equal(view.queryByTestId('publish-preview-angle-bar'), null);
+      assert.equal(view.queryByTestId('publish-preview-angle-side'), null);
+      assert.equal(view.queryByTestId('publish-preview-angle-top'), null);
 
-    RTL.fireEvent.click(view.getByTestId('publish-preview-angle-top'));
-    assert.equal(preview.getAttribute('data-preview-pitch'), '44');
+      // Interacting with preview immediately pauses auto-spin
+      const stage = preview.querySelector('.publish-art-preview-stage');
+      RTL.fireEvent.pointerDown(stage, { pointerId: 1, clientX: 80, clientY: 80 });
+      assert.equal(preview.getAttribute('data-auto-spin'), 'paused');
+      RTL.fireEvent.pointerMove(stage, { pointerId: 1, clientX: 120, clientY: 90 });
+      assert.ok(view.getByTestId('publish-art-preview-voxel-svg'));
+      RTL.fireEvent.pointerUp(stage, { pointerId: 1, clientX: 120, clientY: 90 });
 
-    // Verify MobileStudio hides camera & pauses AR render when brush.mode === 'publish'
-    const studioSrc = fs.readFileSync(
-      path.join(ROOT, 'client/src/components/MobileStudio.jsx'),
-      'utf8'
-    );
-    assert.match(studioSrc, /cameraHidden=\{Boolean\(catalogSearchOpen \|\| drafts\.agentOpen \|\| brush\.mode === 'publish'\)\}/);
-    const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
-    assert.match(css, /html\.publish-modal-open \.camera-feed,\s*html\.publish-modal-open \.webgl-overlay/);
+      // Secret Spot Question toggle replaces "Chat Clue": OFF by default (inputs hidden until toggled ON)
+      assert.equal(view.container.textContent.includes('Chat Clue'), false);
+      assert.ok(view.container.textContent.includes('Secret Spot Question'));
+      const secretToggle = view.getByTestId('publish-secret-question-toggle');
+      assert.equal(secretToggle.getAttribute('aria-checked'), 'false');
+      assert.equal(view.queryByTestId('publish-clue-prompt-input'), null);
+      assert.equal(view.queryByTestId('publish-clue-answer-input'), null);
 
-    view.unmount();
+      // InfoTip "i" sits right next to the Secret Spot Question toggle
+      const secretSection = view.getByTestId('publish-secret-question-section');
+      const secretInfoBtn = secretSection.querySelector('button[aria-expanded]');
+      assert.ok(secretInfoBtn, 'Expected "i" InfoTip next to Secret Spot Question toggle');
+      RTL.fireEvent.click(secretInfoBtn);
+      assert.ok(
+        view.container.textContent.includes('IRL Chat') &&
+          view.container.textContent.includes('never sent to our servers'),
+        'Secret Spot Question "i" must explain solo IRL Chat unlock in clear simple terms'
+      );
+
+      // Flipping toggle ON reveals Question + Answer fields; flipping OFF hides and clears them
+      RTL.fireEvent.click(secretToggle);
+      assert.equal(secretToggle.getAttribute('aria-checked'), 'true');
+      assert.ok(view.getByTestId('publish-clue-prompt-input'));
+      assert.ok(view.getByTestId('publish-clue-answer-input'));
+
+      RTL.fireEvent.click(secretToggle);
+      assert.equal(secretToggle.getAttribute('aria-checked'), 'false');
+      assert.equal(view.queryByTestId('publish-clue-prompt-input'), null);
+      assert.equal(clearedPrompt, '');
+      assert.equal(clearedAnswer, '');
+
+      // Passkey has an "i" right next to it explaining WHY and HOW Passkeys are used
+      const passkeyGroup = view.getByTestId('publish-passkey-group');
+      assert.ok(view.getByTestId('publish-passkey-btn'));
+      const passkeyInfoBtn = passkeyGroup.querySelector('button[aria-expanded]');
+      assert.ok(passkeyInfoBtn, 'Expected "i" InfoTip right next to Passkey button');
+      RTL.fireEvent.click(passkeyInfoBtn);
+      assert.ok(
+        view.container.textContent.includes('Face ID') &&
+          view.container.textContent.includes('Why:') &&
+          view.container.textContent.includes('How:'),
+        'Passkey "i" must explain why and how Passkeys are used'
+      );
+
+      // Verify Bell and Close sit inside modal-header-actions pinned flush right via CSS
+      const headerActions = view.getByTestId('publish-modal-header-actions');
+      assert.ok(headerActions.querySelector('button[aria-label="Close publish sheet"]'));
+      const publishSrc = fs.readFileSync(
+        path.join(ROOT, 'client/src/components/studio/PublishSculptureModal.jsx'),
+        'utf8'
+      );
+      assert.match(
+        publishSrc,
+        /data-testid="publish-modal-header-actions"[\s\S]*?<GlobalNotificationBell[\s\S]*?testId="publish-modal-notif-bell-btn"[\s\S]*?aria-label="Close publish sheet"/
+      );
+
+      // Verify MobileStudio hides camera & pauses AR render when brush.mode === 'publish'
+      const studioSrc = fs.readFileSync(
+        path.join(ROOT, 'client/src/components/MobileStudio.jsx'),
+        'utf8'
+      );
+      assert.match(studioSrc, /cameraHidden=\{Boolean\(catalogSearchOpen \|\| drafts\.agentOpen \|\| brush\.mode === 'publish'\)\}/);
+      const viewerSrc = fs.readFileSync(
+        path.join(ROOT, 'client/src/components/SculptureViewer3D.jsx'),
+        'utf8'
+      );
+      assert.match(viewerSrc, /autoRotateResumeDelayMs = 2000/);
+      assert.match(viewerSrc, /controls\.addEventListener\('start', onControlsStart\)/);
+      assert.match(viewerSrc, /controls\.addEventListener\('end', onControlsEnd\)/);
+
+      const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
+      assert.match(css, /html\.publish-modal-open \.camera-feed,\s*html\.publish-modal-open \.webgl-overlay/);
+      assert.match(css, /\.modal-header-actions\s*\{[\s\S]*margin-left:\s*auto;/);
+      assert.match(css, /\.publish-modal-header\s*\{[\s\S]*flex-wrap:\s*nowrap;/);
+    } finally {
+      globalThis.window.PublicKeyCredential = prevPKC;
+      Object.defineProperty(globalThis.navigator, 'credentials', {
+        value: prevCreds,
+        configurable: true
+      });
+      view.unmount();
+    }
   });
 
   test('3. Mobile SculptureModal & PlotVisitView shrink 3D stage smoothly on scroll up for easy land/model review & editing', async () => {

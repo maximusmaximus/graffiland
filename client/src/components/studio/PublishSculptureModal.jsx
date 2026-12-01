@@ -11,6 +11,7 @@ import { useSafeBackdropClose } from '../../utils/modalBackdropGuard.js';
 import { useVisualViewportLayout } from '../../hooks/useVisualViewportLayout.js';
 import { projectVoxelsToIsoCubes } from '../../utils/sculptureThumbnailRenderer.js';
 import { EmojiInput, EmojiTextarea } from '../EmojiField.jsx';
+import CopyLinkIcon from '../CopyLinkIcon.jsx';
 import EthAddressBadge from '../EthAddressBadge.jsx';
 import InfoTip from '../InfoTip.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
@@ -18,12 +19,7 @@ import XeroIcon from '../XeroIcon.jsx';
 
 const LazySculptureViewer3D = React.lazy(() => import('../SculptureViewer3D.jsx'));
 
-const PUBLISH_PREVIEW_ANGLES = [
-  { id: 'front', label: 'Front', yaw: 0, pitch: 0 },
-  { id: 'side', label: 'Side', yaw: 90, pitch: 0 },
-  { id: 'back', label: 'Back', yaw: 180, pitch: 0 },
-  { id: 'top', label: 'Top', yaw: 35, pitch: 44 }
-];
+const PREVIEW_SPIN_RESUME_DELAY_MS = 2000;
 
 export default function PublishSculptureModal({
   config,
@@ -89,7 +85,12 @@ export default function PublishSculptureModal({
   const [previewYaw, setPreviewYaw] = useState(0);
   const [previewPitch, setPreviewPitch] = useState(0);
   const [thumbInteracted, setThumbInteracted] = useState(false);
+  const [autoSpinPaused, setAutoSpinPaused] = useState(false);
+  const [secretQuestionEnabled, setSecretQuestionEnabled] = useState(() =>
+    Boolean(String(cluePrompt || '').trim() || String(clueAnswer || '').trim())
+  );
   const thumbDragRef = useRef(null);
+  const spinResumeTimerRef = useRef(null);
   const viewport = useVisualViewportLayout(true);
   const modalCardRef = useRef(null);
   const titleInputRef = useRef(null);
@@ -215,18 +216,6 @@ export default function PublishSculptureModal({
       voxels: previewSourceVoxels
     };
   }, [placedCatalogItem, previewSourceVoxels, title, useInteractive3dPreview]);
-  const previewLiveTransform = useMemo(
-    () => ({
-      dx: 0,
-      dy: 0,
-      dz: 0,
-      yaw: previewYaw,
-      pitch: previewPitch,
-      roll: 0,
-      scale: 1
-    }),
-    [previewPitch, previewYaw]
-  );
   const isoCubes = useMemo(() => {
     if (previewSourceVoxels.length === 0) return [];
     if (isolatedPreviewUrl && !thumbInteracted && !useInteractive3dPreview) return [];
@@ -260,9 +249,50 @@ export default function PublishSculptureModal({
     !mintReceipt && (previewSourceVoxels.length > 0 || placedCatalogItem)
   );
 
+  // Clean up any pending 2-second auto-spin resume timer on unmount
+  useEffect(() => {
+    return () => {
+      if (spinResumeTimerRef.current) {
+        clearTimeout(spinResumeTimerRef.current);
+        spinResumeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Auto-spin the non-WebGL SVG fallback preview smoothly when not paused by user interaction
+  useEffect(() => {
+    if (!canThumbRotatePreview || useInteractive3dPreview || !showInteractiveSvg || autoSpinPaused) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      setPreviewYaw((prev) => (prev + 3) % 360);
+    }, 90);
+    return () => clearInterval(timer);
+  }, [autoSpinPaused, canThumbRotatePreview, showInteractiveSvg, useInteractive3dPreview]);
+
+  const pauseAutoSpinForInteraction = () => {
+    if (spinResumeTimerRef.current) {
+      clearTimeout(spinResumeTimerRef.current);
+      spinResumeTimerRef.current = null;
+    }
+    setAutoSpinPaused(true);
+  };
+
+  const scheduleAutoSpinResume = () => {
+    if (spinResumeTimerRef.current) {
+      clearTimeout(spinResumeTimerRef.current);
+    }
+    spinResumeTimerRef.current = setTimeout(() => {
+      spinResumeTimerRef.current = null;
+      setAutoSpinPaused(false);
+    }, PREVIEW_SPIN_RESUME_DELAY_MS);
+  };
+
   const handleThumbPointerDown = (e) => {
-    if (!canThumbRotatePreview || useInteractive3dPreview) return;
+    if (!canThumbRotatePreview) return;
     if (e.target?.closest?.('button')) return;
+    pauseAutoSpinForInteraction();
+    if (useInteractive3dPreview) return;
     thumbDragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -290,6 +320,9 @@ export default function PublishSculptureModal({
   };
 
   const handleThumbPointerUp = (e) => {
+    if (canThumbRotatePreview) {
+      scheduleAutoSpinResume();
+    }
     if (!thumbDragRef.current || thumbDragRef.current.pointerId !== e.pointerId) return;
     thumbDragRef.current = null;
     try {
@@ -297,12 +330,6 @@ export default function PublishSculptureModal({
     } catch {
       // ignore
     }
-  };
-
-  const handleSelectPreviewAngle = (preset) => {
-    setThumbInteracted(true);
-    setPreviewYaw(preset.yaw);
-    setPreviewPitch(preset.pitch);
   };
 
   const handleCardFocusCapture = (e) => {
@@ -327,6 +354,8 @@ export default function PublishSculptureModal({
       data-isolated-only="true"
       data-preview-kind={isolatedPreviewKind}
       data-thumb-interactive={canThumbRotatePreview ? 'true' : 'false'}
+      data-auto-spin={autoSpinPaused ? 'paused' : 'active'}
+      data-spin-resume-ms={String(PREVIEW_SPIN_RESUME_DELAY_MS)}
       data-preview-yaw={String(previewYaw)}
       data-preview-pitch={String(previewPitch)}
     >
@@ -357,13 +386,13 @@ export default function PublishSculptureModal({
                 sculpture={previewSculptureObj}
                 voxels={previewSourceVoxels}
                 height={viewport.keyboardOpen ? 116 : 204}
-                autoRotate={false}
+                autoRotate={true}
+                autoRotateResumeDelayMs={PREVIEW_SPIN_RESUME_DELAY_MS}
                 isometricFocus={true}
                 cameraFocus="model"
                 showLandBounds={false}
                 showEditGizmo={false}
                 minimalMobileHud={true}
-                liveTransform={previewLiveTransform}
               />
             </Suspense>
           </div>
@@ -408,32 +437,9 @@ export default function PublishSculptureModal({
           <span>{placedCatalogItem ? 'Your Placed 3D Model' : 'Your New Art'}</span>
         </span>
         <span className="publish-art-preview-tag mono">
-          {canThumbRotatePreview ? '👆 Spin 360°' : 'Only your piece'}
+          {canThumbRotatePreview ? '👆 Drag to inspect' : 'Only your piece'}
         </span>
       </div>
-      {canThumbRotatePreview && !viewport.keyboardOpen && (
-        <div
-          className="publish-art-preview-angles"
-          data-testid="publish-preview-angle-bar"
-          role="group"
-          aria-label="Inspect art angles before publishing"
-        >
-          {PUBLISH_PREVIEW_ANGLES.map((preset) => {
-            const active = previewYaw === preset.yaw && previewPitch === preset.pitch;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                className={`publish-preview-angle-chip ${active ? 'is-active' : ''}`}
-                data-testid={`publish-preview-angle-${preset.id}`}
-                onClick={() => handleSelectPreviewAngle(preset)}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-        </div>
-      )}
     </div>
   ) : null;
 
@@ -507,7 +513,7 @@ export default function PublishSculptureModal({
             )}
           </h3>
           </div>
-          <div className="modal-header-actions">
+          <div className="modal-header-actions" data-testid="publish-modal-header-actions">
             <GlobalNotificationBell compact testId="publish-modal-notif-bell-btn" />
             {mintReceipt?.sculpture?.id && (
               <button
@@ -525,7 +531,7 @@ export default function PublishSculptureModal({
                   onShowHint?.(ok ? 'Copied shareable deep link!' : 'Copy unavailable');
                 }}
               >
-                {shareLinkCopied ? '✓' : <XeroIcon emoji="📋" size={16} />}
+                {shareLinkCopied ? '✓' : <CopyLinkIcon size={16} />}
               </button>
             )}
             <button className="btn" onClick={onClose} aria-label="Close publish sheet">
@@ -685,23 +691,44 @@ export default function PublishSculptureModal({
                   </span>
                 )}
                 {user && isWebAuthnSupported() && (
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ fontSize: 11, padding: '3px 9px' }}
-                    disabled={passkeyBusy}
-                    onClick={async () => {
-                      setPublishError('');
-                      try {
-                        await onEnrollPasskey();
-                      } catch (err) {
-                        setPublishError(err.message || 'Passkey registration failed');
-                      }
-                    }}
+                  <span
+                    className="publish-passkey-group"
+                    data-testid="publish-passkey-group"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
                   >
-                    <XeroIcon emoji="🛡️" size={12} />{' '}
-                    {passkeyCount > 0 ? `Passkey (${passkeyCount})` : 'Add Passkey'}
-                  </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      data-testid="publish-passkey-btn"
+                      style={{ fontSize: 11, padding: '3px 9px' }}
+                      disabled={passkeyBusy}
+                      onClick={async () => {
+                        setPublishError('');
+                        try {
+                          await onEnrollPasskey();
+                        } catch (err) {
+                          setPublishError(err.message || 'Passkey registration failed');
+                        }
+                      }}
+                    >
+                      <XeroIcon emoji="🛡️" size={12} />{' '}
+                      {passkeyCount > 0 ? `Passkey (${passkeyCount})` : 'Add Passkey'}
+                    </button>
+                    <InfoTip title="Why & How Passkeys Are Used" mode="popover">
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div>
+                          <strong>Why:</strong> Locks your embedded SPRAY.LAND wallet with your
+                          device&apos;s Face ID, fingerprint, or PIN so nobody else can export your
+                          private key or move your art even if they access your account.
+                        </div>
+                        <div>
+                          <strong>How:</strong> Tap <strong>Passkey</strong> to link this device
+                          (you can add multiple devices as backups). You&apos;ll only be prompted
+                          when exporting your wallet key or confirming protected wallet actions.
+                        </div>
+                      </div>
+                    </InfoTip>
+                  </span>
                 )}
               </div>
             )}
@@ -827,35 +854,83 @@ export default function PublishSculptureModal({
               />
             </div>
 
-            <div>
-              <div className="field-label">
+            <div className="publish-secret-question-section" data-testid="publish-secret-question-section">
+              <div className="publish-secret-question-row">
                 <span className="publish-field-label-group">
-                  <span>Chat Clue</span>
-                  <InfoTip title="On-Site Chat Clue (Optional)">
-                    Optional 24/7 solo unlock clue for visitors at this spot. Protected with E2EE ·
-                    PBKDF2 on your device; your answer is never sent to the server. Leave blank for
-                    peer-only unlock.
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={secretQuestionEnabled}
+                    className={`publish-toggle-switch ${secretQuestionEnabled ? 'is-on' : ''}`}
+                    data-testid="publish-secret-question-toggle"
+                    onClick={() => {
+                      setSecretQuestionEnabled((prev) => {
+                        const next = !prev;
+                        if (!next) {
+                          setCluePrompt('');
+                          setClueAnswer('');
+                        }
+                        return next;
+                      });
+                    }}
+                  >
+                    <span className="publish-toggle-thumb" aria-hidden="true" />
+                  </button>
+                  <span
+                    className="publish-secret-question-label"
+                    onClick={() => {
+                      setSecretQuestionEnabled((prev) => {
+                        const next = !prev;
+                        if (!next) {
+                          setCluePrompt('');
+                          setClueAnswer('');
+                        }
+                        return next;
+                      });
+                    }}
+                  >
+                    <XeroIcon emoji="🗝️" size={14} /> Secret Spot Question
+                  </span>
+                  <InfoTip title="Secret Spot Question (Solo IRL Chat Unlock)" mode="popover">
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div>
+                        Let people visiting this spot in real life unlock the private{' '}
+                        <strong>IRL Chat</strong> on their own, 24/7 — just by answering a fun
+                        question about something only someone standing right here can see (like a
+                        nearby sign, mural, or street number).
+                      </div>
+                      <div>
+                        Leave this <strong>OFF</strong> if you&apos;d rather approve visitors in
+                        person. Your answer is scrambled locally on your phone (E2EE · PBKDF2) and
+                        is never sent to our servers.
+                      </div>
+                    </div>
                   </InfoTip>
                 </span>
-                <span className="mono" style={{ opacity: 0.72 }}>Optional</span>
+                <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                  {secretQuestionEnabled ? 'On' : 'Off'}
+                </span>
               </div>
-              <EmojiInput
-                className="input"
-                data-testid="publish-clue-prompt-input"
-                maxLength={140}
-                value={cluePrompt}
-                onChange={(e) => setCluePrompt(e.target.value)}
-                placeholder="Question visible at this spot"
-              />
-              {cluePrompt.trim() && (
-                <input
-                  className="input"
-                  style={{ marginTop: 6 }}
-                  value={clueAnswer}
-                  onChange={(e) => setClueAnswer(e.target.value)}
-                  placeholder="Secret answer"
-                  required
-                />
+              {secretQuestionEnabled && (
+                <div className="publish-secret-question-fields" data-testid="publish-secret-question-fields">
+                  <EmojiInput
+                    className="input"
+                    data-testid="publish-clue-prompt-input"
+                    maxLength={140}
+                    value={cluePrompt}
+                    onChange={(e) => setCluePrompt(e.target.value)}
+                    placeholder="Ask something only someone here can see…"
+                    required
+                  />
+                  <input
+                    className="input"
+                    data-testid="publish-clue-answer-input"
+                    value={clueAnswer}
+                    onChange={(e) => setClueAnswer(e.target.value)}
+                    placeholder="Secret answer (locked on your phone)"
+                    required
+                  />
+                </div>
               )}
             </div>
 

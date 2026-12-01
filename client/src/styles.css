@@ -1389,7 +1389,15 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .publish-modal-header {
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
+}
+
+.publish-modal-header .modal-header-actions {
+  margin-left: auto;
+  flex-shrink: 0;
+  align-self: flex-start;
 }
 
 .publish-modal-title-group {
@@ -1398,6 +1406,80 @@ html.publish-modal-open .webgl-overlay {
   gap: 8px;
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.publish-modal-title-group .modal-title {
+  font-size: 16px;
+  line-height: 1.25;
+  min-width: 0;
+}
+
+.publish-secret-question-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: rgba(10, 16, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.publish-secret-question-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.publish-secret-question-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.publish-toggle-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.publish-toggle-switch.is-on {
+  background: rgba(0, 245, 212, 0.32);
+  border-color: rgba(0, 245, 212, 0.85);
+}
+
+.publish-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #d9e6f2;
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+
+.publish-toggle-switch.is-on .publish-toggle-thumb {
+  transform: translateX(16px);
+  background: #00f5d4;
+}
+
+.publish-secret-question-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .publish-back-btn {
@@ -2357,6 +2439,7 @@ html.publish-modal-open .webgl-overlay {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .modal-title {
