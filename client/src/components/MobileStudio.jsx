@@ -4392,6 +4392,9 @@ export default function MobileStudio({
           cameraReady={pol.cameraReady}
           initialSightProof={chat.chatSelection.sightProof}
           initialPinData={chat.chatSelection.pinData}
+          onOpenProfile={(handle) => {
+            if (handle) setProfileHandle(handle);
+          }}
           onRequestLogin={() => setLoginOpen(true)}
           onClose={() => chat.setChatSelection(null)}
         />

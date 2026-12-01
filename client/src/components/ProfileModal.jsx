@@ -720,7 +720,7 @@ export default function ProfileModal({
 
   return (
     <div
-      className="modal-backdrop"
+      className="modal-backdrop profile-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={profile?.username ? `Profile @${profile.username}` : 'Creator Profile'}

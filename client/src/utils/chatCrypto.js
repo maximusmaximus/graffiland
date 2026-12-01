@@ -407,6 +407,8 @@ export async function encryptChatMessage({
   identity,
   text,
   authorName,
+  authorUsername = '',
+  replyTo = null,
   sightDistM = null,
   altM = null
 }) {
@@ -415,10 +417,23 @@ export async function encryptChatMessage({
   const clientMsgId = crypto.randomUUID();
   const sentAt = new Date().toISOString();
 
+  const cleanUsername = String(authorUsername || '').replace(/^@+/, '').trim().slice(0, 32);
+  const cleanReplyTo =
+    replyTo && typeof replyTo === 'object' && replyTo.id
+      ? {
+          id: String(replyTo.id).slice(0, 64),
+          authorName: String(replyTo.authorName || 'Artist').slice(0, 48),
+          authorUsername: String(replyTo.authorUsername || '').replace(/^@+/, '').trim().slice(0, 32),
+          preview: String(replyTo.preview || '').trim().slice(0, 110)
+        }
+      : null;
+
   const payloadJson = JSON.stringify({
     v: 1,
     text: cleanText,
     authorName: String(authorName || 'Artist').slice(0, 48),
+    ...(cleanUsername ? { authorUsername: cleanUsername } : {}),
+    ...(cleanReplyTo ? { replyTo: cleanReplyTo } : {}),
     sightDistM,
     altM,
     sentAt
@@ -524,11 +539,14 @@ export async function decryptChatMessage({ msg, roomKeyB64, sculptureId }) {
   return {
     id: msg.id,
     senderSub: msg.senderSub,
+    senderUsername: String(msg.senderUsername || data.authorUsername || '').trim(),
+    senderAvatar: String(msg.senderAvatar || data.authorAvatar || '').trim(),
     senderPubFp: msg.senderPubFp,
     createdAt: msg.createdAt,
     verifiedSig,
     text: String(data.text || ''),
     authorName: String(data.authorName || 'Artist'),
+    replyTo: data.replyTo && typeof data.replyTo === 'object' ? data.replyTo : null,
     sightDistM: data.sightDistM ?? null,
     altM: data.altM ?? null,
     sentAt: data.sentAt || msg.createdAt

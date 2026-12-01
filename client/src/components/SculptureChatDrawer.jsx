@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatLandChatAccessModeLabel } from '../../../shared/chatPolicy.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import {
@@ -7,7 +7,17 @@ import {
 } from '../../../shared/userDisplay.mjs';
 import { api } from '../utils/api.js';
 import { exitDomFullscreenSafely } from '../utils/cameraRecovery.js';
+import {
+  buildChatProfileHref,
+  buildChatTimelineItems,
+  formatChatFullDateTime,
+  resolveChatProfileHandle,
+  tokenizeChatMessageText
+} from '../utils/chatMessageHelpers.js';
+import { copyToClipboard } from '../utils/clipboard.js';
 import { dispatchErrorResolveAction, resolveErrorNextAction } from '../utils/errorResolution.js';
+import { formatDistanceMeters } from '../utils/landMapHelpers.js';
+import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { useVisualViewportLayout } from '../hooks/useVisualViewportLayout.js';
 import {
   computeRoomPossessionProof,
@@ -31,13 +41,6 @@ import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
-function formatShortChatTime(iso) {
-  if (!iso) return '';
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return '';
-  return dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
 export default function SculptureChatDrawer({
   sculpture,
   user,
@@ -46,9 +49,11 @@ export default function SculptureChatDrawer({
   cameraReady,
   initialSightProof,
   initialPinData,
+  onOpenProfile = null,
   onRequestLogin,
   onClose
 }) {
+  const { unitSystem } = useMeasurementUnits();
   const [loading, setLoading] = useState(true);
   const [entered, setEntered] = useState(null);
   const [identity, setIdentity] = useState(null);
@@ -74,6 +79,9 @@ export default function SculptureChatDrawer({
 
   const [msgInput, setMsgInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [replyTarget, setReplyTarget] = useState(null);
+  const [copiedMsgId, setCopiedMsgId] = useState('');
+  const [showJumpBottom, setShowJumpBottom] = useState(false);
 
   const [clueEditOpen, setClueEditOpen] = useState(false);
   const [newCluePrompt, setNewCluePrompt] = useState('');
@@ -96,6 +104,7 @@ export default function SculptureChatDrawer({
   const boardIdRef = useRef(sculpture.id);
   const listEndRef = useRef(null);
   const feedRef = useRef(null);
+  const composerInputRef = useRef(null);
 
   locationRef.current = location;
   cameraReadyRef.current = cameraReady;
@@ -620,6 +629,8 @@ export default function SculptureChatDrawer({
         identity,
         text: msgInput,
         authorName: resolveAuthorHandleForStorage(user, 'Artist'),
+        authorUsername: user?.username || '',
+        replyTo: replyTarget,
         sightDistM: entered?.sight?.distanceMeters ?? null,
         altM: location?.altitude != null ? Math.round(location.altitude) : null
       });
@@ -629,6 +640,7 @@ export default function SculptureChatDrawer({
         deviceProfile: { isMobile: true }
       });
       setMsgInput('');
+      setReplyTarget(null);
       await syncBoard({ force: true });
     } catch (err) {
       setErrorMsg(err.message || 'Failed to send encrypted message');
@@ -741,12 +753,16 @@ export default function SculptureChatDrawer({
     await persistPinBatch(next);
   }
 
-  const distLabel =
+  const rawDistMeters =
     entered?.sight?.distanceMeters != null
-      ? `${entered.sight.distanceMeters}m`
+      ? Number(entered.sight.distanceMeters)
       : sculpture.distanceMeters != null
-        ? `${sculpture.distanceMeters}m`
-        : 'In View';
+        ? Number(sculpture.distanceMeters)
+        : null;
+  const distLabel =
+    rawDistMeters !== null && Number.isFinite(rawDistMeters)
+      ? formatDistanceMeters(rawDistMeters, unitSystem)
+      : 'In View';
   const landDisplayName = resolveLandDisplayName(
     {
       customName: sculpture.parcelName || sculpture.landDisplayName || '',
@@ -759,6 +775,135 @@ export default function SculptureChatDrawer({
   const hasPinsTab = Boolean(
     pinMeta?.hasPins || entered?.isLandHolder || pinUnlockStatus === 'locked' || pinnedItems.length > 0
   );
+
+  const timelineItems = useMemo(
+    () =>
+      buildChatTimelineItems(messages, {
+        currentUserId: user?.id || '',
+        currentUsername: user?.username || ''
+      }),
+    [messages, user?.id, user?.username]
+  );
+
+  const creatorUserObj = useMemo(
+    () => ({
+      id: sculpture.creatorSub,
+      username: sculpture.creatorUsername,
+      creatorName: sculpture.creatorName,
+      avatarImage: sculpture.creatorAvatar
+    }),
+    [sculpture.creatorAvatar, sculpture.creatorName, sculpture.creatorSub, sculpture.creatorUsername]
+  );
+  const creatorHandle = resolveChatProfileHandle(creatorUserObj);
+  const creatorProfileHref = buildChatProfileHref(creatorHandle);
+
+  const handleProfileLinkClick = (handle) => (e) => {
+    if (!handle) return;
+    if (typeof onOpenProfile === 'function' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      onOpenProfile(handle);
+    } else {
+      e.stopPropagation();
+    }
+  };
+
+  const renderProfileBadgeLink = (
+    entity,
+    { fallback = 'Artist', size = 'xs', testId = 'chat-profile-link', className = '' } = {}
+  ) => {
+    const handle = resolveChatProfileHandle(entity);
+    const href = buildChatProfileHref(handle);
+    const badge = (
+      <UserHandleBadge
+        user={entity}
+        fallback={fallback}
+        size={size}
+        interactive={Boolean(href)}
+      />
+    );
+    if (!href) return badge;
+    return (
+      <a
+        href={href}
+        className={`chat-profile-link ${className}`.trim()}
+        data-testid={testId}
+        data-profile-handle={handle}
+        title={`View @${handle}'s profile`}
+        onClick={handleProfileLinkClick(handle)}
+      >
+        {badge}
+      </a>
+    );
+  };
+
+  const renderRichChatText = (text) => {
+    const tokens = tokenizeChatMessageText(text);
+    if (tokens.length === 0) return text;
+    return tokens.map((tok, idx) => {
+      if (tok.type === 'mention') {
+        return (
+          <a
+            key={idx}
+            href={tok.href}
+            className="chat-inline-mention"
+            data-testid="chat-inline-mention"
+            data-profile-handle={tok.handle}
+            title={`View @${tok.handle}'s profile`}
+            onClick={handleProfileLinkClick(tok.handle)}
+          >
+            {tok.value}
+          </a>
+        );
+      }
+      if (tok.type === 'link') {
+        return (
+          <a
+            key={idx}
+            href={tok.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="chat-inline-url"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {tok.value}
+          </a>
+        );
+      }
+      return <React.Fragment key={idx}>{tok.value}</React.Fragment>;
+    });
+  };
+
+  const handleFeedScroll = (e) => {
+    const el = e.currentTarget;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowJumpBottom(distFromBottom > 120);
+  };
+
+  const handleCopyMessage = async (msg) => {
+    if (!msg?.text) return;
+    const ok = await copyToClipboard(msg.text);
+    if (ok) {
+      setCopiedMsgId(msg.id);
+      setTimeout(() => {
+        setCopiedMsgId((cur) => (cur === msg.id ? '' : cur));
+      }, 1500);
+    }
+  };
+
+  const handleStartReply = (item) => {
+    const m = item?.message;
+    if (!m) return;
+    const authorLabel = item.profileHandle ? `@${item.profileHandle}` : m.authorName || 'Artist';
+    setReplyTarget({
+      id: m.id,
+      authorName: authorLabel,
+      authorUsername: item.profileHandle || '',
+      preview: String(m.text || '').slice(0, 110)
+    });
+    composerInputRef.current?.focus?.();
+  };
 
   const backdropStyle =
     viewport.height > 0
@@ -789,33 +934,33 @@ export default function SculptureChatDrawer({
         data-testid="sculpture-chat-drawer"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Clean Compact Land Chat Board Header */}
+        {/* Sleek Modern Land Chat Header */}
         <div className="chat-board-header">
           <div className="chat-board-header-info">
             <div className="chat-board-title-row">
-              <XeroIcon emoji="💬" size={18} />
-              <h3 className="chat-board-title">{landDisplayName}</h3>
-            </div>
-            <div className="chat-board-meta-row">
-              <span className="chat-board-pill is-gold">
-                <XeroIcon emoji="📍" size={11} /> Land Chat
+              <span className="chat-board-room-avatar" aria-hidden="true">
+                <XeroIcon emoji="💬" size={16} />
               </span>
-              {(sculpture.creatorUsername || sculpture.creatorName) && (
-                <UserHandleBadge
-                  user={{
-                    id: sculpture.creatorSub,
-                    username: sculpture.creatorUsername,
-                    creatorName: sculpture.creatorName,
-                    avatarImage: sculpture.creatorAvatar
-                  }}
-                  fallback="Creator"
-                  size="xs"
-                />
-              )}
-              <span className={`chat-board-pill ${isUnlocked ? 'is-teal' : ''}`}>
-                <XeroIcon emoji={isUnlocked ? '🔓' : '🔐'} size={10} />{' '}
-                {isUnlocked ? 'E2EE Live' : 'Locked'} · {distLabel}
-              </span>
+              <div className="chat-board-title-stack">
+                <h3 className="chat-board-title">{landDisplayName}</h3>
+                <div className="chat-board-meta-row">
+                  <span className={`chat-board-status-dot ${isUnlocked ? 'is-live' : ''}`} aria-hidden="true" />
+                  <span className="chat-board-status-text">
+                    Land Chat · {isUnlocked ? 'E2EE Live' : 'Locked'} · {distLabel}
+                  </span>
+                  {(sculpture.creatorUsername || sculpture.creatorName) && (
+                    <>
+                      <span className="chat-board-meta-sep" aria-hidden="true">·</span>
+                      {renderProfileBadgeLink(creatorUserObj, {
+                        fallback: 'Creator',
+                        size: 'xs',
+                        testId: 'chat-header-profile-link',
+                        className: 'is-header-link'
+                      })}
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
           <div className="modal-header-actions">
@@ -831,7 +976,7 @@ export default function SculptureChatDrawer({
           </div>
         </div>
 
-        {/* Clean 3-Tab Navigation Bar */}
+        {/* Clean 3-Segment Navigation Bar */}
         <div className="chat-board-tabs" role="tablist" aria-label="Chat board sections">
           <button
             type="button"
@@ -1046,51 +1191,204 @@ export default function SculptureChatDrawer({
                   </button>
                 )}
 
-                <div
-                  ref={feedRef}
-                  className="chat-board-feed"
-                  data-testid="chat-board-feed"
-                >
-                  {messages.length === 0 ? (
-                    <div className="chat-board-empty-card is-compact">
-                      <XeroIcon emoji="💬" size={20} />
-                      <p>
-                        Board unlocked! Leave the first encrypted note for future visitors standing
-                        at <strong>{landDisplayName}</strong>.
-                      </p>
-                    </div>
-                  ) : (
-                    messages.map((m) => {
-                      const isMine = Boolean(user?.id && m.senderSub && m.senderSub === user.id);
-                      const timeLabel = formatShortChatTime(m.createdAt);
-                      return (
-                        <div
-                          key={m.id}
-                          className={`chat-bubble ${isMine ? 'is-mine' : 'is-other'}`}
-                        >
-                          <div className="chat-bubble-head">
-                            <UserHandleBadge
-                              user={{
-                                id: m.senderSub,
-                                username: isMine ? user?.username || '' : '',
-                                authorName: m.authorName,
-                                avatarImage: isMine ? user?.avatarImage || '' : ''
-                              }}
-                              fallback="Artist"
-                              size="xs"
-                            />
-                            <span className="chat-bubble-meta mono">
-                              {m.verifiedSig !== false && <span title="Verified E2EE signature">🛡️</span>}
-                              {m.sightDistM != null ? ` ${m.sightDistM}m` : ''}
-                              {timeLabel ? ` · ${timeLabel}` : ''}
-                            </span>
+                <div className="chat-board-feed-wrap">
+                  <div
+                    ref={feedRef}
+                    className="chat-board-feed"
+                    data-testid="chat-board-feed"
+                    onScroll={handleFeedScroll}
+                  >
+                    {timelineItems.length === 0 ? (
+                      <div className="chat-board-empty-card is-compact">
+                        <XeroIcon emoji="💬" size={22} />
+                        <strong>Start the conversation</strong>
+                        <p>
+                          Messages here are end-to-end encrypted and stay anchored to{' '}
+                          <strong>{landDisplayName}</strong>. Say hi to fellow visitors!
+                        </p>
+                      </div>
+                    ) : (
+                      timelineItems.map((item) => {
+                        if (item.kind === 'day-divider') {
+                          return (
+                            <div
+                              key={item.id}
+                              className="chat-day-divider"
+                              data-testid="chat-day-divider"
+                              data-day-key={item.dayKey}
+                            >
+                              <span className="chat-day-divider-pill">{item.label}</span>
+                            </div>
+                          );
+                        }
+
+                        const m = item.message;
+                        const senderObj = {
+                          id: m.senderSub,
+                          username:
+                            m.senderUsername ||
+                            item.profileHandle ||
+                            (item.isMine ? user?.username || '' : ''),
+                          authorName: m.authorName,
+                          avatarImage:
+                            m.senderAvatar || (item.isMine ? user?.avatarImage || '' : '')
+                        };
+                        const senderHref = buildChatProfileHref(item.profileHandle);
+                        const senderAvatarSrc = resolveSafeUserAvatar(senderObj.avatarImage);
+                        const senderInitial = String(
+                          item.profileHandle || m.authorName || 'A'
+                        )
+                          .replace(/^@+/, '')
+                          .slice(0, 1)
+                          .toUpperCase();
+                        const msgDistLabel =
+                          m.sightDistM != null && Number.isFinite(Number(m.sightDistM))
+                            ? formatDistanceMeters(Number(m.sightDistM), unitSystem)
+                            : '';
+
+                        return (
+                          <div
+                            key={item.id}
+                            className={`chat-msg-row ${item.isMine ? 'is-mine' : 'is-other'} ${
+                              item.isGroupStart ? 'is-group-start' : 'is-group-mid'
+                            } ${item.isGroupEnd ? 'is-group-end' : ''}`.trim()}
+                            data-testid="chat-msg-row"
+                            data-is-mine={item.isMine ? 'true' : 'false'}
+                            data-group-start={item.isGroupStart ? 'true' : 'false'}
+                          >
+                            {!item.isMine && (
+                              <div className="chat-msg-avatar-rail">
+                                {item.isGroupEnd ? (
+                                  senderHref ? (
+                                    <a
+                                      href={senderHref}
+                                      className="chat-msg-avatar-link"
+                                      data-testid="chat-msg-avatar-link"
+                                      data-profile-handle={item.profileHandle}
+                                      title={`View @${item.profileHandle}'s profile`}
+                                      onClick={handleProfileLinkClick(item.profileHandle)}
+                                    >
+                                      {senderAvatarSrc ? (
+                                        <img
+                                          src={senderAvatarSrc}
+                                          alt=""
+                                          className="chat-msg-avatar-img"
+                                        />
+                                      ) : (
+                                        <span className="chat-msg-avatar-fallback">
+                                          {senderInitial}
+                                        </span>
+                                      )}
+                                    </a>
+                                  ) : (
+                                    <span className="chat-msg-avatar-fallback" aria-hidden="true">
+                                      {senderInitial}
+                                    </span>
+                                  )
+                                ) : (
+                                  <span className="chat-msg-avatar-spacer" aria-hidden="true" />
+                                )}
+                              </div>
+                            )}
+
+                            <div
+                              className={`chat-bubble ${item.isMine ? 'is-mine' : 'is-other'} ${
+                                item.isGroupStart ? 'is-group-start' : ''
+                              } ${item.isGroupEnd ? 'is-group-end' : ''}`.trim()}
+                              data-testid="chat-bubble"
+                            >
+                              {item.isGroupStart && (
+                                <div className="chat-bubble-head">
+                                  {renderProfileBadgeLink(senderObj, {
+                                    fallback: 'Artist',
+                                    size: 'xs',
+                                    testId: 'chat-msg-profile-link'
+                                  })}
+                                </div>
+                              )}
+
+                              {m.replyTo?.preview && (
+                                <div className="chat-bubble-reply-quote" data-testid="chat-bubble-reply">
+                                  <span className="chat-bubble-reply-author">
+                                    {m.replyTo.authorName || 'Reply'}
+                                  </span>
+                                  <span className="chat-bubble-reply-preview">
+                                    {m.replyTo.preview}
+                                  </span>
+                                </div>
+                              )}
+
+                              <div className="chat-bubble-text">{renderRichChatText(m.text)}</div>
+
+                              <div className="chat-bubble-footer">
+                                <div className="chat-bubble-actions">
+                                  <button
+                                    type="button"
+                                    className="chat-bubble-action-btn"
+                                    data-testid="chat-msg-reply-btn"
+                                    aria-label="Reply to message"
+                                    title="Reply"
+                                    onClick={() => handleStartReply(item)}
+                                  >
+                                    ↩
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="chat-bubble-action-btn"
+                                    data-testid="chat-msg-copy-btn"
+                                    aria-label="Copy message"
+                                    title={copiedMsgId === m.id ? 'Copied!' : 'Copy'}
+                                    onClick={() => handleCopyMessage(m)}
+                                  >
+                                    {copiedMsgId === m.id ? '✓' : '⧉'}
+                                  </button>
+                                </div>
+                                <span
+                                  className="chat-bubble-meta mono"
+                                  title={item.fullDateTimeLabel || item.timeLabel}
+                                >
+                                  {msgDistLabel && <span>{msgDistLabel}</span>}
+                                  {msgDistLabel && item.timeLabel && <span>·</span>}
+                                  {item.timeLabel && (
+                                    <time
+                                      dateTime={m.createdAt || m.sentAt || ''}
+                                      data-testid="chat-msg-time"
+                                    >
+                                      {item.timeLabel}
+                                    </time>
+                                  )}
+                                  {m.verifiedSig !== false && (
+                                    <span
+                                      className="chat-bubble-verified"
+                                      title="Verified E2EE signature"
+                                    >
+                                      🛡️
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                            </div>
                           </div>
-                          <div className="chat-bubble-text">{m.text}</div>
-                        </div>
-                      );
-                    })
+                        );
+                      })
+                    )}
+                    <div ref={listEndRef} />
+                  </div>
+
+                  {showJumpBottom && (
+                    <button
+                      type="button"
+                      className="chat-jump-bottom-btn"
+                      data-testid="chat-jump-bottom-btn"
+                      aria-label="Jump to latest messages"
+                      onClick={() => {
+                        setShowJumpBottom(false);
+                        scrollFeedToBottom(true);
+                      }}
+                    >
+                      ↓ Latest
+                    </button>
                   )}
-                  <div ref={listEndRef} />
                 </div>
 
                 {pendingGrants.length > 0 && (
@@ -1100,31 +1398,89 @@ export default function SculptureChatDrawer({
                   </div>
                 )}
 
+                {replyTarget && (
+                  <div className="chat-reply-draft-bar" data-testid="chat-reply-draft-bar">
+                    <div className="chat-reply-draft-info">
+                      <span className="chat-reply-draft-label">
+                        ↩ Replying to <strong>{replyTarget.authorName}</strong>
+                      </span>
+                      <span className="chat-reply-draft-preview">{replyTarget.preview}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="chat-reply-draft-cancel"
+                      aria-label="Cancel reply"
+                      onClick={() => setReplyTarget(null)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+
                 <form
                   onSubmit={handleSendMessage}
                   className="chat-board-composer"
                   data-testid="chat-composer-form"
                 >
-                  <EmojiInput
-                    className="input chat-composer-input"
-                    data-testid="chat-composer-input"
-                    wrapperStyle={{ flex: 1, minWidth: 0 }}
-                    value={msgInput}
-                    maxLength={500}
-                    enterKeyHint="send"
-                    autoComplete="off"
-                    onFocus={() => scrollFeedToBottom(false)}
-                    onChange={(e) => setMsgInput(e.target.value)}
-                    placeholder="Write an encrypted note… (: for emojis)"
-                    required
-                  />
+                  <div className="chat-composer-pill">
+                    <EmojiInput
+                      ref={composerInputRef}
+                      className="input chat-composer-input"
+                      data-testid="chat-composer-input"
+                      wrapperStyle={{ flex: 1, minWidth: 0 }}
+                      value={msgInput}
+                      maxLength={500}
+                      enterKeyHint="send"
+                      autoComplete="off"
+                      onFocus={() => scrollFeedToBottom(false)}
+                      onChange={(e) => setMsgInput(e.target.value)}
+                      placeholder={`Message ${landDisplayName}…`}
+                      required
+                    />
+                    {msgInput.length >= 350 && (
+                      <span className="chat-composer-char-count mono">
+                        {msgInput.length}/500
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="chat-composer-emoji-btn"
+                      aria-label="Insert emoji shortcode"
+                      title="Add emoji (type :name:)"
+                      onClick={() => {
+                        setMsgInput((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}:`);
+                        composerInputRef.current?.focus?.();
+                      }}
+                    >
+                      ☺
+                    </button>
+                  </div>
                   <button
-                    className="btn btn-primary chat-board-send-btn"
+                    className={`chat-board-send-btn ${msgInput.trim() && !sending ? 'is-ready' : ''}`}
                     data-testid="chat-composer-send"
                     type="submit"
+                    aria-label="Send message"
                     disabled={sending || !msgInput.trim()}
                   >
-                    <XeroIcon emoji="📤" size={14} /> {sending ? '…' : 'Send'}
+                    {sending ? (
+                      <span className="mono" style={{ fontSize: 13 }}>…</span>
+                    ) : (
+                      <svg
+                        viewBox="0 0 24 24"
+                        width="19"
+                        height="19"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M12 19V5M12 5L6 11M12 5L18 11"
+                          stroke="currentColor"
+                          strokeWidth="2.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    )}
                   </button>
                 </form>
               </>
@@ -1198,17 +1554,31 @@ export default function SculptureChatDrawer({
                       </div>
                     ) : (
                       <>
-                        <div className="chat-pin-text">{pin.text}</div>
+                        <div className="chat-pin-text">{renderRichChatText(pin.text)}</div>
                         <div className="chat-pin-footer">
-                          <UserHandleBadge
-                            user={{
-                              username: pin.authorUsername || '',
-                              authorName: pin.authorName,
-                              avatarImage: pin.authorAvatar || ''
-                            }}
-                            fallback="Land Holder"
-                            size="xs"
-                          />
+                          <div className="chat-pin-meta-left">
+                            {renderProfileBadgeLink(
+                              {
+                                username: pin.authorUsername || '',
+                                authorName: pin.authorName,
+                                avatarImage: pin.authorAvatar || ''
+                              },
+                              {
+                                fallback: 'Land Holder',
+                                size: 'xs',
+                                testId: 'chat-pin-profile-link'
+                              }
+                            )}
+                            {(pin.updatedAt || pin.pinnedAt) && (
+                              <time
+                                className="chat-pin-date mono"
+                                data-testid="chat-pin-date"
+                                dateTime={pin.updatedAt || pin.pinnedAt}
+                              >
+                                {formatChatFullDateTime(pin.updatedAt || pin.pinnedAt)}
+                              </time>
+                            )}
+                          </div>
                           {entered?.isLandHolder && (
                             <span style={{ display: 'inline-flex', gap: 4 }}>
                               <button
@@ -1253,19 +1623,26 @@ export default function SculptureChatDrawer({
 
             {entered?.isLandHolder && (
               <form onSubmit={handleAddPin} className="chat-board-composer" data-testid="chat-pin-composer-form">
-                <EmojiInput
-                  className="input chat-composer-input"
-                  wrapperStyle={{ flex: 1, minWidth: 0 }}
-                  value={pinInput}
-                  maxLength={500}
-                  enterKeyHint="send"
-                  autoComplete="off"
-                  onChange={(e) => setPinInput(e.target.value)}
-                  placeholder="Pin an encrypted IPFS note… (: for emojis)"
-                  required
-                />
-                <button className="btn btn-primary chat-board-send-btn" type="submit" disabled={pinBusy}>
-                  <XeroIcon emoji="📌" size={13} /> {pinBusy ? '…' : 'Pin'}
+                <div className="chat-composer-pill">
+                  <EmojiInput
+                    className="input chat-composer-input"
+                    wrapperStyle={{ flex: 1, minWidth: 0 }}
+                    value={pinInput}
+                    maxLength={500}
+                    enterKeyHint="send"
+                    autoComplete="off"
+                    onChange={(e) => setPinInput(e.target.value)}
+                    placeholder="Pin an encrypted note…"
+                    required
+                  />
+                </div>
+                <button
+                  className={`chat-board-send-btn ${pinInput.trim() && !pinBusy ? 'is-ready' : ''}`}
+                  type="submit"
+                  aria-label="Pin encrypted note"
+                  disabled={pinBusy || !pinInput.trim()}
+                >
+                  <XeroIcon emoji="📌" size={14} />
                 </button>
               </form>
             )}
@@ -1280,6 +1657,18 @@ export default function SculptureChatDrawer({
                 <span className="chat-access-label">Encryption</span>
                 <strong className="chat-access-val">AES-256-GCM · Epoch {entered?.board?.keyEpoch || 1}</strong>
               </div>
+              {creatorProfileHref && (
+                <div className="chat-access-stat">
+                  <span className="chat-access-label">Land Holder</span>
+                  <div className="chat-access-val">
+                    {renderProfileBadgeLink(creatorUserObj, {
+                      fallback: 'Land Holder',
+                      size: 'xs',
+                      testId: 'chat-access-holder-link'
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="chat-access-stat">
                 <span className="chat-access-label">Sight Proximity</span>
                 <strong className="chat-access-val">{distLabel}</strong>
