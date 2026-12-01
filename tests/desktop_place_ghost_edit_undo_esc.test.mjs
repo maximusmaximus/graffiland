@@ -534,6 +534,10 @@ describe('Desktop Placement Auto-Edit, Scene Ghost Switching, Undo/Redo & Esc Ex
       assert.equal(ghostC.getAttribute('data-can-edit'), 'false');
       assert.equal(ghostC.disabled, true);
 
+      // Modify panel starts collapsed; expand it to access scale & move sliders
+      assert.equal(document.querySelector('[data-testid="sculpture-scale-slider"]'), null);
+      RTL.fireEvent.click(document.querySelector('[data-testid="sculpture-studio-toggle"]'));
+
       // Edit sculpture A: change scale and Move X
       const scaleSlider = document.querySelector('[data-testid="sculpture-scale-slider"]');
       const dxSlider = document.querySelector('[data-testid="sculpture-move-dx"]');
@@ -633,6 +637,9 @@ describe('Desktop Placement Auto-Edit, Scene Ghost Switching, Undo/Redo & Esc Ex
           onClose: () => {}
         })
       );
+
+      // Expand Modify panel (starts closed by default)
+      RTL.fireEvent.click(document.querySelector('[data-testid="sculpture-studio-toggle"]'));
 
       const undoBtn = document.querySelector('[data-testid="sculpture-undo-btn"]');
       const redoBtn = document.querySelector('[data-testid="sculpture-redo-btn"]');
@@ -759,7 +766,8 @@ describe('Desktop Placement Auto-Edit, Scene Ghost Switching, Undo/Redo & Esc Ex
         })
       );
 
-      // Make unsaved edits to scale and title
+      // Expand Modify panel (starts closed by default) and make unsaved edits to scale
+      RTL.fireEvent.click(document.querySelector('[data-testid="sculpture-studio-toggle"]'));
       RTL.fireEvent.change(document.querySelector('[data-testid="sculpture-scale-slider"]'), {
         target: { value: '3.2' }
       });

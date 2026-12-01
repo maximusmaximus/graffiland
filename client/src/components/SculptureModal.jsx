@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { BrowserProvider, Contract, isAddress } from 'ethers';
+import { BrowserProvider, Contract } from 'ethers';
 import xeroemoji from 'xeroemoji';
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import { HUMAN_MAX_DRAW_SPAN_METERS } from '../../../shared/constants.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
-import { buildSafePublicSculptureMetadata } from '../../../shared/sculpture.mjs';
 import {
   buildPlacementItemFromSculpture,
   computeItemLocalBox,
@@ -37,9 +36,10 @@ import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import {
   buildSculptureOgShareUrl,
   buildSculptureShareUrl,
-  buildShareToXUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
+import { getLandChatLiveSummary } from '../utils/landChatHelpers.js';
+import { shouldShowModelView3dMap } from '../utils/sculpturePanelHelpers.js';
 import { composeCenteredLogoOgPng } from '../utils/ogShareComposer.js';
 import { renderSculptureThumbnail } from '../utils/sculptureThumbnailRenderer.js';
 import { buildPropertyOwnerPrompt } from '../../../shared/landSignatureMessage.mjs';
@@ -70,12 +70,15 @@ import {
   hasUnsavedSculptureEdits,
   pushSculptureUndoSnapshot
 } from '../utils/sculptureEditHistory.js';
-import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
-import EthAddressBadge from './EthAddressBadge.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import SculptureViewer3D from './SculptureViewer3D.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
-import SculptureRevisionsPanel from './SculptureRevisionsPanel.jsx';
+import MobileIsometricMap from './studio/MobileIsometricMap.jsx';
+import InlineIdentityPanel from './sculpture/InlineIdentityPanel.jsx';
+import SculptureOverviewPanel from './sculpture/SculptureOverviewPanel.jsx';
+import SculptureIrlChatPanel from './sculpture/SculptureIrlChatPanel.jsx';
+import SculptureMetadataPanel from './sculpture/SculptureMetadataPanel.jsx';
+import SculptureTransferPanel from './sculpture/SculptureTransferPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -168,14 +171,11 @@ export default function SculptureModal({
   const lengthUnit = getLengthUnitSuffix(unitSystem);
   const moveSliderStep = unitSystem === 'imperial' ? 0.25 : 0.1;
   const landMapHostRef = useRef(null);
-  const [toAddress, setToAddress] = useState('');
   const [busyAction, setBusyAction] = useState('');
   const [nftNotice, setNftNotice] = useState('');
   const [nftError, setNftError] = useState('');
-  const [listingPrice, setListingPrice] = useState('0.05');
-  const [listingBusy, setListingBusy] = useState(false);
-  const [listingNotice, setListingNotice] = useState('');
-  const [listingError, setListingError] = useState('');
+  const [transferError, setTransferError] = useState('');
+  const [lastSentTransfer, setLastSentTransfer] = useState(null);
   const [editTitle, setEditTitle] = useState(initialSculpture?.title || '');
   const [editDesc, setEditDesc] = useState(initialSculpture?.description || '');
   const [editOffset, setEditOffset] = useState(() => {
@@ -226,7 +226,9 @@ export default function SculptureModal({
   const [measuredBaseDims, setMeasuredBaseDims] = useState(null);
   const [parcelDetail, setParcelDetail] = useState(null);
   const [parcelSculptures, setParcelSculptures] = useState([]);
-  const [studioOpen, setStudioOpen] = useState(true);
+  // Modify panel starts closed up; opens when user clicks the 3D model, drags a gizmo, or expands it
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [ownerControlsOpen, setOwnerControlsOpen] = useState(false);
   const [showLandBoundsPreview, setShowLandBoundsPreview] = useState(true);
   const [showGizmoHandles, setShowGizmoHandles] = useState(true);
   const [shareLinkCopied, setShareLinkCopied] = useState(false);
@@ -235,11 +237,14 @@ export default function SculptureModal({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [deleteConfirmModalOpen, setDeleteConfirmModalOpen] = useState(false);
   const studioPanelRef = useRef(null);
+  const identityModelNameInputRef = useRef(null);
   const [parcelFrozen, setParcelFrozen] = useState(Boolean(initialSculpture?.parcelFrozen));
-  const [showAllMetadata, setShowAllMetadata] = useState(false);
-  const [metadataCopied, setMetadataCopied] = useState(false);
-  const [landCustomName, setLandCustomName] = useState('');
+  const [landCustomName, setLandCustomName] = useState(initialSculpture?.parcelName || '');
   const [landCurationNote, setLandCurationNote] = useState('');
+  const [savedLandBaseline, setSavedLandBaseline] = useState({
+    name: initialSculpture?.parcelName || '',
+    desc: ''
+  });
   const [propBusy, setPropBusy] = useState('');
   const [propNotice, setPropNotice] = useState('');
   const [propError, setPropError] = useState('');
@@ -275,9 +280,10 @@ export default function SculptureModal({
     setConfirmRemove(false);
     setParcelFrozen(Boolean(nextSc.parcelFrozen));
     setLandCustomName((prev) => nextSc.parcelName || prev || '');
-    setMetadataCopied(false);
     setNftNotice('');
     setNftError('');
+    setTransferError('');
+    setLastSentTransfer(null);
     setPromptCopied(false);
     setModalPins([]);
     setPinDraftText('');
@@ -361,13 +367,10 @@ export default function SculptureModal({
           const resolvedName =
             res.parcel.customName ||
             resolveLandDisplayName(res.parcel, { defaultName: '' });
-          if (resolvedName) {
-            setLandCustomName((prev) => prev || resolvedName);
-          }
           const resolvedNote = String(res.parcel.description || res.parcel.curationNote || '').trim();
-          if (resolvedNote) {
-            setLandCurationNote((prev) => prev || resolvedNote);
-          }
+          setSavedLandBaseline({ name: resolvedName || '', desc: resolvedNote });
+          setLandCustomName((prev) => prev || resolvedName || '');
+          setLandCurationNote((prev) => prev || resolvedNote);
           if (res.parcel.frozen !== undefined) {
             setParcelFrozen(Boolean(res.parcel.frozen));
           }
@@ -1312,7 +1315,7 @@ export default function SculptureModal({
   }
 
   async function handleSaveLandCuration(e) {
-    e.preventDefault();
+    e?.preventDefault?.();
     setPropBusy('land');
     setPropNotice('');
     setPropError('');
@@ -1321,32 +1324,67 @@ export default function SculptureModal({
         customName: landCustomName,
         curationNote: landCurationNote
       });
+      const persistedCustomName = res?.parcel?.customName ?? landCustomName;
+      const persistedDesc = res?.parcel?.description ?? res?.parcel?.curationNote ?? landCurationNote;
       const updatedName = resolveLandDisplayName(
         {
-          customName: res?.parcel?.customName || landCustomName || '',
+          customName: persistedCustomName || '',
           displayName: res?.parcel?.displayName || '',
           firstSculptureTitle: sculpture.title || ''
         },
         { defaultName: 'Virtual Land' }
       );
+      setLandCustomName(persistedCustomName || '');
+      setLandCurationNote(persistedDesc || '');
+      setSavedLandBaseline({ name: persistedCustomName || '', desc: persistedDesc || '' });
       setSculpture((prev) => ({
         ...prev,
-        parcelName: res?.parcel?.customName ?? landCustomName,
+        parcelName: persistedCustomName,
         landDisplayName: updatedName
       }));
       onSculptureUpdated?.({
         ...sculpture,
-        parcelName: res?.parcel?.customName ?? landCustomName,
+        parcelName: persistedCustomName,
         landDisplayName: updatedName
       });
-      const curMsg = `Saved land curation settings for "${updatedName}".`;
+      const curMsg = `Saved land name & description for "${updatedName}".`;
       setPropNotice(curMsg);
       notifySettingsSaved(curMsg);
+      return { ok: true };
     } catch (err) {
       setPropError(err.message || 'Land update failed');
+      return { ok: false, error: err.message || 'Land update failed' };
     } finally {
       setPropBusy('');
     }
+  }
+
+  function handleDiscardModelIdentity() {
+    setEditTitle(savedBaseline.title);
+    setEditDesc(savedBaseline.description);
+    currentEditSnapshotRef.current = {
+      ...currentEditSnapshotRef.current,
+      title: savedBaseline.title,
+      description: savedBaseline.description
+    };
+  }
+
+  function handleDiscardLandIdentity() {
+    setLandCustomName(savedLandBaseline.name);
+    setLandCurationNote(savedLandBaseline.desc);
+  }
+
+  function handleModelStageClick() {
+    if (isPendingPreview || !canModifySculpture) return;
+    setStudioOpen(true);
+    setShowGizmoHandles(true);
+    setTimeout(() => {
+      try {
+        studioPanelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      } catch {
+        // ignore jsdom / layout edge cases
+      }
+    }, 30);
   }
 
   async function handleCopySculptureShareLink() {
@@ -1371,8 +1409,7 @@ export default function SculptureModal({
     setTimeout(() => {
       try {
         studioPanelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-        const titleInput = studioPanelRef.current?.querySelector?.('input[aria-label="Artwork title"]');
-        titleInput?.focus?.();
+        identityModelNameInputRef.current?.focus?.();
       } catch {
         // ignore jsdom / layout edge cases
       }
@@ -1514,40 +1551,47 @@ export default function SculptureModal({
     }
   };
 
-  const handleEmbeddedTransfer = async (e) => {
-    e.preventDefault();
+  const handleEmbeddedTransfer = async (destAddress) => {
+    setTransferError('');
     setNftNotice('');
     setNftError('');
-    if (!isAddress(toAddress.trim())) {
-      setNftError('Enter a valid 0x EVM destination address.');
-      return;
-    }
+    const dest = String(destAddress || '').trim();
     setBusyAction('transfer-embedded');
     try {
-      const res = await api.transferSculpture(sculpture.id, { toAddress: toAddress.trim() });
+      const res = await api.transferSculpture(sculpture.id, { toAddress: dest });
       if (res?.sculpture) {
         setSculpture(res.sculpture);
         onSculptureUpdated?.(res.sculpture);
       }
-      setToAddress('');
-      setNftNotice(`NFT #${sculpture.chain?.tokenId} transferred to ${res.transfer?.toAddress}`);
+      const sentTo = res.transfer?.toAddress || dest;
+      const sentInfo = {
+        tokenId: sculpture.chain?.tokenId,
+        toAddress: sentTo,
+        txHash: res.transfer?.txHash || '',
+        method: res.transfer?.method || 'embedded',
+        sentAt: new Date().toISOString()
+      };
+      setLastSentTransfer(sentInfo);
+      const sentMsg = `NFT #${sculpture.chain?.tokenId} sent to ${sentTo}`;
+      setNftNotice(sentMsg);
+      notifySettingsSaved(sentMsg);
+      return true;
     } catch (err) {
-      setNftError(err.message || 'Transfer failed.');
+      setTransferError(err.message || 'Transfer failed.');
+      return false;
     } finally {
       setBusyAction('');
     }
   };
 
-  const handleExternalWalletTransfer = async () => {
+  const handleExternalWalletTransfer = async (destAddress) => {
+    setTransferError('');
     setNftNotice('');
     setNftError('');
-    if (!isAddress(toAddress.trim())) {
-      setNftError('Enter a valid 0x EVM destination address.');
-      return;
-    }
+    const dest = String(destAddress || '').trim();
     if (!window.ethereum) {
-      setNftError('MetaMask / Web3 wallet extension is required for external wallet transfers.');
-      return;
+      setTransferError('MetaMask / Web3 wallet extension is required for external wallet transfers.');
+      return false;
     }
     setBusyAction('transfer-external');
     try {
@@ -1559,7 +1603,6 @@ export default function SculptureModal({
         throw new Error(`Switch MetaMask to current owner ${ownerAddr} (currently ${connectedAddr}).`);
       }
 
-      const dest = toAddress.trim();
       let payload;
       if (!sculpture.chain?.simulated && config?.chain?.liveReady) {
         await switchOrAddRobinhoodNetwork(window.ethereum, config?.chain?.network);
@@ -1593,10 +1636,21 @@ export default function SculptureModal({
         setSculpture(res.sculpture);
         onSculptureUpdated?.(res.sculpture);
       }
-      setToAddress('');
-      setNftNotice(`External wallet transfer confirmed -> ${res.transfer?.toAddress}`);
+      const sentTo = res.transfer?.toAddress || dest;
+      setLastSentTransfer({
+        tokenId: sculpture.chain?.tokenId,
+        toAddress: sentTo,
+        txHash: res.transfer?.txHash || payload?.txHash || '',
+        method: res.transfer?.method || 'external',
+        sentAt: new Date().toISOString()
+      });
+      const sentMsg = `External wallet transfer confirmed -> ${sentTo}`;
+      setNftNotice(sentMsg);
+      notifySettingsSaved(sentMsg);
+      return true;
     } catch (err) {
-      setNftError(err.message || 'External wallet transfer failed.');
+      setTransferError(err.message || 'External wallet transfer failed.');
+      return false;
     } finally {
       setBusyAction('');
     }
@@ -1657,9 +1711,12 @@ export default function SculptureModal({
   };
 
   const handleGizmoTransformStart = (role) => {
+    setStudioOpen(true);
     const label =
       role === 'scale'
         ? 'Scale (3D handle)'
+        : role === 'tilt'
+        ? 'Tilt Up/Down (3D bar)'
         : role === 'move'
         ? 'Move (3D handle)'
         : role === 'face'
@@ -1809,6 +1866,66 @@ export default function SculptureModal({
         : livePlacement.message
       : '';
 
+  const showModelView3dMap =
+    !isPendingPreview && shouldShowModelView3dMap({ dims: activeScaleDims, hasCoords });
+
+  const matchedParcelForMap =
+    parcelDetail ||
+    (allParcels || []).find(
+      (p) =>
+        scParcelId &&
+        String(p?.parcelId || '').toUpperCase() === String(scParcelId).toUpperCase()
+    ) ||
+    null;
+
+  const largeArtMapParcels = !showModelView3dMap
+    ? []
+    : matchedParcelForMap
+    ? [matchedParcelForMap]
+    : hasCoords
+    ? [
+        {
+          parcelId: scParcelId || `LAND-${sculpture.id || 'VIEW'}`,
+          customName: scLandDisplayName,
+          lat: Number(sculpture.lat),
+          lng: Number(sculpture.lng),
+          centerLat: Number(sculpture.lat),
+          centerLng: Number(sculpture.lng),
+          widthMeters: Number(placementVolume?.widthMeters || Math.max(16, activeScaleDims.w + 4)),
+          depthMeters: Number(placementVolume?.depthMeters || Math.max(16, activeScaleDims.d + 4)),
+          heightMeters: Number(placementVolume?.heightMeters || Math.max(14, activeScaleDims.h + 4))
+        }
+      ]
+    : [];
+
+  const largeArtMapSculptures = !showModelView3dMap
+    ? []
+    : !canModifySculpture
+    ? [sculpture]
+    : [
+        {
+          ...sculpture,
+          scale: viewerLiveTransform.scale,
+          anchorOffset: {
+            ...(sculpture.anchorOffset || {}),
+            dx: viewerLiveTransform.dx,
+            dy: viewerLiveTransform.dy,
+            dz: viewerLiveTransform.dz,
+            yaw: viewerLiveTransform.yaw,
+            pitch: viewerLiveTransform.pitch,
+            roll: viewerLiveTransform.roll,
+            scale: viewerLiveTransform.scale
+          }
+        }
+      ];
+
+  const irlChatSummary = getLandChatLiveSummary({
+    ...(parcelDetail || {}),
+    chatSummary: parcelDetail?.chatSummary || sculpture?.chatSummary,
+    pinSummary: pinBatchInfo || parcelDetail?.pinSummary || sculpture?.pinSummary,
+    sculptures: [sculpture, ...(mergedParcelSculptures || [])].filter(Boolean)
+  });
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -1833,7 +1950,7 @@ export default function SculptureModal({
                 ) : (
                   <XeroIcon emoji="🧊" size={20} />
                 )}
-                <span className="sculpture-modal-title-text">{sculpture.title}</span>
+                <span className="sculpture-modal-title-text">{editTitle || sculpture.title}</span>
               </h2>
               {isPendingPreview ? (
                 <span className="preview-header-sub">
@@ -1895,7 +2012,41 @@ export default function SculptureModal({
             </div>
           </div>
 
-          <div className="preview-stage-shell">
+          {/* Separate Top Inline Name & Desc Panel for Model and Land (independent of Modify) */}
+          {!isPendingPreview && (
+            <InlineIdentityPanel
+              modelTitle={editTitle}
+              modelDesc={editDesc}
+              savedModelTitle={savedBaseline.title}
+              savedModelDesc={savedBaseline.description}
+              canEditModel={canModifySculpture}
+              onChangeModelTitle={updateEditTitle}
+              onChangeModelDesc={updateEditDesc}
+              onSaveModel={() =>
+                persistSculptureChanges({ silentToast: false, keepActiveSelection: false })
+              }
+              onDiscardModel={handleDiscardModelIdentity}
+              modelBusy={propBusy === 'save'}
+              hasLand={Boolean(sculpture.parcelId)}
+              landName={landCustomName}
+              landDisplayName={scLandDisplayName}
+              landDesc={landCurationNote}
+              savedLandName={savedLandBaseline.name}
+              savedLandDesc={savedLandBaseline.desc}
+              canEditLand={canModerateLand}
+              onChangeLandName={setLandCustomName}
+              onChangeLandDesc={setLandCurationNote}
+              onSaveLand={() => handleSaveLandCuration()}
+              onDiscardLand={handleDiscardLandIdentity}
+              landBusy={propBusy === 'land'}
+              inputRef={identityModelNameInputRef}
+            />
+          )}
+
+          <div
+            className={`preview-stage-shell ${showModelView3dMap ? 'has-large-art-3d-map' : ''}`.trim()}
+            data-large-art-3d-map={showModelView3dMap ? 'on' : 'off'}
+          >
             <SculptureViewer3D
               sculpture={sculpture}
               voxels={sculpture.voxels || []}
@@ -2112,6 +2263,7 @@ export default function SculptureModal({
                 ) : null
               }
               onModelBoundsMeasured={handleMeasuredBounds}
+              onModelClick={!isPendingPreview && canModifySculpture ? handleModelStageClick : null}
               onTransformStart={!isPendingPreview && canModifySculpture ? handleGizmoTransformStart : null}
               onTransformChange={!isPendingPreview && canModifySculpture ? handleGizmoTransformChange : null}
               onSelectSibling={!isPendingPreview && user?.id ? handleSwitchToSiblingSculpture : null}
@@ -2124,6 +2276,25 @@ export default function SculptureModal({
               onCopyArtworkLink={!isPendingPreview && sculpture?.id ? handleCopySculptureShareLink : null}
               linkCopied={shareLinkCopied}
             />
+
+            {/* For large artworks (> 25 ft / 7.62 m), render the clean 3D map directly beneath the model with no map buttons */}
+            {showModelView3dMap && (
+              <div
+                className="sculpture-large-art-3d-map-wrap"
+                data-testid="sculpture-large-art-3d-map"
+                aria-label="3D map under large artwork"
+              >
+                <MobileIsometricMap
+                  parcels={largeArtMapParcels}
+                  sculptures={largeArtMapSculptures}
+                  selectedParcelId={scParcelId}
+                  selectedSculptureId={sculpture.id}
+                  isDesktop={!isMobileViewer}
+                  showcaseMode={false}
+                  hideControls={true}
+                />
+              </div>
+            )}
 
             {isPendingPreview && (
               <div className="preview-stage-toolbar" data-testid="preview-camera-toolbar">
@@ -2280,18 +2451,40 @@ export default function SculptureModal({
           </div>
         ) : (
         <>
-        {/* Immediate Logged-In Artwork Studio (Modify, Scale, Move, Rotate, Hide & Remove) */}
+        {/* 1. Overview (FIRST panel on screen — formerly "Location & Virtual Land", with "More" unfolding stats under map) */}
+        <SculptureOverviewPanel
+          sculpture={sculpture}
+          scLandDisplayName={scLandDisplayName}
+          hasCoords={hasCoords}
+          landMapHostRef={landMapHostRef}
+          miniMapBoundary={miniMapBoundary}
+          geo={geo}
+          elevation={elevation}
+          solar={solar}
+          unitSystem={unitSystem}
+          googleMapsUrl={googleMapsUrl}
+          distanceLabel={distanceLabel}
+          explorerTxUrl={explorerTxUrl}
+          chainLinks={chainLinks}
+        />
+
+        {/* 2. Modify Panel (starts collapsed; auto-opens on clicking the 3D model, dragging a gizmo, or expanding manually) */}
         {canModifySculpture ? (
-          <div
+          <section
             ref={studioPanelRef}
-            className="card sculpture-transform-studio"
+            className="card sculpture-panel sculpture-transform-studio"
             data-testid="sculpture-transform-studio"
             data-unit-system={unitSystem}
+            data-modify-open={studioOpen ? 'true' : 'false'}
+            aria-label="Modify"
           >
-            <div className="sculpture-studio-header">
+            <div
+              className="sculpture-studio-header is-clickable"
+              onClick={() => setStudioOpen((v) => !v)}
+            >
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <strong style={{ fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <XeroIcon emoji="🎛️" size={15} /> Modify, Scale &amp; Move Artwork
+                  <XeroIcon emoji="🎛️" size={15} /> Modify
                 </strong>
                 <span className="badge gold" style={{ fontSize: 10 }}>
                   {isPropertyOwner ? 'Owner' : isLandOwner ? 'Land Owner' : 'Contributor'}
@@ -2306,35 +2499,42 @@ export default function SculptureModal({
                   </span>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  data-testid="sculpture-undo-btn"
-                  disabled={undoStack.length === 0 || propBusy !== '' || Boolean(switchingSiblingId)}
-                  onClick={handleUndoEdit}
-                  title={
-                    undoStack.length > 0
-                      ? `Undo ${undoStack[undoStack.length - 1]?.label || 'edit'} (Ctrl+Z)`
-                      : 'Nothing to undo (Ctrl+Z)'
-                  }
-                >
-                  ↩ Undo
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  data-testid="sculpture-redo-btn"
-                  disabled={redoStack.length === 0 || propBusy !== '' || Boolean(switchingSiblingId)}
-                  onClick={handleRedoEdit}
-                  title={
-                    redoStack.length > 0
-                      ? `Redo ${redoStack[redoStack.length - 1]?.label || 'edit'} (Ctrl+Shift+Z / Ctrl+Y)`
-                      : 'Nothing to redo (Ctrl+Shift+Z / Ctrl+Y)'
-                  }
-                >
-                  ↪ Redo
-                </button>
+              <div
+                style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {studioOpen && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      data-testid="sculpture-undo-btn"
+                      disabled={undoStack.length === 0 || propBusy !== '' || Boolean(switchingSiblingId)}
+                      onClick={handleUndoEdit}
+                      title={
+                        undoStack.length > 0
+                          ? `Undo ${undoStack[undoStack.length - 1]?.label || 'edit'} (Ctrl+Z)`
+                          : 'Nothing to undo (Ctrl+Z)'
+                      }
+                    >
+                      ↩ Undo
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      data-testid="sculpture-redo-btn"
+                      disabled={redoStack.length === 0 || propBusy !== '' || Boolean(switchingSiblingId)}
+                      onClick={handleRedoEdit}
+                      title={
+                        redoStack.length > 0
+                          ? `Redo ${redoStack[redoStack.length - 1]?.label || 'edit'} (Ctrl+Shift+Z / Ctrl+Y)`
+                          : 'Nothing to redo (Ctrl+Shift+Z / Ctrl+Y)'
+                      }
+                    >
+                      ↪ Redo
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   className="btn btn-xs"
@@ -2342,7 +2542,7 @@ export default function SculptureModal({
                   aria-expanded={studioOpen}
                   onClick={() => setStudioOpen((v) => !v)}
                 >
-                  {studioOpen ? '▾ Hide Sliders' : '▴ Open Sliders'}
+                  {studioOpen ? '▾ Close' : '▸ Open'}
                 </button>
               </div>
             </div>
@@ -2797,28 +2997,7 @@ export default function SculptureModal({
                   </div>
                 )}
 
-                {/* Title & Description Modification */}
-                <div className="sculpture-meta-edit-row">
-                  <EmojiInput
-                    className="input"
-                    aria-label="Artwork title"
-                    maxLength={48}
-                    value={editTitle}
-                    onChange={(e) => updateEditTitle(e.target.value)}
-                    placeholder="Sculpture title (type : for emojis)"
-                  />
-                  <EmojiTextarea
-                    className="textarea"
-                    aria-label="Artwork description"
-                    rows={2}
-                    maxLength={240}
-                    value={editDesc}
-                    onChange={(e) => updateEditDesc(e.target.value)}
-                    placeholder="Description (type : for emojis)"
-                  />
-                </div>
-
-                {/* Primary Studio Actions: Save, Reset, Modify Voxels, Hide, Remove */}
+                {/* Primary Studio Actions: Save, Reset, Modify Voxels, Hide, Remove (Name & Desc live in the separate top panel) */}
                 <div className="sculpture-studio-actions">
                   <button
                     type="submit"
@@ -2922,7 +3101,7 @@ export default function SculptureModal({
                 )}
               </form>
             )}
-          </div>
+          </section>
         ) : !user && onRequestLogin ? (
           <div className="sculpture-guest-signin-bar" data-testid="sculpture-guest-signin-bar">
             <span>🔐 Sign in to modify, scale, move, or remove artworks you own.</span>
@@ -2937,787 +3116,285 @@ export default function SculptureModal({
           </div>
         ) : null}
 
-        {/* Compact Share, Navigation & Chain Action Bar (model stats live in 3D view corners) */}
-        <div className="sculpture-quick-actions-row">
-          {googleMapsUrl && (
-            <a
-              className="btn btn-sm btn-primary"
-              href={googleMapsUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <XeroIcon emoji="🧭" size={14} />
-              <span>
-                Navigate{distanceLabel ? ` · ${distanceLabel}` : ''}
-              </span>
-            </a>
-          )}
-          <a
-            className="btn btn-sm"
-            href={buildShareToXUrl({
-              title: sculpture.title,
-              landName: scLandDisplayName,
-              parcelId: sculpture.parcelId,
-              sculptureId: sculpture.id
-            })}
-            target="_blank"
-            rel="noreferrer"
-            title="Share this Virtual Land sculpture to X"
+        {/* 3. IRL Chat (formerly "Land Chat Board") — clear in-person lock + live message count on this land */}
+        <SculptureIrlChatPanel
+          messageCount={irlChatSummary.messageCount}
+          pinCount={pinBatchInfo?.pinCount ?? irlChatSummary.pinCount ?? sculpture.pinSummary?.pinCount ?? 0}
+          landName={scLandDisplayName}
+          distanceLabel={distanceLabel}
+        />
+
+        {/* 4. Metadata (formerly "IPFS, 3D GLB & Robinhood Chain NFT") with nested "Proof of Location" */}
+        <SculptureMetadataPanel
+          sculpture={sculpture}
+          ownerAddr={ownerAddr}
+          elevation={elevation}
+          sensors={sensors}
+          parcelFrozen={parcelFrozen}
+          config={config}
+          isPropertyOwner={isPropertyOwner}
+          glbUrl={glbUrl}
+          tokenMetaUrl={tokenMetaUrl}
+          explorerContractUrl={explorerContractUrl}
+          explorerTxUrl={explorerTxUrl}
+          explorerTokenUrl={explorerTokenUrl}
+          busyAction={busyAction}
+          onAddToWallet={handleAddToWallet}
+          onSyncOwner={handleSyncOwner}
+          onRolledBack={(res) => {
+            if (res?.sculpture) {
+              setSculpture(res.sculpture);
+              onSculptureUpdated?.(res.sculpture);
+              setPropNotice(
+                `Rolled back to v${res.restoredFromRev} (now v${res.revNum}) · ERC-4906 MetadataUpdate emitted.`
+              );
+            }
+          }}
+          nftNotice={nftNotice}
+          nftError={nftError}
+        />
+
+        {/* 5. Transfer (dedicated separate panel below Metadata with validations, confirmation check & Sent status) */}
+        <SculptureTransferPanel
+          sculpture={sculpture}
+          user={user}
+          ownerAddr={ownerAddr}
+          isEmbeddedOwner={isEmbeddedOwner}
+          isPropertyOwner={isPropertyOwner}
+          transfers={transfers}
+          explorerBaseUrl={config?.chain?.network?.explorerUrl || config?.chain?.network?.explorer || ''}
+          busyAction={busyAction}
+          onExecuteEmbeddedTransfer={handleEmbeddedTransfer}
+          onExecuteExternalTransfer={handleExternalWalletTransfer}
+          transferError={transferError}
+          lastSentTransfer={lastSentTransfer}
+        />
+
+        {/* 6. Land Owner Controls (collapsible to keep workspace tidy) */}
+        {canModerateLand && (
+          <section
+            className="card sculpture-panel sculpture-owner-controls-panel"
+            data-testid="sculpture-owner-controls-panel"
+            aria-label="Land Owner Controls"
           >
-            𝕏 Share
-          </a>
-          {explorerTxUrl ? (
-            <a className="btn btn-sm" href={explorerTxUrl} target="_blank" rel="noreferrer">
-              <XeroIcon emoji="⛓️" size={13} />
-              <span>Tx {sculpture.chain?.txHash?.slice(0, 10)}...</span>
-            </a>
-          ) : sculpture.chain?.txHash ? (
-            <span className="badge">
-              <XeroIcon emoji="⛓️" size={12} />{' '}
-              {chainLinks.isSimulated ? 'Pre-chain' : 'Tx'} {sculpture.chain.txHash.slice(0, 10)}...
-            </span>
-          ) : null}
-        </div>
-
-        {!canModifySculpture && sculpture.description && (
-          <p style={{ fontSize: 13.5, lineHeight: 1.5, margin: '4px 0 8px' }}>{sculpture.description}</p>
-        )}
-
-        <div className="sculpture-detail-cards-grid">
-          <div className="card" style={{ padding: 12 }}>
-            <div style={{ fontWeight: 700, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <XeroIcon emoji="🗺️" size={18} /> Location &amp; Virtual Land ({scLandDisplayName})
-            </div>
-            {hasCoords && (
-              <div
-                className="mini-land-map-wrap"
-                data-testid="mini-land-map-wrap"
-                data-boundary-source={miniMapBoundary.hasVolumeBoundary ? 'volume' : 'bounds'}
-              >
-                <div className="mini-land-map-stage">
-                  <div ref={landMapHostRef} className="mini-land-map" />
-                </div>
-                <div className="mini-land-map-caption">
-                  <span>
-                    <XeroIcon emoji="🗺️" size={11} /> {scLandDisplayName}
-                  </span>
-                  {miniMapBoundary.sw && (
-                    <span className="mono" data-testid="mini-land-map-sw">
-                      SW {miniMapBoundary.sw[0].toFixed(5)},{miniMapBoundary.sw[1].toFixed(5)}
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
-            <table className="kv-table">
-              <tbody>
-                <tr>
-                  <th>Place</th>
-                  <td>{geo.displayName || sculpture.placeName || 'N/A'}</td>
-                </tr>
-                <tr>
-                  <th>Coordinates</th>
-                  <td className="mono">{sculpture.lat}, {sculpture.lng}</td>
-                </tr>
-                <tr>
-                  <th>Virtual Land</th>
-                  <td>{scLandDisplayName}</td>
-                </tr>
-                <tr>
-                  <th>GPS Accuracy / Alt</th>
-                  <td className="mono">
-                    ±
-                    {sculpture.accuracy != null
-                      ? formatShortLength(sculpture.accuracy, unitSystem, { decimals: 0, compact: true })
-                      : '—'}{' '}
-                    ·{' '}
-                    {elevation.anchorAltitudeMeters != null
-                      ? `${formatShortLength(elevation.anchorAltitudeMeters, unitSystem, { decimals: 1, compact: true })} alt`
-                      : sculpture.altitude != null
-                        ? `${formatShortLength(sculpture.altitude, unitSystem, { decimals: 0, compact: true })} alt`
-                        : 'n/a'}
-                    {elevation.altitudeAccuracyMeters != null
-                      ? ` (±${formatShortLength(elevation.altitudeAccuracyMeters, unitSystem, { decimals: 0, compact: true })})`
-                      : ''}
-                  </td>
-                </tr>
-                {(elevation.terrainElevationMeters != null ||
-                  elevation.heightAboveGroundMeters != null ||
-                  elevation.sculptureVerticalMaxM > elevation.sculptureVerticalMinM) && (
-                  <tr>
-                    <th>Elevation / Span</th>
-                    <td className="mono">
-                      {elevation.terrainElevationMeters != null
-                        ? `${formatShortLength(elevation.terrainElevationMeters, unitSystem, { decimals: 0, compact: true })} ground`
-                        : elevation.altitudeSource || 'sensor'}
-                      {elevation.heightAboveGroundMeters != null
-                        ? ` · ${elevation.heightAboveGroundMeters >= 0 ? '+' : ''}${formatShortLength(elevation.heightAboveGroundMeters, unitSystem, { decimals: 1, compact: true })} AGL`
-                        : ''}
-                      {Number.isFinite(elevation.sculptureVerticalMinM) &&
-                      Number.isFinite(elevation.sculptureVerticalMaxM)
-                        ? ` · ${formatShortLength(elevation.sculptureVerticalMinM, unitSystem, { decimals: 1, compact: true })}..${formatShortLength(elevation.sculptureVerticalMaxM, unitSystem, { decimals: 1, compact: true })} Y`
-                        : ''}
-                    </td>
-                  </tr>
-                )}
-                <tr>
-                  <th>Compass / Timezone</th>
-                  <td className="mono">
-                    {sculpture.heading != null ? `${Math.round(sculpture.heading)}°` : 'n/a'} · {sculpture.timezone}
-                  </td>
-                </tr>
-                <tr>
-                  <th>Solar Regime</th>
-                  <td className="mono">
-                    {solar.regime || '—'} ({solar.solarAltitudeDeg ?? '—'}° el
-                    {solar.solarAzimuthDeg != null ? ` / ${solar.solarAzimuthDeg}° az` : ''})
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div className="card" style={{ padding: 12 }}>
-            <div style={{ fontWeight: 700, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <XeroIcon emoji="📷" size={18} /> Camera + GPS Proof of Location
-            </div>
-            <table className="kv-table">
-              <tbody>
-                <tr>
-                  <th>Camera-Gyro Flow</th>
-                  <td className="mono">{Math.round((sensors.opticalFlowCorrelation || 0) * 100)}% match</td>
-                </tr>
-                <tr>
-                  <th>Horizon Luminance</th>
-                  <td className="mono">{sensors.horizonLuminance ?? '—'} / 255</td>
-                </tr>
-                <tr>
-                  <th>Visual dHash</th>
-                  <td className="mono">{sensors.visualDHash || '—'}</td>
-                </tr>
-                <tr>
-                  <th>Ambient Palette</th>
-                  <td>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      {(sensors.ambientPalette || []).map((c, idx) => (
-                        <span
-                          key={idx}
-                          title={c}
-                          style={{
-                            width: 16,
-                            height: 16,
-                            borderRadius: 4,
-                            background: c,
-                            border: '1px solid rgba(255,255,255,0.25)'
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </td>
-                </tr>
-                <tr>
-                  <th>Sensors</th>
-                  <td className="mono">
-                    {sensors.cameraFrames || 0} cam · {sensors.gyroSamples || 0} gyro · {sensors.gpsSampleCount || 1} gps
-                  </td>
-                </tr>
-                <tr>
-                  <th>Proof Hash</th>
-                  <td className="mono" style={{ wordBreak: 'break-all', fontSize: 10 }}>
-                    {sculpture.proofHash}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="card" style={{ padding: 12, marginTop: 12 }}>
-          <div style={{ fontWeight: 700, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <XeroIcon emoji="💎" size={18} /> IPFS, 3D GLB &amp; Robinhood Chain NFT
-          </div>
-          <table className="kv-table">
-            <tbody>
-              <tr>
-                <th>Network</th>
-                <td className="mono">{sculpture.chain?.chainName} (Chain ID {sculpture.chain?.chainId})</td>
-              </tr>
-              <tr>
-                <th>Current Owner</th>
-                <td className="mono">
-                  <EthAddressBadge
-                    address={ownerAddr}
-                    testId="sculpture-owner-wallet"
-                    copyTestId="sculpture-owner-wallet-copy-btn"
-                  />
-                </td>
-              </tr>
-              <tr>
-                <th>Token ID / Contract</th>
-                <td className="mono">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <span>#{sculpture.chain?.tokenId} ·</span>
-                    <EthAddressBadge
-                      address={sculpture.chain?.contractAddress}
-                      href={explorerContractUrl || ''}
-                      testId="sculpture-contract-address"
-                      copyTestId="sculpture-contract-copy-btn"
-                    />
-                  </span>
-                </td>
-              </tr>
-              <tr>
-                <th>Resale Royalty</th>
-                <td className="mono">{sculpture.chain?.royaltyPercent}% ({sculpture.chain?.royaltyBps} bps ERC-2981)</td>
-              </tr>
-              <tr>
-                <th>IPFS Metadata</th>
-                <td className="mono" style={{ wordBreak: 'break-all' }}>
-                  <a
-                    href={resolveApiUrl(sculpture.ipfs?.gatewayUrl)}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    {sculpture.ipfs?.metadataUri}
-                  </a>
-                </td>
-              </tr>
-              <tr>
-                <th>Version &amp; ERC-4906</th>
-                <td className="mono">
-                  Rev v{sculpture.currentRev || 1}
-                  {sculpture.lastErc4906TxHash ? ` · ERC-4906 ${sculpture.lastErc4906TxHash.slice(0, 14)}...` : ''}
-                </td>
-              </tr>
-              <tr>
-                <th>Tx Hash</th>
-                <td className="mono" style={{ wordBreak: 'break-all' }}>
-                  {explorerTxUrl ? (
-                    <a
-                      href={explorerTxUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ color: 'var(--accent)' }}
-                    >
-                      {sculpture.chain?.txHash}
-                    </a>
-                  ) : (
-                    sculpture.chain?.txHash
-                  )}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-
-          <SculptureRevisionsPanel
-            sculptureId={sculpture.id}
-            currentRev={sculpture.currentRev || 1}
-            lastErc4906TxHash={sculpture.lastErc4906TxHash || ''}
-            explorerUrl={config?.chain?.network?.explorerUrl || ''}
-            canRollback={isPropertyOwner}
-            onRolledBack={(res) => {
-              if (res?.sculpture) {
-                setSculpture(res.sculpture);
-                onSculptureUpdated?.(res.sculpture);
-                setPropNotice(
-                  `Rolled back to v${res.restoredFromRev} (now v${res.revNum}) · ERC-4906 MetadataUpdate emitted.`
-                );
-              }
-            }}
-          />
-
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-            <button
-              type="button"
-              className="btn"
-              aria-expanded={showAllMetadata}
-              onClick={() => setShowAllMetadata((v) => !v)}
+            <div
+              className="sculpture-panel-header is-clickable"
+              onClick={() => setOwnerControlsOpen((v) => !v)}
             >
-              <XeroIcon emoji="🧾" size={15} /> {showAllMetadata ? 'Hide All Metadata' : 'View All Metadata'}
-            </button>
-            <a
-              className="btn"
-              href={glbUrl}
-              download={`graffiland-${sculpture.id}.glb`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <XeroIcon emoji="📦" size={15} /> Export 3D .GLB
-            </a>
-            <a className="btn" href={tokenMetaUrl} target="_blank" rel="noreferrer">
-              <XeroIcon emoji="🏷️" size={15} /> ERC-721 JSON
-            </a>
-            <button
-              type="button"
-              className="btn"
-              disabled={busyAction !== ''}
-              onClick={handleAddToWallet}
-            >
-              <XeroIcon emoji="🦊" size={15} /> Add to Wallet
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={busyAction !== ''}
-              onClick={handleSyncOwner}
-            >
-              <XeroIcon emoji="🔄" size={15} /> Sync Owner
-            </button>
-            {explorerTxUrl && (
-              <a className="btn btn-primary" href={explorerTxUrl} target="_blank" rel="noreferrer">
-                <XeroIcon emoji="⛓️" size={15} /> View Tx On Chain
-              </a>
-            )}
-            {explorerTokenUrl && (
-              <a className="btn" href={explorerTokenUrl} target="_blank" rel="noreferrer">
-                <XeroIcon emoji="🌐" size={15} /> Blockscout Token
-              </a>
-            )}
-          </div>
-
-          {showAllMetadata && (() => {
-            const safePublicMeta = buildSafePublicSculptureMetadata(sculpture, {
-              ownerAddress: ownerAddr,
-              elevation,
-              parcelFrozen
-            });
-            return (
-              <div className="sculpture-raw-meta-wrap" data-testid="sculpture-all-metadata">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <strong style={{ fontSize: 12, color: 'var(--accent)' }}>Complete Artwork Metadata (JSON)</strong>
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    data-testid="sculpture-copy-metadata-btn"
-                    onClick={async () => {
-                      const ok = await copyToClipboard(JSON.stringify(safePublicMeta, null, 2));
-                      setMetadataCopied(ok);
-                    }}
-                  >
-                    {metadataCopied ? '✅ Copied JSON' : '📋 Copy Metadata JSON'}
-                  </button>
-                </div>
-                <pre className="desktop-prompt-preview mono" style={{ maxHeight: 220 }}>
-                  {JSON.stringify(safePublicMeta, null, 2)}
-                </pre>
+              <div className="sculpture-panel-heading">
+                <XeroIcon emoji="🏠" size={17} />
+                <span>Land Owner Controls</span>
+                <span className="badge gold" style={{ fontSize: 10 }}>
+                  {scLandDisplayName}
+                </span>
               </div>
-            );
-          })()}
-
-          <div
-            style={{
-              marginTop: 12,
-              paddingTop: 12,
-              borderTop: '1px solid rgba(255,255,255,0.08)'
-            }}
-          >
-            <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <XeroIcon emoji="📤" size={16} /> Transfer NFT to External Wallet / Marketplace
-            </div>
-            {user ? (
-              <form
-                onSubmit={handleEmbeddedTransfer}
-                style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}
-              >
-                <input
-                  className="input mono"
-                  style={{ flex: '1 1 260px', fontSize: 12 }}
-                  placeholder="Destination 0x... (MetaMask, cold wallet, OpenSea, etc.)"
-                  value={toAddress}
-                  onChange={(e) => setToAddress(e.target.value)}
-                />
-                {isEmbeddedOwner ? (
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={busyAction !== ''}
-                  >
-                    <XeroIcon emoji="📤" size={15} /> Transfer NFT
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={busyAction !== ''}
-                    onClick={handleExternalWalletTransfer}
-                  >
-                    <XeroIcon emoji="🦊" size={15} /> Sign &amp; Transfer
-                  </button>
-                )}
-              </form>
-            ) : (
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                Sign in with Google or connect the owning MetaMask wallet to transfer ERC-721 custody.
-              </div>
-            )}
-            {nftNotice && (
-              <div className="mono" style={{ marginTop: 8, fontSize: 12, color: 'var(--accent)' }}>
-                {nftNotice}
-              </div>
-            )}
-            {nftError && (
-              <div className="mono" style={{ marginTop: 8, fontSize: 12, color: 'var(--danger, #ff5e7e)' }}>
-                {nftError}
-              </div>
-            )}
-
-            {isPropertyOwner && user && (
-              <div
-                style={{
-                  marginTop: 12,
-                  paddingTop: 10,
-                  borderTop: '1px solid rgba(255,255,255,0.08)'
+              <button
+                type="button"
+                className="btn btn-xs"
+                data-testid="owner-controls-toggle"
+                aria-expanded={ownerControlsOpen}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOwnerControlsOpen((v) => !v);
                 }}
               >
-                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 4 }}>
-                  <XeroIcon emoji="🛒" size={14} /> List on Built-In Marketplace (5% · 3% · 2% Split)
-                </div>
-                <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 6 }}>
-                  5% Platform · 3% Land Steward · 2% Human Contributors Pool · 90% To Seller
-                </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <input
-                    className="input mono"
-                    type="number"
-                    min="0.0001"
-                    step="0.01"
-                    value={listingPrice}
-                    onChange={(e) => setListingPrice(e.target.value)}
-                    style={{ width: 120, fontSize: 12 }}
-                    aria-label="Listing price in ETH"
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={listingBusy}
-                    onClick={async () => {
-                      setListingBusy(true);
-                      setListingNotice('');
-                      setListingError('');
-                      try {
-                        const res = await api.createMarketplaceListing({
-                          sculptureId: sculpture.id,
-                          priceEth: Number(listingPrice)
-                        });
-                        setListingNotice(
-                          `Listed for ${res.listing.priceEth} ETH! (${res.listing.splits?.summary || '5% / 3% / 2% / 90%'})`
-                        );
-                      } catch (err) {
-                        setListingError(err.message || 'Listing failed');
-                      } finally {
-                        setListingBusy(false);
-                      }
-                    }}
-                  >
-                    {listingBusy ? 'Listing...' : 'List for Sale (ETH)'}
-                  </button>
-                </div>
-                {listingNotice && (
-                  <div className="mono" style={{ marginTop: 6, fontSize: 11.5, color: 'var(--accent)' }}>
-                    {listingNotice}
-                  </div>
-                )}
-                {listingError && (
-                  <div className="mono" style={{ marginTop: 6, fontSize: 11.5, color: 'var(--danger, #ff5e7e)' }}>
-                    {listingError}
-                  </div>
-                )}
-              </div>
-            )}
-            {transfers.length > 0 && (
-              <div style={{ marginTop: 10 }}>
-                <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>
-                  Provenance &amp; Transfer History ({transfers.length})
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {transfers.slice(0, 5).map((t) => (
-                    <div
-                      key={t.id}
-                      className="mono"
-                      style={{
-                        fontSize: 11,
-                        padding: '5px 8px',
-                        borderRadius: 6,
-                        background: 'rgba(255,255,255,0.04)',
-                        wordBreak: 'break-all'
+                {ownerControlsOpen ? '▾ Hide' : '▸ Open'}
+              </button>
+            </div>
+
+            {ownerControlsOpen && (
+              <div className="sculpture-panel-body">
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {onOpenAddLandItem && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        onClose?.();
+                        onOpenAddLandItem(sculpture.parcelId);
                       }}
                     >
-                      {t.fromAddress.slice(0, 8)}... -&gt; {t.toAddress.slice(0, 8)}... · {t.method} ·{' '}
-                      {t.txHash.slice(0, 14)}...
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {canModerateLand && (
-          <div className="card" style={{ padding: 12, marginTop: 12 }}>
-            <div style={{ fontWeight: 700, marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <XeroIcon emoji="🏠" size={18} />{' '}
-                Property &amp; Land Owner Controls ({scLandDisplayName})
-              </span>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {onOpenAddLandItem && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ fontSize: 12, padding: '6px 10px' }}
-                    onClick={() => {
-                      onClose?.();
-                      onOpenAddLandItem(sculpture.parcelId);
-                    }}
-                  >
-                    + Add 3D Item (Agent Prompt)
-                  </button>
-                )}
-                {onOpenLandManagement && (
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ fontSize: 12, padding: '6px 10px' }}
-                    onClick={() => {
-                      onClose?.();
-                      onOpenLandManagement(sculpture.parcelId);
-                    }}
-                  >
-                    <XeroIcon emoji="🗺️" size={14} /> Land Management
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`btn ${parcelFrozen ? 'btn-primary' : ''}`}
-                  style={{ fontSize: 12, padding: '6px 10px' }}
-                  disabled={propBusy !== ''}
-                  onClick={handleToggleFreezeLand}
-                >
-                  {parcelFrozen ? '🔓 Unfreeze Land' : '❄️ Freeze Land'}
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ fontSize: 12, padding: '6px 10px' }}
-                  disabled={propBusy !== ''}
-                  onClick={handleCopyOwnerPrompt}
-                >
-                  <XeroIcon emoji="📋" size={14} />{' '}
-                  {promptCopied ? 'Copied MCP Prompt!' : 'Copy Property Owner MCP Prompt'}
-                </button>
-              </div>
-            </div>
-
-            {canModerateLand && (
-              <>
-                <form
-              onSubmit={handleSaveLandCuration}
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-                paddingTop: 10,
-                borderTop: '1px solid rgba(255,255,255,0.08)'
-              }}
-            >
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-gold)' }}>
-                Curate Virtual Land ({scLandDisplayName})
-              </div>
-              <input
-                className="input"
-                maxLength={48}
-                value={landCustomName}
-                onChange={(e) => setLandCustomName(e.target.value)}
-                placeholder="Custom Virtual Land title (e.g. Neon Corner Plaza)"
-              />
-              <input
-                className="input"
-                maxLength={240}
-                value={landCurationNote}
-                onChange={(e) => setLandCurationNote(e.target.value)}
-                placeholder="Land note or curator statement"
-              />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <button type="submit" className="btn" disabled={propBusy !== ''}>
-                  <XeroIcon emoji="🗺️" size={14} /> Save Land Curations
-                </button>
-                {propNotice && (
-                  <span
-                    className="mono settings-inline-saved"
-                    data-testid="sculpture-land-curation-saved"
-                    role="status"
-                  >
-                    ✅ {propNotice}
-                  </span>
-                )}
-              </div>
-            </form>
-
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-                marginTop: 12,
-                paddingTop: 10,
-                borderTop: '1px solid rgba(255,255,255,0.08)'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-gold)' }}>
-                  <XeroIcon emoji="📌" size={14} /> Pinned IPFS Messages (Real-Life Parcel Visitors Only)
-                </span>
-                {pinBatchInfo?.ipfsCid && (
-                  <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                    ipfs://{pinBatchInfo.ipfsCid.slice(0, 12)}... · v{pinBatchInfo.batchSeq}
-                  </span>
-                )}
-              </div>
-
-              {modalPins.map((pin) => (
-                <div
-                  key={pin.id}
-                  className="card"
-                  style={{ padding: '7px 9px', borderColor: 'rgba(255, 209, 102, 0.32)' }}
-                >
-                  {editModalPinId === pin.id ? (
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <input
-                        className="input"
-                        maxLength={500}
-                        value={editModalPinText}
-                        onChange={(e) => setEditModalPinText(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        style={{ fontSize: 11 }}
-                        disabled={propBusy !== ''}
-                        onClick={async () => {
-                          const txt = editModalPinText.trim();
-                          if (!txt) return;
-                          await saveOwnerPinnedIpfsBatch(
-                            modalPins.map((m) =>
-                              m.id === pin.id ? { ...m, text: txt, updatedAt: new Date().toISOString() } : m
-                            )
-                          );
-                          setEditModalPinId('');
-                          setEditModalPinText('');
-                        }}
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        style={{ fontSize: 11 }}
-                        onClick={() => setEditModalPinId('')}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <div style={{ fontSize: 12 }}>{pin.text}</div>
-                      <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-                        <button
-                          type="button"
-                          className="btn"
-                          style={{ padding: '2px 6px', fontSize: 10 }}
-                          disabled={propBusy !== ''}
-                          onClick={() => {
-                            setEditModalPinId(pin.id);
-                            setEditModalPinText(pin.text);
-                          }}
-                        >
-                          <XeroIcon emoji="✏️" size={10} /> Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger"
-                          style={{ padding: '2px 6px', fontSize: 10 }}
-                          disabled={propBusy !== ''}
-                          onClick={() =>
-                            saveOwnerPinnedIpfsBatch(modalPins.filter((m) => m.id !== pin.id))
-                          }
-                        >
-                          <XeroIcon emoji="🗑️" size={10} /> Remove
-                        </button>
-                      </div>
-                    </div>
+                      + Add 3D Item (Agent Prompt)
+                    </button>
                   )}
+                  {onOpenLandManagement && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        onClose?.();
+                        onOpenLandManagement(sculpture.parcelId);
+                      }}
+                    >
+                      <XeroIcon emoji="🗺️" size={14} /> Land Management
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${parcelFrozen ? 'btn-primary' : ''}`}
+                    disabled={propBusy !== ''}
+                    onClick={handleToggleFreezeLand}
+                  >
+                    {parcelFrozen ? '🔓 Unfreeze Land' : '❄️ Freeze Land'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={propBusy !== ''}
+                    onClick={handleCopyOwnerPrompt}
+                  >
+                    <XeroIcon emoji="📋" size={14} />{' '}
+                    {promptCopied ? 'Copied MCP Prompt!' : 'Copy Property Owner MCP Prompt'}
+                  </button>
                 </div>
-              ))}
 
-              <div style={{ display: 'flex', gap: 6 }}>
-                <input
-                  className="input"
-                  maxLength={500}
-                  value={pinDraftText}
-                  onChange={(e) => setPinDraftText(e.target.value)}
-                  placeholder="Pin message stored encrypted on IPFS for real-life parcel visitors..."
-                />
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={propBusy !== '' || !pinDraftText.trim()}
-                  onClick={async () => {
-                    const txt = pinDraftText.trim();
-                    if (!txt) return;
-                    const nowIso = new Date().toISOString();
-                    await saveOwnerPinnedIpfsBatch([
-                      ...modalPins,
-                      {
-                        id: crypto.randomUUID(),
-                        text: txt,
-                        authorName: resolveAuthorHandleForStorage(user, 'Land Holder'),
-                        authorUsername: user?.username || '',
-                        authorAvatar: resolveSafeUserAvatar(user?.avatarImage || ''),
-                        authorAddress: ownerAddr,
-                        pinnedAt: nowIso,
-                        updatedAt: nowIso
-                      }
-                    ]);
-                    setPinDraftText('');
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    marginTop: 10,
+                    paddingTop: 10,
+                    borderTop: '1px solid rgba(255,255,255,0.08)'
                   }}
                 >
-                  <XeroIcon emoji="📌" size={13} /> Pin to IPFS
-                </button>
-              </div>
-            </div>
-              </>
-            )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-gold)' }}>
+                      <XeroIcon emoji="📌" size={14} /> Pinned IPFS Messages (In-Person Visitors Only)
+                    </span>
+                    {pinBatchInfo?.ipfsCid && (
+                      <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                        ipfs://{pinBatchInfo.ipfsCid.slice(0, 12)}... · v{pinBatchInfo.batchSeq}
+                      </span>
+                    )}
+                  </div>
 
-            {propNotice && (
-              <div className="mono" style={{ marginTop: 8, fontSize: 12, color: 'var(--accent)' }}>
-                {propNotice}
+                  {modalPins.map((pin) => (
+                    <div
+                      key={pin.id}
+                      className="card"
+                      style={{ padding: '7px 9px', borderColor: 'rgba(255, 209, 102, 0.32)' }}
+                    >
+                      {editModalPinId === pin.id ? (
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <input
+                            className="input"
+                            maxLength={500}
+                            value={editModalPinText}
+                            onChange={(e) => setEditModalPinText(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ fontSize: 11 }}
+                            disabled={propBusy !== ''}
+                            onClick={async () => {
+                              const txt = editModalPinText.trim();
+                              if (!txt) return;
+                              await saveOwnerPinnedIpfsBatch(
+                                modalPins.map((m) =>
+                                  m.id === pin.id ? { ...m, text: txt, updatedAt: new Date().toISOString() } : m
+                                )
+                              );
+                              setEditModalPinId('');
+                              setEditModalPinText('');
+                            }}
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ fontSize: 11 }}
+                            onClick={() => setEditModalPinId('')}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <div style={{ fontSize: 12 }}>{pin.text}</div>
+                          <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '2px 6px', fontSize: 10 }}
+                              disabled={propBusy !== ''}
+                              onClick={() => {
+                                setEditModalPinId(pin.id);
+                                setEditModalPinText(pin.text);
+                              }}
+                            >
+                              <XeroIcon emoji="✏️" size={10} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              style={{ padding: '2px 6px', fontSize: 10 }}
+                              disabled={propBusy !== ''}
+                              onClick={() =>
+                                saveOwnerPinnedIpfsBatch(modalPins.filter((m) => m.id !== pin.id))
+                              }
+                            >
+                              <XeroIcon emoji="🗑️" size={10} /> Remove
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      className="input"
+                      maxLength={500}
+                      value={pinDraftText}
+                      onChange={(e) => setPinDraftText(e.target.value)}
+                      placeholder="Pin message stored encrypted on IPFS for real-life parcel visitors..."
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={propBusy !== '' || !pinDraftText.trim()}
+                      onClick={async () => {
+                        const txt = pinDraftText.trim();
+                        if (!txt) return;
+                        const nowIso = new Date().toISOString();
+                        await saveOwnerPinnedIpfsBatch([
+                          ...modalPins,
+                          {
+                            id: crypto.randomUUID(),
+                            text: txt,
+                            authorName: resolveAuthorHandleForStorage(user, 'Land Holder'),
+                            authorUsername: user?.username || '',
+                            authorAvatar: resolveSafeUserAvatar(user?.avatarImage || ''),
+                            authorAddress: ownerAddr,
+                            pinnedAt: nowIso,
+                            updatedAt: nowIso
+                          }
+                        ]);
+                        setPinDraftText('');
+                      }}
+                    >
+                      <XeroIcon emoji="📌" size={13} /> Pin to IPFS
+                    </button>
+                  </div>
+                </div>
+
+                {propNotice && (
+                  <div className="mono" style={{ marginTop: 8, fontSize: 12, color: 'var(--accent)' }}>
+                    {propNotice}
+                  </div>
+                )}
+                {propError && (
+                  <div className="mono" style={{ marginTop: 8, fontSize: 12, color: 'var(--danger, #ff5e7e)' }}>
+                    {propError}
+                  </div>
+                )}
               </div>
             )}
-            {propError && (
-              <div className="mono" style={{ marginTop: 8, fontSize: 12, color: 'var(--danger, #ff5e7e)' }}>
-                {propError}
-              </div>
-            )}
-          </div>
+          </section>
         )}
-
-        <div className="card" style={{ padding: 12, marginTop: 12 }}>
-          <div style={{ fontWeight: 700, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <XeroIcon emoji="🔐" size={18} /> Land Chat Board (E2EE · One Shared Chat Per Land)
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 12, color: 'var(--muted)' }}>
-            <span className="badge">
-              <XeroIcon emoji="🔒" size={12} /> {sculpture.chatSummary?.messageCount ?? 0} encrypted messages
-            </span>
-            <span className="badge gold">
-              <XeroIcon emoji="📌" size={12} /> {pinBatchInfo?.pinCount ?? sculpture.pinSummary?.pinCount ?? 0} pinned IPFS note(s) (in-person parcel unlock)
-            </span>
-            <span>
-              Locked to physical in-person mobile AR camera selection only. Neither desktop browsers nor our servers can decrypt past chat history or parcel-pinned IPFS batches.
-            </span>
-          </div>
-        </div>
         </>
         )}
         </div>

@@ -374,13 +374,13 @@ describe('Desktop Owned-Artwork Label Actions, Privacy Hardening & Proximity Mod
     assert.equal(publicMeta.voxels, undefined);
     assert.equal(publicMeta.previewDataUrl, undefined);
 
-    // Static check: SculptureModal copy button uses buildSafePublicSculptureMetadata (not raw { ...sculpture })
-    const modalSrc = fs.readFileSync(
-      path.join(ROOT, 'client', 'src', 'components', 'SculptureModal.jsx'),
+    // Static check: SculptureMetadataPanel copy button uses buildSafePublicSculptureMetadata (not raw { ...sculpture })
+    const metaPanelSrc = fs.readFileSync(
+      path.join(ROOT, 'client', 'src', 'components', 'sculpture', 'SculptureMetadataPanel.jsx'),
       'utf8'
     );
-    assert.ok(modalSrc.includes('buildSafePublicSculptureMetadata('));
-    assert.ok(!modalSrc.includes('const metaClean = { ...sculpture }'));
+    assert.ok(metaPanelSrc.includes('buildSafePublicSculptureMetadata('));
+    assert.ok(!metaPanelSrc.includes('const metaClean = { ...sculpture }'));
 
     // Static check: landMutations.mjs does not emit email in contributor / whitelist / eligible visitor serializers
     const landMutSrc = fs.readFileSync(

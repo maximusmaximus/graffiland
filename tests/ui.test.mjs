@@ -3484,6 +3484,11 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
 
       await RTL.waitFor(() => {
         assert.ok(owner.getByTestId('sculpture-transform-studio'));
+      });
+      // Modify panel starts collapsed; expand it to access scale/move/remove studio controls
+      assert.equal(owner.queryByTestId('sculpture-scale-input'), null);
+      RTL.fireEvent.click(owner.getByTestId('sculpture-studio-toggle'));
+      await RTL.waitFor(() => {
         assert.ok(owner.getByText(/1 other placed item untouched/i));
       });
 
@@ -3715,9 +3720,9 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       RTL.fireEvent.click(view.getByTestId('sculpture-gizmo-toggle'));
       assert.equal(view.getByTestId('sculpture-viewer-3d').getAttribute('data-edit-gizmo'), 'on');
 
-      // Land curation name & description are pre-populated for logged-in land owner
+      // Land name & description are pre-populated right at the top inline identity panel for logged-in land owner
       await RTL.waitFor(() => {
-        const noteInput = view.getByPlaceholderText(/Land note or curator statement/i);
+        const noteInput = view.getByTestId('inline-land-desc-input');
         assert.equal(noteInput.value, 'Chico downtown voxel corner');
       });
 
@@ -5436,6 +5441,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       await RTL.waitFor(() => {
         assert.equal(view.getByTestId('sculpture-viewer-3d').getAttribute('data-measured-height-m'), '0.500');
       });
+      // Expand Modify panel (starts closed by default)
+      RTL.fireEvent.click(view.getByTestId('sculpture-studio-toggle'));
       assert.ok(view.getByTestId('sculpture-rotate-pitch'));
       assert.ok(view.getByTestId('sculpture-rotate-roll'));
       assert.ok(view.getByTestId('sculpture-vertical-measure-readout').textContent.includes('1.6ft H'));

@@ -18739,6 +18739,422 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   background: rgba(15, 23, 42, 0.72);
 }
 
+/* ================= Sculpture Modal Refactored Panels, Inline Identity & Large-Art 3D Map ================= */
+.sculpture-identity-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.sculpture-identity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sculpture-identity-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 64px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #9debe0;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.sculpture-identity-tag.is-land {
+  color: #ffd166;
+}
+
+.sculpture-identity-fields {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.95fr) minmax(130px, 1.35fr);
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sculpture-inline-name-input,
+.sculpture-inline-desc-input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px !important;
+  font-size: 12px !important;
+  background: rgba(7, 12, 24, 0.6) !important;
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
+  border-radius: 7px !important;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.sculpture-inline-name-input {
+  font-weight: 700;
+}
+
+.sculpture-inline-name-input:hover,
+.sculpture-inline-desc-input:hover {
+  border-color: rgba(0, 245, 212, 0.42) !important;
+}
+
+.sculpture-inline-name-input:focus,
+.sculpture-inline-desc-input:focus {
+  border-color: rgba(0, 245, 212, 0.85) !important;
+  background: rgba(7, 12, 24, 0.92) !important;
+}
+
+.sculpture-identity-readonly {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.sculpture-identity-readonly-name {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.sculpture-identity-readonly-desc {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sculpture-inline-save-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(255, 209, 102, 0.14);
+  border: 1px solid rgba(255, 209, 102, 0.42);
+  color: #ffe8a3;
+}
+
+.sculpture-inline-save-prompt.is-saved {
+  background: rgba(0, 245, 212, 0.12);
+  border-color: rgba(0, 245, 212, 0.38);
+  color: #9debe0;
+}
+
+.sculpture-inline-save-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Large artwork (> 25 ft) clean 3D map stacked directly underneath the 3D model */
+.preview-stage-shell.has-large-art-3d-map {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.preview-stage-shell.has-large-art-3d-map .sculpture-viewer-wrap.is-fill-height {
+  flex: 1.35 1 0;
+  min-height: 200px;
+}
+
+.sculpture-large-art-3d-map-wrap {
+  flex: 0.9 0 185px;
+  min-height: 175px;
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(0, 245, 212, 0.3);
+  background: #080d19;
+  position: relative;
+}
+
+.sculpture-large-art-3d-map-wrap .mobile-iso-map-root {
+  width: 100%;
+  height: 100%;
+  min-height: 175px;
+}
+
+@media (max-width: 959px) {
+  .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell.has-large-art-3d-map {
+    height: auto;
+  }
+
+  .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell.has-large-art-3d-map .sculpture-viewer-wrap.is-fill-height {
+    height: 215px !important;
+    min-height: 195px;
+    flex: 0 0 auto;
+  }
+
+  .sculpture-large-art-3d-map-wrap {
+    flex: 0 0 150px;
+    min-height: 150px;
+    height: 150px;
+  }
+
+  .sculpture-large-art-3d-map-wrap .mobile-iso-map-root {
+    min-height: 150px;
+  }
+
+  .sculpture-identity-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Unified Modular Panel Styling */
+.sculpture-panel {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sculpture-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sculpture-panel-header.is-clickable,
+.sculpture-studio-header.is-clickable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.sculpture-panel-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 13.5px;
+  flex-wrap: wrap;
+}
+
+.sculpture-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Overview Panel + "More" Stats Foldout */
+.sculpture-overview-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.sculpture-overview-summary-text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.sculpture-overview-place {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sculpture-overview-dist {
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.sculpture-overview-more-stats {
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* IRL Chat Panel */
+.sculpture-irl-chat-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  background: rgba(0, 245, 212, 0.06);
+  border: 1px solid rgba(0, 245, 212, 0.22);
+}
+
+.sculpture-irl-chat-notice strong {
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Metadata Nested Proof of Location Subsection */
+.sculpture-metadata-subsection {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sculpture-metadata-subhead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+/* Separate Transfer Panel, Validation & Confirmation */
+.sculpture-transfer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sculpture-transfer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sculpture-transfer-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.sculpture-transfer-input-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.sculpture-transfer-input-row .input.is-valid-addr {
+  border-color: rgba(0, 245, 212, 0.72) !important;
+}
+
+.sculpture-transfer-input-row .input.is-invalid-addr {
+  border-color: rgba(255, 94, 126, 0.75) !important;
+}
+
+.sculpture-transfer-validation {
+  font-size: 11.5px;
+  line-height: 1.4;
+  padding: 5px 8px;
+  border-radius: 7px;
+}
+
+.sculpture-transfer-validation.is-valid {
+  background: rgba(0, 245, 212, 0.1);
+  border: 1px solid rgba(0, 245, 212, 0.3);
+  color: #9debe0;
+}
+
+.sculpture-transfer-validation.is-error {
+  background: rgba(255, 94, 126, 0.12);
+  border: 1px solid rgba(255, 94, 126, 0.35);
+  color: #ff9cb0;
+}
+
+.sculpture-transfer-validation.is-warning {
+  background: rgba(255, 209, 102, 0.12);
+  border: 1px solid rgba(255, 209, 102, 0.35);
+  color: #ffe399;
+}
+
+.sculpture-transfer-confirm-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 209, 102, 0.1);
+  border: 1px solid rgba(255, 209, 102, 0.45);
+}
+
+.sculpture-transfer-confirm-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ffe8a3;
+}
+
+.sculpture-transfer-confirm-details {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(7, 12, 24, 0.6);
+  word-break: break-all;
+}
+
+.sculpture-transfer-confirm-warn {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.sculpture-transfer-confirm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.sculpture-transfer-confirm-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sculpture-transfer-sent-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(0, 245, 212, 0.13);
+  border: 1px solid rgba(0, 245, 212, 0.5);
+}
+
+.sculpture-transfer-sent-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #9debe0;
+}
+
+.sculpture-transfer-sent-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text);
+}
+
 /* Respect the OS "reduce motion" setting. */
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -189,8 +189,8 @@ describe('3D Sculpture Face/Plane Dragging & 25% Ghost Zoom Framing', () => {
     // Camera auto-pan on move MUST be removed so the model moves instead of the scene moving around it
     assert.doesNotMatch(src, /controlsRef\.current\.target\.x\s*\+=\s*deltaX/);
     assert.doesNotMatch(src, /cameraRef\.current\.position\.x\s*\+=\s*deltaX/);
-    // HUD legend mentions Faces: Drag alongside Corners: Scale
-    assert.match(src, /Faces: Drag.*Corners: Scale/);
+    // HUD legend mentions Face Balls: Move and Tilt Up/Down alongside Corners: Scale
+    assert.match(src, /Face Balls: Move.*Tilt Up\/Down.*Corners: Scale/);
   });
 });
 
@@ -480,7 +480,11 @@ describe('SculptureModal Ghost Click -> 25% Viewport Zoom Integration (React + j
         assert.equal(studio.getAttribute('data-unit-system'), 'imperial');
       });
 
-      // All Modify, Scale & Move Artwork readouts + corner pills show feet (ft), NOT meters
+      // Modify starts collapsed; expand it to verify feet/meter sliders & readouts
+      assert.equal(view.queryByTestId('sculpture-move-dx-input'), null);
+      RTL.fireEvent.click(view.getByTestId('sculpture-studio-toggle'));
+
+      // All Modify readouts + corner pills show feet (ft), NOT meters
       assert.ok(view.getByTestId('sculpture-corner-transform-pill').textContent.includes('ft'));
       assert.ok(!view.getByTestId('sculpture-corner-transform-pill').textContent.includes('m ·'));
       assert.ok(view.getByTestId('sculpture-corner-offset-pill').textContent.includes('ft'));
