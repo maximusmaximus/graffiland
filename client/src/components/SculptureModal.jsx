@@ -39,7 +39,10 @@ import {
   copyToClipboard
 } from '../utils/clipboard.js';
 import { getLandChatLiveSummary } from '../utils/landChatHelpers.js';
-import { shouldShowModelView3dMap } from '../utils/sculpturePanelHelpers.js';
+import {
+  computeMobileStageCollapse,
+  shouldShowModelView3dMap
+} from '../utils/sculpturePanelHelpers.js';
 import { composeCenteredLogoOgPng } from '../utils/ogShareComposer.js';
 import { renderSculptureThumbnail } from '../utils/sculptureThumbnailRenderer.js';
 import { buildPropertyOwnerPrompt } from '../../../shared/landSignatureMessage.mjs';
@@ -237,6 +240,8 @@ export default function SculptureModal({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [deleteConfirmModalOpen, setDeleteConfirmModalOpen] = useState(false);
   const studioPanelRef = useRef(null);
+  const scrollBodyRef = useRef(null);
+  const [mobileScrollTop, setMobileScrollTop] = useState(0);
   const identityModelNameInputRef = useRef(null);
   const [parcelFrozen, setParcelFrozen] = useState(Boolean(initialSculpture?.parcelFrozen));
   const [landCustomName, setLandCustomName] = useState(initialSculpture?.parcelName || '');
@@ -1926,20 +1931,61 @@ export default function SculptureModal({
     sculptures: [sculpture, ...(mergedParcelSculptures || [])].filter(Boolean)
   });
 
+  const mobileStageCollapse =
+    isCompactViewport && !isPendingPreview
+      ? computeMobileStageCollapse(mobileScrollTop)
+      : { progress: 0, heightPx: 520, isShrunk: false };
+
+  const identityPanelNode = !isPendingPreview ? (
+    <InlineIdentityPanel
+      modelTitle={editTitle}
+      modelDesc={editDesc}
+      savedModelTitle={savedBaseline.title}
+      savedModelDesc={savedBaseline.description}
+      canEditModel={canModifySculpture}
+      onChangeModelTitle={updateEditTitle}
+      onChangeModelDesc={updateEditDesc}
+      onSaveModel={() =>
+        persistSculptureChanges({ silentToast: false, keepActiveSelection: false })
+      }
+      onDiscardModel={handleDiscardModelIdentity}
+      modelBusy={propBusy === 'save'}
+      hasLand={Boolean(sculpture.parcelId)}
+      landName={landCustomName}
+      landDisplayName={scLandDisplayName}
+      landDesc={landCurationNote}
+      savedLandName={savedLandBaseline.name}
+      savedLandDesc={savedLandBaseline.desc}
+      canEditLand={canModerateLand}
+      onChangeLandName={setLandCustomName}
+      onChangeLandDesc={setLandCurationNote}
+      onSaveLand={() => handleSaveLandCuration()}
+      onDiscardLand={handleDiscardLandIdentity}
+      landBusy={propBusy === 'land'}
+      inputRef={identityModelNameInputRef}
+    />
+  ) : null;
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className={`modal-card sculpture-modal-card ${
           isPendingPreview ? 'is-pending-preview' : 'is-studio-split'
-        }`.trim()}
+        } ${mobileStageCollapse.isShrunk ? 'is-mobile-stage-shrunk' : ''}`.trim()}
         data-testid="sculpture-modal"
         data-active-sculpture-id={sculpture.id || ''}
         data-has-unsaved={hasUnsavedChanges ? 'true' : 'false'}
+        data-mobile-stage-shrunk={mobileStageCollapse.isShrunk ? 'true' : 'false'}
         data-pending-preview={isPendingPreview ? 'true' : undefined}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Left Studio Stage (Desktop) / Pinned Top 3D Model Window (Mobile) */}
-        <div className="sculpture-modal-sticky-stage" data-testid="sculpture-sticky-stage">
+        {/* Left Studio Stage (Desktop) / Scroll-Shrinking Pinned Top 3D Window (Mobile) */}
+        <div
+          className={`sculpture-modal-sticky-stage ${
+            mobileStageCollapse.isShrunk ? 'is-mobile-shrunk' : ''
+          }`.trim()}
+          data-testid="sculpture-sticky-stage"
+        >
           <div className="modal-header sculpture-modal-header">
             <div className="sculpture-modal-title-group">
               <h2 className="modal-title">
@@ -2012,41 +2058,36 @@ export default function SculptureModal({
             </div>
           </div>
 
-          {/* Separate Top Inline Name & Desc Panel for Model and Land (independent of Modify) */}
-          {!isPendingPreview && (
-            <InlineIdentityPanel
-              modelTitle={editTitle}
-              modelDesc={editDesc}
-              savedModelTitle={savedBaseline.title}
-              savedModelDesc={savedBaseline.description}
-              canEditModel={canModifySculpture}
-              onChangeModelTitle={updateEditTitle}
-              onChangeModelDesc={updateEditDesc}
-              onSaveModel={() =>
-                persistSculptureChanges({ silentToast: false, keepActiveSelection: false })
-              }
-              onDiscardModel={handleDiscardModelIdentity}
-              modelBusy={propBusy === 'save'}
-              hasLand={Boolean(sculpture.parcelId)}
-              landName={landCustomName}
-              landDisplayName={scLandDisplayName}
-              landDesc={landCurationNote}
-              savedLandName={savedLandBaseline.name}
-              savedLandDesc={savedLandBaseline.desc}
-              canEditLand={canModerateLand}
-              onChangeLandName={setLandCustomName}
-              onChangeLandDesc={setLandCurationNote}
-              onSaveLand={() => handleSaveLandCuration()}
-              onDiscardLand={handleDiscardLandIdentity}
-              landBusy={propBusy === 'land'}
-              inputRef={identityModelNameInputRef}
-            />
-          )}
+          {/* On desktop keep InlineIdentityPanel in left column; on mobile it sits at top of the scroll drawer so the 3D stage stays roomy & shrinks smoothly on scroll */}
+          {!isCompactViewport && identityPanelNode}
 
           <div
-            className={`preview-stage-shell ${showModelView3dMap ? 'has-large-art-3d-map' : ''}`.trim()}
+            className={`preview-stage-shell ${showModelView3dMap ? 'has-large-art-3d-map' : ''} ${
+              mobileStageCollapse.isShrunk ? 'is-mobile-shrunk' : ''
+            }`.trim()}
             data-large-art-3d-map={showModelView3dMap ? 'on' : 'off'}
+            data-mobile-stage-height={isCompactViewport && !isPendingPreview ? String(mobileStageCollapse.heightPx) : undefined}
+            style={
+              isCompactViewport && !isPendingPreview
+                ? { height: `${mobileStageCollapse.heightPx}px` }
+                : undefined
+            }
           >
+            {isCompactViewport && !isPendingPreview && mobileStageCollapse.isShrunk && (
+              <button
+                type="button"
+                className="btn btn-xs sculpture-mobile-expand-stage-btn"
+                data-testid="sculpture-mobile-expand-stage-btn"
+                onClick={() => {
+                  setMobileScrollTop(0);
+                  if (scrollBodyRef.current) {
+                    scrollBodyRef.current.scrollTop = 0;
+                  }
+                }}
+              >
+                ⤢ Expand 3D
+              </button>
+            )}
             <SculptureViewer3D
               sculpture={sculpture}
               voxels={sculpture.voxels || []}
@@ -2056,7 +2097,7 @@ export default function SculptureModal({
                     ? 268
                     : 360
                   : isCompactViewport
-                  ? 250
+                  ? mobileStageCollapse.heightPx
                   : 520
               }
               fillHeight={!isPendingPreview}
@@ -2348,13 +2389,19 @@ export default function SculptureModal({
           </div>
         </div>
 
-        {/* Scrollable Modifiers & Details Body — Slides behind the pinned 3D model window */}
+        {/* Scrollable Modifiers & Details Body — Slides cleanly under the shrinking 3D window on mobile */}
         <div
+          ref={scrollBodyRef}
           className={`sculpture-modal-scroll-body ${
             isPendingPreview ? 'is-pending-preview-body' : ''
           }`.trim()}
           data-testid="sculpture-scroll-body"
+          onScroll={(e) => {
+            if (!isCompactViewport || isPendingPreview) return;
+            setMobileScrollTop(e.currentTarget.scrollTop || 0);
+          }}
         >
+        {isCompactViewport && identityPanelNode}
         {isPendingPreview ? (
           <div
             className="preview-approval-modal-card"

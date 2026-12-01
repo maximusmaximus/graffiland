@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useArSettings } from '../utils/arSettings.js';
+import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { isWebXrArSupported } from '../utils/webxrArSession.js';
 import XeroIcon from './XeroIcon.jsx';
@@ -95,6 +96,20 @@ export default function ArTrackingSettings({
     );
   };
 
+  const handleToggleHaptics = () => {
+    const nextVal = !settings.hapticsEnabled;
+    updateSettings({ hapticsEnabled: nextVal });
+    if (nextVal) {
+      triggerHaptic('tap', { force: true });
+    }
+    flashSaved(
+      nextVal ? 'Haptics ON' : 'Haptics OFF',
+      nextVal
+        ? 'Haptic feedback enabled for undo, redo, and drawing actions.'
+        : 'Haptic feedback turned OFF.'
+    );
+  };
+
   const supportLabel = webxrActive
     ? '6-DoF ARCore Active'
     : detectedSupport
@@ -107,6 +122,7 @@ export default function ArTrackingSettings({
       data-testid="ar-tracking-settings"
       data-webxr-enabled={settings.useWebXr6Dof ? 'true' : 'false'}
       data-webxr-prompt={settings.autoPreCalibrationPrompt ? 'true' : 'false'}
+      data-haptics-enabled={settings.hapticsEnabled ? 'true' : 'false'}
       data-webxr-supported={detectedSupport ? 'true' : 'false'}
     >
       <div className="unit-setting-head">
@@ -177,6 +193,28 @@ export default function ArTrackingSettings({
             onClick={handleTogglePreCalPrompt}
           >
             {settings.useWebXr6Dof && settings.autoPreCalibrationPrompt ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        <div className="ar-settings-toggle-row">
+          <div className="ar-settings-toggle-copy">
+            <strong>Haptic Feedback</strong>
+            <span>
+              Tactile vibration response when undoing, redoing, or locking strokes in AR.
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.hapticsEnabled}
+            aria-label="Toggle Haptic Feedback"
+            data-testid="setting-toggle-haptics"
+            className={`btn btn-xs ar-setting-switch-btn ${
+              settings.hapticsEnabled ? 'btn-primary is-on' : ''
+            }`}
+            onClick={handleToggleHaptics}
+          >
+            {settings.hapticsEnabled ? 'ON' : 'OFF'}
           </button>
         </div>
       </div>

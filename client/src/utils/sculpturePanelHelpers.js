@@ -28,3 +28,34 @@ export function formatIrlChatMessageCount(count) {
   if (n === 1) return '1 message on this land';
   return `${n} messages on this land`;
 }
+
+export const MOBILE_STAGE_FULL_HEIGHT_PX = 232;
+export const MOBILE_STAGE_SHRUNK_HEIGHT_PX = 104;
+export const MOBILE_STAGE_COLLAPSE_SCROLL_PX = 110;
+
+/**
+ * Computes mobile 3D stage height & compact state as the user scrolls up through land/model
+ * details & edit panels so they get spacious room to review and edit while keeping a neat
+ * live 3D mini-preview visible above.
+ *
+ * @param {number} scrollTop
+ * @param {{ fullHeight?: number, shrunkHeight?: number, collapseDistance?: number }} [options]
+ */
+export function computeMobileStageCollapse(
+  scrollTop = 0,
+  {
+    fullHeight = MOBILE_STAGE_FULL_HEIGHT_PX,
+    shrunkHeight = MOBILE_STAGE_SHRUNK_HEIGHT_PX,
+    collapseDistance = MOBILE_STAGE_COLLAPSE_SCROLL_PX
+  } = {}
+) {
+  const st = Math.max(0, Number(scrollTop) || 0);
+  const dist = Math.max(1, Number(collapseDistance) || MOBILE_STAGE_COLLAPSE_SCROLL_PX);
+  const progress = Math.max(0, Math.min(1, st / dist));
+  const heightPx = Math.round(fullHeight - (fullHeight - shrunkHeight) * progress);
+  return {
+    progress: Number(progress.toFixed(3)),
+    heightPx,
+    isShrunk: progress >= 0.25
+  };
+}

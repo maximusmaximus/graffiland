@@ -173,6 +173,7 @@ export default function PlotVisitView({
   const [selectedTarget, setSelectedTarget] = useState('land'); // 'land' | 'artwork'
   const [selectedSculptureId, setSelectedSculptureId] = useState('');
   const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [detailsScrolled, setDetailsScrolled] = useState(false);
   const [focusParcelTick, setFocusParcelTick] = useState(0);
   const [focusSculptureTick, setFocusSculptureTick] = useState(0);
   const lastActiveParcelIdRef = useRef(parcel?.parcelId || '');
@@ -1848,8 +1849,11 @@ export default function PlotVisitView({
           <div
             className={`mobile-parcel-map-frame plot-visit-stage ${
               isMapFull ? 'is-fullscreen' : ''
-            } ${!detailsExpanded ? 'is-expanded-view' : ''}`}
+            } ${!detailsExpanded ? 'is-expanded-view' : ''} ${
+              !isDesktop && detailsExpanded && detailsScrolled ? 'is-details-scrolled' : ''
+            }`.trim()}
             data-map-mode={mapDimensionMode}
+            data-stage-shrunk={!isDesktop && detailsExpanded && detailsScrolled ? 'true' : 'false'}
           >
             {mapDimensionMode === '3d' ? (
               <MobileIsometricMap
@@ -2515,14 +2519,26 @@ export default function PlotVisitView({
                   className="btn btn-xs plot-details-toggle-btn"
                   data-testid="plot-details-toggle"
                   aria-expanded={detailsExpanded}
-                  onClick={() => setDetailsExpanded((v) => !v)}
+                  onClick={() => {
+                    setDetailsExpanded((v) => {
+                      const next = !v;
+                      if (!next) setDetailsScrolled(false);
+                      return next;
+                    });
+                  }}
                 >
                   {detailsExpanded ? '▾ Hide Details' : '▴ Show Details'}
                 </button>
               </div>
 
               {detailsExpanded && (
-                <div className="mobile-parcel-body plot-visit-body">
+                <div
+                  className="mobile-parcel-body plot-visit-body"
+                  onScroll={(e) => {
+                    if (isDesktop) return;
+                    setDetailsScrolled((e.currentTarget.scrollTop || 0) > 18);
+                  }}
+                >
                   {selectedTarget === 'artwork' && selectedArtwork?.isPendingPreview ? (
                     /* ================= PENDING PREVIEW SCULPTURE APPROVAL ================= */
                     (() => {

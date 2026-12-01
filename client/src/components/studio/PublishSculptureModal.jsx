@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
 import {
   buildSculptureShareUrl,
   buildShareToXUrl,
   copyToClipboard
 } from '../../utils/clipboard.js';
+import { hasWebGLSupport } from '../../utils/loadMapLibre.js';
 import { isWebAuthnSupported } from '../../utils/passkeyClient.js';
 import { useSafeBackdropClose } from '../../utils/modalBackdropGuard.js';
 import { useVisualViewportLayout } from '../../hooks/useVisualViewportLayout.js';
@@ -14,6 +15,15 @@ import EthAddressBadge from '../EthAddressBadge.jsx';
 import InfoTip from '../InfoTip.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
 import XeroIcon from '../XeroIcon.jsx';
+
+const LazySculptureViewer3D = React.lazy(() => import('../SculptureViewer3D.jsx'));
+
+const PUBLISH_PREVIEW_ANGLES = [
+  { id: 'front', label: 'Front', yaw: 0, pitch: 0 },
+  { id: 'side', label: 'Side', yaw: 90, pitch: 0 },
+  { id: 'back', label: 'Back', yaw: 180, pitch: 0 },
+  { id: 'top', label: 'Top', yaw: 35, pitch: 44 }
+];
 
 export default function PublishSculptureModal({
   config,
@@ -75,6 +85,11 @@ export default function PublishSculptureModal({
   const targetLandFrozen = Boolean(activeTargetLand?.isFrozen);
   const backdropCloseProps = useSafeBackdropClose(onClose);
   const [shareLinkCopied, setShareLinkCopied] = useState(false);
+  const [webglReady] = useState(() => hasWebGLSupport());
+  const [previewYaw, setPreviewYaw] = useState(0);
+  const [previewPitch, setPreviewPitch] = useState(0);
+  const [thumbInteracted, setThumbInteracted] = useState(false);
+  const thumbDragRef = useRef(null);
   const viewport = useVisualViewportLayout(true);
   const modalCardRef = useRef(null);
   const titleInputRef = useRef(null);
@@ -167,43 +182,192 @@ export default function PublishSculptureModal({
   const isolatedPreviewUrl = mintReceipt
     ? mintReceipt.sculpture?.previewDataUrl || artPreviewUrl || ''
     : artPreviewUrl || placedCatalogItem?.previewImageUrl || '';
-  const isoCubes = useMemo(() => {
-    if (isolatedPreviewUrl) return [];
-    const sourceVoxels =
+  const previewSourceVoxels = useMemo(
+    () =>
       Array.isArray(mintReceipt?.sculpture?.voxels) && mintReceipt.sculpture.voxels.length > 0
         ? mintReceipt.sculpture.voxels
-        : safeVoxels;
-    if (sourceVoxels.length === 0) return [];
-    return projectVoxelsToIsoCubes(sourceVoxels, { width: 280, height: 170, maxCubes: 220 });
-  }, [isolatedPreviewUrl, mintReceipt, safeVoxels]);
-  const showIsolatedPreview = Boolean(
-    isolatedPreviewUrl || isoCubes.length > 0 || placedCatalogItem
+        : safeVoxels,
+    [mintReceipt, safeVoxels]
   );
-  const isolatedPreviewKind = isolatedPreviewUrl
-    ? 'snapshot'
-    : isoCubes.length > 0
+  const useInteractive3dPreview = Boolean(
+    webglReady && !mintReceipt && (previewSourceVoxels.length > 0 || placedCatalogItem)
+  );
+  const previewSculptureObj = useMemo(() => {
+    if (!useInteractive3dPreview) return null;
+    if (placedCatalogItem && previewSourceVoxels.length === 0) {
+      return {
+        id: `draft-publish-${placedCatalogItem.id || 'model'}`,
+        title: placedCatalogItem.title || title.trim() || 'Your Placed 3D Model',
+        modelType: 'custom-3d',
+        voxels: [],
+        customModel: {
+          format: placedCatalogItem.modelFormat || 'glb',
+          downloadUrl: placedCatalogItem.modelUrl || placedCatalogItem.downloadUrl || '',
+          scale: Number(placedCatalogItem.scale || 1)
+        }
+      };
+    }
+    return {
+      id: 'draft-publish-voxels',
+      title: title.trim() || 'Your New Art',
+      modelType: 'voxels',
+      voxelCount: previewSourceVoxels.length,
+      voxels: previewSourceVoxels
+    };
+  }, [placedCatalogItem, previewSourceVoxels, title, useInteractive3dPreview]);
+  const previewLiveTransform = useMemo(
+    () => ({
+      dx: 0,
+      dy: 0,
+      dz: 0,
+      yaw: previewYaw,
+      pitch: previewPitch,
+      roll: 0,
+      scale: 1
+    }),
+    [previewPitch, previewYaw]
+  );
+  const isoCubes = useMemo(() => {
+    if (previewSourceVoxels.length === 0) return [];
+    if (isolatedPreviewUrl && !thumbInteracted && !useInteractive3dPreview) return [];
+    return projectVoxelsToIsoCubes(previewSourceVoxels, {
+      width: 280,
+      height: 170,
+      maxCubes: 260,
+      yawDeg: previewYaw,
+      pitchDeg: previewPitch
+    });
+  }, [isolatedPreviewUrl, previewPitch, previewSourceVoxels, previewYaw, thumbInteracted, useInteractive3dPreview]);
+  const showIsolatedPreview = Boolean(
+    useInteractive3dPreview || isolatedPreviewUrl || isoCubes.length > 0 || placedCatalogItem
+  );
+  const showInteractiveSvg = Boolean(
+    !useInteractive3dPreview &&
+      isoCubes.length > 0 &&
+      (!isolatedPreviewUrl || thumbInteracted)
+  );
+  const isolatedPreviewKind = useInteractive3dPreview
+    ? 'interactive-3d'
+    : showInteractiveSvg
     ? 'voxel-iso'
+    : isolatedPreviewUrl
+    ? 'snapshot'
     : 'model-card';
   const isolatedPreviewTitle = placedCatalogItem
     ? placedCatalogItem.title || 'Your Placed 3D Model'
     : mintReceipt?.sculpture?.title || title.trim() || 'Your New Art';
+  const canThumbRotatePreview = Boolean(
+    !mintReceipt && (previewSourceVoxels.length > 0 || placedCatalogItem)
+  );
+
+  const handleThumbPointerDown = (e) => {
+    if (!canThumbRotatePreview || useInteractive3dPreview) return;
+    if (e.target?.closest?.('button')) return;
+    thumbDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startYaw: previewYaw,
+      startPitch: previewPitch
+    };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+  };
+
+  const handleThumbPointerMove = (e) => {
+    const drag = thumbDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+      setThumbInteracted(true);
+    }
+    setPreviewYaw(Math.round(drag.startYaw + dx * 0.75));
+    setPreviewPitch(Math.max(-55, Math.min(65, Math.round(drag.startPitch + dy * 0.45))));
+  };
+
+  const handleThumbPointerUp = (e) => {
+    if (!thumbDragRef.current || thumbDragRef.current.pointerId !== e.pointerId) return;
+    thumbDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSelectPreviewAngle = (preset) => {
+    setThumbInteracted(true);
+    setPreviewYaw(preset.yaw);
+    setPreviewPitch(preset.pitch);
+  };
+
+  const handleCardFocusCapture = (e) => {
+    const tag = String(e.target?.tagName || '').toLowerCase();
+    if (tag !== 'input' && tag !== 'textarea') return;
+    if (typeof window === 'undefined') return;
+    window.setTimeout(() => {
+      try {
+        if (typeof e.target?.scrollIntoView === 'function') {
+          e.target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      } catch {
+        // ignore in jsdom
+      }
+    }, 180);
+  };
 
   const isolatedArtPreviewBlock = showIsolatedPreview ? (
     <div
-      className="publish-art-preview-card"
+      className={`publish-art-preview-card ${canThumbRotatePreview ? 'is-thumb-rotatable' : ''}`.trim()}
       data-testid="publish-isolated-art-preview"
       data-isolated-only="true"
       data-preview-kind={isolatedPreviewKind}
+      data-thumb-interactive={canThumbRotatePreview ? 'true' : 'false'}
+      data-preview-yaw={String(previewYaw)}
+      data-preview-pitch={String(previewPitch)}
     >
-      <div className="publish-art-preview-stage">
-        {isolatedPreviewUrl ? (
-          <img
-            src={isolatedPreviewUrl}
-            alt={`Isolated preview of ${isolatedPreviewTitle}`}
-            className="publish-art-preview-img"
-            data-testid="publish-art-preview-img"
-          />
-        ) : isoCubes.length > 0 ? (
+      <div
+        className="publish-art-preview-stage"
+        onPointerDown={handleThumbPointerDown}
+        onPointerMove={handleThumbPointerMove}
+        onPointerUp={handleThumbPointerUp}
+        onPointerCancel={handleThumbPointerUp}
+      >
+        {useInteractive3dPreview && previewSculptureObj ? (
+          <div className="publish-art-preview-3d-wrap" data-testid="publish-art-preview-3d">
+            <Suspense
+              fallback={
+                isolatedPreviewUrl ? (
+                  <img
+                    src={isolatedPreviewUrl}
+                    alt={`Isolated preview of ${isolatedPreviewTitle}`}
+                    className="publish-art-preview-img"
+                    data-testid="publish-art-preview-img"
+                  />
+                ) : (
+                  <div className="publish-art-preview-loading mono">Loading 3D preview…</div>
+                )
+              }
+            >
+              <LazySculptureViewer3D
+                sculpture={previewSculptureObj}
+                voxels={previewSourceVoxels}
+                height={viewport.keyboardOpen ? 116 : 204}
+                autoRotate={false}
+                isometricFocus={true}
+                cameraFocus="model"
+                showLandBounds={false}
+                showEditGizmo={false}
+                minimalMobileHud={true}
+                liveTransform={previewLiveTransform}
+              />
+            </Suspense>
+          </div>
+        ) : showInteractiveSvg ? (
           <svg
             className="publish-art-preview-svg"
             data-testid="publish-art-preview-voxel-svg"
@@ -219,6 +383,13 @@ export default function PublishSculptureModal({
               </g>
             ))}
           </svg>
+        ) : isolatedPreviewUrl ? (
+          <img
+            src={isolatedPreviewUrl}
+            alt={`Isolated preview of ${isolatedPreviewTitle}`}
+            className="publish-art-preview-img"
+            data-testid="publish-art-preview-img"
+          />
         ) : (
           <div
             className="publish-art-preview-model-fallback"
@@ -236,27 +407,59 @@ export default function PublishSculptureModal({
           <XeroIcon emoji={placedCatalogItem ? '🧊' : '🎨'} size={12} />
           <span>{placedCatalogItem ? 'Your Placed 3D Model' : 'Your New Art'}</span>
         </span>
-        <span className="publish-art-preview-tag mono">Only your piece</span>
+        <span className="publish-art-preview-tag mono">
+          {canThumbRotatePreview ? '👆 Spin 360°' : 'Only your piece'}
+        </span>
       </div>
+      {canThumbRotatePreview && !viewport.keyboardOpen && (
+        <div
+          className="publish-art-preview-angles"
+          data-testid="publish-preview-angle-bar"
+          role="group"
+          aria-label="Inspect art angles before publishing"
+        >
+          {PUBLISH_PREVIEW_ANGLES.map((preset) => {
+            const active = previewYaw === preset.yaw && previewPitch === preset.pitch;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className={`publish-preview-angle-chip ${active ? 'is-active' : ''}`}
+                data-testid={`publish-preview-angle-${preset.id}`}
+                onClick={() => handleSelectPreviewAngle(preset)}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   ) : null;
 
   return (
-    <div
-      className={`modal-backdrop publish-modal-backdrop ${
-        viewport.keyboardOpen ? 'is-keyboard-open' : ''
-      } ${viewport.compact ? 'is-compact-viewport' : ''}`.trim()}
-      data-testid="publish-sculpture-modal"
-      data-publish-isolated="true"
-      data-keyboard-open={viewport.keyboardOpen ? 'true' : 'false'}
-      style={backdropStyle}
-      {...backdropCloseProps}
-    >
+    <>
       <div
-        ref={modalCardRef}
-        className="modal-card publish-modal-card"
-        onClick={(e) => e.stopPropagation()}
+        className="publish-modal-opaque-shield"
+        data-testid="publish-opaque-shield"
+        aria-hidden="true"
+      />
+      <div
+        className={`modal-backdrop publish-modal-backdrop ${
+          viewport.keyboardOpen ? 'is-keyboard-open' : ''
+        } ${viewport.compact ? 'is-compact-viewport' : ''}`.trim()}
+        data-testid="publish-sculpture-modal"
+        data-publish-isolated="true"
+        data-keyboard-open={viewport.keyboardOpen ? 'true' : 'false'}
+        style={backdropStyle}
+        {...backdropCloseProps}
       >
+        <div
+          ref={modalCardRef}
+          className="modal-card publish-modal-card"
+          onClick={(e) => e.stopPropagation()}
+          onFocusCapture={handleCardFocusCapture}
+        >
         <div className="modal-header publish-modal-header">
           <div className="publish-modal-title-group">
             <button
@@ -887,5 +1090,6 @@ export default function PublishSculptureModal({
         )}
       </div>
     </div>
+    </>
   );
 }

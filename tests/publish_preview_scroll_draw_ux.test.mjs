@@ -1,0 +1,363 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import esbuild from 'esbuild';
+import { JSDOM } from 'jsdom';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+describe('Publish Thumb-Through Preview, :tm: + OBEY Emojis, Save Camera Fix, Mobile Scroll-Shrink, Tilt Brake, 2-Finger Side Peek & Haptic Edge Undo/Redo', () => {
+  let dom;
+  let React;
+  let RTL;
+  let cleanup;
+  let outTmpDir;
+
+  async function loadJsxModule(relPath) {
+    const absIn = path.join(ROOT, relPath);
+    const safeName = relPath.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const absOut = path.join(outTmpDir, `${safeName}.mjs`);
+    await esbuild.build({
+      entryPoints: [absIn],
+      bundle: true,
+      format: 'esm',
+      platform: 'node',
+      packages: 'external',
+      loader: { '.svg': 'dataurl' },
+      define: { 'import.meta.env': '{}' },
+      plugins: [
+        {
+          name: 'stub-css-for-jsdom',
+          setup(build) {
+            build.onResolve({ filter: /\.css$/ }, () => ({ path: 'stub.css', namespace: 'stub-css' }));
+            build.onResolve({ filter: /\?url$/ }, () => ({ path: 'stub-url', namespace: 'stub-url' }));
+            build.onLoad({ filter: /.*/, namespace: 'stub-css' }, () => ({ contents: '', loader: 'js' }));
+            build.onLoad({ filter: /.*/, namespace: 'stub-url' }, () => ({
+              contents: 'export default "";',
+              loader: 'js'
+            }));
+          }
+        }
+      ],
+      outfile: absOut
+    });
+    return import(`${pathToFileURL(absOut).href}?v=${Date.now()}`);
+  }
+
+  before(async () => {
+    outTmpDir = fs.mkdtempSync(path.join(ROOT, 'node_modules', '.cache-publish-draw-ux-'));
+    dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+      url: 'https://spray.land/'
+    });
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    globalThis.HTMLElement = dom.window.HTMLElement;
+    globalThis.Element = dom.window.Element;
+    globalThis.Node = dom.window.Node;
+    globalThis.localStorage = dom.window.localStorage;
+    globalThis.CustomEvent = dom.window.CustomEvent;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: dom.window.navigator,
+      configurable: true
+    });
+
+    React = (await import('react')).default;
+    RTL = await import('@testing-library/react');
+    cleanup = RTL.cleanup;
+  });
+
+  after(() => {
+    cleanup?.();
+    dom?.window?.close();
+    if (outTmpDir) fs.rmSync(outTmpDir, { recursive: true, force: true });
+  });
+
+  test('1. :tm: converts to ™️ and OBEY / legal / common shortcodes resolve & autocomplete cleanly', async () => {
+    const {
+      replaceCompletedEmojiShortcodes,
+      resolveExactEmojiShortcode,
+      searchEmojiShortcodes
+    } = await loadJsxModule('client/src/utils/emojiShortcodes.js');
+
+    const tmReplaced = replaceCompletedEmojiShortcodes('BURGERY Brew :tm:');
+    assert.ok(tmReplaced, 'Expected :tm: to auto-replace');
+    assert.equal(tmReplaced.value, 'BURGERY Brew ™️');
+
+    const tmSearch = searchEmojiShortcodes('tm', 5);
+    assert.ok(tmSearch.length >= 1 && tmSearch[0].emoji === '™️', 'Expected ™️ as top hit for :tm');
+
+    assert.equal(resolveExactEmojiShortcode('trademark'), '™️');
+    assert.equal(resolveExactEmojiShortcode('copyright'), '©️');
+    assert.equal(resolveExactEmojiShortcode('registered'), '®️');
+    assert.equal(resolveExactEmojiShortcode('obey'), '👁️');
+    assert.equal(resolveExactEmojiShortcode('fist'), '✊');
+    assert.equal(resolveExactEmojiShortcode('megaphone'), '📣');
+    assert.equal(resolveExactEmojiShortcode('salute'), '🫡');
+    assert.equal(resolveExactEmojiShortcode('burger'), '🍔');
+    assert.equal(resolveExactEmojiShortcode('beer'), '🍺');
+    assert.equal(resolveExactEmojiShortcode('skull'), '💀');
+  });
+
+  test('2. PublishSculptureModal supports thumb-through angle inspection and solid opaque camera shield', async () => {
+    const { default: PublishSculptureModal } = await loadJsxModule(
+      'client/src/components/studio/PublishSculptureModal.jsx'
+    );
+
+    const view = RTL.render(
+      React.createElement(PublishSculptureModal, {
+        config: { policy: { maxVoxels: 5000 } },
+        user: { id: 'u1', walletAddress: '0x1111111111111111111111111111111111111111' },
+        voxels: [
+          { x: 0, y: 0, z: 0, color: '#00f5d4', material: 'matte', scale: 1 },
+          { x: 0.05, y: 0.05, z: 0.05, color: '#ff3e7f', material: 'neon', scale: 1 },
+          { x: 0.1, y: 0, z: 0.05, color: '#ffd166', material: 'matte', scale: 1 }
+        ],
+        artPreviewUrl: 'data:image/png;base64,DRAFT_SNAP',
+        title: 'BURGERY Brew ™️',
+        setTitle: () => {},
+        description: '',
+        setDescription: () => {},
+        cluePrompt: '',
+        setCluePrompt: () => {},
+        clueAnswer: '',
+        setClueAnswer: () => {},
+        termsAccepted: true,
+        setTermsAccepted: () => {},
+        publishing: false,
+        publishError: '',
+        setPublishError: () => {},
+        mintReceipt: null,
+        mcpPairingsState: { mcpActive: false },
+        agentPublishPrompt: '',
+        draftsBusy: false,
+        draftStatusText: '',
+        onSubmitPublish: (e) => e.preventDefault(),
+        onCopyAgentPublishPrompt: () => {},
+        onManualSaveDraft: () => {},
+        onClose: () => {}
+      })
+    );
+
+    // Solid full-viewport opaque shield sits behind Publish modal so camera NEVER bleeds through
+    assert.ok(view.getByTestId('publish-opaque-shield'));
+    const preview = view.getByTestId('publish-isolated-art-preview');
+    assert.equal(preview.getAttribute('data-thumb-interactive'), 'true');
+
+    // Clicking angle pills lets user thumb through Side / Back / Top angles to confirm art
+    assert.ok(view.getByTestId('publish-preview-angle-bar'));
+    RTL.fireEvent.click(view.getByTestId('publish-preview-angle-side'));
+    assert.equal(preview.getAttribute('data-preview-yaw'), '90');
+    assert.ok(view.getByTestId('publish-art-preview-voxel-svg'));
+
+    RTL.fireEvent.click(view.getByTestId('publish-preview-angle-top'));
+    assert.equal(preview.getAttribute('data-preview-pitch'), '44');
+
+    // Verify MobileStudio hides camera & pauses AR render when brush.mode === 'publish'
+    const studioSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/MobileStudio.jsx'),
+      'utf8'
+    );
+    assert.match(studioSrc, /cameraHidden=\{Boolean\(catalogSearchOpen \|\| drafts\.agentOpen \|\| brush\.mode === 'publish'\)\}/);
+    const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
+    assert.match(css, /html\.publish-modal-open \.camera-feed,\s*html\.publish-modal-open \.webgl-overlay/);
+
+    view.unmount();
+  });
+
+  test('3. Mobile SculptureModal & PlotVisitView shrink 3D stage smoothly on scroll up for easy land/model review & editing', async () => {
+    const { computeMobileStageCollapse } = await loadJsxModule(
+      'client/src/utils/sculpturePanelHelpers.js'
+    );
+    const full = computeMobileStageCollapse(0);
+    assert.equal(full.isShrunk, false);
+    assert.equal(full.heightPx, 232);
+
+    const mid = computeMobileStageCollapse(55);
+    assert.equal(mid.isShrunk, true);
+    assert.ok(mid.heightPx < full.heightPx && mid.heightPx > 104);
+
+    const min = computeMobileStageCollapse(160);
+    assert.equal(min.isShrunk, true);
+    assert.equal(min.heightPx, 104);
+
+    const prevW = globalThis.window.innerWidth;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
+    Object.defineProperty(globalThis.window, 'innerWidth', { value: 390, configurable: true });
+    try {
+      const { default: SculptureModal } = await loadJsxModule(
+        'client/src/components/SculptureModal.jsx'
+      );
+      const sc = {
+        id: 'sc-mob-scroll-1',
+        title: 'BURGERY Brew 🍔',
+        description: 'Mobile scroll review test',
+        parcelId: 'GLAND-MOB01',
+        parcelName: 'BURGERY Brew Land',
+        lat: 37.7749,
+        lng: -122.4194,
+        voxelCount: 12,
+        voxels: [{ x: 0, y: 0, z: 0, color: '#00f5d4', scale: 1 }]
+      };
+      const view = RTL.render(
+        React.createElement(SculptureModal, {
+          sculpture: sc,
+          user: { id: 'owner-1' },
+          onClose: () => {}
+        })
+      );
+      const modal = view.getByTestId('sculpture-modal');
+      assert.equal(modal.getAttribute('data-mobile-stage-shrunk'), 'false');
+      assert.equal(view.queryByTestId('sculpture-mobile-expand-stage-btn'), null);
+
+      const scrollBody = view.getByTestId('sculpture-scroll-body');
+      Object.defineProperty(scrollBody, 'scrollTop', { value: 120, writable: true, configurable: true });
+      RTL.fireEvent.scroll(scrollBody);
+
+      assert.equal(modal.getAttribute('data-mobile-stage-shrunk'), 'true');
+      const expandBtn = view.getByTestId('sculpture-mobile-expand-stage-btn');
+      RTL.fireEvent.click(expandBtn);
+      assert.equal(modal.getAttribute('data-mobile-stage-shrunk'), 'false');
+      view.unmount();
+    } finally {
+      Object.defineProperty(globalThis.window, 'innerWidth', { value: prevW, configurable: true });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  test('4. Fast upward phone tilt dramatically slows radial away-from-camera stroke extension', async () => {
+    const { advanceFluidSprayPoint } = await loadJsxModule('shared/voxelStroke.mjs');
+
+    const cam = { x: 0, y: 1.5, z: 0 };
+    const prev = { x: 0, y: 1.5, z: -2.0 };
+    // User tilts phone upward fast so raw target jumps 6 meters away into the distance (-8m Z, +3.5m Y)
+    const farRaw = { x: 0, y: 3.5, z: -8.0 };
+
+    const damped = advanceFluidSprayPoint(prev, farRaw, {
+      dtMs: 16.67,
+      cellStep: 0.05,
+      cameraPosition: cam,
+      prevPitchRad: 0.05,
+      curPitchRad: 0.25 // ~11.5 deg upward flick in one frame
+    });
+    const undamped = advanceFluidSprayPoint(prev, farRaw, {
+      dtMs: 16.67,
+      cellStep: 0.05
+    });
+
+    const prevDist = Math.hypot(prev.x - cam.x, prev.y - cam.y, prev.z - cam.z);
+    const dampedDist = Math.hypot(damped.x - cam.x, damped.y - cam.y, damped.z - cam.z);
+    const undampedDist = Math.hypot(undamped.x - cam.x, undamped.y - cam.y, undamped.z - cam.z);
+
+    const dampedStepAway = dampedDist - prevDist;
+    const undampedStepAway = undampedDist - prevDist;
+    assert.ok(
+      dampedStepAway < undampedStepAway * 0.15,
+      `Expected rapid upward tilt to dramatically throttle away extension (damped=${dampedStepAway.toFixed(4)}m vs undamped=${undampedStepAway.toFixed(4)}m)`
+    );
+    assert.ok(dampedStepAway < 0.08, `Expected tiny controlled away step, got ${dampedStepAway}`);
+  });
+
+  test('5. Two-finger side-view peek rotates cleanly around centroid, dims camera, and snaps back to zero on release', async () => {
+    const {
+      computeSidePeekYawRad,
+      computeSidePeekTransformAroundPivot,
+      stepSidePeekSnapBack
+    } = await loadJsxModule('client/src/utils/drawSideViewPeek.js');
+
+    const yawRight = computeSidePeekYawRad(180, 390);
+    const yawLeft = computeSidePeekYawRad(-180, 390);
+    assert.ok(yawRight > 1.2 && yawRight <= Math.PI);
+    assert.ok(yawLeft < -1.2 && yawLeft >= -Math.PI);
+
+    // Centroid pivot stays fixed in world space under any yaw
+    const pivot = { x: 1.2, y: 0.4, z: -2.0 };
+    const tr = computeSidePeekTransformAroundPivot(pivot, Math.PI / 2);
+    const cosY = Math.cos(tr.rotY);
+    const sinY = Math.sin(tr.rotY);
+    const worldPivotX = tr.posX + (pivot.x * cosY + pivot.z * sinY);
+    const worldPivotZ = tr.posZ + (-pivot.x * sinY + pivot.z * cosY);
+    assert.ok(Math.abs(worldPivotX - pivot.x) < 1e-6);
+    assert.ok(Math.abs(worldPivotZ - pivot.z) < 1e-6);
+
+    // Snap-back decays swiftly to exact 0 within ~250ms
+    let curYaw = Math.PI / 2;
+    let settled = false;
+    for (let i = 0; i < 20; i += 1) {
+      const step = stepSidePeekSnapBack(curYaw, 16.67);
+      curYaw = step.yawRad;
+      settled = step.settled;
+      if (settled) break;
+    }
+    assert.equal(settled, true);
+    assert.equal(curYaw, 0);
+
+    // ARViewportCanvas dims camera & displays side-view badge while sidePeekActive=true
+    const viewportSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/studio/ARViewportCanvas.jsx'),
+      'utf8'
+    );
+    assert.match(viewportSrc, /draw-side-peek-camera-dim/);
+    assert.match(viewportSrc, /draw-side-peek-badge/);
+  });
+
+  test('6. Haptics setting in Settings toggles tactile response & edge transparent Undo/Redo buttons appear conditionally', async () => {
+    const { loadArSettings, resetArSettings, saveArSettings } = await loadJsxModule(
+      'client/src/utils/arSettings.js'
+    );
+    const { triggerHaptic } = await loadJsxModule('client/src/utils/haptics.js');
+    const { default: ArTrackingSettings } = await loadJsxModule(
+      'client/src/components/ArTrackingSettings.jsx'
+    );
+
+    const vibrated = [];
+    Object.defineProperty(globalThis.navigator, 'vibrate', {
+      value: (pattern) => {
+        vibrated.push(pattern);
+        return true;
+      },
+      configurable: true
+    });
+
+    resetArSettings();
+    assert.equal(loadArSettings().hapticsEnabled, true);
+    assert.equal(triggerHaptic('undo'), true);
+    assert.equal(triggerHaptic('redo'), true);
+    assert.equal(vibrated.length, 2);
+
+    // Turn OFF haptics in Settings UI -> suppresses vibration
+    const settingsView = RTL.render(
+      React.createElement(ArTrackingSettings, { webxrSupported: false })
+    );
+    const hapticSwitch = settingsView.getByTestId('setting-toggle-haptics');
+    assert.equal(hapticSwitch.getAttribute('aria-checked'), 'true');
+
+    RTL.fireEvent.click(hapticSwitch);
+    assert.equal(hapticSwitch.getAttribute('aria-checked'), 'false');
+    assert.equal(loadArSettings().hapticsEnabled, false);
+    assert.equal(triggerHaptic('undo'), false);
+    assert.equal(vibrated.length, 2, 'Must NOT vibrate when Haptics setting is OFF');
+
+    // Turn back ON -> fires confirmation haptic pulse
+    RTL.fireEvent.click(hapticSwitch);
+    assert.equal(hapticSwitch.getAttribute('aria-checked'), 'true');
+    assert.equal(loadArSettings().hapticsEnabled, true);
+    assert.equal(vibrated.length, 3);
+    settingsView.unmount();
+    saveArSettings({ hapticsEnabled: true });
+
+    // Verify transparent left/right edge undo/redo buttons are wired conditionally in MobileStudio + CSS
+    const studioSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/MobileStudio.jsx'),
+      'utf8'
+    );
+    assert.match(studioSrc, /brush\.canUndo[\s\S]*data-testid="ar-edge-undo-btn"/);
+    assert.match(studioSrc, /brush\.canRedo[\s\S]*data-testid="ar-edge-redo-btn"/);
+    const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
+    assert.match(css, /\.ar-edge-history-btn\s*\{[\s\S]*opacity:\s*0\.54/);
+  });
+});

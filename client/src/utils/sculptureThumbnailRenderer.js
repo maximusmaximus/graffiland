@@ -92,7 +92,7 @@ function shadeHexColor(hexStr, factor = 1) {
  */
 export function projectVoxelsToIsoCubes(
   voxels,
-  { width = 160, height = 120, maxCubes = 160 } = {}
+  { width = 160, height = 120, maxCubes = 160, yawDeg = 0, pitchDeg = 0 } = {}
 ) {
   if (!Array.isArray(voxels) || voxels.length === 0) return [];
   const step = voxels.length > maxCubes ? Math.ceil(voxels.length / maxCubes) : 1;
@@ -144,12 +144,27 @@ export function projectVoxelsToIsoCubes(
     gridStep = Math.max(0.1, Math.max(maxX - minX, maxY - minY, maxZ - minZ) / 3 || 0.2);
   }
 
-  const normalized = sampled.map((v) => ({
-    gx: (v.x - cx) / gridStep,
-    gy: (v.y - cy) / gridStep,
-    gz: (v.z - cz) / gridStep,
-    color: v.color
-  }));
+  const yawRad = ((Number(yawDeg) || 0) * Math.PI) / 180;
+  const pitchRad = ((Number(pitchDeg) || 0) * Math.PI) / 180;
+  const hasOrbit = Math.abs(yawRad) > 1e-5 || Math.abs(pitchRad) > 1e-5;
+  const cosY = Math.cos(yawRad);
+  const sinY = Math.sin(yawRad);
+  const cosP = Math.cos(pitchRad);
+  const sinP = Math.sin(pitchRad);
+
+  const normalized = sampled.map((v) => {
+    const ux = (v.x - cx) / gridStep;
+    const uy = (v.y - cy) / gridStep;
+    const uz = (v.z - cz) / gridStep;
+    if (!hasOrbit) {
+      return { gx: ux, gy: uy, gz: uz, color: v.color };
+    }
+    const rx = ux * cosY + uz * sinY;
+    const rz1 = -ux * sinY + uz * cosY;
+    const ry = uy * cosP - rz1 * sinP;
+    const rz = uy * sinP + rz1 * cosP;
+    return { gx: rx, gy: ry, gz: rz, color: v.color };
+  });
 
   // Back-to-front painter's sort along isometric view direction (+x, +y, +z closest)
   normalized.sort((a, b) => a.gx + a.gz + a.gy * 0.5 - (b.gx + b.gz + b.gy * 0.5));

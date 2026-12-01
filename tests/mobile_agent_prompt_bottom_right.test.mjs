@@ -218,7 +218,7 @@ describe('Bottom-Right Copy Agent Prompt Button, Camera-Hidden View, and Copy Co
     );
     assert.match(
       mobileStudioSrc,
-      /cameraHidden=\{Boolean\(catalogSearchOpen \|\| drafts\.agentOpen\)\}/,
+      /cameraHidden=\{Boolean\(catalogSearchOpen \|\| drafts\.agentOpen(?:\s*\|\|\s*brush\.mode === 'publish')?\)\}/,
       'MobileStudio must hide the camera view when drafts.agentOpen is true'
     );
   });
