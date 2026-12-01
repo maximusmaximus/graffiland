@@ -72,7 +72,9 @@ import {
   drawDepthFadedPrismEdges
 } from '../utils/prismDepthFade.js';
 import { buildSculptures3DGeoJson } from '../utils/sculpture3dGeoJson.js';
+import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
 import InfoTip from './InfoTip.jsx';
+import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -554,6 +556,7 @@ export default function MapView3D({
   const [loadedThree3dCount, setLoadedThree3dCount] = useState(0);
   const [edgeTags, setEdgeTags] = useState([]);
   const [edgeStageDims, setEdgeStageDims] = useState({ width: 0, height: 0 });
+  const [qrPopupParcel, setQrPopupParcel] = useState(null);
   const edgeTagsSigRef = useRef('');
   const mapHudRectsCacheRef = useRef({ w: 0, h: 0, ts: 0, rects: [] });
   const threeLayerRef = useRef(null);
@@ -2666,10 +2669,24 @@ export default function MapView3D({
         navLink.addEventListener('click', (ev) => ev.stopPropagation());
       }
 
+      const qrBtn = document.createElement('button');
+      qrBtn.type = 'button';
+      qrBtn.className = 'map3d-land-label-qr-btn map3d-ui-stop';
+      qrBtn.dataset.testid = 'map3d-land-qr-btn';
+      qrBtn.dataset.parcelId = pid;
+      qrBtn.setAttribute('aria-label', `Scan QR code for mobile directions to ${landName}`);
+      qrBtn.title = `Scan QR code on mobile camera for directions to ${landName}`;
+      qrBtn.innerHTML = buildBarcodeIconSvgHtml(15);
+      qrBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+      qrBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setQrPopupParcel(p);
+      });
+
       const pillChildren = [badge];
       if (searchAddBtn) pillChildren.push(searchAddBtn);
       if (navLink) pillChildren.push(navLink);
-      pillChildren.push(shareBtn, xShareLink);
+      pillChildren.push(qrBtn, shareBtn, xShareLink);
       labelPill.append(...pillChildren);
       wrap.appendChild(labelPill);
       wrap.style.display = 'none';
@@ -4138,6 +4155,10 @@ export default function MapView3D({
           </span>
         </div>
       </div>
+
+      {qrPopupParcel && (
+        <LandQrCodePopover parcel={qrPopupParcel} onClose={() => setQrPopupParcel(null)} />
+      )}
     </div>
   );
 }

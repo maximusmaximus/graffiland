@@ -73,11 +73,15 @@ export function parseDirectLinkTarget(search, pathname) {
       : '';
 
   let sculptureId = '';
+  let directions = false;
   try {
     const sp = new URLSearchParams(rawSearch);
     sculptureId = String(sp.get('sculpture') || '').trim();
+    const dirParam = String(sp.get('directions') || sp.get('nav') || '').trim().toLowerCase();
+    directions = dirParam === '1' || dirParam === 'true' || dirParam === 'ar';
   } catch {
     sculptureId = '';
+    directions = false;
   }
   if (!sculptureId) {
     const scPathMatch = rawPathname.match(/\/share\/sculpture\/([^/?#]+)\/?$/i);
@@ -115,7 +119,8 @@ export function parseDirectLinkTarget(search, pathname) {
     parcelId: parsedParcel.parcelId || '',
     slug: parsedParcel.slug || '',
     sculptureId,
-    profileHandle
+    profileHandle,
+    directions
   };
 }
 

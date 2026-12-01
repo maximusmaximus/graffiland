@@ -46,12 +46,15 @@ import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
 import { computeNeighborEdgeArrows } from '../utils/neighborEdgeArrows.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import { buildPendingPreviewSculptures } from '../utils/pendingApprovalPreview.js';
+import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { recordUserAction } from '../utils/userHistory.js';
+import BarcodeIcon from './BarcodeIcon.jsx';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
+import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
@@ -115,6 +118,7 @@ export default function PlotVisitView({
   config = null,
   userLocation = null,
   cameraReady = false,
+  directionsMode = false,
   loading = false,
   error = '',
   onViewInAR = null,
@@ -185,7 +189,9 @@ export default function PlotVisitView({
   const [editingLand, setEditingLand] = useState(false);
   const [landNameDraft, setLandNameDraft] = useState('');
   const [labelLinkCopied, setLabelLinkCopied] = useState(false);
+  const [qrPopupParcel, setQrPopupParcel] = useState(null);
   const labelLinkCopyTimerRef = useRef(null);
+  const autoDirectedParcelRef = useRef('');
 
   useEffect(() => {
     return () => {
@@ -779,6 +785,58 @@ export default function PlotVisitView({
         `${centerLat.toFixed(6)},${centerLng.toFixed(6)}`
       )}`
     : '';
+
+  const directionsAccess = useMemo(
+    () =>
+      evaluateMobileLandDirectionsAccess({
+        parcel: activeParcel,
+        userLocation
+      }),
+    [activeParcel, userLocation]
+  );
+
+  // When opened via a scanned directions QR code on mobile and the user is within viewing
+  // distance (< 300 ft / 91.44 m), launch live AR on-screen directional arrows immediately.
+  useEffect(() => {
+    if (
+      isDesktop ||
+      !directionsMode ||
+      !activeParcel?.parcelId ||
+      !directionsAccess.withinViewingDistance ||
+      typeof onViewInAR !== 'function'
+    ) {
+      return;
+    }
+    if (autoDirectedParcelRef.current === activeParcel.parcelId) return;
+    autoDirectedParcelRef.current = activeParcel.parcelId;
+    onViewInAR(activeParcel, visibleSculptures);
+  }, [
+    activeParcel,
+    directionsAccess.withinViewingDistance,
+    directionsMode,
+    isDesktop,
+    onViewInAR,
+    visibleSculptures
+  ]);
+
+  const showCentralGoogleDirectionsBtn = Boolean(
+    !isDesktop &&
+      directionsUrl &&
+      (directionsAccess.isFar || (directionsMode && !userLocation))
+  );
+  const showCentralArArrowsBtn = Boolean(
+    !isDesktop &&
+      !showCentralGoogleDirectionsBtn &&
+      directionsAccess.withinViewingDistance &&
+      typeof onViewInAR === 'function'
+  );
+  const centralDirectionsDistanceLabel =
+    Number.isFinite(Number(directionsAccess.edgeDistanceMeters)) &&
+    Number(directionsAccess.edgeDistanceMeters) > 0
+      ? formatDistance(directionsAccess.edgeDistanceMeters, unitSystem)
+      : distanceMeters !== null
+      ? formatDistance(distanceMeters, unitSystem)
+      : '';
 
   function flashStatus(text, isError = false) {
     setStatusBanner({ text, isError });
@@ -2063,6 +2121,19 @@ export default function PlotVisitView({
                         )}
                         <button
                           type="button"
+                          className="plot-iso-land-qr-btn"
+                          data-testid="plot-land-label-qr-btn"
+                          aria-label={`Scan QR code for mobile directions to ${landDisplayName}`}
+                          title={`Scan QR code on mobile camera for directions to ${landDisplayName}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setQrPopupParcel(activeParcel);
+                          }}
+                        >
+                          <BarcodeIcon size={15} />
+                        </button>
+                        <button
+                          type="button"
                           className={`plot-iso-land-copy-btn ${labelLinkCopied ? 'is-copied' : ''}`}
                           data-testid="plot-land-label-copy-btn"
                           aria-label={`Copy share link for ${landDisplayName}`}
@@ -2313,6 +2384,46 @@ export default function PlotVisitView({
                     : landDisplayName}
                 </div>
               </>
+            )}
+
+            {(showCentralGoogleDirectionsBtn || showCentralArArrowsBtn) && (
+              <div
+                className="plot-directions-bottom-bar"
+                data-testid="plot-directions-bottom-bar"
+                onPointerDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                {showCentralGoogleDirectionsBtn ? (
+                  <a
+                    href={directionsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-primary plot-get-directions-btn"
+                    data-testid="plot-get-directions-btn"
+                    aria-label={`Get directions to ${landDisplayName} in Google Maps`}
+                  >
+                    <XeroIcon emoji="🧭" size={16} />
+                    <span>Get Directions</span>
+                    {centralDirectionsDistanceLabel && (
+                      <span className="plot-get-directions-dist mono">
+                        · {centralDirectionsDistanceLabel}
+                      </span>
+                    )}
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary plot-get-directions-btn is-ar-arrows"
+                    data-testid="plot-ar-arrows-btn"
+                    aria-label={`Follow on-screen AR arrows to ${landDisplayName}`}
+                    onClick={() => onViewInAR?.(activeParcel, visibleSculptures)}
+                  >
+                    <XeroIcon emoji="🧭" size={16} />
+                    <span>Follow AR Arrows</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
@@ -3510,6 +3621,9 @@ export default function PlotVisitView({
             }
           }}
         />
+      )}
+      {qrPopupParcel && (
+        <LandQrCodePopover parcel={qrPopupParcel} onClose={() => setQrPopupParcel(null)} />
       )}
     </div>
   );
