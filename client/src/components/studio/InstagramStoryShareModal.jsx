@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import lockupTransparent from '../../../../brand/svg/sprayland-lockup-transparent.svg';
 import { copyToClipboard } from '../../utils/clipboard.js';
+import { getOverlayPortalRoot } from '../../utils/portalRoot.js';
 import {
   buildLandLowAngleSvgDataUrl,
   renderLandIsometricPreview
@@ -527,8 +528,9 @@ export default function InstagramStoryShareModal({
     </div>
   );
 
-  if (typeof document !== 'undefined' && document.body) {
-    return createPortal(node, document.body);
+  const portalRoot = getOverlayPortalRoot();
+  if (portalRoot) {
+    return createPortal(node, portalRoot);
   }
   return node;
 }

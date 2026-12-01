@@ -73,10 +73,14 @@ import {
   hasUnsavedSculptureEdits,
   pushSculptureUndoSnapshot
 } from '../utils/sculptureEditHistory.js';
+import { resolvePublishedShareTarget } from '../utils/publishedShareHelpers.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import SculptureViewer3D from './SculptureViewer3D.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import MobileIsometricMap from './studio/MobileIsometricMap.jsx';
+import InstagramStoryShareModal from './studio/InstagramStoryShareModal.jsx';
+import PublishQrShareModal from './studio/PublishQrShareModal.jsx';
+import PublishSculptureModal from './studio/PublishSculptureModal.jsx';
 import InlineIdentityPanel from './sculpture/InlineIdentityPanel.jsx';
 import SculptureOverviewPanel from './sculpture/SculptureOverviewPanel.jsx';
 import SculptureIrlChatPanel from './sculpture/SculptureIrlChatPanel.jsx';
@@ -240,6 +244,9 @@ export default function SculptureModal({
   const [ghostFocusedSculptureId, setGhostFocusedSculptureId] = useState('');
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [deleteConfirmModalOpen, setDeleteConfirmModalOpen] = useState(false);
+  const [shareQrOpen, setShareQrOpen] = useState(false);
+  const [shareInstaOpen, setShareInstaOpen] = useState(false);
+  const [publishedArtShowcaseOpen, setPublishedArtShowcaseOpen] = useState(false);
   const modalCardRef = useRef(null);
   const mobileTopbarRef = useRef(null);
   const studioPanelRef = useRef(null);
@@ -452,6 +459,38 @@ export default function SculptureModal({
     }
     return Array.from(byId.values());
   }, [allSculptures, parcelSculptures, scParcelId, sculpture]);
+
+  const publishedArtReceipt = useMemo(() => {
+    if (!sculpture?.id) return null;
+    const ordered = [...mergedParcelSculptures].sort((a, b) => {
+      const ta = Date.parse(a?.createdAt || '') || 0;
+      const tb = Date.parse(b?.createdAt || '') || 0;
+      if (ta !== tb) return ta - tb;
+      return String(a?.id || '').localeCompare(String(b?.id || ''));
+    });
+    const isFirstOnLand = ordered.length <= 1 || ordered[0]?.id === sculpture.id;
+    const effectiveCount = isFirstOnLand ? 1 : Math.max(2, ordered.length);
+    return {
+      sculpture,
+      mint: sculpture.chain || null,
+      ipfs: sculpture.ipfs || null,
+      addedToExistingLand: !isFirstOnLand,
+      mintedNewLand: isFirstOnLand,
+      parcelSculptureCount: effectiveCount,
+      landDisplayName: scLandDisplayName
+    };
+  }, [mergedParcelSculptures, scLandDisplayName, sculpture]);
+
+  const publishedArtShareTarget = useMemo(
+    () => (publishedArtReceipt ? resolvePublishedShareTarget(publishedArtReceipt) : null),
+    [publishedArtReceipt]
+  );
+
+  useEffect(() => {
+    setShareQrOpen(false);
+    setShareInstaOpen(false);
+    setPublishedArtShowcaseOpen(false);
+  }, [sculpture?.id]);
 
   const placementItems = useMemo(() => {
     if (!sculpture?.id) return [];
@@ -2711,6 +2750,11 @@ export default function SculptureModal({
           chainLinks={chainLinks}
           showResetOriginButton={Boolean(isMobileViewer || isCompactViewport)}
           onResetOverviewMap={handleResetOverviewMapOrigin}
+          onOpenQrShare={!isPendingPreview && sculpture?.id ? () => setShareQrOpen(true) : null}
+          onOpenInstaStory={!isPendingPreview && sculpture?.id ? () => setShareInstaOpen(true) : null}
+          onOpenPublishedArt={
+            !isPendingPreview && sculpture?.id ? () => setPublishedArtShowcaseOpen(true) : null
+          }
         />
 
         {/* 2. Modify Panel (starts collapsed; auto-opens on clicking the 3D model, dragging a gizmo, or expanding manually) */}
@@ -3655,6 +3699,53 @@ export default function SculptureModal({
           onConfirm={handleDeleteOwnedSculpture}
           onCancel={() => setDeleteConfirmModalOpen(false)}
         />
+      )}
+
+      {!isPendingPreview && publishedArtReceipt && publishedArtShareTarget && (
+        <>
+          <PublishQrShareModal
+            open={shareQrOpen}
+            landName={publishedArtShareTarget.landName}
+            modelTitle={publishedArtShareTarget.modelTitle}
+            shareUrl={publishedArtShareTarget.shareUrl}
+            shareTargetType={publishedArtShareTarget.shareTargetType}
+            onShowHint={(msg) => notifySettingsSaved(msg)}
+            onClose={() => setShareQrOpen(false)}
+          />
+          <InstagramStoryShareModal
+            open={shareInstaOpen}
+            mintReceipt={publishedArtReceipt}
+            activeTargetLand={parcelDetail || matchedParcelForMap || null}
+            previewSourceVoxels={Array.isArray(sculpture?.voxels) ? sculpture.voxels : []}
+            landName={publishedArtShareTarget.landName}
+            modelTitle={publishedArtShareTarget.modelTitle}
+            shareUrl={publishedArtShareTarget.shareUrl}
+            shareTargetType={publishedArtShareTarget.shareTargetType}
+            onShowHint={(msg) => notifySettingsSaved(msg)}
+            onClose={() => setShareInstaOpen(false)}
+          />
+          {publishedArtShowcaseOpen && (
+            <PublishSculptureModal
+              config={config}
+              user={user}
+              voxels={Array.isArray(sculpture?.voxels) ? sculpture.voxels : []}
+              activeTargetLand={parcelDetail || matchedParcelForMap || null}
+              mintReceipt={publishedArtReceipt}
+              onOpenManageLand={
+                typeof onOpenLandManagement === 'function'
+                  ? (pid) => {
+                      setPublishedArtShowcaseOpen(false);
+                      onOpenLandManagement(pid || sculpture.parcelId || '');
+                    }
+                  : null
+              }
+              onShowHint={(msg) => notifySettingsSaved(msg)}
+              returnLabel="Back to Artwork"
+              elevated={true}
+              onClose={() => setPublishedArtShowcaseOpen(false)}
+            />
+          )}
+        </>
       )}
     </div>
   );

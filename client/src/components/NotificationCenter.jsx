@@ -8,6 +8,7 @@ import React, {
   useState
 } from 'react';
 import { createPortal } from 'react-dom';
+import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { api } from '../utils/api';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
@@ -1629,8 +1630,9 @@ function useNotificationEngine({
       </div>
     ) : null;
 
+  const notifPortalRoot = getOverlayPortalRoot();
   const portalElement =
-    usePortal && open && canShowBell && typeof document !== 'undefined' && document.body
+    usePortal && open && canShowBell && notifPortalRoot
       ? createPortal(
           <>
             <div
@@ -1644,7 +1646,7 @@ function useNotificationEngine({
             />
             {popoverNode}
           </>,
-          document.body
+          notifPortalRoot
         )
       : null;
 
