@@ -127,7 +127,7 @@ export function useChat({
         pins: [],
         batchSeq: seq,
         meta: summary,
-        error: `Sign in & visit parcel ${sc.parcelId} in person to decrypt Pinned IPFS Messages.`,
+        error: `Sign in & visit this land in person to unlock Pinned Messages.`,
         needsPasskey: false
       });
       return undefined;
@@ -284,8 +284,7 @@ export function useChat({
       } catch (err) {
         if (!cancelled) {
           const msg =
-            err.message ||
-            `Visit parcel ${sc.parcelId} in person to decrypt Pinned IPFS Messages.`;
+            err.message || `Visit this land in person to unlock Pinned Messages.`;
           const needsPasskey = /passkey/i.test(msg) && isWebAuthnSupported();
           setArPinPreview({
             sculptureId: sc.id,
@@ -351,7 +350,7 @@ export function useChat({
       if (!isCameraLive) {
         ensureCameraLive?.({ reason: 'open_land_chat', allowRestart: true });
         return notifyBlocked(
-          'Turn on your live mobile AR camera to confirm you are on site and unlock Land Chat.',
+          'Turn on your live mobile AR camera to confirm you are on site and unlock Chat.',
           {
             title: 'Turn On AR Camera to Chat',
             code: 'no_camera',
@@ -393,7 +392,7 @@ export function useChat({
         if (effectiveDistM > CHAT_SIGHT_MAX_DISTANCE_M) {
           const mapsUrl = buildGoogleMapsLandUrl(targetLat, targetLng);
           return notifyBlocked(
-            `You're ${Math.round(effectiveDistM)}m from "${landLabel}" — walk within ${CHAT_SIGHT_MAX_DISTANCE_M}m in person to unlock Land Chat.`,
+            `You're ${Math.round(effectiveDistM)}m from "${landLabel}" — walk within ${CHAT_SIGHT_MAX_DISTANCE_M}m in person to unlock Chat.`,
             {
               title: 'Move Closer to Chat',
               code: 'out_of_range',

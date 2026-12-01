@@ -75,6 +75,7 @@ import {
 } from '../utils/sculptureEditHistory.js';
 import { resolvePublishedShareTarget } from '../utils/publishedShareHelpers.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
+import InfoTip from './InfoTip.jsx';
 import SculptureViewer3D from './SculptureViewer3D.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import MobileIsometricMap from './studio/MobileIsometricMap.jsx';
@@ -1121,10 +1122,10 @@ export default function SculptureModal({
       setModalPins(dec.pins || []);
       onSculptureUpdated?.({ ...sculpture, pinSummary: saved.meta });
       setPropNotice(
-        `Encrypted pin batch v${saved.meta?.batchSeq || sealRes.nextBatchSeq} saved to IPFS (${saved.ipfs?.cid?.slice(0, 14)}...).`
+        `Pinned message v${saved.meta?.batchSeq || sealRes.nextBatchSeq} saved.`
       );
     } catch (err) {
-      setPropError(err.message || 'Could not pin encrypted batch to IPFS');
+      setPropError(err.message || 'Could not save pinned message');
     } finally {
       setPropBusy('');
     }
@@ -1215,7 +1216,7 @@ export default function SculptureModal({
 
         const savedMsg =
           pushedList.length > 0
-            ? `Saved transform & updated IPFS bundle! Safely shifted ${pushedList.length} neighboring artwork${
+            ? `Saved transform & updated artwork! Safely shifted ${pushedList.length} neighboring artwork${
                 pushedList.length === 1 ? '' : 's'
               } (${pushedList.map((p) => `"${p.title}"`).join(', ')}) inside "${scLandDisplayName}".`
             : 'Artwork settings, rotation, scale & position saved.';
@@ -3423,6 +3424,7 @@ export default function SculptureModal({
           parcelFrozen={parcelFrozen}
           config={config}
           isPropertyOwner={isPropertyOwner}
+          isMobile={Boolean(isMobileViewer)}
           glbUrl={glbUrl}
           tokenMetaUrl={tokenMetaUrl}
           explorerContractUrl={explorerContractUrl}
@@ -3549,14 +3551,25 @@ export default function SculptureModal({
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent-gold)' }}>
-                      <XeroIcon emoji="📌" size={14} /> Pinned IPFS Messages (In-Person Visitors Only)
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: 'var(--accent-gold)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6
+                      }}
+                    >
+                      <XeroIcon emoji="📌" size={14} /> Pinned Message (In-Person Visitors Only)
+                      {!isMobileViewer && pinBatchInfo?.ipfsCid && (
+                        <InfoTip title="IPFS Storage" mode="popover">
+                          <span className="mono" style={{ fontSize: 11, wordBreak: 'break-all' }}>
+                            ipfs://{pinBatchInfo.ipfsCid} · v{pinBatchInfo.batchSeq}
+                          </span>
+                        </InfoTip>
+                      )}
                     </span>
-                    {pinBatchInfo?.ipfsCid && (
-                      <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                        ipfs://{pinBatchInfo.ipfsCid.slice(0, 12)}... · v{pinBatchInfo.batchSeq}
-                      </span>
-                    )}
                   </div>
 
                   {modalPins.map((pin) => (
@@ -3640,7 +3653,7 @@ export default function SculptureModal({
                       maxLength={500}
                       value={pinDraftText}
                       onChange={(e) => setPinDraftText(e.target.value)}
-                      placeholder="Pin message stored encrypted on IPFS for real-life parcel visitors..."
+                      placeholder="Write a pinned message for in-person visitors..."
                     />
                     <button
                       type="button"
@@ -3666,7 +3679,7 @@ export default function SculptureModal({
                         setPinDraftText('');
                       }}
                     >
-                      <XeroIcon emoji="📌" size={13} /> Pin to IPFS
+                      <XeroIcon emoji="📌" size={13} /> Pin Message
                     </button>
                   </div>
                 </div>
@@ -3742,6 +3755,7 @@ export default function SculptureModal({
               onShowHint={(msg) => notifySettingsSaved(msg)}
               returnLabel="Back to Artwork"
               elevated={true}
+              isMobile={Boolean(isMobileViewer)}
               onClose={() => setPublishedArtShowcaseOpen(false)}
             />
           )}

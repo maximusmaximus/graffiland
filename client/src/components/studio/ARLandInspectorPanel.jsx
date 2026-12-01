@@ -193,11 +193,11 @@ export default function ARLandInspectorPanel({
 
   const handleOpenLandChat = () => {
     if (!canChatAtLand) {
-      notifyVisitRequired('join Land Chat', CHAT_SIGHT_MAX_DISTANCE_M);
+      notifyVisitRequired('join Chat', CHAT_SIGHT_MAX_DISTANCE_M);
       return;
     }
     if (!isChatUnlocked) {
-      const msg = chatAvailability.reason || `Land Chat is currently locked at ${displayName}.`;
+      const msg = chatAvailability.reason || `Chat is currently locked at ${displayName}.`;
       setVisitLockNotice(msg);
       setVisitLockPulse(true);
       if (visitLockTimerRef.current) clearTimeout(visitLockTimerRef.current);
@@ -208,7 +208,8 @@ export default function ARLandInspectorPanel({
         msg,
         buildLandChatLockNoticeOptions(chatAvailability, {
           land,
-          onResolve: resolveInspectorChatLock
+          onResolve: resolveInspectorChatLock,
+          isDesktop: false
         })
       );
       return;
@@ -738,7 +739,7 @@ export default function ARLandInspectorPanel({
                 >
                   <XeroIcon emoji="💬" size={14} />
                   <span>
-                    Land Chat{landChatMessageCount > 0 ? ` (${landChatMessageCount})` : ''}
+                    Chat{landChatMessageCount > 0 ? ` (${landChatMessageCount})` : ''}
                   </span>
                 </button>
               ) : (
@@ -749,13 +750,13 @@ export default function ARLandInspectorPanel({
                     data-testid="ar-land-chat-btn"
                     data-locked="true"
                     aria-disabled="true"
-                    aria-label={chatAvailability.reason || `Land Chat locked for ${displayName}`}
-                    title={chatAvailability.reason || `Land Chat locked for ${displayName}`}
+                    aria-label={chatAvailability.reason || `Chat locked for ${displayName}`}
+                    title={chatAvailability.reason || `Chat locked for ${displayName}`}
                     onClick={handleOpenLandChat}
                   >
                     <XeroIcon emoji="🔒" size={14} />
                     <span>
-                      Land Chat{landChatMessageCount > 0 ? ` (${landChatMessageCount})` : ''}
+                      Chat{landChatMessageCount > 0 ? ` (${landChatMessageCount})` : ''}
                     </span>
                   </button>
                   <span
@@ -763,7 +764,7 @@ export default function ARLandInspectorPanel({
                     data-testid="ar-land-chat-lock-info"
                   >
                     <InfoTip
-                      title={chatAvailability.title || 'Why Land Chat is locked'}
+                      title={chatAvailability.title || 'Why Chat is locked'}
                       mode="popover"
                       align="right"
                     >

@@ -287,7 +287,7 @@ export default function SculptureChatDrawer({
           setPinUnlockStatus('unlocked');
           setPinUnlockError('');
         } catch (err) {
-          setPinUnlockError(err.message || 'Could not load owner IPFS pins');
+          setPinUnlockError(err.message || 'Could not load pinned messages');
         }
         return;
       }
@@ -347,7 +347,7 @@ export default function SculptureChatDrawer({
         setPinUnlockStatus('locked');
         setPinUnlockError(
           err.message ||
-            'Stand physically inside this parcel with live AR camera and GPS to decrypt pinned IPFS messages.'
+            'Stand physically inside this land with live AR camera and GPS to unlock pinned messages.'
         );
       }
     },
@@ -740,7 +740,7 @@ export default function SculptureChatDrawer({
       lastUnlockedSeqRef.current = Number(saved.meta?.batchSeq || sealRes.nextBatchSeq);
       setPinUnlockStatus('unlocked');
     } catch (err) {
-      setPinUnlockError(err.message || 'Failed to save encrypted IPFS pin batch');
+      setPinUnlockError(err.message || 'Failed to save pinned message');
     } finally {
       setPinBusy(false);
     }
@@ -965,7 +965,7 @@ export default function SculptureChatDrawer({
       style={backdropStyle}
       role="dialog"
       aria-modal="true"
-      aria-label={`Land chat for ${landDisplayName}`}
+      aria-label={`Chat for ${landDisplayName}`}
       onClick={onClose}
     >
       <div
@@ -973,7 +973,7 @@ export default function SculptureChatDrawer({
         data-testid="sculpture-chat-drawer"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Sleek Modern Land Chat Header */}
+        {/* Sleek Modern Chat Header */}
         <div className="chat-board-header">
           <div className="chat-board-header-info">
             <div className="chat-board-title-row">
@@ -985,7 +985,7 @@ export default function SculptureChatDrawer({
                 <div className="chat-board-meta-row">
                   <span className={`chat-board-status-dot ${isUnlocked ? 'is-live' : ''}`} aria-hidden="true" />
                   <span className="chat-board-status-text">
-                    Land Chat · {isUnlocked ? 'E2EE Live' : 'Locked'} · {distLabel}
+                    Chat · {isUnlocked ? 'E2EE Live' : 'Locked'} · {distLabel}
                   </span>
                   {(sculpture.creatorUsername || sculpture.creatorName) && (
                     <>
@@ -1131,12 +1131,12 @@ export default function SculptureChatDrawer({
             ) : loading ? (
               <div className="chat-board-empty-card" data-testid="chat-loading-card">
                 <XeroIcon emoji="⏳" size={22} />
-                <p>Loading Land Chat…</p>
+                <p>Loading Chat…</p>
               </div>
             ) : !entered && errorMsg ? (
               <div className="chat-board-empty-card" data-testid="chat-error-retry-card">
                 <XeroIcon emoji="⚠️" size={24} />
-                <strong>Could Not Load Land Chat</strong>
+                <strong>Could Not Load Chat</strong>
                 <p>{errorMsg}</p>
                 <button
                   type="button"
@@ -1527,18 +1527,13 @@ export default function SculptureChatDrawer({
           </div>
         )}
 
-        {/* TAB 2: PINNED IPFS NOTES */}
+        {/* TAB 2: PINNED MESSAGES */}
         {activeTab === 'pins' && (
           <div className="chat-board-panel is-pins-panel" role="tabpanel" data-testid="chat-panel-pins">
             <div className="chat-board-section-head">
               <strong>
-                <XeroIcon emoji="📌" size={14} /> Parcel-Locked Pinned Notes
+                <XeroIcon emoji="📌" size={14} /> Pinned Message
               </strong>
-              {pinMeta?.ipfsCid && (
-                <span className="mono chat-board-cid-chip">
-                  ipfs://{pinMeta.ipfsCid.slice(0, 10)}… · v{pinMeta.batchSeq}
-                </span>
-              )}
             </div>
 
             {pinUnlockError && (

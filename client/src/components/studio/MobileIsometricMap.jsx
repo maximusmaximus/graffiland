@@ -473,8 +473,8 @@ function MobileIsoSvgFallback({
                     type="button"
                     className="plot-iso-land-chat-btn"
                     data-testid="plot-land-label-chat-btn"
-                    aria-label={`Enter Land Chat for ${landName}`}
-                    title={`Enter Land Chat for ${landName}`}
+                    aria-label={`Enter Chat for ${landName}`}
+                    title={`Enter Chat for ${landName}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       onOpenLandChat(primaryEntry.parcel);
@@ -2472,8 +2472,8 @@ export default function MobileIsometricMap({
                       type="button"
                       className="plot-iso-land-chat-btn"
                       data-testid="plot-land-label-chat-btn"
-                      aria-label={`Enter Land Chat for ${primaryLandLabel}`}
-                      title={`Enter Land Chat for ${primaryLandLabel}`}
+                      aria-label={`Enter Chat for ${primaryLandLabel}`}
+                      title={`Enter Chat for ${primaryLandLabel}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         onOpenLandChat(primaryEntry.parcel);

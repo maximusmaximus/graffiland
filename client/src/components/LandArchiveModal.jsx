@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
+import { isMobileDevice } from '../utils/device.js';
 import BrandLogo from './BrandLogo.jsx';
+import InfoTip from './InfoTip.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -35,9 +37,11 @@ function buildArchiveShareUrl(archiveId = '') {
 
 export default function LandArchiveModal({
   initialArchiveId = '',
+  isMobile = false,
   onJumpToLocation = null,
   onClose
 }) {
+  const isMobileView = Boolean(isMobile || isMobileDevice());
   const [archives, setArchives] = useState([]);
   const [counts, setCounts] = useState({ total: 0, agent72h: 0, inactivity28d: 0 });
   const [reasonFilter, setReasonFilter] = useState('all');
@@ -362,7 +366,30 @@ export default function LandArchiveModal({
                                     flexWrap: 'wrap'
                                   }}
                                 >
-                                  <strong>{sc.title}</strong>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                    <strong>{sc.title}</strong>
+                                    {!isMobileView && (sc.ipfsGatewayUrl || sc.ipfsModelCid) && (
+                                      <InfoTip title="IPFS Storage" mode="popover">
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                                          {sc.ipfsGatewayUrl && (
+                                            <a
+                                              href={sc.ipfsGatewayUrl}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              style={{ color: 'var(--accent)' }}
+                                            >
+                                              IPFS Snapshot ↗
+                                            </a>
+                                          )}
+                                          {sc.ipfsModelCid && (
+                                            <span className="mono" style={{ color: 'var(--muted)', wordBreak: 'break-all' }}>
+                                              CID: {String(sc.ipfsModelCid)}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </InfoTip>
+                                    )}
+                                  </span>
                                   <span className="mono" style={{ fontSize: 11, color: 'var(--accent)' }}>
                                     {sc.modelType === 'custom-3d'
                                       ? `${String(sc.modelFormat || '3D').toUpperCase()} 3D Model`
@@ -373,25 +400,6 @@ export default function LandArchiveModal({
                                 {sc.description && (
                                   <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
                                     {sc.description}
-                                  </div>
-                                )}
-                                {(sc.ipfsGatewayUrl || sc.ipfsModelCid) && (
-                                  <div style={{ marginTop: 4, fontSize: 11.5 }}>
-                                    {sc.ipfsGatewayUrl && (
-                                      <a
-                                        href={sc.ipfsGatewayUrl}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        style={{ color: 'var(--accent)', marginRight: 10 }}
-                                      >
-                                        IPFS Snapshot ↗
-                                      </a>
-                                    )}
-                                    {sc.ipfsModelCid && (
-                                      <span className="mono" style={{ color: 'var(--muted)' }}>
-                                        CID: {String(sc.ipfsModelCid).slice(0, 18)}…
-                                      </span>
-                                    )}
                                   </div>
                                 )}
                               </div>

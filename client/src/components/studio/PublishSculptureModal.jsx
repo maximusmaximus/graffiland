@@ -76,6 +76,7 @@ export default function PublishSculptureModal({
   onShowHint,
   returnLabel = 'Back to Drawing',
   elevated = false,
+  isMobile = false,
   onClose
 }) {
   const policy = config?.policy;
@@ -655,7 +656,11 @@ export default function PublishSculptureModal({
             {!mintReceipt && (
               <InfoTip title="Publish & Chain Details" mode="inline">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div>Mints gas-free on IPFS &amp; Robinhood Chain (5% resale royalty).</div>
+                  <div>
+                    {isMobile
+                      ? 'Mints gas-free on Robinhood Chain (5% resale royalty).'
+                      : 'Mints gas-free on IPFS & Robinhood Chain (5% resale royalty).'}
+                  </div>
                   <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
                     {safeVoxels.length} voxels · {polStats?.frames ?? 0} frames / {polStats?.flow ?? 0}% flow
                     {location?.altitude != null ? ` · ${Math.round(location.altitude)}m alt` : ''}
@@ -766,7 +771,7 @@ export default function PublishSculptureModal({
                   <div>
                     <strong>Resale Fee:</strong> 5% (ERC-2981)
                   </div>
-                  {mintReceipt.ipfs?.metadataCid && (
+                  {!isMobile && mintReceipt.ipfs?.metadataCid && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <strong>IPFS CID:</strong>{' '}
                       <EthAddressBadge

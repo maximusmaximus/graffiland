@@ -256,7 +256,7 @@ export function resolveErrorNextAction(message, opts = {}) {
     code === 'chat_disabled' ||
     code === 'land_frozen' ||
     code === 'exceeds_land_bounds' ||
-    /\b(whitelist|turned off land chat|frozen by its owner|land bounds|exceeds)\b/i.test(lower)
+    /\b(whitelist|turned off (?:land )?chat|frozen by its owner|land bounds|exceeds)\b/i.test(lower)
   ) {
     return {
       title: explicitTitle || 'Land Access Settings',

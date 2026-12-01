@@ -2837,7 +2837,7 @@ export default function MobileStudio({
       });
       if (!avail.canChat) {
         const msg =
-          avail.reason || `Visit ${targetLand?.displayName || 'this land'} in person to join Land Chat.`;
+          avail.reason || `Visit ${targetLand?.displayName || 'this land'} in person to join Chat.`;
         showTemporaryHint(msg);
         notifySettingsSaved(
           msg,
@@ -3918,6 +3918,7 @@ export default function MobileStudio({
         <PublishSculptureModal
           config={config}
           user={user}
+          isMobile={true}
           voxels={brush.voxels}
           placedCatalogItem={placedCatalogItem}
           artPreviewUrl={publishPreviewUrl}
@@ -4379,6 +4380,7 @@ export default function MobileStudio({
           user={user}
           initialParcelId={lands.landManageParcelId}
           userLocation={pol.location}
+          isMobile={true}
           onSelectSculpture={(sc) => ar.setMapSelectedSculpture(sc)}
           onFocusParcel={() => {
             lands.setLandManageOpen(false);
@@ -4518,6 +4520,7 @@ export default function MobileStudio({
       {archiveOpen && (
         <LandArchiveModal
           initialArchiveId={archiveInitialId}
+          isMobile={true}
           onClose={() => {
             setArchiveOpen(false);
             setArchiveInitialId('');

@@ -26,7 +26,7 @@ const TUTORIAL_STEPS = [
     body: 'Publish your art in person IRL to mint permanent free land and invite others.',
     infoTitle: 'Minting, Royalties & Local AR Chat',
     infoBody:
-      'Human IRL publishes pin your 3D art to IPFS and mint gas-free on Robinhood Chain (5% creator royalty) with permanent land ownership and no expiry timer. Visitors IRL can inspect nearby glowing bases, unlock pinned notes, or join camera-locked chat.'
+      'Human IRL publishes mint your 3D art gas-free on Robinhood Chain (5% creator royalty) with permanent land ownership and no expiry timer. Visitors IRL can inspect nearby glowing bases, unlock pinned messages, or join camera-locked chat.'
   }
 ];
 
