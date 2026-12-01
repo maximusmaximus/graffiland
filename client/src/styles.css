@@ -181,6 +181,89 @@ body.webxr-ar-active::backdrop,
   animation: transformCameraFadeIn 0.22s ease-out both;
 }
 
+/* Two-finger side-view orbit peek: dims live camera feed so the user focuses on their 3D form */
+.draw-side-peek-camera-dim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+  background: radial-gradient(
+    circle at 50% 48%,
+    rgba(4, 8, 18, 0.68) 0%,
+    rgba(3, 6, 14, 0.86) 100%
+  );
+  backdrop-filter: brightness(0.45) saturate(0.55);
+  -webkit-backdrop-filter: brightness(0.45) saturate(0.55);
+  animation: transformCameraFadeIn 0.14s ease-out both;
+}
+
+.draw-side-peek-badge {
+  position: fixed;
+  top: calc(max(12px, env(safe-area-inset-top)) + 48px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 42;
+  pointer-events: none;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(8, 14, 28, 0.88);
+  border: 1px solid rgba(0, 245, 212, 0.56);
+  color: #ccfbf1;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+}
+
+/* Faded transparent left/right edge Undo & Redo buttons (appear only when history exists) */
+.ar-edge-history-btn {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 24;
+  width: 42px;
+  height: 50px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(8, 14, 28, 0.22);
+  color: rgba(235, 248, 255, 0.9);
+  opacity: 0.54;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: opacity 150ms ease, background 150ms ease, border-color 150ms ease, transform 110ms ease;
+}
+
+.ar-edge-history-btn.is-left {
+  left: max(8px, env(safe-area-inset-left));
+}
+
+.ar-edge-history-btn.is-right {
+  right: max(8px, env(safe-area-inset-right));
+}
+
+.ar-edge-history-btn:hover,
+.ar-edge-history-btn:focus-visible {
+  opacity: 0.88;
+  background: rgba(0, 245, 212, 0.18);
+  border-color: rgba(0, 245, 212, 0.52);
+  outline: none;
+}
+
+.ar-edge-history-btn:active {
+  opacity: 0.98;
+  background: rgba(0, 245, 212, 0.3);
+  border-color: rgba(0, 245, 212, 0.82);
+  transform: translateY(-50%) scale(0.93);
+}
+
 @keyframes transformCameraFadeIn {
   from {
     opacity: 0;
@@ -1218,11 +1301,29 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
   max-height: none !important;
 }
 
+html.publish-modal-open .camera-feed,
+html.publish-modal-open .webgl-overlay {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.publish-modal-opaque-shield {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100lvh;
+  background: #070b16;
+  z-index: 2199;
+  pointer-events: auto;
+}
+
 .modal-backdrop.publish-modal-backdrop {
   position: fixed;
   inset: 0;
   height: 100%;
-  background: rgba(7, 11, 22, 0.96);
+  background: #070b16;
   backdrop-filter: none;
   overscroll-behavior: contain;
   touch-action: manipulation;
@@ -1233,6 +1334,8 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
 .modal-backdrop.publish-modal-backdrop .publish-modal-card {
   max-height: 100%;
   box-sizing: border-box;
+  scroll-padding-bottom: 92px;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -6991,7 +7094,13 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
   height: 46dvh;
   min-height: 240px;
   max-height: 410px;
-  transition: height 180ms ease;
+  transition: height 180ms ease, min-height 180ms ease;
+}
+
+.plot-visit-stage.is-details-scrolled:not(.is-fullscreen) {
+  height: 146px;
+  min-height: 132px;
+  max-height: 156px;
 }
 
 .plot-visit-shell.is-desktop .plot-visit-stage {
@@ -16631,8 +16740,48 @@ html.mobile-portrait-locked .mobile-map-sheet {
 }
 
 @media (max-width: 959px) {
+  .modal-card.sculpture-modal-card.is-studio-split .sculpture-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: nowrap;
+    margin-bottom: 6px;
+  }
+
+  .modal-card.sculpture-modal-card.is-studio-split .sculpture-modal-title-group {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .modal-card.sculpture-modal-card.is-studio-split .sculpture-modal-top-actions {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
   .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell {
-    height: 264px;
+    position: relative;
+    height: 232px;
+    transition: height 140ms ease;
+  }
+
+  .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell.is-mobile-shrunk .sculpture-viewer-wrap.is-fill-height {
+    min-height: 96px;
+  }
+
+  .sculpture-mobile-expand-stage-btn {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    z-index: 18;
+    background: rgba(8, 14, 28, 0.88);
+    border: 1px solid rgba(0, 245, 212, 0.56);
+    color: #ccfbf1;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
   }
 
   .viewer-corner-stack.is-top-right {
@@ -17981,11 +18130,62 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 .publish-art-preview-stage {
   position: relative;
   width: 100%;
-  height: 172px;
+  height: 196px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px;
+  padding: 10px;
+}
+
+.publish-art-preview-card.is-thumb-rotatable .publish-art-preview-stage {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.publish-art-preview-card.is-thumb-rotatable .publish-art-preview-stage:active {
+  cursor: grabbing;
+}
+
+.publish-art-preview-3d-wrap {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.publish-art-preview-loading {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.publish-art-preview-angles {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(6, 10, 20, 0.72);
+}
+
+.publish-preview-angle-chip {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.publish-preview-angle-chip.is-active,
+.publish-preview-angle-chip:hover {
+  background: rgba(0, 245, 212, 0.2);
+  border-color: rgba(0, 245, 212, 0.65);
+  color: #ffffff;
 }
 
 .publish-art-preview-img {

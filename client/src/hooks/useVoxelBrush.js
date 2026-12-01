@@ -51,6 +51,8 @@ import {
 } from '../utils/permissionMessages.js';
 import { evaluateMobileModelPlacementGate } from '../utils/modelPlacementGate.js';
 import { markModalOpenedFromPointerUp } from '../utils/modalBackdropGuard.js';
+import { computeSidePeekYawRad } from '../utils/drawSideViewPeek.js';
+import { triggerHaptic } from '../utils/haptics.js';
 
 export const KEY_TOOLS = [
   { id: 'brush', emoji: '🖌️', label: 'Brush', hint: 'Hold & sweep phone like a spray can' },
@@ -226,6 +228,10 @@ export function useVoxelBrush({
   const [swipeDragPx, setSwipeDragPx] = useState(0);
   const [isDraggingKey, setIsDraggingKey] = useState(false);
   const [hasClearedBackup, setHasClearedBackup] = useState(false);
+  const [undoDepth, setUndoDepth] = useState(0);
+  const [redoDepth, setRedoDepth] = useState(0);
+  const [sidePeekActive, setSidePeekActive] = useState(false);
+  const [sidePeekDeg, setSidePeekDeg] = useState(0);
   const [originStatus, setOriginStatus] = useState({
     originBlocked: false,
     originVisible: true,
@@ -260,6 +266,19 @@ export function useVoxelBrush({
   const reachRef = useRef(reachMeters);
   const occlusionEnabledRef = useRef(occlusionEnabled);
   const paintingRef = useRef(false);
+  const holdPointerIdRef = useRef(null);
+  const undoStackRef = useRef([]);
+  const redoStackRef = useRef([]);
+  const activeStrokeSnapshotRef = useRef(null);
+  const sidePeekRef = useRef({
+    active: false,
+    pointerId: null,
+    startX: 0,
+    targetYawRad: 0,
+    currentYawRad: 0,
+    pivot: { x: 0, y: 0, z: 0 },
+    snappingBack: false
+  });
   const strokeDeviceOriginRef = useRef(null);
   const lastPaintPosRef = useRef(null);
   const lastStackAtRef = useRef(0);
@@ -1254,6 +1273,25 @@ export function useVoxelBrush({
         }
 
         if (nextList || additions.length > 0) {
+          if (paintingRef.current) {
+            if (activeStrokeSnapshotRef.current !== null) {
+              const snap = activeStrokeSnapshotRef.current;
+              activeStrokeSnapshotRef.current = null;
+              undoStackRef.current = [...undoStackRef.current.slice(-49), snap];
+              redoStackRef.current = [];
+              queueMicrotask(() => {
+                setUndoDepth(undoStackRef.current.length);
+                setRedoDepth(0);
+              });
+            }
+          } else {
+            undoStackRef.current = [...undoStackRef.current.slice(-49), prev];
+            redoStackRef.current = [];
+            queueMicrotask(() => {
+              setUndoDepth(undoStackRef.current.length);
+              setRedoDepth(0);
+            });
+          }
           const drawnAt = Date.now();
           const drawnLoc = normalizeDrawLocation(locationRef?.current);
           lastDrawAtRef.current = drawnAt;
@@ -1305,6 +1343,27 @@ export function useVoxelBrush({
       lastErasedKeyRef.current = { key: killKey, ts: now };
       setVoxels((prev) => {
         const next = prev.filter((v) => voxelKey(v.x, v.y, v.z) !== killKey);
+        if (next.length !== prev.length) {
+          if (paintingRef.current) {
+            if (activeStrokeSnapshotRef.current !== null) {
+              const snap = activeStrokeSnapshotRef.current;
+              activeStrokeSnapshotRef.current = null;
+              undoStackRef.current = [...undoStackRef.current.slice(-49), snap];
+              redoStackRef.current = [];
+              queueMicrotask(() => {
+                setUndoDepth(undoStackRef.current.length);
+                setRedoDepth(0);
+              });
+            }
+          } else {
+            undoStackRef.current = [...undoStackRef.current.slice(-49), prev];
+            redoStackRef.current = [];
+            queueMicrotask(() => {
+              setUndoDepth(undoStackRef.current.length);
+              setRedoDepth(0);
+            });
+          }
+        }
         if (next.length !== prev.length && next.length > 0) {
           const editedAt = Date.now();
           const editedLoc = normalizeDrawLocation(locationRef?.current);
@@ -1476,7 +1535,17 @@ export function useVoxelBrush({
     }
     canvasSprayingRef.current = false;
     paintingRef.current = false;
+    holdPointerIdRef.current = null;
+    activeStrokeSnapshotRef.current = null;
     strokeDeviceOriginRef.current = null;
+    if (sidePeekRef.current.active || Math.abs(sidePeekRef.current.currentYawRad) > 0.004) {
+      sidePeekRef.current.active = false;
+      sidePeekRef.current.pointerId = null;
+      sidePeekRef.current.targetYawRad = 0;
+      sidePeekRef.current.snappingBack = true;
+      setSidePeekActive(false);
+      setSidePeekDeg(0);
+    }
     setPainting(false);
     setToolHolding(false);
     lastPaintPosRef.current = null;
@@ -1716,6 +1785,10 @@ export function useVoxelBrush({
     if (voxelsRef.current.length > 0) {
       clearedBackupRef.current = voxelsRef.current;
       setHasClearedBackup(true);
+      undoStackRef.current = [...undoStackRef.current.slice(-49), voxelsRef.current];
+      redoStackRef.current = [];
+      setUndoDepth(undoStackRef.current.length);
+      setRedoDepth(0);
     }
     lastErasedKeyRef.current = { key: '', ts: 0 };
     resetArtTransformState();
@@ -1736,18 +1809,132 @@ export function useVoxelBrush({
   }, [ensureToolUsable, resetArtTransformState, showTemporaryHint, stopBrushPainting]);
 
   const handleUndo = useCallback(() => {
-    if (!ensureToolUsable('undo')) return;
+    if (!ensureToolUsable('undo')) return false;
+    if (undoStackRef.current.length > 0) {
+      const nextUndo = undoStackRef.current.slice(0, -1);
+      const restored = undoStackRef.current[undoStackRef.current.length - 1];
+      const currentSnap = voxelsRef.current || [];
+      undoStackRef.current = nextUndo;
+      redoStackRef.current = [...redoStackRef.current.slice(-49), currentSnap];
+      setUndoDepth(nextUndo.length);
+      setRedoDepth(redoStackRef.current.length);
+      if (currentSnap.length === 0 && clearedBackupRef.current?.length) {
+        clearedBackupRef.current = null;
+        setHasClearedBackup(false);
+      }
+      setVoxels(restored);
+      if (restored.length > 0) {
+        markDrawActivity({ forceState: true });
+      }
+      triggerHaptic('undo');
+      return true;
+    }
     if (voxelsRef.current.length === 0 && clearedBackupRef.current?.length) {
       const restored = clearedBackupRef.current;
       clearedBackupRef.current = null;
       setHasClearedBackup(false);
+      redoStackRef.current = [...redoStackRef.current.slice(-49), []];
+      setRedoDepth(redoStackRef.current.length);
       setVoxels(restored);
       markDrawActivity({ forceState: true });
       showTemporaryHint('Cleared canvas restored');
-      return;
+      triggerHaptic('undo');
+      return true;
     }
-    setVoxels((p) => p.slice(0, -1));
+    if (voxelsRef.current.length > 0) {
+      const currentSnap = voxelsRef.current;
+      const sliced = currentSnap.slice(0, -1);
+      redoStackRef.current = [...redoStackRef.current.slice(-49), currentSnap];
+      setRedoDepth(redoStackRef.current.length);
+      setVoxels(sliced);
+      triggerHaptic('undo');
+      return true;
+    }
+    return false;
   }, [ensureToolUsable, markDrawActivity, showTemporaryHint]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStackRef.current.length === 0) return false;
+    const nextRedo = redoStackRef.current.slice(0, -1);
+    const restored = redoStackRef.current[redoStackRef.current.length - 1];
+    const currentSnap = voxelsRef.current || [];
+    redoStackRef.current = nextRedo;
+    undoStackRef.current = [...undoStackRef.current.slice(-49), currentSnap];
+    setUndoDepth(undoStackRef.current.length);
+    setRedoDepth(nextRedo.length);
+    setVoxels(restored);
+    if (restored.length > 0) {
+      markDrawActivity({ forceState: true });
+    }
+    triggerHaptic('redo');
+    return true;
+  }, [markDrawActivity]);
+
+  // Two-finger side-view orbit peek while holding Draw/Brush/Stack button:
+  // A second finger touching anywhere on screen dims the camera & slides left/right to spin
+  // the drawn model into a side view; releasing the second finger snaps the model right back!
+  useEffect(() => {
+    if ((!painting && !sidePeekActive) || typeof window === 'undefined') return undefined;
+    const handleGlobalPointerDown = (e) => {
+      if (!paintingRef.current) return;
+      if (modeRef.current !== 'draw') return;
+      if (toolRef.current !== 'brush' && toolRef.current !== 'stack' && toolRef.current !== 'pencil') {
+        return;
+      }
+      if (holdPointerIdRef.current !== null && e.pointerId === holdPointerIdRef.current) return;
+      if (sidePeekRef.current.active) return;
+      if (e.target?.closest?.('[data-testid="ar-edge-undo-btn"], [data-testid="ar-edge-redo-btn"]')) {
+        return;
+      }
+      sidePeekRef.current = {
+        active: true,
+        pointerId: e.pointerId,
+        startX: Number(e.clientX) || 0,
+        targetYawRad: 0,
+        currentYawRad: sidePeekRef.current.currentYawRad || 0,
+        pivot: computeVoxelCentroid(voxelsRef.current || []),
+        snappingBack: false
+      };
+      lastPaintPosRef.current = null;
+      setSidePeekActive(true);
+      setSidePeekDeg(0);
+      triggerHaptic('sidePeek');
+    };
+
+    const handleGlobalPointerMove = (e) => {
+      const peek = sidePeekRef.current;
+      if (!peek.active || e.pointerId !== peek.pointerId) return;
+      const nextYaw = computeSidePeekYawRad(
+        (Number(e.clientX) || 0) - peek.startX,
+        window.innerWidth || 390
+      );
+      peek.targetYawRad = nextYaw;
+      setSidePeekDeg(Math.round((nextYaw * 180) / Math.PI));
+    };
+
+    const handleGlobalPointerRelease = (e) => {
+      const peek = sidePeekRef.current;
+      if (!peek.active || e.pointerId !== peek.pointerId) return;
+      peek.active = false;
+      peek.pointerId = null;
+      peek.targetYawRad = 0;
+      peek.snappingBack = true;
+      lastPaintPosRef.current = null;
+      setSidePeekActive(false);
+      setSidePeekDeg(0);
+    };
+
+    window.addEventListener('pointerdown', handleGlobalPointerDown, { capture: true });
+    window.addEventListener('pointermove', handleGlobalPointerMove, { capture: true });
+    window.addEventListener('pointerup', handleGlobalPointerRelease, { capture: true });
+    window.addEventListener('pointercancel', handleGlobalPointerRelease, { capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleGlobalPointerDown, true);
+      window.removeEventListener('pointermove', handleGlobalPointerMove, true);
+      window.removeEventListener('pointerup', handleGlobalPointerRelease, true);
+      window.removeEventListener('pointercancel', handleGlobalPointerRelease, true);
+    };
+  }, [painting, sidePeekActive]);
 
   const eraseStaleDrawingView = useCallback(
     (check) => {
@@ -1756,6 +1943,10 @@ export function useVoxelBrush({
       stopBrushPainting();
       clearedBackupRef.current = null;
       setHasClearedBackup(false);
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      setUndoDepth(0);
+      setRedoDepth(0);
       lastErasedKeyRef.current = { key: '', ts: 0 };
       resetArtTransformState();
       voxelsRef.current = [];
@@ -1965,7 +2156,7 @@ export function useVoxelBrush({
   }, [cameraRef, computeTargetVoxel, setSensorBanner, showTemporaryHint]);
 
   const startContinuousHoldTool = useCallback(
-    (holdTool) => {
+    (holdTool, opts = null) => {
       enterFullscreen();
       if (!ensureToolUsable(holdTool)) return;
       if (holdTool === 'brush' && onFirstBrushUseRef.current?.()) {
@@ -1983,6 +2174,9 @@ export function useVoxelBrush({
         toolRef.current = holdTool;
       }
       paintingRef.current = true;
+      holdPointerIdRef.current =
+        opts && opts.pointerId !== undefined && opts.pointerId !== null ? opts.pointerId : null;
+      activeStrokeSnapshotRef.current = voxelsRef.current || [];
       const camPos = cameraRef?.current?.position;
       strokeDeviceOriginRef.current =
         camPos && Number.isFinite(Number(camPos.x))
@@ -1991,7 +2185,7 @@ export function useVoxelBrush({
       setPainting(true);
       setToolHolding(true);
       if (holdTool === 'brush') {
-        navigator.vibrate?.(6);
+        triggerHaptic('brushStart');
       }
       const t = computeTargetVoxel(true);
       if (holdTool === 'erase') {
@@ -2032,7 +2226,7 @@ export function useVoxelBrush({
         } catch {
           // ignore
         }
-        startContinuousHoldTool(holdTool);
+        startContinuousHoldTool(holdTool, { pointerId: e.pointerId });
       },
       onPointerUp: (e) => {
         stopBrushPainting();
@@ -2261,7 +2455,7 @@ export function useVoxelBrush({
           paintHoldTimerRef.current = setTimeout(() => {
             if (!keyGestureRef.current.active || keyGestureRef.current.swiped) return;
             keyGestureRef.current.holdStarted = true;
-            startContinuousHoldTool(curTool);
+            startContinuousHoldTool(curTool, { pointerId: keyGestureRef.current.pointerId });
           }, holdDelayMs);
         }
       }
@@ -2640,7 +2834,7 @@ export function useVoxelBrush({
           canvasSprayTimerRef.current = null;
           if (!tapStartRef.current || activeCanvasPointersRef.current.size !== 1) return;
           canvasSprayingRef.current = true;
-          startContinuousHoldTool('brush');
+          startContinuousHoldTool('brush', { pointerId: e.pointerId });
         }, 115);
       }
     },
@@ -2970,6 +3164,14 @@ export function useVoxelBrush({
     toggleTransformLock,
     clearCanvas,
     handleUndo,
+    handleRedo,
+    canUndo: undoDepth > 0 || (voxels.length === 0 && hasClearedBackup),
+    canRedo: redoDepth > 0,
+    undoDepth,
+    redoDepth,
+    sidePeekRef,
+    sidePeekActive,
+    sidePeekDeg,
     drawActivity,
     markDrawActivity,
     checkStaleDrawErase,

@@ -483,11 +483,20 @@ export function findBestAdjacentVoxelSlot({
 /**
  * Velocity-adaptive exponential smoothing for fluid spray-can 3D brush strokes.
  * Filters small hand tremor during slow curves while staying crisp and responsive on fast arcs.
+ * When optional camera context (`cameraPosition`, `prevPitchRad`, `curPitchRad`) is supplied,
+ * tilting the phone upward quickly strongly throttles how fast the line extends radially away
+ * from the user so strokes never shoot wildly off into the distance.
  */
 export function advanceFluidSprayPoint(
   prevPoint,
   rawPoint,
-  { dtMs = 16.67, cellStep = VOXEL_STEP } = {}
+  {
+    dtMs = 16.67,
+    cellStep = VOXEL_STEP,
+    cameraPosition = null,
+    prevPitchRad = null,
+    curPitchRad = null
+  } = {}
 ) {
   if (!rawPoint || !Number.isFinite(Number(rawPoint.x))) return prevPoint || null;
   const rx = Number(rawPoint.x);
@@ -499,19 +508,82 @@ export function advanceFluidSprayPoint(
   const px = Number(prevPoint.x);
   const py = Number(prevPoint.y);
   const pz = Number(prevPoint.z);
-  const dist = Math.hypot(rx - px, ry - py, rz - pz);
   const safeCell = Math.max(0.01, Number(cellStep) || VOXEL_STEP);
+  const safeDtMs = Math.max(4, Math.min(80, Number(dtMs) || 16.67));
+  const dtSec = safeDtMs / 1000;
 
-  // Smooth slowly on fine details (~0.36), tighten rapidly up to ~0.86 on fast graffiti sweeps
+  // Dampen fast upward phone tilts so drawing lines away into the distance happens much slower.
+  let targetX = rx;
+  let targetY = ry;
+  let targetZ = rz;
+  let upwardTiltBrake = 0; // [0..1] where 1 = rapid upward tilt
+
+  const hasCam =
+    cameraPosition &&
+    Number.isFinite(Number(cameraPosition.x)) &&
+    Number.isFinite(Number(cameraPosition.y)) &&
+    Number.isFinite(Number(cameraPosition.z));
+
+  if (Number.isFinite(Number(prevPitchRad)) && Number.isFinite(Number(curPitchRad))) {
+    const upwardPitchDelta = Number(curPitchRad) - Number(prevPitchRad);
+    const upwardPitchRate = upwardPitchDelta / dtSec; // rad/s (+ means tilting phone upward)
+    if (upwardPitchRate > 0.15) {
+      // Smoothly ramp brake from 0 at 0.15 rad/s (~8.5 deg/s) to 1.0 at 1.4 rad/s (~80 deg/s)
+      upwardTiltBrake = Math.max(0, Math.min(1, (upwardPitchRate - 0.15) / 1.25));
+    }
+  }
+
+  if (hasCam) {
+    const cx = Number(cameraPosition.x);
+    const cy = Number(cameraPosition.y);
+    const cz = Number(cameraPosition.z);
+    const prevDx = px - cx;
+    const prevDy = py - cy;
+    const prevDz = pz - cz;
+    const prevRadial = Math.hypot(prevDx, prevDy, prevDz);
+
+    const rawDx = rx - cx;
+    const rawDy = ry - cy;
+    const rawDz = rz - cz;
+    const rawRadial = Math.hypot(rawDx, rawDy, rawDz);
+    const radialAwayDelta = rawRadial - prevRadial;
+
+    // Detect shooting away into the distance (e.g., tilting up along a floor plane or rapid pitch-up)
+    if (radialAwayDelta > 0 && rawRadial > 1e-4) {
+      // Even modest upward tilt or large radial jump away from camera gets smoothly throttled
+      const radialJumpFactor = Math.max(0, Math.min(1, (radialAwayDelta - safeCell * 1.5) / 0.6));
+      const effectiveBrake = Math.max(upwardTiltBrake, radialJumpFactor * (ry > py ? 0.85 : 0.45));
+      if (effectiveBrake > 0.05) {
+        // Max speed moving away from user: slows down to ~0.38 m/s on fast upward tilts
+        const maxAwaySpeedMps = 2.2 - effectiveBrake * 1.82;
+        const maxAwayStep = Math.max(safeCell * 0.35, maxAwaySpeedMps * dtSec);
+        if (radialAwayDelta > maxAwayStep) {
+          const clampedRadial = prevRadial + maxAwayStep;
+          const scale = clampedRadial / rawRadial;
+          targetX = cx + rawDx * scale;
+          targetY = cy + rawDy * scale;
+          targetZ = cz + rawDz * scale;
+        }
+      }
+    }
+  }
+
+  const dist = Math.hypot(targetX - px, targetY - py, targetZ - pz);
+
+  // Smooth slowly on fine details (~0.36), tighten rapidly up to ~0.86 on fast graffiti sweeps,
+  // but gently slow alpha when rapidly tilting upward so lines don't whip far away
   const speedRatio = Math.max(0, Math.min(1, (dist - safeCell * 0.5) / (safeCell * 3.0)));
-  const baseAlpha = 0.36 + speedRatio * 0.5;
-  const frameScale = Math.max(0.4, Math.min(3.0, (Number(dtMs) || 16.67) / 16.67));
-  const alpha = 1 - Math.pow(1 - baseAlpha, frameScale);
+  let baseAlpha = 0.36 + speedRatio * 0.5;
+  if (upwardTiltBrake > 0.05 && targetY >= py - safeCell * 0.25) {
+    baseAlpha *= 1 - upwardTiltBrake * 0.72; // slows down to ~28% speed on quick upward flick
+  }
+  const frameScale = Math.max(0.4, Math.min(3.0, safeDtMs / 16.67));
+  const alpha = 1 - Math.pow(1 - Math.max(0.06, Math.min(0.95, baseAlpha)), frameScale);
 
   return {
-    x: px + (rx - px) * alpha,
-    y: py + (ry - py) * alpha,
-    z: pz + (rz - pz) * alpha
+    x: px + (targetX - px) * alpha,
+    y: py + (targetY - py) * alpha,
+    z: pz + (targetZ - pz) * alpha
   };
 }
 

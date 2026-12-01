@@ -35,6 +35,10 @@ import {
   stepWalkingApproachTracker
 } from '../../utils/arWalkingApproach.js';
 import { projectArLandCenterLabels } from '../../utils/arFloatingLandLabels.js';
+import {
+  computeSidePeekTransformAroundPivot,
+  stepSidePeekSnapBack
+} from '../../utils/drawSideViewPeek.js';
 import { tryLockPortraitOrientation } from '../../utils/mobilePortraitLock.js';
 import { startWebXrArSession } from '../../utils/webxrArSession.js';
 import XeroIcon from '../XeroIcon.jsx';
@@ -109,6 +113,9 @@ function ARViewportCanvasInner({
   painting = false,
   voxelsRef,
   paintingRef,
+  sidePeekRef = null,
+  sidePeekActive = false,
+  sidePeekDeg = 0,
   strokeDeviceOriginRef = null,
   lastPaintPosRef,
   lastStackAtRef,
@@ -546,6 +553,7 @@ function ARViewportCanvasInner({
     let rafId = 0;
     let lastFrameAt = performance.now();
     let spraySmoothPos = null;
+    let prevSprayPitchRad = null;
     let strokeControlPos = null;
     let lastWsPush = 0;
     let lastEnvPush = 0;
@@ -759,12 +767,31 @@ function ARViewportCanvasInner({
       sprayMist.visible = false;
       let latestTarget = null;
 
-      if (!paintingRef.current || toolRef.current !== 'brush') {
-        spraySmoothPos = null;
-        strokeControlPos = null;
+      const peek = sidePeekRef?.current || null;
+      const isSidePeeking = Boolean(peek?.active);
+      if (isSidePeeking) {
+        peek.currentYawRad += (peek.targetYawRad - peek.currentYawRad) * 0.36;
+        const tr = computeSidePeekTransformAroundPivot(peek.pivot, peek.currentYawRad);
+        draftGroup.position.set(tr.posX, tr.posY, tr.posZ);
+        draftGroup.rotation.set(0, tr.rotY, 0);
+      } else if (peek?.snappingBack) {
+        const snap = stepSidePeekSnapBack(peek.currentYawRad, dtMs);
+        peek.currentYawRad = snap.yawRad;
+        const tr = computeSidePeekTransformAroundPivot(peek.pivot, snap.yawRad);
+        draftGroup.position.set(tr.posX, tr.posY, tr.posZ);
+        draftGroup.rotation.set(0, tr.rotY, 0);
+        if (snap.settled) {
+          peek.snappingBack = false;
+        }
       }
 
-      if (showCursor) {
+      if (!paintingRef.current || toolRef.current !== 'brush' || isSidePeeking) {
+        spraySmoothPos = null;
+        strokeControlPos = null;
+        prevSprayPitchRad = null;
+      }
+
+      if (showCursor && !isSidePeeking) {
         const curBlockScale = normalizeBlockScale(blockSizeRef?.current ?? 1);
         const curCellStep = getVoxelCellStep(VOXEL_STEP, curBlockScale);
         const target = computeTargetVoxel(paintingRef.current);
@@ -818,10 +845,16 @@ function ARViewportCanvasInner({
 
           if (isActiveSprayBrush) {
             const rawPt = target.rawPoint || target;
+            sprayFwdVec.set(0, 0, -1).applyQuaternion(camera.quaternion);
+            const curCamPitchRad = Math.asin(Math.max(-1, Math.min(1, sprayFwdVec.y)));
             spraySmoothPos = advanceFluidSprayPoint(spraySmoothPos, rawPt, {
               dtMs,
-              cellStep: curCellStep
+              cellStep: curCellStep,
+              cameraPosition: camera.position,
+              prevPitchRad: prevSprayPitchRad,
+              curPitchRad: curCamPitchRad
             });
+            prevSprayPitchRad = curCamPitchRad;
             const snapped = snapPointToVoxelLattice(spraySmoothPos, VOXEL_STEP, curBlockScale);
             strokeTarget = {
               ...target,
@@ -1905,6 +1938,7 @@ function ARViewportCanvasInner({
     originBeaconMatRef,
     originStatusRef,
     paintingRef,
+    sidePeekRef,
     strokeDeviceOriginRef,
     polRef,
     positionFilterRef,
@@ -2032,6 +2066,13 @@ function ARViewportCanvasInner({
               aria-hidden="true"
             />
           )}
+          {!isArViewOnly && sidePeekActive && (
+            <div
+              className="draw-side-peek-camera-dim"
+              data-testid="draw-side-peek-camera-dim"
+              aria-hidden="true"
+            />
+          )}
         </>
       )}
       <div
@@ -2056,6 +2097,16 @@ function ARViewportCanvasInner({
       />
       {!cameraHidden && (
         <>
+          {!isArViewOnly && sidePeekActive && (
+            <div
+              className="draw-side-peek-badge mono"
+              data-testid="draw-side-peek-badge"
+              role="status"
+            >
+              👀 Side View {sidePeekDeg >= 0 ? `+${sidePeekDeg}°` : `${sidePeekDeg}°`} · Release to
+              snap back
+            </div>
+          )}
           {!webxrActive && !isArViewOnly && !isTransformMode && !isPublishIsolated && occlusionEnabled && (
             <canvas
               ref={occlusionCanvasRef}

@@ -7,7 +7,9 @@ export const DEFAULT_AR_SETTINGS = Object.freeze({
   /** Use 6-DoF ARCore / WebXR tracking for tighter world lock when supported. */
   useWebXr6Dof: true,
   /** Show the Fullscreen Enhanced AR (6-DoF) prompt right after standard calibration completes. */
-  autoPreCalibrationPrompt: true
+  autoPreCalibrationPrompt: true,
+  /** Play subtle tactile vibration on undo, redo, brush start, and confirmation actions. */
+  hapticsEnabled: true
 });
 
 function normalizeArSettings(raw) {
@@ -18,7 +20,11 @@ function normalizeArSettings(raw) {
     autoPreCalibrationPrompt:
       typeof src.autoPreCalibrationPrompt === 'boolean'
         ? src.autoPreCalibrationPrompt
-        : DEFAULT_AR_SETTINGS.autoPreCalibrationPrompt
+        : DEFAULT_AR_SETTINGS.autoPreCalibrationPrompt,
+    hapticsEnabled:
+      typeof src.hapticsEnabled === 'boolean'
+        ? src.hapticsEnabled
+        : DEFAULT_AR_SETTINGS.hapticsEnabled
   };
 }
 

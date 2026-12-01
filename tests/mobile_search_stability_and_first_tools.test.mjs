@@ -211,8 +211,8 @@ describe('Mobile 3D Search Stability, Camera Hide on Search, and First-Time Came
     );
     assert.match(
       mobileStudioSrc,
-      /cameraHidden=\{Boolean\(catalogSearchOpen \|\| drafts\.agentOpen\)\}/,
-      'MobileStudio must pass cameraHidden={Boolean(catalogSearchOpen || drafts.agentOpen)} to ARViewportCanvas'
+      /cameraHidden=\{Boolean\(catalogSearchOpen \|\| drafts\.agentOpen(?:\s*\|\|\s*brush\.mode === 'publish')?\)\}/,
+      'MobileStudio must pass cameraHidden while catalogSearchOpen, drafts.agentOpen, or publish mode is active'
     );
     assert.match(
       mobileStudioSrc,

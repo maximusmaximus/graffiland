@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { triggerHaptic } from '../../utils/haptics.js';
 import { computeCenterToolReticleMetrics } from '../../utils/toolReticleSizing.js';
 
 export const RETICLE_HOLD_LOCK_DRAW_MS = 180;
@@ -127,10 +128,10 @@ export default function ToolCenterReticle({
         }
       }
 
-      navigator.vibrate?.(8);
+      triggerHaptic('reticleLock');
       if (tool === 'brush') {
         holdingBrushSprayRef.current = true;
-        onStartCenterBrushHold?.();
+        onStartCenterBrushHold?.(activePointerIdRef.current);
       } else {
         onDrawAtCenter?.();
       }

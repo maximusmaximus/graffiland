@@ -3042,9 +3042,10 @@ export default function MobileStudio({
             lands.landManageOpen ||
             ar.mapSelectedSculpture ||
             catalogSearchOpen ||
-            drafts.agentOpen
+            drafts.agentOpen ||
+            brush.mode === 'publish'
         )}
-        cameraHidden={Boolean(catalogSearchOpen || drafts.agentOpen)}
+        cameraHidden={Boolean(catalogSearchOpen || drafts.agentOpen || brush.mode === 'publish')}
         mode={brush.mode}
         modeRef={brush.modeRef}
         tool={brush.tool}
@@ -3058,6 +3059,9 @@ export default function MobileStudio({
         painting={brush.painting}
         voxelsRef={brush.voxelsRef}
         paintingRef={brush.paintingRef}
+        sidePeekRef={brush.sidePeekRef}
+        sidePeekActive={brush.sidePeekActive}
+        sidePeekDeg={brush.sidePeekDeg}
         strokeDeviceOriginRef={brush.strokeDeviceOriginRef}
         lastPaintPosRef={brush.lastPaintPosRef}
         lastStackAtRef={brush.lastStackAtRef}
@@ -3107,7 +3111,7 @@ export default function MobileStudio({
         onSetCenterSurface={(opts) => brush.selectSurfaceAtScreenPoint(undefined, undefined, opts)}
         onUnlockCenterSurface={() => brush.unlockSurfaceAnchor()}
         onDrawAtCenter={brush.drawAtCenter}
-        onStartCenterBrushHold={() => brush.startContinuousHoldTool('brush')}
+        onStartCenterBrushHold={(pointerId) => brush.startContinuousHoldTool('brush', { pointerId })}
         onStopCenterBrushHold={brush.stopBrushPainting}
       />
 
@@ -3139,6 +3143,82 @@ export default function MobileStudio({
                 openLandChatSafely(targetLand, canonicalTarget);
               }}
             />
+          )}
+
+        {!hasFullscreenOverlay &&
+          !catalogSearchOpen &&
+          !drafts.agentOpen &&
+          brush.mode === 'draw' &&
+          !isArViewOnly &&
+          !brush.painting &&
+          brush.canUndo && (
+            <button
+              type="button"
+              className="ar-edge-history-btn is-left"
+              data-testid="ar-edge-undo-btn"
+              aria-label="Undo last stroke"
+              title="Undo"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                brush.handleUndo();
+              }}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+                <path
+                  d="M9 14L4 9l5-5"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
+
+        {!hasFullscreenOverlay &&
+          !catalogSearchOpen &&
+          !drafts.agentOpen &&
+          brush.mode === 'draw' &&
+          !isArViewOnly &&
+          !brush.painting &&
+          brush.canRedo && (
+            <button
+              type="button"
+              className="ar-edge-history-btn is-right"
+              data-testid="ar-edge-redo-btn"
+              aria-label="Redo stroke"
+              title="Redo"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                brush.handleRedo();
+              }}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+                <path
+                  d="M15 14l5-5-5-5"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
           )}
 
         <StudioHudTopBar
