@@ -5700,6 +5700,41 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
   color: #ffffff;
 }
 
+.map3d-land-label-qr-btn,
+.map-land-label-qr-btn {
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.1);
+  color: #e8f6ff;
+  padding: 4px 8px;
+  line-height: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.map-land-label-qr-btn {
+  padding: 3px 7px;
+}
+
+.map3d-land-label-qr-btn:hover,
+.map3d-land-label-qr-btn:focus-visible,
+.map-land-label-qr-btn:hover,
+.map-land-label-qr-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.32);
+  color: #ffffff;
+  outline: none;
+}
+
+.barcode-svg-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
 .map3d-land-label-nav-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
@@ -7183,6 +7218,199 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
   outline: none;
 }
 
+.plot-iso-land-qr-btn {
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.1);
+  color: #e8f6ff;
+  padding: 8px 11px;
+  min-width: 36px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.plot-iso-land-qr-btn:hover,
+.plot-iso-land-qr-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.32);
+  color: #ffffff;
+  outline: none;
+}
+
+/* Central lower Get Directions / Follow AR Arrows CTA on mobile land view */
+.plot-directions-bottom-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 48px;
+  transform: translateX(-50%);
+  z-index: 620;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: calc(100% - 24px);
+}
+
+.plot-get-directions-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 22px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.56), 0 0 18px rgba(0, 245, 212, 0.36);
+  border: 1.5px solid rgba(0, 245, 212, 0.72);
+}
+
+.plot-get-directions-dist {
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.92;
+}
+
+/* Small Scan QR Code Pop-up launched from land label barcode icon */
+.land-qr-popover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  background: rgba(4, 8, 18, 0.62);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.land-qr-popover-card {
+  width: min(272px, calc(100vw - 32px));
+  background: linear-gradient(180deg, rgba(13, 19, 36, 0.98), rgba(8, 12, 24, 0.99));
+  border: 1.5px solid rgba(0, 245, 212, 0.58);
+  border-radius: 18px;
+  padding: 14px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.68), 0 0 24px rgba(0, 245, 212, 0.22);
+  color: #f0f6ff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.land-qr-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.land-qr-popover-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.land-qr-popover-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: rgba(0, 245, 212, 0.14);
+  border: 1px solid rgba(0, 245, 212, 0.42);
+  color: #8dfcf0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.land-qr-popover-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.land-qr-popover-sub {
+  font-size: 11px;
+  color: #9bb3cf;
+}
+
+.land-qr-popover-close {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dce9fa;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+}
+
+.land-qr-popover-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.land-qr-popover-code-box {
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 184px;
+}
+
+.land-qr-popover-img {
+  display: block;
+  width: 184px;
+  height: 184px;
+  image-rendering: pixelated;
+}
+
+.land-qr-popover-placeholder {
+  font-size: 12px;
+  color: #1f2937;
+}
+
+.land-qr-popover-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: #b4c6dc;
+  text-align: center;
+}
+
+.land-qr-popover-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.land-qr-popover-action-btn {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  text-decoration: none;
+}
+
 .plot-iso-land-copy-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
@@ -7759,6 +7987,11 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
 
   .plot-iso-land-nav-btn {
     padding: 7px 10px;
+  }
+
+  .plot-iso-land-qr-btn {
+    padding: 7px 10px;
+    min-width: 36px;
   }
 
   .plot-iso-land-copy-btn {

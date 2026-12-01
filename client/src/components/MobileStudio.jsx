@@ -183,7 +183,8 @@ export default function MobileStudio({
         parcelId: '',
         slug: '',
         sculptureId: '',
-        profileHandle: ''
+        profileHandle: '',
+        directions: false
       };
     }
     return parseDirectLinkTarget(window.location.search, window.location.pathname);
@@ -198,9 +199,15 @@ export default function MobileStudio({
   const [preferredDrawLandId, setPreferredDrawLandId] = useState('');
   const [parcelVisit, setParcelVisit] = useState(() =>
     initialDirectLink.kind === 'land'
-      ? { loading: true, parcel: null, sculptures: [], error: '' }
+      ? {
+          loading: true,
+          parcel: null,
+          sculptures: [],
+          error: '',
+          directionsMode: Boolean(initialDirectLink.directions)
+        }
       : null
-  ); // { loading, parcel, sculptures, error }
+  ); // { loading, parcel, sculptures, error, directionsMode? }
   const [deepSculptureLoading, setDeepSculptureLoading] = useState(
     () => initialDirectLink.kind === 'sculpture'
   );
@@ -1228,7 +1235,17 @@ export default function MobileStudio({
     }
     const targetToken = direct.parcelId || direct.slug;
     if (targetToken) {
-      setParcelVisit((prev) => prev || { loading: true, parcel: null, sculptures: [], error: '' });
+      const wantDirections = Boolean(direct.directions);
+      setParcelVisit(
+        (prev) =>
+          prev || {
+            loading: true,
+            parcel: null,
+            sculptures: [],
+            error: '',
+            directionsMode: wantDirections
+          }
+      );
       api
         .getLandDetail(targetToken)
         .then((res) => {
@@ -1236,7 +1253,8 @@ export default function MobileStudio({
             loading: false,
             parcel: res?.parcel || null,
             sculptures: res?.sculptures || [],
-            error: res?.parcel ? '' : 'Virtual Land parcel not found.'
+            error: res?.parcel ? '' : 'Virtual Land parcel not found.',
+            directionsMode: wantDirections
           });
         })
         .catch((err) => {
@@ -1244,11 +1262,19 @@ export default function MobileStudio({
             loading: false,
             parcel: null,
             sculptures: [],
-            error: err?.message || 'Could not load shared Virtual Land parcel.'
+            error: err?.message || 'Could not load shared Virtual Land parcel.',
+            directionsMode: wantDirections
           });
         });
     }
   }, [setMapSelectedSculpture]);
+
+  const directionsGpsKickRef = useRef(false);
+  useEffect(() => {
+    if (!parcelVisit?.directionsMode || pol.location || directionsGpsKickRef.current) return;
+    directionsGpsKickRef.current = true;
+    pol.refreshLocationNow?.({ notifyNearby: false, force: true });
+  }, [parcelVisit?.directionsMode, pol]);
 
   // Refresh open plot showcase details when auth state changes (reveals owner/contributor permissions & hidden artworks)
   const activeVisitParcelId = parcelVisit?.parcel?.parcelId || '';
@@ -3775,6 +3801,7 @@ export default function MobileStudio({
           ownedParcelIds={(lands.myLands?.parcels || []).map((p) => p.parcelId).filter(Boolean)}
           config={config}
           userLocation={pol.location}
+          directionsMode={Boolean(parcelVisit?.directionsMode)}
           loading={parcelVisit.loading}
           error={parcelVisit.error}
           onSelectNeighborParcel={async (neighborParcel) => {

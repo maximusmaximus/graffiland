@@ -63,7 +63,9 @@ import {
   formatDimensionTriple,
   useMeasurementUnits
 } from '../../utils/measurementUnits.js';
+import BarcodeIcon from '../BarcodeIcon.jsx';
 import InfoTip from '../InfoTip.jsx';
+import LandQrCodePopover from '../LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from '../NeighborEdgeArrowsOverlay.jsx';
 import XLogoIcon from '../XLogoIcon.jsx';
 import XeroIcon from '../XeroIcon.jsx';
@@ -137,6 +139,7 @@ function MobileIsoSvgFallback({
   onSelectParcel = null,
   onCopyLandShareLink = null,
   onOpenAddLandItem = null,
+  onOpenLandQr = null,
   canAddToPrimaryLand = null,
   canChatOnPrimaryLand = false,
   onOpenLandChat = null,
@@ -489,6 +492,19 @@ function MobileIsoSvgFallback({
                     <XeroIcon emoji="🧭" size={15} />
                   </a>
                 )}
+                <button
+                  type="button"
+                  className="plot-iso-land-qr-btn"
+                  data-testid="plot-land-label-qr-btn"
+                  aria-label={`Scan QR code for mobile directions to ${landName}`}
+                  title={`Scan QR code on mobile camera for directions to ${landName}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenLandQr?.(primaryEntry.parcel);
+                  }}
+                >
+                  <BarcodeIcon size={15} />
+                </button>
                 <button
                   type="button"
                   className={`plot-iso-land-copy-btn ${landLabelCopied ? 'is-copied' : ''}`}
@@ -2162,6 +2178,7 @@ export default function MobileIsometricMap({
 
   const isEmptyPrimaryLand = primarySculptureCount === 0;
   const [landLabelCopied, setLandLabelCopied] = useState(false);
+  const [qrPopupParcel, setQrPopupParcel] = useState(null);
   const landLabelCopyTimerRef = useRef(null);
 
   useEffect(() => {
@@ -2349,6 +2366,19 @@ export default function MobileIsometricMap({
                       <XeroIcon emoji="🧭" size={15} />
                     </a>
                   )}
+                  <button
+                    type="button"
+                    className="plot-iso-land-qr-btn"
+                    data-testid="plot-land-label-qr-btn"
+                    aria-label={`Scan QR code for mobile directions to ${primaryLandLabel}`}
+                    title={`Scan QR code on mobile camera for directions to ${primaryLandLabel}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setQrPopupParcel(primaryEntry.parcel);
+                    }}
+                  >
+                    <BarcodeIcon size={15} />
+                  </button>
                   <button
                     type="button"
                     className={`plot-iso-land-copy-btn ${landLabelCopied ? 'is-copied' : ''}`}
@@ -2583,6 +2613,7 @@ export default function MobileIsometricMap({
           onSelectParcel={onSelectParcel}
           onCopyLandShareLink={handleCopyPrimaryLandLink}
           onOpenAddLandItem={onOpenAddLandItem}
+          onOpenLandQr={(parcel) => setQrPopupParcel(parcel)}
           canAddToPrimaryLand={canAddToPrimaryLand}
           canChatOnPrimaryLand={canChatOnPrimaryLand}
           onOpenLandChat={onOpenLandChat}
@@ -2706,6 +2737,10 @@ export default function MobileIsometricMap({
         onSelectParcel={(targetParcel) => onSelectParcel?.(targetParcel, { fromEdgeTag: true })}
         onSelectSculpture={(sc) => onSelectSculpture?.(sc, { fromEdgeTag: true })}
       />
+      )}
+
+      {!hideControls && qrPopupParcel && (
+        <LandQrCodePopover parcel={qrPopupParcel} onClose={() => setQrPopupParcel(null)} />
       )}
     </div>
   );

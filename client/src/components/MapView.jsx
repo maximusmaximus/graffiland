@@ -28,7 +28,9 @@ import {
 } from '../utils/neighborEdgeArrows.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
+import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
 import InfoTip from './InfoTip.jsx';
+import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -86,6 +88,7 @@ export default function MapView({
   const lastAutoBoundsRef = useRef(null);
   const lastFilterSignatureRef = useRef('');
   const [neighborArrows, setNeighborArrows] = useState([]);
+  const [qrPopupParcel, setQrPopupParcel] = useState(null);
   const neighborArrowsSigRef = useRef('');
   const focusedArrowsContextRef = useRef({ focusedEntry: null, otherEntries: [] });
   const { unitSystem } = useMeasurementUnits(userLocation);
@@ -462,6 +465,11 @@ export default function MapView({
               landTitle
             )}" title="Open to public — Search &amp; add 3D items">${searchIconHtml}</button>`
           : '';
+        const qrBtnHtml = `<button type="button" class="map-land-label-qr-btn" data-testid="map-land-qr-btn" data-parcel-id="${escapeHtml(
+          p.parcelId
+        )}" aria-label="Scan QR code for mobile directions to ${escapeHtml(
+          landTitle
+        )}" title="Scan QR code on mobile camera for directions">${buildBarcodeIconSvgHtml(14)}</button>`;
         const landLabelTitle = isSelectedParcel
           ? `${landTitle} — click again to open detailed view`
           : `${landTitle} — click to zoom & select, click again for details`;
@@ -475,7 +483,7 @@ export default function MapView({
             landLabelTitle
           )}"><span class="map-land-simple-label-text">${escapeHtml(
             simpleLabel
-          )}</span>${searchBtnHtml}<button type="button" class="map-land-label-copy-btn" data-testid="map-land-copy-btn" data-parcel-id="${escapeHtml(
+          )}</span>${searchBtnHtml}${qrBtnHtml}<button type="button" class="map-land-label-copy-btn" data-testid="map-land-copy-btn" data-parcel-id="${escapeHtml(
             p.parcelId
           )}" aria-label="Copy share link for ${escapeHtml(
             landTitle
@@ -487,6 +495,12 @@ export default function MapView({
           zIndexOffset: isSelectedParcel ? 500 : 200
         });
         labelMarker.on('click', async (ev) => {
+          const qrBtn = ev?.originalEvent?.target?.closest?.('.map-land-label-qr-btn');
+          if (qrBtn) {
+            ev.originalEvent?.stopPropagation?.();
+            setQrPopupParcel(p);
+            return;
+          }
           const searchBtn = ev?.originalEvent?.target?.closest?.('.map-land-label-search-btn');
           if (searchBtn) {
             ev.originalEvent?.stopPropagation?.();
@@ -880,6 +894,10 @@ export default function MapView({
           </div>
         )}
       </div>
+
+      {qrPopupParcel && (
+        <LandQrCodePopover parcel={qrPopupParcel} onClose={() => setQrPopupParcel(null)} />
+      )}
     </div>
   );
 }
