@@ -3367,6 +3367,7 @@ export default function SculptureModal({
           pinCount={pinBatchInfo?.pinCount ?? irlChatSummary.pinCount ?? sculpture.pinSummary?.pinCount ?? 0}
           landName={scLandDisplayName}
           distanceLabel={distanceLabel}
+          googleMapsUrl={googleMapsUrl}
         />
 
         {/* 4. Metadata (formerly "IPFS, 3D GLB & Robinhood Chain NFT") with nested "Proof of Location" */}

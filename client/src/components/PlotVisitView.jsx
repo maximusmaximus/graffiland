@@ -16,7 +16,9 @@ import {
   buildShareToXUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
+import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import {
+  buildLandChatLockNoticeOptions,
   evaluateLandChatAvailability,
   getLandChatLiveSummary,
   resolveLandChatTarget
@@ -787,6 +789,55 @@ export default function PlotVisitView({
         `${centerLat.toFixed(6)},${centerLng.toFixed(6)}`
       )}`
     : '';
+
+  const resolvePlotChatLock = () => {
+    const res = plotChatAvailability.resolution || null;
+    const actionType = res?.actionType || '';
+    if (actionType === 'open_mobile_qr' && activeParcel) {
+      setQrPopupParcel(activeParcel);
+      return;
+    }
+    if (actionType === 'get_directions' && (res?.href || directionsUrl)) {
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(res?.href || directionsUrl, '_blank', 'noopener,noreferrer');
+      }
+      return;
+    }
+    if (actionType === 'sign_in' && typeof onRequestLogin === 'function') {
+      onRequestLogin();
+      return;
+    }
+    if (actionType === 'enable_camera' && typeof onViewInAR === 'function' && activeParcel) {
+      onViewInAR(activeParcel, activeSculptures);
+      return;
+    }
+    if (actionType === 'add_art' && typeof onMakeArt === 'function' && activeParcel) {
+      onMakeArt(activeParcel);
+      return;
+    }
+    if (actionType === 'manage_land' && typeof onOpenManageLand === 'function') {
+      onOpenManageLand(activeParcel?.parcelId || '');
+      return;
+    }
+    dispatchErrorResolveAction({
+      actionType: actionType || 'enable_camera',
+      parcelId: activeParcel?.parcelId || '',
+      land: activeParcel,
+      href: res?.href || directionsUrl,
+      code: plotChatAvailability.code || ''
+    });
+  };
+
+  const notifyPlotChatLocked = () => {
+    notifySettingsSaved(
+      plotChatAvailability.reason,
+      buildLandChatLockNoticeOptions(plotChatAvailability, {
+        land: activeParcel,
+        directionsUrl,
+        onResolve: resolvePlotChatLock
+      })
+    );
+  };
 
   const directionsAccess = useMemo(
     () =>
@@ -3352,11 +3403,7 @@ export default function PlotVisitView({
                                     data-locked="true"
                                     aria-disabled="true"
                                     title={plotChatAvailability.reason}
-                                    onClick={() =>
-                                      notifySettingsSaved(plotChatAvailability.reason, {
-                                        tone: 'warning'
-                                      })
-                                    }
+                                    onClick={notifyPlotChatLocked}
                                   >
                                     <XeroIcon emoji="🔒" size={15} /> Land Chat
                                     {plotChatSummary.messageCount > 0
@@ -3371,7 +3418,22 @@ export default function PlotVisitView({
                                       mode="popover"
                                       align="right"
                                     >
-                                      {plotChatAvailability.reason}
+                                      <div className="chat-lock-infotip-body">
+                                        <span>{plotChatAvailability.reason}</span>
+                                        {plotChatAvailability.resolution?.label && (
+                                          <button
+                                            type="button"
+                                            className="btn btn-xs btn-primary chat-lock-resolve-btn"
+                                            data-testid="plot-land-chat-resolve-btn"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              resolvePlotChatLock();
+                                            }}
+                                          >
+                                            {plotChatAvailability.resolution.label}
+                                          </button>
+                                        )}
+                                      </div>
                                     </InfoTip>
                                   </span>
                                 </div>
@@ -3413,11 +3475,7 @@ export default function PlotVisitView({
                                 data-locked="true"
                                 aria-disabled="true"
                                 title={plotChatAvailability.reason}
-                                onClick={() =>
-                                  notifySettingsSaved(plotChatAvailability.reason, {
-                                    tone: 'warning'
-                                  })
-                                }
+                                onClick={notifyPlotChatLocked}
                               >
                                 <XeroIcon emoji="🔒" size={13} /> Land Chat
                                 {plotChatSummary.messageCount > 0
@@ -3430,7 +3488,22 @@ export default function PlotVisitView({
                                   mode="popover"
                                   align="right"
                                 >
-                                  {plotChatAvailability.reason}
+                                  <div className="chat-lock-infotip-body">
+                                    <span>{plotChatAvailability.reason}</span>
+                                    {plotChatAvailability.resolution?.label && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-xs btn-primary chat-lock-resolve-btn"
+                                        data-testid="plot-land-chat-resolve-btn"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          resolvePlotChatLock();
+                                        }}
+                                      >
+                                        {plotChatAvailability.resolution.label}
+                                      </button>
+                                    )}
+                                  </div>
                                 </InfoTip>
                               </span>
                             </span>

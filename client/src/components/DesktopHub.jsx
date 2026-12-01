@@ -62,6 +62,7 @@ import {
   buildPendingPreviewSculptures
 } from '../utils/pendingApprovalPreview.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
 import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js';
 import AddLandItemModal from './AddLandItemModal.jsx';
@@ -2466,6 +2467,53 @@ export default function DesktopHub({
       setInfoOpen(true);
     }
   }, [welcomeRequest]);
+
+  const resolveDesktopErrorActionRef = useRef(null);
+  resolveDesktopErrorActionRef.current = (action = {}) => {
+    const actionType = String(action?.actionType || '').trim();
+    const parcelId = String(action?.parcelId || action?.land?.parcelId || '').trim();
+    if (!actionType) return;
+    if (actionType === 'sign_in') {
+      setLoginOpen(true);
+      return;
+    }
+    if (actionType === 'open_pair') {
+      setPairOpen(true);
+      return;
+    }
+    if (actionType === 'get_directions' && action?.href && typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(action.href, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (actionType === 'manage_land' || actionType === 'open_land_manage') {
+      setLandManageParcelId(parcelId);
+      setLandManageOpen(true);
+      return;
+    }
+    if (actionType === 'view_land' && parcelId) {
+      const match = (parcels || []).find(
+        (p) => String(p?.parcelId || '').toUpperCase() === parcelId.toUpperCase()
+      );
+      if (match) {
+        focusLandOnMap(match);
+        openLandShowcase(match);
+        return;
+      }
+    }
+    if (actionType === 'open_mobile_qr' || actionType === 'open_help' || actionType === 'retry_or_help') {
+      setInfoInitialTab('guide');
+      setInfoInitialViewport(actionType === 'open_mobile_qr' ? 'mobile' : '');
+      setInfoOpen(true);
+    }
+  };
+
+  useEffect(
+    () =>
+      subscribeErrorResolveAction((action) => {
+        resolveDesktopErrorActionRef.current?.(action);
+      }),
+    []
+  );
 
   return (
     <NotificationProvider

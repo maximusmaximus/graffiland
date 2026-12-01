@@ -15000,16 +15000,34 @@ button.user-handle-badge:hover .user-handle-text {
 
 .chat-board-error {
   margin: 8px max(12px, calc((100vw - 760px) / 2)) 0;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border-radius: 10px;
-  background: rgba(255, 77, 109, 0.12);
-  border: 1px solid rgba(255, 77, 109, 0.4);
-  color: #ff9eb0;
+  background: rgba(255, 77, 109, 0.14);
+  border: 1px solid rgba(255, 77, 109, 0.45);
+  color: #ffd0da;
   font-size: 12px;
+  line-height: 1.38;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   flex-shrink: 0;
+}
+
+.chat-board-error-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex: 1 1 200px;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.chat-board-error-action {
+  flex-shrink: 0;
+  white-space: nowrap;
+  text-decoration: none;
 }
 
 .chat-board-panel {
@@ -15825,43 +15843,80 @@ button.user-handle-badge:hover .user-handle-text {
   flex-wrap: wrap;
 }
 
-/* Global Floating Settings Saved Toast & Inline Settings Confirmations */
+/* Global Floating Settings Saved Toast & Actionable Error Banners */
 .settings-saved-toast {
   position: fixed;
-  bottom: max(20px, env(safe-area-inset-bottom, 20px));
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: max(16px, env(safe-area-inset-bottom, 16px));
+  left: 12px;
+  right: 12px;
+  margin-inline: auto;
   z-index: 10050;
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 8px;
-  max-width: min(92vw, 440px);
-  max-height: min(30dvh, 220px);
+  display: block;
+  width: fit-content;
+  max-width: min(calc(100vw - 24px), 460px);
+  max-height: min(40dvh, 260px);
+  box-sizing: border-box;
   overflow-y: auto;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: rgba(6, 20, 32, 0.96);
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(6, 20, 32, 0.97);
   border: 1px solid rgba(0, 245, 212, 0.72);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 18px rgba(0, 245, 212, 0.25);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65), 0 0 18px rgba(0, 245, 212, 0.25);
   color: #e6fffb;
   font-size: 13px;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.4;
   animation: settingsToastSlideUp 180ms ease-out;
 }
 
+.settings-saved-toast.is-tone-warning,
+.settings-saved-toast.is-tone-error,
+.settings-saved-toast.has-action {
+  width: min(calc(100vw - 24px), 440px);
+}
+
 .settings-saved-toast.is-tone-error {
-  background: rgba(42, 10, 20, 0.96);
-  border-color: rgba(255, 94, 126, 0.8);
+  background: rgba(42, 10, 20, 0.97);
+  border-color: rgba(255, 94, 126, 0.84);
   color: #ffe4ea;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 18px rgba(255, 94, 126, 0.28);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.68), 0 0 18px rgba(255, 94, 126, 0.28);
 }
 
 .settings-saved-toast.is-tone-warning {
-  background: rgba(42, 28, 8, 0.96);
-  border-color: rgba(251, 191, 36, 0.78);
+  background: rgba(34, 23, 8, 0.97);
+  border-color: rgba(251, 191, 36, 0.82);
   color: #fef3c7;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 18px rgba(251, 191, 36, 0.24);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.68), 0 0 18px rgba(251, 191, 36, 0.24);
+}
+
+.settings-saved-toast-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+}
+
+.settings-saved-toast-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.settings-saved-toast-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #ffffff;
+}
+
+.settings-saved-toast-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
 }
 
 .approval-inline-error {
@@ -15884,21 +15939,30 @@ button.user-handle-badge:hover .user-handle-text {
 
 .settings-saved-toast-icon {
   flex-shrink: 0;
-  font-size: 15px;
+  font-size: 16px;
+  line-height: 1.25;
+  margin-top: 1px;
 }
 
 .settings-saved-toast-text {
   min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
   word-break: break-word;
 }
 
 .settings-saved-toast-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex-shrink: 0;
   white-space: nowrap;
-  align-self: center;
-  padding: 4px 9px;
-  font-size: 11.5px;
+  min-height: 32px;
+  padding: 5px 12px;
+  font-size: 12px;
   font-weight: 700;
+  text-decoration: none;
 }
 
 .settings-saved-toast-close {
@@ -15906,11 +15970,16 @@ button.user-handle-badge:hover .user-handle-text {
   border: 0;
   background: transparent;
   color: #94a3b8;
-  font-size: 16px;
+  font-size: 18px;
   line-height: 1;
-  padding: 0 2px 0 6px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
   cursor: pointer;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .settings-saved-toast-close:hover {
@@ -15920,12 +15989,27 @@ button.user-handle-badge:hover .user-handle-text {
 @keyframes settingsToastSlideUp {
   from {
     opacity: 0;
-    transform: translate(-50%, 10px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translateY(0);
   }
+}
+
+.chat-lock-infotip-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.chat-lock-resolve-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+  font-weight: 700;
 }
 
 .settings-inline-saved {

@@ -10,6 +10,8 @@ import React, {
 import { createPortal } from 'react-dom';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { api } from '../utils/api';
+import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
+import { buildLandChatLockNoticeOptions } from '../utils/landChatHelpers.js';
 import { isPendingSculptureAction } from '../utils/pendingApprovalPreview.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import InfoTip from './InfoTip.jsx';
@@ -969,6 +971,41 @@ function useNotificationEngine({
           reason: ''
         };
         const isLiveChatLocked = isLiveLandChat && liveChatAvail.canChat === false;
+        const resolveLockedLiveChat = () => {
+          const res = liveChatAvail.resolution || null;
+          if (res?.actionType === 'get_directions' && res.href && typeof window !== 'undefined' && typeof window.open === 'function') {
+            closePopover();
+            window.open(res.href, '_blank', 'noopener,noreferrer');
+            return;
+          }
+          if (onAction) {
+            closePopover();
+            onAction({
+              ...item,
+              actionType: 'resolve_land_chat_lock',
+              lockCode: liveChatAvail.code || '',
+              resolution: res
+            });
+            return;
+          }
+          closePopover();
+          dispatchErrorResolveAction({
+            actionType: res?.actionType || 'enable_camera',
+            parcelId: item.parcelId || '',
+            land: item.land || null,
+            href: res?.href || '',
+            code: liveChatAvail.code || ''
+          });
+        };
+        const showLockedLiveChatToast = () => {
+          notifySettingsSaved(
+            liveChatAvail.reason || 'Land Chat is currently locked here.',
+            buildLandChatLockNoticeOptions(liveChatAvail, {
+              land: item.land,
+              onResolve: resolveLockedLiveChat
+            })
+          );
+        };
         const isApprovalLink = !isLiveLandChat && item.actionType === 'open_land_approval';
         const requestId = isApprovalLink ? String(item.meta?.requestId || '') : '';
         const liveReq = requestId ? pendingById.get(requestId) || null : null;
@@ -1013,10 +1050,7 @@ function useNotificationEngine({
             onClick={() => {
               if (isLiveLandChat) {
                 if (isLiveChatLocked) {
-                  notifySettingsSaved(
-                    liveChatAvail.reason || 'Land Chat is currently locked here.',
-                    { tone: 'warning' }
-                  );
+                  showLockedLiveChatToast();
                   return;
                 }
                 markLiveChatSeen(item.parcelId);
@@ -1081,7 +1115,7 @@ function useNotificationEngine({
                   style={{ marginBottom: 6 }}
                 >
                   <div className="approval-inline-error-msg">⚠️ {itemApprovalErr.message}</div>
-                  {canAutoFit && effectiveReq && (
+                  {canAutoFit && effectiveReq ? (
                     <button
                       type="button"
                       className="btn btn-xs btn-primary"
@@ -1097,7 +1131,17 @@ function useNotificationEngine({
                         ? 'Fitting…'
                         : `📐 Auto-Fit (${itemApprovalErr.maxSafeScale}×) & Approve`}
                     </button>
-                  )}
+                  ) : effectiveReq ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary"
+                      data-testid="notif-approval-retry-btn"
+                      disabled={Boolean(approvalBusyId)}
+                      onClick={(e) => handleInlineApprove(e, effectiveReq, item)}
+                    >
+                      {isBusyApproval ? 'Retrying…' : '🔄 Retry Approval'}
+                    </button>
+                  ) : null}
                 </div>
               )}
               {(item.actionLabel || isLiveLandChat || isLandLink || isArtLink || Boolean(effectiveReq)) && (
@@ -1116,10 +1160,7 @@ function useNotificationEngine({
                           aria-disabled="true"
                           onClick={(e) => {
                             e.stopPropagation();
-                            notifySettingsSaved(
-                              liveChatAvail.reason || 'Land Chat is currently locked here.',
-                              { tone: 'warning' }
-                            );
+                            showLockedLiveChatToast();
                           }}
                         >
                           <XeroIcon emoji="🔒" size={12} /> Land Chat
@@ -1130,7 +1171,22 @@ function useNotificationEngine({
                             mode="popover"
                             align="right"
                           >
-                            {liveChatAvail.reason}
+                            <div className="chat-lock-infotip-body">
+                              <span>{liveChatAvail.reason}</span>
+                              {liveChatAvail.resolution?.label && (
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-primary chat-lock-resolve-btn"
+                                  data-testid="notif-land-chat-resolve-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    resolveLockedLiveChat();
+                                  }}
+                                >
+                                  {liveChatAvail.resolution.label}
+                                </button>
+                              )}
+                            </div>
                           </InfoTip>
                         </span>
                       </span>

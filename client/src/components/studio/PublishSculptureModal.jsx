@@ -10,6 +10,7 @@ import { isWebAuthnSupported } from '../../utils/passkeyClient.js';
 import { useSafeBackdropClose } from '../../utils/modalBackdropGuard.js';
 import { useVisualViewportLayout } from '../../hooks/useVisualViewportLayout.js';
 import { projectVoxelsToIsoCubes } from '../../utils/sculptureThumbnailRenderer.js';
+import { dispatchErrorResolveAction, resolveErrorNextAction } from '../../utils/errorResolution.js';
 import { resolvePublishedShareTarget } from '../../utils/publishedShareHelpers.js';
 import { EmojiInput, EmojiTextarea } from '../EmojiField.jsx';
 import BarcodeIcon from '../BarcodeIcon.jsx';
@@ -1143,52 +1144,119 @@ export default function PublishSculptureModal({
               </InfoTip>
             </div>
 
-            {publishError && (
-              <div
-                role="alert"
-                data-testid="publish-error-banner"
-                style={{
-                  color: '#ffb3c1',
-                  fontSize: 12,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                  padding: publishFitIssue?.canAutoFit ? '10px 12px' : 0,
-                  borderRadius: publishFitIssue?.canAutoFit ? 10 : 0,
-                  background: publishFitIssue?.canAutoFit ? 'rgba(255, 62, 127, 0.12)' : 'transparent',
-                  border: publishFitIssue?.canAutoFit ? '1px solid rgba(255, 117, 151, 0.45)' : 'none'
-                }}
-              >
-                <div>
-                  <XeroIcon emoji="⚠️" size={14} /> {publishError}
-                </div>
-                {publishFitIssue?.canAutoFit && typeof onAutoFitAndMove === 'function' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255, 255, 255, 0.85)', lineHeight: 1.35 }}>
-                      {publishFitIssue.autoFitPlacement?.summary ||
-                        'Auto-fit can resize (if needed) and move your piece to a clear open spot inside this land without affecting any existing models or art.'}
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        data-testid="publish-autofit-move-btn"
-                        disabled={publishing}
-                        style={{ flex: '1 1 200px', fontSize: 12, padding: '8px 12px' }}
-                        onClick={() => onAutoFitAndMove({ submitAfter: true })}
-                      >
-                        <XeroIcon emoji="✨" size={14} />{' '}
-                        {publishing
-                          ? 'Auto-Fitting & Publishing...'
-                          : publishFitIssue.autoFitPlacement?.scaled
-                          ? `Auto-Fit (${publishFitIssue.autoFitPlacement.scale}×) & Move to Open Spot`
-                          : 'Auto-Fit & Move to Open Spot'}
-                      </button>
-                    </div>
+            {publishError && (() => {
+              const publishErrAction = !publishFitIssue?.canAutoFit
+                ? resolveErrorNextAction(publishError, {
+                    tone: 'error',
+                    parcelId: activeTargetLand?.parcelId || ''
+                  })
+                : null;
+              const handlePublishErrorResolve = () => {
+                if (!publishErrAction) return;
+                if (publishErrAction.actionType === 'sign_in' && typeof onRequestLogin === 'function') {
+                  onRequestLogin();
+                  return;
+                }
+                if (
+                  (publishErrAction.actionType === 'open_help' ||
+                    publishErrAction.actionType === 'retry_or_help') &&
+                  typeof onOpenInfo === 'function'
+                ) {
+                  onOpenInfo();
+                  return;
+                }
+                if (publishErrAction.actionType === 'open_pair' && typeof onOpenPair === 'function') {
+                  onOpenPair();
+                  return;
+                }
+                if (
+                  (publishErrAction.actionType === 'manage_land' ||
+                    publishErrAction.actionType === 'open_land_manage' ||
+                    publishErrAction.actionType === 'view_land') &&
+                  typeof onOpenManageLand === 'function' &&
+                  activeTargetLand?.parcelId
+                ) {
+                  onOpenManageLand(activeTargetLand.parcelId);
+                  return;
+                }
+                dispatchErrorResolveAction({
+                  actionType: publishErrAction.actionType,
+                  parcelId: activeTargetLand?.parcelId || '',
+                  land: activeTargetLand || null,
+                  href: publishErrAction.actionHref || '',
+                  message: publishError
+                });
+              };
+              return (
+                <div
+                  role="alert"
+                  data-testid="publish-error-banner"
+                  style={{
+                    color: '#ffb3c1',
+                    fontSize: 12,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'rgba(255, 62, 127, 0.12)',
+                    border: '1px solid rgba(255, 117, 151, 0.45)'
+                  }}
+                >
+                  <div>
+                    <XeroIcon emoji="⚠️" size={14} /> {publishError}
                   </div>
-                )}
-              </div>
-            )}
+                  {publishFitIssue?.canAutoFit && typeof onAutoFitAndMove === 'function' ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ fontSize: 11.5, color: 'rgba(255, 255, 255, 0.85)', lineHeight: 1.35 }}>
+                        {publishFitIssue.autoFitPlacement?.summary ||
+                          'Auto-fit can resize (if needed) and move your piece to a clear open spot inside this land without affecting any existing models or art.'}
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          data-testid="publish-autofit-move-btn"
+                          disabled={publishing}
+                          style={{ flex: '1 1 200px', fontSize: 12, padding: '8px 12px' }}
+                          onClick={() => onAutoFitAndMove({ submitAfter: true })}
+                        >
+                          <XeroIcon emoji="✨" size={14} />{' '}
+                          {publishing
+                            ? 'Auto-Fitting & Publishing...'
+                            : publishFitIssue.autoFitPlacement?.scaled
+                            ? `Auto-Fit (${publishFitIssue.autoFitPlacement.scale}×) & Move to Open Spot`
+                            : 'Auto-Fit & Move to Open Spot'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : publishErrAction?.actionLabel ? (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {publishErrAction.actionHref ? (
+                        <a
+                          href={publishErrAction.actionHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-xs btn-primary"
+                          data-testid="publish-error-resolve-btn"
+                        >
+                          {publishErrAction.actionLabel}
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-primary"
+                          data-testid="publish-error-resolve-btn"
+                          onClick={handlePublishErrorResolve}
+                        >
+                          {publishErrAction.actionLabel}
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()}
 
             {mcpPairingsState.mcpActive && mcpPairingsState.activePairing && (
               <div

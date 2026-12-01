@@ -7,6 +7,7 @@ import {
 } from '../../../shared/userDisplay.mjs';
 import { api } from '../utils/api.js';
 import { exitDomFullscreenSafely } from '../utils/cameraRecovery.js';
+import { dispatchErrorResolveAction, resolveErrorNextAction } from '../utils/errorResolution.js';
 import { useVisualViewportLayout } from '../hooks/useVisualViewportLayout.js';
 import {
   computeRoomPossessionProof,
@@ -869,11 +870,65 @@ export default function SculptureChatDrawer({
           </button>
         </div>
 
-        {errorMsg && (
-          <div className="chat-board-error" role="alert">
-            <XeroIcon emoji="⚠️" size={13} /> <span>{errorMsg}</span>
-          </div>
-        )}
+        {errorMsg && (() => {
+          const resolved = resolveErrorNextAction(errorMsg, {
+            tone: 'error',
+            parcelId: sculpture?.parcelId || ''
+          });
+          const handleChatErrorResolve = () => {
+            if (resolved.actionType === 'sign_in' && typeof onRequestLogin === 'function') {
+              onRequestLogin();
+              return;
+            }
+            if (
+              resolved.actionType === 'reload_page' ||
+              resolved.actionType === 'open_help' ||
+              resolved.actionType === 'retry_or_help'
+            ) {
+              setErrorMsg('');
+              setLoading(true);
+              syncBoard({ force: true });
+              return;
+            }
+            dispatchErrorResolveAction({
+              actionType: resolved.actionType,
+              parcelId: sculpture?.parcelId || '',
+              href: resolved.actionHref || '',
+              message: errorMsg
+            });
+          };
+          const btnLabel =
+            resolved.actionType === 'open_help' || resolved.actionType === 'retry_or_help'
+              ? '🔄 Try Again'
+              : resolved.actionLabel;
+          return (
+            <div className="chat-board-error" role="alert" data-testid="chat-board-error">
+              <div className="chat-board-error-main">
+                <XeroIcon emoji="⚠️" size={13} /> <span>{errorMsg}</span>
+              </div>
+              {resolved.actionHref ? (
+                <a
+                  href={resolved.actionHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-xs btn-primary chat-board-error-action"
+                  data-testid="chat-error-resolve-btn"
+                >
+                  {btnLabel}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary chat-board-error-action"
+                  data-testid="chat-error-resolve-btn"
+                  onClick={handleChatErrorResolve}
+                >
+                  {btnLabel}
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         {/* TAB 1: CHAT FEED + STICKY BOTTOM COMPOSER */}
         {activeTab === 'chat' && (

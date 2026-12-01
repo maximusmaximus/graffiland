@@ -20,10 +20,12 @@ import {
 } from '../utils/arItemCollision.js';
 import { useInAppBackHistory } from '../utils/inAppHistory.js';
 import {
+  buildLandChatLockNoticeOptions,
   buildLiveLandChatNotification,
   evaluateLandChatAvailability,
   resolveLandChatTarget
 } from '../utils/landChatHelpers.js';
+import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { setLastKnownUnitLocation, useMeasurementUnits } from '../utils/measurementUnits.js';
 import {
   describeApiErrorForMobile,
@@ -2837,7 +2839,21 @@ export default function MobileStudio({
         const msg =
           avail.reason || `Visit ${targetLand?.displayName || 'this land'} in person to join Land Chat.`;
         showTemporaryHint(msg);
-        notifySettingsSaved(msg, { tone: 'warning', durationMs: 4200 });
+        notifySettingsSaved(
+          msg,
+          buildLandChatLockNoticeOptions(avail, {
+            land: targetLand,
+            onResolve: () => {
+              resolveMobileErrorOrChatActionRef.current?.({
+                actionType: avail.resolution?.actionType || 'enable_camera',
+                parcelId: targetLand?.parcelId || '',
+                land: targetLand,
+                href: avail.resolution?.href || '',
+                code: avail.code || ''
+              });
+            }
+          })
+        );
         if (avail.code === 'signed_out') {
           setLoginOpen(true);
         }
@@ -2857,8 +2873,107 @@ export default function MobileStudio({
     [chat, pol.cameraReady, pol.location, pol.webxrActive, showTemporaryHint, unitSystem, user]
   );
 
+  const resolveMobileErrorOrChatActionRef = useRef(null);
+  resolveMobileErrorOrChatActionRef.current = async (action = {}) => {
+    const actionType = String(action?.actionType || '').trim();
+    const parcelId = String(action?.parcelId || action?.land?.parcelId || '').trim();
+    if (!actionType) return;
+
+    if (actionType === 'enable_camera') {
+      dismissMobileOverlaysForNotification();
+      showTemporaryHint('Starting live AR camera…');
+      if (typeof pol.activateArSensors === 'function') {
+        pol.activateArSensors().catch(() => {});
+      } else {
+        pol.retryCameraAccess?.();
+      }
+      return;
+    }
+    if (actionType === 'enable_gps') {
+      showTemporaryHint('Refreshing GPS location…');
+      pol.refreshLocationNow?.({ notifyNearby: true, force: true });
+      return;
+    }
+    if (actionType === 'get_directions') {
+      const href = String(action?.href || action?.land?.googleMapsUrl || '').trim();
+      if (href && typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(href, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      dismissMobileOverlaysForNotification();
+      ar.setMapOpen(true);
+      return;
+    }
+    if (actionType === 'open_map') {
+      dismissMobileOverlaysForNotification();
+      ar.setMapOpen(true);
+      return;
+    }
+    if (actionType === 'sign_in') {
+      setLoginOpen(true);
+      return;
+    }
+    if (actionType === 'open_pair') {
+      dismissMobileOverlaysForNotification();
+      setOpenPairHubSignal({ tab: 'pair', ts: Date.now() });
+      return;
+    }
+    if (actionType === 'open_calibration') {
+      dismissMobileOverlaysForNotification();
+      pol.setScanBoxCollapsed?.(false);
+      return;
+    }
+    if (actionType === 'open_publish') {
+      dismissMobileOverlaysForNotification();
+      openPublishSheet();
+      return;
+    }
+    if (actionType === 'add_art') {
+      dismissMobileOverlaysForNotification();
+      if (parcelId) setPreferredDrawLandId(parcelId);
+      brush.setMode('draw');
+      return;
+    }
+    if (actionType === 'manage_land' || actionType === 'open_land_manage') {
+      lands.setLandManageParcelId(parcelId);
+      lands.setLandManageOpen(true);
+      return;
+    }
+    if (actionType === 'view_land') {
+      if (parcelId) {
+        dismissMobileOverlaysForNotification();
+        await navigateToLandById(parcelId);
+      } else {
+        ar.setMapOpen(true);
+      }
+      return;
+    }
+    if (actionType === 'open_help' || actionType === 'retry_or_help' || actionType === 'open_mobile_qr') {
+      setInfoInitialTab('guide');
+      setInfoOpen(true);
+    }
+  };
+
+  useEffect(
+    () =>
+      subscribeErrorResolveAction((action) => {
+        resolveMobileErrorOrChatActionRef.current?.(action);
+      }),
+    []
+  );
+
   const handleMobileNotificationAction = async (item) => {
     if (!item) return;
+    if (item.actionType === 'resolve_land_chat_lock') {
+      await resolveMobileErrorOrChatActionRef.current?.({
+        actionType: item.resolution?.actionType || (item.lockCode === 'no_camera' ? 'enable_camera' : 'open_help'),
+        parcelId: item.parcelId || item.land?.parcelId || '',
+        land: item.land || null,
+        href: item.resolution?.href || '',
+        code: item.lockCode || ''
+      });
+      return;
+    }
     if (item.actionType === 'open_land_chat') {
       dismissMobileOverlaysForNotification();
       const targetLand =

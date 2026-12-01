@@ -11,7 +11,9 @@ export default function SculptureIrlChatPanel({
   messageCount = 0,
   pinCount = 0,
   landName = 'this land',
-  distanceLabel = ''
+  distanceLabel = '',
+  googleMapsUrl = '',
+  onOpenArCamera = null
 }) {
   const msgLabel = formatIrlChatMessageCount(messageCount);
   const safePins = Math.max(0, Math.floor(Number(pinCount) || 0));
@@ -43,10 +45,34 @@ export default function SculptureIrlChatPanel({
           {distanceLabel ? ` (${distanceLabel})` : ''}
         </strong>
         <span>
-          You must physically be at <strong>{landName}</strong> in person on Mobile AR to unlock,
-          read, and post in this land&apos;s end-to-end encrypted chat. Desktop browsers and servers
-          cannot decrypt past messages.
+          Visit <strong>{landName}</strong> in person on Mobile AR with your live camera to unlock,
+          read, and post in this land&apos;s encrypted chat.
         </span>
+        {(typeof onOpenArCamera === 'function' || googleMapsUrl) && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+            {typeof onOpenArCamera === 'function' && (
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                data-testid="irl-chat-open-ar-btn"
+                onClick={onOpenArCamera}
+              >
+                <XeroIcon emoji="📷" size={12} /> Enable AR Camera
+              </button>
+            )}
+            {googleMapsUrl && (
+              <a
+                href={googleMapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-xs"
+                data-testid="irl-chat-directions-link"
+              >
+                <XeroIcon emoji="🧭" size={12} /> Get Directions
+              </a>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );
