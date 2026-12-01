@@ -237,11 +237,10 @@ describe('AR Floating Land Center Labels & Permitted Chat Button (Near + Inside 
     assert.equal(outInsideDocked[0].showLeader, false);
   });
 
-  test('3. ARFloatingLandLabels renders chat button next to land name only when permitted, upgrades to Chat CTA inside land, and enters chat on click', async () => {
+  test('3. ARFloatingLandLabels removes top chat labels, hides inside/duplicate lands when requested, and opens land inspect on tap', async () => {
     const { default: ARFloatingLandLabels } = await loadJsxModule(
       'client/src/components/studio/ARFloatingLandLabels.jsx'
     );
-    const user = { id: 'u-visitor' };
     const lands = [
       {
         parcelId: 'GLAND-OPEN',
@@ -274,54 +273,35 @@ describe('AR Floating Land Center Labels & Permitted Chat Button (Near + Inside 
       { parcelId: 'GLAND-INSIDE', visible: true, mode: 'tracking', pillX: 195, pillY: 160, anchorX: 195, anchorY: 220, showLeader: true }
     ];
 
+    // When on the land (hideInsideLands=true) and another parcel is already in top banner (suppressedParcelIds),
+    // both the inside land label and duplicate top label are hidden, and zero top chat buttons render.
     const inspected = [];
-    const chatsOpened = [];
     const view = RTL.render(
       React.createElement(ARFloatingLandLabels, {
         lands,
-        user,
-        cameraReady: true,
-        hasLocation: true,
+        hideInsideLands: true,
+        suppressedParcelIds: ['GLAND-OFF'],
         projectedLabels,
-        onInspectLand: (l) => inspected.push(l.parcelId),
-        onOpenLandChat: (l) => chatsOpened.push(l.parcelId)
+        onInspectLand: (l) => inspected.push(l.parcelId)
       })
     );
 
     const pills = view.getAllByTestId('ar-floating-land-label');
-    assert.equal(pills.length, 3);
-
-    const openPill = pills.find((el) => el.getAttribute('data-parcel-id') === 'GLAND-OPEN');
-    const offPill = pills.find((el) => el.getAttribute('data-parcel-id') === 'GLAND-OFF');
-    const insidePill = pills.find((el) => el.getAttribute('data-parcel-id') === 'GLAND-INSIDE');
-
-    assert.equal(openPill.getAttribute('data-chat-permitted'), 'true');
-    assert.equal(offPill.getAttribute('data-chat-permitted'), 'false');
-    assert.equal(insidePill.getAttribute('data-chat-permitted'), 'true');
-    assert.equal(insidePill.getAttribute('data-inside'), 'true');
-
-    // Chat button exists on permitted near + inside lands, absent on 'off' land
-    const openChatBtn = openPill.querySelector('[data-testid="ar-floating-land-chat-btn"]');
-    const offChatBtn = offPill.querySelector('[data-testid="ar-floating-land-chat-btn"]');
-    const insideChatBtn = insidePill.querySelector('[data-testid="ar-floating-land-chat-btn"]');
-    assert.ok(openChatBtn, 'Permitted nearby land must show chat icon button next to name');
-    assert.equal(offChatBtn, null, 'Chat-disabled land must NOT show chat icon');
-    assert.ok(insideChatBtn, 'Inside permitted land must show chat button');
-    assert.ok(insideChatBtn.textContent.includes('Chat'), 'Inside land chat button should show explicit Chat CTA');
-
-    // Clicking chat button opens chat directly without triggering land inspect
-    RTL.fireEvent.click(openChatBtn);
-    RTL.fireEvent.click(insideChatBtn);
-    assert.deepEqual(chatsOpened, ['GLAND-OPEN', 'GLAND-INSIDE']);
-    assert.deepEqual(inspected, []);
+    assert.equal(pills.length, 1, 'Inside land & suppressed top-banner land must be hidden from floating top labels');
+    assert.equal(pills[0].getAttribute('data-parcel-id'), 'GLAND-OPEN');
+    assert.equal(
+      view.container.querySelector('[data-testid="ar-floating-land-chat-btn"]'),
+      null,
+      'Top floating land labels must NOT render a Chat button/label'
+    );
 
     // Clicking land name opens land inspect
-    RTL.fireEvent.click(openPill.querySelector('[data-testid="ar-floating-land-name-btn"]'));
+    RTL.fireEvent.click(pills[0].querySelector('[data-testid="ar-floating-land-name-btn"]'));
     assert.deepEqual(inspected, ['GLAND-OPEN']);
     cleanup();
   });
 
-  test('4. StudioHudTopBar & MobileIsometricMap show clickable Chat button beside land name when permitted', async () => {
+  test('4. StudioHudTopBar hides top labels & top chat button when on land, renders round top-right strobing Chat button on bottom popup, and MobileIsometricMap keeps map chat icon', async () => {
     const { default: StudioHudTopBar } = await loadJsxModule(
       'client/src/components/studio/StudioHudTopBar.jsx'
     );
@@ -334,15 +314,19 @@ describe('AR Floating Land Center Labels & Permitted Chat Button (Near + Inside 
       displayName: 'Twin Palms',
       edgeDistanceMeters: 0,
       isInside: true,
+      isOwned: true,
       chatAccessMode: 'open',
       sculptures: [{ id: 's1', title: 'Palm', parcelId: 'GLAND-TP' }]
     };
 
+    // 4a) On the land in Review/preview mode: NO top land label, NO top chat button;
+    // bottom popup shows cleanly with round top-right overhanging strobing Chat FAB.
     const hudChats = [];
-    const hudView = RTL.render(
+    const inspected = [];
+    const hudPreviewOnLand = RTL.render(
       React.createElement(StudioHudTopBar, {
         user: { id: 'u-visitor', username: 'visitor' },
-        mode: 'draw',
+        mode: 'preview',
         dockOpen: false,
         location: { lat: 33.83, lng: -116.54 },
         cameraReady: true,
@@ -350,20 +334,59 @@ describe('AR Floating Land Center Labels & Permitted Chat Button (Near + Inside 
         originStatus: { originBlocked: false, reason: '' },
         nearbyCameraLand: insideLand,
         nearbyCameraLandCount: 1,
-        onInspectArLand: () => {},
+        onInspectArLand: (land) => inspected.push(land.parcelId),
         onOpenLandChat: (land) => hudChats.push(land.parcelId)
       })
     );
-    const hudChatBtn = hudView.getByTestId('ar-nearby-land-chat-btn');
-    RTL.fireEvent.click(hudChatBtn);
+    assert.equal(
+      hudPreviewOnLand.queryByTestId('ar-nearby-land-pill'),
+      null,
+      'Top land banner must be hidden when standing on the land in preview mode'
+    );
+    assert.equal(
+      hudPreviewOnLand.queryByTestId('ar-nearby-land-chat-btn'),
+      null,
+      'Top view must NOT have a Chat button/label'
+    );
+    const bottomCard = hudPreviewOnLand.getByTestId('ar-select-card');
+    assert.equal(bottomCard.getAttribute('data-on-land'), 'true');
+    assert.ok(bottomCard.textContent.includes('Twin Palms'));
+    const roundChatBtn = hudPreviewOnLand.getByTestId('ar-select-land-chat-btn');
+    assert.equal(roundChatBtn.getAttribute('data-shape'), 'round');
+    assert.equal(roundChatBtn.getAttribute('data-strobing'), 'true');
+    assert.ok(roundChatBtn.className.includes('ar-select-chat-fab'));
+    assert.ok(roundChatBtn.className.includes('is-strobing'));
+    RTL.fireEvent.click(roundChatBtn);
     assert.deepEqual(hudChats, ['GLAND-TP']);
+    RTL.fireEvent.click(hudPreviewOnLand.getByTestId('ar-select-land-details-btn'));
+    assert.deepEqual(inspected, ['GLAND-TP']);
     cleanup();
 
-    // When chat is off, top pill chat button is hidden
+    // 4b) Near a land (not inside) in preview mode: top pill has NO Chat button
+    const hudNear = RTL.render(
+      React.createElement(StudioHudTopBar, {
+        user: { id: 'u-visitor', username: 'visitor' },
+        mode: 'preview',
+        dockOpen: false,
+        location: { lat: 33.83, lng: -116.54 },
+        cameraReady: true,
+        voxels: [],
+        originStatus: { originBlocked: false, reason: '' },
+        nearbyCameraLand: { ...insideLand, isInside: false, edgeDistanceMeters: 5 },
+        nearbyCameraLandCount: 1,
+        onInspectArLand: () => {},
+        onOpenLandChat: () => {}
+      })
+    );
+    assert.ok(hudNear.getByTestId('ar-nearby-land-pill'));
+    assert.equal(hudNear.queryByTestId('ar-nearby-land-chat-btn'), null);
+    cleanup();
+
+    // 4c) When chat is off on the land, bottom popup round chat button is locked and NOT strobing
     const hudOffView = RTL.render(
       React.createElement(StudioHudTopBar, {
         user: { id: 'u-visitor', username: 'visitor' },
-        mode: 'draw',
+        mode: 'preview',
         dockOpen: false,
         location: { lat: 33.83, lng: -116.54 },
         cameraReady: true,
@@ -375,8 +398,18 @@ describe('AR Floating Land Center Labels & Permitted Chat Button (Near + Inside 
         onOpenLandChat: () => {}
       })
     );
-    assert.equal(hudOffView.queryByTestId('ar-nearby-land-chat-btn'), null);
+    const lockedRoundBtn = hudOffView.getByTestId('ar-select-land-chat-btn');
+    assert.equal(lockedRoundBtn.getAttribute('data-locked'), 'true');
+    assert.equal(lockedRoundBtn.getAttribute('data-shape'), 'round');
+    assert.equal(lockedRoundBtn.getAttribute('data-strobing'), 'false');
     cleanup();
+
+    // 4d) CSS check: bottom popup Chat FAB is round, overhanging top-right corner, and strobing on edges
+    const cssText = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
+    assert.match(cssText, /\.ar-select-chat-fab-wrap\s*\{[\s\S]*?position:\s*absolute;[\s\S]*?top:\s*-20px;[\s\S]*?right:\s*-10px;/);
+    assert.match(cssText, /\.ar-select-chat-fab\s*\{[\s\S]*?width:\s*52px;[\s\S]*?height:\s*52px;[\s\S]*?border-radius:\s*50%;/);
+    assert.match(cssText, /@keyframes ar-chat-edge-strobe/);
+    assert.match(cssText, /@keyframes ar-chat-edge-ring-strobe/);
 
     // MobileIsometricMap floating land label shows clickable chat icon when permitted
     const mapChats = [];

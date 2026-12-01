@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
-import { evaluateArFloatingLandChatAccess } from '../../utils/arFloatingLandLabels.js';
 import { dispatchErrorResolveAction } from '../../utils/errorResolution.js';
 import {
   buildLandChatLockNoticeOptions,
-  evaluateLandChatAvailability
+  evaluateLandChatAvailability,
+  resolveLandChatTarget
 } from '../../utils/landChatHelpers.js';
 import {
   formatDistance,
@@ -368,7 +368,7 @@ export default function StudioHudTopBar({
       >
         {!isInteractingWithLand &&
           nearbyCameraLand &&
-          (mode === 'draw' || mode === 'preview') &&
+          (mode === 'draw' || (mode === 'preview' && !nearbyCameraLand.isInside)) &&
           (onInspectArLand || (mode === 'draw' && nearbyCameraLand.isInside)) && (() => {
             const isAddingArt = mode === 'draw' && Boolean(nearbyCameraLand.isInside);
             const isFrozenAdding = isAddingArt && Boolean(nearbyCameraLand.isFrozen);
@@ -392,17 +392,6 @@ export default function StudioHudTopBar({
             const pillAria = isAddingArt
               ? `Adding art to ${nearbyCameraLand.displayName}`
               : `Inspect nearby land ${nearbyCameraLand.displayName}`;
-            const nearbyChatAccess =
-              typeof onOpenLandChat === 'function'
-                ? evaluateArFloatingLandChatAccess({
-                    land: nearbyCameraLand,
-                    user,
-                    cameraReady: Boolean(cameraReady || webxrActive),
-                    hasLocation: Boolean(location),
-                    isDesktop: false,
-                    unitSystem
-                  })
-                : { showChatIcon: false, chatTarget: null };
             return (
               <div className="ar-nearby-land-pill-row hud-interactive">
                 <button
@@ -439,23 +428,6 @@ export default function StudioHudTopBar({
                     </span>
                   )}
                 </button>
-                {nearbyChatAccess.showChatIcon && (
-                  <button
-                    type="button"
-                    className={`ar-nearby-land-chat-btn${nearbyCameraLand.isInside ? ' is-inside' : ''}`}
-                    data-testid="ar-nearby-land-chat-btn"
-                    data-parcel-id={nearbyCameraLand.parcelId}
-                    aria-label={`Enter Chat for ${nearbyCameraLand.displayName}`}
-                    title={`Enter Chat for ${nearbyCameraLand.displayName}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenLandChat(nearbyCameraLand, nearbyChatAccess.chatTarget);
-                    }}
-                  >
-                    <XeroIcon emoji="💬" size={14} />
-                    <span>Chat</span>
-                  </button>
-                )}
               </div>
             );
           })()}
@@ -742,49 +714,56 @@ export default function StudioHudTopBar({
         </button>
       )}
 
-      {!isInteractingWithLand && mode === 'preview' && arTargetedSculpture && (() => {
-        const targetSc = arTargetedSculpture.sculpture;
-        const activePin = arPinPreview?.sculptureId === targetSc.id ? arPinPreview : null;
-        const targetLandLabel = resolveLandDisplayName(
-          {
-            customName: targetSc.parcelName || '',
-            displayName: targetSc.landDisplayName || '',
-            firstSculptureTitle: targetSc.title || ''
-          },
-          { defaultName: 'Land' }
-        );
+      {!isInteractingWithLand &&
+        mode === 'preview' &&
+        (arTargetedSculpture || nearbyCameraLand?.isInside) && (() => {
+        const isInsideFallbackCard = !arTargetedSculpture && Boolean(nearbyCameraLand?.isInside);
+        const targetSc = arTargetedSculpture?.sculpture || null;
+        const activePin =
+          targetSc && arPinPreview?.sculptureId === targetSc.id ? arPinPreview : null;
+        const matchingLand =
+          nearbyCameraLand &&
+          (!targetSc || nearbyCameraLand.parcelId === targetSc.parcelId)
+            ? nearbyCameraLand
+            : null;
+        const targetLandLabel = isInsideFallbackCard
+          ? resolveLandDisplayName(
+              {
+                customName: nearbyCameraLand.customName || '',
+                displayName: nearbyCameraLand.displayName || ''
+              },
+              { defaultName: 'Land' }
+            )
+          : resolveLandDisplayName(
+              {
+                customName: targetSc.parcelName || '',
+                displayName: targetSc.landDisplayName || '',
+                firstSculptureTitle: targetSc.title || ''
+              },
+              { defaultName: 'Land' }
+            );
+        const effectiveLandForChat = isInsideFallbackCard
+          ? nearbyCameraLand
+          : {
+              parcelId: targetSc.parcelId,
+              displayName: targetLandLabel,
+              edgeDistanceMeters: arTargetedSculpture.distanceM,
+              isInside:
+                Boolean(matchingLand?.isInside) || Number(arTargetedSculpture.distanceM) <= 1.5,
+              chatAccessMode: matchingLand ? matchingLand.chatAccessMode : undefined,
+              ownerSub: matchingLand ? matchingLand.ownerSub : targetSc.creatorSub,
+              contributorSubs: matchingLand ? matchingLand.contributorSubs : undefined,
+              chatWhitelistSubs: matchingLand ? matchingLand.chatWhitelistSubs : undefined,
+              sculptures: matchingLand ? matchingLand.sculptures : [targetSc]
+            };
         const targetChatAvail = evaluateLandChatAvailability({
-          land: {
-            parcelId: targetSc.parcelId,
-            displayName: targetLandLabel,
-            edgeDistanceMeters: arTargetedSculpture.distanceM,
-            isInside: Number(arTargetedSculpture.distanceM) <= 1.5,
-            chatAccessMode:
-              nearbyCameraLand?.parcelId === targetSc.parcelId
-                ? nearbyCameraLand.chatAccessMode
-                : undefined,
-            ownerSub:
-              nearbyCameraLand?.parcelId === targetSc.parcelId
-                ? nearbyCameraLand.ownerSub
-                : targetSc.creatorSub,
-            contributorSubs:
-              nearbyCameraLand?.parcelId === targetSc.parcelId
-                ? nearbyCameraLand.contributorSubs
-                : undefined,
-            chatWhitelistSubs:
-              nearbyCameraLand?.parcelId === targetSc.parcelId
-                ? nearbyCameraLand.chatWhitelistSubs
-                : undefined,
-            sculptures:
-              nearbyCameraLand?.parcelId === targetSc.parcelId
-                ? nearbyCameraLand.sculptures
-                : [targetSc]
-          },
+          land: effectiveLandForChat,
           displayName: targetLandLabel,
           isDesktop: false,
           isSignedIn: Boolean(user),
           userId: user?.id || '',
-          cameraReady: cameraReady !== false,
+          user,
+          cameraReady: cameraReady !== false || Boolean(webxrActive),
           hasLocation: Boolean(location),
           unitSystem
         });
@@ -798,7 +777,7 @@ export default function StudioHudTopBar({
           }
           dispatchErrorResolveAction({
             actionType: res?.actionType || 'enable_camera',
-            parcelId: targetSc.parcelId || '',
+            parcelId: effectiveLandForChat?.parcelId || '',
             href: res?.href || '',
             code: targetChatAvail.code || ''
           });
@@ -812,60 +791,68 @@ export default function StudioHudTopBar({
             })
           );
         };
+        const openBottomCardChat = () => {
+          if (!targetChatAvail.canChat) {
+            notifyTargetChatLocked();
+            return;
+          }
+          if (targetSc && typeof onOpenCameraSelectedChat === 'function') {
+            onOpenCameraSelectedChat(targetSc, arTargetedSculpture.distanceM, activePin);
+            return;
+          }
+          if (isInsideFallbackCard && typeof onOpenLandChat === 'function') {
+            const canonicalTarget = resolveLandChatTarget(nearbyCameraLand, targetLandLabel);
+            onOpenLandChat(nearbyCameraLand, canonicalTarget);
+          }
+        };
+        const cardTitle = isInsideFallbackCard ? targetLandLabel : targetSc.title;
+        const landSculptureCount = Array.isArray(nearbyCameraLand?.sculptures)
+          ? nearbyCameraLand.sculptures.length
+          : 0;
+        const cardDescription = isInsideFallbackCard
+          ? nearbyCameraLand?.curationNote || ''
+          : targetSc.description || '';
+        const inspectableLand = matchingLand || (isInsideFallbackCard ? nearbyCameraLand : null);
         return (
           <div
-            className="ar-select-card hud-interactive"
+            className={`ar-select-card hud-interactive${
+              isInsideFallbackCard || matchingLand?.isInside ? ' is-on-land' : ''
+            }`}
+            data-testid="ar-select-card"
+            data-on-land={isInsideFallbackCard || matchingLand?.isInside ? 'true' : 'false'}
             role="region"
-            aria-label={`Selected sculpture ${targetSc.title}`}
-            onClick={() => {
-              if (!targetChatAvail.canChat) {
-                notifyTargetChatLocked();
-                return;
-              }
-              onOpenCameraSelectedChat(targetSc, arTargetedSculpture.distanceM, activePin);
-            }}
+            aria-label={
+              isInsideFallbackCard
+                ? `On land ${targetLandLabel}`
+                : `Selected sculpture ${targetSc.title}`
+            }
+            onClick={openBottomCardChat}
           >
-            <div className="ar-select-card-head">
-              <div style={{ minWidth: 0 }}>
-                <div className="ar-select-title">{targetSc.title}</div>
-                <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                  {Math.round(arTargetedSculpture.distanceM)}m away · {targetLandLabel}
-                </div>
-              </div>
+            <div
+              className="ar-select-chat-fab-wrap"
+              data-testid="ar-select-chat-fab-wrap"
+              onClick={(e) => e.stopPropagation()}
+            >
               {targetChatAvail.canChat ? (
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="ar-select-chat-fab is-strobing"
                   data-testid="ar-select-land-chat-btn"
                   data-locked="false"
-                  style={{ fontSize: 12, padding: '6px 10px', flexShrink: 0 }}
+                  data-shape="round"
+                  data-strobing="true"
+                  aria-label={`Chat at ${targetLandLabel}`}
+                  title={`Chat at ${targetLandLabel}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onOpenCameraSelectedChat(targetSc, arTargetedSculpture.distanceM, activePin);
+                    openBottomCardChat();
                   }}
                 >
-                  <XeroIcon emoji="💬" size={14} /> Chat
+                  <XeroIcon emoji="💬" size={22} />
+                  <span className="sr-only">Chat</span>
                 </button>
               ) : (
-                <span
-                  className="chat-locked-inline-group"
-                  style={{ flexShrink: 0 }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    className="btn is-action-locked"
-                    data-testid="ar-select-land-chat-btn"
-                    data-locked="true"
-                    aria-disabled="true"
-                    style={{ fontSize: 12, padding: '6px 10px' }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      notifyTargetChatLocked();
-                    }}
-                  >
-                    <XeroIcon emoji="🔒" size={13} /> Chat
-                  </button>
+                <>
                   <span data-testid="ar-select-land-chat-lock-info">
                     <InfoTip
                       title={targetChatAvail.title || 'Why Chat is locked'}
@@ -890,13 +877,64 @@ export default function StudioHudTopBar({
                       </div>
                     </InfoTip>
                   </span>
-                </span>
+                  <button
+                    type="button"
+                    className="ar-select-chat-fab is-action-locked"
+                    data-testid="ar-select-land-chat-btn"
+                    data-locked="true"
+                    data-shape="round"
+                    data-strobing="false"
+                    aria-disabled="true"
+                    aria-label={targetChatAvail.reason || `Chat locked at ${targetLandLabel}`}
+                    title={targetChatAvail.reason || `Chat locked at ${targetLandLabel}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      notifyTargetChatLocked();
+                    }}
+                  >
+                    <XeroIcon emoji="🔒" size={19} />
+                    <span className="sr-only">Chat</span>
+                  </button>
+                </>
               )}
             </div>
 
-            {targetSc.description && (
-              <div className="ar-select-desc">{targetSc.description}</div>
-            )}
+            <div
+              className={`ar-select-card-head${!targetChatAvail.canChat ? ' has-lock-info' : ''}`}
+            >
+              <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+                <div className="ar-select-title">
+                  {cardTitle}
+                  {isInsideFallbackCard && nearbyCameraLand?.isOwned ? ' 👑' : ''}
+                </div>
+                <div className="ar-select-subtitle mono">
+                  <span>
+                    {isInsideFallbackCard
+                      ? `On Land${
+                          landSculptureCount > 0
+                            ? ` · ${landSculptureCount} artwork${landSculptureCount === 1 ? '' : 's'}`
+                            : ''
+                        }`
+                      : `${Math.round(arTargetedSculpture.distanceM)}m away · ${targetLandLabel}`}
+                  </span>
+                  {inspectableLand && typeof onInspectArLand === 'function' && (
+                    <button
+                      type="button"
+                      className="ar-select-land-details-btn"
+                      data-testid="ar-select-land-details-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInspectArLand(inspectableLand);
+                      }}
+                    >
+                      Details ▸
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {cardDescription && <div className="ar-select-desc">{cardDescription}</div>}
 
             {activePin?.status === 'loading' && (
               <div className="ar-select-pin locked">

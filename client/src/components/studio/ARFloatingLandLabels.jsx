@@ -1,31 +1,37 @@
 import React, { useEffect, useMemo } from 'react';
 import { resolveLandColorTheme } from '../../utils/landMapHelpers.js';
-import { evaluateArFloatingLandChatAccess } from '../../utils/arFloatingLandLabels.js';
-import XeroIcon from '../XeroIcon.jsx';
 
 /**
  * Floating 3D-tracked land name labels in the live Mobile AR camera view.
  * - Tracks the exact 3D center of each nearby land prism (< 300 ft) at 60fps via
  *   direct DOM transforms driven by `ARViewportCanvas` (`labelRegistryRef`), with
  *   zero React re-renders per frame.
- * - Shows a clickable Chat icon / button right next to the land name strictly when
- *   Land Chat is enabled AND the viewer is permitted to chat there.
- * - When the user is inside the land (`land.isInside`), upgrades the chat icon into
- *   a clear clickable `💬 Chat` button so they can jump straight into Land Chat even
- *   while standing inside the land.
+ * - Keeps the top AR view uncluttered: zero Chat buttons on top labels, and
+ *   automatically hides inside-land / top-banner duplicate labels when requested.
  */
 export default function ARFloatingLandLabels({
   lands = [],
-  user = null,
-  cameraReady = false,
-  hasLocation = false,
-  unitSystem = 'metric',
   selectedLandId = '',
+  hideInsideLands = false,
+  suppressedParcelIds = null,
   labelRegistryRef = null,
   projectedLabels = null,
-  onInspectLand = null,
-  onOpenLandChat = null
+  onInspectLand = null
 }) {
+  const visibleLands = useMemo(() => {
+    if (!Array.isArray(lands) || lands.length === 0) return [];
+    const suppressedSet =
+      Array.isArray(suppressedParcelIds) && suppressedParcelIds.length > 0
+        ? new Set(suppressedParcelIds.filter(Boolean))
+        : null;
+    return lands.filter((land) => {
+      if (!land?.parcelId) return false;
+      if (hideInsideLands && land.isInside) return false;
+      if (suppressedSet && suppressedSet.has(land.parcelId)) return false;
+      return true;
+    });
+  }, [lands, hideInsideLands, suppressedParcelIds]);
+
   const projectedByParcelId = useMemo(() => {
     if (!Array.isArray(projectedLabels)) return null;
     const map = new Map();
@@ -44,7 +50,7 @@ export default function ARFloatingLandLabels({
       };
     }
     const reg = labelRegistryRef.current;
-    const activeIds = new Set((lands || []).map((l) => l?.parcelId).filter(Boolean));
+    const activeIds = new Set(visibleLands.map((l) => l?.parcelId).filter(Boolean));
     for (const key of Array.from(reg.pills.keys())) {
       if (!activeIds.has(key)) reg.pills.delete(key);
     }
@@ -52,9 +58,9 @@ export default function ARFloatingLandLabels({
       if (!activeIds.has(key)) reg.leaders.delete(key);
     }
     return undefined;
-  }, [labelRegistryRef, lands]);
+  }, [labelRegistryRef, visibleLands]);
 
-  if (!Array.isArray(lands) || lands.length === 0) {
+  if (visibleLands.length === 0) {
     return null;
   }
 
@@ -65,7 +71,7 @@ export default function ARFloatingLandLabels({
       aria-label="Nearby AR lands"
     >
       <svg className="ar-floating-land-leaders" aria-hidden="true">
-        {lands.map((land) => {
+        {visibleLands.map((land) => {
           if (!land?.parcelId) return null;
           const theme = resolveLandColorTheme({ ...land, frozen: land.isFrozen ?? land.frozen });
           const color = land.isInside || selectedLandId === land.parcelId
@@ -128,7 +134,7 @@ export default function ARFloatingLandLabels({
         })}
       </svg>
 
-      {lands.map((land) => {
+      {visibleLands.map((land) => {
         if (!land?.parcelId) return null;
         const displayName = land.displayName || land.customName || 'Land';
         const isInside = Boolean(land.isInside);
@@ -139,15 +145,6 @@ export default function ARFloatingLandLabels({
             ? '#ffb703'
             : '#ff3e9d'
           : theme.outerColor || '#00f5d4';
-
-        const chatAccess = evaluateArFloatingLandChatAccess({
-          land,
-          user,
-          cameraReady,
-          hasLocation,
-          isDesktop: false,
-          unitSystem
-        });
 
         const proj = projectedByParcelId ? projectedByParcelId.get(land.parcelId) : null;
         const hasInitialProjection = Boolean(proj?.visible);
@@ -174,7 +171,6 @@ export default function ARFloatingLandLabels({
             data-testid="ar-floating-land-label"
             data-parcel-id={land.parcelId}
             data-inside={isInside ? 'true' : 'false'}
-            data-chat-permitted={chatAccess.showChatIcon ? 'true' : 'false'}
             data-tracking-mode={proj?.mode || 'hidden'}
             style={initialStyle}
             ref={(el) => {
@@ -207,24 +203,6 @@ export default function ARFloatingLandLabels({
               />
               <span className="ar-floating-land-name">{displayName}</span>
             </button>
-
-            {chatAccess.showChatIcon && typeof onOpenLandChat === 'function' && (
-              <button
-                type="button"
-                className={`ar-floating-land-chat-btn${isInside ? ' is-inside-cta' : ''}`}
-                data-testid="ar-floating-land-chat-btn"
-                data-parcel-id={land.parcelId}
-                aria-label={`Enter Chat for ${displayName}`}
-                title={`Enter Chat for ${displayName}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenLandChat(land, chatAccess.chatTarget);
-                }}
-              >
-                <XeroIcon emoji="💬" size={14} />
-                {isInside && <span className="ar-floating-land-chat-text">Chat</span>}
-              </button>
-            )}
           </div>
         );
       })}

@@ -3259,21 +3259,28 @@ export default function MobileStudio({
           !catalogSearchOpen &&
           !drafts.agentOpen &&
           brush.mode !== 'publish' &&
-          (ar.visibleCameraLands?.length || 0) > 0 && (
-            <ARFloatingLandLabels
-              lands={ar.visibleCameraLands}
-              user={user}
-              cameraReady={Boolean(pol.cameraReady || pol.webxrActive)}
-              hasLocation={Boolean(pol.location)}
-              unitSystem={unitSystem}
-              selectedLandId={ar.activeArLand?.parcelId || ''}
-              labelRegistryRef={floatingLabelRegistryRef}
-              onInspectLand={(land) => handleInspectArLand(land, { expandDetails: true })}
-              onOpenLandChat={(targetLand, canonicalTarget) => {
-                openLandChatSafely(targetLand, canonicalTarget);
-              }}
-            />
-          )}
+          (ar.visibleCameraLands?.length || 0) > 0 && (() => {
+            const topNearbyLand = activeInsideLand || ar.primaryCameraLand;
+            const topLandPillVisible =
+              !isInteractingWithLand &&
+              Boolean(topNearbyLand) &&
+              (brush.mode === 'draw' ||
+                (brush.mode === 'preview' && !topNearbyLand.isInside));
+            const suppressedParcelIds =
+              topLandPillVisible && topNearbyLand?.parcelId
+                ? [topNearbyLand.parcelId]
+                : [];
+            return (
+              <ARFloatingLandLabels
+                lands={ar.visibleCameraLands}
+                selectedLandId={ar.activeArLand?.parcelId || ''}
+                hideInsideLands={brush.mode === 'preview' || Boolean(activeInsideLand)}
+                suppressedParcelIds={suppressedParcelIds}
+                labelRegistryRef={floatingLabelRegistryRef}
+                onInspectLand={(land) => handleInspectArLand(land, { expandDetails: true })}
+              />
+            );
+          })()}
 
         {!hasFullscreenOverlay &&
           !catalogSearchOpen &&
@@ -3812,7 +3819,10 @@ export default function MobileStudio({
         )}
       </div>
 
-      {brush.mode === 'preview' && !isInteractingWithLand && (
+      {brush.mode === 'preview' &&
+        !isInteractingWithLand &&
+        !ar.arTargetedSculpture &&
+        !activeInsideLand && (
         <div
           style={{
             position: 'fixed',

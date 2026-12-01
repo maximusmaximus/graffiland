@@ -1579,6 +1579,7 @@ function ARViewportCanvasInner({
                 viewportWidth: vw,
                 viewportHeight: vh,
                 selectedLandId,
+                safeTopPx: 152,
                 allowDockedInside:
                   allowDockedInsideLabelRef?.current !== undefined
                     ? Boolean(allowDockedInsideLabelRef.current)
