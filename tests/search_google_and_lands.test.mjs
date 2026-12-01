@@ -266,6 +266,7 @@ describe('Google Maps APIs + Virtual Land Search', () => {
     const byDesc = searchVirtualLandsList(SAMPLE_LANDS, { query: 'Cartoon Network' });
     assert.equal(byDesc.length, 1);
     assert.equal(byDesc[0].parcelId, 'GLAND-9Q5F2A1B');
+    assert.equal(byDesc[0].distanceMeters, null, 'Omitted lat/lng bias must not compute distance from (0,0)');
     const serialized = JSON.stringify(byDesc[0]);
     assert.ok(!serialized.includes('private@example.com'), 'Must never leak owner email');
     assert.ok(!serialized.includes('google-secret-sub-123'), 'Must never leak internal ownerSub');
