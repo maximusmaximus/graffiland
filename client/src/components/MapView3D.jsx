@@ -2972,9 +2972,9 @@ export default function MapView3D({
     }
     const q = searchQuery.trim();
     if (q.length < 2) {
-      setSearchResults([]);
-      setSearchError('');
-      setSearchOpen(false);
+      setSearchResults((prev) => (prev.length ? [] : prev));
+      setSearchError((prev) => (prev ? '' : prev));
+      setSearchOpen((prev) => (prev ? false : prev));
       return undefined;
     }
     const timer = setTimeout(() => {

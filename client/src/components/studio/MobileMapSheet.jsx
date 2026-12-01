@@ -326,6 +326,19 @@ export default function MobileMapSheet({
     return () => document.removeEventListener('pointerdown', onDocPointerDown);
   }, []);
 
+  const mobileSearchContextRef = useRef({
+    parcels: effectiveParcels,
+    sculptures: effectiveSculptures,
+    location,
+    fallbackParcelCoords
+  });
+  mobileSearchContextRef.current = {
+    parcels: effectiveParcels,
+    sculptures: effectiveSculptures,
+    location,
+    fallbackParcelCoords
+  };
+
   useEffect(() => {
     if (skipNextMobileAutoSearchRef.current) {
       skipNextMobileAutoSearchRef.current = false;
@@ -333,15 +346,16 @@ export default function MobileMapSheet({
     }
     const q = mobileSearchQuery.trim();
     if (q.length < 2) {
-      setMobileSearchResults([]);
-      setMobileSearchError('');
-      setMobileSearchOpen(false);
+      setMobileSearchResults((prev) => (prev.length ? [] : prev));
+      setMobileSearchError((prev) => (prev ? '' : prev));
+      setMobileSearchOpen((prev) => (prev ? false : prev));
       return undefined;
     }
-    const bias = sharedFullViewportRef.current || location || fallbackParcelCoords || null;
-    const localLands = matchVirtualLandsLocally(effectiveParcels || [], {
+    const ctx = mobileSearchContextRef.current;
+    const bias = sharedFullViewportRef.current || ctx.location || ctx.fallbackParcelCoords || null;
+    const localLands = matchVirtualLandsLocally(ctx.parcels || [], {
       query: q,
-      sculptures: effectiveSculptures || [],
+      sculptures: ctx.sculptures || [],
       bias,
       limit: 4
     });
@@ -373,7 +387,7 @@ export default function MobileMapSheet({
       }
     }, 240);
     return () => clearTimeout(timer);
-  }, [mobileSearchQuery, effectiveParcels, effectiveSculptures, location, fallbackParcelCoords]);
+  }, [mobileSearchQuery]);
 
   async function handleSelectMobileSearchResult(rawItem) {
     if (!rawItem) return;
