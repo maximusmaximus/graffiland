@@ -2536,11 +2536,11 @@ export default function MapView3D({
           img.src = searchIconUrl;
           img.alt = '';
           img.setAttribute('aria-hidden', 'true');
-          img.width = 14;
-          img.height = 14;
+          img.width = 18;
+          img.height = 18;
           img.className = 'xero-icon';
-          img.style.width = '14px';
-          img.style.height = '14px';
+          img.style.width = '18px';
+          img.style.height = '18px';
           img.style.objectFit = 'contain';
           searchAddBtn.appendChild(img);
         } else {
@@ -2570,11 +2570,11 @@ export default function MapView3D({
           img.src = copyIconUrl;
           img.alt = '';
           img.setAttribute('aria-hidden', 'true');
-          img.width = 15;
-          img.height = 15;
+          img.width = 18;
+          img.height = 18;
           img.className = 'xero-icon';
-          img.style.width = '15px';
-          img.style.height = '15px';
+          img.style.width = '18px';
+          img.style.height = '18px';
           img.style.objectFit = 'contain';
           shareBtn.appendChild(img);
         } else {
@@ -2625,8 +2625,8 @@ export default function MapView3D({
       const svgNs = 'http://www.w3.org/2000/svg';
       const xSvg = document.createElementNS(svgNs, 'svg');
       xSvg.setAttribute('viewBox', '0 0 24 24');
-      xSvg.setAttribute('width', '12');
-      xSvg.setAttribute('height', '12');
+      xSvg.setAttribute('width', '15');
+      xSvg.setAttribute('height', '15');
       xSvg.setAttribute('fill', 'currentColor');
       xSvg.setAttribute('aria-hidden', 'true');
       const xPath = document.createElementNS(svgNs, 'path');
@@ -2655,11 +2655,11 @@ export default function MapView3D({
           img.src = navIconUrl;
           img.alt = '';
           img.setAttribute('aria-hidden', 'true');
-          img.width = 14;
-          img.height = 14;
+          img.width = 18;
+          img.height = 18;
           img.className = 'xero-icon';
-          img.style.width = '14px';
-          img.style.height = '14px';
+          img.style.width = '18px';
+          img.style.height = '18px';
           img.style.objectFit = 'contain';
           navLink.appendChild(img);
         } else {
@@ -2676,7 +2676,7 @@ export default function MapView3D({
       qrBtn.dataset.parcelId = pid;
       qrBtn.setAttribute('aria-label', `Scan QR code for mobile directions to ${landName}`);
       qrBtn.title = `Scan QR code on mobile camera for directions to ${landName}`;
-      qrBtn.innerHTML = buildBarcodeIconSvgHtml(15);
+      qrBtn.innerHTML = buildBarcodeIconSvgHtml(18);
       qrBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
       qrBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();

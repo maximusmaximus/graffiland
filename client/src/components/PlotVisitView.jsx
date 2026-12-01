@@ -859,7 +859,14 @@ export default function PlotVisitView({
     if (map && hasCenter) {
       const parcelLayer = map2dParcelLayerRef.current;
       if (parcelLayer && typeof parcelLayer.getBounds === 'function') {
-        map.fitBounds(parcelLayer.getBounds(), { padding: [44, 44], maxZoom: 21, animate: true });
+        const hostW = mapHostRef.current?.clientWidth || 0;
+        const isNarrow2d = hostW > 0 && hostW < 520;
+        map.fitBounds(parcelLayer.getBounds(), {
+          paddingTopLeft: isNarrow2d ? [44, 114] : [56, 84],
+          paddingBottomRight: isNarrow2d ? [44, 86] : [56, 56],
+          maxZoom: 21,
+          animate: true
+        });
       } else {
         map.setView([centerLat, centerLng], 19, { animate: true });
       }
@@ -961,17 +968,26 @@ export default function PlotVisitView({
     if (pts.length >= 4) {
       const topCenterX = pts.reduce((sum, p) => sum + p.x, 0) / pts.length;
       const topCenterY = Math.min(...pts.map((p) => p.y));
-      const pillHeight = 28;
-      const labelY = Math.max(w < 520 ? 52 : 44, topCenterY - pillHeight - 18);
-      const clampedX = Math.max(76, Math.min(w - 76, topCenterX));
+      const bottomCenterY = Math.max(...pts.map((p) => p.y));
+      const pillHeight = w < 520 ? 46 : 44;
+      const minTopY = w < 520 ? 58 : 48;
+      const idealAboveY = topCenterY - pillHeight - 22;
+      const placeBelow =
+        idealAboveY < minTopY && bottomCenterY + 20 + pillHeight <= h - 20;
+      const labelY = placeBelow
+        ? Math.min(h - pillHeight - 16, bottomCenterY + 20)
+        : Math.max(minTopY, idealAboveY);
+      const halfPad = Math.min(148, Math.max(84, Math.round(w * 0.34)));
+      const clampedX = Math.max(halfPad, Math.min(w - halfPad, topCenterX));
       if (topCenterX >= -80 && topCenterX <= w + 80 && topCenterY >= -60 && topCenterY <= h + 80) {
         landTag = {
           centerX: Math.round(clampedX),
           y: Math.round(labelY),
           fromX: Math.round(clampedX),
-          fromY: Math.round(labelY + pillHeight),
+          fromY: Math.round(placeBelow ? labelY : labelY + pillHeight),
           toX: Math.round(topCenterX),
-          toY: Math.round(topCenterY)
+          toY: Math.round(placeBelow ? bottomCenterY : topCenterY),
+          placement: placeBelow ? 'south' : 'north'
         };
       }
     }
@@ -983,14 +999,14 @@ export default function PlotVisitView({
       viewportWidth: w,
       viewportHeight: h,
       selectedSculptureId: selectedSculptureIdRef.current || '',
-      topInsetPx: w < 520 ? 74 : 64,
-      bottomInsetPx: 42,
+      topInsetPx: w < 520 ? 112 : 76,
+      bottomInsetPx: w < 520 ? 54 : 46,
       marginPx: w < 520 ? 8 : 14,
-      labelHeight: w < 520 ? 34 : 40,
+      labelHeight: 46,
       gapPx: 8,
       landBox: landBox2d,
-      dockOutsideBox: Boolean(isDesktopVariantRef.current || w >= 520),
-      boxGapPx: 20,
+      dockOutsideBox: true,
+      boxGapPx: w < 520 ? 14 : 20,
       projectScreenPt: (lng, lat) => {
         const pt = map.latLngToContainerPoint([Number(lat), Number(lng)]);
         return { x: pt.x, y: pt.y };
@@ -1088,7 +1104,14 @@ export default function PlotVisitView({
     if (!map || !hasCenter) return;
     const parcelLayer = map2dParcelLayerRef.current;
     if (parcelLayer && typeof parcelLayer.getBounds === 'function') {
-      map.fitBounds(parcelLayer.getBounds(), { padding: [44, 44], maxZoom: 21, animate: true });
+      const hostW = mapHostRef.current?.clientWidth || 0;
+      const isNarrow2d = hostW > 0 && hostW < 520;
+      map.fitBounds(parcelLayer.getBounds(), {
+        paddingTopLeft: isNarrow2d ? [44, 114] : [56, 84],
+        paddingBottomRight: isNarrow2d ? [44, 86] : [56, 56],
+        maxZoom: 21,
+        animate: true
+      });
     } else {
       map.setView([centerLat, centerLng], 19, { animate: true });
     }
@@ -1347,7 +1370,14 @@ export default function PlotVisitView({
     if (!isMapFullRef.current && !map2dUserMovedRef.current && !map2dInitialFittedRef.current) {
       map2dInitialFittedRef.current = true;
       if (parcelLayer && typeof parcelLayer.getBounds === 'function') {
-        map.fitBounds(parcelLayer.getBounds(), { padding: [44, 44], maxZoom: 21, animate: false });
+        const hostW = mapHostRef.current?.clientWidth || 0;
+        const isNarrow2d = hostW > 0 && hostW < 520;
+        map.fitBounds(parcelLayer.getBounds(), {
+          paddingTopLeft: isNarrow2d ? [44, 114] : [56, 84],
+          paddingBottomRight: isNarrow2d ? [44, 86] : [56, 56],
+          maxZoom: 21,
+          animate: false
+        });
       } else {
         map.setView([centerLat, centerLng], 19, { animate: false });
       }
@@ -2091,7 +2121,7 @@ export default function PlotVisitView({
                               onOpenLandChat(plotChatLand, plotChatTarget);
                             }}
                           >
-                            <XeroIcon emoji="💬" size={16} />
+                            <XeroIcon emoji="💬" size={19} />
                           </button>
                         )}
                         {onOpenAddLandItem && (isLandOwner || isLandPubliclyAddable(activeParcel)) && (
@@ -2106,7 +2136,7 @@ export default function PlotVisitView({
                               onOpenAddLandItem(activeParcel.parcelId);
                             }}
                           >
-                            <XeroIcon emoji="🔍" size={16} />
+                            <XeroIcon emoji="🔍" size={19} />
                           </button>
                         )}
                         {directionsUrl && (
@@ -2120,7 +2150,7 @@ export default function PlotVisitView({
                             title={`Navigate to ${landDisplayName}`}
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <XeroIcon emoji="🧭" size={14} />
+                            <XeroIcon emoji="🧭" size={18} />
                           </a>
                         )}
                         <button
@@ -2134,7 +2164,7 @@ export default function PlotVisitView({
                             setQrPopupParcel(activeParcel);
                           }}
                         >
-                          <BarcodeIcon size={15} />
+                          <BarcodeIcon size={19} />
                         </button>
                         <button
                           type="button"
@@ -2155,7 +2185,7 @@ export default function PlotVisitView({
                             )
                           ) : (
                             <>
-                              <XeroIcon emoji="📋" size={16} />
+                              <XeroIcon emoji="📋" size={19} />
                               {isEmptyLand ? ' Copy Link' : ''}
                             </>
                           )}
@@ -2174,7 +2204,7 @@ export default function PlotVisitView({
                           title={`Share ${landDisplayName} on X (Twitter)`}
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <XLogoIcon size={12} />
+                          <XLogoIcon size={16} />
                         </a>
                       </div>
                     );

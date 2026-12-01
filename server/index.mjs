@@ -36,6 +36,7 @@ import {
   WEB_BOT_AUTH_ACCEPT_SIGNATURE
 } from '../shared/agentDiscovery.mjs';
 import { verifyPayoutLinkSignature } from '../shared/payoutLinkMessage.mjs';
+import { queryPublicActivityFeed } from '../shared/activityFeed.mjs';
 import { STEWARD_DEFAULTS, TRANSACTION_FEES } from '../shared/constants.mjs';
 import {
   getAgentProfile,
@@ -625,6 +626,20 @@ export function createAppServer(serverOptions = {}) {
       res.json({ ok: true, db: 'connected', service: 'graffiland-api', timestamp: new Date().toISOString() });
     } catch (err) {
       res.status(500).json({ ok: false, error: err?.message || 'Database probe failed' });
+    }
+  });
+
+  app.get('/api/activity', async (req, res) => {
+    try {
+      const limit = Math.max(1, Math.min(40, Number(req.query.limit) || 25));
+      const actions = await queryPublicActivityFeed(
+        { all: async (sql, params = []) => db.prepare(sql).all(...params) },
+        { limit }
+      );
+      res.setHeader('Cache-Control', 'public, max-age=10');
+      res.json({ ok: true, actions, fetchedAt: new Date().toISOString() });
+    } catch (err) {
+      res.status(500).json({ ok: false, actions: [], error: err?.message || 'Activity feed failed' });
     }
   });
 

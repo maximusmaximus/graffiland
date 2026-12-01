@@ -91,6 +91,9 @@ export default function MapView({
   const [qrPopupParcel, setQrPopupParcel] = useState(null);
   const neighborArrowsSigRef = useRef('');
   const focusedArrowsContextRef = useRef({ focusedEntry: null, otherEntries: [] });
+  const labelMarkersRef = useRef([]);
+  const compactRef = useRef(Boolean(compact));
+  compactRef.current = Boolean(compact);
   const { unitSystem } = useMeasurementUnits(userLocation);
   const unitSystemRef = useRef(unitSystem);
   const tileLayerRef = useRef(null);
@@ -120,6 +123,102 @@ export default function MapView({
       // ignore during map teardown
     }
   }, [mapTheme]);
+
+  const reposition2dLandLabels = useCallback(() => {
+    const map = mapRef.current;
+    const host = mapHostRef.current;
+    const entries = labelMarkersRef.current;
+    if (!map || !host || !Array.isArray(entries) || entries.length === 0) return;
+
+    const w = host.clientWidth || 0;
+    const h = host.clientHeight || 0;
+    const isNarrow = Boolean(compactRef.current || (w > 0 && w <= 768));
+    const topSafeY = isNarrow ? 92 : 66;
+    const pillH = isNarrow ? 42 : 36;
+    const pillHalfW = isNarrow ? 112 : 104;
+
+    // Sort so selected label gets first pick of clean placement, then northernmost to southernmost
+    const sorted = entries.slice().sort((a, b) => {
+      if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+      return b.northLat - a.northLat;
+    });
+
+    const placedBoxes = [];
+    for (const item of sorted) {
+      const el = item.marker?.getElement?.();
+      const pill = el?.querySelector?.('.map-land-simple-label');
+      if (!el || !pill) continue;
+
+      let northPt;
+      let southPt;
+      try {
+        northPt = map.latLngToContainerPoint([item.northLat, item.lng]);
+        southPt = map.latLngToContainerPoint([item.southLat, item.lng]);
+      } catch {
+        continue;
+      }
+
+      const measuredW = pill.offsetWidth > 20 ? pill.offsetWidth : pillHalfW * 2;
+      const measuredH = pill.offsetHeight > 16 ? pill.offsetHeight : pillH;
+
+      // Default placement: cleanly lifted ABOVE the parcel's northern edge.
+      // If too close to the top map HUD controls, flip cleanly BELOW the parcel's southern edge.
+      let useBelow = northPt.y - measuredH - 18 < topSafeY && (h <= 0 || southPt.y + measuredH + 22 < h - 18);
+      const anchorLat = useBelow ? item.southLat : item.northLat;
+      const curLatLng = item.marker.getLatLng?.();
+      if (!curLatLng || Math.abs(curLatLng.lat - anchorLat) > 1e-8) {
+        item.marker.setLatLng([anchorLat, item.lng]);
+      }
+
+      const anchorPt = useBelow ? southPt : northPt;
+      let nudgeX = 0;
+      let nudgeY = 0;
+
+      // Clamp horizontally inside viewport so buttons on the label are never cut off at edges
+      if (w > 0) {
+        const leftEdge = anchorPt.x - measuredW / 2;
+        const rightEdge = anchorPt.x + measuredW / 2;
+        if (leftEdge < 8) nudgeX = 8 - leftEdge;
+        else if (rightEdge > w - 8) nudgeX = w - 8 - rightEdge;
+      }
+
+      // De-overlap against previously placed labels so mobile 2D pills never stack on each other
+      const makeRect = (nx, ny) => ({
+        x: anchorPt.x + nx - measuredW / 2 - 4,
+        y: (useBelow ? anchorPt.y + 16 : anchorPt.y - 16 - measuredH) + ny - 3,
+        w: measuredW + 8,
+        h: measuredH + 6
+      });
+      const overlapsAny = (rect) =>
+        placedBoxes.some(
+          (b) =>
+            rect.x < b.x + b.w &&
+            rect.x + rect.w > b.x &&
+            rect.y < b.y + b.h &&
+            rect.y + rect.h > b.y
+        );
+
+      let candidate = makeRect(nudgeX, nudgeY);
+      if (overlapsAny(candidate)) {
+        const stepY = measuredH + 8;
+        for (let attempt = 1; attempt <= 4; attempt += 1) {
+          const tryNudgeY = useBelow ? stepY * attempt : -stepY * attempt;
+          const nextRect = makeRect(nudgeX, tryNudgeY);
+          if (!overlapsAny(nextRect)) {
+            nudgeY = tryNudgeY;
+            candidate = nextRect;
+            break;
+          }
+        }
+      }
+
+      placedBoxes.push(candidate);
+      pill.classList.toggle('is-below-parcel', useBelow);
+      pill.dataset.labelPlacement = useBelow ? 'south' : 'north';
+      pill.style.setProperty('--label-nudge-x', `${Math.round(nudgeX)}px`);
+      pill.style.setProperty('--label-nudge-y', `${Math.round(nudgeY)}px`);
+    }
+  }, []);
 
   const recomputeFocusedNeighborArrows = useCallback(() => {
     const map = mapRef.current;
@@ -235,8 +334,8 @@ export default function MapView({
       try {
         map.stop();
         map.fitBounds(lastAutoBoundsRef.current, {
-          paddingTopLeft: [14, 42],
-          paddingBottomRight: [14, 28],
+          paddingTopLeft: compactRef.current ? [24, 96] : [18, 62],
+          paddingBottomRight: compactRef.current ? [24, 54] : [18, 36],
           maxZoom: 21,
           animate: false
         });
@@ -371,6 +470,7 @@ export default function MapView({
     const renderedParcels = isFocusedSingleLand
       ? parcelList.filter((p) => p.parcelId === selectedParcelId)
       : parcelList;
+    labelMarkersRef.current = [];
 
     for (let idx = 0; idx < renderedParcels.length; idx++) {
       const p = renderedParcels[idx];
@@ -437,8 +537,25 @@ export default function MapView({
       shape.on('click', handleParcelClick);
       shape.addTo(layer);
 
-      // Permanent simple label directly on each land parcel (with quick inline Copy Link button)
+      // Anchor 2D land label cleanly OUTSIDE the parcel (above its northern edge, flipping south if near top HUD)
+      // so the parcel polygon and all artwork pins inside remain completely unobstructed — especially on mobile 2D.
       if (Number.isFinite(pLat) && Number.isFinite(pLng)) {
+        const cornerLats = corners
+          .slice(0, 4)
+          .map(([, lat]) => Number(lat))
+          .filter(Number.isFinite);
+        const northLat =
+          cornerLats.length > 0
+            ? Math.max(...cornerLats)
+            : Number.isFinite(Number(p?.bounds?.ne?.[0]))
+            ? Number(p.bounds.ne[0])
+            : pLat;
+        const southLat =
+          cornerLats.length > 0
+            ? Math.min(...cornerLats)
+            : Number.isFinite(Number(p?.bounds?.sw?.[0]))
+            ? Number(p.bounds.sw[0])
+            : pLat;
         const simpleLabel = formatSimpleLandLabel(p, idx);
         const isEmptyLand = scCount === 0;
         const stateCls = isSelectedParcel
@@ -450,13 +567,13 @@ export default function MapView({
           : '';
         const copyIconUrl = xeroemoji.get('📋')?.svgUrl || '';
         const copyIconHtml = copyIconUrl
-          ? `<img src="${copyIconUrl}" width="15" height="15" class="xero-icon" alt="" aria-hidden="true" style="width:15px;height:15px;object-fit:contain;" />`
+          ? `<img src="${copyIconUrl}" width="18" height="18" class="xero-icon" alt="" aria-hidden="true" style="width:18px;height:18px;object-fit:contain;" />`
           : '📋';
         const idleCopyHtml = `${copyIconHtml}${isEmptyLand ? ' Copy' : ''}`;
         const canPublicAdd = isLandPubliclyAddable(p) && Boolean(onAdd3DItemForParcelRef.current);
         const searchIconUrl = xeroemoji.get('🔍')?.svgUrl || '';
         const searchIconHtml = searchIconUrl
-          ? `<img src="${searchIconUrl}" width="14" height="14" class="xero-icon" alt="" aria-hidden="true" style="width:14px;height:14px;object-fit:contain;" />`
+          ? `<img src="${searchIconUrl}" width="18" height="18" class="xero-icon" alt="" aria-hidden="true" style="width:18px;height:18px;object-fit:contain;" />`
           : '🔍';
         const searchBtnHtml = canPublicAdd
           ? `<button type="button" class="map-land-label-search-btn" data-testid="map-land-search-add-btn" data-parcel-id="${escapeHtml(
@@ -469,15 +586,15 @@ export default function MapView({
           p.parcelId
         )}" aria-label="Scan QR code for mobile directions to ${escapeHtml(
           landTitle
-        )}" title="Scan QR code on mobile camera for directions">${buildBarcodeIconSvgHtml(14)}</button>`;
+        )}" title="Scan QR code on mobile camera for directions">${buildBarcodeIconSvgHtml(18)}</button>`;
         const landLabelTitle = isSelectedParcel
           ? `${landTitle} — click again to open detailed view`
           : `${landTitle} — click to zoom & select, click again for details`;
         const labelIcon = L.divIcon({
           className: 'map-land-simple-label-marker',
-          html: `<span class="map-land-simple-label ${stateCls} ${
+          html: `<span class="map-land-simple-label is-outside-parcel ${stateCls} ${
             isEmptyLand ? 'is-empty-land' : ''
-          }" data-testid="map-land-label" data-parcel-id="${escapeHtml(
+          }" data-testid="map-land-label" data-label-anchor="north-edge" data-label-placement="north" data-parcel-id="${escapeHtml(
             p.parcelId
           )}" data-focused="${isSelectedParcel ? 'true' : 'false'}" data-public-add="${canPublicAdd ? 'true' : 'false'}" title="${escapeHtml(
             landLabelTitle
@@ -490,7 +607,7 @@ export default function MapView({
           )}" title="Copy share link">${idleCopyHtml}</button></span>`,
           iconSize: null
         });
-        const labelMarker = L.marker([pLat, pLng], {
+        const labelMarker = L.marker([northLat, pLng], {
           icon: labelIcon,
           zIndexOffset: isSelectedParcel ? 500 : 200
         });
@@ -535,6 +652,13 @@ export default function MapView({
           handleParcelClick();
         });
         labelMarker.addTo(layer);
+        labelMarkersRef.current.push({
+          marker: labelMarker,
+          northLat,
+          southLat,
+          lng: pLng,
+          isSelected: isSelectedParcel
+        });
       }
     }
 
@@ -598,8 +722,8 @@ export default function MapView({
         map.stop();
         if (closestFit.boundsLatLng) {
           map.fitBounds(closestFit.boundsLatLng, {
-            paddingTopLeft: [14, 42],
-            paddingBottomRight: [14, 28],
+            paddingTopLeft: compact ? [24, 96] : [18, 62],
+            paddingBottomRight: compact ? [24, 54] : [18, 36],
             maxZoom: 21,
             animate: false
           });
@@ -614,6 +738,7 @@ export default function MapView({
         }, 60);
       }
     }
+    reposition2dLandLabels();
   }, [
     sculptures,
     parcels,
@@ -626,19 +751,24 @@ export default function MapView({
     selectedParcelId,
     config,
     onSelectSculpture,
-    recomputeFocusedNeighborArrows
+    recomputeFocusedNeighborArrows,
+    reposition2dLandLabels
   ]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return undefined;
-    map.on('move', recomputeFocusedNeighborArrows);
-    map.on('zoomend', recomputeFocusedNeighborArrows);
-    return () => {
-      map.off('move', recomputeFocusedNeighborArrows);
-      map.off('zoomend', recomputeFocusedNeighborArrows);
+    const handleMove = () => {
+      recomputeFocusedNeighborArrows();
+      reposition2dLandLabels();
     };
-  }, [recomputeFocusedNeighborArrows]);
+    map.on('move', handleMove);
+    map.on('zoomend', handleMove);
+    return () => {
+      map.off('move', handleMove);
+      map.off('zoomend', handleMove);
+    };
+  }, [recomputeFocusedNeighborArrows, reposition2dLandLabels]);
 
   useEffect(() => {
     const tickAdvanced = focusParcelTick > lastHandledFocusTickRef.current;
@@ -653,10 +783,16 @@ export default function MapView({
       userAdjustedViewRef.current = true;
       map.fitBounds(
         perimeter.map((pt) => [pt.lat, pt.lng]),
-        { paddingTopLeft: [20, 44], paddingBottomRight: [20, 24], maxZoom: 21, animate: true }
+        {
+          paddingTopLeft: compact ? [28, 98] : [22, 68],
+          paddingBottomRight: compact ? [28, 56] : [22, 38],
+          maxZoom: 21,
+          animate: true
+        }
       );
+      setTimeout(() => reposition2dLandLabels(), 280);
     }
-  }, [focusParcelTick, selectedParcelId, parcels]);
+  }, [focusParcelTick, selectedParcelId, parcels, compact, reposition2dLandLabels]);
 
   useEffect(() => {
     isFullExpandedRef.current = Boolean(isFullExpanded);

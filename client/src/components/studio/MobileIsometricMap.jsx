@@ -1145,10 +1145,10 @@ export default function MobileIsometricMap({
       viewportWidth: w,
       viewportHeight: h,
       selectedSculptureId: selectedSculptureIdRef.current || '',
-      topInsetPx: w < 520 ? 84 : 74,
-      bottomInsetPx: 46,
+      topInsetPx: w < 520 ? 92 : 76,
+      bottomInsetPx: 48,
       marginPx: w < 520 ? 8 : 14,
-      labelHeight: w < 520 ? 34 : 40,
+      labelHeight: 46,
       gapPx: 8,
       landBox: primaryLandBox,
       dockOutsideBox: Boolean(isDesktopRef.current || w >= 520),
@@ -2334,7 +2334,7 @@ export default function MobileIsometricMap({
                         onOpenLandChat(primaryEntry.parcel);
                       }}
                     >
-                      <XeroIcon emoji="💬" size={16} />
+                      <XeroIcon emoji="💬" size={19} />
                     </button>
                   )}
                   {canShowPrimaryAddBtn && (
@@ -2349,7 +2349,7 @@ export default function MobileIsometricMap({
                         onOpenAddLandItem(primaryEntry.parcel.parcelId);
                       }}
                     >
-                      <XeroIcon emoji="🔍" size={16} />
+                      <XeroIcon emoji="🔍" size={19} />
                     </button>
                   )}
                   {showcaseMode && primaryLandNavUrl && (
@@ -2363,7 +2363,7 @@ export default function MobileIsometricMap({
                       title={`Navigate to ${primaryLandLabel}`}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <XeroIcon emoji="🧭" size={15} />
+                      <XeroIcon emoji="🧭" size={18} />
                     </a>
                   )}
                   <button
@@ -2377,7 +2377,7 @@ export default function MobileIsometricMap({
                       setQrPopupParcel(primaryEntry.parcel);
                     }}
                   >
-                    <BarcodeIcon size={15} />
+                    <BarcodeIcon size={19} />
                   </button>
                   <button
                     type="button"
@@ -2398,7 +2398,7 @@ export default function MobileIsometricMap({
                       )
                     ) : (
                       <>
-                        <XeroIcon emoji="📋" size={16} />
+                        <XeroIcon emoji="📋" size={19} />
                         {showEmptyCopyText ? ' Copy Link' : ''}
                       </>
                     )}
@@ -2418,7 +2418,7 @@ export default function MobileIsometricMap({
                       title={`Share ${primaryLandLabel} on X (Twitter)`}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <XLogoIcon size={13} />
+                      <XLogoIcon size={16} />
                     </a>
                   )}
                 </div>
