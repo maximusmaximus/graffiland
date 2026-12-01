@@ -62,12 +62,14 @@ export default function MapView({
   onAdd3DItemForParcel = null,
   onToggle3D = null,
   isFullExpanded = false,
-  onToggleFullMap = null
+  onToggleFullMap = null,
+  searchFocusLocation = null
 }) {
   const stageRef = useRef(null);
   const mapHostRef = useRef(null);
   const mapRef = useRef(null);
   const layerRef = useRef(null);
+  const lastSearchFocusTsRef = useRef(0);
   const initialViewRef = useRef(initialView);
   const initialUserLocationRef = useRef(userLocation);
   const onViewportChangeRef = useRef(onViewportChange);
@@ -124,6 +126,39 @@ export default function MapView({
       // ignore during map teardown
     }
   }, [mapTheme]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !searchFocusLocation) return;
+    const ts = Number(searchFocusLocation.ts || 0);
+    if (ts && ts <= lastSearchFocusTsRef.current) return;
+    const lat = Number(searchFocusLocation.lat);
+    const lng = Number(searchFocusLocation.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    lastSearchFocusTsRef.current = ts || Date.now();
+    userAdjustedViewRef.current = true;
+    const vp = searchFocusLocation.viewport;
+    if (
+      vp &&
+      Number.isFinite(vp.swLat) &&
+      Number.isFinite(vp.swLng) &&
+      Number.isFinite(vp.neLat) &&
+      Number.isFinite(vp.neLng) &&
+      ['city', 'neighborhood', 'landmark'].includes(String(searchFocusLocation.category || '').toLowerCase()) &&
+      typeof map.fitBounds === 'function'
+    ) {
+      map.fitBounds(
+        [
+          [vp.swLat, vp.swLng],
+          [vp.neLat, vp.neLng]
+        ],
+        { padding: [24, 24], maxZoom: 17, animate: true }
+      );
+    } else if (typeof map.flyTo === 'function') {
+      const z = String(searchFocusLocation.category || '').toLowerCase() === 'city' ? 12 : 17;
+      map.flyTo([lat, lng], z, { duration: 0.7 });
+    }
+  }, [searchFocusLocation]);
 
   const reposition2dLandLabels = useCallback(() => {
     const map = mapRef.current;

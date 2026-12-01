@@ -18,6 +18,11 @@ import {
   resolveLandCoords
 } from '../../utils/landMapHelpers.js';
 import {
+  matchesLandFilterQuery,
+  matchVirtualLandsLocally,
+  mergeLandAndLocationResults
+} from '../../utils/landSearchHelpers.js';
+import {
   formatDistance,
   formatRadiusLabel,
   useMeasurementUnits
@@ -88,6 +93,15 @@ export default function MobileMapSheet({
   const cardRefs = useRef(new Map());
   const mapCanvasRef = useRef(null);
   const sharedFullViewportRef = useRef(null);
+  const mobileSearchBoxRef = useRef(null);
+  const mobileSearchSeqRef = useRef(0);
+  const skipNextMobileAutoSearchRef = useRef(false);
+  const [mobileSearchQuery, setMobileSearchQuery] = useState('');
+  const [mobileSearchBusy, setMobileSearchBusy] = useState(false);
+  const [mobileSearchResults, setMobileSearchResults] = useState([]);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [mobileSearchError, setMobileSearchError] = useState('');
+  const [searchFocusLocation, setSearchFocusLocation] = useState(null);
 
   useEffect(() => {
     setLocalSelectedParcelId(selectedParcelId || '');
@@ -151,7 +165,13 @@ export default function MobileMapSheet({
     [effectiveParcels, effectiveSculptures, location, areaFilterMode, nowMs, unitSystem]
   );
 
-  const displayedLands = grouped.displayedLands;
+  const displayedLands = useMemo(() => {
+    const q = mobileSearchQuery.trim();
+    if (!q) return grouped.displayedLands;
+    return grouped.allLands.filter((land) =>
+      matchesLandFilterQuery(land, q, land.displayName || '')
+    );
+  }, [mobileSearchQuery, grouped.displayedLands, grouped.allLands]);
   const totalSculpturesInView = grouped.displayedSculptures.length;
   const nearbyObjectsList = useMemo(() => {
     const items = [];
@@ -294,6 +314,114 @@ export default function MobileMapSheet({
     setLocalSelectedParcelId(parcelId);
     onSelectParcel?.(parcelId);
     setLocalFocusTick((t) => t + 1);
+  }
+
+  useEffect(() => {
+    const onDocPointerDown = (e) => {
+      if (mobileSearchBoxRef.current && !mobileSearchBoxRef.current.contains(e.target)) {
+        setMobileSearchOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onDocPointerDown);
+    return () => document.removeEventListener('pointerdown', onDocPointerDown);
+  }, []);
+
+  useEffect(() => {
+    if (skipNextMobileAutoSearchRef.current) {
+      skipNextMobileAutoSearchRef.current = false;
+      return undefined;
+    }
+    const q = mobileSearchQuery.trim();
+    if (q.length < 2) {
+      setMobileSearchResults([]);
+      setMobileSearchError('');
+      setMobileSearchOpen(false);
+      return undefined;
+    }
+    const bias = sharedFullViewportRef.current || location || fallbackParcelCoords || null;
+    const localLands = matchVirtualLandsLocally(effectiveParcels || [], {
+      query: q,
+      sculptures: effectiveSculptures || [],
+      bias,
+      limit: 4
+    });
+    if (localLands.length > 0) {
+      setMobileSearchResults(localLands);
+      setMobileSearchOpen(true);
+      setMobileSearchError('');
+    }
+    const timer = setTimeout(async () => {
+      const seq = ++mobileSearchSeqRef.current;
+      setMobileSearchBusy(true);
+      setMobileSearchError('');
+      try {
+        const res = await api.searchLocations(q, bias, 7);
+        if (seq !== mobileSearchSeqRef.current) return;
+        const merged = mergeLandAndLocationResults(localLands, res?.results || [], 7);
+        setMobileSearchResults(merged);
+        setMobileSearchOpen(true);
+        if (merged.length === 0) {
+          setMobileSearchError('No matching land or place found.');
+        }
+      } catch (err) {
+        if (seq !== mobileSearchSeqRef.current) return;
+        if (localLands.length === 0) {
+          setMobileSearchError(err?.message || 'Search unavailable.');
+        }
+      } finally {
+        if (seq === mobileSearchSeqRef.current) setMobileSearchBusy(false);
+      }
+    }, 240);
+    return () => clearTimeout(timer);
+  }, [mobileSearchQuery, effectiveParcels, effectiveSculptures, location, fallbackParcelCoords]);
+
+  async function handleSelectMobileSearchResult(rawItem) {
+    if (!rawItem) return;
+    let item = rawItem;
+    if (
+      (item.requiresResolve || !Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) &&
+      item.placeId
+    ) {
+      setMobileSearchBusy(true);
+      try {
+        const bias = sharedFullViewportRef.current || location || fallbackParcelCoords || null;
+        const resolved = await api.resolvePlace(item.placeId, bias);
+        if (resolved?.result) item = { ...item, ...resolved.result };
+      } catch (err) {
+        setMobileSearchError(err?.message || 'Could not load place coordinates.');
+        setMobileSearchBusy(false);
+        return;
+      } finally {
+        setMobileSearchBusy(false);
+      }
+    }
+
+    skipNextMobileAutoSearchRef.current = true;
+    setMobileSearchOpen(false);
+    setMobileSearchError('');
+
+    if (item.isVirtualLand || item.category === 'land') {
+      const pid = String(item.parcelId || '').toUpperCase();
+      setMobileSearchQuery('');
+      setMobileSearchResults([]);
+      if (pid) {
+        handleFocusLandOnMap(pid);
+        return;
+      }
+    }
+
+    if (Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng))) {
+      setMobileSearchQuery(item.label || '');
+      setMobileSearchResults([]);
+      setSearchFocusLocation({
+        lat: Number(item.lat),
+        lng: Number(item.lng),
+        label: item.label || '',
+        category: item.category || 'address',
+        viewport: item.viewport || null,
+        ts: Date.now()
+      });
+    }
   }
 
   function handleActivateLandName(parcelId) {
@@ -545,6 +673,79 @@ export default function MobileMapSheet({
             </div>
           )}
 
+          <div ref={mobileSearchBoxRef} className="mobile-map-search-box">
+            <div className="mobile-map-search-row">
+              <input
+                type="search"
+                className="input mobile-map-search-input"
+                data-testid="mobile-map-search-input"
+                placeholder="Search lands, @owners, or places…"
+                aria-label="Search lands or map locations"
+                autoComplete="off"
+                value={mobileSearchQuery}
+                onFocus={() => {
+                  if (mobileSearchResults.length > 0) setMobileSearchOpen(true);
+                }}
+                onChange={(e) => setMobileSearchQuery(e.target.value)}
+              />
+              {mobileSearchQuery && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  aria-label="Clear mobile map search"
+                  onClick={() => {
+                    setMobileSearchQuery('');
+                    setMobileSearchResults([]);
+                    setMobileSearchOpen(false);
+                    setMobileSearchError('');
+                  }}
+                >
+                  ✕
+                </button>
+              )}
+              {mobileSearchBusy && (
+                <span className="mono" style={{ fontSize: 10.5, color: 'var(--accent)', paddingRight: 4 }}>
+                  …
+                </span>
+              )}
+            </div>
+            {mobileSearchError && <div className="map3d-search-error">{mobileSearchError}</div>}
+            {mobileSearchOpen && mobileSearchResults.length > 0 && (
+              <div
+                className="map3d-search-results mobile-map-search-results"
+                role="listbox"
+                aria-label="Mobile land and place search results"
+              >
+                {mobileSearchResults.map((item) => {
+                  const isLand = Boolean(item.isVirtualLand || item.category === 'land');
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      data-search-kind={isLand ? 'land' : item.category || 'place'}
+                      className={`map3d-search-item ${isLand ? 'is-land-result' : ''}`}
+                      onClick={() => handleSelectMobileSearchResult(item)}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, width: '100%' }}>
+                        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 4, textAlign: 'left' }}>
+                          {isLand && <XeroIcon emoji="🗺️" size={12} />}
+                          <span>{item.label}</span>
+                        </strong>
+                        <span className={`badge ${isLand ? 'gold' : 'teal'}`} style={{ fontSize: 9.5, flexShrink: 0 }}>
+                          {isLand ? 'Land' : item.category}
+                        </span>
+                      </div>
+                      <span className="mono" style={{ fontSize: 10, color: 'var(--muted)', textAlign: 'left' }}>
+                        {item.subtitle}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <div className="mobile-map-controls">
             <div className="mobile-map-segmented" role="group" aria-label="Distance filter">
               <button
@@ -587,7 +788,7 @@ export default function MobileMapSheet({
       >
         {mapDimensionMode === '3d' ? (
           <MobileIsometricMap
-            parcels={displayedLands}
+            parcels={grouped.displayedLands}
             sculptures={mapDisplaySculptures}
             userLocation={location}
             selectedParcelId={effectiveSelectedParcelId}
@@ -595,6 +796,7 @@ export default function MobileMapSheet({
             focusParcelTick={focusParcelTick + localFocusTick}
             isFullExpanded={isFullMap}
             initialView={isFullMap ? sharedFullViewportRef.current : null}
+            searchFocusLocation={searchFocusLocation}
             onViewportChange={(vp) => {
               sharedFullViewportRef.current = vp;
             }}
@@ -617,7 +819,7 @@ export default function MobileMapSheet({
         ) : (
           <MapView
             sculptures={mapDisplaySculptures}
-            parcels={displayedLands}
+            parcels={grouped.displayedLands}
             userLocation={location}
             focusArea={areaFilterMode === 'nearby' && !grouped.autoFallbackToAll}
             areaRadiusMeters={5000}
@@ -625,6 +827,7 @@ export default function MobileMapSheet({
             selectedParcelId={effectiveSelectedParcelId}
             focusParcelTick={focusParcelTick + localFocusTick}
             initialView={isFullMap ? sharedFullViewportRef.current : null}
+            searchFocusLocation={searchFocusLocation}
             onViewportChange={(vp) => {
               sharedFullViewportRef.current = {
                 ...(sharedFullViewportRef.current || {}),

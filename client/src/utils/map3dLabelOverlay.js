@@ -134,10 +134,12 @@ export function drawFloatingLandLabel(
     stageHeight = 0,
     reservedRects = null,
     placedRects = null,
-    isPrimary = false
+    isPrimary = false,
+    opacity = 1
   }
 ) {
-  if (!ctx || !label) return null;
+  const clampedOpacity = Math.max(0, Math.min(1, Number(opacity ?? 1)));
+  if (!ctx || !label || clampedOpacity <= 0.04) return null;
   const anchor = getPrismLabelAnchor(geom);
   if (!anchor || !anchor.visible) return null;
 
@@ -147,6 +149,7 @@ export function drawFloatingLandLabel(
     `${isPrimary ? 800 : 700} ${fontSizePx}px "JetBrains Mono", ui-monospace, monospace`;
 
   ctx.save();
+  ctx.globalAlpha *= clampedOpacity;
   ctx.font = resolvedFont;
   const textW = ctx.measureText(label).width;
   const padX = isPrimary ? 11 : 8;

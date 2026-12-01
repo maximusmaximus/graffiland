@@ -57,7 +57,12 @@ import {
   buildNeighborArrowsSignature,
   computeNeighborEdgeArrows
 } from '../../utils/neighborEdgeArrows.js';
-import { drawDepthFadedPrismEdges } from '../../utils/prismDepthFade.js';
+import {
+  compute3DLandDistanceFade,
+  DEFAULT_3D_DISTANCE_FADE,
+  drawDepthFadedPrismEdges
+} from '../../utils/prismDepthFade.js';
+import { resolveZoomForSearchCategory } from '../../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../../utils/sculpture3dGeoJson.js';
 import {
   formatDimensionTriple,
@@ -750,7 +755,8 @@ export default function MobileIsometricMap({
   onDeleteSculpture = null,
   onCopySculptureLink = null,
   copiedSculptureId = '',
-  hideControls = false
+  hideControls = false,
+  searchFocusLocation = null
 }) {
   const rootRef = useRef(null);
   const mapHostRef = useRef(null);
@@ -759,6 +765,8 @@ export default function MobileIsometricMap({
   const maplibreRef = useRef(null);
   const styleReadyRef = useRef(false);
   const fallbackAppliedRef = useRef(false);
+  const parcelFloorFadeRef = useRef(new Map());
+  const lastSearchFocusTsRef = useRef(0);
   const isFullExpandedRef = useRef(Boolean(isFullExpanded));
   const isDesktopRef = useRef(Boolean(isDesktop));
   const initialViewRef = useRef(initialView);
@@ -998,6 +1006,23 @@ export default function MobileIsometricMap({
     // Pass 1: In compact land focus, draw ONLY the focused land wireframe;
     // in Full View free-navigation mode, draw neighboring lands too so users can explore freely.
     const mapPitch = Number(map.getPitch?.() || 0);
+    const mapCenter = typeof map.getCenter === 'function' ? map.getCenter() : null;
+    const focusCenterPt =
+      mapPitch >= 2 &&
+      mapCenter &&
+      Number.isFinite(Number(mapCenter.lng)) &&
+      Number.isFinite(Number(mapCenter.lat))
+        ? projectLngLatAltToScreen(map, maplibregl, Number(mapCenter.lng), Number(mapCenter.lat), 0)
+        : null;
+    const focusDepth =
+      focusCenterPt && focusCenterPt.visible && Number(focusCenterPt.depth) > 0
+        ? Number(focusCenterPt.depth)
+        : 0;
+    const canSetFeatureState =
+      Boolean(styleReadyRef.current) &&
+      typeof map.setFeatureState === 'function' &&
+      Boolean(map.getSource?.('mobile-iso-lands'));
+
     const pendingLabels = [];
     let primaryGeom = null;
     let primaryOuterColor = '#ff1f8f';
@@ -1012,26 +1037,54 @@ export default function MobileIsometricMap({
         const otherTheme = resolveLandColorTheme(other.parcel);
         const otherOuter = otherTheme.outerColor;
         const otherInner = otherTheme.innerColor;
-        projectedOthers.push({ other, otherGeom, otherOuter, otherInner });
+        const sb = otherGeom.screenBounds;
+        const distFade = compute3DLandDistanceFade({
+          avgDepth: otherGeom.avgDepth,
+          focusDepth,
+          pitchDeg: mapPitch,
+          screenCenterX: sb ? (sb.minX + sb.maxX) * 0.5 : otherGeom.topCenter?.x,
+          screenCenterY: sb ? (sb.minY + sb.maxY) * 0.5 : otherGeom.topCenter?.y,
+          viewportWidth: w,
+          viewportHeight: h,
+          isSelected: false
+        });
+        projectedOthers.push({ other, otherGeom, otherOuter, otherInner, distFade });
       }
       // Draw farther lands first so closer boundaries stay crisp in front
       projectedOthers.sort((a, b) => (b.otherGeom.avgDepth || 0) - (a.otherGeom.avgDepth || 0));
-      for (const { other, otherGeom, otherOuter, otherInner } of projectedOthers) {
+      for (const { other, otherGeom, otherOuter, otherInner, distFade } of projectedOthers) {
+        const landAlpha = distFade?.landAlpha ?? 1;
+        const otherPid = other.parcel?.parcelId || other.volume?.parcelId || '';
+        if (canSetFeatureState && otherPid) {
+          const prevFade = parcelFloorFadeRef.current.get(otherPid);
+          if (prevFade === undefined || Math.abs(prevFade - landAlpha) >= 0.015) {
+            parcelFloorFadeRef.current.set(otherPid, landAlpha);
+            try {
+              map.setFeatureState({ source: 'mobile-iso-lands', id: otherPid }, { fadeAlpha: landAlpha });
+            } catch {
+              // ignore while style reloads
+            }
+          }
+        }
         const isElevated = Number(other.volume?.baseAltitudeM || 0) > 0.25;
-        if (mapPitch >= 2 || isElevated) {
+        if ((mapPitch >= 2 || isElevated) && landAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha) {
+          ctx.save();
+          ctx.globalAlpha = landAlpha;
           drawMobilePrismWireframe(ctx, otherGeom, {
             outerColor: otherOuter,
             innerColor: otherInner,
             lineWidth: 1.5,
-            glowBlur: 8,
+            glowBlur: 8 * landAlpha,
             dashed: false,
             includeBottomEdges: isElevated,
             viewportWidth: w,
             viewportHeight: h,
             fadeNearWhenUncontained: true
           });
+          ctx.restore();
         }
-        if (!isDesktopRef.current) {
+        const labelAlpha = distFade?.labelAlpha ?? 1;
+        if (!isDesktopRef.current && labelAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLabelAlpha) {
           pendingLabels.push({
             parcel: other.parcel,
             geom: otherGeom,
@@ -1040,13 +1093,23 @@ export default function MobileIsometricMap({
             label: formatSimpleLandLabel(other.parcel, null),
             liftPx: 16,
             minY: 52,
-            isPrimary: false
+            isPrimary: false,
+            opacity: labelAlpha
           });
         }
       }
     }
 
     if (primary?.volume) {
+      const primaryPid = primary.parcel?.parcelId || primary.volume?.parcelId || '';
+      if (canSetFeatureState && primaryPid && parcelFloorFadeRef.current.get(primaryPid) !== 1) {
+        parcelFloorFadeRef.current.set(primaryPid, 1);
+        try {
+          map.setFeatureState({ source: 'mobile-iso-lands', id: primaryPid }, { fadeAlpha: 1 });
+        } catch {
+          // ignore while style reloads
+        }
+      }
       const geom = computePrismScreenGeometry(map, maplibregl, primary.volume);
       if (geom) {
         const primaryTheme = resolveLandColorTheme(primary.parcel);
@@ -1345,6 +1408,7 @@ export default function MobileIsometricMap({
     const landSrc = map.getSource('mobile-iso-lands');
     if (landSrc && typeof landSrc.setData === 'function') {
       landSrc.setData({ type: 'FeatureCollection', features: landFeatures });
+      parcelFloorFadeRef.current.clear();
     }
 
     const scSrc = map.getSource('mobile-iso-sculptures');
@@ -1524,8 +1588,13 @@ export default function MobileIsometricMap({
       });
 
       try {
+        parcelFloorFadeRef.current.clear();
         if (!map.getSource('mobile-iso-lands')) {
-          map.addSource('mobile-iso-lands', { type: 'geojson', data: EMPTY_FC });
+          map.addSource('mobile-iso-lands', {
+            type: 'geojson',
+            data: EMPTY_FC,
+            promoteId: 'parcelId'
+          });
         }
         // Render the land bottom floor + glowing ground perimeter strictly BEFORE 3D sculptures
         // so the pink land base ALWAYS sits underneath/behind the models, never in the foreground.
@@ -1537,10 +1606,9 @@ export default function MobileIsometricMap({
             paint: {
               'fill-color': ['get', 'color'],
               'fill-opacity': [
-                'case',
-                ['==', ['get', 'isSelected'], 1],
-                0.22,
-                0.13
+                '*',
+                ['case', ['==', ['get', 'isSelected'], 1], 0.22, 0.13],
+                ['coalesce', ['feature-state', 'fadeAlpha'], 1]
               ]
             }
           });
@@ -1554,7 +1622,7 @@ export default function MobileIsometricMap({
               'line-color': ['get', 'color'],
               'line-width': ['case', ['==', ['get', 'isSelected'], 1], 8, 5],
               'line-blur': 5,
-              'line-opacity': 0.36
+              'line-opacity': ['*', 0.36, ['coalesce', ['feature-state', 'fadeAlpha'], 1]]
             }
           });
         }
@@ -1566,7 +1634,7 @@ export default function MobileIsometricMap({
             paint: {
               'line-color': ['get', 'color'],
               'line-width': ['case', ['==', ['get', 'isSelected'], 1], 2.6, 1.8],
-              'line-opacity': 0.94
+              'line-opacity': ['*', 0.94, ['coalesce', ['feature-state', 'fadeAlpha'], 1]]
             }
           });
         }
@@ -1578,7 +1646,7 @@ export default function MobileIsometricMap({
             paint: {
               'line-color': ['get', 'innerColor'],
               'line-width': 1,
-              'line-opacity': 0.72
+              'line-opacity': ['*', 0.72, ['coalesce', ['feature-state', 'fadeAlpha'], 1]]
             }
           });
         }
@@ -2058,6 +2126,43 @@ export default function MobileIsometricMap({
     userMovedRef.current = false;
     fitCameraToSculpture(targetSc, { animate: true });
   }, [focusSculptureTick, selectedSculptureId, hydratedSculptures, sculptures, fitCameraToSculpture]);
+
+  // Fly directly to a Google Maps / location search target selected from MobileMapSheet
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !searchFocusLocation) return;
+    const ts = Number(searchFocusLocation.ts || 0);
+    if (ts && ts <= lastSearchFocusTsRef.current) return;
+    const lat = Number(searchFocusLocation.lat);
+    const lng = Number(searchFocusLocation.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    lastSearchFocusTsRef.current = ts || Date.now();
+    userMovedRef.current = true;
+    const vp = searchFocusLocation.viewport;
+    if (
+      vp &&
+      Number.isFinite(vp.swLng) &&
+      Number.isFinite(vp.swLat) &&
+      Number.isFinite(vp.neLng) &&
+      Number.isFinite(vp.neLat) &&
+      ['city', 'neighborhood', 'landmark'].includes(String(searchFocusLocation.category || '').toLowerCase()) &&
+      typeof map.fitBounds === 'function'
+    ) {
+      map.fitBounds(
+        [
+          [vp.swLng, vp.swLat],
+          [vp.neLng, vp.neLat]
+        ],
+        { padding: 36, maxZoom: 17.5, duration: 750 }
+      );
+    } else if (typeof map.flyTo === 'function') {
+      map.flyTo({
+        center: [lng, lat],
+        zoom: resolveZoomForSearchCategory(searchFocusLocation.category),
+        duration: 750
+      });
+    }
+  }, [searchFocusLocation, mapReady]);
 
   // Resize MapLibre cleanly whenever container height switches between compact & full-screen
   useEffect(() => {

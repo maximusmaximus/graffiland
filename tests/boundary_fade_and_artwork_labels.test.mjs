@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   colorWithAlpha,
+  compute3DLandDistanceFade,
   computeGizmoDepthProfile,
   computePrismCornerFadeAlphas,
   computePrismViewportContainment,
@@ -486,5 +487,72 @@ describe('Depth-Faded 3D Boundaries (>=25% Far-Side Fade Across MapLibre, Viewer
     assert.match(css, /\.map3d-floating-toolbar\s+\.btn\s*\{[\s\S]*?height:\s*36px;[\s\S]*?min-width:\s*36px;/);
     assert.match(css, /\.land-preview-chip\s*\{[\s\S]*?height:\s*36px;[\s\S]*?min-width:\s*36px;/);
     assert.match(css, /\.plot-iso-land-label-btn\s*\{[\s\S]*?flex:\s*1 1 auto;[\s\S]*?overflow:\s*hidden;/);
+  });
+
+  test('compute3DLandDistanceFade linearly fades distant 3D lands and fades their labels tighter so only close lands stay in focus', () => {
+    // 1) Flat 2D mode (pitch < 2) applies zero 3D perspective fade
+    const flat2d = compute3DLandDistanceFade({ avgDepth: 250, focusDepth: 100, pitchDeg: 0 });
+    assert.equal(flat2d.landAlpha, 1);
+    assert.equal(flat2d.labelAlpha, 1);
+    assert.equal(flat2d.isFocused, true);
+
+    // 2) Explicitly selected land ALWAYS remains 100% crisp & in focus even at distance
+    const selectedFar = compute3DLandDistanceFade({
+      avgDepth: 250,
+      focusDepth: 100,
+      pitchDeg: 60,
+      isSelected: true
+    });
+    assert.equal(selectedFar.landAlpha, 1);
+    assert.equal(selectedFar.labelAlpha, 1);
+    assert.equal(selectedFar.isFocused, true);
+
+    // 3) Close foreground land in 3D stays 100% sharp & in focus
+    const closeLand = compute3DLandDistanceFade({ avgDepth: 95, focusDepth: 100, pitchDeg: 60 });
+    assert.equal(closeLand.landAlpha, 1);
+    assert.equal(closeLand.labelAlpha, 1);
+    assert.equal(closeLand.labelBlurPx, 0);
+    assert.equal(closeLand.isFocused, true);
+
+    // 4) Strict linearity check for landAlpha across [1.04, 2.25] (quarter, half, three-quarter points)
+    const r25 = 1.04 + (2.25 - 1.04) * 0.25;
+    const r50 = 1.04 + (2.25 - 1.04) * 0.5;
+    const r75 = 1.04 + (2.25 - 1.04) * 0.75;
+    const f25 = compute3DLandDistanceFade({ avgDepth: r25 * 100, focusDepth: 100, pitchDeg: 60 });
+    const f50 = compute3DLandDistanceFade({ avgDepth: r50 * 100, focusDepth: 100, pitchDeg: 60 });
+    const f75 = compute3DLandDistanceFade({ avgDepth: r75 * 100, focusDepth: 100, pitchDeg: 60 });
+    assert.ok(Math.abs(f25.landAlpha - 0.75) < 0.002, `Expected 0.75 at 25% distance, got ${f25.landAlpha}`);
+    assert.ok(Math.abs(f50.landAlpha - 0.5) < 0.002, `Expected 0.50 at 50% distance, got ${f50.landAlpha}`);
+    assert.ok(Math.abs(f75.landAlpha - 0.25) < 0.002, `Expected 0.25 at 75% distance, got ${f75.landAlpha}`);
+
+    // 5) Labels fade linearly over a tighter focus band so mid/far labels fade out while close labels stay sharp
+    const lblMid = compute3DLandDistanceFade({
+      avgDepth: (1.02 + (1.56 - 1.02) * 0.5) * 100,
+      focusDepth: 100,
+      pitchDeg: 60
+    });
+    assert.ok(Math.abs(lblMid.labelAlpha - 0.5) < 0.002, `Expected labelAlpha 0.50 at label midpoint, got ${lblMid.labelAlpha}`);
+    assert.ok(lblMid.labelBlurPx > 0, 'Mid-distance out-of-focus label should soften');
+    assert.equal(lblMid.isFocused, false);
+    assert.ok(lblMid.landAlpha > lblMid.labelAlpha, 'Land geometry should still be gently visible after its distant label fades');
+
+    // 6) Far horizon land and label fade completely to 0
+    const horizon = compute3DLandDistanceFade({ avgDepth: 260, focusDepth: 100, pitchDeg: 60 });
+    assert.equal(horizon.landAlpha, 0);
+    assert.equal(horizon.labelAlpha, 0);
+
+    // 7) Verify MapView3D & MobileIsometricMap wire linear 3D distance fade + GPU floor feature-state
+    const map3dSrc = fs.readFileSync(path.join(process.cwd(), 'client/src/components/MapView3D.jsx'), 'utf8');
+    const mobIsoSrc = fs.readFileSync(
+      path.join(process.cwd(), 'client/src/components/studio/MobileIsometricMap.jsx'),
+      'utf8'
+    );
+    assert.match(map3dSrc, /compute3DLandDistanceFade/);
+    assert.match(map3dSrc, /promoteId:\s*'parcelId'/);
+    assert.match(map3dSrc, /\['feature-state',\s*'fadeAlpha'\]/);
+    assert.match(map3dSrc, /setFeatureState\(\{\s*source:\s*'owned-lands'/);
+    assert.match(mobIsoSrc, /compute3DLandDistanceFade/);
+    assert.match(mobIsoSrc, /promoteId:\s*'parcelId'/);
+    assert.match(mobIsoSrc, /\['feature-state',\s*'fadeAlpha'\]/);
   });
 });

@@ -68,9 +68,16 @@ import {
 import { X_LOGO_SVG_PATH } from './XLogoIcon.jsx';
 import {
   colorWithAlpha,
+  compute3DLandDistanceFade,
   computeGizmoDepthProfile,
+  DEFAULT_3D_DISTANCE_FADE,
   drawDepthFadedPrismEdges
 } from '../utils/prismDepthFade.js';
+import {
+  matchVirtualLandsLocally,
+  mergeLandAndLocationResults,
+  resolveZoomForSearchCategory
+} from '../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../utils/sculpture3dGeoJson.js';
 import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
 import { buildCopyLinkIconSvgHtml } from './CopyLinkIcon.jsx';
@@ -586,6 +593,7 @@ export default function MapView3D({
   const searchSeqRef = useRef(0);
   const skipNextAutoSearchRef = useRef(false);
   const pendingFocusTargetRef = useRef(null);
+  const parcelFloorFadeRef = useRef(new Map());
   const lastDraftAutoFitRef = useRef({ id: '', width: 0, depth: 0, height: 0, baseAlt: 0 });
   const appliedDraftPaddingRef = useRef(false);
 
@@ -794,6 +802,20 @@ export default function MapView3D({
     const pendingFloatingLabels = [];
 
     // 1) Existing owned parcels -> depth-sorted back-to-front so nearer lands draw cleanly ahead of farther ones
+    const mapPitch = Number(map.getPitch?.() || 0);
+    const mapCenter = typeof map.getCenter === 'function' ? map.getCenter() : null;
+    const focusCenterPt =
+      mapPitch >= 2 &&
+      mapCenter &&
+      Number.isFinite(Number(mapCenter.lng)) &&
+      Number.isFinite(Number(mapCenter.lat))
+        ? projectLngLatAltToScreen(map, maplibregl, Number(mapCenter.lng), Number(mapCenter.lat), 0)
+        : null;
+    const focusDepth =
+      focusCenterPt && focusCenterPt.visible && Number(focusCenterPt.depth) > 0
+        ? Number(focusCenterPt.depth)
+        : 0;
+
     const projectedParcels = [];
     for (const p of parcelsRef.current || []) {
       const vol =
@@ -802,35 +824,69 @@ export default function MapView3D({
       if (!vol) continue;
       const geom = computePrismScreenGeometry(map, maplibregl, vol);
       if (!geom) continue;
-      const pidUpper = String(p?.parcelId || '').toUpperCase();
+      const pidRaw = String(p?.parcelId || '');
+      const pidUpper = pidRaw.toUpperCase();
       const isSelectedParcel =
         Boolean(selectedParcelIdRef.current) &&
         pidUpper === String(selectedParcelIdRef.current).toUpperCase();
       const theme = resolveLandColorTheme(p, { isSelected: isSelectedParcel });
       const outerColor = theme.outerColor;
       const innerColor = theme.innerColor;
+      const sb = geom.screenBounds;
+      const screenCenterX = sb ? (sb.minX + sb.maxX) * 0.5 : geom.topCenter?.x;
+      const screenCenterY = sb ? (sb.minY + sb.maxY) * 0.5 : geom.topCenter?.y;
+      const distFade = compute3DLandDistanceFade({
+        avgDepth: geom.avgDepth,
+        focusDepth,
+        pitchDeg: mapPitch,
+        screenCenterX,
+        screenCenterY,
+        viewportWidth: w,
+        viewportHeight: h,
+        isSelected: isSelectedParcel
+      });
       projectedParcels.push({
         pid: pidUpper,
+        pidRaw,
         vol,
         geom,
         outerColor,
         innerColor,
-        isSelectedParcel
+        isSelectedParcel,
+        distFade
       });
     }
-    const mapPitch = Number(map.getPitch?.() || 0);
     const otherLandAlpha = isMintLandViewRef.current ? OTHER_LANDS_MINT_OPACITY : 1;
     projectedParcels.sort((a, b) => (b.geom.avgDepth || 0) - (a.geom.avgDepth || 0));
+    const canSetFeatureState =
+      Boolean(styleReadyRef.current) &&
+      typeof map.setFeatureState === 'function' &&
+      Boolean(map.getSource?.('owned-lands'));
+    const projectedPidSet = new Set();
     ctx.save();
     ctx.globalAlpha = otherLandAlpha;
     for (const item of projectedParcels) {
+      const landFadeAlpha = item.distFade?.landAlpha ?? 1;
+      if (item.pidRaw) projectedPidSet.add(item.pidRaw);
+      if (canSetFeatureState && item.pidRaw) {
+        const prevFade = parcelFloorFadeRef.current.get(item.pidRaw);
+        if (prevFade === undefined || Math.abs(prevFade - landFadeAlpha) >= 0.015) {
+          parcelFloorFadeRef.current.set(item.pidRaw, landFadeAlpha);
+          try {
+            map.setFeatureState({ source: 'owned-lands', id: item.pidRaw }, { fadeAlpha: landFadeAlpha });
+          } catch {
+            // ignore while style/source reloads
+          }
+        }
+      }
       const isElevated = Number(item.vol?.baseAltitudeM || 0) > 0.25;
-      if (mapPitch >= 2 || isElevated) {
+      if ((mapPitch >= 2 || isElevated) && landFadeAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha) {
+        ctx.globalAlpha = otherLandAlpha * landFadeAlpha;
         drawGlowingPrism(ctx, item.geom, {
           outerColor: item.outerColor,
           innerColor: item.innerColor,
           lineWidth: item.isSelectedParcel ? 2.5 : 1.8,
-          glowBlur: item.isSelectedParcel ? 16 : 10,
+          glowBlur: (item.isSelectedParcel ? 16 : 10) * landFadeAlpha,
           includeBottomEdges: isElevated,
           viewportWidth: w,
           viewportHeight: h,
@@ -842,8 +898,21 @@ export default function MapView3D({
           vol: item.vol,
           geom: item.geom,
           outerColor: item.outerColor,
-          innerColor: item.innerColor
+          innerColor: item.innerColor,
+          distFade: item.distFade
         });
+      }
+    }
+    if (canSetFeatureState && mapPitch < 2) {
+      for (const [fid, prevFade] of parcelFloorFadeRef.current.entries()) {
+        if (!projectedPidSet.has(fid) && prevFade !== 1) {
+          parcelFloorFadeRef.current.set(fid, 1);
+          try {
+            map.setFeatureState({ source: 'owned-lands', id: fid }, { fadeAlpha: 1 });
+          } catch {
+            // ignore while style/source reloads
+          }
+        }
       }
     }
     ctx.restore();
@@ -1021,10 +1090,36 @@ export default function MapView3D({
       const isFocusedPin = Boolean(
         selectedParcelIdRef.current && String(selectedParcelIdRef.current).toUpperCase() === pid
       );
+      const distFade = entry.distFade || {
+        landAlpha: 1,
+        labelAlpha: 1,
+        labelScale: 1,
+        labelBlurPx: 0,
+        isFocused: true
+      };
+      const labelFadeAlpha = isFocusedPin || isCloseUpInView ? 1 : distFade.labelAlpha;
+      const labelScale = isFocusedPin || isCloseUpInView ? 1 : distFade.labelScale;
+      const labelBlurPx = isFocusedPin || isCloseUpInView ? 0 : distFade.labelBlurPx;
+      if (labelFadeAlpha <= DEFAULT_3D_DISTANCE_FADE.minVisibleLabelAlpha) {
+        el.style.display = 'none';
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        el.dataset.distanceFocus = 'hidden';
+        continue;
+      }
+
       el.style.display = 'flex';
+      el.style.opacity = String(Number(labelFadeAlpha.toFixed(3)));
+      el.style.filter = labelBlurPx > 0.05 ? `blur(${labelBlurPx}px)` : '';
+      el.style.pointerEvents =
+        labelFadeAlpha < DEFAULT_3D_DISTANCE_FADE.minInteractiveLabelAlpha ? 'none' : '';
+      el.dataset.focusAlpha = String(Number(labelFadeAlpha.toFixed(3)));
+      el.dataset.distanceFocus =
+        isFocusedPin || isCloseUpInView || distFade.isFocused ? 'focused' : 'faded';
       el.classList.toggle('is-focused', isFocusedPin);
+      el.classList.toggle('is-distance-faded', !(isFocusedPin || isCloseUpInView || distFade.isFocused));
       el.dataset.focused = isFocusedPin ? 'true' : 'false';
-      el.style.zIndex = isFocusedPin ? '24' : '';
+      el.style.zIndex = isFocusedPin ? '24' : labelFadeAlpha >= 0.8 ? '18' : '12';
       const pillEl = el.querySelector('.map3d-land-label-pill');
       if (pillEl) {
         pillEl.classList.toggle('is-focused', isFocusedPin);
@@ -1076,9 +1171,14 @@ export default function MapView3D({
         pinBottomY = shifted;
       }
 
-      el.style.transform = `translate3d(${Math.round(clampedCenterX)}px, ${Math.round(
-        pinBottomY
-      )}px, 0) translate(-50%, -100%)`;
+      el.style.transform =
+        labelScale < 0.995
+          ? `translate3d(${Math.round(clampedCenterX)}px, ${Math.round(
+              pinBottomY
+            )}px, 0) translate(-50%, -100%) scale(${labelScale})`
+          : `translate3d(${Math.round(clampedCenterX)}px, ${Math.round(
+              pinBottomY
+            )}px, 0) translate(-50%, -100%)`;
 
       placedOverlayRects.push({
         x: clampedCenterX - pinW / 2,
@@ -1090,7 +1190,7 @@ export default function MapView3D({
       // Extend land leader line strictly to the exact top center of the land boundary when roof is on-screen
       if (anchor.roofCenter.y >= pinBottomY - 4 && anchor.roofCenter.y <= h + 40) {
         ctx.save();
-        ctx.globalAlpha = otherLandAlpha;
+        ctx.globalAlpha = otherLandAlpha * labelFadeAlpha;
         drawFloatingCenterArrow(ctx, {
           fromX: clampedCenterX,
           fromY: pinBottomY,
@@ -1200,7 +1300,33 @@ export default function MapView3D({
 
     for (const item of artworkEntries) {
       const { el, pt, scPid, isSelected, isPendingPreview } = item;
+      const parentFade = scPid ? parcelGeomMap.get(scPid)?.distFade : null;
+      const artFade = isSelected
+        ? { labelAlpha: 1, labelScale: 1, labelBlurPx: 0 }
+        : parentFade ||
+          compute3DLandDistanceFade({
+            avgDepth: pt.depth,
+            focusDepth,
+            pitchDeg: mapPitch,
+            screenCenterX: pt.x,
+            screenCenterY: pt.y,
+            viewportWidth: w,
+            viewportHeight: h,
+            isSelected: false
+          });
+      const artLabelAlpha = artFade.labelAlpha ?? 1;
+      if (artLabelAlpha <= DEFAULT_3D_DISTANCE_FADE.minVisibleLabelAlpha) {
+        el.style.display = 'none';
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
+
       el.style.display = 'inline-flex';
+      el.style.opacity = String(Number(artLabelAlpha.toFixed(3)));
+      el.style.filter = (artFade.labelBlurPx || 0) > 0.05 ? `blur(${artFade.labelBlurPx}px)` : '';
+      el.style.pointerEvents =
+        artLabelAlpha < DEFAULT_3D_DISTANCE_FADE.minInteractiveLabelAlpha ? 'none' : '';
       const elW = el.offsetWidth || 124;
       const elH = el.offsetHeight || 28;
       const parentBox = scPid ? landBoxByParcel.get(scPid) || null : null;
@@ -1223,12 +1349,18 @@ export default function MapView3D({
 
       placedOverlayRects.push(plan.rect);
       el.dataset.calloutSide = plan.side;
-      el.style.transform = `translate3d(${Math.round(plan.cx)}px, ${Math.round(
-        plan.by
-      )}px, 0) translate(-50%, -100%)`;
+      const artScale = artFade.labelScale ?? 1;
+      el.style.transform =
+        artScale < 0.995
+          ? `translate3d(${Math.round(plan.cx)}px, ${Math.round(
+              plan.by
+            )}px, 0) translate(-50%, -100%) scale(${artScale})`
+          : `translate3d(${Math.round(plan.cx)}px, ${Math.round(
+              plan.by
+            )}px, 0) translate(-50%, -100%)`;
 
       ctx.save();
-      ctx.globalAlpha = otherLandAlpha;
+      ctx.globalAlpha = otherLandAlpha * artLabelAlpha;
       if (parentBox) {
         drawArtworkCalloutLeader(ctx, {
           fromX: plan.fromX,
@@ -1499,6 +1631,7 @@ export default function MapView3D({
     const ownedSrc = map.getSource('owned-lands');
     if (ownedSrc && typeof ownedSrc.setData === 'function') {
       ownedSrc.setData({ type: 'FeatureCollection', features: ownedFeatures });
+      parcelFloorFadeRef.current.clear();
     }
     const draftSrc = map.getSource('draft-lands');
     if (draftSrc && typeof draftSrc.setData === 'function') {
@@ -1558,9 +1691,10 @@ export default function MapView3D({
     }
 
     try {
+      parcelFloorFadeRef.current.clear();
       const otherAlphaScale = isMintLandViewRef.current ? OTHER_LANDS_MINT_OPACITY : 1;
       if (!map.getSource('owned-lands')) {
-        map.addSource('owned-lands', { type: 'geojson', data: EMPTY_FC });
+        map.addSource('owned-lands', { type: 'geojson', data: EMPTY_FC, promoteId: 'parcelId' });
       }
       // Render owned land bottom floor + glowing ground perimeter strictly BEFORE 3D sculptures
       // so the pink land base ALWAYS sits on the bottom behind the models, never in the foreground.
@@ -1571,7 +1705,11 @@ export default function MapView3D({
           source: 'owned-lands',
           paint: {
             'fill-color': ['get', 'color'],
-            'fill-opacity': Number((0.2 * otherAlphaScale).toFixed(4))
+            'fill-opacity': [
+              '*',
+              Number((0.2 * otherAlphaScale).toFixed(4)),
+              ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+            ]
           }
         });
       }
@@ -1584,7 +1722,11 @@ export default function MapView3D({
             'line-color': ['get', 'color'],
             'line-width': 7,
             'line-blur': 5,
-            'line-opacity': Number((0.34 * otherAlphaScale).toFixed(4))
+            'line-opacity': [
+              '*',
+              Number((0.34 * otherAlphaScale).toFixed(4)),
+              ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+            ]
           }
         });
       }
@@ -1596,7 +1738,11 @@ export default function MapView3D({
           paint: {
             'line-color': ['get', 'color'],
             'line-width': 2.4,
-            'line-opacity': Number((0.92 * otherAlphaScale).toFixed(4))
+            'line-opacity': [
+              '*',
+              Number((0.92 * otherAlphaScale).toFixed(4)),
+              ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+            ]
           }
         });
       }
@@ -1608,7 +1754,11 @@ export default function MapView3D({
           paint: {
             'line-color': ['get', 'innerColor'],
             'line-width': 1,
-            'line-opacity': Number((0.68 * otherAlphaScale).toFixed(4))
+            'line-opacity': [
+              '*',
+              Number((0.68 * otherAlphaScale).toFixed(4)),
+              ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+            ]
           }
         });
       }
@@ -1938,16 +2088,32 @@ export default function MapView3D({
     if (map && styleReadyRef.current) {
       try {
         if (map.getLayer('owned-lands-floor-fill')) {
-          map.setPaintProperty('owned-lands-floor-fill', 'fill-opacity', Number((0.2 * otherAlphaScale).toFixed(4)));
+          map.setPaintProperty('owned-lands-floor-fill', 'fill-opacity', [
+            '*',
+            Number((0.2 * otherAlphaScale).toFixed(4)),
+            ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+          ]);
         }
         if (map.getLayer('owned-lands-floor-glow')) {
-          map.setPaintProperty('owned-lands-floor-glow', 'line-opacity', Number((0.34 * otherAlphaScale).toFixed(4)));
+          map.setPaintProperty('owned-lands-floor-glow', 'line-opacity', [
+            '*',
+            Number((0.34 * otherAlphaScale).toFixed(4)),
+            ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+          ]);
         }
         if (map.getLayer('owned-lands-floor-outline')) {
-          map.setPaintProperty('owned-lands-floor-outline', 'line-opacity', Number((0.92 * otherAlphaScale).toFixed(4)));
+          map.setPaintProperty('owned-lands-floor-outline', 'line-opacity', [
+            '*',
+            Number((0.92 * otherAlphaScale).toFixed(4)),
+            ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+          ]);
         }
         if (map.getLayer('owned-lands-floor-core')) {
-          map.setPaintProperty('owned-lands-floor-core', 'line-opacity', Number((0.68 * otherAlphaScale).toFixed(4)));
+          map.setPaintProperty('owned-lands-floor-core', 'line-opacity', [
+            '*',
+            Number((0.68 * otherAlphaScale).toFixed(4)),
+            ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+          ]);
         }
         if (map.getLayer('sculptures-3d-extrusion') && !threeLayerRef.current) {
           map.setPaintProperty('sculptures-3d-extrusion', 'fill-extrusion-opacity', Number((0.94 * otherAlphaScale).toFixed(4)));
@@ -2737,7 +2903,7 @@ export default function MapView3D({
     return () => document.removeEventListener('pointerdown', onDocPointerDown);
   }, []);
 
-  // Live debounced dynamic autocomplete search as the user types
+  // Live debounced dynamic autocomplete search (instant Virtual Lands + Google Maps APIs)
   const executeSearch = useCallback(
     async (rawQuery, { autoJumpIfSubmit = false } = {}) => {
       const q = String(rawQuery || '').trim();
@@ -2749,27 +2915,49 @@ export default function MapView3D({
         return;
       }
       const seq = ++searchSeqRef.current;
+      const c = mapRef.current?.getCenter?.();
+      const bias = c ? { lat: c.lat, lng: c.lng } : userLocationRef.current;
+
+      // Instant zero-latency client Virtual Land matching while remote Google Maps + DB search runs
+      const localLands = matchVirtualLandsLocally(parcelsRef.current || [], {
+        query: q,
+        sculptures: sculpturesRef.current || [],
+        bias,
+        limit: 4
+      });
+      if (localLands.length > 0) {
+        setSearchResults(localLands);
+        setActiveSearchIdx(0);
+        setSearchOpen(true);
+        setSearchError('');
+      }
+
       setSearchBusy(true);
       setSearchError('');
       try {
-        const c = mapRef.current?.getCenter?.();
-        const res = await api.searchLocations(
-          q,
-          c ? { lat: c.lat, lng: c.lng } : userLocationRef.current
-        );
+        const res = await api.searchLocations(q, bias, 8);
         if (seq !== searchSeqRef.current) return;
-        const list = res?.results || [];
-        setSearchResults(list);
-        setActiveSearchIdx(list.length > 0 ? 0 : -1);
+        const merged = mergeLandAndLocationResults(localLands, res?.results || [], 8);
+        setSearchResults(merged);
+        setActiveSearchIdx(merged.length > 0 ? 0 : -1);
         setSearchOpen(true);
-        if (list.length === 0) {
-          setSearchError('No matching intersection, business, or address found.');
-        } else if (autoJumpIfSubmit && list.length === 1) {
-          jumpToSearchResultRef.current?.(list[0]);
+        if (merged.length === 0) {
+          setSearchError('No matching land, business, intersection, or address found.');
+        } else if (autoJumpIfSubmit && merged.length === 1) {
+          jumpToSearchResultRef.current?.(merged[0]);
         }
       } catch (err) {
         if (seq !== searchSeqRef.current) return;
-        setSearchError(err?.message || 'Location search unavailable.');
+        if (localLands.length > 0) {
+          setSearchResults(localLands);
+          setActiveSearchIdx(0);
+          setSearchOpen(true);
+          if (autoJumpIfSubmit && localLands.length === 1) {
+            jumpToSearchResultRef.current?.(localLands[0]);
+          }
+        } else {
+          setSearchError(err?.message || 'Location search unavailable.');
+        }
       } finally {
         if (seq === searchSeqRef.current) setSearchBusy(false);
       }
@@ -2791,12 +2979,39 @@ export default function MapView3D({
     }
     const timer = setTimeout(() => {
       executeSearch(q, { autoJumpIfSubmit: false });
-    }, 260);
+    }, 220);
     return () => clearTimeout(timer);
   }, [searchQuery, executeSearch]);
 
-  const jumpToSearchResult = useCallback((item) => {
-    if (!item || !Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) return;
+  const jumpToSearchResult = useCallback(async (rawItem) => {
+    if (!rawItem) return;
+    let item = rawItem;
+
+    // Resolve Google Places Autocomplete predictions on selection
+    if (
+      (item.requiresResolve || !Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) &&
+      item.placeId
+    ) {
+      setSearchBusy(true);
+      try {
+        const c = mapRef.current?.getCenter?.();
+        const resolved = await api.resolvePlace(
+          item.placeId,
+          c ? { lat: c.lat, lng: c.lng } : userLocationRef.current
+        );
+        if (resolved?.result) {
+          item = { ...item, ...resolved.result };
+        }
+      } catch (err) {
+        setSearchError(err?.message || 'Could not load place coordinates.');
+        setSearchBusy(false);
+        return;
+      } finally {
+        setSearchBusy(false);
+      }
+    }
+
+    if (!Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) return;
     skipNextAutoSearchRef.current = true;
     setSearchQuery(item.label || '');
     setSearchResults([]);
@@ -2805,14 +3020,56 @@ export default function MapView3D({
     setActiveSearchIdx(-1);
     userAdjustedRef.current = true;
 
+    // Selecting a Virtual Land directly focuses & selects that land on the 3D/2D map
+    if (item.isVirtualLand || item.category === 'land') {
+      const pidUpper = String(item.parcelId || '').toUpperCase();
+      const matchedParcel =
+        item.parcel ||
+        (parcelsRef.current || []).find(
+          (p) => String(p?.parcelId || '').toUpperCase() === pidUpper
+        ) ||
+        null;
+      searchPinMarkerRef.current?.remove();
+      searchPinMarkerRef.current = null;
+      if (matchedParcel) {
+        if (typeof onNavigateParcelRef.current === 'function') {
+          onNavigateParcelRef.current(matchedParcel);
+          return;
+        }
+        if (typeof onSelectParcelRef.current === 'function') {
+          onSelectParcelRef.current(matchedParcel);
+          return;
+        }
+      }
+    }
+
     const map = mapRef.current;
     if (!map) return;
 
-    map.flyTo({
-      center: [Number(item.lng), Number(item.lat)],
-      zoom: 17.8,
-      duration: 850
-    });
+    const vp = item.viewport;
+    const useViewportBounds =
+      vp &&
+      Number.isFinite(vp.swLng) &&
+      Number.isFinite(vp.swLat) &&
+      Number.isFinite(vp.neLng) &&
+      Number.isFinite(vp.neLat) &&
+      ['city', 'neighborhood', 'landmark'].includes(String(item.category || '').toLowerCase());
+
+    if (useViewportBounds && typeof map.fitBounds === 'function') {
+      map.fitBounds(
+        [
+          [vp.swLng, vp.swLat],
+          [vp.neLng, vp.neLat]
+        ],
+        { padding: 56, maxZoom: 17.5, duration: 850 }
+      );
+    } else {
+      map.flyTo({
+        center: [Number(item.lng), Number(item.lat)],
+        zoom: resolveZoomForSearchCategory(item.category),
+        duration: 850
+      });
+    }
 
     // Drop a crisp pulsing target pin at the searched spot
     searchPinMarkerRef.current?.remove();
@@ -3959,7 +4216,7 @@ export default function MapView3D({
               <input
                 type="text"
                 className="input map3d-search-input"
-                placeholder="Search intersections, businesses, or land names…"
+                placeholder="Search lands, places, addresses, or intersections…"
                 aria-label="Search locations, intersections, or businesses"
                 autoComplete="off"
                 value={searchQuery}
@@ -4011,24 +4268,33 @@ export default function MapView3D({
               <div className="map3d-search-results" role="listbox" aria-label="Location search results">
                 {searchResults.map((item, idx) => {
                   const distLabel = formatSearchDistance(item.distanceMeters);
+                  const isLand = Boolean(item.isVirtualLand || item.category === 'land');
                   return (
                     <button
                       key={item.id}
                       type="button"
                       role="option"
                       aria-selected={idx === activeSearchIdx}
-                      className={`map3d-search-item ${idx === activeSearchIdx ? 'is-active' : ''}`}
+                      data-search-kind={isLand ? 'land' : item.category || 'place'}
+                      className={`map3d-search-item ${idx === activeSearchIdx ? 'is-active' : ''} ${
+                        isLand ? 'is-land-result' : ''
+                      }`}
                       onMouseEnter={() => setActiveSearchIdx(idx)}
                       onClick={() => jumpToSearchResult(item)}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, width: '100%' }}>
-                        <strong>{item.label}</strong>
+                        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textAlign: 'left' }}>
+                          {isLand && <XeroIcon emoji="🗺️" size={12} />}
+                          <span>{item.label}</span>
+                        </strong>
                         <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
                           {distLabel && <span className="mono" style={{ fontSize: 10, color: 'var(--accent)' }}>{distLabel}</span>}
-                          <span className="badge teal" style={{ fontSize: 10 }}>{item.category}</span>
+                          <span className={`badge ${isLand ? 'gold' : 'teal'}`} style={{ fontSize: 10 }}>
+                            {isLand ? 'Land' : item.category}
+                          </span>
                         </div>
                       </div>
-                      <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                      <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', textAlign: 'left' }}>
                         {item.subtitle}
                       </span>
                     </button>

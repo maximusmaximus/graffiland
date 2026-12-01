@@ -49,6 +49,10 @@ import {
   resolveLandCoords
 } from '../utils/landMapHelpers.js';
 import {
+  matchesLandFilterQuery,
+  matchesSculptureFilterQuery
+} from '../utils/landSearchHelpers.js';
+import {
   computeIsometricCameraFit,
   computeSculptureIsometricCameraFit,
   resolveParcelVolume
@@ -295,6 +299,7 @@ export default function DesktopHub({
   const [previewApprovalErrors, setPreviewApprovalErrors] = useState({});
   const notifiedRepairKeysRef = useRef(new Set());
   const [mcpNotice, setMcpNotice] = useState('');
+  const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
 
   const activeView = selected
     ? 'sculpture'
@@ -1526,6 +1531,22 @@ export default function DesktopHub({
     },
     [landNameByParcelId]
   );
+
+  const filteredSidebarLands = useMemo(() => {
+    const q = sidebarSearchQuery.trim();
+    const base = q ? groupedLands.allLands : groupedLands.displayedLands;
+    if (!q) return base;
+    return base.filter((land) =>
+      matchesLandFilterQuery(land, q, getLiveLandName(land, land.displayName || ''))
+    );
+  }, [sidebarSearchQuery, groupedLands.allLands, groupedLands.displayedLands, getLiveLandName]);
+
+  const filteredSidebarSculptures = useMemo(() => {
+    const q = sidebarSearchQuery.trim();
+    const base = q ? sculpturesSorted : displayedSculptures;
+    if (!q) return base;
+    return base.filter((sc) => matchesSculptureFilterQuery(sc, q, getLiveLandName(sc, '')));
+  }, [sidebarSearchQuery, sculpturesSorted, displayedSculptures, getLiveLandName]);
 
   const activeAddItemParcel = useMemo(() => {
     if (!addItemParcelId) return null;
@@ -2777,35 +2798,64 @@ export default function DesktopHub({
             </div>
 
             {sidebarTab !== 'leaders' && sidebarTab !== 'market' && sidebarTab !== 'land' && (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className={`btn ${areaFilter === 'nearby' ? 'btn-primary' : ''}`}
-                  style={{ padding: '5px 10px', fontSize: 12, flex: 1 }}
-                  onClick={() => setAreaFilter('nearby')}
-                >
-                  Near Me{' '}
-                  {userLocation
-                    ? `(${
-                        sidebarTab === 'list' && nearbyCategory === 'land'
-                          ? groupedLands.nearbyLands.length
-                          : nearbyMatches.length
-                      })`
-                    : ''}
-                </button>
-                <button
-                  type="button"
-                  className={`btn ${areaFilter === 'all' ? 'btn-primary' : ''}`}
-                  style={{ padding: '5px 10px', fontSize: 12, flex: 1 }}
-                  onClick={() => setAreaFilter('all')}
-                >
-                  Global (
-                  {sidebarTab === 'list' && nearbyCategory === 'land'
-                    ? groupedLands.allLands.length
-                    : sculptures.length}
-                  )
-                </button>
-              </div>
+              <>
+                <div className="desktop-sidebar-search-row">
+                  <input
+                    type="search"
+                    className="input desktop-sidebar-search-input"
+                    data-testid="desktop-sidebar-search-input"
+                    placeholder={
+                      nearbyCategory === 'land' && sidebarTab === 'list'
+                        ? 'Search lands, @owners, GLAND-…, or art…'
+                        : 'Search sculptures, lands, or @creators…'
+                    }
+                    aria-label="Search lands and sculptures"
+                    autoComplete="off"
+                    value={sidebarSearchQuery}
+                    onChange={(e) => setSidebarSearchQuery(e.target.value)}
+                  />
+                  {sidebarSearchQuery && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs desktop-sidebar-search-clear"
+                      aria-label="Clear land search"
+                      onClick={() => setSidebarSearchQuery('')}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={`btn ${areaFilter === 'nearby' ? 'btn-primary' : ''}`}
+                    style={{ padding: '5px 10px', fontSize: 12, flex: 1 }}
+                    onClick={() => setAreaFilter('nearby')}
+                  >
+                    Near Me{' '}
+                    {userLocation
+                      ? `(${
+                          sidebarTab === 'list' && nearbyCategory === 'land'
+                            ? groupedLands.nearbyLands.length
+                            : nearbyMatches.length
+                        })`
+                      : ''}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${areaFilter === 'all' ? 'btn-primary' : ''}`}
+                    style={{ padding: '5px 10px', fontSize: 12, flex: 1 }}
+                    onClick={() => setAreaFilter('all')}
+                  >
+                    Global (
+                    {sidebarTab === 'list' && nearbyCategory === 'land'
+                      ? groupedLands.allLands.length
+                      : sculptures.length}
+                    )
+                  </button>
+                </div>
+              </>
             )}
 
             {sidebarTab === 'list' &&
@@ -3023,7 +3073,7 @@ export default function DesktopHub({
                 aria-label="Sculpture Gallery"
                 data-testid="desktop-gallery-grid"
               >
-                {displayedSculptures.length === 0 ? (
+                {filteredSidebarSculptures.length === 0 ? (
                   <div
                     style={{
                       gridColumn: '1 / -1',
@@ -3032,10 +3082,12 @@ export default function DesktopHub({
                       padding: '12px 4px'
                     }}
                   >
-                    No published sculptures in the gallery yet.
+                    {sidebarSearchQuery.trim()
+                      ? `No sculptures match "${sidebarSearchQuery.trim()}".`
+                      : 'No published sculptures in the gallery yet.'}
                   </div>
                 ) : (
-                  displayedSculptures.map((sc) => {
+                  filteredSidebarSculptures.map((sc) => {
                     const isActive = (selected?.id || lastSculpture?.id) === sc.id;
                     return (
                       <div
@@ -3116,12 +3168,14 @@ export default function DesktopHub({
                 data-testid="desktop-nearby-lands-list"
                 aria-label="Lands"
               >
-                {groupedLands.displayedLands.length === 0 ? (
+                {filteredSidebarLands.length === 0 ? (
                   <div style={{ fontSize: 12, color: 'var(--muted)', padding: '12px 4px' }}>
-                    No virtual lands claimed yet. Click Mint Land above to draw a 3D parcel on the map!
+                    {sidebarSearchQuery.trim()
+                      ? `No virtual lands match "${sidebarSearchQuery.trim()}".`
+                      : 'No virtual lands claimed yet. Click Mint Land above to draw a 3D parcel on the map!'}
                   </div>
                 ) : (
-                  groupedLands.displayedLands.map((land) => {
+                  filteredSidebarLands.map((land) => {
                     const isSelectedLand =
                       Boolean(selectedLandParcelId) && selectedLandParcelId === land.parcelId;
                     const isOwned = isLandOwnedByUser(land, { user, ownedParcelIds });
@@ -3276,12 +3330,14 @@ export default function DesktopHub({
               </div>
             ) : (
               <div className="desktop-nearby-list" data-testid="desktop-nearby-sculptures-list">
-              {displayedSculptures.length === 0 ? (
+              {filteredSidebarSculptures.length === 0 ? (
                 <div style={{ fontSize: 12, color: 'var(--muted)', padding: '12px 4px' }}>
-                  No published sculptures on the map yet. Pair or open SPRAY.LAND on your mobile phone to create the first piece nearby!
+                  {sidebarSearchQuery.trim()
+                    ? `No sculptures match "${sidebarSearchQuery.trim()}".`
+                    : 'No published sculptures on the map yet. Pair or open SPRAY.LAND on your mobile phone to create the first piece nearby!'}
                 </div>
               ) : (
-                displayedSculptures.map((sc) => {
+                filteredSidebarSculptures.map((sc) => {
                   const isActive = (selected?.id || lastSculpture?.id) === sc.id;
                   return (
                     <button
