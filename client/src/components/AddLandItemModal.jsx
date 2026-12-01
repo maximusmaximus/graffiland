@@ -21,6 +21,7 @@ import Catalog3DSearchBox from './Catalog3DSearchBox.jsx';
 import InfoTip from './InfoTip.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
+import CopyLinkIcon from './CopyLinkIcon.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const SUPPORTED_ITEM_TYPES = [
@@ -725,7 +726,7 @@ export default function AddLandItemModal({
               title="Copy shareable visit link for this minted parcel"
               onClick={handleCopyShareLink}
             >
-              {shareLinkCopied ? '✓' : <XeroIcon emoji="📋" size={16} />}
+              {shareLinkCopied ? '✓' : <CopyLinkIcon size={17} />}
             </button>
             <button
               type="button"

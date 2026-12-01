@@ -3,6 +3,7 @@ import { api } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import BrandLogo from './BrandLogo.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
+import CopyLinkIcon from './CopyLinkIcon.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const REASON_FILTERS = [
@@ -119,7 +120,7 @@ export default function LandArchiveModal({
               aria-label="Copy link to Land Archive"
               title="Copy link to Land Archive"
             >
-              {copiedId === 'root' ? '✓' : <XeroIcon emoji="📋" size={17} />}
+              {copiedId === 'root' ? '✓' : <CopyLinkIcon size={17} />}
             </button>
             <button className="btn" onClick={onClose} aria-label="Close land archive">
               <XeroIcon emoji="✕" size={16} />

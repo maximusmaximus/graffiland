@@ -77,13 +77,24 @@ function volumeToFeature(parcel, vol, { isSelected = false } = {}) {
 function drawPreviewPrism(
   ctx,
   geom,
-  { outerColor, innerColor, lineWidth = 2.1, glowBlur = 12, dashed = false, includeBottomEdges = true }
+  {
+    outerColor,
+    innerColor,
+    lineWidth = 2.1,
+    glowBlur = 12,
+    dashed = false,
+    includeBottomEdges = true,
+    viewportWidth = 0,
+    viewportHeight = 0,
+    fadeNearWhenUncontained = true
+  }
 ) {
   if (!geom) return;
 
   // Never paint a translucent floor polygon on the foreground 2D canvas — the pink land base
   // renders on MapLibre's ground layers strictly BEHIND the 3D sculptures.
-  // Depth-faded 3D boundary wireframe: lines closest to user stay crisp, far-side lines fade >=25%
+  // Depth-faded 3D boundary wireframe: lines closest to user fade out when zoomed close
+  // and the land prism isn't contained in viewport so artwork stays crystal-clear.
   drawDepthFadedPrismEdges(ctx, geom, {
     outerColor,
     innerColor,
@@ -93,7 +104,10 @@ function drawPreviewPrism(
     darkHalo: !dashed,
     nearAlpha: 1.0,
     farAlpha: 0.32,
-    includeBottomEdges
+    includeBottomEdges,
+    viewportWidth,
+    viewportHeight,
+    fadeNearWhenUncontained
   });
 }
 
@@ -608,7 +622,10 @@ export default function LandIsometricPreview({
             lineWidth: 2.3,
             glowBlur: 14,
             dashed: theme.dashed,
-            includeBottomEdges: isElevated
+            includeBottomEdges: isElevated,
+            viewportWidth: w,
+            viewportHeight: h,
+            fadeNearWhenUncontained: true
           });
         }
         primaryLabel = {

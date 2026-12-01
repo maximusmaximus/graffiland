@@ -29,6 +29,7 @@ import LandOgPreviewCard from './LandOgPreviewCard.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import SculptureRevisionsPanel from './SculptureRevisionsPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
+import CopyLinkIcon from './CopyLinkIcon.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const ENV_TIER_LABELS = {
@@ -714,7 +715,7 @@ export default function LandManagementModal({
                   setNotice(ok ? `Copied share link: ${shareUrl}` : shareUrl);
                 }}
               >
-                {shareLinkCopied ? '✓' : <XeroIcon emoji="📋" size={16} />}
+                {shareLinkCopied ? '✓' : <CopyLinkIcon size={17} />}
               </button>
             )}
             <button type="button" className="btn" onClick={onClose} aria-label="Close land management">
