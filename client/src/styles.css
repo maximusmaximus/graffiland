@@ -6995,13 +6995,13 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
   pointer-events: auto;
   display: inline-flex;
   align-items: stretch;
-  max-width: min(92%, 410px);
+  max-width: min(94%, 440px);
   border-radius: 999px;
   overflow: hidden;
   border: 1.5px solid rgba(255, 31, 143, 0.85);
-  background: rgba(14, 7, 20, 0.92);
+  background: rgba(14, 7, 20, 0.94);
   backdrop-filter: blur(10px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.52), 0 0 14px rgba(255, 31, 143, 0.28);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.54), 0 0 16px rgba(255, 31, 143, 0.3);
   transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
 }
 
@@ -7040,22 +7040,45 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
 .plot-iso-land-label-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  padding: 5px 10px 5px 11px;
+  padding: 6px 12px 6px 13px;
   border: none;
   background: transparent;
   color: #ffe8f4;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   line-height: 1.15;
   white-space: nowrap;
   cursor: pointer;
+  text-align: left;
 }
 
 .plot-iso-land-label-btn > span:nth-child(2) {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.plot-iso-land-label-text {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.plot-iso-land-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
 }
 
 .plot-iso-land-label-btn:hover {
@@ -7074,21 +7097,27 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
 .plot-iso-land-label-pill.is-focused .plot-iso-land-label-btn,
 .plot-iso-land-label-pill.is-selected .plot-iso-land-label-btn {
   font-size: 14px;
-  padding: 7px 13px 7px 14px;
+  padding: 8px 14px 8px 15px;
+}
+
+.plot-iso-land-label-pill.is-focused .plot-iso-land-name,
+.plot-iso-land-label-pill.is-selected .plot-iso-land-name {
+  font-size: 16px;
 }
 
 .plot-iso-land-label-pill.is-focused .plot-iso-land-dot,
 .plot-iso-land-label-pill.is-selected .plot-iso-land-dot {
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
 }
 
 .plot-iso-land-search-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(0, 245, 212, 0.16);
+  background: rgba(0, 245, 212, 0.18);
   color: #9bfcf0;
-  padding: 6px 10px;
+  padding: 8px 12px;
+  min-width: 38px;
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
@@ -7159,8 +7188,9 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(0, 245, 212, 0.14);
   color: #9bfcf0;
-  padding: 6px 11px;
-  font-size: 12px;
+  padding: 8px 12px;
+  min-width: 38px;
+  font-size: 12.5px;
   font-weight: 800;
   line-height: 1.15;
   white-space: nowrap;
@@ -7168,6 +7198,7 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   transition: background 140ms ease, color 140ms ease;
 }
@@ -7227,11 +7258,12 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
 }
 
 .plot-iso-land-dims {
-  font-size: 10px;
-  font-weight: 600;
-  color: rgba(203, 245, 238, 0.8);
-  padding-left: 4px;
-  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  display: block;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #a8fff4;
+  letter-spacing: 0.02em;
   flex-shrink: 0;
 }
 
@@ -7697,39 +7729,47 @@ html.webxr-ar-active.publish-modal-open #root:xr-overlay {
 
 @media (max-width: 520px) {
   .plot-iso-land-label-pill {
-    max-width: min(94%, 360px);
+    max-width: min(96%, 380px);
   }
 
   .plot-iso-land-label-btn {
-    font-size: 11px;
-    padding: 4px 8px 4px 9px;
+    font-size: 12.5px;
+    padding: 6px 10px 6px 11px;
   }
 
   .plot-iso-land-label-pill.is-focused .plot-iso-land-label-btn,
   .plot-iso-land-label-pill.is-selected .plot-iso-land-label-btn {
-    font-size: 13px;
-    padding: 6px 11px 6px 12px;
+    font-size: 14px;
+    padding: 7px 12px 7px 13px;
+  }
+
+  .plot-iso-land-label-pill.is-focused .plot-iso-land-name,
+  .plot-iso-land-label-pill.is-selected .plot-iso-land-name {
+    font-size: 15px;
   }
 
   .plot-iso-land-search-btn {
-    padding: 5px 8px;
+    padding: 7px 11px;
+    min-width: 38px;
   }
 
   .plot-iso-land-chat-btn {
-    padding: 5px 8px;
+    padding: 7px 10px;
   }
 
   .plot-iso-land-nav-btn {
-    padding: 5px 8px;
+    padding: 7px 10px;
   }
 
   .plot-iso-land-copy-btn {
-    font-size: 11.5px;
-    padding: 5px 9px;
+    font-size: 12px;
+    padding: 7px 11px;
+    min-width: 38px;
   }
 
   .plot-iso-land-dims {
-    display: none;
+    display: block;
+    font-size: 11px;
   }
 
   .plot-iso-artwork-callout {

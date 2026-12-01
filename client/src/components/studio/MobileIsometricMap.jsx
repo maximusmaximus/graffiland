@@ -134,8 +134,10 @@ function MobileIsoSvgFallback({
   landSelected = false,
   landLabelCopied = false,
   onSelectLand = null,
+  onSelectParcel = null,
   onCopyLandShareLink = null,
   onOpenAddLandItem = null,
+  canAddToPrimaryLand = null,
   canChatOnPrimaryLand = false,
   onOpenLandChat = null,
   onSelectSculpture = null,
@@ -199,17 +201,25 @@ function MobileIsoSvgFallback({
   const landName = primaryEntry
     ? showcaseMode
       ? resolveLandDisplayName(primaryEntry.parcel, { defaultName: 'Virtual Land' })
-      : formatSimpleLandLabel(primaryEntry.parcel)
+      : formatSimpleLandLabel(primaryEntry.parcel, primaryEntry.rankIndex, { maxLength: 24 })
     : '3D Isometric Land';
-  const label = vol
-    ? `${landName} · ${formatDimensionTriple(
+  const landDims = vol
+    ? formatDimensionTriple(
         vol.widthMeters,
         vol.depthMeters,
         vol.heightMeters,
         unitSystem,
         { compact: true }
-      )}`
-    : '3D Isometric Land View';
+      )
+    : '';
+  const canShowAddBtn = Boolean(
+    primaryEntry?.parcel &&
+      onOpenAddLandItem &&
+      (typeof canAddToPrimaryLand === 'boolean'
+        ? canAddToPrimaryLand
+        : isLandPubliclyAddable(primaryEntry.parcel))
+  );
+  const label = landDims ? `${landName} · ${landDims}` : '3D Isometric Land View';
 
   const topCenterX = (t[0][0] + t[1][0] + t[2][0] + t[3][0]) / 4;
   const topCenterY = (t[0][1] + t[1][1] + t[2][1] + t[3][1]) / 4;
@@ -299,13 +309,13 @@ function MobileIsoSvgFallback({
         <line x1={b[2][0]} y1={b[2][1]} x2={t[2][0]} y2={t[2][1]} stroke="#eafffc" strokeWidth="2.0" opacity="1" />
         <line x1={t[1][0]} y1={t[1][1]} x2={t[2][0]} y2={t[2][1]} stroke="#eafffc" strokeWidth="1.9" opacity="1" />
         <line x1={t[2][0]} y1={t[2][1]} x2={t[3][0]} y2={t[3][1]} stroke="#eafffc" strokeWidth="1.9" opacity="1" />
-        {showcaseMode ? (
+        {!hideCallouts && primaryEntry ? (
           <>
             <line
               data-testid="plot-land-leader-line"
               data-target="top-center"
               x1={topCenterX}
-              y1={40}
+              y1={46}
               x2={topCenterX}
               y2={topCenterY}
               stroke={landSelected ? '#ffd166' : stroke}
@@ -313,32 +323,19 @@ function MobileIsoSvgFallback({
             />
             <circle cx={topCenterX} cy={topCenterY} r="2.6" fill="#ffffff" />
           </>
-        ) : (
-          <>
-            <line
-              data-testid="plot-land-leader-line"
-              data-target="top-center"
-              x1={topCenterX}
-              y1={Math.max(28, t[0][1] - 6)}
-              x2={topCenterX}
-              y2={topCenterY}
-              stroke={stroke}
-              strokeWidth="1.25"
-            />
-            <circle cx={topCenterX} cy={topCenterY} r="2.2" fill="#ffffff" />
-            <text
-              x={topCenterX}
-              y={Math.max(22, t[0][1] - 10)}
-              textAnchor="middle"
-              fill="#eafffc"
-              fontSize="11"
-              fontFamily="monospace"
-              fontWeight="700"
-            >
-              {`${label} · ${Math.round(bearingDeg)}°`}
-            </text>
-          </>
-        )}
+        ) : !hideCallouts ? (
+          <text
+            x={topCenterX}
+            y={Math.max(22, t[0][1] - 10)}
+            textAnchor="middle"
+            fill="#eafffc"
+            fontSize="11"
+            fontFamily="monospace"
+            fontWeight="700"
+          >
+            {`${label} · ${Math.round(bearingDeg)}°`}
+          </text>
+        ) : null}
         {fallbackCallouts.map((c, idx) => {
           const lineColor = c.isPendingPreview || c.isSelected ? '#ffd166' : '#00f5d4';
           const gradId = `isoFallbackLeaderGrad-${idx}`;
@@ -408,32 +405,45 @@ function MobileIsoSvgFallback({
         })}
       </svg>
 
-      {!hideCallouts && (showcaseMode || fallbackCallouts.length > 0) && (
+      {!hideCallouts && (primaryEntry || fallbackCallouts.length > 0) && (
         <div className="plot-iso-callout-layer" data-testid="plot-iso-callout-layer">
-          {showcaseMode && primaryEntry && (() => {
+          {primaryEntry && (() => {
             const isEmptyLand = Number(sculptureCount || 0) === 0;
-            const navUrl = buildGoogleMapsLandUrl(
-              primaryEntry.volume?.centerLat ?? primaryEntry.parcel?.centerLat,
-              primaryEntry.volume?.centerLng ?? primaryEntry.parcel?.centerLng
-            );
+            const navUrl = showcaseMode
+              ? buildGoogleMapsLandUrl(
+                  primaryEntry.volume?.centerLat ?? primaryEntry.parcel?.centerLat,
+                  primaryEntry.volume?.centerLng ?? primaryEntry.parcel?.centerLng
+                )
+              : '';
+            const showEmptyCopyText = isEmptyLand && showcaseMode;
             return (
               <div
                 className={`plot-iso-land-label-pill is-focused ${landSelected ? 'is-selected' : ''} ${
-                  isEmptyLand ? 'is-empty-land' : ''
-                }`}
+                  primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
+                } ${isEmptyLand ? 'is-empty-land' : ''} ${
+                  showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
+                }`.trim()}
                 data-focused="true"
                 data-empty-land={isEmptyLand ? 'true' : 'false'}
-                style={{ left: '50%', top: 12, transform: 'translateX(-50%)' }}
+                data-land-lifecycle={primaryTheme.status}
+                style={{ left: '50%', top: 10, transform: 'translateX(-50%)' }}
               >
                 <button
                   type="button"
                   className={`plot-iso-land-label-btn ${landSelected ? 'is-selected' : ''}`}
                   data-testid="plot-land-label"
-                  onClick={() => onSelectLand?.(primaryEntry.parcel)}
+                  onClick={() => (onSelectLand || onSelectParcel)?.(primaryEntry.parcel)}
                   title={`Center ${landName} isometrically`}
                 >
                   <span className="plot-iso-land-dot" aria-hidden="true" />
-                  <span>{landName}</span>
+                  <span className="plot-iso-land-label-text">
+                    <span className="plot-iso-land-name">{landName}</span>
+                    {landDims && (
+                      <span className="plot-iso-land-dims mono" data-testid="plot-land-label-size">
+                        {landDims}
+                      </span>
+                    )}
+                  </span>
                 </button>
                 {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
                   <button
@@ -447,22 +457,22 @@ function MobileIsoSvgFallback({
                       onOpenLandChat(primaryEntry.parcel);
                     }}
                   >
-                    <XeroIcon emoji="💬" size={14} />
+                    <XeroIcon emoji="💬" size={16} />
                   </button>
                 )}
-                {onOpenAddLandItem && isLandPubliclyAddable(primaryEntry.parcel) && (
+                {canShowAddBtn && (
                   <button
                     type="button"
                     className="plot-iso-land-search-btn"
                     data-testid="plot-land-label-search-add-btn"
-                    aria-label={`Search and add 3D item to ${landName}`}
-                    title={`Open to public — Search & add 3D items to ${landName}`}
+                    aria-label={`Search and add 3D models to ${landName}`}
+                    title={`Search & add 3D models to ${landName}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       onOpenAddLandItem(primaryEntry.parcel.parcelId);
                     }}
                   >
-                    <XeroIcon emoji="🔍" size={14} />
+                    <XeroIcon emoji="🔍" size={16} />
                   </button>
                 )}
                 {navUrl && (
@@ -476,7 +486,7 @@ function MobileIsoSvgFallback({
                     title={`Navigate to ${landName}`}
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <XeroIcon emoji="🧭" size={14} />
+                    <XeroIcon emoji="🧭" size={15} />
                   </a>
                 )}
                 <button
@@ -491,7 +501,7 @@ function MobileIsoSvgFallback({
                   }}
                 >
                   {landLabelCopied ? (
-                    isEmptyLand ? (
+                    showEmptyCopyText ? (
                       '✓ Copied'
                     ) : (
                       '✓'
@@ -499,26 +509,28 @@ function MobileIsoSvgFallback({
                   ) : (
                     <>
                       <XeroIcon emoji="📋" size={16} />
-                      {isEmptyLand ? ' Copy Link' : ''}
+                      {showEmptyCopyText ? ' Copy Link' : ''}
                     </>
                   )}
                 </button>
-                <a
-                  href={buildLandShareToXUrl({
-                    parcelId: primaryEntry.parcel.parcelId,
-                    customName: primaryEntry.parcel.customName || '',
-                    landName
-                  })}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="plot-iso-land-x-btn"
-                  data-testid="plot-land-label-x-btn"
-                  aria-label={`Share ${landName} on X`}
-                  title={`Share ${landName} on X (Twitter)`}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <XLogoIcon size={12} />
-                </a>
+                {showcaseMode && (
+                  <a
+                    href={buildLandShareToXUrl({
+                      parcelId: primaryEntry.parcel.parcelId,
+                      customName: primaryEntry.parcel.customName || '',
+                      landName
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="plot-iso-land-x-btn"
+                    data-testid="plot-land-label-x-btn"
+                    aria-label={`Share ${landName} on X`}
+                    title={`Share ${landName} on X (Twitter)`}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <XLogoIcon size={13} />
+                  </a>
+                )}
               </div>
             );
           })()}
@@ -697,6 +709,7 @@ export default function MobileIsometricMap({
   onSelectLand = null,
   onCopyLandShareLink = null,
   onOpenAddLandItem = null,
+  canAddToPrimaryLand = null,
   canChatOnPrimaryLand = false,
   onOpenLandChat = null,
   onSelectSculpture = null,
@@ -771,14 +784,16 @@ export default function MobileIsometricMap({
   const calloutBtnMapRef = useRef(new Map());
   const latestCalloutsRef = useRef([]);
   const showcaseModeRef = useRef(showcaseMode);
+  const hideControlsRef = useRef(hideControls);
   const landSelectedRef = useRef(landSelected);
   const onSelectLandRef = useRef(onSelectLand);
 
   useEffect(() => {
     showcaseModeRef.current = showcaseMode;
+    hideControlsRef.current = Boolean(hideControls);
     landSelectedRef.current = landSelected;
     onSelectLandRef.current = onSelectLand;
-  }, [landSelected, onSelectLand, showcaseMode]);
+  }, [hideControls, landSelected, onSelectLand, showcaseMode]);
 
   // Resolve 3D volumes for all parcels
   const resolvedEntries = useMemo(() => {
@@ -1001,11 +1016,6 @@ export default function MobileIsometricMap({
       const geom = computePrismScreenGeometry(map, maplibregl, primary.volume);
       if (geom) {
         const primaryTheme = resolveLandColorTheme(primary.parcel);
-        const simpleLabel = formatSimpleLandLabel(
-          primary.parcel,
-          showcaseModeRef.current ? null : primary.rankIndex,
-          { maxLength: 28 }
-        );
         const outerColor = primaryTheme.outerColor;
         const innerColor =
           landSelectedRef.current && showcaseModeRef.current && primaryTheme.isPermanent
@@ -1027,19 +1037,6 @@ export default function MobileIsometricMap({
         primaryGeom = geom;
         primaryOuterColor = outerColor;
         primaryInnerColor = innerColor;
-
-        if (!showcaseModeRef.current) {
-          pendingLabels.push({
-            parcel: primary.parcel,
-            geom,
-            outerColor,
-            innerColor,
-            label: simpleLabel,
-            liftPx: 20,
-            minY: 52,
-            isPrimary: true
-          });
-        }
       }
     }
 
@@ -1074,15 +1071,18 @@ export default function MobileIsometricMap({
     // Pass 2: Position clickable floating Land Label (linked strictly to top center of land boundary)
     // and Left/Right Side Artwork Callout Labels + elbow pointers with direct sculpture links FIRST
     // so secondary distant land labels never block primary land or artwork labels.
-    if (showcaseModeRef.current) {
+    if (!hideControlsRef.current) {
       const landBtn = landLabelBtnRef.current;
       if (primaryGeom) {
-        const approxW = landBtn?.offsetWidth || 168;
-        const pillH = landBtn?.offsetHeight || 28;
+        if (landBtn && landBtn.style.display === 'none') {
+          landBtn.style.display = 'inline-flex';
+        }
+        const approxW = landBtn?.offsetWidth || 236;
+        const pillH = landBtn?.offsetHeight || 44;
         const landBox = computeFloatingLandLabelBox(primaryGeom, {
           viewportWidth: w,
           liftPx: 20,
-          minY: w < 520 ? 56 : 46,
+          minY: w < 520 ? 54 : 46,
           pillHeight: pillH,
           approxWidth: approxW
         });
@@ -1129,7 +1129,7 @@ export default function MobileIsometricMap({
       viewportWidth: w,
       viewportHeight: h,
       selectedSculptureId: selectedSculptureIdRef.current || '',
-      topInsetPx: w < 520 ? (showcaseModeRef.current ? 76 : 56) : 66,
+      topInsetPx: w < 520 ? 84 : 74,
       bottomInsetPx: 46,
       marginPx: w < 520 ? 8 : 14,
       labelHeight: w < 520 ? 34 : 40,
@@ -1192,7 +1192,7 @@ export default function MobileIsometricMap({
         landHitTargets.push({ parcel: item.parcel, geom: item.geom, labelRect });
       }
     }
-    if (showcaseModeRef.current && primary?.parcel && primaryGeom) {
+    if (!hideControlsRef.current && primary?.parcel && primaryGeom) {
       landHitTargets.push({ parcel: primary.parcel, geom: primaryGeom, labelRect: null });
     }
     latestLandHitTargetsRef.current = landHitTargets;
@@ -2207,8 +2207,26 @@ export default function MobileIsometricMap({
   const primaryLandLabel = primaryEntry
     ? showcaseMode
       ? resolveLandDisplayName(primaryEntry.parcel, { defaultName: 'Virtual Land' })
-      : formatSimpleLandLabel(primaryEntry.parcel)
+      : formatSimpleLandLabel(primaryEntry.parcel, primaryEntry.rankIndex, { maxLength: 24 })
     : 'Virtual Land';
+
+  const primaryLandDims = primaryEntry?.volume
+    ? formatDimensionTriple(
+        primaryEntry.volume.widthMeters,
+        primaryEntry.volume.depthMeters,
+        primaryEntry.volume.heightMeters,
+        unitSystem,
+        { compact: true }
+      )
+    : '';
+
+  const canShowPrimaryAddBtn = Boolean(
+    primaryEntry?.parcel &&
+      onOpenAddLandItem &&
+      (typeof canAddToPrimaryLand === 'boolean'
+        ? canAddToPrimaryLand
+        : isLandPubliclyAddable(primaryEntry.parcel))
+  );
 
   const primaryLandNavUrl = primaryEntry
     ? buildGoogleMapsLandUrl(
@@ -2246,7 +2264,7 @@ export default function MobileIsometricMap({
             style={webglLost ? { visibility: 'hidden' } : undefined}
             aria-hidden="true"
           />
-          {!hideControls && (showcaseMode || visibleShowcaseSculptures.length > 0) && (
+          {!hideControls && (primaryEntry || visibleShowcaseSculptures.length > 0) && (
             <div
               className="plot-iso-callout-layer"
               data-testid="plot-iso-callout-layer"
@@ -2254,14 +2272,17 @@ export default function MobileIsometricMap({
               onTouchStart={stopMapGestureLeak}
               onMouseDown={stopMapGestureLeak}
             >
-              {showcaseMode && primaryEntry && (() => {
+              {primaryEntry && (() => {
                 const primaryTheme = resolveLandColorTheme(primaryEntry.parcel);
+                const showEmptyCopyText = isEmptyPrimaryLand && showcaseMode;
                 return (
                 <div
                   ref={landLabelBtnRef}
                   className={`plot-iso-land-label-pill is-focused ${landSelected ? 'is-selected' : ''} ${
                     primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
-                  } ${isEmptyPrimaryLand ? 'is-empty-land' : ''}`.trim()}
+                  } ${isEmptyPrimaryLand ? 'is-empty-land' : ''} ${
+                    showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
+                  }`.trim()}
                   data-focused="true"
                   data-empty-land={isEmptyPrimaryLand ? 'true' : 'false'}
                   data-land-lifecycle={primaryTheme.status}
@@ -2271,11 +2292,18 @@ export default function MobileIsometricMap({
                     type="button"
                     className={`plot-iso-land-label-btn ${landSelected ? 'is-selected' : ''}`}
                     data-testid="plot-land-label"
-                    onClick={() => onSelectLand?.(primaryEntry.parcel)}
+                    onClick={() => (onSelectLand || onSelectParcel)?.(primaryEntry.parcel)}
                     title={`Center ${primaryLandLabel} isometrically`}
                   >
                     <span className="plot-iso-land-dot" aria-hidden="true" />
-                    <span>{primaryLandLabel}</span>
+                    <span className="plot-iso-land-label-text">
+                      <span className="plot-iso-land-name">{primaryLandLabel}</span>
+                      {primaryLandDims && (
+                        <span className="plot-iso-land-dims mono" data-testid="plot-land-label-size">
+                          {primaryLandDims}
+                        </span>
+                      )}
+                    </span>
                   </button>
                   {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
                     <button
@@ -2289,25 +2317,25 @@ export default function MobileIsometricMap({
                         onOpenLandChat(primaryEntry.parcel);
                       }}
                     >
-                      <XeroIcon emoji="💬" size={14} />
+                      <XeroIcon emoji="💬" size={16} />
                     </button>
                   )}
-                  {onOpenAddLandItem && isLandPubliclyAddable(primaryEntry.parcel) && (
+                  {canShowPrimaryAddBtn && (
                     <button
                       type="button"
                       className="plot-iso-land-search-btn"
                       data-testid="plot-land-label-search-add-btn"
-                      aria-label={`Search and add 3D item to ${primaryLandLabel}`}
-                      title={`Open to public — Search & add 3D items to ${primaryLandLabel}`}
+                      aria-label={`Search and add 3D models to ${primaryLandLabel}`}
+                      title={`Search & add 3D models to ${primaryLandLabel}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         onOpenAddLandItem(primaryEntry.parcel.parcelId);
                       }}
                     >
-                      <XeroIcon emoji="🔍" size={14} />
+                      <XeroIcon emoji="🔍" size={16} />
                     </button>
                   )}
-                  {primaryLandNavUrl && (
+                  {showcaseMode && primaryLandNavUrl && (
                     <a
                       href={primaryLandNavUrl}
                       target="_blank"
@@ -2318,7 +2346,7 @@ export default function MobileIsometricMap({
                       title={`Navigate to ${primaryLandLabel}`}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <XeroIcon emoji="🧭" size={14} />
+                      <XeroIcon emoji="🧭" size={15} />
                     </a>
                   )}
                   <button
@@ -2333,7 +2361,7 @@ export default function MobileIsometricMap({
                     }}
                   >
                     {landLabelCopied ? (
-                      isEmptyPrimaryLand ? (
+                      showEmptyCopyText ? (
                         '✓ Copied'
                       ) : (
                         '✓'
@@ -2341,26 +2369,28 @@ export default function MobileIsometricMap({
                     ) : (
                       <>
                         <XeroIcon emoji="📋" size={16} />
-                        {isEmptyPrimaryLand ? ' Copy Link' : ''}
+                        {showEmptyCopyText ? ' Copy Link' : ''}
                       </>
                     )}
                   </button>
-                  <a
-                    href={buildLandShareToXUrl({
-                      parcelId: primaryEntry.parcel.parcelId,
-                      customName: primaryEntry.parcel.customName || '',
-                      landName: primaryLandLabel
-                    })}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="plot-iso-land-x-btn"
-                    data-testid="plot-land-label-x-btn"
-                    aria-label={`Share ${primaryLandLabel} on X`}
-                    title={`Share ${primaryLandLabel} on X (Twitter)`}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <XLogoIcon size={12} />
-                  </a>
+                  {showcaseMode && (
+                    <a
+                      href={buildLandShareToXUrl({
+                        parcelId: primaryEntry.parcel.parcelId,
+                        customName: primaryEntry.parcel.customName || '',
+                        landName: primaryLandLabel
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="plot-iso-land-x-btn"
+                      data-testid="plot-land-label-x-btn"
+                      aria-label={`Share ${primaryLandLabel} on X`}
+                      title={`Share ${primaryLandLabel} on X (Twitter)`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <XLogoIcon size={13} />
+                    </a>
+                  )}
                 </div>
                 );
               })()}
@@ -2550,8 +2580,10 @@ export default function MobileIsometricMap({
           landSelected={landSelected}
           landLabelCopied={landLabelCopied}
           onSelectLand={onSelectLand}
+          onSelectParcel={onSelectParcel}
           onCopyLandShareLink={handleCopyPrimaryLandLink}
           onOpenAddLandItem={onOpenAddLandItem}
+          canAddToPrimaryLand={canAddToPrimaryLand}
           canChatOnPrimaryLand={canChatOnPrimaryLand}
           onOpenLandChat={onOpenLandChat}
           onSelectSculpture={onSelectSculpture}

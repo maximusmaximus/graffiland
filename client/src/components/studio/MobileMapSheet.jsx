@@ -335,6 +335,7 @@ export default function MobileMapSheet({
       });
     const ok = await copyToClipboard(shareUrl);
     onShowHint?.(ok ? `Copied share link for ${land.displayName}!` : 'Copy unavailable');
+    return ok;
   }
 
   function startInlineRename(land) {
@@ -599,8 +600,10 @@ export default function MobileMapSheet({
             onToggle2D={() => setMapDimensionMode('2d')}
             onToggleFullMap={toggleFullMap}
             onSelectParcel={handleSelectParcelOnMap}
+            onSelectLand={handleSelectParcelOnMap}
             onCopyLandShareLink={handleCopyLandShare}
             onOpenAddLandItem={onOpenSearchAdd ? handleOpenSearchAddForParcel : null}
+            canAddToPrimaryLand={focusedLandCanSearchAdd}
             canChatOnPrimaryLand={focusedLandChatAccess.showChatIcon}
             onOpenLandChat={
               focusedLandChatAccess.showChatIcon && typeof onOpenLandChat === 'function'
