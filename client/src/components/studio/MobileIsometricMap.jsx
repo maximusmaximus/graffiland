@@ -145,7 +145,8 @@ function MobileIsoSvgFallback({
   onDeleteSculpture = null,
   onCopySculptureLink = null,
   copiedSculptureId = '',
-  unitSystem = 'metric'
+  unitSystem = 'metric',
+  hideCallouts = false
 }) {
   const vol = primaryEntry?.volume;
   const maxDim = vol
@@ -215,7 +216,7 @@ function MobileIsoSvgFallback({
 
   const fallbackLandBox = buildProjectedLandBox([...b, ...t]);
   const fallbackCallouts =
-    showcaseMode || sculptures.length > 0
+    !hideCallouts && (showcaseMode || sculptures.length > 0)
       ? computeSideArtworkCallouts({
           sculptures,
           volume: vol,
@@ -407,7 +408,7 @@ function MobileIsoSvgFallback({
         })}
       </svg>
 
-      {(showcaseMode || fallbackCallouts.length > 0) && (
+      {!hideCallouts && (showcaseMode || fallbackCallouts.length > 0) && (
         <div className="plot-iso-callout-layer" data-testid="plot-iso-callout-layer">
           {showcaseMode && primaryEntry && (() => {
             const isEmptyLand = Number(sculptureCount || 0) === 0;
@@ -704,7 +705,8 @@ export default function MobileIsometricMap({
   onEditSculpture = null,
   onDeleteSculpture = null,
   onCopySculptureLink = null,
-  copiedSculptureId = ''
+  copiedSculptureId = '',
+  hideControls = false
 }) {
   const rootRef = useRef(null);
   const mapHostRef = useRef(null);
@@ -2220,9 +2222,10 @@ export default function MobileIsometricMap({
       ref={rootRef}
       className={`mobile-iso-map-root ${isFullExpanded ? 'is-fullscreen' : ''} ${
         showcaseMode ? 'is-showcase' : ''
-      }`}
+      } ${hideControls ? 'is-controls-hidden' : ''}`.trim()}
       data-testid="mobile-iso-3d-map"
       data-map-mode="3d"
+      data-hide-controls={hideControls ? 'true' : 'false'}
       data-free-nav={isFullExpanded ? 'true' : 'false'}
       data-focused-parcel-id={primaryEntry?.parcel?.parcelId || ''}
       data-focus-tick={String(focusParcelTick || 0)}
@@ -2243,7 +2246,7 @@ export default function MobileIsometricMap({
             style={webglLost ? { visibility: 'hidden' } : undefined}
             aria-hidden="true"
           />
-          {(showcaseMode || visibleShowcaseSculptures.length > 0) && (
+          {!hideControls && (showcaseMode || visibleShowcaseSculptures.length > 0) && (
             <div
               className="plot-iso-callout-layer"
               data-testid="plot-iso-callout-layer"
@@ -2559,10 +2562,12 @@ export default function MobileIsometricMap({
           onCopySculptureLink={onCopySculptureLink}
           copiedSculptureId={copiedSculptureId}
           unitSystem={unitSystem}
+          hideCallouts={hideControls}
         />
       )}
 
-      {/* Top-Right Touch-Safe Floating Map Action Bar (works in compact & full-screen!) */}
+      {/* Top-Right Touch-Safe Floating Map Action Bar (omitted when hideControls=true) */}
+      {!hideControls && (
       <div
         className="map-compact-fab-row mobile-iso-fab-row"
         onPointerDown={stopMapGestureLeak}
@@ -2636,8 +2641,10 @@ export default function MobileIsometricMap({
           </InfoTip>
         </span>
       </div>
+      )}
 
       {/* Bottom-Left Compact 3D HUD (Mode + Compass + Metric Scale Bar) */}
+      {!hideControls && (
       <div className="mobile-iso-hud-bottom" aria-hidden="true">
         <span className="mobile-iso-hud-chip is-accent" data-testid="mobile-iso-mode-chip">
           {isFullExpanded ? '3D FREE' : '3D ISO'}
@@ -2656,8 +2663,10 @@ export default function MobileIsometricMap({
           <span>{scaleBar.label}</span>
         </span>
       </div>
+      )}
 
       {/* On-Screen Pointer Tags & Off-Screen Viewport-Edge Directional Labels */}
+      {!hideControls && (
       <NeighborEdgeArrowsOverlay
         arrows={neighborArrows}
         viewportWidth={stageDims.width}
@@ -2665,6 +2674,7 @@ export default function MobileIsometricMap({
         onSelectParcel={(targetParcel) => onSelectParcel?.(targetParcel, { fromEdgeTag: true })}
         onSelectSculpture={(sc) => onSelectSculpture?.(sc, { fromEdgeTag: true })}
       />
+      )}
     </div>
   );
 }

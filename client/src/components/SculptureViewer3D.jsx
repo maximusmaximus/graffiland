@@ -24,10 +24,13 @@ import {
 } from '../utils/isometricCameraFraming.js';
 import {
   GIZMO_BOX_FACES,
+  GIZMO_FACE_BALL_FACES,
   computeFaceDragPlaneSpec,
   computeFaceDragTransform,
   computeFaceWorldNormal,
-  isFaceFacingCamera
+  computeTiltRotationFromDrag,
+  isFaceFacingCamera,
+  selectPerpendicularTiltBars
 } from '../utils/gizmoFaceDrag.js';
 import {
   createDepthFadedThreeBoxWireframe,
@@ -165,6 +168,7 @@ export default function SculptureViewer3D({
   cornerTopRight = null,
   cornerBottomLeft = null,
   onModelBoundsMeasured = null,
+  onModelClick = null,
   onTransformStart = null,
   onTransformChange = null,
   onSelectSibling = null,
@@ -187,6 +191,10 @@ export default function SculptureViewer3D({
   const gizmoOverlayRef = useRef(null);
   const gizmoHitMeshesRef = useRef([]);
   const gizmoFaceMeshesRef = useRef([]);
+  const gizmoTiltBarMatsRef = useRef({ x: null, z: null });
+  const gizmoPivotWorldRef = useRef([0, 0, 0]);
+  const gizmoFootSizeRef = useRef([1, 1, 1]);
+  const hasWebglRendererRef = useRef(false);
   const hoveredFaceIdRef = useRef('');
   const activeFaceIdRef = useRef('');
   const isDraggingGizmoRef = useRef(false);
@@ -222,6 +230,8 @@ export default function SculptureViewer3D({
 
   const onModelBoundsMeasuredRef = useRef(onModelBoundsMeasured);
   onModelBoundsMeasuredRef.current = onModelBoundsMeasured;
+  const onModelClickRef = useRef(onModelClick);
+  onModelClickRef.current = onModelClick;
   const onTransformStartRef = useRef(onTransformStart);
   onTransformStartRef.current = onTransformStart;
   const onTransformChangeRef = useRef(onTransformChange);
@@ -260,8 +270,10 @@ export default function SculptureViewer3D({
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true });
     } catch {
+      hasWebglRendererRef.current = false;
       return undefined;
     }
+    hasWebglRendererRef.current = true;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#090d18');
@@ -391,6 +403,7 @@ export default function SculptureViewer3D({
     const hitPoint = new THREE.Vector3();
     let dragState = null;
     let pendingGhostClick = null;
+    let pendingModelClick = null;
 
     const toNdc = (evt) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -404,7 +417,7 @@ export default function SculptureViewer3D({
       if (role === 'scale') return 'nwse-resize';
       if (role === 'move' || role === 'face') return 'move';
       if (role === 'rotate') return 'grab';
-      if (role === 'height') return 'ns-resize';
+      if (role === 'tilt' || role === 'height') return 'ns-resize';
       return '';
     };
 
@@ -440,20 +453,59 @@ export default function SculptureViewer3D({
     const pickGizmoInteraction = () => {
       const targets = gizmoHitMeshesRef.current;
       const handleHits = targets && targets.length > 0 ? raycaster.intersectObjects(targets, false) : [];
-      const handleHit = handleHits?.[0] || null;
-      const handleRole = handleHit?.object?.userData?.gizmoRole || '';
+      const yawRad = gizmoYawRadRef.current || 0;
+      const tiltSel = selectPerpendicularTiltBars(
+        camera.position,
+        gizmoPivotWorldRef.current,
+        yawRad
+      );
+
+      let handleHit = null;
+      let handleRole = '';
+      for (const candidate of handleHits) {
+        const ud = candidate?.object?.userData;
+        const role = ud?.gizmoRole || '';
+        if (!role) continue;
+        if (role === 'face' && ud?.gizmoFace) {
+          const worldNormal = computeFaceWorldNormal(ud.gizmoFace.localNormal, yawRad);
+          if (!isFaceFacingCamera(worldNormal, candidate.point, camera.position, 0.04)) {
+            continue;
+          }
+          handleHit = candidate;
+          handleRole = 'face';
+          break;
+        }
+        if (role === 'tilt') {
+          const localAxis = ud?.tiltLocalAxis === 'z' ? 'z' : 'x';
+          if (localAxis === 'x' && !tiltSel.isXActive) continue;
+          if (localAxis === 'z' && !tiltSel.isZActive) continue;
+        }
+        handleHit = candidate;
+        handleRole = role;
+        break;
+      }
+
       const faceHit = onTransformChangeRef.current ? pickGizmoFaceHit() : null;
 
+      const wrapHandlePick = (h, r) => {
+        if (r === 'face' && h?.object?.userData?.gizmoFace) {
+          const face = h.object.userData.gizmoFace;
+          const worldNormal = computeFaceWorldNormal(face.localNormal, yawRad);
+          return { kind: 'face', faceHit: { hit: h, face, worldNormal } };
+        }
+        return { kind: 'handle', role: r, hit: h };
+      };
+
       if (handleRole && faceHit) {
-        // Front/edge handles take priority; occluded back-side handles behind a front face do NOT bleed through
+        // Front/edge handles (and front red face balls) take priority; occluded back-side handles behind a front face do NOT bleed through
         const frontTol = Math.max(0.08, Number(gizmoHandleFrontTolRef.current || 0.22));
         if (handleHit.distance <= faceHit.hit.distance + frontTol) {
-          return { kind: 'handle', role: handleRole, hit: handleHit };
+          return wrapHandlePick(handleHit, handleRole);
         }
         return { kind: 'face', faceHit };
       }
       if (handleRole) {
-        return { kind: 'handle', role: handleRole, hit: handleHit };
+        return wrapHandlePick(handleHit, handleRole);
       }
       if (faceHit) {
         return { kind: 'face', faceHit };
@@ -489,11 +541,12 @@ export default function SculptureViewer3D({
 
     const onPointerDown = (evt) => {
       pendingGhostClick = null;
+      pendingModelClick = null;
       if (evt.pointerType !== 'touch' && evt.button !== 0) return;
       if (!toNdc(evt)) return;
       raycaster.setFromCamera(pointerNdc, camera);
 
-      // 1) Gizmo handles (front/visible) & 6 draggable box faces take top priority over OrbitControls
+      // 1) Gizmo handles (front/visible) & draggable box faces / red face balls take top priority over OrbitControls
       if (showEditGizmoRef.current && onTransformChangeRef.current) {
         const picked = pickGizmoInteraction();
         if (picked?.kind === 'handle') {
@@ -504,10 +557,13 @@ export default function SculptureViewer3D({
           evt.stopPropagation();
           onTransformStartRef.current?.(role);
           const lt = liveTransformRef.current || {};
+          const savedRot = extractSculptureRotation(sculptureRef.current);
           const startDx = Number(lt.dx || 0);
           const startDy = Math.max(0, Number(lt.dy || 0));
           const startDz = Number(lt.dz || 0);
-          const startYaw = Number(lt.yaw || 0);
+          const startYaw = lt.yaw !== undefined ? Number(lt.yaw) : savedRot.yaw;
+          const startPitch = lt.pitch !== undefined ? Number(lt.pitch) : savedRot.pitch;
+          const startRoll = lt.roll !== undefined ? Number(lt.roll) : savedRot.roll;
           const startScale = Math.max(
             0.001,
             Number(lt.scale ?? extractSculptureScale(sculptureRef.current) ?? 1)
@@ -518,7 +574,38 @@ export default function SculptureViewer3D({
           const pivotY = showLandBoundsRef.current ? startDy : 0;
           const pivotZ = showLandBoundsRef.current ? baseZ + startDz : 0;
 
-          if (role === 'height') {
+          let tiltMeta = null;
+          if (role === 'tilt') {
+            const yawRad = gizmoYawRadRef.current || 0;
+            const tiltSel = selectPerpendicularTiltBars(
+              camera.position,
+              [pivotX, pivotY, pivotZ],
+              yawRad
+            );
+            const localAxis = hit?.object?.userData?.tiltLocalAxis === 'z' ? 'z' : 'x';
+            const barAxisWorld = localAxis === 'z' ? tiltSel.axisZWorld : tiltSel.axisXWorld;
+            const barWorldPos = new THREE.Vector3();
+            hit.object.getWorldPosition(barWorldPos);
+            const footSize = gizmoFootSizeRef.current || [1, 1, 1];
+            const barOffsetFromCenter = [
+              barWorldPos.x - pivotX,
+              barWorldPos.y - (pivotY + footSize[1] / 2),
+              barWorldPos.z - pivotZ
+            ];
+            const horizDist = Math.hypot(barOffsetFromCenter[0], barOffsetFromCenter[2]);
+            const tiltRadiusMeters = Math.max(0.35, Math.hypot(footSize[1] / 2, horizDist));
+            // Camera-facing vertical plane passing through the grabbed bar: always perpendicular to gaze
+            dragPlane.setFromNormalAndCoplanarPoint(
+              new THREE.Vector3(tiltSel.camViewXZ[0], 0, tiltSel.camViewXZ[2]),
+              hit.point.clone()
+            );
+            tiltMeta = {
+              barAxisWorld,
+              barOffsetFromCenter,
+              camViewXZ: tiltSel.camViewXZ,
+              tiltRadiusMeters
+            };
+          } else if (role === 'height') {
             const camDir = new THREE.Vector3();
             camera.getWorldDirection(camDir);
             camDir.y = 0;
@@ -550,13 +637,16 @@ export default function SculptureViewer3D({
             startDy,
             startDz,
             startYaw,
+            startPitch,
+            startRoll,
             startScale,
             pivotX,
             pivotY,
             pivotZ,
             startPt: startPt.clone(),
             startDist: Math.max(0.15, startDist),
-            startAngle
+            startAngle,
+            tiltMeta
           };
 
           isDraggingGizmoRef.current = true;
@@ -575,6 +665,8 @@ export default function SculptureViewer3D({
           setGizmoStatusText(
             role === 'scale'
               ? `Scaling: ${startScale.toFixed(2)}×`
+              : role === 'tilt'
+              ? `Tilting: Pitch ${Math.round(startPitch)}° · Roll ${Math.round(startRoll)}°`
               : role === 'move'
               ? `Moving: X ${formatShortLength(startDx, uSys, { decimals: 1 })} · Z ${formatShortLength(startDz, uSys, { decimals: 1 })}`
               : role === 'rotate'
@@ -659,6 +751,19 @@ export default function SculptureViewer3D({
             clientX: evt.clientX,
             clientY: evt.clientY
           };
+          return;
+        }
+      }
+
+      // 3) Candidate click directly on the primary 3D model -> opens Modify panel on pointerup (<6px drag)
+      if ((evt.pointerType === 'touch' || evt.button === 0) && onModelClickRef.current && groupRef.current) {
+        const modelHits = raycaster.intersectObject(groupRef.current, true);
+        if (modelHits.length > 0) {
+          pendingModelClick = {
+            pointerId: evt.pointerId,
+            clientX: evt.clientX,
+            clientY: evt.clientY
+          };
         }
       }
     };
@@ -674,6 +779,13 @@ export default function SculptureViewer3D({
             evt.clientY - pendingGhostClick.clientY
           );
           if (moved >= 6) pendingGhostClick = null;
+        }
+        if (pendingModelClick) {
+          const moved = Math.hypot(
+            evt.clientX - pendingModelClick.clientX,
+            evt.clientY - pendingModelClick.clientY
+          );
+          if (moved >= 6) pendingModelClick = null;
         }
         if (showEditGizmoRef.current) {
           const picked = pickGizmoInteraction();
@@ -752,6 +864,26 @@ export default function SculptureViewer3D({
             : `Dragging ${dragState.faceLabel}: X ${formatShortLength(patch.dx, uSys, { decimals: 1 })} · Z ${formatShortLength(patch.dz, uSys, { decimals: 1 })}`
         );
         onTransformChangeRef.current?.(patch);
+      } else if (dragState.role === 'tilt' && dragState.tiltMeta) {
+        const deltaY = hitPoint.y - dragState.startPt.y;
+        const tilted = computeTiltRotationFromDrag({
+          startYaw: dragState.startYaw,
+          startPitch: dragState.startPitch,
+          startRoll: dragState.startRoll,
+          barAxisWorld: dragState.tiltMeta.barAxisWorld,
+          barOffsetFromCenter: dragState.tiltMeta.barOffsetFromCenter,
+          camViewXZ: dragState.tiltMeta.camViewXZ,
+          deltaY,
+          tiltRadiusMeters: dragState.tiltMeta.tiltRadiusMeters
+        });
+        setGizmoStatusText(
+          `Tilting: Pitch ${Math.round(tilted.pitch)}° · Roll ${Math.round(tilted.roll)}°`
+        );
+        onTransformChangeRef.current?.({
+          yaw: tilted.yaw,
+          pitch: tilted.pitch,
+          roll: tilted.roll
+        });
       } else if (dragState.role === 'rotate') {
         const curAngle = Math.atan2(hitPoint.x - dragState.pivotX, hitPoint.z - dragState.pivotZ);
         const deltaDeg = ((curAngle - dragState.startAngle) * 180) / Math.PI;
@@ -785,6 +917,18 @@ export default function SculptureViewer3D({
         }
       } else {
         pendingGhostClick = null;
+      }
+      if (pendingModelClick && evt?.type === 'pointerup') {
+        const moved = Math.hypot(
+          (evt.clientX ?? pendingModelClick.clientX) - pendingModelClick.clientX,
+          (evt.clientY ?? pendingModelClick.clientY) - pendingModelClick.clientY
+        );
+        pendingModelClick = null;
+        if (moved < 6) {
+          onModelClickRef.current?.();
+        }
+      } else {
+        pendingModelClick = null;
       }
       if (!dragState) return;
       try {
@@ -961,6 +1105,19 @@ export default function SculptureViewer3D({
       controls.update();
       updateThreeWireframeDepthFade(landOverlay, camera.position);
       updateThreeWireframeDepthFade(gizmoOverlay, camera.position);
+      const tiltMats = gizmoTiltBarMatsRef.current;
+      if (tiltMats?.x && tiltMats?.z) {
+        const sel = selectPerpendicularTiltBars(
+          camera.position,
+          gizmoPivotWorldRef.current,
+          gizmoYawRadRef.current
+        );
+        const xPrimary = sel.primaryAxis === 'x';
+        tiltMats.x.opacity = xPrimary ? 0.98 : sel.isXActive ? 0.58 : 0.2;
+        tiltMats.x.emissiveIntensity = xPrimary ? 0.72 : sel.isXActive ? 0.36 : 0.12;
+        tiltMats.z.opacity = !xPrimary ? 0.98 : sel.isZActive ? 0.58 : 0.2;
+        tiltMats.z.emissiveIntensity = !xPrimary ? 0.72 : sel.isZActive ? 0.36 : 0.12;
+      }
       renderer.render(scene, camera);
       syncArtworkCallouts();
     };
@@ -986,6 +1143,7 @@ export default function SculptureViewer3D({
       clearGroup(gizmoOverlay);
       gizmoHitMeshesRef.current = [];
       gizmoFaceMeshesRef.current = [];
+      gizmoTiltBarMatsRef.current = { x: null, z: null };
       hoveredFaceIdRef.current = '';
       activeFaceIdRef.current = '';
       isDraggingGizmoRef.current = false;
@@ -1285,6 +1443,7 @@ export default function SculptureViewer3D({
     clearGroup(gizmoOverlay);
     gizmoHitMeshesRef.current = [];
     gizmoFaceMeshesRef.current = [];
+    gizmoTiltBarMatsRef.current = { x: null, z: null };
     siblingHitMeshesRef.current = [];
     gizmoYawRadRef.current = yawRad;
 
@@ -1319,6 +1478,8 @@ export default function SculptureViewer3D({
       const gizmoRoot = new THREE.Group();
       gizmoRoot.position.set(baseX + dx, dy, baseZ + dz);
       gizmoRoot.rotation.y = yawRad;
+      gizmoPivotWorldRef.current = [baseX + dx, dy, baseZ + dz];
+      gizmoFootSizeRef.current = [footW, footH, footD];
 
       const hw = footW / 2;
       const hd = footD / 2;
@@ -1364,24 +1525,37 @@ export default function SculptureViewer3D({
         hitList.push(hit);
       }
 
-      // (B) 4 Glowing Side Move Bars along the 4 bottom edges (cyan bars like Land Builder sides)
-      const moveMat = new THREE.MeshStandardMaterial({
+      // (B) 4 Horizontal Edge Tilt Bars — bars perpendicular to the user's view highlight & tilt the model up/down from that direction
+      const tiltMatX = new THREE.MeshStandardMaterial({
         color: 0x00f5d4,
         emissive: 0x00c9b1,
-        emissiveIntensity: 0.55,
-        roughness: 0.3,
-        metalness: 0.2
+        emissiveIntensity: 0.65,
+        roughness: 0.28,
+        metalness: 0.2,
+        transparent: true,
+        opacity: 0.95
       });
+      const tiltMatZ = new THREE.MeshStandardMaterial({
+        color: 0x00f5d4,
+        emissive: 0x00c9b1,
+        emissiveIntensity: 0.65,
+        roughness: 0.28,
+        metalness: 0.2,
+        transparent: true,
+        opacity: 0.95
+      });
+      gizmoTiltBarMatsRef.current = { x: tiltMatX, z: tiltMatZ };
+
       const sideEdgeDefs = [
-        { x: 0, z: hd, len: Math.max(0.18, footW * 0.56), rotZ: Math.PI / 2, rotX: 0 },
-        { x: 0, z: -hd, len: Math.max(0.18, footW * 0.56), rotZ: Math.PI / 2, rotX: 0 },
-        { x: hw, z: 0, len: Math.max(0.18, footD * 0.56), rotZ: 0, rotX: Math.PI / 2 },
-        { x: -hw, z: 0, len: Math.max(0.18, footD * 0.56), rotZ: 0, rotX: Math.PI / 2 }
+        { localAxis: 'x', x: 0, z: hd, len: Math.max(0.18, footW * 0.56), rotZ: Math.PI / 2, rotX: 0 },
+        { localAxis: 'x', x: 0, z: -hd, len: Math.max(0.18, footW * 0.56), rotZ: Math.PI / 2, rotX: 0 },
+        { localAxis: 'z', x: hw, z: 0, len: Math.max(0.18, footD * 0.56), rotZ: 0, rotX: Math.PI / 2 },
+        { localAxis: 'z', x: -hw, z: 0, len: Math.max(0.18, footD * 0.56), rotZ: 0, rotX: Math.PI / 2 }
       ];
       for (const edge of sideEdgeDefs) {
         const bar = new THREE.Mesh(
           new THREE.CylinderGeometry(barR, barR, edge.len, 10),
-          moveMat
+          edge.localAxis === 'z' ? tiltMatZ : tiltMatX
         );
         bar.position.set(edge.x, knobR * 0.55, edge.z);
         bar.rotation.set(edge.rotX, 0, edge.rotZ);
@@ -1393,12 +1567,15 @@ export default function SculptureViewer3D({
         );
         hitBar.position.copy(bar.position);
         hitBar.rotation.copy(bar.rotation);
-        hitBar.userData = { gizmoRole: 'move' };
+        hitBar.userData = {
+          gizmoRole: 'tilt',
+          tiltLocalAxis: edge.localAxis
+        };
         gizmoRoot.add(hitBar);
         hitList.push(hitBar);
       }
 
-      // (C) 4 Vertical Corner Rotation Bars (sky-blue vertical bars along corners)
+      // (C) 4 Vertical Corner Rotation Bars (sky-blue vertical bars along corners for Yaw rotation)
       const rotMat = new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
         emissive: 0x0284c7,
@@ -1425,31 +1602,39 @@ export default function SculptureViewer3D({
         hitList.push(hitV);
       }
 
-      // (D) Top Elevation Stem + Glowing Pink/Magenta Height Point
-      const stemLen = Math.max(0.24, Math.min(0.85, maxSpan * 0.24));
-      const heightMat = new THREE.MeshStandardMaterial({
-        color: 0xff3e7f,
-        emissive: 0xd92662,
-        emissiveIntensity: 0.65,
-        roughness: 0.25,
-        metalness: 0.2
+      // (D) 5 Red Face Move Balls (centered directly on top, front, back, right & left faces — NO stem, NO bottom ball)
+      const faceBallMat = new THREE.MeshStandardMaterial({
+        color: 0xff3b5c,
+        emissive: 0xd91c47,
+        emissiveIntensity: 0.68,
+        roughness: 0.22,
+        metalness: 0.18
       });
-      const stem = new THREE.Mesh(
-        new THREE.CylinderGeometry(barR * 0.75, barR * 0.75, stemLen, 10),
-        heightMat
-      );
-      stem.position.set(0, footH + stemLen / 2, 0);
-      gizmoRoot.add(stem);
+      const faceBallCenters = {
+        top: [0, footH, 0],
+        front: [0, footH / 2, hd],
+        back: [0, footH / 2, -hd],
+        right: [hw, footH / 2, 0],
+        left: [-hw, footH / 2, 0]
+      };
+      for (const face of GIZMO_FACE_BALL_FACES) {
+        const center = faceBallCenters[face.id];
+        if (!center) continue;
+        const faceBall = new THREE.Mesh(new THREE.SphereGeometry(knobR * 1.05, 16, 14), faceBallMat);
+        faceBall.position.set(center[0], center[1], center[2]);
+        faceBall.userData = { gizmoRole: 'face-ball-visual', gizmoFaceId: face.id };
+        gizmoRoot.add(faceBall);
 
-      const topBall = new THREE.Mesh(new THREE.SphereGeometry(knobR * 1.15, 16, 14), heightMat);
-      topBall.position.set(0, footH + stemLen + knobR * 0.4, 0);
-      gizmoRoot.add(topBall);
-
-      const hitTop = new THREE.Mesh(new THREE.SphereGeometry(hitPad * 1.15, 10, 8), invisibleHitMat);
-      hitTop.position.copy(topBall.position);
-      hitTop.userData = { gizmoRole: 'height' };
-      gizmoRoot.add(hitTop);
-      hitList.push(hitTop);
+        const hitBall = new THREE.Mesh(new THREE.SphereGeometry(hitPad * 1.05, 10, 8), invisibleHitMat);
+        hitBall.position.copy(faceBall.position);
+        hitBall.userData = {
+          gizmoRole: 'face',
+          gizmoFace: face,
+          gizmoFaceBall: true
+        };
+        gizmoRoot.add(hitBall);
+        hitList.push(hitBall);
+      }
 
       // (E) Vertical Height Measurement Ruler alongside the rotated artwork (0 -> rotated top)
       const rulerOffset = Math.max(0.14, knobR * 1.4);
@@ -2119,6 +2304,8 @@ export default function SculptureViewer3D({
       }
       data-land-bounds-preview={showLandBounds ? 'on' : 'off'}
       data-edit-gizmo={showEditGizmo ? 'on' : 'off'}
+      data-face-balls={showEditGizmo ? String(GIZMO_FACE_BALL_FACES.length) : '0'}
+      data-red-stem="removed"
       data-model-status={modelStatus}
       data-model-format={scFormat || 'voxel'}
       data-unit-system={unitSystem}
@@ -2139,7 +2326,17 @@ export default function SculptureViewer3D({
         }`
       }}
     >
-      <div ref={hostRef} style={{ width: '100%', height: '100%' }} />
+      <div
+        ref={hostRef}
+        data-testid="sculpture-viewer-canvas-host"
+        style={{ width: '100%', height: '100%' }}
+        onClick={() => {
+          // In non-WebGL / headless environments where Three.js canvas isn't mounted, clicking the model area opens Modify
+          if (!hasWebglRendererRef.current && onModelClickRef.current) {
+            onModelClickRef.current();
+          }
+        }}
+      />
 
       {/* Artwork Leader-Line & Label Callouts Pointing Directly to the Art on the Land */}
       {effectiveShowCallouts && initialCallouts.length > 0 && (
@@ -2422,7 +2619,7 @@ export default function SculptureViewer3D({
             ? hoveredSibling.canEdit && onSelectSibling
               ? `👻 Click to save & edit "${hoveredSibling.title}"`
               : `👻 "${hoveredSibling.title}" (view-only ghost)`
-            : '◻ Faces: Drag · ● Corners: Scale · ▬ Sides: Move · ┃ Bars: Rotate · ▲ Top: Height'}
+            : '🔴 Face Balls: Move · ▬ Front/Back Bars: Tilt Up/Down · ● Corners: Scale · ┃ Corner Bars: Rotate'}
         </div>
       )}
     </div>
