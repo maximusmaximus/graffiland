@@ -609,7 +609,7 @@ export default function LandIsometricPreview({
       if (geom) {
         const isFrozenNow = isFrozenRef.current;
         const theme = resolveLandColorTheme({ ...parcelRef.current, frozen: isFrozenNow });
-        const shortName = displayNameRef.current || 'Virtual Land';
+        const shortName = displayNameRef.current || 'Land';
         const trimmed = shortName.length > 30 ? `${shortName.slice(0, 29).trimEnd()}…` : shortName;
         const outerColor = theme.outerColor;
         const innerColor = theme.innerColor;

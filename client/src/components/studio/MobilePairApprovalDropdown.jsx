@@ -404,7 +404,7 @@ export default function MobilePairApprovalDropdown({
                       <span>
                         {resolveLandDisplayName(
                           { customName: item.parcelName || item.landDisplayName || '' },
-                          { defaultName: 'Virtual Land' }
+                          { defaultName: 'Land' }
                         )}
                       </span>
                     </div>
@@ -798,7 +798,7 @@ export default function MobilePairApprovalDropdown({
                       <span>
                         {resolveLandDisplayName(
                           { customName: item.parcelName || item.landDisplayName || '' },
-                          { defaultName: 'Virtual Land' }
+                          { defaultName: 'Land' }
                         )}
                       </span>
                       {item.signedBy && (

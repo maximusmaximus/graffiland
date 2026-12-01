@@ -57,7 +57,7 @@ function normalizeDeg(value) {
 }
 
 function formatLocationCopyLine(parcel, origin, pathname) {
-  const title = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+  const title = resolveLandDisplayName(parcel, { defaultName: 'Land' });
   const vol = parcel.volume || parcel;
   const lat = Number(vol?.centerLat ?? parcel.centerLat ?? parcel.lat);
   const lng = Number(vol?.centerLng ?? parcel.centerLng ?? parcel.lng);
@@ -387,7 +387,7 @@ export function DesktopLandBuilderPanel({
         depthMeters: Number(vol?.depthMeters || limits.defaultDepthMeters),
         heightMeters: Number(vol?.heightMeters || limits.defaultHeightMeters),
         rotationDeg: Number(vol?.rotationDeg || 0),
-        customName: resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' }),
+        customName: resolveLandDisplayName(parcel, { defaultName: 'Land' }),
         shareUrl: buildParcelShareUrl({
           origin,
           pathname,
@@ -432,7 +432,7 @@ export function DesktopLandBuilderPanel({
       compact: true
     });
     const ok = await copyTextSafe(shareUrl);
-    const label = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+    const label = resolveLandDisplayName(parcel, { defaultName: 'Land' });
     flashCopy(ok ? `Copied link for "${label}"` : shareUrl);
   };
 
@@ -440,7 +440,7 @@ export function DesktopLandBuilderPanel({
     if (!parcel?.parcelId) return;
     const text = formatLocationCopyLine(parcel, origin, pathname);
     const ok = await copyTextSafe(text);
-    const label = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+    const label = resolveLandDisplayName(parcel, { defaultName: 'Land' });
     flashCopy(ok ? `Copied location for "${label}"` : text);
   };
 
@@ -653,7 +653,7 @@ export function DesktopLandBuilderPanel({
                     className="btn btn-xs btn-outline"
                     onClick={() => onSelectDraft?.(`owned:${p.parcelId}`)}
                   >
-                    🏗️ {resolveLandDisplayName(p, { defaultName: 'Virtual Land' })}
+                    🏗️ {resolveLandDisplayName(p, { defaultName: 'Land' })}
                   </button>
                 ))}
               </div>
@@ -830,10 +830,10 @@ export function DesktopLandBuilderPanel({
                   data-testid="land-editor-header-copy-link-btn"
                   onClick={() => handleCopyMintedParcelLink(activeOwned)}
                   aria-label={`Copy share link for ${resolveLandDisplayName(activeOwned, {
-                    defaultName: 'Virtual Land'
+                    defaultName: 'Land'
                   })}`}
                   title={`Copy share link for ${resolveLandDisplayName(activeOwned, {
-                    defaultName: 'Virtual Land'
+                    defaultName: 'Land'
                   })}`}
                 >
                   <CopyLinkIcon size={17} />
@@ -1281,7 +1281,7 @@ export function DesktopLandBuilderPanel({
               const ownedKey = `owned:${parcel.parcelId}`;
               const isSelected = selectedDraftId === ownedKey;
               const isFrozen = Boolean(parcel.frozen || parcel.settings?.frozen);
-              const displayTitle = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+              const displayTitle = resolveLandDisplayName(parcel, { defaultName: 'Land' });
               return (
                 <div
                   key={parcel.parcelId}

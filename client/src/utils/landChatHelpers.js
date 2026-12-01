@@ -9,7 +9,7 @@ import {
 } from '../../../shared/chatPolicy.mjs';
 import { AR_MAX_VISIBLE_DISTANCE_METERS } from '../../../shared/constants.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
-import { formatDistanceMeters } from './landMapHelpers.js';
+import { buildGoogleMapsLandUrl, formatDistanceMeters, resolveLandCoords } from './landMapHelpers.js';
 
 export {
   DEFAULT_LAND_CHAT_ACCESS_MODE,
@@ -72,7 +72,7 @@ export function evaluateArLandActionProximity(land) {
 }
 
 /**
- * Resolves the single canonical chat target for a Virtual Land so all visitors and
+ * Resolves the single canonical chat target for a Land so all visitors and
  * artworks on that land share one chat room (preferring an initialized board, else
  * the earliest sculpture on the land, else the parcel itself for an empty land).
  */
@@ -125,7 +125,7 @@ export function resolveLandChatTarget(land, displayName = '') {
 }
 
 /**
- * Aggregates whether a Virtual Land currently has a live/initialized Land Chat board,
+ * Aggregates whether a Land currently has a live/initialized Land Chat board,
  * encrypted messages, or pinned IPFS notes.
  */
 export function getLandChatLiveSummary(land) {
@@ -196,6 +196,13 @@ export function evaluateLandChatAvailability({
     land?.chatAllowAgents ?? land?.settings?.chatAllowAgents
   );
   const uid = String(userId || user?.id || '').trim();
+  const coords = land ? resolveLandCoords(land) : null;
+  const directionsUrl =
+    String(land?.googleMapsUrl || '').trim() ||
+    (coords ? buildGoogleMapsLandUrl(coords.lat, coords.lng) : '');
+  const isLandHolder = Boolean(
+    uid && (land?.isOwned || land?.ownerSub === uid || land?.stewardSub === uid)
+  );
 
   if (chatAccessMode === 'off') {
     return {
@@ -203,8 +210,11 @@ export function evaluateLandChatAvailability({
       code: 'chat_disabled',
       chatAccessMode: 'off',
       chatAllowAgents,
-      title: 'Land Chat is turned off',
-      reason: `The land holder has turned off Land Chat on ${label}.`
+      title: 'Land Chat Is Turned Off',
+      reason: `The land holder has turned off Land Chat on ${label}.`,
+      resolution: isLandHolder
+        ? { actionType: 'manage_land', label: '⚙️ Manage Chat Settings', href: '' }
+        : { actionType: 'view_land', label: '🗺️ View Land', href: '' }
     };
   }
 
@@ -214,8 +224,13 @@ export function evaluateLandChatAvailability({
       code: 'desktop_only',
       chatAccessMode,
       chatAllowAgents,
-      title: 'Why Land Chat is locked',
-      reason: `Land Chat is mobile in-person only — visit ${label} on your phone within ${withinLabel} with live AR camera to join encrypted chat.`
+      title: 'Open on Phone to Chat',
+      reason: `Land Chat is mobile in-person only — visit ${label} on your phone within ${withinLabel} with live AR camera to join.`,
+      resolution: {
+        actionType: 'open_mobile_qr',
+        label: '📱 Scan on Phone',
+        href: directionsUrl
+      }
     };
   }
 
@@ -225,8 +240,13 @@ export function evaluateLandChatAvailability({
       code: 'no_gps',
       chatAccessMode,
       chatAllowAgents,
-      title: 'Why Land Chat is locked',
-      reason: `Enable GPS location and stand within ${withinLabel} of ${label} to verify your presence and unlock encrypted Land Chat.`
+      title: 'Enable Location to Chat',
+      reason: `Enable GPS location and stand within ${withinLabel} of ${label} to unlock Land Chat.`,
+      resolution: {
+        actionType: 'enable_gps',
+        label: '📍 Enable Location',
+        href: ''
+      }
     };
   }
 
@@ -238,8 +258,11 @@ export function evaluateLandChatAvailability({
         code: 'out_of_range',
         chatAccessMode,
         chatAllowAgents,
-        title: 'Why Land Chat is locked',
-        reason: `You're ${distLabel} away — walk within ${withinLabel} of ${label} in person with live AR camera to unlock encrypted Land Chat.`
+        title: 'Move Closer to Chat',
+        reason: `You're ${distLabel} away — walk within ${withinLabel} of ${label} in person with your AR camera to unlock Land Chat.`,
+        resolution: directionsUrl
+          ? { actionType: 'get_directions', label: '🧭 Get Directions', href: directionsUrl }
+          : { actionType: 'open_map', label: '🗺️ View on Map', href: '' }
       };
     }
     return {
@@ -247,8 +270,13 @@ export function evaluateLandChatAvailability({
       code: 'no_gps',
       chatAccessMode,
       chatAllowAgents,
-      title: 'Why Land Chat is locked',
-      reason: `Enable GPS location and visit ${label} in person (within ${withinLabel}) to unlock encrypted Land Chat.`
+      title: 'Enable Location to Chat',
+      reason: `Enable GPS location and visit ${label} in person (within ${withinLabel}) to unlock Land Chat.`,
+      resolution: {
+        actionType: 'enable_gps',
+        label: '📍 Enable Location',
+        href: ''
+      }
     };
   }
 
@@ -258,8 +286,13 @@ export function evaluateLandChatAvailability({
       code: 'no_camera',
       chatAccessMode,
       chatAllowAgents,
-      title: 'Why Land Chat is locked',
-      reason: `Enable your live mobile AR camera at ${label} to verify Proof of Sight and unlock encrypted Land Chat.`
+      title: 'Turn On AR Camera to Chat',
+      reason: `Turn on your live mobile AR camera at ${label} to confirm you're here and unlock Land Chat.`,
+      resolution: {
+        actionType: 'enable_camera',
+        label: '📷 Enable AR Camera',
+        href: ''
+      }
     };
   }
 
@@ -269,16 +302,18 @@ export function evaluateLandChatAvailability({
       code: 'signed_out',
       chatAccessMode,
       chatAllowAgents,
-      title: 'Why Land Chat is locked',
-      reason: `Sign in with Google while on site at ${label} to unlock your encrypted chat key and join Land Chat.`
+      title: 'Sign In to Chat',
+      reason: `Sign in with Google while on site at ${label} to unlock your encrypted chat key and join Land Chat.`,
+      resolution: {
+        actionType: 'sign_in',
+        label: '🔑 Sign In with Google',
+        href: ''
+      }
     };
   }
 
   // Enforce per-land access mode when viewer identity is known
   if (uid) {
-    const isLandHolder = Boolean(
-      land?.isOwned || land?.ownerSub === uid || land?.stewardSub === uid
-    );
     const isWhitelisted = Boolean(
       Array.isArray(land?.chatWhitelistSubs) && land.chatWhitelistSubs.includes(uid)
     );
@@ -294,7 +329,12 @@ export function evaluateLandChatAvailability({
         chatAccessMode: 'whitelist',
         chatAllowAgents,
         title: 'Whitelist-Only Land Chat',
-        reason: `Land Chat on ${label} is whitelist-only — ask the land holder to add you to the chat whitelist.`
+        reason: `Land Chat on ${label} is whitelist-only — ask the land holder to add you to the chat whitelist.`,
+        resolution: {
+          actionType: 'view_land',
+          label: '🗺️ View Land Details',
+          href: ''
+        }
       };
     }
 
@@ -311,7 +351,12 @@ export function evaluateLandChatAvailability({
         chatAccessMode: 'contributors',
         chatAllowAgents,
         title: 'Contributors-Only Land Chat',
-        reason: `Land Chat on ${label} is restricted to the land holder and contributors — add artwork to this land (or ask the land holder to whitelist you) to unlock chat.`
+        reason: `Land Chat on ${label} is restricted to the land holder and contributors — add artwork here (or ask the holder to whitelist you) to unlock chat.`,
+        resolution: {
+          actionType: 'add_art',
+          label: '🎨 Add Art to Unlock',
+          href: ''
+        }
       };
     }
   }
@@ -322,7 +367,44 @@ export function evaluateLandChatAvailability({
     chatAccessMode,
     chatAllowAgents,
     title: '',
-    reason: ''
+    reason: '',
+    resolution: null
+  };
+}
+
+/**
+ * Builds consistent toast/banner options (clear title, concise message, and one-tap
+ * next-action button/link) for any locked Land Chat availability result.
+ */
+export function buildLandChatLockNoticeOptions(
+  avail,
+  { land = null, onResolve = null, directionsUrl = '' } = {}
+) {
+  const res = avail?.resolution || null;
+  const resolvedHref = String(res?.href || directionsUrl || land?.googleMapsUrl || '').trim();
+  const actionLabel = String(res?.label || '').trim();
+  const actionType = String(res?.actionType || '').trim();
+
+  const useDirectHref = actionType === 'get_directions' && Boolean(resolvedHref) && !onResolve;
+  return {
+    tone: 'warning',
+    title: avail?.title || 'Why Land Chat is locked',
+    code: avail?.code || '',
+    actionType,
+    durationMs: 7000,
+    parcelId: land?.parcelId || '',
+    directionsUrl: resolvedHref,
+    ...(actionLabel && typeof onResolve === 'function'
+      ? {
+          actionLabel,
+          onAction: () => onResolve(avail, { land, resolution: res })
+        }
+      : actionLabel && useDirectHref
+      ? {
+          actionLabel,
+          actionHref: resolvedHref
+        }
+      : {})
   };
 }
 

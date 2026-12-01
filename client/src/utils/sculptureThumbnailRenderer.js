@@ -92,7 +92,15 @@ function shadeHexColor(hexStr, factor = 1) {
  */
 export function projectVoxelsToIsoCubes(
   voxels,
-  { width = 160, height = 120, maxCubes = 160, yawDeg = 0, pitchDeg = 0 } = {}
+  {
+    width = 160,
+    height = 120,
+    maxCubes = 160,
+    yawDeg = 0,
+    pitchDeg = 0,
+    marginFraction = 0.14,
+    spinSafe = false
+  } = {}
 ) {
   if (!Array.isArray(voxels) || voxels.length === 0) return [];
   const step = voxels.length > maxCubes ? Math.ceil(voxels.length / maxCubes) : 1;
@@ -172,23 +180,43 @@ export function projectVoxelsToIsoCubes(
   // Project bounds first to scale cleanly inside viewport with padding
   const COS30 = 0.866;
   const SIN30 = 0.5;
+  const safeMargin = Math.max(0.05, Math.min(0.35, Number(marginFraction) || 0.14));
   let pMinX = Infinity;
   let pMaxX = -Infinity;
   let pMinY = Infinity;
   let pMaxY = -Infinity;
-  for (const v of normalized) {
-    const px = (v.gx - v.gz) * COS30;
-    const py = (v.gx + v.gz) * SIN30 - v.gy;
-    if (px - COS30 < pMinX) pMinX = px - COS30;
-    if (px + COS30 > pMaxX) pMaxX = px + COS30;
-    if (py - 1.15 < pMinY) pMinY = py - 1.15;
-    if (py + 1.15 > pMaxY) pMaxY = py + 1.15;
+  if (spinSafe) {
+    // Use 360° Y-axis rotational envelope so scale stays rock-steady while spinning and
+    // keeps >= marginFraction clear on all 4 sides at every degree of rotation.
+    const SQRT2 = Math.SQRT2;
+    for (const v of sampled) {
+      const ux = (v.x - cx) / gridStep;
+      const uy = (v.y - cy) / gridStep;
+      const uz = (v.z - cz) / gridStep;
+      const rXZ = Math.hypot(ux, uz);
+      const maxAbsPx = SQRT2 * rXZ * COS30 + COS30;
+      const minPy = -uy - SQRT2 * rXZ * SIN30 - 1.15;
+      const maxPy = -uy + SQRT2 * rXZ * SIN30 + 1.15;
+      if (-maxAbsPx < pMinX) pMinX = -maxAbsPx;
+      if (maxAbsPx > pMaxX) pMaxX = maxAbsPx;
+      if (minPy < pMinY) pMinY = minPy;
+      if (maxPy > pMaxY) pMaxY = maxPy;
+    }
+  } else {
+    for (const v of normalized) {
+      const px = (v.gx - v.gz) * COS30;
+      const py = (v.gx + v.gz) * SIN30 - v.gy;
+      if (px - COS30 < pMinX) pMinX = px - COS30;
+      if (px + COS30 > pMaxX) pMaxX = px + COS30;
+      if (py - 1.15 < pMinY) pMinY = py - 1.15;
+      if (py + 1.15 > pMaxY) pMaxY = py + 1.15;
+    }
   }
 
   const spanX = Math.max(1.8, pMaxX - pMinX);
   const spanY = Math.max(1.8, pMaxY - pMinY);
-  const padX = width * 0.14;
-  const padY = height * 0.14;
+  const padX = width * safeMargin;
+  const padY = height * safeMargin;
   const unitPx = Math.min((width - padX * 2) / spanX, (height - padY * 2) / spanY, 26);
   const offsetX = width / 2 - ((pMinX + pMaxX) / 2) * unitPx;
   const offsetY = height / 2 - ((pMinY + pMaxY) / 2) * unitPx;

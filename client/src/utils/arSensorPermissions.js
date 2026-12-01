@@ -27,7 +27,7 @@ export const AR_WALKTHROUGH_SENSORS = [
     id: 'compass',
     emoji: '🧲',
     label: 'Compass Heading',
-    reason: 'Aligns virtual lands and shared art to true real-world direction.'
+    reason: 'Aligns lands and shared art to true real-world direction.'
   },
   {
     id: 'location',

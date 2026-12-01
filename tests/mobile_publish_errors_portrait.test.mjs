@@ -248,6 +248,7 @@ describe('Publish Sign-In Popup, Retry GPS HUD & Portrait Overlay (React + jsdom
       format: 'esm',
       platform: 'node',
       packages: 'external',
+      loader: { '.svg': 'dataurl' },
       define: { 'import.meta.env': '{}' },
       plugins: [
         {

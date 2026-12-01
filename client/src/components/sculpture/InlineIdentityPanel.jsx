@@ -21,7 +21,7 @@ export default function InlineIdentityPanel({
   modelBusy = false,
   hasLand = false,
   landName = '',
-  landDisplayName = 'Virtual Land',
+  landDisplayName = 'Land',
   landDesc = '',
   savedLandName = '',
   savedLandDesc = '',
@@ -206,7 +206,7 @@ export default function InlineIdentityPanel({
       {hasLand && (
         <>
           <div className="sculpture-identity-row" data-testid="inline-land-identity-row">
-            <span className="sculpture-identity-tag is-land" title="Virtual Land">
+            <span className="sculpture-identity-tag is-land" title="Land">
               <XeroIcon emoji="📍" size={14} />
               <span>Land</span>
             </span>

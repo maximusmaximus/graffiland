@@ -10,6 +10,7 @@ import {
   ORB_DEFAULT_MAX_REPROJ_ERR_PX,
   unwrapOrbPackCacheEntry
 } from '../utils/orbMatcher.js';
+import { buildGoogleMapsLandUrl } from '../utils/landMapHelpers.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
   decryptPinnedIpfsBatch,
@@ -333,9 +334,9 @@ export function useChat({
   const openCameraSelectedChat = useCallback(
     (sc, rayHitDistanceM = null, pinPreviewData = null) => {
       if (!sc) return false;
-      const notifyBlocked = (msg) => {
+      const notifyBlocked = (msg, opts = {}) => {
         showTemporaryHint?.(msg);
-        notifySettingsSaved(msg, { tone: 'warning', durationMs: 4200 });
+        notifySettingsSaved(msg, { tone: 'warning', durationMs: 6800, ...opts });
         return false;
       };
       const loc = locationRef.current;
@@ -349,13 +350,30 @@ export function useChat({
 
       if (!isCameraLive) {
         ensureCameraLive?.({ reason: 'open_land_chat', allowRestart: true });
-        return notifyBlocked('Live mobile camera stream must be active to enter land chat.');
+        return notifyBlocked(
+          'Turn on your live mobile AR camera to confirm you are on site and unlock Land Chat.',
+          {
+            title: 'Turn On AR Camera to Chat',
+            code: 'no_camera',
+            actionType: 'enable_camera',
+            actionLabel: '📷 Enable AR Camera',
+            onAction: () => {
+              ensureCameraLive?.({ reason: 'open_land_chat_retry', allowRestart: true });
+            }
+          }
+        );
       }
       if (hasLiveVideoTrack && videoEl?.paused) {
         resumeVideoElementPlayback(videoEl, liveStream).catch(() => {});
       }
       if (!loc) {
-        return notifyBlocked('Waiting for GPS fix before unlocking land chat.');
+        return notifyBlocked(
+          'Enable GPS location so we can confirm you are at this Land before unlocking chat.',
+          {
+            title: 'Enable Location to Chat',
+            code: 'no_gps'
+          }
+        );
       }
       const targetLat = Number(sc.lat ?? sc.centerLat);
       const targetLng = Number(sc.lng ?? sc.centerLng);
@@ -373,8 +391,17 @@ export function useChat({
             ? Math.min(centerDistM, Math.max(0, Number(rayHitDistanceM)))
             : centerDistM;
         if (effectiveDistM > CHAT_SIGHT_MAX_DISTANCE_M) {
+          const mapsUrl = buildGoogleMapsLandUrl(targetLat, targetLng);
           return notifyBlocked(
-            `"${landLabel}" is ${Math.round(effectiveDistM)}m away — walk within ${CHAT_SIGHT_MAX_DISTANCE_M}m in person to unlock Land Chat.`
+            `You're ${Math.round(effectiveDistM)}m from "${landLabel}" — walk within ${CHAT_SIGHT_MAX_DISTANCE_M}m in person to unlock Land Chat.`,
+            {
+              title: 'Move Closer to Chat',
+              code: 'out_of_range',
+              actionType: 'get_directions',
+              actionLabel: '🧭 Get Directions',
+              actionHref: mapsUrl,
+              directionsUrl: mapsUrl
+            }
           );
         }
       }

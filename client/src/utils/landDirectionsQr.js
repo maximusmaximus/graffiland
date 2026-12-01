@@ -14,7 +14,7 @@ import { resolveParcelVolume } from './landPreviewHelpers.js';
 export { AR_MAX_VISIBLE_DISTANCE_FEET, AR_MAX_VISIBLE_DISTANCE_METERS };
 
 /**
- * Builds the scannable QR code URL for opening a Virtual Land directly in
+ * Builds the scannable QR code URL for opening a Land directly in
  * mobile directions mode (`?parcel=...&slug=...&directions=1`).
  * When scanned on a phone:
  *  - Within viewing distance (< 300 ft / 91.44 m): launches mobile AR on-screen arrows directly to the land.

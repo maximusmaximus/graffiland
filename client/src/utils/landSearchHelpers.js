@@ -40,7 +40,7 @@ function cleanPublicHandle(raw = '') {
 }
 
 /**
- * Matches Virtual Lands locally on the client for instant zero-latency search results
+ * Matches Lands locally on the client for instant zero-latency search results
  * (land custom name, display name, parcel ID, description, public @owner handle, or artworks on that land).
  */
 export function matchVirtualLandsLocally(
@@ -156,7 +156,7 @@ export function matchVirtualLandsLocally(
         : '';
     const subParts = [
       ownerHandle,
-      sculptureCount > 0 ? `${sculptureCount} ${sculptureCount === 1 ? 'art' : 'arts'}` : 'Virtual Land',
+      sculptureCount > 0 ? `${sculptureCount} ${sculptureCount === 1 ? 'art' : 'arts'}` : 'Land',
       matchedArt
         ? `Has "${matchedArt.slice(0, 32)}"`
         : description
@@ -187,8 +187,8 @@ export function matchVirtualLandsLocally(
 }
 
 /**
- * Merges instant local Virtual Land results with remote backend (Google Maps + DB land) results,
- * deduplicating Virtual Lands by `parcelId` while keeping top Virtual Land matches cleanly prioritized.
+ * Merges instant local Land results with remote backend (Google Maps + DB land) results,
+ * deduplicating Lands by `parcelId` while keeping top Land matches cleanly prioritized.
  */
 export function mergeLandAndLocationResults(localLands = [], remoteResults = [], maxTotal = 8) {
   const seenLandIds = new Set();
@@ -214,7 +214,7 @@ export function mergeLandAndLocationResults(localLands = [], remoteResults = [],
 }
 
 /**
- * Predicate for filtering a Virtual Land card in Desktop sidebar / Mobile list views.
+ * Predicate for filtering a Land card in Desktop sidebar / Mobile list views.
  */
 export function matchesLandFilterQuery(land, rawQuery, liveName = '') {
   const q = String(rawQuery || '').trim().toLowerCase();

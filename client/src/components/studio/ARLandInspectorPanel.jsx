@@ -9,7 +9,9 @@ import {
 } from '../../../../shared/landVolume.mjs';
 import { api } from '../../utils/api.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
+import { dispatchErrorResolveAction } from '../../utils/errorResolution.js';
 import {
+  buildLandChatLockNoticeOptions,
   evaluateArLandActionProximity,
   evaluateLandChatAvailability,
   getLandChatLiveSummary,
@@ -172,6 +174,23 @@ export default function ARLandInspectorPanel({
     });
   };
 
+  const resolveInspectorChatLock = () => {
+    const res = chatAvailability.resolution || null;
+    if (res?.actionType === 'get_directions' && (res.href || land.googleMapsUrl)) {
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(res.href || land.googleMapsUrl, '_blank', 'noopener,noreferrer');
+      }
+      return;
+    }
+    dispatchErrorResolveAction({
+      actionType: res?.actionType || 'enable_camera',
+      parcelId: land?.parcelId || '',
+      land,
+      href: res?.href || land?.googleMapsUrl || '',
+      code: chatAvailability.code || ''
+    });
+  };
+
   const handleOpenLandChat = () => {
     if (!canChatAtLand) {
       notifyVisitRequired('join Land Chat', CHAT_SIGHT_MAX_DISTANCE_M);
@@ -185,7 +204,13 @@ export default function ARLandInspectorPanel({
       visitLockTimerRef.current = setTimeout(() => {
         setVisitLockPulse(false);
       }, 4500);
-      notifySettingsSaved(msg, { tone: 'warning', durationMs: 4800 });
+      notifySettingsSaved(
+        msg,
+        buildLandChatLockNoticeOptions(chatAvailability, {
+          land,
+          onResolve: resolveInspectorChatLock
+        })
+      );
       return;
     }
     if (!canonicalChatTarget) return;
@@ -742,7 +767,22 @@ export default function ARLandInspectorPanel({
                       mode="popover"
                       align="right"
                     >
-                      {chatAvailability.reason}
+                      <div className="chat-lock-infotip-body">
+                        <span>{chatAvailability.reason}</span>
+                        {chatAvailability.resolution?.label && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary chat-lock-resolve-btn"
+                            data-testid="ar-land-chat-resolve-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              resolveInspectorChatLock();
+                            }}
+                          >
+                            {chatAvailability.resolution.label}
+                          </button>
+                        )}
+                      </div>
                     </InfoTip>
                   </span>
                 </div>

@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { computeVisualViewportLayout } from '../utils/visualViewportMetrics.js';
+import {
+  acquireVirtualKeyboardOverlay,
+  isVirtualKeyboardSupported,
+  readVirtualKeyboardInsetHeight
+} from '../utils/virtualKeyboardOverlay.js';
 
 function isTextInputElement(el) {
   if (!el || typeof el.tagName !== 'string') return false;
@@ -16,12 +21,18 @@ function isTextInputElement(el) {
 
 /**
  * Tracks the live visual viewport (height, top offset, virtual keyboard open state)
- * so full-screen mobile overlays (like Land Chat) shrink and pin seamlessly above
- * iOS Safari & Android Chrome/Samsung virtual keyboards.
+ * so full-screen mobile overlays (Publish Art, Land Chat) sit flush against iOS Safari
+ * & Android Chrome/Samsung virtual keyboards with zero bottom gap — including inside
+ * Android Chrome WebXR `immersive-ar` (`dom-overlay`) via `navigator.virtualKeyboard.overlaysContent`.
  */
-export function useVisualViewportLayout(active = true) {
+export function useVisualViewportLayout(
+  active = true,
+  { preferVirtualKeyboardOverlay = false } = {}
+) {
   const baselineRef = useRef({ width: 0, height: 0 });
   const inputFocusedRef = useRef(false);
+  const vkOverlayActiveRef = useRef(false);
+  const vkInsetHeightRef = useRef(0);
 
   const [metrics, setMetrics] = useState(() => {
     if (typeof window === 'undefined') {
@@ -32,12 +43,27 @@ export function useVisualViewportLayout(active = true) {
         height: 0,
         keyboardInset: 0,
         keyboardOpen: false,
-        compact: false
+        compact: false,
+        vkOverlaysContent: false,
+        vkInsetHeight: 0,
+        viewportShrunk: false,
+        inputFocused: false
       };
     }
     const init = computeVisualViewportLayout(window);
     baselineRef.current = { width: init.width, height: Math.max(init.height, window.innerHeight || 0) };
-    return init;
+    const vkSupported = Boolean(preferVirtualKeyboardOverlay && isVirtualKeyboardSupported());
+    const initVkH = vkSupported ? readVirtualKeyboardInsetHeight() : 0;
+    return {
+      ...init,
+      keyboardInset: Math.max(init.keyboardInset, initVkH),
+      keyboardOpen: Boolean(init.keyboardOpen || initVkH >= 80),
+      compact: Boolean(init.compact || initVkH >= 80),
+      vkOverlaysContent: vkSupported,
+      vkInsetHeight: initVkH,
+      viewportShrunk: init.keyboardInset >= 110,
+      inputFocused: false
+    };
   });
 
   useEffect(() => {
@@ -66,10 +92,32 @@ export function useVisualViewportLayout(active = true) {
         baselineRef.current.height = curH;
       }
 
-      const next = computeVisualViewportLayout(window, {
+      const base = computeVisualViewportLayout(window, {
         baselineHeight: baselineRef.current.height,
         inputFocused: inputFocusedRef.current
       });
+
+      const vkActive = Boolean(vkOverlayActiveRef.current);
+      const liveVkH = vkActive
+        ? Math.max(0, vkInsetHeightRef.current, readVirtualKeyboardInsetHeight())
+        : 0;
+      const vkInsetHeight = vkActive ? liveVkH : 0;
+      const viewportShrunk = base.keyboardInset >= 110;
+      const keyboardInset = Math.max(base.keyboardInset, vkInsetHeight);
+      const keyboardOpen = Boolean(base.keyboardOpen || vkInsetHeight >= 80);
+      const compact = Boolean(base.compact || keyboardOpen);
+      const inputFocused = Boolean(inputFocusedRef.current);
+
+      const next = {
+        ...base,
+        keyboardInset,
+        keyboardOpen,
+        compact,
+        vkOverlaysContent: vkActive,
+        vkInsetHeight,
+        viewportShrunk,
+        inputFocused
+      };
 
       setMetrics((prev) => {
         if (
@@ -79,13 +127,32 @@ export function useVisualViewportLayout(active = true) {
           prev.height === next.height &&
           prev.keyboardInset === next.keyboardInset &&
           prev.keyboardOpen === next.keyboardOpen &&
-          prev.compact === next.compact
+          prev.compact === next.compact &&
+          prev.vkOverlaysContent === next.vkOverlaysContent &&
+          prev.vkInsetHeight === next.vkInsetHeight &&
+          prev.viewportShrunk === next.viewportShrunk &&
+          prev.inputFocused === next.inputFocused
         ) {
           return prev;
         }
         return next;
       });
     };
+
+    let vkLease = null;
+    if (preferVirtualKeyboardOverlay) {
+      vkLease = acquireVirtualKeyboardOverlay({
+        onGeometryChange: (heightPx) => {
+          vkInsetHeightRef.current = heightPx;
+          measure();
+        }
+      });
+      vkOverlayActiveRef.current = Boolean(vkLease.active);
+      vkInsetHeightRef.current = vkLease.insetHeight;
+    } else {
+      vkOverlayActiveRef.current = false;
+      vkInsetHeightRef.current = 0;
+    }
 
     const onFocusIn = (e) => {
       if (isTextInputElement(e?.target)) {
@@ -100,6 +167,9 @@ export function useVisualViewportLayout(active = true) {
     const onFocusOut = () => {
       queueTimeout(() => {
         inputFocusedRef.current = isTextInputElement(document.activeElement);
+        if (!inputFocusedRef.current && vkOverlayActiveRef.current) {
+          vkInsetHeightRef.current = readVirtualKeyboardInsetHeight();
+        }
         measure();
       }, 60);
     };
@@ -125,6 +195,9 @@ export function useVisualViewportLayout(active = true) {
     return () => {
       for (const id of timers) clearTimeout(id);
       timers.clear();
+      vkLease?.release?.();
+      vkOverlayActiveRef.current = false;
+      vkInsetHeightRef.current = 0;
       vv?.removeEventListener?.('resize', measure);
       vv?.removeEventListener?.('scroll', measure);
       window.removeEventListener('resize', measure);
@@ -134,7 +207,7 @@ export function useVisualViewportLayout(active = true) {
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
     };
-  }, [active]);
+  }, [active, preferVirtualKeyboardOverlay]);
 
   return metrics;
 }

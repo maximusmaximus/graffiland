@@ -31,7 +31,7 @@ export default function TitleLandModal({
 
   if (!parcel) return null;
 
-  const currentLandName = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+  const currentLandName = resolveLandDisplayName(parcel, { defaultName: 'Land' });
   const previewSlug = slugifyLandTitle(title) || slugifyLandTitle(currentLandName) || 'land';
 
   async function handleSubmit(e, shouldMint = false) {

@@ -1,6 +1,8 @@
+import { dispatchErrorResolveAction, resolveErrorNextAction } from './errorResolution.js';
+
 const SETTINGS_SAVED_EVENT = 'graffiland:settings-saved';
 
-/** @type {Set<(detail: { id: number, message: string, tone: string, durationMs: number, actionLabel?: string, onAction?: (() => void) | null }) => void>} */
+/** @type {Set<(detail: any) => void>} */
 const fallbackListeners = new Set();
 
 function nextToastId() {
@@ -13,26 +15,106 @@ function nextToastId() {
 }
 
 /**
- * Emits a global floating notification confirming that user/land/sculpture settings were saved.
- * Uses `window` CustomEvent when available so lazy-loaded chunks and standalone bundles always communicate cleanly.
+ * Emits a global floating notification / error toast.
+ * Every `error` or `warning` toast automatically guarantees a clear next-action resolution
+ * button (using the caller's explicit handler/link or resolving one via `resolveErrorNextAction`).
+ *
  * @param {string} message
- * @param {{ tone?: 'success' | 'info' | 'warning' | 'error', durationMs?: number, actionLabel?: string, onAction?: (() => void) | null }} [opts]
+ * @param {{
+ *   tone?: 'success' | 'info' | 'warning' | 'error',
+ *   title?: string,
+ *   code?: string,
+ *   durationMs?: number,
+ *   actionLabel?: string,
+ *   actionHref?: string,
+ *   actionType?: string,
+ *   onAction?: (() => void) | null,
+ *   directionsUrl?: string,
+ *   parcelId?: string,
+ *   land?: any
+ * }} [opts]
  */
 export function notifySettingsSaved(
   message,
-  { tone = 'success', durationMs, actionLabel = '', onAction = null } = {}
+  {
+    tone = 'success',
+    title = '',
+    code = '',
+    durationMs,
+    actionLabel = '',
+    actionHref = '',
+    actionType = '',
+    onAction = null,
+    directionsUrl = '',
+    parcelId = '',
+    land = null
+  } = {}
 ) {
   const cleanMsg = String(message || '').trim();
   if (!cleanMsg) return;
-  const cleanActionLabel = String(actionLabel || '').trim();
-  const hasAction = Boolean(cleanActionLabel && typeof onAction === 'function');
-  const defaultDuration = hasAction ? 6000 : 3400;
+
+  let resolvedTitle = String(title || '').trim();
+  let resolvedActionLabel = String(actionLabel || '').trim();
+  let resolvedActionHref = String(actionHref || '').trim();
+  let resolvedActionType = String(actionType || '').trim();
+  let resolvedOnAction = typeof onAction === 'function' ? onAction : null;
+
+  const isErrorOrWarning = tone === 'error' || tone === 'warning';
+  if (isErrorOrWarning && (!resolvedActionLabel || (!resolvedOnAction && !resolvedActionHref))) {
+    const inferred = resolveErrorNextAction(cleanMsg, {
+      tone,
+      title: resolvedTitle,
+      code,
+      actionLabel: resolvedActionLabel,
+      actionHref: resolvedActionHref,
+      actionType: resolvedActionType,
+      onAction: resolvedOnAction,
+      directionsUrl,
+      parcelId,
+      land
+    });
+    if (!resolvedTitle && inferred.title) resolvedTitle = inferred.title;
+    if (!resolvedActionLabel && inferred.actionLabel) resolvedActionLabel = inferred.actionLabel;
+    if (!resolvedActionType && inferred.actionType) resolvedActionType = inferred.actionType;
+    if (!resolvedActionHref && inferred.actionHref) resolvedActionHref = inferred.actionHref;
+    if (!resolvedOnAction && inferred.onAction) {
+      resolvedOnAction = inferred.onAction;
+    } else if (!resolvedOnAction && !resolvedActionHref && resolvedActionLabel && resolvedActionType) {
+      const dispatchPayload = {
+        actionType: resolvedActionType,
+        parcelId: String(parcelId || land?.parcelId || '').trim(),
+        land: land || null,
+        href: resolvedActionHref,
+        message: cleanMsg,
+        code: String(code || '').trim()
+      };
+      resolvedOnAction = () => {
+        if (resolvedActionType === 'reload_page' && typeof window !== 'undefined' && window.location?.reload) {
+          window.location.reload();
+          return;
+        }
+        dispatchErrorResolveAction(dispatchPayload);
+      };
+    }
+  }
+
+  const hasAction = Boolean(resolvedActionLabel && (resolvedOnAction || resolvedActionHref));
+  const defaultDuration = hasAction ? 6800 : isErrorOrWarning ? 5600 : 3400;
   const detail = {
     id: nextToastId(),
     message: cleanMsg,
     tone,
-    durationMs: Math.max(1200, Math.min(12000, Number(durationMs) || defaultDuration)),
-    ...(hasAction ? { actionLabel: cleanActionLabel, onAction } : {})
+    ...(resolvedTitle ? { title: resolvedTitle } : {}),
+    ...(code ? { code: String(code) } : {}),
+    durationMs: Math.max(1200, Math.min(14000, Number(durationMs) || defaultDuration)),
+    ...(hasAction
+      ? {
+          actionLabel: resolvedActionLabel,
+          actionType: resolvedActionType || 'custom',
+          ...(resolvedActionHref ? { actionHref: resolvedActionHref } : {}),
+          ...(resolvedOnAction ? { onAction: resolvedOnAction } : {})
+        }
+      : {})
   };
 
   if (
@@ -58,8 +140,8 @@ export function notifySettingsSaved(
 }
 
 /**
- * Subscribes to global settings-saved toast notifications.
- * @param {(detail: { id: number, message: string, tone: string, durationMs: number }) => void} handler
+ * Subscribes to global settings-saved / error toast notifications.
+ * @param {(detail: any) => void} handler
  * @returns {() => void}
  */
 export function subscribeSettingsSaved(handler) {

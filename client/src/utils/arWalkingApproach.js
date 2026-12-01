@@ -14,7 +14,7 @@ export const AR_WORLD_ANCHOR_WEBXR_RELOCATE_M = 35;
 
 /**
  * Stabilizes the GPS world-origin anchor used by AR `nearbyGroup` so sculptures and
- * virtual land boundaries stay rock-solid STILL when standing or looking around inside
+ * land boundaries stay rock-solid STILL when standing or looking around inside
  * a land instead of slipping/jumping on ±1–4m stationary GPS multipath jitter.
  *
  * - In WebXR 6-DoF ARCore mode, ARCore tracks physical walking at centimeter accuracy,

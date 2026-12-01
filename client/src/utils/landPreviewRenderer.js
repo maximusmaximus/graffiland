@@ -492,7 +492,7 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
 }
 
 /**
- * Renders (and caches) a low-angle isometric 3D preview shot of a Virtual Land framing its
+ * Renders (and caches) a low-angle isometric 3D preview shot of a Land framing its
  * boundary prism and sculptures. Uses one queued shared offscreen WebGL context so scrolling
  * many land cards never exhausts GPU contexts.
  */

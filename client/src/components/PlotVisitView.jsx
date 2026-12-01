@@ -16,7 +16,9 @@ import {
   buildShareToXUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
+import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import {
+  buildLandChatLockNoticeOptions,
   evaluateLandChatAvailability,
   getLandChatLiveSummary,
   resolveLandChatTarget
@@ -98,7 +100,7 @@ function getApprovalActionEmoji(action = '') {
 
 /**
  * Unified Isometric Plot Link Showcase used on BOTH Desktop and Mobile whenever
- * a user visits a direct link to a Virtual Land plot (?parcel=..., /land/<slug>).
+ * a user visits a direct link to a Land plot (?parcel=..., /land/<slug>).
  *
  * - Automatically opens in 3D Isometric mode with glowing land wireframe + floating Land Label
  *   and left/right side callout labels with glowing elbow pointers aimed at every 3D artwork.
@@ -374,7 +376,7 @@ export default function PlotVisitView({
       ...activeParcel,
       firstSculptureTitle: visibleSculptures[0]?.title || activeSculptures[0]?.title || ''
     },
-    { defaultName: 'Virtual Land' }
+    { defaultName: 'Land' }
   );
   const landDimensions = formatLandDimensions(activeParcel, unitSystem);
   const activeParcelVolume = useMemo(
@@ -579,7 +581,7 @@ export default function PlotVisitView({
       if (typeof onRequestLogin === 'function') {
         onRequestLogin();
       } else {
-        flashStatus('Sign in to buy this Virtual Land Deed NFT.', true);
+        flashStatus('Sign in to buy this Land Deed NFT.', true);
       }
       return;
     }
@@ -787,6 +789,55 @@ export default function PlotVisitView({
         `${centerLat.toFixed(6)},${centerLng.toFixed(6)}`
       )}`
     : '';
+
+  const resolvePlotChatLock = () => {
+    const res = plotChatAvailability.resolution || null;
+    const actionType = res?.actionType || '';
+    if (actionType === 'open_mobile_qr' && activeParcel) {
+      setQrPopupParcel(activeParcel);
+      return;
+    }
+    if (actionType === 'get_directions' && (res?.href || directionsUrl)) {
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(res?.href || directionsUrl, '_blank', 'noopener,noreferrer');
+      }
+      return;
+    }
+    if (actionType === 'sign_in' && typeof onRequestLogin === 'function') {
+      onRequestLogin();
+      return;
+    }
+    if (actionType === 'enable_camera' && typeof onViewInAR === 'function' && activeParcel) {
+      onViewInAR(activeParcel, activeSculptures);
+      return;
+    }
+    if (actionType === 'add_art' && typeof onMakeArt === 'function' && activeParcel) {
+      onMakeArt(activeParcel);
+      return;
+    }
+    if (actionType === 'manage_land' && typeof onOpenManageLand === 'function') {
+      onOpenManageLand(activeParcel?.parcelId || '');
+      return;
+    }
+    dispatchErrorResolveAction({
+      actionType: actionType || 'enable_camera',
+      parcelId: activeParcel?.parcelId || '',
+      land: activeParcel,
+      href: res?.href || directionsUrl,
+      code: plotChatAvailability.code || ''
+    });
+  };
+
+  const notifyPlotChatLocked = () => {
+    notifySettingsSaved(
+      plotChatAvailability.reason,
+      buildLandChatLockNoticeOptions(plotChatAvailability, {
+        land: activeParcel,
+        directionsUrl,
+        onResolve: resolvePlotChatLock
+      })
+    );
+  };
 
   const directionsAccess = useMemo(
     () =>
@@ -1288,7 +1339,7 @@ export default function PlotVisitView({
         }
         if (otherLayer) {
           otherLayer
-            .bindTooltip(resolveLandDisplayName(other, { defaultName: 'Virtual Land' }))
+            .bindTooltip(resolveLandDisplayName(other, { defaultName: 'Land' }))
             .on('click', () => handleSelectNeighborOnMap(other))
             .addTo(layer);
         }
@@ -1537,7 +1588,7 @@ export default function PlotVisitView({
     try {
       const res = await api.setSculptureVisibility(sc.id, {
         hidden: nextHidden,
-        reason: nextHidden ? 'Hidden by Virtual Land owner' : ''
+        reason: nextHidden ? 'Hidden by Land owner' : ''
       });
       const updatedSc = res?.sculpture ? { ...sc, ...res.sculpture } : { ...sc, hidden: nextHidden };
       const nextList = activeSculptures.map((item) => (item.id === sc.id ? updatedSc : item));
@@ -1759,7 +1810,7 @@ export default function PlotVisitView({
                   className="badge teal mono"
                   data-testid="plot-land-deed-badge"
                   style={{ fontSize: 10, flexShrink: 0 }}
-                  title={`Permanent ERC-721 Virtual Land Deed NFT #${activeParcel.landDeed.tokenId}`}
+                  title={`Permanent ERC-721 Land Deed NFT #${activeParcel.landDeed.tokenId}`}
                 >
                   🏷️ Deed #{activeParcel.landDeed.tokenId}
                 </span>
@@ -3352,11 +3403,7 @@ export default function PlotVisitView({
                                     data-locked="true"
                                     aria-disabled="true"
                                     title={plotChatAvailability.reason}
-                                    onClick={() =>
-                                      notifySettingsSaved(plotChatAvailability.reason, {
-                                        tone: 'warning'
-                                      })
-                                    }
+                                    onClick={notifyPlotChatLocked}
                                   >
                                     <XeroIcon emoji="🔒" size={15} /> Land Chat
                                     {plotChatSummary.messageCount > 0
@@ -3371,7 +3418,22 @@ export default function PlotVisitView({
                                       mode="popover"
                                       align="right"
                                     >
-                                      {plotChatAvailability.reason}
+                                      <div className="chat-lock-infotip-body">
+                                        <span>{plotChatAvailability.reason}</span>
+                                        {plotChatAvailability.resolution?.label && (
+                                          <button
+                                            type="button"
+                                            className="btn btn-xs btn-primary chat-lock-resolve-btn"
+                                            data-testid="plot-land-chat-resolve-btn"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              resolvePlotChatLock();
+                                            }}
+                                          >
+                                            {plotChatAvailability.resolution.label}
+                                          </button>
+                                        )}
+                                      </div>
                                     </InfoTip>
                                   </span>
                                 </div>
@@ -3413,11 +3475,7 @@ export default function PlotVisitView({
                                 data-locked="true"
                                 aria-disabled="true"
                                 title={plotChatAvailability.reason}
-                                onClick={() =>
-                                  notifySettingsSaved(plotChatAvailability.reason, {
-                                    tone: 'warning'
-                                  })
-                                }
+                                onClick={notifyPlotChatLocked}
                               >
                                 <XeroIcon emoji="🔒" size={13} /> Land Chat
                                 {plotChatSummary.messageCount > 0
@@ -3430,7 +3488,22 @@ export default function PlotVisitView({
                                   mode="popover"
                                   align="right"
                                 >
-                                  {plotChatAvailability.reason}
+                                  <div className="chat-lock-infotip-body">
+                                    <span>{plotChatAvailability.reason}</span>
+                                    {plotChatAvailability.resolution?.label && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-xs btn-primary chat-lock-resolve-btn"
+                                        data-testid="plot-land-chat-resolve-btn"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          resolvePlotChatLock();
+                                        }}
+                                      >
+                                        {plotChatAvailability.resolution.label}
+                                      </button>
+                                    )}
+                                  </div>
                                 </InfoTip>
                               </span>
                             </span>

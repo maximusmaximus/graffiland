@@ -62,6 +62,7 @@ import {
   buildPendingPreviewSculptures
 } from '../utils/pendingApprovalPreview.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
 import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js';
 import AddLandItemModal from './AddLandItemModal.jsx';
@@ -646,7 +647,7 @@ export default function DesktopHub({
               loading: false,
               parcel: null,
               sculptures: [],
-              error: 'Virtual Land plot not found.'
+              error: 'Land plot not found.'
             });
           }
         });
@@ -1234,7 +1235,7 @@ export default function DesktopHub({
         bearing
       }));
     }
-    const title = getLiveLandName(land, land.displayName || 'Virtual Land');
+    const title = getLiveLandName(land, land.displayName || 'Land');
     recordLastViewedItem(user?.id, {
       kind: 'land',
       id: land.parcelId,
@@ -1266,7 +1267,7 @@ export default function DesktopHub({
     if (!land?.parcelId) return;
     const hadCoords = Boolean(resolveLandCoords(land));
     focusLandOnMap(land);
-    const title = getLiveLandName(land, land.displayName || 'Virtual Land');
+    const title = getLiveLandName(land, land.displayName || 'Land');
     recordUserAction(user?.id, {
       type: 'view_land',
       icon: '🗺️',
@@ -1515,7 +1516,7 @@ export default function DesktopHub({
   }, [parcels, ownedUserParcels, recentlyMintedParcels]);
 
   const getLiveLandName = useCallback(
-    (parcelOrItem, fallback = 'Virtual Land') => {
+    (parcelOrItem, fallback = 'Land') => {
       if (!parcelOrItem) return fallback;
       const pid =
         typeof parcelOrItem === 'string'
@@ -2101,7 +2102,7 @@ export default function DesktopHub({
       });
       const mintedParcelRecord = {
         parcelId: res.parcelId,
-        customName: res.customName || draft.customName?.trim() || 'Virtual Land',
+        customName: res.customName || draft.customName?.trim() || 'Land',
         description: draft.description?.trim() || '',
         volume: res.volume || {
           centerLat: draft.centerLat,
@@ -2190,7 +2191,7 @@ export default function DesktopHub({
         mintedIds.push(res.parcelId);
         mintedRecords.push({
           parcelId: res.parcelId,
-          customName: res.customName || draft.customName?.trim() || 'Virtual Land',
+          customName: res.customName || draft.customName?.trim() || 'Land',
           description: draft.description?.trim() || '',
           volume: res.volume || {
             centerLat: draft.centerLat,
@@ -2232,7 +2233,7 @@ export default function DesktopHub({
           title: `Minted land "${rec.customName}"`,
           detail: rec.volume
             ? `${Math.round(rec.volume.widthMeters)}×${Math.round(rec.volume.depthMeters)}×${Math.round(rec.volume.heightMeters)}m`
-            : 'Virtual Land',
+            : 'Land',
           parcelId: rec.parcelId,
           linkLabel: 'Land'
         });
@@ -2319,7 +2320,7 @@ export default function DesktopHub({
     if (!sculptureId || !user?.id) return;
     await api.setSculptureVisibility(sculptureId, {
       hidden: Boolean(nextHidden),
-      reason: nextHidden ? 'Hidden by Virtual Land owner' : ''
+      reason: nextHidden ? 'Hidden by Land owner' : ''
     });
     await Promise.all([refreshData(), refreshMyLands()]);
   }, [user?.id, refreshData, refreshMyLands]);
@@ -2466,6 +2467,53 @@ export default function DesktopHub({
       setInfoOpen(true);
     }
   }, [welcomeRequest]);
+
+  const resolveDesktopErrorActionRef = useRef(null);
+  resolveDesktopErrorActionRef.current = (action = {}) => {
+    const actionType = String(action?.actionType || '').trim();
+    const parcelId = String(action?.parcelId || action?.land?.parcelId || '').trim();
+    if (!actionType) return;
+    if (actionType === 'sign_in') {
+      setLoginOpen(true);
+      return;
+    }
+    if (actionType === 'open_pair') {
+      setPairOpen(true);
+      return;
+    }
+    if (actionType === 'get_directions' && action?.href && typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(action.href, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (actionType === 'manage_land' || actionType === 'open_land_manage') {
+      setLandManageParcelId(parcelId);
+      setLandManageOpen(true);
+      return;
+    }
+    if (actionType === 'view_land' && parcelId) {
+      const match = (parcels || []).find(
+        (p) => String(p?.parcelId || '').toUpperCase() === parcelId.toUpperCase()
+      );
+      if (match) {
+        focusLandOnMap(match);
+        openLandShowcase(match);
+        return;
+      }
+    }
+    if (actionType === 'open_mobile_qr' || actionType === 'open_help' || actionType === 'retry_or_help') {
+      setInfoInitialTab('guide');
+      setInfoInitialViewport(actionType === 'open_mobile_qr' ? 'mobile' : '');
+      setInfoOpen(true);
+    }
+  };
+
+  useEffect(
+    () =>
+      subscribeErrorResolveAction((action) => {
+        resolveDesktopErrorActionRef.current?.(action);
+      }),
+    []
+  );
 
   return (
     <NotificationProvider
@@ -3171,8 +3219,8 @@ export default function DesktopHub({
                 {filteredSidebarLands.length === 0 ? (
                   <div style={{ fontSize: 12, color: 'var(--muted)', padding: '12px 4px' }}>
                     {sidebarSearchQuery.trim()
-                      ? `No virtual lands match "${sidebarSearchQuery.trim()}".`
-                      : 'No virtual lands claimed yet. Click Mint Land above to draw a 3D parcel on the map!'}
+                      ? `No lands match "${sidebarSearchQuery.trim()}".`
+                      : 'No lands claimed yet. Click Mint Land above to draw a 3D parcel on the map!'}
                   </div>
                 ) : (
                   filteredSidebarLands.map((land) => {
@@ -3186,7 +3234,7 @@ export default function DesktopHub({
                         : exp.state === 'expiring' || exp.state === 'dormant'
                         ? 'badge gold'
                         : 'badge teal';
-                    const liveTitle = getLiveLandName(land, land.displayName || 'Virtual Land');
+                    const liveTitle = getLiveLandName(land, land.displayName || 'Land');
 
                     return (
                       <div
@@ -3972,7 +4020,7 @@ export default function DesktopHub({
                     loading: false,
                     parcel: null,
                     sculptures: [],
-                    error: 'Virtual Land plot not found.'
+                    error: 'Land plot not found.'
                   });
                 }
               })
@@ -3981,7 +4029,7 @@ export default function DesktopHub({
                   loading: false,
                   parcel: null,
                   sculptures: [],
-                  error: 'Could not load Virtual Land plot.'
+                  error: 'Could not load Land plot.'
                 });
               });
           }}

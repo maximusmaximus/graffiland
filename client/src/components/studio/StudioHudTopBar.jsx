@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
 import { evaluateArFloatingLandChatAccess } from '../../utils/arFloatingLandLabels.js';
-import { evaluateLandChatAvailability } from '../../utils/landChatHelpers.js';
+import { dispatchErrorResolveAction } from '../../utils/errorResolution.js';
+import {
+  buildLandChatLockNoticeOptions,
+  evaluateLandChatAvailability
+} from '../../utils/landChatHelpers.js';
 import {
   formatDistance,
   useMeasurementUnits
@@ -747,7 +751,7 @@ export default function StudioHudTopBar({
             displayName: targetSc.landDisplayName || '',
             firstSculptureTitle: targetSc.title || ''
           },
-          { defaultName: 'Virtual Land' }
+          { defaultName: 'Land' }
         );
         const targetChatAvail = evaluateLandChatAvailability({
           land: {
@@ -784,6 +788,29 @@ export default function StudioHudTopBar({
           hasLocation: Boolean(location),
           unitSystem
         });
+        const resolveTargetChatLock = () => {
+          const res = targetChatAvail.resolution || null;
+          if (res?.actionType === 'get_directions' && res.href) {
+            if (typeof window !== 'undefined' && typeof window.open === 'function') {
+              window.open(res.href, '_blank', 'noopener,noreferrer');
+            }
+            return;
+          }
+          dispatchErrorResolveAction({
+            actionType: res?.actionType || 'enable_camera',
+            parcelId: targetSc.parcelId || '',
+            href: res?.href || '',
+            code: targetChatAvail.code || ''
+          });
+        };
+        const notifyTargetChatLocked = () => {
+          notifySettingsSaved(
+            targetChatAvail.reason,
+            buildLandChatLockNoticeOptions(targetChatAvail, {
+              onResolve: resolveTargetChatLock
+            })
+          );
+        };
         return (
           <div
             className="ar-select-card hud-interactive"
@@ -791,7 +818,7 @@ export default function StudioHudTopBar({
             aria-label={`Selected sculpture ${targetSc.title}`}
             onClick={() => {
               if (!targetChatAvail.canChat) {
-                notifySettingsSaved(targetChatAvail.reason, { tone: 'warning' });
+                notifyTargetChatLocked();
                 return;
               }
               onOpenCameraSelectedChat(targetSc, arTargetedSculpture.distanceM, activePin);
@@ -833,7 +860,7 @@ export default function StudioHudTopBar({
                     style={{ fontSize: 12, padding: '6px 10px' }}
                     onClick={(e) => {
                       e.stopPropagation();
-                      notifySettingsSaved(targetChatAvail.reason, { tone: 'warning' });
+                      notifyTargetChatLocked();
                     }}
                   >
                     <XeroIcon emoji="🔒" size={13} /> Land Chat
@@ -844,7 +871,22 @@ export default function StudioHudTopBar({
                       mode="popover"
                       align="right"
                     >
-                      {targetChatAvail.reason}
+                      <div className="chat-lock-infotip-body">
+                        <span>{targetChatAvail.reason}</span>
+                        {targetChatAvail.resolution?.label && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary chat-lock-resolve-btn"
+                            data-testid="ar-select-land-chat-resolve-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              resolveTargetChatLock();
+                            }}
+                          >
+                            {targetChatAvail.resolution.label}
+                          </button>
+                        )}
+                      </div>
                     </InfoTip>
                   </span>
                 </span>

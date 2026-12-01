@@ -137,6 +137,8 @@ function formatMessageRow(row) {
     sculptureId: row.sculpture_id,
     keyEpoch: Number(row.key_epoch),
     senderSub: row.sender_sub,
+    senderUsername: String(row.sender_username || '').trim(),
+    senderAvatar: String(row.sender_avatar || '').trim(),
     senderPubFp: row.sender_pub_fp,
     senderSignPubJwk: JSON.parse(row.sender_sign_pub_jwk),
     ivB64: row.iv_b64,
@@ -733,9 +735,13 @@ export async function enterChatBoard(
   }
 
   const msgRows = await db.all(
-    `SELECT * FROM sculpture_chat_messages
-     WHERE sculpture_id = ? AND key_epoch = ?
-     ORDER BY created_at ASC LIMIT 200`,
+    `SELECT m.*,
+            COALESCE(u.username, '') AS sender_username,
+            COALESCE(u.avatar_image, '') AS sender_avatar
+     FROM sculpture_chat_messages m
+     LEFT JOIN users u ON u.id = m.sender_sub
+     WHERE m.sculpture_id = ? AND m.key_epoch = ?
+     ORDER BY m.created_at ASC LIMIT 200`,
     [boardId, Number(board.key_epoch)]
   );
 
@@ -1200,7 +1206,15 @@ export async function postEncryptedChatMessage(
     ]
   );
 
-  const saved = await db.get('SELECT * FROM sculpture_chat_messages WHERE id = ?', [id]);
+  const saved = await db.get(
+    `SELECT m.*,
+            COALESCE(u.username, '') AS sender_username,
+            COALESCE(u.avatar_image, '') AS sender_avatar
+     FROM sculpture_chat_messages m
+     LEFT JOIN users u ON u.id = m.sender_sub
+     WHERE m.id = ?`,
+    [id]
+  );
   if (!isPairedAgent && sculpture?.parcel_id) {
     await recordInPersonHumanInteraction(db, {
       parcelId: sculpture.parcel_id,

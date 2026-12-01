@@ -130,7 +130,7 @@ export default function ARFloatingLandLabels({
 
       {lands.map((land) => {
         if (!land?.parcelId) return null;
-        const displayName = land.displayName || land.customName || 'Virtual Land';
+        const displayName = land.displayName || land.customName || 'Land';
         const isInside = Boolean(land.isInside);
         const isSelected = Boolean(selectedLandId && selectedLandId === land.parcelId);
         const theme = resolveLandColorTheme({ ...land, frozen: land.isFrozen ?? land.frozen });

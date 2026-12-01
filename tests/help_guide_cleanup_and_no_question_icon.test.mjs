@@ -250,7 +250,7 @@ describe('Remove HUD Question Mark Icon & Clean Up Unified Help Guide', () => {
     assert.ok(desktopGuide.textContent.includes('Esc/Undo'));
 
     // Confirm Terms button remains accessible as role="button" for E2E compatibility
-    const termsBtn = view.getByRole('button', { name: /Terms & Virtual Land/i });
+    const termsBtn = view.getByRole('button', { name: /Terms & Land/i });
     RTL.fireEvent.click(termsBtn);
     assert.ok(view.container.textContent.includes('Marketplace & Co-Creation Royalty Economics'));
     cleanup();

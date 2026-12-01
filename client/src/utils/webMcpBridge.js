@@ -92,7 +92,7 @@ export function buildWebMcpTools({ apiClient = api } = {}) {
     {
       name: 'sprayland_scout_lands',
       description:
-        'Scout real-world Virtual Lands near a latitude/longitude (or list public lands if coordinates are omitted).',
+        'Scout real-world Lands near a latitude/longitude (or list public lands if coordinates are omitted).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -123,7 +123,7 @@ export function buildWebMcpTools({ apiClient = api } = {}) {
     {
       name: 'sprayland_inspect_land',
       description:
-        'Inspect a specific Virtual Land parcel by parcelId (e.g. GLAND-9Q8YYK9P) or slug, returning 3D bounds, frozen status, chat access rules, and placed sculptures.',
+        'Inspect a specific Land parcel by parcelId (e.g. GLAND-9Q8YYK9P) or slug, returning 3D bounds, frozen status, chat access rules, and placed sculptures.',
       inputSchema: {
         type: 'object',
         required: ['parcelId'],

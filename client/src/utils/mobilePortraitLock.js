@@ -137,7 +137,11 @@ export function resetMobileViewportAnchor(
   doc = typeof document !== 'undefined' ? document : null
 ) {
   if (!win || !doc) return false;
-  if (isEditableElementFocused(doc)) return false;
+  const hasInternalScrollModal = Boolean(
+    doc.documentElement?.classList?.contains('publish-modal-open') ||
+      doc.documentElement?.classList?.contains('chat-modal-open')
+  );
+  if (isEditableElementFocused(doc) && !hasInternalScrollModal) return false;
   const sx = Number(win.scrollX ?? win.pageXOffset ?? 0);
   const sy = Number(win.scrollY ?? win.pageYOffset ?? 0);
   if (sx !== 0 || sy !== 0) {
@@ -168,7 +172,11 @@ export function syncMobileViewportDimensions(
   const vvW = Number(vv?.width || 0);
   const vvH = Number(vv?.height || 0);
   const editingInput = isEditableElementFocused(doc);
-  const inDomFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+  const inDomFullscreen = Boolean(
+    doc.fullscreenElement ||
+      doc.webkitFullscreenElement ||
+      doc.documentElement?.classList?.contains('webxr-ar-active')
+  );
 
   let visibleH = innerH;
   if (!editingInput && vvH > 0) {

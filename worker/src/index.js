@@ -4932,6 +4932,12 @@ export default {
         const saved = await env.DB.prepare(`${WORKER_SCULPTURE_SELECT_SQL} WHERE s.id = ?`)
           .bind(sculptureId)
           .first();
+        const parcelCountRow = await env.DB.prepare(
+          'SELECT COUNT(*) AS cnt FROM sculptures WHERE parcel_id = ? AND hidden = 0'
+        )
+          .bind(effectiveParcelId)
+          .first();
+        const parcelSculptureCount = Math.max(1, Number(parcelCountRow?.cnt || 1));
         return jsonResponse(
           {
             sculpture: serializeSculptureRow(saved, { includeVoxels: true }),
@@ -4941,6 +4947,7 @@ export default {
             landDeed,
             addedToExistingLand: attachingToExistingLand,
             mintedNewLand: !attachingToExistingLand,
+            parcelSculptureCount,
             landDisplayName: resolvedTarget.displayName || '',
             ...(autoFitApplied ? { autoFitApplied } : {})
           },

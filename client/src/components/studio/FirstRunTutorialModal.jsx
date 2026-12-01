@@ -22,7 +22,7 @@ const TUTORIAL_STEPS = [
   },
   {
     emoji: '🚀',
-    title: '3. Claim Virtual Land, Chat & Curate',
+    title: '3. Claim Land, Chat & Curate',
     body: 'Publish your art in person IRL to mint permanent free land and invite others.',
     infoTitle: 'Minting, Royalties & Local AR Chat',
     infoBody:

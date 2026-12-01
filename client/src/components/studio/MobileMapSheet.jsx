@@ -1127,7 +1127,7 @@ export default function MobileMapSheet({
           <div className="card mobile-land-empty-state">Loading nearest lands &amp; sculptures...</div>
         ) : displayedLands.length === 0 ? (
           <div className="card mobile-land-empty-state">
-            No virtual lands claimed yet. Be the first to claim land or paint &amp; mint nearby!
+            No lands claimed yet. Be the first to claim land or paint &amp; mint nearby!
           </div>
         ) : (
           <div className="mobile-land-stack">

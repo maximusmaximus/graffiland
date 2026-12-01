@@ -4,13 +4,13 @@ import { formatShortLength } from '../../utils/measurementUnits.js';
 import XeroIcon from '../XeroIcon.jsx';
 
 /**
- * First panel on screen ("Overview", formerly "Location & Virtual Land").
+ * First panel on screen ("Overview", formerly "Location & Land").
  * Shows quick actions, the oriented land mini-map, concise location summary,
  * and a "More" toggle that smoothly unfolds the rest of the stats under the map.
  */
 export default function SculptureOverviewPanel({
   sculpture,
-  scLandDisplayName = 'Virtual Land',
+  scLandDisplayName = 'Land',
   hasCoords = false,
   landMapHostRef,
   miniMapBoundary,
@@ -63,7 +63,7 @@ export default function SculptureOverviewPanel({
             })}
             target="_blank"
             rel="noreferrer"
-            title="Share this Virtual Land sculpture to X"
+            title="Share this Land sculpture to X"
           >
             𝕏 Share
           </a>
@@ -165,7 +165,7 @@ export default function SculptureOverviewPanel({
                 </td>
               </tr>
               <tr>
-                <th>Virtual Land</th>
+                <th>Land</th>
                 <td>{scLandDisplayName}</td>
               </tr>
               <tr>

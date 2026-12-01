@@ -20,10 +20,12 @@ import {
 } from '../utils/arItemCollision.js';
 import { useInAppBackHistory } from '../utils/inAppHistory.js';
 import {
+  buildLandChatLockNoticeOptions,
   buildLiveLandChatNotification,
   evaluateLandChatAvailability,
   resolveLandChatTarget
 } from '../utils/landChatHelpers.js';
+import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { setLastKnownUnitLocation, useMeasurementUnits } from '../utils/measurementUnits.js';
 import {
   describeApiErrorForMobile,
@@ -1167,7 +1169,7 @@ export default function MobileStudio({
     if (!sc?.id) return;
     const landLabel = resolveLandDisplayName(
       { customName: sc.parcelName || sc.landDisplayName || '', firstSculptureTitle: sc.title || '' },
-      { defaultName: 'Virtual Land' }
+      { defaultName: 'Land' }
     );
     recordLastViewedItem(user?.id, {
       kind: 'sculpture',
@@ -1192,7 +1194,7 @@ export default function MobileStudio({
   useEffect(() => {
     const parcel = parcelVisit?.parcel;
     if (!parcel?.parcelId) return;
-    const title = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+    const title = resolveLandDisplayName(parcel, { defaultName: 'Land' });
     recordLastViewedItem(user?.id, {
       kind: 'land',
       id: parcel.parcelId,
@@ -1253,7 +1255,7 @@ export default function MobileStudio({
             loading: false,
             parcel: res?.parcel || null,
             sculptures: res?.sculptures || [],
-            error: res?.parcel ? '' : 'Virtual Land parcel not found.',
+            error: res?.parcel ? '' : 'Land parcel not found.',
             directionsMode: wantDirections
           });
         })
@@ -1262,7 +1264,7 @@ export default function MobileStudio({
             loading: false,
             parcel: null,
             sculptures: [],
-            error: err?.message || 'Could not load shared Virtual Land parcel.',
+            error: err?.message || 'Could not load shared Land parcel.',
             directionsMode: wantDirections
           });
         });
@@ -1919,7 +1921,7 @@ export default function MobileStudio({
           loading: false,
           parcel: res?.parcel || localMatch,
           sculptures: res?.sculptures || [],
-          error: res?.parcel || localMatch ? '' : 'Virtual Land parcel not found.'
+          error: res?.parcel || localMatch ? '' : 'Land parcel not found.'
         });
       } catch (err) {
         if (!localMatch) {
@@ -1927,7 +1929,7 @@ export default function MobileStudio({
             loading: false,
             parcel: null,
             sculptures: [],
-            error: err?.message || 'Could not load Virtual Land parcel.'
+            error: err?.message || 'Could not load Land parcel.'
           });
         }
       }
@@ -2837,7 +2839,21 @@ export default function MobileStudio({
         const msg =
           avail.reason || `Visit ${targetLand?.displayName || 'this land'} in person to join Land Chat.`;
         showTemporaryHint(msg);
-        notifySettingsSaved(msg, { tone: 'warning', durationMs: 4200 });
+        notifySettingsSaved(
+          msg,
+          buildLandChatLockNoticeOptions(avail, {
+            land: targetLand,
+            onResolve: () => {
+              resolveMobileErrorOrChatActionRef.current?.({
+                actionType: avail.resolution?.actionType || 'enable_camera',
+                parcelId: targetLand?.parcelId || '',
+                land: targetLand,
+                href: avail.resolution?.href || '',
+                code: avail.code || ''
+              });
+            }
+          })
+        );
         if (avail.code === 'signed_out') {
           setLoginOpen(true);
         }
@@ -2857,8 +2873,107 @@ export default function MobileStudio({
     [chat, pol.cameraReady, pol.location, pol.webxrActive, showTemporaryHint, unitSystem, user]
   );
 
+  const resolveMobileErrorOrChatActionRef = useRef(null);
+  resolveMobileErrorOrChatActionRef.current = async (action = {}) => {
+    const actionType = String(action?.actionType || '').trim();
+    const parcelId = String(action?.parcelId || action?.land?.parcelId || '').trim();
+    if (!actionType) return;
+
+    if (actionType === 'enable_camera') {
+      dismissMobileOverlaysForNotification();
+      showTemporaryHint('Starting live AR camera…');
+      if (typeof pol.activateArSensors === 'function') {
+        pol.activateArSensors().catch(() => {});
+      } else {
+        pol.retryCameraAccess?.();
+      }
+      return;
+    }
+    if (actionType === 'enable_gps') {
+      showTemporaryHint('Refreshing GPS location…');
+      pol.refreshLocationNow?.({ notifyNearby: true, force: true });
+      return;
+    }
+    if (actionType === 'get_directions') {
+      const href = String(action?.href || action?.land?.googleMapsUrl || '').trim();
+      if (href && typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(href, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      dismissMobileOverlaysForNotification();
+      ar.setMapOpen(true);
+      return;
+    }
+    if (actionType === 'open_map') {
+      dismissMobileOverlaysForNotification();
+      ar.setMapOpen(true);
+      return;
+    }
+    if (actionType === 'sign_in') {
+      setLoginOpen(true);
+      return;
+    }
+    if (actionType === 'open_pair') {
+      dismissMobileOverlaysForNotification();
+      setOpenPairHubSignal({ tab: 'pair', ts: Date.now() });
+      return;
+    }
+    if (actionType === 'open_calibration') {
+      dismissMobileOverlaysForNotification();
+      pol.setScanBoxCollapsed?.(false);
+      return;
+    }
+    if (actionType === 'open_publish') {
+      dismissMobileOverlaysForNotification();
+      openPublishSheet();
+      return;
+    }
+    if (actionType === 'add_art') {
+      dismissMobileOverlaysForNotification();
+      if (parcelId) setPreferredDrawLandId(parcelId);
+      brush.setMode('draw');
+      return;
+    }
+    if (actionType === 'manage_land' || actionType === 'open_land_manage') {
+      lands.setLandManageParcelId(parcelId);
+      lands.setLandManageOpen(true);
+      return;
+    }
+    if (actionType === 'view_land') {
+      if (parcelId) {
+        dismissMobileOverlaysForNotification();
+        await navigateToLandById(parcelId);
+      } else {
+        ar.setMapOpen(true);
+      }
+      return;
+    }
+    if (actionType === 'open_help' || actionType === 'retry_or_help' || actionType === 'open_mobile_qr') {
+      setInfoInitialTab('guide');
+      setInfoOpen(true);
+    }
+  };
+
+  useEffect(
+    () =>
+      subscribeErrorResolveAction((action) => {
+        resolveMobileErrorOrChatActionRef.current?.(action);
+      }),
+    []
+  );
+
   const handleMobileNotificationAction = async (item) => {
     if (!item) return;
+    if (item.actionType === 'resolve_land_chat_lock') {
+      await resolveMobileErrorOrChatActionRef.current?.({
+        actionType: item.resolution?.actionType || (item.lockCode === 'no_camera' ? 'enable_camera' : 'open_help'),
+        parcelId: item.parcelId || item.land?.parcelId || '',
+        land: item.land || null,
+        href: item.resolution?.href || '',
+        code: item.lockCode || ''
+      });
+      return;
+    }
     if (item.actionType === 'open_land_chat') {
       dismissMobileOverlaysForNotification();
       const targetLand =
@@ -3039,13 +3154,28 @@ export default function MobileStudio({
           ar.mapOpen ||
             parcelVisit ||
             deepSculptureLoading ||
+            deepSculptureError ||
             lands.landManageOpen ||
             ar.mapSelectedSculpture ||
             catalogSearchOpen ||
             drafts.agentOpen ||
-            brush.mode === 'publish'
+            brush.mode === 'publish' ||
+            chat.chatSelection
         )}
         cameraHidden={Boolean(catalogSearchOpen || drafts.agentOpen || brush.mode === 'publish')}
+        xrOpaqueBackdrop={Boolean(
+          ar.mapOpen ||
+            parcelVisit ||
+            deepSculptureLoading ||
+            deepSculptureError ||
+            lands.landManageOpen ||
+            ar.mapSelectedSculpture ||
+            catalogSearchOpen ||
+            drafts.agentOpen ||
+            brush.mode === 'publish' ||
+            chat.chatSelection ||
+            profileHandle
+        )}
         mode={brush.mode}
         modeRef={brush.modeRef}
         tool={brush.tool}
@@ -3969,7 +4099,7 @@ export default function MobileStudio({
             brush.setMode('draw');
             maybeShowSprayBrushGuide();
             showTemporaryHint(
-              `Adding art to ${resolveLandDisplayName(visitedParcel, { defaultName: 'Virtual Land' })}!`
+              `Adding art to ${resolveLandDisplayName(visitedParcel, { defaultName: 'Land' })}!`
             );
           }}
           cameraReady={Boolean(pol.cameraReady || pol.webxrActive)}
@@ -4277,6 +4407,9 @@ export default function MobileStudio({
           cameraReady={pol.cameraReady}
           initialSightProof={chat.chatSelection.sightProof}
           initialPinData={chat.chatSelection.pinData}
+          onOpenProfile={(handle) => {
+            if (handle) setProfileHandle(handle);
+          }}
           onRequestLogin={() => setLoginOpen(true)}
           onClose={() => chat.setChatSelection(null)}
         />

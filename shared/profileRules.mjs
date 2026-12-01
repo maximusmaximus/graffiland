@@ -376,9 +376,9 @@ export const PROFILE_FEATURE_MILESTONES = Object.freeze([
   },
   {
     id: 'own_land',
-    label: 'Claim a Virtual Land',
+    label: 'Claim a Land',
     points: 10,
-    tip: 'Claim or mint your first Virtual Land plot.'
+    tip: 'Claim or mint your first Land plot.'
   },
   {
     id: 'publish_art',

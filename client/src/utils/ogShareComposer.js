@@ -210,7 +210,7 @@ export function readImageFileAsDataUrl(file) {
 }
 
 /**
- * Builds the live freshness-versioned server OG image URL for a Virtual Land.
+ * Builds the live freshness-versioned server OG image URL for a Land.
  */
 export function buildLandOgImageUrl(parcel, sculptures = [], apiBase = API_BASE) {
   const pid = String(parcel?.parcelId || '').trim().toUpperCase();

@@ -10,7 +10,7 @@ import BrandLogo from './BrandLogo.jsx';
 
 /**
  * Full-bleed low-angle isometric land preview rendered as the background card image for
- * each Virtual Land in the Land tab (respecting custom image & logo-only owner settings).
+ * each Land in the Land tab (respecting custom image & logo-only owner settings).
  */
 export default function LandCardBackground({ land, sculptures = null, className = '' }) {
   const ogMode = normalizeLandOgImageMode(

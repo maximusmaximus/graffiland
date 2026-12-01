@@ -253,7 +253,7 @@ export default function LandDeedPanel({
         <div className="land-mgmt-heading">
           <XeroIcon emoji="🏷️" size={15} />
           <strong>Land Deed NFT (SLAND)</strong>
-          <InfoTip title="Transferable Virtual Land Deed NFT">
+          <InfoTip title="Transferable Land Deed NFT">
             Every permanent / awakened parcel mints its own ERC-721 Land Deed NFT (separate from
             individual artwork NFTs). Transferring or selling this Deed moves curation control and
             all future <strong>3% Land Steward royalties</strong> to the new owner, while keeping

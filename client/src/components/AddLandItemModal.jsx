@@ -400,7 +400,7 @@ export default function AddLandItemModal({
     setStatusMsg('');
     setStatusIsError(false);
     setServerFitHint(null);
-    const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+    const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Land' });
     try {
       const validated =
         validationState?.status === 'valid' && validationState?.data?.modelUrl === modelUrl.trim()
@@ -467,7 +467,7 @@ export default function AddLandItemModal({
 
   async function handlePlaceCatalogItem(item) {
     if (!item) return;
-    const landDisplay = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+    const landDisplay = resolveLandDisplayName(parcel, { defaultName: 'Land' });
     if (!desktopPlacementGate.canPlace) {
       setStatusIsError(true);
       setStatusMsg(desktopPlacementGate.message);
@@ -627,7 +627,7 @@ export default function AddLandItemModal({
           (!parcel?.parcelId || finalPrompt.includes(parcel.parcelId))
       );
       const ok = promptIntact ? await copyToClipboard(finalPrompt) : false;
-      const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+      const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Land' });
       const verifiedLines = finalPrompt ? finalPrompt.split('\n').length : 0;
       const hasRealPairing = codeToUse !== '<YOUR_GLP_PAIRING_CODE>';
       if (ok) {
@@ -672,7 +672,7 @@ export default function AddLandItemModal({
     setStatusIsError(false);
     try {
       await onToggleFreeze(parcel.parcelId, !isFrozen);
-      const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+      const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Land' });
       setStatusMsg(
         !isFrozen
           ? `Frozen "${landDisplayName}" — no new sculptures can be placed here.`
@@ -686,7 +686,7 @@ export default function AddLandItemModal({
     }
   }
 
-  const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Virtual Land' });
+  const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Land' });
 
   return (
     <div

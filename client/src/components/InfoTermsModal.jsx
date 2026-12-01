@@ -304,7 +304,7 @@ export default function InfoTermsModal({
               className={`btn btn-xs ${tab === 'terms' ? 'btn-primary' : 'btn-outline'}`}
               onClick={() => setTab('terms')}
             >
-              <XeroIcon emoji="📜" size={13} /> Terms &amp; Virtual Land
+              <XeroIcon emoji="📜" size={13} /> Terms &amp; Land
             </button>
             <button
               type="button"
@@ -335,7 +335,7 @@ export default function InfoTermsModal({
                 </div>
                 <p>
                   Open SPRAY.LAND on your phone outside, tap a real surface, draw your 3D art, and
-                  tap <strong>Publish</strong>. Your art and Virtual Land mint together on the spot —{' '}
+                  tap <strong>Publish</strong>. Your art and Land mint together on the spot —{' '}
                   <strong>permanent ownership, no expiry timer, and no starter slot limit</strong>.
                 </p>
                 {typeof onStartMobileDraw === 'function' && (
@@ -1054,7 +1054,7 @@ export default function InfoTermsModal({
                 </a>
               </div>
               <div className="card" style={{ padding: '10px 12px', color: 'var(--muted)', fontSize: 12 }}>
-                <strong>Prohibited Content, Takedown &amp; Virtual Land Dispute Process:</strong>{' '}
+                <strong>Prohibited Content, Takedown &amp; Land Dispute Process:</strong>{' '}
                 {Array.isArray(policy?.takedownAndDisputePolicy)
                   ? policy.takedownAndDisputePolicy.join(' ')
                   : policy?.takedownAndDisputePolicy ||

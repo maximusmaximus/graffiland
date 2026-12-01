@@ -558,7 +558,7 @@ export default function MapView({
         ? ` · 🎨 ${p.openQuestCount} Quest(s)`
         : '';
       const stewardTag = p.stewardType === 'agent' ? ' · 🤖 AI Steward' : '';
-      const landTitle = resolveLandDisplayName(p, { defaultName: 'Virtual Land' });
+      const landTitle = resolveLandDisplayName(p, { defaultName: 'Land' });
       const scCount = parcelSculptures.length || p.sculptureCount || 0;
       shape.bindTooltip(
         `${landTitle} (${scCount} sculpture${scCount === 1 ? '' : 's'}${questTag}${stewardTag})`
@@ -736,7 +736,7 @@ export default function MapView({
           firstSculptureTitle: sc.title || '',
           placeName: sc.placeName || ''
         },
-        { defaultName: 'Virtual Land' }
+        { defaultName: 'Land' }
       );
       marker.bindTooltip(
         isPendingPreview
@@ -936,7 +936,7 @@ export default function MapView({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <XeroIcon emoji="🗺️" size={22} />
-            <strong>Virtual Land &amp; 3D Graffiti Map</strong>
+            <strong>Land &amp; 3D Graffiti Map</strong>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             {userLocation && (
@@ -957,7 +957,7 @@ export default function MapView({
               </button>
             )}
             <span className="badge teal">
-              <XeroIcon emoji="📍" size={13} /> {parcels.length} Virtual Land Parcels
+              <XeroIcon emoji="📍" size={13} /> {parcels.length} Land Parcels
             </span>
             <span className="badge pink">
               <XeroIcon emoji="🧱" size={13} /> {sculptures.length} Sculptures
@@ -1059,7 +1059,7 @@ export default function MapView({
               fontSize: 13
             }}
           >
-            <XeroIcon emoji="📍" size={16} /> No virtual lands or sculptures in this view yet — explore All Lands or create one nearby!
+            <XeroIcon emoji="📍" size={16} /> No lands or sculptures in this view yet — explore All Lands or create one nearby!
           </div>
         )}
       </div>

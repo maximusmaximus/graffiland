@@ -100,6 +100,7 @@ function ARViewportCanvasInner({
   isArViewOnlyRef = null,
   renderPaused = false,
   cameraHidden = false,
+  xrOpaqueBackdrop = false,
   mode,
   modeRef,
   tool = 'brush',
@@ -175,10 +176,13 @@ function ARViewportCanvasInner({
 
   // Keep html/body transparent while WebXR immersive-ar DOM overlay is active so the
   // hardware ARCore camera passthrough and Three.js WebXR 3D layer are never covered!
+  // When an opaque fullscreen modal (Publish, Land Chat, Map, etc.) covers AR, also mark
+  // html/body with `xr-opaque-modal-open` so `#root:xr-overlay::backdrop` seals cleanly.
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
     const htmlEl = document.documentElement;
     const bodyEl = document.body;
+    const isOpaqueModal = Boolean(webxrActive && (cameraHidden || xrOpaqueBackdrop));
     if (webxrActive) {
       htmlEl?.classList?.add('webxr-ar-active');
       bodyEl?.classList?.add('webxr-ar-active');
@@ -186,11 +190,18 @@ function ARViewportCanvasInner({
       htmlEl?.classList?.remove('webxr-ar-active');
       bodyEl?.classList?.remove('webxr-ar-active');
     }
+    if (isOpaqueModal) {
+      htmlEl?.classList?.add('xr-opaque-modal-open');
+      bodyEl?.classList?.add('xr-opaque-modal-open');
+    } else {
+      htmlEl?.classList?.remove('xr-opaque-modal-open');
+      bodyEl?.classList?.remove('xr-opaque-modal-open');
+    }
     return () => {
-      htmlEl?.classList?.remove('webxr-ar-active');
-      bodyEl?.classList?.remove('webxr-ar-active');
+      htmlEl?.classList?.remove('webxr-ar-active', 'xr-opaque-modal-open');
+      bodyEl?.classList?.remove('webxr-ar-active', 'xr-opaque-modal-open');
     };
-  }, [webxrActive]);
+  }, [webxrActive, cameraHidden, xrOpaqueBackdrop]);
   const isTransformMode = mode === 'transform';
   const isPublishIsolated = Boolean(mode === 'publish' || isolatePublishArt);
   const localIsolatePublishRef = useRef(isPublishIsolated);
@@ -200,6 +211,8 @@ function ARViewportCanvasInner({
   renderPausedRef.current = effectiveRenderPaused;
   const cameraHiddenRef = useRef(Boolean(cameraHidden));
   cameraHiddenRef.current = Boolean(cameraHidden);
+  const xrOpaqueBackdropRef = useRef(Boolean(xrOpaqueBackdrop));
+  xrOpaqueBackdropRef.current = Boolean(xrOpaqueBackdrop);
   const wasCameraHiddenRef = useRef(Boolean(cameraHidden));
   const sceneScanOptimalRef = useRef(Boolean(sceneScanOptimal));
   sceneScanOptimalRef.current = Boolean(sceneScanOptimal);
@@ -581,6 +594,27 @@ function ARViewportCanvasInner({
     const targetRay = new THREE.Raycaster();
     const centerNdc = new THREE.Vector2(0, 0);
 
+    // Dedicated full-screen NDC opaque seal for WebXR `alpha-blend` sessions:
+    // Three.js WebGLBackground forces clear alpha=0 during `immersive-ar` (`alpha-blend`),
+    // so clearing alone cannot block hardware ARCore camera passthrough if Android Chrome
+    // clips #root:xr-overlay above the virtual keyboard. Drawing an opaque NDC quad (#070b16,
+    // alpha=1) across the XRWebGLLayer seals 100% of physical screen pixels while full-screen
+    // modals (Publish, Land Chat, Map, etc.) are open, and instantly restores passthrough on close.
+    const xrOpaqueSealScene = new THREE.Scene();
+    const xrOpaqueSealGeo = new THREE.PlaneGeometry(2, 2);
+    const xrOpaqueSealMat = new THREE.ShaderMaterial({
+      vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: 'void main() { gl_FragColor = vec4(0.027451, 0.043137, 0.086275, 1.0); }',
+      depthTest: false,
+      depthWrite: false,
+      transparent: false,
+      side: THREE.DoubleSide,
+      blending: THREE.NoBlending
+    });
+    const xrOpaqueSealMesh = new THREE.Mesh(xrOpaqueSealGeo, xrOpaqueSealMat);
+    xrOpaqueSealMesh.frustumCulled = false;
+    xrOpaqueSealScene.add(xrOpaqueSealMesh);
+
     const renderFrame = (xrFrame = null) => {
       const now = performance.now();
       const dtMs = Math.max(4, Math.min(80, now - lastFrameAt));
@@ -630,6 +664,19 @@ function ARViewportCanvasInner({
               }
             }
           }
+        }
+        const shouldSealXrOpaque = Boolean(
+          cameraHiddenRef.current ||
+            xrOpaqueBackdropRef.current ||
+            (typeof document !== 'undefined' &&
+              (document.documentElement?.classList?.contains('publish-modal-open') ||
+                document.documentElement?.classList?.contains('chat-modal-open')))
+        );
+        if (shouldSealXrOpaque) {
+          xrRenderCamera.near = camera.near;
+          xrRenderCamera.far = camera.far;
+          renderer.render(xrOpaqueSealScene, xrRenderCamera);
+          return;
         }
       } else if (orientationFusionRef?.current?.initialized) {
         orientationFusionRef.current.getCameraQuaternion(fusedQuat);
@@ -1877,6 +1924,8 @@ function ARViewportCanvasInner({
       neighborSlotMat.dispose();
       sprayMistGeo.dispose();
       sprayMistMat.dispose();
+      xrOpaqueSealGeo.dispose();
+      xrOpaqueSealMat.dispose();
       transformBox.dispose?.();
       transformBoxRef.current = null;
       draftUnitGeoRef.current?.dispose();

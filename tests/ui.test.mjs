@@ -114,7 +114,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.ok(view.getByText(/2\. Sculpt 4x Blocks, Search 3D Items, or Hand Off to AI/i));
 
     RTL.fireEvent.click(view.getByText(/Next Step/i));
-    assert.ok(view.getByText(/3\. Claim Virtual Land, Chat & Curate/i));
+    assert.ok(view.getByText(/3\. Claim Land, Chat & Curate/i));
 
     RTL.fireEvent.click(view.getByText(/Start Sculpting/i));
     assert.equal(closedWith, true);
@@ -188,9 +188,9 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     RTL.fireEvent.click(view.getByRole('button', { name: /Info: Transparency & Security Details/i }));
     assert.ok(view.getByText(POLICY.threatModelSummary));
 
-    RTL.fireEvent.click(view.getByText(/Terms & Virtual Land/i));
+    RTL.fireEvent.click(view.getByText(/Terms & Land/i));
     assert.ok(view.getByText(/Marketplace & Co-Creation Royalty Economics \(5% \/ 3% \/ 2%\)/i));
-    assert.ok(view.getByText(/Prohibited Content, Takedown & Virtual Land Dispute Process/i));
+    assert.ok(view.getByText(/Prohibited Content, Takedown & Land Dispute Process/i));
     assert.ok(view.getByText(/Hate speech, harassment, doxxing/i));
     cleanup();
   });
@@ -291,6 +291,11 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       })
     );
     assert.ok(receiptView.getByText(/First-Spark Awakening! \(\+300 XP/i));
+    const xpInfoBtn = receiptView
+      .getByTestId('publish-xp-card')
+      .querySelector('button[aria-expanded]');
+    assert.ok(xpInfoBtn, 'Expected "i" info button next to Published/Awakening message');
+    RTL.fireEvent.click(xpInfoBtn);
     assert.ok(receiptView.getByText(/unlocked \+2 more free land slots!/i));
     cleanup();
   });
@@ -353,7 +358,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       await RTL.waitFor(() => {
         assert.ok(adminView.getByText(/Operational Telemetry & Quota Health/i));
         assert.ok(adminView.getByText('Neon Pillar UI'));
-        assert.ok(adminView.getByText(/Takedown & Virtual Land Dispute Policy/i));
+        assert.ok(adminView.getByText(/Takedown & Land Dispute Policy/i));
       });
     } finally {
       globalThis.fetch = origFetch;

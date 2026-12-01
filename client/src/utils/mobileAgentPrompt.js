@@ -11,7 +11,7 @@ function normalizeOrigin(raw, fallback) {
 
 /**
  * Builds a complete, human-parity AI Agent prompt tailored to the user's current
- * mobile location and whether they are standing inside an existing Virtual Land
+ * mobile location and whether they are standing inside an existing Land
  * or on an unclaimed spot ready to claim a new land.
  */
 export function buildMobileLocationAgentPrompt({
@@ -43,7 +43,7 @@ export function buildMobileLocationAgentPrompt({
   const isOnExistingLand = Boolean(activeLand?.parcelId);
   const landId = String(activeLand?.parcelId || agentSession?.parcelId || '').toUpperCase();
   const landName = isOnExistingLand
-    ? resolveLandDisplayName(activeLand, { defaultName: 'Virtual Land' })
+    ? resolveLandDisplayName(activeLand, { defaultName: 'Land' })
     : '';
   const landUrl = landId ? `${appUrl}/?parcel=${encodeURIComponent(landId)}` : appUrl;
 
@@ -60,7 +60,7 @@ export function buildMobileLocationAgentPrompt({
     '# SPRAY.LAND — Mobile Location AI Agent Handoff',
     '',
     isOnExistingLand
-      ? `You are acting at my current location INSIDE existing 3D Virtual Land "${landName}" (${landId}).`
+      ? `You are acting at my current location INSIDE existing 3D Land "${landName}" (${landId}).`
       : 'You are acting at my current real-world location on SPRAY.LAND (unclaimed / open space).',
     hasCoords
       ? `GPS Coordinates: ${lat}, ${lng}${alt ? ` (Altitude ${alt})` : ''}${landId ? ` · Parcel ${landId}` : ''}`
@@ -92,7 +92,7 @@ export function buildMobileLocationAgentPrompt({
     );
   } else {
     lines.push(
-      '1. **Claim a New 3D Virtual Land Here**:',
+      '1. **Claim a New 3D Land Here**:',
       hasCoords
         ? `   - Call MCP \`scout_lands\` around \`{ "lat": ${lat}, "lng": ${lng} }\` to verify this spot is unclaimed, then call \`claim_land\` (0 platform fee; agent wallet pays its own chain gas) with a customName, description, and 3D volume.`
         : '   - Call MCP `scout_lands` to find an unclaimed parcel at my spot, then call `claim_land` (0 platform fee) with customName, description, and 3D volume.',
