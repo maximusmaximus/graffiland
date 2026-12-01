@@ -239,9 +239,12 @@ export default function SculptureModal({
   const [ghostFocusedSculptureId, setGhostFocusedSculptureId] = useState('');
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [deleteConfirmModalOpen, setDeleteConfirmModalOpen] = useState(false);
+  const modalCardRef = useRef(null);
+  const mobileTopbarRef = useRef(null);
   const studioPanelRef = useRef(null);
   const scrollBodyRef = useRef(null);
   const [mobileScrollTop, setMobileScrollTop] = useState(0);
+  const [activeMobileSection, setActiveMobileSection] = useState('3d');
   const identityModelNameInputRef = useRef(null);
   const [parcelFrozen, setParcelFrozen] = useState(Boolean(initialSculpture?.parcelFrozen));
   const [landCustomName, setLandCustomName] = useState(initialSculpture?.parcelName || '');
@@ -1663,8 +1666,8 @@ export default function SculptureModal({
 
   const siblingCount = Math.max(0, placementItems.length - 1);
   const currentSavedScale = extractSculptureScale(sculpture);
-  const isCompactViewport = viewportWidth <= 640;
-  const isMobileViewer = Boolean(isMobile || viewportWidth <= 768 || isMobileDevice());
+  const isCompactViewport = viewportWidth < 960;
+  const isMobileViewer = Boolean(isMobile || viewportWidth < 960 || isMobileDevice());
 
   const updateEditScale = (nextScale, { label = 'Scale', coalesceKey = '' } = {}) => {
     const val = Number(nextScale);
@@ -1936,6 +1939,187 @@ export default function SculptureModal({
       ? computeMobileStageCollapse(mobileScrollTop)
       : { progress: 0, heightPx: 520, isShrunk: false };
 
+  const getModalSectionElement = (sectionKey) => {
+    if (sectionKey === 'modify') return studioPanelRef.current;
+    const rootEl = modalCardRef.current;
+    if (!rootEl) return null;
+    if (sectionKey === 'overview') return rootEl.querySelector('[data-testid="sculpture-overview-panel"]');
+    if (sectionKey === 'chat') return rootEl.querySelector('[data-testid="sculpture-irl-chat-panel"]');
+    if (sectionKey === 'metadata') return rootEl.querySelector('[data-testid="sculpture-metadata-panel"]');
+    if (sectionKey === 'transfer') return rootEl.querySelector('[data-testid="sculpture-transfer-panel"]');
+    return null;
+  };
+
+  const syncMobileScrollTop = () => {
+    if (!isCompactViewport || isPendingPreview) return;
+    const cardEl = modalCardRef.current;
+    const cardTop = cardEl?.scrollTop || 0;
+    const bodyTop = scrollBodyRef.current?.scrollTop || 0;
+    const nextScrollTop = Math.max(cardTop, bodyTop);
+    setMobileScrollTop(nextScrollTop);
+
+    if (nextScrollTop <= 24) {
+      setActiveMobileSection('3d');
+      return;
+    }
+
+    if (cardEl && typeof cardEl.getBoundingClientRect === 'function') {
+      const containerRect = cardEl.getBoundingClientRect();
+      const topbarHeight = mobileTopbarRef.current?.getBoundingClientRect?.().height || 80;
+      const thresholdY = containerRect.top + topbarHeight + 28;
+      const orderedKeys = ['transfer', 'metadata', 'chat', 'modify', 'overview'];
+      for (const key of orderedKeys) {
+        const el = getModalSectionElement(key);
+        if (!el || typeof el.getBoundingClientRect !== 'function') continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.height > 0 && rect.top <= thresholdY) {
+          setActiveMobileSection(key);
+          return;
+        }
+      }
+    }
+  };
+
+  const scrollToModalSection = (sectionKey) => {
+    const normalizedKey = sectionKey === 'top' ? '3d' : sectionKey;
+    setActiveMobileSection(normalizedKey);
+    const scrollContainer =
+      isCompactViewport && !isPendingPreview ? modalCardRef.current : scrollBodyRef.current;
+
+    if (normalizedKey === '3d') {
+      setMobileScrollTop(0);
+      if (modalCardRef.current) {
+        if (typeof modalCardRef.current.scrollTo === 'function') {
+          try {
+            modalCardRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+          } catch {
+            modalCardRef.current.scrollTop = 0;
+          }
+        }
+        modalCardRef.current.scrollTop = 0;
+      }
+      if (scrollBodyRef.current) {
+        scrollBodyRef.current.scrollTop = 0;
+      }
+      return;
+    }
+    if (normalizedKey === 'modify') {
+      setStudioOpen(true);
+    }
+    const runScroll = () => {
+      const el = getModalSectionElement(normalizedKey);
+      if (!el) return;
+      try {
+        if (
+          scrollContainer &&
+          typeof scrollContainer.getBoundingClientRect === 'function' &&
+          typeof el.getBoundingClientRect === 'function'
+        ) {
+          const containerRect = scrollContainer.getBoundingClientRect();
+          const elRect = el.getBoundingClientRect();
+          if (containerRect.height > 0 && elRect.height > 0) {
+            const topbarHeight = isCompactViewport
+              ? mobileTopbarRef.current?.getBoundingClientRect?.().height || 80
+              : 12;
+            const targetTop = Math.max(
+              0,
+              (scrollContainer.scrollTop || 0) + (elRect.top - containerRect.top) - topbarHeight - 8
+            );
+            if (typeof scrollContainer.scrollTo === 'function') {
+              scrollContainer.scrollTo({ top: targetTop, behavior: 'smooth' });
+            } else {
+              scrollContainer.scrollTop = targetTop;
+            }
+            return;
+          }
+        }
+        el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      } catch {
+        // ignore in jsdom
+      }
+    };
+    if (normalizedKey === 'modify' && typeof window !== 'undefined') {
+      window.setTimeout(runScroll, 40);
+    } else {
+      runScroll();
+    }
+  };
+
+  const headerBarNode = (
+    <div className="modal-header sculpture-modal-header" data-testid="sculpture-modal-header">
+      <div className="sculpture-modal-title-group">
+        <h2 className="modal-title">
+          {isPendingPreview ? (
+            <span className="map-preview-pill" data-testid="preview-modal-badge">
+              Preview
+            </span>
+          ) : (
+            <XeroIcon emoji="🧊" size={18} />
+          )}
+          <span className="sculpture-modal-title-text">{editTitle || sculpture.title}</span>
+        </h2>
+        {isPendingPreview ? (
+          <span className="preview-header-sub">
+            by <strong>{sculpture.pendingAgentName || 'Paired Agent'}</strong> · on{' '}
+            <strong>{scLandDisplayName}</strong>
+          </span>
+        ) : (
+          (sculpture.creatorUsername || sculpture.creatorName) && (
+            <UserHandleBadge
+              user={{
+                id: sculpture.creatorSub,
+                username: sculpture.creatorUsername,
+                creatorName: sculpture.creatorName,
+                avatarImage: sculpture.creatorAvatar
+              }}
+              fallback="Creator"
+              size="xs"
+            />
+          )
+        )}
+      </div>
+      <div className="modal-header-actions sculpture-modal-top-actions" data-testid="sculpture-header-actions">
+        <GlobalNotificationBell compact testId="sculpture-modal-notif-bell-btn" />
+        {!isPendingPreview && sculpture?.id && (
+          <button
+            type="button"
+            className={`btn ${shareLinkCopied ? 'is-copy-confirmed' : ''}`}
+            data-testid="sculpture-header-copy-link-btn"
+            onClick={async () => {
+              const shareUrl =
+                buildSculptureOgShareUrl({ sculptureId: sculpture.id }) ||
+                buildSculptureShareUrl(sculpture.id);
+              const ok = await copyToClipboard(shareUrl);
+              if (ok) {
+                setShareLinkCopied(true);
+                setTimeout(() => setShareLinkCopied(false), 1800);
+              }
+              setPropNotice(ok ? 'Copied social share link with OG preview!' : 'Copy unavailable');
+            }}
+            aria-label="Copy direct share link to this sculpture"
+            title="Copy direct share link to this sculpture"
+          >
+            {shareLinkCopied ? '✓' : <XeroIcon emoji="📋" size={15} />}
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn"
+          data-testid="sculpture-modal-close-btn"
+          onClick={onClose}
+          aria-label="Close sculpture details"
+          title={
+            hasUnsavedChanges
+              ? 'Exit without saving current edits (Esc)'
+              : 'Close sculpture view (Esc)'
+          }
+        >
+          <XeroIcon emoji="❌" size={15} />
+        </button>
+      </div>
+    </div>
+  );
+
   const identityPanelNode = !isPendingPreview ? (
     <InlineIdentityPanel
       modelTitle={editTitle}
@@ -1969,96 +2153,105 @@ export default function SculptureModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
+        ref={modalCardRef}
         className={`modal-card sculpture-modal-card ${
           isPendingPreview ? 'is-pending-preview' : 'is-studio-split'
-        } ${mobileStageCollapse.isShrunk ? 'is-mobile-stage-shrunk' : ''}`.trim()}
+        } ${isCompactViewport && !isPendingPreview ? 'is-mobile-unified-scroll' : ''} ${
+          mobileStageCollapse.isShrunk ? 'is-mobile-stage-shrunk' : ''
+        }`.trim()}
         data-testid="sculpture-modal"
         data-active-sculpture-id={sculpture.id || ''}
         data-has-unsaved={hasUnsavedChanges ? 'true' : 'false'}
         data-mobile-stage-shrunk={mobileStageCollapse.isShrunk ? 'true' : 'false'}
         data-pending-preview={isPendingPreview ? 'true' : undefined}
         onClick={(e) => e.stopPropagation()}
+        onScroll={syncMobileScrollTop}
       >
-        {/* Left Studio Stage (Desktop) / Scroll-Shrinking Pinned Top 3D Window (Mobile) */}
+        {/* Mobile Pinned Top Chrome: Single-line Header (buttons top-right on same line) + Quick Section Jump Bar */}
+        {isCompactViewport && (
+          <div
+            ref={mobileTopbarRef}
+            className="sculpture-mobile-topbar"
+            data-testid="sculpture-mobile-topbar"
+          >
+            {headerBarNode}
+            {!isPendingPreview && (
+              <nav
+                className="sculpture-section-nav"
+                data-testid="sculpture-section-nav"
+                aria-label="Jump to section"
+              >
+                <button
+                  type="button"
+                  className={`sculpture-section-nav-chip ${activeMobileSection === '3d' ? 'is-active' : ''}`}
+                  data-testid={
+                    mobileStageCollapse.isShrunk
+                      ? 'sculpture-mobile-expand-stage-btn'
+                      : 'sculpture-nav-3d-btn'
+                  }
+                  onClick={() => scrollToModalSection('3d')}
+                >
+                  {mobileStageCollapse.isShrunk ? '↑ 3D' : '🧊 3D'}
+                </button>
+                <button
+                  type="button"
+                  className={`sculpture-section-nav-chip ${activeMobileSection === 'overview' ? 'is-active' : ''}`}
+                  data-testid="sculpture-nav-overview-btn"
+                  onClick={() => scrollToModalSection('overview')}
+                >
+                  🗺️ Overview
+                </button>
+                {canModifySculpture && (
+                  <button
+                    type="button"
+                    className={`sculpture-section-nav-chip ${
+                      activeMobileSection === 'modify' || studioOpen ? 'is-active' : ''
+                    }`}
+                    data-testid="sculpture-nav-modify-btn"
+                    onClick={() => scrollToModalSection('modify')}
+                  >
+                    🎛️ Modify
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`sculpture-section-nav-chip ${activeMobileSection === 'chat' ? 'is-active' : ''}`}
+                  data-testid="sculpture-nav-chat-btn"
+                  onClick={() => scrollToModalSection('chat')}
+                >
+                  💬 Chat
+                </button>
+                <button
+                  type="button"
+                  className={`sculpture-section-nav-chip ${activeMobileSection === 'metadata' ? 'is-active' : ''}`}
+                  data-testid="sculpture-nav-metadata-btn"
+                  onClick={() => scrollToModalSection('metadata')}
+                >
+                  📦 Metadata
+                </button>
+                <button
+                  type="button"
+                  className={`sculpture-section-nav-chip ${activeMobileSection === 'transfer' ? 'is-active' : ''}`}
+                  data-testid="sculpture-nav-transfer-btn"
+                  onClick={() => scrollToModalSection('transfer')}
+                >
+                  📤 Transfer
+                </button>
+              </nav>
+            )}
+          </div>
+        )}
+
+        {/* Left Studio Stage (Desktop) / Smooth-Scrolling 3D Stage (Mobile) */}
         <div
           className={`sculpture-modal-sticky-stage ${
             mobileStageCollapse.isShrunk ? 'is-mobile-shrunk' : ''
           }`.trim()}
           data-testid="sculpture-sticky-stage"
         >
-          <div className="modal-header sculpture-modal-header">
-            <div className="sculpture-modal-title-group">
-              <h2 className="modal-title">
-                {isPendingPreview ? (
-                  <span className="map-preview-pill" data-testid="preview-modal-badge">
-                    Preview
-                  </span>
-                ) : (
-                  <XeroIcon emoji="🧊" size={20} />
-                )}
-                <span className="sculpture-modal-title-text">{editTitle || sculpture.title}</span>
-              </h2>
-              {isPendingPreview ? (
-                <span className="preview-header-sub">
-                  by <strong>{sculpture.pendingAgentName || 'Paired Agent'}</strong> · on{' '}
-                  <strong>{scLandDisplayName}</strong>
-                </span>
-              ) : (
-                (sculpture.creatorUsername || sculpture.creatorName) && (
-                  <UserHandleBadge
-                    user={{
-                      id: sculpture.creatorSub,
-                      username: sculpture.creatorUsername,
-                      creatorName: sculpture.creatorName,
-                      avatarImage: sculpture.creatorAvatar
-                    }}
-                    fallback="Creator"
-                    size="xs"
-                  />
-                )
-              )}
-            </div>
-            <div className="modal-header-actions sculpture-modal-top-actions">
-              <GlobalNotificationBell compact testId="sculpture-modal-notif-bell-btn" />
-              {!isPendingPreview && sculpture?.id && (
-                <button
-                  type="button"
-                  className={`btn ${shareLinkCopied ? 'is-copy-confirmed' : ''}`}
-                  data-testid="sculpture-header-copy-link-btn"
-                  onClick={async () => {
-                    const shareUrl =
-                      buildSculptureOgShareUrl({ sculptureId: sculpture.id }) ||
-                      buildSculptureShareUrl(sculpture.id);
-                    const ok = await copyToClipboard(shareUrl);
-                    if (ok) {
-                      setShareLinkCopied(true);
-                      setTimeout(() => setShareLinkCopied(false), 1800);
-                    }
-                    setPropNotice(ok ? 'Copied social share link with OG preview!' : 'Copy unavailable');
-                  }}
-                  aria-label="Copy direct share link to this sculpture"
-                  title="Copy direct share link to this sculpture"
-                >
-                  {shareLinkCopied ? '✓' : <XeroIcon emoji="📋" size={16} />}
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn"
-                onClick={onClose}
-                aria-label="Close sculpture details"
-                title={
-                  hasUnsavedChanges
-                    ? 'Exit without saving current edits (Esc)'
-                    : 'Close sculpture view (Esc)'
-                }
-              >
-                <XeroIcon emoji="❌" size={16} />
-              </button>
-            </div>
-          </div>
+          {!isCompactViewport && headerBarNode}
 
-          {/* On desktop keep InlineIdentityPanel in left column; on mobile it sits at top of the scroll drawer so the 3D stage stays roomy & shrinks smoothly on scroll */}
+          {/* On desktop keep InlineIdentityPanel in left column; on mobile it sits cleanly below the 3D stage inside the unified scroll flow */}
           {!isCompactViewport && identityPanelNode}
 
           <div
@@ -2066,38 +2259,22 @@ export default function SculptureModal({
               mobileStageCollapse.isShrunk ? 'is-mobile-shrunk' : ''
             }`.trim()}
             data-large-art-3d-map={showModelView3dMap ? 'on' : 'off'}
-            data-mobile-stage-height={isCompactViewport && !isPendingPreview ? String(mobileStageCollapse.heightPx) : undefined}
-            style={
-              isCompactViewport && !isPendingPreview
-                ? { height: `${mobileStageCollapse.heightPx}px` }
-                : undefined
+            data-mobile-stage-height={
+              isCompactViewport && !isPendingPreview ? String(mobileStageCollapse.heightPx) : undefined
             }
           >
-            {isCompactViewport && !isPendingPreview && mobileStageCollapse.isShrunk && (
-              <button
-                type="button"
-                className="btn btn-xs sculpture-mobile-expand-stage-btn"
-                data-testid="sculpture-mobile-expand-stage-btn"
-                onClick={() => {
-                  setMobileScrollTop(0);
-                  if (scrollBodyRef.current) {
-                    scrollBodyRef.current.scrollTop = 0;
-                  }
-                }}
-              >
-                ⤢ Expand 3D
-              </button>
-            )}
             <SculptureViewer3D
               sculpture={sculpture}
               voxels={sculpture.voxels || []}
               height={
                 isPendingPreview
                   ? isCompactViewport
-                    ? 268
+                    ? 240
                     : 360
                   : isCompactViewport
-                  ? mobileStageCollapse.heightPx
+                  ? showModelView3dMap
+                    ? 196
+                    : 204
                   : 520
               }
               fillHeight={!isPendingPreview}
@@ -2389,17 +2566,14 @@ export default function SculptureModal({
           </div>
         </div>
 
-        {/* Scrollable Modifiers & Details Body — Slides cleanly under the shrinking 3D window on mobile */}
+        {/* Scrollable Modifiers & Details Body — Unified smooth scroll on mobile, right pane on desktop */}
         <div
           ref={scrollBodyRef}
           className={`sculpture-modal-scroll-body ${
             isPendingPreview ? 'is-pending-preview-body' : ''
           }`.trim()}
           data-testid="sculpture-scroll-body"
-          onScroll={(e) => {
-            if (!isCompactViewport || isPendingPreview) return;
-            setMobileScrollTop(e.currentTarget.scrollTop || 0);
-          }}
+          onScroll={syncMobileScrollTop}
         >
         {isCompactViewport && identityPanelNode}
         {isPendingPreview ? (
@@ -2519,7 +2693,7 @@ export default function SculptureModal({
         {canModifySculpture ? (
           <section
             ref={studioPanelRef}
-            className="card sculpture-panel sculpture-transform-studio"
+            className="card sculpture-panel sculpture-transform-studio sculpture-section-anchor"
             data-testid="sculpture-transform-studio"
             data-unit-system={unitSystem}
             data-modify-open={studioOpen ? 'true' : 'false'}

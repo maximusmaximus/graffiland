@@ -360,4 +360,120 @@ describe('Publish Thumb-Through Preview, :tm: + OBEY Emojis, Save Camera Fix, Mo
     const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
     assert.match(css, /\.ar-edge-history-btn\s*\{[\s\S]*opacity:\s*0\.54/);
   });
+
+  test('7. Mobile SculptureModal uses unified single-scroll sheet, single-line top-right header actions, and quick-jump section nav (including >25ft art)', async () => {
+    const prevW = globalThis.window.innerWidth;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
+    try {
+      const { default: SculptureModal } = await loadJsxModule(
+        'client/src/components/SculptureModal.jsx'
+      );
+      const largeSc = {
+        id: 'sc-mob-large-1',
+        title: 'Spiraling out',
+        description: 'Just a little walk thru the hallway and spiraling out of control.',
+        parcelId: 'GLAND-LARGE1',
+        parcelName: 'Infsol, Inc. Headquarters',
+        creatorSub: 'owner-1',
+        creatorUsername: 'sebuh',
+        lat: 34.1808,
+        lng: -118.309,
+        voxelCount: 420,
+        baseDimensions: { width: 12.0, height: 3.0, depth: 8.5 }, // > 25 ft
+        voxels: [{ x: 0, y: 0, z: 0, color: '#00f5d4', scale: 1 }]
+      };
+
+      // Mobile (< 960px, e.g. 390px phone): unified single-scroll sheet + sticky single-line topbar + section jump nav
+      Object.defineProperty(globalThis.window, 'innerWidth', { value: 390, configurable: true });
+      const view = RTL.render(
+        React.createElement(SculptureModal, {
+          sculpture: largeSc,
+          user: { id: 'owner-1', username: 'sebuh' },
+          onClose: () => {}
+        })
+      );
+
+      const modal = view.getByTestId('sculpture-modal');
+      assert.ok(
+        modal.className.includes('is-mobile-unified-scroll'),
+        'Mobile SculptureModal must use unified single-scroll layout class'
+      );
+
+      const topbar = view.getByTestId('sculpture-mobile-topbar');
+      const header = view.getByTestId('sculpture-modal-header');
+      const actions = view.getByTestId('sculpture-header-actions');
+      assert.ok(topbar.contains(header), 'Single-line header must sit inside mobile sticky topbar');
+      assert.ok(header.contains(actions), 'Top-right action buttons must sit inside header on the same row');
+      assert.ok(view.getByTestId('sculpture-header-copy-link-btn'));
+      assert.ok(view.getByTestId('sculpture-modal-close-btn'));
+
+      // Large art (> 25 ft) still renders its clean 3D map underneath inside the unified scroll flow
+      const stageShell = modal.querySelector('.preview-stage-shell');
+      assert.equal(stageShell?.getAttribute('data-large-art-3d-map'), 'on');
+
+      // Quick-jump section bar gives 1-tap navigation to every section
+      const nav = view.getByTestId('sculpture-section-nav');
+      assert.ok(topbar.contains(nav));
+      assert.ok(view.getByTestId('sculpture-nav-3d-btn'));
+      assert.ok(view.getByTestId('sculpture-nav-overview-btn'));
+      const modifyNavBtn = view.getByTestId('sculpture-nav-modify-btn');
+      assert.ok(view.getByTestId('sculpture-nav-chat-btn'));
+      assert.ok(view.getByTestId('sculpture-nav-metadata-btn'));
+      assert.ok(view.getByTestId('sculpture-nav-transfer-btn'));
+
+      // Modify starts collapsed; tapping 🎛️ Modify in quick-jump nav opens it immediately
+      const studioPanel = view.getByTestId('sculpture-transform-studio');
+      assert.equal(studioPanel.getAttribute('data-modify-open'), 'false');
+      RTL.fireEvent.click(modifyNavBtn);
+      assert.equal(studioPanel.getAttribute('data-modify-open'), 'true');
+
+      // Scrolling the unified modal card flips the 3D nav chip to ↑ 3D (expand/back-to-top) and tapping it resets scroll
+      Object.defineProperty(modal, 'scrollTop', { value: 140, writable: true, configurable: true });
+      RTL.fireEvent.scroll(modal);
+      assert.equal(modal.getAttribute('data-mobile-stage-shrunk'), 'true');
+      const backTo3dBtn = view.getByTestId('sculpture-mobile-expand-stage-btn');
+      assert.match(backTo3dBtn.textContent || '', /3D/);
+      RTL.fireEvent.click(backTo3dBtn);
+      assert.equal(modal.getAttribute('data-mobile-stage-shrunk'), 'false');
+      assert.equal(modal.scrollTop, 0);
+
+      view.unmount();
+
+      // Desktop (>= 960px) preserves 2-column split studio layout without mobile topbar
+      Object.defineProperty(globalThis.window, 'innerWidth', { value: 1280, configurable: true });
+      const desktopView = RTL.render(
+        React.createElement(SculptureModal, {
+          sculpture: largeSc,
+          user: { id: 'owner-1', username: 'sebuh' },
+          onClose: () => {}
+        })
+      );
+      const desktopModal = desktopView.getByTestId('sculpture-modal');
+      assert.ok(!desktopModal.className.includes('is-mobile-unified-scroll'));
+      assert.equal(desktopView.queryByTestId('sculpture-mobile-topbar'), null);
+      assert.equal(desktopView.queryByTestId('sculpture-section-nav'), null);
+      desktopView.unmount();
+
+      // CSS enforces single-line top-right header buttons & unified mobile scroll without trapped nested panes
+      const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
+      assert.match(css, /\.sculpture-modal-header\s*\{[\s\S]*?flex-wrap:\s*nowrap/);
+      assert.match(css, /\.sculpture-modal-top-actions\s*\{[\s\S]*?margin-left:\s*auto;[\s\S]*?flex-wrap:\s*nowrap/);
+      assert.match(
+        css,
+        /\.modal-card\.sculpture-modal-card\.is-mobile-unified-scroll\s*\{[\s\S]*?overflow-y:\s*auto/
+      );
+      assert.match(
+        css,
+        /\.modal-card\.sculpture-modal-card\.is-mobile-unified-scroll\s+\.sculpture-modal-sticky-stage\s*\{[\s\S]*?position:\s*static;[\s\S]*?overflow:\s*visible/
+      );
+      assert.match(
+        css,
+        /\.modal-card\.sculpture-modal-card\.is-mobile-unified-scroll\s+\.sculpture-modal-scroll-body\s*\{[\s\S]*?overflow:\s*visible/
+      );
+    } finally {
+      Object.defineProperty(globalThis.window, 'innerWidth', { value: prevW, configurable: true });
+      globalThis.fetch = prevFetch;
+    }
+  });
 });
