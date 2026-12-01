@@ -3,6 +3,126 @@ import * as THREE from 'three';
 export const DEFAULT_BOUNDARY_NEAR_ALPHA = 1.0;
 export const DEFAULT_BOUNDARY_FAR_ALPHA = 0.32; // ~68% fade at farthest corner (unmistakable even on light map tiles)
 export const MIN_FAR_BOUNDARY_FADE_FRACTION = 0.25;
+export const CLOSEUP_NEAR_MIN_ALPHA = 0.04;
+
+/**
+ * Evaluates whether a screen-projected 8-corner 3D land prism is fully contained inside the
+ * active viewport. When the user zooms in close in 3D review mode so the prism extends past
+ * the viewport bounds (`isContained === false`), computes a smooth `nearFadeStrength` (0..1)
+ * used to fade out the closest foreground boundary lines so art on the land stays unobstructed.
+ */
+export function computePrismViewportContainment(bottom, top, viewportWidth = 0, viewportHeight = 0) {
+  const vw = Number(viewportWidth) || 0;
+  const vh = Number(viewportHeight) || 0;
+  if (
+    vw <= 0 ||
+    vh <= 0 ||
+    !Array.isArray(bottom) ||
+    bottom.length < 4 ||
+    !Array.isArray(top) ||
+    top.length < 4
+  ) {
+    return {
+      hasViewport: false,
+      isContained: true,
+      overflowCornerCount: 0,
+      spanRatio: 0,
+      nearFadeStrength: 0
+    };
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let overflowCornerCount = 0;
+  const pad = 2;
+
+  for (let i = 0; i < 4; i++) {
+    for (const pt of [bottom[i], top[i]]) {
+      const x = Number(pt?.x);
+      const y = Number(pt?.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (x < pad || x > vw - pad || y < pad || y > vh - pad) {
+        overflowCornerCount += 1;
+      }
+    }
+  }
+
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX)) {
+    return {
+      hasViewport: true,
+      isContained: true,
+      overflowCornerCount: 0,
+      spanRatio: 0,
+      nearFadeStrength: 0
+    };
+  }
+
+  const isContained = overflowCornerCount === 0;
+  const spanX = (maxX - minX) / vw;
+  const spanY = (maxY - minY) / vh;
+  const spanRatio = Math.max(spanX, spanY);
+  const spansFullAxis = (minX < 0 && maxX > vw) || (minY < 0 && maxY > vh);
+  const overlapsViewport = maxX > 0 && minX < vw && maxY > 0 && minY < vh;
+
+  if (isContained || !overlapsViewport) {
+    return {
+      hasViewport: true,
+      isContained,
+      overflowCornerCount,
+      spanRatio: Number(spanRatio.toFixed(4)),
+      nearFadeStrength: 0
+    };
+  }
+
+  // Only engage close-up near-line fade when the uncontained prism actually represents
+  // zooming close to inspect a land (not a tiny distant parcel clipped at a map corner).
+  const isCloseUp =
+    spansFullAxis || spanRatio >= 0.42 || (overflowCornerCount >= 3 && spanRatio >= 0.32);
+  if (!isCloseUp) {
+    return {
+      hasViewport: true,
+      isContained: false,
+      overflowCornerCount,
+      spanRatio: Number(spanRatio.toFixed(4)),
+      nearFadeStrength: 0
+    };
+  }
+
+  const spanRamp = Math.max(0, Math.min(1, (spanRatio - 0.32) / 0.56));
+  const cornerRamp = Math.max(0, Math.min(1, overflowCornerCount / 4));
+  const rawStrength = spansFullAxis ? Math.max(0.82, spanRamp) : Math.max(spanRamp, cornerRamp * 0.72);
+  const nearFadeStrength = Number(Math.max(0, Math.min(1, rawStrength)).toFixed(4));
+
+  return {
+    hasViewport: true,
+    isContained: false,
+    overflowCornerCount,
+    spanRatio: Number(spanRatio.toFixed(4)),
+    nearFadeStrength
+  };
+}
+
+/**
+ * Applies close-up foreground line suppression to a column alpha based on normalized depth
+ * `t` (0 = closest to user, 1 = farthest away) and `nearFadeStrength` (0..1).
+ */
+export function applyCloseUpNearLineFade(baseAlpha, depthT, nearFadeStrength = 0) {
+  const s = Math.max(0, Math.min(1, Number(nearFadeStrength) || 0));
+  if (s <= 1e-4) return Number(baseAlpha.toFixed(4));
+  const t = Math.max(0, Math.min(1, Number(depthT) || 0));
+  // Strongest fade strictly on lines closest to user (t = 0); far back boundary (t = 1) stays gently visible
+  const nearWeight = Math.pow(1 - t, 1.35);
+  const closeTarget =
+    baseAlpha * (1 - nearWeight * 0.94) + CLOSEUP_NEAR_MIN_ALPHA * nearWeight * 0.35;
+  const blended = baseAlpha * (1 - s) + closeTarget * s;
+  return Number(Math.max(0.02, Math.min(1, blended)).toFixed(4));
+}
 
 /**
  * Parses common hex (#rgb, #rrggbb) or rgb()/rgba() CSS colors into { r, g, b, a }.
@@ -62,16 +182,30 @@ export function computePrismCornerFadeAlphas(
   {
     nearAlpha = DEFAULT_BOUNDARY_NEAR_ALPHA,
     farAlpha = DEFAULT_BOUNDARY_FAR_ALPHA,
-    minFadeFraction = MIN_FAR_BOUNDARY_FADE_FRACTION
+    minFadeFraction = MIN_FAR_BOUNDARY_FADE_FRACTION,
+    viewportWidth = 0,
+    viewportHeight = 0,
+    fadeNearWhenUncontained = true
   } = {}
 ) {
   if (!Array.isArray(bottom) || bottom.length < 4 || !Array.isArray(top) || top.length < 4) {
-    return { columnAlphas: [1, 1, 1, 1], columnDepthT: [0, 0, 0, 0], edges: [] };
+    return {
+      columnAlphas: [1, 1, 1, 1],
+      columnDepthT: [0, 0, 0, 0],
+      edges: [],
+      nearFadeStrength: 0,
+      containment: { hasViewport: false, isContained: true, overflowCornerCount: 0, spanRatio: 0, nearFadeStrength: 0 }
+    };
   }
 
   const clampedNear = Math.max(0.1, Math.min(1, Number(nearAlpha)));
   const maxAllowedFar = clampedNear * (1 - Math.max(MIN_FAR_BOUNDARY_FADE_FRACTION, Number(minFadeFraction) || 0.25));
   const clampedFar = Math.max(0.08, Math.min(maxAllowedFar, Number(farAlpha)));
+
+  const containment = fadeNearWhenUncontained
+    ? computePrismViewportContainment(bottom, top, viewportWidth, viewportHeight)
+    : { hasViewport: false, isContained: true, overflowCornerCount: 0, spanRatio: 0, nearFadeStrength: 0 };
+  const nearFadeStrength = containment.nearFadeStrength || 0;
 
   // Extract monotonic camera depth per corner column (larger = farther away from user/camera)
   const hasExplicitDepth = bottom.every((p) => Number.isFinite(Number(p?.depth)) && Number(p.depth) !== 0);
@@ -88,7 +222,8 @@ export function computePrismCornerFadeAlphas(
 
   const columnAlphas = columnDepthT.map((t) => {
     const eased = Math.pow(t, 0.92);
-    return Number((clampedNear - (clampedNear - clampedFar) * eased).toFixed(4));
+    const baseAlpha = clampedNear - (clampedNear - clampedFar) * eased;
+    return applyCloseUpNearLineFade(baseAlpha, t, nearFadeStrength);
   });
 
   // Build all 12 edges (4 bottom, 4 top, 4 vertical) and sort strictly back-to-front
@@ -135,7 +270,7 @@ export function computePrismCornerFadeAlphas(
     return (kindOrder[e1.kind] ?? 0) - (kindOrder[e2.kind] ?? 0);
   });
 
-  return { columnAlphas, columnDepthT, edges };
+  return { columnAlphas, columnDepthT, edges, containment, nearFadeStrength };
 }
 
 function polygonSignedArea2D(pts) {
@@ -505,11 +640,21 @@ export function drawDepthFadedPrismEdges(
     nearAlpha = DEFAULT_BOUNDARY_NEAR_ALPHA,
     farAlpha = DEFAULT_BOUNDARY_FAR_ALPHA,
     includeBottomEdges = true,
-    fadeOccludedBottom = true
+    fadeOccludedBottom = true,
+    viewportWidth = 0,
+    viewportHeight = 0,
+    fadeNearWhenUncontained = true
   }
 ) {
   if (!ctx || !geom?.bottom || !geom?.top) return null;
-  const fade = computePrismCornerFadeAlphas(geom.bottom, geom.top, { nearAlpha, farAlpha });
+  const fade = computePrismCornerFadeAlphas(geom.bottom, geom.top, {
+    nearAlpha,
+    farAlpha,
+    viewportWidth,
+    viewportHeight,
+    fadeNearWhenUncontained
+  });
+  const closeFadeStrength = fade.nearFadeStrength || 0;
   const visibility = fadeOccludedBottom ? computePrismVisibility(geom.bottom, geom.top) : null;
   const rawEdges = includeBottomEdges
     ? fade.edges
@@ -565,12 +710,16 @@ export function drawDepthFadedPrismEdges(
       for (const edge of tierEdges) {
         const aA = Math.pow(edge.effAlphaA, alphaExponent) * alphaScale;
         const aB = Math.pow(edge.effAlphaB, alphaExponent) * alphaScale;
+        if (closeFadeStrength > 0.15 && Math.max(aA, aB) < 0.03) {
+          continue;
+        }
         const avg = Math.pow(edge.effAvgAlpha, alphaExponent);
         const depthWeight = 0.72 + 0.28 * edge.effAvgAlpha;
+        const blurDamp = closeFadeStrength > 0 ? 1 - closeFadeStrength * 0.55 * (1 - edge.depthT) : 1;
         ctx.strokeStyle = makeEdgeStroke(ctx, edge.a, edge.b, color, aA, aB);
         ctx.lineWidth = scaleWidthByDepth ? Math.max(0.8, width * depthWeight) : width;
-        ctx.shadowColor = blur > 0 ? colorWithAlpha(outerColor, avg) : 'transparent';
-        ctx.shadowBlur = blur > 0 ? blur * avg : 0;
+        ctx.shadowColor = blur > 0 ? colorWithAlpha(outerColor, avg * blurDamp) : 'transparent';
+        ctx.shadowBlur = blur > 0 ? blur * avg * blurDamp : 0;
         ctx.beginPath();
         ctx.moveTo(edge.a.x, edge.a.y);
         ctx.lineTo(edge.b.x, edge.b.y);
@@ -650,7 +799,8 @@ export function computeThreeCornersDepthAlphas(
   {
     nearOpacity = 0.98,
     farOpacity = 0.4,
-    minFadeFraction = MIN_FAR_BOUNDARY_FADE_FRACTION
+    minFadeFraction = MIN_FAR_BOUNDARY_FADE_FRACTION,
+    nearFadeStrength = 0
   } = {}
 ) {
   if (!Array.isArray(worldBottomCorners) || worldBottomCorners.length < 4 || !cameraPos) {
@@ -702,7 +852,8 @@ export function computeThreeCornersDepthAlphas(
   return rawDepths.map((d) => {
     const t = Math.max(0, Math.min(1, (d - minD) / span));
     const eased = Math.pow(t, 0.92);
-    return Number((clampedNear - (clampedNear - clampedFar) * eased).toFixed(4));
+    const baseAlpha = clampedNear - (clampedNear - clampedFar) * eased;
+    return applyCloseUpNearLineFade(baseAlpha, t, nearFadeStrength);
   });
 }
 
@@ -771,6 +922,7 @@ export function createDepthFadedThreePrismWireframe(
   const line = new THREE.LineSegments(geo, mat);
   line.userData.depthFadePrism = {
     localBottom: bottomCorners.slice(0, 4).map((p) => new THREE.Vector3(p.x, p.y, p.z)),
+    localTop: topCorners.slice(0, 4).map((p) => new THREE.Vector3(p.x, p.y, p.z)),
     nearOpacity,
     farOpacity
   };
@@ -807,7 +959,14 @@ export function createDepthFadedThreeBoxWireframe(
 }
 
 const _tmpWorldCorner = new THREE.Vector3();
+const _tmpNdc = new THREE.Vector3();
 const _tmpWorldCorners = [
+  new THREE.Vector3(),
+  new THREE.Vector3(),
+  new THREE.Vector3(),
+  new THREE.Vector3()
+];
+const _tmpWorldTopCorners = [
   new THREE.Vector3(),
   new THREE.Vector3(),
   new THREE.Vector3(),
@@ -815,10 +974,118 @@ const _tmpWorldCorners = [
 ];
 
 /**
- * Updates per-vertex `aAlpha` on a depth-faded Three.js wireframe (or recursively across a group)
- * relative to the active camera's world position. Zero per-frame heap allocations!
+ * Evaluates whether an 8-corner Three.js prism is contained inside `camera`'s viewport frustum.
+ * Returns `{ isContained, nearFadeStrength, overflowCornerCount, spanRatio }` with zero heap
+ * allocations when called per frame.
  */
-export function updateThreeWireframeDepthFade(rootObj, cameraWorldPos) {
+export function computeThreePrismViewportNearFade(worldBottom, worldTop, camera) {
+  if (
+    !camera ||
+    !Array.isArray(worldBottom) ||
+    worldBottom.length < 4 ||
+    !Array.isArray(worldTop) ||
+    worldTop.length < 4
+  ) {
+    return { isContained: true, nearFadeStrength: 0, overflowCornerCount: 0, spanRatio: 0 };
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let overflowCornerCount = 0;
+  let behindCameraCount = 0;
+
+  for (let i = 0; i < 4; i++) {
+    for (const pt of [worldBottom[i], worldTop[i]]) {
+      _tmpNdc.copy(pt).applyMatrix4(camera.matrixWorldInverse);
+      // In Three.js camera space, points in front of the camera have negative Z
+      if (_tmpNdc.z >= -0.05) {
+        behindCameraCount += 1;
+        overflowCornerCount += 1;
+        continue;
+      }
+      _tmpNdc.copy(pt).project(camera);
+      const x = _tmpNdc.x;
+      const y = _tmpNdc.y;
+      const z = _tmpNdc.z;
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      if (x < -0.98 || x > 0.98 || y < -0.98 || y > 0.98 || z < -1 || z > 1) {
+        overflowCornerCount += 1;
+      }
+    }
+  }
+
+  const isContained = overflowCornerCount === 0;
+  if (isContained) {
+    return { isContained: true, nearFadeStrength: 0, overflowCornerCount: 0, spanRatio: 0 };
+  }
+
+  if (behindCameraCount >= 8) {
+    return { isContained: false, nearFadeStrength: 0, overflowCornerCount, spanRatio: 0 };
+  }
+
+  const hasSpan = Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY);
+  const spanRatio = hasSpan ? Math.max((maxX - minX) * 0.5, (maxY - minY) * 0.5) : 0;
+  const spansFullAxis = hasSpan && ((minX < -0.98 && maxX > 0.98) || (minY < -0.98 && maxY > 0.98));
+  const overlapsFrustum =
+    behindCameraCount > 0 || (hasSpan && maxX > -1 && minX < 1 && maxY > -1 && minY < 1);
+
+  if (!overlapsFrustum) {
+    return {
+      isContained: false,
+      nearFadeStrength: 0,
+      overflowCornerCount,
+      spanRatio: Number(spanRatio.toFixed(4))
+    };
+  }
+
+  const isCloseUp =
+    behindCameraCount > 0 ||
+    spansFullAxis ||
+    spanRatio >= 0.48 ||
+    (overflowCornerCount >= 3 && spanRatio >= 0.34);
+  if (!isCloseUp) {
+    return {
+      isContained: false,
+      nearFadeStrength: 0,
+      overflowCornerCount,
+      spanRatio: Number(spanRatio.toFixed(4))
+    };
+  }
+
+  const spanRamp = Math.max(0, Math.min(1, (spanRatio - 0.35) / 0.55));
+  const behindRamp = behindCameraCount > 0 ? Math.min(1, 0.72 + behindCameraCount * 0.14) : 0;
+  const cornerRamp = Math.max(0, Math.min(1, overflowCornerCount / 4));
+  const rawStrength = spansFullAxis
+    ? Math.max(0.84, spanRamp, behindRamp)
+    : Math.max(spanRamp, behindRamp, cornerRamp * 0.72);
+  const nearFadeStrength = Number(Math.max(0, Math.min(1, rawStrength)).toFixed(4));
+
+  return {
+    isContained: false,
+    nearFadeStrength,
+    overflowCornerCount,
+    spanRatio: Number(spanRatio.toFixed(4))
+  };
+}
+
+/**
+ * Updates per-vertex `aAlpha` on a depth-faded Three.js wireframe (or recursively across a group)
+ * relative to the active camera's world position. When `camera` is provided and
+ * `fadeNearWhenUncontained` is enabled, smoothly fades out lines closest to the camera whenever
+ * the prism isn't fully contained inside the viewport. Zero per-frame heap allocations!
+ */
+export function updateThreeWireframeDepthFade(
+  rootObj,
+  cameraWorldPos,
+  { camera = null, fadeNearWhenUncontained = true } = {}
+) {
   if (!rootObj || !cameraWorldPos) return;
   rootObj.traverse((obj) => {
     const cfg = obj?.userData?.depthFadePrism;
@@ -828,10 +1095,25 @@ export function updateThreeWireframeDepthFade(rootObj, cameraWorldPos) {
     for (let i = 0; i < 4; i++) {
       _tmpWorldCorner.copy(cfg.localBottom[i]).applyMatrix4(matW);
       _tmpWorldCorners[i].copy(_tmpWorldCorner);
+      if (cfg.localTop?.[i]) {
+        _tmpWorldCorner.copy(cfg.localTop[i]).applyMatrix4(matW);
+        _tmpWorldTopCorners[i].copy(_tmpWorldCorner);
+      } else {
+        _tmpWorldTopCorners[i].copy(_tmpWorldCorners[i]);
+      }
+    }
+    let nearFadeStrength = 0;
+    if (camera && fadeNearWhenUncontained) {
+      nearFadeStrength = computeThreePrismViewportNearFade(
+        _tmpWorldCorners,
+        _tmpWorldTopCorners,
+        camera
+      ).nearFadeStrength;
     }
     const colAlphas = computeThreeCornersDepthAlphas(_tmpWorldCorners, cameraWorldPos, {
       nearOpacity: cfg.nearOpacity,
-      farOpacity: cfg.farOpacity
+      farOpacity: cfg.farOpacity,
+      nearFadeStrength
     });
     const attr = obj.geometry.attributes.aAlpha;
     const arr = attr.array;

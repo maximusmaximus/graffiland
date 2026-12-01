@@ -7,8 +7,10 @@ import {
   colorWithAlpha,
   computeGizmoDepthProfile,
   computePrismCornerFadeAlphas,
+  computePrismViewportContainment,
   computePrismVisibility,
   computeThreeCornersDepthAlphas,
+  computeThreePrismViewportNearFade,
   createDepthFadedThreeBoxWireframe,
   drawDepthFadedPrismEdges,
   updateThreeWireframeDepthFade
@@ -337,5 +339,152 @@ describe('Depth-Faded 3D Boundaries (>=25% Far-Side Fade Across MapLibre, Viewer
     assert.equal(activeBack.alpha, 1);
     assert.equal(inactiveSide.isActive, false);
     assert.ok(inactiveSide.alpha <= 0.25);
+  });
+
+  test('3D review close-up fades out lines closest to user when land prism is not contained in viewport (Canvas2D + Three.js)', () => {
+    // (1) Canvas2D: contained land keeps near corner at 1.0
+    const containedBottom = [
+      { x: 350, y: 240, depth: 20 },
+      { x: 450, y: 280, depth: 15 },
+      { x: 350, y: 320, depth: 10 },
+      { x: 250, y: 280, depth: 15 }
+    ];
+    const containedTop = containedBottom.map((p) => ({ ...p, y: p.y - 70 }));
+    const containedFade = computePrismCornerFadeAlphas(containedBottom, containedTop, {
+      viewportWidth: 800,
+      viewportHeight: 600
+    });
+    assert.equal(containedFade.containment.isContained, true);
+    assert.equal(containedFade.nearFadeStrength, 0);
+    assert.equal(containedFade.columnAlphas[2], 1.0);
+
+    // (2) Canvas2D: zoomed in close so land extends beyond 800x600 viewport -> closest lines fade out dramatically!
+    const closeupBottom = [
+      { x: 400, y: 120, depth: 20 },
+      { x: 960, y: 340, depth: 15 },
+      { x: 400, y: 690, depth: 10 },
+      { x: -160, y: 340, depth: 15 }
+    ];
+    const closeupTop = closeupBottom.map((p) => ({ ...p, y: p.y - 340 }));
+    const closeupFade = computePrismCornerFadeAlphas(closeupBottom, closeupTop, {
+      viewportWidth: 800,
+      viewportHeight: 600
+    });
+    assert.equal(closeupFade.containment.isContained, false);
+    assert.ok(
+      closeupFade.nearFadeStrength >= 0.8,
+      `Expected strong near-line fade when uncontained close-up, got ${closeupFade.nearFadeStrength}`
+    );
+    assert.ok(
+      closeupFade.columnAlphas[2] < 0.22,
+      `Closest corner to viewer must fade out heavily when uncontained, got ${closeupFade.columnAlphas[2]}`
+    );
+    assert.ok(
+      closeupFade.columnAlphas[0] > closeupFade.columnAlphas[2],
+      'Far back rim should stay subtly visible while foreground lines clear out'
+    );
+
+    // (3) Tiny distant parcel barely clipped at corner of viewport does NOT falsely trigger close-up fade
+    const tinyCornerBottom = [
+      { x: -10, y: 20, depth: 40 },
+      { x: 20, y: 30, depth: 38 },
+      { x: 5, y: 42, depth: 36 },
+      { x: -20, y: 32, depth: 38 }
+    ];
+    const tinyCornerTop = tinyCornerBottom.map((p) => ({ ...p, y: p.y - 14 }));
+    const tinyRes = computePrismViewportContainment(tinyCornerBottom, tinyCornerTop, 800, 600);
+    assert.equal(tinyRes.nearFadeStrength, 0);
+
+    // (4) Three.js perspective camera: far back keeps near lines crisp; zoomed right up fades closest vertices out!
+    const wire = createDepthFadedThreeBoxWireframe(10, 8, 10, 0xff1f8f, {
+      nearOpacity: 0.96,
+      farOpacity: 0.36
+    });
+    const farCam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 200);
+    farCam.position.set(24, 18, 24);
+    farCam.lookAt(0, 4, 0);
+    farCam.updateMatrixWorld(true);
+    farCam.updateProjectionMatrix();
+
+    updateThreeWireframeDepthFade(wire, farCam.position, {
+      camera: farCam,
+      fadeNearWhenUncontained: true
+    });
+    const farAlphas = Array.from(wire.geometry.attributes.aAlpha.array);
+    assert.ok(Math.max(...farAlphas) >= 0.9, 'When whole land fits in camera frustum, near lines stay crisp');
+
+    const closeCam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 200);
+    closeCam.position.set(5.5, 4, 5.5);
+    closeCam.lookAt(0, 3, 0);
+    closeCam.updateMatrixWorld(true);
+    closeCam.updateProjectionMatrix();
+
+    const nearCheck = computeThreePrismViewportNearFade(
+      wire.userData.depthFadePrism.localBottom,
+      wire.userData.depthFadePrism.localTop,
+      closeCam
+    );
+    assert.equal(nearCheck.isContained, false);
+    assert.ok(nearCheck.nearFadeStrength >= 0.75);
+
+    updateThreeWireframeDepthFade(wire, closeCam.position, {
+      camera: closeCam,
+      fadeNearWhenUncontained: true
+    });
+    const closeAlphas = Array.from(wire.geometry.attributes.aAlpha.array);
+    assert.ok(
+      Math.min(...closeAlphas) < 0.25,
+      `Closest Three.js wireframe lines must fade out when uncontained close-up, got min=${Math.min(...closeAlphas)}`
+    );
+  });
+
+  test('All 3D review viewports wire close-up line fade, keep viewport buttons large & clamped, and use vector CopyLinkIcon', () => {
+    const map3dSrc = fs.readFileSync(path.join(process.cwd(), 'client/src/components/MapView3D.jsx'), 'utf8');
+    const mobIsoSrc = fs.readFileSync(
+      path.join(process.cwd(), 'client/src/components/studio/MobileIsometricMap.jsx'),
+      'utf8'
+    );
+    const previewSrc = fs.readFileSync(
+      path.join(process.cwd(), 'client/src/components/LandIsometricPreview.jsx'),
+      'utf8'
+    );
+    const viewerSrc = fs.readFileSync(
+      path.join(process.cwd(), 'client/src/components/SculptureViewer3D.jsx'),
+      'utf8'
+    );
+    const arSrc = fs.readFileSync(
+      path.join(process.cwd(), 'client/src/components/studio/ARViewportCanvas.jsx'),
+      'utf8'
+    );
+    const map2dSrc = fs.readFileSync(path.join(process.cwd(), 'client/src/components/MapView.jsx'), 'utf8');
+    const copyIconSrc = fs.readFileSync(
+      path.join(process.cwd(), 'client/src/components/CopyLinkIcon.jsx'),
+      'utf8'
+    );
+    const css = fs.readFileSync(path.join(process.cwd(), 'client/src/styles.css'), 'utf8');
+
+    // All 5 3D review renderers enable close-up uncontained near-line fading
+    assert.match(map3dSrc, /fadeNearWhenUncontained:\s*true/);
+    assert.match(mobIsoSrc, /fadeNearWhenUncontained:\s*true/);
+    assert.match(previewSrc, /fadeNearWhenUncontained:\s*true/);
+    assert.match(viewerSrc, /fadeNearWhenUncontained:\s*true/);
+    assert.match(arSrc, /fadeNearWhenUncontained:\s*true/);
+
+    // MapView3D keeps close-up land labels & buttons clamped inside the viewport
+    assert.match(map3dSrc, /isCloseUpInView/);
+    assert.match(map3dSrc, /clampedCenterX/);
+
+    // Copy Link buttons use crisp custom vector CopyLinkIcon SVG across viewports
+    assert.match(copyIconSrc, /copy-link-svg-icon/);
+    assert.match(map3dSrc, /buildCopyLinkIconSvgHtml/);
+    assert.match(map2dSrc, /buildCopyLinkIconSvgHtml/);
+    assert.match(mobIsoSrc, /<CopyLinkIcon/);
+    assert.match(viewerSrc, /<CopyLinkIcon/);
+
+    // 3D viewport buttons stay clearly sized & visible across desktop & touch viewports
+    assert.match(css, /\.map-recenter-fab\s*\{[\s\S]*?height:\s*38px;[\s\S]*?min-width:\s*38px;/);
+    assert.match(css, /\.map3d-floating-toolbar\s+\.btn\s*\{[\s\S]*?height:\s*36px;[\s\S]*?min-width:\s*36px;/);
+    assert.match(css, /\.land-preview-chip\s*\{[\s\S]*?height:\s*36px;[\s\S]*?min-width:\s*36px;/);
+    assert.match(css, /\.plot-iso-land-label-btn\s*\{[\s\S]*?flex:\s*1 1 auto;[\s\S]*?overflow:\s*hidden;/);
   });
 });

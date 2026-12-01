@@ -24,6 +24,7 @@ import {
 } from '../../utils/measurementUnits.js';
 import { buildPendingPreviewSculptures } from '../../utils/pendingApprovalPreview.js';
 import { EmojiInput } from '../EmojiField.jsx';
+import CopyLinkIcon from '../CopyLinkIcon.jsx';
 import LandCardBackground from '../LandCardBackground.jsx';
 import MapView from '../MapView.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
@@ -716,7 +717,7 @@ export default function MobileMapSheet({
               aria-label={`Copy share link for ${focusedLand.displayName}`}
               title="Copy land link"
             >
-              <XeroIcon emoji="📋" size={13} />
+              <CopyLinkIcon size={16} />
             </button>
             {focusedLandOwned && onManageLand && (
               <button
@@ -897,7 +898,7 @@ export default function MobileMapSheet({
                           onShowHint?.(ok ? 'Copied sculpture link!' : 'Copy unavailable');
                         }}
                       >
-                        <XeroIcon emoji="📋" size={16} />
+                        <CopyLinkIcon size={18} />
                       </button>
                     </div>
                   </div>
@@ -1125,7 +1126,7 @@ export default function MobileMapSheet({
                         aria-label={`Copy share link for ${land.displayName}`}
                         title="Copy land link"
                       >
-                        <XeroIcon emoji="📋" size={16} />
+                        <CopyLinkIcon size={18} />
                       </button>
                     </div>
                   </div>
@@ -1410,7 +1411,7 @@ export default function MobileMapSheet({
                                         );
                                       }}
                                     >
-                                      <XeroIcon emoji="📋" size={16} />
+                                      <CopyLinkIcon size={18} />
                                     </button>
                                   </div>
                                 </div>

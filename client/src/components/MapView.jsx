@@ -29,6 +29,7 @@ import {
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
 import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
+import { buildCopyLinkIconSvgHtml } from './CopyLinkIcon.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
@@ -565,10 +566,7 @@ export default function MapView({
           : isDormant
           ? 'is-dormant'
           : '';
-        const copyIconUrl = xeroemoji.get('📋')?.svgUrl || '';
-        const copyIconHtml = copyIconUrl
-          ? `<img src="${copyIconUrl}" width="18" height="18" class="xero-icon" alt="" aria-hidden="true" style="width:18px;height:18px;object-fit:contain;" />`
-          : '📋';
+        const copyIconHtml = buildCopyLinkIconSvgHtml(18);
         const idleCopyHtml = `${copyIconHtml}${isEmptyLand ? ' Copy' : ''}`;
         const canPublicAdd = isLandPubliclyAddable(p) && Boolean(onAdd3DItemForParcelRef.current);
         const searchIconUrl = xeroemoji.get('🔍')?.svgUrl || '';

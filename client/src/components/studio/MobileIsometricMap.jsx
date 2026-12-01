@@ -64,6 +64,7 @@ import {
   useMeasurementUnits
 } from '../../utils/measurementUnits.js';
 import BarcodeIcon from '../BarcodeIcon.jsx';
+import CopyLinkIcon from '../CopyLinkIcon.jsx';
 import InfoTip from '../InfoTip.jsx';
 import LandQrCodePopover from '../LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from '../NeighborEdgeArrowsOverlay.jsx';
@@ -102,13 +103,24 @@ function parcelVolumeToFeature(parcel, vol, { isSelected = false } = {}) {
 function drawMobilePrismWireframe(
   ctx,
   geom,
-  { outerColor, innerColor, lineWidth = 2, glowBlur = 10, dashed = false, includeBottomEdges = true }
+  {
+    outerColor,
+    innerColor,
+    lineWidth = 2,
+    glowBlur = 10,
+    dashed = false,
+    includeBottomEdges = true,
+    viewportWidth = 0,
+    viewportHeight = 0,
+    fadeNearWhenUncontained = true
+  }
 ) {
   if (!geom) return;
 
   // Never paint a translucent floor polygon on the foreground 2D canvas — the pink land base
   // renders on MapLibre's ground layers strictly BEHIND the 3D sculptures.
-  // Depth-faded 3D boundary wireframe: lines closest to user stay crisp, far-side lines fade >=25%
+  // Depth-faded 3D boundary wireframe: lines closest to user fade out when zoomed close so
+  // the land isn't contained in viewport, keeping all 3D art on the land unobstructed.
   drawDepthFadedPrismEdges(ctx, geom, {
     outerColor,
     innerColor,
@@ -118,7 +130,10 @@ function drawMobilePrismWireframe(
     darkHalo: !dashed,
     nearAlpha: 1.0,
     farAlpha: 0.32,
-    includeBottomEdges
+    includeBottomEdges,
+    viewportWidth,
+    viewportHeight,
+    fadeNearWhenUncontained
   });
 }
 
@@ -524,7 +539,7 @@ function MobileIsoSvgFallback({
                     )
                   ) : (
                     <>
-                      <XeroIcon emoji="📋" size={16} />
+                      <CopyLinkIcon size={19} />
                       {showEmptyCopyText ? ' Copy Link' : ''}
                     </>
                   )}
@@ -1010,7 +1025,10 @@ export default function MobileIsometricMap({
             lineWidth: 1.5,
             glowBlur: 8,
             dashed: false,
-            includeBottomEdges: isElevated
+            includeBottomEdges: isElevated,
+            viewportWidth: w,
+            viewportHeight: h,
+            fadeNearWhenUncontained: true
           });
         }
         if (!isDesktopRef.current) {
@@ -1046,7 +1064,10 @@ export default function MobileIsometricMap({
             lineWidth: 2.2,
             glowBlur: 13,
             dashed: false,
-            includeBottomEdges: isPrimaryElevated
+            includeBottomEdges: isPrimaryElevated,
+            viewportWidth: w,
+            viewportHeight: h,
+            fadeNearWhenUncontained: true
           });
         }
 
@@ -2398,7 +2419,7 @@ export default function MobileIsometricMap({
                       )
                     ) : (
                       <>
-                        <XeroIcon emoji="📋" size={19} />
+                        <CopyLinkIcon size={19} />
                         {showEmptyCopyText ? ' Copy Link' : ''}
                       </>
                     )}
@@ -2547,7 +2568,7 @@ export default function MobileIsometricMap({
                                   onCopySculptureLink(sc);
                                 }}
                               >
-                                {copiedSculptureId === sc.id ? '✓' : '🔗'}
+                                {copiedSculptureId === sc.id ? '✓' : <CopyLinkIcon size={16} />}
                               </button>
                             )}
                           </span>
@@ -2646,7 +2667,7 @@ export default function MobileIsometricMap({
             title="Switch back to 2D map"
             onClick={onToggle2D}
           >
-            <XeroIcon emoji="🗺️" size={13} /> 2D
+            <XeroIcon emoji="🗺️" size={16} /> 2D
           </button>
         )}
         {resolvedEntries.length > 0 && (
@@ -2658,7 +2679,7 @@ export default function MobileIsometricMap({
             title="Recenter and fit 3D land"
             onClick={handleFitLand}
           >
-            <XeroIcon emoji="🎯" size={13} /> Fit
+            <XeroIcon emoji="🎯" size={16} /> Fit
           </button>
         )}
         {userLocation && (
@@ -2670,7 +2691,7 @@ export default function MobileIsometricMap({
             title="Center on my GPS location"
             onClick={handleCenterMe}
           >
-            <XeroIcon emoji="📍" size={15} />
+            <XeroIcon emoji="📍" size={18} />
           </button>
         )}
         <button
@@ -2681,7 +2702,7 @@ export default function MobileIsometricMap({
           title={isDarkMap ? 'Switch map to Light Mode' : 'Switch map to Dark Mode'}
           onClick={toggleMapTheme}
         >
-          <XeroIcon emoji={isDarkMap ? '🌙' : '☀️'} size={14} />
+          <XeroIcon emoji={isDarkMap ? '🌙' : '☀️'} size={17} />
         </button>
         {onToggleFullMap && (
           <button

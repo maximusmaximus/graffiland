@@ -83,6 +83,7 @@ import SculptureIrlChatPanel from './sculpture/SculptureIrlChatPanel.jsx';
 import SculptureMetadataPanel from './sculpture/SculptureMetadataPanel.jsx';
 import SculptureTransferPanel from './sculpture/SculptureTransferPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
+import CopyLinkIcon from './CopyLinkIcon.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 async function switchOrAddRobinhoodNetwork(eth, chainInfo) {
@@ -2099,7 +2100,7 @@ export default function SculptureModal({
             aria-label="Copy direct share link to this sculpture"
             title="Copy direct share link to this sculpture"
           >
-            {shareLinkCopied ? '✓' : <XeroIcon emoji="📋" size={15} />}
+            {shareLinkCopied ? '✓' : <CopyLinkIcon size={17} />}
           </button>
         )}
         <button

@@ -45,6 +45,7 @@ import {
   disposeObject3D,
   VOXEL_STEP
 } from './VoxelEngine3D.js';
+import CopyLinkIcon from './CopyLinkIcon.jsx';
 
 function clearGroup(group) {
   if (!group) return;
@@ -1103,8 +1104,13 @@ export default function SculptureViewer3D({
     const loop = () => {
       rafId = requestAnimationFrame(loop);
       controls.update();
-      updateThreeWireframeDepthFade(landOverlay, camera.position);
-      updateThreeWireframeDepthFade(gizmoOverlay, camera.position);
+      updateThreeWireframeDepthFade(landOverlay, camera.position, {
+        camera,
+        fadeNearWhenUncontained: true
+      });
+      updateThreeWireframeDepthFade(gizmoOverlay, camera.position, {
+        fadeNearWhenUncontained: false
+      });
       const tiltMats = gizmoTiltBarMatsRef.current;
       if (tiltMats?.x && tiltMats?.z) {
         const sel = selectPerpendicularTiltBars(
@@ -1848,8 +1854,13 @@ export default function SculptureViewer3D({
     });
     landOverlay.add(wireLine);
     if (cameraRef.current) {
-      updateThreeWireframeDepthFade(landOverlay, cameraRef.current.position);
-      updateThreeWireframeDepthFade(gizmoOverlay, cameraRef.current.position);
+      updateThreeWireframeDepthFade(landOverlay, cameraRef.current.position, {
+        camera: cameraRef.current,
+        fadeNearWhenUncontained: true
+      });
+      updateThreeWireframeDepthFade(gizmoOverlay, cameraRef.current.position, {
+        fadeNearWhenUncontained: false
+      });
     }
 
     const floorMesh = new THREE.Mesh(
@@ -2448,7 +2459,7 @@ export default function SculptureViewer3D({
                             onCopyArtworkLink();
                           }}
                         >
-                          {linkCopied ? '✓' : '🔗'}
+                          {linkCopied ? '✓' : <CopyLinkIcon size={16} />}
                         </button>
                       )}
                     </span>

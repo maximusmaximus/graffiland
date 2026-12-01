@@ -25,6 +25,7 @@ import {
 import { useMeasurementUnits } from '../../utils/measurementUnits.js';
 import { notifySettingsSaved } from '../../utils/toastNotice.js';
 import { EmojiInput } from '../EmojiField.jsx';
+import CopyLinkIcon from '../CopyLinkIcon.jsx';
 import InfoTip from '../InfoTip.jsx';
 import SculptureThumbnail from '../SculptureThumbnail.jsx';
 import UserHandleBadge from '../UserHandleBadge.jsx';
@@ -464,7 +465,7 @@ export default function ARLandInspectorPanel({
               aria-label={`Copy share link for ${displayName}`}
               title={`Copy share link for ${displayName}`}
             >
-              <XeroIcon emoji="📋" size={18} />
+              <CopyLinkIcon size={18} />
             </button>
             <button
               type="button"

@@ -73,6 +73,7 @@ import {
 } from '../utils/prismDepthFade.js';
 import { buildSculptures3DGeoJson } from '../utils/sculpture3dGeoJson.js';
 import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
+import { buildCopyLinkIconSvgHtml } from './CopyLinkIcon.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
@@ -176,13 +177,17 @@ function drawGlowingPrism(
     glowBlur = 14,
     showGizmo = false,
     activeHandle = '',
-    includeBottomEdges = true
+    includeBottomEdges = true,
+    viewportWidth = 0,
+    viewportHeight = 0,
+    fadeNearWhenUncontained = false
   }
 ) {
   if (!geom) return;
   const { bottom, top, topCenter } = geom;
 
-  // Depth-faded 3D boundary wireframe: lines closest to user stay crisp, far-side lines fade >=25%
+  // Depth-faded 3D boundary wireframe: lines closest to user stay crisp when contained,
+  // and fade smoothly out of the way when zoomed close so the land isn't contained in viewport.
   drawDepthFadedPrismEdges(ctx, geom, {
     outerColor,
     innerColor,
@@ -191,7 +196,10 @@ function drawGlowingPrism(
     darkHalo: true,
     nearAlpha: 1.0,
     farAlpha: 0.32,
-    includeBottomEdges
+    includeBottomEdges,
+    viewportWidth,
+    viewportHeight,
+    fadeNearWhenUncontained
   });
 
   if (showGizmo) {
@@ -823,7 +831,10 @@ export default function MapView3D({
           innerColor: item.innerColor,
           lineWidth: item.isSelectedParcel ? 2.5 : 1.8,
           glowBlur: item.isSelectedParcel ? 16 : 10,
-          includeBottomEdges: isElevated
+          includeBottomEdges: isElevated,
+          viewportWidth: w,
+          viewportHeight: h,
+          fadeNearWhenUncontained: true
         });
       }
       if (item.pid) {
@@ -968,18 +979,35 @@ export default function MapView3D({
         continue;
       }
       const anchor = getPrismLabelAnchor(entry.geom);
+      const allPts = [...(entry.geom?.bottom || []), ...(entry.geom?.top || [])];
+      const prismOverlapsViewport =
+        allPts.length >= 4 &&
+        Math.max(...allPts.map((p) => p.x)) > 20 &&
+        Math.min(...allPts.map((p) => p.x)) < w - 20 &&
+        Math.max(...allPts.map((p) => p.y)) > 20 &&
+        Math.min(...allPts.map((p) => p.y)) < h - 20;
+      const isFocusedCandidate = Boolean(
+        selectedParcelIdRef.current && String(selectedParcelIdRef.current).toUpperCase() === pid
+      );
+      const isCloseUpInView =
+        prismOverlapsViewport &&
+        (isFocusedCandidate ||
+          Math.max(...allPts.map((p) => p.x)) - Math.min(...allPts.map((p) => p.x)) > w * 0.48 ||
+          Math.max(...allPts.map((p) => p.y)) - Math.min(...allPts.map((p) => p.y)) > h * 0.48);
+
       if (
         !anchor ||
         !anchor.visible ||
-        anchor.roofCenter.x < 14 ||
-        anchor.roofCenter.x > w - 14 ||
-        anchor.roofCenter.y < 14 ||
-        anchor.roofCenter.y > h - 14
+        (!isCloseUpInView &&
+          (anchor.roofCenter.x < 14 ||
+            anchor.roofCenter.x > w - 14 ||
+            anchor.roofCenter.y < 14 ||
+            anchor.roofCenter.y > h - 14))
       ) {
         el.style.display = 'none';
         continue;
       }
-      landPinEntries.push({ pid, el, entry, anchor });
+      landPinEntries.push({ pid, el, entry, anchor, isCloseUpInView });
     }
     // Place foreground / selected parcels first so closest lands claim the cleanest anchor spots
     landPinEntries.sort((a, b) => {
@@ -989,7 +1017,7 @@ export default function MapView3D({
       return (a.entry.geom.avgDepth || 0) - (b.entry.geom.avgDepth || 0);
     });
 
-    for (const { pid, el, entry, anchor } of landPinEntries) {
+    for (const { pid, el, entry, anchor, isCloseUpInView } of landPinEntries) {
       const isFocusedPin = Boolean(
         selectedParcelIdRef.current && String(selectedParcelIdRef.current).toUpperCase() === pid
       );
@@ -1023,13 +1051,21 @@ export default function MapView3D({
         el.style.setProperty('--land-tag-accent', entry.outerColor);
         el.style.setProperty('--land-tag-text', entry.innerColor);
       }
-      const pinW = el.offsetWidth || 132;
+      const pinW = el.offsetWidth || 180;
       const pinH = el.offsetHeight || 52;
-      let pinBottomY = Math.max(46, Math.min(anchor.highestTopY, anchor.roofCenter.y) - 22);
+      // Keep label & its buttons cleanly clamped inside the viewport even when zoomed close to a land
+      const minCenterX = Math.min(w * 0.5, pinW * 0.5 + 12);
+      const maxCenterX = Math.max(w * 0.5, w - pinW * 0.5 - 12);
+      const clampedCenterX = Math.max(minCenterX, Math.min(maxCenterX, anchor.roofCenter.x));
+      const minBottomY = Math.max(pinH + 14, isCloseUpInView ? pinH + 58 : 48);
+      let pinBottomY = Math.max(
+        minBottomY,
+        Math.min(h - 18, Math.min(anchor.highestTopY, anchor.roofCenter.y) - 22)
+      );
       // Stagger vertically above colliding sibling land labels while keeping leader lines strictly plumb
       for (let attempt = 0; attempt < 5; attempt++) {
         const rect = {
-          x: anchor.roofCenter.x - pinW / 2,
+          x: clampedCenterX - pinW / 2,
           y: pinBottomY - pinH,
           w: pinW,
           h: pinH
@@ -1040,29 +1076,31 @@ export default function MapView3D({
         pinBottomY = shifted;
       }
 
-      el.style.transform = `translate3d(${Math.round(anchor.roofCenter.x)}px, ${Math.round(
+      el.style.transform = `translate3d(${Math.round(clampedCenterX)}px, ${Math.round(
         pinBottomY
       )}px, 0) translate(-50%, -100%)`;
 
       placedOverlayRects.push({
-        x: anchor.roofCenter.x - pinW / 2,
+        x: clampedCenterX - pinW / 2,
         y: pinBottomY - pinH,
         w: pinW,
         h: pinH
       });
 
-      // Extend land leader line strictly to the exact top center of the land boundary
-      ctx.save();
-      ctx.globalAlpha = otherLandAlpha;
-      drawFloatingCenterArrow(ctx, {
-        fromX: anchor.roofCenter.x,
-        fromY: pinBottomY,
-        toX: anchor.roofCenter.x,
-        toY: anchor.roofCenter.y,
-        color: entry.outerColor,
-        dotColor: entry.innerColor
-      });
-      ctx.restore();
+      // Extend land leader line strictly to the exact top center of the land boundary when roof is on-screen
+      if (anchor.roofCenter.y >= pinBottomY - 4 && anchor.roofCenter.y <= h + 40) {
+        ctx.save();
+        ctx.globalAlpha = otherLandAlpha;
+        drawFloatingCenterArrow(ctx, {
+          fromX: clampedCenterX,
+          fromY: pinBottomY,
+          toX: anchor.roofCenter.x,
+          toY: anchor.roofCenter.y,
+          color: entry.outerColor,
+          dotColor: entry.innerColor
+        });
+        ctx.restore();
+      }
     }
 
     // PASS 2b: Floating artwork labels strictly ABOVE all wireframe & leader lines (z-index 10)
@@ -2347,7 +2385,7 @@ export default function MapView3D({
           copyBtn.dataset.sculptureId = sc.id;
           copyBtn.setAttribute('aria-label', `Copy link to ${sc.title || 'artwork'}`);
           copyBtn.title = `Copy direct link to "${sc.title || '3D Artwork'}"`;
-          copyBtn.textContent = '🔗';
+          copyBtn.innerHTML = buildCopyLinkIconSvgHtml(16);
           copyBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
           copyBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
@@ -2355,7 +2393,7 @@ export default function MapView3D({
             copyBtn.textContent = '✓';
             copyBtn.classList.add('is-copied');
             setTimeout(() => {
-              copyBtn.textContent = '🔗';
+              copyBtn.innerHTML = buildCopyLinkIconSvgHtml(16);
               copyBtn.classList.remove('is-copied');
             }, 1600);
           });
@@ -2562,27 +2600,9 @@ export default function MapView3D({
       shareBtn.dataset.parcelId = pid;
       shareBtn.setAttribute('aria-label', `Copy share link for ${landName}`);
       shareBtn.title = `Copy shareable visit link for ${landName}`;
-      const copyIconUrl = xeroemoji.get('📋')?.svgUrl || '';
+      const idleCopyHtml = `${buildCopyLinkIconSvgHtml(18)}${isEmptyLand ? ' Copy' : ''}`;
       const renderIdleCopyContent = () => {
-        shareBtn.replaceChildren();
-        if (copyIconUrl) {
-          const img = document.createElement('img');
-          img.src = copyIconUrl;
-          img.alt = '';
-          img.setAttribute('aria-hidden', 'true');
-          img.width = 18;
-          img.height = 18;
-          img.className = 'xero-icon';
-          img.style.width = '18px';
-          img.style.height = '18px';
-          img.style.objectFit = 'contain';
-          shareBtn.appendChild(img);
-        } else {
-          shareBtn.appendChild(document.createTextNode('📋'));
-        }
-        if (isEmptyLand) {
-          shareBtn.appendChild(document.createTextNode(' Copy'));
-        }
+        shareBtn.innerHTML = idleCopyHtml;
       };
       const copiedText = isEmptyLand ? '✓ Copied' : '✓';
       renderIdleCopyContent();

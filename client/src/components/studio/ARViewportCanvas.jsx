@@ -1410,7 +1410,10 @@ function ARViewportCanvasInner({
           if (ud.wallMat) {
             ud.wallMat.opacity = approachProfile.prismWallOpacity;
           }
-          updateThreeWireframeDepthFade(sub, camera.position);
+          updateThreeWireframeDepthFade(sub, camera.position, {
+            camera,
+            fadeNearWhenUncontained: true
+          });
         }
 
         // Pass 3: Update sculptures (approached land sculptures reach 100% opacity in ANY camera-open mode)

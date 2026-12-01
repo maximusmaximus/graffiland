@@ -50,6 +50,7 @@ import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { recordUserAction } from '../utils/userHistory.js';
 import BarcodeIcon from './BarcodeIcon.jsx';
+import CopyLinkIcon from './CopyLinkIcon.jsx';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -2185,7 +2186,7 @@ export default function PlotVisitView({
                             )
                           ) : (
                             <>
-                              <XeroIcon emoji="📋" size={19} />
+                              <CopyLinkIcon size={19} />
                               {isEmptyLand ? ' Copy Link' : ''}
                             </>
                           )}
@@ -2323,7 +2324,7 @@ export default function PlotVisitView({
                                   handleCopyLabelArtworkLink(c.sculpture);
                                 }}
                               >
-                                {copiedLabelArtworkId === c.sculptureId ? '✓' : '🔗'}
+                                {copiedLabelArtworkId === c.sculptureId ? '✓' : <CopyLinkIcon size={16} />}
                               </button>
                             </span>
                           )}

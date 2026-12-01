@@ -12,6 +12,7 @@ import { buildLandAcquisitionAgentPrompt } from '../../../shared/landSignatureMe
 import { api } from '../utils/api.js';
 import { EmojiInput } from './EmojiField.jsx';
 import InfoTip from './InfoTip.jsx';
+import CopyLinkIcon from './CopyLinkIcon.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 async function copyTextSafe(text) {
@@ -835,7 +836,7 @@ export function DesktopLandBuilderPanel({
                     defaultName: 'Virtual Land'
                   })}`}
                 >
-                  <XeroIcon emoji="📋" size={16} />
+                  <CopyLinkIcon size={17} />
                 </button>
               )}
             </div>
@@ -1305,7 +1306,7 @@ export function DesktopLandBuilderPanel({
                       title="Copy share link"
                       onClick={() => handleCopyMintedParcelLink(parcel)}
                     >
-                      <XeroIcon emoji="📋" size={16} />
+                      <CopyLinkIcon size={17} />
                     </button>
                     <button
                       type="button"

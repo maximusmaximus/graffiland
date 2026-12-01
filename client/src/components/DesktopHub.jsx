@@ -63,6 +63,7 @@ import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js'
 import AddLandItemModal from './AddLandItemModal.jsx';
 import AdminPanel from './AdminPanel.jsx';
 import BrandLogo from './BrandLogo.jsx';
+import CopyLinkIcon from './CopyLinkIcon.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import DesktopLiveActivityTicker from './DesktopLiveActivityTicker.jsx';
 import DesktopLandBuilderPanel from './DesktopLandBuilderPanel.jsx';
@@ -3084,7 +3085,7 @@ export default function DesktopHub({
                                   setTimeout(() => setCopiedId(''), 1800);
                                 }}
                               >
-                                {copiedId === sc.id ? '✓' : <XeroIcon emoji="📋" size={16} />}
+                                {copiedId === sc.id ? '✓' : <CopyLinkIcon size={16} />}
                               </button>
                               <a
                                 className="btn gallery-card-action-btn"
@@ -3189,7 +3190,7 @@ export default function DesktopHub({
                               aria-label={`Copy share link for ${liveTitle}`}
                               title={`Copy share link for ${liveTitle}`}
                             >
-                              {copiedId === land.parcelId ? '✓' : <XeroIcon emoji="📋" size={15} />}
+                              {copiedId === land.parcelId ? '✓' : <CopyLinkIcon size={16} />}
                             </button>
                           </div>
                         </div>
