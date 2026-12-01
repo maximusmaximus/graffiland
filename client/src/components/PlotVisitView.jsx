@@ -41,7 +41,7 @@ import {
   buildProjectedLandBox,
   computeSideArtworkCallouts
 } from '../utils/map3dLabelOverlay.js';
-import { useMeasurementUnits } from '../utils/measurementUnits.js';
+import { formatDimensionTriple, useMeasurementUnits } from '../utils/measurementUnits.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
 import { computeNeighborEdgeArrows } from '../utils/neighborEdgeArrows.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
@@ -369,6 +369,19 @@ export default function PlotVisitView({
     { defaultName: 'Virtual Land' }
   );
   const landDimensions = formatLandDimensions(activeParcel, unitSystem);
+  const activeParcelVolume = useMemo(
+    () => (activeParcel ? resolveParcelVolume(activeParcel) : null),
+    [activeParcel]
+  );
+  const landCompactDims = activeParcelVolume
+    ? formatDimensionTriple(
+        activeParcelVolume.widthMeters,
+        activeParcelVolume.depthMeters,
+        activeParcelVolume.heightMeters,
+        unitSystem,
+        { compact: true }
+      )
+    : '';
   const landExpiration = formatLandExpiration(activeParcel);
 
   const userWallets = useMemo(() => {
@@ -1802,6 +1815,9 @@ export default function PlotVisitView({
                 onSelectLand={handleSelectLandTarget}
                 onCopyLandShareLink={handleCopyShareLink}
                 onOpenAddLandItem={onOpenAddLandItem}
+                canAddToPrimaryLand={Boolean(
+                  onOpenAddLandItem && (isLandOwner || isLandPubliclyAddable(activeParcel))
+                )}
                 canChatOnPrimaryLand={canOpenPlotChat}
                 onOpenLandChat={
                   canOpenPlotChat ? () => onOpenLandChat(plotChatLand, plotChatTarget) : null
@@ -1989,7 +2005,17 @@ export default function PlotVisitView({
                           title={`Center ${landDisplayName} isometrically`}
                         >
                           <span className="plot-iso-land-dot" aria-hidden="true" />
-                          <span>{landDisplayName}</span>
+                          <span className="plot-iso-land-label-text">
+                            <span className="plot-iso-land-name">{landDisplayName}</span>
+                            {landCompactDims && (
+                              <span
+                                className="plot-iso-land-dims mono"
+                                data-testid="plot-land-label-size"
+                              >
+                                {landCompactDims}
+                              </span>
+                            )}
+                          </span>
                         </button>
                         {canOpenPlotChat && (
                           <button
@@ -2003,22 +2029,22 @@ export default function PlotVisitView({
                               onOpenLandChat(plotChatLand, plotChatTarget);
                             }}
                           >
-                            <XeroIcon emoji="💬" size={14} />
+                            <XeroIcon emoji="💬" size={16} />
                           </button>
                         )}
-                        {onOpenAddLandItem && isLandPubliclyAddable(activeParcel) && (
+                        {onOpenAddLandItem && (isLandOwner || isLandPubliclyAddable(activeParcel)) && (
                           <button
                             type="button"
                             className="plot-iso-land-search-btn"
                             data-testid="plot-land-label-search-add-btn"
-                            aria-label={`Search and add 3D item to ${landDisplayName}`}
-                            title={`Open to public — Search & add 3D items to ${landDisplayName}`}
+                            aria-label={`Search and add 3D models to ${landDisplayName}`}
+                            title={`Search & add 3D models to ${landDisplayName}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               onOpenAddLandItem(activeParcel.parcelId);
                             }}
                           >
-                            <XeroIcon emoji="🔍" size={14} />
+                            <XeroIcon emoji="🔍" size={16} />
                           </button>
                         )}
                         {directionsUrl && (
