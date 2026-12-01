@@ -8,6 +8,8 @@ import {
 import { hasWebGLSupport } from '../../utils/loadMapLibre.js';
 import { isWebAuthnSupported } from '../../utils/passkeyClient.js';
 import { useSafeBackdropClose } from '../../utils/modalBackdropGuard.js';
+import { exitDomFullscreenSafely } from '../../utils/cameraRecovery.js';
+import { scrollFieldInsideContainer } from '../../utils/virtualKeyboardOverlay.js';
 import { useVisualViewportLayout } from '../../hooks/useVisualViewportLayout.js';
 import { projectVoxelsToIsoCubes } from '../../utils/sculptureThumbnailRenderer.js';
 import { dispatchErrorResolveAction, resolveErrorNextAction } from '../../utils/errorResolution.js';
@@ -101,7 +103,10 @@ export default function PublishSculptureModal({
   );
   const thumbDragRef = useRef(null);
   const spinResumeTimerRef = useRef(null);
-  const viewport = useVisualViewportLayout(true);
+  const focusScrollTimersRef = useRef(new Set());
+  const viewport = useVisualViewportLayout(true, { preferVirtualKeyboardOverlay: true });
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
   const modalCardRef = useRef(null);
   const titleInputRef = useRef(null);
 
@@ -112,11 +117,19 @@ export default function PublishSculptureModal({
     setInstaStoryOpen(false);
   }, [mintReceiptId]);
 
-  // Lock background page scroll & mark document as publish-modal-open so mobile virtual
-  // keyboards (including Android WebXR :xr-overlay) resize the Publish sheet cleanly to 100%
-  // of the visible area above the keyboard without exposing the live AR camera underneath.
+  // Lock background page scroll, exit DOM fullscreen if active (no-op in WebXR :xr-overlay),
+  // and mark document as publish-modal-open so mobile virtual keyboards sit strictly flush
+  // against the Publish sheet with zero gap and zero AR camera bleed underneath.
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
+    exitDomFullscreenSafely();
+    try {
+      if (typeof window !== 'undefined' && (window.scrollX || window.scrollY)) {
+        window.scrollTo?.(0, 0);
+      }
+    } catch {
+      // ignore non-scrollable environments
+    }
     const html = document.documentElement;
     const body = document.body;
     const prevHtmlOverflow = html?.style?.overflow || '';
@@ -125,7 +138,10 @@ export default function PublishSculptureModal({
     if (body?.style) body.style.overflow = 'hidden';
     html?.classList?.add('publish-modal-open');
     body?.classList?.add('publish-modal-open');
+    const focusTimers = focusScrollTimersRef.current;
     return () => {
+      for (const tid of focusTimers) clearTimeout(tid);
+      focusTimers.clear();
       html?.classList?.remove('publish-modal-open');
       body?.classList?.remove('publish-modal-open');
       if (html?.style) html.style.overflow = prevHtmlOverflow;
@@ -169,10 +185,19 @@ export default function PublishSculptureModal({
     typeof window !== 'undefined' && Number.isFinite(Number(window.innerHeight))
       ? Math.round(Number(window.innerHeight))
       : 0;
+  const vkOverlayActive = Boolean(viewport.vkOverlaysContent && !viewport.viewportShrunk);
+  const publishKeyboardPad = vkOverlayActive
+    ? viewport.vkInsetHeight > 0
+      ? `${viewport.vkInsetHeight + 48}px`
+      : viewport.inputFocused
+      ? '42dvh'
+      : '0px'
+    : '';
   const needsVisualViewportPin =
-    viewport.top > 0 ||
-    viewport.left > 0 ||
-    (viewport.height > 0 && layoutInnerH > 0 && viewport.height < layoutInnerH - 20);
+    !vkOverlayActive &&
+    (viewport.top > 0 ||
+      viewport.left > 0 ||
+      (viewport.height > 0 && layoutInnerH > 0 && viewport.height < layoutInnerH - 20));
   const backdropStyle = needsVisualViewportPin
     ? {
         top: `${viewport.top}px`,
@@ -181,6 +206,10 @@ export default function PublishSculptureModal({
         width: viewport.width > 0 ? `${viewport.width}px` : '100%',
         bottom: 'auto',
         right: 'auto'
+      }
+    : vkOverlayActive
+    ? {
+        '--publish-keyboard-pad': publishKeyboardPad
       }
     : undefined;
 
@@ -391,18 +420,29 @@ export default function PublishSculptureModal({
   };
 
   const handleCardFocusCapture = (e) => {
-    const tag = String(e.target?.tagName || '').toLowerCase();
+    const fieldEl = e.target;
+    const tag = String(fieldEl?.tagName || '').toLowerCase();
     if (tag !== 'input' && tag !== 'textarea') return;
     if (typeof window === 'undefined') return;
-    window.setTimeout(() => {
-      try {
-        if (typeof e.target?.scrollIntoView === 'function') {
-          e.target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        }
-      } catch {
-        // ignore in jsdom
-      }
-    }, 180);
+    const alignFocusedField = () => {
+      const curVp = viewportRef.current;
+      const overlaysNow = Boolean(curVp?.vkOverlaysContent && !curVp?.viewportShrunk);
+      const bottomObstructionPx = overlaysNow
+        ? curVp.vkInsetHeight > 0
+          ? curVp.vkInsetHeight + 16
+          : Math.round((window.innerHeight || 0) * 0.42)
+        : 0;
+      scrollFieldInsideContainer(modalCardRef.current, fieldEl, {
+        bottomObstructionPx
+      });
+    };
+    for (const delayMs of [160, 360]) {
+      const tid = window.setTimeout(() => {
+        focusScrollTimersRef.current.delete(tid);
+        alignFocusedField();
+      }, delayMs);
+      focusScrollTimersRef.current.add(tid);
+    }
   };
 
   const isolatedArtPreviewBlock = showIsolatedPreview ? (
@@ -526,10 +566,14 @@ export default function PublishSculptureModal({
       <div
         className={`modal-backdrop publish-modal-backdrop ${
           viewport.keyboardOpen ? 'is-keyboard-open' : ''
-        } ${viewport.compact ? 'is-compact-viewport' : ''}`.trim()}
+        } ${viewport.compact ? 'is-compact-viewport' : ''} ${
+          vkOverlayActive ? 'is-vk-overlay' : ''
+        }`.trim()}
         data-testid="publish-sculpture-modal"
         data-publish-isolated="true"
         data-keyboard-open={viewport.keyboardOpen ? 'true' : 'false'}
+        data-vk-overlay={vkOverlayActive ? 'true' : 'false'}
+        data-vk-inset={String(viewport.vkInsetHeight || 0)}
         style={backdropStyle}
         {...backdropCloseProps}
       >

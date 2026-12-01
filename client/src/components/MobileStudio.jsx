@@ -3154,13 +3154,28 @@ export default function MobileStudio({
           ar.mapOpen ||
             parcelVisit ||
             deepSculptureLoading ||
+            deepSculptureError ||
             lands.landManageOpen ||
             ar.mapSelectedSculpture ||
             catalogSearchOpen ||
             drafts.agentOpen ||
-            brush.mode === 'publish'
+            brush.mode === 'publish' ||
+            chat.chatSelection
         )}
         cameraHidden={Boolean(catalogSearchOpen || drafts.agentOpen || brush.mode === 'publish')}
+        xrOpaqueBackdrop={Boolean(
+          ar.mapOpen ||
+            parcelVisit ||
+            deepSculptureLoading ||
+            deepSculptureError ||
+            lands.landManageOpen ||
+            ar.mapSelectedSculpture ||
+            catalogSearchOpen ||
+            drafts.agentOpen ||
+            brush.mode === 'publish' ||
+            chat.chatSelection ||
+            profileHandle
+        )}
         mode={brush.mode}
         modeRef={brush.modeRef}
         tool={brush.tool}

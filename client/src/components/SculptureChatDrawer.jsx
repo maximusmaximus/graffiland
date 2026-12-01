@@ -88,7 +88,13 @@ export default function SculptureChatDrawer({
   const [newClueAnswer, setNewClueAnswer] = useState('');
   const [savingClue, setSavingClue] = useState(false);
   const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'pins' | 'access'
-  const viewport = useVisualViewportLayout(true);
+  const [isWebXrOverlay] = useState(() =>
+    typeof document !== 'undefined' &&
+    Boolean(document.documentElement?.classList?.contains('webxr-ar-active'))
+  );
+  const viewport = useVisualViewportLayout(true, {
+    preferVirtualKeyboardOverlay: isWebXrOverlay
+  });
 
   const reqSentRef = useRef(false);
   const autoInitRef = useRef(false);
@@ -117,14 +123,39 @@ export default function SculptureChatDrawer({
   useEffect(() => {
     mountedRef.current = true;
     exitDomFullscreenSafely();
+    if (typeof document !== 'undefined') {
+      document.documentElement?.classList?.add('chat-modal-open');
+      document.body?.classList?.add('chat-modal-open');
+    }
+    try {
+      if (typeof window !== 'undefined' && (window.scrollX || window.scrollY)) {
+        window.scrollTo?.(0, 0);
+      }
+    } catch {
+      // ignore non-scrollable environments
+    }
     return () => {
       mountedRef.current = false;
+      if (typeof document !== 'undefined') {
+        document.documentElement?.classList?.remove('chat-modal-open');
+        document.body?.classList?.remove('chat-modal-open');
+      }
     };
   }, []);
 
   const scrollFeedToBottom = useCallback((smooth = false) => {
-    if (feedRef.current) {
-      feedRef.current.scrollTop = feedRef.current.scrollHeight;
+    const feedEl = feedRef.current;
+    if (feedEl) {
+      if (smooth && typeof feedEl.scrollTo === 'function') {
+        try {
+          feedEl.scrollTo({ top: feedEl.scrollHeight, behavior: 'smooth' });
+          return;
+        } catch {
+          // fallback below
+        }
+      }
+      feedEl.scrollTop = feedEl.scrollHeight;
+      return;
     }
     if (typeof listEndRef.current?.scrollIntoView === 'function') {
       listEndRef.current.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'end' });
@@ -905,24 +936,32 @@ export default function SculptureChatDrawer({
     composerInputRef.current?.focus?.();
   };
 
-  const backdropStyle =
-    viewport.height > 0
-      ? {
-          top: `${viewport.top}px`,
-          left: `${viewport.left}px`,
-          height: `${viewport.height}px`,
-          width: viewport.width > 0 ? `${viewport.width}px` : '100%'
-        }
-      : undefined;
+  const vkOverlayActive = Boolean(viewport.vkOverlaysContent && !viewport.viewportShrunk);
+  const backdropStyle = vkOverlayActive
+    ? {
+        '--chat-vk-inset': `${Math.max(0, viewport.vkInsetHeight || 0)}px`
+      }
+    : viewport.height > 0
+    ? {
+        top: `${viewport.top}px`,
+        left: `${viewport.left}px`,
+        height: `${viewport.height}px`,
+        width: viewport.width > 0 ? `${viewport.width}px` : '100%'
+      }
+    : undefined;
 
   return (
     <div
       className={`modal-backdrop chat-board-backdrop ${
         viewport.keyboardOpen ? 'is-keyboard-open' : ''
-      } ${viewport.compact ? 'is-compact-viewport' : ''}`}
+      } ${viewport.compact ? 'is-compact-viewport' : ''} ${
+        vkOverlayActive ? 'is-vk-overlay' : ''
+      }`.trim()}
       data-testid="sculpture-chat-backdrop"
       data-fullscreen="true"
       data-keyboard-open={viewport.keyboardOpen ? 'true' : 'false'}
+      data-vk-overlay={vkOverlayActive ? 'true' : 'false'}
+      data-vk-inset={String(viewport.vkInsetHeight || 0)}
       style={backdropStyle}
       role="dialog"
       aria-modal="true"
