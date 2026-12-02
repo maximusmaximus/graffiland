@@ -65,7 +65,8 @@ import {
   pruneExpiredStagedBlobs,
   putIpfsObjectToMedia,
   putModelBinaryToMedia,
-  serveR2MediaResponse
+  serveR2MediaResponse,
+  storeLinkMediaPreviewToR2
 } from './mediaStore.js';
 import {
   buildObjectFittedLandVolume,
@@ -228,7 +229,25 @@ import {
   updateSculptureOgPreview,
   upsertAnchorAndRevision,
   upsertSculptureModelRow,
-  validateOrAutoFitMobilePublishOnLand
+  validateOrAutoFitMobilePublishOnLand,
+  activateLandDao,
+  createDaoProposal,
+  createLinkOrPropose,
+  createProposal,
+  createTriggerOrPropose,
+  deleteLinkOrPropose,
+  fireTrigger,
+  getLandDao,
+  getProposalStatus,
+  getTreasurySpendExecutionBundle,
+  listGovernedLandsForUser,
+  listLinks,
+  listProposals,
+  listTriggerAuditLog,
+  listTriggers,
+  recordTreasuryDeposit,
+  respondToProposal,
+  voteDaoProposal
 } from '../../shared/mcpService.mjs';
 import { buildViewerDedupKey, recordLandView } from '../../shared/landViewService.mjs';
 import {
@@ -3520,6 +3539,8 @@ export default {
           notifyMobileFn: notifyWorkerMobile,
           emitMetadataUpdateFn: makeWorkerMetadataUpdateHook(),
           stagedBlobStore,
+          offloadLinkPreviewFn: ({ dataUrl, linkId }) =>
+            storeLinkMediaPreviewToR2(env, { dataUrl, linkId, origin: url.origin }),
           req: request,
           abuseSecret,
           abuseEnv: env
@@ -4010,6 +4031,413 @@ export default {
           user,
           scope: 'media_upload'
         });
+      }
+    }
+
+    // --- SPRAY.LAND Framework PR1 Routes: Triggers, Links, Proposal Queues & Land DAO Governance ---
+
+    const landTriggersAuditMatch = pathname.match(/^\/api\/lands\/([^/]+)\/triggers\/audit$/);
+    if (landTriggersAuditMatch && request.method === 'GET') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const parcelId = decodeURIComponent(landTriggersAuditMatch[1]);
+        const out = await listTriggerAuditLog(d1Adapter, {
+          parcelId,
+          triggerId: url.searchParams.get('triggerId') || '',
+          limit: Number(url.searchParams.get('limit') || 50)
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to read trigger audit log' }, err?.statusCode || 400, request);
+      }
+    }
+
+    const landTriggersMatch = pathname.match(/^\/api\/lands\/([^/]+)\/triggers$/);
+    if (landTriggersMatch) {
+      const parcelId = decodeURIComponent(landTriggersMatch[1]);
+      if (request.method === 'GET') {
+        try {
+          const user = await getAuthUser(request, env, cfg);
+          const out = await listTriggers(d1Adapter, {
+            parcelId,
+            sculptureId: url.searchParams.get('sculptureId') || '',
+            user,
+            includeHidden: url.searchParams.get('includeHidden') === '1',
+            unlockSecret: url.searchParams.get('unlockSecret') || ''
+          });
+          return jsonResponse(out, 200, request);
+        } catch (err) {
+          return jsonResponse({ error: err.message || 'Failed to list triggers' }, err?.statusCode || 400, request);
+        }
+      }
+      if (request.method === 'POST') {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        try {
+          const body = await request.json().catch(() => ({}));
+          await guardWorkerWrite('trigger_create', { user, resourceKey: parcelId });
+          const out = await createTriggerOrPropose(d1Adapter, {
+            parcelId,
+            input: body,
+            user,
+            signerAddress: body?.signerAddress || '',
+            signature: body?.signature || '',
+            nonce: body?.nonce || '',
+            asProposal: Boolean(body?.asProposal),
+            lat: body?.lat,
+            lng: body?.lng,
+            accuracy: body?.accuracy,
+            notifyMobileFn: notifyWorkerMobile
+          });
+          return jsonResponse(out, 200, request);
+        } catch (err) {
+          return workerWriteError(err, 'Trigger creation failed', { user, scope: 'trigger_create' });
+        }
+      }
+    }
+
+    const fireTriggerMatch = pathname.match(/^\/api\/triggers\/([^/]+)\/fire$/);
+    if (fireTriggerMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      try {
+        const triggerId = decodeURIComponent(fireTriggerMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        if (user) {
+          await guardWorkerWrite('trigger_fire', { user, resourceKey: triggerId });
+        }
+        const out = await fireTrigger(d1Adapter, {
+          triggerId,
+          user,
+          chatCommand: body?.chatCommand || '',
+          unlockSecret: body?.unlockSecret || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          eventData: body?.eventData || {}
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Trigger execution failed', { user, scope: 'trigger_fire' });
+      }
+    }
+
+    const landLinksMatch = pathname.match(/^\/api\/lands\/([^/]+)\/links$/);
+    if (landLinksMatch) {
+      const parcelId = decodeURIComponent(landLinksMatch[1]);
+      if (request.method === 'GET') {
+        try {
+          const user = await getAuthUser(request, env, cfg);
+          const out = await listLinks(d1Adapter, {
+            parcelId,
+            sculptureId: url.searchParams.get('sculptureId') || '',
+            user,
+            includeHidden: url.searchParams.get('includeHidden') === '1',
+            unlockedTriggerIds: (url.searchParams.get('unlockedTriggerIds') || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          });
+          return jsonResponse(out, 200, request);
+        } catch (err) {
+          return jsonResponse({ error: err.message || 'Failed to list links' }, err?.statusCode || 400, request);
+        }
+      }
+      if (request.method === 'POST') {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        try {
+          const body = await request.json().catch(() => ({}));
+          await guardWorkerWrite('link_create', { user, resourceKey: parcelId });
+          const out = await createLinkOrPropose(d1Adapter, {
+            parcelId,
+            input: body,
+            user,
+            signerAddress: body?.signerAddress || '',
+            signature: body?.signature || '',
+            asProposal: Boolean(body?.asProposal),
+            lat: body?.lat,
+            lng: body?.lng,
+            accuracy: body?.accuracy,
+            offloadPreviewFn: ({ dataUrl, linkId }) =>
+              storeLinkMediaPreviewToR2(env, { dataUrl, linkId, origin: url.origin }),
+            notifyMobileFn: notifyWorkerMobile
+          });
+          return jsonResponse(out, 200, request);
+        } catch (err) {
+          return workerWriteError(err, 'Link creation failed', { user, scope: 'link_create' });
+        }
+      }
+    }
+
+    const deleteLinkMatch = pathname.match(/^\/api\/links\/([^/]+)$/);
+    if (deleteLinkMatch && request.method === 'DELETE') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const linkId = decodeURIComponent(deleteLinkMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('link_create', { user, resourceKey: linkId });
+        const out = await deleteLinkOrPropose(d1Adapter, {
+          linkId,
+          user,
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Link removal failed', { user, scope: 'link_create' });
+      }
+    }
+
+    if (pathname === '/api/proposals' && request.method === 'GET') {
+      try {
+        const authUser = await getAuthUser(request, env, cfg);
+        const out = await listProposals(d1Adapter, {
+          parcelId: url.searchParams.get('parcelId') || '',
+          queueType: url.searchParams.get('queueType') || '',
+          status: url.searchParams.get('status') || '',
+          proposerSub: url.searchParams.get('mine') === '1' ? authUser?.id || '' : '',
+          limit: Number(url.searchParams.get('limit') || 50)
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to list proposals' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (pathname === '/api/proposals' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('proposal_create', { user, resourceKey: String(body?.parcelId || '') });
+        const out = await createProposal(d1Adapter, {
+          parcelId: body?.parcelId,
+          sculptureId: body?.sculptureId || '',
+          queueType: body?.queueType,
+          action: body?.action,
+          title: body?.title,
+          summary: body?.summary || '',
+          payload: body?.payload || {},
+          user,
+          signerAddress: body?.signerAddress || '',
+          proposerSignature: body?.signature || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          polProof: body?.polProof || null,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Proposal creation failed', { user, scope: 'proposal_create' });
+      }
+    }
+
+    const landProposalsMatch = pathname.match(/^\/api\/lands\/([^/]+)\/proposals$/);
+    if (landProposalsMatch && request.method === 'GET') {
+      try {
+        const parcelId = decodeURIComponent(landProposalsMatch[1]);
+        const out = await listProposals(d1Adapter, {
+          parcelId,
+          queueType: url.searchParams.get('queueType') || '',
+          status: url.searchParams.get('status') || '',
+          limit: Number(url.searchParams.get('limit') || 50)
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to list land proposals' }, err?.statusCode || 400, request);
+      }
+    }
+
+    const proposalRespondMatch = pathname.match(/^\/api\/proposals\/([^/]+)\/respond$/);
+    if (proposalRespondMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const proposalId = decodeURIComponent(proposalRespondMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('proposal_respond', { user, resourceKey: proposalId });
+        const out = await respondToProposal(d1Adapter, {
+          proposalId,
+          decision: body?.decision,
+          note: body?.note || '',
+          user,
+          signerAddress: body?.signerAddress || '',
+          signature: body?.signature || '',
+          treasuryEip712Signature: body?.treasuryEip712Signature || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          polProof: body?.polProof || null,
+          offloadPreviewFn: ({ dataUrl, linkId }) =>
+            storeLinkMediaPreviewToR2(env, { dataUrl, linkId, origin: url.origin }),
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Proposal decision failed', { user, scope: 'proposal_respond' });
+      }
+    }
+
+    const proposalDetailMatch = pathname.match(/^\/api\/proposals\/([^/]+)$/);
+    if (proposalDetailMatch && request.method === 'GET') {
+      try {
+        const proposalId = decodeURIComponent(proposalDetailMatch[1]);
+        const out = await getProposalStatus(d1Adapter, { proposalId });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Proposal not found' }, err?.statusCode || 404, request);
+      }
+    }
+
+    if (pathname === '/api/governance/lands' && request.method === 'GET') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const out = await listGovernedLandsForUser(d1Adapter, { user });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to load governed lands' }, err?.statusCode || 400, request);
+      }
+    }
+
+    const landDaoActivateMatch = pathname.match(/^\/api\/lands\/([^/]+)\/dao\/activate$/);
+    if (landDaoActivateMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const parcelId = decodeURIComponent(landDaoActivateMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('dao_activate', { user, resourceKey: parcelId });
+        const out = await activateLandDao(d1Adapter, {
+          parcelId,
+          preset: body?.preset || '3-of-5',
+          requirePresenceChat: Boolean(body?.requirePresenceChat),
+          requirePresenceProposals: Boolean(body?.requirePresenceProposals),
+          requirePresenceMajorDecisions: Boolean(body?.requirePresenceMajorDecisions),
+          requirePolMajorDecisions: Boolean(body?.requirePolMajorDecisions),
+          treasuryContractAddress:
+            body?.treasuryContractAddress || env?.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '',
+          treasuryChainId: body?.treasuryChainId,
+          user,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Land DAO activation failed', { user, scope: 'dao_activate' });
+      }
+    }
+
+    const landDaoVoteMatch = pathname.match(/^\/api\/lands\/([^/]+)\/dao\/proposals\/([^/]+)\/vote$/);
+    if (landDaoVoteMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const proposalId = decodeURIComponent(landDaoVoteMatch[2]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('dao_vote', { user, resourceKey: proposalId });
+        const out = await voteDaoProposal(d1Adapter, {
+          proposalId,
+          decision: body?.decision,
+          note: body?.note || '',
+          user,
+          signerAddress: body?.signerAddress || '',
+          signature: body?.signature || '',
+          treasuryEip712Signature: body?.treasuryEip712Signature || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          polProof: body?.polProof || null,
+          offloadPreviewFn: ({ dataUrl, linkId }) =>
+            storeLinkMediaPreviewToR2(env, { dataUrl, linkId, origin: url.origin }),
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'DAO vote failed', { user, scope: 'dao_vote' });
+      }
+    }
+
+    const landDaoProposalsMatch = pathname.match(/^\/api\/lands\/([^/]+)\/dao\/proposals$/);
+    if (landDaoProposalsMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const parcelId = decodeURIComponent(landDaoProposalsMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('proposal_create', { user, resourceKey: parcelId });
+        const out = await createDaoProposal(d1Adapter, {
+          parcelId,
+          queueType: body?.queueType || 'dao_config',
+          action: body?.action || 'update_dao_config',
+          title: body?.title,
+          summary: body?.summary || '',
+          payload: body?.payload || {},
+          sculptureId: body?.sculptureId || '',
+          user,
+          signerAddress: body?.signerAddress || '',
+          proposerSignature: body?.signature || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          polProof: body?.polProof || null,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'DAO proposal failed', { user, scope: 'proposal_create' });
+      }
+    }
+
+    const landDaoTreasuryDepositMatch = pathname.match(/^\/api\/lands\/([^/]+)\/dao\/treasury\/deposits$/);
+    if (landDaoTreasuryDepositMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const parcelId = decodeURIComponent(landDaoTreasuryDepositMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('social_write', { user, resourceKey: parcelId });
+        const out = await recordTreasuryDeposit(d1Adapter, {
+          parcelId,
+          tokenSymbol: body?.tokenSymbol || 'ETH',
+          tokenAddress: body?.tokenAddress || '',
+          amountWei: body?.amountWei,
+          fromAddress: body?.fromAddress || '',
+          txHash: body?.txHash || '',
+          user
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Treasury deposit record failed', { user, scope: 'social_write' });
+      }
+    }
+
+    const landDaoTreasuryBundleMatch = pathname.match(
+      /^\/api\/lands\/([^/]+)\/dao\/treasury\/proposals\/([^/]+)\/bundle$/
+    );
+    if (landDaoTreasuryBundleMatch && request.method === 'GET') {
+      try {
+        const parcelId = decodeURIComponent(landDaoTreasuryBundleMatch[1]);
+        const proposalId = decodeURIComponent(landDaoTreasuryBundleMatch[2]);
+        const out = await getTreasurySpendExecutionBundle(d1Adapter, { parcelId, proposalId });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Treasury bundle not found' }, err?.statusCode || 404, request);
+      }
+    }
+
+    const landDaoMatch = pathname.match(/^\/api\/lands\/([^/]+)\/dao$/);
+    if (landDaoMatch && request.method === 'GET') {
+      try {
+        const parcelId = decodeURIComponent(landDaoMatch[1]);
+        const user = await getAuthUser(request, env, cfg);
+        const out = await getLandDao(d1Adapter, { parcelId, user });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to inspect Land DAO' }, err?.statusCode || 400, request);
       }
     }
 

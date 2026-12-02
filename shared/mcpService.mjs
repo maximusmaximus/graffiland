@@ -103,6 +103,26 @@ import {
   signRequestByAgent,
   signRequestByMobile
 } from './mcp/signatureService.mjs';
+import { fireTrigger, listTriggerAuditLog, listTriggers } from './triggerService.mjs';
+import { listLinks } from './linkService.mjs';
+import {
+  createLinkOrPropose,
+  createProposal,
+  createTriggerOrPropose,
+  deleteLinkOrPropose,
+  getProposalStatus,
+  listProposals,
+  respondToProposal
+} from './proposalQueueService.mjs';
+import {
+  activateLandDao,
+  createDaoProposal,
+  getLandDao,
+  getTreasurySpendExecutionBundle,
+  listGovernedLandsForUser,
+  recordTreasuryDeposit,
+  voteDaoProposal
+} from './daoService.mjs';
 
 export async function directOwnerCreateSculptureOnLand(
   db,
@@ -200,7 +220,26 @@ export {
   updateSculptureOgPreview,
   upsertAnchorAndRevision,
   upsertSculptureModelRow,
-  validateOrAutoFitMobilePublishOnLand
+  validateOrAutoFitMobilePublishOnLand,
+  // Framework PR1 exports
+  activateLandDao,
+  createDaoProposal,
+  createLinkOrPropose,
+  createProposal,
+  createTriggerOrPropose,
+  deleteLinkOrPropose,
+  fireTrigger,
+  getLandDao,
+  getProposalStatus,
+  getTreasurySpendExecutionBundle,
+  listGovernedLandsForUser,
+  listLinks,
+  listProposals,
+  listTriggerAuditLog,
+  listTriggers,
+  recordTreasuryDeposit,
+  respondToProposal,
+  voteDaoProposal
 };
 
 export async function handleMcpJsonRpc(
@@ -215,6 +254,7 @@ export async function handleMcpJsonRpc(
     notifyMobileFn,
     emitMetadataUpdateFn = null,
     stagedBlobStore = null,
+    offloadLinkPreviewFn = null,
     req = null,
     abuseSecret = '',
     abuseEnv = null
@@ -293,7 +333,15 @@ export async function handleMcpJsonRpc(
       create_art_quest: 'social_write',
       transfer_land_deed: 'social_write',
       list_land_for_sale: 'social_write',
-      buy_land_deed: 'social_write'
+      buy_land_deed: 'social_write',
+      create_trigger: 'trigger_create',
+      fire_trigger: 'trigger_fire',
+      create_link: 'link_create',
+      delete_link: 'link_create',
+      respond_to_proposal: 'proposal_respond',
+      activate_land_dao: 'dao_activate',
+      create_dao_proposal: 'proposal_create',
+      vote_dao_proposal: 'dao_vote'
     };
     let domainScope = MCP_TOOL_ABUSE_SCOPE[toolName] || '';
     if (toolName === 'land_chat') {
@@ -1199,6 +1247,145 @@ export async function handleMcpJsonRpc(
         buyerUser: ownerUser,
         buyerAddress: args.buyerAddress || '',
         txHash: args.txHash || ''
+      });
+    } else if (toolName === 'create_trigger') {
+      toolResult = await createTriggerOrPropose(db, {
+        parcelId: args.parcelId,
+        input: args,
+        user: ownerUser,
+        signerAddress: args.signerAddress || '',
+        signature: args.signature || '',
+        nonce: args.nonce || '',
+        isAgentRequest: true,
+        pairing,
+        notifyMobileFn
+      });
+    } else if (toolName === 'list_triggers') {
+      toolResult = await listTriggers(db, {
+        parcelId: args.parcelId,
+        sculptureId: args.sculptureId || '',
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        includeHidden: Boolean(args.includeHidden),
+        unlockSecret: args.unlockSecret || ''
+      });
+    } else if (toolName === 'fire_trigger') {
+      toolResult = await fireTrigger(db, {
+        triggerId: args.triggerId,
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        chatCommand: args.chatCommand || '',
+        unlockSecret: args.unlockSecret || '',
+        lat: args.lat,
+        lng: args.lng,
+        eventData: args.eventData || {}
+      });
+    } else if (toolName === 'create_link') {
+      toolResult = await createLinkOrPropose(db, {
+        parcelId: args.parcelId,
+        input: args,
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        offloadPreviewFn: offloadLinkPreviewFn,
+        notifyMobileFn
+      });
+    } else if (toolName === 'list_links') {
+      toolResult = await listLinks(db, {
+        parcelId: args.parcelId,
+        sculptureId: args.sculptureId || '',
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        includeHidden: Boolean(args.includeHidden),
+        unlockedTriggerIds: Array.isArray(args.unlockedTriggerIds) ? args.unlockedTriggerIds : []
+      });
+    } else if (toolName === 'delete_link') {
+      toolResult = await deleteLinkOrPropose(db, {
+        linkId: args.linkId,
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        notifyMobileFn
+      });
+    } else if (toolName === 'list_proposals') {
+      toolResult = await listProposals(db, {
+        parcelId: args.parcelId || '',
+        queueType: args.queueType || '',
+        status: args.status || '',
+        proposerSub: args.mineOnly ? ownerUser?.id || '' : '',
+        limit: args.limit || 50
+      });
+    } else if (toolName === 'get_proposal_status') {
+      toolResult = await getProposalStatus(db, {
+        proposalId: args.proposalId
+      });
+    } else if (toolName === 'respond_to_proposal' || toolName === 'vote_dao_proposal') {
+      // Over MCP, human cryptographic EIP-191 signature is mandatory so autonomous/paired agents cannot self-approve
+      const hasHumanSignature = Boolean(String(args.signature || '').trim());
+      const signerAddr = String(args.signerAddress || resolvePreferredOwnerWallet(ownerUser) || '').trim();
+      const ownerWallets = resolveUserWalletAddresses(ownerUser);
+      const signerMatchesHumanWallet =
+        hasHumanSignature &&
+        Boolean(signerAddr) &&
+        ownerWallets.includes(signerAddr.toLowerCase()) &&
+        ownerUser?.actorType !== 'agent' &&
+        !String(ownerUser?.id || '').startsWith('agent:');
+      toolResult = await respondToProposal(db, {
+        proposalId: args.proposalId,
+        decision: args.decision,
+        note: args.note || '',
+        user: ownerUser,
+        signerAddress: signerAddr,
+        signature: args.signature || '',
+        treasuryEip712Signature: args.treasuryEip712Signature || '',
+        isAgentRequest: !signerMatchesHumanWallet,
+        pairing: signerMatchesHumanWallet ? null : pairing,
+        lat: args.lat,
+        lng: args.lng,
+        polProof: args.polProof || null,
+        offloadPreviewFn: offloadLinkPreviewFn,
+        notifyMobileFn
+      });
+    } else if (toolName === 'activate_land_dao') {
+      toolResult = await activateLandDao(db, {
+        parcelId: args.parcelId,
+        preset: args.preset || '3-of-5',
+        requirePresenceChat: Boolean(args.requirePresenceChat),
+        requirePresenceProposals: Boolean(args.requirePresenceProposals),
+        requirePresenceMajorDecisions: Boolean(args.requirePresenceMajorDecisions),
+        requirePolMajorDecisions: Boolean(args.requirePolMajorDecisions),
+        treasuryContractAddress: args.treasuryContractAddress || '',
+        treasuryChainId: args.treasuryChainId,
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        notifyMobileFn
+      });
+    } else if (toolName === 'get_land_dao') {
+      toolResult = await getLandDao(db, {
+        parcelId: args.parcelId,
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing
+      });
+    } else if (toolName === 'create_dao_proposal') {
+      toolResult = await createDaoProposal(db, {
+        parcelId: args.parcelId,
+        queueType: args.queueType || 'dao_config',
+        action: args.action || 'update_dao_config',
+        title: args.title,
+        summary: args.summary || '',
+        payload: args.payload || {},
+        sculptureId: args.sculptureId || '',
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        lat: args.lat,
+        lng: args.lng,
+        notifyMobileFn
       });
     } else {
       throw new McpServiceError(`Unknown MCP tool: ${toolName}`, 404);

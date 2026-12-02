@@ -76,6 +76,10 @@ import {
   seedLandSecurityPolicy
 } from '../landmarkService.mjs';
 import {
+  getActiveLandDaoRecord,
+  normalizePublicEditMode
+} from '../frameworkPermissions.mjs';
+import {
   McpServiceError,
   checkParcelOwnership,
   checkSculptureEditPermission,
@@ -864,6 +868,9 @@ export async function getLandSettingsInternal(db, parcelId) {
     ogPreviewImageUrl: String(row?.og_preview_image_url || ''),
     ogPreviewSig: String(row?.og_preview_sig || ''),
     ogPreviewUpdatedAt: String(row?.og_preview_updated_at || ''),
+    publicEditMode: normalizePublicEditMode(row?.public_edit_mode),
+    allowPublicTriggers: row ? Number(row.allow_public_triggers ?? 1) !== 0 : true,
+    allowPublicLinks: row ? Number(row.allow_public_links ?? 1) !== 0 : true,
     updatedAt: row?.updated_at || ''
   };
 }
@@ -3808,6 +3815,14 @@ export async function getMyLandsWorkspace(db, { user }) {
 export async function updateLandSettings(db, { parcelId, user, body }) {
   if (!user) throw new McpServiceError('Google sign-in required.', 401);
   const parcelCtx = await checkParcelOwnership(db, { parcelId, user });
+  const activeDao = await getActiveLandDaoRecord(db, parcelCtx.parcelId);
+  if (activeDao) {
+    throw new McpServiceError(
+      `Land ${parcelCtx.parcelId} is governed by an active ${activeDao.preset} Land DAO (full delegation). Submit a dao_config proposal instead of editing settings directly.`,
+      409,
+      { code: 'DAO_GOVERNANCE_ACTIVE', preset: activeDao.preset }
+    );
+  }
   const current = await getLandSettingsInternal(db, parcelCtx.parcelId);
   const allowAgentErase =
     body?.allowAgentErase !== undefined ? Boolean(body.allowAgentErase) : current.allowAgentErase;
@@ -3871,14 +3886,40 @@ export async function updateLandSettings(db, { parcelId, user, body }) {
     }
     chatName = chatNameCheck.value;
   }
+  const publicEditModeInput =
+    body?.publicEditMode !== undefined
+      ? body.publicEditMode
+      : body?.public_edit_mode !== undefined
+      ? body.public_edit_mode
+      : undefined;
+  const publicEditMode =
+    publicEditModeInput !== undefined
+      ? normalizePublicEditMode(publicEditModeInput)
+      : current.publicEditMode;
+  const allowPublicTriggersInput =
+    body?.allowPublicTriggers !== undefined
+      ? body.allowPublicTriggers
+      : body?.allow_public_triggers;
+  const allowPublicTriggers =
+    allowPublicTriggersInput !== undefined
+      ? Boolean(allowPublicTriggersInput)
+      : current.allowPublicTriggers;
+  const allowPublicLinksInput =
+    body?.allowPublicLinks !== undefined
+      ? body.allowPublicLinks
+      : body?.allow_public_links;
+  const allowPublicLinks =
+    allowPublicLinksInput !== undefined
+      ? Boolean(allowPublicLinksInput)
+      : current.allowPublicLinks;
   const now = new Date().toISOString();
   const ownerAddress = resolvePreferredOwnerWallet(user);
 
   const runUpsert = () =>
     db.run(
       `INSERT INTO land_settings (
-      parcel_id, owner_sub, owner_address, allow_agent_erase, allow_contributor_edits, freeze_placements, require_approval, chat_access_mode, chat_allow_agents, chat_name, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      parcel_id, owner_sub, owner_address, allow_agent_erase, allow_contributor_edits, freeze_placements, require_approval, chat_access_mode, chat_allow_agents, chat_name, public_edit_mode, allow_public_triggers, allow_public_links, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(parcel_id) DO UPDATE SET
       owner_sub = excluded.owner_sub,
       owner_address = excluded.owner_address,
@@ -3889,6 +3930,9 @@ export async function updateLandSettings(db, { parcelId, user, body }) {
       chat_access_mode = excluded.chat_access_mode,
       chat_allow_agents = excluded.chat_allow_agents,
       chat_name = excluded.chat_name,
+      public_edit_mode = excluded.public_edit_mode,
+      allow_public_triggers = excluded.allow_public_triggers,
+      allow_public_links = excluded.allow_public_links,
       updated_at = excluded.updated_at`,
       [
         parcelCtx.parcelId,
@@ -3901,6 +3945,9 @@ export async function updateLandSettings(db, { parcelId, user, body }) {
         chatAccessMode,
         chatAllowAgents ? 1 : 0,
         chatName,
+        publicEditMode,
+        allowPublicTriggers ? 1 : 0,
+        allowPublicLinks ? 1 : 0,
         now
       ]
     );
@@ -3908,9 +3955,18 @@ export async function updateLandSettings(db, { parcelId, user, body }) {
   try {
     await runUpsert();
   } catch (err) {
-    if (/chat_name/i.test(String(err?.message || ''))) {
+    if (/chat_name|public_edit_mode|allow_public_triggers|allow_public_links/i.test(String(err?.message || ''))) {
       await db
         .run("ALTER TABLE land_settings ADD COLUMN chat_name TEXT NOT NULL DEFAULT ''")
+        .catch(() => {});
+      await db
+        .run("ALTER TABLE land_settings ADD COLUMN public_edit_mode TEXT NOT NULL DEFAULT 'proposal_required'")
+        .catch(() => {});
+      await db
+        .run('ALTER TABLE land_settings ADD COLUMN allow_public_triggers INTEGER NOT NULL DEFAULT 1')
+        .catch(() => {});
+      await db
+        .run('ALTER TABLE land_settings ADD COLUMN allow_public_links INTEGER NOT NULL DEFAULT 1')
         .catch(() => {});
       await runUpsert();
     } else {
