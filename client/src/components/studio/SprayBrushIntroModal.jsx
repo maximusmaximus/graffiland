@@ -52,7 +52,8 @@ export default function SprayBrushIntroModal({ onClose }) {
             </h2>
             <InfoTip title="Spray Brush Tips">
               Tap the 🎨 dock anytime to pick colors, change block size (S/M/L/XL), switch finishes
-              (Matte, Neon, Glass), or use Stack, Pencil, and Eraser.
+              (Matte, Neon, Glass), or use Stack, Eraser, and single-plane <strong>Pencil</strong>{' '}
+              (locks all pixels onto one chosen plane until you switch to another plane).
             </InfoTip>
           </div>
           <button

@@ -897,7 +897,9 @@ function ARViewportCanvasInner({
           }
         }
 
-        if (target && target.action === 'blocked') {
+        if (target && target.action === 'off_plane') {
+          ghost.visible = false;
+        } else if (target && target.action === 'blocked') {
           ghost.position.set(target.x, target.y, target.z);
           ghost.scale.setScalar(normalizeBlockScale(target.scale ?? curBlockScale));
           ghost.material.color.set(0xff2d55);

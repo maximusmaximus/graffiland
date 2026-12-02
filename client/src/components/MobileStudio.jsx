@@ -104,6 +104,7 @@ import MobileCatalogSearchModal from './studio/MobileCatalogSearchModal.jsx';
 import MobileMapSheet from './studio/MobileMapSheet.jsx';
 import MobileParcelVisitView from './studio/MobileParcelVisitView.jsx';
 import OutsideLandConfirmBanner from './studio/OutsideLandConfirmBanner.jsx';
+import PencilPlaneBar from './studio/PencilPlaneBar.jsx';
 import PublishSculptureModal from './studio/PublishSculptureModal.jsx';
 import SceneCoverageWidget from './studio/SceneCoverageWidget.jsx';
 import SprayBrushIntroModal from './studio/SprayBrushIntroModal.jsx';
@@ -3946,6 +3947,19 @@ export default function MobileStudio({
               allowAddModel={canShowAddItemTools}
               onSelectTool={handleSelectFirstCameraTool}
               onDismiss={dismissCameraFirstTools}
+            />
+          )}
+
+        {canShowDrawTools &&
+          brush.mode === 'draw' &&
+          brush.tool === 'pencil' &&
+          !isInteractingWithLand &&
+          !hasFullscreenOverlay && (
+            <PencilPlaneBar
+              surfaceAnchor={brush.surfaceAnchor}
+              awaitingPlaneSwitch={brush.awaitingPlaneSwitch}
+              onLockCurrentPlane={() => brush.selectSurfaceAtScreenPoint()}
+              onSwitchPlane={() => brush.unlockSurfaceAnchor({ forPlaneSwitch: true })}
             />
           )}
 
