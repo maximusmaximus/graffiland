@@ -174,17 +174,19 @@ export function buildSnapshotShareUrl({
 } = {}) {
   const cleanOrigin = String(origin || 'https://spray.land').replace(/\/+$/, '');
   const cleanPath = String(pathname || '/').startsWith('/') ? pathname : `/${pathname}`;
-  if (sculptureId) {
-    return `${cleanOrigin}${cleanPath}?sculpture=${encodeURIComponent(String(sculptureId).trim())}`;
-  }
-  if (parcelId) {
+  const cleanParcel = normalizeParcelId(parcelId);
+  // Always link QR codes & shared snapshots directly to the Land from where the image was taken
+  if (cleanParcel) {
     return buildParcelShareUrl({
       origin: cleanOrigin,
       pathname: cleanPath,
-      parcelId,
+      parcelId: cleanParcel,
       customName: landName,
       compact: true
     });
+  }
+  if (sculptureId) {
+    return `${cleanOrigin}${cleanPath}?sculpture=${encodeURIComponent(String(sculptureId).trim())}`;
   }
   return cleanOrigin;
 }
@@ -194,24 +196,38 @@ export function serializeSnapshotRow(row, { publicUrl = 'https://spray.land' } =
   const cleanPublic = String(publicUrl || 'https://spray.land').replace(/\/+$/, '');
   const meta = safeJsonObj(row.metadata_json);
   const autoMinted = Boolean(row.auto_minted);
+  const cleanParcel = normalizeParcelId(row.parcel_id);
+  const landName = row.land_name || 'Land';
+  const landUrl = cleanParcel
+    ? buildSnapshotShareUrl({
+        origin: cleanPublic,
+        parcelId: cleanParcel,
+        landName
+      })
+    : '';
+  const resolvedShareUrl =
+    landUrl ||
+    row.share_url ||
+    buildSnapshotShareUrl({
+      origin: cleanPublic,
+      parcelId: cleanParcel,
+      landName,
+      sculptureId: row.sculpture_id
+    });
   return {
     id: row.id,
     userSub: row.user_sub,
     username: row.username || '',
-    parcelId: row.parcel_id || '',
-    landName: row.land_name || 'Land',
+    parcelId: cleanParcel,
+    landName,
+    landUrl: landUrl || resolvedShareUrl,
     sculptureId: row.sculpture_id || '',
     modelName: row.model_name || '',
     targetType: row.target_type || (row.sculpture_id ? 'model' : 'land'),
     status: row.status || 'ready',
     imageUrl: row.image_url || '',
     thumbUrl: row.thumb_url || row.image_url || '',
-    shareUrl: row.share_url || buildSnapshotShareUrl({
-      origin: cleanPublic,
-      parcelId: row.parcel_id,
-      landName: row.land_name,
-      sculptureId: row.sculpture_id
-    }),
+    shareUrl: resolvedShareUrl,
     lat: row.lat !== null && row.lat !== undefined && Number.isFinite(Number(row.lat)) ? Number(row.lat) : null,
     lng: row.lng !== null && row.lng !== undefined && Number.isFinite(Number(row.lng)) ? Number(row.lng) : null,
     heading:
@@ -644,10 +660,10 @@ export async function createCameraSnapshot(
     throw makeError(thumbCheck.error, 400);
   }
 
-  const cleanParcel = normalizeParcelId(parcelId);
+  let cleanParcel = normalizeParcelId(parcelId);
   const cleanSculptureId = sanitizeShortText(sculptureId, 80);
 
-  // Enrich land & model names from DB when not explicitly provided
+  // Enrich parcelId, land & model names from DB when not explicitly provided
   let resolvedLandName = sanitizeShortText(landName, 64);
   let resolvedModelName = sanitizeShortText(modelName, 64);
 
@@ -662,6 +678,9 @@ export async function createCameraSnapshot(
       )
       .catch(() => null);
     if (scRow) {
+      if (!cleanParcel && scRow.parcel_id) {
+        cleanParcel = normalizeParcelId(scRow.parcel_id);
+      }
       if (!resolvedModelName && scRow.title) resolvedModelName = sanitizeShortText(scRow.title, 64);
       if (!resolvedLandName) {
         resolvedLandName = resolveLandDisplayName({
@@ -721,7 +740,7 @@ export async function createCameraSnapshot(
     origin: publicUrl,
     parcelId: cleanParcel,
     landName: resolvedLandName,
-    sculptureId: resolvedTargetType === 'model' ? cleanSculptureId : ''
+    sculptureId: cleanSculptureId
   });
 
   const latNum = lat !== null && lat !== undefined && Number.isFinite(Number(lat)) ? Number(lat) : null;

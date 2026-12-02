@@ -184,6 +184,15 @@ describe('Camera Snapshot NFT Collection, Eligibility Gate, Opt-In Flow & Auto-M
       assert.equal(cap1.snapshot.nft.autoMinted, false);
       assert.equal(cap1.notification?.actionType, 'sign_snapshot_terms');
       assert.match(cap1.notification.message, /publicly visible|public ledger/i);
+      // QR / share URL MUST always point directly to the Land where the screenshot was taken (even for model shots)
+      assert.equal(
+        cap1.snapshot.shareUrl,
+        'https://spray.land/?parcel=GLAND-9Q8YYK8Q&slug=mission-mural-wall'
+      );
+      assert.equal(
+        cap1.snapshot.landUrl,
+        'https://spray.land/?parcel=GLAND-9Q8YYK8Q&slug=mission-mural-wall'
+      );
 
       // Pending snapshot is NOT listed in ready profile snapshots yet
       const readyBefore = await listUserSnapshots(db, { userSub: user.id });
@@ -240,6 +249,46 @@ describe('Camera Snapshot NFT Collection, Eligibility Gate, Opt-In Flow & Auto-M
       assert.ok(meta.attributes.some((a) => a.trait_type === 'Creator' && a.value === '@neon_painter'));
       assert.ok(meta.attributes.some((a) => a.trait_type === 'Land Name' && a.value === 'Mission Mural Wall'));
       assert.ok(meta.attributes.some((a) => a.trait_type === 'Model Name' && a.value === 'Neon Dragon'));
+
+      // Even if a client omits parcelId when capturing a 3D model, backend resolves parcel_id from DB so QR still links to that Land
+      const nowIso = new Date().toISOString();
+      db.raw
+        .prepare(
+          `INSERT INTO sculptures (
+            id, title, description, creator_sub, creator_name, creator_email, recipient_address,
+            lat, lng, parcel_id, geohash, place_name, voxels_json, voxel_count,
+            pol_score, pol_json, proof_hash, ipfs_metadata_cid, ipfs_model_cid, ipfs_image_cid,
+            ipfs_gateway_url, chain_id, chain_name, contract_address, token_id, tx_hash,
+            royalty_receiver, terms_accepted_version, created_at
+          ) VALUES (?, ?, '', ?, ?, '', ?, 37.76, -122.41, ?, '9q8yyk8z', ?, '[]', 1, 90, '{}', '0x1', 'cidm', 'cidg', 'cidi', 'https://ipfs.io', 46630, 'Robinhood', '0x0', '1', '0x2', ?, 'v1', ?)`
+        )
+        .run(
+          'sc-inferred-1',
+          'Sky Phoenix',
+          user.id,
+          user.username,
+          wallet.address,
+          'GLAND-9Q8YYK8Z',
+          'Bay Plaza',
+          wallet.address,
+          nowIso
+        );
+      const capInferred = await createCameraSnapshot(db, {
+        user,
+        imageDataUrl: TINY_PNG_DATA_URL,
+        parcelId: '',
+        landName: '',
+        sculptureId: 'sc-inferred-1',
+        modelName: '',
+        targetType: 'model',
+        publicUrl: 'https://spray.land'
+      });
+      assert.equal(capInferred.snapshot.parcelId, 'GLAND-9Q8YYK8Z');
+      assert.equal(
+        capInferred.snapshot.shareUrl,
+        'https://spray.land/?parcel=GLAND-9Q8YYK8Z&slug=sky-phoenix-land'
+      );
+      assert.equal(capInferred.snapshot.landUrl, capInferred.snapshot.shareUrl);
     } finally {
       db.raw.close();
     }
