@@ -235,7 +235,9 @@ export function detectFacingLandOrModel({
         const sc = hit.object.userData.sculpture;
         return {
           targetType: 'model',
-          parcelId: String(sc.parcelId || '').trim().toUpperCase(),
+          parcelId: String(sc.parcelId || sc.parcel_id || nearbyCameraLand?.parcelId || '')
+            .trim()
+            .toUpperCase(),
           landName:
             String(sc.parcelName || sc.landDisplayName || nearbyCameraLand?.displayName || 'Land').trim() ||
             'Land',
@@ -295,7 +297,9 @@ export function detectFacingLandOrModel({
       const sc = bestSculpture.ud.sculpture;
       return {
         targetType: 'model',
-        parcelId: String(sc.parcelId || '').trim().toUpperCase(),
+        parcelId: String(sc.parcelId || sc.parcel_id || nearbyCameraLand?.parcelId || '')
+          .trim()
+          .toUpperCase(),
         landName:
           String(sc.parcelName || sc.landDisplayName || nearbyCameraLand?.displayName || 'Land').trim() ||
           'Land',
@@ -325,8 +329,12 @@ export function detectFacingLandOrModel({
     const sc = targetedSculpture.sculpture;
     return {
       targetType: 'model',
-      parcelId: String(sc.parcelId || '').trim().toUpperCase(),
-      landName: String(sc.parcelName || sc.landDisplayName || 'Land').trim() || 'Land',
+      parcelId: String(sc.parcelId || sc.parcel_id || nearbyCameraLand?.parcelId || '')
+        .trim()
+        .toUpperCase(),
+      landName:
+        String(sc.parcelName || sc.landDisplayName || nearbyCameraLand?.displayName || 'Land').trim() ||
+        'Land',
       sculptureId: String(sc.id || ''),
       modelName: String(sc.title || '3D Model').trim() || '3D Model',
       distanceMeters: Number.isFinite(targetedSculpture.distanceM)

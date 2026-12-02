@@ -1742,11 +1742,12 @@ export default function MobileStudio({
       }
       try {
         const loc = pol.locationRef.current || pol.location || null;
+        const fallbackLand = nearbyCameraLandRef.current || null;
         const res = await api.createSnapshot({
           imageDataUrl,
           thumbDataUrl,
-          parcelId: target?.parcelId || '',
-          landName: target?.landName || '',
+          parcelId: target?.parcelId || fallbackLand?.parcelId || '',
+          landName: target?.landName || fallbackLand?.displayName || '',
           sculptureId: target?.sculptureId || '',
           modelName: target?.modelName || '',
           targetType: target?.targetType || 'land',

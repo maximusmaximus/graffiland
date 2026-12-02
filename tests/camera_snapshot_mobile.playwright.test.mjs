@@ -7,6 +7,7 @@ import zlib from 'node:zlib';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import jsQR from 'jsqr';
 import { chromium } from 'playwright-core';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -495,6 +496,46 @@ describe(
         await assertLightboxMobileLayout(page, vp, '390x844 Notif->Lightbox');
         await maybeCaptureShot(page, '03_mobile_390_lightbox_fullbleed');
 
+        // Decode the ACTUAL rendered bottom-left QR code pixels via jsQR and prove it links directly to THAT Land!
+        const qrAudit = await page.evaluate(async () => {
+          const wrap = document.querySelector('[data-testid="snapshot-lightbox-brand-qr"]');
+          const img = document.querySelector('[data-testid="snapshot-lightbox-qr"]');
+          const dataQrUrl = wrap?.getAttribute('data-qr-url') || '';
+          const size = 240;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, size, size);
+          ctx.drawImage(img, 0, 0, size, size);
+          const imageData = ctx.getImageData(0, 0, size, size);
+          return {
+            dataQrUrl,
+            width: imageData.width,
+            height: imageData.height,
+            pixels: Array.from(imageData.data)
+          };
+        });
+        const decodedQr = jsQR(
+          new Uint8ClampedArray(qrAudit.pixels),
+          qrAudit.width,
+          qrAudit.height
+        );
+        assert.ok(decodedQr?.data, 'Rendered bottom-left QR code must be cleanly scannable by a QR reader');
+        assert.equal(decodedQr.data, qrAudit.dataQrUrl);
+        const qrParsedUrl = new URL(decodedQr.data);
+        assert.equal(
+          qrParsedUrl.searchParams.get('parcel'),
+          seededParcelId,
+          `QR code must go directly to the captured Land (${seededParcelId}), got ${decodedQr.data}`
+        );
+        assert.equal(
+          qrParsedUrl.searchParams.get('sculpture'),
+          null,
+          `QR code must open the Land directly rather than a sculpture-only URL, got ${decodedQr.data}`
+        );
+
         // Open top-left "i" info popover and confirm zero overflow
         await page.locator('[data-testid="snapshot-lightbox-modal"] .snapshot-lightbox-top-left .info-tip-btn').click();
         await page.waitForTimeout(150);
@@ -533,6 +574,20 @@ describe(
           `Share tray overflowed viewport: ${JSON.stringify(shareRect)}`
         );
         await maybeCaptureShot(page, '05_mobile_390_lightbox_share_tray');
+
+        // Follow the scanned QR code URL directly in the mobile browser and prove it opens THAT exact Land!
+        const landVisitUrl = `${baseUrl}${qrParsedUrl.pathname}${qrParsedUrl.search}`;
+        await page.goto(landVisitUrl, { waitUntil: 'domcontentloaded' });
+        await waitSplashGone(page);
+        await page.waitForSelector('.plot-visit-modal, [data-testid="mobile-parcel-visit-view"]', {
+          timeout: 12000
+        });
+        const visitedText = await page.evaluate(() => document.body.textContent || '');
+        assert.match(
+          visitedText,
+          new RegExp(`${seededParcelId}|Cyber Dragon`, 'i'),
+          'Scanning the QR code URL must open the exact Land from where the screenshot was taken'
+        );
       } finally {
         await ctx.close();
       }
