@@ -1856,6 +1856,8 @@ export function validateLandTitle(rawTitle = '') {
 
 const INTERNAL_PARCEL_CODE_RE = /^GLAND-[0-9A-Z]{6,10}$/i;
 const PLACEHOLDER_LAND_NAME_RE = /^(?:unnamed|unclaimed|claimed)\s+land$/i;
+const GENERIC_LAND_LABEL_RE =
+  /^(?:land|virtual\s+land|spray\.?land|this(?:\s+3d)?\s+land|unnamed\s+land|unclaimed\s+land|claimed\s+land)$/i;
 
 /**
  * Returns true if `value` is an internal geohash parcel ID (e.g. `GLAND-9R16561P`).
@@ -1870,6 +1872,13 @@ export function isInternalParcelCode(value = '') {
  */
 export function isPlaceholderLandName(value = '') {
   return PLACEHOLDER_LAND_NAME_RE.test(String(value || '').trim());
+}
+
+/**
+ * Returns true if `value` is a generic fallback label rather than a custom Land name.
+ */
+export function isGenericLandLabel(value = '') {
+  return GENERIC_LAND_LABEL_RE.test(String(value || '').trim());
 }
 
 /**

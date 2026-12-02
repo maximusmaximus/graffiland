@@ -1,4 +1,8 @@
-import { resolveLandDisplayName, slugifyLandTitle } from '../../../shared/landVolume.mjs';
+import {
+  isGenericLandLabel,
+  resolveLandDisplayName,
+  slugifyLandTitle
+} from '../../../shared/landVolume.mjs';
 import { API_BASE } from './api.js';
 
 export const LOCAL_DRAFT_KEY = 'graffiland_studio_draft_v1';
@@ -105,12 +109,9 @@ export function buildSculptureOgShareUrl({ sculptureId = '', apiBase = API_BASE 
   return `${base}/share/sculpture/${encodeURIComponent(cleanId)}`;
 }
 
-const GENERIC_SHARE_LAND_NAME_RE =
-  /^(?:land|virtual land|spray\.?land|this(?: 3d)? land|unnamed land|unclaimed land|claimed land)$/i;
-
 function resolveCleanShareLandName(rawName = '') {
   const candidate = resolveLandDisplayName({ customName: rawName }, { fallback: '' }).trim();
-  if (!candidate || GENERIC_SHARE_LAND_NAME_RE.test(candidate)) return '';
+  if (!candidate || isGenericLandLabel(candidate)) return '';
   return candidate;
 }
 
