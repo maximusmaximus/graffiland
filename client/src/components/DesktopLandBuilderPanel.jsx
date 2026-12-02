@@ -10,6 +10,7 @@ import {
 } from '../../../shared/landVolume.mjs';
 import { buildLandAcquisitionAgentPrompt } from '../../../shared/landSignatureMessage.mjs';
 import { api } from '../utils/api.js';
+import { formatRetryCountdown } from '../utils/landClaimErrors.js';
 import { EmojiInput } from './EmojiField.jsx';
 import InfoTip from './InfoTip.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
@@ -109,6 +110,7 @@ export function DesktopLandBuilderPanel({
   onToggleFreezeParcel = null,
   onOpenLandManagement = null,
   mintLimitError = null,
+  mintStatus = null,
   onDismissMintLimitError = null,
   checkLandNameFn = null,
   mintBusy = false,
@@ -133,6 +135,39 @@ export function DesktopLandBuilderPanel({
   const [showManualDims, setShowManualDims] = useState(false);
   const [showMintedAgentPreview, setShowMintedAgentPreview] = useState(false);
   const [nameAvailabilityByDraft, setNameAvailabilityByDraft] = useState({});
+  const [cooldownNowMs, setCooldownNowMs] = useState(() => Date.now());
+
+  const isRateLimitAlert = mintLimitError?.kind === 'rate_limit';
+  const cooldownEndMs = useMemo(() => {
+    if (!isRateLimitAlert) return 0;
+    const sec = Math.max(0, Number(mintLimitError?.retryAfterSec || 0));
+    if (!sec) return 0;
+    const startMs = Number(mintLimitError?.receivedAtMs || Date.now());
+    return startMs + sec * 1000;
+  }, [isRateLimitAlert, mintLimitError?.retryAfterSec, mintLimitError?.receivedAtMs]);
+
+  useEffect(() => {
+    if (!cooldownEndMs) return undefined;
+    setCooldownNowMs(Date.now());
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setCooldownNowMs(now);
+      if (now >= cooldownEndMs) {
+        window.clearInterval(id);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [cooldownEndMs]);
+
+  const cooldownRemainingSec = cooldownEndMs
+    ? Math.max(
+        0,
+        Math.ceil(
+          (cooldownEndMs - Math.max(cooldownNowMs, Number(mintLimitError?.receivedAtMs || 0))) /
+            1000
+        )
+      )
+    : 0;
 
   const origin = useMemo(() => {
     if (typeof window !== 'undefined' && window.location?.origin) {
@@ -596,6 +631,19 @@ export function DesktopLandBuilderPanel({
           <b>{limits.maxVolumeCubicM.toLocaleString()} m³</b> ·{' '}
           <b>{limits.starterFreeHumanClaims} free human claims</b>
         </span>
+        {user &&
+          mintStatus &&
+          Number.isFinite(Number(mintStatus.usedSlots)) &&
+          Number.isFinite(Number(mintStatus.maxSlots)) && (
+            <span
+              className={`land-limits-slot-pill ${
+                Number(mintStatus.remainingSlots ?? 0) === 0 ? 'is-full' : ''
+              }`}
+              data-testid="land-mint-capacity-badge"
+            >
+              {mintStatus.usedSlots}/{mintStatus.maxSlots} starter slots used
+            </span>
+          )}
         <InfoTip title="3D Land Limits & Rules" align="right">
           <div>
             Width / Depth: {limits.minWidthMeters}–{limits.maxWidthMeters}m (max{' '}
@@ -616,37 +664,159 @@ export function DesktopLandBuilderPanel({
         </InfoTip>
       </div>
 
-      {/* Rich Free Desktop Land Limit Notification Card */}
-      {mintLimitError && (
-        <div className="land-limit-alert-card" role="alert" data-testid="mint-limit-notification">
-          <div className="land-limit-alert-head">
-            <strong>
-              🛑 Free Desktop Land Limit Reached ({mintLimitError.usedSlots ?? limits.starterFreeHumanClaims}/
-              {mintLimitError.maxSlots ?? limits.starterFreeHumanClaims})
-            </strong>
-            {onDismissMintLimitError && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs"
-                aria-label="Dismiss limit notice"
-                onClick={onDismissMintLimitError}
+      {/* Anti-Spam / Rate-Limit Cooldown Alert Card (distinct from 21-slot starter limit) */}
+      {mintLimitError && isRateLimitAlert && (() => {
+        const slotUsed =
+          mintLimitError.usedSlots ??
+          (Number.isFinite(Number(mintStatus?.usedSlots)) ? Number(mintStatus.usedSlots) : null);
+        const slotMax =
+          mintLimitError.maxSlots ??
+          (Number.isFinite(Number(mintStatus?.maxSlots)) ? Number(mintStatus.maxSlots) : null);
+        const slotRem =
+          mintLimitError.remainingSlots ??
+          (slotUsed !== null && slotMax !== null
+            ? Math.max(0, Number(mintStatus?.remainingSlots ?? slotMax - slotUsed))
+            : null);
+        const cooldownTitle =
+          mintLimitError.code === 'DUPLICATE_CONTENT'
+            ? '⏳ Minting Paused — Duplicate Land Cooldown'
+            : '⏳ Minting Paused — Anti-Spam Cooldown';
+        return (
+          <div
+            className="land-cooldown-alert-card"
+            role="alert"
+            data-testid="mint-cooldown-notification"
+          >
+            <div className="land-cooldown-alert-head">
+              <strong>{cooldownTitle}</strong>
+              {onDismissMintLimitError && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  aria-label="Dismiss cooldown notice"
+                  onClick={onDismissMintLimitError}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            <p className="land-cooldown-alert-copy">
+              {mintLimitError.message ||
+                'Temporary minting cooldown active. Please wait a moment and try again.'}
+            </p>
+            {Number(mintLimitError.retryAfterSec || 0) > 0 && (
+              <div
+                className={`land-cooldown-timer-pill ${cooldownRemainingSec === 0 ? 'is-ready' : ''}`}
+                data-testid="mint-cooldown-timer"
               >
-                ✕
-              </button>
+                {cooldownRemainingSec > 0
+                  ? `⏱️ Try again in ${formatRetryCountdown(cooldownRemainingSec)}`
+                  : '✅ Cooldown ended — ready to mint again!'}
+              </div>
             )}
+            {Number(mintLimitError.mintedCount || 0) > 0 &&
+              Number(mintLimitError.remainingDrafts || 0) > 0 && (
+                <p className="land-cooldown-alert-copy" data-testid="mint-cooldown-batch-note">
+                  Minted <strong>{mintLimitError.mintedCount}</strong> of{' '}
+                  <strong>{mintLimitError.totalCount}</strong> drafts — your remaining{' '}
+                  <strong>
+                    {mintLimitError.remainingDrafts}{' '}
+                    {mintLimitError.remainingDrafts === 1 ? 'draft' : 'drafts'}
+                  </strong>{' '}
+                  {mintLimitError.remainingDrafts === 1 ? 'stays' : 'stay'} queued and ready once
+                  the cooldown finishes.
+                </p>
+              )}
+            {slotUsed !== null && slotMax !== null && (
+              <div className="land-cooldown-slots-note" data-testid="mint-cooldown-slots-note">
+                Your free starter slots are intact:{' '}
+                <strong>
+                  {slotUsed}/{slotMax} used
+                </strong>{' '}
+                ({slotRem ?? Math.max(0, slotMax - slotUsed)} open).
+              </div>
+            )}
+            <div className="land-limit-mobile-callout">
+              <div className="land-limit-mobile-copy">
+                <strong>💡 Want higher minting velocity?</strong>
+                <span>
+                  New accounts graduate to higher creation limits after 24 hours or immediately by
+                  enrolling a Passkey in Profile Settings — or sculpt IRL on Mobile AR anytime.
+                </span>
+              </div>
+            </div>
           </div>
-          <p className="land-limit-alert-copy">
-            You already have{' '}
-            <strong>
-              {mintLimitError.usedSlots ?? limits.starterFreeHumanClaims} unbuilt starter lands
-            </strong>
-            . To unlock more Desktop minting slots, place or publish a sculpture on one of your
-            existing lands first:
-          </p>
-          {Array.isArray(mintLimitError.unbuiltParcels) &&
-            mintLimitError.unbuiltParcels.length > 0 && (
+        );
+      })()}
+
+      {/* Rich Free Desktop Land Limit Notification Card */}
+      {mintLimitError && !isRateLimitAlert && (() => {
+        const usedSlots = Number(mintLimitError.usedSlots ?? limits.starterFreeHumanClaims);
+        const maxSlots = Number(mintLimitError.maxSlots ?? limits.starterFreeHumanClaims);
+        const forfeitedSlots = Math.max(0, Number(mintLimitError.forfeitedSlots || 0));
+        const unbuiltParcels = Array.isArray(mintLimitError.unbuiltParcels)
+          ? mintLimitError.unbuiltParcels
+          : [];
+        const hasUnbuiltButtons = unbuiltParcels.length > 0;
+        const activeUnbuiltCount = hasUnbuiltButtons
+          ? unbuiltParcels.length
+          : Math.max(0, usedSlots - forfeitedSlots);
+        return (
+          <div className="land-limit-alert-card" role="alert" data-testid="mint-limit-notification">
+            <div className="land-limit-alert-head">
+              <strong>
+                🛑 Free Desktop Land Limit Reached ({usedSlots}/{maxSlots})
+              </strong>
+              {onDismissMintLimitError && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  aria-label="Dismiss limit notice"
+                  onClick={onDismissMintLimitError}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            <p className="land-limit-alert-copy">
+              {forfeitedSlots > 0 && activeUnbuiltCount > 0 ? (
+                <>
+                  You have{' '}
+                  <strong>
+                    {activeUnbuiltCount} unbuilt starter{' '}
+                    {activeUnbuiltCount === 1 ? 'land' : 'lands'}
+                  </strong>{' '}
+                  plus{' '}
+                  <strong>
+                    {forfeitedSlots} expired starter {forfeitedSlots === 1 ? 'slot' : 'slots'}
+                  </strong>{' '}
+                  that did not reopen ({usedSlots}/{maxSlots} used). To unlock more Desktop minting
+                  slots, place or publish a sculpture on one of your existing lands first
+                  {hasUnbuiltButtons ? ':' : '.'}
+                </>
+              ) : forfeitedSlots > 0 && activeUnbuiltCount === 0 ? (
+                <>
+                  All{' '}
+                  <strong>
+                    {usedSlots}/{maxSlots} starter Desktop slots
+                  </strong>{' '}
+                  were consumed by expired unbuilt lands that did not reopen. You can still claim
+                  permanent land anytime by placing an IRL sculpture on Mobile AR.
+                </>
+              ) : (
+                <>
+                  You already have{' '}
+                  <strong>
+                    {usedSlots} unbuilt starter {usedSlots === 1 ? 'land' : 'lands'}
+                  </strong>
+                  . To unlock more Desktop minting slots, place or publish a sculpture on one of
+                  your existing lands first{hasUnbuiltButtons ? ':' : '.'}
+                </>
+              )}
+            </p>
+            {hasUnbuiltButtons && (
               <div className="land-limit-unbuilt-list">
-                {mintLimitError.unbuiltParcels.map((p) => (
+                {unbuiltParcels.map((p) => (
                   <button
                     key={p.parcelId}
                     type="button"
@@ -658,17 +828,18 @@ export function DesktopLandBuilderPanel({
                 ))}
               </div>
             )}
-          <div className="land-limit-mobile-callout">
-            <div className="land-limit-mobile-copy">
-              <strong>📱 Want to claim land right now?</strong>
-              <span>
-                You can still make sculptures in person on Mobile AR — every IRL sculpture
-                automatically claims land with no Desktop slot wait!
-              </span>
+            <div className="land-limit-mobile-callout">
+              <div className="land-limit-mobile-copy">
+                <strong>📱 Want to claim land right now?</strong>
+                <span>
+                  You can still make sculptures in person on Mobile AR — every IRL sculpture
+                  automatically claims land with no Desktop slot wait!
+                </span>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {statusText && (
         <div

@@ -94,35 +94,33 @@ async function request(url, options = {}, _powAttempted = false) {
   }
 
   if (!res.ok) {
-    if (res.status === 429) {
-      const headerRetry = Number(res.headers?.get?.('Retry-After') || 0);
-      const retryAfterSec = Math.max(
-        0,
-        Math.ceil(Number(data?.retryAfterSec || headerRetry || 0))
-      );
-      if (retryAfterSec > 0) {
-        recordActionCooldown({
-          scope: data?.scope || 'global',
-          retryAfterSec,
-          reason: data?.reason || data?.error || '',
-          cooldownLevel: Number(data?.cooldownLevel || 1)
-        });
-        emitSecurityNotice({
-          kind: 'cooldown',
-          message: sanitizeApiErrorMessage(data.error, res.status),
-          retryAfterSec,
-          scope: data?.scope || 'global'
-        });
-      }
+    const headerRetry = Number(res.headers?.get?.('Retry-After') || 0);
+    const retryAfterSec =
+      res.status === 429
+        ? Math.max(0, Math.ceil(Number(data?.retryAfterSec || headerRetry || 0)))
+        : Math.max(0, Math.ceil(Number(data?.retryAfterSec || 0)));
+    if (res.status === 429 && retryAfterSec > 0) {
+      recordActionCooldown({
+        scope: data?.scope || 'global',
+        retryAfterSec,
+        reason: data?.reason || data?.error || '',
+        cooldownLevel: Number(data?.cooldownLevel || 1)
+      });
+      emitSecurityNotice({
+        kind: 'cooldown',
+        message: sanitizeApiErrorMessage(data.error, res.status),
+        retryAfterSec,
+        scope: data?.scope || 'global'
+      });
     }
     /** @type {any} */
     const err = new Error(sanitizeApiErrorMessage(data.error, res.status));
     err.status = res.status;
     err.data = data;
-    if (Number(data?.retryAfterSec || 0) > 0) {
-      err.retryAfterSec = Number(data.retryAfterSec);
-      err.cooldownLevel = Number(data.cooldownLevel || 1);
-      err.scope = data.scope || '';
+    if (retryAfterSec > 0) {
+      err.retryAfterSec = retryAfterSec;
+      err.cooldownLevel = Number(data?.cooldownLevel || 1);
+      err.scope = data?.scope || '';
     }
     throw err;
   }
