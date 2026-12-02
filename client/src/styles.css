@@ -13889,6 +13889,76 @@ html.publish-modal-open .webgl-overlay {
   flex-wrap: wrap;
 }
 
+.land-limits-slot-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.36);
+}
+
+.land-limits-slot-pill.is-full {
+  color: #fecdd3;
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(251, 113, 133, 0.48);
+}
+
+.land-cooldown-alert-card {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, 0.56);
+  background: linear-gradient(180deg, rgba(146, 64, 14, 0.34), rgba(15, 23, 42, 0.92));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.land-cooldown-alert-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #fef3c7;
+}
+
+.land-cooldown-alert-copy {
+  margin: 0;
+  font-size: 12px;
+  color: #fde68a;
+  line-height: 1.45;
+}
+
+.land-cooldown-timer-pill {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fef3c7;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+}
+
+.land-cooldown-timer-pill.is-ready {
+  color: #d1fae5;
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(52, 211, 153, 0.52);
+}
+
+.land-cooldown-slots-note {
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.58);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
 /* Notification Center (Desktop & Mobile) */
 .notif-center {
   position: relative;

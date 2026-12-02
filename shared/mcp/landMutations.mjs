@@ -35,7 +35,11 @@ import {
   resolvePublicUserHandle,
   resolveSafeUserAvatar
 } from '../userDisplay.mjs';
-import { notifyAfterSculpturePublished, notifyLandMinted } from '../notificationService.mjs';
+import {
+  getUserMintCapacityStatus,
+  notifyAfterSculpturePublished,
+  notifyLandMinted
+} from '../notificationService.mjs';
 import { reapAndArchiveExpiredLands } from '../landArchiveService.mjs';
 import { getLandViewCountsMap } from '../landViewService.mjs';
 import {
@@ -3809,7 +3813,14 @@ export async function directOwnerSetSculptureVisibility(
 
 export async function getMyLandsWorkspace(db, { user }) {
   if (!user) throw new McpServiceError('Google sign-in required.', 401);
-  return listOwnerLandsAndSculptures(db, user);
+  const [workspace, mintStatus] = await Promise.all([
+    listOwnerLandsAndSculptures(db, user),
+    getUserMintCapacityStatus(db, user.id).catch(() => null)
+  ]);
+  return {
+    ...workspace,
+    ...(mintStatus ? { mintStatus } : {})
+  };
 }
 
 export async function updateLandSettings(db, { parcelId, user, body }) {
