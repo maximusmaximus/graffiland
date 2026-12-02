@@ -89,17 +89,23 @@ export default function SceneCoverageWidget({
   const renderTechnicalInfoTip = ({ preCal = false } = {}) => (
     <span className="calibration-info-tip" data-testid="calibration-tech-info-tip">
       <InfoTip
-        title={preCal ? 'Enhanced AR Tracking Details' : 'How AR Calibration Works'}
+        title={preCal ? 'Fullscreen AR Details' : 'How AR Calibration Works'}
         mode="popover"
         align="right"
       >
         <div className="calibration-tech-info-body" data-testid="calibration-tech-info-body">
           {preCal ? (
-            <p className="calibration-tech-info-copy">
-              <strong>6-DoF ARCore (WebXR)</strong> fuses hardware visual-inertial odometry with
-              compass &amp; ORB landmark anchors for centimeter-level world lock. Standard Scan uses
-              cross-browser Gyro + ORB visual matching.
-            </p>
+            <>
+              <p className="calibration-tech-info-copy">
+                Your space is calibrated. <strong>Fullscreen Enhanced AR</strong> uses{' '}
+                <strong>6-DoF ARCore (WebXR)</strong> hardware visual-inertial odometry with
+                compass &amp; ORB landmark anchors for steadier, centimeter-level world lock.
+              </p>
+              <p className="calibration-tech-info-copy">
+                Staying in <strong>Standard View</strong> keeps cross-browser Gyro + ORB visual
+                matching. Change this anytime in Profile ⚙️ Settings.
+              </p>
+            </>
           ) : (
             <p className="calibration-tech-info-copy">
               Moving your phone captures multi-angle <strong>ORB visual landmarks</strong> and fuses
@@ -206,7 +212,7 @@ export default function SceneCoverageWidget({
     );
   }
 
-  // Post-calibration Fullscreen Enhanced AR prompt shown AFTER standard calibration locks
+  // Post-calibration Fullscreen AR prompt shown AFTER standard calibration locks
   // on ARCore-capable devices (configurable on/off in Profile ⚙️ Settings).
   if (isWebXrFullscreenUpgrade) {
     return (
@@ -220,21 +226,17 @@ export default function SceneCoverageWidget({
         data-calibration-phase="webxr-fullscreen-upgrade"
         data-needs-restart="false"
         role="dialog"
-        aria-label="Enter Fullscreen Enhanced AR"
+        aria-label="Fullscreen AR"
       >
         <div className="scene-scan-header" data-testid="webxr-precalibration-prompt">
           <div className="scene-scan-title">
             <XeroIcon emoji="✨" size={15} />
-            <span className="calibration-card-heading">Calibrated — Fullscreen AR</span>
-            <span className="scene-scan-tag">READY</span>
+            <span className="calibration-card-heading">Fullscreen AR</span>
           </div>
           <div className="scene-scan-header-actions">{renderTechnicalInfoTip({ preCal: true })}</div>
         </div>
         <div className="webxr-precal-body">
-          <p className="webxr-precal-copy">
-            Your space is lined up! Switch to Fullscreen Enhanced AR for steadier 6-DoF world lock,
-            or stay in standard view.
-          </p>
+          <p className="webxr-precal-copy">Go fullscreen for a steadier view?</p>
           <div className="webxr-precal-actions">
             <button
               type="button"
@@ -243,8 +245,7 @@ export default function SceneCoverageWidget({
               disabled={webxrStarting}
               onClick={() => onStartWebXrPreCal?.()}
             >
-              <XeroIcon emoji="✨" size={14} />{' '}
-              {webxrStarting ? 'Entering Fullscreen AR…' : 'Enter Fullscreen AR'}
+              <XeroIcon emoji="✨" size={14} /> {webxrStarting ? 'Opening…' : 'Go Fullscreen'}
             </button>
             <button
               type="button"
@@ -253,11 +254,8 @@ export default function SceneCoverageWidget({
               disabled={webxrStarting}
               onClick={() => onSkipWebXrPreCal?.()}
             >
-              Stay in Standard View
+              Stay Here
             </button>
-          </div>
-          <div className="calibration-gate-note">
-            Change this anytime in Profile ⚙️ Settings.
           </div>
         </div>
       </div>
@@ -585,7 +583,7 @@ export default function SceneCoverageWidget({
               onClick={() => onStartWebXrPreCal()}
             >
               <XeroIcon emoji="✨" size={11} />{' '}
-              {webxrStarting ? 'Entering Fullscreen AR…' : 'Enter Fullscreen AR (6-DoF)'}
+              {webxrStarting ? 'Opening…' : 'Go Fullscreen AR'}
             </button>
           )}
 
