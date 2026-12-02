@@ -8,6 +8,7 @@ import { HUMAN_MAX_DRAW_SPAN_METERS } from '../../../shared/constants.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import {
   buildPlacementItemFromSculpture,
+  computeAutoResolvePlacement,
   computeItemLocalBox,
   computeMaxFeasibleScale,
   computeMaxScaleForParcel,
@@ -25,6 +26,11 @@ import {
   ERC721_TRANSFER_ABI
 } from '../../../shared/transferMessage.mjs';
 import { api, API_BASE, resolveApiUrl } from '../utils/api.js';
+import {
+  isLandOwnedByUser,
+  isLandPubliclyAddable,
+  resolveLandCoords
+} from '../utils/landMapHelpers.js';
 import { resolveMiniMapLandBoundary } from '../utils/landPreviewHelpers.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
 import {
@@ -237,6 +243,9 @@ export default function SculptureModal({
   const [parcelSculptures, setParcelSculptures] = useState([]);
   // Modify panel starts closed up; opens when user clicks the 3D model, drags a gizmo, or expands it
   const [studioOpen, setStudioOpen] = useState(false);
+  const [metadataOpenTick, setMetadataOpenTick] = useState(0);
+  const [transferOpenTick, setTransferOpenTick] = useState(0);
+  const [pendingAutoResolveMove, setPendingAutoResolveMove] = useState(null);
   const [ownerControlsOpen, setOwnerControlsOpen] = useState(false);
   const [showLandBoundsPreview, setShowLandBoundsPreview] = useState(true);
   const [showGizmoHandles, setShowGizmoHandles] = useState(true);
@@ -294,6 +303,7 @@ export default function SculptureModal({
       setRedoStack([]);
     }
     setMeasuredBaseDims(null);
+    setPendingAutoResolveMove(null);
     setConfirmRemove(false);
     setParcelFrozen(Boolean(nextSc.parcelFrozen));
     setLandCustomName((prev) => nextSc.parcelName || prev || '');
@@ -580,6 +590,67 @@ export default function SculptureModal({
     });
     return Math.min(feasible, maxScaleForLand);
   }, [editOffset, maxScaleForLand, placementItems, placementVolume, sculpture?.id]);
+
+  const candidateOtherLands = useMemo(() => {
+    const curPid = String(scParcelId || '').trim().toUpperCase();
+    if (!Array.isArray(allParcels) || allParcels.length === 0) return [];
+    const curCoords =
+      Number.isFinite(Number(sculpture?.lat)) && Number.isFinite(Number(sculpture?.lng))
+        ? { lat: Number(sculpture.lat), lng: Number(sculpture.lng) }
+        : Number.isFinite(Number(placementVolume?.centerLat)) &&
+          Number.isFinite(Number(placementVolume?.centerLng))
+        ? { lat: Number(placementVolume.centerLat), lng: Number(placementVolume.centerLng) }
+        : null;
+
+    const sculpturesByParcel = new Map();
+    if (Array.isArray(allSculptures)) {
+      for (const sc of allSculptures) {
+        if (!sc?.id || sc.hidden || sc.id === sculpture?.id) continue;
+        const pid = String(sc.parcelId || '').trim().toUpperCase();
+        if (!pid) continue;
+        if (!sculpturesByParcel.has(pid)) sculpturesByParcel.set(pid, []);
+        sculpturesByParcel.get(pid).push(sc);
+      }
+    }
+
+    const candidates = [];
+    for (const p of allParcels) {
+      const pid = String(p?.parcelId || '').trim().toUpperCase();
+      if (!pid || pid === curPid) continue;
+      const status = String(p?.stewardStatus || '').toLowerCase();
+      if (status === 'expired' || status === 'archived') continue;
+      const ownedByUser = isLandOwnedByUser(p, { user });
+      const publiclyOpen = isLandPubliclyAddable(p);
+      if (!ownedByUser && !publiclyOpen) continue;
+
+      const vol = resolveParcelVolumeForPlacement({ parcel: p });
+      const existingRaw = sculpturesByParcel.get(pid) || [];
+      const existingItems = existingRaw.map((sc) => buildPlacementItemFromSculpture(sc, vol));
+      const coords = resolveLandCoords(p);
+      const rawDist =
+        curCoords && coords
+          ? haversineMeters(curCoords.lat, curCoords.lng, coords.lat, coords.lng)
+          : 50000;
+      // Prefer the user's own nearby Lands before open public Lands
+      const weightedDist = ownedByUser ? rawDist : rawDist + 1000000;
+      const landName = resolveLandDisplayName(
+        {
+          customName: p?.customName || '',
+          displayName: p?.displayName || '',
+          placeName: p?.placeName || ''
+        },
+        { defaultName: 'Land' }
+      );
+      candidates.push({
+        parcelId: pid,
+        landName,
+        volume: vol,
+        existingItems,
+        distanceMeters: weightedDist
+      });
+    }
+    return candidates;
+  }, [allParcels, allSculptures, placementVolume?.centerLat, placementVolume?.centerLng, scParcelId, sculpture?.id, sculpture?.lat, sculpture?.lng, user]);
 
   const handleMeasuredBounds = useCallback((dims) => {
     if (!dims) return;
@@ -993,6 +1064,7 @@ export default function SculptureModal({
     setEditDesc(res.restored.description);
     setEditScale(res.restored.scale);
     setEditOffset(res.restored.offset);
+    setPendingAutoResolveMove(null);
     setPropError('');
     setPropNotice(`Undid: ${res.label}`);
     return true;
@@ -1016,6 +1088,7 @@ export default function SculptureModal({
     setEditDesc(res.restored.description);
     setEditScale(res.restored.scale);
     setEditOffset(res.restored.offset);
+    setPendingAutoResolveMove(null);
     setPropError('');
     setPropNotice(`Redid: ${res.label}`);
     return true;
@@ -1133,9 +1206,23 @@ export default function SculptureModal({
 
   async function persistSculptureChanges({
     silentToast = false,
-    keepActiveSelection = false
+    keepActiveSelection = false,
+    identityOnly = false,
+    overrideTransform = null,
+    targetParcelId = ''
   } = {}) {
-    if (livePlacement && !livePlacement.ok) {
+    const effectiveTargetParcelId = String(
+      targetParcelId || pendingAutoResolveMove?.parcelId || ''
+    )
+      .trim()
+      .toUpperCase();
+    const isMovingLand = Boolean(
+      !identityOnly &&
+        effectiveTargetParcelId &&
+        effectiveTargetParcelId !== String(scParcelId || '').trim().toUpperCase()
+    );
+
+    if (!identityOnly && !overrideTransform && !isMovingLand && livePlacement && !livePlacement.ok) {
       setPropError(livePlacement.message || 'Artwork position or scale violates land bounds.');
       return { ok: false, error: livePlacement.message || 'Bounds violation' };
     }
@@ -1143,23 +1230,75 @@ export default function SculptureModal({
     setPropNotice('');
     setPropError('');
     try {
-      const targetDx = livePlacement?.ok ? livePlacement.target.dx : Number(editOffset.dx || 0);
-      const targetDy = livePlacement?.ok ? livePlacement.target.dy : Math.max(0, Number(editOffset.dy || 0));
-      const targetDz = livePlacement?.ok ? livePlacement.target.dz : Number(editOffset.dz || 0);
-      const targetYaw = livePlacement?.ok ? livePlacement.target.yaw : Number(editOffset.yaw || 0);
-      const targetPitch = livePlacement?.ok
-        ? livePlacement.target.pitch
+      if (identityOnly) {
+        const res = await api.updateSculpture(sculpture.id, {
+          title: editTitle,
+          description: editDesc
+        });
+        if (res?.sculpture) {
+          const nextTitle = res.sculpture.title ?? editTitle;
+          const nextDesc = res.sculpture.description ?? editDesc;
+          const merged = { ...sculpture, ...res.sculpture, title: nextTitle, description: nextDesc };
+          if (!keepActiveSelection) {
+            setSculpture(merged);
+            setSavedBaseline((prev) => ({
+              ...prev,
+              title: String(nextTitle ?? ''),
+              description: String(nextDesc ?? '')
+            }));
+            currentEditSnapshotRef.current = {
+              ...currentEditSnapshotRef.current,
+              title: String(nextTitle ?? ''),
+              description: String(nextDesc ?? '')
+            };
+            setEditTitle(nextTitle);
+            setEditDesc(nextDesc);
+          }
+          setParcelSculptures((prev) => {
+            const baseList = Array.isArray(prev) && prev.length > 0 ? prev : mergedParcelSculptures;
+            return baseList.map((item) =>
+              item.id === merged.id ? { ...item, title: nextTitle, description: nextDesc } : item
+            );
+          });
+          onSculptureUpdated?.(merged, { keepActiveSelection });
+          const savedMsg = 'Model name & description saved.';
+          if (!silentToast) {
+            setPropNotice(savedMsg);
+            notifySettingsSaved(savedMsg);
+          }
+          return { ok: true, sculpture: merged };
+        }
+        return { ok: false, error: 'Update failed' };
+      }
+
+      const activeTransform =
+        overrideTransform ||
+        (isMovingLand && pendingAutoResolveMove?.transform) ||
+        (livePlacement?.ok ? livePlacement.target : null);
+      const targetDx = activeTransform ? Number(activeTransform.dx || 0) : Number(editOffset.dx || 0);
+      const targetDy = activeTransform
+        ? Math.max(0, Number(activeTransform.dy || 0))
+        : Math.max(0, Number(editOffset.dy || 0));
+      const targetDz = activeTransform ? Number(activeTransform.dz || 0) : Number(editOffset.dz || 0);
+      const targetYaw = activeTransform
+        ? Number(activeTransform.yaw || 0)
+        : Number(editOffset.yaw || 0);
+      const targetPitch = activeTransform
+        ? tiltToDegrees(activeTransform.pitch || 0)
         : tiltToDegrees(editOffset.pitch || 0);
-      const targetRoll = livePlacement?.ok
-        ? livePlacement.target.roll
+      const targetRoll = activeTransform
+        ? tiltToDegrees(activeTransform.roll || 0)
         : tiltToDegrees(editOffset.roll || 0);
-      const targetScaleVal = livePlacement?.ok ? livePlacement.target.scale : Number(editScale || 1);
+      const targetScaleVal = activeTransform
+        ? Number(activeTransform.scale || 1)
+        : Number(editScale || 1);
 
       const res = await api.updateSculpture(sculpture.id, {
         title: editTitle,
         description: editDesc,
         scale: targetScaleVal,
         baseDimensions: effectiveBaseDims,
+        ...(isMovingLand ? { targetParcelId: effectiveTargetParcelId } : {}),
         anchorOffset: {
           dx: targetDx,
           dy: targetDy,
@@ -1174,6 +1313,7 @@ export default function SculptureModal({
         const merged = { ...sculpture, ...res.sculpture };
         const savedSnap = createSnapshotFromSculpture(merged);
         if (!keepActiveSelection) {
+          setPendingAutoResolveMove(null);
           setSculpture(merged);
           currentEditSnapshotRef.current = savedSnap;
           setSavedBaseline(savedSnap);
@@ -1181,12 +1321,40 @@ export default function SculptureModal({
           setEditDesc(savedSnap.description);
           setEditOffset(savedSnap.offset);
           setEditScale(savedSnap.scale);
+          if (res.movedParcel?.toParcelId) {
+            const destParcelIdUpper = String(res.movedParcel.toParcelId).trim().toUpperCase();
+            const destParcelMatch =
+              (allParcels || []).find(
+                (p) => String(p?.parcelId || '').trim().toUpperCase() === destParcelIdUpper
+              ) || null;
+            setParcelDetail(destParcelMatch);
+            const destLandName =
+              res.movedParcel.toLandName ||
+              destParcelMatch?.customName ||
+              destParcelMatch?.displayName ||
+              '';
+            if (destLandName) {
+              setLandCustomName(destLandName);
+              setSavedLandBaseline((prev) => ({ ...prev, name: destLandName }));
+            }
+          }
         }
 
         // Keep local sibling positions in sync with any gently pushed neighbors
         const pushedList = Array.isArray(res.pushedSiblings) ? res.pushedSiblings : [];
         const pushedMap = new Map(pushedList.map((p) => [p.id, p]));
         setParcelSculptures((prev) => {
+          if (res.movedParcel?.toParcelId) {
+            const destPid = String(res.movedParcel.toParcelId).trim().toUpperCase();
+            const destSibs = (allSculptures || []).filter(
+              (s) =>
+                s?.id &&
+                !s.hidden &&
+                s.id !== merged.id &&
+                String(s.parcelId || '').trim().toUpperCase() === destPid
+            );
+            return [...destSibs, merged];
+          }
           const baseList = Array.isArray(prev) && prev.length > 0 ? prev : mergedParcelSculptures;
           let seenUpdated = false;
           const mapped = baseList.map((item) => {
@@ -1211,20 +1379,27 @@ export default function SculptureModal({
 
         onSculptureUpdated?.(merged, {
           pushedSiblings: pushedList,
+          movedParcel: res.movedParcel || null,
           keepActiveSelection
         });
 
-        const savedMsg =
-          pushedList.length > 0
-            ? `Saved transform & updated artwork! Safely shifted ${pushedList.length} neighboring artwork${
-                pushedList.length === 1 ? '' : 's'
-              } (${pushedList.map((p) => `"${p.title}"`).join(', ')}) inside "${scLandDisplayName}".`
-            : 'Artwork settings, rotation, scale & position saved.';
+        const savedMsg = res.movedParcel?.toParcelId
+          ? `Moved artwork to "${res.movedParcel.toLandName || res.movedParcel.toParcelId}" & saved!`
+          : pushedList.length > 0
+          ? `Saved transform & updated artwork! Safely shifted ${pushedList.length} neighboring artwork${
+              pushedList.length === 1 ? '' : 's'
+            } (${pushedList.map((p) => `"${p.title}"`).join(', ')}) inside "${scLandDisplayName}".`
+          : 'Artwork settings, rotation, scale & position saved.';
         if (!silentToast) {
           setPropNotice(savedMsg);
           notifySettingsSaved(savedMsg);
         }
-        return { ok: true, sculpture: merged, pushedSiblings: pushedList };
+        return {
+          ok: true,
+          sculpture: merged,
+          pushedSiblings: pushedList,
+          movedParcel: res.movedParcel || null
+        };
       }
       return { ok: false, error: 'Update failed' };
     } catch (err) {
@@ -1234,6 +1409,108 @@ export default function SculptureModal({
     } finally {
       setPropBusy('');
     }
+  }
+
+  async function handleAutoResolvePlacement({ andSave = false } = {}) {
+    if (!sculpture?.id || propBusy !== '') return { ok: false };
+    setPropError('');
+    setPropNotice('');
+
+    let maxHumanScale = null;
+    if (sculpture?.modelType !== 'custom-3d' && targetBaseItem) {
+      const unitRot = computeRotatedBoxDimensions({
+        width: Number(targetBaseItem.baseWidth || 0.05),
+        height: Number(targetBaseItem.baseHeight || 0.05),
+        depth: Number(targetBaseItem.baseDepth || 0.05),
+        yaw: Number(editOffset.yaw || 0),
+        pitch: tiltToDegrees(editOffset.pitch || 0),
+        roll: tiltToDegrees(editOffset.roll || 0),
+        scale: 1
+      });
+      const effW = Math.max(0.01, unitRot.effW);
+      const effD = Math.max(0.01, unitRot.effD);
+      maxHumanScale = Math.max(
+        MIN_ARTWORK_SCALE,
+        Math.floor(Math.min(HUMAN_MAX_DRAW_SPAN_METERS / effW, HUMAN_MAX_DRAW_SPAN_METERS / effD) * 1000) / 1000
+      );
+    }
+
+    const resolved = computeAutoResolvePlacement({
+      currentParcel: {
+        parcelId: scParcelId,
+        landName: scLandDisplayName,
+        volume: placementVolume
+      },
+      targetId: sculpture.id,
+      targetTransform: {
+        dx: Number(editOffset.dx || 0),
+        dy: Math.max(0, Number(editOffset.dy || 0)),
+        dz: Number(editOffset.dz || 0),
+        yaw: Number(editOffset.yaw || 0),
+        pitch: tiltToDegrees(editOffset.pitch || 0),
+        roll: tiltToDegrees(editOffset.roll || 0),
+        scale: Number(editScale || 1)
+      },
+      items: placementItems,
+      candidateOtherLands,
+      maxHumanScale
+    });
+
+    if (!resolved.ok) {
+      const errMsg = resolved.message || 'Could not auto-resolve placement.';
+      setPropError(errMsg);
+      return { ok: false, error: errMsg };
+    }
+
+    recordUndoCheckpoint(resolved.movedLand ? `Auto Resolve → ${resolved.targetLandName}` : 'Auto Resolve');
+    const nextOff = {
+      dx: resolved.transform.dx,
+      dy: resolved.transform.dy,
+      dz: resolved.transform.dz,
+      yaw: resolved.transform.yaw,
+      pitch: resolved.transform.pitch,
+      roll: resolved.transform.roll
+    };
+    currentEditSnapshotRef.current = {
+      ...currentEditSnapshotRef.current,
+      scale: resolved.transform.scale,
+      offset: nextOff
+    };
+    setEditOffset(nextOff);
+    setEditScale(resolved.transform.scale);
+    setShowLandBoundsPreview(true);
+
+    if (resolved.movedLand) {
+      if (andSave) {
+        return persistSculptureChanges({
+          silentToast: false,
+          keepActiveSelection: false,
+          overrideTransform: resolved.transform,
+          targetParcelId: resolved.targetParcelId
+        });
+      }
+      setPendingAutoResolveMove({
+        parcelId: resolved.targetParcelId,
+        landName: resolved.targetLandName,
+        transform: resolved.transform,
+        summary: resolved.summary
+      });
+      setPropNotice(
+        `${resolved.summary} Click "Save Artwork Changes" to move & save.`
+      );
+      return { ok: true, resolved };
+    }
+
+    setPendingAutoResolveMove(null);
+    if (andSave) {
+      return persistSculptureChanges({
+        silentToast: false,
+        keepActiveSelection: false,
+        overrideTransform: resolved.transform
+      });
+    }
+    setPropNotice(resolved.summary || 'Auto-resolved placement cleanly inside land bounds.');
+    return { ok: true, resolved };
   }
 
   async function handleSaveSculptureEdit(e) {
@@ -1388,6 +1665,7 @@ export default function SculptureModal({
     try {
       const res = await api.updateLandParcel(sculpture.parcelId, {
         customName: landCustomName,
+        description: landCurationNote,
         curationNote: landCurationNote
       });
       const persistedCustomName = res?.parcel?.customName ?? landCustomName;
@@ -1444,9 +1722,10 @@ export default function SculptureModal({
     if (isPendingPreview || !canModifySculpture) return;
     setStudioOpen(true);
     setShowGizmoHandles(true);
+    setActiveMobileSection('modify');
     setTimeout(() => {
       try {
-        studioPanelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        studioPanelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       } catch {
         // ignore jsdom / layout edge cases
       }
@@ -1472,10 +1751,10 @@ export default function SculptureModal({
     setStudioOpen(true);
     setShowGizmoHandles(true);
     setStudioCameraFocus('model');
+    setActiveMobileSection('modify');
     setTimeout(() => {
       try {
         studioPanelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-        identityModelNameInputRef.current?.focus?.();
       } catch {
         // ignore jsdom / layout edge cases
       }
@@ -1722,7 +2001,6 @@ export default function SculptureModal({
     }
   };
 
-  const siblingCount = Math.max(0, placementItems.length - 1);
   const currentSavedScale = extractSculptureScale(sculpture);
   const isCompactViewport = viewportWidth < 960;
   const isMobileViewer = Boolean(isMobile || viewportWidth < 960 || isMobileDevice());
@@ -1731,6 +2009,7 @@ export default function SculptureModal({
     const val = Number(nextScale);
     if (!Number.isFinite(val)) return;
     recordUndoCheckpoint(label, { coalesceKey });
+    setPendingAutoResolveMove(null);
     setShowLandBoundsPreview(true);
     currentEditSnapshotRef.current = {
       ...currentEditSnapshotRef.current,
@@ -1741,6 +2020,7 @@ export default function SculptureModal({
 
   const updateEditOffset = (patch, { label = 'Move / Rotate', coalesceKey = '' } = {}) => {
     recordUndoCheckpoint(label, { coalesceKey });
+    setPendingAutoResolveMove(null);
     setShowLandBoundsPreview(true);
     const curOff = currentEditSnapshotRef.current.offset;
     const nextOff = {
@@ -1795,6 +2075,7 @@ export default function SculptureModal({
 
   const handleGizmoTransformChange = (patch) => {
     if (!patch || typeof patch !== 'object') return;
+    setPendingAutoResolveMove(null);
     setShowLandBoundsPreview(true);
     if (patch.scale !== undefined && Number.isFinite(Number(patch.scale))) {
       const nextVal = Number(patch.scale);
@@ -1912,6 +2193,10 @@ export default function SculptureModal({
   const dxDisplay = metersToUnitLength(editOffset.dx || 0, unitSystem, { decimals: 2 });
   const dzDisplay = metersToUnitLength(editOffset.dz || 0, unitSystem, { decimals: 2 });
   const dyDisplay = metersToUnitLength(editOffset.dy || 0, unitSystem, { decimals: 2 });
+  const isPositioningErrorText = (msg) =>
+    /intersect|outside|bounds|overlap|too large|exceeds|crowd|cannot fit|no open space|collision|land_full/i.test(
+      String(msg || '')
+    );
   const livePlacementErrorText =
     livePlacement && !livePlacement.ok
       ? livePlacement.reason === 'exceeds_land_bounds'
@@ -1930,6 +2215,16 @@ export default function SculptureModal({
             livePlacement.maxScaleForLand || maxScaleForLand || 1
           ).toFixed(2)}×).`
         : livePlacement.message
+      : '';
+  const hasPositioningError = Boolean(
+    (!pendingAutoResolveMove && livePlacement && !livePlacement.ok) ||
+      (propError && isPositioningErrorText(propError))
+  );
+  const positioningErrorMessage =
+    !pendingAutoResolveMove && livePlacement && !livePlacement.ok
+      ? livePlacementErrorText
+      : propError && isPositioningErrorText(propError)
+      ? propError
       : '';
 
   const showModelView3dMap =
@@ -2063,6 +2358,10 @@ export default function SculptureModal({
     }
     if (normalizedKey === 'modify') {
       setStudioOpen(true);
+    } else if (normalizedKey === 'metadata') {
+      setMetadataOpenTick((t) => t + 1);
+    } else if (normalizedKey === 'transfer') {
+      setTransferOpenTick((t) => t + 1);
     }
     const runScroll = () => {
       const el = getModalSectionElement(normalizedKey);
@@ -2096,7 +2395,10 @@ export default function SculptureModal({
         // ignore in jsdom
       }
     };
-    if (normalizedKey === 'modify' && typeof window !== 'undefined') {
+    if (
+      (normalizedKey === 'modify' || normalizedKey === 'metadata' || normalizedKey === 'transfer') &&
+      typeof window !== 'undefined'
+    ) {
       window.setTimeout(runScroll, 40);
     } else {
       runScroll();
@@ -2188,7 +2490,11 @@ export default function SculptureModal({
       onChangeModelTitle={updateEditTitle}
       onChangeModelDesc={updateEditDesc}
       onSaveModel={() =>
-        persistSculptureChanges({ silentToast: false, keepActiveSelection: false })
+        persistSculptureChanges({
+          identityOnly: true,
+          silentToast: false,
+          keepActiveSelection: false
+        })
       }
       onDiscardModel={handleDiscardModelIdentity}
       modelBusy={propBusy === 'save'}
@@ -2553,6 +2859,20 @@ export default function SculptureModal({
               }
               onCopyArtworkLink={!isPendingPreview && sculpture?.id ? handleCopySculptureShareLink : null}
               linkCopied={shareLinkCopied}
+              canUndoEdit={undoStack.length > 0 && propBusy === '' && !switchingSiblingId}
+              canRedoEdit={redoStack.length > 0 && propBusy === '' && !switchingSiblingId}
+              canSaveArtwork={Boolean(
+                !isPendingPreview &&
+                  canModifySculpture &&
+                  propBusy === '' &&
+                  !switchingSiblingId &&
+                  (pendingAutoResolveMove || !(livePlacement && !livePlacement.ok))
+              )}
+              savingArtwork={propBusy === 'save'}
+              hasUnsavedChanges={hasUnsavedChanges || Boolean(pendingAutoResolveMove)}
+              onUndoEdit={!isPendingPreview && canModifySculpture ? handleUndoEdit : null}
+              onRedoEdit={!isPendingPreview && canModifySculpture ? handleRedoEdit : null}
+              onSaveArtwork={!isPendingPreview && canModifySculpture ? handleSaveSculptureEdit : null}
             />
 
             {/* For large artworks (> 25 ft / 7.62 m), render the clean 3D map directly beneath the model with no map buttons */}
@@ -2747,8 +3067,6 @@ export default function SculptureModal({
           unitSystem={unitSystem}
           googleMapsUrl={googleMapsUrl}
           distanceLabel={distanceLabel}
-          explorerTxUrl={explorerTxUrl}
-          chainLinks={chainLinks}
           showResetOriginButton={Boolean(isMobileViewer || isCompactViewport)}
           onResetOverviewMap={handleResetOverviewMapOrigin}
           onOpenQrShare={!isPendingPreview && sculpture?.id ? () => setShareQrOpen(true) : null}
@@ -2757,6 +3075,118 @@ export default function SculptureModal({
             !isPendingPreview && sculpture?.id ? () => setPublishedArtShowcaseOpen(true) : null
           }
         />
+
+        {/* 1b. Save Artwork Changes Panel (separate panel ABOVE Modify, open by default) */}
+        {canModifySculpture && (
+          <section
+            className="card sculpture-panel sculpture-save-panel"
+            data-testid="sculpture-save-panel"
+            data-save-panel-open="true"
+            aria-label="Save Artwork Changes"
+          >
+            <div className="sculpture-save-panel-row">
+              <div className="sculpture-save-panel-heading">
+                <strong style={{ fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <XeroIcon emoji="💾" size={15} /> Save Artwork Changes
+                </strong>
+                {(hasUnsavedChanges || pendingAutoResolveMove) && (
+                  <span
+                    className="sculpture-unsaved-badge"
+                    data-testid="sculpture-unsaved-badge"
+                    title="Press Save or click an editable scene ghost to save · Press Esc to exit without saving"
+                  >
+                    {pendingAutoResolveMove
+                      ? `Ready to move → ${pendingAutoResolveMove.landName}`
+                      : 'Unsaved'}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="sculpture-save-transform-btn"
+                disabled={
+                  propBusy !== '' ||
+                  Boolean(!pendingAutoResolveMove && livePlacement && !livePlacement.ok)
+                }
+                onClick={handleSaveSculptureEdit}
+              >
+                <XeroIcon emoji="💾" size={14} />{' '}
+                {propBusy === 'save'
+                  ? 'Saving…'
+                  : pendingAutoResolveMove
+                  ? `Move to ${pendingAutoResolveMove.landName} & Save`
+                  : 'Save Artwork Changes'}
+              </button>
+            </div>
+
+            {pendingAutoResolveMove && (
+              <div
+                className="sculpture-placement-status is-pushing"
+                data-testid="sculpture-pending-land-move"
+                role="status"
+              >
+                <span>
+                  🗺️ {pendingAutoResolveMove.summary || `Ready to move to "${pendingAutoResolveMove.landName}".`}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  disabled={propBusy !== ''}
+                  onClick={() => setPendingAutoResolveMove(null)}
+                >
+                  Cancel Move
+                </button>
+              </div>
+            )}
+
+            {/* Positioning errors ONLY — shown exclusively when there is a positioning/bounds/intersection error */}
+            {hasPositioningError && (
+              <div
+                className="sculpture-placement-status is-blocked"
+                data-testid="sculpture-placement-blocked"
+                role="alert"
+              >
+                <span>⛔ {positioningErrorMessage}</span>
+                <div className="sculpture-autoresolve-actions">
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    data-testid="sculpture-auto-resolve-btn"
+                    disabled={propBusy !== ''}
+                    onClick={() => handleAutoResolvePlacement({ andSave: false })}
+                  >
+                    ✨ Auto Resolve
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    data-testid="sculpture-auto-resolve-save-btn"
+                    disabled={propBusy !== ''}
+                    onClick={() => handleAutoResolvePlacement({ andSave: true })}
+                  >
+                    {propBusy === 'save' ? 'Resolving & Saving…' : '💾 Auto Resolve & Save'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {propNotice && (
+              <div
+                className="mono settings-inline-saved"
+                data-testid="sculpture-save-notice"
+                role="status"
+              >
+                ✅ {propNotice}
+              </div>
+            )}
+            {propError && !hasPositioningError && (
+              <div className="mono" role="alert" style={{ fontSize: 12, color: 'var(--danger, #ff5e7e)' }}>
+                {propError}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* 2. Modify Panel (starts collapsed; auto-opens on clicking the 3D model, dragging a gizmo, or expanding manually) */}
         {canModifySculpture ? (
@@ -2779,15 +3209,6 @@ export default function SculptureModal({
                 <span className="badge gold" style={{ fontSize: 10 }}>
                   {isPropertyOwner ? 'Owner' : isLandOwner ? 'Land Owner' : 'Contributor'}
                 </span>
-                {hasUnsavedChanges && (
-                  <span
-                    className="sculpture-unsaved-badge"
-                    data-testid="sculpture-unsaved-badge"
-                    title="Press Save or click an editable scene ghost to save · Press Esc to exit without saving"
-                  >
-                    Unsaved
-                  </span>
-                )}
               </div>
               <div
                 style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}
@@ -3240,64 +3661,8 @@ export default function SculptureModal({
                   </div>
                 </div>
 
-                {/* Live Collision & Bounds Status Pill */}
-                {livePlacement && (
-                  <div
-                    className={`sculpture-placement-status ${
-                      !livePlacement.ok
-                        ? 'is-blocked'
-                        : livePlacement.pushedSiblings?.length > 0
-                        ? 'is-pushing'
-                        : 'is-clear'
-                    }`}
-                    data-testid={
-                      !livePlacement.ok
-                        ? 'sculpture-placement-blocked'
-                        : 'sculpture-placement-status'
-                    }
-                    role={!livePlacement.ok ? 'alert' : 'status'}
-                  >
-                    {!livePlacement.ok ? (
-                      <>
-                        <span>⛔ {livePlacementErrorText}</span>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-primary"
-                          onClick={() => updateEditScale(maxSafeScale, { label: 'Fit Max Safe' })}
-                        >
-                          Fit Max Safe ({maxSafeScale.toFixed(2)}×)
-                        </button>
-                      </>
-                    ) : livePlacement.pushedSiblings?.length > 0 ? (
-                      <span>
-                        ↔️ Gently shifts {livePlacement.pushedSiblings.length} neighboring artwork
-                        {livePlacement.pushedSiblings.length === 1 ? '' : 's'} (
-                        {livePlacement.pushedSiblings.map((p) => p.title).join(', ')}) — zero
-                        overlap, all kept inside &ldquo;{scLandDisplayName}&rdquo;.
-                      </span>
-                    ) : (
-                      <span>
-                        ✅ Fits cleanly inside &ldquo;{scLandDisplayName}&rdquo;
-                        {siblingCount > 0
-                          ? ` — ${siblingCount} other placed item${siblingCount === 1 ? '' : 's'} untouched (ghosts in view)`
-                          : ''}
-                        .
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {/* Primary Studio Actions: Save, Reset, Modify Voxels, Hide, Remove (Name & Desc live in the separate top panel) */}
+                {/* Secondary Modify Actions (Save Artwork Changes lives in its own panel above Modify) */}
                 <div className="sculpture-studio-actions">
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    data-testid="sculpture-save-transform-btn"
-                    disabled={propBusy !== '' || Boolean(livePlacement && !livePlacement.ok)}
-                  >
-                    <XeroIcon emoji="💾" size={14} />{' '}
-                    {propBusy === 'save' ? 'Saving…' : 'Save Artwork Changes'}
-                  </button>
                   <button
                     type="button"
                     className="btn"
@@ -3305,6 +3670,7 @@ export default function SculptureModal({
                     disabled={propBusy !== ''}
                     onClick={() => {
                       recordUndoCheckpoint('Center & 1×');
+                      setPendingAutoResolveMove(null);
                       const resetOff = { dx: 0, dy: 0, dz: 0, yaw: 0, pitch: 0, roll: 0 };
                       currentEditSnapshotRef.current = {
                         ...currentEditSnapshotRef.current,
@@ -3374,21 +3740,6 @@ export default function SculptureModal({
                       </button>
                     ))}
                 </div>
-
-                {propNotice && (
-                  <div
-                    className="mono settings-inline-saved"
-                    data-testid="sculpture-save-notice"
-                    role="status"
-                  >
-                    ✅ {propNotice}
-                  </div>
-                )}
-                {propError && (
-                  <div className="mono" role="alert" style={{ fontSize: 12, color: 'var(--danger, #ff5e7e)' }}>
-                    {propError}
-                  </div>
-                )}
               </form>
             )}
           </section>
@@ -3444,6 +3795,7 @@ export default function SculptureModal({
           }}
           nftNotice={nftNotice}
           nftError={nftError}
+          forceOpenTick={metadataOpenTick}
         />
 
         {/* 5. Transfer (dedicated separate panel below Metadata with validations, confirmation check & Sent status) */}
@@ -3460,6 +3812,7 @@ export default function SculptureModal({
           onExecuteExternalTransfer={handleExternalWalletTransfer}
           transferError={transferError}
           lastSentTransfer={lastSentTransfer}
+          forceOpenTick={transferOpenTick}
         />
 
         {/* 6. Land Owner Controls (collapsible to keep workspace tidy) */}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { buildSafePublicSculptureMetadata } from '../../../../shared/sculpture.mjs';
 import { resolveApiUrl } from '../../utils/api.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
@@ -31,11 +31,16 @@ export default function SculptureMetadataPanel({
   onSyncOwner = null,
   onRolledBack = null,
   nftNotice = '',
-  nftError = ''
+  nftError = '',
+  forceOpenTick = 0
 }) {
-  const [panelOpen, setPanelOpen] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [showAllMetadata, setShowAllMetadata] = useState(false);
   const [metadataCopied, setMetadataCopied] = useState(false);
+
+  useEffect(() => {
+    if (forceOpenTick > 0) setPanelOpen(true);
+  }, [forceOpenTick]);
   const hasIpfsDetails = Boolean(
     sculpture.ipfs?.metadataUri ||
       sculpture.ipfs?.gatewayUrl ||
@@ -47,6 +52,7 @@ export default function SculptureMetadataPanel({
     <section
       className="card sculpture-panel sculpture-metadata-panel"
       data-testid="sculpture-metadata-panel"
+      data-metadata-open={panelOpen ? 'true' : 'false'}
       aria-label="Metadata"
     >
       <div

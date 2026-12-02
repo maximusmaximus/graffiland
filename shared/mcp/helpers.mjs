@@ -532,6 +532,7 @@ export async function upsertAnchorAndRevision(
       sculpture_id, parcel_id, dx, dy, dz, yaw, current_rev, last_erc4906_tx_hash, mesh_stats_json, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(sculpture_id) DO UPDATE SET
+      parcel_id = excluded.parcel_id,
       dx = excluded.dx,
       dy = excluded.dy,
       dz = excluded.dz,

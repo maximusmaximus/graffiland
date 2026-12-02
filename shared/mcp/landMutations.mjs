@@ -65,6 +65,7 @@ import {
   extractSculptureScale,
   findAutoFitPlacementInParcel,
   normalizeBaseDimensions,
+  parcelLocalOffsetToWorldLatLng,
   resolveParcelVolumeForPlacement,
   resolveSculpturePlacement,
   scaleVoxelsUniformly,
@@ -1540,7 +1541,7 @@ export async function listOwnerLandsAndSculptures(db, ownerUser) {
   };
 }
 
-export async function preflightUpdateSculpture(db, { sculptureRow, payload }) {
+export async function preflightUpdateSculpture(db, { sculptureRow, payload, editorUser = null }) {
   const existingAnchor = await db.get(
     'SELECT * FROM sculpture_anchors WHERE sculpture_id = ?',
     [sculptureRow.id]
@@ -1571,16 +1572,75 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload }) {
     [sculptureRow.id]
   );
 
+  // Optional move to another Land (`payload.targetParcelId`) when auto-resolving crowded/intersecting land
+  const currentParcelId = normalizeParcelId(sculptureRow.parcel_id || '');
+  const requestedTargetParcelId = normalizeParcelId(
+    payload?.targetParcelId || payload?.moveToParcelId || ''
+  );
+  const movingToNewParcel = Boolean(
+    requestedTargetParcelId && requestedTargetParcelId !== currentParcelId
+  );
+  const effectiveParcelId = movingToNewParcel ? requestedTargetParcelId : currentParcelId;
+  let effectiveGeohash = sculptureRow.geohash || '';
+  let effectiveLat = Number(sculptureRow.lat);
+  let effectiveLng = Number(sculptureRow.lng);
+  let effectivePlaceName = sculptureRow.place_name || '';
+  let movedToLandName = '';
+
+  if (movingToNewParcel) {
+    const destParcelRow = await db
+      .get('SELECT * FROM land_parcels WHERE parcel_id = ?', [effectiveParcelId])
+      .catch(() => null);
+    if (!destParcelRow) {
+      throw new McpServiceError(`Target Land "${effectiveParcelId}" not found.`, 404);
+    }
+    const destSteward = await db
+      .get('SELECT status FROM land_steward_state WHERE parcel_id = ?', [effectiveParcelId])
+      .catch(() => null);
+    if (destSteward?.status === 'expired' || destSteward?.status === 'archived') {
+      throw new McpServiceError('Target Land is archived and cannot receive artworks.', 409);
+    }
+    const destSettings = await getLandSettingsInternal(db, effectiveParcelId);
+    let editorOwnsDest = false;
+    if (editorUser) {
+      try {
+        await checkParcelOwnership(db, { parcelId: effectiveParcelId, user: editorUser });
+        editorOwnsDest = true;
+      } catch {
+        editorOwnsDest = false;
+      }
+    }
+    if (destSettings.frozen && !editorOwnsDest) {
+      const destLabel = await getLatestParcelDisplayName(db, effectiveParcelId);
+      throw new McpServiceError(
+        `Land "${destLabel}" is frozen by its owner — cannot move artwork there.`,
+        403
+      );
+    }
+    if (destSettings.requireApproval && !editorOwnsDest) {
+      const destLabel = await getLatestParcelDisplayName(db, effectiveParcelId);
+      throw new McpServiceError(
+        `Land "${destLabel}" requires owner approval to place artworks.`,
+        403
+      );
+    }
+    effectiveGeohash = String(destParcelRow.geohash || '').trim().toLowerCase() || effectiveGeohash;
+    effectiveLat = Number(destParcelRow.center_lat);
+    effectiveLng = Number(destParcelRow.center_lng);
+    movedToLandName = await getLatestParcelDisplayName(db, effectiveParcelId);
+    effectivePlaceName = movedToLandName || effectiveParcelId;
+  }
+
   // Load parcel 3D volume so anchorOffset validation and collision-push math respect real land bounds
   let parcelVolume = null;
-  if (sculptureRow.parcel_id) {
+  if (effectiveParcelId) {
     const vr = await db
-      .get('SELECT * FROM land_volumes WHERE parcel_id = ?', [sculptureRow.parcel_id])
+      .get('SELECT * FROM land_volumes WHERE parcel_id = ?', [effectiveParcelId])
       .catch(() => null);
     if (vr) {
       parcelVolume = {
-        parcelId: sculptureRow.parcel_id,
-        geohash: sculptureRow.geohash || '',
+        parcelId: effectiveParcelId,
+        geohash: effectiveGeohash || '',
         centerLat: Number(vr.center_lat),
         centerLng: Number(vr.center_lng),
         widthMeters: Number(vr.width_meters),
@@ -1589,13 +1649,17 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload }) {
         rotationDeg: Number(vr.rotation_deg || 0),
         baseAltitudeM: Number(vr.base_altitude_m || 0)
       };
+      if (movingToNewParcel) {
+        effectiveLat = Number(vr.center_lat);
+        effectiveLng = Number(vr.center_lng);
+      }
     } else {
       parcelVolume = resolveParcelVolumeForPlacement({
         sculpture: {
-          parcelId: sculptureRow.parcel_id,
-          geohash: sculptureRow.geohash,
-          lat: sculptureRow.lat,
-          lng: sculptureRow.lng
+          parcelId: effectiveParcelId,
+          geohash: effectiveGeohash,
+          lat: effectiveLat,
+          lng: effectiveLng
         }
       });
     }
@@ -1729,8 +1793,8 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload }) {
   let pushedSiblings = [];
   let resolvedPlacement = null;
   if (
-    (transformProvided || modelExtract.provided || payload.voxels !== undefined) &&
-    sculptureRow.parcel_id &&
+    (transformProvided || movingToNewParcel || modelExtract.provided || payload.voxels !== undefined) &&
+    effectiveParcelId &&
     parcelVolume
   ) {
     const siblingRows = await db
@@ -1743,7 +1807,7 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload }) {
          LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
          LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
          WHERE s.parcel_id = ? AND s.hidden = 0`,
-        [sculptureRow.parcel_id]
+        [effectiveParcelId]
       )
       .catch(() => []);
 
@@ -1802,8 +1866,8 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload }) {
           {
             id: sculptureRow.id,
             title,
-            lat: sculptureRow.lat,
-            lng: sculptureRow.lng,
+            lat: movingToNewParcel ? parcelVolume.centerLat : sculptureRow.lat,
+            lng: movingToNewParcel ? parcelVolume.centerLng : sculptureRow.lng,
             modelType: activeCustomModel ? 'custom-3d' : 'voxel',
             customModel: activeCustomModel
               ? { format: activeCustomModel.format, scale: targetScale }
@@ -1933,11 +1997,31 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload }) {
     }
   }
 
+  if (movingToNewParcel && parcelVolume) {
+    const movedGeo = parcelLocalOffsetToWorldLatLng(
+      parcelVolume.centerLat,
+      parcelVolume.centerLng,
+      0,
+      0,
+      parcelVolume.rotationDeg || 0
+    );
+    effectiveLat = Number.isFinite(movedGeo?.lat) ? movedGeo.lat : parcelVolume.centerLat;
+    effectiveLng = Number.isFinite(movedGeo?.lng) ? movedGeo.lng : parcelVolume.centerLng;
+  }
+
   return {
     existingAnchor,
     currentRev,
     existingMeshStats,
     parcelVolume,
+    effectiveParcelId,
+    movingToNewParcel,
+    previousParcelId: currentParcelId,
+    movedToLandName,
+    effectiveGeohash,
+    effectiveLat,
+    effectiveLng,
+    effectivePlaceName,
     anchorOffset,
     targetScale,
     rawRequestedScale,
@@ -1968,6 +2052,14 @@ export async function applyUpdateSculpture(
   const {
     currentRev,
     existingMeshStats,
+    effectiveParcelId,
+    movingToNewParcel,
+    previousParcelId,
+    movedToLandName,
+    effectiveGeohash,
+    effectiveLat,
+    effectiveLng,
+    effectivePlaceName,
     anchorOffset,
     targetScale,
     rawRequestedScale,
@@ -1981,7 +2073,7 @@ export async function applyUpdateSculpture(
     shouldClearExistingModel,
     pushedSiblings,
     resolvedPlacement
-  } = await preflightUpdateSculpture(db, { sculptureRow, payload });
+  } = await preflightUpdateSculpture(db, { sculptureRow, payload, editorUser });
 
   if (shouldClearExistingModel) {
     await db.run('DELETE FROM sculpture_models WHERE sculpture_id = ?', [sculptureRow.id]);
@@ -2003,19 +2095,19 @@ export async function applyUpdateSculpture(
       ? { minY: 0, maxY: 1.5 }
       : computeVerticalBounds(cleanVoxels);
     const locationBundle = {
-      lat: sculptureRow.lat,
-      lng: sculptureRow.lng,
+      lat: effectiveLat,
+      lng: effectiveLng,
       altitude: sculptureRow.altitude,
       accuracy: sculptureRow.accuracy,
       heading: sculptureRow.heading,
       timezone: sculptureRow.timezone,
-      geohash: sculptureRow.geohash,
-      parcelId: sculptureRow.parcel_id,
-      parcelBounds: decodeGeohashBounds(sculptureRow.geohash),
+      geohash: effectiveGeohash,
+      parcelId: effectiveParcelId,
+      parcelBounds: decodeGeohashBounds(effectiveGeohash),
       geoInfo: existingPol.location?.geo || {
-        city: sculptureRow.place_name || '',
+        city: effectivePlaceName || '',
         country: sculptureRow.country || '',
-        displayName: sculptureRow.place_name || sculptureRow.parcel_id
+        displayName: effectivePlaceName || effectiveParcelId
       },
       solar: existingPol.solar || { regime: 'daylight', solarAltitudeDeg: null, solarAzimuthDeg: null },
       elevation: {
@@ -2047,7 +2139,7 @@ export async function applyUpdateSculpture(
     if (activeCustomModel) {
       await upsertSculptureModelRow(db, {
         sculptureId: sculptureRow.id,
-        parcelId: sculptureRow.parcel_id,
+        parcelId: effectiveParcelId,
         customModel: activeCustomModel,
         ipfsResult: ipfsRes
       });
@@ -2055,21 +2147,22 @@ export async function applyUpdateSculpture(
   } else if (activeCustomModel && modelExtract.provided) {
     await upsertSculptureModelRow(db, {
       sculptureId: sculptureRow.id,
-      parcelId: sculptureRow.parcel_id,
+      parcelId: effectiveParcelId,
       customModel: activeCustomModel,
       ipfsResult: null
     });
-  } else if (activeCustomModel && rawRequestedScale !== undefined) {
-    // Persist custom-3D scale even when raw model bytes live in IPFS/KV rather than inline_b64
+  } else if (activeCustomModel && (rawRequestedScale !== undefined || movingToNewParcel)) {
+    // Persist custom-3D scale & destination parcel even when raw model bytes live in IPFS/KV
     await db.run(
-      'UPDATE sculpture_models SET scale = ?, updated_at = ? WHERE sculpture_id = ?',
-      [targetScale, new Date().toISOString(), sculptureRow.id]
+      'UPDATE sculpture_models SET parcel_id = ?, scale = ?, updated_at = ? WHERE sculpture_id = ?',
+      [effectiveParcelId, targetScale, new Date().toISOString(), sculptureRow.id]
     );
   }
 
   await db.run(
     `UPDATE sculptures
      SET title = ?, description = ?, voxels_json = ?, voxel_count = ?,
+         parcel_id = ?, geohash = ?, lat = ?, lng = ?, place_name = ?,
          preview_data_url = ?, og_preview_url = '', ipfs_metadata_cid = ?, ipfs_model_cid = ?,
          ipfs_image_cid = ?, ipfs_gateway_url = ?
      WHERE id = ?`,
@@ -2078,6 +2171,11 @@ export async function applyUpdateSculpture(
       description,
       JSON.stringify(cleanVoxels),
       cleanVoxels.length,
+      effectiveParcelId,
+      effectiveGeohash,
+      effectiveLat,
+      effectiveLng,
+      effectivePlaceName,
       nextPreview,
       ipfsMetadataCid,
       ipfsModelCid,
@@ -2086,6 +2184,30 @@ export async function applyUpdateSculpture(
       sculptureRow.id
     ]
   );
+
+  if (movingToNewParcel) {
+    const moveNow = new Date().toISOString();
+    await db
+      .run('UPDATE sculpture_layers SET parcel_id = ? WHERE sculpture_id = ?', [
+        effectiveParcelId,
+        sculptureRow.id
+      ])
+      .catch(() => {});
+    if (previousParcelId) {
+      await db
+        .run(
+          'UPDATE land_parcels SET sculpture_count = MAX(0, sculpture_count - 1), updated_at = ? WHERE parcel_id = ?',
+          [moveNow, previousParcelId]
+        )
+        .catch(() => {});
+    }
+    await db
+      .run(
+        'UPDATE land_parcels SET sculpture_count = sculpture_count + 1, updated_at = ? WHERE parcel_id = ?',
+        [moveNow, effectiveParcelId]
+      )
+      .catch(() => {});
+  }
 
   const revCountRow = await db.get(
     'SELECT MAX(rev_num) AS maxRev FROM sculpture_revisions WHERE sculpture_id = ?',
@@ -2152,7 +2274,7 @@ export async function applyUpdateSculpture(
 
   await upsertAnchorAndRevision(db, {
     sculptureId: sculptureRow.id,
-    parcelId: sculptureRow.parcel_id,
+    parcelId: effectiveParcelId,
     revNum: nextRev,
     anchorOffset: { ...anchorOffset, scale: targetScale },
     erc4906TxHash,
@@ -2168,7 +2290,11 @@ export async function applyUpdateSculpture(
     ipfsImageCid,
     changeSummary:
       String(payload.changeSummary || '').trim() ||
-      (activeCustomModel ? `Updated 3D model (${activeCustomModel.format})` : 'Updated sculpture'),
+      (movingToNewParcel
+        ? `Moved artwork to "${movedToLandName || effectiveParcelId}"`
+        : activeCustomModel
+        ? `Updated 3D model (${activeCustomModel.format})`
+        : 'Updated sculpture'),
     customModelSnapshot: customSnap
   });
 
@@ -2187,7 +2313,7 @@ export async function applyUpdateSculpture(
           updated_at = excluded.updated_at`,
         [
           sib.id,
-          sculptureRow.parcel_id,
+          effectiveParcelId,
           Number(sib.dx || 0),
           Number(sib.dy || 0),
           Number(sib.dz || 0),
@@ -2204,6 +2330,15 @@ export async function applyUpdateSculpture(
     revNum: nextRev,
     erc4906TxHash,
     pushedSiblings,
+    ...(movingToNewParcel
+      ? {
+          movedParcel: {
+            fromParcelId: previousParcelId,
+            toParcelId: effectiveParcelId,
+            toLandName: movedToLandName || effectiveParcelId
+          }
+        }
+      : {}),
     ...(resolvedPlacement ? { placement: resolvedPlacement } : {})
   };
 }

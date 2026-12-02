@@ -3639,7 +3639,7 @@ html.publish-modal-open .webgl-overlay {
 .mini-land-map-wrap {
   margin-bottom: 10px;
   border-radius: 12px;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid rgba(255, 209, 102, 0.38);
   background: #090c14;
 }
@@ -3653,6 +3653,53 @@ html.publish-modal-open .webgl-overlay {
 .mini-land-map {
   width: 100%;
   height: 155px;
+  border-radius: 11px;
+  overflow: hidden;
+}
+
+.mini-land-map-info-corner {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 660;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-land-map-info-corner.has-reset-btn {
+  right: 50px;
+}
+
+.mini-land-map-info-corner .info-tip-btn {
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+  background: rgba(6, 11, 24, 0.88);
+  border: 1px solid rgba(255, 209, 102, 0.55);
+  color: var(--accent-gold);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.mini-land-map-info-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.mini-land-map-info-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: var(--accent-gold);
+}
+
+.mini-land-map-info-gps {
+  font-size: 11px;
+  color: var(--muted, #b4c2d9);
+  word-break: break-word;
 }
 
 .mini-land-map-caption {
@@ -18034,6 +18081,108 @@ html.mobile-portrait-locked .mobile-map-sheet {
   text-align: right;
 }
 
+.sculpture-gizmo-hud-chip.has-edit-actions {
+  bottom: 78px;
+}
+
+.viewer-corner-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.viewer-gizmo-info-tip {
+  display: inline-flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
+.viewer-gizmo-info-tip .info-tip-btn {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+  background: rgba(6, 11, 24, 0.88);
+  border: 1px solid rgba(0, 245, 212, 0.48);
+  color: #eafffc;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.viewer-gizmo-instructions-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.38;
+  white-space: normal;
+}
+
+/* Bottom-Right 2x Undo / Redo / Save Icon Actions in 3D Model Editor */
+.viewer-corner-edit-actions {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 28;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.viewer-edit-action-btn {
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
+  min-height: 56px;
+  padding: 0;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 11, 24, 0.88);
+  border: 1.5px solid rgba(0, 245, 212, 0.42);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(10px);
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
+}
+
+.viewer-edit-action-btn:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.03);
+  border-color: rgba(0, 245, 212, 0.88);
+  background: rgba(12, 24, 46, 0.94);
+}
+
+.viewer-edit-action-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.viewer-edit-action-btn.is-save.is-dirty {
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.28), rgba(56, 189, 248, 0.3));
+  border-color: rgba(0, 245, 212, 0.95);
+  box-shadow: 0 0 0 2px rgba(0, 245, 212, 0.22), 0 8px 22px rgba(0, 245, 212, 0.28);
+}
+
+@media (max-width: 959px) {
+  .viewer-corner-edit-actions {
+    right: 8px;
+    bottom: 8px;
+    gap: 6px;
+  }
+
+  .viewer-edit-action-btn {
+    width: 52px;
+    height: 52px;
+    min-width: 52px;
+    min-height: 52px;
+    border-radius: 13px;
+  }
+
+  .sculpture-gizmo-hud-chip.has-edit-actions {
+    bottom: 70px;
+  }
+}
+
 /* Desktop Wide Split Studio: Expansive 3D Model View on Left + Editing Tooling on Right */
 @media (min-width: 960px) {
   .modal-card.sculpture-modal-card.is-studio-split {
@@ -20810,6 +20959,57 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   background: rgba(0, 245, 212, 0.12);
   border-color: rgba(0, 245, 212, 0.38);
   color: #9debe0;
+}
+
+.sculpture-inline-save-prompt.is-error {
+  background: rgba(255, 94, 126, 0.14);
+  border-color: rgba(255, 94, 126, 0.45);
+  color: #ffb0c0;
+}
+
+.sculpture-save-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sculpture-save-panel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sculpture-save-panel-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sculpture-autoresolve-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.viewport-corner-view-label-group {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 28;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.viewport-corner-view-label-group .viewport-corner-view-label {
+  position: static;
+  top: auto;
+  left: auto;
 }
 
 .sculpture-inline-save-actions {

@@ -32,6 +32,7 @@ import {
   isFaceFacingCamera,
   selectPerpendicularTiltBars
 } from '../utils/gizmoFaceDrag.js';
+import { computeBoxGizmoSizing } from '../utils/gizmoHandleSizing.js';
 import {
   createDepthFadedThreeBoxWireframe,
   updateThreeWireframeDepthFade
@@ -46,6 +47,7 @@ import {
   VOXEL_STEP
 } from './VoxelEngine3D.js';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
+import InfoTip from './InfoTip.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 function clearGroup(group) {
@@ -185,7 +187,15 @@ export default function SculptureViewer3D({
   onEditArtwork = null,
   onRequestDeleteArtwork = null,
   onCopyArtworkLink = null,
-  linkCopied = false
+  linkCopied = false,
+  canUndoEdit = false,
+  canRedoEdit = false,
+  canSaveArtwork = false,
+  savingArtwork = false,
+  hasUnsavedChanges = false,
+  onUndoEdit = null,
+  onRedoEdit = null,
+  onSaveArtwork = null
 }) {
   const hostRef = useRef(null);
   const groupRef = useRef(null);
@@ -1549,11 +1559,12 @@ export default function SculptureViewer3D({
 
       const hw = footW / 2;
       const hd = footD / 2;
-      const maxSpan = Math.max(footW, footH, footD, 0.8);
-      const knobR = Math.max(0.055, Math.min(0.24, maxSpan * 0.055));
-      const barR = Math.max(0.022, Math.min(0.08, knobR * 0.42));
-      const hitPad = Math.max(0.12, knobR * 2.1);
-      gizmoHandleFrontTolRef.current = Math.min(0.28, Math.max(0.08, hitPad * 0.75));
+      const maxSpan = Math.max(footW, footH, footD, 0.25);
+      const gizmoSizing = computeBoxGizmoSizing({ footW, footH, footD });
+      const knobR = gizmoSizing.cornerRadius;
+      const barR = gizmoSizing.barRadius;
+      const hitPad = gizmoSizing.hitRadius;
+      gizmoHandleFrontTolRef.current = Math.min(0.28, Math.max(0.05, hitPad * 0.75));
 
       const frameColor = placementBlocked ? 0xff4d6d : 0x00f5d4;
       const frameLine = createDepthFadedThreeBoxWireframe(footW, footH, footD, frameColor, {
@@ -1565,13 +1576,18 @@ export default function SculptureViewer3D({
       const hitList = [];
       const invisibleHitMat = new THREE.MeshBasicMaterial({ visible: false });
 
-      // (A) 4 Glowing Corner Scale Points (gold spheres on the 4 base corners)
+      // (A) 4 Glowing Corner Scale Points (gold spheres = 15% of rectangle side + crisp scale collar ring)
       const scaleMat = new THREE.MeshStandardMaterial({
         color: placementBlocked ? 0xff4d6d : 0xffd166,
         emissive: placementBlocked ? 0xff4d6d : 0xffb703,
         emissiveIntensity: 0.65,
         roughness: 0.25,
         metalness: 0.2
+      });
+      const scaleRingMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.82
       });
       const cornerCoords = [
         [-hw, hd],
@@ -1581,8 +1597,18 @@ export default function SculptureViewer3D({
       ];
       for (const [cx, cz] of cornerCoords) {
         const dot = new THREE.Mesh(new THREE.SphereGeometry(knobR, 16, 14), scaleMat);
-        dot.position.set(cx, knobR * 0.6, cz);
+        dot.position.set(cx, knobR * 0.65, cz);
+        dot.userData = { gizmoRole: 'scale-ball-visual', radius: knobR };
         gizmoRoot.add(dot);
+
+        // Crisp horizontal scale collar ring around each corner ball so Scale (⤢) is clearly distinct from Move
+        const scaleRing = new THREE.Mesh(
+          new THREE.TorusGeometry(knobR * 1.28, Math.max(0.0025, knobR * 0.14), 8, 20),
+          scaleRingMat
+        );
+        scaleRing.rotation.x = Math.PI / 2;
+        scaleRing.position.copy(dot.position);
+        gizmoRoot.add(scaleRing);
 
         const hit = new THREE.Mesh(new THREE.SphereGeometry(hitPad, 10, 8), invisibleHitMat);
         hit.position.copy(dot.position);
@@ -1613,22 +1639,22 @@ export default function SculptureViewer3D({
       gizmoTiltBarMatsRef.current = { x: tiltMatX, z: tiltMatZ };
 
       const sideEdgeDefs = [
-        { localAxis: 'x', x: 0, z: hd, len: Math.max(0.18, footW * 0.56), rotZ: Math.PI / 2, rotX: 0 },
-        { localAxis: 'x', x: 0, z: -hd, len: Math.max(0.18, footW * 0.56), rotZ: Math.PI / 2, rotX: 0 },
-        { localAxis: 'z', x: hw, z: 0, len: Math.max(0.18, footD * 0.56), rotZ: 0, rotX: Math.PI / 2 },
-        { localAxis: 'z', x: -hw, z: 0, len: Math.max(0.18, footD * 0.56), rotZ: 0, rotX: Math.PI / 2 }
+        { localAxis: 'x', x: 0, z: hd, len: Math.max(0.1, footW * 0.56), rotZ: Math.PI / 2, rotX: 0 },
+        { localAxis: 'x', x: 0, z: -hd, len: Math.max(0.1, footW * 0.56), rotZ: Math.PI / 2, rotX: 0 },
+        { localAxis: 'z', x: hw, z: 0, len: Math.max(0.1, footD * 0.56), rotZ: 0, rotX: Math.PI / 2 },
+        { localAxis: 'z', x: -hw, z: 0, len: Math.max(0.1, footD * 0.56), rotZ: 0, rotX: Math.PI / 2 }
       ];
       for (const edge of sideEdgeDefs) {
         const bar = new THREE.Mesh(
           new THREE.CylinderGeometry(barR, barR, edge.len, 10),
           edge.localAxis === 'z' ? tiltMatZ : tiltMatX
         );
-        bar.position.set(edge.x, knobR * 0.55, edge.z);
+        bar.position.set(edge.x, knobR * 0.6, edge.z);
         bar.rotation.set(edge.rotX, 0, edge.rotZ);
         gizmoRoot.add(bar);
 
         const hitBar = new THREE.Mesh(
-          new THREE.CylinderGeometry(hitPad * 0.72, hitPad * 0.72, edge.len + 0.08, 8),
+          new THREE.CylinderGeometry(hitPad * 0.72, hitPad * 0.72, edge.len + 0.06, 8),
           invisibleHitMat
         );
         hitBar.position.copy(bar.position);
@@ -1649,7 +1675,7 @@ export default function SculptureViewer3D({
         roughness: 0.3,
         metalness: 0.2
       });
-      const vertBarH = Math.max(0.2, footH * 0.68);
+      const vertBarH = Math.max(0.12, footH * 0.68);
       for (const [cx, cz] of cornerCoords) {
         const vBar = new THREE.Mesh(
           new THREE.CylinderGeometry(barR * 0.9, barR * 0.9, vertBarH, 10),
@@ -1659,7 +1685,7 @@ export default function SculptureViewer3D({
         gizmoRoot.add(vBar);
 
         const hitV = new THREE.Mesh(
-          new THREE.CylinderGeometry(hitPad * 0.68, hitPad * 0.68, vertBarH + 0.06, 8),
+          new THREE.CylinderGeometry(hitPad * 0.68, hitPad * 0.68, vertBarH + 0.05, 8),
           invisibleHitMat
         );
         hitV.position.copy(vBar.position);
@@ -1668,7 +1694,7 @@ export default function SculptureViewer3D({
         hitList.push(hitV);
       }
 
-      // (D) 5 Red Face Move Balls (centered directly on top, front, back, right & left faces — NO stem, NO bottom ball)
+      // (D) 5 Red Face Move Balls (diameter = 15% of each face's shorter side + outward directional arrow cue)
       const faceBallMat = new THREE.MeshStandardMaterial({
         color: 0xff3b5c,
         emissive: 0xd91c47,
@@ -1676,22 +1702,44 @@ export default function SculptureViewer3D({
         roughness: 0.22,
         metalness: 0.18
       });
-      const faceBallCenters = {
-        top: [0, footH, 0],
-        front: [0, footH / 2, hd],
-        back: [0, footH / 2, -hd],
-        right: [hw, footH / 2, 0],
-        left: [-hw, footH / 2, 0]
+      const faceCueMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.9
+      });
+      const faceBallSpecs = {
+        top: { center: [0, footH, 0], normal: [0, 1, 0] },
+        front: { center: [0, footH / 2, hd], normal: [0, 0, 1] },
+        back: { center: [0, footH / 2, -hd], normal: [0, 0, -1] },
+        right: { center: [hw, footH / 2, 0], normal: [1, 0, 0] },
+        left: { center: [-hw, footH / 2, 0], normal: [-1, 0, 0] }
       };
+      const upVec = new THREE.Vector3(0, 1, 0);
       for (const face of GIZMO_FACE_BALL_FACES) {
-        const center = faceBallCenters[face.id];
-        if (!center) continue;
-        const faceBall = new THREE.Mesh(new THREE.SphereGeometry(knobR * 1.05, 16, 14), faceBallMat);
-        faceBall.position.set(center[0], center[1], center[2]);
-        faceBall.userData = { gizmoRole: 'face-ball-visual', gizmoFaceId: face.id };
+        const spec = faceBallSpecs[face.id];
+        if (!spec) continue;
+        const faceR = gizmoSizing.faceBallRadii[face.id] ?? knobR;
+        const faceBall = new THREE.Mesh(new THREE.SphereGeometry(faceR, 16, 14), faceBallMat);
+        faceBall.position.set(spec.center[0], spec.center[1], spec.center[2]);
+        faceBall.userData = { gizmoRole: 'face-ball-visual', gizmoFaceId: face.id, radius: faceR };
         gizmoRoot.add(faceBall);
 
-        const hitBall = new THREE.Mesh(new THREE.SphereGeometry(hitPad * 1.05, 10, 8), invisibleHitMat);
+        // Outward directional arrow cone tip on the face ball so users immediately recognize it moves along that face
+        const normalVec = new THREE.Vector3(spec.normal[0], spec.normal[1], spec.normal[2]).normalize();
+        const arrowCone = new THREE.Mesh(
+          new THREE.ConeGeometry(faceR * 0.58, faceR * 0.95, 10),
+          faceCueMat
+        );
+        arrowCone.quaternion.setFromUnitVectors(upVec, normalVec);
+        arrowCone.position
+          .copy(faceBall.position)
+          .addScaledVector(normalVec, faceR * 1.28);
+        gizmoRoot.add(arrowCone);
+
+        const hitBall = new THREE.Mesh(
+          new THREE.SphereGeometry(Math.max(hitPad, faceR * 2.2), 10, 8),
+          invisibleHitMat
+        );
         hitBall.position.copy(faceBall.position);
         hitBall.userData = {
           gizmoRole: 'face',
@@ -2571,16 +2619,42 @@ export default function SculptureViewer3D({
         </>
       )}
 
-      {/* Mobile clean top-left label ("Model") & top-right Reset Origin View emoji button */}
-      {minimalMobileHud && viewLabel && (
-        <span
-          className="viewport-corner-view-label"
-          data-testid="viewer-view-label"
-          aria-label={`${viewLabel} view`}
+      {/* Mobile clean top-left label ("Model") + editing instructions (i) & top-right Reset Origin View emoji button */}
+      {minimalMobileHud && (viewLabel || showEditGizmo) && (
+        <div
+          className="viewport-corner-view-label-group"
+          data-testid="mobile-viewer-top-left-group"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
         >
-          <XeroIcon emoji="🧊" size={12} />
-          <span>{viewLabel}</span>
-        </span>
+          {viewLabel && (
+            <span
+              className="viewport-corner-view-label"
+              data-testid="viewer-view-label"
+              aria-label={`${viewLabel} view`}
+            >
+              <XeroIcon emoji="🧊" size={12} />
+              <span>{viewLabel}</span>
+            </span>
+          )}
+          {showEditGizmo && (
+            <span className="viewer-gizmo-info-tip" data-testid="sculpture-gizmo-info-tip">
+              <InfoTip
+                title="3D Editing Controls"
+                mode="popover"
+                align="left"
+              >
+                <div className="viewer-gizmo-instructions-body" data-testid="sculpture-gizmo-instructions">
+                  <div>🔴 <strong>Face Balls (arrow):</strong> Drag face to move</div>
+                  <div>🟡 <strong>Corner Balls (ring):</strong> Drag corner to scale</div>
+                  <div>🔵 <strong>Vertical Corner Bars:</strong> Drag to rotate (Yaw)</div>
+                  <div>🟢 <strong>Horizontal Edge Bars:</strong> Drag to tilt up/down</div>
+                </div>
+              </InfoTip>
+            </span>
+          )}
+        </div>
       )}
       {minimalMobileHud && typeof onMobileResetOrigin === 'function' && (
         <button
@@ -2601,17 +2675,45 @@ export default function SculptureViewer3D({
         </button>
       )}
 
-      {/* Top-Left Corner: Live vertical height, scale/dimensions & fit telemetry (hidden on mobile for clean 3D view) */}
+      {/* Top-Left Corner: Model label, editing controls "(i)", vertical height & telemetry (hidden on mobile) */}
       {!minimalMobileHud && (viewLabel || showEditGizmo || isTilted || cornerTopLeftExtra) && (
         <div className="viewer-corner-stack is-top-left" data-testid="sculpture-viewer-corner-tl">
-          {viewLabel && (
-            <span
-              className="viewer-corner-pill is-view-label"
-              data-testid="viewer-view-label"
-              aria-label={`${viewLabel} view`}
+          {(viewLabel || showEditGizmo) && (
+            <div
+              className="viewer-corner-label-row"
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
             >
-              <XeroIcon emoji="🧊" size={11} /> {viewLabel}
-            </span>
+              {viewLabel && (
+                <span
+                  className="viewer-corner-pill is-view-label"
+                  data-testid="viewer-view-label"
+                  aria-label={`${viewLabel} view`}
+                >
+                  <XeroIcon emoji="🧊" size={11} /> {viewLabel}
+                </span>
+              )}
+              {showEditGizmo && (
+                <span className="viewer-gizmo-info-tip" data-testid="sculpture-gizmo-info-tip">
+                  <InfoTip
+                    title="3D Editing Controls"
+                    mode="popover"
+                    align="left"
+                  >
+                    <div
+                      className="viewer-gizmo-instructions-body"
+                      data-testid="sculpture-gizmo-instructions"
+                    >
+                      <div>🔴 <strong>Face Balls (arrow):</strong> Move along face</div>
+                      <div>🟡 <strong>Corner Balls (ring):</strong> Scale artwork</div>
+                      <div>🔵 <strong>Vertical Corner Bars:</strong> Rotate (Yaw)</div>
+                      <div>🟢 <strong>Horizontal Edge Bars:</strong> Tilt Up/Down</div>
+                    </div>
+                  </InfoTip>
+                </span>
+              )}
+            </div>
           )}
           {(showEditGizmo || isTilted) && (
             <div
@@ -2724,21 +2826,88 @@ export default function SculptureViewer3D({
         </div>
       )}
 
-      {/* Bottom-Right Corner: Live 3D gizmo status / ghost hover prompt / drag legend (hidden on mobile) */}
-      {!minimalMobileHud && (showEditGizmo || hoveredSibling) && (
+      {/* Bottom-Right Corner: Active transient drag/ghost readout + 2x Undo, Redo & Save icon controls */}
+      {!minimalMobileHud && (gizmoStatusText || hoveredSibling) && (
         <div
-          className={`sculpture-gizmo-hud-chip ${
-            gizmoStatusText || hoveredSibling ? 'is-dragging' : ''
-          } ${showBottomLeftControls || showGhostSiblingsBar ? 'is-corner-br' : ''}`.trim()}
+          className={`sculpture-gizmo-hud-chip is-dragging ${
+            showBottomLeftControls || showGhostSiblingsBar ? 'is-corner-br' : ''
+          } ${onSaveArtwork || onUndoEdit || onRedoEdit ? 'has-edit-actions' : ''}`.trim()}
           data-testid="sculpture-gizmo-hud"
         >
           {gizmoStatusText
             ? gizmoStatusText
-            : hoveredSibling
-            ? hoveredSibling.canEdit && onSelectSibling
-              ? `👻 Click to save & edit "${hoveredSibling.title}"`
-              : `👻 "${hoveredSibling.title}" (view-only ghost)`
-            : '🔴 Face Balls: Move · ▬ Front/Back Bars: Tilt Up/Down · ● Corners: Scale · ┃ Corner Bars: Rotate'}
+            : hoveredSibling.canEdit && onSelectSibling
+            ? `👻 Click to save & edit "${hoveredSibling.title}"`
+            : `👻 "${hoveredSibling.title}" (view-only ghost)`}
+        </div>
+      )}
+
+      {(onUndoEdit || onRedoEdit || onSaveArtwork) && (
+        <div
+          className="viewer-corner-edit-actions"
+          data-testid="sculpture-viewer-edit-actions"
+          role="toolbar"
+          aria-label="Model editing actions"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {typeof onUndoEdit === 'function' && (
+            <button
+              type="button"
+              className="btn viewer-edit-action-btn"
+              data-testid="viewer-undo-btn"
+              disabled={!canUndoEdit || savingArtwork}
+              aria-label="Undo edit"
+              title="Undo (Ctrl+Z)"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUndoEdit();
+              }}
+            >
+              <XeroIcon emoji="↩️" size={28} />
+            </button>
+          )}
+          {typeof onRedoEdit === 'function' && (
+            <button
+              type="button"
+              className="btn viewer-edit-action-btn"
+              data-testid="viewer-redo-btn"
+              disabled={!canRedoEdit || savingArtwork}
+              aria-label="Redo edit"
+              title="Redo (Ctrl+Shift+Z)"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRedoEdit();
+              }}
+            >
+              <XeroIcon emoji="↪️" size={28} />
+            </button>
+          )}
+          {typeof onSaveArtwork === 'function' && (
+            <button
+              type="button"
+              className={`btn viewer-edit-action-btn is-save ${
+                hasUnsavedChanges ? 'btn-primary is-dirty' : ''
+              }`.trim()}
+              data-testid="viewer-save-btn"
+              disabled={!canSaveArtwork || savingArtwork}
+              aria-label="Save artwork changes"
+              title={
+                savingArtwork
+                  ? 'Saving…'
+                  : hasUnsavedChanges
+                  ? 'Save Artwork Changes'
+                  : 'Save Artwork Changes'
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                onSaveArtwork();
+              }}
+            >
+              <XeroIcon emoji="💾" size={28} />
+            </button>
+          )}
         </div>
       )}
     </div>
