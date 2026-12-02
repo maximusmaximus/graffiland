@@ -34,7 +34,10 @@ import {
   createWalkingApproachTracker,
   stepWalkingApproachTracker
 } from '../../utils/arWalkingApproach.js';
-import { projectArLandCenterLabels } from '../../utils/arFloatingLandLabels.js';
+import {
+  computeFloatingLabelSafeTopPx,
+  projectArLandCenterLabels
+} from '../../utils/arFloatingLandLabels.js';
 import {
   computeSidePeekTransformAroundPivot,
   stepSidePeekSnapBack
@@ -577,6 +580,8 @@ function ARViewportCanvasInner({
     let lastScanPosePush = 0;
     let lastOrbExtractPush = 0;
     let lastGuidancePush = 0;
+    let lastSafeTopMeasure = 0;
+    let cachedSafeTopPx = 148;
     let lastGuidanceKey = '';
     let lastFovCheck = 0;
     let lastPixelRatio = renderer.getPixelRatio();
@@ -1598,13 +1603,44 @@ function ARViewportCanvasInner({
         };
       }
 
-      // Live 60fps 3D-to-2D center-tracking for floating AR land name + permitted chat pills (zero React re-renders!)
+      // Live 60fps 3D-to-2D center-tracking for floating AR land name pills (zero React re-renders!)
       const labelReg = floatingLabelRegistryRef?.current;
       if (labelReg && (labelReg.pills?.size > 0 || labelReg.leaders?.size > 0)) {
         const vw =
           host.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0);
         const vh =
           host.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 0);
+        if (now - lastSafeTopMeasure > 140) {
+          lastSafeTopMeasure = now;
+          try {
+            const hudRoot = host.parentElement || document;
+            const hostTop = host.getBoundingClientRect().top || 0;
+            let hudBottomPx = 0;
+            const topSelectors = [
+              '[data-testid="ar-nearby-land-pill"]',
+              '.mobile-hud-stack',
+              '.mobile-top-hud-left',
+              '.mobile-top-hud-right'
+            ];
+            for (const sel of topSelectors) {
+              const el = hudRoot.querySelector(sel);
+              if (!el) continue;
+              const rect = el.getBoundingClientRect();
+              if (rect && rect.height > 0) {
+                const relBottom = rect.bottom - hostTop;
+                if (relBottom > hudBottomPx) hudBottomPx = relBottom;
+              }
+            }
+            cachedSafeTopPx = computeFloatingLabelSafeTopPx({
+              hudBottomPx,
+              pillHalfHeightPx: 19,
+              gapPx: 12,
+              fallbackPx: 148
+            });
+          } catch {
+            cachedSafeTopPx = 148;
+          }
+        }
         const projected =
           !isPublishIsolatedFrame &&
           !cameraHiddenRef.current &&
@@ -1619,7 +1655,7 @@ function ARViewportCanvasInner({
                 viewportWidth: vw,
                 viewportHeight: vh,
                 selectedLandId,
-                safeTopPx: 152,
+                safeTopPx: cachedSafeTopPx,
                 allowDockedInside:
                   allowDockedInsideLabelRef?.current !== undefined
                     ? Boolean(allowDockedInsideLabelRef.current)

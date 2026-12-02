@@ -308,19 +308,19 @@ body.webxr-ar-active::backdrop,
 
 .mobile-hud-stack {
   position: absolute;
-  top: calc(max(12px, env(safe-area-inset-top)) + 84px);
+  top: calc(max(12px, env(safe-area-inset-top)) + 48px);
   left: max(12px, env(safe-area-inset-left));
   right: max(12px, env(safe-area-inset-right));
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 7px;
   z-index: 28;
   pointer-events: none;
 }
 
 .mobile-hud-stack.has-pol {
-  top: calc(max(12px, env(safe-area-inset-top)) + 88px);
+  top: calc(max(12px, env(safe-area-inset-top)) + 84px);
 }
 
 .mobile-hud-stack.is-land-inspect {

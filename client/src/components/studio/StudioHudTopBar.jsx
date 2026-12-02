@@ -368,8 +368,8 @@ export default function StudioHudTopBar({
       >
         {!isInteractingWithLand &&
           nearbyCameraLand &&
-          (mode === 'draw' || (mode === 'preview' && !nearbyCameraLand.isInside)) &&
-          (onInspectArLand || (mode === 'draw' && nearbyCameraLand.isInside)) && (() => {
+          (mode === 'draw' || mode === 'preview') &&
+          (onInspectArLand || nearbyCameraLand.isInside) && (() => {
             const isAddingArt = mode === 'draw' && Boolean(nearbyCameraLand.isInside);
             const isFrozenAdding = isAddingArt && Boolean(nearbyCameraLand.isFrozen);
             const pillClass = `ar-nearby-land-pill hud-interactive ${

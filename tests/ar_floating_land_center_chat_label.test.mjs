@@ -8,6 +8,7 @@ import { JSDOM } from 'jsdom';
 import * as THREE from 'three';
 
 import {
+  computeFloatingLabelSafeTopPx,
   evaluateArFloatingLandChatAccess,
   projectArLandCenterLabels
 } from '../client/src/utils/arFloatingLandLabels.js';
@@ -301,7 +302,7 @@ describe('AR Floating Land Center Labels & Permitted Chat Button (Near + Inside 
     cleanup();
   });
 
-  test('4. StudioHudTopBar hides top labels & top chat button when on land, renders round top-right strobing Chat button on bottom popup, and MobileIsometricMap keeps map chat icon', async () => {
+  test('4. StudioHudTopBar keeps current Land at the top (no top Chat), floating labels stay strictly underneath it, and bottom popup has round top-right strobing Chat FAB', async () => {
     const { default: StudioHudTopBar } = await loadJsxModule(
       'client/src/components/studio/StudioHudTopBar.jsx'
     );
@@ -319,8 +320,8 @@ describe('AR Floating Land Center Labels & Permitted Chat Button (Near + Inside 
       sculptures: [{ id: 's1', title: 'Palm', parcelId: 'GLAND-TP' }]
     };
 
-    // 4a) On the land in Review/preview mode: NO top land label, NO top chat button;
-    // bottom popup shows cleanly with round top-right overhanging strobing Chat FAB.
+    // 4a) On the land in Review/preview mode: current Land pill sits cleanly AT THE TOP (no top chat button),
+    // and bottom popup shows cleanly with round top-right overhanging strobing Chat FAB.
     const hudChats = [];
     const inspected = [];
     const hudPreviewOnLand = RTL.render(
@@ -333,16 +334,15 @@ describe('AR Floating Land Center Labels & Permitted Chat Button (Near + Inside 
         voxels: [],
         originStatus: { originBlocked: false, reason: '' },
         nearbyCameraLand: insideLand,
-        nearbyCameraLandCount: 1,
+        nearbyCameraLandCount: 3,
         onInspectArLand: (land) => inspected.push(land.parcelId),
         onOpenLandChat: (land) => hudChats.push(land.parcelId)
       })
     );
-    assert.equal(
-      hudPreviewOnLand.queryByTestId('ar-nearby-land-pill'),
-      null,
-      'Top land banner must be hidden when standing on the land in preview mode'
-    );
+    const topLandPill = hudPreviewOnLand.getByTestId('ar-nearby-land-pill');
+    assert.ok(topLandPill, 'Current Land pill must appear at the top when standing on a Land');
+    assert.ok(topLandPill.textContent.includes('On Land:'));
+    assert.ok(topLandPill.textContent.includes('Twin Palms'));
     assert.equal(
       hudPreviewOnLand.queryByTestId('ar-nearby-land-chat-btn'),
       null,
@@ -361,6 +361,49 @@ describe('AR Floating Land Center Labels & Permitted Chat Button (Near + Inside 
     RTL.fireEvent.click(hudPreviewOnLand.getByTestId('ar-select-land-details-btn'));
     assert.deepEqual(inspected, ['GLAND-TP']);
     cleanup();
+
+    // 4a-ii) Dynamic safeTopPx ensures floating nearby labels ALWAYS fit strictly underneath the top Land bar
+    // and cascade downward (nearest above farthest) with zero overlap into the top bar!
+    const safeTop = computeFloatingLabelSafeTopPx({ hudBottomPx: 120, pillHalfHeightPx: 19, gapPx: 12 });
+    assert.equal(safeTop, 151);
+    const cam = new THREE.PerspectiveCamera(60, 390 / 844, 0.1, 300);
+    cam.position.set(0, 1.6, 0);
+    cam.lookAt(0, 1.6, -20);
+    cam.updateMatrixWorld();
+    const stackedProjection = projectArLandCenterLabels({
+      prismNodes: [
+        {
+          userData: {
+            parcelId: 'GLAND-NEAR',
+            displayName: 'Prometheus',
+            insideParcel: false,
+            distanceMeters: 18,
+            landCenterLocal: new THREE.Vector3(0, 8, -18),
+            topCenterLocal: new THREE.Vector3(0, 14, -18)
+          }
+        },
+        {
+          userData: {
+            parcelId: 'GLAND-FAR',
+            displayName: 'Distant Plaza',
+            insideParcel: false,
+            distanceMeters: 42,
+            landCenterLocal: new THREE.Vector3(0, 14, -42),
+            topCenterLocal: new THREE.Vector3(0, 22, -42)
+          }
+        }
+      ],
+      camera: cam,
+      viewportWidth: 390,
+      viewportHeight: 844,
+      safeTopPx: safeTop
+    });
+    assert.equal(stackedProjection.length, 2);
+    const nearProj = stackedProjection.find((p) => p.parcelId === 'GLAND-NEAR');
+    const farProj = stackedProjection.find((p) => p.parcelId === 'GLAND-FAR');
+    assert.ok(nearProj.pillY >= safeTop, `Nearest floating pill (${nearProj.pillY}) must sit strictly under top Land bar (${safeTop})`);
+    assert.ok(nearProj.pillY - 19 >= 132, 'Top edge of floating pill must stay strictly below top Land bar bottom (120px + 12px gap)');
+    assert.ok(farProj.pillY >= nearProj.pillY + 40, `Farther pill (${farProj.pillY}) must stack cleanly below nearer pill (${nearProj.pillY})`);
 
     // 4b) Near a land (not inside) in preview mode: top pill has NO Chat button
     const hudNear = RTL.render(

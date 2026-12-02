@@ -3549,8 +3549,7 @@ export default function MobileStudio({
             const topLandPillVisible =
               !isInteractingWithLand &&
               Boolean(topNearbyLand) &&
-              (brush.mode === 'draw' ||
-                (brush.mode === 'preview' && !topNearbyLand.isInside));
+              (brush.mode === 'draw' || brush.mode === 'preview');
             const suppressedParcelIds =
               topLandPillVisible && topNearbyLand?.parcelId
                 ? [topNearbyLand.parcelId]
@@ -3559,7 +3558,7 @@ export default function MobileStudio({
               <ARFloatingLandLabels
                 lands={ar.visibleCameraLands}
                 selectedLandId={ar.activeArLand?.parcelId || ''}
-                hideInsideLands={brush.mode === 'preview' || Boolean(activeInsideLand)}
+                hideInsideLands={true}
                 suppressedParcelIds={suppressedParcelIds}
                 labelRegistryRef={floatingLabelRegistryRef}
                 onInspectLand={(land) => handleInspectArLand(land, { expandDetails: true })}
