@@ -429,6 +429,23 @@ export function createSculptureThreeLayer({
   let pendingInput = { sculptures: [], parcels: [], selectedSculptureId: '' };
   let selectedId = '';
   let globalOpacity = 1;
+  let distanceFadeActive = false;
+  /** @type {Map<string, number>} */
+  let distanceFadeByParcel = new Map();
+  /** @type {Map<string, number>} */
+  let distanceFadeBySculpture = new Map();
+
+  function resolveEntryDistanceAlpha(entry) {
+    if (!distanceFadeActive || !entry) return 1;
+    if (entry.id === selectedId || entry.isPendingPreview) return 1;
+    if (distanceFadeBySculpture.has(entry.id)) {
+      return Math.max(0, Math.min(1, Number(distanceFadeBySculpture.get(entry.id)) || 0));
+    }
+    if (entry.parcelId && distanceFadeByParcel.has(entry.parcelId)) {
+      return Math.max(0, Math.min(1, Number(distanceFadeByParcel.get(entry.parcelId)) || 0));
+    }
+    return 1;
+  }
 
   function applyGlobalOpacityToRoot(rootObj, alpha) {
     if (!rootObj) return;
@@ -619,8 +636,12 @@ export function createSculptureThreeLayer({
     container.add(selectionRing);
 
     container.visible = false;
-    if (globalOpacity < 0.999) {
-      applyGlobalOpacityToRoot(container, globalOpacity);
+    const initDistAlpha = resolveEntryDistanceAlpha(entry);
+    entry.distanceAlpha = initDistAlpha;
+    const initEffOpacity = globalOpacity * initDistAlpha;
+    entry.appliedOpacity = initEffOpacity;
+    if (initEffOpacity < 0.999 && initDistAlpha > 0.02) {
+      applyGlobalOpacityToRoot(container, initEffOpacity);
     }
     scene.add(container);
 
@@ -735,11 +756,15 @@ export function createSculptureThreeLayer({
 
       const entry = {
         id: scId,
+        parcelId: String(sc?.parcelId || '').toUpperCase(),
+        isPendingPreview: Boolean(sc?.isPendingPreview),
         sig,
         kind: isCustom3d ? 'custom-3d' : 'voxel',
         container: null,
         selectionRing: null,
         transform: null,
+        distanceAlpha: 1,
+        appliedOpacity: 1,
         loaded: false,
         cancelled: false
       };
@@ -806,11 +831,52 @@ export function createSculptureThreeLayer({
       globalOpacity = next;
       for (const entry of entries.values()) {
         if (entry?.container) {
-          applyGlobalOpacityToRoot(entry.container, globalOpacity);
+          const distAlpha = resolveEntryDistanceAlpha(entry);
+          entry.distanceAlpha = distAlpha;
+          const eff = globalOpacity * distAlpha;
+          entry.appliedOpacity = eff;
+          if (distAlpha > 0.02) {
+            applyGlobalOpacityToRoot(entry.container, eff);
+          }
         }
       }
       if (mapInstance && typeof mapInstance.triggerRepaint === 'function') {
         mapInstance.triggerRepaint();
+      }
+    },
+
+    setDistanceFadeMaps({ byParcel = null, bySculpture = null, active = false } = {}) {
+      distanceFadeActive = Boolean(active);
+      distanceFadeByParcel = byParcel instanceof Map ? byParcel : new Map();
+      distanceFadeBySculpture = bySculpture instanceof Map ? bySculpture : new Map();
+      let changed = false;
+      for (const entry of entries.values()) {
+        if (!entry?.loaded || !entry?.container) continue;
+        const prevDist = entry.distanceAlpha ?? 1;
+        const nextDist = resolveEntryDistanceAlpha(entry);
+        entry.distanceAlpha = nextDist;
+        const prevHidden = prevDist <= 0.02;
+        const nextHidden = nextDist <= 0.02;
+        if (prevHidden !== nextHidden) {
+          changed = true;
+        }
+        if (!nextHidden) {
+          const eff = globalOpacity * nextDist;
+          if (Math.abs((entry.appliedOpacity ?? 1) - eff) >= 0.03) {
+            applyGlobalOpacityToRoot(entry.container, eff);
+            entry.appliedOpacity = eff;
+            changed = true;
+          }
+        }
+      }
+      if (changed && mapInstance && typeof mapInstance.triggerRepaint === 'function') {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            if (!disposed) mapInstance?.triggerRepaint?.();
+          });
+        } else {
+          mapInstance.triggerRepaint();
+        }
       }
     },
 
@@ -891,6 +957,7 @@ export function createSculptureThreeLayer({
 
       for (const entry of entries.values()) {
         if (!entry.loaded || !entry.container || !entry.transform) continue;
+        if (distanceFadeActive && (entry.distanceAlpha ?? 1) <= 0.02) continue;
         const t = entry.transform;
         const groundAlt = resolveTerrainGroundMeters(mapInstance, t.lng, t.lat);
         const merc = maplibregl.MercatorCoordinate.fromLngLat(

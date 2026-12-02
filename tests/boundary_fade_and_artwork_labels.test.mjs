@@ -13,7 +13,9 @@ import {
   computeThreeCornersDepthAlphas,
   computeThreePrismViewportNearFade,
   createDepthFadedThreeBoxWireframe,
+  DEFAULT_3D_DISTANCE_FADE,
   drawDepthFadedPrismEdges,
+  resolveMapFadeFocusOrigin,
   updateThreeWireframeDepthFade
 } from '../client/src/utils/prismDepthFade.js';
 
@@ -489,9 +491,14 @@ describe('Depth-Faded 3D Boundaries (>=25% Far-Side Fade Across MapLibre, Viewer
     assert.match(css, /\.plot-iso-land-label-btn\s*\{[\s\S]*?flex:\s*1 1 auto;[\s\S]*?overflow:\s*hidden;/);
   });
 
-  test('compute3DLandDistanceFade linearly fades distant 3D lands and fades their labels tighter so only close lands stay in focus', () => {
+  test('compute3DLandDistanceFade fades land shapes and labels fast together past the first block (~85m) from the person', () => {
     // 1) Flat 2D mode (pitch < 2) applies zero 3D perspective fade
-    const flat2d = compute3DLandDistanceFade({ avgDepth: 250, focusDepth: 100, pitchDeg: 0 });
+    const flat2d = compute3DLandDistanceFade({
+      avgDepth: 250,
+      focusDepth: 100,
+      distanceMeters: 260,
+      pitchDeg: 0
+    });
     assert.equal(flat2d.landAlpha, 1);
     assert.equal(flat2d.labelAlpha, 1);
     assert.equal(flat2d.isFocused, true);
@@ -500,6 +507,7 @@ describe('Depth-Faded 3D Boundaries (>=25% Far-Side Fade Across MapLibre, Viewer
     const selectedFar = compute3DLandDistanceFade({
       avgDepth: 250,
       focusDepth: 100,
+      distanceMeters: 320,
       pitchDeg: 60,
       isSelected: true
     });
@@ -507,52 +515,132 @@ describe('Depth-Faded 3D Boundaries (>=25% Far-Side Fade Across MapLibre, Viewer
     assert.equal(selectedFar.labelAlpha, 1);
     assert.equal(selectedFar.isFocused, true);
 
-    // 3) Close foreground land in 3D stays 100% sharp & in focus
-    const closeLand = compute3DLandDistanceFade({ avgDepth: 95, focusDepth: 100, pitchDeg: 60 });
-    assert.equal(closeLand.landAlpha, 1);
-    assert.equal(closeLand.labelAlpha, 1);
-    assert.equal(closeLand.labelBlurPx, 0);
-    assert.equal(closeLand.isFocused, true);
+    // 3) First block from the person (0..85m) stays 100% clearly lit up for BOTH land shape & label
+    const firstBlockNear = compute3DLandDistanceFade({
+      avgDepth: 105,
+      focusDepth: 100,
+      distanceMeters: 45,
+      pitchDeg: 60
+    });
+    const firstBlockEdge = compute3DLandDistanceFade({
+      avgDepth: 112,
+      focusDepth: 100,
+      distanceMeters: DEFAULT_3D_DISTANCE_FADE.blockFullMeters,
+      pitchDeg: 60
+    });
+    assert.equal(firstBlockNear.landAlpha, 1);
+    assert.equal(firstBlockNear.labelAlpha, 1);
+    assert.equal(firstBlockNear.labelBlurPx, 0);
+    assert.equal(firstBlockNear.isFocused, true);
+    assert.equal(firstBlockEdge.landAlpha, 1);
+    assert.equal(firstBlockEdge.labelAlpha, 1);
 
-    // 4) Strict linearity check for landAlpha across [1.04, 2.25] (quarter, half, three-quarter points)
-    const r25 = 1.04 + (2.25 - 1.04) * 0.25;
-    const r50 = 1.04 + (2.25 - 1.04) * 0.5;
-    const r75 = 1.04 + (2.25 - 1.04) * 0.75;
-    const f25 = compute3DLandDistanceFade({ avgDepth: r25 * 100, focusDepth: 100, pitchDeg: 60 });
-    const f50 = compute3DLandDistanceFade({ avgDepth: r50 * 100, focusDepth: 100, pitchDeg: 60 });
-    const f75 = compute3DLandDistanceFade({ avgDepth: r75 * 100, focusDepth: 100, pitchDeg: 60 });
-    assert.ok(Math.abs(f25.landAlpha - 0.75) < 0.002, `Expected 0.75 at 25% distance, got ${f25.landAlpha}`);
-    assert.ok(Math.abs(f50.landAlpha - 0.5) < 0.002, `Expected 0.50 at 50% distance, got ${f50.landAlpha}`);
-    assert.ok(Math.abs(f75.landAlpha - 0.25) < 0.002, `Expected 0.25 at 75% distance, got ${f75.landAlpha}`);
+    // 4) Right past the first block (120m = ~1.3 blocks), BOTH land shape & label fade out FAST and together
+    const blockMid = compute3DLandDistanceFade({
+      avgDepth: 140,
+      focusDepth: 100,
+      distanceMeters: 120,
+      pitchDeg: 60
+    });
+    assert.ok(
+      blockMid.landAlpha < 0.35 && blockMid.landAlpha > 0.15,
+      `Expected fast drop-off on land shape at 120m (<0.35), got ${blockMid.landAlpha}`
+    );
+    assert.ok(
+      blockMid.labelAlpha < 0.35 && blockMid.labelAlpha > 0.1,
+      `Expected fast drop-off on label at 120m (<0.35), got ${blockMid.labelAlpha}`
+    );
+    assert.ok(
+      Math.abs(blockMid.landAlpha - blockMid.labelAlpha) <= 0.1,
+      `Land shapes must fade together with labels (diff <= 0.10), got land=${blockMid.landAlpha} label=${blockMid.labelAlpha}`
+    );
+    assert.ok(blockMid.labelBlurPx > 0);
+    assert.equal(blockMid.isFocused, false);
 
-    // 5) Labels fade linearly over a tighter focus band so mid/far labels fade out while close labels stay sharp
-    const lblMid = compute3DLandDistanceFade({
-      avgDepth: (1.02 + (1.56 - 1.02) * 0.5) * 100,
+    // 5) 2+ blocks away (>=155m): BOTH land shapes AND labels are completely faded to 0 (zero clutter)
+    const twoBlocksAway = compute3DLandDistanceFade({
+      avgDepth: 180,
+      focusDepth: 100,
+      distanceMeters: 160,
+      pitchDeg: 60
+    });
+    assert.equal(twoBlocksAway.landAlpha, 0);
+    assert.equal(twoBlocksAway.labelAlpha, 0);
+
+    // 6) Perspective depth fallback (when distanceMeters is omitted) ALSO fades shapes & labels fast together
+    const depthMidRatio =
+      (DEFAULT_3D_DISTANCE_FADE.landNearRatio + DEFAULT_3D_DISTANCE_FADE.landFarRatio) * 0.5;
+    const depthMid = compute3DLandDistanceFade({
+      avgDepth: depthMidRatio * 100,
       focusDepth: 100,
       pitchDeg: 60
     });
-    assert.ok(Math.abs(lblMid.labelAlpha - 0.5) < 0.002, `Expected labelAlpha 0.50 at label midpoint, got ${lblMid.labelAlpha}`);
-    assert.ok(lblMid.labelBlurPx > 0, 'Mid-distance out-of-focus label should soften');
-    assert.equal(lblMid.isFocused, false);
-    assert.ok(lblMid.landAlpha > lblMid.labelAlpha, 'Land geometry should still be gently visible after its distant label fades');
-
-    // 6) Far horizon land and label fade completely to 0
-    const horizon = compute3DLandDistanceFade({ avgDepth: 260, focusDepth: 100, pitchDeg: 60 });
+    assert.ok(depthMid.landAlpha < 0.35, `Expected steep fast depth fade (<0.35 at midpoint), got ${depthMid.landAlpha}`);
+    assert.ok(Math.abs(depthMid.landAlpha - depthMid.labelAlpha) <= 0.12);
+    const horizon = compute3DLandDistanceFade({ avgDepth: 160, focusDepth: 100, pitchDeg: 60 });
     assert.equal(horizon.landAlpha, 0);
     assert.equal(horizon.labelAlpha, 0);
 
-    // 7) Verify MapView3D & MobileIsometricMap wire linear 3D distance fade + GPU floor feature-state
+    // 7) resolveMapFadeFocusOrigin anchors on the person (userLocation) when visible/nearby,
+    //    shifts to foreground block when panned far across town, or to a distant selected Land
+    const userAt5th = { lat: 39.7275, lng: -121.8415 };
+    const fgNear5th = { lat: 39.7281, lng: -121.8412 };
+    const originUserOnScreen = resolveMapFadeFocusOrigin({
+      userLocation: userAt5th,
+      userScreenPt: { x: 420, y: 610, visible: true },
+      mapCenter: { lat: 39.7295, lng: -121.8408 },
+      foregroundGroundPoint: fgNear5th,
+      viewportWidth: 1024,
+      viewportHeight: 768
+    });
+    assert.equal(originUserOnScreen.source, 'user');
+    assert.equal(originUserOnScreen.lat, userAt5th.lat);
+
+    const originPannedFar = resolveMapFadeFocusOrigin({
+      userLocation: userAt5th,
+      userScreenPt: { x: 420, y: 1800, visible: false },
+      mapCenter: { lat: 39.742, lng: -121.835 },
+      foregroundGroundPoint: { lat: 39.74, lng: -121.835 },
+      viewportWidth: 1024,
+      viewportHeight: 768
+    });
+    assert.equal(originPannedFar.source, 'foreground');
+    assert.equal(originPannedFar.lat, 39.74);
+
+    const originSelectedFar = resolveMapFadeFocusOrigin({
+      userLocation: userAt5th,
+      userScreenPt: { x: 420, y: 610, visible: true },
+      selectedParcelCoords: { lat: 39.731, lng: -121.839 },
+      selectedParcelScreenPt: { x: 500, y: 380, visible: true },
+      mapCenter: { lat: 39.731, lng: -121.839 },
+      foregroundGroundPoint: fgNear5th,
+      viewportWidth: 1024,
+      viewportHeight: 768
+    });
+    assert.equal(originSelectedFar.source, 'selected');
+
+    // 8) Verify MapView3D, MobileIsometricMap & map3dSculptureLayer wire 1-block origin fade, GPU floor fade & 3D model fade
     const map3dSrc = fs.readFileSync(path.join(process.cwd(), 'client/src/components/MapView3D.jsx'), 'utf8');
     const mobIsoSrc = fs.readFileSync(
       path.join(process.cwd(), 'client/src/components/studio/MobileIsometricMap.jsx'),
       'utf8'
     );
+    const scLayerSrc = fs.readFileSync(
+      path.join(process.cwd(), 'client/src/utils/map3dSculptureLayer.js'),
+      'utf8'
+    );
     assert.match(map3dSrc, /compute3DLandDistanceFade/);
+    assert.match(map3dSrc, /resolveMapFadeFocusOrigin/);
+    assert.match(map3dSrc, /distanceMeters/);
+    assert.match(map3dSrc, /setDistanceFadeMaps/);
     assert.match(map3dSrc, /promoteId:\s*'parcelId'/);
     assert.match(map3dSrc, /\['feature-state',\s*'fadeAlpha'\]/);
     assert.match(map3dSrc, /setFeatureState\(\{\s*source:\s*'owned-lands'/);
     assert.match(mobIsoSrc, /compute3DLandDistanceFade/);
+    assert.match(mobIsoSrc, /resolveMapFadeFocusOrigin/);
+    assert.match(mobIsoSrc, /setDistanceFadeMaps/);
     assert.match(mobIsoSrc, /promoteId:\s*'parcelId'/);
     assert.match(mobIsoSrc, /\['feature-state',\s*'fadeAlpha'\]/);
+    assert.match(scLayerSrc, /setDistanceFadeMaps/);
   });
 });

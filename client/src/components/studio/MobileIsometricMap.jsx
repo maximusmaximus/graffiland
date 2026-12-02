@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { haversineMeters } from '../../../../shared/chatPolicy.mjs';
 import {
   buildParcelShareUrl,
   resolveLandDisplayName
@@ -60,7 +61,8 @@ import {
 import {
   compute3DLandDistanceFade,
   DEFAULT_3D_DISTANCE_FADE,
-  drawDepthFadedPrismEdges
+  drawDepthFadedPrismEdges,
+  resolveMapFadeFocusOrigin
 } from '../../utils/prismDepthFade.js';
 import { resolveZoomForSearchCategory } from '../../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../../utils/sculpture3dGeoJson.js';
@@ -1009,12 +1011,58 @@ export default function MobileIsometricMap({
     // in Full View free-navigation mode, draw neighboring lands too so users can explore freely.
     const mapPitch = Number(map.getPitch?.() || 0);
     const mapCenter = typeof map.getCenter === 'function' ? map.getCenter() : null;
+    const mapCenterCoords =
+      mapCenter && Number.isFinite(Number(mapCenter.lat)) && Number.isFinite(Number(mapCenter.lng))
+        ? { lat: Number(mapCenter.lat), lng: Number(mapCenter.lng) }
+        : null;
+    let foregroundGroundPoint = null;
+    if (mapPitch >= 2 && typeof map.unproject === 'function' && w > 0 && h > 0) {
+      try {
+        const fg = map.unproject([w * 0.5, h * 0.72]);
+        if (fg && Number.isFinite(Number(fg.lat)) && Number.isFinite(Number(fg.lng))) {
+          foregroundGroundPoint = { lat: Number(fg.lat), lng: Number(fg.lng) };
+        }
+      } catch {
+        foregroundGroundPoint = null;
+      }
+    }
+    const uLoc = userLocationRef.current;
+    const userCoords =
+      uLoc && Number.isFinite(Number(uLoc.lat)) && Number.isFinite(Number(uLoc.lng))
+        ? { lat: Number(uLoc.lat), lng: Number(uLoc.lng) }
+        : null;
+    const userScreenPt =
+      mapPitch >= 2 && userCoords
+        ? projectLngLatAltToScreen(map, maplibregl, userCoords.lng, userCoords.lat, 0)
+        : null;
+    const primaryCoords =
+      primary?.volume &&
+      Number.isFinite(Number(primary.volume.centerLat)) &&
+      Number.isFinite(Number(primary.volume.centerLng))
+        ? { lat: Number(primary.volume.centerLat), lng: Number(primary.volume.centerLng) }
+        : null;
+    const primaryScreenPt =
+      mapPitch >= 2 && primaryCoords
+        ? projectLngLatAltToScreen(map, maplibregl, primaryCoords.lng, primaryCoords.lat, 0)
+        : null;
+    const fadeFocusOrigin =
+      mapPitch >= 2
+        ? resolveMapFadeFocusOrigin({
+            userLocation: userCoords,
+            userScreenPt,
+            selectedParcelCoords: primaryCoords,
+            selectedParcelScreenPt: primaryScreenPt,
+            mapCenter: mapCenterCoords,
+            foregroundGroundPoint,
+            viewportWidth: w,
+            viewportHeight: h
+          })
+        : null;
     const focusCenterPt =
-      mapPitch >= 2 &&
-      mapCenter &&
-      Number.isFinite(Number(mapCenter.lng)) &&
-      Number.isFinite(Number(mapCenter.lat))
-        ? projectLngLatAltToScreen(map, maplibregl, Number(mapCenter.lng), Number(mapCenter.lat), 0)
+      mapPitch >= 2 && fadeFocusOrigin
+        ? projectLngLatAltToScreen(map, maplibregl, fadeFocusOrigin.lng, fadeFocusOrigin.lat, 0)
+        : mapPitch >= 2 && mapCenterCoords
+        ? projectLngLatAltToScreen(map, maplibregl, mapCenterCoords.lng, mapCenterCoords.lat, 0)
         : null;
     const focusDepth =
       focusCenterPt && focusCenterPt.visible && Number(focusCenterPt.depth) > 0
@@ -1026,6 +1074,7 @@ export default function MobileIsometricMap({
       Boolean(map.getSource?.('mobile-iso-lands'));
 
     const pendingLabels = [];
+    const parcelFadeMap = new Map();
     let primaryGeom = null;
     let primaryOuterColor = '#ff1f8f';
     let primaryInnerColor = '#ffd6ec';
@@ -1034,8 +1083,50 @@ export default function MobileIsometricMap({
       const projectedOthers = [];
       for (const other of otherEntriesRef.current || []) {
         if (!other?.volume) continue;
+        const otherPid = other.parcel?.parcelId || other.volume?.parcelId || '';
+        const otherPidUpper = String(otherPid || '').toUpperCase();
+        let distanceMeters = null;
+        if (
+          fadeFocusOrigin &&
+          Number.isFinite(Number(other.volume.centerLat)) &&
+          Number.isFinite(Number(other.volume.centerLng))
+        ) {
+          const rawDist = haversineMeters(
+            fadeFocusOrigin.lat,
+            fadeFocusOrigin.lng,
+            Number(other.volume.centerLat),
+            Number(other.volume.centerLng)
+          );
+          const halfFootprint =
+            Math.min(Number(other.volume.widthMeters || 0), Number(other.volume.depthMeters || 0)) * 0.5;
+          distanceMeters = Math.max(0, rawDist - (Number.isFinite(halfFootprint) ? halfFootprint : 0));
+        }
         const otherGeom = computePrismScreenGeometry(map, maplibregl, other.volume);
-        if (!otherGeom) continue;
+        if (!otherGeom) {
+          if (mapPitch >= 2 && otherPid) {
+            const culledFade = compute3DLandDistanceFade({
+              avgDepth: 0,
+              focusDepth,
+              pitchDeg: mapPitch,
+              distanceMeters,
+              isSelected: false
+            });
+            const culledAlpha = distanceMeters !== null ? culledFade.landAlpha : 0;
+            if (otherPidUpper) parcelFadeMap.set(otherPidUpper, culledAlpha);
+            if (canSetFeatureState) {
+              const prevFade = parcelFloorFadeRef.current.get(otherPid);
+              if (prevFade === undefined || Math.abs(prevFade - culledAlpha) >= 0.015) {
+                parcelFloorFadeRef.current.set(otherPid, culledAlpha);
+                try {
+                  map.setFeatureState({ source: 'mobile-iso-lands', id: otherPid }, { fadeAlpha: culledAlpha });
+                } catch {
+                  // ignore while style reloads
+                }
+              }
+            }
+          }
+          continue;
+        }
         const otherTheme = resolveLandColorTheme(other.parcel);
         const otherOuter = otherTheme.outerColor;
         const otherInner = otherTheme.innerColor;
@@ -1044,19 +1135,20 @@ export default function MobileIsometricMap({
           avgDepth: otherGeom.avgDepth,
           focusDepth,
           pitchDeg: mapPitch,
+          distanceMeters,
           screenCenterX: sb ? (sb.minX + sb.maxX) * 0.5 : otherGeom.topCenter?.x,
           screenCenterY: sb ? (sb.minY + sb.maxY) * 0.5 : otherGeom.topCenter?.y,
           viewportWidth: w,
           viewportHeight: h,
           isSelected: false
         });
-        projectedOthers.push({ other, otherGeom, otherOuter, otherInner, distFade });
+        projectedOthers.push({ other, otherPid, otherPidUpper, otherGeom, otherOuter, otherInner, distFade });
       }
       // Draw farther lands first so closer boundaries stay crisp in front
       projectedOthers.sort((a, b) => (b.otherGeom.avgDepth || 0) - (a.otherGeom.avgDepth || 0));
-      for (const { other, otherGeom, otherOuter, otherInner, distFade } of projectedOthers) {
+      for (const { other, otherPid, otherPidUpper, otherGeom, otherOuter, otherInner, distFade } of projectedOthers) {
         const landAlpha = distFade?.landAlpha ?? 1;
-        const otherPid = other.parcel?.parcelId || other.volume?.parcelId || '';
+        if (otherPidUpper) parcelFadeMap.set(otherPidUpper, landAlpha);
         if (canSetFeatureState && otherPid) {
           const prevFade = parcelFloorFadeRef.current.get(otherPid);
           if (prevFade === undefined || Math.abs(prevFade - landAlpha) >= 0.015) {
@@ -1104,6 +1196,7 @@ export default function MobileIsometricMap({
 
     if (primary?.volume) {
       const primaryPid = primary.parcel?.parcelId || primary.volume?.parcelId || '';
+      if (primaryPid) parcelFadeMap.set(String(primaryPid).toUpperCase(), 1);
       if (canSetFeatureState && primaryPid && parcelFloorFadeRef.current.get(primaryPid) !== 1) {
         parcelFloorFadeRef.current.set(primaryPid, 1);
         try {
@@ -1141,6 +1234,11 @@ export default function MobileIsometricMap({
         primaryInnerColor = innerColor;
       }
     }
+
+    threeLayerRef.current?.setDistanceFadeMaps?.({
+      byParcel: parcelFadeMap,
+      active: Boolean(isFullExpandedRef.current && mapPitch >= 2)
+    });
 
     // Measure HUD controls inside the mobile map viewport so floating labels & neighbor arrows never collide
     const measuredHudRects = [];
