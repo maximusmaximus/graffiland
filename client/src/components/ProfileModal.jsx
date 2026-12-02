@@ -1758,7 +1758,7 @@ export default function ProfileModal({
             {activeTab === 'lands' && (
               <div className="profile-section-list" data-testid="profile-lands-list">
                 {lands.length === 0 ? (
-                  <div className="profile-empty-box">No Lands claimed by this account yet.</div>
+                  <div className="profile-empty-box">No Lands created by this account yet.</div>
                 ) : (
                   lands.map((land) => {
                     const landUrl = resolveLandUrl(land);

@@ -105,20 +105,44 @@ export function buildSculptureOgShareUrl({ sculptureId = '', apiBase = API_BASE 
   return `${base}/share/sculpture/${encodeURIComponent(cleanId)}`;
 }
 
+const GENERIC_SHARE_LAND_NAME_RE =
+  /^(?:land|virtual land|spray\.?land|this(?: 3d)? land|unnamed land|unclaimed land|claimed land)$/i;
+
+function resolveCleanShareLandName(rawName = '') {
+  const candidate = resolveLandDisplayName({ customName: rawName }, { fallback: '' }).trim();
+  if (!candidate || GENERIC_SHARE_LAND_NAME_RE.test(candidate)) return '';
+  return candidate;
+}
+
 export function buildShareToXUrl({
   title = '3D Sculpture',
   landName = '',
   parcelName = '',
   sculptureId = '',
+  isOwnLand = false,
   apiBase = API_BASE
 } = {}) {
   const shareUrl =
     buildSculptureOgShareUrl({ sculptureId, apiBase }) || buildSculptureShareUrl(sculptureId);
-  const resolvedLand = resolveLandDisplayName(
-    { customName: landName || parcelName || '' },
-    { defaultName: 'SPRAY.LAND' }
-  );
-  const text = `Check out "${title}" anchored on "${resolvedLand}" in 3D AR on Spray Land!`;
+  const cleanTitle = String(title || '3D Sculpture').trim() || '3D Sculpture';
+  const rawLand = resolveCleanShareLandName(landName || parcelName || '');
+  const hasExplicitParcelName = Boolean(resolveCleanShareLandName(parcelName || ''));
+  const autoTitleDerived =
+    Boolean(rawLand) &&
+    !hasExplicitParcelName &&
+    rawLand.toLowerCase() === `${cleanTitle} land`.toLowerCase();
+  const namedLand = autoTitleDerived ? '' : rawLand;
+
+  let text;
+  if (isOwnLand) {
+    text = namedLand
+      ? `Check out "${cleanTitle}" on my land "${namedLand}" in 3D AR on Spray Land!`
+      : `Check out "${cleanTitle}" on my land in 3D AR on Spray Land!`;
+  } else {
+    text = namedLand
+      ? `Check out "${cleanTitle}" on "${namedLand}" in 3D AR on Spray Land!`
+      : `Check out "${cleanTitle}" in 3D AR on Spray Land!`;
+  }
   return `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(shareUrl)}`;
 }
 
@@ -139,7 +163,8 @@ export function buildLandOgShareUrl({
       ? window.location.origin
       : 'https://spray.land';
   const base = String(apiBase || fallbackOrigin).replace(/\/+$/, '');
-  const slug = slugifyLandTitle(customName || landName || '');
+  const cleanName = resolveCleanShareLandName(customName || landName || '');
+  const slug = slugifyLandTitle(cleanName);
   return `${base}/share/land/${encodeURIComponent(cleanPid)}${
     slug ? `?slug=${encodeURIComponent(slug)}` : ''
   }`;
@@ -153,18 +178,22 @@ export function buildLandShareToXUrl({
   parcelId = '',
   landName = '',
   customName = '',
+  isOwnLand = false,
   apiBase = API_BASE
 } = {}) {
-  const resolvedLand = resolveLandDisplayName(
-    { customName: customName || landName || '' },
-    { defaultName: 'this 3D Land' }
-  );
+  const namedLand = resolveCleanShareLandName(customName || landName || '');
   const shareUrl = buildLandOgShareUrl({
     parcelId,
-    customName: customName || landName || '',
-    landName: resolvedLand,
+    customName: namedLand,
+    landName: namedLand,
     apiBase
   });
-  const text = `Check out "${resolvedLand}" on Spray Land! View it in 3D, add your own art, or have your AI agent add 3D models to it:`;
+  const text = isOwnLand
+    ? namedLand
+      ? `Check out my land "${namedLand}" on Spray Land! View it in 3D, add your own art, or have your AI agent add 3D models to it:`
+      : 'Check out my land on Spray Land! View it in 3D, add your own art, or have your AI agent add 3D models to it:'
+    : namedLand
+      ? `Check out "${namedLand}" on Spray Land! View it in 3D, add your own art, or have your AI agent add 3D models to it:`
+      : 'Check out this 3D Land on Spray Land! View it in 3D, add your own art, or have your AI agent add 3D models to it:';
   return `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(shareUrl)}`;
 }

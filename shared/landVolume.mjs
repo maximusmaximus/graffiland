@@ -1217,6 +1217,8 @@ export async function resolveMobilePublishParcel(
               lv.width_meters, lv.depth_meters, lv.height_meters,
               lv.rotation_deg, lv.corners_json,
               COALESCE(st.status, 'awakened') AS steward_status,
+              COALESCE(st.steward_sub, '') AS steward_sub,
+              COALESCE(st.steward_address, '') AS steward_address,
               pc.custom_name AS custom_name,
               (SELECT s.title FROM sculptures s
                WHERE s.parcel_id = lp.parcel_id AND s.hidden = 0
@@ -1258,7 +1260,7 @@ export async function resolveMobilePublishParcel(
         customName: row.custom_name || '',
         firstSculptureTitle: row.first_sculpture_title || ''
       },
-      { defaultName: 'Land' }
+      { fallback: '' }
     );
     const isRequested = Boolean(cleanRequestedId && row.parcel_id === cleanRequestedId);
     const overlapsFitted = Boolean(fittedVolume && vol && footprintsOverlap(fittedVolume, vol, 0.15));
@@ -1331,7 +1333,7 @@ export async function resolveMobilePublishParcel(
       blockedOverlap: true,
       reason: 'footprint_overlap',
       conflictingParcelId: top.parcelId,
-      conflictingLandName: top.displayName
+      conflictingLandName: top.displayName || 'an existing Land'
     };
   }
 
@@ -1853,6 +1855,7 @@ export function validateLandTitle(rawTitle = '') {
 }
 
 const INTERNAL_PARCEL_CODE_RE = /^GLAND-[0-9A-Z]{6,10}$/i;
+const PLACEHOLDER_LAND_NAME_RE = /^(?:unnamed|unclaimed|claimed)\s+land$/i;
 
 /**
  * Returns true if `value` is an internal geohash parcel ID (e.g. `GLAND-9R16561P`).
@@ -1862,13 +1865,21 @@ export function isInternalParcelCode(value = '') {
 }
 
 /**
+ * Returns true if `value` is a stale placeholder label such as "Unnamed Land",
+ * "Unclaimed Land", or "Claimed Land" that should never be displayed or shared as a Land name.
+ */
+export function isPlaceholderLandName(value = '') {
+  return PLACEHOLDER_LAND_NAME_RE.test(String(value || '').trim());
+}
+
+/**
  * Resolves the latest human-friendly name for a Land set by its owner.
- * NEVER returns internal `GLAND-...` codes as a user-facing land name.
+ * NEVER returns internal `GLAND-*` codes or placeholder names ("Unnamed/Unclaimed/Claimed Land").
  *
  * Priority:
- *  1) Owner's latest customName / parcelName / custom_name (ignoring internal GLAND-* codes)
- *  2) Clean fallback derived from the land's placeName or first sculpture title (for legacy unnamed parcels)
- *  3) 'Unnamed Land'
+ *  1) Owner's latest customName / parcelName / custom_name (ignoring internal GLAND-* codes & placeholders)
+ *  2) Clean fallback derived from the land's first sculpture title or placeName (for legacy unnamed parcels)
+ *  3) Caller's `fallback` / `defaultName`, or `'Land'`
  */
 export function resolveLandDisplayName(parcelOrInput = null, fallbackOpts = {}) {
   const candidates = [];
@@ -1889,7 +1900,7 @@ export function resolveLandDisplayName(parcelOrInput = null, fallbackOpts = {}) 
 
   for (const raw of candidates) {
     const clean = String(raw || '').trim();
-    if (clean && !isInternalParcelCode(clean)) {
+    if (clean && !isInternalParcelCode(clean) && !isPlaceholderLandName(clean)) {
       return clean;
     }
   }
@@ -1906,7 +1917,11 @@ export function resolveLandDisplayName(parcelOrInput = null, fallbackOpts = {}) 
       sculptures[0]?.title ||
       ''
   ).trim();
-  if (firstSculptureTitle && !isInternalParcelCode(firstSculptureTitle)) {
+  if (
+    firstSculptureTitle &&
+    !isInternalParcelCode(firstSculptureTitle) &&
+    !isPlaceholderLandName(firstSculptureTitle)
+  ) {
     const shortTitle =
       firstSculptureTitle.length > 34
         ? `${firstSculptureTitle.slice(0, 33).trimEnd()}…`
@@ -1921,14 +1936,24 @@ export function resolveLandDisplayName(parcelOrInput = null, fallbackOpts = {}) 
       sculptures[0]?.placeName ||
       ''
   ).trim();
-  if (rawPlace && !isInternalParcelCode(rawPlace)) {
+  if (rawPlace && !isInternalParcelCode(rawPlace) && !isPlaceholderLandName(rawPlace)) {
     const firstPart = rawPlace.split(',')[0].trim();
-    if (firstPart && !isInternalParcelCode(firstPart)) {
+    if (firstPart && !isInternalParcelCode(firstPart) && !isPlaceholderLandName(firstPart)) {
       const shortPlace =
         firstPart.length > 34 ? `${firstPart.slice(0, 33).trimEnd()}…` : firstPart;
       return `${shortPlace} Land`;
     }
   }
 
-  return String(fallbackOpts?.fallback || 'Unnamed Land');
+  const hasExplicitFallback =
+    fallbackOpts &&
+    (Object.prototype.hasOwnProperty.call(fallbackOpts, 'fallback') ||
+      Object.prototype.hasOwnProperty.call(fallbackOpts, 'defaultName'));
+  if (hasExplicitFallback) {
+    const chosen =
+      fallbackOpts.fallback !== undefined ? fallbackOpts.fallback : fallbackOpts.defaultName;
+    return String(chosen ?? '');
+  }
+
+  return 'Land';
 }

@@ -1871,7 +1871,8 @@ export default function PlotVisitView({
                 href={buildLandShareToXUrl({
                   parcelId: activeParcel.parcelId,
                   customName: activeParcel.customName || '',
-                  landName: landDisplayName
+                  landName: landDisplayName,
+                  isOwnLand: isLandOwner
                 })}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -2254,7 +2255,8 @@ export default function PlotVisitView({
                           href={buildLandShareToXUrl({
                             parcelId: activeParcel.parcelId,
                             customName: activeParcel.customName || '',
-                            landName: landDisplayName
+                            landName: landDisplayName,
+                            isOwnLand: isLandOwner
                           })}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -2878,7 +2880,9 @@ export default function PlotVisitView({
                           href={buildShareToXUrl({
                             title: selectedArtwork.title,
                             landName: landDisplayName,
-                            sculptureId: selectedArtwork.id
+                            parcelName: activeParcel?.customName || '',
+                            sculptureId: selectedArtwork.id,
+                            isOwnLand: isLandOwner
                           })}
                           target="_blank"
                           rel="noreferrer"

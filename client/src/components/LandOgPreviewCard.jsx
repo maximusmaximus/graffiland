@@ -398,7 +398,8 @@ export default function LandOgPreviewCard({
             href={buildLandShareToXUrl({
               parcelId,
               customName: parcel?.customName || landDisplayName,
-              landName: landDisplayName
+              landName: landDisplayName,
+              isOwnLand: Boolean(isLandOwner)
             })}
             target="_blank"
             rel="noreferrer"

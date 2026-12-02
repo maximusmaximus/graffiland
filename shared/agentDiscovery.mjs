@@ -649,7 +649,7 @@ export function buildOpenApiSpec({
       '/api/lands/scout': {
         get: {
           operationId: 'scoutLands',
-          summary: 'Scout nearby Virtual Lands, unclaimed coordinates, and open community plots',
+          summary: 'Scout nearby Lands, open coordinates, and community plots',
           parameters: [
             { name: 'lat', in: 'query', required: true, schema: { type: 'number' } },
             { name: 'lng', in: 'query', required: true, schema: { type: 'number' } },
@@ -665,7 +665,7 @@ export function buildOpenApiSpec({
             'Claim a real-world Virtual Land parcel (0 platform fee; agent pays network gas)',
           security: [{ bearerAuth: [] }],
           responses: {
-            201: { description: 'Claimed dormant land parcel' },
+            201: { description: 'Created starter land parcel' },
             401: { description: 'Authentication required' }
           }
         }
@@ -936,9 +936,9 @@ export function buildA2AAgentCard({
         id: 'scout-and-claim-land',
         name: 'Scout & Claim Real-World Virtual Land',
         description:
-          'Discover unclaimed real-world coordinates, claim dormant Virtual Lands with 0 platform fee (3 starter slots), and launch IRL Art Quests.',
+          'Discover open real-world coordinates, create starter Lands with 0 platform fee (3 starter slots), and launch IRL Art Quests.',
         tags: ['spatial', 'virtual-land', 'nft', 'quests'],
-        examples: ['Scout unclaimed plots near 37.7749, -122.4194 and claim a dormant land parcel.']
+        examples: ['Scout open spots near 37.7749, -122.4194 and create a starter land parcel.']
       },
       {
         id: 'search-and-place-3d-models',
@@ -1145,7 +1145,7 @@ export function buildAiCatalogManifest({
       url: `${pub}/.well-known/mcp/server-card.json`,
       description: `Remote MCP server (${MCP_TOOLS.length} tools) at ${api}/api/mcp for scouting/claiming Virtual Lands, searching the 3D catalog and placing artworks.`,
       representativeQueries: [
-        'find unclaimed virtual land near a real-world location',
+        'find open space for new land near a real-world location',
         'place a 3D glb model on a virtual land parcel',
         'search a 3D model catalog for street art assets'
       ]

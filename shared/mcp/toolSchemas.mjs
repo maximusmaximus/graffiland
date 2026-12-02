@@ -401,21 +401,21 @@ export const MCP_TOOLS = [
   {
     name: 'scout_lands',
     description:
-      'Scout claimable free unclaimed Virtual Land parcels, dormant parcels needing IRL human First-Spark awakening, and active awakened lands near coordinates.',
+      'Scout open real-world spots ready for new Land, dormant parcels needing IRL human First-Spark awakening, and active awakened lands near coordinates.',
     inputSchema: {
       type: 'object',
       properties: {
         lat: { type: 'number' },
         lng: { type: 'number' },
         radiusMeters: { type: 'number' },
-        statusFilter: { type: 'string', enum: ['all', 'unclaimed', 'dormant', 'awakened'] }
+        statusFilter: { type: 'string', enum: ['all', 'open', 'dormant', 'awakened'] }
       }
     }
   },
   {
     name: 'claim_land',
     description:
-      'Claim an unclaimed or reclaimed Virtual Land parcel with 0 platform fee under a 72-hour dormant lease ready for stage installation and quests. Supports customName, description/curationNote, and custom 3D volume ({ widthMeters, depthMeters, heightMeters, zScale, rotationDeg }). Because the land is created first before physical human interaction, it requires a verified in-person human visit on Mobile AR within 72 hours (even if the agent adds 3D models) — once a human physically visits and adds manual AR art (3+ blocks), the expiry timer clears permanently and the land is permanently owned; an AR check-in without art extends for 28 days. Unvisited lands are archived & destroyed and consumed free slots without human visitors do NOT reopen. AI agents pay their own network gas (supply optional on-chain txHash).',
+      'Create a new Land at an open or archived real-world spot with 0 platform fee under a 72-hour dormant lease ready for stage installation and quests. Supports customName, description/curationNote, and custom 3D volume ({ widthMeters, depthMeters, heightMeters, zScale, rotationDeg }). Because the land is created first before physical human interaction, it requires a verified in-person human visit on Mobile AR within 72 hours (even if the agent adds 3D models) — once a human physically visits and adds manual AR art (3+ blocks), the expiry timer clears permanently and the land is permanently owned; an AR check-in without art extends for 28 days. Unvisited lands are archived & destroyed and consumed free slots without human visitors do NOT reopen. AI agents pay their own network gas (supply optional on-chain txHash).',
     inputSchema: {
       type: 'object',
       properties: {
