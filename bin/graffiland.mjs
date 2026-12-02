@@ -98,7 +98,7 @@ async function main() {
           usage: 'graffiland <command> [options]',
           commands: [
             'auth --key <privkey> [--name <name>]',
-            'scout [--lat <lat> --lng <lng> --status <unclaimed|dormant|awakened|all>]',
+            'scout [--lat <lat> --lng <lng> --status <open|dormant|awakened|all>]',
             'parcel <GLAND-...|slug>',
             'claim (--parcel <GLAND-...> | --lat <lat> --lng <lng>) [--name ...] [--desc ...]',
             'title --parcel <GLAND-...> --name <name> [--desc <description>]',

@@ -107,7 +107,7 @@ export async function releaseExpiredDormantLands(db, nowIso = new Date().toISOSt
 }
 
 /**
- * Lets an autonomous agent scout nearby claimed, dormant, awakened, and unclaimed claimable Virtual Land parcels.
+ * Lets an autonomous agent scout nearby open spots, dormant, and awakened Land parcels.
  */
 export async function scoutLands(
   db,
@@ -180,8 +180,9 @@ export async function scoutLands(
     parcels = parcels.filter((p) => p.distanceMeters === null || p.distanceMeters <= radiusMeters);
   }
 
-  const unclaimedCandidates = [];
-  if (hasCoord && (statusFilter === 'all' || statusFilter === 'unclaimed')) {
+  const normalizedFilter = statusFilter === 'unclaimed' ? 'open' : statusFilter;
+  const openCandidates = [];
+  if (hasCoord && (normalizedFilter === 'all' || normalizedFilter === 'open')) {
     const offsets = [
       [0, 0],
       [0.00042, 0],
@@ -195,15 +196,15 @@ export async function scoutLands(
       const pLng = Math.max(-179.9, Math.min(179.9, refLng + dLng));
       const gh = encodeGeohash(pLat, pLng, 8);
       const pid = `GLAND-${gh.toUpperCase()}`;
-      if (knownParcelIds.has(pid) || unclaimedCandidates.some((c) => c.parcelId === pid)) continue;
+      if (knownParcelIds.has(pid) || openCandidates.some((c) => c.parcelId === pid)) continue;
       const bounds = decodeGeohashBounds(gh);
-      unclaimedCandidates.push({
+      openCandidates.push({
         parcelId: pid,
         geohash: gh,
         lat: bounds.center[0],
         lng: bounds.center[1],
         bounds,
-        status: 'unclaimed',
+        status: 'open',
         claimableFree: true,
         stewardSub: '',
         stewardName: '',
@@ -221,9 +222,9 @@ export async function scoutLands(
     }
   }
 
-  let combined = [...unclaimedCandidates, ...parcels];
-  if (statusFilter && statusFilter !== 'all') {
-    combined = combined.filter((p) => p.status === statusFilter);
+  let combined = [...openCandidates, ...parcels];
+  if (normalizedFilter && normalizedFilter !== 'all') {
+    combined = combined.filter((p) => p.status === normalizedFilter);
   }
   if (hasCoord) {
     combined.sort((a, b) => (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0));
@@ -231,7 +232,7 @@ export async function scoutLands(
 
   return {
     parcels: combined.slice(0, 80),
-    unclaimedCount: unclaimedCandidates.length,
+    openCount: openCandidates.length,
     dormantCount: combined.filter((p) => p.status === 'dormant').length,
     awakenedCount: combined.filter((p) => p.status === 'awakened').length
   };
@@ -373,7 +374,7 @@ export async function checkLandTitleAvailability(db, { name = '', excludeParcelI
 }
 
 /**
- * Claims an unclaimed or expired Virtual Land parcel with optional custom 3D volume/rotation/Z-scale.
+ * Creates a new Land at an open or expired real-world spot with optional custom 3D volume/rotation/Z-scale.
  * Autonomous agents get a 7-day dormant lease (0 platform fee, agent pays own gas).
  * Human Desktop creators mint active starter parcels directly (gas-free starter quota).
  */

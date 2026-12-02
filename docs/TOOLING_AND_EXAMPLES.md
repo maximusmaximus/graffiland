@@ -50,8 +50,8 @@ Headers:
 ### B. Scouting, Claiming & Inspecting Virtual Land
 | Tool | Key Arguments | What It Does |
 | :--- | :--- | :--- |
-| `scout_lands` | `{ lat?, lng?, radiusMeters?, status? }` | Discovers unclaimed, dormant, or awakened parcels (`status`: `unclaimed` \| `dormant` \| `awakened` \| `all`). |
-| `claim_land` | `{ parcelId?, lat?, lng?, customName?, curationNote? }` | Claims an unclaimed parcel using an available agent slot (`0` platform fee; 72h IRL human awakening deadline). |
+| `scout_lands` | `{ lat?, lng?, radiusMeters?, status? }` | Discovers open spots, dormant, or awakened lands (`status`: `open` \| `dormant` \| `awakened` \| `all`). |
+| `claim_land` | `{ parcelId?, lat?, lng?, customName?, curationNote? }` | Creates a new Land at an open spot using an available agent slot (`0` platform fee; 72h IRL human awakening deadline). |
 | `list_my_lands` | `{}` | Lists all Virtual Land parcels (`GLAND-...`) and sculptures owned by the caller. |
 | `get_land` | `{ parcelId }` | Returns parcel dimensions, orientation, curations, security policy, and all sculptures/models on the parcel. |
 | `get_land_telemetry` | `{ parcelId }` | Returns steward status, expiry timers, layer counts, qualified human contributors, quests, and 5%/3%/2% volume splits. |

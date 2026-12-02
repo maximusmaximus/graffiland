@@ -62,7 +62,7 @@ export function computeLandOgContentSig({ parcel = null, sculptures = [] } = {})
       ].join(':');
     })
     .sort();
-  const landName = resolveLandDisplayName(parcel || {}, { defaultName: 'Virtual Land' });
+  const landName = resolveLandDisplayName(parcel || {}, { fallback: 'Land' });
   const slug = slugifyLandTitle(parcel?.customName || landName);
   const basis = [
     mode,
@@ -635,7 +635,7 @@ export async function renderLandOgPng({ parcel = null, sculptures = [], mode = '
   }
 
   const canvas = createCanvas(OG_WIDTH, OG_HEIGHT);
-  const landName = resolveLandDisplayName(parcel || {}, { defaultName: 'Virtual Land' });
+  const landName = resolveLandDisplayName(parcel || {}, { fallback: 'Land' });
   const vol = parcel?.volume || {};
   const wM = Math.max(4, Number(vol.widthMeters || 18));
   const dM = Math.max(4, Number(vol.depthMeters || 18));
@@ -815,7 +815,7 @@ export async function renderLandOgPng({ parcel = null, sculptures = [], mode = '
   canvas.drawText(bottomMeta, 64, OG_HEIGHT - 72, 2.2, 206, 244, 240, 0.96, 1);
 
   const ownerHandle = String(parcel?.ownerUsername || parcel?.stewardUsername || '').trim();
-  const rightTag = ownerHandle ? `@${ownerHandle.slice(0, 18)}` : 'VIRTUAL LAND';
+  const rightTag = ownerHandle ? `@${ownerHandle.slice(0, 18)}` : 'SPRAY LAND';
   const rightTagW = rightTag.length * 14 + 38;
   canvas.fillRoundedRect(OG_WIDTH - 44 - rightTagW, OG_HEIGHT - 84, rightTagW, 40, 14, 6, 10, 22, 0.76);
   canvas.drawText(rightTag, OG_WIDTH - 44 - rightTagW + 19, OG_HEIGHT - 72, 2.2, 255, 225, 148, 0.95, 1);
@@ -833,9 +833,15 @@ export async function renderLandOgPng({ parcel = null, sculptures = [], mode = '
 export async function renderSculptureOgPng({ sculpture = null, parcel = null } = {}) {
   const canvas = createCanvas(OG_WIDTH, OG_HEIGHT);
   const title = String(sculpture?.title || '3D Artwork').trim();
-  const landName = parcel
-    ? resolveLandDisplayName(parcel, { defaultName: 'SPRAY.LAND' })
-    : String(sculpture?.parcelName || 'SPRAY.LAND');
+  const landName = resolveLandDisplayName(
+    {
+      customName: parcel?.customName || sculpture?.parcelName || '',
+      displayName: parcel?.displayName || sculpture?.landDisplayName || '',
+      firstSculptureTitle: parcel?.firstSculptureTitle || title || '',
+      placeName: parcel?.placeName || sculpture?.placeName || ''
+    },
+    { fallback: 'SPRAY.LAND' }
+  );
   const voxels = Array.isArray(sculpture?.voxels) ? sculpture.voxels : [];
 
   paintMidnightBackdrop(canvas, { spotlightX: 600, spotlightY: 320 });
@@ -950,7 +956,7 @@ export function buildLandSharePageHtml({
   publicUrl = 'https://spray.land'
 } = {}) {
   const cleanPid = String(parcel?.parcelId || parcelId || '').trim().toUpperCase();
-  const landName = resolveLandDisplayName(parcel || {}, { defaultName: 'Virtual Land' });
+  const landName = resolveLandDisplayName(parcel || {}, { fallback: 'Land' });
   const visibleCount = (sculptures || []).filter((s) => s && !s.hidden).length;
   const targetAppUrl = buildParcelShareUrl({
     origin: publicUrl,
@@ -1001,13 +1007,13 @@ export function buildLandSharePageHtml({
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="${OG_WIDTH}" />
     <meta property="og:image:height" content="${OG_HEIGHT}" />
-    <meta property="og:image:alt" content="${safeLandName} — 3D Virtual Land on SPRAY.LAND" />
+    <meta property="og:image:alt" content="${safeLandName} — 3D Land on SPRAY.LAND" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@sprayland" />
     <meta name="twitter:title" content="${safeTitle}" />
     <meta name="twitter:description" content="${safeDesc}" />
     <meta name="twitter:image" content="${safeImage}" />
-    <meta name="twitter:image:alt" content="${safeLandName} — 3D Virtual Land on SPRAY.LAND" />
+    <meta name="twitter:image:alt" content="${safeLandName} — 3D Land on SPRAY.LAND" />
     <meta http-equiv="refresh" content="0;url=${safeAppUrl}" />
     <link rel="canonical" href="${safeAppUrl}" />
     <script>window.location.replace(${JSON.stringify(targetAppUrl)});</script>
@@ -1036,9 +1042,15 @@ export function buildSculptureSharePageHtml({
 } = {}) {
   const cleanId = String(sculpture?.id || sculptureId || '').trim();
   const title = String(sculpture?.title || '3D Artwork').trim();
-  const landName = parcel
-    ? resolveLandDisplayName(parcel, { defaultName: 'SPRAY.LAND' })
-    : String(sculpture?.parcelName || 'SPRAY.LAND');
+  const landName = resolveLandDisplayName(
+    {
+      customName: parcel?.customName || sculpture?.parcelName || '',
+      displayName: parcel?.displayName || sculpture?.landDisplayName || '',
+      firstSculptureTitle: parcel?.firstSculptureTitle || title || '',
+      placeName: parcel?.placeName || sculpture?.placeName || ''
+    },
+    { fallback: 'SPRAY.LAND' }
+  );
   const cleanPublic = String(publicUrl || 'https://spray.land').replace(/\/+$/, '');
   const cleanApiOrigin = String(apiOrigin || '').replace(/\/+$/, '');
   const targetAppUrl = `${cleanPublic}/?sculpture=${encodeURIComponent(cleanId)}`;

@@ -219,10 +219,10 @@ describe('Mobile Nearest Lands Map Helpers', () => {
   });
 
   test('computeClosestLandsPerimeterFit frames all perimeter corners of the closest lands cluster and formatSimpleLandLabel never leaks internal parcel IDs', () => {
-    assert.equal(formatSimpleLandLabel({ parcelId: 'GLAND-9R1652PV', customName: '' }, 0), '#1 Unnamed Land');
+    assert.equal(formatSimpleLandLabel({ parcelId: 'GLAND-9R1652PV', customName: '' }, 0), '#1 Land');
     assert.equal(
       formatSimpleLandLabel({ parcelId: 'GLAND-9R1652PV', customName: 'GLAND-9R1652PV' }, 0),
-      '#1 Unnamed Land'
+      '#1 Land'
     );
     assert.equal(
       formatSimpleLandLabel({ parcelId: 'GLAND-9R16561P', customName: '', firstSculptureTitle: 'Magnolia' }, 0),

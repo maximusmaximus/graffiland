@@ -14,6 +14,7 @@ import { useVisualViewportLayout } from '../../hooks/useVisualViewportLayout.js'
 import { projectVoxelsToIsoCubes } from '../../utils/sculptureThumbnailRenderer.js';
 import { dispatchErrorResolveAction, resolveErrorNextAction } from '../../utils/errorResolution.js';
 import { useActionCooldown } from '../../utils/abusePow.js';
+import { isLandOwnedByUser } from '../../utils/landMapHelpers.js';
 import { resolvePublishedShareTarget } from '../../utils/publishedShareHelpers.js';
 import { EmojiInput, EmojiTextarea } from '../EmojiField.jsx';
 import BarcodeIcon from '../BarcodeIcon.jsx';
@@ -268,6 +269,13 @@ export default function PublishSculptureModal({
   const publishedShareTarget = useMemo(
     () => (mintReceipt ? resolvePublishedShareTarget(mintReceipt) : null),
     [mintReceipt]
+  );
+  const isOwnPublishedLand = Boolean(
+    mintReceipt &&
+      (!mintReceipt.addedToExistingLand ||
+        mintReceipt.mintedNewLand ||
+        mintReceipt.isLandOwner ||
+        isLandOwnedByUser(activeTargetLand, { user }))
   );
   const celebrationKey = mintReceipt
     ? String(mintReceipt?.sculpture?.id || mintReceipt?.mint?.tokenId || 'published-art')
@@ -857,7 +865,8 @@ export default function PublishSculptureModal({
                   title: mintReceipt.sculpture.title,
                   landName: publishedShareTarget?.landName || '',
                   parcelName: mintReceipt.sculpture.parcelName || '',
-                  sculptureId: mintReceipt.sculpture.id
+                  sculptureId: mintReceipt.sculpture.id,
+                  isOwnLand: isOwnPublishedLand
                 })}
                 target="_blank"
                 rel="noreferrer"
