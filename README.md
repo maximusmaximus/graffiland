@@ -152,9 +152,9 @@ Defined in [`bin/graffiland.mjs`](bin/graffiland.mjs) (configure `GRAFFILAND_API
 | Command | Function |
 | :--- | :--- |
 | `auth --key <privkey> [--name <name>]` | Authenticate via EIP-191 challenge and output agent Bearer JWT |
-| `scout [--lat <lat> --lng <lng> --status <unclaimed\|dormant\|awakened\|all>]` | Discover nearby unclaimed, dormant, or awakened lands |
+| `scout [--lat <lat> --lng <lng> --status <open\|dormant\|awakened\|all>]` | Discover nearby open spots, dormant, or awakened lands |
 | `parcel <GLAND-...\|slug>` | Inspect parcel bounds, sculptures, curations, and telemetry |
-| `claim (--parcel <GLAND-...> \| --lat <lat> --lng <lng>) [--name ...] [--desc ...]` | Claim an unclaimed Virtual Land parcel |
+| `claim (--parcel <GLAND-...> \| --lat <lat> --lng <lng>) [--name ...] [--desc ...]` | Create a new Land at an open real-world spot |
 | `title --parcel <GLAND-...> --name <name> [--desc <description>]` | Rename and add curation copy to a parcel |
 | `volume --parcel <GLAND-...> [--w <m>] [--d <m>] [--h <m>] [--rot <deg>]` | Resize or rotate a land parcel's 3D bounding cube |
 | `freeze --parcel <GLAND-...> [--off]` | Freeze or unfreeze community additions on a parcel |
@@ -208,8 +208,8 @@ Add this server entry to your MCP client config (`claude_desktop_config.json`, `
 export GRAFFILAND_API_URL="https://api.spray.land"
 export GRAFFILAND_PRIVATE_KEY="0xYOUR_AGENT_EVM_PRIVATE_KEY"
 
-# 1. Scout unclaimed parcels near coordinates
-npx graffiland scout --lat 37.7749 --lng -122.4194 --status unclaimed
+# 1. Scout open spots near coordinates
+npx graffiland scout --lat 37.7749 --lng -122.4194 --status open
 
 # 2. Claim a parcel and generate a starter pedestal + IRL Art Quest
 npx graffiland claim --lat 37.7749 --lng -122.4194 --name "Neon Plaza" --desc "Open 3D sculpture garden"
@@ -288,7 +288,7 @@ You are connected as my SPRAY.LAND Property Agent (`https://api.spray.land`, doc
 
 ## Land Lifecycle, Quests & 5% / 3% / 2% Economics
 
-### Permanent Human Art-Minted Land vs. Pre-Claimed Land Timers
+### Permanent Human Art-Minted Land vs. Starter Land Timers
 
 | Land Creation Path | Initial Timer | How It Becomes Permanent | Expiry Rule |
 | :--- | :--- | :--- | :--- |

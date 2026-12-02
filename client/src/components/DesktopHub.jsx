@@ -3246,8 +3246,10 @@ export default function DesktopHub({
                                 href={buildShareToXUrl({
                                   title: sc.title,
                                   landName: getLiveLandName(sc),
+                                  parcelName: sc.parcelName || '',
                                   parcelId: sc.parcelId,
-                                  sculptureId: sc.id
+                                  sculptureId: sc.id,
+                                  isOwnLand: Boolean(sc.parcelId && ownedParcelIds.includes(sc.parcelId))
                                 })}
                                 target="_blank"
                                 rel="noreferrer"
@@ -3273,7 +3275,7 @@ export default function DesktopHub({
                   <div style={{ fontSize: 12, color: 'var(--muted)', padding: '12px 4px' }}>
                     {sidebarSearchQuery.trim()
                       ? `No lands match "${sidebarSearchQuery.trim()}".`
-                      : 'No lands claimed yet. Click Mint Land above to draw a 3D parcel on the map!'}
+                      : 'No lands here yet. Click Mint Land above to draw a 3D parcel on the map!'}
                   </div>
                 ) : (
                   filteredSidebarLands.map((land) => {

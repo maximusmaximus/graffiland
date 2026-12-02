@@ -189,8 +189,9 @@ describe('3D Sculpture Face/Plane Dragging & 25% Ghost Zoom Framing', () => {
     // Camera auto-pan on move MUST be removed so the model moves instead of the scene moving around it
     assert.doesNotMatch(src, /controlsRef\.current\.target\.x\s*\+=\s*deltaX/);
     assert.doesNotMatch(src, /cameraRef\.current\.position\.x\s*\+=\s*deltaX/);
-    // HUD legend mentions Face Balls: Move and Tilt Up/Down alongside Corners: Scale
-    assert.match(src, /Face Balls: Move.*Tilt Up\/Down.*Corners: Scale/);
+    // Top-left (i) instructions explain Face Balls (move), Corner Balls (scale), and Horizontal Edge Bars (tilt)
+    assert.match(src, /data-testid="sculpture-gizmo-info-tip"/);
+    assert.match(src, /Face Balls[\s\S]*Corner Balls[\s\S]*Tilt/i);
   });
 });
 

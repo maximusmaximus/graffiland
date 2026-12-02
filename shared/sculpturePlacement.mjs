@@ -2104,3 +2104,221 @@ export function scaleVoxelsUniformly(voxels = [], scaleFactor = 1) {
     };
   });
 }
+
+/**
+ * Auto-resolves a blocked sculpture placement (bounding-box intersection or land-bounds overflow):
+ *  1. First attempts an open non-intersecting spot in the current Land at the requested scale.
+ *  2. Next attempts an auto-fitted scale & open spot in the current Land (without disturbing siblings).
+ *  3. Also evaluates eligible alternative Lands (`candidateOtherLands`) so if the piece cannot fit
+ *     in the current Land without intersecting other art (or would have to shrink drastically while
+ *     another owned/open Land fits it cleanly at full/larger scale), it recommends moving to that Land.
+ *
+ * @param {{
+ *   currentParcel?: { parcelId?: string, landName?: string, volume?: any },
+ *   targetId: string,
+ *   targetTransform?: { dx?: number, dy?: number, dz?: number, yaw?: number, pitch?: number, roll?: number, scale?: number },
+ *   items?: any[],
+ *   candidateOtherLands?: Array<{
+ *     parcelId: string,
+ *     landName?: string,
+ *     volume: any,
+ *     existingItems?: any[],
+ *     distanceMeters?: number
+ *   }>,
+ *   maxHumanScale?: number | null,
+ *   minGapMeters?: number,
+ *   wallMargin?: number
+ * }} params
+ */
+export function computeAutoResolvePlacement({
+  currentParcel = null,
+  targetId,
+  targetTransform = {},
+  items = [],
+  candidateOtherLands = [],
+  maxHumanScale = null,
+  minGapMeters = DEFAULT_ITEM_GAP_METERS,
+  wallMargin = DEFAULT_WALL_MARGIN_METERS
+}) {
+  const target = (items || []).find((it) => String(it?.id) === String(targetId));
+  if (!target) {
+    return {
+      ok: false,
+      reason: 'target_not_found',
+      message: 'Could not locate artwork to auto-resolve.'
+    };
+  }
+
+  const currentPid = String(currentParcel?.parcelId || '').trim().toUpperCase();
+  const currentLandName = String(currentParcel?.landName || 'this Land').trim() || 'this Land';
+  const currentVol = resolveParcelVolumeForPlacement({ volume: currentParcel?.volume });
+
+  const requestedScale = Math.max(
+    MIN_ARTWORK_SCALE,
+    Number(targetTransform?.scale ?? target.scale ?? 1)
+  );
+  const effectiveCap =
+    maxHumanScale !== null && maxHumanScale !== undefined && Number.isFinite(Number(maxHumanScale))
+      ? Math.max(MIN_ARTWORK_SCALE, Number(maxHumanScale))
+      : null;
+  const desiredScale = effectiveCap ? Math.min(requestedScale, effectiveCap) : requestedScale;
+
+  const candidateInCurrent = {
+    ...target,
+    dx: Number(targetTransform?.dx ?? target.dx ?? 0),
+    dy: Math.max(0, Number(targetTransform?.dy ?? target.dy ?? 0)),
+    dz: Number(targetTransform?.dz ?? target.dz ?? 0),
+    yaw: Number(targetTransform?.yaw ?? target.yaw ?? 0),
+    pitch: tiltToDegrees(targetTransform?.pitch ?? target.pitch ?? 0),
+    roll: tiltToDegrees(targetTransform?.roll ?? target.roll ?? 0),
+    scale: desiredScale
+  };
+  const currentSiblings = (items || []).filter((it) => it && String(it.id) !== String(targetId));
+
+  // Strategy 1: Open spot in current Land keeping current scale (zero sibling intersection)
+  const sameLandSameScale = findAutoFitPlacementInParcel({
+    parcelVolume: currentVol,
+    candidate: candidateInCurrent,
+    existingItems: currentSiblings,
+    minGapMeters,
+    wallMargin,
+    maxScaleCap: effectiveCap,
+    allowScaleDown: false,
+    landName: currentLandName
+  });
+  if (sameLandSameScale.ok) {
+    return {
+      ok: true,
+      strategy: 'reposition_same_land',
+      movedLand: false,
+      targetParcelId: currentPid,
+      targetLandName: currentLandName,
+      transform: {
+        dx: sameLandSameScale.dx,
+        dy: sameLandSameScale.dy,
+        dz: sameLandSameScale.dz,
+        yaw: sameLandSameScale.yaw,
+        pitch: sameLandSameScale.pitch,
+        roll: sameLandSameScale.roll,
+        scale: sameLandSameScale.scale
+      },
+      summary: sameLandSameScale.summary
+    };
+  }
+
+  // Strategy 2: Auto-fit scale & open spot in current Land
+  const sameLandScaled = findAutoFitPlacementInParcel({
+    parcelVolume: currentVol,
+    candidate: candidateInCurrent,
+    existingItems: currentSiblings,
+    minGapMeters,
+    wallMargin,
+    maxScaleCap: effectiveCap,
+    allowScaleDown: true,
+    landName: currentLandName
+  });
+
+  // Strategy 3: Evaluate other eligible Lands (e.g. user's other unfrozen Lands) in case
+  // current Land is crowded/intersecting or requires heavy shrinking.
+  const otherCandidates = (Array.isArray(candidateOtherLands) ? candidateOtherLands : [])
+    .filter((land) => {
+      const pid = String(land?.parcelId || '').trim().toUpperCase();
+      return pid && pid !== currentPid && land?.volume;
+    })
+    .map((land, idx) => ({
+      parcelId: String(land.parcelId).trim().toUpperCase(),
+      landName: String(land.landName || 'another Land').trim() || 'another Land',
+      volume: resolveParcelVolumeForPlacement({ volume: land.volume }),
+      existingItems: Array.isArray(land.existingItems) ? land.existingItems : [],
+      distanceMeters: Number.isFinite(Number(land.distanceMeters))
+        ? Number(land.distanceMeters)
+        : idx * 1000
+    }))
+    .sort((a, b) => a.distanceMeters - b.distanceMeters);
+
+  let bestOther = null;
+  for (const land of otherCandidates) {
+    const candidateForOther = {
+      ...candidateInCurrent,
+      baseX: 0,
+      baseZ: 0,
+      dx: 0,
+      dy: 0,
+      dz: 0,
+      scale: desiredScale
+    };
+    const fitOther = findAutoFitPlacementInParcel({
+      parcelVolume: land.volume,
+      candidate: candidateForOther,
+      existingItems: land.existingItems,
+      minGapMeters,
+      wallMargin,
+      maxScaleCap: effectiveCap,
+      allowScaleDown: true,
+      landName: land.landName
+    });
+    if (!fitOther.ok) continue;
+    if (
+      !bestOther ||
+      fitOther.scale > bestOther.fit.scale + 0.02 ||
+      (Math.abs(fitOther.scale - bestOther.fit.scale) <= 0.02 &&
+        land.distanceMeters < bestOther.land.distanceMeters)
+    ) {
+      bestOther = { land, fit: fitOther };
+    }
+  }
+
+  // Prefer moving to another Land if current Land cannot fit at all OR would shrink >45% while another Land fits notably larger
+  const sameLandSeverelyShrunk =
+    !sameLandScaled.ok || sameLandScaled.scale < desiredScale * 0.55;
+  if (
+    bestOther &&
+    (!sameLandScaled.ok ||
+      (sameLandSeverelyShrunk && bestOther.fit.scale >= sameLandScaled.scale * 1.3))
+  ) {
+    return {
+      ok: true,
+      strategy: 'move_to_other_land',
+      movedLand: true,
+      targetParcelId: bestOther.land.parcelId,
+      targetLandName: bestOther.land.landName,
+      transform: {
+        dx: bestOther.fit.dx,
+        dy: bestOther.fit.dy,
+        dz: bestOther.fit.dz,
+        yaw: bestOther.fit.yaw,
+        pitch: bestOther.fit.pitch,
+        roll: bestOther.fit.roll,
+        scale: bestOther.fit.scale
+      },
+      summary: `Moved to "${bestOther.land.landName}" (${round3(bestOther.fit.scale)}×) with open space and zero overlap.`
+    };
+  }
+
+  if (sameLandScaled.ok) {
+    return {
+      ok: true,
+      strategy: 'autofit_same_land',
+      movedLand: false,
+      targetParcelId: currentPid,
+      targetLandName: currentLandName,
+      transform: {
+        dx: sameLandScaled.dx,
+        dy: sameLandScaled.dy,
+        dz: sameLandScaled.dz,
+        yaw: sameLandScaled.yaw,
+        pitch: sameLandScaled.pitch,
+        roll: sameLandScaled.roll,
+        scale: sameLandScaled.scale
+      },
+      summary: sameLandScaled.summary
+    };
+  }
+
+  return {
+    ok: false,
+    reason: 'no_open_land_space',
+    message:
+      'No open space found in this land or your other lands without intersecting existing art.'
+  };
+}

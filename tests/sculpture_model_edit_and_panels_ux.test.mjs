@@ -428,22 +428,29 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
         assert.ok(view.getByTestId('sculpture-overview-panel'));
       });
 
-      // (A) Panel Order: Overview is FIRST inside sculpture-scroll-body, followed by Modify, IRL Chat, Metadata, Transfer
+      // (A) Panel Order: Overview is FIRST inside sculpture-scroll-body, followed by Save Artwork Changes (open by default), Modify, IRL Chat, Metadata (collapsed), Transfer (collapsed)
       const scrollBody = view.getByTestId('sculpture-scroll-body');
       const overviewEl = view.getByTestId('sculpture-overview-panel');
+      const savePanelEl = view.getByTestId('sculpture-save-panel');
       const modifyEl = view.getByTestId('sculpture-transform-studio');
       const irlChatEl = view.getByTestId('sculpture-irl-chat-panel');
       const metadataEl = view.getByTestId('sculpture-metadata-panel');
       const transferEl = view.getByTestId('sculpture-transfer-panel');
       assert.equal(scrollBody.firstElementChild, overviewEl, 'Overview must be the first panel');
-      assert.ok(overviewEl.compareDocumentPosition(modifyEl) & 4);
+      assert.ok(overviewEl.compareDocumentPosition(savePanelEl) & 4);
+      assert.ok(savePanelEl.compareDocumentPosition(modifyEl) & 4);
+      assert.equal(savePanelEl.getAttribute('data-save-panel-open'), 'true');
+      assert.ok(savePanelEl.contains(view.getByTestId('sculpture-save-transform-btn')));
+      assert.ok(!modifyEl.contains(view.getByTestId('sculpture-save-transform-btn')));
       assert.ok(modifyEl.compareDocumentPosition(irlChatEl) & 4);
       assert.ok(irlChatEl.compareDocumentPosition(metadataEl) & 4);
       assert.ok(metadataEl.compareDocumentPosition(transferEl) & 4);
 
-      // (B) Overview heading & "More" unfolds stats under the map
+      // (B) Overview heading, top-right map "(i)" hides name/GPS, no top Tx button, and "More" unfolds stats
       assert.ok(overviewEl.textContent.includes('Overview'));
       assert.ok(!overviewEl.textContent.includes('Location & Virtual Land'));
+      assert.equal(view.queryByTestId('overview-tx-btn'), null, 'Top Tx button should be hidden');
+      assert.ok(view.getByTestId('overview-map-info-corner'), 'Map name & GPS should live in top-right (i)');
       assert.equal(view.queryByTestId('overview-more-stats'), null, 'Extra stats should start folded under More');
       RTL.fireEvent.click(view.getByTestId('overview-more-toggle'));
       const moreStats = view.getByTestId('overview-more-stats');
@@ -460,7 +467,7 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
       assert.equal(modifyEl.getAttribute('data-modify-open'), 'true');
       assert.ok(view.getByTestId('sculpture-scale-slider'), 'Clicking the model must open Modify sliders');
 
-      // (D) Top Inline Name + Desc Panel is separate from Modify; blur shows save prompt for Model and Land
+      // (D) Top Inline Name + Desc Panel is separate from Modify; clicking off (blur) auto-saves Model and Land
       const identityPanel = view.getByTestId('sculpture-identity-panel');
       assert.ok(!modifyEl.contains(identityPanel), 'Name & Desc panel must be separate from Modify');
 
@@ -468,14 +475,12 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
       const modelDescInput = view.getByTestId('inline-model-desc-input');
       RTL.fireEvent.change(modelNameInput, { target: { value: 'Golden Phoenix' } });
       RTL.fireEvent.change(modelDescInput, { target: { value: 'Updated phoenix description' } });
-      RTL.fireEvent.blur(modelDescInput);
-      assert.ok(view.getByTestId('inline-model-save-prompt'), 'Blurring dirty model name/desc must prompt to save');
       await RTL.act(async () => {
-        RTL.fireEvent.click(view.getByTestId('inline-model-save-btn'));
+        RTL.fireEvent.blur(modelDescInput);
       });
       await RTL.waitFor(() => {
         const putSc = apiCalls.find((c) => c.method === 'PUT' && c.url.includes(`/api/sculptures/${sculpture.id}`));
-        assert.ok(putSc);
+        assert.ok(putSc, 'Blurring dirty model name/desc must auto-save immediately');
         assert.equal(putSc.body.title, 'Golden Phoenix');
         assert.equal(putSc.body.description, 'Updated phoenix description');
       });
@@ -484,26 +489,22 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
       const landDescInput = view.getByTestId('inline-land-desc-input');
       RTL.fireEvent.change(landNameInput, { target: { value: 'Phoenix Plaza' } });
       RTL.fireEvent.change(landDescInput, { target: { value: 'Revamped corner gallery' } });
-      RTL.fireEvent.blur(landNameInput);
-      assert.ok(view.getByTestId('inline-land-save-prompt'), 'Blurring dirty land name/desc must prompt to save');
       await RTL.act(async () => {
-        RTL.fireEvent.click(view.getByTestId('inline-land-save-btn'));
+        RTL.fireEvent.blur(landNameInput);
       });
       await RTL.waitFor(() => {
         const postLand = apiCalls.find(
           (c) => c.method === 'POST' && c.url.includes(`/api/lands/${parcel.parcelId}/update`)
         );
-        assert.ok(postLand);
+        assert.ok(postLand, 'Blurring dirty land name/desc must auto-save immediately');
         assert.equal(postLand.body.customName, 'Phoenix Plaza');
         assert.equal(postLand.body.curationNote, 'Revamped corner gallery');
       });
 
-      // Discard reverts unsaved inline land edits without hitting API
+      // Pressing Escape reverts unsaved inline land edits without hitting API
       const callsBeforeDiscard = apiCalls.length;
       RTL.fireEvent.change(landNameInput, { target: { value: 'Accidental Typo' } });
-      RTL.fireEvent.blur(landNameInput);
-      assert.ok(view.getByTestId('inline-land-save-prompt'));
-      RTL.fireEvent.click(view.getByTestId('inline-land-discard-btn'));
+      RTL.fireEvent.keyDown(landNameInput, { key: 'Escape' });
       assert.equal(landNameInput.value, 'Phoenix Plaza');
       assert.equal(apiCalls.length, callsBeforeDiscard);
 
@@ -513,16 +514,22 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
       assert.ok(view.getByTestId('irl-chat-message-count').textContent.includes('7 messages on this land'));
       assert.match(view.getByTestId('irl-chat-inperson-notice').textContent, /in person/i);
 
-      // (F) Metadata panel replaces old title and contains "Proof of Location" nested inside it (not Transfer!)
+      // (F) Metadata panel starts minimized by default, expands on toggle, and contains "Proof of Location" nested inside it (not Transfer!)
       assert.ok(metadataEl.textContent.includes('Metadata'));
       assert.ok(!metadataEl.textContent.includes('IPFS, 3D GLB & Robinhood Chain NFT'));
+      assert.equal(view.queryByTestId('metadata-proof-of-location'), null, 'Metadata starts minimized by default');
+      RTL.fireEvent.click(view.getByTestId('metadata-panel-toggle'));
       const polSub = view.getByTestId('metadata-proof-of-location');
       assert.ok(metadataEl.contains(polSub), 'Proof of Location must be nested under Metadata');
       assert.ok(polSub.textContent.includes('Proof of Location'));
       assert.ok(!polSub.textContent.includes('Camera + GPS Proof of Location'));
       assert.ok(!metadataEl.contains(transferEl), 'Transfer must be a separate panel below Metadata');
 
-      // (G) Separate Transfer panel validates address, enforces "Are you sure you want to..." check, and confirms "Sent!"
+      // (G) Separate Transfer panel starts minimized by default, expands on toggle, validates address, enforces confirmation check, and confirms "Sent!"
+      assert.equal(transferEl.getAttribute('data-transfer-open'), 'false', 'Transfer starts minimized by default');
+      assert.equal(view.queryByTestId('transfer-destination-input'), null);
+      RTL.fireEvent.click(view.getByTestId('transfer-panel-toggle'));
+      assert.equal(transferEl.getAttribute('data-transfer-open'), 'true');
       const destInput = view.getByTestId('transfer-destination-input');
       const initBtn = view.getByTestId('transfer-initiate-btn');
       assert.equal(initBtn.disabled, true);

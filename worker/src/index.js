@@ -5143,17 +5143,32 @@ export default {
           .bind(effectiveParcelId)
           .first();
         const parcelSculptureCount = Math.max(1, Number(parcelCountRow?.cnt || 1));
+        const serializedSculpture = serializeSculptureRow(saved, { includeVoxels: true });
+        const ownerRow = resolvedTarget.parcelRow || existingParcel || null;
+        const isLandOwner = !attachingToExistingLand
+          ? true
+          : Boolean(
+              ownerRow &&
+                ((ownerRow.steward_sub && String(ownerRow.steward_sub) === String(user.id)) ||
+                  (ownerRow.first_claimant_sub &&
+                    String(ownerRow.first_claimant_sub) === String(user.id)) ||
+                  (ownerRow.steward_address &&
+                    String(ownerRow.steward_address).toLowerCase() === recipientAddress.toLowerCase()) ||
+                  (ownerRow.first_claimant_address &&
+                    String(ownerRow.first_claimant_address).toLowerCase() === recipientAddress.toLowerCase()))
+            );
         return jsonResponse(
           {
-            sculpture: serializeSculptureRow(saved, { includeVoxels: true }),
+            sculpture: serializedSculpture,
             mint: mintResult,
             ipfs: ipfsResult,
             awakening,
             landDeed,
             addedToExistingLand: attachingToExistingLand,
             mintedNewLand: !attachingToExistingLand,
+            isLandOwner,
             parcelSculptureCount,
-            landDisplayName: resolvedTarget.displayName || '',
+            landDisplayName: resolvedTarget.displayName || serializedSculpture.landDisplayName || '',
             ...(autoFitApplied ? { autoFitApplied } : {})
           },
           201,

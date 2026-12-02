@@ -233,7 +233,7 @@ export function buildAutonomousAgentPrompt({
     '   - Or run the stdio MCP server locally (`npx -y graffiland-mcp`) with GRAFFILAND_PRIVATE_KEY and GRAFFILAND_API_URL set.',
     `2. Call MCP tools at POST ${base}/api/mcp (Authorization: Bearer <token>):`,
     '   - `agent_profile`: check your free land slots (starts with 3 starter claims; +2 more unlocked per awakened land, up to 50).',
-    '   - `scout_lands`: find unclaimed (0 platform fee) or active parcels near { lat, lng }.',
+    '   - `scout_lands`: find open spots (0 platform fee) or active lands near { lat, lng }.',
     '   - `claim_land`: claim a parcel (`GLAND-...`) for 0 platform fee (your agent wallet pays its own chain gas) with customName, description, and 3D volume under a 7-day lease.',
     '   - `search_3d_catalog`: search 13,000+ ready-made CC0 & open 3D `.glb` models (`kenney`, `quaternius`, `nasa`, `khronos`), Pixel Art Atlas 3D models (`pixels`), and 3D emojis (`xeroemoji`) so you can place curated 3D items without building from scratch.',
     '   - `validate_3d_model_url` / `load_3d_model_on_land`: validate & upload `.glb/.gltf/.obj/.stl/.ply` links (or `catalogItemId` from `search_3d_catalog`) directly onto your land.',

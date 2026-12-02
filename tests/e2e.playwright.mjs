@@ -2224,7 +2224,7 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     await page.waitForSelector('[data-testid="sculpture-transform-studio"]', { timeout: 10000 });
     assert.equal(await page.locator('[data-testid="direct-link-intro-card"]').count(), 0);
     await page.waitForSelector('[data-testid="sculpture-sticky-stage"]', { timeout: 10000 });
-    await page.waitForSelector('[data-testid="sculpture-gizmo-hud"]', { timeout: 10000 });
+    await page.waitForSelector('[data-testid="sculpture-gizmo-info-tip"]', { timeout: 10000 });
 
     // Verify 3D model window stays pinned at top while modifier sliders scroll smoothly behind it
     const stickyMetrics = await page.evaluate(() => {
@@ -2259,24 +2259,28 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
       if (scrollBody) scrollBody.scrollTop = 0;
     });
 
-    // Scale up to 3.0x -> gently shifts Side Lantern inside land bounds without intersection
+    // Open Modify panel (starts collapsed)
+    if ((await page.locator('[data-testid="sculpture-scale-input"]').count()) === 0) {
+      await page.locator('[data-testid="sculpture-studio-toggle"]').click();
+      await page.waitForSelector('[data-testid="sculpture-scale-input"]', { timeout: 10000 });
+    }
+
+    // Scale up to 3.0x -> valid placement inside bounds, no error banner shown
     await page.locator('[data-testid="sculpture-scale-input"]').fill('3');
-    await page.waitForSelector('[data-testid="sculpture-placement-status"]');
+    assert.equal(await page.locator('[data-testid="sculpture-placement-blocked"]').count(), 0);
+
+    // Oversize to 15x -> blocked cleanly with Auto Resolve buttons; returning to 3x clears error
+    await page.locator('[data-testid="sculpture-scale-input"]').fill('15');
+    await page.waitForSelector('[data-testid="sculpture-placement-blocked"]');
+    await page.waitForSelector('[data-testid="sculpture-auto-resolve-btn"]');
+    await page.waitForSelector('[data-testid="sculpture-auto-resolve-save-btn"]');
+    assert.equal(await page.locator('[data-testid="sculpture-save-transform-btn"]').isDisabled(), true);
+    await page.locator('[data-testid="sculpture-scale-input"]').fill('3');
     await page.waitForFunction(
-      () =>
-        globalThis.document
-          .querySelector('[data-testid="sculpture-placement-status"]')
-          ?.textContent?.includes('Side Lantern'),
+      () => !globalThis.document.querySelector('[data-testid="sculpture-placement-blocked"]'),
       null,
       { timeout: 10000 }
     );
-
-    // Oversize to 15x -> blocked cleanly & Fit Max Safe restores valid placement
-    await page.locator('[data-testid="sculpture-scale-input"]').fill('15');
-    await page.waitForSelector('[data-testid="sculpture-placement-blocked"]');
-    assert.equal(await page.locator('[data-testid="sculpture-save-transform-btn"]').isDisabled(), true);
-    await page.locator('[data-testid="sculpture-scale-input"]').fill('3');
-    await page.waitForSelector('[data-testid="sculpture-placement-status"]');
 
     // Save transform and verify persistence + pushed sibling strictly inside bounds
     await page.locator('[data-testid="sculpture-save-transform-btn"]').click();

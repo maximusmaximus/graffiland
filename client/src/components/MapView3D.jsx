@@ -54,6 +54,7 @@ import {
   planOutsideBoxArtworkTag
 } from '../utils/map3dLabelOverlay.js';
 import { buildDefaultHudReservedRects, rectsOverlap } from '../utils/canvasLabelLayout.js';
+import { computeScreenEdgeBallRadius } from '../utils/gizmoHandleSizing.js';
 import { createSculptureThreeLayer } from '../utils/map3dSculptureLayer.js';
 import {
   applyGraffilandMapLibreTheme,
@@ -214,6 +215,15 @@ function drawGlowingPrism(
   if (showGizmo) {
     const gizmoProfile = computeGizmoDepthProfile(bottom, top, { activeHandle });
     const { isHeightGroupActive } = gizmoProfile;
+    let minProjectedEdgePx = Infinity;
+    for (let i = 0; i < 4; i += 1) {
+      const next = (i + 1) % 4;
+      const bLen = Math.hypot(bottom[next].x - bottom[i].x, bottom[next].y - bottom[i].y);
+      const tLen = Math.hypot(top[next].x - top[i].x, top[next].y - top[i].y);
+      if (bLen > 1) minProjectedEdgePx = Math.min(minProjectedEdgePx, bLen);
+      if (tLen > 1) minProjectedEdgePx = Math.min(minProjectedEdgePx, tLen);
+    }
+    const screenEdgePx = Number.isFinite(minProjectedEdgePx) ? minProjectedEdgePx : 60;
 
     const drawEdgeBar = (pA, pB, style, barColor) => {
       const s1 = lerpPt(pA, pB, 0.3);
@@ -287,7 +297,11 @@ function drawGlowingPrism(
     };
 
     const drawCornerBall = (pt, style) => {
-      const r = style.radius;
+      const r = computeScreenEdgeBallRadius(screenEdgePx, {
+        minRadiusPx: 3,
+        maxRadiusPx: 11,
+        isActive: Boolean(style.isActive)
+      });
       const rimColor = style.isActive ? '#ffd166' : outerColor;
       ctx.save();
       if (style.haloAlpha > 0.04) {
