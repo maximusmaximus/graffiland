@@ -10,6 +10,7 @@ import {
   resolveSafeUserAvatar
 } from '../../../shared/userDisplay.mjs';
 import { api } from '../utils/api.js';
+import { useActionCooldown } from '../utils/abusePow.js';
 import { exitDomFullscreenSafely } from '../utils/cameraRecovery.js';
 import {
   buildChatProfileHref,
@@ -175,6 +176,7 @@ export default function SculptureChatDrawer({
   }, [initialSightProof, sculpture.id]);
 
   const activeBoardId = entered?.board?.sculptureId || entered?.boardId || sculpture.id;
+  const chatCooldown = useActionCooldown('chat_message');
 
   const buildFreshSightProof = useCallback(
     async (idObj) => {
@@ -1501,14 +1503,29 @@ export default function SculptureChatDrawer({
                     </button>
                   </div>
                   <button
-                    className={`chat-board-send-btn ${msgInput.trim() && !sending ? 'is-ready' : ''}`}
+                    className={`chat-board-send-btn ${
+                      msgInput.trim() && !sending && !chatCooldown.active ? 'is-ready' : ''
+                    }`}
                     data-testid="chat-composer-send"
                     type="submit"
-                    aria-label="Send message"
-                    disabled={sending || !msgInput.trim()}
+                    aria-label={
+                      chatCooldown.active
+                        ? `Slow mode: wait ${chatCooldown.formatted}`
+                        : 'Send message'
+                    }
+                    title={
+                      chatCooldown.active
+                        ? `Please wait ${chatCooldown.formatted}`
+                        : 'Send message'
+                    }
+                    disabled={sending || !msgInput.trim() || chatCooldown.active}
                   >
                     {sending ? (
                       <span className="mono" style={{ fontSize: 13 }}>…</span>
+                    ) : chatCooldown.active ? (
+                      <span className="mono" style={{ fontSize: 11, fontWeight: 700 }}>
+                        {chatCooldown.remainingSec}s
+                      </span>
                     ) : (
                       <svg
                         viewBox="0 0 24 24"

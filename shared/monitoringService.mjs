@@ -137,27 +137,46 @@ export async function getOperationalHealthReport(db, { chain = {}, ipfsProvider 
   const dayKey = new Date().toISOString().slice(0, 10);
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-  const [scCount, revCount, lmCount, pkCount, relayerToday, rlTrips, pinFails, alerts] =
-    await Promise.all([
-      db.get('SELECT COUNT(*) AS c FROM sculptures WHERE hidden = 0'),
-      db.get('SELECT COUNT(*) AS c FROM sculpture_revisions'),
-      db.get('SELECT COUNT(*) AS c FROM parcel_landmark_anchors'),
-      db.get('SELECT COUNT(*) AS c FROM user_passkeys'),
-      db.get('SELECT COALESCE(SUM(op_count), 0) AS total FROM relayer_usage WHERE day_key = ?', [
-        dayKey
-      ]),
-      db.get(
-        "SELECT COUNT(*) AS c FROM ops_events WHERE category = 'rate_limit' AND created_at >= ?",
+  const [
+    scCount,
+    revCount,
+    lmCount,
+    pkCount,
+    relayerToday,
+    rlTrips,
+    pinFails,
+    abuseActors,
+    abuseEscalations,
+    alerts
+  ] = await Promise.all([
+    db.get('SELECT COUNT(*) AS c FROM sculptures WHERE hidden = 0'),
+    db.get('SELECT COUNT(*) AS c FROM sculpture_revisions'),
+    db.get('SELECT COUNT(*) AS c FROM parcel_landmark_anchors'),
+    db.get('SELECT COUNT(*) AS c FROM user_passkeys'),
+    db.get('SELECT COALESCE(SUM(op_count), 0) AS total FROM relayer_usage WHERE day_key = ?', [
+      dayKey
+    ]),
+    db.get(
+      "SELECT COUNT(*) AS c FROM ops_events WHERE category IN ('rate_limit', 'abuse_escalation') AND created_at >= ?",
+      [since24h]
+    ),
+    db.get(
+      "SELECT COUNT(*) AS c FROM ops_events WHERE category = 'pinata' AND status = 'error' AND created_at >= ?",
+      [since24h]
+    ),
+    db
+      .get("SELECT COUNT(*) AS c FROM abuse_strikes WHERE strikes >= 1 OR manual_mute_until != ''")
+      .catch(() => ({ c: 0 })),
+    db
+      .get(
+        "SELECT COUNT(*) AS c FROM ops_events WHERE category = 'abuse_escalation' AND created_at >= ?",
         [since24h]
-      ),
-      db.get(
-        "SELECT COUNT(*) AS c FROM ops_events WHERE category = 'pinata' AND status = 'error' AND created_at >= ?",
-        [since24h]
-      ),
-      db.all(
-        "SELECT id, category, status, detail, created_at FROM ops_events WHERE status IN ('warn', 'error') ORDER BY created_at DESC LIMIT 15"
       )
-    ]);
+      .catch(() => ({ c: 0 })),
+    db.all(
+      "SELECT id, category, status, detail, created_at FROM ops_events WHERE status IN ('warn', 'error') ORDER BY created_at DESC LIMIT 15"
+    )
+  ]);
 
   return {
     status: Number(pinFails?.c || 0) > 5 ? 'degraded' : 'healthy',
@@ -171,7 +190,9 @@ export async function getOperationalHealthReport(db, { chain = {}, ipfsProvider 
       landmarks: Number(lmCount?.c || 0),
       passkeys: Number(pkCount?.c || 0),
       rateLimitTrips24h: Number(rlTrips?.c || 0),
-      pinFailures24h: Number(pinFails?.c || 0)
+      pinFailures24h: Number(pinFails?.c || 0),
+      abuseThrottledActors: Number(abuseActors?.c || 0),
+      abuseEscalations24h: Number(abuseEscalations?.c || 0)
     },
     recentAlerts: (alerts || []).map((a) => ({
       id: a.id,

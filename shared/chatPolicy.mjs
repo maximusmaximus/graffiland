@@ -1,4 +1,9 @@
 import { encodeGeohash } from '../server/services/pol.mjs';
+import {
+  capCombiningMarks,
+  sanitizeAndValidateText,
+  stripInvisibleAndBidi
+} from './textGuard.mjs';
 
 export const CHAT_SIGHT_MAX_DISTANCE_M = 75;
 export const CHAT_SIGHT_CLIENT_DISTANCE_M = 60;
@@ -18,12 +23,30 @@ export const LAND_CHAT_NAME_MAX_LEN = 48;
 
 export function normalizeLandChatName(raw) {
   if (raw === undefined || raw === null) return '';
-  let stripped = '';
-  for (const ch of String(raw)) {
-    const code = ch.charCodeAt(0);
-    stripped += code <= 31 || code === 127 ? ' ' : ch;
+  const stripped = stripInvisibleAndBidi(String(raw), { singleLine: true });
+  const { text: deZalgo } = capCombiningMarks(stripped, 2);
+  return deZalgo.trim().slice(0, LAND_CHAT_NAME_MAX_LEN);
+}
+
+export function validateLandChatName(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { ok: true, value: '', error: '', policyViolation: false };
   }
-  return stripped.replace(/\s+/g, ' ').trim().slice(0, LAND_CHAT_NAME_MAX_LEN);
+  const checked = sanitizeAndValidateText(raw, {
+    fieldLabel: 'Chat name',
+    minLen: 1,
+    maxLen: LAND_CHAT_NAME_MAX_LEN,
+    singleLine: true,
+    allowEmpty: true,
+    allowUrls: false,
+    blockImpersonation: true
+  });
+  return {
+    ok: checked.ok,
+    value: checked.value,
+    error: checked.error,
+    policyViolation: Boolean(checked.policyViolation)
+  };
 }
 
 export function resolveLandChatDisplayName(landDisplayName, customChatName = '') {

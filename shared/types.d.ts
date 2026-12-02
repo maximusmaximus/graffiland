@@ -85,6 +85,8 @@ export interface OperationalHealthReport {
     passkeys: number;
     rateLimitTrips24h: number;
     pinFailures24h: number;
+    abuseThrottledActors?: number;
+    abuseEscalations24h?: number;
   };
   recentAlerts: Array<{
     id: string;

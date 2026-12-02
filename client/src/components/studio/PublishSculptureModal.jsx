@@ -13,6 +13,7 @@ import { scrollFieldInsideContainer } from '../../utils/virtualKeyboardOverlay.j
 import { useVisualViewportLayout } from '../../hooks/useVisualViewportLayout.js';
 import { projectVoxelsToIsoCubes } from '../../utils/sculptureThumbnailRenderer.js';
 import { dispatchErrorResolveAction, resolveErrorNextAction } from '../../utils/errorResolution.js';
+import { useActionCooldown } from '../../utils/abusePow.js';
 import { resolvePublishedShareTarget } from '../../utils/publishedShareHelpers.js';
 import { EmojiInput, EmojiTextarea } from '../EmojiField.jsx';
 import BarcodeIcon from '../BarcodeIcon.jsx';
@@ -90,6 +91,10 @@ export default function PublishSculptureModal({
     ? resolveLandDisplayName(activeTargetLand, { fallback: 'Land' })
     : '';
   const targetLandFrozen = Boolean(activeTargetLand?.isFrozen);
+  const publishCooldown = useActionCooldown('publish');
+  const landCreateCooldown = useActionCooldown('land_create');
+  const activePublishCooldown =
+    !activeTargetLand && landCreateCooldown.active ? landCreateCooldown : publishCooldown;
   const backdropCloseProps = useSafeBackdropClose(onClose);
   const [shareLinkCopied, setShareLinkCopied] = useState(false);
   const [showReceiptMore, setShowReceiptMore] = useState(false);
@@ -1386,11 +1391,21 @@ export default function PublishSculptureModal({
                   type="submit"
                   className="btn btn-pink"
                   style={{ flex: '1 1 180px' }}
-                  disabled={publishing || !hasPublishableArt || targetLandFrozen}
+                  disabled={
+                    publishing ||
+                    !hasPublishableArt ||
+                    targetLandFrozen ||
+                    activePublishCooldown.active
+                  }
                 >
-                  <XeroIcon emoji={activeTargetLand ? '🎨' : '🚀'} size={16} />
+                  <XeroIcon
+                    emoji={activePublishCooldown.active ? '⏳' : activeTargetLand ? '🎨' : '🚀'}
+                    size={16}
+                  />
                   {publishing
                     ? 'Publishing...'
+                    : activePublishCooldown.active
+                    ? `Please wait ${activePublishCooldown.formatted}`
                     : targetLandFrozen
                     ? 'Land Frozen'
                     : activeTargetLand

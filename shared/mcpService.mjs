@@ -1,5 +1,6 @@
 import { buildAgentSpec } from './agentService.mjs';
 import { getAgentProfile } from './agentAuthService.mjs';
+import { enforceAbuseGuard, recordPolicyViolationStrike } from './abuseGuard.mjs';
 import {
   claimClueUnlockedGrant,
   enterChatBoard,
@@ -213,7 +214,10 @@ export async function handleMcpJsonRpc(
     mintSculptureFn,
     notifyMobileFn,
     emitMetadataUpdateFn = null,
-    stagedBlobStore = null
+    stagedBlobStore = null,
+    req = null,
+    abuseSecret = '',
+    abuseEnv = null
   }
 ) {
   const id = rpcBody?.id ?? null;
@@ -268,7 +272,57 @@ export async function handleMcpJsonRpc(
   if (method === 'tools/call') {
     const toolName = String(params?.name || '');
     const args = params?.arguments || {};
+
+    // Layer 2: Paired & autonomous MCP writes share the owner's abuse budget & cooldowns
+    const MCP_TOOL_ABUSE_SCOPE = {
+      claim_land: 'land_create',
+      put_sculpture_on_land: 'publish',
+      load_3d_model_on_land: 'publish',
+      batch_build_land: 'publish',
+      update_land_parcel: 'land_settings',
+      update_land_volume: 'land_settings',
+      update_land_settings: 'land_settings',
+      update_profile: 'profile_update',
+      update_land_sculpture: 'social_write',
+      delete_land_sculpture: 'social_write',
+      set_sculpture_visibility: 'social_write',
+      manage_land_chat_whitelist: 'social_write',
+      rollback_sculpture_revision: 'social_write',
+      erase_land: 'social_write',
+      sign_and_execute_pending: 'social_write',
+      create_art_quest: 'social_write',
+      transfer_land_deed: 'social_write',
+      list_land_for_sale: 'social_write',
+      buy_land_deed: 'social_write'
+    };
+    let domainScope = MCP_TOOL_ABUSE_SCOPE[toolName] || '';
+    if (toolName === 'land_chat') {
+      const act = String(args?.action || '').toLowerCase();
+      if (act === 'post' || act === 'send' || act === 'message') domainScope = 'chat_message';
+      else if (act === 'init' || act === 'request_grant' || act === 'claim_grant') {
+        domainScope = 'chat_admin';
+      }
+    }
+    if (domainScope && ownerUser) {
+      await enforceAbuseGuard(db, {
+        scope: 'mcp_write',
+        user: ownerUser,
+        req,
+        secret: abuseSecret,
+        env: abuseEnv
+      });
+      await enforceAbuseGuard(db, {
+        scope: domainScope,
+        user: ownerUser,
+        req,
+        resourceKey: String(args?.parcelId || args?.sculptureId || ''),
+        secret: abuseSecret,
+        env: abuseEnv
+      });
+    }
+
     let toolResult;
+    try {
 
     if (toolName === 'get_spec') {
       toolResult = buildAgentSpec(apiOrigin);
@@ -1148,6 +1202,19 @@ export async function handleMcpJsonRpc(
       });
     } else {
       throw new McpServiceError(`Unknown MCP tool: ${toolName}`, 404);
+    }
+    } catch (err) {
+      if (err?.extra?.policyViolation && ownerUser) {
+        await recordPolicyViolationStrike(db, {
+          user: ownerUser,
+          req,
+          scope: domainScope || 'mcp_write',
+          reason: err.message || 'MCP policy violation',
+          secret: abuseSecret,
+          env: abuseEnv
+        });
+      }
+      throw err;
     }
 
     return {

@@ -12,6 +12,7 @@ import {
 import { recordInPersonHumanInteraction } from './landArchiveService.mjs';
 import { normalizeParcelId } from './mcp/helpers.mjs';
 import { formatPinBatchMeta, getPinnedBatchMeta, isUserLandHolder } from './pinService.mjs';
+import { sanitizeAndValidateText } from './textGuard.mjs';
 
 function sanitizePublicEcJwk(raw) {
   const jwk = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -62,7 +63,24 @@ function sanitizeClueInput(body) {
       'Clue answers must never leave your device; wrap the room key client-side via PBKDF2.'
     );
   }
-  const cluePrompt = String(body?.cluePrompt || '').trim().slice(0, CHAT_CLUE_PROMPT_MAX);
+  const rawClue = String(body?.cluePrompt || '').trim();
+  let cluePrompt = '';
+  if (rawClue) {
+    const clueCheck = sanitizeAndValidateText(rawClue, {
+      fieldLabel: 'Clue prompt',
+      minLen: 1,
+      maxLen: CHAT_CLUE_PROMPT_MAX,
+      singleLine: true,
+      allowEmpty: true,
+      allowUrls: false
+    });
+    if (!clueCheck.ok) {
+      throw new ChatHttpError(400, clueCheck.error, {
+        policyViolation: Boolean(clueCheck.policyViolation)
+      });
+    }
+    cluePrompt = clueCheck.value;
+  }
   let clueWrappedJson = '';
   if (cluePrompt) {
     const raw = body?.clueWrappedJson;

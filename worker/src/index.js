@@ -269,6 +269,15 @@ import {
   recordOpsEvent
 } from '../../shared/monitoringService.mjs';
 import {
+  adminClearAbuseActor,
+  adminMuteAbuseActor,
+  checkOrRecordMediaUploadDedupe,
+  enforceAbuseGuard,
+  listAdminAbuseReport,
+  pruneExpiredAbuseRecords,
+  recordPolicyViolationStrike
+} from '../../shared/abuseGuard.mjs';
+import {
   buildPropertyOwnerPrompt,
   normalizePairingCode
 } from '../../shared/landSignatureMessage.mjs';
@@ -416,9 +425,9 @@ function corsHeaders(request) {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers':
-      'Content-Type, Accept, Authorization, X-Graffiland-Pairing-Code, Signature, Signature-Input, Signature-Agent',
+      'Content-Type, Accept, Authorization, X-Graffiland-Pairing-Code, X-Abuse-Pow-Token, X-Abuse-Pow-Nonce, Signature, Signature-Input, Signature-Agent',
     'Access-Control-Expose-Headers':
-      'Link, Content-Signal, x-markdown-tokens, WWW-Authenticate, Accept-Signature',
+      'Retry-After, Link, Content-Signal, x-markdown-tokens, WWW-Authenticate, Accept-Signature',
     'Access-Control-Max-Age': '86400'
   };
 }
@@ -2049,6 +2058,41 @@ export default {
 
     const d1Adapter = createResilientD1Adapter(env.DB);
     const stagedBlobStore = createWorkerStagedBlobStore(env);
+    const abuseSecret = String(env.ABUSE_GUARD_SECRET || cfg.sessionSecret || '');
+    const abusePowDifficultyOverride = Number(env.ABUSE_POW_DIFFICULTY_OVERRIDE || 0);
+
+    const guardWorkerWrite = (scope, opts = {}) =>
+      enforceAbuseGuard(d1Adapter, {
+        scope,
+        user: opts.user || null,
+        req: request,
+        resourceKey: opts.resourceKey || '',
+        duplicatePayload: opts.duplicatePayload || null,
+        secret: abuseSecret,
+        env,
+        powDifficultyOverride: abusePowDifficultyOverride
+      });
+
+    const workerWriteError = async (err, fallbackMsg = 'Request failed', { user = null, scope = 'api' } = {}) => {
+      if (err?.extra?.policyViolation) {
+        await recordPolicyViolationStrike(d1Adapter, {
+          user,
+          req: request,
+          scope,
+          reason: err.message || fallbackMsg,
+          secret: abuseSecret,
+          env
+        });
+      }
+      const retryAfter = Number(err?.retryAfterSec || err?.extra?.retryAfterSec || 0);
+      const extraHeaders = retryAfter > 0 ? { 'Retry-After': String(Math.ceil(retryAfter)) } : {};
+      return jsonResponse(
+        { error: err?.message || fallbackMsg, ...(err?.extra || {}) },
+        err?.statusCode || 400,
+        request,
+        extraHeaders
+      );
+    };
 
     // Agent Sculpture Handoff Spec & Location-Anchored Session Routes
     if (pathname === '/api/agent/spec' && request.method === 'GET') {
@@ -2058,6 +2102,7 @@ export default {
     if (pathname === '/api/agent/sessions' && request.method === 'POST') {
       try {
         const caller = await getAuthUser(request, env, cfg);
+        await guardWorkerWrite('auth_anon', { user: caller });
         const body = await request.json().catch(() => ({}));
         const out = await createAgentSession(d1Adapter, {
           callerUser: caller,
@@ -2066,17 +2111,14 @@ export default {
         });
         return jsonResponse(out, 201, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Failed to create agent session' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Failed to create agent session', { scope: 'auth_anon' });
       }
     }
 
     const agentSubmitMatch = pathname.match(/^\/api\/agent\/sessions\/([^/]+)\/sculpture$/);
     if (agentSubmitMatch && request.method === 'POST') {
       try {
+        await guardWorkerWrite('auth_anon', { user: null });
         const code = decodeURIComponent(agentSubmitMatch[1]);
         const body = await request.json().catch(() => ({}));
         const out = await submitAgentSculpture(d1Adapter, {
@@ -2086,11 +2128,7 @@ export default {
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Failed to stage agent sculpture', ...(err?.extra || {}) },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Failed to stage agent sculpture', { scope: 'auth_anon' });
       }
     }
 
@@ -2112,6 +2150,7 @@ export default {
     // Google Login
     if (pathname === '/api/auth/google' && request.method === 'POST') {
       try {
+        await guardWorkerWrite('auth_anon', { user: null });
         const body = await request.json().catch(() => ({}));
         const profile = await verifyGooglePayload(body, cfg);
         const now = new Date().toISOString();
@@ -2161,6 +2200,9 @@ export default {
         );
         return jsonResponse({ token, user: sanitizeUser(userRow) }, 200, request);
       } catch (err) {
+        if (err?.statusCode === 429 || err?.statusCode === 428) {
+          return workerWriteError(err, 'Too many sign-in attempts', { scope: 'auth_anon' });
+        }
         return jsonResponse({ error: err.message || 'Google login failed' }, 401, request);
       }
     }
@@ -2205,34 +2247,77 @@ export default {
     }
 
     if (pathname === '/api/profile' && (request.method === 'PATCH' || request.method === 'POST')) {
+      let user = null;
       try {
-        const user = await getAuthUser(request, env, cfg);
+        user = await getAuthUser(request, env, cfg);
         if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        await guardWorkerWrite('profile_update', { user });
         const body = await request.json().catch(() => ({}));
         let nextAvatar = body?.avatarImage;
         let nextHeader = body?.headerImage;
-        if (env.MEDIA_BUCKET && typeof nextAvatar === 'string' && nextAvatar.trim().startsWith('data:image/')) {
+        const hasInlineAvatar =
+          typeof nextAvatar === 'string' && nextAvatar.trim().startsWith('data:image/');
+        const hasInlineHeader =
+          typeof nextHeader === 'string' && nextHeader.trim().startsWith('data:image/');
+        if (hasInlineAvatar || hasInlineHeader) {
+          await guardWorkerWrite('media_upload', { user });
+        }
+        if (env.MEDIA_BUCKET && hasInlineAvatar) {
           const chk = validateProfileImage(nextAvatar, { kind: 'avatar' });
           if (chk.ok) {
-            const off = await offloadDataUrlToR2(env, {
-              dataUrl: chk.value,
-              prefix: 'profiles',
-              id: `av-${user.id}`,
-              origin: url.origin
-            }).catch(() => ({ offloaded: false }));
-            if (off.offloaded && off.url) nextAvatar = off.url;
+            const dedupe = await checkOrRecordMediaUploadDedupe(d1Adapter, {
+              actorKey: `user:${user.id}`,
+              scope: 'avatar',
+              content: chk.value
+            });
+            if (dedupe.deduplicated && dedupe.storageUrl) {
+              nextAvatar = dedupe.storageUrl;
+            } else {
+              const off = await offloadDataUrlToR2(env, {
+                dataUrl: chk.value,
+                prefix: 'profiles',
+                id: `av-${user.id}`,
+                origin: url.origin
+              }).catch(() => ({ offloaded: false }));
+              if (off.offloaded && off.url) {
+                nextAvatar = off.url;
+                await d1Adapter
+                  .run(
+                    'UPDATE media_upload_hashes SET storage_url = ? WHERE actor_key = ? AND scope = ? AND content_sha256 = ?',
+                    [off.url, `user:${user.id}`, 'avatar', dedupe.contentSha256]
+                  )
+                  .catch(() => {});
+              }
+            }
           }
         }
-        if (env.MEDIA_BUCKET && typeof nextHeader === 'string' && nextHeader.trim().startsWith('data:image/')) {
+        if (env.MEDIA_BUCKET && hasInlineHeader) {
           const chk = validateProfileImage(nextHeader, { kind: 'header' });
           if (chk.ok) {
-            const off = await offloadDataUrlToR2(env, {
-              dataUrl: chk.value,
-              prefix: 'profiles',
-              id: `hdr-${user.id}`,
-              origin: url.origin
-            }).catch(() => ({ offloaded: false }));
-            if (off.offloaded && off.url) nextHeader = off.url;
+            const dedupe = await checkOrRecordMediaUploadDedupe(d1Adapter, {
+              actorKey: `user:${user.id}`,
+              scope: 'header',
+              content: chk.value
+            });
+            if (dedupe.deduplicated && dedupe.storageUrl) {
+              nextHeader = dedupe.storageUrl;
+            } else {
+              const off = await offloadDataUrlToR2(env, {
+                dataUrl: chk.value,
+                prefix: 'profiles',
+                id: `hdr-${user.id}`,
+                origin: url.origin
+              }).catch(() => ({ offloaded: false }));
+              if (off.offloaded && off.url) {
+                nextHeader = off.url;
+                await d1Adapter
+                  .run(
+                    'UPDATE media_upload_hashes SET storage_url = ? WHERE actor_key = ? AND scope = ? AND content_sha256 = ?',
+                    [off.url, `user:${user.id}`, 'header', dedupe.contentSha256]
+                  )
+                  .catch(() => {});
+              }
+            }
           }
         }
         const updated = await updateUserProfile(d1Adapter, {
@@ -2242,7 +2327,8 @@ export default {
           avatarImage: nextAvatar,
           headerImage: nextHeader,
           profilePublic:
-            typeof body?.profilePublic === 'boolean' ? body.profilePublic : undefined
+            typeof body?.profilePublic === 'boolean' ? body.profilePublic : undefined,
+          env
         });
         const [pub, mintStatus] = await Promise.all([
           getPublicProfile(d1Adapter, {
@@ -2255,7 +2341,7 @@ export default {
         ]);
         return jsonResponse({ user: sanitizeUser(updated), ...pub, mintStatus }, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Failed to save profile' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Failed to save profile', { user, scope: 'profile_update' });
       }
     }
 
@@ -2278,12 +2364,16 @@ export default {
 
     // Cloud Saved Drafts (Auto-Saved & Named WIP Sculptures)
     if (pathname === '/api/drafts') {
+      let user = null;
       try {
-        const user = await getAuthUser(request, env, cfg);
+        user = await getAuthUser(request, env, cfg);
         if (request.method === 'GET') {
           return jsonResponse(await listUserDrafts(d1Adapter, { user }), 200, request);
         }
         if (request.method === 'POST') {
+          if (user) {
+            await guardWorkerWrite('draft_save', { user });
+          }
           const body = await request.json().catch(() => ({}));
           let nextBody = body;
           if (
@@ -2305,11 +2395,7 @@ export default {
         }
         return jsonResponse({ error: 'Method not allowed' }, 405, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Draft request failed' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Draft request failed', { user, scope: 'draft_save' });
       }
     }
 
@@ -2855,6 +2941,14 @@ export default {
           maxRequests: 10
         });
         const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('land_create', {
+          user,
+          duplicatePayload: [
+            String(body?.customName || ''),
+            String(body?.lat ?? ''),
+            String(body?.lng ?? '')
+          ]
+        });
         const out = await claimDormantLand(d1Adapter, {
           agentUser: user,
           parcelId: body?.parcelId || '',
@@ -2869,11 +2963,7 @@ export default {
         });
         return jsonResponse(out, 201, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Land claim failed', ...(err?.extra || {}) },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Land claim failed', { user, scope: 'land_create' });
       }
     }
 
@@ -2882,19 +2972,20 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
       try {
+        const parcelId = decodeURIComponent(landVolumeMatch[1]);
+        await guardWorkerWrite('land_settings', { user, resourceKey: parcelId });
         const body = await request.json().catch(() => ({}));
         const out = await updateLandVolume(d1Adapter, {
-          parcelId: decodeURIComponent(landVolumeMatch[1]),
+          parcelId,
           user,
           volume: body?.volume || body || {}
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Could not update 3D land volume', ...(err?.extra || {}) },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Could not update 3D land volume', {
+          user,
+          scope: 'land_settings'
+        });
       }
     }
 
@@ -2903,20 +2994,18 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
       try {
+        const parcelId = decodeURIComponent(landCheckInMatch[1]);
+        await guardWorkerWrite('social_write', { user, resourceKey: parcelId });
         const body = await request.json().catch(() => ({}));
         const out = await checkInToLandInPerson(d1Adapter, {
-          parcelId: decodeURIComponent(landCheckInMatch[1]),
+          parcelId,
           user,
           body,
           userAgent: request.headers.get('User-Agent') || ''
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'In-person check-in failed', ...(err?.extra || {}) },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'In-person check-in failed', { user, scope: 'social_write' });
       }
     }
 
@@ -3018,9 +3107,15 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
       try {
+        const parcelId = decodeURIComponent(landQuestsMatch[1]);
         const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('social_write', {
+          user,
+          resourceKey: parcelId,
+          duplicatePayload: [parcelId, String(body?.title || ''), String(body?.prompt || '')]
+        });
         const out = await createArtQuest(d1Adapter, {
-          parcelId: decodeURIComponent(landQuestsMatch[1]),
+          parcelId,
           user,
           title: body?.title,
           prompt: body?.prompt,
@@ -3031,7 +3126,7 @@ export default {
         });
         return jsonResponse({ quest: out }, 201, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Quest creation failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Quest creation failed', { user, scope: 'social_write' });
       }
     }
 
@@ -3064,6 +3159,7 @@ export default {
         if (request.method === 'POST') {
           const user = await getAuthUser(request, env, cfg);
           if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+          await guardWorkerWrite('social_write', { user });
           const body = await request.json().catch(() => ({}));
           const listing = await createMarketplaceListing(d1Adapter, {
             sculptureId: body?.sculptureId,
@@ -3075,7 +3171,7 @@ export default {
         }
         return jsonResponse({ error: 'Method not allowed' }, 405, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Marketplace error' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Marketplace error', { scope: 'social_write' });
       }
     }
 
@@ -3084,6 +3180,7 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
       try {
+        await guardWorkerWrite('social_write', { user });
         const body = await request.json().catch(() => ({}));
         const out = await executeMarketplacePurchase(d1Adapter, {
           listingId: decodeURIComponent(marketBuyMatch[1]),
@@ -3094,7 +3191,7 @@ export default {
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Purchase failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Purchase failed', { user, scope: 'social_write' });
       }
     }
 
@@ -3205,9 +3302,11 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
       try {
+        const parcelId = decodeURIComponent(landTransferMatch[1]);
+        await guardWorkerWrite('social_write', { user, resourceKey: parcelId });
         const body = await request.json().catch(() => ({}));
         const out = await transferLandDeed(d1Adapter, {
-          parcelId: decodeURIComponent(landTransferMatch[1]),
+          parcelId,
           callerUser: user,
           toAddress: body?.toAddress || '',
           includeOwnedArtworks: Boolean(body?.includeOwnedArtworks),
@@ -3218,11 +3317,7 @@ export default {
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Land Deed transfer failed', ...(err?.extra || {}) },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Land Deed transfer failed', { user, scope: 'social_write' });
       }
     }
 
@@ -3259,6 +3354,7 @@ export default {
       if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
       try {
         const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('social_write', { user, resourceKey: String(body?.parcelId || '') });
         const out = await listLandDeedForSale(d1Adapter, {
           parcelId: body?.parcelId,
           sellerUser: user,
@@ -3272,7 +3368,7 @@ export default {
         });
         return jsonResponse(out, 201, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Land listing failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Land listing failed', { user, scope: 'social_write' });
       }
     }
 
@@ -3281,13 +3377,14 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
       try {
+        await guardWorkerWrite('social_write', { user });
         const out = await cancelLandDeedListing(d1Adapter, {
           listingId: decodeURIComponent(landCancelMatch[1]),
           callerUser: user
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Cancel listing failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Cancel listing failed', { user, scope: 'social_write' });
       }
     }
 
@@ -3296,6 +3393,7 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
       try {
+        await guardWorkerWrite('social_write', { user });
         const body = await request.json().catch(() => ({}));
         const out = await buyLandDeed(d1Adapter, {
           listingId: decodeURIComponent(landBuyMatch[1]),
@@ -3306,7 +3404,7 @@ export default {
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Land purchase failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Land purchase failed', { user, scope: 'social_write' });
       }
     }
 
@@ -3421,10 +3519,14 @@ export default {
           mintSculptureFn: makeWorkerMintHook(),
           notifyMobileFn: notifyWorkerMobile,
           emitMetadataUpdateFn: makeWorkerMetadataUpdateHook(),
-          stagedBlobStore
+          stagedBlobStore,
+          req: request,
+          abuseSecret,
+          abuseEnv: env
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
+        const retryAfter = Number(err?.retryAfterSec || err?.extra?.retryAfterSec || 0);
         return jsonResponse(
           {
             jsonrpc: '2.0',
@@ -3436,7 +3538,8 @@ export default {
             }
           },
           err?.statusCode || 400,
-          request
+          request,
+          retryAfter > 0 ? { 'Retry-After': String(Math.ceil(retryAfter)) } : {}
         );
       }
     }
@@ -3826,15 +3929,25 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        const parcelId = decodeURIComponent(landSettingsMatch[1]);
         const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('land_settings', {
+          user,
+          resourceKey: parcelId,
+          duplicatePayload: [
+            parcelId,
+            String(body?.chatName ?? body?.chat_name ?? ''),
+            String(body?.chatAccessMode ?? body?.chat_access_mode ?? '')
+          ]
+        });
         const out = await updateLandSettings(d1Adapter, {
-          parcelId: decodeURIComponent(landSettingsMatch[1]),
+          parcelId,
           user,
           body
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Settings update failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Settings update failed', { user, scope: 'land_settings' });
       }
     }
 
@@ -3843,9 +3956,18 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        const parcelId = decodeURIComponent(landOgSettingsMatch[1]);
         const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('media_upload', { user, resourceKey: parcelId });
+        if (typeof body?.customImageDataUrl === 'string' && body.customImageDataUrl) {
+          await checkOrRecordMediaUploadDedupe(d1Adapter, {
+            actorKey: `user:${user.id}`,
+            scope: 'land_og',
+            content: body.customImageDataUrl
+          });
+        }
         const out = await updateLandOgSettings(d1Adapter, {
-          parcelId: decodeURIComponent(landOgSettingsMatch[1]),
+          parcelId,
           user,
           body,
           offloadImageFn: ({ dataUrl, prefix, id }) =>
@@ -3853,11 +3975,10 @@ export default {
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'OG preview settings update failed' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'OG preview settings update failed', {
+          user,
+          scope: 'media_upload'
+        });
       }
     }
 
@@ -3866,9 +3987,18 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        const sculptureId = decodeURIComponent(sculptureOgUploadMatch[1]);
         const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('media_upload', { user, resourceKey: sculptureId });
+        if (typeof body?.previewDataUrl === 'string' && body.previewDataUrl) {
+          await checkOrRecordMediaUploadDedupe(d1Adapter, {
+            actorKey: `user:${user.id}`,
+            scope: 'sculpture_og',
+            content: body.previewDataUrl
+          });
+        }
         const out = await updateSculptureOgPreview(d1Adapter, {
-          sculptureId: decodeURIComponent(sculptureOgUploadMatch[1]),
+          sculptureId,
           user,
           previewDataUrl: body?.previewDataUrl || '',
           offloadImageFn: ({ dataUrl, prefix, id }) =>
@@ -3876,11 +4006,10 @@ export default {
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Sculpture OG preview upload failed' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Sculpture OG preview upload failed', {
+          user,
+          scope: 'media_upload'
+        });
       }
     }
 
@@ -3899,6 +4028,15 @@ export default {
         }
         if (request.method === 'POST') {
           const body = await request.json().catch(() => ({}));
+          await guardWorkerWrite('social_write', {
+            user,
+            resourceKey: parcelId,
+            duplicatePayload: [
+              parcelId,
+              'add_contributor',
+              String(body?.contributorSub || body?.identifier || body?.walletAddress || '')
+            ]
+          });
           return jsonResponse(
             await addLandContributor(d1Adapter, { parcelId, user, body }),
             200,
@@ -3907,7 +4045,7 @@ export default {
         }
         return jsonResponse({ error: 'Method not allowed' }, 405, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Contributor request failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Contributor request failed', { user, scope: 'social_write' });
       }
     }
 
@@ -3916,14 +4054,16 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        const parcelId = decodeURIComponent(landContribDelMatch[1]);
+        await guardWorkerWrite('social_write', { user, resourceKey: parcelId });
         const out = await removeLandContributor(d1Adapter, {
-          parcelId: decodeURIComponent(landContribDelMatch[1]),
+          parcelId,
           contributorSub: decodeURIComponent(landContribDelMatch[2]),
           user
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Remove contributor failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Remove contributor failed', { user, scope: 'social_write' });
       }
     }
 
@@ -3942,6 +4082,15 @@ export default {
         }
         if (request.method === 'POST') {
           const body = await request.json().catch(() => ({}));
+          await guardWorkerWrite('social_write', {
+            user,
+            resourceKey: parcelId,
+            duplicatePayload: [
+              parcelId,
+              'add_whitelist',
+              String(body?.userSub || body?.identifier || body?.walletAddress || '')
+            ]
+          });
           return jsonResponse(
             await addLandChatWhitelistMember(d1Adapter, { parcelId, user, body }),
             200,
@@ -3950,11 +4099,10 @@ export default {
         }
         return jsonResponse({ error: 'Method not allowed' }, 405, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Chat whitelist request failed' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Chat whitelist request failed', {
+          user,
+          scope: 'social_write'
+        });
       }
     }
 
@@ -3965,18 +4113,19 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        const parcelId = decodeURIComponent(landChatWhitelistDelMatch[1]);
+        await guardWorkerWrite('social_write', { user, resourceKey: parcelId });
         const out = await removeLandChatWhitelistMember(d1Adapter, {
-          parcelId: decodeURIComponent(landChatWhitelistDelMatch[1]),
+          parcelId,
           userSub: decodeURIComponent(landChatWhitelistDelMatch[2]),
           user
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Remove whitelist member failed' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Remove whitelist member failed', {
+          user,
+          scope: 'social_write'
+        });
       }
     }
 
@@ -3985,15 +4134,17 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        const parcelId = decodeURIComponent(landEraseMatch[1]);
+        await guardWorkerWrite('social_write', { user, resourceKey: parcelId });
         const body = await request.json().catch(() => ({}));
         const out = await directOwnerEraseLand(d1Adapter, {
-          parcelId: decodeURIComponent(landEraseMatch[1]),
+          parcelId,
           user,
           body
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Erase land failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Erase land failed', { user, scope: 'social_write' });
       }
     }
 
@@ -4002,15 +4153,25 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        const parcelId = decodeURIComponent(landUpdateMatch[1]);
         const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('land_settings', {
+          user,
+          resourceKey: parcelId,
+          duplicatePayload: [
+            parcelId,
+            String(body?.customName ?? body?.name ?? body?.title ?? ''),
+            String(body?.description ?? body?.curationNote ?? '')
+          ]
+        });
         const out = await directOwnerUpdateParcel(d1Adapter, {
-          parcelId: decodeURIComponent(landUpdateMatch[1]),
+          parcelId,
           user,
           body
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Land update failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Land update failed', { user, scope: 'land_settings' });
       }
     }
 
@@ -4020,12 +4181,18 @@ export default {
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       let quotaConsumed = false;
       try {
+        const parcelId = decodeURIComponent(landCreateMatch[1]);
         const body = await request.json().catch(() => ({}));
         await checkRateLimit(d1Adapter, {
           scope: 'land_create',
           key: user.id,
           windowSec: 60,
           maxRequests: 30
+        });
+        await guardWorkerWrite('publish', {
+          user,
+          resourceKey: parcelId,
+          duplicatePayload: [String(body?.title || ''), String(body?.description || ''), parcelId]
         });
         const qRes = await checkAndConsumeRelayerQuota(d1Adapter, {
           userId: user.id,
@@ -4034,7 +4201,7 @@ export default {
         });
         quotaConsumed = Boolean(qRes?.consumed);
         const out = await directOwnerCreateSculptureOnLand(d1Adapter, {
-          parcelId: decodeURIComponent(landCreateMatch[1]),
+          parcelId,
           user,
           body,
           pinSculptureFn: makeWorkerPinHook(),
@@ -4049,11 +4216,7 @@ export default {
         return jsonResponse(out, out?.requiresOwnerApproval ? 202 : 200, request);
       } catch (err) {
         if (quotaConsumed) await refundRelayerQuota(d1Adapter, { userId: user.id });
-        return jsonResponse(
-          { error: err.message || 'Create sculpture on land failed', ...(err?.extra || {}) },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Create sculpture on land failed', { user, scope: 'publish' });
       }
     }
 
@@ -4179,16 +4342,18 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        const sculptureId = decodeURIComponent(ownerVisMatch[1]);
+        await guardWorkerWrite('social_write', { user, resourceKey: sculptureId });
         const body = await request.json().catch(() => ({}));
         const out = await directOwnerSetSculptureVisibility(d1Adapter, {
-          sculptureId: decodeURIComponent(ownerVisMatch[1]),
+          sculptureId,
           user,
           hidden: Boolean(body?.hidden),
           reason: body?.reason || ''
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Visibility update failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Visibility update failed', { user, scope: 'social_write' });
       }
     }
 
@@ -4197,9 +4362,11 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        const sculptureId = decodeURIComponent(editMatch[1]);
+        await guardWorkerWrite('social_write', { user, resourceKey: sculptureId });
         const body = await request.json().catch(() => ({}));
         const out = await directOwnerUpdateSculpture(d1Adapter, {
-          sculptureId: decodeURIComponent(editMatch[1]),
+          sculptureId,
           user,
           body,
           pinSculptureFn: makeWorkerPinHook(),
@@ -4207,7 +4374,7 @@ export default {
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Update sculpture failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Update sculpture failed', { user, scope: 'social_write' });
       }
     }
 
@@ -4274,6 +4441,7 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        await guardWorkerWrite('social_write', { user });
         const body = await request.json().catch(() => ({}));
         const ua = request.headers.get('User-Agent') || '';
         const isMobile =
@@ -4288,11 +4456,10 @@ export default {
         });
         return jsonResponse(out, 201, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Failed to stage signature request', ...(err?.extra || {}) },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Failed to stage signature request', {
+          user,
+          scope: 'social_write'
+        });
       }
     }
 
@@ -4422,6 +4589,16 @@ export default {
 
         const validation = validatePublishPayload(body);
         if (!validation.ok) {
+          if (validation.policyViolation) {
+            await recordPolicyViolationStrike(d1Adapter, {
+              user,
+              req: request,
+              scope: 'publish',
+              reason: validation.policyReason || validation.errors[0] || 'Publish policy violation',
+              secret: abuseSecret,
+              env
+            });
+          }
           return jsonResponse(
             { error: validation.errors.join(' '), errors: validation.errors },
             400,
@@ -4471,6 +4648,14 @@ export default {
           key: user.id,
           windowSec: 60,
           maxRequests: 30
+        });
+        await guardWorkerWrite('publish', {
+          user,
+          duplicatePayload: [
+            validation.title,
+            validation.description,
+            String(body?.targetParcelId || '')
+          ]
         });
 
         const verticalBounds = computeVerticalBounds(validation.cleanVoxels);
@@ -4634,6 +4819,10 @@ export default {
             resolvedCustomModel = fitRes.customModel;
             autoFitApplied = fitRes.autoFitPlacement;
           }
+        }
+
+        if (!resolvedTarget.matchedExisting) {
+          await guardWorkerWrite('land_create', { user, resourceKey: effectiveParcelId });
         }
 
         const qRes = await checkAndConsumeRelayerQuota(d1Adapter, {
@@ -4971,6 +5160,9 @@ export default {
           request
         );
       } catch (err) {
+        if (err?.statusCode === 429 || err?.statusCode === 428) {
+          return workerWriteError(err, 'Publish temporarily throttled', { user, scope: 'publish' });
+        }
         const safeErr = formatChainRpcError(err, cfg.network.name);
         return jsonResponse(
           { error: safeErr.message || 'Publish failed', ...(safeErr?.extra || {}) },
@@ -5023,6 +5215,59 @@ export default {
         200,
         request
       );
+    }
+
+    if (pathname === '/api/admin/abuse' && request.method === 'GET') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+      const report = await listAdminAbuseReport(d1Adapter);
+      return jsonResponse(report, 200, request);
+    }
+
+    if (pathname === '/api/admin/abuse/clear' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        const out = await adminClearAbuseActor(d1Adapter, {
+          actorKey: body?.actorKey,
+          adminUser: user,
+          note: body?.note || 'Cleared by administrator'
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not clear actor strikes' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/admin/abuse/mute' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        const out = await adminMuteAbuseActor(d1Adapter, {
+          actorKey: body?.actorKey,
+          adminUser: user,
+          durationHours: Number(body?.durationHours || 24),
+          suppressTicker: body?.suppressTicker !== false,
+          addStrikes: Number(body?.addStrikes || 5),
+          note: body?.note || 'Placed in cooling box by administrator'
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not mute actor' },
+          err?.statusCode || 400,
+          request
+        );
+      }
     }
 
     // Admin R2 media migration trigger (offloads legacy inline previews/models/profiles from D1 to R2)
@@ -5125,23 +5370,36 @@ export default {
         const body = await request.json().catch(() => ({}));
         let out;
         if (action === 'init') {
+          await guardWorkerWrite('chat_admin', { user, resourceKey: sculptureId });
           out = await initChatBoard(chatDb, { sculptureId, user, body, userAgent });
         } else if (action === 'clue') {
+          await guardWorkerWrite('chat_admin', { user, resourceKey: sculptureId });
           out = await updateBoardClue(chatDb, { sculptureId, user, body, userAgent });
         } else if (action === 'enter') {
           out = await enterChatBoard(chatDb, { sculptureId, user, body, userAgent });
         } else if (action === 'request-grant') {
+          await guardWorkerWrite('chat_admin', { user, resourceKey: sculptureId });
           out = await requestChatGrant(chatDb, { sculptureId, user, body, userAgent });
         } else if (action === 'claim-grant') {
+          await guardWorkerWrite('chat_admin', { user, resourceKey: sculptureId });
           out = await claimClueUnlockedGrant(chatDb, { sculptureId, user, body, userAgent });
         } else if (action === 'grants') {
+          await guardWorkerWrite('chat_admin', { user, resourceKey: sculptureId });
           out = await submitPeerGrant(chatDb, { sculptureId, user, body });
         } else if (action === 'messages') {
+          await guardWorkerWrite('chat_message', {
+            user,
+            resourceKey: sculptureId,
+            duplicatePayload: [sculptureId, String(body?.ciphertextB64 || '').slice(0, 128)]
+          });
           out = await postEncryptedChatMessage(chatDb, { sculptureId, user, body, userAgent });
         }
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Chat request failed' }, err?.statusCode || 400, request);
+        return workerWriteError(err, 'Chat request failed', {
+          user,
+          scope: action === 'messages' ? 'chat_message' : 'chat_admin'
+        });
       }
     }
 
@@ -5192,6 +5450,7 @@ export default {
         }
         const user = await getAuthUser(request, env, cfg);
         if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        await guardWorkerWrite('chat_admin', { user, resourceKey: sculptureId });
         const body = await request.json().catch(() => ({}));
         let out;
         if (action === 'owner-seal') {
@@ -5228,11 +5487,7 @@ export default {
         }
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err.message || 'Pinned IPFS message request failed' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerWriteError(err, 'Pinned IPFS message request failed', { scope: 'chat_admin' });
       }
     }
 
@@ -5661,6 +5916,7 @@ export default {
     const stagedBlobStore = createWorkerStagedBlobStore(env);
     await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
     await rollupAndPruneTelemetry(d1Adapter, { retentionDays: 14 }).catch(() => {});
+    await pruneExpiredAbuseRecords(d1Adapter).catch(() => {});
     await compactSignatureRequestsMaintenance(d1Adapter, { stagedBlobStore }).catch(() => {});
     await pruneExpiredStagedBlobs(env, { maxDeletes: 100 }).catch(() => {});
     const workerOrigin = String(

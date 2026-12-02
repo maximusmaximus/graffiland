@@ -274,6 +274,14 @@ import {
   recordOpsEvent
 } from '../shared/monitoringService.mjs';
 import {
+  adminClearAbuseActor,
+  adminMuteAbuseActor,
+  checkOrRecordMediaUploadDedupe,
+  enforceAbuseGuard,
+  listAdminAbuseReport,
+  recordPolicyViolationStrike
+} from '../shared/abuseGuard.mjs';
+import {
   buildPropertyOwnerPrompt,
   normalizePairingCode
 } from '../shared/landSignatureMessage.mjs';
@@ -292,6 +300,10 @@ export function createAppServer(serverOptions = {}) {
     Number.isFinite(Number(serverOptions?.mcpRateLimit))
       ? Number(serverOptions.mcpRateLimit)
       : 120;
+  const abuseStrictOverride =
+    typeof serverOptions?.strictAbuseGuard === 'boolean' ? serverOptions.strictAbuseGuard : undefined;
+  const abuseSecret = process.env.ABUSE_GUARD_SECRET || CONFIG.sessionSecret;
+  const abusePowDifficultyOverride = Number(serverOptions?.powDifficultyOverride || 0);
   const db = getDb();
   const app = express();
 
@@ -346,7 +358,11 @@ export function createAppServer(serverOptions = {}) {
       .trim();
     return hostHeader.split(':')[0].toLowerCase() || 'localhost';
   }
-  app.use(cors());
+  app.use(
+    cors({
+      exposedHeaders: ['Retry-After', 'Link', 'Content-Signal', 'WWW-Authenticate', 'Accept-Signature']
+    })
+  );
   app.use(express.json({ limit: '12mb' }));
 
   const applyDiscoveryHeaders = (req, res) => {
@@ -707,6 +723,7 @@ export function createAppServer(serverOptions = {}) {
   app.post('/api/agent/sessions', async (req, res) => {
     try {
       const caller = getAuthUserFromRequest(req);
+      await guardWrite('auth_anon', req, { user: caller });
       const apiOrigin = `${req.protocol}://${req.get('host')}`;
       const out = await createAgentSession(sharedDb, {
         callerUser: caller,
@@ -715,7 +732,7 @@ export function createAppServer(serverOptions = {}) {
       });
       res.status(201).json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({ error: err.message || 'Failed to create agent session' });
+      await sendWriteError(req, res, err, 'Failed to create agent session', 'auth_anon');
     }
   });
 
@@ -731,6 +748,7 @@ export function createAppServer(serverOptions = {}) {
 
   app.post('/api/agent/sessions/:code/sculpture', async (req, res) => {
     try {
+      await guardWrite('auth_anon', req, { user: null });
       const apiOrigin = `${req.protocol}://${req.get('host')}`;
       const out = await submitAgentSculpture(sharedDb, {
         code: req.params.code,
@@ -739,21 +757,22 @@ export function createAppServer(serverOptions = {}) {
       });
       res.json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({
-        error: err.message || 'Failed to stage agent sculpture',
-        ...(err?.extra || {})
-      });
+      await sendWriteError(req, res, err, 'Failed to stage agent sculpture', 'auth_anon');
     }
   });
 
   // Google Auth Only
   app.post('/api/auth/google', async (req, res) => {
     try {
+      await guardWrite('auth_anon', req, { user: null });
       const profile = await verifyGoogleSignIn(req.body || {});
       const userRow = upsertGoogleUser(profile);
       const token = issueSessionToken(userRow);
       res.json({ token, user: sanitizeUser(userRow) });
     } catch (err) {
+      if (err?.statusCode === 429 || err?.statusCode === 428) {
+        return sendWriteError(req, res, err, 'Too many sign-in attempts', 'auth_anon');
+      }
       res.status(401).json({ error: err.message || 'Google login failed' });
     }
   });
@@ -796,6 +815,29 @@ export function createAppServer(serverOptions = {}) {
 
   const handleProfileSave = async (req, res) => {
     try {
+      await guardWrite('profile_update', req);
+      const hasInlineAvatar =
+        typeof req.body?.avatarImage === 'string' && req.body.avatarImage.startsWith('data:image/');
+      const hasInlineHeader =
+        typeof req.body?.headerImage === 'string' && req.body.headerImage.startsWith('data:image/');
+      if (hasInlineAvatar || hasInlineHeader) {
+        await guardWrite('media_upload', req);
+        const actorKey = `user:${req.user.id}`;
+        if (hasInlineAvatar) {
+          await checkOrRecordMediaUploadDedupe(chatDb, {
+            actorKey,
+            scope: 'avatar',
+            content: req.body.avatarImage
+          });
+        }
+        if (hasInlineHeader) {
+          await checkOrRecordMediaUploadDedupe(chatDb, {
+            actorKey,
+            scope: 'header',
+            content: req.body.headerImage
+          });
+        }
+      }
       const updated = await updateUserProfile(chatDb, {
         user: req.user,
         username: req.body?.username,
@@ -803,7 +845,8 @@ export function createAppServer(serverOptions = {}) {
         avatarImage: req.body?.avatarImage,
         headerImage: req.body?.headerImage,
         profilePublic:
-          typeof req.body?.profilePublic === 'boolean' ? req.body.profilePublic : undefined
+          typeof req.body?.profilePublic === 'boolean' ? req.body.profilePublic : undefined,
+        strictAbuseGuard: abuseStrictOverride
       });
       const origin = `${req.protocol}://${req.get('host')}`;
       const [pub, mintStatus] = await Promise.all([
@@ -817,7 +860,7 @@ export function createAppServer(serverOptions = {}) {
       ]);
       res.json({ user: sanitizeUser(updated), ...pub, mintStatus });
     } catch (err) {
-      res.status(err?.statusCode || 400).json({ error: err.message || 'Failed to save profile' });
+      await sendWriteError(req, res, err, 'Failed to save profile', 'profile_update');
     }
   };
   app.patch('/api/profile', requireAuth, handleProfileSave);
@@ -1201,15 +1244,63 @@ export function createAppServer(serverOptions = {}) {
     run: async (sql, params = []) => db.prepare(sql).run(...params)
   };
 
-  function handleChatRoute(fn) {
+  async function guardWrite(scope, req, opts = {}) {
+    return enforceAbuseGuard(chatDb, {
+      scope,
+      user: opts.user !== undefined ? opts.user : req?.user || null,
+      req,
+      resourceKey: opts.resourceKey || '',
+      duplicatePayload: opts.duplicatePayload || null,
+      secret: abuseSecret,
+      strict: abuseStrictOverride,
+      powDifficultyOverride: abusePowDifficultyOverride
+    });
+  }
+
+  async function sendWriteError(req, res, err, fallbackMessage = 'Request failed', scope = 'api') {
+    if (err?.extra?.policyViolation) {
+      await recordPolicyViolationStrike(chatDb, {
+        user: req?.user || null,
+        req,
+        scope,
+        reason: err.message || fallbackMessage,
+        secret: abuseSecret,
+        strict: abuseStrictOverride
+      });
+    }
+    const retryAfter = Number(err?.retryAfterSec || err?.extra?.retryAfterSec || 0);
+    if (retryAfter > 0) {
+      res.setHeader('Retry-After', String(Math.ceil(retryAfter)));
+    }
+    return res
+      .status(err?.statusCode || 400)
+      .json({ error: err?.message || fallbackMessage, ...(err?.extra || {}) });
+  }
+
+  function handleChatRoute(fn, routeOpts = null) {
     return async (req, res) => {
       try {
+        if (routeOpts?.abuseScope) {
+          const resourceKey =
+            typeof routeOpts.resourceKey === 'function'
+              ? routeOpts.resourceKey(req)
+              : routeOpts.resourceKey || '';
+          const duplicatePayload =
+            typeof routeOpts.duplicatePayload === 'function'
+              ? routeOpts.duplicatePayload(req)
+              : null;
+          await guardWrite(routeOpts.abuseScope, req, { resourceKey, duplicatePayload });
+        }
         const result = await fn(req);
         res.json(result);
       } catch (err) {
-        res
-          .status(err?.statusCode || 400)
-          .json({ error: err.message || 'Chat request failed', ...(err?.extra || {}) });
+        await sendWriteError(
+          req,
+          res,
+          err,
+          'Chat request failed',
+          routeOpts?.abuseScope || 'api'
+        );
       }
     };
   }
@@ -1217,26 +1308,30 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/sculptures/:id/chat/init',
     requireAuth,
-    handleChatRoute((req) =>
-      initChatBoard(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        userAgent: req.headers['user-agent'] || ''
-      })
+    handleChatRoute(
+      (req) =>
+        initChatBoard(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body,
+          userAgent: req.headers['user-agent'] || ''
+        }),
+      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
     )
   );
 
   app.post(
     '/api/sculptures/:id/chat/clue',
     requireAuth,
-    handleChatRoute((req) =>
-      updateBoardClue(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        userAgent: req.headers['user-agent'] || ''
-      })
+    handleChatRoute(
+      (req) =>
+        updateBoardClue(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body,
+          userAgent: req.headers['user-agent'] || ''
+        }),
+      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
     )
   );
 
@@ -1256,26 +1351,30 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/sculptures/:id/chat/request-grant',
     requireAuth,
-    handleChatRoute((req) =>
-      requestChatGrant(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        userAgent: req.headers['user-agent'] || ''
-      })
+    handleChatRoute(
+      (req) =>
+        requestChatGrant(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body,
+          userAgent: req.headers['user-agent'] || ''
+        }),
+      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
     )
   );
 
   app.post(
     '/api/sculptures/:id/chat/claim-grant',
     requireAuth,
-    handleChatRoute((req) =>
-      claimClueUnlockedGrant(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        userAgent: req.headers['user-agent'] || ''
-      })
+    handleChatRoute(
+      (req) =>
+        claimClueUnlockedGrant(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body,
+          userAgent: req.headers['user-agent'] || ''
+        }),
+      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
     )
   );
 
@@ -1296,27 +1395,39 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/sculptures/:id/chat/grants',
     requireAuth,
-    handleChatRoute((req) =>
-      submitPeerGrant(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body
-      })
+    handleChatRoute(
+      (req) =>
+        submitPeerGrant(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body
+        }),
+      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
     )
   );
 
   app.post(
     '/api/sculptures/:id/chat/messages',
     requireAuth,
-    handleChatRoute(async (req) => {
-      const out = await postEncryptedChatMessage(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        userAgent: req.headers['user-agent'] || ''
-      });
-      return out;
-    })
+    handleChatRoute(
+      async (req) => {
+        const out = await postEncryptedChatMessage(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body,
+          userAgent: req.headers['user-agent'] || ''
+        });
+        return out;
+      },
+      {
+        abuseScope: 'chat_message',
+        resourceKey: (req) => req.params.id,
+        duplicatePayload: (req) => [
+          req.params.id,
+          String(req.body?.ciphertextB64 || '').slice(0, 128)
+        ]
+      }
+    )
   );
 
   async function readIpfsJsonDoc(cid) {
@@ -1339,55 +1450,63 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/sculptures/:id/pins/owner-seal',
     requireAuth,
-    handleChatRoute((req) =>
-      getOwnerPinSeal(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        readIpfsJsonFn: readIpfsJsonDoc,
-        pinMasterKek: CONFIG.pinMasterKek
-      })
+    handleChatRoute(
+      (req) =>
+        getOwnerPinSeal(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          readIpfsJsonFn: readIpfsJsonDoc,
+          pinMasterKek: CONFIG.pinMasterKek
+        }),
+      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
     )
   );
 
   app.post(
     '/api/sculptures/:id/pins/batch',
     requireAuth,
-    handleChatRoute((req) =>
-      saveEncryptedPinBatch(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        pinJsonFn: (obj, name) => pinJsonDocumentToIpfs(obj, name)
-      })
+    handleChatRoute(
+      (req) =>
+        saveEncryptedPinBatch(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body,
+          pinJsonFn: (obj, name) => pinJsonDocumentToIpfs(obj, name)
+        }),
+      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
     )
   );
 
   app.post(
     '/api/sculptures/:id/pins/challenge',
     requireAuth,
-    handleChatRoute((req) =>
-      issueParcelPresenceChallenge(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        userAgent: req.headers['user-agent'] || ''
-      })
+    handleChatRoute(
+      (req) =>
+        issueParcelPresenceChallenge(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body,
+          userAgent: req.headers['user-agent'] || ''
+        }),
+      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
     )
   );
 
   app.post(
     '/api/sculptures/:id/pins/unlock',
     requireAuth,
-    handleChatRoute((req) =>
-      unlockPinnedBatchForParcelVisitor(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        userAgent: req.headers['user-agent'] || '',
-        readIpfsJsonFn: readIpfsJsonDoc,
-        pinMasterKek: CONFIG.pinMasterKek,
-        expectedRpId: getRequestRpId(req)
-      })
+    handleChatRoute(
+      (req) =>
+        unlockPinnedBatchForParcelVisitor(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body,
+          userAgent: req.headers['user-agent'] || '',
+          readIpfsJsonFn: readIpfsJsonDoc,
+          pinMasterKek: CONFIG.pinMasterKek,
+          expectedRpId: getRequestRpId(req)
+        }),
+      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
     )
   );
 
@@ -1400,7 +1519,9 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/drafts',
     requireAuth,
-    handleChatRoute((req) => saveUserDraft(chatDb, { user: req.user, body: req.body }))
+    handleChatRoute((req) => saveUserDraft(chatDb, { user: req.user, body: req.body }), {
+      abuseScope: 'draft_save'
+    })
   );
 
   app.get(
@@ -1464,13 +1585,15 @@ export function createAppServer(serverOptions = {}) {
   // Zero-OAuth Agent Auth, Scouting, Free Claims, Quests & 5%/3%/2% Marketplace
   app.post(
     '/api/agents/challenge',
-    handleChatRoute((req) =>
-      issueAgentAuthChallenge(chatDb, { walletAddress: req.body?.walletAddress })
+    handleChatRoute(
+      (req) => issueAgentAuthChallenge(chatDb, { walletAddress: req.body?.walletAddress }),
+      { abuseScope: 'auth_anon' }
     )
   );
 
   app.post('/api/agents/register', async (req, res) => {
     try {
+      await guardWrite('auth_anon', req, { user: null });
       const out = await registerOrLoginAgentWallet(chatDb, {
         walletAddress: req.body?.walletAddress,
         nonce: req.body?.nonce,
@@ -1483,7 +1606,7 @@ export function createAppServer(serverOptions = {}) {
       });
       res.status(201).json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({ error: err.message || 'Agent registration failed' });
+      await sendWriteError(req, res, err, 'Agent registration failed', 'auth_anon');
     }
   });
 
@@ -1631,6 +1754,13 @@ export function createAppServer(serverOptions = {}) {
 
   app.post('/api/lands/claim', requireAuth, async (req, res) => {
     try {
+      await guardWrite('land_create', req, {
+        duplicatePayload: [
+          String(req.body?.customName || ''),
+          String(req.body?.lat ?? ''),
+          String(req.body?.lng ?? '')
+        ]
+      });
       const out = await claimDormantLand(chatDb, {
         agentUser: req.user,
         parcelId: req.body?.parcelId || '',
@@ -1645,15 +1775,13 @@ export function createAppServer(serverOptions = {}) {
       });
       res.status(201).json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({
-        error: err.message || 'Land claim failed',
-        ...(err?.extra || {})
-      });
+      await sendWriteError(req, res, err, 'Land claim failed', 'land_create');
     }
   });
 
   app.post('/api/lands/:parcelId/volume', requireAuth, async (req, res) => {
     try {
+      await guardWrite('land_settings', req, { resourceKey: req.params.parcelId });
       const out = await updateLandVolume(chatDb, {
         parcelId: req.params.parcelId,
         user: req.user,
@@ -1661,10 +1789,7 @@ export function createAppServer(serverOptions = {}) {
       });
       res.json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({
-        error: err.message || 'Could not update 3D land volume',
-        ...(err?.extra || {})
-      });
+      await sendWriteError(req, res, err, 'Could not update 3D land volume', 'land_settings');
     }
   });
 
@@ -1712,6 +1837,7 @@ export function createAppServer(serverOptions = {}) {
 
   app.post('/api/lands/:parcelId/checkin', requireAuth, async (req, res) => {
     try {
+      await guardWrite('social_write', req, { resourceKey: req.params.parcelId });
       const out = await checkInToLandInPerson(chatDb, {
         parcelId: req.params.parcelId,
         user: req.user,
@@ -1720,15 +1846,16 @@ export function createAppServer(serverOptions = {}) {
       });
       res.json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({
-        error: err.message || 'In-person check-in failed',
-        ...(err?.extra || {})
-      });
+      await sendWriteError(req, res, err, 'In-person check-in failed', 'social_write');
     }
   });
 
   app.post('/api/lands/:parcelId/quests', requireAuth, async (req, res) => {
     try {
+      await guardWrite('social_write', req, {
+        resourceKey: req.params.parcelId,
+        duplicatePayload: [req.params.parcelId, String(req.body?.title || ''), String(req.body?.prompt || '')]
+      });
       const out = await createArtQuest(chatDb, {
         parcelId: req.params.parcelId,
         user: req.user,
@@ -1741,7 +1868,7 @@ export function createAppServer(serverOptions = {}) {
       });
       res.status(201).json({ quest: out });
     } catch (err) {
-      res.status(err?.statusCode || 400).json({ error: err.message || 'Quest creation failed' });
+      await sendWriteError(req, res, err, 'Quest creation failed', 'social_write');
     }
   });
 
@@ -1770,6 +1897,7 @@ export function createAppServer(serverOptions = {}) {
 
   app.post('/api/marketplace/listings', requireAuth, async (req, res) => {
     try {
+      await guardWrite('social_write', req);
       const listing = await createMarketplaceListing(chatDb, {
         sculptureId: req.body?.sculptureId,
         sellerUser: req.user,
@@ -1778,12 +1906,13 @@ export function createAppServer(serverOptions = {}) {
       });
       res.status(201).json({ listing });
     } catch (err) {
-      res.status(err?.statusCode || 400).json({ error: err.message || 'Listing failed' });
+      await sendWriteError(req, res, err, 'Listing failed', 'social_write');
     }
   });
 
   app.post('/api/marketplace/listings/:id/buy', requireAuth, async (req, res) => {
     try {
+      await guardWrite('social_write', req);
       const out = await executeMarketplacePurchase(chatDb, {
         listingId: req.params.id,
         buyerUser: req.user,
@@ -1793,7 +1922,7 @@ export function createAppServer(serverOptions = {}) {
       });
       res.json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({ error: err.message || 'Purchase failed' });
+      await sendWriteError(req, res, err, 'Purchase failed', 'social_write');
     }
   });
 
@@ -1884,6 +2013,7 @@ export function createAppServer(serverOptions = {}) {
 
   app.post('/api/lands/:parcelId/transfer', requireAuth, async (req, res) => {
     try {
+      await guardWrite('social_write', req, { resourceKey: req.params.parcelId });
       const publicOrigin = `${req.protocol}://${req.get('host')}`;
       const chainCfg = getChainStatus();
       const out = await transferLandDeed(chatDb, {
@@ -1898,9 +2028,7 @@ export function createAppServer(serverOptions = {}) {
       });
       res.json(out);
     } catch (err) {
-      res
-        .status(err?.statusCode || 400)
-        .json({ error: err.message || 'Land Deed transfer failed', ...(err?.extra || {}) });
+      await sendWriteError(req, res, err, 'Land Deed transfer failed', 'social_write');
     }
   });
 
@@ -1929,6 +2057,7 @@ export function createAppServer(serverOptions = {}) {
 
   app.post('/api/marketplace/lands/list', requireAuth, async (req, res) => {
     try {
+      await guardWrite('social_write', req, { resourceKey: req.body?.parcelId || '' });
       const publicOrigin = `${req.protocol}://${req.get('host')}`;
       const chainCfg = getChainStatus();
       const out = await listLandDeedForSale(chatDb, {
@@ -1944,24 +2073,26 @@ export function createAppServer(serverOptions = {}) {
       });
       res.status(201).json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({ error: err.message || 'Land listing failed' });
+      await sendWriteError(req, res, err, 'Land listing failed', 'social_write');
     }
   });
 
   app.post('/api/marketplace/lands/listings/:id/cancel', requireAuth, async (req, res) => {
     try {
+      await guardWrite('social_write', req);
       const out = await cancelLandDeedListing(chatDb, {
         listingId: req.params.id,
         callerUser: req.user
       });
       res.json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({ error: err.message || 'Cancel listing failed' });
+      await sendWriteError(req, res, err, 'Cancel listing failed', 'social_write');
     }
   });
 
   app.post('/api/marketplace/lands/listings/:id/buy', requireAuth, async (req, res) => {
     try {
+      await guardWrite('social_write', req);
       const chainCfg = getChainStatus();
       const out = await buyLandDeed(chatDb, {
         listingId: req.params.id,
@@ -1972,7 +2103,7 @@ export function createAppServer(serverOptions = {}) {
       });
       res.json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({ error: err.message || 'Land purchase failed' });
+      await sendWriteError(req, res, err, 'Land purchase failed', 'social_write');
     }
   });
 
@@ -2060,7 +2191,15 @@ export function createAppServer(serverOptions = {}) {
         pinSculptureFn: makePinHook(),
         mintSculptureFn: makeMintHook(),
         notifyMobileFn: notifyPairedMobile,
-        emitMetadataUpdateFn: emitMetadataUpdateOnChain
+        emitMetadataUpdateFn: emitMetadataUpdateOnChain,
+        req,
+        abuseSecret,
+        abuseEnv:
+          abuseStrictOverride === true
+            ? { ABUSE_GUARD_STRICT: '1' }
+            : abuseStrictOverride === false
+            ? { ABUSE_GUARD_TEST_RELAXED: '1' }
+            : null
       });
       res.json(out);
     } catch (err) {
@@ -2080,28 +2219,32 @@ export function createAppServer(serverOptions = {}) {
   app.put(
     '/api/sculptures/:id',
     requireAuth,
-    handleChatRoute((req) =>
-      directOwnerUpdateSculpture(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        pinSculptureFn: makePinHook(),
-        emitMetadataUpdateFn: emitMetadataUpdateOnChain
-      })
+    handleChatRoute(
+      (req) =>
+        directOwnerUpdateSculpture(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body,
+          pinSculptureFn: makePinHook(),
+          emitMetadataUpdateFn: emitMetadataUpdateOnChain
+        }),
+      { abuseScope: 'social_write', resourceKey: (req) => req.params.id }
     )
   );
 
   app.post(
     '/api/sculptures/:id/edit',
     requireAuth,
-    handleChatRoute((req) =>
-      directOwnerUpdateSculpture(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        pinSculptureFn: makePinHook(),
-        emitMetadataUpdateFn: emitMetadataUpdateOnChain
-      })
+    handleChatRoute(
+      (req) =>
+        directOwnerUpdateSculpture(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          body: req.body,
+          pinSculptureFn: makePinHook(),
+          emitMetadataUpdateFn: emitMetadataUpdateOnChain
+        }),
+      { abuseScope: 'social_write', resourceKey: (req) => req.params.id }
     )
   );
 
@@ -2113,34 +2256,40 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/sculptures/:id/revisions/:revNum/rollback',
     requireAuth,
-    handleChatRoute((req) =>
-      directOwnerRollbackRevision(chatDb, {
-        sculptureId: req.params.id,
-        revNum: Number(req.params.revNum),
-        user: req.user,
-        emitMetadataUpdateFn: emitMetadataUpdateOnChain
-      })
+    handleChatRoute(
+      (req) =>
+        directOwnerRollbackRevision(chatDb, {
+          sculptureId: req.params.id,
+          revNum: Number(req.params.revNum),
+          user: req.user,
+          emitMetadataUpdateFn: emitMetadataUpdateOnChain
+        }),
+      { abuseScope: 'social_write', resourceKey: (req) => req.params.id }
     )
   );
 
   app.post(
     '/api/sculptures/:id/visibility',
     requireAuth,
-    handleChatRoute((req) =>
-      directOwnerSetSculptureVisibility(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        hidden: Boolean(req.body?.hidden),
-        reason: req.body?.reason || ''
-      })
+    handleChatRoute(
+      (req) =>
+        directOwnerSetSculptureVisibility(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          hidden: Boolean(req.body?.hidden),
+          reason: req.body?.reason || ''
+        }),
+      { abuseScope: 'social_write', resourceKey: (req) => req.params.id }
     )
   );
 
   app.delete(
     '/api/sculptures/:id',
     requireAuth,
-    handleChatRoute((req) =>
-      directOwnerDeleteSculpture(chatDb, { sculptureId: req.params.id, user: req.user })
+    handleChatRoute(
+      (req) =>
+        directOwnerDeleteSculpture(chatDb, { sculptureId: req.params.id, user: req.user }),
+      { abuseScope: 'social_write', resourceKey: (req) => req.params.id }
     )
   );
 
@@ -2447,36 +2596,66 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/lands/:parcelId/settings',
     requireAuth,
-    handleChatRoute((req) =>
-      updateLandSettings(chatDb, {
-        parcelId: req.params.parcelId,
-        user: req.user,
-        body: req.body
-      })
+    handleChatRoute(
+      (req) =>
+        updateLandSettings(chatDb, {
+          parcelId: req.params.parcelId,
+          user: req.user,
+          body: req.body
+        }),
+      {
+        abuseScope: 'land_settings',
+        resourceKey: (req) => req.params.parcelId,
+        duplicatePayload: (req) => [
+          req.params.parcelId,
+          String(req.body?.chatName ?? req.body?.chat_name ?? ''),
+          String(req.body?.chatAccessMode ?? req.body?.chat_access_mode ?? '')
+        ]
+      }
     )
   );
 
   app.post(
     '/api/lands/:parcelId/og-settings',
     requireAuth,
-    handleChatRoute((req) =>
-      updateLandOgSettings(chatDb, {
-        parcelId: req.params.parcelId,
-        user: req.user,
-        body: req.body
-      })
+    handleChatRoute(
+      async (req) => {
+        if (typeof req.body?.customImageDataUrl === 'string' && req.body.customImageDataUrl) {
+          await checkOrRecordMediaUploadDedupe(chatDb, {
+            actorKey: `user:${req.user.id}`,
+            scope: 'land_og',
+            content: req.body.customImageDataUrl
+          });
+        }
+        return updateLandOgSettings(chatDb, {
+          parcelId: req.params.parcelId,
+          user: req.user,
+          body: req.body
+        });
+      },
+      { abuseScope: 'media_upload', resourceKey: (req) => req.params.parcelId }
     )
   );
 
   app.post(
     '/api/sculptures/:id/og-preview',
     requireAuth,
-    handleChatRoute((req) =>
-      updateSculptureOgPreview(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        previewDataUrl: req.body?.previewDataUrl || ''
-      })
+    handleChatRoute(
+      async (req) => {
+        if (typeof req.body?.previewDataUrl === 'string' && req.body.previewDataUrl) {
+          await checkOrRecordMediaUploadDedupe(chatDb, {
+            actorKey: `user:${req.user.id}`,
+            scope: 'sculpture_og',
+            content: req.body.previewDataUrl
+          });
+        }
+        return updateSculptureOgPreview(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          previewDataUrl: req.body?.previewDataUrl || ''
+        });
+      },
+      { abuseScope: 'media_upload', resourceKey: (req) => req.params.id }
     )
   );
 
@@ -2494,24 +2673,36 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/lands/:parcelId/contributors',
     requireAuth,
-    handleChatRoute((req) =>
-      addLandContributor(chatDb, {
-        parcelId: req.params.parcelId,
-        user: req.user,
-        body: req.body
-      })
+    handleChatRoute(
+      (req) =>
+        addLandContributor(chatDb, {
+          parcelId: req.params.parcelId,
+          user: req.user,
+          body: req.body
+        }),
+      {
+        abuseScope: 'social_write',
+        resourceKey: (req) => req.params.parcelId,
+        duplicatePayload: (req) => [
+          req.params.parcelId,
+          'add_contributor',
+          String(req.body?.contributorSub || req.body?.identifier || req.body?.walletAddress || '')
+        ]
+      }
     )
   );
 
   app.delete(
     '/api/lands/:parcelId/contributors/:contributorSub',
     requireAuth,
-    handleChatRoute((req) =>
-      removeLandContributor(chatDb, {
-        parcelId: req.params.parcelId,
-        contributorSub: req.params.contributorSub,
-        user: req.user
-      })
+    handleChatRoute(
+      (req) =>
+        removeLandContributor(chatDb, {
+          parcelId: req.params.parcelId,
+          contributorSub: req.params.contributorSub,
+          user: req.user
+        }),
+      { abuseScope: 'social_write', resourceKey: (req) => req.params.parcelId }
     )
   );
 
@@ -2529,86 +2720,121 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/lands/:parcelId/chat-whitelist',
     requireAuth,
-    handleChatRoute((req) =>
-      addLandChatWhitelistMember(chatDb, {
-        parcelId: req.params.parcelId,
-        user: req.user,
-        body: req.body
-      })
+    handleChatRoute(
+      (req) =>
+        addLandChatWhitelistMember(chatDb, {
+          parcelId: req.params.parcelId,
+          user: req.user,
+          body: req.body
+        }),
+      {
+        abuseScope: 'social_write',
+        resourceKey: (req) => req.params.parcelId,
+        duplicatePayload: (req) => [
+          req.params.parcelId,
+          'add_whitelist',
+          String(req.body?.userSub || req.body?.identifier || req.body?.walletAddress || '')
+        ]
+      }
     )
   );
 
   app.delete(
     '/api/lands/:parcelId/chat-whitelist/:userSub',
     requireAuth,
-    handleChatRoute((req) =>
-      removeLandChatWhitelistMember(chatDb, {
-        parcelId: req.params.parcelId,
-        userSub: req.params.userSub,
-        user: req.user
-      })
+    handleChatRoute(
+      (req) =>
+        removeLandChatWhitelistMember(chatDb, {
+          parcelId: req.params.parcelId,
+          userSub: req.params.userSub,
+          user: req.user
+        }),
+      { abuseScope: 'social_write', resourceKey: (req) => req.params.parcelId }
     )
   );
 
   app.post(
     '/api/lands/:parcelId/erase',
     requireAuth,
-    handleChatRoute((req) =>
-      directOwnerEraseLand(chatDb, {
-        parcelId: req.params.parcelId,
-        user: req.user,
-        body: req.body
-      })
+    handleChatRoute(
+      (req) =>
+        directOwnerEraseLand(chatDb, {
+          parcelId: req.params.parcelId,
+          user: req.user,
+          body: req.body
+        }),
+      { abuseScope: 'social_write', resourceKey: (req) => req.params.parcelId }
     )
   );
 
   app.post(
     '/api/lands/:parcelId/update',
     requireAuth,
-    handleChatRoute((req) =>
-      directOwnerUpdateParcel(chatDb, {
-        parcelId: req.params.parcelId,
-        user: req.user,
-        body: req.body
-      })
+    handleChatRoute(
+      (req) =>
+        directOwnerUpdateParcel(chatDb, {
+          parcelId: req.params.parcelId,
+          user: req.user,
+          body: req.body
+        }),
+      {
+        abuseScope: 'land_settings',
+        resourceKey: (req) => req.params.parcelId,
+        duplicatePayload: (req) => [
+          req.params.parcelId,
+          String(req.body?.customName ?? req.body?.name ?? req.body?.title ?? ''),
+          String(req.body?.description ?? req.body?.curationNote ?? '')
+        ]
+      }
     )
   );
 
   app.post(
     '/api/lands/:parcelId/sculptures',
     requireAuth,
-    handleChatRoute(async (req) => {
-      await checkRateLimit(chatDb, {
-        scope: 'land_create',
-        key: req.user.id,
-        windowSec: 60,
-        maxRequests: effectivePublishRateLimit
-      });
-      const quotaRes = await checkAndConsumeRelayerQuota(chatDb, {
-        userId: req.user.id,
-        isAdmin: Boolean(req.user.is_admin),
-        dailyQuota: effectiveRelayerDailyQuota
-      });
-      try {
-        const out = await directOwnerCreateSculptureOnLand(chatDb, {
-          parcelId: req.params.parcelId,
-          user: req.user,
-          body: req.body,
-          pinSculptureFn: makePinHook(),
-          mintSculptureFn: makeMintHook(),
-          notifyMobileFn: notifyPairedMobile
+    handleChatRoute(
+      async (req) => {
+        await checkRateLimit(chatDb, {
+          scope: 'land_create',
+          key: req.user.id,
+          windowSec: 60,
+          maxRequests: effectivePublishRateLimit
         });
-        if (out?.requiresOwnerApproval && quotaRes?.consumed) {
-          await refundRelayerQuota(chatDb, { userId: req.user.id });
+        await guardWrite('publish', req, {
+          resourceKey: req.params.parcelId,
+          duplicatePayload: [
+            String(req.body?.title || ''),
+            String(req.body?.description || ''),
+            req.params.parcelId
+          ]
+        });
+        const quotaRes = await checkAndConsumeRelayerQuota(chatDb, {
+          userId: req.user.id,
+          isAdmin: Boolean(req.user.is_admin),
+          dailyQuota: effectiveRelayerDailyQuota
+        });
+        try {
+          const out = await directOwnerCreateSculptureOnLand(chatDb, {
+            parcelId: req.params.parcelId,
+            user: req.user,
+            body: req.body,
+            pinSculptureFn: makePinHook(),
+            mintSculptureFn: makeMintHook(),
+            notifyMobileFn: notifyPairedMobile
+          });
+          if (out?.requiresOwnerApproval && quotaRes?.consumed) {
+            await refundRelayerQuota(chatDb, { userId: req.user.id });
+          }
+          return out;
+        } catch (err) {
+          if (quotaRes?.consumed) {
+            await refundRelayerQuota(chatDb, { userId: req.user.id });
+          }
+          throw err;
         }
-        return out;
-      } catch (err) {
-        if (quotaRes?.consumed) {
-          await refundRelayerQuota(chatDb, { userId: req.user.id });
-        }
-        throw err;
-      }
-    })
+      },
+      { abuseScope: null }
+    )
   );
 
   app.post(
@@ -2709,6 +2935,7 @@ export function createAppServer(serverOptions = {}) {
 
   app.post('/api/signatures/requests', requireAuth, async (req, res) => {
     try {
+      await guardWrite('social_write', req);
       const ua = String(req.headers['user-agent'] || '');
       const isMobile =
         Boolean(req.body?.deviceProfile?.isMobile) || /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
@@ -2721,10 +2948,7 @@ export function createAppServer(serverOptions = {}) {
       });
       res.status(201).json(out);
     } catch (err) {
-      res.status(err?.statusCode || 400).json({
-        error: err.message || 'Failed to create signature request',
-        ...(err?.extra || {})
-      });
+      await sendWriteError(req, res, err, 'Failed to create signature request', 'social_write');
     }
   });
 
@@ -2820,6 +3044,16 @@ export function createAppServer(serverOptions = {}) {
 
       const validation = validatePublishPayload(req.body);
       if (!validation.ok) {
+        if (validation.policyViolation) {
+          await recordPolicyViolationStrike(chatDb, {
+            user: req.user,
+            req,
+            scope: 'publish',
+            reason: validation.policyReason || validation.errors[0] || 'Publish policy violation',
+            secret: abuseSecret,
+            strict: abuseStrictOverride
+          });
+        }
         return res.status(400).json({ error: validation.errors.join(' '), errors: validation.errors });
       }
 
@@ -2863,6 +3097,13 @@ export function createAppServer(serverOptions = {}) {
         key: req.user.id || req.ip || 'anon',
         windowSec: 60,
         maxRequests: effectivePublishRateLimit
+      });
+      await guardWrite('publish', req, {
+        duplicatePayload: [
+          validation.title,
+          validation.description,
+          String(req.body?.targetParcelId || '')
+        ]
       });
 
       const verticalBounds = computeVerticalBounds(validation.cleanVoxels);
@@ -3007,6 +3248,10 @@ export function createAppServer(serverOptions = {}) {
           resolvedCustomModel = fitRes.customModel;
           autoFitApplied = fitRes.autoFitPlacement;
         }
+      }
+
+      if (!resolvedTarget.matchedExisting) {
+        await guardWrite('land_create', req, { resourceKey: effectiveParcelId });
       }
 
       const quotaRes = await checkAndConsumeRelayerQuota(chatDb, {
@@ -3363,6 +3608,44 @@ export function createAppServer(serverOptions = {}) {
       res.json({ ...report, clientTelemetry });
     } catch (err) {
       res.status(500).json({ error: err.message || 'Could not compute metrics' });
+    }
+  });
+
+  app.get('/api/admin/abuse', requireAdmin, async (_req, res) => {
+    try {
+      const report = await listAdminAbuseReport(chatDb);
+      res.json(report);
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Could not load abuse report' });
+    }
+  });
+
+  app.post('/api/admin/abuse/clear', requireAdmin, async (req, res) => {
+    try {
+      const out = await adminClearAbuseActor(chatDb, {
+        actorKey: req.body?.actorKey,
+        adminUser: req.user,
+        note: req.body?.note || 'Cleared by administrator'
+      });
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Could not clear actor strikes' });
+    }
+  });
+
+  app.post('/api/admin/abuse/mute', requireAdmin, async (req, res) => {
+    try {
+      const out = await adminMuteAbuseActor(chatDb, {
+        actorKey: req.body?.actorKey,
+        adminUser: req.user,
+        durationHours: Number(req.body?.durationHours || 24),
+        suppressTicker: req.body?.suppressTicker !== false,
+        addStrikes: Number(req.body?.addStrikes || 5),
+        note: req.body?.note || 'Placed in cooling box by administrator'
+      });
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Could not mute actor' });
     }
   });
   app.get('/api/admin/sculptures', requireAdmin, (_req, res) => {

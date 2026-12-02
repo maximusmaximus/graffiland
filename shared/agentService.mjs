@@ -14,6 +14,7 @@ import {
 import { MCP_TOOLS } from './mcp/toolSchemas.mjs';
 import { sanitizeVoxels } from '../server/services/moderation.mjs';
 import { encodeGeohash } from '../server/services/pol.mjs';
+import { sanitizeAndValidateText } from './textGuard.mjs';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -398,21 +399,39 @@ export async function submitAgentSculpture(db, { code, body, apiOrigin = '' }) {
     throw new AgentServiceError(errors[0], 400, { errors });
   }
 
-  const rawTitle = String(body?.title || '').trim().replace(/[\r\n]+/g, ' ');
-  const rawDesc = String(body?.description || '').trim();
-  const combined = `${rawTitle} ${rawDesc}`.toLowerCase();
-  for (const term of POLICY.prohibitedTerms) {
-    if (combined.includes(term)) {
-      throw new AgentServiceError(
-        `Draft text violates Limited Terms Policy (restricted phrase: "${term}").`,
-        400
-      );
-    }
+  const titleCheck = sanitizeAndValidateText(body?.title || '', {
+    fieldLabel: 'Draft title',
+    minLen: 0,
+    maxLen: POLICY.titleMax,
+    singleLine: true,
+    allowEmpty: true,
+    allowUrls: false
+  });
+  if (!titleCheck.ok && titleCheck.policyViolation) {
+    throw new AgentServiceError(titleCheck.error, 400, { policyViolation: true });
   }
-
-  const draftTitle = rawTitle.slice(0, POLICY.titleMax);
-  const draftDescription = rawDesc.slice(0, POLICY.descriptionMax);
-  const agentName = String(body?.agentName || 'external-agent').trim().slice(0, 64);
+  const descCheck = sanitizeAndValidateText(body?.description || '', {
+    fieldLabel: 'Draft description',
+    minLen: 0,
+    maxLen: POLICY.descriptionMax,
+    singleLine: false,
+    allowEmpty: true,
+    allowUrls: false
+  });
+  if (!descCheck.ok && descCheck.policyViolation) {
+    throw new AgentServiceError(descCheck.error, 400, { policyViolation: true });
+  }
+  const agentNameCheck = sanitizeAndValidateText(body?.agentName || 'external-agent', {
+    fieldLabel: 'Agent name',
+    minLen: 1,
+    maxLen: 64,
+    singleLine: true,
+    allowEmpty: true,
+    allowUrls: false
+  });
+  const draftTitle = titleCheck.value.slice(0, POLICY.titleMax);
+  const draftDescription = descCheck.value.slice(0, POLICY.descriptionMax);
+  const agentName = (agentNameCheck.value || 'external-agent').slice(0, 64);
   const now = new Date().toISOString();
 
   await db.run(

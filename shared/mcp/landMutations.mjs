@@ -3,8 +3,10 @@ import {
   DEFAULT_LAND_CHAT_ACCESS_MODE,
   normalizeLandChatAccessMode,
   normalizeLandChatAllowAgents,
-  normalizeLandChatName
+  normalizeLandChatName,
+  validateLandChatName
 } from '../chatPolicy.mjs';
+import { sanitizeAndValidateText } from '../textGuard.mjs';
 import {
   computeLandOgContentSig,
   decodeOgImageDataUrl,
@@ -2956,41 +2958,57 @@ export async function applyUpdateParcel(db, { parcelCtx, ownerUser, ownerAddress
       : payload.title;
   const incomingNote =
     payload.description !== undefined ? payload.description : payload.curationNote;
-  const customName =
-    incomingName !== undefined
-      ? String(incomingName || '').trim().replace(/[\r\n]+/g, ' ').slice(0, 48)
-      : existing?.custom_name || '';
-  const curationNote =
-    incomingNote !== undefined
-      ? String(incomingNote || '').trim().slice(0, 240)
-      : existing?.curation_note || '';
+  let customName = existing?.custom_name || '';
+  if (incomingName !== undefined) {
+    const rawNameStr = String(incomingName || '').trim();
+    if (!rawNameStr) {
+      customName = '';
+    } else {
+      const titleCheck = validateLandTitle(rawNameStr);
+      if (!titleCheck.ok) {
+        throw new McpServiceError(titleCheck.error, 400, {
+          code: 'LAND_TITLE_INVALID',
+          policyViolation: Boolean(titleCheck.policyViolation)
+        });
+      }
+      customName = titleCheck.normalized;
+    }
+  }
+  let curationNote = existing?.curation_note || '';
+  if (incomingNote !== undefined) {
+    const noteCheck = sanitizeAndValidateText(incomingNote, {
+      fieldLabel: 'Land description',
+      minLen: 0,
+      maxLen: 240,
+      singleLine: false,
+      allowEmpty: true,
+      allowUrls: false
+    });
+    if (!noteCheck.ok) {
+      throw new McpServiceError(noteCheck.error, 400, {
+        code: 'LAND_NOTE_INVALID',
+        policyViolation: Boolean(noteCheck.policyViolation)
+      });
+    }
+    curationNote = noteCheck.value;
+  }
   const featuredId =
     payload.featuredSculptureId !== undefined
       ? String(payload.featuredSculptureId || '').trim()
       : existing?.featured_sculpture_id || '';
 
-  const combined = `${customName} ${curationNote}`.toLowerCase();
-  for (const term of POLICY.prohibitedTerms) {
-    if (combined.includes(term)) {
-      throw new McpServiceError(`Land curation violates Limited Terms Policy ("${term}").`, 400);
-    }
-  }
   if (incomingName !== undefined && customName) {
-    const titleCheck = validateLandTitle(customName);
-    if (!titleCheck.ok) {
-      throw new McpServiceError(titleCheck.error, 400, { code: 'LAND_TITLE_INVALID' });
-    }
     const conflict = await db
       .get(
         `SELECT parcel_id FROM parcel_curations
          WHERE LOWER(TRIM(custom_name)) = LOWER(?) AND parcel_id != ?
          LIMIT 1`,
-        [titleCheck.normalized, parcelCtx.parcelId]
+        [customName, parcelCtx.parcelId]
       )
       .catch(() => null);
     if (conflict) {
       throw new McpServiceError(
-        `"${titleCheck.normalized}" is already taken by another Virtual Land.`,
+        `"${customName}" is already taken by another Virtual Land.`,
         409,
         { code: 'LAND_TITLE_TAKEN', conflictingParcelId: conflict.parcel_id }
       );
@@ -3707,8 +3725,17 @@ export async function updateLandSettings(db, { parcelId, user, body }) {
       : body?.chat_name !== undefined
       ? body.chat_name
       : undefined;
-  const chatName =
-    chatNameInput !== undefined ? normalizeLandChatName(chatNameInput) : current.chatName;
+  let chatName = current.chatName;
+  if (chatNameInput !== undefined) {
+    const chatNameCheck = validateLandChatName(chatNameInput);
+    if (!chatNameCheck.ok) {
+      throw new McpServiceError(chatNameCheck.error, 400, {
+        code: 'CHAT_NAME_INVALID',
+        policyViolation: Boolean(chatNameCheck.policyViolation)
+      });
+    }
+    chatName = chatNameCheck.value;
+  }
   const now = new Date().toISOString();
   const ownerAddress = resolvePreferredOwnerWallet(user);
 
