@@ -6,6 +6,7 @@ import {
   buildAnySiteShareLinks,
   generateSnapshotQrSvgDataUrl,
   renderBrandedSnapshotBlob,
+  resolveSnapshotLandQrUrl,
   shareSnapshotNative,
   triggerSnapshotBlobDownload
 } from '../utils/snapshotImageComposer.js';
@@ -44,7 +45,7 @@ export default function SnapshotLightboxModal({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const shareUrl = String(snapshot?.shareUrl || 'https://spray.land');
+  const shareUrl = useMemo(() => resolveSnapshotLandQrUrl(snapshot), [snapshot]);
   const shareLinks = useMemo(() => buildAnySiteShareLinks(snapshot), [snapshot]);
 
   const currentIndex = useMemo(() => {

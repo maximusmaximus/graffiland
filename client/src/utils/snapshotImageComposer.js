@@ -1,5 +1,34 @@
 import QRCode from 'qrcode';
+import { buildParcelShareUrl } from '../../../shared/landVolume.mjs';
 import lockupTransparent from '../../../brand/svg/sprayland-lockup-transparent.svg';
+
+/**
+ * Resolves the canonical Land destination URL encoded in the bottom-left QR code
+ * and shared links so scanning the QR code ALWAYS takes users to the exact Land
+ * from where the image was screenshoted.
+ */
+export function resolveSnapshotLandQrUrl(snapshot) {
+  let origin = 'https://spray.land';
+  const rawCandidate = String(snapshot?.landUrl || snapshot?.shareUrl || '').trim();
+  if (/^https?:\/\//i.test(rawCandidate)) {
+    try {
+      origin = new URL(rawCandidate).origin;
+    } catch {
+      origin = 'https://spray.land';
+    }
+  }
+  const parcelId = String(snapshot?.parcelId || '').trim().toUpperCase();
+  if (parcelId) {
+    return buildParcelShareUrl({
+      origin,
+      pathname: '/',
+      parcelId,
+      customName: String(snapshot?.landName || '').trim(),
+      compact: true
+    });
+  }
+  return rawCandidate || origin;
+}
 
 /**
  * Pure immutable array reorder helper used by drag-to-reorder and step buttons in Manage Mode.
@@ -96,7 +125,7 @@ export function buildSnapshotShareCaption(snapshot) {
  * Builds direct share URLs so users can share to any site when native Web Share API is unavailable.
  */
 export function buildAnySiteShareLinks(snapshot) {
-  const url = String(snapshot?.shareUrl || 'https://spray.land');
+  const url = resolveSnapshotLandQrUrl(snapshot);
   const caption = buildSnapshotShareCaption(snapshot);
   const encodedUrl = encodeURIComponent(url);
   const encodedText = encodeURIComponent(caption);
@@ -244,7 +273,7 @@ export async function shareSnapshotNative({ blob, snapshot }) {
   if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
     return { shared: false, reason: 'unsupported' };
   }
-  const url = String(snapshot?.shareUrl || 'https://spray.land');
+  const url = resolveSnapshotLandQrUrl(snapshot);
   const title = snapshot?.modelName
     ? `${snapshot.modelName} on SPRAY.LAND`
     : `${snapshot?.landName || 'SPRAY.LAND'} Snapshot`;

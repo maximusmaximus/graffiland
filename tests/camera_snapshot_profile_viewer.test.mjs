@@ -329,12 +329,17 @@ describe('Profile Camera Snapshot Scrub Bar & Full-Bleed Branded Popup Viewer (R
     const img = getByTestId('snapshot-lightbox-image');
     assert.equal(img.getAttribute('src'), TINY_PNG_DATA_URL);
 
-    // 2. Bottom-left has SPRAY.LAND logo directly ABOVE the small QR code
+    // 2. Bottom-left has SPRAY.LAND logo directly ABOVE the small QR code linking to THAT Land
     const brandQr = getByTestId('snapshot-lightbox-brand-qr');
     const logo = getByTestId('snapshot-lightbox-logo');
     const qrFrame = getByTestId('snapshot-lightbox-qr-frame');
     assert.ok(brandQr.contains(logo));
     assert.ok(brandQr.contains(qrFrame));
+    assert.equal(
+      brandQr.getAttribute('data-qr-url'),
+      'https://spray.land/?parcel=GLAND-9Q8YYK8Q&slug=downtown-arch',
+      'QR code URL must always link directly to the Land from where the image was screenshoted'
+    );
     // Verify DOM order: logo precedes QR code vertically inside flex-column
     assert.ok(
       Boolean(logo.compareDocumentPosition(qrFrame) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING),
