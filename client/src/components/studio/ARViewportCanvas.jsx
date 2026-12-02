@@ -44,6 +44,13 @@ import {
 } from '../../utils/drawSideViewPeek.js';
 import { tryLockPortraitOrientation } from '../../utils/mobilePortraitLock.js';
 import { startWebXrArSession } from '../../utils/webxrArSession.js';
+import {
+  createCameraStillnessTracker,
+  detectFacingLandOrModel,
+  resetCameraStillnessTracker,
+  stepCameraStillnessTracker
+} from '../../utils/cameraStillnessDetector.js';
+import { captureCleanArCameraSnapshot } from '../../utils/cameraSnapshotCapture.js';
 import XeroIcon from '../XeroIcon.jsx';
 import ToolCenterReticle from './ToolCenterReticle.jsx';
 
@@ -167,7 +174,12 @@ function ARViewportCanvasInner({
   onDrawAtCenter = null,
   onStartCenterBrushHold = null,
   onStopCenterBrushHold = null,
-  onRequestContextRecover = null
+  onRequestContextRecover = null,
+  snapshotEligibleRef = null,
+  nearbyCameraLandRef = null,
+  onSnapshotStillnessUpdate = null,
+  onAutoSnapshotCapture = null,
+  snapshotCaptureBridgeRef = null
 }) {
   const [contextLost, setContextLost] = useState(false);
   const contextLostRef = useRef(false);
@@ -176,6 +188,10 @@ function ARViewportCanvasInner({
   const resumeLoopRef = useRef(null);
   const onRequestContextRecoverRef = useRef(onRequestContextRecover);
   onRequestContextRecoverRef.current = onRequestContextRecover;
+  const onSnapshotStillnessUpdateRef = useRef(onSnapshotStillnessUpdate);
+  onSnapshotStillnessUpdateRef.current = onSnapshotStillnessUpdate;
+  const onAutoSnapshotCaptureRef = useRef(onAutoSnapshotCapture);
+  onAutoSnapshotCaptureRef.current = onAutoSnapshotCapture;
   const webxrActivePropRef = useRef(Boolean(webxrActive));
   webxrActivePropRef.current = Boolean(webxrActive);
 
@@ -588,6 +604,11 @@ function ARViewportCanvasInner({
     let lastCanvasFilter = '';
     let orbExtractBusy = false;
     const walkingTracker = createWalkingApproachTracker();
+    const snapshotStillnessTracker = createCameraStillnessTracker();
+    let lastSnapshotUiPush = 0;
+    let lastSnapshotTargetCheck = 0;
+    let cachedSnapshotTarget = null;
+    let lastSnapshotUiKey = '';
     const maxAnisotropy = Math.min(16, renderer.capabilities?.getMaxAnisotropy?.() || 8);
     const fusedQuat = new THREE.Quaternion();
     const baseCameraPos = { x: 0, y: 0.4, z: 2.2 };
@@ -761,6 +782,7 @@ function ARViewportCanvasInner({
         const pf = positionFilterRef?.current;
         const isViewingMode = Boolean(
           modeRef.current === 'preview' ||
+            modeRef.current === 'snapshot' ||
             isArViewOnlyRef?.current ||
             isInteractingWithLandRef?.current
         );
@@ -824,8 +846,9 @@ function ARViewportCanvasInner({
       dirLight.target.updateMatrixWorld();
 
       const interactingLand = Boolean(isInteractingWithLandRef?.current);
+      const isSnapshotMode = modeRef.current === 'snapshot';
       const arViewOnly = Boolean(
-        isArViewOnlyRef?.current || interactingLand || modeRef.current === 'preview'
+        isArViewOnlyRef?.current || interactingLand || modeRef.current === 'preview' || isSnapshotMode
       );
       const isPublishIsolatedFrame = Boolean(
         modeRef.current === 'publish' ||
@@ -1363,7 +1386,8 @@ function ARViewportCanvasInner({
         !isPublishIsolatedFrame &&
         (modeRef.current === 'draw' ||
           modeRef.current === 'transform' ||
-          modeRef.current === 'preview') &&
+          modeRef.current === 'preview' ||
+          modeRef.current === 'snapshot') &&
         nearbyGroupRef.current?.children.length
       ) {
         const activeId = arTargetedIdRef.current;
@@ -1643,6 +1667,7 @@ function ARViewportCanvasInner({
         }
         const projected =
           !isPublishIsolatedFrame &&
+          modeRef.current !== 'snapshot' &&
           !cameraHiddenRef.current &&
           nearbyGroupRef.current?.visible !== false &&
           trackedPrismNodes.length > 0 &&
@@ -1873,7 +1898,112 @@ function ARViewportCanvasInner({
       } else {
         renderer.render(scene, camera);
       }
+
+      // Camera Snapshot Mode: 2-second stillness detector while facing a Land or 3D Model
+      const snapshotActive = Boolean(
+        modeRef.current === 'snapshot' &&
+          snapshotEligibleRef?.current &&
+          !cameraHiddenRef.current &&
+          !isPublishIsolatedFrame
+      );
+      if (snapshotActive) {
+        if (now - lastSnapshotTargetCheck > 150) {
+          lastSnapshotTargetCheck = now;
+          cachedSnapshotTarget = detectFacingLandOrModel({
+            camera,
+            nearbyGroup: nearbyGroupRef.current,
+            draftGroup: draftGroupRef.current,
+            nearbyCameraLand: nearbyCameraLandRef?.current || null
+          });
+        }
+        const snapStep = stepCameraStillnessTracker(snapshotStillnessTracker, {
+          nowMs: now,
+          quaternion: camera.quaternion,
+          position: camera.position,
+          facingTarget: cachedSnapshotTarget,
+          enabled: true
+        });
+        if (now - lastSnapshotUiPush > 65 || snapStep.shouldCapture) {
+          lastSnapshotUiPush = now;
+          const uiKey = `${snapStep.state}:${Math.round(snapStep.progress * 25)}:${
+            snapStep.target?.parcelId || ''
+          }:${snapStep.target?.sculptureId || ''}`;
+          if (uiKey !== lastSnapshotUiKey) {
+            lastSnapshotUiKey = uiKey;
+            onSnapshotStillnessUpdateRef.current?.({
+              state: snapStep.state,
+              progress: snapStep.progress,
+              remainingMs: snapStep.remainingMs,
+              target: snapStep.target
+            });
+          }
+        }
+        if (snapStep.shouldCapture && snapStep.target) {
+          const captured = captureCleanArCameraSnapshot({
+            videoEl: videoRef?.current || null,
+            renderer,
+            scene,
+            camera: activeXrSession ? xrRenderCamera : camera,
+            hiddenObjects: [
+              ghost,
+              grid,
+              shadowCatcher,
+              surfaceMarker,
+              transformBox.group,
+              sprayMist,
+              ...neighborSlotPool
+            ]
+          });
+          if (captured?.imageDataUrl) {
+            onAutoSnapshotCaptureRef.current?.({
+              ...captured,
+              target: snapStep.target
+            });
+          }
+        }
+      } else if (lastSnapshotUiKey !== '') {
+        lastSnapshotUiKey = '';
+        cachedSnapshotTarget = null;
+        resetCameraStillnessTracker(snapshotStillnessTracker);
+        onSnapshotStillnessUpdateRef.current?.({
+          state: 'idle',
+          progress: 0,
+          remainingMs: 2000,
+          target: null
+        });
+      }
     };
+
+    if (snapshotCaptureBridgeRef) {
+      snapshotCaptureBridgeRef.current = {
+        captureCleanNow: (overrideTarget = null) => {
+          const target =
+            overrideTarget ||
+            detectFacingLandOrModel({
+              camera,
+              nearbyGroup: nearbyGroupRef.current,
+              draftGroup: draftGroupRef.current,
+              nearbyCameraLand: nearbyCameraLandRef?.current || null
+            });
+          const captured = captureCleanArCameraSnapshot({
+            videoEl: videoRef?.current || null,
+            renderer,
+            scene,
+            camera,
+            hiddenObjects: [
+              ghost,
+              grid,
+              shadowCatcher,
+              surfaceMarker,
+              transformBox.group,
+              sprayMist,
+              ...neighborSlotPool
+            ]
+          });
+          return captured ? { ...captured, target } : null;
+        }
+      };
+    }
 
     const animate = () => {
       if (!activeXrSession && renderPausedRef.current) {
@@ -1962,6 +2092,9 @@ function ARViewportCanvasInner({
     animate();
 
     return () => {
+      if (snapshotCaptureBridgeRef) {
+        snapshotCaptureBridgeRef.current = null;
+      }
       if (webxrControllerRef) {
         webxrControllerRef.current = null;
       }
@@ -2086,6 +2219,9 @@ function ARViewportCanvasInner({
     setUnmappedGrid,
     shadowPlaneRef,
     showTemporaryHint,
+    snapshotCaptureBridgeRef,
+    snapshotEligibleRef,
+    nearbyCameraLandRef,
     surfaceAnchorRef,
     surfaceMarkerRef,
     toolRef,

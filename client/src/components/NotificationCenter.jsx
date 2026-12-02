@@ -9,7 +9,7 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { getOverlayPortalRoot } from '../utils/portalRoot.js';
-import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
+import { CAMERA_SNAPSHOT_POLICY, LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { api } from '../utils/api';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import { buildLandChatLockNoticeOptions } from '../utils/landChatHelpers.js';
@@ -129,6 +129,7 @@ function useNotificationEngine({
   liveLandChats = null,
   onRequestPendingRefresh = null,
   onApprovalResolved = null,
+  onSnapshotOptInResolved = null,
   onAction = null,
   onOpenSettingsExternal = null,
   usePortal = true
@@ -146,6 +147,8 @@ function useNotificationEngine({
   const [approvalBusyId, setApprovalBusyId] = useState('');
   const [approvalErrors, setApprovalErrors] = useState({});
   const [approvalNotice, setApprovalNotice] = useState(null);
+  const [snapshotOptInBusyId, setSnapshotOptInBusyId] = useState('');
+  const [snapshotOptInError, setSnapshotOptInError] = useState('');
   const [preferences, setPreferences] = useState(DEFAULT_PREFS);
   const [mintStatus, setMintStatus] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -517,6 +520,7 @@ function useNotificationEngine({
         if (viewedWhileOpenIdsRef.current.has(n.id)) return false;
         const pendingReqId = n.actionType === 'open_land_approval' ? n.meta?.requestId : '';
         if (pendingReqId && pendingById.has(pendingReqId)) return false;
+        if (n.actionType === 'sign_snapshot_terms') return false;
         return !n.read;
       })
       .map((n) => n.id);
@@ -565,6 +569,18 @@ function useNotificationEngine({
     },
     [usePortal, isMobile, loadNotifications, onOpenSettingsExternal]
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user) return undefined;
+    const onOpenEvent = (ev) => {
+      const tab = ev?.detail?.tab || 'inbox';
+      const trigger =
+        typeof document !== 'undefined' ? document.querySelector('[data-notif-trigger="1"]') : null;
+      openNotifications(tab, trigger);
+    };
+    window.addEventListener('sprayland:open-notifications', onOpenEvent);
+    return () => window.removeEventListener('sprayland:open-notifications', onOpenEvent);
+  }, [user, openNotifications]);
 
   const toggleNotifications = useCallback(
     (preferredTab = '', anchorEl = null) => {
@@ -771,6 +787,86 @@ function useNotificationEngine({
       }));
     } finally {
       setApprovalBusyId('');
+    }
+  };
+
+  const handleSnapshotSignTerms = async (e, item) => {
+    e.stopPropagation();
+    if (!item?.id || snapshotOptInBusyId) return;
+    setSnapshotOptInBusyId(item.id);
+    setSnapshotOptInError('');
+    try {
+      let extSig = '';
+      let extSigner = '';
+      const canonical = String(item?.meta?.canonicalMessage || '').trim();
+      if (
+        canonical &&
+        user?.payoutAddress &&
+        user?.walletAddress &&
+        user.payoutAddress.toLowerCase() !== user.walletAddress.toLowerCase() &&
+        typeof window !== 'undefined' &&
+        window.ethereum
+      ) {
+        extSigner = user.payoutAddress;
+        extSig = await window.ethereum.request({
+          method: 'personal_sign',
+          params: [canonical, user.payoutAddress]
+        });
+      }
+      const res = await api.optInCameraSnapshots(
+        extSig ? { signature: extSig, signerAddress: extSigner } : {}
+      );
+      const readyNotif = res?.notification?.id ? res.notification : null;
+      setRawNotifications((prev) => {
+        const next = prev.map((n) =>
+          n.actionType === 'sign_snapshot_terms' || n.id === item.id ? { ...n, read: true } : n
+        );
+        if (!readyNotif) return next;
+        return [readyNotif, ...next.filter((n) => n.id !== readyNotif.id)];
+      });
+      if (readyNotif) {
+        setServerUnreadCount((c) => Math.max(1, c));
+      }
+      onSnapshotOptInResolved?.(res);
+      notifySettingsSaved(
+        'Signed Camera Snapshot terms! Your SPRAY.LAND screenshot is ready.',
+        readyNotif && onAction
+          ? {
+              actionLabel: '📸 View Screenshot →',
+              onAction: () => {
+                closePopover();
+                onAction(readyNotif);
+              }
+            }
+          : undefined
+      );
+    } catch (err) {
+      const msg = err?.message || 'Could not sign Camera Snapshot terms.';
+      setSnapshotOptInError(msg);
+      notifySettingsSaved(`⚠️ ${msg}`, { tone: 'error' });
+    } finally {
+      setSnapshotOptInBusyId('');
+    }
+  };
+
+  const handleSnapshotDecline = async (e, item) => {
+    e.stopPropagation();
+    if (!item?.id || snapshotOptInBusyId) return;
+    setSnapshotOptInBusyId(item.id);
+    setSnapshotOptInError('');
+    try {
+      const res = await api.declinePendingSnapshots();
+      setRawNotifications((prev) =>
+        prev.map((n) =>
+          n.actionType === 'sign_snapshot_terms' || n.id === item.id ? { ...n, read: true } : n
+        )
+      );
+      onSnapshotOptInResolved?.(res);
+      notifySettingsSaved('Declined Camera Snapshot opt-in — pending photo discarded.');
+    } catch (err) {
+      setSnapshotOptInError(err?.message || 'Could not discard pending snapshot.');
+    } finally {
+      setSnapshotOptInBusyId('');
     }
   };
 
@@ -1037,11 +1133,20 @@ function useNotificationEngine({
           itemApprovalErr?.code === 'exceeds_land_bounds' &&
           Number(itemApprovalErr?.maxSafeScale) >= 0.001;
         const isRepairAlert = Boolean(item.meta?.needsRepair);
+        const isSnapshotOptIn = !isLiveLandChat && item.actionType === 'sign_snapshot_terms';
+        const isSnapshotReady = !isLiveLandChat && item.actionType === 'open_snapshot';
         const isLandLink =
-          !isLiveLandChat && !isApprovalLink && item.actionType === 'open_land' && Boolean(parcelHref);
+          !isLiveLandChat &&
+          !isApprovalLink &&
+          !isSnapshotOptIn &&
+          !isSnapshotReady &&
+          item.actionType === 'open_land' &&
+          Boolean(parcelHref);
         const isArtLink =
           !isLiveLandChat &&
           !isApprovalLink &&
+          !isSnapshotOptIn &&
+          !isSnapshotReady &&
           !isLandLink &&
           Boolean(artHref) &&
           (item.actionType === 'open_sculpture' || Boolean(item.sculptureId));
@@ -1050,11 +1155,23 @@ function useNotificationEngine({
             key={item.id}
             className={`notif-item severity-${item.severity || 'info'} ${
               item.read ? 'is-read' : 'is-unread'
-            } ${isLiveLandChat ? 'is-live-land-chat' : ''}`}
-            data-testid={isLiveLandChat ? 'notif-live-land-chat-item' : undefined}
+            } ${isLiveLandChat ? 'is-live-land-chat' : ''} ${
+              isSnapshotOptIn ? 'is-snapshot-optin' : isSnapshotReady ? 'is-snapshot-ready' : ''
+            }`}
+            data-testid={
+              isLiveLandChat
+                ? 'notif-live-land-chat-item'
+                : isSnapshotOptIn
+                ? 'notif-snapshot-optin-item'
+                : isSnapshotReady
+                ? 'notif-snapshot-ready-item'
+                : undefined
+            }
             data-parcel-id={isLiveLandChat ? item.parcelId : undefined}
             data-request-id={requestId || undefined}
+            data-snapshot-id={item.meta?.snapshotId || undefined}
             onClick={() => {
+              if (isSnapshotOptIn) return;
               if (isLiveLandChat) {
                 if (isLiveChatLocked) {
                   showLockedLiveChatToast();
@@ -1077,6 +1194,8 @@ function useNotificationEngine({
             <div className="notif-item-icon" aria-hidden="true">
               {isLiveLandChat
                 ? '💬'
+                : isSnapshotOptIn || isSnapshotReady
+                ? '📸'
                 : isApprovalLink
                 ? '✍️'
                 : isRepairAlert
@@ -1113,6 +1232,53 @@ function useNotificationEngine({
                 </span>
               </div>
               <p className="notif-item-msg">{item.message}</p>
+              {isSnapshotOptIn && (
+                <div
+                  className="notif-snapshot-terms-card"
+                  data-testid="notif-snapshot-terms-box"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="notif-snapshot-terms-warn">
+                    Public Ledger Notice: All Camera Snapshot photos may be publicly visible and
+                    recorded on IPFS &amp; Robinhood Chain (up to 10 auto-mints per account in the
+                    separate SPRAY.LAND Camera Snapshots collection).
+                  </div>
+                  <details className="notif-snapshot-terms-details">
+                    <summary>Read Snapshot Terms</summary>
+                    <ul>
+                      {(Array.isArray(item.meta?.termsClauses) && item.meta.termsClauses.length > 0
+                        ? item.meta.termsClauses
+                        : CAMERA_SNAPSHOT_POLICY.termsClauses
+                      ).map((clause, idx) => (
+                        <li key={idx}>{clause}</li>
+                      ))}
+                    </ul>
+                  </details>
+                  {snapshotOptInError && (
+                    <div className="approval-inline-error-msg" role="alert">
+                      ⚠️ {snapshotOptInError}
+                    </div>
+                  )}
+                </div>
+              )}
+              {isSnapshotReady && (item.meta?.thumbUrl || item.meta?.imageUrl) && (
+                <div className="notif-snapshot-ready-preview">
+                  <img
+                    src={item.meta.thumbUrl || item.meta.imageUrl}
+                    alt={item.meta?.modelName || item.meta?.landName || 'SPRAY.LAND Screenshot'}
+                    className="notif-snapshot-ready-thumb"
+                    data-testid="notif-snapshot-ready-thumb"
+                  />
+                  <div className="notif-snapshot-ready-meta">
+                    <strong>{item.meta?.modelName || item.meta?.landName || 'Camera Snapshot'}</strong>
+                    <span>
+                      {item.meta?.autoMinted && item.meta?.tokenId
+                        ? `SSNAP #${item.meta.tokenId} · Tap to share, download, or delete`
+                        : 'Tap to share, download, or delete'}
+                    </span>
+                  </div>
+                </div>
+              )}
               {itemApprovalErr?.message && (
                 <div
                   className="approval-inline-error"
@@ -1151,7 +1317,7 @@ function useNotificationEngine({
                   ) : null}
                 </div>
               )}
-              {(item.actionLabel || isLiveLandChat || isLandLink || isArtLink || Boolean(effectiveReq)) && (
+              {(item.actionLabel || isLiveLandChat || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq)) && (
                 <div className="notif-item-actions">
                   {isLiveLandChat ? (
                     isLiveChatLocked ? (
@@ -1263,6 +1429,39 @@ function useNotificationEngine({
                         Open Land →
                       </button>
                     </>
+                  ) : isSnapshotOptIn ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary notif-action-btn"
+                        data-testid="notif-snapshot-sign-btn"
+                        disabled={Boolean(snapshotOptInBusyId)}
+                        onClick={(e) => handleSnapshotSignTerms(e, item)}
+                      >
+                        {snapshotOptInBusyId === item.id ? 'Signing…' : '✍️ Sign Terms & Opt In'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs notif-action-btn"
+                        data-testid="notif-snapshot-decline-btn"
+                        disabled={Boolean(snapshotOptInBusyId)}
+                        onClick={(e) => handleSnapshotDecline(e, item)}
+                      >
+                        Decline
+                      </button>
+                    </>
+                  ) : isSnapshotReady ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary notif-action-btn"
+                      data-testid="notif-open-snapshot-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleNotificationAction(item, { actionType: 'open_snapshot' });
+                      }}
+                    >
+                      📸 {item.actionLabel || 'View Screenshot'} →
+                    </button>
                   ) : isLandLink ? (
                     <>
                       <button
@@ -1337,7 +1536,7 @@ function useNotificationEngine({
                         : `${item.actionLabel} →`}
                     </button>
                   )}
-                  {!isLiveLandChat && !isApprovalLink && !isLandLink && parcelHref && (
+                  {!isLiveLandChat && !isApprovalLink && !isSnapshotOptIn && !isSnapshotReady && !isLandLink && parcelHref && (
                     <a
                       href={parcelHref}
                       className="notif-secondary-link notif-land-pill-link"
@@ -1726,6 +1925,7 @@ export function NotificationProvider({
   liveLandChats = null,
   onRequestPendingRefresh = null,
   onApprovalResolved = null,
+  onSnapshotOptInResolved = null,
   onAction = null,
   onOpenSettingsExternal = null,
   children
@@ -1739,6 +1939,7 @@ export function NotificationProvider({
     liveLandChats,
     onRequestPendingRefresh,
     onApprovalResolved,
+    onSnapshotOptInResolved,
     onAction,
     onOpenSettingsExternal,
     usePortal: true

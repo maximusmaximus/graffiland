@@ -84,6 +84,7 @@ import { NotificationProvider } from './NotificationCenter.jsx';
 import ProfileModal from './ProfileModal.jsx';
 import SculptureChatDrawer from './SculptureChatDrawer.jsx';
 import SculptureModal from './SculptureModal.jsx';
+import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
 import XeroIcon from './XeroIcon.jsx';
 import {
   AgentHandoffModal,
@@ -96,6 +97,7 @@ import ARLandInspectorPanel, {
   evaluateArLandActionProximity
 } from './studio/ARLandInspectorPanel.jsx';
 import ARModeSwitchToggle from './studio/ARModeSwitchToggle.jsx';
+import ARSnapshotOverlay from './studio/ARSnapshotOverlay.jsx';
 import ARViewportCanvas from './studio/ARViewportCanvas.jsx';
 import CalibrationLowLightModal from './studio/CalibrationLowLightModal.jsx';
 import CameraFirstToolsPrompt from './studio/CameraFirstToolsPrompt.jsx';
@@ -230,6 +232,23 @@ export default function MobileStudio({
   const [seenLandsMap, setSeenLandsMap] = useState(() => loadSeenLands());
   const [openPairHubSignal, setOpenPairHubSignal] = useState(null);
   const [notifRefreshBump, setNotifRefreshBump] = useState(0);
+  const [snapshotStatus, setSnapshotStatus] = useState(null);
+  const [snapshotStillness, setSnapshotStillness] = useState({
+    state: 'aim',
+    progress: 0,
+    target: null
+  });
+  const [snapshotCaptureBusy, setSnapshotCaptureBusy] = useState(false);
+  const [snapshotShutterFlash, setSnapshotShutterFlash] = useState(false);
+  const [activeNotifSnapshot, setActiveNotifSnapshot] = useState(null);
+  const snapshotEligible = Boolean(user && snapshotStatus?.eligible);
+  const snapshotEligibleRef = useRef(false);
+  snapshotEligibleRef.current = snapshotEligible;
+  const nearbyCameraLandRef = useRef(null);
+  const snapshotCaptureBridgeRef = useRef(null);
+  const snapshotRecordedVisitsRef = useRef(new Set());
+  const snapshotShutterTimerRef = useRef(null);
+  const snapshotCaptureBusyRef = useRef(false);
   const [landManageSingleOnly, setLandManageSingleOnly] = useState(false);
   const [landManageHideWallet, setLandManageHideWallet] = useState(false);
   const [catalogSearchOpen, setCatalogSearchOpen] = useState(false);
@@ -936,13 +955,13 @@ export default function MobileStudio({
     tool: brush.tool,
     hasPlacedCatalogItem: Boolean(placedCatalogItem),
     isInteractingWithLand: Boolean(focusedArLandId),
-    isArViewOnly: Boolean(arViewSession || brush.mode === 'preview')
+    isArViewOnly: Boolean(arViewSession || brush.mode === 'preview' || brush.mode === 'snapshot')
   });
   const preIsolatePublishArt = shouldIsolatePublishArtView({
     mode: brush.mode,
     activeKeyTool: brush.activeKeyTool,
     isInteractingWithLand: Boolean(focusedArLandId),
-    isArViewOnly: Boolean(arViewSession || brush.mode === 'preview')
+    isArViewOnly: Boolean(arViewSession || brush.mode === 'preview' || brush.mode === 'snapshot')
   });
 
   const ar = useARPreview({
@@ -964,7 +983,7 @@ export default function MobileStudio({
     stopBrushPainting: brush.stopBrushPainting,
     showTemporaryHint,
     focusedLandId: focusedArLandId,
-    isArViewOnly: Boolean(arViewSession || brush.mode === 'preview'),
+    isArViewOnly: Boolean(arViewSession || brush.mode === 'preview' || brush.mode === 'snapshot'),
     editingSculptureId: editingSculptureIdState,
     fadeOtherItems: autoFadeDrawTool,
     isolatePublishArt: preIsolatePublishArt,
@@ -993,7 +1012,7 @@ export default function MobileStudio({
           : brush.tool || 'brush';
       brush.stopBrushPainting();
       brush.selectKeyTool(target, { silent: false });
-      if (brush.modeRef.current === 'preview') {
+      if (brush.modeRef.current === 'preview' || brush.modeRef.current === 'snapshot') {
         brush.setMode(target === 'transform' ? 'transform' : 'draw');
       }
     },
@@ -1012,8 +1031,26 @@ export default function MobileStudio({
       brush.setMode('preview');
     }
   }, [brush]);
+
+  const handleRightToggleSelectSnapshot = useCallback(() => {
+    if (!snapshotEligibleRef.current) return;
+    brush.stopBrushPainting();
+    setDockOpen(false);
+    setSnapshotStillness({ state: 'aim', progress: 0, target: null });
+    if (brush.modeRef.current === 'transform') {
+      brush.commitTransformAndExit('snapshot');
+      return;
+    }
+    brush.setMode('snapshot');
+  }, [brush]);
+
+  const handleExitSnapshotMode = useCallback(() => {
+    setSnapshotStillness({ state: 'aim', progress: 0, target: null });
+    brush.setMode('preview');
+  }, [brush]);
+
   const isArViewOnly = Boolean(
-    arViewSession || isInteractingWithLand || brush.mode === 'preview'
+    arViewSession || isInteractingWithLand || brush.mode === 'preview' || brush.mode === 'snapshot'
   );
   const isolatePublishArt = shouldIsolatePublishArtView({
     mode: brush.mode,
@@ -1603,6 +1640,164 @@ export default function MobileStudio({
     return insideLands[0] || null;
   }, [ar.immediateCameraLands, ar.primaryCameraLand, preferredDrawLandId]);
   activeInsideLandRef.current = activeInsideLand;
+  nearbyCameraLandRef.current = activeInsideLand || ar.primaryCameraLand || null;
+
+  const refreshSnapshotStatus = useCallback(async () => {
+    if (!user?.id || typeof api.getSnapshotStatus !== 'function') {
+      setSnapshotStatus(null);
+      return null;
+    }
+    try {
+      const res = await api.getSnapshotStatus();
+      const next = res?.snapshotStatus || (typeof res?.eligible === 'boolean' ? res : null);
+      if (next) setSnapshotStatus(next);
+      return next;
+    } catch {
+      return null;
+    }
+  }, [user?.id]);
+
+  const recordSnapshotLandVisitIfNeeded = useCallback(
+    (parcelId) => {
+      const cleanPid = String(parcelId || '').trim();
+      if (!user?.id || !cleanPid || typeof api.recordSnapshotLandVisit !== 'function') return;
+      if (snapshotRecordedVisitsRef.current.has(cleanPid)) return;
+      snapshotRecordedVisitsRef.current.add(cleanPid);
+      api
+        .recordSnapshotLandVisit(cleanPid)
+        .then((res) => {
+          const next = res?.snapshotStatus || (typeof res?.eligible === 'boolean' ? res : null);
+          if (next) setSnapshotStatus(next);
+        })
+        .catch(() => {
+          snapshotRecordedVisitsRef.current.delete(cleanPid);
+        });
+    },
+    [user?.id]
+  );
+
+  useEffect(() => {
+    snapshotRecordedVisitsRef.current = new Set();
+    if (!user?.id) {
+      setSnapshotStatus(null);
+      setActiveNotifSnapshot(null);
+      return;
+    }
+    refreshSnapshotStatus();
+  }, [user?.id, refreshSnapshotStatus]);
+
+  useEffect(() => {
+    if (!snapshotEligible && brush.mode === 'snapshot') {
+      brush.setMode('preview');
+    }
+  }, [snapshotEligible, brush]);
+
+  useEffect(() => {
+    if (parcelVisit?.parcel?.parcelId) {
+      recordSnapshotLandVisitIfNeeded(parcelVisit.parcel.parcelId);
+    }
+  }, [parcelVisit?.parcel?.parcelId, recordSnapshotLandVisitIfNeeded]);
+
+  useEffect(() => {
+    if (arViewSession?.parcel?.parcelId) {
+      recordSnapshotLandVisitIfNeeded(arViewSession.parcel.parcelId);
+    }
+  }, [arViewSession?.parcel?.parcelId, recordSnapshotLandVisitIfNeeded]);
+
+  useEffect(() => {
+    if (activeInsideLand?.parcelId) {
+      recordSnapshotLandVisitIfNeeded(activeInsideLand.parcelId);
+    }
+  }, [activeInsideLand?.parcelId, recordSnapshotLandVisitIfNeeded]);
+
+  useEffect(() => {
+    if (ar.activeArLand?.parcelId) {
+      recordSnapshotLandVisitIfNeeded(ar.activeArLand.parcelId);
+    }
+  }, [ar.activeArLand?.parcelId, recordSnapshotLandVisitIfNeeded]);
+
+  useEffect(
+    () => () => {
+      if (snapshotShutterTimerRef.current) clearTimeout(snapshotShutterTimerRef.current);
+    },
+    []
+  );
+
+  const handleAutoSnapshotCapture = useCallback(
+    async ({ imageDataUrl, thumbDataUrl, target } = {}) => {
+      if (!user?.id || !snapshotEligibleRef.current || snapshotCaptureBusyRef.current) return;
+      if (!imageDataUrl || typeof api.createSnapshot !== 'function') return;
+      snapshotCaptureBusyRef.current = true;
+      setSnapshotCaptureBusy(true);
+      setSnapshotShutterFlash(true);
+      if (snapshotShutterTimerRef.current) clearTimeout(snapshotShutterTimerRef.current);
+      snapshotShutterTimerRef.current = setTimeout(() => {
+        setSnapshotShutterFlash(false);
+        snapshotShutterTimerRef.current = null;
+      }, 260);
+      try {
+        navigator?.vibrate?.([12, 24, 18]);
+      } catch {
+        // Ignore haptics errors on unsupported devices
+      }
+      try {
+        const loc = pol.locationRef.current || pol.location || null;
+        const res = await api.createSnapshot({
+          imageDataUrl,
+          thumbDataUrl,
+          parcelId: target?.parcelId || '',
+          landName: target?.landName || '',
+          sculptureId: target?.sculptureId || '',
+          modelName: target?.modelName || '',
+          targetType: target?.targetType || 'land',
+          lat: Number.isFinite(Number(loc?.lat)) ? Number(loc.lat) : undefined,
+          lng: Number.isFinite(Number(loc?.lng)) ? Number(loc.lng) : undefined,
+          heading: Number.isFinite(Number(loc?.heading)) ? Number(loc.heading) : undefined
+        });
+        if (res?.snapshotStatus) {
+          setSnapshotStatus(res.snapshotStatus);
+        }
+        setNotifRefreshBump((n) => n + 1);
+        if (res?.requiresOptIn) {
+          notifySettingsSaved(
+            'Snapshot captured! Open Notifications to sign public-ledger terms & opt in.',
+            {
+              tone: 'info',
+              durationMs: 7500,
+              actionLabel: '🔔 Sign Terms →',
+              onAction: () => {
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(
+                    new CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+                  );
+                }
+              }
+            }
+          );
+        } else if (res?.snapshot) {
+          notifySettingsSaved(
+            res.snapshot.nft?.tokenId
+              ? `Your SPRAY.LAND screenshot is ready & auto-minted (#${res.snapshot.nft.tokenId})!`
+              : 'Your SPRAY.LAND screenshot is ready!',
+            {
+              tone: 'success',
+              durationMs: 6500,
+              actionLabel: '📸 View →',
+              onAction: () => {
+                setActiveNotifSnapshot(res.snapshot);
+              }
+            }
+          );
+        }
+      } catch (err) {
+        showTemporaryHint(err?.message || 'Could not save camera snapshot.');
+      } finally {
+        snapshotCaptureBusyRef.current = false;
+        setSnapshotCaptureBusy(false);
+      }
+    },
+    [pol.location, pol.locationRef, showTemporaryHint, user?.id]
+  );
 
   const hasActiveStagedArt = Boolean(placedCatalogItem || brush.voxels.length > 0);
 
@@ -2079,6 +2274,7 @@ export default function MobileStudio({
       setTermsAccepted(false);
       lands.refreshMyLands();
       setNotifRefreshBump((n) => n + 1);
+      refreshSnapshotStatus();
       if (resultPayload?.mintedNewLand || resultPayload?.addedToExistingLand === false) {
         const mintedParcelId = String(
           resultPayload?.sculpture?.parcelId || resultPayload?.parcelId || ''
@@ -2122,7 +2318,7 @@ export default function MobileStudio({
           .catch(() => {});
       }
     },
-    [ar, brush, clearPlacedCatalogItem, drafts, lands, pol]
+    [ar, brush, clearPlacedCatalogItem, drafts, lands, pol, refreshSnapshotStatus]
   );
 
   const {
@@ -2266,6 +2462,7 @@ export default function MobileStudio({
       brush.mode === 'publish' ||
       chat.chatSelection ||
       profileHandle ||
+      activeNotifSnapshot ||
       infoOpen ||
       archiveOpen ||
       loginOpen ||
@@ -3079,6 +3276,7 @@ export default function MobileStudio({
     setLandManageHideWallet(false);
     setCatalogSearchOpen(false);
     setProfileHandle('');
+    setActiveNotifSnapshot(null);
     setInfoOpen(false);
     setArchiveOpen(false);
     setArViewSession(null);
@@ -3235,6 +3433,40 @@ export default function MobileStudio({
 
   const handleMobileNotificationAction = async (item) => {
     if (!item) return;
+    if (item.actionType === 'open_snapshot') {
+      dismissMobileOverlaysForNotification();
+      const snapId = String(item.meta?.snapshotId || '').trim();
+      if (snapId && typeof api.getSnapshot === 'function') {
+        try {
+          const res = await api.getSnapshot(snapId);
+          if (res?.snapshotStatus) setSnapshotStatus(res.snapshotStatus);
+          if (res?.snapshot) {
+            setActiveNotifSnapshot(res.snapshot);
+            return;
+          }
+        } catch {
+          // Fall back to metadata preview below
+        }
+      }
+      if (item.meta?.imageUrl || item.meta?.thumbUrl) {
+        setActiveNotifSnapshot({
+          id: snapId || item.id,
+          userSub: user?.id || '',
+          username: user?.username || '',
+          imageUrl: item.meta.imageUrl || item.meta.thumbUrl,
+          thumbUrl: item.meta.thumbUrl || item.meta.imageUrl,
+          landName: item.meta.landName || '',
+          modelName: item.meta.modelName || '',
+          parcelId: item.parcelId || item.meta.parcelId || '',
+          sculptureId: item.sculptureId || item.meta.sculptureId || '',
+          nft:
+            item.meta.tokenId || item.meta.nftTokenId
+              ? { tokenId: item.meta.tokenId || item.meta.nftTokenId, autoMinted: true }
+              : null
+        });
+      }
+      return;
+    }
     if (item.actionType === 'resolve_land_chat_lock') {
       await resolveMobileErrorOrChatActionRef.current?.({
         actionType: item.resolution?.actionType || (item.lockCode === 'no_camera' ? 'enable_camera' : 'open_help'),
@@ -3374,6 +3606,10 @@ export default function MobileStudio({
       liveLandChats={liveLandChats}
       onRequestPendingRefresh={() => pairing.refreshPendingSignatures({ includeHistory: false })}
       onApprovalResolved={handleMobileApprovalResolved}
+      onSnapshotOptInResolved={(res) => {
+        if (res?.snapshotStatus) setSnapshotStatus(res.snapshotStatus);
+        setNotifRefreshBump((n) => n + 1);
+      }}
       onAction={handleMobileNotificationAction}
     >
     <div
@@ -3439,7 +3675,8 @@ export default function MobileStudio({
             catalogSearchOpen ||
             drafts.agentOpen ||
             brush.mode === 'publish' ||
-            chat.chatSelection
+            chat.chatSelection ||
+            Boolean(activeNotifSnapshot)
         )}
         cameraHidden={Boolean(catalogSearchOpen || drafts.agentOpen || brush.mode === 'publish')}
         xrOpaqueBackdrop={Boolean(
@@ -3453,7 +3690,8 @@ export default function MobileStudio({
             drafts.agentOpen ||
             brush.mode === 'publish' ||
             chat.chatSelection ||
-            profileHandle
+            profileHandle ||
+            activeNotifSnapshot
         )}
         mode={brush.mode}
         modeRef={brush.modeRef}
@@ -3524,6 +3762,11 @@ export default function MobileStudio({
         onDrawAtCenter={brush.drawAtCenter}
         onStartCenterBrushHold={(pointerId) => brush.startContinuousHoldTool('brush', { pointerId })}
         onStopCenterBrushHold={brush.stopBrushPainting}
+        snapshotEligibleRef={snapshotEligibleRef}
+        nearbyCameraLandRef={nearbyCameraLandRef}
+        onSnapshotStillnessUpdate={setSnapshotStillness}
+        onAutoSnapshotCapture={handleAutoSnapshotCapture}
+        snapshotCaptureBridgeRef={snapshotCaptureBridgeRef}
       />
 
       <div
@@ -3540,6 +3783,7 @@ export default function MobileStudio({
           !catalogSearchOpen &&
           !drafts.agentOpen &&
           brush.mode !== 'publish' &&
+          brush.mode !== 'snapshot' &&
           (ar.visibleCameraLands?.length || 0) > 0 && (() => {
             const topNearbyLand = activeInsideLand || ar.primaryCameraLand;
             const topLandPillVisible =
@@ -3770,7 +4014,22 @@ export default function MobileStudio({
           />
         )}
 
-        {canShowDrawTools &&
+        {snapshotEligible &&
+          brush.mode === 'snapshot' &&
+          !hasFullscreenOverlay &&
+          !catalogSearchOpen &&
+          !drafts.agentOpen &&
+          !arViewSession && (
+            <ARSnapshotOverlay
+              stillness={snapshotStillness}
+              capturing={snapshotCaptureBusy}
+              shutterFlash={snapshotShutterFlash}
+              snapshotStatus={snapshotStatus}
+              onExit={handleExitSnapshotMode}
+            />
+          )}
+
+        {(canShowDrawTools || (snapshotEligible && brush.mode === 'snapshot')) &&
           !isInteractingWithLand &&
           !hasFullscreenOverlay &&
           !catalogSearchOpen &&
@@ -3785,12 +4044,14 @@ export default function MobileStudio({
                   ? brush.activeKeyTool
                   : lastSelectedToolId
               }
+              showSnapshotMode={snapshotEligible}
               onSelectTool={handleRightToggleSelectTool}
               onSelectReview={handleRightToggleSelectReview}
+              onSelectSnapshot={handleRightToggleSelectSnapshot}
             />
           )}
 
-        {canShowDrawTools && !isInteractingWithLand && (
+        {canShowDrawTools && !isInteractingWithLand && brush.mode !== 'snapshot' && (
           <ToolCarouselBar
             activeKeyTool={brush.activeKeyTool}
             toolAvailability={effectiveToolAvailability}
@@ -4822,6 +5083,7 @@ export default function MobileStudio({
             setProfileHandle('');
           }}
           onShowHint={showTemporaryHint}
+          viewerSnapshotEligible={snapshotEligible}
           webxrSupported={pol.webxrSupported}
           webxrActive={pol.webxrActive}
           onEnableWebxr={handleStartWebxr}
@@ -4829,6 +5091,22 @@ export default function MobileStudio({
           onClose={() => setProfileHandle('')}
         />
       )}
+
+      <SnapshotLightboxModal
+        open={Boolean(activeNotifSnapshot)}
+        snapshot={activeNotifSnapshot}
+        snapshotStatus={snapshotStatus}
+        canDelete={Boolean(user?.id && activeNotifSnapshot?.userSub === user.id)}
+        onDeleteSnapshot={async (snapId) => {
+          if (!snapId || typeof api.deleteSnapshot !== 'function') return;
+          const res = await api.deleteSnapshot(snapId);
+          if (res?.snapshotStatus) setSnapshotStatus(res.snapshotStatus);
+          setActiveNotifSnapshot(null);
+          showTemporaryHint('Snapshot deleted.');
+        }}
+        onShowHint={showTemporaryHint}
+        onClose={() => setActiveNotifSnapshot(null)}
+      />
 
       {infoOpen && (
         <InfoTermsModal

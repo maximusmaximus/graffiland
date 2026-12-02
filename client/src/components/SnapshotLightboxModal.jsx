@@ -87,6 +87,13 @@ export default function SnapshotLightboxModal({
     if (!open || typeof window === 'undefined') return undefined;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
+        if (
+          typeof document !== 'undefined' &&
+          document.querySelector('.snapshot-lightbox-stage .info-tip-popover')
+        ) {
+          // Let the open top-left "i" InfoTip popover dismiss first before closing the lightbox
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         if (shareMenuOpen) {

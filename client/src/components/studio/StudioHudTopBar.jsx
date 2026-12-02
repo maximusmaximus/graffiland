@@ -150,10 +150,12 @@ export default function StudioHudTopBar({
     !location && typeof onRetryLocation === 'function' && /location|gps/i.test(arSelectHint || '')
   );
   const openLoginAction = onOpenLogin || onOpenLoginFromHint;
+  const isSnapshotMode = mode === 'snapshot';
 
   return (
     <>
-      {/* Top-Left Mobile Account / Sign-In & Telemetry Stack (minimal Back pill when inspecting land) */}
+      {/* Top-Left Mobile Account / Sign-In & Telemetry Stack (hidden in Snapshot Mode where ARSnapshotOverlay owns top-left) */}
+      {!isSnapshotMode && (
       <div className="mobile-top-hud-left hud-interactive">
         {isInteractingWithLand ? (
           <button
@@ -219,9 +221,10 @@ export default function StudioHudTopBar({
           </div>
         )}
       </div>
+      )}
 
-      {/* Top-Right Mobile Controls & Pair/Approvals Hub (keeps Notifications accessible even while interacting with land) */}
-      {isInteractingWithLand ? (
+      {/* Top-Right Mobile Controls & Pair/Approvals Hub (keeps Notifications accessible even while interacting with land or in Snapshot Mode) */}
+      {isInteractingWithLand || isSnapshotMode ? (
       <div className="mobile-top-hud-right hud-interactive" data-testid="ar-land-top-right-hud">
         <div className="mobile-top-hud-row">
           <NotificationCenter
@@ -360,7 +363,8 @@ export default function StudioHudTopBar({
       </div>
       )}
 
-      {/* Unified Non-Overlapping Vertical HUD Status & Alert Stack */}
+      {/* Unified Non-Overlapping Vertical HUD Status & Alert Stack (hidden in clean Camera Snapshot Mode) */}
+      {!isSnapshotMode && (
       <div
         className={`mobile-hud-stack ${dockOpen ? 'has-pol' : ''} ${
           isInteractingWithLand ? 'is-land-inspect' : ''
@@ -695,6 +699,7 @@ export default function StudioHudTopBar({
           </div>
         )}
       </div>
+      )}
 
       {needsGyroTap && !calibrationOverlayVisible && (
         <button
@@ -982,6 +987,7 @@ export default function StudioHudTopBar({
       })()}
 
       {!isInteractingWithLand &&
+        !isSnapshotMode &&
         !hideCatalogSearch &&
         typeof onOpenCatalogSearch === 'function' &&
         (() => {
@@ -1041,7 +1047,7 @@ export default function StudioHudTopBar({
           );
         })()}
 
-      {!isInteractingWithLand && (
+      {!isInteractingWithLand && !isSnapshotMode && (
         <button
           type="button"
           className={`floating-map-btn hud-interactive ${mapOpen ? 'active' : ''}`}
@@ -1059,6 +1065,7 @@ export default function StudioHudTopBar({
       )}
 
       {!isInteractingWithLand &&
+        !isSnapshotMode &&
         !hideAgentPrompt &&
         !dockOpen &&
         typeof onOpenAgentHandoff === 'function' && (
