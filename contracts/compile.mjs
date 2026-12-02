@@ -10,6 +10,7 @@ const outDir = path.join(__dirname, 'build');
 const CONTRACT_SOURCES = [
   { file: 'GraffilandNFT.sol', contractName: 'GraffilandNFT' },
   { file: 'GraffilandLandDeed.sol', contractName: 'GraffilandLandDeed' },
+  { file: 'GraffilandSnapshotNFT.sol', contractName: 'GraffilandSnapshotNFT' },
   { file: 'GraffilandRoyaltyRouter.sol', contractName: 'GraffilandRoyaltyRouter' },
   { file: 'GraffilandMarketplace.sol', contractName: 'GraffilandMarketplace' }
 ];
@@ -76,7 +77,7 @@ export function compileAllContracts() {
     artifacts[item.contractName] = artifact;
   }
   console.log(
-    'Compiled GraffilandNFT.sol, GraffilandLandDeed.sol, GraffilandRoyaltyRouter.sol, GraffilandMarketplace.sol -> contracts/build/'
+    'Compiled GraffilandNFT.sol, GraffilandLandDeed.sol, GraffilandSnapshotNFT.sol, GraffilandRoyaltyRouter.sol, GraffilandMarketplace.sol -> contracts/build/'
   );
   return artifacts;
 }

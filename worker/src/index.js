@@ -162,6 +162,21 @@ import {
   transferLandDeed
 } from '../../shared/landDeedService.mjs';
 import {
+  buildSnapshotNftMetadata,
+  createCameraSnapshot,
+  declinePendingSnapshots,
+  deleteUserSnapshot,
+  getSnapshotById,
+  getSnapshotEligibilityStatus,
+  listUserSnapshots,
+  optInAndSignSnapshotTerms,
+  recordSnapshotArtCreated,
+  recordSnapshotLandVisit,
+  reorderUserSnapshots,
+  serializeSnapshotRow,
+  SNAPSHOT_NFT_ABI
+} from '../../shared/cameraSnapshotService.mjs';
+import {
   claimClueUnlockedGrant,
   enterChatBoard,
   initChatBoard,
@@ -3220,6 +3235,267 @@ export default {
       );
     }
 
+    // Dedicated Camera Snapshots NFT Collection & Profile Snapshot Management Endpoints
+    const snapshotChainCfg = {
+      chainId: cfg.network.chainId,
+      chainName: cfg.network.name,
+      rpcUrl: cfg.network.rpcUrl,
+      royaltyBps: 1000,
+      royaltyReceiver: cfg.royaltyReceiver,
+      snapshotContractAddress: env.ROBINHOOD_SNAPSHOT_CONTRACT_ADDRESS || ''
+    };
+
+    const workerMintSnapshotFn =
+      snapshotChainCfg.snapshotContractAddress &&
+      ethers.isAddress(snapshotChainCfg.snapshotContractAddress) &&
+      env.ROBINHOOD_RELAYER_PRIVATE_KEY
+        ? async ({ recipient, metadataUri, parcelBytes32, sculptureBytes32, lat, lng }) => {
+            const provider = createLowNoiseJsonRpcProvider(cfg.network.rpcUrl, cfg.network.chainId);
+            const relayer = new ethers.Wallet(env.ROBINHOOD_RELAYER_PRIVATE_KEY, provider);
+            const contract = new ethers.Contract(
+              snapshotChainCfg.snapshotContractAddress,
+              SNAPSHOT_NFT_ABI,
+              relayer
+            );
+            const tx = await contract.mintSnapshot(
+              recipient,
+              metadataUri,
+              parcelBytes32,
+              sculptureBytes32,
+              Math.round(Number(lat || 0) * 1e6),
+              Math.round(Number(lng || 0) * 1e6)
+            );
+            const receipt = await waitForTxReceiptResilient({
+              provider,
+              txHash: tx.hash,
+              explorerUrl: cfg.network.explorerUrl,
+              contractInterface: contract.interface,
+              maxWaitMs: 10000
+            });
+            return {
+              simulated: false,
+              contractAddress: snapshotChainCfg.snapshotContractAddress,
+              tokenId: receipt.tokenId || '0',
+              txHash: receipt.hash || tx.hash,
+              royaltyBps: 1000,
+              royaltyReceiver: cfg.royaltyReceiver
+            };
+          }
+        : null;
+
+    if (pathname === '/api/contract/snapshots.json' && request.method === 'GET') {
+      return jsonResponse(
+        {
+          name: 'SPRAY.LAND Camera Snapshots',
+          symbol: 'SSNAP',
+          description:
+            'Dedicated ERC-721 collection for SPRAY.LAND Camera Snapshot Mode photos captured in AR facing Virtual Lands and 3D models. Up to 10 auto-mints per account with the same 5% Platform · 3% Land Steward · 2% Human Pool royalty split.',
+          image: `${cfg.publicUrl}/og-image.png`,
+          external_link: cfg.publicUrl,
+          seller_fee_basis_points: 1000,
+          fee_recipient: cfg.royaltyReceiver
+        },
+        200,
+        request
+      );
+    }
+
+    const snapshotTokenMetaMatch = pathname.match(/^\/api\/snapshot-tokens\/([^/]+)\.json$/);
+    if (snapshotTokenMetaMatch && request.method === 'GET') {
+      try {
+        const tokenId = decodeURIComponent(snapshotTokenMetaMatch[1]);
+        const row = await d1Adapter.get(
+          "SELECT * FROM camera_snapshots WHERE token_id = ? AND deleted = 0 AND status = 'ready' LIMIT 1",
+          [tokenId]
+        );
+        if (!row) return jsonResponse({ error: 'Snapshot token not found' }, 404, request);
+        const snap = serializeSnapshotRow(row, { publicUrl: cfg.publicUrl });
+        return jsonResponse(
+          buildSnapshotNftMetadata({ snapshot: snap, publicUrl: cfg.publicUrl }),
+          200,
+          request
+        );
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Metadata lookup failed' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (pathname === '/api/snapshots/status' && request.method === 'GET') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const status = await getSnapshotEligibilityStatus(d1Adapter, user);
+        return jsonResponse(status, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Snapshot status failed' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (pathname === '/api/snapshots/visit' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        await recordSnapshotLandVisit(d1Adapter, {
+          userSub: user.id,
+          parcelId: body?.parcelId || ''
+        });
+        const status = await getSnapshotEligibilityStatus(d1Adapter, user);
+        return jsonResponse({ ok: true, snapshotStatus: status }, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Visit record failed' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (pathname === '/api/snapshots/opt-in' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        const out = await optInAndSignSnapshotTerms(d1Adapter, {
+          user,
+          signature: body?.signature || '',
+          signerAddress: body?.signerAddress || '',
+          signWithEmbeddedWalletFn: user.encrypted_wallet_json
+            ? async (message) => {
+                const pk = await decryptWalletPrivateKey(
+                  user.encrypted_wallet_json,
+                  cfg.walletEncryptionKey
+                );
+                const w = new ethers.Wallet(pk);
+                const sig = await w.signMessage(message);
+                return { signature: sig, address: w.address };
+              }
+            : null,
+          publicUrl: cfg.publicUrl,
+          chainCfg: snapshotChainCfg,
+          mintSnapshotFn: workerMintSnapshotFn
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Opt-in failed' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (pathname === '/api/snapshots/decline' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const out = await declinePendingSnapshots(d1Adapter, { user });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Could not decline pending snapshot' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (pathname === '/api/snapshots/reorder' && (request.method === 'PUT' || request.method === 'POST')) {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        const out = await reorderUserSnapshots(d1Adapter, {
+          user,
+          orderedIds: body?.orderedIds || [],
+          publicUrl: cfg.publicUrl
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Reorder failed' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (pathname === '/api/snapshots' && request.method === 'GET') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const status = await getSnapshotEligibilityStatus(d1Adapter, user);
+        const snapshots = status.eligible
+          ? await listUserSnapshots(d1Adapter, { userSub: user.id, publicUrl: cfg.publicUrl })
+          : [];
+        return jsonResponse({ snapshots, snapshotStatus: status }, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Could not list snapshots' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (pathname === '/api/snapshots' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        await guardWorkerWrite('social_write', { user, resourceKey: 'camera_snapshot' });
+        const body = await request.json().catch(() => ({}));
+        const out = await createCameraSnapshot(d1Adapter, {
+          user,
+          imageDataUrl: body?.imageDataUrl || '',
+          thumbDataUrl: body?.thumbDataUrl || '',
+          parcelId: body?.parcelId || '',
+          landName: body?.landName || '',
+          sculptureId: body?.sculptureId || '',
+          modelName: body?.modelName || '',
+          targetType: body?.targetType || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          heading: body?.heading,
+          publicUrl: cfg.publicUrl,
+          chainCfg: snapshotChainCfg,
+          offloadImageFn: ({ dataUrl, prefix, id, maxBytes }) =>
+            offloadDataUrlToR2(env, { dataUrl, prefix, id, origin: url.origin, maxBytes }),
+          mintSnapshotFn: workerMintSnapshotFn
+        });
+        return jsonResponse(out, 201, request);
+      } catch (err) {
+        return workerWriteError(err, 'Could not save snapshot', { user, scope: 'social_write' });
+      }
+    }
+
+    const snapshotMetaMatch = pathname.match(/^\/api\/snapshots\/([^/]+)\/metadata\.json$/);
+    if (snapshotMetaMatch && request.method === 'GET') {
+      try {
+        const snap = await getSnapshotById(d1Adapter, {
+          snapshotId: decodeURIComponent(snapshotMetaMatch[1]),
+          publicUrl: cfg.publicUrl
+        });
+        return jsonResponse(
+          buildSnapshotNftMetadata({ snapshot: snap, publicUrl: cfg.publicUrl }),
+          200,
+          request
+        );
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Snapshot metadata not found' }, err?.statusCode || 404, request);
+      }
+    }
+
+    const snapshotItemMatch = pathname.match(/^\/api\/snapshots\/([^/]+)$/);
+    if (snapshotItemMatch && request.method === 'GET') {
+      try {
+        const caller = await getAuthUser(request, env, cfg);
+        const snap = await getSnapshotById(d1Adapter, {
+          snapshotId: decodeURIComponent(snapshotItemMatch[1]),
+          viewerUserId: caller?.id || '',
+          publicUrl: cfg.publicUrl
+        });
+        const snapshotStatus = caller ? await getSnapshotEligibilityStatus(d1Adapter, caller) : null;
+        return jsonResponse({ snapshot: snap, snapshotStatus }, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Snapshot not found' }, err?.statusCode || 404, request);
+      }
+    }
+
+    if (snapshotItemMatch && request.method === 'DELETE') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const out = await deleteUserSnapshot(d1Adapter, {
+          user,
+          snapshotId: decodeURIComponent(snapshotItemMatch[1]),
+          publicUrl: cfg.publicUrl
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Could not delete snapshot' }, err?.statusCode || 400, request);
+      }
+    }
+
     const landTokenMetaMatch = pathname.match(/^\/api\/land-tokens\/([^/]+)\.json$/);
     if (landTokenMetaMatch && request.method === 'GET') {
       try {
@@ -3914,6 +4190,12 @@ export default {
           lat: body.lat,
           lng: body.lng
         });
+        if (caller?.id) {
+          await recordSnapshotLandVisit(d1Adapter, {
+            userSub: caller.id,
+            parcelId: decodeURIComponent(landViewMatch[1])
+          }).catch(() => null);
+        }
         return jsonResponse(out, 200, request);
       } catch (err) {
         return jsonResponse(
@@ -5021,6 +5303,10 @@ export default {
           viewType: 'in_person',
           viewerKey: buildViewerDedupKey({ userId: user.id }),
           verifiedInPerson: true
+        }).catch(() => null);
+        await recordSnapshotArtCreated(d1Adapter, {
+          userSub: user.id,
+          parcelId: effectiveParcelId
         }).catch(() => null);
 
         if (fittedVol) {

@@ -2,6 +2,10 @@ import {
   isStrictAbuseGuardActive,
   USERNAME_CHANGE_COOLDOWN_DAYS
 } from './abuseGuard.mjs';
+import {
+  getSnapshotEligibilityStatus,
+  listUserSnapshots
+} from './cameraSnapshotService.mjs';
 import { buildParcelShareUrl, resolveLandDisplayName } from './landVolume.mjs';
 import { listLandsWithCurations } from './mcp/landMutations.mjs';
 import {
@@ -343,7 +347,9 @@ export async function getPublicProfile(
       sculptures: [],
       listings: [],
       quests: [],
-      actions: []
+      actions: [],
+      snapshots: [],
+      snapshotStatus: null
     };
   }
   const walletSet = new Set(
@@ -692,6 +698,21 @@ export async function getPublicProfile(
   const headerImage = String(userRow.header_image || '');
   const effectivePicture = avatarImage || '';
 
+  const publicOrigin = origin || 'https://spray.land';
+  const snapshotStatus = isViewerOwner
+    ? await getSnapshotEligibilityStatus(db, {
+        id: userId,
+        username: publicHandle,
+        walletAddress: userRow.wallet_address || '',
+        payoutAddress: userRow.custom_payout_address || ''
+      }).catch(() => null)
+    : null;
+  const snapshots = isViewerOwner
+    ? snapshotStatus?.eligible
+      ? await listUserSnapshots(db, { userSub: userId, publicUrl: publicOrigin }).catch(() => [])
+      : []
+    : await listUserSnapshots(db, { userSub: userId, publicUrl: publicOrigin }).catch(() => []);
+
   return {
     isPrivate: false,
     profile: {
@@ -720,6 +741,7 @@ export async function getPublicProfile(
       activeListingCount: listings.length,
       questCount: quests.length,
       actionCount: actions.length,
+      snapshotCount: snapshots.length,
       totalBlocks,
       awakenedLands: ownedLands.filter((l) => l.stewardStatus === 'awakened').length,
       totalXp
@@ -728,6 +750,8 @@ export async function getPublicProfile(
     sculptures,
     listings,
     quests,
-    actions: actions.slice(0, 30)
+    actions: actions.slice(0, 30),
+    snapshots,
+    snapshotStatus
   };
 }

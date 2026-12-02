@@ -1,6 +1,6 @@
 import { b64ToModelBytes, CUSTOM_MODEL_MAX_BYTES } from '../../shared/model3d.mjs';
 
-export const PUBLIC_MEDIA_PREFIXES = ['previews/', 'profiles/', 'models/'];
+export const PUBLIC_MEDIA_PREFIXES = ['previews/', 'profiles/', 'models/', 'camera-shots/'];
 
 export const SAFE_MEDIA_MIME = new Map([
   ['image/png', 'png'],
@@ -228,7 +228,10 @@ export async function getIpfsObjectFromMedia(env, cid) {
  * Offloads a base64 `data:image/...` string to Cloudflare R2 and returns an immutable HTTPS URL.
  * If MEDIA_BUCKET is not bound or input is already a URL / empty / non-data-URL, returns input unchanged.
  */
-export async function offloadDataUrlToR2(env, { dataUrl, prefix = 'previews', id = 'asset', origin = '' }) {
+export async function offloadDataUrlToR2(
+  env,
+  { dataUrl, prefix = 'previews', id = 'asset', origin = '', maxBytes = 2 * 1024 * 1024 }
+) {
   const raw = String(dataUrl || '').trim();
   if (!raw || !raw.startsWith('data:image/')) {
     return { url: raw, offloaded: false, key: '', bytes: 0 };
@@ -238,7 +241,7 @@ export async function offloadDataUrlToR2(env, { dataUrl, prefix = 'previews', id
   if (!r2 || !cleanOrigin) {
     return { url: raw, offloaded: false, key: '', bytes: 0 };
   }
-  const decoded = decodeImageDataUrl(raw);
+  const decoded = decodeImageDataUrl(raw, { maxBytes });
   if (!decoded) {
     return { url: raw, offloaded: false, key: '', bytes: 0 };
   }
