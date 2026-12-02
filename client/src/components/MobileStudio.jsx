@@ -230,6 +230,8 @@ export default function MobileStudio({
   const [seenLandsMap, setSeenLandsMap] = useState(() => loadSeenLands());
   const [openPairHubSignal, setOpenPairHubSignal] = useState(null);
   const [notifRefreshBump, setNotifRefreshBump] = useState(0);
+  const [landManageSingleOnly, setLandManageSingleOnly] = useState(false);
+  const [landManageHideWallet, setLandManageHideWallet] = useState(false);
   const [catalogSearchOpen, setCatalogSearchOpen] = useState(false);
   const [catalogPlaceBusy, setCatalogPlaceBusy] = useState(false);
   const [catalogPlaceError, setCatalogPlaceError] = useState('');
@@ -2107,6 +2109,8 @@ export default function MobileStudio({
                     setMintReceipt(null);
                     brush.setMode('preview');
                     lands.setLandManageParcelId(mintedParcelId);
+                    setLandManageSingleOnly(Boolean(mintedParcelId));
+                    setLandManageHideWallet(true);
                     lands.setLandManageOpen(true);
                   }
                 }
@@ -2467,6 +2471,8 @@ export default function MobileStudio({
       }
       if (lands.landManageOpen) {
         lands.setLandManageOpen(false);
+        setLandManageSingleOnly(false);
+        setLandManageHideWallet(false);
         return true;
       }
       if (catalogSearchOpen) {
@@ -3073,6 +3079,8 @@ export default function MobileStudio({
     drafts.setAgentOpen(false);
     pairing.setPairOpen(false);
     lands.setLandManageOpen(false);
+    setLandManageSingleOnly(false);
+    setLandManageHideWallet(false);
     setCatalogSearchOpen(false);
     setProfileHandle('');
     setInfoOpen(false);
@@ -3201,6 +3209,8 @@ export default function MobileStudio({
     }
     if (actionType === 'manage_land' || actionType === 'open_land_manage') {
       lands.setLandManageParcelId(parcelId);
+      setLandManageSingleOnly(Boolean(parcelId));
+      setLandManageHideWallet(Boolean(parcelId));
       lands.setLandManageOpen(true);
       return;
     }
@@ -3309,6 +3319,8 @@ export default function MobileStudio({
     if (item.actionType === 'open_land_manage' || item.actionType === 'manage_land') {
       dismissMobileOverlaysForNotification();
       lands.setLandManageParcelId(item.parcelId || '');
+      setLandManageSingleOnly(Boolean(item.parcelId));
+      setLandManageHideWallet(Boolean(item.parcelId));
       lands.setLandManageOpen(true);
       return;
     }
@@ -4296,7 +4308,9 @@ export default function MobileStudio({
           }}
           onOpenManageLand={(parcelId) => {
             brush.setMode('draw');
-            lands.setLandManageParcelId(parcelId);
+            lands.setLandManageParcelId(parcelId || '');
+            setLandManageSingleOnly(Boolean(parcelId));
+            setLandManageHideWallet(true);
             lands.setLandManageOpen(true);
           }}
           onViewInARPreview={() => brush.setMode('preview')}
@@ -4675,9 +4689,11 @@ export default function MobileStudio({
             lands.refreshMyLands();
           }}
           onModifyInCanvas={lands.startCanvasModification}
-          onOpenLandManagement={(pid) => {
+          onOpenLandManagement={(pid, opts = {}) => {
             ar.setMapOpen(false);
             lands.setLandManageParcelId(pid || '');
+            setLandManageSingleOnly(Boolean(opts?.singleLandOnly && pid));
+            setLandManageHideWallet(Boolean(opts?.hideWalletInfo));
             lands.setLandManageOpen(true);
           }}
           onApprovePending={async (reqItem, options = {}) => {
@@ -4709,13 +4725,18 @@ export default function MobileStudio({
 
       {lands.landManageOpen && user && (
         <LandManagementModal
+          key={`${lands.landManageParcelId || 'all'}:${landManageSingleOnly ? 'single' : 'all'}`}
           user={user}
           initialParcelId={lands.landManageParcelId}
+          singleLandOnly={landManageSingleOnly}
+          hideWalletInfo={landManageHideWallet}
           userLocation={pol.location}
           isMobile={true}
           onSelectSculpture={(sc) => ar.setMapSelectedSculpture(sc)}
           onFocusParcel={() => {
             lands.setLandManageOpen(false);
+            setLandManageSingleOnly(false);
+            setLandManageHideWallet(false);
             ar.setMapOpen(true);
           }}
           onWorkspaceChanged={async () => {
@@ -4728,7 +4749,11 @@ export default function MobileStudio({
                 .catch(() => {});
             }
           }}
-          onClose={() => lands.setLandManageOpen(false)}
+          onClose={() => {
+            lands.setLandManageOpen(false);
+            setLandManageSingleOnly(false);
+            setLandManageHideWallet(false);
+          }}
         />
       )}
 

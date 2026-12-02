@@ -712,7 +712,7 @@ export default function PublishSculptureModal({
               <XeroIcon emoji="🎊" size={15} />{' '}
               {mintReceipt.addedToExistingLand
                 ? `Congrats! Added art to "${publishedShareTarget?.landName || 'Land'}" & minted artwork!`
-                : 'Congrats! Minted artwork directly to your wallet!'}
+                : 'Congrats! Minted artwork & created your Land!'}
             </div>
             {mintReceipt.autoFitApplied && (
               <div
@@ -883,10 +883,14 @@ export default function PublishSculptureModal({
                 <button
                   type="button"
                   className="btn"
+                  data-testid="publish-manage-land-btn"
                   style={{ borderColor: 'rgba(255, 209, 102, 0.6)', color: 'var(--accent-gold)' }}
-                  onClick={() => onOpenManageLand(mintReceipt.sculpture.parcelId || '')}
+                  onClick={() =>
+                    onOpenManageLand(mintReceipt?.sculpture?.parcelId || mintReceipt?.parcelId || '')
+                  }
                 >
-                  <XeroIcon emoji="🗺️" size={16} /> Manage Land &amp; Contributors
+                  <XeroIcon emoji="⚙️" size={16} /> Manage Land and Permissions{' '}
+                  <XeroIcon emoji="👀" size={15} />
                 </button>
               )}
               <button

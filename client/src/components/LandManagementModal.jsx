@@ -59,9 +59,15 @@ function formatLightingSlotsLabel(slots = []) {
   return '';
 }
 
+function normalizeParcelKey(id = '') {
+  return String(id || '').trim().toUpperCase();
+}
+
 export default function LandManagementModal({
   user,
   initialParcelId = '',
+  singleLandOnly = false,
+  hideWalletInfo = false,
   userLocation = null,
   isMobile = false,
   onSelectSculpture,
@@ -125,9 +131,34 @@ export default function LandManagementModal({
         api.getMyLands(),
         api.getPasskeyStatus().catch(() => ({ passkeys: [] }))
       ]);
-      setWorkspace(res);
+      let rawParcels = Array.isArray(res?.parcels) ? [...res.parcels] : [];
+      const targetInitialKey = normalizeParcelKey(initialParcelId);
+      if (
+        singleLandOnly &&
+        targetInitialKey &&
+        !rawParcels.some((p) => normalizeParcelKey(p?.parcelId) === targetInitialKey)
+      ) {
+        try {
+          const detailRes = await api.getLandDetail(initialParcelId);
+          if (detailRes?.parcel?.parcelId) {
+            rawParcels = [
+              {
+                ...detailRes.parcel,
+                sculptures: Array.isArray(detailRes.sculptures)
+                  ? detailRes.sculptures
+                  : detailRes.parcel.sculptures || []
+              },
+              ...rawParcels
+            ];
+          }
+        } catch {
+          // Non-fatal: fall back to owned workspace parcels
+        }
+      }
+      const nextWorkspace = res ? { ...res, parcels: rawParcels } : { parcels: rawParcels };
+      setWorkspace(nextWorkspace);
       setPasskeys(pkRes?.passkeys || []);
-      const list = [...(res?.parcels || [])].sort((a, b) => {
+      const list = [...rawParcels].sort((a, b) => {
         const nameA = resolveLandDisplayName(a, { defaultName: 'Land' });
         const nameB = resolveLandDisplayName(b, { defaultName: 'Land' });
         const byName = nameA.localeCompare(nameB, undefined, {
@@ -138,8 +169,15 @@ export default function LandManagementModal({
         return String(a?.parcelId || '').localeCompare(String(b?.parcelId || ''));
       });
       if (list.length > 0) {
-        const preferredId = selectedParcelIdRef.current || initialParcelId;
-        const picked = list.find((p) => p.parcelId === preferredId) || list[0];
+        const preferredId =
+          singleLandOnly && initialParcelId
+            ? initialParcelId
+            : selectedParcelIdRef.current || initialParcelId;
+        const preferredKey = normalizeParcelKey(preferredId);
+        const picked =
+          (preferredKey
+            ? list.find((p) => normalizeParcelKey(p?.parcelId) === preferredKey)
+            : null) || list[0];
         setSelectedParcelId(picked.parcelId);
         setCustomName(
           picked.customName || resolveLandDisplayName(picked, { defaultName: '' })
@@ -174,6 +212,12 @@ export default function LandManagementModal({
     } finally {
       setLoading(false);
     }
+  }, [initialParcelId, singleLandOnly]);
+
+  useEffect(() => {
+    if (initialParcelId) {
+      setSelectedParcelId(initialParcelId);
+    }
   }, [initialParcelId]);
 
   useEffect(() => {
@@ -182,7 +226,7 @@ export default function LandManagementModal({
 
   const orderedParcels = useMemo(() => {
     const raw = Array.isArray(workspace?.parcels) ? workspace.parcels : [];
-    return [...raw].sort((a, b) => {
+    const sorted = [...raw].sort((a, b) => {
       const nameA = resolveLandDisplayName(a, { defaultName: 'Land' });
       const nameB = resolveLandDisplayName(b, { defaultName: 'Land' });
       const byName = nameA.localeCompare(nameB, undefined, {
@@ -192,10 +236,18 @@ export default function LandManagementModal({
       if (byName !== 0) return byName;
       return String(a?.parcelId || '').localeCompare(String(b?.parcelId || ''));
     });
-  }, [workspace?.parcels]);
+    if (singleLandOnly && initialParcelId) {
+      const targetKey = normalizeParcelKey(initialParcelId);
+      const focused = sorted.find((p) => normalizeParcelKey(p?.parcelId) === targetKey);
+      if (focused) return [focused];
+    }
+    return sorted;
+  }, [initialParcelId, singleLandOnly, workspace?.parcels]);
 
   const activeParcel =
-    orderedParcels.find((p) => p.parcelId === selectedParcelId) ||
+    orderedParcels.find(
+      (p) => normalizeParcelKey(p.parcelId) === normalizeParcelKey(selectedParcelId)
+    ) ||
     orderedParcels[0] ||
     null;
   const activeParcelIdx = activeParcel
@@ -678,19 +730,22 @@ export default function LandManagementModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card wide land-mgmt-modal"
+        data-testid="land-management-modal"
+        data-single-land={singleLandOnly ? 'true' : 'false'}
+        data-hide-wallet={hideWalletInfo ? 'true' : 'false'}
         role="dialog"
         aria-modal="true"
-        aria-label="Land Management"
+        aria-label={singleLandOnly ? 'Manage Land and Permissions' : 'Land Management'}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
           <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <XeroIcon emoji="🗺️" size={21} />
-            <span>Land Management</span>
-            <InfoTip title="How Land Management Works">
-              Manage your minted Land parcels in one place: edit land name &amp; description,
-              share visit links, freeze placements, add verified IRL contributors, upload or curate
-              3D artworks, and configure unlock security.
+            <XeroIcon emoji={singleLandOnly ? '⚙️' : '🗺️'} size={21} />
+            <span>{singleLandOnly ? 'Manage Land and Permissions' : 'Land Management'}</span>
+            <InfoTip title={singleLandOnly ? 'Manage Land and Permissions' : 'How Land Management Works'}>
+              {singleLandOnly
+                ? 'Update your Land name, description, Chat name, permissions, contributors, and 3D items for this specific Land.'
+                : 'Manage your minted Land parcels in one place: edit land name & description, share visit links, freeze placements, add verified IRL contributors, upload or curate 3D artworks, and configure unlock security.'}
             </InfoTip>
           </h2>
           <div className="modal-header-actions">
@@ -743,7 +798,8 @@ export default function LandManagementModal({
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {/* Compact Unfold Selector Bar (keeps preview & settings from being pushed down) */}
+            {/* Compact Unfold Selector Bar (shown only in All-Lands workspace, hidden when inspecting one specific published Land) */}
+            {!singleLandOnly && (
             <div className="land-mgmt-selector-wrap">
               <div className="land-mgmt-selector-bar">
                 <button
@@ -847,6 +903,7 @@ export default function LandManagementModal({
                 </div>
               )}
             </div>
+            )}
 
             {notice && (
               <div className="status-banner" role="status">
@@ -872,9 +929,9 @@ export default function LandManagementModal({
                     parcel={activeParcel}
                     displayNameOverride={customName}
                     frozenOverride={frozen}
-                    allParcels={orderedParcels}
+                    allParcels={singleLandOnly ? [activeParcel] : orderedParcels}
                     userLocation={userLocation}
-                    onSelectParcel={(p) => handleSelectLandFromList(p)}
+                    onSelectParcel={singleLandOnly ? null : (p) => handleSelectLandFromList(p)}
                     onSelectSculpture={
                       onSelectSculpture
                         ? (sc) => {
@@ -1437,7 +1494,7 @@ export default function LandManagementModal({
                         data-testid="chat-whitelist-input"
                         value={whitelistInput}
                         onChange={(e) => setWhitelistInput(e.target.value)}
-                        placeholder="@username, email, or 0x wallet…"
+                        placeholder={hideWalletInfo ? '@username or email…' : '@username, email, or 0x wallet…'}
                       />
                       <button
                         type="button"
@@ -1530,7 +1587,7 @@ export default function LandManagementModal({
                                 fallback="Artist"
                                 size="xs"
                               />
-                              {w.walletAddress && (
+                              {!hideWalletInfo && w.walletAddress && (
                                 <EthAddressBadge
                                   address={w.walletAddress}
                                   style={{ fontSize: 10.5 }}
@@ -1610,7 +1667,7 @@ export default function LandManagementModal({
                               <span className="badge" style={{ fontSize: 9.5 }}>
                                 {vis.isArtContributor ? '🎨 Art' : '📍 IRL'}
                               </span>
-                              {vis.walletAddress && (
+                              {!hideWalletInfo && vis.walletAddress && (
                                 <EthAddressBadge
                                   address={vis.walletAddress}
                                   style={{ fontSize: 10.5 }}
@@ -1648,7 +1705,7 @@ export default function LandManagementModal({
                       className="input"
                       value={manualContribInput}
                       onChange={(e) => setManualContribInput(e.target.value)}
-                      placeholder="@username, email, or 0x wallet…"
+                      placeholder={hideWalletInfo ? '@username or email…' : '@username, email, or 0x wallet…'}
                     />
                     <button
                       type="button"
@@ -1685,7 +1742,7 @@ export default function LandManagementModal({
                               fallback="Artist"
                               size="xs"
                             />
-                            {c.walletAddress && (
+                            {!hideWalletInfo && c.walletAddress && (
                               <EthAddressBadge
                                 address={c.walletAddress}
                                 style={{ fontSize: 10.5 }}
@@ -2050,16 +2107,18 @@ export default function LandManagementModal({
                   )}
                 </div>
 
-                {/* 3.5) Transferable Land Deed NFT & Marketplace Panel */}
-                <LandDeedPanel
-                  parcel={activeParcel}
-                  onDeedChanged={async () => {
-                    await loadWorkspace();
-                    onWorkspaceChanged?.();
-                  }}
-                  onNotice={setNotice}
-                  onError={setErrorMsg}
-                />
+                {/* 3.5) Transferable Land Deed NFT & Marketplace Panel (hidden when focused without wallet info) */}
+                {!hideWalletInfo && (
+                  <LandDeedPanel
+                    parcel={activeParcel}
+                    onDeedChanged={async () => {
+                      await loadWorkspace();
+                      onWorkspaceChanged?.();
+                    }}
+                    onNotice={setNotice}
+                    onError={setErrorMsg}
+                  />
+                )}
 
                 {/* 4) Compact Erase Land Zone */}
                 <div
