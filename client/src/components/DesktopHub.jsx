@@ -70,6 +70,7 @@ import AdminPanel from './AdminPanel.jsx';
 import BrandLogo from './BrandLogo.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
+import DesktopCameraSnapshotModal from './DesktopCameraSnapshotModal.jsx';
 import DesktopLiveActivityTicker from './DesktopLiveActivityTicker.jsx';
 import DesktopLandBuilderPanel from './DesktopLandBuilderPanel.jsx';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
@@ -227,11 +228,13 @@ export default function DesktopHub({
   const [notifRefreshSignal, setNotifRefreshSignal] = useState(0);
   const [snapshotStatus, setSnapshotStatus] = useState(null);
   const [activeNotifSnapshot, setActiveNotifSnapshot] = useState(null);
+  const [snapshotHubOpen, setSnapshotHubOpen] = useState(false);
   const snapshotEligible = Boolean(user && snapshotStatus?.eligible);
   useEffect(() => {
     if (!user?.id || typeof api.getSnapshotStatus !== 'function') {
       setSnapshotStatus(null);
       setActiveNotifSnapshot(null);
+      setSnapshotHubOpen(false);
       return;
     }
     api
@@ -301,6 +304,16 @@ export default function DesktopHub({
     const direct = parseDirectLinkTarget(window.location.search, window.location.pathname);
     return direct.kind === 'land' ? { loading: true, parcel: null, sculptures: [], error: '' } : null;
   });
+  useEffect(() => {
+    const pid = visitedParcel?.parcel?.parcelId;
+    if (!user?.id || !pid || typeof api.recordSnapshotLandVisit !== 'function') return;
+    api
+      .recordSnapshotLandVisit(pid)
+      .then((res) => {
+        if (res?.snapshotStatus) setSnapshotStatus(res.snapshotStatus);
+      })
+      .catch(() => {});
+  }, [user?.id, visitedParcel?.parcel?.parcelId]);
   const [mapFocusTarget, setMapFocusTarget] = useState(null);
   const [myLands, setMyLands] = useState({ parcelCount: 0, parcels: [] });
   const [adminOpen, setAdminOpen] = useState(false);
@@ -381,6 +394,10 @@ export default function DesktopHub({
         setLandManageOpen(false);
         setLandManageSingleOnly(false);
         setLandManageHideWallet(false);
+        return true;
+      }
+      if (snapshotHubOpen) {
+        setSnapshotHubOpen(false);
         return true;
       }
       if (profileHandle) {
@@ -1337,6 +1354,7 @@ export default function DesktopHub({
     setAdminOpen(false);
     setTitleModalTarget(null);
     setActiveNotifSnapshot(null);
+    setSnapshotHubOpen(false);
     if (!keepSculpture) setSelected(null);
     if (!keepPlot) setVisitedParcel(null);
   }
@@ -2872,6 +2890,9 @@ export default function DesktopHub({
               onCopyParcelShareLink={handleCopyParcelShareLink}
               onViewModeChange={(nextMode) => setViewMode(nextMode)}
               onDismissAuto3dHint={() => setAutoSwitchedHint(false)}
+              showCameraSnapshotBtn={snapshotEligible}
+              cameraSnapshotCount={Number(snapshotStatus?.readySnapshotCount || 0)}
+              onOpenCameraSnapshots={() => setSnapshotHubOpen(true)}
             />
           </div>
 
@@ -4170,6 +4191,19 @@ export default function DesktopHub({
           onClose={() => setProfileHandle('')}
         />
       )}
+
+      <DesktopCameraSnapshotModal
+        open={Boolean(snapshotHubOpen && snapshotEligible)}
+        user={user}
+        snapshotStatus={snapshotStatus}
+        selectedParcelId={selectedLandParcelId}
+        publicUrl={config?.publicUrl || ''}
+        onStatusUpdate={(next) => {
+          if (next) setSnapshotStatus(next);
+        }}
+        onOpenProfile={() => user && setProfileHandle(user.username || user.id)}
+        onClose={() => setSnapshotHubOpen(false)}
+      />
 
       <SnapshotLightboxModal
         open={Boolean(activeNotifSnapshot)}
