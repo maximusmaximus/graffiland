@@ -231,7 +231,8 @@ describe('Calibrate-First -> Fullscreen AR Refactor & WebXR Calibration Bug Fixe
     assert.equal(/allow camera access/i.test(xrCalView.container.textContent || ''), false);
     cleanup();
 
-    // 4. After calibration completes on WebXR-capable phone -> offers Enter Fullscreen AR or Stay in Standard View
+    // 4. After calibration completes on WebXR-capable phone -> shows ultra-simple Fullscreen AR prompt
+    //    with zero technical jargon on the card and all technical details inside the "i" popover.
     let enteredFullscreen = 0;
     let stayedStandard = 0;
     const postCalView = RTL.render(
@@ -253,13 +254,36 @@ describe('Calibrate-First -> Fullscreen AR Refactor & WebXR Calibration Bug Fixe
       })
     );
     assert.ok(postCalView.getByTestId('webxr-precalibration-prompt'));
-    assert.ok(postCalView.getByText(/Calibrated — Fullscreen AR/i));
+    assert.ok(postCalView.getByText(/^Fullscreen AR$/i));
+    assert.ok(postCalView.getByText(/Go fullscreen for a steadier view\?/i));
+    assert.equal(postCalView.getByTestId('webxr-precalibration-start-btn').textContent.trim(), 'Go Fullscreen');
+    assert.equal(postCalView.getByTestId('webxr-precalibration-skip-btn').textContent.trim(), 'Stay Here');
+
+    // Visible card must stay jargon-free before tapping "i"
+    const visibleCardText = postCalView.getByTestId('scene-coverage-widget').textContent || '';
+    assert.doesNotMatch(
+      visibleCardText,
+      /Calibrated|6-DoF|Enhanced AR|WebXR|ARCore|ORB|world lock|Standard View/i,
+      'Fullscreen AR prompt card must keep wording simple with zero technical jargon'
+    );
+
+    // Tapping the "i" info icon exposes all technical details cleanly
+    const preCalInfoBtn = postCalView.getByTestId('calibration-tech-info-tip').querySelector('button');
+    assert.ok(preCalInfoBtn, 'Fullscreen AR prompt must expose an "i" button for technical details');
+    RTL.fireEvent.click(preCalInfoBtn);
+    const techInfoText = postCalView.getByTestId('calibration-tech-info-body').textContent || '';
+    assert.match(techInfoText, /calibrated/i);
+    assert.match(techInfoText, /6-DoF ARCore \(WebXR\)/i);
+    assert.match(techInfoText, /ORB/i);
+    assert.match(techInfoText, /Standard View/i);
+    assert.match(techInfoText, /Profile .* Settings/i);
+
     RTL.fireEvent.click(postCalView.getByTestId('webxr-precalibration-start-btn'));
     RTL.fireEvent.click(postCalView.getByTestId('webxr-precalibration-skip-btn'));
     assert.equal(enteredFullscreen, 1);
     assert.equal(stayedStandard, 1);
 
-    // 5. After staying in standard view, expanding the calibrated popover still offers 1-tap Enter Fullscreen AR
+    // 5. After staying in standard view, expanding the calibrated popover still offers 1-tap Go Fullscreen AR (no 6-DoF jargon)
     postCalView.rerender(
       React.createElement(SceneCoverageWidget, {
         sceneScan: { scannedCount: 7, targetCount: 7, coveragePct: 100, optimal: true },
@@ -276,6 +300,7 @@ describe('Calibrate-First -> Fullscreen AR Refactor & WebXR Calibration Bug Fixe
       })
     );
     const popFullscreenBtn = postCalView.getByTestId('calibration-popover-fullscreen-ar-btn');
+    assert.doesNotMatch(popFullscreenBtn.textContent || '', /6-DoF/i);
     RTL.fireEvent.click(popFullscreenBtn);
     assert.equal(enteredFullscreen, 2);
     cleanup();

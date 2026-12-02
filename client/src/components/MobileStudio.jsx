@@ -1514,7 +1514,7 @@ export default function MobileStudio({
   const handleStartWebxr = useCallback(async () => {
     const ctrl = webxrControllerRef.current;
     if (!ctrl) {
-      showTemporaryHint('Enhanced AR is not available on this device.');
+      showTemporaryHint('Fullscreen AR is not available on this device.');
       return false;
     }
     if (pol.webxrActiveRef?.current) return true;
@@ -1527,15 +1527,13 @@ export default function MobileStudio({
       setWebxrPromptDismissed(true);
       showTemporaryHint(
         pol.calibrationReady
-          ? '✨ Fullscreen Enhanced AR active — ready to paint & place!'
-          : '✨ Fullscreen Enhanced AR active — look around to finish setup!'
+          ? '✨ Fullscreen AR is on!'
+          : '✨ Fullscreen AR is on — look around to finish!'
       );
       return true;
     } catch (err) {
       pol.cancelWebXrCameraHold?.();
-      showTemporaryHint(
-        err?.message || 'Enhanced AR could not start — continuing with standard camera.'
-      );
+      showTemporaryHint(err?.message || 'Fullscreen AR could not start — staying here.');
       return false;
     } finally {
       setWebxrStarting(false);
@@ -1547,7 +1545,7 @@ export default function MobileStudio({
     if (!ctrl || !pol.webxrActiveRef?.current) return;
     try {
       await ctrl.stop();
-      showTemporaryHint('Switched to standard multi-sensor AR calibration.');
+      showTemporaryHint('Switched back to standard view.');
     } catch {
       // ignore stop error
     }
@@ -1562,9 +1560,7 @@ export default function MobileStudio({
 
   const handleSkipWebxrPreCalibration = useCallback(() => {
     setWebxrPromptDismissed(true);
-    showTemporaryHint(
-      'Staying in standard calibrated view — switch to Fullscreen 6-DoF anytime in Profile ⚙️ Settings.'
-    );
+    showTemporaryHint('Staying here — turn on Fullscreen AR anytime in Settings.');
   }, [showTemporaryHint]);
 
   // If the user disables 6-DoF ARCore in Settings while a WebXR session is running, stop it cleanly
