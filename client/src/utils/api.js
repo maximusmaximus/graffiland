@@ -1,3 +1,9 @@
+import {
+  emitSecurityNotice,
+  recordActionCooldown,
+  solveAbusePowChallenge
+} from './abusePow.js';
+
 const TOKEN_KEY = 'graffiland_jwt';
 // @ts-expect-error Vite statically replaces literal import.meta.env.VITE_API_BASE during builds
 const VITE_API_BASE_VALUE = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.VITE_API_BASE : '';
@@ -36,7 +42,7 @@ export function sanitizeApiErrorMessage(rawMessage, status = 0) {
   return msg.length > 260 ? `${msg.slice(0, 257)}…` : msg;
 }
 
-async function request(url, options = {}) {
+async function request(url, options = {}, _powAttempted = false) {
   const token = getStoredToken();
   const headers = {
     ...(options.body ? { 'Content-Type': 'application/json' } : {}),
@@ -45,11 +51,79 @@ async function request(url, options = {}) {
   };
   const res = await fetch(resolveApiUrl(url), { cache: 'no-store', ...options, headers });
   const data = await res.json().catch(() => ({}));
+
+  // Layer 3 Level 2+: Transparent client-side SHA-256 micro-PoW step-up on HTTP 428
+  if (
+    res.status === 428 &&
+    !_powAttempted &&
+    data?.code === 'POW_REQUIRED' &&
+    data?.powChallenge?.token
+  ) {
+    emitSecurityNotice({
+      kind: 'pow_start',
+      message: '🛡️ Completing quick security check…',
+      scope: data.scope || 'global'
+    });
+    try {
+      const solved = await solveAbusePowChallenge(data.powChallenge);
+      emitSecurityNotice({
+        kind: 'pow_done',
+        message: 'Security check verified.',
+        scope: data.scope || 'global'
+      });
+      return request(
+        url,
+        {
+          ...options,
+          headers: {
+            ...(options.headers || {}),
+            'X-Abuse-Pow-Token': solved.token,
+            'X-Abuse-Pow-Nonce': solved.nonce
+          }
+        },
+        true
+      );
+    } catch (powErr) {
+      emitSecurityNotice({
+        kind: 'pow_done',
+        message: '',
+        scope: data.scope || 'global'
+      });
+      throw powErr;
+    }
+  }
+
   if (!res.ok) {
+    if (res.status === 429) {
+      const headerRetry = Number(res.headers?.get?.('Retry-After') || 0);
+      const retryAfterSec = Math.max(
+        0,
+        Math.ceil(Number(data?.retryAfterSec || headerRetry || 0))
+      );
+      if (retryAfterSec > 0) {
+        recordActionCooldown({
+          scope: data?.scope || 'global',
+          retryAfterSec,
+          reason: data?.reason || data?.error || '',
+          cooldownLevel: Number(data?.cooldownLevel || 1)
+        });
+        emitSecurityNotice({
+          kind: 'cooldown',
+          message: sanitizeApiErrorMessage(data.error, res.status),
+          retryAfterSec,
+          scope: data?.scope || 'global'
+        });
+      }
+    }
     /** @type {any} */
     const err = new Error(sanitizeApiErrorMessage(data.error, res.status));
     err.status = res.status;
     err.data = data;
+    if (Number(data?.retryAfterSec || 0) > 0) {
+      err.retryAfterSec = Number(data.retryAfterSec);
+      err.cooldownLevel = Number(data.cooldownLevel || 1);
+      err.scope = data.scope || '';
+    }
     throw err;
   }
   return data;
@@ -352,6 +426,17 @@ export const api = {
   deletePasskey: (id) =>
     request(`/api/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getAdminMetrics: () => request('/api/admin/metrics'),
+  getAdminAbuse: () => request('/api/admin/abuse'),
+  adminClearAbuseActor: (actorKey, note = '') =>
+    request('/api/admin/abuse/clear', {
+      method: 'POST',
+      body: JSON.stringify({ actorKey, note })
+    }),
+  adminMuteAbuseActor: (actorKey, { durationHours = 24, suppressTicker = true, addStrikes = 5, note = '' } = {}) =>
+    request('/api/admin/abuse/mute', {
+      method: 'POST',
+      body: JSON.stringify({ actorKey, durationHours, suppressTicker, addStrikes, note })
+    }),
   scoutLands: (params = {}) => {
     const qs = new URLSearchParams();
     if (params.lat !== undefined && params.lng !== undefined) {

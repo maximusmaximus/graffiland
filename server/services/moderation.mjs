@@ -6,6 +6,7 @@ import {
   POLICY,
   VOXEL_STEP
 } from '../../shared/constants.mjs';
+import { sanitizeAndValidateText } from '../../shared/textGuard.mjs';
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -111,29 +112,45 @@ export function sanitizeVoxels(
 
 export function validatePublishPayload(body) {
   const errors = [];
-  const title = String(body?.title || '').trim();
-  const description = String(body?.description || '').trim();
-
-  if (title.length < POLICY.titleMin || title.length > POLICY.titleMax) {
-    errors.push(`Title must be between ${POLICY.titleMin} and ${POLICY.titleMax} characters.`);
-  }
-  if (/[\r\n]/.test(title)) {
+  let policyViolation = false;
+  let policyReason = '';
+  const rawTitle = String(body?.title || '');
+  if (/[\r\n]/.test(rawTitle)) {
     errors.push('Title must be a single line.');
   }
 
-  const words = description ? description.split(/\s+/).filter(Boolean) : [];
-  if (description.length < POLICY.descriptionMin || description.length > POLICY.descriptionMax) {
-    errors.push(`Description must be between ${POLICY.descriptionMin} and ${POLICY.descriptionMax} characters.`);
-  }
-  if (words.length > POLICY.descriptionMaxWords) {
-    errors.push(`Description cannot exceed ${POLICY.descriptionMaxWords} words.`);
+  const titleCheck = sanitizeAndValidateText(rawTitle, {
+    fieldLabel: 'Title',
+    minLen: POLICY.titleMin,
+    maxLen: POLICY.titleMax,
+    singleLine: true,
+    allowEmpty: false,
+    allowUrls: false
+  });
+  const title = titleCheck.value;
+  if (!titleCheck.ok) {
+    errors.push(titleCheck.error);
+    if (titleCheck.policyViolation) {
+      policyViolation = true;
+      policyReason = titleCheck.error;
+    }
   }
 
-  const combined = `${title} ${description}`.toLowerCase();
-  for (const term of POLICY.prohibitedTerms) {
-    if (combined.includes(term)) {
-      errors.push(`Content violates the Limited Terms Policy (restricted phrase: "${term}").`);
-      break;
+  const descCheck = sanitizeAndValidateText(body?.description || '', {
+    fieldLabel: 'Description',
+    minLen: POLICY.descriptionMin,
+    maxLen: POLICY.descriptionMax,
+    maxWords: POLICY.descriptionMaxWords,
+    singleLine: false,
+    allowEmpty: false,
+    allowUrls: false
+  });
+  const description = descCheck.value;
+  if (!descCheck.ok) {
+    errors.push(descCheck.error);
+    if (descCheck.policyViolation && !policyViolation) {
+      policyViolation = true;
+      policyReason = descCheck.error;
     }
   }
 
@@ -164,6 +181,8 @@ export function validatePublishPayload(body) {
   return {
     ok: errors.length === 0,
     errors,
+    policyViolation,
+    policyReason,
     title,
     description,
     cleanVoxels,

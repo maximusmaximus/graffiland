@@ -749,9 +749,10 @@ export default function InfoTermsModal({
                         calibration scan reaches <strong>100%</strong> so Proof of Location locks
                         your spot and shrinks into the compact dock right above the bottom tool
                         selector, then choose Draw, Paint, or Add 3D Model. Press and{' '}
-                        <strong>hold the center circle</strong> to lock your start surface and draw
-                        right at that location; <strong>tap the circle again</strong> anytime to
-                        unlock and move to a new spot. SPRAY.LAND fuses
+                        <strong>hold the center circle</strong> to lock your start surface/plane and
+                        draw right on it; <strong>tap the circle again</strong> (or tap{' '}
+                        <strong>Switch Plane</strong> in Pencil) anytime to unlock and select a new
+                        plane. SPRAY.LAND fuses
                         True-North compass (WMM declination), 60Hz gyroscope, Kalman GPS, off-thread
                         ORB landmarks, and automatic 6-DoF ARCore calibration when supported by your
                         device (toggleable anytime in Profile ⚙️ Settings). Pro tip: slipping off
@@ -784,11 +785,15 @@ export default function InfoTermsModal({
                       <XeroIcon emoji="🖌️" size={15} />
                       <strong>2. Paint Freely &amp; Lock/Scale With 3D Bars</strong>
                       <InfoTip title="Spray Brush, 3D Manipulator Bars & Mobile Gestures">
-                        Hold and sweep your phone freely like a real spray can (no 10 ft origin
-                        lockout!), or tap inside the center tool/block-diameter reticle circle on
-                        Brush/Pencil. Open the <strong>🎨</strong> dock for colors, S/M/L/XL sizes,
-                        and Matte/Neon/Glass finishes, or swipe to <strong>Stack</strong> (hold to
-                        build off faces). In <strong>Lock &amp; Scale</strong>, drag the Land-style{' '}
+                        <strong>Spray Brush (🖌️):</strong> Hold and sweep your phone freely like a
+                        real spray can (no 10 ft origin lockout!).{' '}
+                        <strong>Single-Plane Pencil (✏️):</strong> Select a plane (floor, wall,
+                        ledge, or sculpture face) and all Pencil pixels stay strictly locked on that
+                        single plane; tap <strong>Switch Plane</strong> (or tap the locked center
+                        circle) anytime to select another plane and draw on that new plane only.
+                        Open the <strong>🎨</strong> dock for colors, S/M/L/XL sizes, and
+                        Matte/Neon/Glass finishes, or swipe to <strong>Stack</strong> (hold to build
+                        off faces). In <strong>Lock &amp; Scale</strong>, drag the Land-style{' '}
                         <strong>3D wireframe bars &amp; corner orbs</strong> directly (cyan bottom
                         bars move, gold vertical bars rotate, top bars/elevator lift, corner orbs
                         scale) — or use <strong>2 fingers up/down to Z-pivot</strong>,{' '}
@@ -801,8 +806,9 @@ export default function InfoTermsModal({
                       </InfoTip>
                     </div>
                     <p>
-                      Paint freely with no 10 ft limit, drag Land-style 3D bars or 2-finger Z-pivot
-                      &amp; rotate in Lock &amp; Scale, or open Copy Agent Prompt.
+                      Paint freely with Spray Brush, draw flat pixels on one locked plane with
+                      Single-Plane Pencil (switch planes anytime), shape with 3D bars, or open Copy
+                      Agent Prompt.
                     </p>
                   </div>
 
@@ -842,9 +848,12 @@ export default function InfoTermsModal({
                         anytime in <strong>Land Management</strong> (or via paired MCP) to{' '}
                         <strong>Everyone On Site (Default)</strong>,{' '}
                         <strong>Contributors Only</strong>, <strong>Whitelist Only</strong>, or{' '}
-                        <strong>Off</strong>, and toggle <strong>Paired Agentic Users</strong>{' '}
-                        on/off. If chat is locked, tap the <strong>i</strong> beside the greyed-out
-                        🔒 Land Chat button to see why.
+                        <strong>Off</strong>, customize the <strong>Chat Name</strong> (defaults to{' '}
+                        <em>Land Name + Chat</em>), and toggle <strong>Paired Agentic Users</strong>{' '}
+                        on/off. Whenever new art or a claim mints a new Land, you&apos;ll receive a
+                        notification with a direct <strong>Rename Land</strong> button. If chat is
+                        locked, tap the <strong>i</strong> beside the greyed-out 🔒 Chat button to
+                        see why.
                       </InfoTip>
                     </div>
                     <p>

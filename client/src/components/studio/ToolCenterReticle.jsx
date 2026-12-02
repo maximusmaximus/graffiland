@@ -210,9 +210,14 @@ export default function ToolCenterReticle({
     }
   };
 
+  const isPencil = tool === 'pencil';
   const ariaLabel = isSurfaceLocked
-    ? `Location locked (${tool === 'brush' ? 'Brush' : 'Pencil'}, size ${metrics.sizePresetLabel}) — hold to draw here or click to change location`
-    : `Hold circle to lock and draw here (${tool === 'brush' ? 'Brush' : 'Pencil'}, size ${metrics.sizePresetLabel})`;
+    ? isPencil
+      ? `Plane locked (${surfaceAnchor?.label || 'Plane'}, Pencil size ${metrics.sizePresetLabel}) — all pixels stay on this plane; hold to draw or tap to switch plane`
+      : `Location locked (Brush, size ${metrics.sizePresetLabel}) — hold to draw here or click to change location`
+    : isPencil
+      ? `Tap or hold circle to lock a single drawing plane (Pencil, size ${metrics.sizePresetLabel})`
+      : `Hold circle to lock and draw here (Brush, size ${metrics.sizePresetLabel})`;
 
   return (
     <button
@@ -285,8 +290,12 @@ export default function ToolCenterReticle({
           aria-hidden="true"
         >
           {isSurfaceLocked
-            ? `${metrics.sizePresetLabel} · Hold draw · Tap to move`
-            : `${metrics.sizePresetLabel} · Hold to lock & draw`}
+            ? isPencil
+              ? `${metrics.sizePresetLabel} · Locked plane · Tap to switch`
+              : `${metrics.sizePresetLabel} · Hold draw · Tap to move`
+            : isPencil
+              ? `${metrics.sizePresetLabel} · Tap/hold to lock plane`
+              : `${metrics.sizePresetLabel} · Hold to lock & draw`}
         </span>
       )}
     </button>

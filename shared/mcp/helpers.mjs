@@ -1,6 +1,7 @@
 import { ethers } from 'ethers';
 import { POLICY } from '../constants.mjs';
 import { resolveLandDisplayName } from '../landVolume.mjs';
+import { sanitizeAndValidateText } from '../textGuard.mjs';
 import { resolveAuthorHandleForStorage } from '../userDisplay.mjs';
 import { decodeGeohashBounds } from '../../server/services/pol.mjs';
 
@@ -44,32 +45,38 @@ export function normalizeParcelId(raw) {
 
 export function validateEditableTitleAndDescription({ title, description }) {
   const errors = [];
-  const cleanTitle = String(title || '').trim().replace(/[\r\n]+/g, ' ');
-  const cleanDesc = String(description || '').trim();
+  let policyViolation = false;
+  const titleCheck = sanitizeAndValidateText(title, {
+    fieldLabel: 'Title',
+    minLen: POLICY.titleMin,
+    maxLen: POLICY.titleMax,
+    singleLine: true,
+    allowEmpty: false,
+    allowUrls: false
+  });
+  if (!titleCheck.ok) {
+    errors.push(titleCheck.error);
+    if (titleCheck.policyViolation) policyViolation = true;
+  }
 
-  if (cleanTitle.length < POLICY.titleMin || cleanTitle.length > POLICY.titleMax) {
-    errors.push(`Title must be between ${POLICY.titleMin} and ${POLICY.titleMax} characters.`);
+  const descCheck = sanitizeAndValidateText(description, {
+    fieldLabel: 'Description',
+    minLen: POLICY.descriptionMin,
+    maxLen: POLICY.descriptionMax,
+    maxWords: POLICY.descriptionMaxWords,
+    singleLine: false,
+    allowEmpty: false,
+    allowUrls: false
+  });
+  if (!descCheck.ok) {
+    errors.push(descCheck.error);
+    if (descCheck.policyViolation) policyViolation = true;
   }
-  const words = cleanDesc ? cleanDesc.split(/\s+/).filter(Boolean) : [];
-  if (cleanDesc.length < POLICY.descriptionMin || cleanDesc.length > POLICY.descriptionMax) {
-    errors.push(
-      `Description must be between ${POLICY.descriptionMin} and ${POLICY.descriptionMax} characters.`
-    );
-  }
-  if (words.length > POLICY.descriptionMaxWords) {
-    errors.push(`Description cannot exceed ${POLICY.descriptionMaxWords} words.`);
-  }
-  const combined = `${cleanTitle} ${cleanDesc}`.toLowerCase();
-  for (const term of POLICY.prohibitedTerms) {
-    if (combined.includes(term)) {
-      errors.push(`Content violates Limited Terms Policy (restricted phrase: "${term}").`);
-      break;
-    }
-  }
+
   if (errors.length > 0) {
-    throw new McpServiceError(errors[0], 400, { errors });
+    throw new McpServiceError(errors[0], 400, { errors, policyViolation });
   }
-  return { title: cleanTitle, description: cleanDesc };
+  return { title: titleCheck.value, description: descCheck.value };
 }
 
 export async function isUserLandOwner(db, { parcelId, user = null, signerAddress = '' }) {

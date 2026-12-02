@@ -11,6 +11,13 @@ import {
   STALE_DRAW_ERASE_IDLE_MS
 } from '../../../shared/constants.mjs';
 import {
+  buildLockedPlaneFrame,
+  computeLockedPlaneNeighborSlots,
+  findVoxelAtLockedPlaneCell,
+  isVoxelOnLockedPlane,
+  projectRayOntoLockedPlane
+} from '../../../shared/pencilPlane.mjs';
+import {
   computeAdjacentCandidateSlots,
   computeMaxHumanDrawScale,
   findBestAdjacentVoxelSlot,
@@ -56,7 +63,7 @@ import { triggerHaptic } from '../utils/haptics.js';
 
 export const KEY_TOOLS = [
   { id: 'brush', emoji: '🖌️', label: 'Brush', hint: 'Hold & sweep phone like a spray can' },
-  { id: 'pencil', emoji: '✏️', label: 'Pencil', hint: 'Tap to place, stack, or replace blocks' },
+  { id: 'pencil', emoji: '✏️', label: 'Pencil', hint: 'Draw pixels on one locked plane (switch planes anytime)' },
   { id: 'erase', emoji: '🧽', label: 'Erase', hint: 'Tap or hold blocks to erase' },
   { id: 'transform', emoji: '✅', label: 'Lock & Scale', hint: '2-finger rotate, scale & position in 3D' },
   { id: 'stack', emoji: '🧱', label: 'Stack', hint: 'Hold to stack onto block faces' },
@@ -212,6 +219,7 @@ export function useVoxelBrush({
   const [painting, setPainting] = useState(false);
   const [toolHolding, setToolHolding] = useState(false);
   const [surfaceAnchor, setSurfaceAnchor] = useState(() => initialDraft.surfaceAnchor || null);
+  const [awaitingPlaneSwitch, setAwaitingPlaneSwitch] = useState(false);
   const [artTransform, setArtTransformState] = useState({
     scale: 1,
     rotXDeg: 0,
@@ -243,6 +251,7 @@ export function useVoxelBrush({
   const draftUnitGeoRef = useRef(null);
   const draftMatCacheRef = useRef(new Map());
   const surfaceAnchorRef = useRef(initialDraft.surfaceAnchor || null);
+  const awaitingPlaneSwitchRef = useRef(false);
   const artTransformRef = useRef(artTransform);
   const transformPivotRef = useRef(transformPivot);
   const activeKeyToolRef = useRef('brush');
@@ -732,6 +741,99 @@ export function useVoxelBrush({
         }
         return candidate;
       };
+
+      // Single-plane Pencil mode: whenever a plane is locked (`surfaceAnchor.locked`),
+      // ALL Pencil pixels (additions and replacements) remain strictly on that selected plane.
+      const lockedPlaneAnchor = surfaceAnchorRef.current?.locked ? surfaceAnchorRef.current : null;
+      if (toolRef.current === 'pencil' && lockedPlaneAnchor) {
+        const planeFrame = buildLockedPlaneFrame(lockedPlaneAnchor, {
+          step: VOXEL_STEP,
+          blockScale: activeScale
+        });
+        if (planeFrame) {
+          const raycaster = new THREE.Raycaster(origin, dir, 0.1, 14);
+          const targets = draftGroup ? draftGroup.children : [];
+          const hits = targets.length ? raycaster.intersectObjects(targets, false) : [];
+          const onPlaneHit = hits.find((h) =>
+            isVoxelOnLockedPlane(h.object?.userData?.voxel, planeFrame)
+          );
+          if (onPlaneHit) {
+            const hitVoxel = onPlaneHit.object.userData.voxel;
+            const nearbySlots = computeLockedPlaneNeighborSlots(
+              hitVoxel,
+              voxelsRef.current || [],
+              planeFrame
+            );
+            return guardAgainstPlacedItems({
+              action: 'replace',
+              replaceExisting: true,
+              replacedVoxel: hitVoxel,
+              x: hitVoxel.x,
+              y: hitVoxel.y,
+              z: hitVoxel.z,
+              scale: activeScale,
+              planeLocked: true,
+              planeLabel: planeFrame.label,
+              nearbySlots
+            });
+          }
+
+          const projected = projectRayOntoLockedPlane({
+            rayOrigin: origin,
+            rayDir: dir,
+            planeFrame
+          });
+          if (!projected) {
+            return {
+              action: 'off_plane',
+              planeLocked: true,
+              planeLabel: planeFrame.label
+            };
+          }
+
+          const existingOnPlane = findVoxelAtLockedPlaneCell(
+            voxelsRef.current || [],
+            projected,
+            planeFrame
+          );
+          if (existingOnPlane) {
+            const nearbySlots = computeLockedPlaneNeighborSlots(
+              existingOnPlane,
+              voxelsRef.current || [],
+              planeFrame
+            );
+            return guardAgainstPlacedItems({
+              action: 'replace',
+              replaceExisting: true,
+              replacedVoxel: existingOnPlane,
+              x: existingOnPlane.x,
+              y: existingOnPlane.y,
+              z: existingOnPlane.z,
+              scale: activeScale,
+              planeLocked: true,
+              planeLabel: planeFrame.label,
+              nearbySlots
+            });
+          }
+
+          const nearbySlots = computeLockedPlaneNeighborSlots(
+            projected,
+            voxelsRef.current || [],
+            planeFrame
+          );
+          return guardAgainstPlacedItems({
+            action: 'add',
+            x: projected.x,
+            y: projected.y,
+            z: projected.z,
+            scale: activeScale,
+            rawPoint: projected.rawPoint,
+            planeLocked: true,
+            planeLabel: planeFrame.label,
+            nearbySlots
+          });
+        }
+      }
 
       if (
         toolRef.current === 'stack' ||
@@ -1394,6 +1496,12 @@ export function useVoxelBrush({
           reason: target.blockedReason || 'overlap',
           title: target.blockedByTitle || 'existing art'
         });
+        return;
+      }
+      if (target.action === 'off_plane') {
+        showTemporaryHint(
+          `Aim at your locked ${target.planeLabel || 'plane'} or tap Switch Plane to draw on another surface.`
+        );
         return;
       }
       if (target.action === 'add' || target.action === 'replace') {
@@ -2577,12 +2685,20 @@ export function useVoxelBrush({
   }, [stopBrushPainting]);
 
   const unlockSurfaceAnchor = useCallback(
-    ({ silent = false } = {}) => {
+    ({ silent = false, forPlaneSwitch = false } = {}) => {
       const hadLock = Boolean(surfaceAnchorRef.current?.locked);
+      const isPencilMode = toolRef.current === 'pencil';
       surfaceAnchorRef.current = null;
       setSurfaceAnchor(null);
+      const nextAwaiting = Boolean(forPlaneSwitch || (hadLock && isPencilMode));
+      awaitingPlaneSwitchRef.current = nextAwaiting;
+      setAwaitingPlaneSwitch(nextAwaiting);
       if (hadLock && !silent) {
-        showTemporaryHint('Draw location unlocked — aim & hold circle to lock a new spot');
+        showTemporaryHint(
+          isPencilMode
+            ? 'Plane unlocked — tap a new surface or hold circle to switch Pencil plane'
+            : 'Draw location unlocked — aim & hold circle to lock a new spot'
+        );
       }
       return hadLock;
     },
@@ -2644,11 +2760,17 @@ export function useVoxelBrush({
         setReachMeters(roundedDepth);
         surfaceAnchorRef.current = nextAnchor;
         setSurfaceAnchor(nextAnchor);
+        awaitingPlaneSwitchRef.current = false;
+        setAwaitingPlaneSwitch(false);
         if (!lastDrawAtRef.current) {
           markDrawActivity({ preserveTimestamp: true, forceState: true });
         }
         if (!silent) {
-          showTemporaryHint(`Locked to sculpture face (${depthM.toFixed(1)}m)`);
+          showTemporaryHint(
+            toolRef.current === 'pencil'
+              ? `Pencil locked to Sculpture Face plane (${depthM.toFixed(1)}m) — pixels stay on this plane`
+              : `Locked to sculpture face (${depthM.toFixed(1)}m)`
+          );
         }
         return nextAnchor;
       }
@@ -2709,11 +2831,17 @@ export function useVoxelBrush({
       setReachMeters(roundedDepth);
       surfaceAnchorRef.current = nextAnchor;
       setSurfaceAnchor(nextAnchor);
+      awaitingPlaneSwitchRef.current = false;
+      setAwaitingPlaneSwitch(false);
       if (!lastDrawAtRef.current) {
         markDrawActivity({ preserveTimestamp: true, forceState: true });
       }
       if (!silent) {
-        showTemporaryHint(`Locked at ${label} (${depthM.toFixed(1)}m)`);
+        showTemporaryHint(
+          toolRef.current === 'pencil'
+            ? `Pencil locked to ${label} plane (${depthM.toFixed(1)}m) — pixels stay on this plane`
+            : `Locked at ${label} (${depthM.toFixed(1)}m)`
+        );
       }
       return nextAnchor;
     },
@@ -2757,6 +2885,10 @@ export function useVoxelBrush({
       setMode('draw');
       modeRef.current = 'draw';
     }
+    if (curTool === 'pencil' && !surfaceAnchorRef.current?.locked) {
+      const lockedPlane = selectSurfaceAtScreenPoint(undefined, undefined, { silent: false });
+      if (!lockedPlane) return false;
+    }
     const target = computeTargetVoxel(false, null);
     if (!target) return false;
     applyVoxelAction(target);
@@ -2766,7 +2898,8 @@ export function useVoxelBrush({
     assertOriginUnblockedForPaint,
     commitTransformAndExit,
     computeTargetVoxel,
-    ensureToolUsable
+    ensureToolUsable,
+    selectSurfaceAtScreenPoint
   ]);
 
   const handleCanvasPointerDown = useCallback(
@@ -3010,11 +3143,22 @@ export function useVoxelBrush({
             onTapArLand(null, null);
             return;
           }
-          // Pencil mode: tap a block to replace it, or tap adjacent/open space to place/stack!
+          // Pencil mode: lock onto one selected plane so all pixels stay on that plane;
+          // after unlocking/switching, the next tap locks the newly selected plane.
           if (toolRef.current === 'pencil') {
             if (!ensureToolUsable('pencil') || !assertOriginUnblockedForPaint()) return;
+            if (!surfaceAnchorRef.current?.locked) {
+              const wasSwitching = awaitingPlaneSwitchRef.current;
+              const lockedPlane = selectSurfaceAtScreenPoint(e.clientX, e.clientY);
+              if (!lockedPlane) return;
+              if (wasSwitching) return;
+            }
             const tapTarget = computeTargetVoxel(false, { clientX: e.clientX, clientY: e.clientY });
-            if (tapTarget?.action === 'blocked') {
+            if (tapTarget?.action === 'off_plane') {
+              showTemporaryHint(
+                `Aim at your locked ${tapTarget.planeLabel || 'plane'} or tap Switch Plane to draw on another surface.`
+              );
+            } else if (tapTarget?.action === 'blocked') {
               notifyBlockedByPlacedItem({
                 reason: tapTarget.blockedReason || 'overlap',
                 title: tapTarget.blockedByTitle || 'existing art'
@@ -3089,6 +3233,7 @@ export function useVoxelBrush({
       openCameraSelectedChat,
       selectSurfaceAtScreenPoint,
       setArTargetedSculpture,
+      showTemporaryHint,
       stopBrushPainting
     ]
   );
@@ -3136,6 +3281,7 @@ export function useVoxelBrush({
     surfaceAnchor,
     setSurfaceAnchor,
     surfaceAnchorRef,
+    awaitingPlaneSwitch,
     artTransform,
     setArtTransform,
     artTransformRef,

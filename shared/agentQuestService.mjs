@@ -23,6 +23,7 @@ import {
   notifyLandMinted
 } from './notificationService.mjs';
 import { resolveAuthorHandleForStorage } from './userDisplay.mjs';
+import { sanitizeAndValidateText } from './textGuard.mjs';
 import { ensureLandDeedMinted } from './landDeedService.mjs';
 import {
   McpServiceError,
@@ -827,14 +828,42 @@ export async function createArtQuest(
   }
 ) {
   const parcelCtx = await checkParcelOwnership(db, { parcelId, user });
-  const cleanTitle = String(title || '').trim().replace(/[\r\n]+/g, ' ');
-  const cleanPrompt = String(prompt || '').trim();
-  if (cleanTitle.length < 3 || cleanTitle.length > 80) {
-    throw new McpServiceError('Quest title must be between 3 and 80 characters.', 400);
+  const titleCheck = sanitizeAndValidateText(title, {
+    fieldLabel: 'Quest title',
+    minLen: 3,
+    maxLen: 80,
+    singleLine: true,
+    allowEmpty: false,
+    allowUrls: false
+  });
+  if (!titleCheck.ok) {
+    throw new McpServiceError(
+      titleCheck.category === 'length' || titleCheck.category === 'empty'
+        ? 'Quest title must be between 3 and 80 characters.'
+        : titleCheck.error,
+      400,
+      { policyViolation: Boolean(titleCheck.policyViolation) }
+    );
   }
-  if (cleanPrompt.length < 6 || cleanPrompt.length > 320) {
-    throw new McpServiceError('Quest prompt must be between 6 and 320 characters.', 400);
+  const promptCheck = sanitizeAndValidateText(prompt, {
+    fieldLabel: 'Quest prompt',
+    minLen: 6,
+    maxLen: 320,
+    singleLine: false,
+    allowEmpty: false,
+    allowUrls: false
+  });
+  if (!promptCheck.ok) {
+    throw new McpServiceError(
+      promptCheck.category === 'length' || promptCheck.category === 'empty'
+        ? 'Quest prompt must be between 6 and 320 characters.'
+        : promptCheck.error,
+      400,
+      { policyViolation: Boolean(promptCheck.policyViolation) }
+    );
   }
+  const cleanTitle = titleCheck.value;
+  const cleanPrompt = promptCheck.value;
   const cleanBountyEth = Math.max(0, Number(bountyEth || 0));
   const cleanBountyStr = cleanBountyEth.toFixed(6).replace(/\.?0+$/, '') || '0';
   const bountyWei = ethers.parseEther(cleanBountyStr).toString();

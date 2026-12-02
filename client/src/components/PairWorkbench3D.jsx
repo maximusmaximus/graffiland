@@ -497,7 +497,7 @@ export default function PairWorkbench3D({ inModal = false, onPhonePairedChange =
                 <button
                   className={`btn btn-xs ${mobileState.tool === 'pencil' ? 'btn-primary' : ''} ${!pairAvailability.pencil.usable ? 'is-unavailable' : ''}`}
                   aria-disabled={!pairAvailability.pencil.usable || undefined}
-                  title={pairAvailability.pencil.usable ? 'Switch phone to single-block Pencil' : pairAvailability.pencil.reason}
+                  title={pairAvailability.pencil.usable ? 'Switch phone to single-plane Pencil' : pairAvailability.pencil.reason}
                   onClick={() => runPairAction('pencil', 'set_tool', { tool: 'pencil' })}
                 >
                   <XeroIcon emoji="✏️" size={13} /> Pencil

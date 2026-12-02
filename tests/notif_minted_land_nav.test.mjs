@@ -80,8 +80,8 @@ describe('Approved & Minted Land Notifications — Backend API Persistence', () 
     }
   });
 
-  test('minting a land AND approving/minting a pending request persist open_land notifications with Go to Land action', async () => {
-    // 1. Freshly minted land emits a persisted Land Minted notification with open_land action
+  test('minting a land emits Rename Land notification AND approving/minting a pending request persists open_land notification with Go to Land action', async () => {
+    // 1. Freshly minted land emits a persisted Land Minted notification with Rename Land action
     const afterClaimNotifs = await fetch(`${baseUrl}/api/notifications`, {
       headers: { Authorization: `Bearer ${ownerToken}` }
     }).then((r) => r.json());
@@ -89,8 +89,10 @@ describe('Approved & Minted Land Notifications — Backend API Persistence', () 
       (n) => n.meta?.landMinted === true && n.parcelId === parcelId
     );
     assert.ok(landMintedNotif, 'Expected persisted Land Minted notification');
-    assert.equal(landMintedNotif.actionType, 'open_land');
-    assert.equal(landMintedNotif.actionLabel, 'Go to Land');
+    assert.equal(landMintedNotif.actionType, 'open_land_manage');
+    assert.equal(landMintedNotif.actionLabel, 'Rename Land');
+    assert.equal(landMintedNotif.meta?.canRenameLand, true);
+    assert.match(landMintedNotif.message, /update your Land's name/i);
     assert.equal(landMintedNotif.meta?.parcelUrl, `?parcel=${encodeURIComponent(parcelId)}`);
 
     // 2. Paired agent queues a pending 3D sculpture mint -> creates pending approval notification

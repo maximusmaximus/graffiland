@@ -1,14 +1,17 @@
 import { sanitizeVoxels } from '../server/services/moderation.mjs';
 import { encodeGeohash } from '../server/services/pol.mjs';
 import { resolveLandDisplayName } from './landVolume.mjs';
+import { sanitizeAndValidateText } from './textGuard.mjs';
 
 const MAX_DRAFTS_PER_USER = 30;
 const VALID_SOURCES = new Set(['auto', 'manual', 'agent', 'pair']);
+const SAFE_DRAFT_PREVIEW_RE = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/]+=*$/;
 
 export class DraftServiceError extends Error {
-  constructor(message, statusCode = 400) {
+  constructor(message, statusCode = 400, extra = {}) {
     super(message);
     this.statusCode = statusCode;
+    this.extra = extra;
   }
 }
 
@@ -117,8 +120,30 @@ export async function saveUserDraft(db, { user, body }) {
   if (!user?.id) throw new DraftServiceError('Google sign-in required', 401);
 
   const rawVoxels = Array.isArray(body?.voxels) ? body.voxels : [];
-  const title = String(body?.title || '').trim().slice(0, 64);
-  const description = String(body?.description || '').trim().slice(0, 300);
+  const titleCheck = sanitizeAndValidateText(body?.title || '', {
+    fieldLabel: 'Draft title',
+    minLen: 0,
+    maxLen: 64,
+    singleLine: true,
+    allowEmpty: true,
+    allowUrls: false
+  });
+  if (!titleCheck.ok && titleCheck.policyViolation) {
+    throw new DraftServiceError(titleCheck.error, 400, { policyViolation: true });
+  }
+  const descCheck = sanitizeAndValidateText(body?.description || '', {
+    fieldLabel: 'Draft description',
+    minLen: 0,
+    maxLen: 300,
+    singleLine: false,
+    allowEmpty: true,
+    allowUrls: false
+  });
+  if (!descCheck.ok && descCheck.policyViolation) {
+    throw new DraftServiceError(descCheck.error, 400, { policyViolation: true });
+  }
+  const title = titleCheck.value.slice(0, 64);
+  const description = descCheck.value.slice(0, 300);
 
   if (rawVoxels.length === 0 && !title && !description) {
     throw new DraftServiceError('Add blocks, a title, or a description before saving a draft.', 400);
@@ -147,9 +172,10 @@ export async function saveUserDraft(db, { user, body }) {
 
   const anchor = sanitizeSurfaceAnchor(body?.surfaceAnchor);
   const surfaceAnchorJson = anchor ? JSON.stringify(anchor) : '';
+  const rawPreview = typeof body?.previewDataUrl === 'string' ? body.previewDataUrl.trim() : '';
   const previewDataUrl =
-    typeof body?.previewDataUrl === 'string' && body.previewDataUrl.startsWith('data:image/')
-      ? body.previewDataUrl.slice(0, 450000)
+    rawPreview && rawPreview.length <= 450000 && SAFE_DRAFT_PREVIEW_RE.test(rawPreview)
+      ? rawPreview
       : '';
   const source = VALID_SOURCES.has(body?.source) ? body.source : 'manual';
   const now = new Date().toISOString();

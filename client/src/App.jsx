@@ -4,6 +4,7 @@ import FirstVisitWelcomeOverlay from './components/FirstVisitWelcomeOverlay.jsx'
 import GoogleLoginGate from './components/GoogleLoginGate.jsx';
 import LaunchSplashOverlay from './components/LaunchSplashOverlay.jsx';
 import MobilePortraitLockOverlay from './components/MobilePortraitLockOverlay.jsx';
+import SecurityNoticeBar from './components/SecurityNoticeBar.jsx';
 import SettingsSavedToast from './components/SettingsSavedToast.jsx';
 import UsernameOnboardingModal from './components/UsernameOnboardingModal.jsx';
 import { api, getStoredToken, setStoredToken } from './utils/api.js';
@@ -358,6 +359,7 @@ export default function App() {
       {!loading && onboardingModal}
       {effectiveMobile && isLandscapeLocked && <MobilePortraitLockOverlay />}
       <LaunchSplashOverlay appReady={!loading} />
+      <SecurityNoticeBar />
       <SettingsSavedToast />
     </>
   );

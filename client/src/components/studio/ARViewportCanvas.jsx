@@ -34,7 +34,10 @@ import {
   createWalkingApproachTracker,
   stepWalkingApproachTracker
 } from '../../utils/arWalkingApproach.js';
-import { projectArLandCenterLabels } from '../../utils/arFloatingLandLabels.js';
+import {
+  computeFloatingLabelSafeTopPx,
+  projectArLandCenterLabels
+} from '../../utils/arFloatingLandLabels.js';
 import {
   computeSidePeekTransformAroundPivot,
   stepSidePeekSnapBack
@@ -126,6 +129,8 @@ function ARViewportCanvasInner({
   mappingCompletedNoticeShownRef,
   mappingPausedRef = null,
   backgroundCalibrationActiveRef = null,
+  overlayCalibrationActiveRef = null,
+  returnGuidanceLandIdRef = null,
   walkingApproachRef = null,
   floatingLabelRegistryRef = null,
   allowDockedInsideLabelRef = null,
@@ -575,6 +580,8 @@ function ARViewportCanvasInner({
     let lastScanPosePush = 0;
     let lastOrbExtractPush = 0;
     let lastGuidancePush = 0;
+    let lastSafeTopMeasure = 0;
+    let cachedSafeTopPx = 148;
     let lastGuidanceKey = '';
     let lastFovCheck = 0;
     let lastPixelRatio = renderer.getPixelRatio();
@@ -673,6 +680,39 @@ function ARViewportCanvasInner({
                 document.documentElement?.classList?.contains('chat-modal-open')))
         );
         if (shouldSealXrOpaque) {
+          if (
+            overlayCalibrationActiveRef?.current &&
+            now - lastScanPosePush > 240 &&
+            (!polRef.current.getSceneCoverage().optimal || !calibrationReadyRef.current)
+          ) {
+            lastScanPosePush = now;
+            scanFwdVec.set(0, 0, -1).applyQuaternion(camera.quaternion);
+            const yawDeg = (Math.atan2(scanFwdVec.x, -scanFwdVec.z) * 180) / Math.PI;
+            const pitchDeg = (Math.asin(Math.max(-1, Math.min(1, scanFwdVec.y))) * 180) / Math.PI;
+            const cov = polRef.current.recordViewPose({
+              yawDeg,
+              pitchDeg,
+              hasCamera: true,
+              hasMotion: true,
+              poseSource: 'webxr'
+            });
+            const prev = lastScanUiRef.current;
+            if (
+              cov.coveragePct !== prev.coveragePct ||
+              cov.scannedCount !== prev.scannedCount ||
+              cov.optimal !== prev.optimal
+            ) {
+              lastScanUiRef.current = {
+                coveragePct: cov.coveragePct,
+                scannedCount: cov.scannedCount,
+                optimal: cov.optimal,
+                cursorX: cov.cursorX,
+                cursorY: cov.cursorY,
+                hint: cov.hint
+              };
+              setSceneScan(cov);
+            }
+          }
           xrRenderCamera.near = camera.near;
           xrRenderCamera.far = camera.far;
           renderer.render(xrOpaqueSealScene, xrRenderCamera);
@@ -862,7 +902,9 @@ function ARViewportCanvasInner({
           }
         }
 
-        if (target && target.action === 'blocked') {
+        if (target && target.action === 'off_plane') {
+          ghost.visible = false;
+        } else if (target && target.action === 'blocked') {
           ghost.position.set(target.x, target.y, target.z);
           ghost.scale.setScalar(normalizeBlockScale(target.scale ?? curBlockScale));
           ghost.material.color.set(0xff2d55);
@@ -1314,6 +1356,8 @@ function ARViewportCanvasInner({
       let selectedLandLiveDist = null;
       let trackedPrismNodes = [];
       const selectedLandId = arSelectedLandIdRef?.current || '';
+      const returnGuideId = String(returnGuidanceLandIdRef?.current || '');
+      const activeGuideLandId = selectedLandId || returnGuideId;
 
       if (
         !isPublishIsolatedFrame &&
@@ -1391,7 +1435,8 @@ function ARViewportCanvasInner({
         for (const sub of prismNodes) {
           const ud = sub.userData;
           const isSelLand = Boolean(selectedLandId && ud.parcelId === selectedLandId);
-          if (isSelLand) {
+          const isGuideLand = Boolean(activeGuideLandId && ud.parcelId === activeGuideLandId);
+          if (isGuideLand) {
             selectedLandObj = sub;
           }
           const liveDistM = liveDistByParcelId.get(ud.parcelId) ?? ud.distanceMeters ?? 0;
@@ -1422,7 +1467,7 @@ function ARViewportCanvasInner({
             isPainting: isPaintingNow
           });
           approachProfileByParcel.set(ud.parcelId, approachProfile);
-          if (isSelLand) {
+          if (isGuideLand) {
             selectedLandApproach = approachProfile;
             selectedLandLiveDist = liveDistM;
           }
@@ -1558,13 +1603,44 @@ function ARViewportCanvasInner({
         };
       }
 
-      // Live 60fps 3D-to-2D center-tracking for floating AR land name + permitted chat pills (zero React re-renders!)
+      // Live 60fps 3D-to-2D center-tracking for floating AR land name pills (zero React re-renders!)
       const labelReg = floatingLabelRegistryRef?.current;
       if (labelReg && (labelReg.pills?.size > 0 || labelReg.leaders?.size > 0)) {
         const vw =
           host.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0);
         const vh =
           host.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 0);
+        if (now - lastSafeTopMeasure > 140) {
+          lastSafeTopMeasure = now;
+          try {
+            const hudRoot = host.parentElement || document;
+            const hostTop = host.getBoundingClientRect().top || 0;
+            let hudBottomPx = 0;
+            const topSelectors = [
+              '[data-testid="ar-nearby-land-pill"]',
+              '.mobile-hud-stack',
+              '.mobile-top-hud-left',
+              '.mobile-top-hud-right'
+            ];
+            for (const sel of topSelectors) {
+              const el = hudRoot.querySelector(sel);
+              if (!el) continue;
+              const rect = el.getBoundingClientRect();
+              if (rect && rect.height > 0) {
+                const relBottom = rect.bottom - hostTop;
+                if (relBottom > hudBottomPx) hudBottomPx = relBottom;
+              }
+            }
+            cachedSafeTopPx = computeFloatingLabelSafeTopPx({
+              hudBottomPx,
+              pillHalfHeightPx: 19,
+              gapPx: 12,
+              fallbackPx: 148
+            });
+          } catch {
+            cachedSafeTopPx = 148;
+          }
+        }
         const projected =
           !isPublishIsolatedFrame &&
           !cameraHiddenRef.current &&
@@ -1579,6 +1655,7 @@ function ARViewportCanvasInner({
                 viewportWidth: vw,
                 viewportHeight: vh,
                 selectedLandId,
+                safeTopPx: cachedSafeTopPx,
                 allowDockedInside:
                   allowDockedInsideLabelRef?.current !== undefined
                     ? Boolean(allowDockedInsideLabelRef.current)
@@ -1642,7 +1719,7 @@ function ARViewportCanvasInner({
       if (now - lastGuidancePush > 90) {
         lastGuidancePush = now;
         if (
-          selectedLandId &&
+          activeGuideLandId &&
           selectedLandObj?.userData?.centerLocal &&
           nearbyGroupRef.current
         ) {
@@ -1698,7 +1775,7 @@ function ARViewportCanvasInner({
 
           if (guidance) {
             const key = [
-              selectedLandId,
+              activeGuideLandId,
               guidance.inView ? 1 : 0,
               guidance.edge,
               Math.round((guidance.angleDeg || 0) / 4),
@@ -1711,7 +1788,7 @@ function ARViewportCanvasInner({
               onArLandGuidanceRef.current?.({
                 ...guidance,
                 isInside: false,
-                parcelId: selectedLandId,
+                parcelId: activeGuideLandId,
                 displayName: ud.displayName || 'Nearby Land',
                 distanceMeters: effectiveSelDist,
                 sharpness: sharpProfile.sharpness,
@@ -1974,6 +2051,8 @@ function ARViewportCanvasInner({
     mappingCompletedNoticeShownRef,
     mappingPausedRef,
     backgroundCalibrationActiveRef,
+    overlayCalibrationActiveRef,
+    returnGuidanceLandIdRef,
     walkingApproachRef,
     floatingLabelRegistryRef,
     allowDockedInsideLabelRef,

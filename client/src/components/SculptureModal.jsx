@@ -3748,7 +3748,10 @@ export default function SculptureModal({
                 typeof onOpenLandManagement === 'function'
                   ? (pid) => {
                       setPublishedArtShowcaseOpen(false);
-                      onOpenLandManagement(pid || sculpture.parcelId || '');
+                      onOpenLandManagement(pid || sculpture.parcelId || '', {
+                        singleLandOnly: true,
+                        hideWalletInfo: true
+                      });
                     }
                   : null
               }

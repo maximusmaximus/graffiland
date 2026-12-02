@@ -7,7 +7,7 @@ export const FIRST_CAMERA_TOOLS = [
     testId: 'first-tools-btn-draw',
     emoji: '✏️',
     label: 'Draw',
-    desc: 'Tap to place & stack blocks'
+    desc: 'Lock a plane & draw flat pixels'
   },
   {
     id: 'brush',

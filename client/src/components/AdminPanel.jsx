@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { formatCooldownDuration } from '../../../shared/abuseGuard.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
 import UserHandleBadge from './UserHandleBadge.jsx';
@@ -7,6 +8,8 @@ import XeroIcon from './XeroIcon.jsx';
 export default function AdminPanel({ user, config, onModerationChange, onSelectSculpture }) {
   const [items, setItems] = useState([]);
   const [metrics, setMetrics] = useState(null);
+  const [abuseReport, setAbuseReport] = useState(null);
+  const [abuseBusyKey, setAbuseBusyKey] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [reasonDrafts, setReasonDrafts] = useState({});
@@ -16,12 +19,14 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
     setLoading(true);
     setError('');
     try {
-      const [res, metricsRes] = await Promise.all([
+      const [res, metricsRes, abuseRes] = await Promise.all([
         api.adminListSculptures(),
-        api.getAdminMetrics().catch(() => null)
+        api.getAdminMetrics().catch(() => null),
+        typeof api.getAdminAbuse === 'function' ? api.getAdminAbuse().catch(() => null) : Promise.resolve(null)
       ]);
       setItems(res.sculptures || []);
       if (metricsRes) setMetrics(metricsRes);
+      if (abuseRes) setAbuseReport(abuseRes);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -32,6 +37,37 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  async function handleClearAbuseActor(actorKey) {
+    setAbuseBusyKey(actorKey);
+    setError('');
+    try {
+      await api.adminClearAbuseActor(actorKey, 'Cleared from Admin Panel');
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAbuseBusyKey('');
+    }
+  }
+
+  async function handleMuteAbuseActor(actorKey) {
+    setAbuseBusyKey(actorKey);
+    setError('');
+    try {
+      await api.adminMuteAbuseActor(actorKey, {
+        durationHours: 24,
+        suppressTicker: true,
+        addStrikes: 5,
+        note: 'Muted 24h from Admin Panel'
+      });
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAbuseBusyKey('');
+    }
+  }
 
   async function toggleHidden(item) {
     try {
@@ -207,6 +243,142 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
                   </span>
                 ))}
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {abuseReport && (
+        <div
+          className="card"
+          data-testid="admin-abuse-guard-card"
+          style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <strong style={{ fontSize: 13 }}>
+              <XeroIcon emoji="🛡️" size={14} /> Abuse Guard &amp; Progressive Slowdown
+            </strong>
+            <span
+              className={`badge ${
+                (abuseReport.summary?.level3Count || 0) > 0
+                  ? 'pink'
+                  : (abuseReport.summary?.activeThrottledCount || 0) > 0
+                  ? 'gold'
+                  : 'teal'
+              }`}
+            >
+              {abuseReport.summary?.activeThrottledCount || 0} active throttled ·{' '}
+              {abuseReport.summary?.tickerSuppressedCount || 0} ticker muted
+            </span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: 8, fontSize: 12 }}>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>L1 Cooldown</div>
+              <div className="mono" style={{ fontWeight: 700, color: 'var(--accent-gold)' }}>
+                {abuseReport.summary?.level1Count || 0}
+              </div>
+            </div>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>L2 Micro-PoW</div>
+              <div className="mono" style={{ fontWeight: 700, color: 'var(--accent)' }}>
+                {abuseReport.summary?.level2Count || 0} ({abuseReport.summary?.powSolved24h || 0} solved/24h)
+              </div>
+            </div>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>L3 Cooling Box</div>
+              <div className="mono" style={{ fontWeight: 700, color: '#ffb3c1' }}>
+                {abuseReport.summary?.level3Count || 0}
+              </div>
+            </div>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>Strikes (24h)</div>
+              <div className="mono" style={{ fontWeight: 700 }}>
+                {abuseReport.summary?.totalStrikes24h || 0}
+              </div>
+            </div>
+          </div>
+
+          {abuseReport.actors?.length > 0 ? (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="kv-table" style={{ fontSize: 12 }}>
+                <thead>
+                  <tr>
+                    <th>Actor</th>
+                    <th>Level / Strikes</th>
+                    <th>Cooldown</th>
+                    <th>Last Trigger</th>
+                    <th>Ticker</th>
+                    <th>Controls</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {abuseReport.actors.slice(0, 25).map((actor) => (
+                    <tr key={actor.actorKey} data-testid={`admin-abuse-row-${actor.actorKey}`}>
+                      <td>
+                        <div style={{ fontWeight: 700 }}>
+                          {actor.username ? `@${actor.username}` : actor.actorKey}
+                        </div>
+                        <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                          {actor.email || actor.actorKey}
+                        </div>
+                      </td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            actor.level >= 3 ? 'pink' : actor.level === 2 ? 'gold' : actor.level === 1 ? 'teal' : ''
+                          }`}
+                        >
+                          L{actor.level} · {actor.effectiveStrikes} strike{actor.effectiveStrikes === 1 ? '' : 's'}
+                        </span>
+                      </td>
+                      <td className="mono" style={{ fontSize: 11 }}>
+                        {actor.cooldownRemainingSec > 0
+                          ? formatCooldownDuration(actor.cooldownRemainingSec)
+                          : '—'}
+                      </td>
+                      <td style={{ maxWidth: 220, fontSize: 11, color: 'var(--muted)' }}>
+                        <strong>{actor.lastScope || 'api'}</strong>: {actor.lastReason || '—'}
+                      </td>
+                      <td>
+                        {actor.tickerSuppressed ? (
+                          <span className="badge pink">Suppressed</span>
+                        ) : (
+                          <span className="badge teal">Visible</span>
+                        )}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn"
+                            data-testid={`admin-abuse-clear-${actor.actorKey}`}
+                            disabled={abuseBusyKey === actor.actorKey}
+                            style={{ padding: '4px 8px', fontSize: 11 }}
+                            onClick={() => handleClearAbuseActor(actor.actorKey)}
+                          >
+                            Clear Strikes
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            data-testid={`admin-abuse-mute-${actor.actorKey}`}
+                            disabled={abuseBusyKey === actor.actorKey}
+                            style={{ padding: '4px 8px', fontSize: 11 }}
+                            onClick={() => handleMuteAbuseActor(actor.actorKey)}
+                          >
+                            Mute 24h
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+              No throttled or flagged actors right now.
             </div>
           )}
         </div>

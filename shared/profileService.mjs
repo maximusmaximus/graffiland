@@ -1,3 +1,7 @@
+import {
+  isStrictAbuseGuardActive,
+  USERNAME_CHANGE_COOLDOWN_DAYS
+} from './abuseGuard.mjs';
 import { buildParcelShareUrl, resolveLandDisplayName } from './landVolume.mjs';
 import { listLandsWithCurations } from './mcp/landMutations.mjs';
 import {
@@ -9,9 +13,10 @@ import {
   validateUsername
 } from './profileRules.mjs';
 
-function makeError(message, statusCode = 400) {
+function makeError(message, statusCode = 400, extra = {}) {
   const err = new Error(message);
   /** @type {any} */ (err).statusCode = statusCode;
+  /** @type {any} */ (err).extra = extra;
   return err;
 }
 
@@ -100,11 +105,11 @@ export async function checkUsernameAvailability(db, { username = '', excludeUser
  * Update an authenticated user's unique username, bio, custom bio image (avatar), and/or profile header.
  * Enforces format rules + case-insensitive uniqueness across all accounts + strict raster image validation.
  * @param {any} db
- * @param {{ user?: any, username?: string, bio?: string, avatarImage?: string, headerImage?: string, profilePublic?: boolean }} [params]
+ * @param {{ user?: any, username?: string, bio?: string, avatarImage?: string, headerImage?: string, profilePublic?: boolean, strictAbuseGuard?: boolean, env?: any }} [params]
  */
 export async function updateUserProfile(
   db,
-  { user = null, username, bio, avatarImage, headerImage, profilePublic } = {}
+  { user = null, username, bio, avatarImage, headerImage, profilePublic, strictAbuseGuard, env } = {}
 ) {
   if (!user?.id) {
     throw makeError('Authentication required.', 401);
@@ -121,7 +126,7 @@ export async function updateUserProfile(
   if (username !== undefined) {
     const check = validateUsername(username);
     if (!check.ok) {
-      throw makeError(check.error, 400);
+      throw makeError(check.error, 400, { policyViolation: Boolean(check.policyViolation) });
     }
     const existing = await db.get(
       'SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ? LIMIT 1',
@@ -131,6 +136,27 @@ export async function updateUserProfile(
       throw makeError(`@${check.username} is already taken. Choose a different username.`, 409);
     }
     usernameChanged = check.username.toLowerCase() !== nextUsername.toLowerCase();
+    // Layer 2: Username change cooldown (1x per 7 days after initial onboarding handle is set)
+    if (
+      usernameChanged &&
+      nextUsername &&
+      currentRow.username_updated_at &&
+      !user.is_admin &&
+      !user.isAdmin &&
+      isStrictAbuseGuardActive({ strict: strictAbuseGuard, env })
+    ) {
+      const lastUpdatedMs = Date.parse(String(currentRow.username_updated_at));
+      const cooldownMs = USERNAME_CHANGE_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+      if (Number.isFinite(lastUpdatedMs) && Date.now() - lastUpdatedMs < cooldownMs) {
+        const retryAfterSec = Math.max(1, Math.ceil((lastUpdatedMs + cooldownMs - Date.now()) / 1000));
+        const daysLeft = Math.max(1, Math.ceil(retryAfterSec / 86400));
+        throw makeError(
+          `Usernames can only be changed once every ${USERNAME_CHANGE_COOLDOWN_DAYS} days. Please wait ${daysLeft} day${daysLeft === 1 ? '' : 's'}.`,
+          429,
+          { code: 'USERNAME_COOLDOWN', retryAfterSec, scope: 'profile_update' }
+        );
+      }
+    }
     nextUsername = check.username;
   } else if (!nextUsername && profilePublic === undefined) {
     throw makeError('Username is required to complete onboarding.', 400);
@@ -140,7 +166,7 @@ export async function updateUserProfile(
   if (bio !== undefined) {
     const bioCheck = validateBio(bio);
     if (!bioCheck.ok) {
-      throw makeError(bioCheck.error, 400);
+      throw makeError(bioCheck.error, 400, { policyViolation: Boolean(bioCheck.policyViolation) });
     }
     nextBio = bioCheck.bio;
   }

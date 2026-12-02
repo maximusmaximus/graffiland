@@ -16,6 +16,25 @@ function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
 
+/**
+ * Computes the minimum center Y (`safeTopPx`) for floating AR nearby-land pills so their
+ * top edge (`pillY - pillHalfHeightPx`) always stays cleanly underneath the top HUD / current-Land bar.
+ *
+ * @param {{ hudBottomPx?: number, pillHalfHeightPx?: number, gapPx?: number, fallbackPx?: number }} [opts]
+ */
+export function computeFloatingLabelSafeTopPx({
+  hudBottomPx = 0,
+  pillHalfHeightPx = 19,
+  gapPx = 12,
+  fallbackPx = 148
+} = {}) {
+  const bottom = Number(hudBottomPx);
+  if (!Number.isFinite(bottom) || bottom <= 0) {
+    return Math.max(96, Math.ceil(Number(fallbackPx) || 148));
+  }
+  return Math.max(96, Math.ceil(bottom + pillHalfHeightPx + gapPx));
+}
+
 function toVec3Into(pt, out) {
   if (!pt) return false;
   const x = Number(pt.x);
@@ -133,7 +152,11 @@ export function projectArLandCenterLabels({
     _invWorld.copy(camera.matrixWorld).invert();
   }
 
-  const minY = Math.max(64, Math.min(h * 0.35, Number(safeTopPx) || 112));
+  // Keep every floating nearby-land label strictly underneath the top HUD / current-Land bar.
+  const requestedSafeTop = Number(safeTopPx);
+  const effectiveSafeTop =
+    Number.isFinite(requestedSafeTop) && requestedSafeTop > 0 ? requestedSafeTop : 148;
+  const minY = Math.max(64, Math.min(h * 0.55, effectiveSafeTop));
   const maxY = Math.max(minY + 32, h - (Number(safeBottomPx) || 188));
   const edgePadX = Math.min(88, Math.max(54, w * 0.17));
 
@@ -236,23 +259,24 @@ export function projectArLandCenterLabels({
     return a.distanceMeters - b.distanceMeters;
   });
 
-  // Collision-free vertical separation for overlapping nearby pills
+  // Collision-free vertical separation: stack downward first so closer lands stay above farther
+  // lands and NO label ever pushes upward into the top current-Land bar.
   const PILL_HALF_W = 86;
-  const PILL_H = 38;
+  const PILL_H = 40;
   const placed = [];
   for (const item of results) {
     let y = item.pillY;
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    for (let attempt = 0; attempt < 6; attempt += 1) {
       const hit = placed.find(
         (p) => Math.abs(p.pillX - item.pillX) < PILL_HALF_W * 2 && Math.abs(p.pillY - y) < PILL_H
       );
       if (!hit) break;
-      const candidateUp = y - PILL_H;
-      const candidateDown = y + PILL_H;
-      if (candidateUp >= minY) {
-        y = candidateUp;
-      } else if (candidateDown <= maxY) {
+      const candidateDown = hit.pillY + PILL_H;
+      const candidateUp = hit.pillY - PILL_H;
+      if (candidateDown <= maxY) {
         y = candidateDown;
+      } else if (candidateUp >= minY) {
+        y = candidateUp;
       } else {
         break;
       }

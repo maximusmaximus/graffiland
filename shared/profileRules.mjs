@@ -1,3 +1,5 @@
+import { detectProhibitedContent, sanitizeAndValidateText } from './textGuard.mjs';
+
 export const USERNAME_MIN_LEN = 3;
 export const USERNAME_MAX_LEN = 24;
 export const BIO_MAX_LEN = 280;
@@ -120,7 +122,7 @@ export function normalizeUsername(raw) {
  * Allowed: 3-24 chars, lowercase letters/digits, optional _ or - inside,
  * must start and end with a letter or digit, no consecutive __ or --.
  * @param {string} raw
- * @returns {{ ok: boolean, username: string, error: string }}
+ * @returns {{ ok: boolean, username: string, error: string, policyViolation?: boolean }}
  */
 export function validateUsername(raw) {
   const username = normalizeUsername(raw);
@@ -163,27 +165,49 @@ export function validateUsername(raw) {
       error: 'That username is reserved. Please choose another.'
     };
   }
+  const policyCheck = detectProhibitedContent(username, { allowUrls: false });
+  if (!policyCheck.ok) {
+    return {
+      ok: false,
+      username,
+      policyViolation: true,
+      error: policyCheck.reason
+    };
+  }
   return { ok: true, username, error: '' };
 }
 
 /**
  * Validate & sanitize user bio text.
  * @param {string} raw
- * @returns {{ ok: boolean, bio: string, error: string }}
+ * @returns {{ ok: boolean, bio: string, error: string, policyViolation?: boolean }}
  */
 export function validateBio(raw) {
-  const bio = String(raw ?? '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .trim();
-  if (bio.length > BIO_MAX_LEN) {
+  const checked = sanitizeAndValidateText(raw, {
+    fieldLabel: 'Bio',
+    minLen: 0,
+    maxLen: BIO_MAX_LEN,
+    singleLine: false,
+    allowEmpty: true,
+    allowUrls: false
+  });
+  if (!checked.ok) {
+    const rawTrimmed = String(raw ?? '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .trim();
+    const error =
+      checked.category === 'length'
+        ? `Bio must be ${BIO_MAX_LEN} characters or fewer (${rawTrimmed.length}/${BIO_MAX_LEN}).`
+        : checked.error;
     return {
       ok: false,
-      bio,
-      error: `Bio must be ${BIO_MAX_LEN} characters or fewer (${bio.length}/${BIO_MAX_LEN}).`
+      bio: checked.value,
+      error,
+      policyViolation: Boolean(checked.policyViolation)
     };
   }
-  return { ok: true, bio, error: '' };
+  return { ok: true, bio: checked.value, error: '', policyViolation: false };
 }
 
 /**

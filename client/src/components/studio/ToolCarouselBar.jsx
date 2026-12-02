@@ -18,6 +18,7 @@ export default function ToolCarouselBar({
   placedCatalogItem = null,
   transformCollision = null,
   onAutoFitPlacement = null,
+  onRecenterCatalogHere = null,
   onRemoveCatalogItem = null,
   onDonePublish = null,
   artTransform,
@@ -314,6 +315,17 @@ export default function ToolCarouselBar({
             >
               Far
             </button>
+            {placedCatalogItem && typeof onRecenterCatalogHere === 'function' && (
+              <button
+                type="button"
+                className="transform-chip-btn is-recenter"
+                data-testid="transform-recenter-here-btn"
+                onClick={onRecenterCatalogHere}
+                title="Bring 3D model to your current spot"
+              >
+                <XeroIcon emoji="📍" size={11} /> Here
+              </button>
+            )}
             <button
               type="button"
               className="transform-chip-btn"

@@ -6,11 +6,13 @@ import {
   looksMobileRequest,
   normalizeLandChatAccessMode,
   normalizeLandChatAllowAgents,
+  normalizeLandChatName,
   verifyCameraSightProof
 } from './chatPolicy.mjs';
 import { recordInPersonHumanInteraction } from './landArchiveService.mjs';
 import { normalizeParcelId } from './mcp/helpers.mjs';
 import { formatPinBatchMeta, getPinnedBatchMeta, isUserLandHolder } from './pinService.mjs';
+import { sanitizeAndValidateText } from './textGuard.mjs';
 
 function sanitizePublicEcJwk(raw) {
   const jwk = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -61,7 +63,24 @@ function sanitizeClueInput(body) {
       'Clue answers must never leave your device; wrap the room key client-side via PBKDF2.'
     );
   }
-  const cluePrompt = String(body?.cluePrompt || '').trim().slice(0, CHAT_CLUE_PROMPT_MAX);
+  const rawClue = String(body?.cluePrompt || '').trim();
+  let cluePrompt = '';
+  if (rawClue) {
+    const clueCheck = sanitizeAndValidateText(rawClue, {
+      fieldLabel: 'Clue prompt',
+      minLen: 1,
+      maxLen: CHAT_CLUE_PROMPT_MAX,
+      singleLine: true,
+      allowEmpty: true,
+      allowUrls: false
+    });
+    if (!clueCheck.ok) {
+      throw new ChatHttpError(400, clueCheck.error, {
+        policyViolation: Boolean(clueCheck.policyViolation)
+      });
+    }
+    cluePrompt = clueCheck.value;
+  }
   let clueWrappedJson = '';
   if (cluePrompt) {
     const raw = body?.clueWrappedJson;
@@ -259,19 +278,29 @@ export async function evaluateUserLandChatPermission(
   const settingsRow = cleanParcelId
     ? await db
         .get(
-          'SELECT chat_access_mode, chat_allow_agents FROM land_settings WHERE parcel_id = ?',
+          'SELECT chat_access_mode, chat_allow_agents, chat_name FROM land_settings WHERE parcel_id = ?',
           [cleanParcelId]
         )
         .catch(() =>
           db
-            .get('SELECT chat_access_mode FROM land_settings WHERE parcel_id = ?', [cleanParcelId])
-            .catch(() => null)
+            .get(
+              'SELECT chat_access_mode, chat_allow_agents FROM land_settings WHERE parcel_id = ?',
+              [cleanParcelId]
+            )
+            .catch(() =>
+              db
+                .get('SELECT chat_access_mode FROM land_settings WHERE parcel_id = ?', [
+                  cleanParcelId
+                ])
+                .catch(() => null)
+            )
         )
     : null;
   const chatAccessMode = normalizeLandChatAccessMode(
     settingsRow?.chat_access_mode ?? DEFAULT_LAND_CHAT_ACCESS_MODE
   );
   const chatAllowAgents = normalizeLandChatAllowAgents(settingsRow?.chat_allow_agents);
+  const chatName = normalizeLandChatName(settingsRow?.chat_name);
   const isAutonomousWalletAgent =
     !isPairedAgent &&
     (user?.actorType === 'agent' || String(user?.id || '').startsWith('agent:'));
@@ -286,6 +315,7 @@ export async function evaluateUserLandChatPermission(
       code: 'chat_disabled',
       chatAccessMode: 'off',
       chatAllowAgents,
+      chatName,
       isLandHolder,
       role: isLandHolder ? 'land_holder' : 'visitor',
       reason: 'Land Chat has been turned off by the land holder on this land.'
@@ -298,6 +328,7 @@ export async function evaluateUserLandChatPermission(
       code: 'signed_out',
       chatAccessMode,
       chatAllowAgents,
+      chatName,
       isLandHolder: false,
       role: 'visitor',
       reason: 'Sign in with your Google account to join Land Chat.'
@@ -310,6 +341,7 @@ export async function evaluateUserLandChatPermission(
       code: 'chat_agents_disabled',
       chatAccessMode,
       chatAllowAgents: false,
+      chatName,
       isLandHolder,
       role: isLandHolder ? 'land_holder' : 'agent',
       reason: 'Paired agentic users are disabled for Land Chat on this land by the land holder.'
@@ -322,6 +354,7 @@ export async function evaluateUserLandChatPermission(
       code: 'land_holder',
       chatAccessMode,
       chatAllowAgents,
+      chatName,
       isLandHolder: true,
       role: isAgentActor ? 'paired_agent' : 'land_holder',
       reason: ''
@@ -345,6 +378,7 @@ export async function evaluateUserLandChatPermission(
         code: 'whitelisted',
         chatAccessMode: 'whitelist',
         chatAllowAgents,
+        chatName,
         isLandHolder: false,
         role: isAgentActor ? 'paired_agent' : 'whitelisted',
         reason: ''
@@ -355,6 +389,7 @@ export async function evaluateUserLandChatPermission(
       code: 'chat_whitelist_only',
       chatAccessMode: 'whitelist',
       chatAllowAgents,
+      chatName,
       isLandHolder: false,
       role: 'visitor',
       reason:
@@ -369,6 +404,7 @@ export async function evaluateUserLandChatPermission(
         code: 'google_login_required',
         chatAccessMode: 'open',
         chatAllowAgents,
+        chatName,
         isLandHolder: false,
         role: 'agent',
         reason:
@@ -380,6 +416,7 @@ export async function evaluateUserLandChatPermission(
       code: 'open',
       chatAccessMode: 'open',
       chatAllowAgents,
+      chatName,
       isLandHolder: false,
       role: isAgentActor ? 'paired_agent' : isWhitelisted ? 'whitelisted' : 'visitor',
       reason: ''
@@ -393,6 +430,7 @@ export async function evaluateUserLandChatPermission(
       code: 'whitelisted',
       chatAccessMode: 'contributors',
       chatAllowAgents,
+      chatName,
       isLandHolder: false,
       role: isAgentActor ? 'paired_agent' : 'whitelisted',
       reason: ''
@@ -422,6 +460,7 @@ export async function evaluateUserLandChatPermission(
       code: 'contributor',
       chatAccessMode: 'contributors',
       chatAllowAgents,
+      chatName,
       isLandHolder: false,
       role: isAgentActor ? 'paired_agent' : 'contributor',
       reason: ''
@@ -433,6 +472,7 @@ export async function evaluateUserLandChatPermission(
     code: 'chat_contributors_only',
     chatAccessMode: 'contributors',
     chatAllowAgents,
+    chatName,
     isLandHolder: false,
     role: 'visitor',
     reason:
@@ -514,7 +554,8 @@ export async function initChatBoard(
       boardId: existing.sculpture_id,
       board: sanitizeBoardRow(existing),
       chatAccessMode: chatPerm.chatAccessMode,
-      chatAllowAgents: chatPerm.chatAllowAgents
+      chatAllowAgents: chatPerm.chatAllowAgents,
+      chatName: chatPerm.chatName || ''
     };
   }
 
@@ -603,7 +644,8 @@ export async function initChatBoard(
     boardId,
     board: sanitizeBoardRow(board),
     chatAccessMode: chatPerm.chatAccessMode,
-    chatAllowAgents: chatPerm.chatAllowAgents
+    chatAllowAgents: chatPerm.chatAllowAgents,
+    chatName: chatPerm.chatName || ''
   };
 }
 
@@ -685,6 +727,7 @@ export async function enterChatBoard(
       isLandHolder,
       chatAccessMode: chatPerm.chatAccessMode,
       chatAllowAgents: chatPerm.chatAllowAgents,
+      chatName: chatPerm.chatName || '',
       viewerChatRole: chatPerm.role,
       pinMeta: pinMetaResult.meta,
       sight,
@@ -752,6 +795,7 @@ export async function enterChatBoard(
     isLandHolder,
     chatAccessMode: chatPerm.chatAccessMode,
     chatAllowAgents: chatPerm.chatAllowAgents,
+    chatName: chatPerm.chatName || '',
     viewerChatRole: chatPerm.role,
     pinMeta: pinMetaResult.meta,
     sight,

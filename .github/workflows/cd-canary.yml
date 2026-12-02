@@ -63,8 +63,22 @@ jobs:
             done
             return 1
           }
+          run_d1_alter() {
+            OUT=$(npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file="$1" --yes 2>&1) && {
+              echo "$OUT"
+              return 0
+            }
+            echo "$OUT"
+            if echo "$OUT" | grep -qi "duplicate column name"; then
+              echo "Column already present for $1 — skipping."
+              return 0
+            fi
+            return 1
+          }
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/schema.sql --yes
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0013_client_telemetry.sql --yes
+          retry_d1 run_d1_alter worker/migrations/0014_land_chat_name.sql
+          retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0015_abuse_strikes.sql --yes
 
       - name: Upload immutable Worker + Static Assets version
         id: upload

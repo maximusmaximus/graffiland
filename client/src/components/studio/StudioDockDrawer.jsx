@@ -4,6 +4,7 @@ import {
   STANDARD_COLOR_PRESETS,
   normalizeBlockScale
 } from '../../../../shared/voxelStroke.mjs';
+import InfoTip from '../InfoTip.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 const REACH_PRESETS = [0.8, 1.2, 1.8, 2.4, 3.0];
@@ -79,7 +80,7 @@ export default function StudioDockDrawer({
     tool === 'erase'
       ? 'Eraser active below · tap or hold blocks to erase'
       : tool === 'pencil'
-      ? 'Pencil active below · tap blocks to replace or stack'
+      ? 'Pencil locked to 1 plane · switch planes anytime to draw on another'
       : tool === 'stack'
       ? 'Stack active below · hold to stack onto block faces'
       : 'Brush active below · hold & sweep like a spray can';
@@ -137,6 +138,13 @@ export default function StudioDockDrawer({
               <span className="brush-opt-mode-hint">{activeToolHint}</span>
             </div>
             <div className="brush-opt-header-actions">
+              {tool === 'pencil' && (
+                <InfoTip title="Single-Plane Pencil" mode="popover" align="right">
+                  <strong>Pencil</strong> keeps every pixel strictly on your selected plane (floor,
+                  wall, ledge, or sculpture face). Tap <strong>Switch Plane</strong> or tap the
+                  locked center circle anytime to select another plane and draw on that plane only.
+                </InfoTip>
+              )}
               {tool === 'brush' && onOpenBrushGuide && (
                 <button
                   type="button"

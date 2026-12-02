@@ -2621,7 +2621,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.deepEqual(inspected, ['GLAND-9R16561P']);
     cleanup();
 
-    // 1b) In preview mode inside the same land, pill reads "On Land:"
+    // 1b) In preview mode while ON the land, current Land pill stays cleanly at the top (no top Chat)
+    //     and bottom popup shows cleanly underneath with the round strobing Chat FAB.
     const view1Preview = RTL.render(
       React.createElement(StudioHudTopBar, {
         ...baseProps,
@@ -2629,9 +2630,13 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
         isInteractingWithLand: false
       })
     );
-    const previewPill = view1Preview.getByTestId('ar-nearby-land-pill');
-    assert.ok(previewPill.textContent.includes('On Land:'));
-    assert.ok(previewPill.textContent.includes('Magnolia Lot'));
+    const previewTopPill = view1Preview.getByTestId('ar-nearby-land-pill');
+    assert.ok(previewTopPill.textContent.includes('On Land:'));
+    assert.ok(previewTopPill.textContent.includes('Magnolia Lot'));
+    assert.equal(view1Preview.queryByTestId('ar-nearby-land-chat-btn'), null);
+    const bottomOnLandCard = view1Preview.getByTestId('ar-select-card');
+    assert.ok(bottomOnLandCard.textContent.includes('Magnolia Lot'));
+    assert.ok(bottomOnLandCard.textContent.includes('On Land'));
     cleanup();
 
     // 2) Interacting with land: non-useful buttons temporarily hidden; Back to Draw pill active

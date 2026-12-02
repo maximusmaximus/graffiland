@@ -7,6 +7,8 @@
  *  - Merges & sorts events newest-first with deterministic deduplication.
  */
 
+import { getTickerSuppressedUserIds } from './abuseGuard.mjs';
+
 const EMAIL_LIKE_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export function sanitizePublicActorHandle({ username = '', fallbackName = '', isAgent = false } = {}) {
@@ -661,16 +663,26 @@ export async function queryPublicActivityFeed(db, { limit = 25 } = {}) {
     )
   ]);
 
+  const suppressedSubs = await getTickerSuppressedUserIds(db).catch(() => new Set());
+  const isSuppressed = (...subs) => {
+    if (!suppressedSubs || suppressedSubs.size === 0) return false;
+    return subs.some((s) => s && suppressedSubs.has(String(s)));
+  };
+
   return buildPublicActivityFeed({
-    sculptures,
-    lands,
-    awakenedLands,
-    questCompletions,
-    listings,
-    landListings,
-    transfers,
-    landTransfers,
-    revisions,
+    sculptures: (sculptures || []).filter((r) => !isSuppressed(r?.creator_sub)),
+    lands: (lands || []).filter((r) => !isSuppressed(r?.owner_sub, r?.first_claimant_sub)),
+    awakenedLands: (awakenedLands || []).filter(
+      (r) => !isSuppressed(r?.first_human_sub, r?.last_human_interaction_sub)
+    ),
+    questCompletions: (questCompletions || []).filter((r) => !isSuppressed(r?.artist_sub)),
+    listings: (listings || []).filter((r) => !isSuppressed(r?.seller_sub, r?.buyer_sub)),
+    landListings: (landListings || []).filter((r) => !isSuppressed(r?.seller_sub, r?.buyer_sub)),
+    transfers: (transfers || []).filter((r) => !isSuppressed(r?.transferred_by_sub)),
+    landTransfers: (landTransfers || []).filter(
+      (r) => !isSuppressed(r?.transferred_by_sub, r?.from_sub)
+    ),
+    revisions: (revisions || []).filter((r) => !isSuppressed(r?.editor_sub)),
     limit: maxItems
   });
 }

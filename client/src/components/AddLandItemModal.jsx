@@ -196,6 +196,7 @@ export default function AddLandItemModal({
   const promptTextareaRef = useRef(null);
   const copyResetTimerRef = useRef(null);
   const shareResetTimerRef = useRef(null);
+  const lastValidatedModelUrlRef = useRef('');
 
   useEffect(() => {
     return () => {
@@ -368,7 +369,13 @@ export default function AddLandItemModal({
         if (res.format && SUPPORTED_ITEM_TYPES.some((t) => t.id === res.format)) {
           setItemFormat(res.format);
         }
-        if (!itemTitle.trim() && res.suggestedTitle) {
+        const isChangedModelUrl =
+          Boolean(lastValidatedModelUrlRef.current) && lastValidatedModelUrlRef.current !== cleanUrl;
+        lastValidatedModelUrlRef.current = cleanUrl;
+        if (isChangedModelUrl) {
+          setItemDescription('');
+          setItemTitle(String(res.suggestedTitle || '').trim().slice(0, 48));
+        } else if (!itemTitle.trim() && res.suggestedTitle) {
           setItemTitle(res.suggestedTitle);
         }
         setValidationState({ status: 'valid', data: res });

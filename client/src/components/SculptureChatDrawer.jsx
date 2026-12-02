@@ -1,11 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { formatLandChatAccessModeLabel } from '../../../shared/chatPolicy.mjs';
+import {
+  formatLandChatAccessModeLabel,
+  normalizeLandChatName,
+  resolveLandChatDisplayName
+} from '../../../shared/chatPolicy.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import {
   resolveAuthorHandleForStorage,
   resolveSafeUserAvatar
 } from '../../../shared/userDisplay.mjs';
 import { api } from '../utils/api.js';
+import { useActionCooldown } from '../utils/abusePow.js';
 import { exitDomFullscreenSafely } from '../utils/cameraRecovery.js';
 import {
   buildChatProfileHref,
@@ -171,6 +176,7 @@ export default function SculptureChatDrawer({
   }, [initialSightProof, sculpture.id]);
 
   const activeBoardId = entered?.board?.sculptureId || entered?.boardId || sculpture.id;
+  const chatCooldown = useActionCooldown('chat_message');
 
   const buildFreshSightProof = useCallback(
     async (idObj) => {
@@ -802,6 +808,10 @@ export default function SculptureChatDrawer({
     },
     { defaultName: 'Land' }
   );
+  const customChatName = normalizeLandChatName(
+    entered?.chatName ?? sculpture.parcelChatName ?? sculpture.chatName ?? ''
+  );
+  const chatDisplayName = resolveLandChatDisplayName(landDisplayName, customChatName);
   const isUnlocked = Boolean(roomKeyB64);
   const hasPinsTab = Boolean(
     pinMeta?.hasPins || entered?.isLandHolder || pinUnlockStatus === 'locked' || pinnedItems.length > 0
@@ -981,24 +991,22 @@ export default function SculptureChatDrawer({
                 <XeroIcon emoji="💬" size={16} />
               </span>
               <div className="chat-board-title-stack">
-                <h3 className="chat-board-title">{landDisplayName}</h3>
-                <div className="chat-board-meta-row">
-                  <span className={`chat-board-status-dot ${isUnlocked ? 'is-live' : ''}`} aria-hidden="true" />
-                  <span className="chat-board-status-text">
-                    Chat · {isUnlocked ? 'E2EE Live' : 'Locked'} · {distLabel}
-                  </span>
-                  {(sculpture.creatorUsername || sculpture.creatorName) && (
-                    <>
-                      <span className="chat-board-meta-sep" aria-hidden="true">·</span>
-                      {renderProfileBadgeLink(creatorUserObj, {
-                        fallback: 'Creator',
-                        size: 'xs',
-                        testId: 'chat-header-profile-link',
-                        className: 'is-header-link'
-                      })}
-                    </>
-                  )}
+                <h3 className="chat-board-title" data-testid="chat-board-land-name">
+                  {landDisplayName}
+                </h3>
+                <div className="chat-board-chat-name" data-testid="chat-board-chat-name">
+                  {chatDisplayName}
                 </div>
+                {(sculpture.creatorUsername || sculpture.creatorName) && (
+                  <div className="chat-board-meta-row">
+                    {renderProfileBadgeLink(creatorUserObj, {
+                      fallback: 'Creator',
+                      size: 'xs',
+                      testId: 'chat-header-profile-link',
+                      className: 'is-header-link'
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1495,14 +1503,29 @@ export default function SculptureChatDrawer({
                     </button>
                   </div>
                   <button
-                    className={`chat-board-send-btn ${msgInput.trim() && !sending ? 'is-ready' : ''}`}
+                    className={`chat-board-send-btn ${
+                      msgInput.trim() && !sending && !chatCooldown.active ? 'is-ready' : ''
+                    }`}
                     data-testid="chat-composer-send"
                     type="submit"
-                    aria-label="Send message"
-                    disabled={sending || !msgInput.trim()}
+                    aria-label={
+                      chatCooldown.active
+                        ? `Slow mode: wait ${chatCooldown.formatted}`
+                        : 'Send message'
+                    }
+                    title={
+                      chatCooldown.active
+                        ? `Please wait ${chatCooldown.formatted}`
+                        : 'Send message'
+                    }
+                    disabled={sending || !msgInput.trim() || chatCooldown.active}
                   >
                     {sending ? (
                       <span className="mono" style={{ fontSize: 13 }}>…</span>
+                    ) : chatCooldown.active ? (
+                      <span className="mono" style={{ fontSize: 11, fontWeight: 700 }}>
+                        {chatCooldown.remainingSec}s
+                      </span>
                     ) : (
                       <svg
                         viewBox="0 0 24 24"
