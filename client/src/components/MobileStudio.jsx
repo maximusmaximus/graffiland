@@ -2079,6 +2079,40 @@ export default function MobileStudio({
       setClueAnswer('');
       setTermsAccepted(false);
       lands.refreshMyLands();
+      setNotifRefreshBump((n) => n + 1);
+      if (resultPayload?.mintedNewLand || resultPayload?.addedToExistingLand === false) {
+        const mintedParcelId = String(
+          resultPayload?.sculpture?.parcelId || resultPayload?.parcelId || ''
+        ).trim();
+        const mintedLandLabel = resolveLandDisplayName(
+          {
+            customName: resultPayload?.landDisplayName || '',
+            firstSculptureTitle: resultPayload?.sculpture?.title || ''
+          },
+          { defaultName: 'your new Land' }
+        );
+        notifySettingsSaved(
+          `Your artwork created new Land "${mintedLandLabel}"! You can update your Land's name anytime in Land Settings.`,
+          {
+            tone: 'success',
+            title: 'New Land Minted',
+            durationMs: 7500,
+            parcelId: mintedParcelId,
+            ...(mintedParcelId
+              ? {
+                  actionLabel: 'Rename Land',
+                  actionType: 'open_land_manage',
+                  onAction: () => {
+                    setMintReceipt(null);
+                    brush.setMode('preview');
+                    lands.setLandManageParcelId(mintedParcelId);
+                    lands.setLandManageOpen(true);
+                  }
+                }
+              : {})
+          }
+        );
+      }
       const loc = pol.locationRef.current || pol.location;
       if (loc) {
         api
@@ -3270,6 +3304,12 @@ export default function MobileStudio({
         await navigateToLandById(item.parcelId);
         return;
       }
+    }
+    if (item.actionType === 'open_land_manage' || item.actionType === 'manage_land') {
+      dismissMobileOverlaysForNotification();
+      lands.setLandManageParcelId(item.parcelId || '');
+      lands.setLandManageOpen(true);
+      return;
     }
     if (item.actionType === 'open_land_approval' && item.parcelId) {
       dismissMobileOverlaysForNotification();

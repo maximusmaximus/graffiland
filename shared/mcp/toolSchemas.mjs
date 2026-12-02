@@ -296,6 +296,11 @@ export const MCP_TOOLS = [
           description:
             'Whether paired agentic users can use their paired MCP agent to chat on this land following chatAccessMode (default true).'
         },
+        chatName: {
+          type: 'string',
+          description:
+            'Optional custom display name for this Land chat (max 48 chars; leave empty to default to "<Land Name> Chat").'
+        },
         signature: { type: 'string' }
       },
       required: ['parcelId']

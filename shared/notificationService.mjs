@@ -601,12 +601,13 @@ export async function notifyLandApprovalExecuted(db, { userSub, request, result 
 }
 
 /**
- * Emits a confirmation notification when a Land parcel is freshly minted,
- * with a direct "Go to Land" navigation button.
+ * Emits a confirmation notification when a Land parcel is freshly minted
+ * (either from newly placed art/3D model turning into Land or direct Land minting),
+ * letting the holder know they can update their Land's name anytime in Land Settings.
  */
 export async function notifyLandMinted(
   db,
-  { userSub, parcelId, landTitle = '', txHash = '', volume = null }
+  { userSub, parcelId, landTitle = '', txHash = '', volume = null, source = '' }
 ) {
   const cleanSub = String(userSub || '').trim();
   const cleanParcel = parcelId ? normalizeParcelId(parcelId) : '';
@@ -624,18 +625,24 @@ export async function notifyLandMinted(
       ? ` (${Math.round(volume.widthMeters)}×${Math.round(volume.depthMeters)}×${Math.round(volume.heightMeters)}m)`
       : '';
   const parcelUrl = `?parcel=${encodeURIComponent(cleanParcel)}`;
+  const isFromArt = source === 'mobile_ar' || source === 'art_publish' || source === 'sculpture';
+  const message = isFromArt
+    ? `Your artwork created new Land "${safeTitle}"${dims}! You can update your Land's name anytime in Land Settings.`
+    : `"${safeTitle}"${dims} is now minted and live on the map. You can update your Land's name anytime in Land Settings.`;
 
   return createNotification(db, {
     userSub: cleanSub,
     category: 'land_activity',
     severity: 'success',
     title: `🏗️ Land minted: "${safeTitle}"`,
-    message: `"${safeTitle}"${dims} is now minted and live on the map.`,
+    message,
     parcelId: cleanParcel,
-    actionType: 'open_land',
-    actionLabel: 'Go to Land',
+    actionType: 'open_land_manage',
+    actionLabel: 'Rename Land',
     meta: {
       landMinted: true,
+      canRenameLand: true,
+      source: String(source || '').trim(),
       landTitle: safeTitle,
       parcelId: cleanParcel,
       parcelUrl,

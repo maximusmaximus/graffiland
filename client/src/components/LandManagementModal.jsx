@@ -2,8 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DEFAULT_LAND_CHAT_ACCESS_MODE,
   DEFAULT_LAND_CHAT_ALLOW_AGENTS,
+  LAND_CHAT_NAME_MAX_LEN,
   normalizeLandChatAccessMode,
-  normalizeLandChatAllowAgents
+  normalizeLandChatAllowAgents,
+  normalizeLandChatName,
+  resolveLandChatDisplayName
 } from '../../../shared/chatPolicy.mjs';
 import { buildPropertyOwnerPrompt } from '../../../shared/landSignatureMessage.mjs';
 import {
@@ -85,6 +88,7 @@ export default function LandManagementModal({
   const [frozen, setFrozen] = useState(false);
   const [chatAccessMode, setChatAccessMode] = useState(DEFAULT_LAND_CHAT_ACCESS_MODE);
   const [chatAllowAgents, setChatAllowAgents] = useState(DEFAULT_LAND_CHAT_ALLOW_AGENTS);
+  const [chatName, setChatName] = useState('');
   const [requirePasskeyUnlock, setRequirePasskeyUnlock] = useState(false);
   const [requireOrbUnlock, setRequireOrbUnlock] = useState(false);
   const [useAutoOrb, setUseAutoOrb] = useState(true);
@@ -151,6 +155,7 @@ export default function LandManagementModal({
         setChatAllowAgents(
           normalizeLandChatAllowAgents(picked.settings?.chatAllowAgents ?? picked.chatAllowAgents)
         );
+        setChatName(normalizeLandChatName(picked.settings?.chatName ?? picked.chatName ?? ''));
         setRequirePasskeyUnlock(Boolean(picked.securityPolicy?.requirePasskeyUnlock));
         setRequireOrbUnlock(Boolean(picked.securityPolicy?.requireOrbUnlock));
         setUseAutoOrb(
@@ -240,6 +245,7 @@ export default function LandManagementModal({
     setChatAllowAgents(
       normalizeLandChatAllowAgents(p.settings?.chatAllowAgents ?? p.chatAllowAgents)
     );
+    setChatName(normalizeLandChatName(p.settings?.chatName ?? p.chatName ?? ''));
     setWhitelistInput('');
     setRequirePasskeyUnlock(Boolean(p.securityPolicy?.requirePasskeyUnlock));
     setRequireOrbUnlock(Boolean(p.securityPolicy?.requireOrbUnlock));
@@ -401,7 +407,8 @@ export default function LandManagementModal({
         requireApproval,
         frozen,
         chatAccessMode,
-        chatAllowAgents
+        chatAllowAgents,
+        chatName: normalizeLandChatName(chatName)
       });
       await api.updateLandSecurityPolicy(activeParcel.parcelId, {
         requirePasskeyUnlock,
@@ -1025,6 +1032,46 @@ export default function LandManagementModal({
 
                   {/* 1B) Land Chat Access Policy Sub-Panel */}
                   <div className="land-mgmt-chat-policy-box" data-testid="land-chat-policy-box">
+                    <label className="land-name-field land-mgmt-chat-name-field">
+                      <span className="land-mgmt-heading">
+                        <span>Chat Name</span>
+                        <InfoTip title="Custom Chat Name">
+                          Optional custom name shown beneath your Land name in Chat. Leave blank to
+                          use the default (
+                          <strong>
+                            {resolveLandChatDisplayName(
+                              resolveLandDisplayName(
+                                {
+                                  ...activeParcel,
+                                  customName: customName || activeParcel.customName
+                                },
+                                { defaultName: 'Land' }
+                              ),
+                              ''
+                            )}
+                          </strong>
+                          ).
+                        </InfoTip>
+                      </span>
+                      <EmojiInput
+                        className="input"
+                        aria-label="Chat Name"
+                        data-testid="land-chat-name-input"
+                        maxLength={LAND_CHAT_NAME_MAX_LEN}
+                        value={chatName}
+                        onChange={(e) => setChatName(e.target.value)}
+                        placeholder={resolveLandChatDisplayName(
+                          resolveLandDisplayName(
+                            {
+                              ...activeParcel,
+                              customName: customName || activeParcel.customName
+                            },
+                            { defaultName: 'Land' }
+                          ),
+                          ''
+                        )}
+                      />
+                    </label>
                     <div className="land-mgmt-chat-policy-row">
                       <div className="land-mgmt-heading">
                         <XeroIcon emoji="💬" size={14} />

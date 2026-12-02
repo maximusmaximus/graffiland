@@ -87,6 +87,7 @@ export function resolveLandChatTarget(land, displayName = '') {
       displayName: land.displayName || '',
       firstSculptureTitle: sculptures[0]?.title || rawSculptures[0]?.title || ''
     });
+  const landChatName = String(land.chatName || land.settings?.chatName || '').trim();
   const landLat = land.centerLat ?? land.volume?.centerLat ?? null;
   const landLng = land.centerLng ?? land.volume?.centerLng ?? null;
 
@@ -99,6 +100,7 @@ export function resolveLandChatTarget(land, displayName = '') {
       ...chosen,
       parcelId: chosen.parcelId || land.parcelId,
       parcelName: chosen.parcelName || land.customName || label,
+      parcelChatName: chosen.parcelChatName || landChatName,
       customName: chosen.customName || land.customName || '',
       landDisplayName: label,
       lat: Number.isFinite(Number(resolvedLat)) ? Number(resolvedLat) : chosen.lat,
@@ -111,6 +113,7 @@ export function resolveLandChatTarget(land, displayName = '') {
     id: land.parcelId,
     parcelId: land.parcelId,
     parcelName: label,
+    parcelChatName: landChatName,
     customName: land.customName || '',
     landDisplayName: label,
     title: label,

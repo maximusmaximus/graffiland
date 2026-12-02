@@ -1313,12 +1313,18 @@ function useNotificationEngine({
                   ) : (
                     <button
                       type="button"
-                      className="btn-xs notif-action-btn"
+                      className={
+                        item.actionType === 'open_land_manage' || item.actionType === 'manage_land'
+                          ? 'btn btn-xs btn-primary notif-action-btn'
+                          : 'btn-xs notif-action-btn'
+                      }
                       data-testid={
                         isApprovalLink
                           ? 'notif-approve-land-btn'
                           : isRepairAlert
                           ? 'notif-repair-btn'
+                          : item.actionType === 'open_land_manage' || item.actionType === 'manage_land'
+                          ? 'notif-rename-land-btn'
                           : undefined
                       }
                       onClick={(e) => {
@@ -1326,7 +1332,9 @@ function useNotificationEngine({
                         handleNotificationAction(item);
                       }}
                     >
-                      {item.actionLabel} →
+                      {item.actionType === 'open_land_manage' || item.actionType === 'manage_land'
+                        ? `✏️ ${item.actionLabel || 'Rename Land'} →`
+                        : `${item.actionLabel} →`}
                     </button>
                   )}
                   {!isLiveLandChat && !isApprovalLink && !isLandLink && parcelHref && (

@@ -321,6 +321,10 @@ export function describeSignatureAction({
           : 'Paired agentic users: Disabled'
       );
     }
+    if (p.chatName !== undefined) {
+      const cleanName = String(p.chatName || '').trim();
+      flags.push(cleanName ? `Chat name: "${cleanName}"` : 'Chat name: Default');
+    }
     return {
       summaryTitle: p.frozen === true ? 'Freeze Land' : p.frozen === false ? 'Unfreeze Land' : 'Update Land Settings',
       summaryDescription: `${flags.length ? flags.join(' · ') : 'Modify access settings'} on ${target}.`

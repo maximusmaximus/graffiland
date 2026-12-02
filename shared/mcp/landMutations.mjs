@@ -2,7 +2,8 @@ import { ethers } from 'ethers';
 import {
   DEFAULT_LAND_CHAT_ACCESS_MODE,
   normalizeLandChatAccessMode,
-  normalizeLandChatAllowAgents
+  normalizeLandChatAllowAgents,
+  normalizeLandChatName
 } from '../chatPolicy.mjs';
 import {
   computeLandOgContentSig,
@@ -32,7 +33,7 @@ import {
   resolvePublicUserHandle,
   resolveSafeUserAvatar
 } from '../userDisplay.mjs';
-import { notifyAfterSculpturePublished } from '../notificationService.mjs';
+import { notifyAfterSculpturePublished, notifyLandMinted } from '../notificationService.mjs';
 import { reapAndArchiveExpiredLands } from '../landArchiveService.mjs';
 import { getLandViewCountsMap } from '../landViewService.mjs';
 import {
@@ -404,6 +405,7 @@ export async function listLandsWithCurations(db) {
       chatAllowAgents: normalizeLandChatAllowAgents(
         settingsMap.get(parcelId)?.chat_allow_agents
       ),
+      chatName: normalizeLandChatName(settingsMap.get(parcelId)?.chat_name),
       ogImageMode: normalizeLandOgImageMode(
         settingsMap.get(parcelId)?.og_image_mode ?? DEFAULT_LAND_OG_IMAGE_MODE
       ),
@@ -469,6 +471,7 @@ export async function listLandsWithCurations(db) {
         chatAllowAgents: normalizeLandChatAllowAgents(
           settingsMap.get(parcelId)?.chat_allow_agents
         ),
+        chatName: normalizeLandChatName(settingsMap.get(parcelId)?.chat_name),
         ogImageMode: normalizeLandOgImageMode(
           settingsMap.get(parcelId)?.og_image_mode ?? DEFAULT_LAND_OG_IMAGE_MODE
         ),
@@ -852,6 +855,7 @@ export async function getLandSettingsInternal(db, parcelId) {
       row?.chat_access_mode ?? DEFAULT_LAND_CHAT_ACCESS_MODE
     ),
     chatAllowAgents: normalizeLandChatAllowAgents(row?.chat_allow_agents),
+    chatName: normalizeLandChatName(row?.chat_name),
     ogImageMode: normalizeLandOgImageMode(row?.og_image_mode ?? DEFAULT_LAND_OG_IMAGE_MODE),
     ogCustomImageUrl: String(row?.og_custom_image_url || ''),
     ogPreviewImageUrl: String(row?.og_preview_image_url || ''),
@@ -1342,6 +1346,7 @@ export async function listOwnerLandsAndSculptures(db, ownerUser) {
         sRow?.chat_access_mode ?? DEFAULT_LAND_CHAT_ACCESS_MODE
       ),
       chatAllowAgents: normalizeLandChatAllowAgents(sRow?.chat_allow_agents),
+      chatName: normalizeLandChatName(sRow?.chat_name),
       ogImageMode: normalizeLandOgImageMode(
         sRow?.og_image_mode ?? DEFAULT_LAND_OG_IMAGE_MODE
       ),
@@ -1466,6 +1471,7 @@ export async function listOwnerLandsAndSculptures(db, ownerUser) {
       requireApproval: Boolean(settings.requireApproval),
       chatAccessMode: settings.chatAccessMode,
       chatAllowAgents: Boolean(settings.chatAllowAgents),
+      chatName: settings.chatName || '',
       ogImageMode: settings.ogImageMode,
       ogCustomImageUrl: settings.ogCustomImageUrl,
       ogPreviewImageUrl: settings.ogPreviewImageUrl,
@@ -3366,6 +3372,17 @@ export async function applyPublishOnBehalf(
       awakenedParcel: false,
       wasPreviouslyEmpty: Number(visibleCntRow?.cnt || 0) <= 1
     });
+    if (!attachingToExistingLand && ownerUser?.id) {
+      await notifyLandMinted(db, {
+        userSub: ownerUser.id,
+        parcelId: locBundle.parcelId,
+        landTitle:
+          resolvedTarget.displayName || payload.title || locBundle.geoInfo?.placeName || 'Land',
+        txHash: mintResult?.txHash || '',
+        volume: fittedVolume || resolvedTarget.volume || null,
+        source: 'art_publish'
+      });
+    }
   } catch {
     // Non-fatal notification failure
   }
@@ -3684,13 +3701,22 @@ export async function updateLandSettings(db, { parcelId, user, body }) {
     chatAllowAgentsInput !== undefined
       ? normalizeLandChatAllowAgents(chatAllowAgentsInput)
       : current.chatAllowAgents;
+  const chatNameInput =
+    body?.chatName !== undefined
+      ? body.chatName
+      : body?.chat_name !== undefined
+      ? body.chat_name
+      : undefined;
+  const chatName =
+    chatNameInput !== undefined ? normalizeLandChatName(chatNameInput) : current.chatName;
   const now = new Date().toISOString();
   const ownerAddress = resolvePreferredOwnerWallet(user);
 
-  await db.run(
-    `INSERT INTO land_settings (
-      parcel_id, owner_sub, owner_address, allow_agent_erase, allow_contributor_edits, freeze_placements, require_approval, chat_access_mode, chat_allow_agents, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const runUpsert = () =>
+    db.run(
+      `INSERT INTO land_settings (
+      parcel_id, owner_sub, owner_address, allow_agent_erase, allow_contributor_edits, freeze_placements, require_approval, chat_access_mode, chat_allow_agents, chat_name, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(parcel_id) DO UPDATE SET
       owner_sub = excluded.owner_sub,
       owner_address = excluded.owner_address,
@@ -3700,20 +3726,35 @@ export async function updateLandSettings(db, { parcelId, user, body }) {
       require_approval = excluded.require_approval,
       chat_access_mode = excluded.chat_access_mode,
       chat_allow_agents = excluded.chat_allow_agents,
+      chat_name = excluded.chat_name,
       updated_at = excluded.updated_at`,
-    [
-      parcelCtx.parcelId,
-      user.id,
-      ownerAddress,
-      allowAgentErase ? 1 : 0,
-      allowContributorEdits ? 1 : 0,
-      frozen ? 1 : 0,
-      requireApproval ? 1 : 0,
-      chatAccessMode,
-      chatAllowAgents ? 1 : 0,
-      now
-    ]
-  );
+      [
+        parcelCtx.parcelId,
+        user.id,
+        ownerAddress,
+        allowAgentErase ? 1 : 0,
+        allowContributorEdits ? 1 : 0,
+        frozen ? 1 : 0,
+        requireApproval ? 1 : 0,
+        chatAccessMode,
+        chatAllowAgents ? 1 : 0,
+        chatName,
+        now
+      ]
+    );
+
+  try {
+    await runUpsert();
+  } catch (err) {
+    if (/chat_name/i.test(String(err?.message || ''))) {
+      await db
+        .run("ALTER TABLE land_settings ADD COLUMN chat_name TEXT NOT NULL DEFAULT ''")
+        .catch(() => {});
+      await runUpsert();
+    } else {
+      throw err;
+    }
+  }
 
   return { settings: await getLandSettingsInternal(db, parcelCtx.parcelId) };
 }
@@ -3919,6 +3960,7 @@ export async function listLandChatWhitelist(db, { parcelId, user }) {
     parcelId: parcelCtx.parcelId,
     chatAccessMode: settings.chatAccessMode,
     chatAllowAgents: settings.chatAllowAgents,
+    chatName: settings.chatName || '',
     whitelist: (rows || []).map(formatChatWhitelistRow),
     eligibleVisitors,
     settings

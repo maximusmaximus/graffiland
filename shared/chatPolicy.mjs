@@ -14,6 +14,24 @@ export const CHAT_CLUE_PBKDF2_ITERATIONS = 210000;
 export const LAND_CHAT_ACCESS_MODES = ['open', 'contributors', 'whitelist', 'off'];
 export const DEFAULT_LAND_CHAT_ACCESS_MODE = 'open';
 export const DEFAULT_LAND_CHAT_ALLOW_AGENTS = true;
+export const LAND_CHAT_NAME_MAX_LEN = 48;
+
+export function normalizeLandChatName(raw) {
+  if (raw === undefined || raw === null) return '';
+  let stripped = '';
+  for (const ch of String(raw)) {
+    const code = ch.charCodeAt(0);
+    stripped += code <= 31 || code === 127 ? ' ' : ch;
+  }
+  return stripped.replace(/\s+/g, ' ').trim().slice(0, LAND_CHAT_NAME_MAX_LEN);
+}
+
+export function resolveLandChatDisplayName(landDisplayName, customChatName = '') {
+  const custom = normalizeLandChatName(customChatName);
+  if (custom) return custom;
+  const cleanLand = String(landDisplayName || '').trim() || 'Land';
+  return `${cleanLand} Chat`;
+}
 
 export function normalizeLandChatAccessMode(raw) {
   const clean = String(raw ?? '')

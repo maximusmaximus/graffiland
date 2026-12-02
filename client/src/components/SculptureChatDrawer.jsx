@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { formatLandChatAccessModeLabel } from '../../../shared/chatPolicy.mjs';
+import {
+  formatLandChatAccessModeLabel,
+  normalizeLandChatName,
+  resolveLandChatDisplayName
+} from '../../../shared/chatPolicy.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import {
   resolveAuthorHandleForStorage,
@@ -802,6 +806,10 @@ export default function SculptureChatDrawer({
     },
     { defaultName: 'Land' }
   );
+  const customChatName = normalizeLandChatName(
+    entered?.chatName ?? sculpture.parcelChatName ?? sculpture.chatName ?? ''
+  );
+  const chatDisplayName = resolveLandChatDisplayName(landDisplayName, customChatName);
   const isUnlocked = Boolean(roomKeyB64);
   const hasPinsTab = Boolean(
     pinMeta?.hasPins || entered?.isLandHolder || pinUnlockStatus === 'locked' || pinnedItems.length > 0
@@ -981,24 +989,22 @@ export default function SculptureChatDrawer({
                 <XeroIcon emoji="💬" size={16} />
               </span>
               <div className="chat-board-title-stack">
-                <h3 className="chat-board-title">{landDisplayName}</h3>
-                <div className="chat-board-meta-row">
-                  <span className={`chat-board-status-dot ${isUnlocked ? 'is-live' : ''}`} aria-hidden="true" />
-                  <span className="chat-board-status-text">
-                    Chat · {isUnlocked ? 'E2EE Live' : 'Locked'} · {distLabel}
-                  </span>
-                  {(sculpture.creatorUsername || sculpture.creatorName) && (
-                    <>
-                      <span className="chat-board-meta-sep" aria-hidden="true">·</span>
-                      {renderProfileBadgeLink(creatorUserObj, {
-                        fallback: 'Creator',
-                        size: 'xs',
-                        testId: 'chat-header-profile-link',
-                        className: 'is-header-link'
-                      })}
-                    </>
-                  )}
+                <h3 className="chat-board-title" data-testid="chat-board-land-name">
+                  {landDisplayName}
+                </h3>
+                <div className="chat-board-chat-name" data-testid="chat-board-chat-name">
+                  {chatDisplayName}
                 </div>
+                {(sculpture.creatorUsername || sculpture.creatorName) && (
+                  <div className="chat-board-meta-row">
+                    {renderProfileBadgeLink(creatorUserObj, {
+                      fallback: 'Creator',
+                      size: 'xs',
+                      testId: 'chat-header-profile-link',
+                      className: 'is-header-link'
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           </div>

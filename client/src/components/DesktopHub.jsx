@@ -1362,6 +1362,10 @@ export default function DesktopHub({
           ) || { parcelId: item.parcelId };
         openLandShowcase(localParcel);
       }
+    } else if (item.actionType === 'open_land_manage' || item.actionType === 'manage_land') {
+      dismissOverlaysForNotification();
+      setLandManageParcelId(item.parcelId || '');
+      setLandManageOpen(true);
     } else if (item.actionType === 'open_land_approval' && item.parcelId) {
       dismissOverlaysForNotification();
       const localParcel =
@@ -2133,6 +2137,21 @@ export default function DesktopHub({
         linkLabel: 'Land'
       });
       setNotifRefreshSignal((n) => n + 1);
+      notifySettingsSaved(
+        `Land "${mintedParcelRecord.customName}" minted! You can update your Land's name anytime in Land Settings.`,
+        {
+          tone: 'success',
+          title: 'New Land Minted',
+          durationMs: 7500,
+          parcelId: res.parcelId,
+          actionLabel: 'Rename Land',
+          actionType: 'open_land_manage',
+          onAction: () => {
+            setLandManageParcelId(res.parcelId);
+            setLandManageOpen(true);
+          }
+        }
+      );
       await Promise.all([refreshData(), refreshMyLands()]);
     } catch (err) {
       if (err?.data?.code === 'STARTER_FREE_LAND_LIMIT_REACHED' || err?.status === 429) {
@@ -2239,6 +2258,26 @@ export default function DesktopHub({
         });
       }
       setNotifRefreshSignal((n) => n + 1);
+      const firstMinted = mintedRecords[0];
+      if (firstMinted?.parcelId) {
+        notifySettingsSaved(
+          mintedRecords.length === 1
+            ? `Land "${firstMinted.customName}" minted! You can update your Land's name anytime in Land Settings.`
+            : `Minted ${mintedRecords.length} Lands! You can update your Land names anytime in Land Settings.`,
+          {
+            tone: 'success',
+            title: mintedRecords.length === 1 ? 'New Land Minted' : 'New Lands Minted',
+            durationMs: 7500,
+            parcelId: firstMinted.parcelId,
+            actionLabel: 'Rename Land',
+            actionType: 'open_land_manage',
+            onAction: () => {
+              setLandManageParcelId(firstMinted.parcelId);
+              setLandManageOpen(true);
+            }
+          }
+        );
+      }
       await Promise.all([refreshData(), refreshMyLands()]);
     }
     if (hitLimitPayload) {

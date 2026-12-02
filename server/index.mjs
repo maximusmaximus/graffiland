@@ -66,6 +66,7 @@ import {
   getUserMintCapacityStatus,
   listUserNotifications,
   markNotificationsRead,
+  notifyLandMinted,
   updateNotificationPreferences
 } from '../shared/notificationService.mjs';
 import {
@@ -3278,6 +3279,21 @@ export function createAppServer(serverOptions = {}) {
         } catch {
           // non-fatal
         }
+      }
+
+      if (!attachingToExistingLand && req.user?.id) {
+        await notifyLandMinted(chatDb, {
+          userSub: req.user.id,
+          parcelId: effectiveParcelId,
+          landTitle:
+            resolvedTarget.displayName ||
+            validation.title ||
+            locationBundle.geoInfo?.placeName ||
+            'Land',
+          txHash: landDeed?.txHash || mintResult?.txHash || '',
+          volume: fittedVol || resolvedTarget.volume || null,
+          source: 'mobile_ar'
+        }).catch(() => null);
       }
 
       const saved = db.prepare(`${SCULPTURE_SELECT_SQL} WHERE s.id = ?`).get(sculptureId);

@@ -801,7 +801,8 @@ export async function handleMcpJsonRpc(
             : {}),
           ...(args.chatAllowAgents !== undefined
             ? { chatAllowAgents: Boolean(args.chatAllowAgents) }
-            : {})
+            : {}),
+          ...(args.chatName !== undefined ? { chatName: String(args.chatName) } : {})
         },
         signature: args.signature || '',
         auth: args.auth || null,
