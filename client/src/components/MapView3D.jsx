@@ -3,6 +3,7 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import xeroemoji from 'xeroemoji';
+import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import {
   buildDefaultVolumeFromBounds,
@@ -71,7 +72,8 @@ import {
   compute3DLandDistanceFade,
   computeGizmoDepthProfile,
   DEFAULT_3D_DISTANCE_FADE,
-  drawDepthFadedPrismEdges
+  drawDepthFadedPrismEdges,
+  resolveMapFadeFocusOrigin
 } from '../utils/prismDepthFade.js';
 import {
   matchVirtualLandsLocally,
@@ -804,31 +806,118 @@ export default function MapView3D({
     // 1) Existing owned parcels -> depth-sorted back-to-front so nearer lands draw cleanly ahead of farther ones
     const mapPitch = Number(map.getPitch?.() || 0);
     const mapCenter = typeof map.getCenter === 'function' ? map.getCenter() : null;
-    const focusCenterPt =
-      mapPitch >= 2 &&
-      mapCenter &&
-      Number.isFinite(Number(mapCenter.lng)) &&
-      Number.isFinite(Number(mapCenter.lat))
-        ? projectLngLatAltToScreen(map, maplibregl, Number(mapCenter.lng), Number(mapCenter.lat), 0)
+    const mapCenterCoords =
+      mapCenter && Number.isFinite(Number(mapCenter.lat)) && Number.isFinite(Number(mapCenter.lng))
+        ? { lat: Number(mapCenter.lat), lng: Number(mapCenter.lng) }
+        : null;
+    let foregroundGroundPoint = null;
+    if (mapPitch >= 2 && typeof map.unproject === 'function' && w > 0 && h > 0) {
+      try {
+        const fg = map.unproject([w * 0.5, h * 0.72]);
+        if (fg && Number.isFinite(Number(fg.lat)) && Number.isFinite(Number(fg.lng))) {
+          foregroundGroundPoint = { lat: Number(fg.lat), lng: Number(fg.lng) };
+        }
+      } catch {
+        foregroundGroundPoint = null;
+      }
+    }
+    const uLoc = userLocationRef.current;
+    const userCoords =
+      uLoc && Number.isFinite(Number(uLoc.lat)) && Number.isFinite(Number(uLoc.lng))
+        ? { lat: Number(uLoc.lat), lng: Number(uLoc.lng) }
+        : null;
+    const userScreenPt =
+      mapPitch >= 2 && userCoords
+        ? projectLngLatAltToScreen(map, maplibregl, userCoords.lng, userCoords.lat, 0)
+        : null;
+    const selectedPidUpper = String(selectedParcelIdRef.current || '').toUpperCase();
+    let selectedParcelCoords = null;
+    let selectedParcelScreenPt = null;
+    if (selectedPidUpper) {
+      const selParcel = (parcelsRef.current || []).find(
+        (item) => String(item?.parcelId || '').toUpperCase() === selectedPidUpper
+      );
+      const selVol =
+        selParcel?.volume ||
+        (selParcel?.bounds
+          ? buildDefaultVolumeFromBounds(selParcel.bounds, selParcel.parcelId, selParcel.geohash)
+          : null);
+      const selLat = Number(selVol?.centerLat ?? selParcel?.centerLat);
+      const selLng = Number(selVol?.centerLng ?? selParcel?.centerLng);
+      if (Number.isFinite(selLat) && Number.isFinite(selLng)) {
+        selectedParcelCoords = { lat: selLat, lng: selLng };
+        if (mapPitch >= 2) {
+          selectedParcelScreenPt = projectLngLatAltToScreen(map, maplibregl, selLng, selLat, 0);
+        }
+      }
+    }
+    const fadeFocusOrigin =
+      mapPitch >= 2
+        ? resolveMapFadeFocusOrigin({
+            userLocation: userCoords,
+            userScreenPt,
+            selectedParcelCoords,
+            selectedParcelScreenPt,
+            mapCenter: mapCenterCoords,
+            foregroundGroundPoint,
+            viewportWidth: w,
+            viewportHeight: h
+          })
+        : null;
+    const focusAnchorPt =
+      mapPitch >= 2 && fadeFocusOrigin
+        ? projectLngLatAltToScreen(map, maplibregl, fadeFocusOrigin.lng, fadeFocusOrigin.lat, 0)
+        : mapPitch >= 2 && mapCenterCoords
+        ? projectLngLatAltToScreen(map, maplibregl, mapCenterCoords.lng, mapCenterCoords.lat, 0)
         : null;
     const focusDepth =
-      focusCenterPt && focusCenterPt.visible && Number(focusCenterPt.depth) > 0
-        ? Number(focusCenterPt.depth)
+      focusAnchorPt && focusAnchorPt.visible && Number(focusAnchorPt.depth) > 0
+        ? Number(focusAnchorPt.depth)
         : 0;
 
     const projectedParcels = [];
+    const parcelFadeMap = new Map();
+    const culledParcelsForFade = [];
     for (const p of parcelsRef.current || []) {
       const vol =
         p?.volume ||
         (p?.bounds ? buildDefaultVolumeFromBounds(p.bounds, p.parcelId, p.geohash) : null);
       if (!vol) continue;
-      const geom = computePrismScreenGeometry(map, maplibregl, vol);
-      if (!geom) continue;
       const pidRaw = String(p?.parcelId || '');
       const pidUpper = pidRaw.toUpperCase();
-      const isSelectedParcel =
-        Boolean(selectedParcelIdRef.current) &&
-        pidUpper === String(selectedParcelIdRef.current).toUpperCase();
+      const isSelectedParcel = Boolean(selectedPidUpper && pidUpper === selectedPidUpper);
+      let distanceMeters = null;
+      if (
+        fadeFocusOrigin &&
+        Number.isFinite(Number(vol.centerLat)) &&
+        Number.isFinite(Number(vol.centerLng))
+      ) {
+        const rawDist = haversineMeters(
+          fadeFocusOrigin.lat,
+          fadeFocusOrigin.lng,
+          Number(vol.centerLat),
+          Number(vol.centerLng)
+        );
+        const halfFootprint =
+          Math.min(Number(vol.widthMeters || 0), Number(vol.depthMeters || 0)) * 0.5;
+        distanceMeters = Math.max(0, rawDist - (Number.isFinite(halfFootprint) ? halfFootprint : 0));
+      }
+      const geom = computePrismScreenGeometry(map, maplibregl, vol);
+      if (!geom) {
+        if (mapPitch >= 2 && pidRaw) {
+          const culledFade = compute3DLandDistanceFade({
+            avgDepth: 0,
+            focusDepth,
+            pitchDeg: mapPitch,
+            distanceMeters,
+            isSelected: isSelectedParcel
+          });
+          const culledAlpha = distanceMeters !== null ? culledFade.landAlpha : isSelectedParcel ? 1 : 0;
+          if (pidUpper) parcelFadeMap.set(pidUpper, culledAlpha);
+          culledParcelsForFade.push({ pidRaw, pidUpper, alpha: culledAlpha });
+        }
+        continue;
+      }
       const theme = resolveLandColorTheme(p, { isSelected: isSelectedParcel });
       const outerColor = theme.outerColor;
       const innerColor = theme.innerColor;
@@ -839,6 +928,7 @@ export default function MapView3D({
         avgDepth: geom.avgDepth,
         focusDepth,
         pitchDeg: mapPitch,
+        distanceMeters,
         screenCenterX,
         screenCenterY,
         viewportWidth: w,
@@ -867,6 +957,7 @@ export default function MapView3D({
     ctx.globalAlpha = otherLandAlpha;
     for (const item of projectedParcels) {
       const landFadeAlpha = item.distFade?.landAlpha ?? 1;
+      if (item.pid) parcelFadeMap.set(item.pid, landFadeAlpha);
       if (item.pidRaw) projectedPidSet.add(item.pidRaw);
       if (canSetFeatureState && item.pidRaw) {
         const prevFade = parcelFloorFadeRef.current.get(item.pidRaw);
@@ -901,6 +992,20 @@ export default function MapView3D({
           innerColor: item.innerColor,
           distFade: item.distFade
         });
+      }
+    }
+    if (canSetFeatureState && mapPitch >= 2) {
+      for (const culled of culledParcelsForFade) {
+        if (culled.pidUpper) parcelFadeMap.set(culled.pidUpper, culled.alpha);
+        const prevFade = parcelFloorFadeRef.current.get(culled.pidRaw);
+        if (prevFade === undefined || Math.abs(prevFade - culled.alpha) >= 0.015) {
+          parcelFloorFadeRef.current.set(culled.pidRaw, culled.alpha);
+          try {
+            map.setFeatureState({ source: 'owned-lands', id: culled.pidRaw }, { fadeAlpha: culled.alpha });
+          } catch {
+            // ignore while style/source reloads
+          }
+        }
       }
     }
     if (canSetFeatureState && mapPitch < 2) {
@@ -1061,8 +1166,9 @@ export default function MapView3D({
       const isCloseUpInView =
         prismOverlapsViewport &&
         (isFocusedCandidate ||
-          Math.max(...allPts.map((p) => p.x)) - Math.min(...allPts.map((p) => p.x)) > w * 0.48 ||
-          Math.max(...allPts.map((p) => p.y)) - Math.min(...allPts.map((p) => p.y)) > h * 0.48);
+          ((entry.distFade?.landAlpha ?? 1) >= 0.35 &&
+            (Math.max(...allPts.map((p) => p.x)) - Math.min(...allPts.map((p) => p.x)) > w * 0.48 ||
+              Math.max(...allPts.map((p) => p.y)) - Math.min(...allPts.map((p) => p.y)) > h * 0.48)));
 
       if (
         !anchor ||
@@ -1278,6 +1384,8 @@ export default function MapView3D({
         scId,
         scPid,
         el,
+        artLat,
+        artLng,
         isSelected: scId === selectedSculptureIdRef.current,
         isPendingPreview: Boolean(sc.isPendingPreview),
         pt
@@ -1298,16 +1406,22 @@ export default function MapView3D({
       }
     }
 
+    const sculptureFadeMap = new Map();
     for (const item of artworkEntries) {
-      const { el, pt, scPid, isSelected, isPendingPreview } = item;
+      const { scId, el, pt, scPid, artLat, artLng, isSelected, isPendingPreview } = item;
       const parentFade = scPid ? parcelGeomMap.get(scPid)?.distFade : null;
+      const artDistanceMeters =
+        fadeFocusOrigin && Number.isFinite(artLat) && Number.isFinite(artLng)
+          ? haversineMeters(fadeFocusOrigin.lat, fadeFocusOrigin.lng, artLat, artLng)
+          : null;
       const artFade = isSelected
-        ? { labelAlpha: 1, labelScale: 1, labelBlurPx: 0 }
+        ? { landAlpha: 1, labelAlpha: 1, labelScale: 1, labelBlurPx: 0 }
         : parentFade ||
           compute3DLandDistanceFade({
             avgDepth: pt.depth,
             focusDepth,
             pitchDeg: mapPitch,
+            distanceMeters: artDistanceMeters,
             screenCenterX: pt.x,
             screenCenterY: pt.y,
             viewportWidth: w,
@@ -1315,6 +1429,7 @@ export default function MapView3D({
             isSelected: false
           });
       const artLabelAlpha = artFade.labelAlpha ?? 1;
+      sculptureFadeMap.set(scId, artFade.landAlpha ?? artLabelAlpha);
       if (artLabelAlpha <= DEFAULT_3D_DISTANCE_FADE.minVisibleLabelAlpha) {
         el.style.display = 'none';
         el.style.opacity = '0';
@@ -1388,6 +1503,12 @@ export default function MapView3D({
       }
       ctx.restore();
     }
+
+    threeLayerRef.current?.setDistanceFadeMaps?.({
+      byParcel: parcelFadeMap,
+      bySculpture: sculptureFadeMap,
+      active: mapPitch >= 2
+    });
 
     // PASS 2c: Off-screen clickable edge tags so lands & sculptures outside the viewport stay reachable on the edges
     if (isMintLandViewRef.current || drawModeRef.current || (draftsRef.current || []).length > 0) {

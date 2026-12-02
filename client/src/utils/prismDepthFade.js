@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 
 export const DEFAULT_BOUNDARY_NEAR_ALPHA = 1.0;
 export const DEFAULT_BOUNDARY_FAR_ALPHA = 0.32; // ~68% fade at farthest corner (unmistakable even on light map tiles)
@@ -6,31 +7,147 @@ export const MIN_FAR_BOUNDARY_FADE_FRACTION = 0.25;
 export const CLOSEUP_NEAR_MIN_ALPHA = 0.04;
 
 export const DEFAULT_3D_DISTANCE_FADE = {
-  landNearRatio: 1.04,
-  landFarRatio: 2.25,
-  labelNearRatio: 1.02,
-  labelFarRatio: 1.56,
+  // Tight, synchronized 3D perspective depth band so land shapes & labels fade out fast together
+  landNearRatio: 0.96,
+  landFarRatio: 1.42,
+  labelNearRatio: 0.96,
+  labelFarRatio: 1.38,
+  // Real-world 1-city-block distance falloff from the person (or foreground focus):
+  // 0..85m (~1st block) stays clearly lit up; fades out FAST across 85m..155m (~1.6 blocks)
+  blockFullMeters: 85,
+  blockFadeEndMeters: 155,
+  // Steep falloff exponent so shapes & labels clear out rapidly past the first block
+  fadeExponent: 1.85,
   minVisibleLandAlpha: 0.02,
-  minVisibleLabelAlpha: 0.06,
+  minVisibleLabelAlpha: 0.05,
   minInteractiveLabelAlpha: 0.22
 };
 
+function isFiniteLatLng(pt) {
+  return Boolean(
+    pt &&
+      Number.isFinite(Number(pt.lat)) &&
+      Number.isFinite(Number(pt.lng))
+  );
+}
+
+function isScreenPtNearViewport(pt, vw, vh, padFraction = 0.25) {
+  if (!pt || !pt.visible || vw <= 0 || vh <= 0) return false;
+  const x = Number(pt.x);
+  const y = Number(pt.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const padX = vw * padFraction;
+  const padY = vh * padFraction;
+  return x >= -padX && x <= vw + padX && y >= -padY && y <= vh + padY;
+}
+
 /**
- * Computes strictly linear 3D distance fade for a land parcel and its floating label
- * in a pitched 3D map view (`pitchDeg >= 2`).
+ * Resolves the geographic focus origin ("the person" or foreground focal block) used for
+ * 1-block distance fading on 3D maps:
+ * 1. If a parcel is explicitly selected AND differs significantly from the person (>120m)
+ *    or the person has no GPS, anchor around that selected Land so clicking a distant Land
+ *    cleanly lights up its immediate block.
+ * 2. Otherwise, if the person's GPS (`userLocation`) is on-screen or within ~180m of the
+ *    active foreground focus, anchor strictly on the person so only the 1st block from them
+ *    is clearly lit up.
+ * 3. Otherwise (no GPS or user panned far across town), anchor on the foreground ground point
+ *    in front of the viewer (`foregroundGroundPoint`), falling back to `mapCenter`.
+ */
+export function resolveMapFadeFocusOrigin({
+  userLocation = null,
+  userScreenPt = null,
+  selectedParcelCoords = null,
+  selectedParcelScreenPt = null,
+  mapCenter = null,
+  foregroundGroundPoint = null,
+  viewportWidth = 0,
+  viewportHeight = 0,
+  maxUserAnchorDriftMeters = 180
+} = {}) {
+  const hasUser = isFiniteLatLng(userLocation);
+  const hasSelected = isFiniteLatLng(selectedParcelCoords);
+  const hasFg = isFiniteLatLng(foregroundGroundPoint);
+  const hasCenter = isFiniteLatLng(mapCenter);
+  const fallbackAnchor = hasFg ? foregroundGroundPoint : hasCenter ? mapCenter : null;
+
+  if (hasSelected) {
+    const selOnScreen =
+      !viewportWidth ||
+      !viewportHeight ||
+      !selectedParcelScreenPt ||
+      isScreenPtNearViewport(selectedParcelScreenPt, viewportWidth, viewportHeight, 0.35);
+    const farFromUser =
+      !hasUser ||
+      haversineMeters(
+        Number(userLocation.lat),
+        Number(userLocation.lng),
+        Number(selectedParcelCoords.lat),
+        Number(selectedParcelCoords.lng)
+      ) > 120;
+    if (selOnScreen && farFromUser) {
+      return {
+        lat: Number(selectedParcelCoords.lat),
+        lng: Number(selectedParcelCoords.lng),
+        source: 'selected'
+      };
+    }
+  }
+
+  if (hasUser) {
+    const userOnScreen =
+      userScreenPt &&
+      isScreenPtNearViewport(userScreenPt, viewportWidth, viewportHeight, 0.25);
+    const refPt = fallbackAnchor;
+    const nearViewport =
+      !refPt ||
+      haversineMeters(
+        Number(userLocation.lat),
+        Number(userLocation.lng),
+        Number(refPt.lat),
+        Number(refPt.lng)
+      ) <= Number(maxUserAnchorDriftMeters || 180);
+    if (userOnScreen || nearViewport) {
+      return {
+        lat: Number(userLocation.lat),
+        lng: Number(userLocation.lng),
+        source: 'user'
+      };
+    }
+  }
+
+  if (hasFg) {
+    return {
+      lat: Number(foregroundGroundPoint.lat),
+      lng: Number(foregroundGroundPoint.lng),
+      source: 'foreground'
+    };
+  }
+  if (hasCenter) {
+    return {
+      lat: Number(mapCenter.lat),
+      lng: Number(mapCenter.lng),
+      source: 'center'
+    };
+  }
+  return null;
+}
+
+/**
+ * Computes fast, synchronized 3D distance fade for a land shape (3D wireframe + glowing floor +
+ * 3D art) AND its floating label in a pitched 3D map view (`pitchDeg >= 2`).
  *
- * - Close / foreground lands (at or in front of camera focus depth, or explicitly selected)
- *   stay at full `1.0` focus for both the land wireframe/floor and its label.
- * - As lands recede into the 3D distance (`depthRatio = avgDepth / focusDepth`), the land
- *   opacity fades strictly linearly from `1.0` down to `0.0` across `[landNearRatio, landFarRatio]`.
- * - Labels fade linearly over a tighter focus band `[labelNearRatio, labelFarRatio]` with subtle
- *   scale/blur softening so ONLY close lands remain sharp and in focus while distant labels clear out.
- * - In flat 2D mode (`pitchDeg < 2`), returns full `1.0` opacity with no 3D distance fade.
+ * - Close / first-block lands (within `blockFullMeters` of the person/focus origin, or explicitly
+ *   selected) stay at full `1.0` brightness for both the land shape and its label.
+ * - Beyond the first block, BOTH land shapes and labels fade out rapidly together using a steep
+ *   power falloff (`fadeExponent`), clearing blocks 2+ quickly so only the first block from the
+ *   person is clearly lit up and the map stays completely uncluttered.
+ * - In flat 2D mode (`pitchDeg < 2`), returns full `1.0` opacity with no 3D perspective fade.
  */
 export function compute3DLandDistanceFade({
   avgDepth = 0,
   focusDepth = 0,
   pitchDeg = 0,
+  distanceMeters = null,
   screenCenterX = null,
   screenCenterY = null,
   viewportWidth = 0,
@@ -39,7 +156,10 @@ export function compute3DLandDistanceFade({
   landNearRatio = DEFAULT_3D_DISTANCE_FADE.landNearRatio,
   landFarRatio = DEFAULT_3D_DISTANCE_FADE.landFarRatio,
   labelNearRatio = DEFAULT_3D_DISTANCE_FADE.labelNearRatio,
-  labelFarRatio = DEFAULT_3D_DISTANCE_FADE.labelFarRatio
+  labelFarRatio = DEFAULT_3D_DISTANCE_FADE.labelFarRatio,
+  blockFullMeters = DEFAULT_3D_DISTANCE_FADE.blockFullMeters,
+  blockFadeEndMeters = DEFAULT_3D_DISTANCE_FADE.blockFadeEndMeters,
+  fadeExponent = DEFAULT_3D_DISTANCE_FADE.fadeExponent
 } = {}) {
   if (isSelected || Number(pitchDeg) < 2) {
     return {
@@ -53,12 +173,13 @@ export function compute3DLandDistanceFade({
     };
   }
 
+  const exp = Math.max(1, Number(fadeExponent) || DEFAULT_3D_DISTANCE_FADE.fadeExponent);
   const d = Number(avgDepth);
   const f = Number(focusDepth);
   const hasValidDepth = Number.isFinite(d) && d > 0 && Number.isFinite(f) && f > 0;
   const depthRatio = hasValidDepth ? d / f : 1;
 
-  // At shallow 3D tilt (<45°), add gentle screen-radial distance assist so far edge lands also fade linearly
+  // At shallow 3D tilt (<45°), add gentle screen-radial distance assist so far edge lands also fade
   const clampedPitch = Math.max(0, Math.min(85, Number(pitchDeg) || 0));
   const lowPitchWeight = Math.max(0, Math.min(1, (45 - Math.min(45, clampedPitch)) / 35));
   let radialProxy = 1;
@@ -78,13 +199,39 @@ export function compute3DLandDistanceFade({
     ? Math.max(depthRatio, depthRatio * (1 - lowPitchWeight) + radialProxy * lowPitchWeight)
     : radialProxy;
 
-  const landSpan = Math.max(1e-4, Number(landFarRatio) - Number(landNearRatio));
-  const landT = Math.max(0, Math.min(1, (effectiveDistance - Number(landNearRatio)) / landSpan));
-  const landAlpha = Number((1 - landT).toFixed(4));
+  const hasGeoDist =
+    distanceMeters !== null &&
+    distanceMeters !== undefined &&
+    Number.isFinite(Number(distanceMeters)) &&
+    Number(distanceMeters) >= 0;
 
-  const labelSpan = Math.max(1e-4, Number(labelFarRatio) - Number(labelNearRatio));
-  const labelT = Math.max(0, Math.min(1, (effectiveDistance - Number(labelNearRatio)) / labelSpan));
-  const labelAlpha = Number((1 - labelT).toFixed(4));
+  let landAlpha;
+  let labelAlpha;
+
+  if (hasGeoDist) {
+    const distM = Math.max(0, Number(distanceMeters));
+    const fullM = Math.max(1, Number(blockFullMeters) || DEFAULT_3D_DISTANCE_FADE.blockFullMeters);
+    const endM = Math.max(
+      fullM + 5,
+      Number(blockFadeEndMeters) || DEFAULT_3D_DISTANCE_FADE.blockFadeEndMeters
+    );
+    const labelEndM = Math.max(fullM + 5, endM - 5);
+
+    const landGeoT = Math.max(0, Math.min(1, (distM - fullM) / Math.max(1e-4, endM - fullM)));
+    const labelGeoT = Math.max(0, Math.min(1, (distM - fullM) / Math.max(1e-4, labelEndM - fullM)));
+
+    landAlpha = Number(Math.pow(1 - landGeoT, exp).toFixed(4));
+    labelAlpha = Number(Math.pow(1 - labelGeoT, exp).toFixed(4));
+  } else {
+    const landSpan = Math.max(1e-4, Number(landFarRatio) - Number(landNearRatio));
+    const landT = Math.max(0, Math.min(1, (effectiveDistance - Number(landNearRatio)) / landSpan));
+    landAlpha = Number(Math.pow(1 - landT, exp).toFixed(4));
+
+    const labelSpan = Math.max(1e-4, Number(labelFarRatio) - Number(labelNearRatio));
+    const labelT = Math.max(0, Math.min(1, (effectiveDistance - Number(labelNearRatio)) / labelSpan));
+    labelAlpha = Number(Math.pow(1 - labelT, exp).toFixed(4));
+  }
+
   const labelScale = Number((0.9 + 0.1 * labelAlpha).toFixed(4));
   const labelBlurPx = labelAlpha >= 0.85 ? 0 : Number(((1 - labelAlpha) * 1.4).toFixed(2));
   const isFocused = labelAlpha >= 0.72;
