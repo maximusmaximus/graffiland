@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../../utils/api.js';
 import { validateTransferDestination } from '../../utils/transferValidation.js';
 import EthAddressBadge from '../EthAddressBadge.jsx';
@@ -24,8 +24,10 @@ export default function SculptureTransferPanel({
   onExecuteEmbeddedTransfer = null,
   onExecuteExternalTransfer = null,
   transferError = '',
-  lastSentTransfer = null
+  lastSentTransfer = null,
+  forceOpenTick = 0
 }) {
+  const [panelOpen, setPanelOpen] = useState(false);
   const [toAddress, setToAddress] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmChecked, setConfirmChecked] = useState(false);
@@ -34,6 +36,12 @@ export default function SculptureTransferPanel({
   const [listingBusy, setListingBusy] = useState(false);
   const [listingNotice, setListingNotice] = useState('');
   const [listingError, setListingError] = useState('');
+
+  useEffect(() => {
+    if (forceOpenTick > 0 || lastSentTransfer || transferError) {
+      setPanelOpen(true);
+    }
+  }, [forceOpenTick, lastSentTransfer, transferError]);
 
   const chainName = sculpture?.chain?.chainName || 'Robinhood Chain';
   const chainId = sculpture?.chain?.chainId || null;
@@ -86,9 +94,13 @@ export default function SculptureTransferPanel({
     <section
       className="card sculpture-panel sculpture-transfer-panel"
       data-testid="sculpture-transfer-panel"
+      data-transfer-open={panelOpen ? 'true' : 'false'}
       aria-label="Transfer"
     >
-      <div className="sculpture-panel-header">
+      <div
+        className="sculpture-panel-header is-clickable"
+        onClick={() => setPanelOpen((v) => !v)}
+      >
         <div className="sculpture-panel-heading">
           <XeroIcon emoji="📤" size={17} />
           <span>Transfer</span>
@@ -97,12 +109,29 @@ export default function SculptureTransferPanel({
             {chainId ? ` · #${chainId}` : ''}
           </span>
         </div>
-        {tokenId != null && (
-          <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-            Token #{tokenId}
-          </span>
-        )}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {tokenId != null && (
+            <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+              Token #{tokenId}
+            </span>
+          )}
+          <button
+            type="button"
+            className="btn btn-xs"
+            data-testid="transfer-panel-toggle"
+            aria-expanded={panelOpen}
+            onClick={(e) => {
+              e.stopPropagation();
+              setPanelOpen((v) => !v);
+            }}
+          >
+            {panelOpen ? '▾ Hide' : '▸ Show'}
+          </button>
+        </div>
       </div>
+
+      {panelOpen && (
+      <div className="sculpture-panel-body">
 
       {/* Persistent "Sent!" Confirmation Banner */}
       {lastSentTransfer && (
@@ -379,6 +408,8 @@ export default function SculptureTransferPanel({
             ))}
           </div>
         </div>
+      )}
+      </div>
       )}
     </section>
   );

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { computeBoxGizmoSizing } from './gizmoHandleSizing.js';
 
 const UNIT_Y = new THREE.Vector3(0, 1, 0);
 const _mid = new THREE.Vector3();
@@ -172,10 +173,15 @@ export function createObjectTransformGizmo() {
       new THREE.Vector3(minX, maxY, maxZ)
     ];
 
-    const barR = Math.max(0.007, Math.min(0.022, maxSpan * 0.013));
+    const gizmoSizing = computeBoxGizmoSizing({
+      footW: maxX - minX,
+      footH: maxY - minY,
+      footD: maxZ - minZ
+    });
+    const orbR = gizmoSizing.cornerRadius;
+    const barR = gizmoSizing.barRadius;
     const hitBarR = Math.max(0.045, barR * 4.5);
-    const orbR = Math.max(0.02, Math.min(0.055, maxSpan * 0.036));
-    const hitOrbR = Math.max(0.075, orbR * 2.8);
+    const hitOrbR = Math.max(0.065, orbR * 2.4);
 
     for (let i = 0; i < 4; i += 1) {
       const next = (i + 1) % 4;
@@ -206,9 +212,9 @@ export function createObjectTransformGizmo() {
     positionCylinderBetween(heightStem.vis, topCenter, liftCenter, barR * 1.15);
     positionCylinderBetween(heightStem.hit, topCenter, liftCenter, hitBarR);
     heightOrb.vis.position.copy(liftCenter);
-    heightOrb.vis.scale.setScalar(orbR * 1.35);
+    heightOrb.vis.scale.setScalar(gizmoSizing.faceBallRadii.top);
     heightOrb.hit.position.copy(liftCenter);
-    heightOrb.hit.scale.setScalar(hitOrbR * 1.2);
+    heightOrb.hit.scale.setScalar(hitOrbR);
 
     const posAttr = axisGeo.attributes.position;
     posAttr.setXYZ(0, cx, minY, cz);

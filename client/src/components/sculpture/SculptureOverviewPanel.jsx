@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { buildShareToXUrl } from '../../utils/clipboard.js';
 import { formatShortLength } from '../../utils/measurementUnits.js';
 import BarcodeIcon from '../BarcodeIcon.jsx';
+import InfoTip from '../InfoTip.jsx';
 import InstagramIcon from '../InstagramIcon.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
@@ -23,8 +24,6 @@ export default function SculptureOverviewPanel({
   unitSystem = 'imperial',
   googleMapsUrl = '',
   distanceLabel = '',
-  explorerTxUrl = '',
-  chainLinks = {},
   showResetOriginButton = false,
   onResetOverviewMap = null,
   onOpenQrShare = null,
@@ -112,17 +111,6 @@ export default function SculptureOverviewPanel({
               <span>Published Art</span>
             </button>
           )}
-          {explorerTxUrl ? (
-            <a className="btn btn-xs" href={explorerTxUrl} target="_blank" rel="noreferrer">
-              <XeroIcon emoji="⛓️" size={12} />
-              <span>Tx {sculpture.chain?.txHash?.slice(0, 8)}…</span>
-            </a>
-          ) : sculpture.chain?.txHash ? (
-            <span className="badge" style={{ fontSize: 10 }}>
-              <XeroIcon emoji="⛓️" size={11} />{' '}
-              {chainLinks.isSimulated ? 'Pre-chain' : 'Tx'} {sculpture.chain.txHash.slice(0, 8)}…
-            </span>
-          ) : null}
         </div>
       </div>
 
@@ -142,6 +130,39 @@ export default function SculptureOverviewPanel({
               <XeroIcon emoji="🗺️" size={12} />
               <span>Land</span>
             </span>
+            <div
+              className={`mini-land-map-info-corner ${
+                showResetOriginButton && typeof onResetOverviewMap === 'function'
+                  ? 'has-reset-btn'
+                  : ''
+              }`.trim()}
+              data-testid="overview-map-info-corner"
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <InfoTip
+                title="Land & GPS"
+                mode="popover"
+                align="right"
+              >
+                <div className="mini-land-map-info-body" data-testid="overview-map-info-body">
+                  <div className="mini-land-map-info-name">
+                    <XeroIcon emoji="🗺️" size={12} /> <strong>{scLandDisplayName}</strong>
+                  </div>
+                  {sculpture?.lat != null && sculpture?.lng != null && (
+                    <div className="mono mini-land-map-info-gps" data-testid="mini-land-map-gps">
+                      GPS {Number(sculpture.lat).toFixed(5)}, {Number(sculpture.lng).toFixed(5)}
+                    </div>
+                  )}
+                  {miniMapBoundary?.sw && (
+                    <div className="mono mini-land-map-info-gps" data-testid="mini-land-map-sw">
+                      SW {miniMapBoundary.sw[0].toFixed(5)},{miniMapBoundary.sw[1].toFixed(5)}
+                    </div>
+                  )}
+                </div>
+              </InfoTip>
+            </div>
             {showResetOriginButton && typeof onResetOverviewMap === 'function' && (
               <button
                 type="button"
@@ -159,16 +180,6 @@ export default function SculptureOverviewPanel({
               >
                 <XeroIcon emoji="🎯" size={16} />
               </button>
-            )}
-          </div>
-          <div className="mini-land-map-caption">
-            <span>
-              <XeroIcon emoji="🗺️" size={11} /> {scLandDisplayName}
-            </span>
-            {miniMapBoundary?.sw && (
-              <span className="mono" data-testid="mini-land-map-sw">
-                SW {miniMapBoundary.sw[0].toFixed(5)},{miniMapBoundary.sw[1].toFixed(5)}
-              </span>
             )}
           </div>
         </div>

@@ -325,7 +325,9 @@ describe('Mobile Model Details 3D Viewer — Clean HUD (Ghost Icons Only)', () =
       );
       assert.ok(desktopView.getByTestId('sculpture-focus-model-btn'));
       assert.ok(desktopView.getByTestId('sculpture-fit-land-btn'));
-      assert.ok(desktopView.getByTestId('sculpture-gizmo-hud'));
+      assert.ok(desktopView.getByTestId('sculpture-gizmo-info-tip'));
+      assert.ok(desktopView.getByTestId('sculpture-viewer-edit-actions'));
+      assert.equal(desktopView.queryByTestId('sculpture-gizmo-hud'), null);
     } finally {
       restoreFetch();
       cleanup();

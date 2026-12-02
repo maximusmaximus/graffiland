@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { EmojiInput } from '../EmojiField.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 /**
  * Separate top-level identity editor panel for Model Name + Desc and Land Name + Desc.
  * Completely independent from the Modify spatial/transform panel:
- * - Authorized users can always click and edit Name or Desc directly at the top of the view.
- * - Clicking off (blur) after making edits displays a compact inline prompt to Save or Discard.
+ * - Authorized users can click and edit Name or Desc directly at the top of the view.
+ * - Clicking off of the model or land fields (or pressing Enter) automatically saves changes!
+ * - Pressing Escape reverts the unsaved text change.
  */
 export default function InlineIdentityPanel({
   modelTitle = '',
@@ -33,10 +34,14 @@ export default function InlineIdentityPanel({
   landBusy = false,
   inputRef = null
 }) {
-  const [modelPromptVisible, setModelPromptVisible] = useState(false);
-  const [landPromptVisible, setLandPromptVisible] = useState(false);
   const [modelJustSaved, setModelJustSaved] = useState(false);
   const [landJustSaved, setLandJustSaved] = useState(false);
+  const [modelSaveError, setModelSaveError] = useState('');
+  const [landSaveError, setLandSaveError] = useState('');
+  const modelSavingRef = useRef(false);
+  const landSavingRef = useRef(false);
+  const skipNextModelBlurSaveRef = useRef(false);
+  const skipNextLandBlurSaveRef = useRef(false);
 
   const modelDirty =
     String(modelTitle ?? '') !== String(savedModelTitle ?? '') ||
@@ -46,53 +51,73 @@ export default function InlineIdentityPanel({
     String(landDesc ?? '') !== String(savedLandDesc ?? '');
 
   useEffect(() => {
-    if (!modelDirty) setModelPromptVisible(false);
+    if (!modelDirty) setModelSaveError('');
   }, [modelDirty]);
 
   useEffect(() => {
-    if (!landDirty) setLandPromptVisible(false);
+    if (!landDirty) setLandSaveError('');
   }, [landDirty]);
 
-  const handleModelBlur = () => {
-    if (canEditModel && modelDirty) {
-      setModelPromptVisible(true);
+  const commitModelSave = async () => {
+    if (!canEditModel || !modelDirty || !onSaveModel || modelBusy || modelSavingRef.current) return;
+    modelSavingRef.current = true;
+    setModelSaveError('');
+    try {
+      const res = await onSaveModel();
+      if (res?.ok !== false) {
+        setModelJustSaved(true);
+        setTimeout(() => setModelJustSaved(false), 2200);
+      } else if (res?.error) {
+        setModelSaveError(String(res.error));
+      }
+    } catch (err) {
+      setModelSaveError(err?.message || 'Could not save model name/description.');
+    } finally {
+      modelSavingRef.current = false;
     }
   };
 
-  const handleLandBlur = () => {
-    if (canEditLand && landDirty) {
-      setLandPromptVisible(true);
+  const commitLandSave = async () => {
+    if (!canEditLand || !landDirty || !onSaveLand || landBusy || landSavingRef.current) return;
+    landSavingRef.current = true;
+    setLandSaveError('');
+    try {
+      const res = await onSaveLand();
+      if (res?.ok !== false) {
+        setLandJustSaved(true);
+        setTimeout(() => setLandJustSaved(false), 2200);
+      } else if (res?.error) {
+        setLandSaveError(String(res.error));
+      }
+    } catch (err) {
+      setLandSaveError(err?.message || 'Could not save land name/description.');
+    } finally {
+      landSavingRef.current = false;
     }
   };
 
-  const handleConfirmSaveModel = async () => {
-    if (!onSaveModel || modelBusy) return;
-    const res = await onSaveModel();
-    if (res?.ok !== false) {
-      setModelPromptVisible(false);
-      setModelJustSaved(true);
-      setTimeout(() => setModelJustSaved(false), 2200);
+  const handleModelFieldsBlur = (e) => {
+    if (skipNextModelBlurSaveRef.current) {
+      skipNextModelBlurSaveRef.current = false;
+      return;
     }
-  };
-
-  const handleConfirmSaveLand = async () => {
-    if (!onSaveLand || landBusy) return;
-    const res = await onSaveLand();
-    if (res?.ok !== false) {
-      setLandPromptVisible(false);
-      setLandJustSaved(true);
-      setTimeout(() => setLandJustSaved(false), 2200);
+    const nextFocus = e?.relatedTarget || null;
+    if (nextFocus && e?.currentTarget?.contains?.(nextFocus)) {
+      return;
     }
+    commitModelSave();
   };
 
-  const handleDiscardModelClick = () => {
-    setModelPromptVisible(false);
-    onDiscardModel?.();
-  };
-
-  const handleDiscardLandClick = () => {
-    setLandPromptVisible(false);
-    onDiscardLand?.();
+  const handleLandFieldsBlur = (e) => {
+    if (skipNextLandBlurSaveRef.current) {
+      skipNextLandBlurSaveRef.current = false;
+      return;
+    }
+    const nextFocus = e?.relatedTarget || null;
+    if (nextFocus && e?.currentTarget?.contains?.(nextFocus)) {
+      return;
+    }
+    commitLandSave();
   };
 
   return (
@@ -109,7 +134,7 @@ export default function InlineIdentityPanel({
           <span>Model</span>
         </span>
         {canEditModel ? (
-          <div className="sculpture-identity-fields">
+          <div className="sculpture-identity-fields" onBlur={handleModelFieldsBlur}>
             <EmojiInput
               ref={inputRef}
               className="input sculpture-inline-name-input"
@@ -119,12 +144,17 @@ export default function InlineIdentityPanel({
               value={modelTitle}
               onChange={(e) => {
                 setModelJustSaved(false);
+                setModelSaveError('');
                 onChangeModelTitle?.(e.target.value);
               }}
-              onBlur={handleModelBlur}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
+                  e.currentTarget.blur();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  skipNextModelBlurSaveRef.current = true;
+                  onDiscardModel?.();
                   e.currentTarget.blur();
                 }
               }}
@@ -138,12 +168,17 @@ export default function InlineIdentityPanel({
               value={modelDesc}
               onChange={(e) => {
                 setModelJustSaved(false);
+                setModelSaveError('');
                 onChangeModelDesc?.(e.target.value);
               }}
-              onBlur={handleModelBlur}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
+                  e.currentTarget.blur();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  skipNextModelBlurSaveRef.current = true;
+                  onDiscardModel?.();
                   e.currentTarget.blur();
                 }
               }}
@@ -164,38 +199,18 @@ export default function InlineIdentityPanel({
         )}
       </div>
 
-      {canEditModel && (modelPromptVisible || modelJustSaved) && (
+      {canEditModel && (modelBusy || modelJustSaved || modelSaveError) && (
         <div
-          className={`sculpture-inline-save-prompt ${modelJustSaved && !modelDirty ? 'is-saved' : ''}`}
+          className={`sculpture-inline-save-prompt ${
+            modelSaveError ? 'is-error' : modelJustSaved && !modelDirty ? 'is-saved' : ''
+          }`.trim()}
           data-testid="inline-model-save-prompt"
-          role="status"
+          role={modelSaveError ? 'alert' : 'status'}
         >
-          {modelDirty ? (
-            <>
-              <span>Unsaved model name/description — save changes?</span>
-              <div className="sculpture-inline-save-actions">
-                <button
-                  type="button"
-                  className="btn btn-xs btn-primary"
-                  data-testid="inline-model-save-btn"
-                  disabled={modelBusy}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={handleConfirmSaveModel}
-                >
-                  {modelBusy ? 'Saving…' : '💾 Save'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  data-testid="inline-model-discard-btn"
-                  disabled={modelBusy}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={handleDiscardModelClick}
-                >
-                  Discard
-                </button>
-              </div>
-            </>
+          {modelBusy ? (
+            <span>⏳ Saving model name &amp; description…</span>
+          ) : modelSaveError ? (
+            <span>⚠️ {modelSaveError}</span>
           ) : (
             <span>✅ Model name &amp; description saved.</span>
           )}
@@ -211,7 +226,7 @@ export default function InlineIdentityPanel({
               <span>Land</span>
             </span>
             {canEditLand ? (
-              <div className="sculpture-identity-fields">
+              <div className="sculpture-identity-fields" onBlur={handleLandFieldsBlur}>
                 <EmojiInput
                   className="input sculpture-inline-name-input"
                   data-testid="inline-land-name-input"
@@ -220,12 +235,17 @@ export default function InlineIdentityPanel({
                   value={landName}
                   onChange={(e) => {
                     setLandJustSaved(false);
+                    setLandSaveError('');
                     onChangeLandName?.(e.target.value);
                   }}
-                  onBlur={handleLandBlur}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
+                      e.currentTarget.blur();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      skipNextLandBlurSaveRef.current = true;
+                      onDiscardLand?.();
                       e.currentTarget.blur();
                     }
                   }}
@@ -239,12 +259,17 @@ export default function InlineIdentityPanel({
                   value={landDesc}
                   onChange={(e) => {
                     setLandJustSaved(false);
+                    setLandSaveError('');
                     onChangeLandDesc?.(e.target.value);
                   }}
-                  onBlur={handleLandBlur}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
+                      e.currentTarget.blur();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      skipNextLandBlurSaveRef.current = true;
+                      onDiscardLand?.();
                       e.currentTarget.blur();
                     }
                   }}
@@ -265,38 +290,18 @@ export default function InlineIdentityPanel({
             )}
           </div>
 
-          {canEditLand && (landPromptVisible || landJustSaved) && (
+          {canEditLand && (landBusy || landJustSaved || landSaveError) && (
             <div
-              className={`sculpture-inline-save-prompt ${landJustSaved && !landDirty ? 'is-saved' : ''}`}
+              className={`sculpture-inline-save-prompt ${
+                landSaveError ? 'is-error' : landJustSaved && !landDirty ? 'is-saved' : ''
+              }`.trim()}
               data-testid="inline-land-save-prompt"
-              role="status"
+              role={landSaveError ? 'alert' : 'status'}
             >
-              {landDirty ? (
-                <>
-                  <span>Unsaved land name/description — save changes?</span>
-                  <div className="sculpture-inline-save-actions">
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-primary"
-                      data-testid="inline-land-save-btn"
-                      disabled={landBusy}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={handleConfirmSaveLand}
-                    >
-                      {landBusy ? 'Saving…' : '💾 Save'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs"
-                      data-testid="inline-land-discard-btn"
-                      disabled={landBusy}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={handleDiscardLandClick}
-                    >
-                      Discard
-                    </button>
-                  </div>
-                </>
+              {landBusy ? (
+                <span>⏳ Saving land name &amp; description…</span>
+              ) : landSaveError ? (
+                <span>⚠️ {landSaveError}</span>
               ) : (
                 <span>✅ Land name &amp; description saved.</span>
               )}

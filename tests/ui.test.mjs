@@ -3499,19 +3499,25 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       assert.equal(owner.queryByTestId('sculpture-scale-input'), null);
       RTL.fireEvent.click(owner.getByTestId('sculpture-studio-toggle'));
       await RTL.waitFor(() => {
-        assert.ok(owner.getByText(/1 other placed item untouched/i));
+        assert.ok(owner.getByTestId('sculpture-scale-input'));
       });
+      // No placement banner is shown when placement is valid (errors only!)
+      assert.equal(owner.queryByTestId('sculpture-placement-status'), null);
+      assert.equal(owner.queryByTestId('sculpture-placement-blocked'), null);
 
-      // Scale up to 2.8x -> pushes Wrapped Gift gently inside bounds
+      // Scale up to 2.8x -> valid push inside bounds, still zero error banner
       RTL.fireEvent.change(owner.getByTestId('sculpture-scale-input'), { target: { value: '2.8' } });
       await RTL.waitFor(() => {
-        assert.ok(owner.getByTestId('sculpture-placement-status').textContent.includes('Wrapped Gift'));
+        assert.equal(owner.queryByTestId('sculpture-placement-blocked'), null);
+        assert.equal(owner.getByTestId('sculpture-save-transform-btn').disabled, false);
       });
 
-      // Oversize to 12x -> blocked cleanly & Fit Max Safe restores valid scale
+      // Oversize to 12x -> blocked cleanly with Auto Resolve buttons & Fit Max Safe restores valid scale
       RTL.fireEvent.change(owner.getByTestId('sculpture-scale-input'), { target: { value: '12' } });
       await RTL.waitFor(() => {
         assert.ok(owner.getByTestId('sculpture-placement-blocked'));
+        assert.ok(owner.getByTestId('sculpture-auto-resolve-btn'));
+        assert.ok(owner.getByTestId('sculpture-auto-resolve-save-btn'));
       });
       assert.equal(owner.getByTestId('sculpture-save-transform-btn').disabled, true);
       RTL.fireEvent.click(owner.getByTestId('sculpture-fit-max-scale-btn'));
@@ -3713,7 +3719,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       await RTL.waitFor(() => {
         assert.ok(view.getByTestId('sculpture-sticky-stage'));
         assert.ok(view.getByTestId('sculpture-scroll-body'));
-        assert.ok(view.getByTestId('sculpture-gizmo-hud'));
+        assert.ok(view.getByTestId('sculpture-gizmo-info-tip'));
       });
 
       // Sticky stage wraps the 3D viewer, separate from the scrollable modifier body below it
@@ -3722,7 +3728,12 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       assert.ok(sticky.contains(view.getByTestId('sculpture-viewer-3d')));
       assert.ok(scrollBody.contains(view.getByTestId('sculpture-transform-studio')));
       assert.equal(view.getByTestId('sculpture-viewer-3d').getAttribute('data-edit-gizmo'), 'on');
-      assert.ok(view.getByTestId('sculpture-gizmo-hud').textContent.includes('Corners: Scale'));
+      // Instructions live in the top-left (i) InfoTip, not a static bottom-right bar
+      assert.equal(view.queryByTestId('sculpture-gizmo-hud'), null);
+      const gizmoInfoBtn = view.getByTestId('sculpture-gizmo-info-tip').querySelector('button.info-tip-btn');
+      assert.ok(gizmoInfoBtn);
+      RTL.fireEvent.click(gizmoInfoBtn);
+      assert.ok(view.getByTestId('sculpture-gizmo-instructions').textContent.includes('Corner Balls'));
 
       // Toggle 3D bars & points off and back on
       RTL.fireEvent.click(view.getByTestId('sculpture-gizmo-toggle'));
@@ -8637,6 +8648,9 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
 
       const mapWrap = view.getByTestId('mini-land-map-wrap');
       assert.equal(mapWrap.getAttribute('data-boundary-source'), 'volume');
+      const mapInfoBtn = view.getByTestId('overview-map-info-corner').querySelector('button.info-tip-btn');
+      assert.ok(mapInfoBtn);
+      RTL.fireEvent.click(mapInfoBtn);
       const swText = view.getByTestId('mini-land-map-sw').textContent || '';
       assert.ok(swText.includes(boundary.sw[0].toFixed(5)));
       assert.equal(swText.includes('39.73343'), false);
