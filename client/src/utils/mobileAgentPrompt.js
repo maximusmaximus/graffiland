@@ -12,7 +12,7 @@ function normalizeOrigin(raw, fallback) {
 /**
  * Builds a complete, human-parity AI Agent prompt tailored to the user's current
  * mobile location and whether they are standing inside an existing Land
- * or on an unclaimed spot ready to claim a new land.
+ * or on an open spot ready to create a new Land.
  */
 export function buildMobileLocationAgentPrompt({
   location = null,
@@ -61,7 +61,7 @@ export function buildMobileLocationAgentPrompt({
     '',
     isOnExistingLand
       ? `You are acting at my current location INSIDE existing 3D Land "${landName}" (${landId}).`
-      : 'You are acting at my current real-world location on SPRAY.LAND (unclaimed / open space).',
+      : 'You are acting at my current real-world location on SPRAY.LAND (open space — no Land here yet).',
     hasCoords
       ? `GPS Coordinates: ${lat}, ${lng}${alt ? ` (Altitude ${alt})` : ''}${landId ? ` · Parcel ${landId}` : ''}`
       : 'GPS Coordinates: Waiting for live GPS lock (ask me for coordinates or call scout_lands).',
@@ -94,8 +94,8 @@ export function buildMobileLocationAgentPrompt({
     lines.push(
       '1. **Claim a New 3D Land Here**:',
       hasCoords
-        ? `   - Call MCP \`scout_lands\` around \`{ "lat": ${lat}, "lng": ${lng} }\` to verify this spot is unclaimed, then call \`claim_land\` (0 platform fee; agent wallet pays its own chain gas) with a customName, description, and 3D volume.`
-        : '   - Call MCP `scout_lands` to find an unclaimed parcel at my spot, then call `claim_land` (0 platform fee) with customName, description, and 3D volume.',
+        ? `   - Call MCP \`scout_lands\` around \`{ "lat": ${lat}, "lng": ${lng} }\` to verify this spot is open space, then call \`claim_land\` (0 platform fee; agent wallet pays its own chain gas) with a customName, description, and 3D volume.`
+        : '   - Call MCP `scout_lands` to find an open spot at my location, then call `claim_land` (0 platform fee) with customName, description, and 3D volume.',
       '   - Search 13,000+ ready-made CC0 & open 3D GLB models & emojis using `search_3d_catalog` (`kenney`, `quaternius`, `nasa`, `khronos`, `pixels`, `xeroemoji`) and deploy a showcase with `load_3d_model_on_land` or `batch_build_land` (prefabs + 3D models + Art Quest in 1 call).',
       '2. **Stage Art Directly for My Phone / Engage Like a Human**:',
       '   - Stage a 3D voxel sculpture right at my current spot so I can inspect and mint it in AR with $0 gas, or scout & engage with nearby lands, quests, and artworks.'

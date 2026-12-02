@@ -893,7 +893,7 @@ export default function InfoTermsModal({
               >
                 <div className="info-simple-title">
                   <XeroIcon emoji="⏳" size={15} />
-                  <strong>Permanent Land vs. Pre-Claimed Timers &amp; Archive</strong>
+                  <strong>Permanent Land vs. Starter Land Timers &amp; Archive</strong>
                   <InfoTip title="Art-Minted Permanent Land vs. 72h / 28-Day Timers">
                     Manual IRL Mobile AR art mints land permanently with no expiry timer — it will
                     never expire or get recycled. Timers apply only to land made first without

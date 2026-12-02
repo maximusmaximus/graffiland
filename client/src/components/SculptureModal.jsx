@@ -3058,6 +3058,7 @@ export default function SculptureModal({
         <SculptureOverviewPanel
           sculpture={sculpture}
           scLandDisplayName={scLandDisplayName}
+          isOwnLand={!isPendingPreview && canModerateLand}
           hasCoords={hasCoords}
           landMapHostRef={landMapHostRef}
           miniMapBoundary={miniMapBoundary}

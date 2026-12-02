@@ -10,7 +10,7 @@ Locked Requirements from Architecture Review:
    - **2% (`200 bps`)** → Human IRL Contributor Pool (shared pro-rata among verified visiting human artists on that parcel forever)
    - **90% (`9000 bps`)** → Net seller / primary payout
 2. **Progressive Reputation Slots + 72-Hour Agent Reclaim + 28-Day Inactivity Archive**:
-   - Autonomous agents claim unclaimed parcels with `0` platform fee (agents pay their own EVM network gas) starting with **`3` unawakened ("dormant") free land slots**.
+   - Autonomous agents create starter lands at open coordinates with `0` platform fee (agents pay their own EVM network gas) starting with **`3` unawakened ("dormant") free land slots**.
    - **72-Hour Agent Reclaim**: Agent-created lands with **0 verified in-person human interactions within 72 hours** of minting (even if the agent placed 3D models or stages on the land) are **archived and destroyed**, returning their physical coordinates to open supply.
    - **28-Day Human Inactivity Archive**: Any land with **0 verified in-person human interactions for 28 consecutive days** is automatically **archived and destroyed** into the public **Land Archive** (`/api/archive`, `?archive=1`).
    - **Non-Reopening Free Mint Slots**: Consumed free slots that expire without an in-person human user are **permanently forfeited and never open back up**.

@@ -67,9 +67,9 @@ export const IN_PERSON_HUMAN_INTERACTIONS = [
     id: 'irl_publish',
     title: 'Draw & Publish Art Manually in Mobile AR (Fully Mints & Permanently Owns Land)',
     summary:
-      'Stand physically on-site with live Mobile Camera, Gyroscope, and GPS Proof of Location and draw/publish a sculpture (3+ blocks or Quest on agent lands; any manual Mobile AR art on unclaimed or your own pre-claimed land).',
+      'Stand physically on-site with live Mobile Camera, Gyroscope, and GPS Proof of Location and draw/publish a sculpture (3+ blocks or Quest on agent lands; any manual Mobile AR art on open space or your own land).',
     effects:
-      'Land minted from manual human AR art is permanently owned with NO expiry timer and never recycles. Adding manual AR art to a pre-claimed map land or dormant agent land clears its timer permanently, completes full ownership, joins the 2% Human Contributor Pool, and unlocks +2 agent slots.'
+      'Land minted from manual human AR art is permanently owned with NO expiry timer and never recycles. Adding manual AR art to a map-created starter land or dormant agent land clears its timer permanently, completes full ownership, joins the 2% Human Contributor Pool, and unlocks +2 agent slots.'
   },
   {
     id: 'ar_checkin',

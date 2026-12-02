@@ -477,8 +477,8 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
     assert.equal(trustAfter.hasPasskey, true);
 
     // Dual-key IP Sybil test: new2 hits new-account burst limit of 1 on land_create
-    // Anchor inside the start of a 10-minute window so t0 and t0 + 90_000 stay in the same bucket
-    const t0 = Math.floor(Date.now() / 600_000) * 600_000 + 1_000;
+    // Anchor t0 near the start of a 10-minute fixed window so t0 + 90s never crosses a bucket boundary.
+    const t0 = Math.floor(Date.now() / 600_000) * 600_000 + 10_000;
     const sharedIpReq = { headers: { 'cf-connecting-ip': '198.51.100.42' } };
     await enforceAbuseGuard(db, {
       scope: 'land_create',

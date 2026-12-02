@@ -14,6 +14,7 @@ import XeroIcon from '../XeroIcon.jsx';
 export default function SculptureOverviewPanel({
   sculpture,
   scLandDisplayName = 'Land',
+  isOwnLand = false,
   hasCoords = false,
   landMapHostRef,
   miniMapBoundary,
@@ -62,8 +63,10 @@ export default function SculptureOverviewPanel({
             href={buildShareToXUrl({
               title: sculpture.title,
               landName: scLandDisplayName,
+              parcelName: sculpture.parcelName || '',
               parcelId: sculpture.parcelId,
-              sculptureId: sculpture.id
+              sculptureId: sculpture.id,
+              isOwnLand
             })}
             target="_blank"
             rel="noreferrer"
