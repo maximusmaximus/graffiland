@@ -99,18 +99,39 @@ export function useActionCooldown(scope = 'global') {
   const [state, setState] = useState(() => getActionCooldown(scope));
 
   useEffect(() => {
-    const sync = () => setState(getActionCooldown(scope));
-    sync();
-    const unsub = subscribeActionCooldowns(sync);
-    const interval = setInterval(() => {
+    let interval = null;
+    const stopTimer = () => {
+      if (interval !== null) {
+        clearInterval(interval);
+        interval = null;
+      }
+    };
+    const ensureTimer = (active) => {
+      if (active && interval === null) {
+        interval = setInterval(() => {
+          const next = getActionCooldown(scope);
+          setState((prev) =>
+            prev.remainingSec === next.remainingSec && prev.active === next.active ? prev : next
+          );
+          if (!next.active) stopTimer();
+        }, 500);
+        if (typeof interval?.unref === 'function') interval.unref();
+      } else if (!active) {
+        stopTimer();
+      }
+    };
+    const sync = () => {
       const next = getActionCooldown(scope);
       setState((prev) =>
         prev.remainingSec === next.remainingSec && prev.active === next.active ? prev : next
       );
-    }, 500);
+      ensureTimer(next.active);
+    };
+    sync();
+    const unsub = subscribeActionCooldowns(sync);
     return () => {
       unsub();
-      clearInterval(interval);
+      stopTimer();
     };
   }, [scope]);
 
