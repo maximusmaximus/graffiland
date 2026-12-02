@@ -96,3 +96,124 @@ export interface OperationalHealthReport {
     createdAt: string;
   }>;
 }
+
+export type FrameworkUserRole = 'landholder' | 'dao_member' | 'other_human' | 'ai_agent';
+export type PublicEditMode = 'proposal_required' | 'open_direct' | 'restricted';
+export type TriggerType = 'press_tap' | 'move_drag' | 'proximity_enter' | 'chat_command';
+export type LinkType = 'land' | 'sculpture' | 'web' | 'media' | 'old_medium' | 'app' | 'transport';
+export type LinkDirection = 'pull' | 'send' | 'bidirectional';
+export type LinkFullResPolicy = 'creator_url' | 'linked_app' | 'on_land_unlock';
+export type ProposalQueueType =
+  | 'edit'
+  | 'trigger'
+  | 'link'
+  | 'transport'
+  | 'dao_config'
+  | 'dao_treasury'
+  | 'activity';
+export type DaoPreset = '3-of-5' | '5-of-9' | '6-of-11';
+
+export interface LandTriggerRecord {
+  id: string;
+  parcelId: string;
+  sculptureId: string;
+  targetType: 'land' | 'sculpture';
+  triggerType: TriggerType;
+  name: string;
+  description: string;
+  isHidden: boolean;
+  unlockMode: 'none' | 'chat_command' | 'key' | 'physical_key';
+  unlockHint: string;
+  chatCommand: string;
+  proximityRadiusM: number;
+  actionType: string;
+  actionPayload: Record<string, any>;
+  physicsMeta: Record<string, any>;
+  cooldownSec: number;
+  enabled: boolean;
+  fireCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EntityLinkRecord {
+  id: string;
+  parcelId: string;
+  sculptureId: string;
+  entityType: 'land' | 'sculpture';
+  linkType: LinkType;
+  direction: LinkDirection;
+  title: string;
+  description: string;
+  targetUrl: string;
+  targetParcelId: string;
+  targetSculptureId: string;
+  surfaceAttachment: Record<string, any>;
+  isHidden: boolean;
+  unlockTriggerId: string;
+  media: {
+    mimeType: string;
+    byteLength: number;
+    previewUrl: string;
+    previewR2Key: string;
+    previewWidth: number;
+    previewHeight: number;
+    previewStatus: 'none' | 'ready' | 'pending' | 'rejected';
+    fullResPolicy: LinkFullResPolicy;
+    fullResUrl: string;
+  };
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GovernanceProposalRecord {
+  id: string;
+  parcelId: string;
+  sculptureId: string;
+  queueType: ProposalQueueType;
+  action: string;
+  title: string;
+  summary: string;
+  payload: Record<string, any>;
+  payloadHash: string;
+  proposerSub: string;
+  proposerRole: FrameworkUserRole;
+  governanceMode: 'landholder' | 'dao';
+  requiredApprovals: number;
+  acceptCount: number;
+  rejectCount: number;
+  requiresPresence: boolean;
+  requiresPol: boolean;
+  status: 'pending' | 'accepted' | 'rejected' | 'expired';
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string;
+  expiresAt: string;
+}
+
+export interface LandDaoConfigRecord {
+  parcelId: string;
+  status: string;
+  preset: DaoPreset;
+  quorumThreshold: number;
+  memberCap: number;
+  originalLandholderSub: string;
+  originalLandholderDelegated: boolean;
+  requirePresenceChat: boolean;
+  requirePresenceProposals: boolean;
+  requirePresenceMajorDecisions: boolean;
+  requirePolMajorDecisions: boolean;
+  treasuryContractAddress: string;
+  treasuryChainId: number;
+  treasurySpendNonce: number;
+  members: Array<{
+    id: string;
+    userSub: string;
+    walletAddress: string;
+    displayName: string;
+    seatIndex: number;
+    source: string;
+    joinedAt: string;
+  }>;
+}
