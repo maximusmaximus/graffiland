@@ -8,9 +8,11 @@ import {
   evaluateCalibrationReadiness,
   isCameraSceneTooDark,
   isSessionOrbRelockMatch,
+  resolveRelativeOrbBucket,
   stepCalibrationHealthMonitor,
   stepCalibrationProgressMonitor
 } from '../utils/arCalibrationManager.js';
+import { extractPoseFromSensors } from '../utils/overlayCalibrationCollector.js';
 import {
   acquireRearCameraStream,
   flushVideoElement,
@@ -60,6 +62,7 @@ export function useProofOfLocation({
   mappingPausedRef = null,
   cameraSuspendedRef = null,
   backgroundCalibrationActiveRef = null,
+  overlayCalibrationActiveRef = null,
   walkingApproachRef = null,
   calibrationPausedRef = null,
   sensorsDeferred = false
@@ -90,6 +93,7 @@ export function useProofOfLocation({
   const mappingPausedBridgeRef = useRef(mappingPausedRef);
   const cameraSuspendedBridgeRef = useRef(cameraSuspendedRef);
   const backgroundCalBridgeRef = useRef(backgroundCalibrationActiveRef);
+  const overlayCalBridgeRef = useRef(overlayCalibrationActiveRef);
   const walkingApproachBridgeRef = useRef(walkingApproachRef);
   const calibrationPausedBridgeRef = useRef(calibrationPausedRef);
 
@@ -128,6 +132,7 @@ export function useProofOfLocation({
     mappingPausedBridgeRef.current = mappingPausedRef;
     cameraSuspendedBridgeRef.current = cameraSuspendedRef;
     backgroundCalBridgeRef.current = backgroundCalibrationActiveRef;
+    overlayCalBridgeRef.current = overlayCalibrationActiveRef;
     walkingApproachBridgeRef.current = walkingApproachRef;
     calibrationPausedBridgeRef.current = calibrationPausedRef;
   }, [
@@ -137,6 +142,7 @@ export function useProofOfLocation({
     mappingPausedRef,
     cameraSuspendedRef,
     backgroundCalibrationActiveRef,
+    overlayCalibrationActiveRef,
     walkingApproachRef,
     calibrationPausedRef
   ]);
@@ -1355,6 +1361,124 @@ export function useProofOfLocation({
       }
     }, 450);
 
+    let lastOverlayFrameSampleAt = 0;
+    let lastOverlayOrbAt = 0;
+    let overlayOrbBusy = false;
+    const overlayCalId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (sensorsDeferredRef.current) return;
+      if (!overlayCalBridgeRef.current?.current) return;
+
+      const nowMs = Date.now();
+      const videoEl = videoRef.current;
+      const videoLive = Boolean(
+        videoEl &&
+          videoEl.readyState >= 2 &&
+          videoEl.videoWidth > 0 &&
+          !videoEl.paused
+      );
+
+      // 1) Collect lightweight 48x36 camera frame & optical-flow samples while screen-covering
+      // views (Map, Land View, Drafts, Login, Info, etc.) keep the live video active behind them.
+      if (videoLive && nowMs - lastOverlayFrameSampleAt >= 650) {
+        lastOverlayFrameSampleAt = nowMs;
+        const snap = polRef.current.sampleCameraFrame(videoEl);
+        if (snap) {
+          if (!cameraReadyRef.current) {
+            cameraReadyRef.current = true;
+            setCameraReady(true);
+            setCameraRecovering(false);
+            setCameraPermission('granted');
+          }
+          setPolStats({
+            frames: snap.cameraFrames,
+            gyro: snap.gyroSamples,
+            flow: Math.round(snap.opticalFlowCorrelation * 100)
+          });
+        }
+      }
+
+      // 2) Record live sensor-fusion / gyro orientation poses so coverage builds silently
+      // while the user navigates menus/modals leading up to placing items anywhere.
+      const screenAngle =
+        typeof window !== 'undefined' ? window.screen?.orientation?.angle || 0 : 0;
+      const pose = extractPoseFromSensors({
+        orientationFusion: orientationFusionRef.current,
+        rawOrientation: rawOrientationRef.current,
+        yawOffsetDeg: yawOffsetRef.current,
+        screenAngle
+      });
+      if (pose) {
+        const hasCameraSignal = Boolean(
+          videoLive ||
+            webxrActiveRef.current ||
+            (cameraReadyRef.current && polRef.current.cameraFrames >= 2)
+        );
+        const cov = polRef.current.recordViewPose({
+          yawDeg: pose.yawDeg,
+          pitchDeg: pose.pitchDeg,
+          hasCamera: hasCameraSignal,
+          hasMotion: true,
+          poseSource: webxrActiveRef.current ? 'webxr' : pose.poseSource
+        });
+        const prev = lastScanUiRef.current;
+        if (
+          cov.coveragePct !== prev.coveragePct ||
+          cov.scannedCount !== prev.scannedCount ||
+          cov.optimal !== prev.optimal
+        ) {
+          lastScanUiRef.current = {
+            coveragePct: cov.coveragePct,
+            scannedCount: cov.scannedCount,
+            optimal: cov.optimal,
+            cursorX: cov.cursorX,
+            cursorY: cov.cursorY,
+            hint: cov.hint
+          };
+          setSceneScan(cov);
+        }
+
+        // 3) Silently harvest up to 3 ORB landmark keyframes when live video is available
+        if (
+          videoLive &&
+          !webxrActiveRef.current &&
+          !overlayOrbBusy &&
+          orbKeyframesRef.current.size < 3 &&
+          nowMs - lastOverlayOrbAt >= 1250
+        ) {
+          const bucket = resolveRelativeOrbBucket(cov.relYaw);
+          if (!orbKeyframesRef.current.has(bucket)) {
+            lastOverlayOrbAt = nowMs;
+            overlayOrbBusy = true;
+            orbTrackerRef.current
+              ?.extractKeyframeFeatures(videoEl, {
+                yawDeg: pose.yawDeg,
+                pitchDeg: pose.pitchDeg
+              })
+              .then((kf) => {
+                if (kf?.features?.length >= 4 && !orbKeyframesRef.current.has(bucket)) {
+                  orbKeyframesRef.current.set(bucket, kf);
+                  let totalPts = 0;
+                  for (const item of orbKeyframesRef.current.values()) {
+                    totalPts += item.features.length;
+                  }
+                  setOrbStatus((prevSt) => ({
+                    ...prevSt,
+                    keyframes: orbKeyframesRef.current.size,
+                    features: totalPts,
+                    lightingSlot: kf.lightingTag || prevSt.lightingSlot || 'daylight'
+                  }));
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                overlayOrbBusy = false;
+              });
+          }
+        }
+      }
+    }, 450);
+
     const watchdogId = setInterval(() => {
       if (!hasEverStartedCameraRef.current && !cameraStreamRef.current) return;
       ensureCameraLiveRef.current?.({ reason: 'watchdog' });
@@ -1508,6 +1632,7 @@ export function useProofOfLocation({
       unmountedRef.current = true;
       cameraOpIdRef.current += 1;
       clearInterval(samplerId);
+      clearInterval(overlayCalId);
       clearInterval(watchdogId);
       clearFullscreenSettleTimers();
       clearRetryTimer();

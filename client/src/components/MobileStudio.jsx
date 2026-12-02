@@ -58,6 +58,12 @@ import {
   shouldAutoFadeOtherArt,
   shouldIsolatePublishArtView
 } from '../utils/arLandGuidance.js';
+import { shouldCollectOverlayCalibration } from '../utils/overlayCalibrationCollector.js';
+import {
+  computeCompassReturnGuidance,
+  evaluateInitialLandDeparture,
+  resolveNextModelFormMetadata
+} from '../utils/placementLandDrift.js';
 import {
   shouldShowWebXrPreCalibrationPrompt,
   useArSettings
@@ -97,6 +103,7 @@ import DrawVolumeMeter from './studio/DrawVolumeMeter.jsx';
 import MobileCatalogSearchModal from './studio/MobileCatalogSearchModal.jsx';
 import MobileMapSheet from './studio/MobileMapSheet.jsx';
 import MobileParcelVisitView from './studio/MobileParcelVisitView.jsx';
+import OutsideLandConfirmBanner from './studio/OutsideLandConfirmBanner.jsx';
 import PublishSculptureModal from './studio/PublishSculptureModal.jsx';
 import SceneCoverageWidget from './studio/SceneCoverageWidget.jsx';
 import SprayBrushIntroModal from './studio/SprayBrushIntroModal.jsx';
@@ -248,6 +255,11 @@ export default function MobileStudio({
   const isArViewOnlyRef = useRef(false);
   const mappingPausedRef = useRef(false);
   const backgroundCalibrationActiveRef = useRef(false);
+  const overlayCalibrationActiveRef = useRef(false);
+  const returnGuidanceLandIdRef = useRef('');
+  const [initialPlacementLand, setInitialPlacementLand] = useState(null);
+  const [outsideLandApprovedParcelId, setOutsideLandApprovedParcelId] = useState('');
+  const [outsideLandPromptChoice, setOutsideLandPromptChoice] = useState('pending'); // 'pending' | 'yes' | 'no'
   const walkingApproachRef = useRef({
     isWalking: false,
     walkingSpeedMps: 0,
@@ -344,6 +356,7 @@ export default function MobileStudio({
     mappingPausedRef,
     cameraSuspendedRef,
     backgroundCalibrationActiveRef,
+    overlayCalibrationActiveRef,
     walkingApproachRef,
     calibrationPausedRef,
     sensorsDeferred: Boolean(isWelcomeOpen || pendingSkipToMap)
@@ -531,6 +544,52 @@ export default function MobileStudio({
     onClearCatalogItem: clearPlacedCatalogItem
   });
 
+  // Allow moving a staged 3D model directly into the user's current spot whenever they walk
+  // or change location (auto-avoiding existing sculptures so placement is always smooth).
+  const handleRecenterCatalogHere = useCallback(() => {
+    const cur = placedCatalogItemRef.current;
+    if (!cur) return;
+    let nextPos = { x: 0, y: 0, z: 0 };
+    if (cameraRef.current) {
+      const cam = cameraRef.current;
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion).normalize();
+      const reach = Number(brush.reachRef?.current || 1.8);
+      const pt = cam.position.clone().addScaledVector(forward, reach);
+      nextPos = {
+        x: Number(pt.x.toFixed(3)),
+        y: Number((pt.y - 0.25).toFixed(3)),
+        z: Number(pt.z.toFixed(3))
+      };
+    }
+    const existingColliders = collectPlacedItemColliders(nearbyGroupRef.current, {
+      excludeSculptureId: editingSculptureIdRef.current || ''
+    });
+    const nonColliding = findNonCollidingPlacementPosition({
+      initialPos: nextPos,
+      baseSize: cur.baseSize || { width: 1, height: 1, depth: 1 },
+      scale: cur.scale || 1,
+      colliders: existingColliders,
+      cameraPosition: cameraRef.current?.position || null
+    });
+    const updated = {
+      ...cur,
+      pos: nonColliding.pos
+    };
+    placedCatalogItemRef.current = updated;
+    placedCatalogPivotRef.current = { ...nonColliding.pos };
+    setPlacedCatalogItem(updated);
+    syncPlacedCatalogMesh(updated);
+    brush.resetArtTransformState?.();
+    if (brush.modeRef?.current === 'transform') {
+      brush.enterTransformMode?.({
+        pivotOverride: nonColliding.pos,
+        hintOverride: `Moved "${cur.title}" to your current spot — adjust or tap Done!`
+      });
+    } else {
+      showTemporaryHint(`Moved "${cur.title}" to your current spot!`);
+    }
+  }, [brush, showTemporaryHint, syncPlacedCatalogMesh]);
+
   const handlePlaceMobileCatalogItem = useCallback(
     async (item) => {
       if (!item) return;
@@ -577,7 +636,9 @@ export default function MobileStudio({
           };
         }
 
-        // Replace any previously staged catalog mesh cleanly (one at a time)
+        // Capture prior model before replacing so switching models always clears stale
+        // description and refreshes Title with the newly selected model's title.
+        const prevPlaced = placedCatalogItemRef.current;
         clearPlacedCatalogItem();
 
         const currentLandName = activeInsideLandRef.current
@@ -733,8 +794,32 @@ export default function MobileStudio({
         syncPlacedCatalogMesh(nextPlaced);
         brush.markDrawActivity?.({ forceState: true });
 
-        if (!title.trim() && item.title) {
-          setTitle(String(item.title).slice(0, 48));
+        // Record the initial Land where the model was placed so we can notify the user
+        // if they move away (or the land floats away) and offer placing outside vs. guiding back.
+        if (activeInsideLandRef.current?.parcelId) {
+          setInitialPlacementLand(activeInsideLandRef.current);
+          setOutsideLandApprovedParcelId('');
+          setOutsideLandPromptChoice('pending');
+        } else {
+          setInitialPlacementLand(null);
+          setOutsideLandApprovedParcelId('');
+          setOutsideLandPromptChoice('pending');
+        }
+
+        const nextFormMeta = resolveNextModelFormMetadata({
+          prevModel: prevPlaced,
+          nextModel: nextPlaced,
+          currentTitle: title,
+          currentDescription: description
+        });
+        if (nextFormMeta.changed) {
+          setTitle(nextFormMeta.title);
+          setDescription(nextFormMeta.description);
+          setPublishPreviewUrl('');
+          setPublishError('');
+          setPublishFitIssue(null);
+        } else if (!title.trim() && nextFormMeta.title) {
+          setTitle(nextFormMeta.title);
         }
 
         setCatalogSearchOpen(false);
@@ -754,6 +839,7 @@ export default function MobileStudio({
     [
       brush,
       clearPlacedCatalogItem,
+      description,
       pol,
       showTemporaryHint,
       syncPlacedCatalogMesh,
@@ -1519,6 +1605,114 @@ export default function MobileStudio({
   }, [ar.immediateCameraLands, ar.primaryCameraLand, preferredDrawLandId]);
   activeInsideLandRef.current = activeInsideLand;
 
+  const hasActiveStagedArt = Boolean(placedCatalogItem || brush.voxels.length > 0);
+
+  // Track the initial Land where the user began drawing or placed a 3D model, and reset when empty.
+  useEffect(() => {
+    if (!hasActiveStagedArt) {
+      if (initialPlacementLand) setInitialPlacementLand(null);
+      if (outsideLandApprovedParcelId) setOutsideLandApprovedParcelId('');
+      if (outsideLandPromptChoice !== 'pending') setOutsideLandPromptChoice('pending');
+      return;
+    }
+    if (!initialPlacementLand && !outsideLandApprovedParcelId && activeInsideLand?.parcelId) {
+      setInitialPlacementLand(activeInsideLand);
+      setOutsideLandPromptChoice('pending');
+    }
+  }, [
+    activeInsideLand,
+    hasActiveStagedArt,
+    initialPlacementLand,
+    outsideLandApprovedParcelId,
+    outsideLandPromptChoice
+  ]);
+
+  const initialLandDeparture = useMemo(
+    () =>
+      evaluateInitialLandDeparture({
+        initialLand: initialPlacementLand,
+        currentInsideLand: activeInsideLand,
+        location: pol.location,
+        hasActiveArt: hasActiveStagedArt,
+        outsideLandApprovedParcelId
+      }),
+    [
+      activeInsideLand,
+      hasActiveStagedArt,
+      initialPlacementLand,
+      outsideLandApprovedParcelId,
+      pol.location
+    ]
+  );
+
+  // Automatically clear dashed return guidance once the user walks back inside their initial Land
+  useEffect(() => {
+    if (initialLandDeparture.returnedToInitialLand && outsideLandPromptChoice === 'no') {
+      setOutsideLandPromptChoice('pending');
+      showTemporaryHint(`✨ Back inside "${initialLandDeparture.landName}" — ready to place!`);
+    }
+  }, [
+    initialLandDeparture.landName,
+    initialLandDeparture.returnedToInitialLand,
+    outsideLandPromptChoice,
+    showTemporaryHint
+  ]);
+
+  const returnToLandTarget = useMemo(
+    () =>
+      initialLandDeparture.departed && outsideLandPromptChoice === 'no'
+        ? initialLandDeparture.initialLand
+        : null,
+    [initialLandDeparture.departed, initialLandDeparture.initialLand, outsideLandPromptChoice]
+  );
+  returnGuidanceLandIdRef.current = returnToLandTarget?.parcelId || '';
+
+  const effectiveReturnGuidance = useMemo(() => {
+    if (!returnToLandTarget) return null;
+    if (ar.arLandGuidance && ar.arLandGuidance.parcelId === returnToLandTarget.parcelId) {
+      return ar.arLandGuidance;
+    }
+    const trueHeadingDeg = pol.orientationFusionRef?.current?.initialized
+      ? pol.orientationFusionRef.current.getTrueHeadingDeg()
+      : pol.rawOrientationRef?.current?.alpha != null
+      ? (360 - Number(pol.rawOrientationRef.current.alpha)) % 360
+      : null;
+    return computeCompassReturnGuidance({
+      targetLand: returnToLandTarget,
+      location: pol.location,
+      trueHeadingDeg
+    });
+  }, [ar.arLandGuidance, pol.location, pol.orientationFusionRef, pol.rawOrientationRef, returnToLandTarget]);
+
+  const handleConfirmPlaceOutsideLand = useCallback(() => {
+    const departedId = String(initialPlacementLand?.parcelId || '').trim();
+    const departedName = initialLandDeparture.landName || 'previous land';
+    if (departedId) {
+      setOutsideLandApprovedParcelId(departedId);
+    }
+    setOutsideLandPromptChoice('yes');
+    setPreferredDrawLandId('');
+    returnGuidanceLandIdRef.current = '';
+    if (placedCatalogItemRef.current) {
+      handleRecenterCatalogHere();
+    }
+    showTemporaryHint(
+      `Placing outside "${departedName}" — publishing here creates your own new Land!`,
+      5000
+    );
+  }, [
+    handleRecenterCatalogHere,
+    initialLandDeparture.landName,
+    initialPlacementLand?.parcelId,
+    showTemporaryHint
+  ]);
+
+  const handleGuideBackToInitialLand = useCallback(() => {
+    const departedName = initialLandDeparture.landName || 'your land';
+    setOutsideLandPromptChoice('no');
+    showTemporaryHint(`Follow the dashed arrows back to "${departedName}".`, 5000);
+  }, [initialLandDeparture.landName, showTemporaryHint]);
+
   const activeInsideLandSculptures = useMemo(() => {
     if (!activeInsideLand?.parcelId) return [];
     const pid = activeInsideLand.parcelId;
@@ -1707,6 +1901,14 @@ export default function MobileStudio({
         brush.notifyToolUnavailable('publish', 'Draw at least 1 block or place a 3D item first.');
         return;
       }
+      if (initialLandDeparture.departed) {
+        setOutsideLandPromptChoice('pending');
+        showTemporaryHint(
+          `Moved outside "${initialLandDeparture.landName}" — confirm placing outside or follow dashed arrows back.`,
+          5500
+        );
+        return;
+      }
       if (activeInsideLand?.isFrozen) {
         brush.notifyToolUnavailable(
           'publish',
@@ -1767,7 +1969,16 @@ export default function MobileStudio({
         brush.setMode('publish');
       }
     },
-    [activeInsideLand, brush, captureSculptureSnapshot, pol, user]
+    [
+      activeInsideLand,
+      brush,
+      captureSculptureSnapshot,
+      initialLandDeparture.departed,
+      initialLandDeparture.landName,
+      pol,
+      showTemporaryHint,
+      user
+    ]
   );
   openPublishSheetRef.current = openPublishSheet;
 
@@ -1857,6 +2068,10 @@ export default function MobileStudio({
       });
       brush.setVoxels([]);
       clearPlacedCatalogItem();
+      setInitialPlacementLand(null);
+      setOutsideLandApprovedParcelId('');
+      setOutsideLandPromptChoice('pending');
+      returnGuidanceLandIdRef.current = '';
       pol.resetSpatialDrawOrigin();
       setTitle('');
       setDescription('');
@@ -2050,6 +2265,21 @@ export default function MobileStudio({
   backgroundCalibrationActiveRef.current = Boolean(
     !hasFullscreenOverlay && !catalogSearchOpen && !drafts.agentOpen && brush.mode !== 'publish'
   );
+  // Keep lightweight sensor/camera calibration data collection running even while screen-covering
+  // views (Map, 3D Model Search, Land View, Drafts, Login, Info, Pair, etc.) lead up to placing items.
+  overlayCalibrationActiveRef.current = shouldCollectOverlayCalibration({
+    hasFullscreenOverlay,
+    catalogSearchOpen,
+    draftsAgentOpen: drafts.agentOpen,
+    isWelcomeOpen,
+    mode: brush.mode,
+    sensorsDeferred: Boolean(isWelcomeOpen || pendingSkipToMap),
+    documentHidden: typeof document !== 'undefined' && document.visibilityState === 'hidden',
+    calibrationReady: pol.calibrationReady,
+    sceneOptimal: Boolean(pol.sceneScan?.optimal),
+    orbKeyframeCount: Number(pol.orbStatus?.keyframes || 0),
+    cameraFrames: Number(pol.polStats?.frames || 0)
+  });
 
   const mobileToolAccess = useMemo(
     () =>
@@ -3201,6 +3431,8 @@ export default function MobileStudio({
         mappingCompletedNoticeShownRef={pol.mappingCompletedNoticeShownRef}
         mappingPausedRef={mappingPausedRef}
         backgroundCalibrationActiveRef={backgroundCalibrationActiveRef}
+        overlayCalibrationActiveRef={overlayCalibrationActiveRef}
+        returnGuidanceLandIdRef={returnGuidanceLandIdRef}
         walkingApproachRef={walkingApproachRef}
         floatingLabelRegistryRef={floatingLabelRegistryRef}
         allowDockedInsideLabelRef={allowDockedInsideLabelRef}
@@ -3525,9 +3757,13 @@ export default function MobileStudio({
             placedCatalogItem={placedCatalogItem}
             transformCollision={brush.transformCollision}
             onAutoFitPlacement={() => handleAutoFitAndMoveForPublish({ submitAfter: false })}
+            onRecenterCatalogHere={handleRecenterCatalogHere}
             onRemoveCatalogItem={() => {
               clearPlacedCatalogItem();
               if (brush.voxels.length === 0) {
+                setTitle('');
+                setDescription('');
+                setPublishPreviewUrl('');
                 brush.resetArtTransformState();
                 brush.setMode('draw');
               }
@@ -3690,6 +3926,33 @@ export default function MobileStudio({
             setReachMeters={brush.setReachMeters}
           />
         )}
+
+        {!hasFullscreenOverlay &&
+          !isInteractingWithLand &&
+          initialLandDeparture.departed &&
+          outsideLandPromptChoice === 'pending' && (
+            <OutsideLandConfirmBanner
+              landName={initialLandDeparture.landName}
+              distanceMeters={initialLandDeparture.distanceMeters}
+              isCatalogModel={Boolean(placedCatalogItem)}
+              unitSystem={unitSystem}
+              onConfirmOutside={handleConfirmPlaceOutsideLand}
+              onGuideBackToLand={handleGuideBackToInitialLand}
+            />
+          )}
+
+        {!hasFullscreenOverlay &&
+          !isInteractingWithLand &&
+          returnToLandTarget &&
+          effectiveReturnGuidance && (
+            <ARLandGuidanceOverlay
+              land={returnToLandTarget}
+              guidance={effectiveReturnGuidance}
+              hasBottomInspector={false}
+              variant="return-dashed"
+              onPlaceOutsideInstead={handleConfirmPlaceOutsideLand}
+            />
+          )}
 
         {isInteractingWithLand && (
           <ARLandGuidanceOverlay
@@ -3912,6 +4175,11 @@ export default function MobileStudio({
           onPlaceItem={handlePlaceMobileCatalogItem}
           onRemovePlacedItem={() => {
             clearPlacedCatalogItem();
+            if (brush.voxels.length === 0) {
+              setTitle('');
+              setDescription('');
+              setPublishPreviewUrl('');
+            }
             if (brush.mode === 'transform' && brush.voxels.length === 0) {
               brush.setMode('draw');
             }

@@ -21855,6 +21855,115 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   }
 }
 
+/* Outside-initial-land confirmation banner + dashed return-to-land directional arrows */
+.outside-land-confirm-banner {
+  position: absolute;
+  top: max(108px, calc(env(safe-area-inset-top) + 96px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100% - 28px), 372px);
+  z-index: 32;
+  background: rgba(10, 15, 28, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1.5px solid rgba(255, 209, 102, 0.78);
+  border-radius: 16px;
+  padding: 12px 14px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.66), 0 0 20px rgba(255, 209, 102, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.outside-land-confirm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.outside-land-confirm-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffe399;
+  min-width: 0;
+}
+
+.outside-land-dist {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 209, 102, 0.14);
+  color: #ffd166;
+  flex-shrink: 0;
+}
+
+.outside-land-confirm-question {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.38;
+  color: #e6f2ff;
+}
+
+.outside-land-confirm-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.outside-land-confirm-actions .btn {
+  flex: 1 1 130px;
+  justify-content: center;
+}
+
+.ar-guidance-stage.is-return-dashed .ar-guide-chevron-step {
+  color: #ffd166;
+  filter: drop-shadow(0 0 8px rgba(255, 209, 102, 0.72));
+}
+
+.ar-guide-dashed-arrow-svg {
+  display: block;
+  overflow: visible;
+}
+
+.ar-guidance-stage.is-return-dashed .ar-guide-pill {
+  border-color: rgba(255, 209, 102, 0.84);
+  background: rgba(16, 14, 24, 0.92);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6), 0 0 18px rgba(255, 209, 102, 0.24);
+}
+
+.ar-return-place-outside-btn {
+  margin-top: 6px;
+  appearance: none;
+  border: 1px solid rgba(0, 245, 212, 0.55);
+  background: rgba(0, 245, 212, 0.14);
+  color: #9ffef0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  align-self: flex-start;
+  pointer-events: auto;
+}
+
+.ar-return-place-outside-btn:active {
+  transform: scale(0.95);
+}
+
+.transform-chip-btn.is-recenter {
+  background: rgba(0, 245, 212, 0.18);
+  border-color: rgba(0, 245, 212, 0.65);
+  color: #b4fff4;
+  font-weight: 700;
+}
+
 /* Respect the OS "reduce motion" setting. */
 @media (prefers-reduced-motion: reduce) {
   *,

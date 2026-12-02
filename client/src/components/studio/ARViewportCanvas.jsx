@@ -126,6 +126,8 @@ function ARViewportCanvasInner({
   mappingCompletedNoticeShownRef,
   mappingPausedRef = null,
   backgroundCalibrationActiveRef = null,
+  overlayCalibrationActiveRef = null,
+  returnGuidanceLandIdRef = null,
   walkingApproachRef = null,
   floatingLabelRegistryRef = null,
   allowDockedInsideLabelRef = null,
@@ -673,6 +675,39 @@ function ARViewportCanvasInner({
                 document.documentElement?.classList?.contains('chat-modal-open')))
         );
         if (shouldSealXrOpaque) {
+          if (
+            overlayCalibrationActiveRef?.current &&
+            now - lastScanPosePush > 240 &&
+            (!polRef.current.getSceneCoverage().optimal || !calibrationReadyRef.current)
+          ) {
+            lastScanPosePush = now;
+            scanFwdVec.set(0, 0, -1).applyQuaternion(camera.quaternion);
+            const yawDeg = (Math.atan2(scanFwdVec.x, -scanFwdVec.z) * 180) / Math.PI;
+            const pitchDeg = (Math.asin(Math.max(-1, Math.min(1, scanFwdVec.y))) * 180) / Math.PI;
+            const cov = polRef.current.recordViewPose({
+              yawDeg,
+              pitchDeg,
+              hasCamera: true,
+              hasMotion: true,
+              poseSource: 'webxr'
+            });
+            const prev = lastScanUiRef.current;
+            if (
+              cov.coveragePct !== prev.coveragePct ||
+              cov.scannedCount !== prev.scannedCount ||
+              cov.optimal !== prev.optimal
+            ) {
+              lastScanUiRef.current = {
+                coveragePct: cov.coveragePct,
+                scannedCount: cov.scannedCount,
+                optimal: cov.optimal,
+                cursorX: cov.cursorX,
+                cursorY: cov.cursorY,
+                hint: cov.hint
+              };
+              setSceneScan(cov);
+            }
+          }
           xrRenderCamera.near = camera.near;
           xrRenderCamera.far = camera.far;
           renderer.render(xrOpaqueSealScene, xrRenderCamera);
@@ -1314,6 +1349,8 @@ function ARViewportCanvasInner({
       let selectedLandLiveDist = null;
       let trackedPrismNodes = [];
       const selectedLandId = arSelectedLandIdRef?.current || '';
+      const returnGuideId = String(returnGuidanceLandIdRef?.current || '');
+      const activeGuideLandId = selectedLandId || returnGuideId;
 
       if (
         !isPublishIsolatedFrame &&
@@ -1391,7 +1428,8 @@ function ARViewportCanvasInner({
         for (const sub of prismNodes) {
           const ud = sub.userData;
           const isSelLand = Boolean(selectedLandId && ud.parcelId === selectedLandId);
-          if (isSelLand) {
+          const isGuideLand = Boolean(activeGuideLandId && ud.parcelId === activeGuideLandId);
+          if (isGuideLand) {
             selectedLandObj = sub;
           }
           const liveDistM = liveDistByParcelId.get(ud.parcelId) ?? ud.distanceMeters ?? 0;
@@ -1422,7 +1460,7 @@ function ARViewportCanvasInner({
             isPainting: isPaintingNow
           });
           approachProfileByParcel.set(ud.parcelId, approachProfile);
-          if (isSelLand) {
+          if (isGuideLand) {
             selectedLandApproach = approachProfile;
             selectedLandLiveDist = liveDistM;
           }
@@ -1643,7 +1681,7 @@ function ARViewportCanvasInner({
       if (now - lastGuidancePush > 90) {
         lastGuidancePush = now;
         if (
-          selectedLandId &&
+          activeGuideLandId &&
           selectedLandObj?.userData?.centerLocal &&
           nearbyGroupRef.current
         ) {
@@ -1699,7 +1737,7 @@ function ARViewportCanvasInner({
 
           if (guidance) {
             const key = [
-              selectedLandId,
+              activeGuideLandId,
               guidance.inView ? 1 : 0,
               guidance.edge,
               Math.round((guidance.angleDeg || 0) / 4),
@@ -1712,7 +1750,7 @@ function ARViewportCanvasInner({
               onArLandGuidanceRef.current?.({
                 ...guidance,
                 isInside: false,
-                parcelId: selectedLandId,
+                parcelId: activeGuideLandId,
                 displayName: ud.displayName || 'Nearby Land',
                 distanceMeters: effectiveSelDist,
                 sharpness: sharpProfile.sharpness,
@@ -1975,6 +2013,8 @@ function ARViewportCanvasInner({
     mappingCompletedNoticeShownRef,
     mappingPausedRef,
     backgroundCalibrationActiveRef,
+    overlayCalibrationActiveRef,
+    returnGuidanceLandIdRef,
     walkingApproachRef,
     floatingLabelRegistryRef,
     allowDockedInsideLabelRef,

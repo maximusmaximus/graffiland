@@ -33,26 +33,71 @@ function ChevronSvg({ direction = 'right' }) {
   );
 }
 
+function DashedArrowSvg({ direction = 'right' }) {
+  const rotation =
+    direction === 'left'
+      ? 180
+      : direction === 'top'
+      ? -90
+      : direction === 'bottom'
+      ? 90
+      : 0;
+  return (
+    <svg
+      className="ar-guide-dashed-arrow-svg"
+      viewBox="0 0 36 24"
+      width="34"
+      height="24"
+      aria-hidden="true"
+      style={{ transform: `rotate(${rotation}deg)` }}
+    >
+      <line
+        x1="2"
+        y1="12"
+        x2="24"
+        y2="12"
+        stroke="currentColor"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+        strokeDasharray="5 4"
+      />
+      <path
+        d="M19 5 L28 12 L19 19"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeDasharray="4 2.5"
+      />
+    </svg>
+  );
+}
+
 /**
  * Live AR directional guidance & proximity-sharpness HUD overlay for a selected nearby land.
- * - Off-screen: shows blinking cascading directional chevron arrows on the exact screen edge
- *   guiding the user to move/turn their phone camera toward the land.
+ * - Off-screen: shows blinking cascading directional chevron arrows (or dashed return arrows
+ *   when `variant === 'return-dashed'`) on the exact screen edge guiding the user back to the land.
  * - In-view: hides off-screen arrows and shows clear loading status + live sharpness readout
- *   that sharpens to Ultra-Sharp as the user walks closer.
+ *   (or forward dashed walk arrows in `return-dashed` mode).
  */
 export default function ARLandGuidanceOverlay({
   land,
   guidance,
   loadState = null,
-  hasBottomInspector = true
+  hasBottomInspector = true,
+  variant = 'default',
+  onPlaceOutsideInstead = null
 }) {
   const { unitSystem } = useMeasurementUnits(null, resolveLandCoords(land));
   if (!land) return null;
 
+  const isReturnDashed = variant === 'return-dashed';
+
   // Never direct the user to a land they are already physically standing inside!
   if (land.isInside || guidance?.isInside) return null;
 
-  if (land.outOfArRange) {
+  if (land.outOfArRange && !isReturnDashed) {
     const outName = land.displayName || 'Land';
     const outDist = Number.isFinite(Number(land.edgeDistanceMeters ?? land.distanceMeters))
       ? formatDistanceMeters(land.edgeDistanceMeters ?? land.distanceMeters, unitSystem)
@@ -105,19 +150,25 @@ export default function ARLandGuidanceOverlay({
   const tier = guidance.tier || 'sharp';
   const tierLabel = guidance.tierLabel || 'Sharp';
 
+  const ArrowIcon = isReturnDashed ? DashedArrowSvg : ChevronSvg;
+
   return (
     <div
-      className={`ar-guidance-stage ${hasBottomInspector ? 'has-inspector' : ''}`}
-      data-testid="ar-land-guidance-overlay"
+      className={`ar-guidance-stage ${hasBottomInspector ? 'has-inspector' : ''} ${
+        isReturnDashed ? 'is-return-dashed' : ''
+      }`.trim()}
+      data-testid={isReturnDashed ? 'ar-return-land-guidance-overlay' : 'ar-land-guidance-overlay'}
       data-in-view={guidance.inView ? 'true' : 'false'}
       data-edge={edge}
+      data-arrow-style={isReturnDashed ? 'dashed' : 'chevron'}
       aria-live="polite"
     >
       {!guidance.inView ? (
         <div
-          className={`ar-guide-beacon is-edge-${edge}`}
-          data-testid="ar-land-guide-arrows"
+          className={`ar-guide-beacon is-edge-${edge} ${isReturnDashed ? 'is-return-dashed' : ''}`.trim()}
+          data-testid={isReturnDashed ? 'ar-return-dashed-arrows' : 'ar-land-guide-arrows'}
           data-direction={edge}
+          data-arrow-style={isReturnDashed ? 'dashed' : 'chevron'}
           data-angle-deg={guidance.angleDeg}
         >
           {(edge === 'left' || edge === 'top') && (
@@ -131,7 +182,7 @@ export default function ARLandGuidanceOverlay({
                   className="ar-guide-chevron-step"
                   style={{ animationDelay: `${delayIdx * 0.16}s` }}
                 >
-                  <ChevronSvg direction={edge} />
+                  <ArrowIcon direction={edge} />
                 </span>
               ))}
             </div>
@@ -144,7 +195,9 @@ export default function ARLandGuidanceOverlay({
                   className={`ar-guide-live-dot ${land.isInside ? 'is-inside' : ''}`}
                   aria-hidden="true"
                 />
-                <span className="ar-guide-land-name">{displayName}</span>
+                <span className="ar-guide-land-name">
+                  {isReturnDashed ? `Back to ${displayName}` : displayName}
+                </span>
               </span>
               <span className={`ar-guide-land-dist mono ${land.isInside ? 'is-inside' : ''}`}>
                 {distText}
@@ -156,6 +209,16 @@ export default function ARLandGuidanceOverlay({
                 <span className="mono ar-guide-angle">{guidance.turnDegrees}°</span>
               )}
             </div>
+            {isReturnDashed && typeof onPlaceOutsideInstead === 'function' && (
+              <button
+                type="button"
+                className="ar-return-place-outside-btn hud-interactive"
+                data-testid="ar-return-place-outside-btn"
+                onClick={onPlaceOutsideInstead}
+              >
+                Place Outside Instead
+              </button>
+            )}
           </div>
 
           {(edge === 'right' || edge === 'bottom') && (
@@ -169,11 +232,54 @@ export default function ARLandGuidanceOverlay({
                   className="ar-guide-chevron-step"
                   style={{ animationDelay: `${delayIdx * 0.16}s` }}
                 >
-                  <ChevronSvg direction={edge} />
+                  <ArrowIcon direction={edge} />
                 </span>
               ))}
             </div>
           )}
+        </div>
+      ) : isReturnDashed ? (
+        <div
+          className="ar-guide-beacon is-edge-top is-return-dashed is-forward-walk"
+          data-testid="ar-return-dashed-arrows"
+          data-direction="top"
+          data-arrow-style="dashed"
+        >
+          <div className="ar-guide-chevrons is-vertical" aria-hidden="true">
+            {[2, 1, 0].map((delayIdx, i) => (
+              <span
+                key={i}
+                className="ar-guide-chevron-step"
+                style={{ animationDelay: `${delayIdx * 0.16}s` }}
+              >
+                <DashedArrowSvg direction="top" />
+              </span>
+            ))}
+          </div>
+          <div className="ar-guide-pill" data-testid="ar-land-guide-pill">
+            <div className="ar-guide-pill-top">
+              <span className="ar-guide-pill-title-wrap">
+                <span className="ar-guide-live-dot" aria-hidden="true" />
+                <span className="ar-guide-land-name">Back to {displayName}</span>
+              </span>
+              <span className="ar-guide-land-dist mono">{distText}</span>
+            </div>
+            <div className="ar-guide-pill-cue">
+              <span className="ar-guide-instruction">
+                Walk forward into {displayName}
+              </span>
+            </div>
+            {typeof onPlaceOutsideInstead === 'function' && (
+              <button
+                type="button"
+                className="ar-return-place-outside-btn hud-interactive"
+                data-testid="ar-return-place-outside-btn"
+                onClick={onPlaceOutsideInstead}
+              >
+                Place Outside Instead
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div
