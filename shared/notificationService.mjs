@@ -700,6 +700,103 @@ export async function notifyLandMinted(
 }
 
 /**
+ * Emits Notification #1 the first time a user captures a photo in Camera Snapshot Mode
+ * before opting in: clearly explains that snapshot photos may be publicly visible and
+ * stored on a public ledger (IPFS & Robinhood Chain) and lets them sign terms inline.
+ */
+export async function notifySnapshotOptInRequired(
+  db,
+  {
+    userSub,
+    snapshot = null,
+    termsVersion = '',
+    termsTitle = 'Camera Snapshot Mode Terms',
+    termsSummary = '',
+    termsClauses = [],
+    canonicalMessage = ''
+  }
+) {
+  const cleanSub = String(userSub || '').trim();
+  const snapshotId = String(snapshot?.id || '').trim();
+  if (!cleanSub || !snapshotId) return null;
+
+  const subjectLabel = snapshot?.modelName
+    ? `"${snapshot.modelName}" at ${snapshot.landName || 'Land'}`
+    : `"${snapshot?.landName || 'Land'}"`;
+
+  return createNotification(db, {
+    userSub: cleanSub,
+    category: 'camera_snapshot',
+    severity: 'action',
+    title: '📸 Opt in to Camera Snapshot Mode',
+    message: `Your snapshot of ${subjectLabel} is waiting! Camera Snapshot photos may be publicly visible and recorded on a public ledger (IPFS & Robinhood Chain NFTs, up to 10 auto-mints per account). Sign the terms below to opt in and unlock your screenshot.`,
+    parcelId: snapshot?.parcelId || '',
+    sculptureId: snapshot?.sculptureId || '',
+    actionType: 'sign_snapshot_terms',
+    actionLabel: 'Sign Terms & Opt In',
+    meta: {
+      isSnapshotOptIn: true,
+      snapshotId,
+      landName: snapshot?.landName || '',
+      modelName: snapshot?.modelName || '',
+      termsVersion: String(termsVersion || ''),
+      termsTitle: String(termsTitle || 'Camera Snapshot Mode Terms'),
+      termsSummary: String(termsSummary || ''),
+      termsClauses: Array.isArray(termsClauses) ? termsClauses : [],
+      canonicalMessage: String(canonicalMessage || '')
+    },
+    dedupeKey: `snap_optin:${snapshotId}`,
+    ignorePrefs: true
+  }).catch(() => null);
+}
+
+/**
+ * Emits Notification #2 once a Camera Snapshot has been finalized (either immediately
+ * after signing opt-in terms or after subsequent 2-second stillness captures), opening
+ * directly into the full-bleed snapshot viewer for Share, Download, or Delete.
+ */
+export async function notifySnapshotReady(db, { userSub, snapshot = null }) {
+  const cleanSub = String(userSub || '').trim();
+  const snapshotId = String(snapshot?.id || '').trim();
+  if (!cleanSub || !snapshotId) return null;
+
+  const subjectLabel = snapshot?.modelName
+    ? `"${snapshot.modelName}"`
+    : `"${snapshot?.landName || 'Land'}"`;
+  const landSuffix =
+    snapshot?.modelName && snapshot?.landName ? ` at ${snapshot.landName}` : '';
+  const nftSuffix =
+    snapshot?.nft?.autoMinted && snapshot?.nft?.tokenId
+      ? ` · Minted as Camera Snapshot NFT #${snapshot.nft.tokenId}`
+      : '';
+
+  return createNotification(db, {
+    userSub: cleanSub,
+    category: 'camera_snapshot',
+    severity: 'success',
+    title: '📸 Your SPRAY.LAND screenshot is ready!',
+    message: `Captured ${subjectLabel}${landSuffix}${nftSuffix}. Open to share, download, or manage it in your profile.`,
+    parcelId: snapshot?.parcelId || '',
+    sculptureId: snapshot?.sculptureId || '',
+    actionType: 'open_snapshot',
+    actionLabel: 'View Screenshot',
+    meta: {
+      isSnapshotReady: true,
+      snapshotId,
+      imageUrl: snapshot?.imageUrl || '',
+      thumbUrl: snapshot?.thumbUrl || '',
+      landName: snapshot?.landName || '',
+      modelName: snapshot?.modelName || '',
+      tokenId: snapshot?.nft?.tokenId || '',
+      autoMinted: Boolean(snapshot?.nft?.autoMinted),
+      collectionName: snapshot?.nft?.collectionName || 'SPRAY.LAND Camera Snapshots'
+    },
+    dedupeKey: `snap_ready:${snapshotId}`,
+    ignorePrefs: true
+  }).catch(() => null);
+}
+
+/**
  * Checks a user's MCP pairing health and notifies them when an active pairing is expiring
  * within 2 hours or when their most recent pairing has expired and needs re-pairing.
  */

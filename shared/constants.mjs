@@ -62,6 +62,25 @@ export const TRANSACTION_FEES = {
   sellerNetBps: 9000 // 90% net proceeds
 };
 
+export const CAMERA_SNAPSHOT_POLICY = {
+  collectionName: 'SPRAY.LAND Camera Snapshots',
+  collectionSymbol: 'SSNAP',
+  maxAutoMintsPerAccount: 10,
+  stillnessHoldMs: 2000,
+  maxSnapshotImageBytes: 3_500_000,
+  termsVersion: '2026-12-02.snap.v1',
+  royaltySplitLabel: '5% Platform · 3% Land Steward · 2% Human Pool',
+  termsTitle: 'Camera Snapshot Mode — Public Ledger & NFT Terms',
+  termsSummary:
+    'Camera Snapshot photos may be publicly visible and permanently recorded on a public ledger (IPFS & Robinhood Chain) as NFTs in the separate SPRAY.LAND Camera Snapshots collection (up to 10 free auto-mints per account; 5% Platform · 3% Land Steward · 2% Human Pool royalty split).',
+  termsClauses: [
+    '1. Public Visibility & Public Ledger: Photos taken in Camera Snapshot Mode may be publicly visible and permanently recorded on a public blockchain ledger (Robinhood Chain) and IPFS. Avoid capturing private or sensitive scenes.',
+    '2. Automatic NFT Minting (Up to 10 Per Account): Up to 10 snapshots per account are automatically minted into the separate SPRAY.LAND Camera Snapshots (SSNAP) ERC-721 collection with simple metadata (land name, model name, @username, location, and timestamp).',
+    '3. Royalty Split: Camera Snapshot NFTs carry the same royalty split as other SPRAY.LAND collections (5% Platform · 3% Land Steward · 2% Human Pool / 10% total via Royalty Router, 5% default platform fallback).',
+    '4. Managing Your Snapshots: You can reorder, share, download, or delete snapshots from your profile scrub bar at any time. Deleting removes the snapshot from your profile, though previously minted on-chain records remain on the public ledger.'
+  ]
+};
+
 export const IN_PERSON_HUMAN_INTERACTIONS = [
   {
     id: 'irl_publish',

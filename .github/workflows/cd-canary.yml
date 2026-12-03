@@ -91,6 +91,7 @@ jobs:
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0013_client_telemetry.sql --yes
           retry_d1 run_d1_alter worker/migrations/0014_land_chat_name.sql
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0015_abuse_strikes.sql --yes
+          retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0016_camera_snapshots.sql --yes
           # 0017 framework primitives: tables/indexes are idempotent in schema.sql; apply the additive columns one statement at a time (duplicate-column tolerant).
           retry_d1 run_d1_alter_cmd "ALTER TABLE land_settings ADD COLUMN public_edit_mode TEXT NOT NULL DEFAULT 'proposal_required';"
           retry_d1 run_d1_alter_cmd "ALTER TABLE land_settings ADD COLUMN allow_public_triggers INTEGER NOT NULL DEFAULT 1;"

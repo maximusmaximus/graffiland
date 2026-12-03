@@ -169,6 +169,25 @@ import {
   transferLandDeed
 } from '../shared/landDeedService.mjs';
 import {
+  buildSnapshotNftMetadata,
+  createCameraSnapshot,
+  declinePendingSnapshots,
+  deleteUserSnapshot,
+  getSnapshotById,
+  getSnapshotEligibilityStatus,
+  listUserSnapshots,
+  optInAndSignSnapshotTerms,
+  recordSnapshotArtCreated,
+  recordSnapshotLandVisit,
+  reorderUserSnapshots,
+  serializeSnapshotRow,
+  SNAPSHOT_NFT_ABI
+} from '../shared/cameraSnapshotService.mjs';
+import {
+  createLowNoiseJsonRpcProvider,
+  waitForTxReceiptResilient
+} from '../shared/chainRpc.mjs';
+import {
   claimClueUnlockedGrant,
   enterChatBoard,
   initChatBoard,
@@ -1960,6 +1979,247 @@ export function createAppServer(serverOptions = {}) {
     });
   });
 
+  // Dedicated Camera Snapshots NFT Collection & Profile Snapshot Management Endpoints
+  function getSnapshotChainCfg() {
+    const chain = getChainStatus();
+    return {
+      chainId: chain.network.chainId,
+      chainName: chain.network.name,
+      rpcUrl: chain.network.rpcUrl,
+      royaltyBps: 1000,
+      royaltyReceiver: chain.royaltyReceiver,
+      snapshotContractAddress: CONFIG.robinhoodSnapshotContractAddress || ''
+    };
+  }
+
+  function createServerSnapshotMinter() {
+    const snapCfg = getSnapshotChainCfg();
+    if (
+      !snapCfg.snapshotContractAddress ||
+      !ethers.isAddress(snapCfg.snapshotContractAddress) ||
+      !CONFIG.robinhoodRelayerPrivateKey
+    ) {
+      return null;
+    }
+    return async ({ recipient, metadataUri, parcelBytes32, sculptureBytes32, lat, lng }) => {
+      const provider = createLowNoiseJsonRpcProvider(snapCfg.rpcUrl, snapCfg.chainId);
+      const relayer = new ethers.Wallet(CONFIG.robinhoodRelayerPrivateKey, provider);
+      const contract = new ethers.Contract(
+        snapCfg.snapshotContractAddress,
+        SNAPSHOT_NFT_ABI,
+        relayer
+      );
+      const tx = await contract.mintSnapshot(
+        recipient,
+        metadataUri,
+        parcelBytes32,
+        sculptureBytes32,
+        Math.round(Number(lat || 0) * 1e6),
+        Math.round(Number(lng || 0) * 1e6)
+      );
+      const receipt = await waitForTxReceiptResilient({
+        provider,
+        txHash: tx.hash,
+        explorerUrl: CONFIG.robinhoodNetwork.explorerUrl,
+        contractInterface: contract.interface,
+        maxWaitMs: 10000
+      });
+      return {
+        simulated: false,
+        contractAddress: snapCfg.snapshotContractAddress,
+        tokenId: receipt.tokenId || '0',
+        txHash: receipt.hash || tx.hash,
+        royaltyBps: 1000,
+        royaltyReceiver: snapCfg.royaltyReceiver
+      };
+    };
+  }
+
+  app.get('/api/contract/snapshots.json', (req, res) => {
+    const publicOrigin = `${req.protocol}://${req.get('host')}`;
+    const chain = getChainStatus();
+    res.json({
+      name: 'SPRAY.LAND Camera Snapshots',
+      symbol: 'SSNAP',
+      description:
+        'Dedicated ERC-721 collection for SPRAY.LAND Camera Snapshot Mode photos captured in AR facing Virtual Lands and 3D models. Up to 10 auto-mints per account with the same 5% Platform · 3% Land Steward · 2% Human Pool royalty split.',
+      image: `${publicOrigin}/og-image.png`,
+      external_link: publicOrigin,
+      seller_fee_basis_points: 1000,
+      fee_recipient: chain.royaltyReceiver
+    });
+  });
+
+  app.get('/api/snapshot-tokens/:tokenId.json', async (req, res) => {
+    try {
+      const tokenId = String(req.params.tokenId || '').trim();
+      const row = await chatDb.get(
+        "SELECT * FROM camera_snapshots WHERE token_id = ? AND deleted = 0 AND status = 'ready' LIMIT 1",
+        [tokenId]
+      );
+      if (!row) return res.status(404).json({ error: 'Snapshot token not found' });
+      const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const snap = serializeSnapshotRow(row, { publicUrl: publicOrigin });
+      return res.json(buildSnapshotNftMetadata({ snapshot: snap, publicUrl: publicOrigin }));
+    } catch (err) {
+      return res.status(err?.statusCode || 400).json({ error: err.message || 'Metadata lookup failed' });
+    }
+  });
+
+  app.get('/api/snapshots/status', requireAuth, async (req, res) => {
+    try {
+      const status = await getSnapshotEligibilityStatus(chatDb, req.user);
+      return res.json(status);
+    } catch (err) {
+      return res.status(err?.statusCode || 400).json({ error: err.message || 'Snapshot status failed' });
+    }
+  });
+
+  app.post('/api/snapshots/visit', requireAuth, async (req, res) => {
+    try {
+      await recordSnapshotLandVisit(chatDb, {
+        userSub: req.user.id,
+        parcelId: req.body?.parcelId || ''
+      });
+      const snapshotStatus = await getSnapshotEligibilityStatus(chatDb, req.user);
+      return res.json({ ok: true, snapshotStatus });
+    } catch (err) {
+      return res.status(err?.statusCode || 400).json({ error: err.message || 'Visit record failed' });
+    }
+  });
+
+  app.post('/api/snapshots/opt-in', requireAuth, async (req, res) => {
+    try {
+      const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const out = await optInAndSignSnapshotTerms(chatDb, {
+        user: req.user,
+        signature: req.body?.signature || '',
+        signerAddress: req.body?.signerAddress || '',
+        signWithEmbeddedWalletFn: req.user?.encrypted_wallet_json
+          ? async (message) => {
+              const pk = decryptPrivateKey(req.user.encrypted_wallet_json);
+              const w = new ethers.Wallet(pk);
+              const sig = await w.signMessage(message);
+              return { signature: sig, address: w.address };
+            }
+          : null,
+        publicUrl: publicOrigin,
+        chainCfg: getSnapshotChainCfg(),
+        mintSnapshotFn: createServerSnapshotMinter()
+      });
+      return res.json(out);
+    } catch (err) {
+      return res.status(err?.statusCode || 400).json({ error: err.message || 'Opt-in failed' });
+    }
+  });
+
+  app.post('/api/snapshots/decline', requireAuth, async (req, res) => {
+    try {
+      const out = await declinePendingSnapshots(chatDb, { user: req.user });
+      return res.json(out);
+    } catch (err) {
+      return res.status(err?.statusCode || 400).json({ error: err.message || 'Could not decline pending snapshot' });
+    }
+  });
+
+  const handleSnapshotReorder = async (req, res) => {
+    try {
+      const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const out = await reorderUserSnapshots(chatDb, {
+        user: req.user,
+        orderedIds: req.body?.orderedIds || [],
+        publicUrl: publicOrigin
+      });
+      return res.json(out);
+    } catch (err) {
+      return res.status(err?.statusCode || 400).json({ error: err.message || 'Reorder failed' });
+    }
+  };
+  app.put('/api/snapshots/reorder', requireAuth, handleSnapshotReorder);
+  app.post('/api/snapshots/reorder', requireAuth, handleSnapshotReorder);
+
+  app.get('/api/snapshots', requireAuth, async (req, res) => {
+    try {
+      const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const snapshotStatus = await getSnapshotEligibilityStatus(chatDb, req.user);
+      const snapshots = snapshotStatus.eligible
+        ? await listUserSnapshots(chatDb, { userSub: req.user.id, publicUrl: publicOrigin })
+        : [];
+      return res.json({ snapshots, snapshotStatus });
+    } catch (err) {
+      return res.status(err?.statusCode || 400).json({ error: err.message || 'Could not list snapshots' });
+    }
+  });
+
+  app.post('/api/snapshots', requireAuth, async (req, res) => {
+    try {
+      await guardWrite('social_write', req, { resourceKey: 'camera_snapshot' });
+      const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const out = await createCameraSnapshot(chatDb, {
+        user: req.user,
+        imageDataUrl: req.body?.imageDataUrl || '',
+        thumbDataUrl: req.body?.thumbDataUrl || '',
+        parcelId: req.body?.parcelId || '',
+        landName: req.body?.landName || '',
+        sculptureId: req.body?.sculptureId || '',
+        modelName: req.body?.modelName || '',
+        targetType: req.body?.targetType || '',
+        lat: req.body?.lat,
+        lng: req.body?.lng,
+        heading: req.body?.heading,
+        publicUrl: publicOrigin,
+        chainCfg: getSnapshotChainCfg(),
+        mintSnapshotFn: createServerSnapshotMinter()
+      });
+      return res.status(201).json(out);
+    } catch (err) {
+      return sendWriteError(req, res, err, 'Could not save snapshot', 'social_write');
+    }
+  });
+
+  app.get('/api/snapshots/:id/metadata.json', async (req, res) => {
+    try {
+      const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const snap = await getSnapshotById(chatDb, {
+        snapshotId: req.params.id,
+        publicUrl: publicOrigin
+      });
+      return res.json(buildSnapshotNftMetadata({ snapshot: snap, publicUrl: publicOrigin }));
+    } catch (err) {
+      return res.status(err?.statusCode || 404).json({ error: err.message || 'Snapshot metadata not found' });
+    }
+  });
+
+  app.get('/api/snapshots/:id', async (req, res) => {
+    try {
+      const caller = getAuthUserFromRequest(req);
+      const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const snap = await getSnapshotById(chatDb, {
+        snapshotId: req.params.id,
+        viewerUserId: caller?.id || '',
+        publicUrl: publicOrigin
+      });
+      const snapshotStatus = caller ? await getSnapshotEligibilityStatus(chatDb, caller) : null;
+      return res.json({ snapshot: snap, snapshotStatus });
+    } catch (err) {
+      return res.status(err?.statusCode || 404).json({ error: err.message || 'Snapshot not found' });
+    }
+  });
+
+  app.delete('/api/snapshots/:id', requireAuth, async (req, res) => {
+    try {
+      const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const out = await deleteUserSnapshot(chatDb, {
+        user: req.user,
+        snapshotId: req.params.id,
+        publicUrl: publicOrigin
+      });
+      return res.json(out);
+    } catch (err) {
+      return res.status(err?.statusCode || 400).json({ error: err.message || 'Could not delete snapshot' });
+    }
+  });
+
   app.get('/api/land-tokens/:tokenId.json', async (req, res) => {
     try {
       const tokenId = String(req.params.tokenId || '').trim();
@@ -2592,7 +2852,7 @@ export function createAppServer(serverOptions = {}) {
 
   app.post(
     '/api/lands/:parcelId/view',
-    handleChatRoute((req) => {
+    handleChatRoute(async (req) => {
       const caller = getAuthUserFromRequest(req);
       const body = req.body || {};
       const viewerKey = buildViewerDedupKey({
@@ -2601,13 +2861,20 @@ export function createAppServer(serverOptions = {}) {
         ip: String(req.headers['x-forwarded-for'] || req.ip || ''),
         userAgent: String(req.headers['user-agent'] || '')
       });
-      return recordLandView(chatDb, {
+      const out = await recordLandView(chatDb, {
         parcelId: req.params.parcelId,
         viewType: body.viewType === 'in_person' ? 'in_person' : 'page',
         viewerKey,
         lat: body.lat,
         lng: body.lng
       });
+      if (caller?.id) {
+        await recordSnapshotLandVisit(chatDb, {
+          userSub: caller.id,
+          parcelId: req.params.parcelId
+        }).catch(() => null);
+      }
+      return out;
     })
   );
 
@@ -3768,6 +4035,10 @@ export function createAppServer(serverOptions = {}) {
         viewType: 'in_person',
         viewerKey: buildViewerDedupKey({ userId: req.user.id }),
         verifiedInPerson: true
+      }).catch(() => null);
+      await recordSnapshotArtCreated(chatDb, {
+        userSub: req.user.id,
+        parcelId: effectiveParcelId
       }).catch(() => null);
 
       if (fittedVol) {

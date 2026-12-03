@@ -585,5 +585,37 @@ export const api = {
     if (seed) qs.set('seed', String(seed));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request(`/api/catalog/search${suffix}`);
-  }
+  },
+  getSnapshotStatus: () => request('/api/snapshots/status'),
+  recordSnapshotLandVisit: (parcelId = '') =>
+    request('/api/snapshots/visit', {
+      method: 'POST',
+      body: JSON.stringify({ parcelId })
+    }),
+  listSnapshots: () => request('/api/snapshots'),
+  getSnapshot: (id) => request(`/api/snapshots/${encodeURIComponent(id)}`),
+  createSnapshot: (payload) =>
+    request('/api/snapshots', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  optInCameraSnapshots: (payload = {}) =>
+    request('/api/snapshots/opt-in', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  declinePendingSnapshots: () =>
+    request('/api/snapshots/decline', {
+      method: 'POST',
+      body: JSON.stringify({})
+    }),
+  reorderSnapshots: (orderedIds = []) =>
+    request('/api/snapshots/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds })
+    }),
+  deleteSnapshot: (id) =>
+    request(`/api/snapshots/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    })
 };
