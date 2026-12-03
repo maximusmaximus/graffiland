@@ -10,6 +10,7 @@ import { copyToClipboard } from '../../utils/clipboard.js';
 import { parseDesktopPairQrText } from '../../utils/qrPairScanner.js';
 import { isPendingSculptureAction } from '../../utils/pendingApprovalPreview.js';
 import InfoTip from '../InfoTip.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import DesktopQrScanner from './DesktopQrScanner.jsx';
 
@@ -100,11 +101,20 @@ export default function MobilePairApprovalDropdown({
   const [copyStatus, setCopyStatus] = useState('');
   const [expandedId, setExpandedId] = useState('');
   const [lastApprovedBanner, setLastApprovedBanner] = useState(null);
+  const [approveAllConfirmOpen, setApproveAllConfirmOpen] = useState(false);
+  const [approveAllProgress, setApproveAllProgress] = useState({
+    running: false,
+    total: 0,
+    completed: 0,
+    currentTitle: ''
+  });
+  const [localBusyActionById, setLocalBusyActionById] = useState({});
 
   useEffect(() => {
     if (!open) {
       setScannerOpen(false);
       setLastApprovedBanner(null);
+      setApproveAllConfirmOpen(false);
       return undefined;
     }
     onRefreshSignatures?.({ includeHistory: true });
@@ -216,20 +226,98 @@ export default function MobilePairApprovalDropdown({
     : 'Ready to Pair';
 
   const handleApproveAndTrack = async (item, options = {}) => {
-    const res = await onMobileSignPending?.(item, options);
-    if (res?.ok !== false && res) {
-      const targetParcelId = String(
-        res?.result?.sculpture?.parcelId ||
-          res?.result?.parcel?.parcelId ||
-          res?.request?.parcelId ||
-          item?.parcelId ||
-          ''
-      ).trim();
-      const { title } = fallbackSummary(item);
-      setLastApprovedBanner({
-        title,
-        parcelId: targetParcelId
+    setLocalBusyActionById((prev) => ({ ...prev, [item.id]: 'approve' }));
+    try {
+      const res = await onMobileSignPending?.(item, options);
+      if (res?.ok !== false && res) {
+        const targetParcelId = String(
+          res?.result?.sculpture?.parcelId ||
+            res?.result?.parcel?.parcelId ||
+            res?.request?.parcelId ||
+            item?.parcelId ||
+            ''
+        ).trim();
+        const { title } = fallbackSummary(item);
+        setLastApprovedBanner({
+          title,
+          parcelId: targetParcelId
+        });
+      }
+      return res;
+    } finally {
+      setLocalBusyActionById((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
       });
+    }
+  };
+
+  const handleRejectTracked = async (itemId) => {
+    setLocalBusyActionById((prev) => ({ ...prev, [itemId]: 'reject' }));
+    try {
+      await onMobileRejectPending?.(itemId);
+    } finally {
+      setLocalBusyActionById((prev) => {
+        const next = { ...prev };
+        delete next[itemId];
+        return next;
+      });
+    }
+  };
+
+  const handleConfirmApproveAllMobile = async () => {
+    if (approveAllProgress.running || pendingSigBusyId) return;
+    const queue = [...(pendingSignatures || [])];
+    if (queue.length === 0) {
+      setApproveAllConfirmOpen(false);
+      return;
+    }
+    setApproveAllConfirmOpen(false);
+    setApproveAllProgress({ running: true, total: queue.length, completed: 0, currentTitle: '' });
+    let succeeded = 0;
+    let lastParcelId = '';
+    try {
+      for (let i = 0; i < queue.length; i += 1) {
+        const item = queue[i];
+        const { title } = fallbackSummary(item);
+        setApproveAllProgress({
+          running: true,
+          total: queue.length,
+          completed: i,
+          currentTitle: title
+        });
+        const res = await handleApproveAndTrack(item);
+        if (res?.ok !== false && res) {
+          succeeded += 1;
+          const pid = String(
+            res?.result?.sculpture?.parcelId ||
+              res?.result?.parcel?.parcelId ||
+              res?.request?.parcelId ||
+              item?.parcelId ||
+              ''
+          ).trim();
+          if (pid) lastParcelId = pid;
+        }
+        setApproveAllProgress({
+          running: true,
+          total: queue.length,
+          completed: i + 1,
+          currentTitle: title
+        });
+      }
+      await onRefreshSignatures?.({ includeHistory: true });
+      if (succeeded > 0) {
+        setLastApprovedBanner({
+          title:
+            succeeded === queue.length
+              ? `all ${succeeded} pending items`
+              : `${succeeded} of ${queue.length} pending items`,
+          parcelId: lastParcelId
+        });
+      }
+    } finally {
+      setApproveAllProgress({ running: false, total: 0, completed: 0, currentTitle: '' });
     }
   };
 
@@ -274,7 +362,10 @@ export default function MobilePairApprovalDropdown({
         >
           <span>🔔 Pending</span>
           {pendingSignatures.length > 0 && (
-            <span className="mobile-pair-tab-pill is-alert">{pendingSignatures.length}</span>
+            <span className="mobile-pair-tab-pill is-alert">
+              <SprayCanPendingLoader size={13} testId="mobile-pair-pending-spray-loader" />
+              <span>{pendingSignatures.length}</span>
+            </span>
           )}
         </button>
         <button
@@ -333,6 +424,70 @@ export default function MobilePairApprovalDropdown({
                     📍 Go to Land →
                   </button>
                 )}
+              </div>
+            )}
+            {user && pendingSignatures.length > 1 && !approveAllConfirmOpen && !approveAllProgress.running && (
+              <div className="mobile-approve-all-bar">
+                <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                  {pendingSignatures.length} pending approvals
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary notif-approve-all-btn"
+                  data-testid="mobile-pair-approve-all-btn"
+                  disabled={Boolean(pendingSigBusyId)}
+                  onClick={() => setApproveAllConfirmOpen(true)}
+                >
+                  ✅ Approve All ({pendingSignatures.length})
+                </button>
+              </div>
+            )}
+            {approveAllConfirmOpen && pendingSignatures.length > 1 && !approveAllProgress.running && (
+              <div
+                className="notif-approve-all-confirm"
+                data-testid="mobile-pair-approve-all-confirm"
+                role="alertdialog"
+                aria-label="Confirm approve all pending approvals"
+              >
+                <div className="notif-approve-all-confirm-copy">
+                  <strong>Are you sure?</strong>
+                  <span>Approve and confirm all {pendingSignatures.length} pending requests?</span>
+                </div>
+                <div className="notif-approve-all-confirm-actions">
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    data-testid="mobile-pair-approve-all-confirm-btn"
+                    onClick={handleConfirmApproveAllMobile}
+                  >
+                    ✅ Yes, Approve All ({pendingSignatures.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    data-testid="mobile-pair-approve-all-cancel-btn"
+                    onClick={() => setApproveAllConfirmOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+            {approveAllProgress.running && (
+              <div
+                className="notif-approve-all-progress"
+                data-testid="mobile-pair-approve-all-progress"
+                role="status"
+                aria-live="polite"
+              >
+                <SprayCanPendingLoader size={22} testId="mobile-pair-approve-all-spray-loader" />
+                <div className="notif-approve-all-progress-copy">
+                  <strong>
+                    Confirming {Math.min(approveAllProgress.completed + 1, approveAllProgress.total)}{' '}
+                    of {approveAllProgress.total}…
+                  </strong>
+                  {approveAllProgress.currentTitle && <span>{approveAllProgress.currentTitle}</span>}
+                </div>
               </div>
             )}
             {!user ? (
@@ -447,18 +602,32 @@ export default function MobilePairApprovalDropdown({
                       <button
                         type="button"
                         className="btn btn-sm btn-primary"
-                        disabled={busy}
+                        disabled={busy || approveAllProgress.running}
                         onClick={() => handleApproveAndTrack(item)}
                       >
-                        {busy ? 'Approving…' : '✅ Yes, Approve'}
+                        {busy && localBusyActionById[item.id] !== 'reject' ? (
+                          <span className="notif-btn-pending-inline">
+                            <SprayCanPendingLoader size={15} />
+                            <span>Approving…</span>
+                          </span>
+                        ) : (
+                          '✅ Yes, Approve'
+                        )}
                       </button>
                       <button
                         type="button"
                         className="btn btn-sm btn-danger"
-                        disabled={busy}
-                        onClick={() => onMobileRejectPending?.(item.id)}
+                        disabled={busy || approveAllProgress.running}
+                        onClick={() => handleRejectTracked(item.id)}
                       >
-                        {busy ? 'Working…' : '✕ No, Reject'}
+                        {busy && localBusyActionById[item.id] === 'reject' ? (
+                          <span className="notif-btn-pending-inline">
+                            <SprayCanPendingLoader size={15} />
+                            <span>Rejecting…</span>
+                          </span>
+                        ) : (
+                          '✕ No, Reject'
+                        )}
                       </button>
                       {onPreviewPending && isPendingSculptureAction(item.action) && (
                         <button
