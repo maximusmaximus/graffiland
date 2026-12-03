@@ -2141,66 +2141,6 @@ export default function MobileStudio({
       .filter(Boolean);
   }, [activeInsideLand, ar.immediateCameraLands, user, pol.cameraReady, pol.webxrActive, pol.location, unitSystem]);
 
-  const draftAlerts = useMemo(() => {
-    const alert = buildSavedDraftNotification({
-      cloudDrafts: drafts.cloudDrafts,
-      localVoxelsCount: brush.voxels.length,
-      localTitle: title,
-      activeDraftId: drafts.activeDraftId
-    });
-    return alert ? [alert] : [];
-  }, [drafts.cloudDrafts, drafts.activeDraftId, brush.voxels.length, title]);
-
-  const activeNotificationFeatures = useMemo(() => {
-    const chatParcelIds = [];
-    const openChatPid =
-      chat.chatSelection?.sculpture?.parcelId || chat.chatSelection?.parcelId || '';
-    if (openChatPid) chatParcelIds.push(openChatPid);
-
-    const landParcelIds = [];
-    if (lands.landManageOpen && lands.landManageParcelId) {
-      landParcelIds.push(lands.landManageParcelId);
-    }
-    if (parcelVisit?.parcel?.parcelId) {
-      landParcelIds.push(parcelVisit.parcel.parcelId);
-    }
-    if (isInteractingWithLand && ar.activeArLand?.parcelId) {
-      landParcelIds.push(ar.activeArLand.parcelId);
-    }
-
-    const sculptureIds = ar.mapSelectedSculpture?.id ? [ar.mapSelectedSculpture.id] : [];
-    const snapshotIds = activeNotifSnapshot?.id ? [activeNotifSnapshot.id] : [];
-    const draftsActive = Boolean(
-      drafts.draftsOpen ||
-        brush.mode === 'publish' ||
-        ((brush.voxels.length > 0 || Boolean(placedCatalogItem)) &&
-          (brush.mode === 'draw' || brush.mode === 'transform'))
-    );
-
-    return {
-      chatParcelIds,
-      landParcelIds,
-      sculptureIds,
-      snapshotIds,
-      draftsActive,
-      approvalsOpen: Boolean(pairing.pairOpen)
-    };
-  }, [
-    chat.chatSelection,
-    lands.landManageOpen,
-    lands.landManageParcelId,
-    parcelVisit,
-    isInteractingWithLand,
-    ar.activeArLand,
-    ar.mapSelectedSculpture,
-    activeNotifSnapshot,
-    drafts.draftsOpen,
-    brush.mode,
-    brush.voxels.length,
-    placedCatalogItem,
-    pairing.pairOpen
-  ]);
-
   const openPublishSheet = useCallback(
     ({ skipVoxelCheck = false, userOverride = null, originModal = '' } = {}) => {
       const hasAnyArt = Boolean(
@@ -3890,6 +3830,66 @@ export default function MobileStudio({
       await navigateToLandById(item.parcelId);
     }
   };
+
+  const draftAlerts = useMemo(() => {
+    const alert = buildSavedDraftNotification({
+      cloudDrafts: drafts.cloudDrafts,
+      localVoxelsCount: brush.voxels.length,
+      localTitle: title,
+      activeDraftId: drafts.activeDraftId
+    });
+    return alert ? [alert] : [];
+  }, [drafts.cloudDrafts, drafts.activeDraftId, brush.voxels.length, title]);
+
+  const activeNotificationFeatures = useMemo(() => {
+    const chatParcelIds = [];
+    const openChatPid =
+      chat.chatSelection?.sculpture?.parcelId || chat.chatSelection?.parcelId || '';
+    if (openChatPid) chatParcelIds.push(openChatPid);
+
+    const landParcelIds = [];
+    if (lands.landManageOpen && lands.landManageParcelId) {
+      landParcelIds.push(lands.landManageParcelId);
+    }
+    if (parcelVisit?.parcel?.parcelId) {
+      landParcelIds.push(parcelVisit.parcel.parcelId);
+    }
+    if (isInteractingWithLand && ar.activeArLand?.parcelId) {
+      landParcelIds.push(ar.activeArLand.parcelId);
+    }
+
+    const sculptureIds = ar.mapSelectedSculpture?.id ? [ar.mapSelectedSculpture.id] : [];
+    const snapshotIds = activeNotifSnapshot?.id ? [activeNotifSnapshot.id] : [];
+    const draftsActive = Boolean(
+      drafts.draftsOpen ||
+        brush.mode === 'publish' ||
+        ((brush.voxels.length > 0 || Boolean(placedCatalogItem)) &&
+          (brush.mode === 'draw' || brush.mode === 'transform'))
+    );
+
+    return {
+      chatParcelIds,
+      landParcelIds,
+      sculptureIds,
+      snapshotIds,
+      draftsActive,
+      approvalsOpen: Boolean(pairing.pairOpen)
+    };
+  }, [
+    chat.chatSelection,
+    lands.landManageOpen,
+    lands.landManageParcelId,
+    parcelVisit,
+    isInteractingWithLand,
+    ar.activeArLand,
+    ar.mapSelectedSculpture,
+    activeNotifSnapshot,
+    drafts.draftsOpen,
+    brush.mode,
+    brush.voxels.length,
+    placedCatalogItem,
+    pairing.pairOpen
+  ]);
 
   return (
     <NotificationProvider

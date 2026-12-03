@@ -1538,11 +1538,18 @@ function ARViewportCanvasInner({
             ud.wallMat.opacity = approachProfile.prismWallOpacity;
           }
           const isInsideLandPrism = Boolean(ud.insideParcel || liveDistM <= 1.5);
-          updateThreeWireframeDepthFade(sub, camera.position, {
-            camera,
+          if (isInsideLandPrism) {
             // Never fade out near land boundary edges when standing ON the land!
-            fadeNearWhenUncontained: !isInsideLandPrism
-          });
+            updateThreeWireframeDepthFade(sub, camera.position, {
+              camera,
+              fadeNearWhenUncontained: false
+            });
+          } else {
+            updateThreeWireframeDepthFade(sub, camera.position, {
+              camera,
+              fadeNearWhenUncontained: true
+            });
+          }
         }
 
         // Pass 3: Update sculptures (on-land & approached sculptures render with crisp zero-haze clarity)
