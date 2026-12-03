@@ -332,11 +332,11 @@ export function createAppServer(serverOptions = {}) {
   const effectivePublishRateLimit =
     Number.isFinite(Number(serverOptions?.publishRateLimit))
       ? Number(serverOptions.publishRateLimit)
-      : 30;
+      : 300;
   const effectiveMcpRateLimit =
     Number.isFinite(Number(serverOptions?.mcpRateLimit))
       ? Number(serverOptions.mcpRateLimit)
-      : 120;
+      : 1200;
   const abuseStrictOverride =
     typeof serverOptions?.strictAbuseGuard === 'boolean' ? serverOptions.strictAbuseGuard : undefined;
   const abuseSecret = process.env.ABUSE_GUARD_SECRET || CONFIG.sessionSecret;
@@ -990,7 +990,7 @@ export function createAppServer(serverOptions = {}) {
         scope: 'wallet_export',
         key: req.user.id,
         windowSec: 300,
-        maxRequests: 10
+        maxRequests: 30
       });
       const options = await issuePasskeyAssertionOptions(chatDb, {
         user: req.user,
@@ -1009,7 +1009,7 @@ export function createAppServer(serverOptions = {}) {
         scope: 'wallet_export',
         key: req.user.id,
         windowSec: 300,
-        maxRequests: 10
+        maxRequests: 30
       });
       await verifyAndConsumePasskeyAssertionChallenge(chatDb, {
         user: req.user,
@@ -1487,15 +1487,13 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/sculptures/:id/pins/owner-seal',
     requireAuth,
-    handleChatRoute(
-      (req) =>
-        getOwnerPinSeal(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          readIpfsJsonFn: readIpfsJsonDoc,
-          pinMasterKek: CONFIG.pinMasterKek
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+    handleChatRoute((req) =>
+      getOwnerPinSeal(chatDb, {
+        sculptureId: req.params.id,
+        user: req.user,
+        readIpfsJsonFn: readIpfsJsonDoc,
+        pinMasterKek: CONFIG.pinMasterKek
+      })
     )
   );
 
@@ -1517,33 +1515,29 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/sculptures/:id/pins/challenge',
     requireAuth,
-    handleChatRoute(
-      (req) =>
-        issueParcelPresenceChallenge(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body,
-          userAgent: req.headers['user-agent'] || ''
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+    handleChatRoute((req) =>
+      issueParcelPresenceChallenge(chatDb, {
+        sculptureId: req.params.id,
+        user: req.user,
+        body: req.body,
+        userAgent: req.headers['user-agent'] || ''
+      })
     )
   );
 
   app.post(
     '/api/sculptures/:id/pins/unlock',
     requireAuth,
-    handleChatRoute(
-      (req) =>
-        unlockPinnedBatchForParcelVisitor(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body,
-          userAgent: req.headers['user-agent'] || '',
-          readIpfsJsonFn: readIpfsJsonDoc,
-          pinMasterKek: CONFIG.pinMasterKek,
-          expectedRpId: getRequestRpId(req)
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+    handleChatRoute((req) =>
+      unlockPinnedBatchForParcelVisitor(chatDb, {
+        sculptureId: req.params.id,
+        user: req.user,
+        body: req.body,
+        userAgent: req.headers['user-agent'] || '',
+        readIpfsJsonFn: readIpfsJsonDoc,
+        pinMasterKek: CONFIG.pinMasterKek,
+        expectedRpId: getRequestRpId(req)
+      })
     )
   );
 

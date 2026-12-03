@@ -88,7 +88,7 @@ describe('Worker hardening', () => {
   test('agent challenge endpoint is rate limited per IP', async () => {
     const env = makeEnv();
     let last;
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 102; i++) {
       last = await worker.fetch(
         req('/api/agents/challenge', {
           method: 'POST',

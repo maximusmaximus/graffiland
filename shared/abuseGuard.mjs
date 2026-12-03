@@ -12,271 +12,276 @@ import { buildNormalizedDuplicateText } from './textGuard.mjs';
 
 /** @typedef {import('./types.d.ts').DbAdapter} DbAdapter */
 
-// Escalating cooldown ladder in seconds: 15s -> 45s -> 2m -> 10m -> 1h -> 24h
-export const COOLDOWN_BACKOFF_SECONDS = Object.freeze([15, 45, 120, 600, 3600, 86400]);
-export const MAX_COOLDOWN_SECONDS = 86400; // 24 hours
-export const STRIKE_DECAY_HOURS = 6; // -1 strike every 6 hours of clean behavior
-export const USERNAME_CHANGE_COOLDOWN_DAYS = 7;
-export const DEFAULT_DUPLICATE_WINDOW_SEC = 600; // 10 minutes
+// Laid-back escalating cooldown ladder in seconds: 5s -> 10s -> 20s -> 45s -> 90s -> 3m (no 24h auto-lockouts)
+export const COOLDOWN_BACKOFF_SECONDS = Object.freeze([5, 10, 20, 45, 90, 180]);
+export const MAX_COOLDOWN_SECONDS = 180; // 3 minutes max for automatic rate limits
+export const STRIKE_DECAY_HOURS = 0.5; // -1 strike every 30 minutes of clean behavior
+export const USERNAME_CHANGE_COOLDOWN_DAYS = 1; // 24 hours
+export const DEFAULT_DUPLICATE_WINDOW_SEC = 30; // 30 seconds
 export const POW_CHALLENGE_TTL_SEC = 180; // 3 minutes
+export const LEVEL1_STRIKE_THRESHOLD = 3;
+export const LEVEL2_STRIKE_THRESHOLD = 15;
+export const LEVEL3_STRIKE_THRESHOLD = 30;
+export const MAX_STORED_STRIKES = 100;
 
 /**
- * Action budgets matching Layer 2 specification (burst + sustained + min spacing + trust ramp).
+ * Laid-back action budgets (burst + sustained + minimal spacing + trust ramp).
+ * Generous 10x ceilings so normal creators never hit slowdowns while true bot floods remain bounded.
  */
 export const ABUSE_BUDGETS = Object.freeze({
   publish: {
     label: 'art publish',
-    burstMax: 4,
+    burstMax: 40,
     burstWindowSec: 600,
-    newAccountBurstMax: 2,
-    sustainedMax: 15,
+    newAccountBurstMax: 20,
+    sustainedMax: 150,
     sustainedWindowSec: 86400,
-    newAccountSustainedMax: 5,
-    minSpacingSec: 20,
+    newAccountSustainedMax: 50,
+    minSpacingSec: 2,
     dualKeyIp: true,
     requirePowAtLevel2: true,
-    level3MinSpacingSec: 3600,
-    duplicateWindowSec: 600
+    level3MinSpacingSec: 180,
+    duplicateWindowSec: 30
   },
   land_create: {
     label: 'new Land creation',
-    burstMax: 2,
+    burstMax: 20,
     burstWindowSec: 600,
-    newAccountBurstMax: 1,
-    sustainedMax: 8,
+    newAccountBurstMax: 10,
+    sustainedMax: 80,
     sustainedWindowSec: 86400,
-    newAccountSustainedMax: 3,
-    minSpacingSec: 60,
+    newAccountSustainedMax: 30,
+    minSpacingSec: 5,
     dualKeyIp: true,
     requirePowAtLevel2: true,
-    level3BlockSec: 86400,
-    duplicateWindowSec: 600
+    level3MinSpacingSec: 180,
+    duplicateWindowSec: 30
   },
   land_settings: {
     label: 'Land settings update',
-    burstMax: 16,
+    burstMax: 160,
     burstWindowSec: 600,
-    newAccountBurstMax: 10,
-    sustainedMax: 60,
+    newAccountBurstMax: 100,
+    sustainedMax: 600,
     sustainedWindowSec: 3600,
-    newAccountSustainedMax: 30,
+    newAccountSustainedMax: 300,
     minSpacingSec: 0,
     dualKeyIp: false,
     requirePowAtLevel2: true,
-    level3MinSpacingSec: 120,
-    duplicateWindowSec: 300
+    level3MinSpacingSec: 15,
+    duplicateWindowSec: 15
   },
   chat_message: {
     label: 'chat message',
-    burstMax: 8,
+    burstMax: 80,
     burstWindowSec: 60,
-    newAccountBurstMax: 5,
-    sustainedMax: 120,
+    newAccountBurstMax: 50,
+    sustainedMax: 1200,
     sustainedWindowSec: 3600,
-    newAccountSustainedMax: 60,
-    microBurstMax: 4,
+    newAccountSustainedMax: 600,
+    microBurstMax: 30,
     microBurstWindowSec: 10,
-    microBurstSlowModeSec: 10,
+    microBurstSlowModeSec: 5,
     minSpacingSec: 0,
     dualKeyIp: false,
     requirePowAtLevel2: true,
-    level3MinSpacingSec: 120,
-    duplicateWindowSec: 300
+    level3MinSpacingSec: 10,
+    duplicateWindowSec: 15
   },
   chat_admin: {
     label: 'chat admin / pin action',
-    burstMax: 20,
+    burstMax: 200,
     burstWindowSec: 600,
-    newAccountBurstMax: 12,
-    sustainedMax: 120,
+    newAccountBurstMax: 120,
+    sustainedMax: 1200,
     sustainedWindowSec: 3600,
-    newAccountSustainedMax: 60,
+    newAccountSustainedMax: 600,
     minSpacingSec: 0,
     dualKeyIp: false,
     requirePowAtLevel2: true,
-    level3MinSpacingSec: 120,
+    level3MinSpacingSec: 15,
     duplicateWindowSec: 0
   },
   media_upload: {
     label: 'media upload',
-    burstMax: 3,
+    burstMax: 30,
     burstWindowSec: 600,
-    newAccountBurstMax: 2,
-    sustainedMax: 12,
+    newAccountBurstMax: 20,
+    sustainedMax: 120,
     sustainedWindowSec: 86400,
-    newAccountSustainedMax: 5,
-    minSpacingSec: 5,
+    newAccountSustainedMax: 50,
+    minSpacingSec: 0,
     dualKeyIp: true,
     requirePowAtLevel2: true,
-    level3MinSpacingSec: 300,
+    level3MinSpacingSec: 30,
     duplicateWindowSec: 0
   },
   profile_update: {
     label: 'profile update',
-    burstMax: 3,
+    burstMax: 30,
     burstWindowSec: 3600,
-    newAccountBurstMax: 3,
-    sustainedMax: 10,
+    newAccountBurstMax: 30,
+    sustainedMax: 100,
     sustainedWindowSec: 86400,
-    newAccountSustainedMax: 6,
-    minSpacingSec: 2,
+    newAccountSustainedMax: 60,
+    minSpacingSec: 0,
     dualKeyIp: false,
     requirePowAtLevel2: true,
-    level3MinSpacingSec: 300,
+    level3MinSpacingSec: 30,
     duplicateWindowSec: 0
   },
   social_write: {
     label: 'land/social action',
-    burstMax: 30,
+    burstMax: 300,
     burstWindowSec: 600,
-    newAccountBurstMax: 18,
-    sustainedMax: 160,
+    newAccountBurstMax: 180,
+    sustainedMax: 1600,
     sustainedWindowSec: 3600,
-    newAccountSustainedMax: 80,
+    newAccountSustainedMax: 800,
     minSpacingSec: 0,
     dualKeyIp: false,
     requirePowAtLevel2: true,
-    level3MinSpacingSec: 120,
-    duplicateWindowSec: 300
+    level3MinSpacingSec: 15,
+    duplicateWindowSec: 15
   },
   draft_save: {
     label: 'cloud draft save',
-    burstMax: 60,
+    burstMax: 600,
     burstWindowSec: 60,
-    newAccountBurstMax: 40,
-    sustainedMax: 600,
+    newAccountBurstMax: 400,
+    sustainedMax: 6000,
     sustainedWindowSec: 3600,
-    newAccountSustainedMax: 300,
+    newAccountSustainedMax: 3000,
+    minSpacingSec: 0,
+    dualKeyIp: false,
+    requirePowAtLevel2: false,
+    level3MinSpacingSec: 5,
+    duplicateWindowSec: 0
+  },
+  mcp_write: {
+    label: 'MCP agent write',
+    burstMax: 100,
+    burstWindowSec: 60,
+    newAccountBurstMax: 60,
+    sustainedMax: 1200,
+    sustainedWindowSec: 3600,
+    newAccountSustainedMax: 600,
     minSpacingSec: 0,
     dualKeyIp: false,
     requirePowAtLevel2: false,
     level3MinSpacingSec: 15,
     duplicateWindowSec: 0
   },
-  mcp_write: {
-    label: 'MCP agent write',
-    burstMax: 10,
-    burstWindowSec: 60,
-    newAccountBurstMax: 6,
-    sustainedMax: 120,
-    sustainedWindowSec: 3600,
-    newAccountSustainedMax: 60,
-    minSpacingSec: 0,
-    dualKeyIp: false,
-    requirePowAtLevel2: false,
-    level3MinSpacingSec: 120,
-    duplicateWindowSec: 0
-  },
   auth_anon: {
     label: 'authentication / registration',
-    burstMax: 20,
+    burstMax: 200,
     burstWindowSec: 60,
-    newAccountBurstMax: 20,
-    sustainedMax: 100,
+    newAccountBurstMax: 200,
+    sustainedMax: 1000,
     sustainedWindowSec: 3600,
-    newAccountSustainedMax: 100,
+    newAccountSustainedMax: 1000,
     minSpacingSec: 0,
     dualKeyIp: true,
     requirePowAtLevel2: false,
-    level3MinSpacingSec: 30,
+    level3MinSpacingSec: 5,
     duplicateWindowSec: 0
   },
   trigger_create: {
     label: 'trigger creation',
-    burstMax: 6,
+    burstMax: 60,
     burstWindowSec: 600,
-    newAccountBurstMax: 3,
-    sustainedMax: 30,
+    newAccountBurstMax: 30,
+    sustainedMax: 300,
     sustainedWindowSec: 86400,
-    newAccountSustainedMax: 10,
-    minSpacingSec: 2,
+    newAccountSustainedMax: 100,
+    minSpacingSec: 0,
     dualKeyIp: false,
     requirePowAtLevel2: true,
-    level3MinSpacingSec: 180,
-    duplicateWindowSec: 300
+    level3MinSpacingSec: 20,
+    duplicateWindowSec: 15
   },
   trigger_fire: {
     label: 'trigger activation',
-    burstMax: 15,
+    burstMax: 150,
     burstWindowSec: 60,
-    newAccountBurstMax: 10,
-    sustainedMax: 200,
+    newAccountBurstMax: 100,
+    sustainedMax: 2000,
     sustainedWindowSec: 3600,
-    newAccountSustainedMax: 80,
+    newAccountSustainedMax: 800,
     minSpacingSec: 0,
     dualKeyIp: false,
     requirePowAtLevel2: false,
-    level3MinSpacingSec: 30,
+    level3MinSpacingSec: 5,
     duplicateWindowSec: 0
   },
   link_create: {
     label: 'entity link creation',
-    burstMax: 6,
+    burstMax: 60,
     burstWindowSec: 600,
-    newAccountBurstMax: 3,
-    sustainedMax: 30,
+    newAccountBurstMax: 30,
+    sustainedMax: 300,
     sustainedWindowSec: 86400,
-    newAccountSustainedMax: 10,
-    minSpacingSec: 2,
+    newAccountSustainedMax: 100,
+    minSpacingSec: 0,
     dualKeyIp: true,
     requirePowAtLevel2: true,
-    level3MinSpacingSec: 180,
-    duplicateWindowSec: 300
+    level3MinSpacingSec: 20,
+    duplicateWindowSec: 15
   },
   proposal_create: {
     label: 'governance / edit proposal',
-    burstMax: 5,
+    burstMax: 50,
     burstWindowSec: 600,
-    newAccountBurstMax: 3,
-    sustainedMax: 25,
+    newAccountBurstMax: 30,
+    sustainedMax: 250,
     sustainedWindowSec: 86400,
-    newAccountSustainedMax: 8,
-    minSpacingSec: 5,
+    newAccountSustainedMax: 80,
+    minSpacingSec: 0,
     dualKeyIp: true,
     requirePowAtLevel2: true,
-    level3MinSpacingSec: 300,
-    duplicateWindowSec: 600
+    level3MinSpacingSec: 30,
+    duplicateWindowSec: 30
   },
   proposal_respond: {
     label: 'proposal decision / vote',
-    burstMax: 12,
+    burstMax: 120,
     burstWindowSec: 300,
-    newAccountBurstMax: 8,
-    sustainedMax: 80,
+    newAccountBurstMax: 80,
+    sustainedMax: 800,
     sustainedWindowSec: 3600,
-    newAccountSustainedMax: 40,
+    newAccountSustainedMax: 400,
     minSpacingSec: 0,
     dualKeyIp: false,
     requirePowAtLevel2: false,
-    level3MinSpacingSec: 60,
+    level3MinSpacingSec: 10,
     duplicateWindowSec: 0
   },
   dao_activate: {
     label: 'Land DAO activation',
-    burstMax: 2,
+    burstMax: 20,
     burstWindowSec: 600,
-    newAccountBurstMax: 1,
-    sustainedMax: 5,
+    newAccountBurstMax: 10,
+    sustainedMax: 50,
     sustainedWindowSec: 86400,
-    newAccountSustainedMax: 2,
-    minSpacingSec: 30,
+    newAccountSustainedMax: 20,
+    minSpacingSec: 3,
     dualKeyIp: true,
     requirePowAtLevel2: true,
-    level3BlockSec: 3600,
+    level3MinSpacingSec: 180,
     duplicateWindowSec: 0
   },
   dao_vote: {
     label: 'Land DAO vote',
-    burstMax: 10,
+    burstMax: 100,
     burstWindowSec: 300,
-    newAccountBurstMax: 6,
-    sustainedMax: 60,
+    newAccountBurstMax: 60,
+    sustainedMax: 600,
     sustainedWindowSec: 3600,
-    newAccountSustainedMax: 30,
+    newAccountSustainedMax: 300,
     minSpacingSec: 0,
     dualKeyIp: false,
     requirePowAtLevel2: false,
-    level3MinSpacingSec: 60,
+    level3MinSpacingSec: 10,
     duplicateWindowSec: 0
   }
 });
@@ -498,7 +503,7 @@ export async function hashClientIp(rawIp, secret = '') {
 // ─── Strike Decay, Cooldown Escalation & Trust Ramp ──────────────────────────
 
 /**
- * Computes current effective strike count after automatic time decay (-1 strike per 6h clean).
+ * Computes current effective strike count after automatic time decay (-1 strike per 30m clean).
  * @param {any} row
  * @param {number} [nowMs]
  */
@@ -513,20 +518,40 @@ export function computeDecayedStrikes(row, nowMs = Date.now()) {
 }
 
 /**
+ * Computes effective automatic cooldown remaining (seconds), clamping any legacy pre-deploy
+ * long lockouts (e.g. old 24h deadlines) against `last_strike_at + MAX_COOLDOWN_SECONDS`
+ * so users stuck on old 24h timers are immediately freed upon deploy.
+ * Manual admin mutes are tracked separately in `manual_mute_until` and are unaffected.
+ * @param {any} row
+ * @param {number} [nowMs]
+ */
+export function computeEffectiveAutoCooldownSec(row, nowMs = Date.now()) {
+  const rawCooldownMs = row?.cooldown_until ? Date.parse(String(row.cooldown_until)) : 0;
+  if (!Number.isFinite(rawCooldownMs) || rawCooldownMs <= nowMs) return 0;
+  const lastStrikeMs = row?.last_strike_at ? Date.parse(String(row.last_strike_at)) : 0;
+  const cappedMs =
+    Number.isFinite(lastStrikeMs) && lastStrikeMs > 0
+      ? Math.min(rawCooldownMs, lastStrikeMs + MAX_COOLDOWN_SECONDS * 1000)
+      : Math.min(rawCooldownMs, nowMs + MAX_COOLDOWN_SECONDS * 1000);
+  if (!Number.isFinite(cappedMs) || cappedMs <= nowMs) return 0;
+  return Math.min(MAX_COOLDOWN_SECONDS, Math.ceil((cappedMs - nowMs) / 1000));
+}
+
+/**
  * Maps effective strike count + manual admin mute state to Friction Ladder level (0–3).
  * @param {number} effectiveStrikes
  * @param {boolean} [manualMuteActive=false]
  */
 export function resolveCooldownLevel(effectiveStrikes, manualMuteActive = false) {
-  if (manualMuteActive || effectiveStrikes >= 5) return 3;
-  if (effectiveStrikes >= 3) return 2;
-  if (effectiveStrikes >= 1) return 1;
+  if (manualMuteActive || effectiveStrikes >= LEVEL3_STRIKE_THRESHOLD) return 3;
+  if (effectiveStrikes >= LEVEL2_STRIKE_THRESHOLD) return 2;
+  if (effectiveStrikes >= LEVEL1_STRIKE_THRESHOLD) return 1;
   return 0;
 }
 
 /**
  * Returns backoff cooldown duration (seconds) for a given strike count.
- * Trip 1 -> 15s, Trip 2 -> 45s, Trip 3 -> 2m, Trip 4 -> 10m, Trip 5 -> 1h, Trip 6+ -> 24h.
+ * Trip 1 -> 5s, Trip 2 -> 10s, Trip 3 -> 20s, Trip 4 -> 45s, Trip 5 -> 90s, Trip 6+ -> 3m.
  * @param {number} strikes
  */
 export function getBackoffSecondsForStrikes(strikes) {
@@ -538,13 +563,13 @@ export function getBackoffSecondsForStrikes(strikes) {
 }
 
 /**
- * Computes PoW difficulty bits for Level 2+ accounts (~1.5s to ~6s in browser).
+ * Computes PoW difficulty bits for Level 2+ accounts (~0.2s to ~1.2s in browser).
  * @param {number} effectiveStrikes
  */
 export function getPowDifficultyBits(effectiveStrikes) {
-  if (effectiveStrikes >= 5) return 18;
-  if (effectiveStrikes >= 4) return 17;
-  return 16;
+  if (effectiveStrikes >= LEVEL3_STRIKE_THRESHOLD) return 16;
+  if (effectiveStrikes >= 20) return 15;
+  return 14;
 }
 
 /**
@@ -753,7 +778,7 @@ export async function recordAbuseStrike(
   }
 ) {
   if (!db || !actorKey) {
-    return { strikes: 1, cooldownLevel: 1, retryAfterSec: 15, tickerSuppressed: false };
+    return { strikes: 1, cooldownLevel: 0, retryAfterSec: COOLDOWN_BACKOFF_SECONDS[0], tickerSuppressed: false };
   }
 
   const nowIso = new Date(nowMs).toISOString();
@@ -762,7 +787,7 @@ export async function recordAbuseStrike(
     .catch(() => null);
 
   const decayedPrev = computeDecayedStrikes(existing, nowMs);
-  const nextStrikes = Math.min(20, decayedPrev + Math.max(1, Number(severity || 1)));
+  const nextStrikes = Math.min(MAX_STORED_STRIKES, decayedPrev + Math.max(1, Number(severity || 1)));
   const totalViolations = Number(existing?.total_violations || 0) + 1;
   const manualMuteMs = existing?.manual_mute_until ? Date.parse(existing.manual_mute_until) : 0;
   const manualMuteActive = Number.isFinite(manualMuteMs) && manualMuteMs > nowMs;
@@ -773,18 +798,9 @@ export async function recordAbuseStrike(
   if (applyCooldown) {
     const baseSec =
       customCooldownSec > 0 ? Math.ceil(customCooldownSec) : getBackoffSecondsForStrikes(nextStrikes);
-    const prevCooldownMs = cooldownUntilIso ? Date.parse(cooldownUntilIso) : 0;
-    const prevRemainingSec =
-      Number.isFinite(prevCooldownMs) && prevCooldownMs > nowMs
-        ? Math.ceil((prevCooldownMs - nowMs) / 1000)
-        : 0;
-    // Hammering during active cooldown extends remaining timer by 1.5x (or takes the escalated base, whichever is higher)
-    retryAfterSec = Math.min(
-      MAX_COOLDOWN_SECONDS,
-      prevRemainingSec > 0
-        ? Math.max(baseSec, Math.ceil(prevRemainingSec * 1.5))
-        : baseSec
-    );
+    const prevRemainingSec = computeEffectiveAutoCooldownSec(existing, nowMs);
+    // Gentle capped backoff — never multiply remaining timer on retry
+    retryAfterSec = Math.min(MAX_COOLDOWN_SECONDS, Math.max(baseSec, prevRemainingSec));
     cooldownUntilIso = new Date(nowMs + retryAfterSec * 1000).toISOString();
   }
 
@@ -980,6 +996,7 @@ async function evaluateSingleActorGuard(
   {
     actorKey,
     actorType,
+    parentUserKey = '',
     userId = '',
     username = '',
     scope,
@@ -1000,33 +1017,31 @@ async function evaluateSingleActorGuard(
     return { allowed: true, level: 0, strikes: 0, trust };
   }
 
-  const strikeRow = await db
-    .get('SELECT * FROM abuse_strikes WHERE actor_key = ?', [actorKey])
-    .catch(() => null);
+  const [strikeRow, parentRow] = await Promise.all([
+    db.get('SELECT * FROM abuse_strikes WHERE actor_key = ?', [actorKey]).catch(() => null),
+    parentUserKey && parentUserKey !== actorKey
+      ? db.get('SELECT manual_mute_until FROM abuse_strikes WHERE actor_key = ?', [parentUserKey]).catch(() => null)
+      : Promise.resolve(null)
+  ]);
   const effectiveStrikes = computeDecayedStrikes(strikeRow, nowMs);
   const manualMuteMs = strikeRow?.manual_mute_until ? Date.parse(strikeRow.manual_mute_until) : 0;
-  const manualMuteActive = Number.isFinite(manualMuteMs) && manualMuteMs > nowMs;
+  const parentMuteMs = parentRow?.manual_mute_until ? Date.parse(parentRow.manual_mute_until) : 0;
+  const effectiveMuteMs = Math.max(
+    Number.isFinite(manualMuteMs) ? manualMuteMs : 0,
+    Number.isFinite(parentMuteMs) ? parentMuteMs : 0
+  );
+  const manualMuteActive = effectiveMuteMs > nowMs;
   const level = resolveCooldownLevel(effectiveStrikes, manualMuteActive);
 
-  // 1. Active cooldown / manual mute check
-  const cooldownMs = strikeRow?.cooldown_until ? Date.parse(strikeRow.cooldown_until) : 0;
-  const activeCooldownSec =
-    Number.isFinite(cooldownMs) && cooldownMs > nowMs ? Math.ceil((cooldownMs - nowMs) / 1000) : 0;
-  const manualMuteSec = manualMuteActive ? Math.ceil((manualMuteMs - nowMs) / 1000) : 0;
+  // 1. Active cooldown (scoped per-action, capped <= MAX_COOLDOWN_SECONDS, NO 1.5x retry penalty)
+  //    or global moderator manual mute check
+  const activeCooldownSec = computeEffectiveAutoCooldownSec(strikeRow, nowMs);
+  const lastScope = String(strikeRow?.last_scope || '').trim();
+  const autoCooldownAppliesToScope = activeCooldownSec > 0 && (!lastScope || lastScope === scope);
+  const manualMuteSec = manualMuteActive ? Math.ceil((effectiveMuteMs - nowMs) / 1000) : 0;
 
-  if (strictMode && (activeCooldownSec > 0 || manualMuteSec > 0)) {
-    let finalRetrySec = Math.max(activeCooldownSec, manualMuteSec);
-    // Hammering during active auto-cooldown extends remaining timer by 1.5x
-    if (activeCooldownSec > 0 && !manualMuteActive) {
-      finalRetrySec = Math.min(MAX_COOLDOWN_SECONDS, Math.ceil(activeCooldownSec * 1.5));
-      const extendedUntil = new Date(nowMs + finalRetrySec * 1000).toISOString();
-      await db
-        .run(
-          'UPDATE abuse_strikes SET cooldown_until = ?, updated_at = ? WHERE actor_key = ?',
-          [extendedUntil, new Date(nowMs).toISOString(), actorKey]
-        )
-        .catch(() => {});
-    }
+  if (strictMode && (manualMuteSec > 0 || autoCooldownAppliesToScope)) {
+    const finalRetrySec = manualMuteActive ? Math.max(activeCooldownSec, manualMuteSec) : activeCooldownSec;
     const reason = manualMuteActive
       ? 'This account is temporarily in a moderator cooling period.'
       : `Please slow down (${budget.label}). Wait ${formatCooldownDuration(finalRetrySec)} before retrying.`;
@@ -1035,7 +1050,7 @@ async function evaluateSingleActorGuard(
       retryAfterSec: finalRetrySec,
       cooldownLevel: Math.max(1, level),
       strikes: effectiveStrikes,
-      scope,
+      scope: manualMuteActive ? 'global' : scope,
       code: 'ABUSE_COOLDOWN',
       reason
     });
@@ -1208,9 +1223,9 @@ async function evaluateSingleActorGuard(
     : budget.sustainedMax;
 
   if (strictMode && level >= 3) {
-    // Cooling box throttles sustained & burst to 10% quota (minimum 1)
-    burstLimit = Math.max(1, Math.floor(burstLimit * 0.1));
-    sustainedLimit = Math.max(1, Math.floor(sustainedLimit * 0.1));
+    // Cooling box throttles sustained & burst to 25% quota (minimum 2)
+    burstLimit = Math.max(2, Math.floor(burstLimit * 0.25));
+    sustainedLimit = Math.max(2, Math.floor(sustainedLimit * 0.25));
   } else if (!strictMode) {
     burstLimit = Math.max(burstLimit * 25, 100);
     sustainedLimit = Math.max(sustainedLimit * 25, 400);
@@ -1281,7 +1296,7 @@ async function evaluateSingleActorGuard(
     );
   }
 
-  // 6. Duplicate-content fingerprinting (short 5–10m window)
+  // 6. Short-window duplicate-content guard (15–30s, gentle 429 without adding abuse strikes)
   const dupWindow = strictMode ? Number(budget.duplicateWindowSec || 0) : 0;
   if (dupWindow > 0 && duplicatePayload && duplicatePayload.length > 0) {
     const dupCheck = await checkDuplicateContent(db, {
@@ -1292,25 +1307,14 @@ async function evaluateSingleActorGuard(
       nowMs
     });
     if (dupCheck.duplicate) {
-      const strikeRes = await recordAbuseStrike(db, {
-        actorKey,
-        actorType,
-        userId,
-        username,
-        scope,
-        reason: `Repeated duplicate ${budget.label} submission within ${Math.round(dupWindow / 60)}m`,
-        applyCooldown: true,
-        nowMs
-      });
+      const waitSec = Math.max(5, Math.min(15, dupWindow));
       throw new AbuseGuardError(
-        `Duplicate ${budget.label} detected. Please change your content or wait ${formatCooldownDuration(
-          strikeRes.retryAfterSec
-        )}.`,
+        `Duplicate ${budget.label} detected. Please wait ${formatCooldownDuration(waitSec)} or change your content.`,
         {
           statusCode: 429,
-          retryAfterSec: strikeRes.retryAfterSec,
-          cooldownLevel: strikeRes.cooldownLevel,
-          strikes: strikeRes.strikes,
+          retryAfterSec: waitSec,
+          cooldownLevel: level,
+          strikes: effectiveStrikes,
           scope,
           code: 'DUPLICATE_CONTENT',
           reason: `Duplicate ${budget.label} blocked`
@@ -1354,6 +1358,7 @@ async function evaluateSingleActorGuard(
  *   scope: keyof typeof ABUSE_BUDGETS,
  *   user?: any,
  *   req?: any,
+ *   actorKeyPrefix?: string,
  *   resourceKey?: string,
  *   duplicatePayload?: string[] | null,
  *   secret?: string,
@@ -1369,6 +1374,7 @@ export async function enforceAbuseGuard(
     scope,
     user = null,
     req = null,
+    actorKeyPrefix = 'user',
     resourceKey = '',
     duplicatePayload = null,
     secret = '',
@@ -1388,7 +1394,9 @@ export async function enforceAbuseGuard(
   const { powToken, powNonce } = extractPowHeaders(req);
   const trust = await computeAccountTrust(db, user, nowMs);
 
-  const primaryUserKey = user?.id ? `user:${user.id}` : '';
+  const cleanPrefix = String(actorKeyPrefix || 'user').trim() || 'user';
+  const parentUserKey = user?.id ? `user:${user.id}` : '';
+  const primaryUserKey = user?.id ? `${cleanPrefix}:${user.id}` : '';
   const rawIp = extractClientIp(req);
   const ipKey = rawIp ? await hashClientIp(rawIp, effectiveSecret) : '';
 
@@ -1396,7 +1404,8 @@ export async function enforceAbuseGuard(
   if (primaryUserKey) {
     primaryResult = await evaluateSingleActorGuard(db, {
       actorKey: primaryUserKey,
-      actorType: 'user',
+      actorType: cleanPrefix === 'user' ? 'user' : 'agent',
+      parentUserKey,
       userId: user.id,
       username: user.username || '',
       scope,
@@ -1454,7 +1463,7 @@ export async function enforceAbuseGuard(
 
 /**
  * Returns the set of `user_id`s currently suppressed from the public Live Activity Ticker
- * (Level 3 actors with >= 5 effective strikes or active admin ticker mute).
+ * (Level 3 actors with >= LEVEL3_STRIKE_THRESHOLD effective strikes or active admin ticker mute).
  * @param {DbAdapter} db
  * @param {number} [nowMs]
  * @returns {Promise<Set<string>>}
@@ -1466,7 +1475,8 @@ export async function getTickerSuppressedUserIds(db, nowMs = Date.now()) {
     .all(
       `SELECT user_id, strikes, last_strike_at, manual_mute_until, ticker_suppressed
        FROM abuse_strikes
-       WHERE user_id != '' AND (ticker_suppressed = 1 OR strikes >= 5 OR manual_mute_until != '')`
+       WHERE user_id != '' AND (ticker_suppressed = 1 OR strikes >= ? OR manual_mute_until != '')`,
+      [LEVEL3_STRIKE_THRESHOLD]
     )
     .catch(() => []);
 
@@ -1476,8 +1486,12 @@ export async function getTickerSuppressedUserIds(db, nowMs = Date.now()) {
     const effStrikes = computeDecayedStrikes(row, nowMs);
     const muteMs = row?.manual_mute_until ? Date.parse(row.manual_mute_until) : 0;
     const muteActive = Number.isFinite(muteMs) && muteMs > nowMs;
-    // Stay suppressed if manually muted or effective strikes >= 5 (or explicit ticker_suppressed while strikes >= 3)
-    if (muteActive || effStrikes >= 5 || (Number(row?.ticker_suppressed || 0) === 1 && effStrikes >= 3)) {
+    // Stay suppressed if manually muted or effective strikes >= Level 3 (or explicit ticker_suppressed while >= Level 2)
+    if (
+      muteActive ||
+      effStrikes >= LEVEL3_STRIKE_THRESHOLD ||
+      (Number(row?.ticker_suppressed || 0) === 1 && effStrikes >= LEVEL2_STRIKE_THRESHOLD)
+    ) {
       out.add(uid);
     }
   }
@@ -1552,16 +1566,16 @@ export async function listAdminAbuseReport(db, nowMs = Date.now()) {
     const effectiveStrikes = computeDecayedStrikes(row, nowMs);
     const muteMs = row.manual_mute_until ? Date.parse(row.manual_mute_until) : 0;
     const manualMuteActive = Number.isFinite(muteMs) && muteMs > nowMs;
-    const cooldownMs = row.cooldown_until ? Date.parse(row.cooldown_until) : 0;
+    const autoCooldownRemainingSec = computeEffectiveAutoCooldownSec(row, nowMs);
     const cooldownRemainingSec = Math.max(
-      Number.isFinite(cooldownMs) && cooldownMs > nowMs ? Math.ceil((cooldownMs - nowMs) / 1000) : 0,
+      autoCooldownRemainingSec,
       manualMuteActive ? Math.ceil((muteMs - nowMs) / 1000) : 0
     );
     const level = resolveCooldownLevel(effectiveStrikes, manualMuteActive);
     const tickerSuppressed =
       manualMuteActive ||
-      effectiveStrikes >= 5 ||
-      (Number(row.ticker_suppressed || 0) === 1 && effectiveStrikes >= 3);
+      effectiveStrikes >= LEVEL3_STRIKE_THRESHOLD ||
+      (Number(row.ticker_suppressed || 0) === 1 && effectiveStrikes >= LEVEL2_STRIKE_THRESHOLD);
 
     if (cooldownRemainingSec > 0 || level >= 2) activeThrottledCount += 1;
     if (level === 1) level1Count += 1;
@@ -1683,7 +1697,7 @@ export async function adminMuteAbuseActor(
     adminUser = null,
     durationHours = 24,
     suppressTicker = true,
-    addStrikes = 5,
+    addStrikes = LEVEL3_STRIKE_THRESHOLD,
     note = 'Placed in cooling box by administrator',
     nowMs = Date.now()
   }
@@ -1697,7 +1711,10 @@ export async function adminMuteAbuseActor(
   const nowIso = new Date(nowMs).toISOString();
   const isUserKey = cleanKey.startsWith('user:');
   const userId = isUserKey ? cleanKey.slice(5) : '';
-  const strikesToSet = Math.max(5, Math.min(20, Number(addStrikes || 5)));
+  const strikesToSet = Math.max(
+    LEVEL3_STRIKE_THRESHOLD,
+    Math.min(MAX_STORED_STRIKES, Number(addStrikes || LEVEL3_STRIKE_THRESHOLD))
+  );
 
   await db.run(
     `INSERT INTO abuse_strikes (

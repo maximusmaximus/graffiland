@@ -598,7 +598,7 @@ function getRuntimeConfig(env) {
     walletEncryptionKey: env.WALLET_ENCRYPTION_KEY || 'graffiland-worker-dev-wallet-key',
     pinMasterKek:
       env.PIN_MASTER_KEK || env.WALLET_ENCRYPTION_KEY || 'graffiland-worker-dev-pin-kek',
-    relayerDailyQuota: Number(env.RELAYER_DAILY_QUOTA || 25),
+    relayerDailyQuota: Number(env.RELAYER_DAILY_QUOTA || 250),
     missingSecrets: ['SESSION_SECRET', 'WALLET_ENCRYPTION_KEY'].filter((k) => {
       const val = String(env[k] || '').trim();
       return !val || val.startsWith('graffiland-worker-dev-');
@@ -2541,7 +2541,7 @@ export default {
           scope: 'wallet_export',
           key: user.id,
           windowSec: 300,
-          maxRequests: 10
+          maxRequests: 30
         });
         const options = await issuePasskeyAssertionOptions(d1Adapter, {
           user,
@@ -2566,7 +2566,7 @@ export default {
           scope: 'wallet_export',
           key: user.id,
           windowSec: 300,
-          maxRequests: 10
+          maxRequests: 30
         });
         const body = await request.json().catch(() => ({}));
         const allowedOrigins = resolveTrustedWebAuthnOrigins(request, cfg);
@@ -2736,7 +2736,7 @@ export default {
           scope: 'agent_challenge',
           key: clientIp(request),
           windowSec: 60,
-          maxRequests: 20
+          maxRequests: 100
         });
         const body = await request.json().catch(() => ({}));
         const out = await issueAgentAuthChallenge(d1Adapter, {
@@ -2755,7 +2755,7 @@ export default {
           scope: 'agent_register',
           key: clientIp(request),
           windowSec: 3600,
-          maxRequests: 10
+          maxRequests: 50
         });
         const body = await request.json().catch(() => ({}));
         const out = await registerOrLoginAgentWallet(d1Adapter, {
@@ -2972,7 +2972,7 @@ export default {
           scope: 'land_claim',
           key: user.id,
           windowSec: 60,
-          maxRequests: 10
+          maxRequests: 100
         });
         const body = await request.json().catch(() => ({}));
         await guardWorkerWrite('land_create', {
@@ -3048,7 +3048,7 @@ export default {
         const googleMapsApiKey = String(env.GOOGLE_MAPS_API_KEY || '').trim();
         const geocodeLimit = webBotAuthRateLimit(webBotAuthVerdict, {
           key: clientIp(request),
-          maxRequests: googleMapsApiKey ? 60 : 30
+          maxRequests: googleMapsApiKey ? 600 : 300
         });
         await checkRateLimit(d1Adapter, {
           scope: 'geocode',
@@ -3079,7 +3079,7 @@ export default {
         const googleMapsApiKey = String(env.GOOGLE_MAPS_API_KEY || '').trim();
         const geocodeLimit = webBotAuthRateLimit(webBotAuthVerdict, {
           key: clientIp(request),
-          maxRequests: 45
+          maxRequests: 450
         });
         await checkRateLimit(d1Adapter, {
           scope: 'geocode-place',
@@ -3109,7 +3109,7 @@ export default {
           scope: 'geocode-reverse',
           key: clientIp(request),
           windowSec: 60,
-          maxRequests: 45
+          maxRequests: 450
         });
         const out = await reverseGeocodeLocation({
           lat: url.searchParams.has('lat') ? Number(url.searchParams.get('lat')) : null,
@@ -3796,8 +3796,8 @@ export default {
         const clientIp = request.headers.get('CF-Connecting-IP') || 'anon';
         // Verified RFC 9421 signed agents get a higher MCP ceiling keyed by their agent origin.
         const mcpLimit = pairingCode
-          ? { key: pairingCode, maxRequests: 120 }
-          : webBotAuthRateLimit(webBotAuthVerdict, { key: clientIp, maxRequests: 120 });
+          ? { key: pairingCode, maxRequests: 1200 }
+          : webBotAuthRateLimit(webBotAuthVerdict, { key: clientIp, maxRequests: 1200 });
         await checkRateLimit(d1Adapter, {
           scope: 'mcp',
           key: mcpLimit.key,
@@ -3903,7 +3903,7 @@ export default {
           scope: 'model_url',
           key: user.id,
           windowSec: 60,
-          maxRequests: 10
+          maxRequests: 100
         });
       } catch (err) {
         return jsonResponse({ error: err.message }, err?.statusCode || 429, request);
@@ -4897,7 +4897,7 @@ export default {
           scope: 'land_create',
           key: user.id,
           windowSec: 60,
-          maxRequests: 30
+          maxRequests: 300
         });
         await guardWorkerWrite('publish', {
           user,
@@ -5357,7 +5357,7 @@ export default {
           scope: 'publish',
           key: user.id,
           windowSec: 60,
-          maxRequests: 30
+          maxRequests: 300
         });
         await guardWorkerWrite('publish', {
           user,
@@ -6179,7 +6179,10 @@ export default {
         }
         const user = await getAuthUser(request, env, cfg);
         if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-        await guardWorkerWrite('chat_admin', { user, resourceKey: sculptureId });
+        // Only pin batch writes consume chat_admin budget; read/unlock handshakes (owner-seal, challenge, unlock) do not.
+        if (action === 'batch') {
+          await guardWorkerWrite('chat_admin', { user, resourceKey: sculptureId });
+        }
         const body = await request.json().catch(() => ({}));
         let out;
         if (action === 'owner-seal') {

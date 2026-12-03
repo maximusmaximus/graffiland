@@ -352,9 +352,12 @@ export async function handleMcpJsonRpc(
       }
     }
     if (domainScope && ownerUser) {
+      // Isolate paired/autonomous MCP strikes in `mcp:<userId>` so agent traffic never slows down
+      // the human owner's mobile/desktop UI (admin manual mutes on `user:<userId>` still apply).
       await enforceAbuseGuard(db, {
         scope: 'mcp_write',
         user: ownerUser,
+        actorKeyPrefix: 'mcp',
         req,
         secret: abuseSecret,
         env: abuseEnv
@@ -362,6 +365,7 @@ export async function handleMcpJsonRpc(
       await enforceAbuseGuard(db, {
         scope: domainScope,
         user: ownerUser,
+        actorKeyPrefix: 'mcp',
         req,
         resourceKey: String(args?.parcelId || args?.sculptureId || ''),
         secret: abuseSecret,

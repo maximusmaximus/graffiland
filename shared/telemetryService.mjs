@@ -238,7 +238,7 @@ export async function ingestTelemetryBatch(db, body, { actorKey = 'anon', skipRa
       scope: 'telemetry_batch',
       key: rateKey,
       windowSec: 60,
-      maxRequests: 60
+      maxRequests: 600
     });
   }
 
