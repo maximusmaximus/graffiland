@@ -162,11 +162,12 @@ function IsometricFallbackBlueprint({
     volume,
     viewportWidth: 360,
     viewportHeight: 220,
-    topInsetPx: 46,
-    bottomInsetPx: 38,
+    topInsetPx: 44,
+    bottomInsetPx: 34,
     marginPx: 8,
-    labelHeight: 32,
+    labelHeight: 24,
     gapPx: 6,
+    avoidRects: [{ x: Math.max(0, topCenterX - 96), y: Math.max(0, labelY - 14), w: 192, h: 24 }],
     projectScreenPt: (_lng, _lat, _alt, _sc, idx, total) => {
       const frac = total <= 1 ? 0 : idx / (total - 1) - 0.5;
       return {
@@ -274,7 +275,6 @@ function IsometricFallbackBlueprint({
                 onClick={() => onSelectSculpture?.(c.sculpture)}
               >
                 <span className="plot-iso-callout-title">{c.title}</span>
-                <span className="plot-iso-callout-meta mono">{c.subtitle}</span>
               </button>
               <a
                 href={c.sculptureUrl}
@@ -683,16 +683,18 @@ export default function LandIsometricPreview({
       (sc) => sc && !sc.hidden && sc.id
     );
     const desktopPointers = w >= 460;
+    const compactCalloutH = w < 520 ? 26 : 30;
     const allSideCallouts = computeSideArtworkCallouts({
       sculptures: previewSculptures,
       volume: curVol,
       viewportWidth: w,
       viewportHeight: h,
-      topInsetPx: 48,
-      bottomInsetPx: 42,
+      topInsetPx: 46,
+      bottomInsetPx: 40,
       marginPx: w < 520 ? 8 : 12,
-      labelHeight: w < 520 ? 32 : 36,
+      labelHeight: compactCalloutH,
       gapPx: 6,
+      avoidRects: [...reservedRects, ...placedRects],
       getSculptureTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
       projectScreenPt: (lng, lat, alt) =>
         projectLngLatAltToScreen(map, maplibregl, lng, lat, alt)
@@ -1414,10 +1416,6 @@ export default function LandIsometricPreview({
                 {hydratedPreviewSculptures
                   .filter((sc) => sc && !sc.hidden && sc.id)
                   .map((sc) => {
-                    const sub =
-                      sc.modelType === 'custom-3d'
-                        ? `${String(sc.customModel?.format || '3D').toUpperCase()} 3D`
-                        : `${Number(sc.voxelCount || sc.voxels?.length || 0)} blocks`;
                     const sculptureUrl =
                       buildSculptureShareUrl(sc.id) || `?sculpture=${encodeURIComponent(String(sc.id))}`;
                     return (
@@ -1439,7 +1437,6 @@ export default function LandIsometricPreview({
                           onClick={() => onSelectSculpture?.(sc)}
                         >
                           <span className="plot-iso-callout-title">{sc.title || '3D Artwork'}</span>
-                          <span className="plot-iso-callout-meta mono">{sub}</span>
                         </button>
                         <a
                           href={sculptureUrl}

@@ -103,7 +103,7 @@ describe('Mobile Nearby Objects 3D Land Label: Copy Link, Magnifier Add-Model Bu
     location: { lat: 39.7285, lng: -121.8375 }
   };
 
-  test('1. MobileMapSheet Nearby Objects 3D view shows Copy Link, Magnifier (add models), and Land Size on floating land label', async () => {
+  test('1. MobileMapSheet Nearby Objects 3D view shows Copy Link & Magnifier on compact floating land label without dimensions', async () => {
     const { default: MobileMapSheet } = await loadJsxModule(
       'client/src/components/studio/MobileMapSheet.jsx'
     );
@@ -145,14 +145,13 @@ describe('Mobile Nearby Objects 3D Land Label: Copy Link, Magnifier Add-Model Bu
       })
     );
 
-    // Floating land label pill is rendered with land name & size
+    // Floating land label pill is rendered cleanly with land name and NO bulky dimensions
     const labelBtn = view.getByTestId('plot-land-label');
     assert.ok(labelBtn.textContent.includes('New button Land'));
-    const sizeBadge = view.getByTestId('plot-land-label-size');
-    assert.match(
-      sizeBadge.textContent,
-      /\d+(\.\d+)?×\d+(\.\d+)?×\d+(\.\d+)?\s*(ft|m)/i,
-      `Expected land size dimensions on floating label, got: ${sizeBadge.textContent}`
+    assert.equal(
+      view.queryByTestId('plot-land-label-size'),
+      null,
+      'Floating land label must omit dimensions to stay narrow and compact'
     );
 
     // Non-showcase MobileMapSheet keeps pill focused on Copy Link + Magnifier (no Nav / X clutter)
@@ -238,7 +237,7 @@ describe('Mobile Nearby Objects 3D Land Label: Copy Link, Magnifier Add-Model Bu
     guestView.unmount();
   });
 
-  test('3. MobileIsometricMap with hideControls=true keeps zero buttons & CSS sizes up floating label + shows dims on mobile', async () => {
+  test('3. MobileIsometricMap with hideControls=true keeps zero buttons & CSS keeps compact single-line land and smaller sculpture labels', async () => {
     const { default: MobileIsometricMap } = await loadJsxModule(
       'client/src/components/studio/MobileIsometricMap.jsx'
     );
@@ -260,15 +259,15 @@ describe('Mobile Nearby Objects 3D Land Label: Copy Link, Magnifier Add-Model Bu
     const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
     assert.match(
       css,
-      /\.plot-iso-land-label-pill\.is-focused\s+\.plot-iso-land-name,[\s\S]*font-size:\s*16px/
+      /\.plot-iso-land-label-pill\.is-focused\s+\.plot-iso-land-name,[\s\S]*font-size:\s*14\.5px/
     );
     assert.match(
       css,
-      /@media\s*\(max-width:\s*520px\)[\s\S]*\.plot-iso-land-label-pill\.is-focused\s+\.plot-iso-land-name,[\s\S]*font-size:\s*15px/
+      /@media\s*\(max-width:\s*520px\)[\s\S]*\.plot-iso-land-label-pill\.is-focused\s+\.plot-iso-land-name,[\s\S]*font-size:\s*13\.5px/
     );
     assert.match(
       css,
-      /@media\s*\(max-width:\s*520px\)[\s\S]*\.plot-iso-land-dims\s*\{\s*display:\s*block;/
+      /@media\s*\(max-width:\s*520px\)[\s\S]*\.plot-iso-callout-title\s*\{\s*font-size:\s*9\.5px;/
     );
   });
 });

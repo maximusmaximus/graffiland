@@ -250,6 +250,7 @@ function MobileIsoSvgFallback({
   const topCenterY = (t[0][1] + t[1][1] + t[2][1] + t[3][1]) / 4;
 
   const fallbackLandBox = buildProjectedLandBox([...b, ...t]);
+  const fallbackAvoidRects = primaryEntry ? [{ x: 64, y: 8, w: 232, h: 36 }] : [];
   const fallbackCallouts =
     !hideCallouts && (showcaseMode || sculptures.length > 0)
       ? computeSideArtworkCallouts({
@@ -258,14 +259,15 @@ function MobileIsoSvgFallback({
           viewportWidth: 360,
           viewportHeight: 220,
           selectedSculptureId,
-          topInsetPx: 54,
-          bottomInsetPx: 38,
+          topInsetPx: 48,
+          bottomInsetPx: 34,
           marginPx: 8,
-          labelHeight: 32,
+          labelHeight: 24,
           gapPx: 6,
           landBox: fallbackLandBox,
           dockOutsideBox: Boolean(isDesktop),
           boxGapPx: 14,
+          avoidRects: fallbackAvoidRects,
           projectScreenPt: (_lng, _lat, _alt, _sc, idx, total) => {
             const frac = total <= 1 ? 0 : idx / (total - 1) - 0.5;
             return {
@@ -463,11 +465,6 @@ function MobileIsoSvgFallback({
                   <span className="plot-iso-land-dot" aria-hidden="true" />
                   <span className="plot-iso-land-label-text">
                     <span className="plot-iso-land-name">{landName}</span>
-                    {landDims && (
-                      <span className="plot-iso-land-dims mono" data-testid="plot-land-label-size">
-                        {landDims}
-                      </span>
-                    )}
                   </span>
                 </button>
                 {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
@@ -611,7 +608,6 @@ function MobileIsoSvgFallback({
                   )}
                   <span className="plot-iso-callout-title">{c.title}</span>
                 </span>
-                <span className="plot-iso-callout-meta mono">{c.subtitle}</span>
               </button>
               {c.isPendingPreview ? (
                 <button
@@ -1288,18 +1284,30 @@ export default function MobileIsometricMap({
     // Pass 2: Position clickable floating Land Label (linked strictly to top center of land boundary)
     // and Left/Right Side Artwork Callout Labels + elbow pointers with direct sculpture links FIRST
     // so secondary distant land labels never block primary land or artwork labels.
+    const topHudBottom = reservedRects.reduce(
+      (maxB, r) => (r.y < h * 0.35 ? Math.max(maxB, r.y + r.h) : maxB),
+      w < 520 ? 44 : 40
+    );
+    const landMinY = Math.max(w < 520 ? 48 : 44, Math.ceil(topHudBottom + 6));
     {
       const landBtn = landLabelBtnRef.current;
       if (primaryGeom) {
         if (landBtn && landBtn.style.display === 'none') {
           landBtn.style.display = 'inline-flex';
         }
-        const approxW = landBtn?.offsetWidth || 236;
-        const pillH = landBtn?.offsetHeight || 44;
+        const measuredLand = landBtn?.getBoundingClientRect?.();
+        const approxW =
+          (measuredLand && measuredLand.width > 20 ? Math.ceil(measuredLand.width) : 0) ||
+          landBtn?.offsetWidth ||
+          (w < 520 ? 192 : 220);
+        const pillH =
+          (measuredLand && measuredLand.height > 14 ? Math.ceil(measuredLand.height) : 0) ||
+          landBtn?.offsetHeight ||
+          (w < 520 ? 34 : 36);
         const landBox = computeFloatingLandLabelBox(primaryGeom, {
           viewportWidth: w,
-          liftPx: 20,
-          minY: w < 520 ? 54 : 46,
+          liftPx: 18,
+          minY: landMinY,
           pillHeight: pillH,
           approxWidth: approxW
         });
@@ -1321,7 +1329,7 @@ export default function MobileIsometricMap({
             x: landBox.centerX - approxW / 2,
             y: landBox.y,
             w: approxW,
-            h: pillH + 4
+            h: pillH + 2
           });
         } else if (landBtn) {
           landBtn.style.display = 'none';
@@ -1340,20 +1348,22 @@ export default function MobileIsometricMap({
       : (hydratedSculpturesRef.current || []).filter((sc) => sc && !sc.hidden && sc.id);
 
     const primaryLandBox = primaryGeom ? buildProjectedLandBox(primaryGeom) : null;
+    const compactCalloutH = w < 520 ? 26 : 30;
     const allCallouts = computeSideArtworkCallouts({
       sculptures: focusedCalloutSculptures,
       volume: activeVol,
       viewportWidth: w,
       viewportHeight: h,
       selectedSculptureId: selectedSculptureIdRef.current || '',
-      topInsetPx: w < 520 ? 92 : 76,
-      bottomInsetPx: 48,
+      topInsetPx: landMinY,
+      bottomInsetPx: 44,
       marginPx: w < 520 ? 8 : 14,
-      labelHeight: 46,
-      gapPx: 8,
+      labelHeight: compactCalloutH,
+      gapPx: 6,
       landBox: primaryLandBox,
       dockOutsideBox: Boolean(isDesktopRef.current || w >= 520),
-      boxGapPx: 20,
+      boxGapPx: 18,
+      avoidRects: [...reservedRects, ...placedRects],
       getSculptureTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
       projectScreenPt: (lng, lat, alt) =>
         projectLngLatAltToScreen(map, maplibregl, lng, lat, alt)
@@ -1370,12 +1380,6 @@ export default function MobileIsometricMap({
     for (const c of callouts) {
       drawArtworkCalloutLeader(ctx, c);
       positionedIds.add(c.sculptureId);
-      placedRects.push({
-        x: c.x,
-        y: c.y,
-        w: c.width,
-        h: c.height || (w < 520 ? 36 : 42)
-      });
       const btn = calloutBtnMapRef.current.get(c.sculptureId);
       if (btn) {
         btn.style.left = `${c.x}px`;
@@ -1386,6 +1390,13 @@ export default function MobileIsometricMap({
         btn.classList.toggle('is-left', c.side === 'left');
         btn.classList.toggle('is-right', c.side === 'right');
       }
+      const renderedH = btn?.offsetHeight || c.height || compactCalloutH;
+      placedRects.push({
+        x: c.x,
+        y: c.y,
+        w: c.width,
+        h: Math.max(c.height || compactCalloutH, renderedH)
+      });
     }
     for (const [id, btn] of calloutBtnMapRef.current.entries()) {
       if (!positionedIds.has(id) && btn) {
@@ -2470,16 +2481,6 @@ export default function MobileIsometricMap({
       : formatSimpleLandLabel(primaryEntry.parcel, primaryEntry.rankIndex, { maxLength: 24 })
     : 'Land';
 
-  const primaryLandDims = primaryEntry?.volume
-    ? formatDimensionTriple(
-        primaryEntry.volume.widthMeters,
-        primaryEntry.volume.depthMeters,
-        primaryEntry.volume.heightMeters,
-        unitSystem,
-        { compact: true }
-      )
-    : '';
-
   const canShowPrimaryAddBtn = Boolean(
     primaryEntry?.parcel &&
       onOpenAddLandItem &&
@@ -2558,11 +2559,6 @@ export default function MobileIsometricMap({
                     <span className="plot-iso-land-dot" aria-hidden="true" />
                     <span className="plot-iso-land-label-text">
                       <span className="plot-iso-land-name">{primaryLandLabel}</span>
-                      {primaryLandDims && (
-                        <span className="plot-iso-land-dims mono" data-testid="plot-land-label-size">
-                          {primaryLandDims}
-                        </span>
-                      )}
                     </span>
                   </button>
                   {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
@@ -2577,7 +2573,7 @@ export default function MobileIsometricMap({
                         onOpenLandChat(primaryEntry.parcel);
                       }}
                     >
-                      <XeroIcon emoji="💬" size={19} />
+                      <XeroIcon emoji="💬" size={15} />
                     </button>
                   )}
                   {canShowPrimaryAddBtn && (
@@ -2592,7 +2588,7 @@ export default function MobileIsometricMap({
                         onOpenAddLandItem(primaryEntry.parcel.parcelId);
                       }}
                     >
-                      <XeroIcon emoji="🔍" size={19} />
+                      <XeroIcon emoji="🔍" size={15} />
                     </button>
                   )}
                   {showcaseMode && primaryLandNavUrl && (
@@ -2606,7 +2602,7 @@ export default function MobileIsometricMap({
                       title={`Navigate to ${primaryLandLabel}`}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <XeroIcon emoji="🧭" size={18} />
+                      <XeroIcon emoji="🧭" size={15} />
                     </a>
                   )}
                   <button
@@ -2620,7 +2616,7 @@ export default function MobileIsometricMap({
                       setQrPopupParcel(primaryEntry.parcel);
                     }}
                   >
-                    <BarcodeIcon size={19} />
+                    <BarcodeIcon size={15} />
                   </button>
                   <button
                     type="button"
@@ -2641,7 +2637,7 @@ export default function MobileIsometricMap({
                       )
                     ) : (
                       <>
-                        <CopyLinkIcon size={19} />
+                        <CopyLinkIcon size={15} />
                         {showEmptyCopyText ? ' Copy Link' : ''}
                       </>
                     )}
@@ -2661,7 +2657,7 @@ export default function MobileIsometricMap({
                       title={`Share ${primaryLandLabel} on X (Twitter)`}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <XLogoIcon size={16} />
+                      <XLogoIcon size={13} />
                     </a>
                   )}
                 </div>
@@ -2670,11 +2666,6 @@ export default function MobileIsometricMap({
               {visibleShowcaseSculptures.map((sc) => {
                 const isSel = Boolean(selectedSculptureId && selectedSculptureId === sc.id);
                 const isPendingPreview = Boolean(sc.isPendingPreview);
-                const baseSub =
-                  sc.modelType === 'custom-3d'
-                    ? `${String(sc.customModel?.format || '3D').toUpperCase()} 3D`
-                    : `${Number(sc.voxelCount || sc.voxels?.length || 0)} blocks`;
-                const sub = isPendingPreview ? 'Preview · Needs Approval' : baseSub;
                 const sculptureUrl = isPendingPreview
                   ? ''
                   : buildSculptureShareUrl(sc.id) || `?sculpture=${encodeURIComponent(String(sc.id))}`;
@@ -2714,7 +2705,6 @@ export default function MobileIsometricMap({
                         )}
                         <span className="plot-iso-callout-title">{sc.title || '3D Artwork'}</span>
                       </span>
-                      <span className="plot-iso-callout-meta mono">{sub}</span>
                     </button>
                     {isPendingPreview ? (
                       <button

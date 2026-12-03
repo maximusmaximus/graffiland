@@ -94,13 +94,17 @@ export default function MobileMapSheet({
   const mapCanvasRef = useRef(null);
   const sharedFullViewportRef = useRef(null);
   const mobileSearchBoxRef = useRef(null);
+  const mobileSearchTriggerRef = useRef(null);
+  const mobileSearchInputRef = useRef(null);
   const mobileSearchSeqRef = useRef(0);
   const skipNextMobileAutoSearchRef = useRef(false);
+  const [searchPopupOpen, setSearchPopupOpen] = useState(false);
   const [mobileSearchQuery, setMobileSearchQuery] = useState('');
   const [mobileSearchBusy, setMobileSearchBusy] = useState(false);
   const [mobileSearchResults, setMobileSearchResults] = useState([]);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [mobileSearchError, setMobileSearchError] = useState('');
+  const [activeSearchIdx, setActiveSearchIdx] = useState(-1);
   const [searchFocusLocation, setSearchFocusLocation] = useState(null);
 
   useEffect(() => {
@@ -316,15 +320,54 @@ export default function MobileMapSheet({
     setLocalFocusTick((t) => t + 1);
   }
 
+  const closeSearchPopup = () => {
+    setSearchPopupOpen(false);
+    setMobileSearchOpen(false);
+    setActiveSearchIdx(-1);
+  };
+
   useEffect(() => {
+    if (!searchPopupOpen) return undefined;
+    const focusTimer = setTimeout(() => {
+      const el = mobileSearchInputRef.current;
+      if (el && typeof el.focus === 'function') {
+        el.focus();
+        try {
+          const len = el.value.length;
+          el.setSelectionRange?.(len, len);
+        } catch {
+          // ignore on unsupported input types
+        }
+      }
+    }, 10);
     const onDocPointerDown = (e) => {
-      if (mobileSearchBoxRef.current && !mobileSearchBoxRef.current.contains(e.target)) {
+      if (
+        mobileSearchBoxRef.current?.contains(e.target) ||
+        mobileSearchTriggerRef.current?.contains(e.target)
+      ) {
+        return;
+      }
+      setSearchPopupOpen(false);
+      setMobileSearchOpen(false);
+      setActiveSearchIdx(-1);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setSearchPopupOpen(false);
         setMobileSearchOpen(false);
+        setActiveSearchIdx(-1);
       }
     };
-    document.addEventListener('pointerdown', onDocPointerDown);
-    return () => document.removeEventListener('pointerdown', onDocPointerDown);
-  }, []);
+    document.addEventListener('pointerdown', onDocPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      clearTimeout(focusTimer);
+      document.removeEventListener('pointerdown', onDocPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [searchPopupOpen]);
 
   const mobileSearchContextRef = useRef({
     parcels: effectiveParcels,
@@ -339,16 +382,35 @@ export default function MobileMapSheet({
     fallbackParcelCoords
   };
 
+  const quickSuggestLands = useMemo(() => {
+    return (grouped.displayedLands || []).slice(0, 5).map((land) => ({
+      id: `quick-land-${land.parcelId}`,
+      parcelId: land.parcelId,
+      isVirtualLand: true,
+      category: 'land',
+      label: land.displayName || 'Land',
+      subtitle: [
+        land.distanceLabel ? `${land.distanceLabel} away` : '',
+        `${(land.sculptures || []).length} art`,
+        land.stewardUsername ? `@${land.stewardUsername}` : ''
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    }));
+  }, [grouped.displayedLands]);
+
   useEffect(() => {
     if (skipNextMobileAutoSearchRef.current) {
       skipNextMobileAutoSearchRef.current = false;
       return undefined;
     }
     const q = mobileSearchQuery.trim();
-    if (q.length < 2) {
+    setActiveSearchIdx(-1);
+    if (q.length === 0) {
       setMobileSearchResults((prev) => (prev.length ? [] : prev));
       setMobileSearchError((prev) => (prev ? '' : prev));
-      setMobileSearchOpen((prev) => (prev ? false : prev));
+      setMobileSearchBusy(false);
+      setMobileSearchOpen(searchPopupOpen);
       return undefined;
     }
     const ctx = mobileSearchContextRef.current;
@@ -357,12 +419,20 @@ export default function MobileMapSheet({
       query: q,
       sculptures: ctx.sculptures || [],
       bias,
-      limit: 4
+      limit: 5
     });
     if (localLands.length > 0) {
       setMobileSearchResults(localLands);
       setMobileSearchOpen(true);
       setMobileSearchError('');
+    } else if (q.length < 2) {
+      setMobileSearchResults([]);
+      setMobileSearchError('');
+      setMobileSearchOpen(true);
+    }
+    if (q.length < 2) {
+      setMobileSearchBusy(false);
+      return undefined;
     }
     const timer = setTimeout(async () => {
       const seq = ++mobileSearchSeqRef.current;
@@ -385,9 +455,15 @@ export default function MobileMapSheet({
       } finally {
         if (seq === mobileSearchSeqRef.current) setMobileSearchBusy(false);
       }
-    }, 240);
+    }, 200);
     return () => clearTimeout(timer);
-  }, [mobileSearchQuery]);
+  }, [mobileSearchQuery, searchPopupOpen]);
+
+  const displayedSearchSuggestions = useMemo(() => {
+    const q = mobileSearchQuery.trim();
+    if (!q) return quickSuggestLands;
+    return mobileSearchResults;
+  }, [mobileSearchQuery, quickSuggestLands, mobileSearchResults]);
 
   async function handleSelectMobileSearchResult(rawItem) {
     if (!rawItem) return;
@@ -411,7 +487,9 @@ export default function MobileMapSheet({
     }
 
     skipNextMobileAutoSearchRef.current = true;
+    setSearchPopupOpen(false);
     setMobileSearchOpen(false);
+    setActiveSearchIdx(-1);
     setMobileSearchError('');
 
     if (item.isVirtualLand || item.category === 'land') {
@@ -435,6 +513,34 @@ export default function MobileMapSheet({
         viewport: item.viewport || null,
         ts: Date.now()
       });
+    }
+  }
+
+  function handleMobileSearchKeyDown(e) {
+    if (e.key === 'ArrowDown') {
+      if (displayedSearchSuggestions.length === 0) return;
+      e.preventDefault();
+      setActiveSearchIdx((prev) => (prev + 1) % displayedSearchSuggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      if (displayedSearchSuggestions.length === 0) return;
+      e.preventDefault();
+      setActiveSearchIdx((prev) =>
+        prev <= 0 ? displayedSearchSuggestions.length - 1 : prev - 1
+      );
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const target =
+        activeSearchIdx >= 0 && activeSearchIdx < displayedSearchSuggestions.length
+          ? displayedSearchSuggestions[activeSearchIdx]
+          : displayedSearchSuggestions[0] || null;
+      if (target) {
+        handleSelectMobileSearchResult(target);
+      } else {
+        closeSearchPopup();
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeSearchPopup();
     }
   }
 
@@ -603,6 +709,28 @@ export default function MobileMapSheet({
             >
               <XeroIcon emoji="↙️" size={12} /> {mapToggleLabel}
             </button>
+            <button
+              ref={mobileSearchTriggerRef}
+              type="button"
+              className={`btn btn-sm mobile-map-search-trigger-btn ${
+                searchPopupOpen || mobileSearchQuery.trim() ? 'is-active' : ''
+              }`.trim()}
+              data-testid="mobile-map-search-trigger-btn"
+              aria-label="Search lands, owners, or places"
+              aria-expanded={searchPopupOpen}
+              aria-haspopup="dialog"
+              title={
+                mobileSearchQuery.trim()
+                  ? `Searching "${mobileSearchQuery.trim()}" — tap to edit`
+                  : 'Search lands, @owners, or places'
+              }
+              onClick={() => setSearchPopupOpen((prev) => !prev)}
+            >
+              <XeroIcon emoji="🔍" size={14} />
+              {mobileSearchQuery.trim() && (
+                <span className="mobile-map-search-active-dot" aria-hidden="true" />
+              )}
+            </button>
             <GlobalNotificationBell compact testId="mobile-map-notif-bell-btn" />
             <button
               type="button"
@@ -620,18 +748,33 @@ export default function MobileMapSheet({
           <div className="mobile-map-header">
             <div className="mobile-map-title-group">
               <XeroIcon emoji={listTab === 'objects' ? '🧊' : '🗺️'} size={20} />
-              <div style={{ minWidth: 0 }}>
-                <div className="mobile-map-title">
-                  {listTab === 'objects' ? 'Nearby Objects' : 'Nearest Lands'}
-                </div>
-                <div className="mobile-map-subtitle">
-                  {listTab === 'objects'
-                    ? 'Closest 3D models & art · Tap to inspect in 3D'
-                    : 'Closest parcels · Sculptures · Expiry · Navigate'}
-                </div>
+              <div className="mobile-map-title">
+                {listTab === 'objects' ? 'Nearby Objects' : 'Nearest Lands'}
               </div>
             </div>
             <div className="mobile-map-header-actions">
+              <button
+                ref={mobileSearchTriggerRef}
+                type="button"
+                className={`btn btn-sm mobile-map-search-trigger-btn ${
+                  searchPopupOpen || mobileSearchQuery.trim() ? 'is-active' : ''
+                }`.trim()}
+                data-testid="mobile-map-search-trigger-btn"
+                aria-label="Search lands, owners, or places"
+                aria-expanded={searchPopupOpen}
+                aria-haspopup="dialog"
+                title={
+                  mobileSearchQuery.trim()
+                    ? `Searching "${mobileSearchQuery.trim()}" — tap to edit`
+                    : 'Search lands, @owners, or places'
+                }
+                onClick={() => setSearchPopupOpen((prev) => !prev)}
+              >
+                <XeroIcon emoji="🔍" size={14} />
+                {mobileSearchQuery.trim() && (
+                  <span className="mobile-map-search-active-dot" aria-hidden="true" />
+                )}
+              </button>
               <GlobalNotificationBell compact testId="mobile-map-notif-bell-btn" />
               <button
                 type="button"
@@ -687,79 +830,6 @@ export default function MobileMapSheet({
             </div>
           )}
 
-          <div ref={mobileSearchBoxRef} className="mobile-map-search-box">
-            <div className="mobile-map-search-row">
-              <input
-                type="search"
-                className="input mobile-map-search-input"
-                data-testid="mobile-map-search-input"
-                placeholder="Search lands, @owners, or places…"
-                aria-label="Search lands or map locations"
-                autoComplete="off"
-                value={mobileSearchQuery}
-                onFocus={() => {
-                  if (mobileSearchResults.length > 0) setMobileSearchOpen(true);
-                }}
-                onChange={(e) => setMobileSearchQuery(e.target.value)}
-              />
-              {mobileSearchQuery && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-xs"
-                  aria-label="Clear mobile map search"
-                  onClick={() => {
-                    setMobileSearchQuery('');
-                    setMobileSearchResults([]);
-                    setMobileSearchOpen(false);
-                    setMobileSearchError('');
-                  }}
-                >
-                  ✕
-                </button>
-              )}
-              {mobileSearchBusy && (
-                <span className="mono" style={{ fontSize: 10.5, color: 'var(--accent)', paddingRight: 4 }}>
-                  …
-                </span>
-              )}
-            </div>
-            {mobileSearchError && <div className="map3d-search-error">{mobileSearchError}</div>}
-            {mobileSearchOpen && mobileSearchResults.length > 0 && (
-              <div
-                className="map3d-search-results mobile-map-search-results"
-                role="listbox"
-                aria-label="Mobile land and place search results"
-              >
-                {mobileSearchResults.map((item) => {
-                  const isLand = Boolean(item.isVirtualLand || item.category === 'land');
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="option"
-                      data-search-kind={isLand ? 'land' : item.category || 'place'}
-                      className={`map3d-search-item ${isLand ? 'is-land-result' : ''}`}
-                      onClick={() => handleSelectMobileSearchResult(item)}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, width: '100%' }}>
-                        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 4, textAlign: 'left' }}>
-                          {isLand && <XeroIcon emoji="🗺️" size={12} />}
-                          <span>{item.label}</span>
-                        </strong>
-                        <span className={`badge ${isLand ? 'gold' : 'teal'}`} style={{ fontSize: 9.5, flexShrink: 0 }}>
-                          {isLand ? 'Land' : item.category}
-                        </span>
-                      </div>
-                      <span className="mono" style={{ fontSize: 10, color: 'var(--muted)', textAlign: 'left' }}>
-                        {item.subtitle}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
           <div className="mobile-map-controls">
             <div className="mobile-map-segmented" role="group" aria-label="Distance filter">
               <button
@@ -787,6 +857,125 @@ export default function MobileMapSheet({
             >
               <XeroIcon emoji="↕️" size={12} /> {mapToggleLabel}
             </button>
+          </div>
+        </>
+      )}
+
+      {searchPopupOpen && (
+        <>
+          <div
+            className="mobile-map-search-backdrop"
+            data-testid="mobile-map-search-backdrop"
+            aria-hidden="true"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              closeSearchPopup();
+            }}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              closeSearchPopup();
+            }}
+          />
+          <div
+            ref={mobileSearchBoxRef}
+            className="mobile-map-search-popover"
+            data-testid="mobile-map-search-popover"
+            role="dialog"
+            aria-label="Search lands, owners, or places"
+          >
+            <div className="mobile-map-search-row">
+              <span className="mobile-map-search-leading-icon" aria-hidden="true">
+                <XeroIcon emoji="🔍" size={14} />
+              </span>
+              <input
+                ref={mobileSearchInputRef}
+                type="search"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                className="input mobile-map-search-input"
+                data-testid="mobile-map-search-input"
+                placeholder="Search lands, @owners, or places…"
+                aria-label="Search lands or map locations"
+                aria-autocomplete="list"
+                aria-expanded={mobileSearchOpen && displayedSearchSuggestions.length > 0}
+                value={mobileSearchQuery}
+                onFocus={() => setMobileSearchOpen(true)}
+                onKeyDown={handleMobileSearchKeyDown}
+                onChange={(e) => setMobileSearchQuery(e.target.value)}
+              />
+              {mobileSearchBusy && (
+                <span className="mono mobile-map-search-busy" aria-live="polite">
+                  …
+                </span>
+              )}
+              {mobileSearchQuery && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs mobile-map-search-clear-btn"
+                  data-testid="mobile-map-search-clear-btn"
+                  aria-label="Clear mobile map search"
+                  onClick={() => {
+                    setMobileSearchQuery('');
+                    setMobileSearchResults([]);
+                    setMobileSearchError('');
+                    setActiveSearchIdx(-1);
+                    mobileSearchInputRef.current?.focus?.();
+                  }}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            {mobileSearchError && <div className="map3d-search-error">{mobileSearchError}</div>}
+            {mobileSearchOpen && displayedSearchSuggestions.length > 0 && (
+              <div
+                className="map3d-search-results mobile-map-search-results is-popover"
+                role="listbox"
+                aria-label="Mobile land and place search results"
+              >
+                {!mobileSearchQuery.trim() && (
+                  <div className="mobile-map-search-section-label">Closest Lands</div>
+                )}
+                {displayedSearchSuggestions.map((item, idx) => {
+                  const isLand = Boolean(item.isVirtualLand || item.category === 'land');
+                  const isHighlighted = idx === activeSearchIdx;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isHighlighted}
+                      data-search-kind={isLand ? 'land' : item.category || 'place'}
+                      className={`map3d-search-item ${isLand ? 'is-land-result' : ''} ${
+                        isHighlighted ? 'is-active' : ''
+                      }`.trim()}
+                      onMouseEnter={() => setActiveSearchIdx(idx)}
+                      onClick={() => handleSelectMobileSearchResult(item)}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, width: '100%' }}>
+                        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textAlign: 'left' }}>
+                          <XeroIcon emoji={isLand ? '🗺️' : '📍'} size={12} />
+                          <span>{item.label}</span>
+                        </strong>
+                        <span className={`badge ${isLand ? 'gold' : 'teal'}`} style={{ fontSize: 9.5, flexShrink: 0 }}>
+                          {isLand ? 'Land' : item.category}
+                        </span>
+                      </div>
+                      {item.subtitle && (
+                        <span className="mono" style={{ fontSize: 10, color: 'var(--muted)', textAlign: 'left' }}>
+                          {item.subtitle}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </>
       )}
