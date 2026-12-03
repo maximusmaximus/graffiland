@@ -29,6 +29,12 @@ export const NOTIFICATION_CATEGORIES = [
     key: 'land_activity',
     label: 'Marketplace & land activity',
     description: 'Sales, royalties, quests, and collaborator milestones on your Lands.'
+  },
+  {
+    key: 'governance_proposals',
+    label: 'Proposals & Land DAO governance',
+    description:
+      'Incoming edit/Trigger/Link/Transport proposals, DAO votes, quorum results, and treasury spend requests.'
   }
 ];
 
@@ -38,6 +44,7 @@ export const DEFAULT_NOTIFICATION_PREFS = Object.freeze({
   mint_limit_reached: true,
   land_expiring: true,
   land_activity: true,
+  governance_proposals: true,
   browser_push_enabled: false
 });
 
@@ -85,6 +92,7 @@ export async function getNotificationPreferences(db, userSub) {
     mint_limit_reached: Number(row.mint_limit_reached ?? 1) !== 0,
     land_expiring: Number(row.land_expiring ?? 1) !== 0,
     land_activity: Number(row.land_activity ?? 1) !== 0,
+    governance_proposals: Number(row.governance_proposals ?? 1) !== 0,
     browser_push_enabled: Number(row.browser_push_enabled ?? 0) !== 0
   };
 }
@@ -100,30 +108,68 @@ export async function updateNotificationPreferences(db, userSub, patch = {}) {
     }
   }
   const now = new Date().toISOString();
-  await db.run(
-    `INSERT INTO user_notification_prefs (
-      user_sub, sculpture_on_land, mint_slots_unlocked, mint_limit_reached,
-      land_expiring, land_activity, browser_push_enabled, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(user_sub) DO UPDATE SET
-      sculpture_on_land = excluded.sculpture_on_land,
-      mint_slots_unlocked = excluded.mint_slots_unlocked,
-      mint_limit_reached = excluded.mint_limit_reached,
-      land_expiring = excluded.land_expiring,
-      land_activity = excluded.land_activity,
-      browser_push_enabled = excluded.browser_push_enabled,
-      updated_at = excluded.updated_at`,
-    [
-      cleanSub,
-      next.sculpture_on_land ? 1 : 0,
-      next.mint_slots_unlocked ? 1 : 0,
-      next.mint_limit_reached ? 1 : 0,
-      next.land_expiring ? 1 : 0,
-      next.land_activity ? 1 : 0,
-      next.browser_push_enabled ? 1 : 0,
-      now
-    ]
-  );
+  try {
+    await db.run(
+      `INSERT INTO user_notification_prefs (
+        user_sub, sculpture_on_land, mint_slots_unlocked, mint_limit_reached,
+        land_expiring, land_activity, governance_proposals, browser_push_enabled, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_sub) DO UPDATE SET
+        sculpture_on_land = excluded.sculpture_on_land,
+        mint_slots_unlocked = excluded.mint_slots_unlocked,
+        mint_limit_reached = excluded.mint_limit_reached,
+        land_expiring = excluded.land_expiring,
+        land_activity = excluded.land_activity,
+        governance_proposals = excluded.governance_proposals,
+        browser_push_enabled = excluded.browser_push_enabled,
+        updated_at = excluded.updated_at`,
+      [
+        cleanSub,
+        next.sculpture_on_land ? 1 : 0,
+        next.mint_slots_unlocked ? 1 : 0,
+        next.mint_limit_reached ? 1 : 0,
+        next.land_expiring ? 1 : 0,
+        next.land_activity ? 1 : 0,
+        next.governance_proposals ? 1 : 0,
+        next.browser_push_enabled ? 1 : 0,
+        now
+      ]
+    );
+  } catch (err) {
+    if (/governance_proposals/i.test(String(err?.message || ''))) {
+      await db
+        .run(
+          'ALTER TABLE user_notification_prefs ADD COLUMN governance_proposals INTEGER NOT NULL DEFAULT 1'
+        )
+        .catch(() => {});
+      await db.run(
+        `INSERT INTO user_notification_prefs (
+          user_sub, sculpture_on_land, mint_slots_unlocked, mint_limit_reached,
+          land_expiring, land_activity, browser_push_enabled, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_sub) DO UPDATE SET
+          sculpture_on_land = excluded.sculpture_on_land,
+          mint_slots_unlocked = excluded.mint_slots_unlocked,
+          mint_limit_reached = excluded.mint_limit_reached,
+          land_expiring = excluded.land_expiring,
+          land_activity = excluded.land_activity,
+          browser_push_enabled = excluded.browser_push_enabled,
+          updated_at = excluded.updated_at`,
+        [
+          cleanSub,
+          next.sculpture_on_land ? 1 : 0,
+          next.mint_slots_unlocked ? 1 : 0,
+          next.mint_limit_reached ? 1 : 0,
+          next.land_expiring ? 1 : 0,
+          next.land_activity ? 1 : 0,
+          next.browser_push_enabled ? 1 : 0,
+          now
+        ]
+      );
+    } else {
+      throw err;
+    }
+  }
   return next;
 }
 

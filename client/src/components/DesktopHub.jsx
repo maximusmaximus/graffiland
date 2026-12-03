@@ -48,6 +48,7 @@ import {
   isLandOwnedByUser,
   resolveLandCoords
 } from '../utils/landMapHelpers.js';
+import { classifyLandClaimError } from '../utils/landClaimErrors.js';
 import {
   matchesLandFilterQuery,
   matchesSculptureFilterQuery
@@ -522,7 +523,7 @@ export default function DesktopHub({
         // non-fatal; keep existing ticker feed
       }
     };
-    const timer = setInterval(pollActivity, 25000);
+    const timer = setInterval(pollActivity, 250000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -605,13 +606,17 @@ export default function DesktopHub({
 
   const refreshMyLands = useCallback(() => {
     if (!user?.id) {
-      setMyLands({ parcelCount: 0, parcels: [] });
-      return;
+      setMyLands({ parcelCount: 0, parcels: [], mintStatus: null });
+      return Promise.resolve(null);
     }
-    api
+    return api
       .getMyLands()
-      .then((res) => setMyLands(res || { parcelCount: 0, parcels: [] }))
-      .catch(() => {});
+      .then((res) => {
+        const next = res || { parcelCount: 0, parcels: [], mintStatus: null };
+        setMyLands(next);
+        return next;
+      })
+      .catch(() => null);
   }, [user?.id]);
 
   useEffect(() => {
@@ -817,7 +822,7 @@ export default function DesktopHub({
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       refreshPairingAndApprovals();
     };
-    const timer = setInterval(tick, 15000);
+    const timer = setInterval(tick, 150000);
     const onVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         refreshPairingAndApprovals();
@@ -2235,21 +2240,30 @@ export default function DesktopHub({
       );
       await Promise.all([refreshData(), refreshMyLands()]);
     } catch (err) {
-      if (err?.data?.code === 'STARTER_FREE_LAND_LIMIT_REACHED' || err?.status === 429) {
-        setMintLimitError({
-          message: err.message,
-          usedSlots: err?.data?.usedSlots ?? LAND_VOLUME_LIMITS.starterFreeHumanClaims,
-          maxSlots: err?.data?.maxSlots ?? LAND_VOLUME_LIMITS.starterFreeHumanClaims,
-          unbuiltParcels: err?.data?.unbuiltParcels || []
-        });
+      const classified = classifyLandClaimError(err, {
+        mintedCount: 0,
+        totalCount: 1,
+        mintStatus: myLands?.mintStatus || null
+      });
+      if (classified.kind === 'starter_limit') {
+        setMintLimitError(classified);
         setNotifRefreshSignal((n) => n + 1);
+      } else if (classified.kind === 'rate_limit') {
+        setMintLimitError(classified);
       } else {
-        setLandStatus({ text: err?.message || 'Could not mint land parcel.', isError: true });
+        setLandStatus({ text: classified.message, isError: true });
       }
     } finally {
       setMintBusy(false);
     }
-  }, [user?.id, refreshData, refreshMyLands, applyDraftState, pruneMintedDraftsFromHistory]);
+  }, [
+    user?.id,
+    myLands?.mintStatus,
+    refreshData,
+    refreshMyLands,
+    applyDraftState,
+    pruneMintedDraftsFromHistory
+  ]);
 
   const handleMintAll = useCallback(async () => {
     const ready = draftParcels.filter(
@@ -2268,7 +2282,7 @@ export default function DesktopHub({
     const mintedRecords = [];
     const mintedSet = new Set();
     let lastError = '';
-    let hitLimitPayload = null;
+    let hitClaimErr = null;
     for (const draft of ready) {
       try {
         const res = await api.claimLand({
@@ -2305,19 +2319,24 @@ export default function DesktopHub({
         });
         mintedSet.add(draft.id);
       } catch (err) {
-        if (err?.data?.code === 'STARTER_FREE_LAND_LIMIT_REACHED' || err?.status === 429) {
-          hitLimitPayload = {
-            message: err.message,
-            usedSlots: err?.data?.usedSlots ?? LAND_VOLUME_LIMITS.starterFreeHumanClaims,
-            maxSlots: err?.data?.maxSlots ?? LAND_VOLUME_LIMITS.starterFreeHumanClaims,
-            unbuiltParcels: err?.data?.unbuiltParcels || []
+        const preview = classifyLandClaimError(err, {
+          mintedCount: mintedRecords.length,
+          totalCount: ready.length,
+          mintStatus: myLands?.mintStatus || null
+        });
+        if (preview.kind === 'starter_limit' || preview.kind === 'rate_limit') {
+          hitClaimErr = {
+            err,
+            mintedCount: mintedRecords.length,
+            totalCount: ready.length
           };
         } else {
-          lastError = err?.message || 'Mint failed.';
+          lastError = preview.message;
         }
         break;
       }
     }
+    let latestMintStatus = myLands?.mintStatus || null;
     if (mintedSet.size > 0) {
       setRecentlyMintedParcels((prev) => {
         const addedIds = new Set(mintedRecords.map((r) => r.parcelId));
@@ -2361,14 +2380,29 @@ export default function DesktopHub({
           }
         );
       }
-      await Promise.all([refreshData(), refreshMyLands()]);
+      const [, refreshedLands] = await Promise.all([refreshData(), refreshMyLands()]);
+      if (refreshedLands?.mintStatus) {
+        latestMintStatus = refreshedLands.mintStatus;
+      }
     }
+    const hitLimitPayload = hitClaimErr
+      ? classifyLandClaimError(hitClaimErr.err, {
+          mintedCount: hitClaimErr.mintedCount,
+          totalCount: hitClaimErr.totalCount,
+          mintStatus: latestMintStatus
+        })
+      : null;
     if (hitLimitPayload) {
       setMintLimitError(hitLimitPayload);
-      setNotifRefreshSignal((n) => n + 1);
+      if (hitLimitPayload.kind === 'starter_limit') {
+        setNotifRefreshSignal((n) => n + 1);
+      }
       if (mintedRecords.length > 0) {
         setLandStatus({
-          text: `Minted ${mintedRecords.map((r) => `"${r.customName}"`).join(', ')}. Free starter limit reached for remaining plots.`
+          text:
+            hitLimitPayload.kind === 'rate_limit'
+              ? `Minted ${mintedRecords.map((r) => `"${r.customName}"`).join(', ')}. Paused by anti-spam cooldown — remaining ${hitLimitPayload.remainingDrafts} draft(s) stay queued.`
+              : `Minted ${mintedRecords.map((r) => `"${r.customName}"`).join(', ')}. Free starter limit reached for remaining plots.`
         });
       }
     } else if (lastError) {
@@ -2384,7 +2418,15 @@ export default function DesktopHub({
       });
     }
     setMintBusy(false);
-  }, [draftParcels, user?.id, refreshData, refreshMyLands, applyDraftState, pruneMintedDraftsFromHistory]);
+  }, [
+    draftParcels,
+    user?.id,
+    myLands?.mintStatus,
+    refreshData,
+    refreshMyLands,
+    applyDraftState,
+    pruneMintedDraftsFromHistory
+  ]);
 
   const handleUpdateOwnedVolume = useCallback(async (parcelId, nextVolume) => {
     if (!parcelId || !user?.id) return;
@@ -3101,6 +3143,7 @@ export default function DesktopHub({
                   setLandManageOpen(true);
                 }}
                 mintLimitError={mintLimitError}
+                mintStatus={myLands?.mintStatus || null}
                 onDismissMintLimitError={() => setMintLimitError(null)}
                 mintBusy={mintBusy}
                 landStatus={landStatus}

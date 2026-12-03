@@ -60,6 +60,7 @@ import { evaluateMobileModelPlacementGate } from '../utils/modelPlacementGate.js
 import { markModalOpenedFromPointerUp } from '../utils/modalBackdropGuard.js';
 import { computeSidePeekYawRad } from '../utils/drawSideViewPeek.js';
 import { triggerHaptic } from '../utils/haptics.js';
+import { recordToolUsage } from '../utils/toolUsageOrder.js';
 
 export const KEY_TOOLS = [
   { id: 'brush', emoji: '🖌️', label: 'Brush', hint: 'Hold & sweep phone like a spray can' },
@@ -76,7 +77,7 @@ export const KEY_TOOLS = [
   { id: 'publish', emoji: '🚀', label: 'Publish', hint: 'Review & mint on your phone' }
 ];
 
-export const KEY_CAROUSEL_SLOT_PX = 54;
+export const KEY_CAROUSEL_SLOT_PX = 68;
 
 function computeVoxelCentroid(list) {
   if (!Array.isArray(list) || list.length === 0) {
@@ -2441,6 +2442,7 @@ export function useVoxelBrush({
     if (!ensureToolUsable(curTool)) {
       return;
     }
+    recordToolUsage(curTool);
     if (curTool === 'transform') {
       toggleTransformLock();
     } else if (
@@ -2563,6 +2565,7 @@ export function useVoxelBrush({
           paintHoldTimerRef.current = setTimeout(() => {
             if (!keyGestureRef.current.active || keyGestureRef.current.swiped) return;
             keyGestureRef.current.holdStarted = true;
+            recordToolUsage(curTool);
             startContinuousHoldTool(curTool, { pointerId: keyGestureRef.current.pointerId });
           }, holdDelayMs);
         }

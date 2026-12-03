@@ -1,6 +1,6 @@
 import { b64ToModelBytes, CUSTOM_MODEL_MAX_BYTES } from '../../shared/model3d.mjs';
 
-export const PUBLIC_MEDIA_PREFIXES = ['previews/', 'profiles/', 'models/', 'camera-shots/'];
+export const PUBLIC_MEDIA_PREFIXES = ['previews/', 'profiles/', 'models/', 'camera-shots/', 'link-previews/'];
 
 export const SAFE_MEDIA_MIME = new Map([
   ['image/png', 'png'],
@@ -264,6 +264,54 @@ export async function offloadDataUrlToR2(
     offloaded: true,
     key,
     bytes: decoded.bytes.length
+  };
+}
+
+export const LINK_PREVIEW_MAX_BYTES = 150 * 1024; // 150 KB strict cap for low-res media link thumbnails
+export const LINK_PREVIEW_SAFE_MIMES = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
+
+/**
+ * Stores a platform-validated low-res media/old-medium Link thumbnail in Cloudflare R2 (`link-previews/`).
+ * Strictly enforces raster MIME types (no SVG) and <= 150 KB cap.
+ */
+export async function storeLinkMediaPreviewToR2(env, { dataUrl, linkId = 'link', origin = '' }) {
+  const raw = String(dataUrl || '').trim();
+  if (!raw || !raw.startsWith('data:image/')) {
+    return { url: '', offloaded: false, key: '', bytes: 0, mimeType: '' };
+  }
+  const decoded = decodeImageDataUrl(raw, { maxBytes: LINK_PREVIEW_MAX_BYTES });
+  if (!decoded || !LINK_PREVIEW_SAFE_MIMES.has(decoded.mime)) {
+    throw new Error(
+      'Link media preview must be a valid WebP, JPEG, PNG, or GIF image under 150 KB.'
+    );
+  }
+  const r2 = env?.MEDIA_BUCKET || null;
+  const cleanOrigin = String(origin || '').replace(/\/+$/, '');
+  if (!r2 || !cleanOrigin) {
+    return {
+      url: raw,
+      offloaded: false,
+      key: '',
+      bytes: decoded.bytes.length,
+      mimeType: decoded.mime
+    };
+  }
+  const safeId = sanitizeSegment(linkId, 'link');
+  const hash = await shortSha256Hex(decoded.bytes, 12);
+  const key = `link-previews/${safeId}-${hash}.${decoded.ext}`;
+  await r2.put(key, decoded.bytes, {
+    httpMetadata: {
+      contentType: decoded.mime,
+      cacheControl: 'public, max-age=31536000, immutable'
+    },
+    customMetadata: { linkId: safeId, byteLength: String(decoded.bytes.length) }
+  });
+  return {
+    url: `${cleanOrigin}/api/media/${key}`,
+    offloaded: true,
+    key,
+    bytes: decoded.bytes.length,
+    mimeType: decoded.mime
   };
 }
 

@@ -780,9 +780,20 @@ export default function StudioHudTopBar({
             }
             return;
           }
+          const pendingTarget =
+            targetSc ||
+            (effectiveLandForChat
+              ? resolveLandChatTarget(effectiveLandForChat, targetLandLabel)
+              : null);
           dispatchErrorResolveAction({
             actionType: res?.actionType || 'enable_camera',
             parcelId: effectiveLandForChat?.parcelId || '',
+            land: effectiveLandForChat || null,
+            chatTarget: pendingTarget,
+            rayHitDistanceM: targetSc ? arTargetedSculpture?.distanceM ?? null : null,
+            pinPreviewData: activePin || null,
+            returnToChat: true,
+            source: 'chat',
             href: res?.href || '',
             code: targetChatAvail.code || ''
           });
