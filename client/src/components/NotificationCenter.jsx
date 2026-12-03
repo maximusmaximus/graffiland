@@ -987,7 +987,9 @@ function useNotificationEngine({
               ...item,
               actionType: 'resolve_land_chat_lock',
               lockCode: liveChatAvail.code || '',
-              resolution: res
+              resolution: res,
+              returnToChat: true,
+              source: 'chat'
             });
             return;
           }
@@ -996,6 +998,9 @@ function useNotificationEngine({
             actionType: res?.actionType || 'enable_camera',
             parcelId: item.parcelId || '',
             land: item.land || null,
+            chatTarget: item.chatTarget || null,
+            returnToChat: true,
+            source: 'chat',
             href: res?.href || '',
             code: liveChatAvail.code || ''
           });

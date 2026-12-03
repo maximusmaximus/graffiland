@@ -25,6 +25,13 @@ import {
   evaluateLandChatAvailability,
   resolveLandChatTarget
 } from '../utils/landChatHelpers.js';
+import {
+  buildPendingChatAfterCalibration,
+  isChatCalibrationResolutionAction,
+  markPendingChatCalibrationProgress,
+  resolvePendingChatLaunchTarget,
+  shouldForwardPendingChatAfterCalibration
+} from '../utils/pendingChatAfterCalibration.js';
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { setLastKnownUnitLocation, useMeasurementUnits } from '../utils/measurementUnits.js';
 import {
@@ -185,6 +192,13 @@ export default function MobileStudio({
   const [loginOpen, setLoginOpen] = useState(false);
   const [pendingPublishAfterLogin, setPendingPublishAfterLogin] = useState(false);
   const pendingPublishAfterLoginRef = useRef(null);
+  const [pendingChatAfterCalibration, setPendingChatAfterCalibration] = useState(null);
+  const pendingChatAfterCalibrationRef = useRef(null);
+  pendingChatAfterCalibrationRef.current = pendingChatAfterCalibration;
+  const clearPendingChatAfterCalibration = useCallback(() => {
+    pendingChatAfterCalibrationRef.current = null;
+    setPendingChatAfterCalibration(null);
+  }, []);
   const initialDirectLink = useMemo(() => {
     if (typeof window === 'undefined') {
       return {
@@ -1394,6 +1408,26 @@ export default function MobileStudio({
     };
   }, [activeVisitParcelId, user?.id]);
 
+  const queuePendingChatAfterCalibration = useCallback(
+    (action, opts = {}) => {
+      const currentlyCalibrated = Boolean(
+        opts.currentlyCalibrated !== undefined
+          ? opts.currentlyCalibrated
+          : pol.calibrationReady && pol.calibrationState === 'calibrated'
+      );
+      const built = buildPendingChatAfterCalibration(action, {
+        currentlyCalibrated,
+        requireCalibration: opts.requireCalibration !== false,
+        requireFreshCalibration: Boolean(opts.requireFreshCalibration)
+      });
+      if (!built) return null;
+      pendingChatAfterCalibrationRef.current = built;
+      setPendingChatAfterCalibration(built);
+      return built;
+    },
+    [pol.calibrationReady, pol.calibrationState]
+  );
+
   const chat = useChat({
     user,
     mode: brush.mode,
@@ -1408,6 +1442,7 @@ export default function MobileStudio({
     orbTrackerRef: pol.orbTrackerRef,
     latestOrbProofRef: pol.latestOrbProofRef,
     handleEnrollPasskey: pol.handleEnrollPasskey,
+    onQueueChatAfterCalibration: queuePendingChatAfterCalibration,
     setArSelectHint,
     showTemporaryHint
   });
@@ -1881,14 +1916,14 @@ export default function MobileStudio({
       isDesktop: false,
       isSignedIn: Boolean(user),
       userId: user?.id || '',
-      cameraReady: Boolean(pol.cameraReady),
+      cameraReady: Boolean(pol.cameraReady || pol.webxrActive),
       hasLocation: Boolean(pol.location),
       unitSystem
     };
     return candidates
       .map((land) => buildLiveLandChatNotification(land, opts))
       .filter(Boolean);
-  }, [activeInsideLand, ar.immediateCameraLands, user, pol.cameraReady, pol.location, unitSystem]);
+  }, [activeInsideLand, ar.immediateCameraLands, user, pol.cameraReady, pol.webxrActive, pol.location, unitSystem]);
 
   const openPublishSheet = useCallback(
     ({ skipVoxelCheck = false, userOverride = null, originModal = '' } = {}) => {
@@ -2274,14 +2309,16 @@ export default function MobileStudio({
   cameraSuspendedRef.current = Boolean(
     hasFullscreenOverlay || catalogSearchOpen || drafts.agentOpen
   );
-  const showWebXrPreCalPrompt = shouldShowWebXrPreCalibrationPrompt({
-    webxrSupported: pol.webxrSupported,
-    webxrActive: pol.webxrActive,
-    arSettings,
-    dismissed: webxrPromptDismissed,
-    calibrationReady: pol.calibrationReady,
-    isWelcomeOpen
-  });
+  const showWebXrPreCalPrompt =
+    !pendingChatAfterCalibration &&
+    shouldShowWebXrPreCalibrationPrompt({
+      webxrSupported: pol.webxrSupported,
+      webxrActive: pol.webxrActive,
+      arSettings,
+      dismissed: webxrPromptDismissed,
+      calibrationReady: pol.calibrationReady,
+      isWelcomeOpen
+    });
   const isAwayFromMappingView = Boolean(
     hasFullscreenOverlay || isArViewOnly || isTransformMode
   );
@@ -2361,16 +2398,18 @@ export default function MobileStudio({
   }, [ar, onboardingAction]);
 
   const handleLowLightGoToNearbyLands = useCallback(() => {
+    clearPendingChatAfterCalibration();
     setCalibrationLowLightNotice(null);
     pol.dismissCalibrationFallback('too_dark');
     ar.openAreaMap({ initialListTab: 'lands', fallbackReason: 'too_dark' });
-  }, [ar, pol]);
+  }, [ar, clearPendingChatAfterCalibration, pol]);
 
   const handleOpenNearbyObjectsFromCalibration = useCallback(() => {
+    clearPendingChatAfterCalibration();
     setCalibrationLowLightNotice(null);
     pol.dismissCalibrationFallback('stuck');
     ar.openAreaMap({ initialListTab: 'objects', fallbackReason: 'calibration_stuck' });
-  }, [ar, pol]);
+  }, [ar, clearPendingChatAfterCalibration, pol]);
 
   const handleRetryCalibrationFromFallback = useCallback(async () => {
     setCalibrationLowLightNotice(null);
@@ -2393,6 +2432,7 @@ export default function MobileStudio({
     const ev = pol.calibrationStuckEvent;
     if (!ev?.ts || ev.ts === lastHandledStuckTsRef.current) return;
     lastHandledStuckTsRef.current = ev.ts;
+    clearPendingChatAfterCalibration();
     setDockOpen(false);
     setCalibrationLowLightNotice(null);
     ar.openAreaMap({ initialListTab: 'objects', fallbackReason: 'calibration_stuck' });
@@ -2400,7 +2440,7 @@ export default function MobileStudio({
       'Calibration paused here — showing nearby objects so you can explore right away.',
       5500
     );
-  }, [ar, pol.calibrationStuckEvent, showTemporaryHint]);
+  }, [ar, clearPendingChatAfterCalibration, pol.calibrationStuckEvent, showTemporaryHint]);
 
   const mobileActiveViewKey = calibrationLowLightNotice
     ? 'calibration-low-light'
@@ -3117,6 +3157,9 @@ export default function MobileStudio({
                 actionType: avail.resolution?.actionType || 'enable_camera',
                 parcelId: targetLand?.parcelId || '',
                 land: targetLand,
+                chatTarget: canonicalTarget || null,
+                returnToChat: true,
+                source: 'chat',
                 href: avail.resolution?.href || '',
                 code: avail.code || ''
               });
@@ -3149,8 +3192,23 @@ export default function MobileStudio({
     if (!actionType) return;
 
     if (actionType === 'enable_camera') {
+      const queued = isChatCalibrationResolutionAction(action)
+        ? queuePendingChatAfterCalibration(action, {
+            currentlyCalibrated: Boolean(
+              pol.calibrationReady && pol.calibrationState === 'calibrated'
+            ),
+            requireCalibration: true,
+            requireFreshCalibration: false
+          })
+        : null;
       dismissMobileOverlaysForNotification();
-      showTemporaryHint('Starting live AR camera…');
+      pol.clearCalibrationDismissed?.();
+      pol.setScanBoxCollapsed?.(false);
+      showTemporaryHint(
+        queued
+          ? `Starting AR camera — opening ${queued.displayName} Chat right after calibration…`
+          : 'Starting live AR camera…'
+      );
       if (typeof pol.activateArSensors === 'function') {
         pol.activateArSensors().catch(() => {});
       } else {
@@ -3188,8 +3246,34 @@ export default function MobileStudio({
       return;
     }
     if (actionType === 'open_calibration') {
+      const wasCalibrated = Boolean(pol.calibrationReady && pol.calibrationState === 'calibrated');
+      const wantsChatReturn = isChatCalibrationResolutionAction(action);
+      const queued = wantsChatReturn
+        ? queuePendingChatAfterCalibration(action, {
+            currentlyCalibrated: wasCalibrated,
+            requireCalibration: true,
+            requireFreshCalibration: wasCalibrated
+          })
+        : null;
       dismissMobileOverlaysForNotification();
+      pol.clearCalibrationDismissed?.();
       pol.setScanBoxCollapsed?.(false);
+      if (!pol.cameraReady && !pol.webxrActive) {
+        if (typeof pol.activateArSensors === 'function') {
+          pol.activateArSensors().catch(() => {});
+        } else {
+          pol.retryCameraAccess?.();
+        }
+      } else if (wasCalibrated && wantsChatReturn) {
+        restartSceneMapping({ reason: 'chat_calibration_retry', refreshCameraFeed: true }).catch(
+          () => {}
+        );
+      }
+      if (queued) {
+        showTemporaryHint(
+          `Calibrating — opening ${queued.displayName} Chat right after calibration…`
+        );
+      }
       return;
     }
     if (actionType === 'open_publish') {
@@ -3233,6 +3317,110 @@ export default function MobileStudio({
     []
   );
 
+  // Automatically forward the user into the exact Land Chat they tried to enter
+  // right after AR camera + calibration finishes.
+  useEffect(() => {
+    const pending = pendingChatAfterCalibration;
+    if (!pending) return;
+
+    if (!pending.sawUncalibrated) {
+      const progressed = markPendingChatCalibrationProgress(pending, {
+        calibrationReady: pol.calibrationReady,
+        calibrationState: pol.calibrationState
+      });
+      if (progressed !== pending) {
+        pendingChatAfterCalibrationRef.current = progressed;
+        setPendingChatAfterCalibration(progressed);
+        return;
+      }
+    }
+
+    const verdict = shouldForwardPendingChatAfterCalibration(pending, {
+      calibrationReady: pol.calibrationReady,
+      calibrationState: pol.calibrationState,
+      cameraReady: pol.cameraReady,
+      webxrActive: pol.webxrActive,
+      hasLocation: Boolean(pol.location),
+      hasBlockingOverlay: hasFullscreenOverlay,
+      isWelcomeOpen
+    });
+
+    if (verdict.action === 'expire') {
+      clearPendingChatAfterCalibration();
+      return;
+    }
+    if (verdict.action !== 'forward') {
+      return;
+    }
+
+    clearPendingChatAfterCalibration();
+    const resolved = resolvePendingChatLaunchTarget(pending, {
+      immediateCameraLands: ar.immediateCameraLands,
+      visibleCameraLands: ar.visibleCameraLands,
+      allLandsSorted: ar.allLandsSorted,
+      nearbyParcels: ar.nearbyParcels,
+      mapParcels: ar.mapParcels
+    });
+
+    if (resolved.land) {
+      const opened = openLandChatSafely(resolved.land, resolved.chatTarget);
+      if (opened) {
+        showTemporaryHint(`✅ Calibrated — entering ${resolved.displayName} Chat!`);
+      }
+      return;
+    }
+    if (resolved.chatTarget) {
+      const opened = Boolean(
+        chat.openCameraSelectedChat(
+          resolved.chatTarget,
+          resolved.rayHitDistanceM,
+          resolved.pinPreviewData
+        )
+      );
+      if (opened) {
+        showTemporaryHint(`✅ Calibrated — entering ${resolved.displayName} Chat!`);
+      }
+      return;
+    }
+    if (resolved.parcelId) {
+      api
+        .getLandDetail(resolved.parcelId)
+        .then((res) => {
+          if (!res?.parcel) return;
+          const fetchedLand = {
+            ...res.parcel,
+            sculptures: Array.isArray(res.sculptures) ? res.sculptures : res.parcel.sculptures || []
+          };
+          const target = resolveLandChatTarget(fetchedLand, resolved.displayName);
+          const opened = target
+            ? Boolean(chat.openCameraSelectedChat(target, null, chat.arPinPreview))
+            : false;
+          if (opened) {
+            showTemporaryHint(`✅ Calibrated — entering ${resolved.displayName} Chat!`);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [
+    ar.allLandsSorted,
+    ar.immediateCameraLands,
+    ar.mapParcels,
+    ar.nearbyParcels,
+    ar.visibleCameraLands,
+    chat,
+    clearPendingChatAfterCalibration,
+    hasFullscreenOverlay,
+    isWelcomeOpen,
+    openLandChatSafely,
+    pendingChatAfterCalibration,
+    pol.calibrationReady,
+    pol.calibrationState,
+    pol.cameraReady,
+    pol.location,
+    pol.webxrActive,
+    showTemporaryHint
+  ]);
+
   const handleMobileNotificationAction = async (item) => {
     if (!item) return;
     if (item.actionType === 'resolve_land_chat_lock') {
@@ -3240,6 +3428,9 @@ export default function MobileStudio({
         actionType: item.resolution?.actionType || (item.lockCode === 'no_camera' ? 'enable_camera' : 'open_help'),
         parcelId: item.parcelId || item.land?.parcelId || '',
         land: item.land || null,
+        chatTarget: item.chatTarget || null,
+        returnToChat: true,
+        source: 'chat',
         href: item.resolution?.href || '',
         code: item.lockCode || ''
       });
@@ -3852,10 +4043,15 @@ export default function MobileStudio({
             onEnableIosGyro={pol.enableIosGyro}
             onRetryCameraAccess={pol.retryCameraAccess}
             onRetryLocation={() => pol.refreshLocationNow({ notifyNearby: true, force: true })}
-            onExploreLands={() => ar.openAreaMap()}
+            onExploreLands={() => {
+              clearPendingChatAfterCalibration();
+              ar.openAreaMap();
+            }}
             onOpenNearbyObjects={handleOpenNearbyObjectsFromCalibration}
             dismissedReason={pol.calibrationDismissedReason}
             stuckHint={pol.calibrationStuckHint}
+            pendingChatLabel={pendingChatAfterCalibration?.displayName || ''}
+            onCancelPendingChat={clearPendingChatAfterCalibration}
             sensorStatus={pol.sensorStatus}
             voxelCount={brush.voxels.length}
             showWebXrPreCalPrompt={showWebXrPreCalPrompt}
@@ -3935,6 +4131,7 @@ export default function MobileStudio({
 
         {canShowDrawTools &&
           pol.calibrationReady &&
+          !pendingChatAfterCalibration &&
           !showWebXrPreCalPrompt &&
           !cameraFirstToolsSeen &&
           !(inAppBrowser && !pol.cameraReady) &&
