@@ -15547,6 +15547,8 @@ button.user-handle-badge:hover .user-handle-text {
   width: 100%;
   height: 100%;
   height: 100dvh;
+  max-height: 100%;
+  max-height: 100dvh;
   padding: 0;
   align-items: stretch;
   justify-content: stretch;
@@ -15575,9 +15577,14 @@ button.user-handle-badge:hover .user-handle-text {
 
 .modal-backdrop.chat-board-backdrop.is-vk-overlay {
   height: 100%;
+  max-height: none;
 }
 
 .modal-backdrop.chat-board-backdrop.is-vk-overlay .chat-board-modal {
+  padding-bottom: max(var(--chat-vk-inset, 0px), env(keyboard-inset-height, 0px));
+}
+
+.modal-backdrop.chat-board-backdrop:not(.is-viewport-shrunk) .chat-board-modal {
   padding-bottom: max(var(--chat-vk-inset, 0px), env(keyboard-inset-height, 0px));
 }
 
@@ -16360,14 +16367,27 @@ button.user-handle-badge:hover .user-handle-text {
   padding-bottom: 6px;
 }
 
+.chat-board-backdrop.is-keyboard-open .chat-board-room-avatar,
+.chat-board-backdrop.is-compact-viewport .chat-board-room-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+}
+
 .chat-board-backdrop.is-keyboard-open .chat-board-header-info,
 .chat-board-backdrop.is-compact-viewport .chat-board-header-info {
-  gap: 3px;
+  gap: 2px;
 }
 
 .chat-board-backdrop.is-keyboard-open .chat-board-title,
 .chat-board-backdrop.is-compact-viewport .chat-board-title {
   font-size: 14.5px;
+}
+
+.chat-board-backdrop.is-keyboard-open .chat-board-chat-name,
+.chat-board-backdrop.is-compact-viewport .chat-board-chat-name {
+  font-size: 11.5px;
+  line-height: 1.15;
 }
 
 .chat-board-backdrop.is-keyboard-open .chat-board-tabs,
@@ -16389,14 +16409,31 @@ button.user-handle-badge:hover .user-handle-text {
 }
 
 .chat-board-backdrop.is-keyboard-open .chat-board-composer {
-  padding-top: 8px;
-  padding-bottom: 8px;
+  padding-top: 7px;
+  padding-bottom: 7px;
 }
 
 .chat-board-backdrop.is-keyboard-open .chat-board-empty-card.is-compact {
   padding: 10px 10px;
   gap: 5px;
   font-size: 12px;
+}
+
+@media (max-height: 360px) {
+  .chat-board-backdrop.is-keyboard-open .chat-board-header {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  .chat-board-backdrop.is-keyboard-open .chat-board-tabs {
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+
+  .chat-board-backdrop.is-keyboard-open .chat-board-composer {
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
 }
 
 .chat-board-empty-card {
