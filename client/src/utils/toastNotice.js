@@ -1,3 +1,4 @@
+import { isBlockchainOrBusyTechnicalError, sanitizeApiErrorMessage } from './api.js';
 import { dispatchErrorResolveAction, resolveErrorNextAction } from './errorResolution.js';
 
 const SETTINGS_SAVED_EVENT = 'graffiland:settings-saved';
@@ -50,16 +51,19 @@ export function notifySettingsSaved(
     land = null
   } = {}
 ) {
-  const cleanMsg = String(message || '').trim();
-  if (!cleanMsg) return;
+  const rawCleanMsg = String(message || '').trim();
+  if (!rawCleanMsg) return;
+  const isErrorOrWarning = tone === 'error' || tone === 'warning';
+  const cleanMsg =
+    isErrorOrWarning && isBlockchainOrBusyTechnicalError(rawCleanMsg, 0, code)
+      ? sanitizeApiErrorMessage(rawCleanMsg, 0, code)
+      : rawCleanMsg;
 
   let resolvedTitle = String(title || '').trim();
   let resolvedActionLabel = String(actionLabel || '').trim();
   let resolvedActionHref = String(actionHref || '').trim();
   let resolvedActionType = String(actionType || '').trim();
   let resolvedOnAction = typeof onAction === 'function' ? onAction : null;
-
-  const isErrorOrWarning = tone === 'error' || tone === 'warning';
   if (isErrorOrWarning && (!resolvedActionLabel || (!resolvedOnAction && !resolvedActionHref))) {
     const inferred = resolveErrorNextAction(cleanMsg, {
       tone,
@@ -91,6 +95,16 @@ export function notifySettingsSaved(
       resolvedOnAction = () => {
         if (resolvedActionType === 'reload_page' && typeof window !== 'undefined' && window.location?.reload) {
           window.location.reload();
+          return;
+        }
+        if (resolvedActionType === 'open_notifications' && typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(
+              new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+            );
+          } catch {
+            // ignore
+          }
           return;
         }
         dispatchErrorResolveAction(dispatchPayload);

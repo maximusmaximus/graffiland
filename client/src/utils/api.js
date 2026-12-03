@@ -24,20 +24,74 @@ export function setStoredToken(token) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
-export function sanitizeApiErrorMessage(rawMessage, status = 0) {
+export const FRIENDLY_RETRY_SHORTLY_NOTICE =
+  'Please try again shortly (about 30 seconds). We’ll notify you when it’s ready.';
+
+export function isBlockchainOrBusyTechnicalError(rawMessage = '', status = 0, code = '') {
+  const codeLower = String(code || '').trim().toLowerCase();
+  if (codeLower === 'rpc_rate_limited' || codeLower === 'rpc_unavailable') {
+    return true;
+  }
   const msg = String(rawMessage || '').trim();
-  if (!msg) return `Request failed (${status || 'error'})`;
   const lower = msg.toLowerCase();
   if (
-    lower.includes('429') &&
-    (lower.includes('rate limit') ||
-      lower.includes('too many requests') ||
-      lower.includes('exceeded maximum retry limit'))
+    lower.includes('robinhood chain') ||
+    lower.includes('blockchain') ||
+    /\brpc\b/.test(lower) ||
+    lower.includes('jsonrpc') ||
+    lower.includes('json-rpc') ||
+    lower.includes('testnet') ||
+    lower.includes('mainnet') ||
+    lower.includes('code=server_error') ||
+    lower.includes('code=network_error') ||
+    lower.includes('code=timeout') ||
+    lower.includes('code=call_exception') ||
+    lower.includes('code=replacement_underpriced') ||
+    lower.includes('code=nonce_expired') ||
+    lower.includes('code=insufficient_funds') ||
+    lower.includes('execution reverted') ||
+    lower.includes('transaction reverted') ||
+    lower.includes('replacement transaction underpriced') ||
+    lower.includes('nonce too low') ||
+    lower.includes('insufficient funds for gas') ||
+    lower.includes('gas required exceeds') ||
+    lower.includes('relayer') ||
+    lower.includes('ethers') ||
+    lower.includes('"responsebody"') ||
+    (lower.includes('429') &&
+      (lower.includes('rate limit') ||
+        lower.includes('too many requests') ||
+        lower.includes('exceeded maximum retry limit')))
   ) {
-    return 'Robinhood Chain RPC is temporarily rate-limited (429). Please wait 30–60 seconds and try again.';
+    return true;
   }
-  if (msg.includes('code=SERVER_ERROR') || msg.includes('"responseBody"')) {
-    return 'Blockchain RPC is temporarily unavailable. Please wait a moment and try again.';
+  if (status === 503 && lower.includes('try again shortly')) {
+    return true;
+  }
+  return false;
+}
+
+export function isTemporaryRetryableError(err) {
+  if (!err) return false;
+  if (err?.isTemporaryRetryable) return true;
+  const status = Number(err?.status || err?.statusCode || 0);
+  const code = String(err?.data?.code || err?.code || '').trim().toLowerCase();
+  const msg = String(err?.message || err || '');
+  if (isBlockchainOrBusyTechnicalError(msg, status, code)) return true;
+  if (status === 503 || status === 502 || status === 504) return true;
+  if (/try again shortly|about 30 seconds|temporarily unavailable/i.test(msg)) return true;
+  return false;
+}
+
+export function sanitizeApiErrorMessage(rawMessage, status = 0, code = '') {
+  const msg = String(rawMessage || '').trim();
+  if (!msg) {
+    return status === 503 || status === 502 || status === 504
+      ? FRIENDLY_RETRY_SHORTLY_NOTICE
+      : `Request failed (${status || 'error'})`;
+  }
+  if (isBlockchainOrBusyTechnicalError(msg, status, code)) {
+    return FRIENDLY_RETRY_SHORTLY_NOTICE;
   }
   return msg.length > 260 ? `${msg.slice(0, 257)}…` : msg;
 }
@@ -99,26 +153,33 @@ async function request(url, options = {}, _powAttempted = false) {
       res.status === 429
         ? Math.max(0, Math.ceil(Number(data?.retryAfterSec || headerRetry || 0)))
         : Math.max(0, Math.ceil(Number(data?.retryAfterSec || 0)));
+    const sanitizedMsg = sanitizeApiErrorMessage(data.error, res.status, data?.code);
+    const isTempRetryable =
+      isBlockchainOrBusyTechnicalError(data.error, res.status, data?.code) ||
+      res.status === 503 ||
+      res.status === 502 ||
+      res.status === 504;
     if (res.status === 429 && retryAfterSec > 0) {
       recordActionCooldown({
         scope: data?.scope || 'global',
         retryAfterSec,
-        reason: data?.reason || data?.error || '',
+        reason: data?.reason || sanitizedMsg || '',
         cooldownLevel: Number(data?.cooldownLevel || 1)
       });
       emitSecurityNotice({
         kind: 'cooldown',
-        message: sanitizeApiErrorMessage(data.error, res.status),
+        message: sanitizedMsg,
         retryAfterSec,
         scope: data?.scope || 'global'
       });
     }
     /** @type {any} */
-    const err = new Error(sanitizeApiErrorMessage(data.error, res.status));
+    const err = new Error(sanitizedMsg);
     err.status = res.status;
     err.data = data;
-    if (retryAfterSec > 0) {
-      err.retryAfterSec = retryAfterSec;
+    err.isTemporaryRetryable = isTempRetryable;
+    if (retryAfterSec > 0 || isTempRetryable) {
+      err.retryAfterSec = retryAfterSec > 0 ? retryAfterSec : 30;
       err.cooldownLevel = Number(data?.cooldownLevel || 1);
       err.scope = data?.scope || '';
     }

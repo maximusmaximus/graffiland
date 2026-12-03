@@ -267,6 +267,21 @@ export function resolveErrorNextAction(message, opts = {}) {
     };
   }
 
+  // 10b) Temporary busy / retry shortly (never exposes blockchain/RPC jargon)
+  if (
+    code === 'rpc_rate_limited' ||
+    code === 'rpc_unavailable' ||
+    /\b(try again shortly|about 30 seconds|temporarily busy|briefly busy)\b/i.test(lower)
+  ) {
+    return {
+      title: explicitTitle || 'Try Again Shortly',
+      actionType: 'open_notifications',
+      actionLabel: '🔔 View Retry Alert',
+      actionHref: '',
+      onAction: null
+    };
+  }
+
   // 11) Network / offline / connection / generic error -> always provide concrete Help / Retry next action
   if (
     /\b(no connection|offline|network|failed to fetch|timed out|timeout|server)\b/i.test(lower)

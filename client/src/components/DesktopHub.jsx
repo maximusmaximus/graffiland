@@ -12,7 +12,16 @@ import {
 import { buildPropertyOwnerPrompt } from '../../../shared/landSignatureMessage.mjs';
 import { deriveActivityFromClientState } from '../../../shared/activityFeed.mjs';
 import { parseProfileParamFromLocation } from '../../../shared/profileRules.mjs';
-import { api, API_BASE } from '../utils/api.js';
+import {
+  api,
+  API_BASE,
+  isTemporaryRetryableError,
+  sanitizeApiErrorMessage
+} from '../utils/api.js';
+import {
+  cancelRetryNotification,
+  scheduleRetryNotification
+} from '../utils/retryReminder.js';
 import { parseDirectLinkTarget } from '../utils/directLinkOnboarding.js';
 import { useInAppBackHistory } from '../utils/inAppHistory.js';
 import {
@@ -25,7 +34,6 @@ import {
 import {
   DESKTOP_MAP_MAX_ACTIVE_LANDS,
   DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
-  DESKTOP_MAP_MODEL_MIN_ZOOM,
   selectDesktopActive3DLands
 } from '../utils/map3dSculptureLayer.js';
 import {
@@ -612,28 +620,42 @@ export default function DesktopHub({
     return deriveActivityFromClientState({ sculptures, parcels, listings, limit: 25 });
   }, [activityFeed, sculptures, parcels, listings]);
 
-  // Closest-3-lands 3D voxel hydration: at neighborhood zoom (>= 14.5), only fetch full voxel
-  // geometry for sculptures inside the 3 closest active lands (rendering every model in those
-  // 3 lands with no per-land cap), keeping lands #4+ and zoomed-out views completely lightweight.
+  // Closest-3-lands 3D voxel hydration: at neighborhood zoom (>= 14.5), fetch full voxel
+  // geometry for sculptures inside the 3 closest active lands; ALWAYS hydrate the single
+  // closest land with artwork to the viewer so desktop always shows a real artwork preview.
   useEffect(() => {
-    const vLat = Number(mapViewport?.lat);
-    const vLng = Number(mapViewport?.lng);
+    const vLat = Number(mapViewport?.lat ?? userLocation?.lat);
+    const vLng = Number(mapViewport?.lng ?? userLocation?.lng);
     const vZoom = Number(mapViewport?.zoom);
-    if (!Number.isFinite(vLat) || !Number.isFinite(vLng)) return undefined;
-    if (Number.isFinite(vZoom) && vZoom < DESKTOP_MAP_MODEL_MIN_ZOOM) return undefined;
+    const hasCoords = Number.isFinite(vLat) && Number.isFinite(vLng);
 
-    const activeSelection = selectDesktopActive3DLands({
-      parcels,
-      sculptures,
-      viewCenterLat: vLat,
-      viewCenterLng: vLng,
-      viewZoom: vZoom,
-      selectedParcelId: selectedLandParcelId,
-      selectedSculptureId: selected?.id || '',
-      maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS,
-      loadRadiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS
-    });
-    if (activeSelection.zoomedOut) return undefined;
+    const activeSelection = hasCoords
+      ? selectDesktopActive3DLands({
+          parcels,
+          sculptures,
+          viewCenterLat: vLat,
+          viewCenterLng: vLng,
+          viewZoom: Number.isFinite(vZoom) ? vZoom : 16.5,
+          selectedParcelId: selectedLandParcelId,
+          selectedSculptureId: selected?.id || '',
+          maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS,
+          loadRadiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
+          alwaysIncludeClosestArtworkLand: true
+        })
+      : { activeParcelIds: new Set(), closestArtworkParcelId: '', zoomedOut: true };
+
+    const targetParcelIds = new Set(activeSelection.activeParcelIds);
+    if (activeSelection.closestArtworkParcelId) {
+      targetParcelIds.add(activeSelection.closestArtworkParcelId);
+    } else if (targetParcelIds.size === 0) {
+      const firstArtSc = (sculptures || []).find(
+        (s) => s && !s.hidden && !s.isPendingPreview && s.parcelId
+      );
+      if (firstArtSc?.parcelId) {
+        targetParcelIds.add(String(firstArtSc.parcelId).trim().toUpperCase());
+      }
+    }
+    if (targetParcelIds.size === 0 && !hasCoords) return undefined;
 
     const neededParcelIds = new Set();
     const neededUnparceledIds = [];
@@ -647,10 +669,10 @@ export default function DesktopHub({
 
       const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
       if (pidUpper) {
-        if (!activeSelection.activeParcelIds.has(pidUpper)) continue;
+        if (!targetParcelIds.has(pidUpper)) continue;
         neededParcelIds.add(pidUpper);
         neededIds.push(sc.id);
-      } else {
+      } else if (hasCoords && !activeSelection.zoomedOut) {
         const lat = Number(sc.lat);
         const lng = Number(sc.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
@@ -719,7 +741,7 @@ export default function DesktopHub({
     return () => {
       cancelled = true;
     };
-  }, [mapViewport, parcels, sculptures, selectedLandParcelId, selected?.id]);
+  }, [mapViewport, userLocation?.lat, userLocation?.lng, parcels, sculptures, selectedLandParcelId, selected?.id]);
 
   const refreshMyLands = useCallback(() => {
     if (!user?.id) {
@@ -1033,34 +1055,85 @@ export default function DesktopHub({
     [parcels, sculptures, userLocation, areaFilter, unitSystem]
   );
 
-  // Active 3 closest lands eligible for upfront 3D rendering on the map and sidebar previews.
-  const active3dLandSet = useMemo(() => {
-    if (hasMap3dLandGate) {
-      return new Set(active3dLandIds.map((id) => String(id || '').toUpperCase()));
-    }
+  // Always identify the closest land to the viewer that contains visible artwork so Desktop
+  // reliably displays a live artwork preview for the closest land across all viewports/platforms.
+  const closestViewerArtworkPreview = useMemo(() => {
+    const landsWithArt = (groupedLands?.allLands || []).filter(
+      (l) => l?.parcelId && Array.isArray(l.sculptures) && l.sculptures.some((s) => s && !s.hidden)
+    );
+    if (landsWithArt.length === 0) return null;
     const vLat = Number(mapViewport?.lat ?? userLocation?.lat);
     const vLng = Number(mapViewport?.lng ?? userLocation?.lng);
-    const vZoom = Number(mapViewport?.zoom);
+    let bestLand = landsWithArt[0];
+    let bestDist = Infinity;
     if (Number.isFinite(vLat) && Number.isFinite(vLng)) {
-      const sel = selectDesktopActive3DLands({
-        parcels,
-        sculptures,
-        viewCenterLat: vLat,
-        viewCenterLng: vLng,
-        viewZoom: Number.isFinite(vZoom) ? vZoom : 16.5,
-        selectedParcelId: selectedLandParcelId,
-        selectedSculptureId: selected?.id || lastSculpture?.id || '',
-        maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS,
-        loadRadiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS
-      });
-      return sel.activeParcelIds;
+      for (const land of landsWithArt) {
+        const lLat = Number(land.centerLat ?? land.lat ?? land.volume?.centerLat);
+        const lLng = Number(land.centerLng ?? land.lng ?? land.volume?.centerLng);
+        if (!Number.isFinite(lLat) || !Number.isFinite(lLng)) continue;
+        const d = haversineMeters(vLat, vLng, lLat, lLng);
+        if (d < bestDist) {
+          bestDist = d;
+          bestLand = land;
+        }
+      }
     }
-    return new Set(
-      (groupedLands?.displayedLands || [])
-        .slice(0, DESKTOP_MAP_MAX_ACTIVE_LANDS)
-        .map((l) => String(l?.parcelId || '').toUpperCase())
-        .filter(Boolean)
-    );
+    const visibleArt = (bestLand.sculptures || []).filter((s) => s && !s.hidden);
+    const featuredArtwork =
+      visibleArt.find((s) => s.modelType === 'custom-3d' || s.customModel?.format) ||
+      visibleArt.find((s) => Array.isArray(s.voxels) && s.voxels.length > 0) ||
+      visibleArt[0] ||
+      null;
+    if (!featuredArtwork) return null;
+    return {
+      land: bestLand,
+      parcelIdUpper: String(bestLand.parcelId || '').toUpperCase(),
+      featuredArtwork,
+      artworkCount: visibleArt.length,
+      distanceLabel:
+        Number.isFinite(bestDist) && bestDist < Infinity
+          ? formatDistance(bestDist, unitSystem, { compact: true })
+          : bestLand.distanceLabel || ''
+    };
+  }, [groupedLands?.allLands, mapViewport?.lat, mapViewport?.lng, userLocation?.lat, userLocation?.lng, unitSystem]);
+
+  // Active 3 closest lands eligible for upfront 3D rendering on the map and sidebar previews.
+  const active3dLandSet = useMemo(() => {
+    const out = new Set();
+    if (hasMap3dLandGate) {
+      for (const id of active3dLandIds) {
+        const up = String(id || '').toUpperCase();
+        if (up) out.add(up);
+      }
+    } else {
+      const vLat = Number(mapViewport?.lat ?? userLocation?.lat);
+      const vLng = Number(mapViewport?.lng ?? userLocation?.lng);
+      const vZoom = Number(mapViewport?.zoom);
+      if (Number.isFinite(vLat) && Number.isFinite(vLng)) {
+        const sel = selectDesktopActive3DLands({
+          parcels,
+          sculptures,
+          viewCenterLat: vLat,
+          viewCenterLng: vLng,
+          viewZoom: Number.isFinite(vZoom) ? vZoom : 16.5,
+          selectedParcelId: selectedLandParcelId,
+          selectedSculptureId: selected?.id || lastSculpture?.id || '',
+          maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS,
+          loadRadiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
+          alwaysIncludeClosestArtworkLand: true
+        });
+        for (const id of sel.activeParcelIds) out.add(id);
+      } else {
+        for (const l of (groupedLands?.displayedLands || []).slice(0, DESKTOP_MAP_MAX_ACTIVE_LANDS)) {
+          const up = String(l?.parcelId || '').toUpperCase();
+          if (up) out.add(up);
+        }
+      }
+    }
+    if (closestViewerArtworkPreview?.parcelIdUpper) {
+      out.add(closestViewerArtworkPreview.parcelIdUpper);
+    }
+    return out;
   }, [
     hasMap3dLandGate,
     active3dLandIds,
@@ -1071,7 +1144,8 @@ export default function DesktopHub({
     selectedLandParcelId,
     selected?.id,
     lastSculpture?.id,
-    groupedLands?.displayedLands
+    groupedLands?.displayedLands,
+    closestViewerArtworkPreview?.parcelIdUpper
   ]);
 
   const creatorLeaderboard = useMemo(() => {
@@ -1611,7 +1685,10 @@ export default function DesktopHub({
         }
       }
       if (matchedPreview) {
-        openSculpture(matchedPreview);
+        openSculpture({
+          ...matchedPreview,
+          returnToNotificationsOnClose: item.returnToNotificationsOnClose !== false
+        });
         return;
       }
       if (item.parcelId) {
@@ -2425,6 +2502,7 @@ export default function DesktopHub({
           }
         }
       );
+      cancelRetryNotification(`claim-land:${draft.parcelId || draft.id || 'draft'}`);
       await Promise.all([refreshData(), refreshMyLands()]);
     } catch (err) {
       const classified = classifyLandClaimError(err, {
@@ -2432,13 +2510,27 @@ export default function DesktopHub({
         totalCount: 1,
         mintStatus: myLands?.mintStatus || null
       });
+      const safeMsg = sanitizeApiErrorMessage(
+        classified.message || err?.message,
+        err?.status || 0,
+        err?.data?.code || ''
+      );
+      if (isTemporaryRetryableError(err)) {
+        scheduleRetryNotification({
+          key: `claim-land:${draft.parcelId || draft.id || 'draft'}`,
+          actionTitle: `Claim "${draft.customName || 'Land'}"`,
+          actionLabel: 'Retry Claim',
+          parcelId: draft.parcelId || '',
+          onRetry: () => handleMintDraft(draft)
+        });
+      }
       if (classified.kind === 'starter_limit') {
-        setMintLimitError(classified);
+        setMintLimitError({ ...classified, message: safeMsg });
         setNotifRefreshSignal((n) => n + 1);
       } else if (classified.kind === 'rate_limit') {
-        setMintLimitError(classified);
+        setMintLimitError({ ...classified, message: safeMsg });
       } else {
-        setLandStatus({ text: classified.message, isError: true });
+        setLandStatus({ text: safeMsg, isError: true });
       }
     } finally {
       setMintBusy(false);
@@ -3325,6 +3417,69 @@ export default function DesktopHub({
                   No lands within {nearbyRadiusLabel} yet — showing all {groupedLands.allLands.length} global lands sorted closest first.
                 </div>
               )}
+
+            {sidebarTab === 'list' && closestViewerArtworkPreview && (
+              <div
+                className="desktop-closest-land-preview-card"
+                data-testid="desktop-closest-land-preview"
+                data-parcel-id={closestViewerArtworkPreview.land.parcelId}
+                data-featured-sculpture-id={closestViewerArtworkPreview.featuredArtwork.id}
+                role="button"
+                tabIndex={0}
+                title={`Preview artwork on closest land: ${getLiveLandName(
+                  closestViewerArtworkPreview.land,
+                  closestViewerArtworkPreview.land.displayName || 'Land'
+                )}`}
+                onClick={() => openSculpture(closestViewerArtworkPreview.featuredArtwork)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openSculpture(closestViewerArtworkPreview.featuredArtwork);
+                  }
+                }}
+              >
+                <LandCardBackground
+                  land={closestViewerArtworkPreview.land}
+                  sculptures={closestViewerArtworkPreview.land.sculptures}
+                  allowWebgl={true}
+                />
+                <div className="desktop-closest-land-preview-inner">
+                  <div className="desktop-closest-land-preview-thumb">
+                    <SculptureThumbnail
+                      sculpture={closestViewerArtworkPreview.featuredArtwork}
+                      allowWebgl={true}
+                    />
+                  </div>
+                  <div className="desktop-closest-land-preview-info">
+                    <div className="desktop-closest-land-preview-kicker">
+                      <span className="badge teal" style={{ fontSize: 10 }}>
+                        <XeroIcon emoji="📍" size={13} /> Closest Land Art
+                      </span>
+                      {closestViewerArtworkPreview.distanceLabel && (
+                        <span className="mono" style={{ fontSize: 10.5, color: 'var(--accent)' }}>
+                          {closestViewerArtworkPreview.distanceLabel}
+                        </span>
+                      )}
+                    </div>
+                    <strong className="desktop-closest-land-preview-art-title">
+                      {closestViewerArtworkPreview.featuredArtwork.title || '3D Artwork'}
+                    </strong>
+                    <div className="desktop-closest-land-preview-sub">
+                      <span>
+                        on{' '}
+                        {getLiveLandName(
+                          closestViewerArtworkPreview.land,
+                          closestViewerArtworkPreview.land.displayName || 'Land'
+                        )}
+                      </span>
+                      {closestViewerArtworkPreview.artworkCount > 1 && (
+                        <span> · +{closestViewerArtworkPreview.artworkCount - 1} more</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {sidebarTab === 'land' ? (
               <DesktopLandBuilderPanel
@@ -4355,10 +4510,16 @@ export default function DesktopHub({
               : null
           }
           onClose={() => {
+            const shouldReturnToNotifs = Boolean(selected?.returnToNotificationsOnClose);
             setSelected(null);
             refreshData();
             refreshMyLands();
             refreshVisitedParcelDetail();
+            if (shouldReturnToNotifs && typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+              );
+            }
           }}
         />
       )}

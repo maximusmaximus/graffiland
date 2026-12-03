@@ -15,6 +15,7 @@ import {
   enforceCrispTexturesAndShading,
   loadCustomModelObject
 } from './customModelLoader.js';
+import { MODEL_RENDER_CONTINUITY } from './modelRenderContinuity.js';
 import { resolveTerrainGroundMeters } from './map3dProjection.js';
 
 /**
@@ -77,7 +78,8 @@ export function selectDesktopActive3DLands({
   evictRadiusMeters = DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS,
   minZoom = DESKTOP_MAP_MODEL_MIN_ZOOM,
   evictZoom = DESKTOP_MAP_MODEL_EVICT_ZOOM,
-  hysteresisMeters = DESKTOP_MAP_LAND_HYSTERESIS_METERS
+  hysteresisMeters = DESKTOP_MAP_LAND_HYSTERESIS_METERS,
+  alwaysIncludeClosestArtworkLand = true
 } = {}) {
   const cap = Math.max(1, Math.floor(Number(maxActiveLands) || DESKTOP_MAP_MAX_ACTIVE_LANDS));
   const vLat = Number(viewCenterLat);
@@ -92,20 +94,20 @@ export function selectDesktopActive3DLands({
         );
 
   if (!Number.isFinite(vLat) || !Number.isFinite(vLng)) {
-    return { activeParcelIds: new Set(), orderedParcelIds: [], zoomedOut: true };
-  }
-
-  const z = Number(viewZoom);
-  const hasZoom = Number.isFinite(z);
-  const hadActive = prevSet.size > 0;
-  if (hasZoom && (hadActive ? z < evictZoom : z < minZoom)) {
-    return { activeParcelIds: new Set(), orderedParcelIds: [], zoomedOut: true };
+    return {
+      activeParcelIds: new Set(),
+      orderedParcelIds: [],
+      closestArtworkParcelId: '',
+      zoomedOut: true
+    };
   }
 
   const selPidUpper = String(selectedParcelId || '').trim().toUpperCase();
   const selScId = String(selectedSculptureId || '').trim();
   let selectedSculpturePid = '';
 
+  /** @type {Set<string>} */
+  const parcelIdsWithArtwork = new Set();
   /** @type {Map<string, { parcelId: string, lat: number, lng: number }>} */
   const landCoordsById = new Map();
   for (const p of parcels || []) {
@@ -115,6 +117,9 @@ export function selectDesktopActive3DLands({
     if (coords) {
       landCoordsById.set(pid, { parcelId: pid, lat: coords.lat, lng: coords.lng });
     }
+    if (Array.isArray(p?.sculptures) && p.sculptures.some((s) => s && !s.hidden)) {
+      parcelIdsWithArtwork.add(pid);
+    }
   }
 
   for (const sc of sculptures || []) {
@@ -122,6 +127,9 @@ export function selectDesktopActive3DLands({
     const pid = String(sc.parcelId || '').trim().toUpperCase();
     if (selScId && String(sc.id) === selScId && pid) {
       selectedSculpturePid = pid;
+    }
+    if (pid && !sc.isPendingPreview) {
+      parcelIdsWithArtwork.add(pid);
     }
     if (!pid || landCoordsById.has(pid)) continue;
     const sLat = Number(sc.lat);
@@ -132,6 +140,40 @@ export function selectDesktopActive3DLands({
   }
 
   const priorityPid = selPidUpper || selectedSculpturePid;
+
+  // Always identify the single closest land to the viewer that has artwork on it
+  let closestArtworkEntry = null;
+  for (const land of landCoordsById.values()) {
+    if (!parcelIdsWithArtwork.has(land.parcelId)) continue;
+    const dist = haversineMeters(vLat, vLng, land.lat, land.lng);
+    if (!closestArtworkEntry || dist < closestArtworkEntry.distanceMeters) {
+      closestArtworkEntry = { parcelId: land.parcelId, distanceMeters: dist };
+    }
+  }
+  const closestArtworkParcelId = closestArtworkEntry?.parcelId || '';
+
+  const z = Number(viewZoom);
+  const hasZoom = Number.isFinite(z);
+  const hadActive = prevSet.size > 0;
+  const isZoomedOut = hasZoom && (hadActive ? z < evictZoom : z < minZoom);
+
+  if (isZoomedOut) {
+    if (alwaysIncludeClosestArtworkLand && closestArtworkParcelId) {
+      return {
+        activeParcelIds: new Set([closestArtworkParcelId]),
+        orderedParcelIds: [closestArtworkParcelId],
+        closestArtworkParcelId,
+        zoomedOut: true
+      };
+    }
+    return {
+      activeParcelIds: new Set(),
+      orderedParcelIds: [],
+      closestArtworkParcelId,
+      zoomedOut: true
+    };
+  }
+
   const candidates = [];
 
   for (const land of landCoordsById.values()) {
@@ -158,9 +200,17 @@ export function selectDesktopActive3DLands({
   });
 
   const orderedParcelIds = candidates.slice(0, cap).map((c) => c.parcelId);
+  if (
+    alwaysIncludeClosestArtworkLand &&
+    closestArtworkParcelId &&
+    orderedParcelIds.length === 0
+  ) {
+    orderedParcelIds.push(closestArtworkParcelId);
+  }
   return {
     activeParcelIds: new Set(orderedParcelIds),
     orderedParcelIds,
+    closestArtworkParcelId,
     zoomedOut: false
   };
 }
@@ -898,14 +948,13 @@ export function createSculptureThreeLayer({
       if (proximityGating) {
         if (!sc.isPendingPreview) {
           if (activeLandsResult) {
-            if (activeLandsResult.zoomedOut) {
-              continue;
-            }
             if (pid) {
-              // Strictly render every model inside the 3 closest active lands; leave lands #4+ unloaded
+              // Strictly render every model inside active lands (top 3 when zoomed in, #1 closest artwork land when zoomed out)
               if (!activeLandsResult.activeParcelIds.has(pid)) {
                 continue;
               }
+            } else if (activeLandsResult.zoomedOut) {
+              continue;
             } else {
               // Legacy unparceled sculpture fallback when fewer than maxActiveLands are nearby
               const scLat = Number(sc.lat);
@@ -1132,19 +1181,34 @@ export function createSculptureThreeLayer({
       scene = new THREE.Scene();
       camera = new THREE.Camera();
 
-      // Studio lighting matching SculptureViewer3D so models look identical across map, preview & viewer
-      scene.add(new THREE.HemisphereLight(0xe4f3ff, 0x1e293b, 1.05));
+      // Unified cross-device studio lighting matching SculptureViewer3D, NotificationModelPreview3D, and Mobile AR
+      scene.add(
+        new THREE.HemisphereLight(
+          MODEL_RENDER_CONTINUITY.hemiSkyColor,
+          MODEL_RENDER_CONTINUITY.hemiGroundColor,
+          MODEL_RENDER_CONTINUITY.hemiIntensity
+        )
+      );
 
-      const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
-      keyLight.position.set(6, 12, 8);
+      const keyLight = new THREE.DirectionalLight(
+        MODEL_RENDER_CONTINUITY.keyColor,
+        MODEL_RENDER_CONTINUITY.keyIntensity
+      );
+      keyLight.position.set(...MODEL_RENDER_CONTINUITY.keyPosition);
       scene.add(keyLight);
 
-      const fillLight = new THREE.DirectionalLight(0xa5b4fc, 0.65);
-      fillLight.position.set(-7, 6, -5);
+      const fillLight = new THREE.DirectionalLight(
+        MODEL_RENDER_CONTINUITY.fillColor,
+        MODEL_RENDER_CONTINUITY.fillIntensity
+      );
+      fillLight.position.set(...MODEL_RENDER_CONTINUITY.fillPosition);
       scene.add(fillLight);
 
-      const rimLight = new THREE.DirectionalLight(0x00f5d4, 0.55);
-      rimLight.position.set(-5, 4, 8);
+      const rimLight = new THREE.DirectionalLight(
+        MODEL_RENDER_CONTINUITY.rimColor,
+        MODEL_RENDER_CONTINUITY.rimIntensity
+      );
+      rimLight.position.set(...MODEL_RENDER_CONTINUITY.rimPosition);
       scene.add(rimLight);
 
       try {
@@ -1154,9 +1218,9 @@ export function createSculptureThreeLayer({
           antialias: true
         });
         renderer.autoClear = false;
-        renderer.outputColorSpace = THREE.SRGBColorSpace;
-        renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.08;
+        renderer.outputColorSpace = MODEL_RENDER_CONTINUITY.colorSpace;
+        renderer.toneMapping = MODEL_RENDER_CONTINUITY.toneMapping;
+        renderer.toneMappingExposure = MODEL_RENDER_CONTINUITY.toneMappingExposure;
         maxAnisotropy = Math.min(
           maxAnisotropyCap,
           Math.max(1, renderer.capabilities?.getMaxAnisotropy?.() || 4)

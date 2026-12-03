@@ -4,10 +4,11 @@ import InfoTip from '../InfoTip.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 /**
- * Interactive confirmation prompt shown when a user moves away from (or drifts outside of)
- * the initial Land where they placed their sculpture or 3D model.
- * - Offers Yes (place outside -> creates their own new Land, explained inside an "i" InfoTip)
- * - Offers No (activates dashed directional arrows guiding them back to the initial Land)
+ * Non-destructive popup warning shown when a user's artwork drifts outside the initial Land
+ * they started working on.
+ * - "Navigate to Land" activates dashed directional return guidance back to the initial Land.
+ * - "I want my own land for this" approves creating their own new Land at their current spot.
+ * - Dismissing the popup (or clearing its matching Notification) NEVER clears or breaks active drawing.
  */
 export default function OutsideLandConfirmBanner({
   landName = 'Land',
@@ -15,9 +16,10 @@ export default function OutsideLandConfirmBanner({
   isCatalogModel = false,
   unitSystem = 'imperial',
   onConfirmOutside,
-  onGuideBackToLand
+  onGuideBackToLand,
+  onDismiss = null
 }) {
-  const artLabel = isCatalogModel ? '3D model' : 'sculpture';
+  const artLabel = isCatalogModel ? '3D model' : 'artwork';
   const distLabel =
     Number.isFinite(Number(distanceMeters)) && Number(distanceMeters) > 0
       ? formatDistance(Number(distanceMeters), unitSystem, { compact: true })
@@ -25,48 +27,79 @@ export default function OutsideLandConfirmBanner({
 
   return (
     <div
-      className="outside-land-confirm-banner hud-interactive"
-      data-testid="outside-land-confirm-banner"
-      role="dialog"
-      aria-label={`Confirm placing ${artLabel} outside ${landName}`}
+      className="outside-land-confirm-backdrop hud-interactive"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
     >
-      <div className="outside-land-confirm-head">
-        <span className="outside-land-confirm-title">
-          <XeroIcon emoji="📍" size={14} />
-          <span>Moved outside &ldquo;{landName}&rdquo;</span>
-          {distLabel && <span className="outside-land-dist mono">{distLabel}</span>}
-        </span>
-      </div>
+      <div
+        className="outside-land-confirm-banner hud-interactive"
+        data-testid="outside-land-confirm-banner"
+        role="dialog"
+        aria-modal="false"
+        aria-label={`Artwork drifted outside ${landName}`}
+      >
+        <div className="outside-land-confirm-head">
+          <span className="outside-land-confirm-title">
+            <XeroIcon emoji="⚠️" size={18} />
+            <span>Drifted outside &ldquo;{landName}&rdquo;</span>
+            {distLabel && <span className="outside-land-dist mono">{distLabel}</span>}
+          </span>
+          {typeof onDismiss === 'function' && (
+            <button
+              type="button"
+              className="outside-land-dismiss-btn"
+              data-testid="outside-land-dismiss-btn"
+              aria-label="Dismiss drift warning"
+              title="Hide popup (still saved in Notifications)"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDismiss();
+              }}
+            >
+              ✕
+            </button>
+          )}
+        </div>
 
-      <div className="outside-land-confirm-question">
-        <span>
-          Are you OK placing this {artLabel} outside <strong>{landName}</strong>?
-        </span>
-        <InfoTip title="Creating Your Own Land" mode="popover" align="right">
-          <div data-testid="outside-land-info-body">
-            Placing your {artLabel} outside <strong>{landName}</strong> means you are making your
-            own new Land right at this spot when you publish.
-          </div>
-        </InfoTip>
-      </div>
+        <div className="outside-land-confirm-question">
+          <span>
+            Your {artLabel} drifted outside <strong>{landName}</strong>. Choose whether to head
+            back or make your own new land here.
+          </span>
+          <InfoTip title="Creating Your Own Land" mode="popover" align="right">
+            <div data-testid="outside-land-info-body">
+              Choosing &ldquo;I want my own land for this&rdquo; means you are making your own new
+              Land right at this spot when you publish. Your current drawing stays completely safe.
+            </div>
+          </InfoTip>
+        </div>
 
-      <div className="outside-land-confirm-actions">
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
-          data-testid="outside-land-yes-btn"
-          onClick={onConfirmOutside}
-        >
-          <XeroIcon emoji="✅" size={13} /> Yes, Place Outside
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm"
-          data-testid="outside-land-no-btn"
-          onClick={onGuideBackToLand}
-        >
-          <XeroIcon emoji="↩️" size={13} /> No, Guide Me Back
-        </button>
+        <div className="outside-land-confirm-actions">
+          <button
+            type="button"
+            className="btn btn-sm btn-primary outside-land-nav-btn"
+            data-testid="outside-land-no-btn"
+            data-action="navigate-to-land"
+            onClick={(e) => {
+              e.stopPropagation();
+              onGuideBackToLand?.();
+            }}
+          >
+            <XeroIcon emoji="🧭" size={17} /> Navigate to Land
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm outside-land-own-btn"
+            data-testid="outside-land-yes-btn"
+            data-action="make-own-land"
+            onClick={(e) => {
+              e.stopPropagation();
+              onConfirmOutside?.();
+            }}
+          >
+            <XeroIcon emoji="🌱" size={17} /> I want my own land for this
+          </button>
+        </div>
       </div>
     </div>
   );

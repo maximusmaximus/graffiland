@@ -1,5 +1,6 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
+import { sanitizeApiErrorMessage } from '../../utils/api.js';
 import {
   buildSculptureShareUrl,
   buildShareToXUrl,
@@ -264,6 +265,11 @@ export default function PublishSculptureModal({
   }, [elevated, instaStoryOpen, onClose, publishing, qrShareOpen]);
 
   const recipientWallet = user?.activeMintRecipient || user?.walletAddress || '';
+  const [newLandHeaderDismissed, setNewLandHeaderDismissed] = useState(false);
+
+  useEffect(() => {
+    setNewLandHeaderDismissed(false);
+  }, [activeTargetLand?.parcelId, mintReceipt?.sculpture?.id]);
 
   const isPublishedView = Boolean(mintReceipt);
   const publishedShareTarget = useMemo(
@@ -644,7 +650,7 @@ export default function PublishSculptureModal({
               aria-label={returnLabel}
               title={returnLabel}
             >
-              <XeroIcon emoji="⬅️" size={16} />
+              <XeroIcon emoji="⬅️" size={19} />
             </button>
             <GlobalNotificationBell compact testId="publish-modal-notif-bell-btn" />
             <button
@@ -653,7 +659,7 @@ export default function PublishSculptureModal({
               onClick={onClose}
               aria-label="Close publish sheet"
             >
-              <XeroIcon emoji="❌" size={15} />
+              <XeroIcon emoji="❌" size={18} />
             </button>
           </div>
           <div className="publish-modal-title-group">
@@ -663,19 +669,19 @@ export default function PublishSculptureModal({
             >
             {mintReceipt ? (
               <>
-                <XeroIcon emoji="🎊" size={20} />
+                <XeroIcon emoji="🎊" size={23} />
                 <span>Published Art</span>
               </>
             ) : activeTargetLand ? (
               <>
-                <XeroIcon emoji={targetLandFrozen ? '❄️' : '🎨'} size={20} />
+                <XeroIcon emoji={targetLandFrozen ? '❄️' : '🎨'} size={23} />
                 <span>
                   {targetLandFrozen ? `Frozen: ${targetLandName}` : `Add Art to ${targetLandName}`}
                 </span>
               </>
             ) : (
               <>
-                <XeroIcon emoji="🚀" size={20} />
+                <XeroIcon emoji="🚀" size={23} />
                 <span>Publish Art</span>
               </>
             )}
@@ -721,6 +727,29 @@ export default function PublishSculptureModal({
             </div>
           )}
         </div>
+
+        {!mintReceipt && !activeTargetLand && !newLandHeaderDismissed && (
+          <div
+            className="publish-new-land-header-notice"
+            data-testid="publish-new-land-header-notice"
+            role="status"
+          >
+            <span className="publish-new-land-header-text">
+              <XeroIcon emoji="🌱" size={17} />
+              <span>This publish will create a new Land here.</span>
+            </span>
+            <button
+              type="button"
+              className="publish-new-land-header-dismiss"
+              data-testid="publish-new-land-header-dismiss"
+              aria-label="Dismiss new land message"
+              title="Dismiss"
+              onClick={() => setNewLandHeaderDismissed(true)}
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {mintReceipt ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1313,7 +1342,7 @@ export default function PublishSculptureModal({
                   }}
                 >
                   <div>
-                    <XeroIcon emoji="⚠️" size={14} /> {publishError}
+                    <XeroIcon emoji="⚠️" size={16} /> {sanitizeApiErrorMessage(publishError)}
                   </div>
                   {publishFitIssue?.canAutoFit && typeof onAutoFitAndMove === 'function' ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
