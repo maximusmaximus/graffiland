@@ -105,8 +105,10 @@ import ARLandInspectorPanel, {
   evaluateArLandActionProximity
 } from './studio/ARLandInspectorPanel.jsx';
 import ARModeSwitchToggle from './studio/ARModeSwitchToggle.jsx';
+import AROnLandModelArrow from './studio/AROnLandModelArrow.jsx';
 import ARSnapshotOverlay from './studio/ARSnapshotOverlay.jsx';
 import ARViewportCanvas from './studio/ARViewportCanvas.jsx';
+import { buildSavedDraftNotification } from '../utils/notificationFeatureContext.js';
 import CalibrationLowLightModal from './studio/CalibrationLowLightModal.jsx';
 import CameraFirstToolsPrompt from './studio/CameraFirstToolsPrompt.jsx';
 import DrawVolumeMeter from './studio/DrawVolumeMeter.jsx';
@@ -256,6 +258,7 @@ export default function MobileStudio({
   const [snapshotCaptureBusy, setSnapshotCaptureBusy] = useState(false);
   const [snapshotShutterFlash, setSnapshotShutterFlash] = useState(false);
   const [activeNotifSnapshot, setActiveNotifSnapshot] = useState(null);
+  const [onLandModelCue, setOnLandModelCue] = useState(null);
   const snapshotEligible = Boolean(user && snapshotStatus?.eligible);
   const snapshotEligibleRef = useRef(false);
   snapshotEligibleRef.current = snapshotEligible;
@@ -2138,6 +2141,66 @@ export default function MobileStudio({
       .filter(Boolean);
   }, [activeInsideLand, ar.immediateCameraLands, user, pol.cameraReady, pol.webxrActive, pol.location, unitSystem]);
 
+  const draftAlerts = useMemo(() => {
+    const alert = buildSavedDraftNotification({
+      cloudDrafts: drafts.cloudDrafts,
+      localVoxelsCount: brush.voxels.length,
+      localTitle: title,
+      activeDraftId: drafts.activeDraftId
+    });
+    return alert ? [alert] : [];
+  }, [drafts.cloudDrafts, drafts.activeDraftId, brush.voxels.length, title]);
+
+  const activeNotificationFeatures = useMemo(() => {
+    const chatParcelIds = [];
+    const openChatPid =
+      chat.chatSelection?.sculpture?.parcelId || chat.chatSelection?.parcelId || '';
+    if (openChatPid) chatParcelIds.push(openChatPid);
+
+    const landParcelIds = [];
+    if (lands.landManageOpen && lands.landManageParcelId) {
+      landParcelIds.push(lands.landManageParcelId);
+    }
+    if (parcelVisit?.parcel?.parcelId) {
+      landParcelIds.push(parcelVisit.parcel.parcelId);
+    }
+    if (isInteractingWithLand && ar.activeArLand?.parcelId) {
+      landParcelIds.push(ar.activeArLand.parcelId);
+    }
+
+    const sculptureIds = ar.mapSelectedSculpture?.id ? [ar.mapSelectedSculpture.id] : [];
+    const snapshotIds = activeNotifSnapshot?.id ? [activeNotifSnapshot.id] : [];
+    const draftsActive = Boolean(
+      drafts.draftsOpen ||
+        brush.mode === 'publish' ||
+        ((brush.voxels.length > 0 || Boolean(placedCatalogItem)) &&
+          (brush.mode === 'draw' || brush.mode === 'transform'))
+    );
+
+    return {
+      chatParcelIds,
+      landParcelIds,
+      sculptureIds,
+      snapshotIds,
+      draftsActive,
+      approvalsOpen: Boolean(pairing.pairOpen)
+    };
+  }, [
+    chat.chatSelection,
+    lands.landManageOpen,
+    lands.landManageParcelId,
+    parcelVisit,
+    isInteractingWithLand,
+    ar.activeArLand,
+    ar.mapSelectedSculpture,
+    activeNotifSnapshot,
+    drafts.draftsOpen,
+    brush.mode,
+    brush.voxels.length,
+    placedCatalogItem,
+    pairing.pairOpen
+  ]);
+
   const openPublishSheet = useCallback(
     ({ skipVoxelCheck = false, userOverride = null, originModal = '' } = {}) => {
       const hasAnyArt = Boolean(
@@ -3639,6 +3702,29 @@ export default function MobileStudio({
 
   const handleMobileNotificationAction = async (item) => {
     if (!item) return;
+    if (item.actionType === 'resume_draft') {
+      dismissMobileOverlaysForNotification();
+      if (Number(item.draftCount || 0) > 1) {
+        await drafts.openDraftsSheet();
+        return;
+      }
+      const primary = item.primaryDraft || null;
+      if (
+        primary &&
+        !primary.isLocal &&
+        primary.id &&
+        (drafts.activeDraftId !== primary.id || brush.voxels.length === 0)
+      ) {
+        await drafts.handleLoadDraft(primary);
+        return;
+      }
+      if (brush.mode === 'transform') {
+        brush.commitTransformAndExit('draw');
+      } else {
+        brush.setMode('draw');
+      }
+      return;
+    }
     if (item.actionType === 'open_snapshot') {
       dismissMobileOverlaysForNotification();
       const snapId = String(item.meta?.snapshotId || '').trim();
@@ -3813,6 +3899,8 @@ export default function MobileStudio({
       pendingApprovals={pairing.pendingSignatures}
       pendingApprovalsLoaded={pairing.pendingSignaturesLoaded}
       liveLandChats={liveLandChats}
+      draftAlerts={draftAlerts}
+      activeFeatures={activeNotificationFeatures}
       onRequestPendingRefresh={() => pairing.refreshPendingSignatures({ includeHistory: false })}
       onApprovalResolved={handleMobileApprovalResolved}
       onSnapshotOptInResolved={(res) => {
@@ -3945,6 +4033,7 @@ export default function MobileStudio({
         onVideoMounted={pol.reattachVideoStream}
         onCameraRefreshNeeded={pol.refreshCamera}
         onArLandGuidance={ar.setArLandGuidance}
+        onOnLandModelCue={setOnLandModelCue}
         fadeOtherItemsRef={fadeOtherItemsRef}
         isolatePublishArt={isolatePublishArt}
         isolatePublishArtRef={isolatePublishArtRef}
@@ -4504,6 +4593,19 @@ export default function MobileStudio({
           />
         )}
 
+        {!hasFullscreenOverlay &&
+          !isTransformMode &&
+          !returnToLandTarget &&
+          !brush.painting &&
+          brush.mode !== 'publish' &&
+          brush.mode !== 'snapshot' &&
+          Boolean(activeInsideLand?.isInside) && (
+            <AROnLandModelArrow
+              modelCue={onLandModelCue}
+              landName={activeInsideLand?.displayName || ''}
+            />
+          )}
+
         {isInteractingWithLand && (
           <ARLandInspectorPanel
             land={ar.activeArLand}
@@ -4622,31 +4724,6 @@ export default function MobileStudio({
           />
         )}
       </div>
-
-      {brush.mode === 'preview' &&
-        !isInteractingWithLand &&
-        !ar.arTargetedSculpture &&
-        !activeInsideLand && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: 84,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 20,
-            padding: '6px 12px',
-            borderRadius: 999,
-            background: 'rgba(8, 11, 20, 0.78)',
-            border: '1px solid rgba(0, 245, 212, 0.4)',
-            fontSize: 12,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8
-          }}
-        >
-          <span>AR Preview: {ar.nearbySculptures.length} nearby sculptures + your draft</span>
-        </div>
-      )}
 
       {sprayBrushGuideOpen && !isWelcomeOpen && !parcelVisit && (
         <SprayBrushIntroModal onClose={() => setSprayBrushGuideOpen(false)} />

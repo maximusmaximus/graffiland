@@ -2679,6 +2679,20 @@ export default function DesktopHub({
     []
   );
 
+  const desktopActiveFeatures = useMemo(() => {
+    const landParcelIds = [];
+    if (landManageOpen && landManageParcelId) landParcelIds.push(landManageParcelId);
+    if (selectedLandParcelId) landParcelIds.push(selectedLandParcelId);
+    const sculptureIds = selected?.id ? [selected.id] : [];
+    const snapshotIds = activeNotifSnapshot?.id ? [activeNotifSnapshot.id] : [];
+    return {
+      landParcelIds,
+      sculptureIds,
+      snapshotIds,
+      approvalsOpen: Boolean(pairOpen)
+    };
+  }, [landManageOpen, landManageParcelId, selectedLandParcelId, selected, activeNotifSnapshot, pairOpen]);
+
   return (
     <NotificationProvider
       user={user}
@@ -2686,6 +2700,7 @@ export default function DesktopHub({
       refreshSignal={notifRefreshSignal}
       pendingApprovals={pendingApprovals}
       pendingApprovalsLoaded={pendingApprovalsLoaded}
+      activeFeatures={desktopActiveFeatures}
       onRequestPendingRefresh={refreshPairingAndApprovals}
       onApprovalResolved={handleDesktopApprovalResolved}
       onSnapshotOptInResolved={(res) => {

@@ -516,7 +516,20 @@ export function useARPreview({
         : []
     );
     const sculpturesPool = (() => {
-      if (!cleanFocusedLandId) return nearbySculptures;
+      if (!cleanFocusedLandId) {
+        const byId = new Map();
+        for (const land of landsToRender) {
+          if (!land?.isInside || !Array.isArray(land.sculptures)) continue;
+          for (const sc of land.sculptures) {
+            if (sc?.id) byId.set(sc.id, sc);
+          }
+        }
+        for (const sc of nearbySculptures || []) {
+          if (!sc?.id) continue;
+          byId.set(sc.id, { ...(byId.get(sc.id) || {}), ...sc });
+        }
+        return Array.from(byId.values());
+      }
       const byId = new Map();
       if (selectedLandSnapshot?.parcel?.parcelId === cleanFocusedLandId) {
         for (const sc of selectedLandSnapshot.sculptures || []) {
@@ -569,11 +582,14 @@ export function useARPreview({
       }
 
       nextSculptureIds.add(scId);
-      const sharpness = computeProximitySharpness(dist, { hazeTintHex });
+      const isOnInsideLand = Boolean(parentLand?.isInside);
+      // Models on the land the user is currently standing on render with crisp zero-haze clarity
+      const sharpness = computeProximitySharpness(isOnInsideLand ? 0 : dist, { hazeTintHex });
       const isCustom3d = Boolean(sc.modelType === 'custom-3d' && sc.customModel?.format);
       const useCoarseLod =
         !isCustom3d &&
         !isOnSelectedLand &&
+        !isOnInsideLand &&
         Array.isArray(sc.voxels) &&
         sc.voxels.length > 350 &&
         sharpness.simplifyVoxelLod;
@@ -801,7 +817,13 @@ export function useARPreview({
                 capturedEntry.hitProxy.position.copy(loadedCenter);
               }
               capturedEntry.loaded = true;
+              capturedEntry.sub.userData.modelCenterLocal = new THREE.Vector3(
+                0,
+                Number.isFinite(loadedCenter.y) ? loadedCenter.y : 0.75,
+                0
+              );
               const latestDist = capturedEntry.sub.userData?.distanceMeters ?? dist;
+              const latestInsideLand = Boolean(capturedEntry.sub.userData?.parcel?.isInside);
               const latestFade = Number.isFinite(Number(capturedEntry.sub.userData?._lastFadeMul))
                 ? Number(capturedEntry.sub.userData._lastFadeMul)
                 : activeFadeMultiplier;
@@ -810,7 +832,7 @@ export function useARPreview({
                 : DEFAULT_ATMOSPHERIC_HAZE_HEX;
               applyProximitySharpnessToObject3D(
                 capturedEntry.sub,
-                computeProximitySharpness(latestDist, { hazeTintHex: latestHaze }),
+                computeProximitySharpness(latestInsideLand ? 0 : latestDist, { hazeTintHex: latestHaze }),
                 8,
                 { fadeMultiplier: latestFade, hazeTintHex: latestHaze }
               );
@@ -832,9 +854,14 @@ export function useARPreview({
 
       // Keep metadata, orientation, and GPS-relative world position synced in place (zero mesh teardown!)
       sub.userData.sculpture = sc;
+      sub.userData.sculptureId = scId;
+      sub.userData.title = sc.title || 'Artwork';
       sub.userData.parcel = parentLand;
       sub.userData.parcelId = sc.parcelId || '';
       sub.userData.distanceMeters = dist;
+      if (!sub.userData.modelCenterLocal) {
+        sub.userData.modelCenterLocal = new THREE.Vector3(0, 0.75, 0);
+      }
       sub.traverse((obj) => {
         if (obj.isMesh || obj.isPoints || obj.isLine) {
           obj.userData.sculpture = sc;
@@ -961,22 +988,24 @@ export function useARPreview({
           : 0xff00aa
         : landTheme.hex;
 
-      const landSharpness = computeProximitySharpness(landDistMeters, { hazeTintHex });
-      const atmosphericHex = blendHexWithAtmosphericHaze(
-        baseHex,
-        landSharpness.atmosphericHaze * 0.72,
-        hazeTintHex
-      );
+      const landSharpness = computeProximitySharpness(land.isInside ? 0 : landDistMeters, { hazeTintHex });
+      const atmosphericHex = land.isInside
+        ? baseHex
+        : blendHexWithAtmosphericHaze(
+            baseHex,
+            landSharpness.atmosphericHaze * 0.72,
+            hazeTintHex
+          );
 
       const landGroup = new THREE.Group();
       const bPts = prism.bottomCorners.map((p) => new THREE.Vector3(p.x, p.y, p.z));
       const tPts = prism.topCorners.map((p) => new THREE.Vector3(p.x, p.y, p.z));
 
-      // 1) Depth-faded + atmospherically tinted 3D boundary wireframe (sharpens as user approaches)
+      // 1) Depth-faded + atmospherically tinted 3D boundary wireframe (full clarity when standing on-land)
       const wireSegments = createDepthFadedThreePrismWireframe(bPts, tPts, atmosphericHex, {
         nearOpacity: 0.98,
-        farOpacity: 0.38,
-        opacityScale: (isSelected ? 0.98 : land.isInside ? 0.88 : 0.68) * landSharpness.prismOpacityScale
+        farOpacity: land.isInside ? 0.62 : 0.38,
+        opacityScale: (isSelected ? 0.98 : land.isInside ? 0.96 : 0.68) * landSharpness.prismOpacityScale
       });
       wireSegments.userData = {
         ...wireSegments.userData,
@@ -1018,7 +1047,7 @@ export function useARPreview({
       const wallMat = new THREE.MeshBasicMaterial({
         color: atmosphericHex,
         transparent: true,
-        opacity: (isSelected ? 0.16 : land.isInside ? 0.08 : 0.055) * landSharpness.prismOpacityScale,
+        opacity: (isSelected ? 0.16 : land.isInside ? 0.13 : 0.055) * landSharpness.prismOpacityScale,
         side: THREE.DoubleSide,
         depthWrite: false
       });

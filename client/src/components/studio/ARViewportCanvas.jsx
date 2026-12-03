@@ -23,6 +23,7 @@ import {
   applyProximitySharpnessToObject3D,
   blendHexWithAtmosphericHaze,
   computeArLandCameraGuidance,
+  computeOnLandModelSideCue,
   computeProximitySharpness,
   DEFAULT_ATMOSPHERIC_HAZE_HEX
 } from '../../utils/arLandGuidance.js';
@@ -154,6 +155,7 @@ function ARViewportCanvasInner({
   onVideoMounted = null,
   onCameraRefreshNeeded = null,
   onArLandGuidance = null,
+  onOnLandModelCue = null,
   fadeOtherItemsRef = null,
   isolatePublishArt = false,
   isolatePublishArtRef = null,
@@ -242,11 +244,13 @@ function ARViewportCanvasInner({
   const hasCapturedEnvRef = useRef(false);
   const onCameraRefreshNeededRef = useRef(onCameraRefreshNeeded);
   const onArLandGuidanceRef = useRef(onArLandGuidance);
+  const onOnLandModelCueRef = useRef(onOnLandModelCue);
 
   useEffect(() => {
     onCameraRefreshNeededRef.current = onCameraRefreshNeeded;
     onArLandGuidanceRef.current = onArLandGuidance;
-  }, [onCameraRefreshNeeded, onArLandGuidance]);
+    onOnLandModelCueRef.current = onOnLandModelCue;
+  }, [onCameraRefreshNeeded, onArLandGuidance, onOnLandModelCue]);
 
   useEffect(() => {
     onVideoMounted?.();
@@ -599,6 +603,7 @@ function ARViewportCanvasInner({
     let lastSafeTopMeasure = 0;
     let cachedSafeTopPx = 148;
     let lastGuidanceKey = '';
+    let lastOnLandModelCueKey = '';
     let lastFovCheck = 0;
     let lastPixelRatio = renderer.getPixelRatio();
     let lastCanvasFilter = '';
@@ -1378,6 +1383,8 @@ function ARViewportCanvasInner({
       let selectedLandApproach = null;
       let selectedLandLiveDist = null;
       let trackedPrismNodes = [];
+      let trackedSculptureNodes = [];
+      let trackedInsideParcelIds = new Set();
       const selectedLandId = arSelectedLandIdRef?.current || '';
       const returnGuideId = String(returnGuidanceLandIdRef?.current || '');
       const activeGuideLandId = selectedLandId || returnGuideId;
@@ -1429,6 +1436,10 @@ function ARViewportCanvasInner({
           }
         }
         trackedPrismNodes = prismNodes;
+        trackedSculptureNodes = sculptureNodes;
+        trackedInsideParcelIds = new Set(
+          liveLandInputs.filter((l) => l.insideParcel && l.parcelId).map((l) => l.parcelId)
+        );
 
         const nowWallMs = Date.now();
         const liveSpeedMps = Math.max(
@@ -1526,13 +1537,15 @@ function ARViewportCanvasInner({
           if (ud.wallMat) {
             ud.wallMat.opacity = approachProfile.prismWallOpacity;
           }
+          const isInsideLandPrism = Boolean(ud.insideParcel || liveDistM <= 1.5);
           updateThreeWireframeDepthFade(sub, camera.position, {
             camera,
-            fadeNearWhenUncontained: true
+            // Never fade out near land boundary edges when standing ON the land!
+            fadeNearWhenUncontained: !isInsideLandPrism
           });
         }
 
-        // Pass 3: Update sculptures (approached land sculptures reach 100% opacity in ANY camera-open mode)
+        // Pass 3: Update sculptures (on-land & approached sculptures render with crisp zero-haze clarity)
         for (const sub of sculptureNodes) {
           const ud = sub.userData;
           const liveScDist = Number.isFinite(sub.position?.x) && Number.isFinite(sub.position?.z)
@@ -1558,7 +1571,10 @@ function ARViewportCanvasInner({
               (landApproach?.approachProgress || 0) * 8
             ),
             insideParcel: Boolean(
-              walkLand?.insideParcel || (landApproach?.approachProgress || 0) >= 0.99
+              walkLand?.insideParcel ||
+                trackedInsideParcelIds.has(ud.parcelId) ||
+                ud.parcel?.isInside ||
+                (landApproach?.approachProgress || 0) >= 0.99
             ),
             isPainting: isPaintingNow
           });
@@ -1841,6 +1857,72 @@ function ARViewportCanvasInner({
           if (lastGuidanceKey !== '') {
             lastGuidanceKey = '';
             onArLandGuidanceRef.current?.(null);
+          }
+        }
+
+        // On-land temporary side arrow cue: when physically inside a land with 3D models/artworks
+        // and NOT currently facing any of them, point horizontally toward the nearest off-screen model.
+        if (onOnLandModelCueRef.current) {
+          const insideParcelId =
+            activeGuideLandId && trackedInsideParcelIds.has(activeGuideLandId)
+              ? activeGuideLandId
+              : trackedInsideParcelIds.size > 0
+              ? Array.from(trackedInsideParcelIds)[0]
+              : '';
+          if (
+            insideParcelId &&
+            !isPublishIsolatedFrame &&
+            modeRef.current !== 'snapshot' &&
+            !cameraHiddenRef.current &&
+            nearbyGroupRef.current &&
+            trackedSculptureNodes.length > 0
+          ) {
+            const onLandModels = [];
+            for (const sub of trackedSculptureNodes) {
+              const ud = sub?.userData;
+              if (!ud || ud.parcelId !== insideParcelId) continue;
+              const centerOff = ud.modelCenterLocal || { x: 0, y: 0.75, z: 0 };
+              onLandModels.push({
+                sculptureId: ud.sculptureId || ud.sculpture?.id || '',
+                title: ud.title || ud.sculpture?.title || 'Artwork',
+                localPosition: {
+                  x: (sub.position?.x || 0) + (centerOff.x || 0),
+                  y: (sub.position?.y || 0) + (centerOff.y || 0),
+                  z: (sub.position?.z || 0) + (centerOff.z || 0)
+                },
+                distanceMeters: ud.distanceMeters
+              });
+            }
+            if (onLandModels.length > 0) {
+              camera.updateMatrixWorld();
+              const modelCue = computeOnLandModelSideCue({
+                models: onLandModels,
+                camera,
+                nearbyGroupMatrixWorld: nearbyGroupRef.current.matrixWorld
+              });
+              const cueKey = [
+                insideParcelId,
+                modelCue.hasModels ? 1 : 0,
+                modelCue.facingAnyModel ? 1 : 0,
+                modelCue.cue?.side || '',
+                modelCue.cue?.sculptureId || '',
+                modelCue.cue?.modelCount || 0,
+                Math.round((modelCue.cue?.turnDegrees || 0) / 10)
+              ].join(':');
+              if (cueKey !== lastOnLandModelCueKey) {
+                lastOnLandModelCueKey = cueKey;
+                onOnLandModelCueRef.current?.({
+                  ...modelCue,
+                  parcelId: insideParcelId
+                });
+              }
+            } else if (lastOnLandModelCueKey !== '') {
+              lastOnLandModelCueKey = '';
+              onOnLandModelCueRef.current?.(null);
+            }
+          } else if (lastOnLandModelCueKey !== '') {
+            lastOnLandModelCueKey = '';
+            onOnLandModelCueRef.current?.(null);
           }
         }
       }
