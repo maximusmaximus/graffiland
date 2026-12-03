@@ -59,6 +59,7 @@ export default function SnapshotScrubBar({
 
     const handleOutsidePointerDown = (e) => {
       if (rootRef.current && rootRef.current.contains(e.target)) return;
+      suppressNextClickRef.current = false;
       setManageMode(false);
       setDraggingId('');
       dragStateRef.current = { active: false, snapshotId: '', pointerId: null, changed: false };
@@ -68,6 +69,7 @@ export default function SnapshotScrubBar({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        suppressNextClickRef.current = false;
         setManageMode(false);
         setDraggingId('');
         dragStateRef.current = { active: false, snapshotId: '', pointerId: null, changed: false };
@@ -98,6 +100,9 @@ export default function SnapshotScrubBar({
   const enterManageMode = useCallback(() => {
     if (!isOwner || localOrderRef.current.length === 0) return;
     suppressNextClickRef.current = true;
+    setTimeout(() => {
+      suppressNextClickRef.current = false;
+    }, 350);
     setManageMode(true);
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {

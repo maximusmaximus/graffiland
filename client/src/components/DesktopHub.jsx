@@ -89,6 +89,7 @@ import PlotVisitView from './PlotVisitView.jsx';
 import ProfileModal from './ProfileModal.jsx';
 import SculptureModal from './SculptureModal.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
+import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
 import TitleLandModal from './TitleLandModal.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -225,6 +226,23 @@ export default function DesktopHub({
   const [recentlyMintedParcels, setRecentlyMintedParcels] = useState([]);
   const [mintLimitError, setMintLimitError] = useState(null);
   const [notifRefreshSignal, setNotifRefreshSignal] = useState(0);
+  const [snapshotStatus, setSnapshotStatus] = useState(null);
+  const [activeNotifSnapshot, setActiveNotifSnapshot] = useState(null);
+  const snapshotEligible = Boolean(user && snapshotStatus?.eligible);
+  useEffect(() => {
+    if (!user?.id || typeof api.getSnapshotStatus !== 'function') {
+      setSnapshotStatus(null);
+      setActiveNotifSnapshot(null);
+      return;
+    }
+    api
+      .getSnapshotStatus()
+      .then((res) => {
+        const next = res?.snapshotStatus || (typeof res?.eligible === 'boolean' ? res : null);
+        if (next) setSnapshotStatus(next);
+      })
+      .catch(() => {});
+  }, [user?.id, notifRefreshSignal]);
   const [activityFeed, setActivityFeed] = useState([]);
   const [agentPairExpanded, setAgentPairExpanded] = useState(true);
   const [agentPairPromptPreview, setAgentPairPromptPreview] = useState('');
@@ -1323,12 +1341,47 @@ export default function DesktopHub({
     setPairOpen(false);
     setAdminOpen(false);
     setTitleModalTarget(null);
+    setActiveNotifSnapshot(null);
     if (!keepSculpture) setSelected(null);
     if (!keepPlot) setVisitedParcel(null);
   }
 
   async function handleNotificationAction(item) {
     if (!item) return;
+    if (item.actionType === 'open_snapshot') {
+      dismissOverlaysForNotification();
+      const snapId = String(item.meta?.snapshotId || '').trim();
+      if (snapId && typeof api.getSnapshot === 'function') {
+        try {
+          const res = await api.getSnapshot(snapId);
+          if (res?.snapshotStatus) setSnapshotStatus(res.snapshotStatus);
+          if (res?.snapshot) {
+            setActiveNotifSnapshot(res.snapshot);
+            return;
+          }
+        } catch {
+          // Fall back to notification metadata preview
+        }
+      }
+      if (item.meta?.imageUrl || item.meta?.thumbUrl) {
+        setActiveNotifSnapshot({
+          id: snapId || item.id,
+          userSub: user?.id || '',
+          username: user?.username || '',
+          imageUrl: item.meta.imageUrl || item.meta.thumbUrl,
+          thumbUrl: item.meta.thumbUrl || item.meta.imageUrl,
+          landName: item.meta.landName || '',
+          modelName: item.meta.modelName || '',
+          parcelId: item.parcelId || item.meta.parcelId || '',
+          sculptureId: item.sculptureId || item.meta.sculptureId || '',
+          nft:
+            item.meta.tokenId || item.meta.nftTokenId
+              ? { tokenId: item.meta.tokenId || item.meta.nftTokenId, autoMinted: true }
+              : null
+        });
+      }
+      return;
+    }
     if (item.actionType === 'open_pair_mobile') {
       dismissOverlaysForNotification();
       if (item.meta?.needsRepair) {
@@ -2617,6 +2670,10 @@ export default function DesktopHub({
       pendingApprovalsLoaded={pendingApprovalsLoaded}
       onRequestPendingRefresh={refreshPairingAndApprovals}
       onApprovalResolved={handleDesktopApprovalResolved}
+      onSnapshotOptInResolved={(res) => {
+        if (res?.snapshotStatus) setSnapshotStatus(res.snapshotStatus);
+        setNotifRefreshSignal((n) => n + 1);
+      }}
       onAction={handleNotificationAction}
     >
     <div className="desktop-shell">
@@ -4152,9 +4209,26 @@ export default function DesktopHub({
             onLogout();
             setProfileHandle('');
           }}
+          viewerSnapshotEligible={snapshotEligible}
           onClose={() => setProfileHandle('')}
         />
       )}
+
+      <SnapshotLightboxModal
+        open={Boolean(activeNotifSnapshot)}
+        snapshot={activeNotifSnapshot}
+        snapshotStatus={snapshotStatus}
+        canDelete={Boolean(user?.id && activeNotifSnapshot?.userSub === user.id)}
+        onDeleteSnapshot={async (snapId) => {
+          if (!snapId || typeof api.deleteSnapshot !== 'function') return;
+          const res = await api.deleteSnapshot(snapId);
+          if (res?.snapshotStatus) setSnapshotStatus(res.snapshotStatus);
+          setActiveNotifSnapshot(null);
+          notifySettingsSaved('Snapshot deleted.');
+        }}
+        onShowHint={(msg) => notifySettingsSaved(msg)}
+        onClose={() => setActiveNotifSnapshot(null)}
+      />
 
       {infoOpen && (
         <InfoTermsModal

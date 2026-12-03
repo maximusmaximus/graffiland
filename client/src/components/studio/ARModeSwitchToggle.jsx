@@ -1,4 +1,5 @@
 import React from 'react';
+import { SnapshotCameraIcon } from '../SnapshotActionIcons.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 const TOOL_META = {
@@ -31,26 +32,32 @@ export function resolveToggleToolMeta(toolId) {
 export default function ARModeSwitchToggle({
   mode = 'draw',
   selectedToolId = 'brush',
+  showSnapshotMode = false,
   onSelectTool,
-  onSelectReview
+  onSelectReview,
+  onSelectSnapshot = null
 }) {
   const isReview = mode === 'preview';
+  const isSnapshot = Boolean(showSnapshotMode && mode === 'snapshot');
+  const isTool = !isReview && !isSnapshot;
   const toolMeta = resolveToggleToolMeta(selectedToolId);
 
   return (
     <div
-      className={`ar-mode-switch-toggle${isReview ? ' is-review-active' : ' is-tool-active'}`}
+      className={`ar-mode-switch-toggle${
+        isSnapshot ? ' is-snapshot-active' : isReview ? ' is-review-active' : ' is-tool-active'
+      }${showSnapshotMode ? ' has-snapshot' : ''}`}
       data-testid="ar-mode-switch-toggle"
-      data-active-state={isReview ? 'review' : toolMeta.id}
+      data-active-state={isSnapshot ? 'snapshot' : isReview ? 'review' : toolMeta.id}
       role="group"
       aria-label="AR mode switch"
     >
       <button
         type="button"
-        className={`ar-mode-switch-btn ar-mode-switch-btn--tool${!isReview ? ' is-active' : ''}`}
+        className={`ar-mode-switch-btn ar-mode-switch-btn--tool${isTool ? ' is-active' : ''}`}
         data-testid="ar-mode-toggle-tool"
         data-tool-id={toolMeta.id}
-        aria-pressed={!isReview}
+        aria-pressed={isTool}
         title={`Switch to ${toolMeta.label}`}
         onClick={(e) => {
           e.stopPropagation();
@@ -81,6 +88,30 @@ export default function ARModeSwitchToggle({
         </span>
         <span className="ar-mode-switch-label">Review</span>
       </button>
+
+      {showSnapshotMode && (
+        <>
+          <div className="ar-mode-switch-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className={`ar-mode-switch-btn ar-mode-switch-btn--snapshot${
+              isSnapshot ? ' is-active' : ''
+            }`}
+            data-testid="ar-mode-toggle-snapshot"
+            aria-pressed={isSnapshot}
+            title="Camera Snapshot Mode — hold still 2s facing a land or model"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectSnapshot?.();
+            }}
+          >
+            <span className="ar-mode-switch-icon" aria-hidden="true">
+              <SnapshotCameraIcon size={21} />
+            </span>
+            <span className="ar-mode-switch-label">Snap</span>
+          </button>
+        </>
+      )}
     </div>
   );
 }

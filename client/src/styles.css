@@ -22760,7 +22760,7 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 .snapshot-lightbox-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 9400;
+  z-index: 10500;
   background: rgba(3, 6, 14, 0.94);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -23018,7 +23018,7 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 .snapshot-share-tray {
   position: absolute;
   right: calc(env(safe-area-inset-right, 0px) + 14px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 114px);
   z-index: 7;
   width: min(280px, calc(100vw - 28px));
   padding: 10px;
@@ -23083,7 +23083,7 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 .snapshot-delete-confirm-tray {
   position: absolute;
   right: calc(env(safe-area-inset-right, 0px) + 14px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 114px);
   z-index: 7;
   max-width: calc(100vw - 28px);
   padding: 9px 11px;
@@ -23123,6 +23123,331 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
     height: 44px;
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* ==========================================================================
+   Camera Snapshot Mode — AR Viewfinder Overlay, 3-Mode Toggle & Notifications
+   ========================================================================== */
+
+.ar-mode-switch-toggle.is-snapshot-active {
+  border-color: rgba(0, 245, 212, 0.72);
+  box-shadow: 0 10px 30px rgba(0, 245, 212, 0.24), 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.ar-mode-switch-toggle.has-snapshot {
+  width: 68px;
+  padding: 4px;
+  gap: 4px;
+}
+
+.ar-mode-switch-toggle.has-snapshot .ar-mode-switch-btn {
+  min-height: 52px;
+  padding: 6px 4px;
+}
+
+.ar-mode-switch-btn--snapshot.is-active {
+  border-color: rgba(0, 245, 212, 0.78);
+  background: linear-gradient(180deg, rgba(0, 245, 212, 0.24), rgba(0, 179, 255, 0.14));
+  color: #e6fffb;
+  box-shadow: 0 0 16px rgba(0, 245, 212, 0.24) inset;
+}
+
+.ar-snapshot-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 28;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding:
+    calc(env(safe-area-inset-top, 0px) + 10px)
+    calc(env(safe-area-inset-right, 0px) + 12px)
+    calc(env(safe-area-inset-bottom, 0px) + 22px)
+    calc(env(safe-area-inset-left, 0px) + 12px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.ar-snapshot-shutter-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: rgba(255, 255, 255, 0.92);
+  pointer-events: none;
+  animation: arShutterFlash 0.26s ease-out forwards;
+}
+
+@keyframes arShutterFlash {
+  0% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.ar-snapshot-viewfinder-frame {
+  position: absolute;
+  inset:
+    calc(env(safe-area-inset-top, 0px) + 64px)
+    20px
+    calc(env(safe-area-inset-bottom, 0px) + 74px)
+    20px;
+  pointer-events: none;
+}
+
+.ar-vf-corner {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-color: rgba(255, 255, 255, 0.62);
+  border-style: solid;
+  border-width: 0;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.ar-snapshot-overlay.is-holding .ar-vf-corner {
+  border-color: #00f5d4;
+}
+
+.ar-vf-corner.is-tl {
+  top: 0;
+  left: 0;
+  border-top-width: 2.5px;
+  border-left-width: 2.5px;
+  border-top-left-radius: 6px;
+}
+
+.ar-vf-corner.is-tr {
+  top: 0;
+  right: 0;
+  border-top-width: 2.5px;
+  border-right-width: 2.5px;
+  border-top-right-radius: 6px;
+}
+
+.ar-vf-corner.is-bl {
+  bottom: 0;
+  left: 0;
+  border-bottom-width: 2.5px;
+  border-left-width: 2.5px;
+  border-bottom-left-radius: 6px;
+}
+
+.ar-vf-corner.is-br {
+  bottom: 0;
+  right: 0;
+  border-bottom-width: 2.5px;
+  border-right-width: 2.5px;
+  border-bottom-right-radius: 6px;
+}
+
+.ar-snapshot-top-bar {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 74px);
+  flex-wrap: nowrap;
+  z-index: 3;
+  pointer-events: auto;
+}
+
+.ar-snapshot-exit-btn {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 6px 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ar-snapshot-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 245, 212, 0.45);
+  background: rgba(8, 12, 24, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #e6fffb;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.ar-snapshot-center-ring {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(0.92);
+  width: 76px;
+  height: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.48;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  pointer-events: none;
+}
+
+.ar-snapshot-center-ring.has-target {
+  opacity: 0.85;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.ar-snapshot-center-ring.is-active {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1.06);
+  filter: drop-shadow(0 0 12px rgba(0, 245, 212, 0.55));
+}
+
+.ar-snapshot-bottom-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 28px));
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(8, 12, 24, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #f8fafc;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+  z-index: 3;
+}
+
+.ar-snapshot-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.8);
+}
+
+.ar-snapshot-dot.is-locked {
+  background: #00f5d4;
+  box-shadow: 0 0 10px rgba(0, 245, 212, 0.85);
+}
+
+/* Notification Center — Snapshot Opt-In Terms & Ready Screenshot Preview */
+.notif-snapshot-terms-card {
+  margin: 6px 0 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 209, 102, 0.36);
+  background: rgba(255, 209, 102, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.notif-snapshot-terms-warn {
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: #fef3c7;
+  font-weight: 600;
+}
+
+.notif-snapshot-terms-details {
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.notif-snapshot-terms-details summary {
+  cursor: pointer;
+  color: #00f5d4;
+  font-weight: 700;
+  user-select: none;
+}
+
+.notif-snapshot-terms-details ul {
+  margin: 6px 0 2px;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.4;
+}
+
+.notif-snapshot-ready-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 8px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 245, 212, 0.3);
+  background: rgba(0, 245, 212, 0.07);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.notif-snapshot-ready-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #080c18;
+}
+
+.notif-snapshot-ready-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.notif-snapshot-ready-meta strong {
+  font-size: 12px;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notif-snapshot-ready-meta span {
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.3;
+}
+
+@media (max-width: 390px) {
+  .ar-snapshot-mode-pill {
+    font-size: 11px;
+    padding: 4px 8px;
+    gap: 5px;
+  }
+  .ar-snapshot-exit-btn {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+  .ar-snapshot-bottom-pill {
+    font-size: 11.5px;
+    padding: 8px 12px;
+  }
+  .ar-mode-switch-toggle.has-snapshot {
+    width: 62px;
+  }
+  .ar-mode-switch-toggle.has-snapshot .ar-mode-switch-btn {
+    min-height: 46px;
+    padding: 5px 3px;
   }
 }
 
