@@ -11,8 +11,16 @@ import BrandLogo from './BrandLogo.jsx';
 /**
  * Full-bleed low-angle isometric land preview rendered as the background card image for
  * each Land in the Land tab (respecting custom image & logo-only owner settings).
+ * When `allowWebgl` is false (e.g. sidebar lands beyond the 3 closest active lands),
+ * renders the lightweight low-angle SVG (or custom OG / cached image) instantaneously
+ * without spawning WebGL work or downloading 3D GLBs until hovered, focused, or active.
  */
-export default function LandCardBackground({ land, sculptures = null, className = '' }) {
+export default function LandCardBackground({
+  land,
+  sculptures = null,
+  className = '',
+  allowWebgl = true
+}) {
   const ogMode = normalizeLandOgImageMode(
     land?.ogImageMode ?? land?.settings?.ogImageMode ?? 'auto'
   );
@@ -46,7 +54,7 @@ export default function LandCardBackground({ land, sculptures = null, className 
   }, [sig, ogMode, land, sculptures]);
 
   useEffect(() => {
-    if (ogMode !== 'auto' || isVisible || renderedUrl) return undefined;
+    if (!allowWebgl || ogMode !== 'auto' || isVisible || renderedUrl) return undefined;
     const node = hostRef.current;
     if (!node || typeof IntersectionObserver !== 'function') {
       setIsVisible(true);
@@ -63,10 +71,10 @@ export default function LandCardBackground({ land, sculptures = null, className 
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [ogMode, isVisible, renderedUrl]);
+  }, [allowWebgl, ogMode, isVisible, renderedUrl]);
 
   useEffect(() => {
-    if (ogMode !== 'auto' || !isVisible || renderedUrl || !land) return undefined;
+    if (!allowWebgl || ogMode !== 'auto' || !isVisible || renderedUrl || !land) return undefined;
     let cancelled = false;
     renderLandIsometricPreview(land, sculptures, { width: 560, height: 315 }).then((url) => {
       if (!cancelled && url) setRenderedUrl(url);
@@ -74,7 +82,7 @@ export default function LandCardBackground({ land, sculptures = null, className 
     return () => {
       cancelled = true;
     };
-  }, [ogMode, isVisible, renderedUrl, sig, land, sculptures]);
+  }, [allowWebgl, ogMode, isVisible, renderedUrl, sig, land, sculptures]);
 
   const resolvedSrc =
     ogMode === 'custom' && customImageUrl
@@ -91,6 +99,7 @@ export default function LandCardBackground({ land, sculptures = null, className 
         .join(' ')}
       data-testid="land-card-preview-bg"
       data-preview-mode={ogMode}
+      data-webgl-deferred={ogMode === 'auto' && !allowWebgl && !renderedUrl ? 'true' : 'false'}
       data-preview-source={
         ogMode === 'logo'
           ? 'brand-logo'

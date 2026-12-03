@@ -23,8 +23,10 @@ import {
   copyToClipboard
 } from '../utils/clipboard.js';
 import {
+  DESKTOP_MAP_MAX_ACTIVE_LANDS,
   DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
-  DESKTOP_MAP_MODEL_MIN_ZOOM
+  DESKTOP_MAP_MODEL_MIN_ZOOM,
+  selectDesktopActive3DLands
 } from '../utils/map3dSculptureLayer.js';
 import {
   formatDistance,
@@ -97,6 +99,7 @@ import XeroIcon from './XeroIcon.jsx';
 
 const DESKTOP_SESSION_KEY = 'graffiland_desktop_session_v1';
 const NEARBY_RADIUS_METERS = 5000;
+const SIDEBAR_PAGE_SIZE = 24;
 
 function loadDesktopSession() {
   try {
@@ -335,6 +338,55 @@ export default function DesktopHub({
   const notifiedRepairKeysRef = useRef(new Set());
   const [mcpNotice, setMcpNotice] = useState('');
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
+  const [active3dLandIds, setActive3dLandIds] = useState([]);
+  const [hasMap3dLandGate, setHasMap3dLandGate] = useState(false);
+  const [interactedLandIds, setInteractedLandIds] = useState(() => new Set());
+  const [interactedSculptureIds, setInteractedSculptureIds] = useState(() => new Set());
+  const [sidebarVisibleCount, setSidebarVisibleCount] = useState(SIDEBAR_PAGE_SIZE);
+
+  useEffect(() => {
+    setSidebarVisibleCount(SIDEBAR_PAGE_SIZE);
+  }, [sidebarTab, nearbyCategory, areaFilter, sidebarSearchQuery]);
+
+  const handleActive3DLandsChange = useCallback(({ parcelIds = [] } = {}) => {
+    setHasMap3dLandGate(true);
+    setActive3dLandIds(Array.isArray(parcelIds) ? parcelIds : []);
+  }, []);
+
+  const markLandCardInteracted = useCallback((parcelId) => {
+    const pid = String(parcelId || '').trim().toUpperCase();
+    if (!pid) return;
+    setInteractedLandIds((prev) => {
+      if (prev.has(pid)) return prev;
+      const next = new Set(prev);
+      next.add(pid);
+      return next;
+    });
+  }, []);
+
+  const markSculptureCardInteracted = useCallback((sculptureId) => {
+    const sid = String(sculptureId || '').trim();
+    if (!sid) return;
+    setInteractedSculptureIds((prev) => {
+      if (prev.has(sid)) return prev;
+      const next = new Set(prev);
+      next.add(sid);
+      return next;
+    });
+  }, []);
+
+  const desktopMapRenderPaused = Boolean(
+    selected ||
+      visitedParcel ||
+      landManageOpen ||
+      profileHandle ||
+      pairOpen ||
+      infoOpen ||
+      archiveOpen ||
+      snapshotHubOpen ||
+      addItemParcelId ||
+      adminOpen
+  );
 
   const activeView = selected
     ? 'sculpture'
@@ -535,8 +587,9 @@ export default function DesktopHub({
     return deriveActivityFromClientState({ sculptures, parcels, listings, limit: 25 });
   }, [activityFeed, sculptures, parcels, listings]);
 
-  // Proximity-gated 3D voxel hydration: only fetch full voxel geometry for sculptures within
-  // ~3–4 city blocks (DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS) at neighborhood zoom.
+  // Closest-3-lands 3D voxel hydration: at neighborhood zoom (>= 14.5), only fetch full voxel
+  // geometry for sculptures inside the 3 closest active lands (rendering every model in those
+  // 3 lands with no per-land cap), keeping lands #4+ and zoomed-out views completely lightweight.
   useEffect(() => {
     const vLat = Number(mapViewport?.lat);
     const vLng = Number(mapViewport?.lng);
@@ -544,41 +597,80 @@ export default function DesktopHub({
     if (!Number.isFinite(vLat) || !Number.isFinite(vLng)) return undefined;
     if (Number.isFinite(vZoom) && vZoom < DESKTOP_MAP_MODEL_MIN_ZOOM) return undefined;
 
+    const activeSelection = selectDesktopActive3DLands({
+      parcels,
+      sculptures,
+      viewCenterLat: vLat,
+      viewCenterLng: vLng,
+      viewZoom: vZoom,
+      selectedParcelId: selectedLandParcelId,
+      selectedSculptureId: selected?.id || '',
+      maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS,
+      loadRadiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS
+    });
+    if (activeSelection.zoomedOut) return undefined;
+
+    const neededParcelIds = new Set();
+    const neededUnparceledIds = [];
     const neededIds = [];
+
     for (const sc of sculptures || []) {
       if (!sc?.id || sc.hidden || sc.isPendingPreview) continue;
       if (sc.modelType === 'custom-3d' || sc.customModel?.format) continue;
       if (Array.isArray(sc.voxels) && sc.voxels.length > 0) continue;
       if (hydratedProximityVoxelIdsRef.current.has(sc.id)) continue;
-      const lat = Number(sc.lat);
-      const lng = Number(sc.lng);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-      if (haversineMeters(vLat, vLng, lat, lng) <= DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS) {
+
+      const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
+      if (pidUpper) {
+        if (!activeSelection.activeParcelIds.has(pidUpper)) continue;
+        neededParcelIds.add(pidUpper);
         neededIds.push(sc.id);
+      } else {
+        const lat = Number(sc.lat);
+        const lng = Number(sc.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        if (haversineMeters(vLat, vLng, lat, lng) <= DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS) {
+          neededUnparceledIds.push(sc.id);
+          neededIds.push(sc.id);
+        }
       }
     }
     if (neededIds.length === 0) return undefined;
 
-    const batchKey = neededIds.slice().sort().join(',');
+    const parcelList = Array.from(neededParcelIds).sort();
+    const batchKey = `${parcelList.join(',')}|${neededUnparceledIds.slice().sort().join(',')}`;
     if (proximityHydrateInFlightRef.current === batchKey) return undefined;
     proximityHydrateInFlightRef.current = batchKey;
 
     let cancelled = false;
-    api
-      .listSculptures({
-        lat: vLat,
-        lng: vLng,
-        radiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
+    const fetches = parcelList.map((pid) =>
+      api.listSculptures({
+        parcel: pid,
         includeVoxels: true
       })
-      .then((res) => {
+    );
+    if (neededUnparceledIds.length > 0) {
+      fetches.push(
+        api.listSculptures({
+          lat: vLat,
+          lng: vLng,
+          radiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
+          includeVoxels: true
+        })
+      );
+    }
+
+    Promise.all(fetches)
+      .then((responses) => {
         if (cancelled) return;
-        const hydrated = Array.isArray(res?.sculptures) ? res.sculptures : [];
         const voxelMap = new Map();
-        for (const item of hydrated) {
-          if (item?.id && Array.isArray(item.voxels)) {
-            voxelMap.set(item.id, item.voxels);
-            hydratedProximityVoxelIdsRef.current.add(item.id);
+        for (const res of responses) {
+          const hydrated = Array.isArray(res?.sculptures) ? res.sculptures : [];
+          for (const item of hydrated) {
+            if (item?.id && Array.isArray(item.voxels)) {
+              voxelMap.set(item.id, item.voxels);
+              hydratedProximityVoxelIdsRef.current.add(item.id);
+            }
           }
         }
         for (const id of neededIds) {
@@ -602,7 +694,7 @@ export default function DesktopHub({
     return () => {
       cancelled = true;
     };
-  }, [mapViewport, sculptures]);
+  }, [mapViewport, parcels, sculptures, selectedLandParcelId, selected?.id]);
 
   const refreshMyLands = useCallback(() => {
     if (!user?.id) {
@@ -915,6 +1007,47 @@ export default function DesktopHub({
       }),
     [parcels, sculptures, userLocation, areaFilter, unitSystem]
   );
+
+  // Active 3 closest lands eligible for upfront 3D rendering on the map and sidebar previews.
+  const active3dLandSet = useMemo(() => {
+    if (hasMap3dLandGate) {
+      return new Set(active3dLandIds.map((id) => String(id || '').toUpperCase()));
+    }
+    const vLat = Number(mapViewport?.lat ?? userLocation?.lat);
+    const vLng = Number(mapViewport?.lng ?? userLocation?.lng);
+    const vZoom = Number(mapViewport?.zoom);
+    if (Number.isFinite(vLat) && Number.isFinite(vLng)) {
+      const sel = selectDesktopActive3DLands({
+        parcels,
+        sculptures,
+        viewCenterLat: vLat,
+        viewCenterLng: vLng,
+        viewZoom: Number.isFinite(vZoom) ? vZoom : 16.5,
+        selectedParcelId: selectedLandParcelId,
+        selectedSculptureId: selected?.id || lastSculpture?.id || '',
+        maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS,
+        loadRadiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS
+      });
+      return sel.activeParcelIds;
+    }
+    return new Set(
+      (groupedLands?.displayedLands || [])
+        .slice(0, DESKTOP_MAP_MAX_ACTIVE_LANDS)
+        .map((l) => String(l?.parcelId || '').toUpperCase())
+        .filter(Boolean)
+    );
+  }, [
+    hasMap3dLandGate,
+    active3dLandIds,
+    mapViewport,
+    userLocation,
+    parcels,
+    sculptures,
+    selectedLandParcelId,
+    selected?.id,
+    lastSculpture?.id,
+    groupedLands?.displayedLands
+  ]);
 
   const creatorLeaderboard = useMemo(() => {
     const byCreator = new Map();
@@ -1636,6 +1769,16 @@ export default function DesktopHub({
     if (!q) return base;
     return base.filter((sc) => matchesSculptureFilterQuery(sc, q, getLiveLandName(sc, '')));
   }, [sidebarSearchQuery, sculpturesSorted, displayedSculptures, getLiveLandName]);
+
+  const visibleSidebarLands = useMemo(
+    () => filteredSidebarLands.slice(0, sidebarVisibleCount),
+    [filteredSidebarLands, sidebarVisibleCount]
+  );
+
+  const visibleSidebarSculptures = useMemo(
+    () => filteredSidebarSculptures.slice(0, sidebarVisibleCount),
+    [filteredSidebarSculptures, sidebarVisibleCount]
+  );
 
   const activeAddItemParcel = useMemo(() => {
     if (!addItemParcelId) return null;
@@ -2935,6 +3078,8 @@ export default function DesktopHub({
               showCameraSnapshotBtn={snapshotEligible}
               cameraSnapshotCount={Number(snapshotStatus?.readySnapshotCount || 0)}
               onOpenCameraSnapshots={() => setSnapshotHubOpen(true)}
+              renderPaused={desktopMapRenderPaused}
+              onActive3DLandsChange={handleActive3DLandsChange}
             />
           </div>
 
@@ -3309,81 +3454,103 @@ export default function DesktopHub({
                       : 'No published sculptures in the gallery yet.'}
                   </div>
                 ) : (
-                  filteredSidebarSculptures.map((sc) => {
-                    const isActive = (selected?.id || lastSculpture?.id) === sc.id;
-                    return (
-                      <div
-                        key={sc.id}
-                        className={`desktop-gallery-card ${isActive ? 'is-selected' : ''}`}
-                        data-testid="desktop-gallery-card"
-                        data-sculpture-id={sc.id}
-                        onClick={() => openSculpture(sc)}
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`Open ${sc.title || 'Sculpture'} in 3D`}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            openSculpture(sc);
-                          }
-                        }}
-                      >
-                        <SculptureThumbnail sculpture={sc} />
-                        <div className="gallery-card-body">
-                          <strong className="gallery-card-title" title={sc.title}>
-                            {sc.title}
-                          </strong>
-                          <span className="badge gold gallery-card-land" title={getLiveLandName(sc)}>
-                            {getLiveLandName(sc)}
-                          </span>
-                          <div className="gallery-card-footer">
-                            <UserHandleBadge
-                              user={{
-                                id: sc.creatorSub,
-                                username: sc.creatorUsername,
-                                creatorName: sc.creatorName,
-                                avatarImage: sc.creatorAvatar
-                              }}
-                              fallback="Creator"
-                              size="xs"
-                            />
-                            <div className="gallery-card-actions">
-                              <button
-                                type="button"
-                                className="btn gallery-card-action-btn"
-                                title="Copy sculpture link"
-                                onClick={async (e) => {
-                                  e.stopPropagation();
-                                  await copyToClipboard(buildSculptureShareUrl(sc.id));
-                                  setCopiedId(sc.id);
-                                  setTimeout(() => setCopiedId(''), 1800);
+                  <>
+                    {visibleSidebarSculptures.map((sc) => {
+                      const isActive = (selected?.id || lastSculpture?.id) === sc.id;
+                      const scPidUpper = String(sc.parcelId || '').trim().toUpperCase();
+                      const allowThumbWebgl = Boolean(
+                        isActive ||
+                          (scPidUpper && active3dLandSet.has(scPidUpper)) ||
+                          interactedSculptureIds.has(sc.id)
+                      );
+                      return (
+                        <div
+                          key={sc.id}
+                          className={`desktop-gallery-card ${isActive ? 'is-selected' : ''}`}
+                          data-testid="desktop-gallery-card"
+                          data-sculpture-id={sc.id}
+                          onPointerEnter={() => markSculptureCardInteracted(sc.id)}
+                          onFocus={() => markSculptureCardInteracted(sc.id)}
+                          onClick={() => openSculpture(sc)}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Open ${sc.title || 'Sculpture'} in 3D`}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openSculpture(sc);
+                            }
+                          }}
+                        >
+                          <SculptureThumbnail sculpture={sc} allowWebgl={allowThumbWebgl} />
+                          <div className="gallery-card-body">
+                            <strong className="gallery-card-title" title={sc.title}>
+                              {sc.title}
+                            </strong>
+                            <span className="badge gold gallery-card-land" title={getLiveLandName(sc)}>
+                              {getLiveLandName(sc)}
+                            </span>
+                            <div className="gallery-card-footer">
+                              <UserHandleBadge
+                                user={{
+                                  id: sc.creatorSub,
+                                  username: sc.creatorUsername,
+                                  creatorName: sc.creatorName,
+                                  avatarImage: sc.creatorAvatar
                                 }}
-                              >
-                                {copiedId === sc.id ? '✓' : <CopyLinkIcon size={16} />}
-                              </button>
-                              <a
-                                className="btn gallery-card-action-btn"
-                                title="Share on X"
-                                href={buildShareToXUrl({
-                                  title: sc.title,
-                                  landName: getLiveLandName(sc),
-                                  parcelName: sc.parcelName || '',
-                                  parcelId: sc.parcelId,
-                                  sculptureId: sc.id,
-                                  isOwnLand: Boolean(sc.parcelId && ownedParcelIds.includes(sc.parcelId))
-                                })}
-                                target="_blank"
-                                rel="noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                𝕏
-                              </a>
+                                fallback="Creator"
+                                size="xs"
+                              />
+                              <div className="gallery-card-actions">
+                                <button
+                                  type="button"
+                                  className="btn gallery-card-action-btn"
+                                  title="Copy sculpture link"
+                                  onClick={async (e) => {
+                                    e.stopPropagation();
+                                    await copyToClipboard(buildSculptureShareUrl(sc.id));
+                                    setCopiedId(sc.id);
+                                    setTimeout(() => setCopiedId(''), 1800);
+                                  }}
+                                >
+                                  {copiedId === sc.id ? '✓' : <CopyLinkIcon size={16} />}
+                                </button>
+                                <a
+                                  className="btn gallery-card-action-btn"
+                                  title="Share on X"
+                                  href={buildShareToXUrl({
+                                    title: sc.title,
+                                    landName: getLiveLandName(sc),
+                                    parcelName: sc.parcelName || '',
+                                    parcelId: sc.parcelId,
+                                    sculptureId: sc.id,
+                                    isOwnLand: Boolean(sc.parcelId && ownedParcelIds.includes(sc.parcelId))
+                                  })}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  𝕏
+                                </a>
+                              </div>
                             </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })
+                      );
+                    })}
+                    {filteredSidebarSculptures.length > visibleSidebarSculptures.length && (
+                      <button
+                        type="button"
+                        className="btn"
+                        data-testid="desktop-sidebar-show-more-btn"
+                        style={{ gridColumn: '1 / -1', width: '100%', justifyContent: 'center' }}
+                        onClick={() => setSidebarVisibleCount((c) => c + SIDEBAR_PAGE_SIZE)}
+                      >
+                        Show more ({filteredSidebarSculptures.length - visibleSidebarSculptures.length}{' '}
+                        remaining)
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             ) : nearbyCategory === 'land' ? (
@@ -3399,45 +3566,62 @@ export default function DesktopHub({
                       : 'No lands here yet. Click Mint Land above to draw a 3D parcel on the map!'}
                   </div>
                 ) : (
-                  filteredSidebarLands.map((land) => {
-                    const isSelectedLand =
-                      Boolean(selectedLandParcelId) && selectedLandParcelId === land.parcelId;
-                    const isOwned = isLandOwnedByUser(land, { user, ownedParcelIds });
-                    const exp = land.expiration;
-                    const expBadgeClass =
-                      exp.state === 'expired' || exp.state === 'expiring-soon'
-                        ? 'badge danger'
-                        : exp.state === 'expiring' || exp.state === 'dormant'
-                        ? 'badge gold'
-                        : 'badge teal';
-                    const liveTitle = getLiveLandName(land, land.displayName || 'Land');
+                  <>
+                    {visibleSidebarLands.map((land) => {
+                      const pidUpper = String(land.parcelId || '').toUpperCase();
+                      const isSelectedLand =
+                        Boolean(selectedLandParcelId) && selectedLandParcelId === land.parcelId;
+                      const isActive3dLand = active3dLandSet.has(pidUpper);
+                      const allowCardWebgl = Boolean(
+                        isActive3dLand || isSelectedLand || interactedLandIds.has(pidUpper)
+                      );
+                      const isOwned = isLandOwnedByUser(land, { user, ownedParcelIds });
+                      const exp = land.expiration;
+                      const expBadgeClass =
+                        exp.state === 'expired' || exp.state === 'expiring-soon'
+                          ? 'badge danger'
+                          : exp.state === 'expiring' || exp.state === 'dormant'
+                          ? 'badge gold'
+                          : 'badge teal';
+                      const liveTitle = getLiveLandName(land, land.displayName || 'Land');
 
-                    return (
-                      <div
-                        key={land.parcelId}
-                        role="button"
-                        tabIndex={0}
-                        className={`desktop-nearby-item desktop-land-item has-preview-bg ${
-                          isSelectedLand ? 'is-selected' : ''
-                        } ${isOwned ? 'is-owned' : ''}`}
-                        data-testid="desktop-land-item"
-                        data-parcel-id={land.parcelId}
-                        data-selected={isSelectedLand ? 'true' : 'false'}
-                        data-owned={isOwned ? 'true' : 'false'}
-                        title={
-                          isSelectedLand
-                            ? `Click again to open details for ${liveTitle}`
-                            : `Click to zoom to & select ${liveTitle}`
-                        }
-                        onClick={() => handleLandNameActivate(land)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            handleLandNameActivate(land);
+                      return (
+                        <div
+                          key={land.parcelId}
+                          role="button"
+                          tabIndex={0}
+                          className={`desktop-nearby-item desktop-land-item has-preview-bg ${
+                            isSelectedLand ? 'is-selected' : ''
+                          } ${isOwned ? 'is-owned' : ''}`}
+                          data-testid="desktop-land-item"
+                          data-parcel-id={land.parcelId}
+                          data-selected={isSelectedLand ? 'true' : 'false'}
+                          data-active-3d-land={isActive3dLand ? 'true' : 'false'}
+                          data-owned={isOwned ? 'true' : 'false'}
+                          title={
+                            isSelectedLand
+                              ? `Click again to open details for ${liveTitle}`
+                              : `Click to zoom to & select ${liveTitle}`
                           }
-                        }}
-                      >
-                        <LandCardBackground land={land} sculptures={land.sculptures} />
+                          onPointerEnter={() => markLandCardInteracted(pidUpper)}
+                          onFocus={() => markLandCardInteracted(pidUpper)}
+                          onClick={() => {
+                            markLandCardInteracted(pidUpper);
+                            handleLandNameActivate(land);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              markLandCardInteracted(pidUpper);
+                              handleLandNameActivate(land);
+                            }
+                          }}
+                        >
+                          <LandCardBackground
+                            land={land}
+                            sculptures={land.sculptures}
+                            allowWebgl={allowCardWebgl}
+                          />
                         <div className="desktop-land-item-content">
                         <div className="desktop-land-item-top">
                           <div className="desktop-land-item-title-wrap">
@@ -3547,9 +3731,21 @@ export default function DesktopHub({
                           )}
                         </div>
                         </div>
-                      </div>
-                    );
-                  })
+                        </div>
+                      );
+                    })}
+                    {filteredSidebarLands.length > visibleSidebarLands.length && (
+                      <button
+                        type="button"
+                        className="btn"
+                        data-testid="desktop-sidebar-show-more-btn"
+                        style={{ width: '100%', justifyContent: 'center', marginTop: 4 }}
+                        onClick={() => setSidebarVisibleCount((c) => c + SIDEBAR_PAGE_SIZE)}
+                      >
+                        Show more ({filteredSidebarLands.length - visibleSidebarLands.length} remaining)
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             ) : (
@@ -3561,47 +3757,70 @@ export default function DesktopHub({
                     : 'No published sculptures on the map yet. Pair or open SPRAY.LAND on your mobile phone to create the first piece nearby!'}
                 </div>
               ) : (
-                filteredSidebarSculptures.map((sc) => {
-                  const isActive = (selected?.id || lastSculpture?.id) === sc.id;
-                  return (
-                    <button
-                      key={sc.id}
-                      type="button"
-                      className={`desktop-nearby-item desktop-sculpture-item-row ${isActive ? 'is-selected' : ''}`}
-                      data-testid="desktop-sculpture-item"
-                      onClick={() => openSculpture(sc)}
-                    >
-                      <SculptureThumbnail
-                        sculpture={sc}
-                        variant="square"
-                        size={52}
-                        hideBadge
-                        testId="desktop-sculpture-square-thumb"
-                      />
-                      <div className="desktop-sculpture-item-info">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, width: '100%' }}>
-                          <strong style={{ fontSize: 13, textAlign: 'left' }}>{sc.title}</strong>
-                          {sc.distanceMeters !== null && (
-                            <span className="badge teal" style={{ fontSize: 10 }}>
-                              {formatDistanceLabel(sc.distanceMeters, unitSystem)}
+                <>
+                  {visibleSidebarSculptures.map((sc) => {
+                    const isActive = (selected?.id || lastSculpture?.id) === sc.id;
+                    const scPidUpper = String(sc.parcelId || '').trim().toUpperCase();
+                    const allowThumbWebgl = Boolean(
+                      isActive ||
+                        (scPidUpper && active3dLandSet.has(scPidUpper)) ||
+                        interactedSculptureIds.has(sc.id)
+                    );
+                    return (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        className={`desktop-nearby-item desktop-sculpture-item-row ${isActive ? 'is-selected' : ''}`}
+                        data-testid="desktop-sculpture-item"
+                        onPointerEnter={() => markSculptureCardInteracted(sc.id)}
+                        onFocus={() => markSculptureCardInteracted(sc.id)}
+                        onClick={() => openSculpture(sc)}
+                      >
+                        <SculptureThumbnail
+                          sculpture={sc}
+                          variant="square"
+                          size={52}
+                          hideBadge
+                          testId="desktop-sculpture-square-thumb"
+                          allowWebgl={allowThumbWebgl}
+                        />
+                        <div className="desktop-sculpture-item-info">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, width: '100%' }}>
+                            <strong style={{ fontSize: 13, textAlign: 'left' }}>{sc.title}</strong>
+                            {sc.distanceMeters !== null && (
+                              <span className="badge teal" style={{ fontSize: 10 }}>
+                                {formatDistanceLabel(sc.distanceMeters, unitSystem)}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                            <span className="badge" style={{ fontSize: 10 }}>
+                              {getLiveLandName(sc)}
                             </span>
-                          )}
+                            <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                              {sc.modelType === 'custom-3d'
+                                ? `${String(sc.customModel?.format || '3D').toUpperCase()} Model`
+                                : `${sc.voxelCount || sc.voxels?.length || 0} blocks`}{' '}
+                              · PoL {sc.polScore}
+                            </span>
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                          <span className="badge" style={{ fontSize: 10 }}>
-                            {getLiveLandName(sc)}
-                          </span>
-                          <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                            {sc.modelType === 'custom-3d'
-                              ? `${String(sc.customModel?.format || '3D').toUpperCase()} Model`
-                              : `${sc.voxelCount || sc.voxels?.length || 0} blocks`}{' '}
-                            · PoL {sc.polScore}
-                          </span>
-                        </div>
-                      </div>
+                      </button>
+                    );
+                  })}
+                  {filteredSidebarSculptures.length > visibleSidebarSculptures.length && (
+                    <button
+                      type="button"
+                      className="btn"
+                      data-testid="desktop-sidebar-show-more-btn"
+                      style={{ width: '100%', justifyContent: 'center', marginTop: 4 }}
+                      onClick={() => setSidebarVisibleCount((c) => c + SIDEBAR_PAGE_SIZE)}
+                    >
+                      Show more ({filteredSidebarSculptures.length - visibleSidebarSculptures.length}{' '}
+                      remaining)
                     </button>
-                  );
-                })
+                  )}
+                </>
               )}
             </div>
             )}
