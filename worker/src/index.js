@@ -120,6 +120,7 @@ import {
   buildOAuthProtectedResourceMetadata,
   buildOpenApiSpec,
   buildOpenSearchXml,
+  buildPrimitivesSpecMarkdown,
   buildProfileMarkdown,
   buildRobotsTxt,
   buildSculptureMarkdown,
@@ -1560,6 +1561,22 @@ export default {
 
     if (isReadMethod && pathname === '/auth.md') {
       const body = buildAuthMd({
+        publicOrigin: discoveryOrigin,
+        apiOrigin: discoveryApiOrigin
+      });
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'x-markdown-tokens': String(estimateMarkdownTokens(body)),
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/primitives.md') {
+      const body = buildPrimitivesSpecMarkdown({
         publicOrigin: discoveryOrigin,
         apiOrigin: discoveryApiOrigin
       });

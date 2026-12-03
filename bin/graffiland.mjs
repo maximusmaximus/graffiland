@@ -111,7 +111,15 @@ async function main() {
             'build --parcel <GLAND-...> [--prefab plinth] [--title ...] [--quest-title ...] [--quest-prompt ...]',
             'quest --parcel <GLAND-...> --title <title> --prompt <prompt> [--bounty 0.1]',
             'market [list | sell <sculptureId> <priceEth> | buy <listingId>]',
-            'status [--parcel <GLAND-...>]'
+            'status [--parcel <GLAND-...>]',
+            'primitives (print /primitives.md Open Primitives Spec)',
+            'triggers <list|create|fire> --parcel <GLAND-...> [--name ...] [--type press_tap|move_drag|proximity_enter|chat_command] [--id <triggerId>]',
+            'links <list|create> --parcel <GLAND-...> [--title ...] [--url <https://...>] [--target-parcel <GLAND-...>]',
+            'transport <viewport|propose|execute|list> [--parcel <GLAND-...>] [--sculpture <id>] [--target <GLAND-...>] [--id <transportId>] [--nonce <replayNonce>]',
+            'proposals <list|status> [--parcel <GLAND-...>] [--queue <type>] [--id <proposalId>]',
+            'dao <status|activate|propose> --parcel <GLAND-...> [--preset 3-of-5|5-of-9|6-of-11] [--title ...]',
+            'consensus <status|register> --parcel <GLAND-...> [--key-id <id>] [--name ...] [--outcome faucet_reward|trigger|transport_user]',
+            'activities <templates|list|validate|create> [--parcel <GLAND-...>] [--category <cat>] [--file <activity.json>]'
           ],
           env: ['GRAFFILAND_API_URL', 'GRAFFILAND_PRIVATE_KEY', 'GRAFFILAND_AGENT_TOKEN']
         },
@@ -119,6 +127,22 @@ async function main() {
         2
       )
     );
+    return;
+  }
+
+  if (cmd === 'primitives') {
+    const res = await fetch(`${apiUrl}/primitives.md`);
+    console.log(await res.text());
+    return;
+  }
+
+  if (cmd === 'activities' && (positional[0] === 'templates' || !positional[0])) {
+    const qs = new URLSearchParams();
+    if (flags.category) qs.set('category', flags.category);
+    if (flags.difficulty) qs.set('difficulty', flags.difficulty);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(`${apiUrl}/api/activities/templates${suffix}`);
+    console.log(JSON.stringify(await res.json(), null, 2));
     return;
   }
 
@@ -333,6 +357,195 @@ async function main() {
         body: JSON.stringify({})
       });
       console.log(JSON.stringify(await res.json(), null, 2));
+      return;
+    }
+  }
+
+  if (cmd === 'triggers') {
+    const sub = positional[0] || 'list';
+    if (sub === 'list') {
+      const out = await callMcpTool(apiUrl, token, 'list_triggers', {
+        parcelId: flags.parcel,
+        sculptureId: flags.sculpture || '',
+        includeHidden: flags.hidden === 'true'
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (sub === 'create') {
+      const out = await callMcpTool(apiUrl, token, 'create_trigger', {
+        parcelId: flags.parcel,
+        name: flags.name,
+        triggerType: flags.type || 'press_tap',
+        actionType: flags.action || 'notify',
+        isHidden: flags.hidden === 'true',
+        chatCommand: flags.command || ''
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (sub === 'fire') {
+      const out = await callMcpTool(apiUrl, token, 'fire_trigger', {
+        triggerId: flags.id || positional[1],
+        chatCommand: flags.command || '',
+        unlockSecret: flags.secret || ''
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+  }
+
+  if (cmd === 'links') {
+    const sub = positional[0] || 'list';
+    if (sub === 'list') {
+      const out = await callMcpTool(apiUrl, token, 'list_links', {
+        parcelId: flags.parcel,
+        sculptureId: flags.sculpture || ''
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (sub === 'create') {
+      const out = await callMcpTool(apiUrl, token, 'create_link', {
+        parcelId: flags.parcel,
+        title: flags.title,
+        linkType: flags.type || 'web',
+        direction: flags.direction || 'bidirectional',
+        targetUrl: flags.url || '',
+        targetParcelId: flags['target-parcel'] || ''
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+  }
+
+  if (cmd === 'transport') {
+    const sub = positional[0] || 'list';
+    if (sub === 'list') {
+      const out = await callMcpTool(apiUrl, token, 'list_transports', {
+        parcelId: flags.parcel || '',
+        sculptureId: flags.sculpture || '',
+        status: flags.status || ''
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (sub === 'viewport' || sub === 'propose') {
+      const out = await callMcpTool(apiUrl, token, 'propose_transport', {
+        transportKind: sub === 'viewport' ? 'viewport' : 'entity',
+        targetParcelId: flags.target || flags.parcel,
+        sculptureId: flags.sculpture || '',
+        linkId: flags.link || '',
+        featurePersistencePolicy: flags.policy || 'keep_all',
+        reason: flags.reason || ''
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (sub === 'execute') {
+      const out = await callMcpTool(apiUrl, token, 'execute_transport', {
+        transportId: flags.id || positional[1],
+        replayNonce: flags.nonce || ''
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+  }
+
+  if (cmd === 'proposals') {
+    const sub = positional[0] || 'list';
+    if (sub === 'status') {
+      const out = await callMcpTool(apiUrl, token, 'get_proposal_status', {
+        proposalId: flags.id || positional[1]
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    const out = await callMcpTool(apiUrl, token, 'list_proposals', {
+      parcelId: flags.parcel || '',
+      queueType: flags.queue || '',
+      status: flags.status || ''
+    });
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  if (cmd === 'dao') {
+    const sub = positional[0] || 'status';
+    if (sub === 'status') {
+      const out = await callMcpTool(apiUrl, token, 'get_land_dao', { parcelId: flags.parcel });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (sub === 'activate') {
+      const out = await callMcpTool(apiUrl, token, 'activate_land_dao', {
+        parcelId: flags.parcel,
+        preset: flags.preset || '3-of-5'
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (sub === 'propose') {
+      const out = await callMcpTool(apiUrl, token, 'create_dao_proposal', {
+        parcelId: flags.parcel,
+        queueType: flags.queue || 'dao_config',
+        action: flags.action || 'update_dao_config',
+        title: flags.title || 'DAO Update Proposal',
+        summary: flags.summary || ''
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+  }
+
+  if (cmd === 'consensus') {
+    const sub = positional[0] || 'status';
+    if (sub === 'register') {
+      const out = await callMcpTool(apiUrl, token, 'register_consensus_key', {
+        parcelId: flags.parcel,
+        name: flags.name,
+        outcomeType: flags.outcome || 'faucet_reward',
+        requiredCameras: Number(flags.cameras || 2),
+        sessionWindowSec: Number(flags.window || 120)
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    const out = await callMcpTool(apiUrl, token, 'get_consensus_status', {
+      parcelId: flags.parcel || '',
+      keyObjectId: flags['key-id'] || '',
+      sessionId: flags.session || ''
+    });
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  if (cmd === 'activities') {
+    const sub = positional[0] || 'templates';
+    if (sub === 'templates') {
+      const out = await callMcpTool(apiUrl, token, 'list_activity_templates', {
+        category: flags.category || '',
+        difficulty: flags.difficulty || ''
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (sub === 'list') {
+      const out = await callMcpTool(apiUrl, token, 'list_activities', {
+        parcelId: flags.parcel || '',
+        category: flags.category || ''
+      });
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (sub === 'validate' || sub === 'create') {
+      const fs = await import('node:fs');
+      const raw = flags.file ? fs.readFileSync(flags.file, 'utf8') : flags.json || '{}';
+      const definition = JSON.parse(raw);
+      const toolName = sub === 'validate' ? 'validate_activity' : 'create_activity';
+      const args = sub === 'validate' ? { definition } : { parcelId: flags.parcel, definition };
+      const out = await callMcpTool(apiUrl, token, toolName, args);
+      console.log(JSON.stringify(out, null, 2));
       return;
     }
   }

@@ -25,6 +25,7 @@ import {
   buildOAuthProtectedResourceMetadata,
   buildOpenApiSpec,
   buildOpenSearchXml,
+  buildPrimitivesSpecMarkdown,
   buildProfileMarkdown,
   buildRobotsTxt,
   buildSculptureMarkdown,
@@ -494,6 +495,14 @@ export function createAppServer(serverOptions = {}) {
   app.get('/auth.md', (req, res) => {
     const { origin } = applyDiscoveryHeaders(req, res);
     const body = buildAuthMd({ publicOrigin: origin, apiOrigin: origin });
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('x-markdown-tokens', String(estimateMarkdownTokens(body)));
+    res.send(body);
+  });
+
+  app.get('/primitives.md', (req, res) => {
+    const { origin } = applyDiscoveryHeaders(req, res);
+    const body = buildPrimitivesSpecMarkdown({ publicOrigin: origin, apiOrigin: origin });
     res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
     res.setHeader('x-markdown-tokens', String(estimateMarkdownTokens(body)));
     res.send(body);

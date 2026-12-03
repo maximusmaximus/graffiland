@@ -36,6 +36,7 @@ export function buildWebMcpTools({ apiClient = api } = {}) {
         discovery: {
           llmsTxt: `${publicOrigin}/llms.txt`,
           llmsFullTxt: `${publicOrigin}/llms-full.txt`,
+          primitivesMd: `${publicOrigin}/primitives.md`,
           authMd: `${publicOrigin}/auth.md`,
           openApi: `${publicOrigin}/openapi.json`,
           apiCatalog: `${publicOrigin}/.well-known/api-catalog`,
@@ -164,6 +165,97 @@ export function buildWebMcpTools({ apiClient = api } = {}) {
           header: 'X-Graffiland-Pairing-Code: GLP-...'
         }
       })
+    },
+    {
+      name: 'sprayland_list_triggers_and_links',
+      description: 'List active Triggers and Surface Links (including Media preview metadata) attached to a Land or 3D Object.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          parcelId: { type: 'string', description: 'Target Land ID (e.g. GLAND-9Q9P1).' },
+          sculptureId: { type: 'string', description: 'Optional 3D Object ID filter.' }
+        },
+        required: ['parcelId']
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => {
+        const parcelId = String(input?.parcelId || '').trim();
+        if (!parcelId) throw new Error('parcelId is required');
+        const [triggers, links] = await Promise.all([
+          apiClient.listTriggers(parcelId, { sculptureId: input?.sculptureId || '' }),
+          apiClient.listLinks(parcelId, { sculptureId: input?.sculptureId || '' })
+        ]);
+        return { parcelId, triggers: triggers?.triggers || [], links: links?.links || [] };
+      }
+    },
+    {
+      name: 'sprayland_list_proposals',
+      description: 'Inspect typed Land proposal queues (edit, trigger, link, transport, dao_config, dao_treasury, activity).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          parcelId: { type: 'string' },
+          queueType: { type: 'string' },
+          status: { type: 'string' }
+        }
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => apiClient.listProposals(input || {})
+    },
+    {
+      name: 'sprayland_get_land_dao',
+      description: 'Inspect Land DAO status, quorum preset, member participation stats, presence rules, and Robinhood Chain treasury ledger.',
+      inputSchema: {
+        type: 'object',
+        properties: { parcelId: { type: 'string' } },
+        required: ['parcelId']
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => {
+        const parcelId = String(input?.parcelId || '').trim();
+        if (!parcelId) throw new Error('parcelId is required');
+        return apiClient.getLandDao(parcelId);
+      }
+    },
+    {
+      name: 'sprayland_get_consensus_status',
+      description: 'Check PII-minimized Physical Object Consensus Key multi-camera status on a Land.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          parcelId: { type: 'string' },
+          keyObjectId: { type: 'string' },
+          sessionId: { type: 'string' }
+        }
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => apiClient.getConsensusStatus(input || {})
+    },
+    {
+      name: 'sprayland_list_activity_templates',
+      description: 'List the 7 playable starter spray-activity-v1 templates (Discovery, Collection, Transport, Chat Unlock, Build, Physical Key, Hand/Physics Blueprint).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          category: { type: 'string' },
+          difficulty: { type: 'string' }
+        }
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => apiClient.listActivityTemplates(input || {})
+    },
+    {
+      name: 'sprayland_list_activities',
+      description: 'List published Activities & Games across Lands.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          parcelId: { type: 'string' },
+          category: { type: 'string' }
+        }
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => apiClient.listActivities(input || {})
     }
   ];
 }
