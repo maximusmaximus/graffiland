@@ -24,7 +24,10 @@ import {
   parcelLocalYawToWorldYawRad,
   tiltToRadians
 } from '../../../shared/sculpturePlacement.mjs';
-import { loadCustomModelObject } from '../utils/customModelLoader.js';
+import {
+  enforceCrispTexturesAndShading,
+  loadCustomModelObject
+} from '../utils/customModelLoader.js';
 import { createDepthFadedThreePrismWireframe } from '../utils/prismDepthFade.js';
 import {
   groupNearestLandsWithSculptures,
@@ -75,9 +78,11 @@ export function useARPreview({
   atmosphericTintRef = null,
   orientationFusionRef = null,
   walkingApproachRef = null,
-  webxrActiveRef = null
+  webxrActiveRef = null,
+  previewHqLand = null
 }) {
   const hydratedSculptureMapRef = useRef(new Map());
+  const previewHqHydratedRef = useRef(new Map());
   const arSculptureEntriesRef = useRef(new Map());
   const arPrismNodesRef = useRef([]);
   const worldAnchorRef = useRef(null);
@@ -394,6 +399,123 @@ export function useARPreview({
     };
   }, [arSelectedLandId]);
 
+  // Connection-aware eager hydration whenever >= 90% of a specific land is framed in Preview view:
+  // hydrates ALL artworks on THAT land up to the connection/browser tier's budget using bounded
+  // concurrency so fast connections pull full detail instantly while slow connections stay polite.
+  const previewHqParcelId = String(previewHqLand?.parcelId || '').trim();
+  const previewHqMaxHydrate = Math.max(
+    8,
+    Math.min(64, Number(previewHqLand?.maxHydratedSculptures) || 24)
+  );
+  const previewHqConcurrency = Math.max(
+    1,
+    Math.min(8, Number(previewHqLand?.concurrentModelLoads) || 3)
+  );
+  const previewHqAnisotropy = Math.max(
+    4,
+    Math.min(16, Number(previewHqLand?.anisotropy) || 8)
+  );
+
+  useEffect(() => {
+    if (mode !== 'preview' || !previewHqParcelId) return undefined;
+    if (previewHqParcelId === arSelectedLandId) return undefined;
+    const prevHydratedCap = previewHqHydratedRef.current.get(previewHqParcelId) || 0;
+    if (prevHydratedCap >= previewHqMaxHydrate) return undefined;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const detail = await api.getLandDetail(previewHqParcelId).catch(() => null);
+        if (cancelled) return;
+        const freshParcel = detail?.parcel || null;
+        if (freshParcel?.parcelId) {
+          setNearbyParcels((prev) => {
+            const list = Array.isArray(prev) ? prev : [];
+            const idx = list.findIndex((p) => p?.parcelId === freshParcel.parcelId);
+            if (idx >= 0) {
+              const next = [...list];
+              next[idx] = { ...next[idx], ...freshParcel };
+              return next;
+            }
+            return [...list, freshParcel];
+          });
+        }
+
+        const parcelSculptures = Array.isArray(detail?.sculptures)
+          ? detail.sculptures.slice(0, previewHqMaxHydrate)
+          : [];
+        const queue = parcelSculptures.filter((sc) => {
+          if (!sc?.id) return false;
+          const cached = hydratedSculptureMapRef.current.get(sc.id);
+          const alreadyFull =
+            cached &&
+            Number(cached.currentRev || 1) === Number(sc.currentRev || 1) &&
+            (cached.modelType === 'custom-3d' ||
+              (Array.isArray(cached.voxels) && cached.voxels.length > 0));
+          return !alreadyFull;
+        });
+
+        const hydrated = [];
+        let cursor = 0;
+        const workerCount = Math.min(previewHqConcurrency, Math.max(1, queue.length));
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (!cancelled && cursor < queue.length) {
+              const sc = queue[cursor];
+              cursor += 1;
+              if (!sc?.id) continue;
+              const hasFullInline =
+                sc.modelType === 'custom-3d' ||
+                (Array.isArray(sc.voxels) && sc.voxels.length > 0);
+              if (hasFullInline) {
+                hydratedSculptureMapRef.current.set(sc.id, sc);
+                hydrated.push(sc);
+                continue;
+              }
+              const fetched = await api
+                .getSculpture(sc.id)
+                .then((r) => r?.sculpture || null)
+                .catch(() => null);
+              if (cancelled) return;
+              const resolved = fetched ? { ...sc, ...fetched } : sc;
+              if (resolved?.id) {
+                hydratedSculptureMapRef.current.set(resolved.id, resolved);
+                hydrated.push(resolved);
+              }
+            }
+          })
+        );
+
+        if (cancelled) return;
+        previewHqHydratedRef.current.set(previewHqParcelId, previewHqMaxHydrate);
+        if (hydrated.length > 0) {
+          setNearbySculptures((prev) => {
+            const byId = new Map();
+            for (const item of prev || []) {
+              if (item?.id) byId.set(item.id, item);
+            }
+            for (const full of hydrated) {
+              byId.set(full.id, { ...(byId.get(full.id) || {}), ...full });
+            }
+            return Array.from(byId.values());
+          });
+        }
+      } catch {
+        // non-blocking Preview HQ hydration
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    arSelectedLandId,
+    mode,
+    previewHqConcurrency,
+    previewHqMaxHydrate,
+    previewHqParcelId
+  ]);
+
   // Clean up cached AR sculpture meshes & land prisms strictly on hook unmount
   useEffect(() => {
     const entries = arSculptureEntriesRef.current;
@@ -554,6 +676,10 @@ export function useARPreview({
 
       const parentLand = sc?.parcelId ? landByParcelId.get(sc.parcelId) || null : null;
       const isOnSelectedLand = Boolean(arSelectedLandId && sc?.parcelId === arSelectedLandId);
+      const isOnPreviewHqLand = Boolean(
+        mode === 'preview' && previewHqParcelId && sc?.parcelId === previewHqParcelId
+      );
+      const targetModelAniso = isOnPreviewHqLand ? previewHqAnisotropy : 8;
       const offset = latLngOffsetMeters(anchorLoc.lat, anchorLoc.lng, sc.lat, sc.lng);
       const ax = Number(sc.anchorOffset?.dx || 0);
       const az = Number(sc.anchorOffset?.dz || 0);
@@ -574,6 +700,7 @@ export function useARPreview({
       const useCoarseLod =
         !isCustom3d &&
         !isOnSelectedLand &&
+        !isOnPreviewHqLand &&
         Array.isArray(sc.voxels) &&
         sc.voxels.length > 350 &&
         sharpness.simplifyVoxelLod;
@@ -748,7 +875,7 @@ export function useARPreview({
 
         if (isCustom3d) {
           const capturedEntry = entry;
-          loadCustomModelObject(sc, resolveApiUrl)
+          loadCustomModelObject(sc, resolveApiUrl, { maxAnisotropy: targetModelAniso })
             .then((loaded) => {
               if (capturedEntry.cancelled || !loaded) {
                 if (loaded?.object3d) disposeObject3D(loaded.object3d);
@@ -801,6 +928,8 @@ export function useARPreview({
                 capturedEntry.hitProxy.position.copy(loadedCenter);
               }
               capturedEntry.loaded = true;
+              capturedEntry.lastAppliedAniso = targetModelAniso;
+              capturedEntry.sub.userData._lastHqState = '';
               const latestDist = capturedEntry.sub.userData?.distanceMeters ?? dist;
               const latestFade = Number.isFinite(Number(capturedEntry.sub.userData?._lastFadeMul))
                 ? Number(capturedEntry.sub.userData._lastFadeMul)
@@ -811,7 +940,7 @@ export function useARPreview({
               applyProximitySharpnessToObject3D(
                 capturedEntry.sub,
                 computeProximitySharpness(latestDist, { hazeTintHex: latestHaze }),
-                8,
+                targetModelAniso,
                 { fadeMultiplier: latestFade, hazeTintHex: latestHaze }
               );
               setArModelLoadedTick((n) => n + 1);
@@ -826,6 +955,10 @@ export function useARPreview({
       }
 
       const sub = entry.sub;
+      if (isCustom3d && entry.loaded && isOnPreviewHqLand && entry.lastAppliedAniso !== targetModelAniso) {
+        entry.lastAppliedAniso = targetModelAniso;
+        enforceCrispTexturesAndShading(sub, targetModelAniso);
+      }
       if (isCustom3d && !entry.loaded && isOnSelectedLand) {
         selectedCustomPending += 1;
       }
@@ -1077,7 +1210,9 @@ export function useARPreview({
     isolatePublishArt,
     atmosphericTintRef,
     walkingApproachRef,
-    webxrActiveRef
+    webxrActiveRef,
+    previewHqParcelId,
+    previewHqAnisotropy
   ]);
 
   // Live off-thread ORB visual landmark relocalization & background calibration loop

@@ -979,6 +979,8 @@ export default function MobileStudio({
     isArViewOnly: Boolean(arViewSession || brush.mode === 'preview' || brush.mode === 'snapshot')
   });
 
+  const [previewHqLand, setPreviewHqLand] = useState(null);
+
   const ar = useARPreview({
     user,
     ownedParcelIds: ownedParcelIdsState,
@@ -1005,7 +1007,8 @@ export default function MobileStudio({
     atmosphericTintRef,
     orientationFusionRef: pol.orientationFusionRef,
     walkingApproachRef,
-    webxrActiveRef: pol.webxrActiveRef
+    webxrActiveRef: pol.webxrActiveRef,
+    previewHqLand
   });
 
   const isInteractingWithLand = Boolean(ar.activeArLand || focusedArLandId);
@@ -3976,6 +3979,7 @@ export default function MobileStudio({
         onSnapshotStillnessUpdate={setSnapshotStillness}
         onAutoSnapshotCapture={handleAutoSnapshotCapture}
         snapshotCaptureBridgeRef={snapshotCaptureBridgeRef}
+        onPreviewHqLandChange={setPreviewHqLand}
       />
 
       <div

@@ -93,16 +93,20 @@ export function computeSolarLightVector(lat, lng, date = new Date()) {
 
 /**
  * Generates live camera equirectangular reflections (PMREM) + matching sky/ground ambient colors.
+ * Supports upgrading capture resolution from `standard` (256x128) to `ultra` (512x256) when a
+ * land is framed in Preview HQ mode, plus a crisp procedural studio-sky fallback for WebXR.
  */
 export function createLiveEnvUpdater(renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
 
+  let envW = 256;
+  let envH = 128;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
+  canvas.width = envW;
+  canvas.height = envH;
   const ctx = canvas.getContext('2d');
-  const tex = new THREE.CanvasTexture(canvas);
+  let tex = new THREE.CanvasTexture(canvas);
   tex.mapping = THREE.EquirectangularReflectionMapping;
   tex.colorSpace = THREE.SRGBColorSpace;
 
@@ -112,19 +116,38 @@ export function createLiveEnvUpdater(renderer) {
   const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
 
   let currentTarget = null;
+  let studioTarget = null;
 
-  function update(videoEl) {
+  function ensureCanvasSize(resolutionTier) {
+    const nextW = resolutionTier === 'ultra' ? 512 : 256;
+    const nextH = resolutionTier === 'ultra' ? 256 : 128;
+    if (nextW === envW && nextH === envH) return;
+    envW = nextW;
+    envH = nextH;
+    canvas.width = envW;
+    canvas.height = envH;
+    tex.dispose();
+    tex = new THREE.CanvasTexture(canvas);
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+  }
+
+  function update(videoEl, { resolutionTier = 'standard' } = {}) {
     if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight || !ctx) {
       return null;
     }
 
+    ensureCanvasSize(resolutionTier);
+    const halfW = envW >> 1;
+    const halfH = envH >> 1;
+
     // Upper hemisphere: live camera wrap (mirrored horizontally for 360 seamlessness, no CPU blur)
     try {
-      ctx.drawImage(videoEl, 0, 0, 128, 64);
+      ctx.drawImage(videoEl, 0, 0, halfW, halfH);
       ctx.save();
-      ctx.translate(256, 0);
+      ctx.translate(envW, 0);
       ctx.scale(-1, 1);
-      ctx.drawImage(videoEl, 0, 0, 128, 64);
+      ctx.drawImage(videoEl, 0, 0, halfW, halfH);
       ctx.restore();
     } catch {
       return null;
@@ -132,12 +155,12 @@ export function createLiveEnvUpdater(renderer) {
 
     // Lower hemisphere: fast flipped & tinted ground bounce
     ctx.save();
-    ctx.translate(0, 128);
+    ctx.translate(0, envH);
     ctx.scale(1, -1);
-    ctx.drawImage(canvas, 0, 0, 256, 64, 0, 0, 256, 64);
+    ctx.drawImage(canvas, 0, 0, envW, halfH, 0, 0, envW, halfH);
     ctx.restore();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
-    ctx.fillRect(0, 64, 256, 64);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+    ctx.fillRect(0, halfH, envW, halfH);
 
     tex.needsUpdate = true;
     const nextTarget = pmrem.fromEquirectangular(tex);
@@ -170,17 +193,69 @@ export function createLiveEnvUpdater(renderer) {
     return {
       envTexture: nextTarget.texture,
       skyColor: avgBandHex(0, 1),
-      groundColor: avgBandHex(3, 1)
+      groundColor: avgBandHex(3, 1),
+      resolution: { width: envW, height: envH }
+    };
+  }
+
+  function getStudioFallbackEnv() {
+    if (studioTarget) {
+      return {
+        envTexture: studioTarget.texture,
+        skyColor: 0xdbeafe,
+        groundColor: 0x334155
+      };
+    }
+    const sCanvas = document.createElement('canvas');
+    sCanvas.width = 512;
+    sCanvas.height = 256;
+    const sCtx = sCanvas.getContext('2d');
+    if (!sCtx) return null;
+
+    const grad = sCtx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0.0, '#7db4f0');
+    grad.addColorStop(0.32, '#dbeafe');
+    grad.addColorStop(0.49, '#f8fafc');
+    grad.addColorStop(0.52, '#5c6978');
+    grad.addColorStop(1.0, '#1e293b');
+    sCtx.fillStyle = grad;
+    sCtx.fillRect(0, 0, 512, 256);
+
+    // Subtle crisp key highlight + cool fill lobe so metallic/glass PBR pops in WebXR
+    const sunGrad = sCtx.createRadialGradient(136, 56, 4, 136, 56, 72);
+    sunGrad.addColorStop(0, 'rgba(255, 252, 240, 0.96)');
+    sunGrad.addColorStop(0.4, 'rgba(255, 244, 214, 0.45)');
+    sunGrad.addColorStop(1, 'rgba(255, 244, 214, 0)');
+    sCtx.fillStyle = sunGrad;
+    sCtx.fillRect(0, 0, 512, 160);
+
+    const rimGrad = sCtx.createRadialGradient(388, 74, 4, 388, 74, 88);
+    rimGrad.addColorStop(0, 'rgba(186, 230, 253, 0.72)');
+    rimGrad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+    sCtx.fillStyle = rimGrad;
+    sCtx.fillRect(0, 0, 512, 160);
+
+    const sTex = new THREE.CanvasTexture(sCanvas);
+    sTex.mapping = THREE.EquirectangularReflectionMapping;
+    sTex.colorSpace = THREE.SRGBColorSpace;
+    studioTarget = pmrem.fromEquirectangular(sTex);
+    sTex.dispose();
+
+    return {
+      envTexture: studioTarget.texture,
+      skyColor: 0xdbeafe,
+      groundColor: 0x334155
     };
   }
 
   function dispose() {
     if (currentTarget) currentTarget.dispose();
+    if (studioTarget) studioTarget.dispose();
     tex.dispose();
     pmrem.dispose();
   }
 
-  return { update, dispose };
+  return { update, getStudioFallbackEnv, dispose };
 }
 
 export function createVoxelMaterial(colorHex = '#00f5d4', material = 'matte', opacity = 1) {
