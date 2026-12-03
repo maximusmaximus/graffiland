@@ -5,12 +5,14 @@ import {
 } from '../../../shared/chatPolicy.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
+import { getActionCooldown } from '../utils/abusePow.js';
 import { exitDomFullscreenSafely, resumeVideoElementPlayback } from '../utils/cameraRecovery.js';
 import {
   ORB_DEFAULT_MAX_REPROJ_ERR_PX,
   unwrapOrbPackCacheEntry
 } from '../utils/orbMatcher.js';
 import { buildGoogleMapsLandUrl } from '../utils/landMapHelpers.js';
+import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
   decryptPinnedIpfsBatch,
@@ -21,6 +23,8 @@ import {
   wrapRoomKeyForRecipient
 } from '../utils/chatCrypto.js';
 import { isWebAuthnSupported, requestPasskeyAssertion } from '../utils/passkeyClient.js';
+
+export const CHAT_PENDING_GRANTS_POLL_MS = 150000;
 
 /**
  * Manages background E2EE ECDH key-wrap auto-granting, AR Pinned IPFS message unlocking
@@ -41,6 +45,7 @@ export function useChat({
   orbTrackerRef,
   latestOrbProofRef,
   handleEnrollPasskey,
+  onQueueChatAfterCalibration = null,
   setArSelectHint,
   showTemporaryHint
 }) {
@@ -54,6 +59,8 @@ export function useChat({
     if (!user?.id) return undefined;
     let active = true;
     async function processPending() {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (getActionCooldown('chat_admin').active || getActionCooldown('global').active) return;
       try {
         const res = await api.listPendingChatGrants();
         const grants = res.grants || [];
@@ -61,6 +68,7 @@ export function useChat({
         const identity = await getOrCreateDeviceIdentity(user.id);
         for (const reqGrant of grants) {
           if (!active) break;
+          if (getActionCooldown('chat_admin').active || getActionCooldown('global').active) break;
           if (reqGrant.sightDistanceM > 75 || reqGrant.sightScore < 45) continue;
           const roomKeyB64 = loadLocalRoomKey(user.id, reqGrant.sculptureId, reqGrant.keyEpoch);
           if (!roomKeyB64) continue;
@@ -85,7 +93,7 @@ export function useChat({
       }
     }
     const initTimer = setTimeout(processPending, 1800);
-    const intervalId = setInterval(processPending, 15000);
+    const intervalId = setInterval(processPending, CHAT_PENDING_GRANTS_POLL_MS);
     return () => {
       active = false;
       clearTimeout(initTimer);
@@ -348,6 +356,17 @@ export function useChat({
       const isCameraLive = Boolean(cameraReadyRef.current || isWebXrLive || hasLiveVideoTrack);
 
       if (!isCameraLive) {
+        const pendingAction = {
+          actionType: 'enable_camera',
+          parcelId: sc?.parcelId || '',
+          chatTarget: sc,
+          rayHitDistanceM,
+          pinPreviewData,
+          returnToChat: true,
+          source: 'chat',
+          code: 'no_camera'
+        };
+        onQueueChatAfterCalibration?.(pendingAction);
         ensureCameraLive?.({ reason: 'open_land_chat', allowRestart: true });
         return notifyBlocked(
           'Turn on your live mobile AR camera to confirm you are on site and unlock Chat.',
@@ -357,6 +376,8 @@ export function useChat({
             actionType: 'enable_camera',
             actionLabel: '📷 Enable AR Camera',
             onAction: () => {
+              onQueueChatAfterCalibration?.(pendingAction);
+              dispatchErrorResolveAction(pendingAction);
               ensureCameraLive?.({ reason: 'open_land_chat_retry', allowRestart: true });
             }
           }
@@ -464,7 +485,17 @@ export function useChat({
       });
       return true;
     },
-    [cameraReadyRef, ensureCameraLive, locationRef, polRef, setArSelectHint, showTemporaryHint, videoRef, webxrActiveRef]
+    [
+      cameraReadyRef,
+      ensureCameraLive,
+      locationRef,
+      onQueueChatAfterCalibration,
+      polRef,
+      setArSelectHint,
+      showTemporaryHint,
+      videoRef,
+      webxrActiveRef
+    ]
   );
 
   return {

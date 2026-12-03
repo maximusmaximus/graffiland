@@ -1,13 +1,19 @@
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { KEY_CAROUSEL_SLOT_PX, KEY_TOOLS } from '../../hooks/useVoxelBrush.js';
 import { markModalOpenedFromPointerUp } from '../../utils/modalBackdropGuard.js';
 import { shouldShowDrawDoneCheckbox } from '../../utils/publishReturnView.js';
+import {
+  loadToolUsageCounts,
+  orderToolsByFrequentPairing,
+  subscribeToolUsage
+} from '../../utils/toolUsageOrder.js';
 import XeroIcon from '../XeroIcon.jsx';
 
 export default function ToolCarouselBar({
   activeKeyTool,
   toolAvailability,
   allowSearchTool = true,
+  toolUsageCounts = null,
   canTouch,
   swipeDragPx,
   isDraggingKey,
@@ -30,9 +36,30 @@ export default function ToolCarouselBar({
   onKeyPointerUp,
   onKeyPointerCancel
 }) {
-  const visibleTools = allowSearchTool
-    ? KEY_TOOLS
-    : KEY_TOOLS.filter((t) => t.id !== 'search');
+  const [storedUsageCounts, setStoredUsageCounts] = useState(() => loadToolUsageCounts());
+  useEffect(() => {
+    if (toolUsageCounts) return undefined;
+    setStoredUsageCounts(loadToolUsageCounts());
+    return subscribeToolUsage(() => {
+      setStoredUsageCounts(loadToolUsageCounts());
+    });
+  }, [toolUsageCounts]);
+
+  const effectiveUsageCounts = toolUsageCounts || storedUsageCounts;
+  const baseTools = useMemo(
+    () => (allowSearchTool ? KEY_TOOLS : KEY_TOOLS.filter((t) => t.id !== 'search')),
+    [allowSearchTool]
+  );
+  const computedOrderedTools = useMemo(
+    () => orderToolsByFrequentPairing(baseTools, effectiveUsageCounts),
+    [baseTools, effectiveUsageCounts]
+  );
+  // Keep tool ordering stable while a pointer swipe is actively in progress.
+  const frozenToolsRef = useRef(computedOrderedTools);
+  if (!isDraggingKey) {
+    frozenToolsRef.current = computedOrderedTools;
+  }
+  const visibleTools = isDraggingKey ? frozenToolsRef.current : computedOrderedTools;
   const idx = visibleTools.findIndex((t) => t.id === activeKeyTool);
   const safeIdx = idx >= 0 ? idx : 0;
   const activeItem = visibleTools[safeIdx] || visibleTools[0];
@@ -123,8 +150,8 @@ export default function ToolCarouselBar({
               const isUnavailable = !itemAvail.usable;
               const offsetPx = rel * KEY_CAROUSEL_SLOT_PX + swipeDragPx;
               const distNorm = Math.min(2, Math.abs(offsetPx) / KEY_CAROUSEL_SLOT_PX);
-              const scale = Math.max(0.46, 1 - distNorm * 0.34);
-              const opacity = Math.max(0.16, 1 - distNorm * 0.44);
+              const scale = Math.max(0.58, 1 - distNorm * 0.22);
+              const opacity = Math.max(0.08, 1 - distNorm * 0.56);
               const isCenterSlot = rel === 0;
               return (
                 <button
@@ -132,6 +159,7 @@ export default function ToolCarouselBar({
                   type="button"
                   data-tool-rel={rel}
                   data-tool-id={item.id}
+                  data-slot-faded={isCenterSlot ? 'false' : 'true'}
                   data-testid={isCenterSlot ? `key-slot-center-${item.id}` : `key-slot-${item.id}`}
                   aria-disabled={isUnavailable || undefined}
                   className={`key-slot-btn ${isCenterSlot ? `is-center tool-${item.id} ${painting ? 'painting' : ''}` : 'is-neighbor'} ${isUnavailable ? 'is-unavailable' : ''}`}
@@ -150,7 +178,17 @@ export default function ToolCarouselBar({
                   }
                   title={isUnavailable ? itemAvail.reason : item.hint}
                 >
-                  <XeroIcon emoji={item.emoji} size={28} />
+                  <span className="key-slot-icon" aria-hidden="true">
+                    <XeroIcon emoji={item.emoji} size={isCenterSlot ? 25 : 21} />
+                  </span>
+                  <span
+                    className={`key-slot-label ${isCenterSlot ? 'is-center' : 'is-faded'}`}
+                    data-testid={
+                      isCenterSlot ? `key-slot-label-center-${item.id}` : `key-slot-label-${item.id}`
+                    }
+                  >
+                    {item.label}
+                  </span>
                 </button>
               );
             })}

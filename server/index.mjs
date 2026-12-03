@@ -253,7 +253,25 @@ import {
   updateSculptureOgPreview,
   upsertAnchorAndRevision,
   upsertSculptureModelRow,
-  validateOrAutoFitMobilePublishOnLand
+  validateOrAutoFitMobilePublishOnLand,
+  activateLandDao,
+  createDaoProposal,
+  createLinkOrPropose,
+  createProposal,
+  createTriggerOrPropose,
+  deleteLinkOrPropose,
+  fireTrigger,
+  getLandDao,
+  getProposalStatus,
+  getTreasurySpendExecutionBundle,
+  listGovernedLandsForUser,
+  listLinks,
+  listProposals,
+  listTriggerAuditLog,
+  listTriggers,
+  recordTreasuryDeposit,
+  respondToProposal,
+  voteDaoProposal
 } from '../shared/mcpService.mjs';
 import {
   b64ToModelBytes,
@@ -2923,6 +2941,323 @@ export function createAppServer(serverOptions = {}) {
         });
       },
       { abuseScope: 'media_upload', resourceKey: (req) => req.params.id }
+    )
+  );
+
+  // --- SPRAY.LAND Framework PR1 Routes: Triggers, Links, Proposal Queues & Land DAO Governance ---
+
+  app.get(
+    '/api/lands/:parcelId/triggers',
+    handleChatRoute((req) =>
+      listTriggers(chatDb, {
+        parcelId: req.params.parcelId,
+        sculptureId: String(req.query?.sculptureId || ''),
+        user: getAuthUserFromRequest(req),
+        includeHidden: String(req.query?.includeHidden || '') === '1',
+        unlockSecret: String(req.query?.unlockSecret || '')
+      })
+    )
+  );
+
+  app.post(
+    '/api/lands/:parcelId/triggers',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        createTriggerOrPropose(chatDb, {
+          parcelId: req.params.parcelId,
+          input: req.body || {},
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          signature: req.body?.signature || '',
+          nonce: req.body?.nonce || '',
+          asProposal: Boolean(req.body?.asProposal),
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'trigger_create', resourceKey: (req) => req.params.parcelId }
+    )
+  );
+
+  app.post(
+    '/api/triggers/:id/fire',
+    handleChatRoute(
+      (req) =>
+        fireTrigger(chatDb, {
+          triggerId: req.params.id,
+          user: getAuthUserFromRequest(req),
+          chatCommand: req.body?.chatCommand || '',
+          unlockSecret: req.body?.unlockSecret || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          eventData: req.body?.eventData || {}
+        }),
+      { abuseScope: 'trigger_fire', resourceKey: (req) => req.params.id }
+    )
+  );
+
+  app.get(
+    '/api/lands/:parcelId/triggers/audit',
+    requireAuth,
+    handleChatRoute((req) =>
+      listTriggerAuditLog(chatDb, {
+        parcelId: req.params.parcelId,
+        triggerId: String(req.query?.triggerId || ''),
+        limit: Number(req.query?.limit || 50)
+      })
+    )
+  );
+
+  app.get(
+    '/api/lands/:parcelId/links',
+    handleChatRoute((req) =>
+      listLinks(chatDb, {
+        parcelId: req.params.parcelId,
+        sculptureId: String(req.query?.sculptureId || ''),
+        user: getAuthUserFromRequest(req),
+        includeHidden: String(req.query?.includeHidden || '') === '1',
+        unlockedTriggerIds: String(req.query?.unlockedTriggerIds || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      })
+    )
+  );
+
+  app.post(
+    '/api/lands/:parcelId/links',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        createLinkOrPropose(chatDb, {
+          parcelId: req.params.parcelId,
+          input: req.body || {},
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          signature: req.body?.signature || '',
+          asProposal: Boolean(req.body?.asProposal),
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'link_create', resourceKey: (req) => req.params.parcelId }
+    )
+  );
+
+  app.delete(
+    '/api/links/:id',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        deleteLinkOrPropose(chatDb, {
+          linkId: req.params.id,
+          user: req.user,
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'link_create', resourceKey: (req) => req.params.id }
+    )
+  );
+
+  app.get(
+    '/api/proposals',
+    handleChatRoute((req) => {
+      const authUser = getAuthUserFromRequest(req);
+      return listProposals(chatDb, {
+        parcelId: String(req.query?.parcelId || ''),
+        queueType: String(req.query?.queueType || ''),
+        status: String(req.query?.status || ''),
+        proposerSub: String(req.query?.mine || '') === '1' ? authUser?.id || '' : '',
+        limit: Number(req.query?.limit || 50)
+      });
+    })
+  );
+
+  app.get(
+    '/api/lands/:parcelId/proposals',
+    handleChatRoute((req) =>
+      listProposals(chatDb, {
+        parcelId: req.params.parcelId,
+        queueType: String(req.query?.queueType || ''),
+        status: String(req.query?.status || ''),
+        limit: Number(req.query?.limit || 50)
+      })
+    )
+  );
+
+  app.get(
+    '/api/proposals/:id',
+    handleChatRoute((req) =>
+      getProposalStatus(chatDb, { proposalId: req.params.id })
+    )
+  );
+
+  app.post(
+    '/api/proposals',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        createProposal(chatDb, {
+          parcelId: req.body?.parcelId,
+          sculptureId: req.body?.sculptureId || '',
+          queueType: req.body?.queueType,
+          action: req.body?.action,
+          title: req.body?.title,
+          summary: req.body?.summary || '',
+          payload: req.body?.payload || {},
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          proposerSignature: req.body?.signature || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          polProof: req.body?.polProof || null,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'proposal_create', resourceKey: (req) => String(req.body?.parcelId || '') }
+    )
+  );
+
+  app.post(
+    '/api/proposals/:id/respond',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        respondToProposal(chatDb, {
+          proposalId: req.params.id,
+          decision: req.body?.decision,
+          note: req.body?.note || '',
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          signature: req.body?.signature || '',
+          treasuryEip712Signature: req.body?.treasuryEip712Signature || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          polProof: req.body?.polProof || null,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'proposal_respond', resourceKey: (req) => req.params.id }
+    )
+  );
+
+  app.get(
+    '/api/governance/lands',
+    requireAuth,
+    handleChatRoute((req) => listGovernedLandsForUser(chatDb, { user: req.user }))
+  );
+
+  app.get(
+    '/api/lands/:parcelId/dao',
+    handleChatRoute((req) =>
+      getLandDao(chatDb, {
+        parcelId: req.params.parcelId,
+        user: getAuthUserFromRequest(req)
+      })
+    )
+  );
+
+  app.post(
+    '/api/lands/:parcelId/dao/activate',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        activateLandDao(chatDb, {
+          parcelId: req.params.parcelId,
+          preset: req.body?.preset || '3-of-5',
+          requirePresenceChat: Boolean(req.body?.requirePresenceChat),
+          requirePresenceProposals: Boolean(req.body?.requirePresenceProposals),
+          requirePresenceMajorDecisions: Boolean(req.body?.requirePresenceMajorDecisions),
+          requirePolMajorDecisions: Boolean(req.body?.requirePolMajorDecisions),
+          treasuryContractAddress:
+            req.body?.treasuryContractAddress || process.env.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '',
+          treasuryChainId: req.body?.treasuryChainId,
+          user: req.user,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'dao_activate', resourceKey: (req) => req.params.parcelId }
+    )
+  );
+
+  app.post(
+    '/api/lands/:parcelId/dao/proposals',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        createDaoProposal(chatDb, {
+          parcelId: req.params.parcelId,
+          queueType: req.body?.queueType || 'dao_config',
+          action: req.body?.action || 'update_dao_config',
+          title: req.body?.title,
+          summary: req.body?.summary || '',
+          payload: req.body?.payload || {},
+          sculptureId: req.body?.sculptureId || '',
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          proposerSignature: req.body?.signature || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          polProof: req.body?.polProof || null,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'proposal_create', resourceKey: (req) => req.params.parcelId }
+    )
+  );
+
+  app.post(
+    '/api/lands/:parcelId/dao/proposals/:id/vote',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        voteDaoProposal(chatDb, {
+          proposalId: req.params.id,
+          decision: req.body?.decision,
+          note: req.body?.note || '',
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          signature: req.body?.signature || '',
+          treasuryEip712Signature: req.body?.treasuryEip712Signature || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          polProof: req.body?.polProof || null,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'dao_vote', resourceKey: (req) => req.params.id }
+    )
+  );
+
+  app.post(
+    '/api/lands/:parcelId/dao/treasury/deposits',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        recordTreasuryDeposit(chatDb, {
+          parcelId: req.params.parcelId,
+          tokenSymbol: req.body?.tokenSymbol || 'ETH',
+          tokenAddress: req.body?.tokenAddress || '',
+          amountWei: req.body?.amountWei,
+          fromAddress: req.body?.fromAddress || '',
+          txHash: req.body?.txHash || '',
+          user: req.user
+        }),
+      { abuseScope: 'social_write', resourceKey: (req) => req.params.parcelId }
+    )
+  );
+
+  app.get(
+    '/api/lands/:parcelId/dao/treasury/proposals/:id/bundle',
+    handleChatRoute((req) =>
+      getTreasurySpendExecutionBundle(chatDb, {
+        parcelId: req.params.parcelId,
+        proposalId: req.params.id
+      })
     )
   );
 

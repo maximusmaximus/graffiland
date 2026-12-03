@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import { CAMERA_SNAPSHOT_POLICY, LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { api } from '../utils/api';
+import { getSlowdownExplanation, useActionCooldown } from '../utils/abusePow.js';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import { buildLandChatLockNoticeOptions } from '../utils/landChatHelpers.js';
 import { isPendingSculptureAction } from '../utils/pendingApprovalPreview.js';
@@ -18,6 +19,9 @@ import { notifySettingsSaved } from '../utils/toastNotice.js';
 import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
 import XeroIcon from './XeroIcon.jsx';
+
+export const NOTIF_POLL_INTERVAL_MS = 150000;
+const NOTIF_FOCUS_MIN_GAP_MS = 30000;
 
 const CATEGORY_META = [
   {
@@ -184,10 +188,18 @@ function useNotificationEngine({
   const requestedPendingSyncIdsRef = useRef(new Set());
   const openRef = useRef(false);
   const initializedRef = useRef(false);
+  const lastFocusRefreshMsRef = useRef(0);
   const pendingApprovalsRef = useRef(pendingApprovals);
   pendingApprovalsRef.current = pendingApprovals;
   const onRequestPendingRefreshRef = useRef(onRequestPendingRefresh);
   onRequestPendingRefreshRef.current = onRequestPendingRefresh;
+
+  const globalCooldown = useActionCooldown('global');
+  const hasSlowdown = Boolean(globalCooldown?.active);
+  const slowdownExplanation = useMemo(
+    () => (hasSlowdown ? getSlowdownExplanation(globalCooldown) : null),
+    [hasSlowdown, globalCooldown]
+  );
 
   const isMobile = variant === 'mobile';
   const hasPendingSync = Array.isArray(pendingApprovals)
@@ -480,17 +492,25 @@ function useNotificationEngine({
       return;
     }
     loadNotificationsRef.current({ silent: false });
+    lastFocusRefreshMsRef.current = Date.now();
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       loadNotificationsRef.current({ silent: true });
-    }, 15000);
+      lastFocusRefreshMsRef.current = Date.now();
+    }, NOTIF_POLL_INTERVAL_MS);
+    const refreshIfStale = () => {
+      const now = Date.now();
+      if (now - lastFocusRefreshMsRef.current < NOTIF_FOCUS_MIN_GAP_MS) return;
+      lastFocusRefreshMsRef.current = now;
+      loadNotificationsRef.current({ silent: true });
+    };
     const onVisible = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        loadNotificationsRef.current({ silent: true });
+        refreshIfStale();
       }
     };
     const onFocus = () => {
-      loadNotificationsRef.current({ silent: true });
+      refreshIfStale();
     };
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisible);
@@ -1048,10 +1068,11 @@ function useNotificationEngine({
     return activeLiveLandChatNotifs.filter((n) => !seenLiveChatIds.has(n.parcelId)).length;
   }, [activeLiveLandChatNotifs, seenLiveChatIds, open, activeTab]);
 
-  // Bell badge reflects unread notifications + unresolved pending approvals + active unseen on-land live chats
-  const badgeCount = unreadRegularCount + livePendingList.length + unseenLiveChatCount;
+  // Bell badge reflects unread notifications + unresolved pending approvals + active unseen on-land live chats + active Slow Down notice
+  const badgeCount =
+    unreadRegularCount + livePendingList.length + unseenLiveChatCount + (hasSlowdown ? 1 : 0);
   const hasLiveChatAlerts = activeLiveLandChatNotifs.length > 0;
-  const canShowBell = Boolean(user || hasLiveChatAlerts);
+  const canShowBell = Boolean(user || hasLiveChatAlerts || hasSlowdown);
 
   const renderNotificationList = (items) => (
     <div className="notif-list">
@@ -1083,7 +1104,9 @@ function useNotificationEngine({
               ...item,
               actionType: 'resolve_land_chat_lock',
               lockCode: liveChatAvail.code || '',
-              resolution: res
+              resolution: res,
+              returnToChat: true,
+              source: 'chat'
             });
             return;
           }
@@ -1092,6 +1115,9 @@ function useNotificationEngine({
             actionType: res?.actionType || 'enable_camera',
             parcelId: item.parcelId || '',
             land: item.land || null,
+            chatTarget: item.chatTarget || null,
+            returnToChat: true,
+            source: 'chat',
             href: res?.href || '',
             code: liveChatAvail.code || ''
           });
@@ -1659,6 +1685,28 @@ function useNotificationEngine({
           </div>
         </div>
 
+        {hasSlowdown && slowdownExplanation && (
+          <div
+            className="notif-slowdown-banner"
+            data-testid="notif-slowdown-banner"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="notif-slowdown-row">
+              <span className="notif-slowdown-copy">
+                <XeroIcon emoji="⏳" size={15} />
+                <span>Slow down — please wait {globalCooldown.formatted}</span>
+              </span>
+              <InfoTip title={slowdownExplanation.title} mode="inline">
+                <div className="notif-slowdown-info-body" data-testid="notif-slowdown-info-body">
+                  <div>{slowdownExplanation.summary}</div>
+                  <div>{slowdownExplanation.tip}</div>
+                </div>
+              </InfoTip>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'inbox' ? (
           <div className="notif-inbox-body">
             <div className="notif-inbox-toolbar">
@@ -1875,6 +1923,7 @@ function useNotificationEngine({
       open,
       activeTab,
       badgeCount,
+      hasSlowdown,
       unreadCount: unreadRegularCount,
       pendingCount: livePendingList.length,
       liveLandChatCount: activeLiveLandChatNotifs.length,
@@ -1892,6 +1941,7 @@ function useNotificationEngine({
       open,
       activeTab,
       badgeCount,
+      hasSlowdown,
       unreadRegularCount,
       livePendingList.length,
       activeLiveLandChatNotifs.length,
@@ -1909,6 +1959,7 @@ function useNotificationEngine({
     contextValue,
     canShowBell,
     badgeCount,
+    hasSlowdown,
     open,
     toggleNotifications,
     popoverNode,
@@ -1974,7 +2025,7 @@ export function GlobalNotificationBell({
           : isMobile
           ? 'hud-pill notif-bell-mobile'
           : 'btn-ghost'
-      } ${badgeCount > 0 ? 'has-unread' : ''} ${ctx.open ? 'is-open' : ''} ${className}`.trim()}
+      } ${badgeCount > 0 ? 'has-unread' : ''} ${ctx.hasSlowdown ? 'has-slowdown' : ''} ${ctx.open ? 'is-open' : ''} ${className}`.trim()}
       aria-label={`Notifications${badgeCount > 0 ? ` (${badgeCount} unread)` : ''}`}
       aria-expanded={ctx.open}
       aria-haspopup="dialog"
@@ -2014,7 +2065,7 @@ function StandaloneNotificationCenter(props) {
         data-notif-trigger="1"
         className={`notif-bell-btn ${isMobile ? 'hud-pill notif-bell-mobile' : 'btn-ghost'} ${
           engine.badgeCount > 0 ? 'has-unread' : ''
-        } ${engine.open ? 'is-open' : ''}`}
+        } ${engine.hasSlowdown ? 'has-slowdown' : ''} ${engine.open ? 'is-open' : ''}`}
         aria-label={`Notifications${engine.badgeCount > 0 ? ` (${engine.badgeCount} unread)` : ''}`}
         aria-expanded={engine.open}
         aria-haspopup="dialog"
