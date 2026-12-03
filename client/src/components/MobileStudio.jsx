@@ -88,6 +88,8 @@ import { useVoxelBrush } from '../hooks/useVoxelBrush.js';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
 import InfoTermsModal from './InfoTermsModal.jsx';
 import GovernancePanel from './GovernancePanel.jsx';
+import ActivityGalleryModal from './ActivityGalleryModal.jsx';
+import ActivityBuilderModal from './ActivityBuilderModal.jsx';
 import LandArchiveModal from './LandArchiveModal.jsx';
 import LandManagementModal from './LandManagementModal.jsx';
 import { NotificationProvider } from './NotificationCenter.jsx';
@@ -181,6 +183,10 @@ export default function MobileStudio({
   const [governanceParcelId, setGovernanceParcelId] = useState('');
   const [governanceProposalId, setGovernanceProposalId] = useState('');
   const [governancePendingCount, setGovernancePendingCount] = useState(0);
+  const [activitiesOpen, setActivitiesOpen] = useState(false);
+  const [activityTargetParcelId, setActivityTargetParcelId] = useState('');
+  const [activityBuilderOpen, setActivityBuilderOpen] = useState(false);
+  const [activityBuilderTemplate, setActivityBuilderTemplate] = useState(null);
   const [arLandTriggers, setArLandTriggers] = useState([]);
   const [arLandLinks, setArLandLinks] = useState([]);
   const firedProximityTriggersRef = useRef(new Set());
@@ -5388,6 +5394,11 @@ export default function MobileStudio({
             setLandManageSingleOnly(Boolean(pid));
             lands.setLandManageOpen(true);
           }}
+          onOpenActivities={(pid) => {
+            setGovernanceOpen(false);
+            setActivityTargetParcelId(pid || '');
+            setActivitiesOpen(true);
+          }}
           onFocusParcel={(pid) => {
             setGovernanceOpen(false);
             if (pid) ar.openAreaMap({ focusParcelId: pid });
@@ -5398,6 +5409,41 @@ export default function MobileStudio({
             lands.refreshMyLands();
           }}
           onClose={() => setGovernanceOpen(false)}
+        />
+      )}
+
+      {activitiesOpen && (
+        <ActivityGalleryModal
+          open={activitiesOpen}
+          parcelId={activityTargetParcelId}
+          user={user}
+          isMobile={true}
+          onOpenBuilder={(tpl) => {
+            setActivitiesOpen(false);
+            setActivityBuilderTemplate(tpl || null);
+            setActivityBuilderOpen(true);
+          }}
+          onFocusParcel={(pid) => {
+            setActivitiesOpen(false);
+            if (pid) ar.openAreaMap({ focusParcelId: pid });
+          }}
+          onClose={() => setActivitiesOpen(false)}
+        />
+      )}
+
+      {activityBuilderOpen && (
+        <ActivityBuilderModal
+          open={activityBuilderOpen}
+          initialParcelId={activityTargetParcelId}
+          initialTemplate={activityBuilderTemplate}
+          user={user}
+          userLocation={pol.location}
+          isMobile={true}
+          onPublished={() => {
+            refreshGovernancePending();
+            setNotifRefreshBump((v) => v + 1);
+          }}
+          onClose={() => setActivityBuilderOpen(false)}
         />
       )}
 

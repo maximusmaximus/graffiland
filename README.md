@@ -311,6 +311,43 @@ Enforced on-chain in [`GraffilandRoyaltyRouter.sol`](contracts/GraffilandRoyalty
 
 ---
 
+## SPRAY.LAND Open Primitives Framework (Games, Agents & Land DAO Governance)
+
+SPRAY.LAND ships a coherent, open primitives layer directly on top of Lands and 3D Objects so Landholders, visitors, DAO members, and AI Agents can collaboratively build interactive experiences, portals, physical-world unlocks, and community governance—with fully swappable Interfaces.
+
+### 1. Core Primitives
+- **Triggers (`shared/triggerService.mjs`)**: Supports `press_tap`, `move_drag`, `proximity_enter`, and `chat_command` triggers (including **Hidden Triggers** unlocked via Land Chat `/commands` or secret keys), signed creation, cooldowns, audit logs, and typed `physicsMeta` hooks for future spatial/WebXR actions.
+- **Surface Links (`shared/linkService.mjs`)**: Bidirectional (`pull`, `send`, `bidirectional`) Links attached to any surface/face of a Land or 3D Object (`web`, `land`, `sculpture`, `media`, `old_medium`, `app`, `transport`), including Hidden Links revealed by Triggers. **Media / Old-Medium Links** cache platform-generated low-res previews (`<= 512px`, `<= 150 KB`, raster-only) in R2 `MEDIA_BUCKET` (`link-previews/`) and open an inline preview modal with creator-defined full-res policies (`creator_url`, `linked_app`, or GPS-gated `on_land_unlock`).
+- **Transport (`shared/transportService.mjs`)**:
+  - **Viewport movement**: One-tap teleport across linked Lands via simple Link + permission (`POST /api/transport/viewport`).
+  - **Cross-land 3D Object movement**: Validates destination size & open cavity bounds via `shared/sculpturePlacement.mjs`, requires source + target Landholder/DAO consent, consumes a single-use `replayNonce`, and **preserves attached Triggers & Links by default (`keep_all`)** unless the receiving Landholder/DAO chooses `keep_links_only` or `strip_all`.
+- **Physical Object Consensus Keys (`shared/consensusKeyService.mjs`)**: Real-world physical objects registered by a Landholder/DAO act as keys when brought on-land. **2+ distinct human cameras on-land within 120s** submit GPS-correlated PoL visual dHash & ORB descriptor hashes (anti-spoofing multi-view check, zero raw photos or home coordinates stored) to unlock Transport, per-user Faucet rewards, or Triggers. AI agents can inspect status via MCP and propose keys, while physical camera consensus remains human-only.
+
+### 2. Land DAO Governance & Robinhood Chain Treasury (`shared/daoService.mjs`, `contracts/GraffilandLandTreasury.sol`)
+- **Public Editing Open by Default**: Every Land starts in `proposal_required` mode (`land_settings.public_edit_mode`) so humans and AI Agents can freely submit typed proposals (`edit`, `trigger`, `link`, `transport`, `dao_config`, `dao_treasury`, `activity`) while Landholders/DAOs control execution with strictly **Accept / Reject** decisions across Chat, in-app Notifications, and paired agents.
+- **Structural DAO Activation**: In Land Settings, a Landholder can delegate full control to the first `N` active Land Chat members (`3-of-5`, `5-of-9`, or `6-of-11`), becoming an ordinary member, with independent physical-presence toggles for **Chat**, **Proposals**, **Major Decisions**, and optional **Camera PoL**.
+- **Mobile & Desktop Governance**: Mobile Studio features a thumb-friendly Governance emoji (`🏛️`) top-right immediately left of the Notification Bell; Desktop adds rich **Stats & Treasury** tables (member participation, D1 ledger mirror, and EIP-712 ascending-signer quorum spend bundles ready for `GraffilandLandTreasury.sol` on Robinhood Chain).
+
+### 3. Activity / Game Layer, Starter Gallery & Visual Builder (`shared/activityBuilderService.mjs`, `shared/activityTemplates.mjs`)
+- **Starter Gallery of 7 Playable Activities**: *Hidden Signal Hunt*, *Block Collector*, *Cross-Land Portal Hop*, *Secret Phrase Vault*, *Neighborhood Build Jam*, *Physical Key Relay*, and *Tactile Gravity Pedestal (Hand & Physics Blueprint)*.
+- **Visual + Declarative Activity Builder**: Build visually or edit portable `spray-activity-v1` JSON (with typed `physicsMeta` & `handInteraction` post-v1 hooks) from the DesktopHub `🎮 Activities` button, Mobile Governance, or Land Settings. AI Agents generate and propose identical `spray-activity-v1` packages via MCP.
+
+### 4. Updated Agent Tools (`56` MCP Tools)
+In addition to the original 34 spatial/asset/chat/deed MCP tools, the framework adds 22 composable tools:
+- **Triggers & Links**: `create_trigger`, `list_triggers`, `fire_trigger`, `create_link`, `list_links`, `delete_link`
+- **Typed Proposal Queues**: `list_proposals`, `get_proposal_status`, `respond_to_proposal`
+- **Land DAO Governance**: `activate_land_dao`, `get_land_dao`, `create_dao_proposal`, `vote_dao_proposal`
+- **Transport**: `propose_transport`, `execute_transport`, `list_transports`
+- **Physical Object Consensus Keys**: `register_consensus_key`, `get_consensus_status`
+- **Activities & Gallery**: `validate_activity`, `create_activity`, `list_activities`, `list_activity_templates`
+
+### 5. Framework Security & Privacy Posture
+- Extended 4-layer abuse guard (`shared/abuseGuard.mjs`) with 11 framework rate-limit budgets (`trigger_create`, `trigger_fire`, `link_create`, `proposal_create`, `proposal_respond`, `dao_activate`, `dao_vote`, `transport_propose`, `transport_execute`, `consensus_attest`, `activity_create`).
+- AI Agents can propose freely via MCP but **cannot self-approve or execute proposals** without signed human Landholder / DAO quorum consent.
+- Single-use Transport replay nonces, multi-view camera anti-spoof & duplicate-device guards, SSRF-blocked HTTPS URL allowlists, strict `<= 150 KB / 512px` raster-only Media Link previews, and PII-minimized consensus status responses.
+
+---
+
 ## Spatial Tracking, Security & Privacy Guardrails
 
 - **Multi-Sensor Proof of Location**: Fuses camera-gyro optical-flow correlation (`48×36` SAD shift vs. `Δalpha`), astronomical solar elevation vs. horizon luminance, anti-teleport GPS checks (`>= 60 m/s` rejected), perceptual `visualDHash`, and non-reversible **rBRIEF-256 ORB landmark packs** (`orbWorker.js` + `shared/landmarkService.mjs`) with auto-calibrated `dense_urban / suburban_plaza / open_nature` thresholds and dual `daylight` / `lowlight` slots.
@@ -326,11 +363,11 @@ Enforced on-chain in [`GraffilandRoyaltyRouter.sol`](contracts/GraffilandRoyalty
 | Path | Purpose |
 | :--- | :--- |
 | `client/` | React 19 + Three.js + MapLibre GL + Vite frontend (`App.jsx`, `MobileStudio.jsx`, `DesktopHub.jsx`, `studio/*`, `hooks/*`, `utils/*`, `workers/orbWorker.js`) |
-| `worker/` | Cloudflare Worker API (`src/index.js`, `src/crypto.js`, `src/mediaStore.js`), `PairCoordinator` Durable Object, `wrangler.toml`, `schema.sql`, and D1 `migrations/0002..0013` |
+| `worker/` | Cloudflare Worker API (`src/index.js`, `src/crypto.js`, `src/mediaStore.js`), `PairCoordinator` Durable Object, `wrangler.toml`, `schema.sql`, and additive D1 `migrations/0002..0018` |
 | `server/` | Standalone Node/Express + `node:sqlite` + WebSocket server for local HTTPS development |
-| `shared/` | Pure ESM domain services (MCP, Agent Discovery, Quests, Landmarks, Telemetry, Placement, Chat, Pins, Passkeys, Marketplace, Monitoring) |
+| `shared/` | Pure ESM domain services (MCP, Agent Discovery, Triggers, Links, Transport, Consensus Keys, Land DAO, Proposal Queues, Activity Builder & Templates, Quests, Landmarks, Telemetry, Placement, Chat, Pins, Passkeys, Marketplace) |
 | `bin/` | `graffiland-mcp.mjs` (Stdio MCP server) and `graffiland.mjs` (Autonomous Agent CLI) |
-| `contracts/` | `GraffilandNFT.sol`, `GraffilandLandDeed.sol`, `GraffilandMarketplace.sol`, `GraffilandRoyaltyRouter.sol` + compile/deploy scripts |
+| `contracts/` | `GraffilandNFT.sol`, `GraffilandLandDeed.sol`, `GraffilandSnapshotNFT.sol`, `GraffilandLandTreasury.sol`, `GraffilandMarketplace.sol`, `GraffilandRoyaltyRouter.sol` + compile/deploy scripts |
 | `scripts/` | `build-pages.mjs`, `deploy-pages.mjs`, `generate-agent-discovery.mjs`, `backfill-r2-media.mjs`, `export-testnet-snapshot.mjs`, `replay-mainnet-genesis.mjs` |
 | `tests/` | 128 automated suites (**535 tests**) covering backend, Worker hardening, MCP/CLI, AR/WebXR calibration, React JSDOM UI, and Headless Chrome multi-viewport overflow E2E |
 | `docs/` | [`TOOLING_AND_EXAMPLES.md`](docs/TOOLING_AND_EXAMPLES.md), [`ENCRYPTED_LOCATION_CHAT.md`](docs/ENCRYPTED_LOCATION_CHAT.md), [`AGENTIC_ARCHITECTURE_PROPOSAL.md`](docs/AGENTIC_ARCHITECTURE_PROPOSAL.md) |

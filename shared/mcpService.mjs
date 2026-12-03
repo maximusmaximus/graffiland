@@ -142,6 +142,7 @@ import {
   recordActivityProgress,
   validateActivityDefinition
 } from './activityBuilderService.mjs';
+import { getActivityTemplate, listActivityTemplates } from './activityTemplates.mjs';
 
 export async function directOwnerCreateSculptureOnLand(
   db,
@@ -271,7 +272,9 @@ export {
   createActivityOrPropose,
   listActivities,
   getActivityById,
-  recordActivityProgress
+  recordActivityProgress,
+  listActivityTemplates,
+  getActivityTemplate
 };
 
 export async function handleMcpJsonRpc(
@@ -1507,6 +1510,11 @@ export async function handleMcpJsonRpc(
         category: args.category || '',
         status: args.status || 'active',
         limit: args.limit || 50
+      });
+    } else if (toolName === 'list_activity_templates') {
+      toolResult = listActivityTemplates({
+        category: args.category || '',
+        difficulty: args.difficulty || ''
       });
     } else {
       throw new McpServiceError(`Unknown MCP tool: ${toolName}`, 404);

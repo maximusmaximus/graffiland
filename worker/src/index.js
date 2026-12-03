@@ -275,7 +275,8 @@ import {
   createActivityOrPropose,
   listActivities,
   getActivityById,
-  recordActivityProgress
+  recordActivityProgress,
+  listActivityTemplates
 } from '../../shared/mcpService.mjs';
 import { buildViewerDedupKey, recordLandView } from '../../shared/landViewService.mjs';
 import {
@@ -4902,7 +4903,15 @@ export default {
       }
     }
 
-    // ─── PR3: Declarative Activity Builder Core ───
+    // ─── PR3/PR4: Declarative Activity Builder & Seed Gallery Templates ───
+    if (pathname === '/api/activities/templates' && request.method === 'GET') {
+      const out = listActivityTemplates({
+        category: url.searchParams.get('category') || '',
+        difficulty: url.searchParams.get('difficulty') || ''
+      });
+      return jsonResponse(out, 200, request);
+    }
+
     if (pathname === '/api/activities/validate' && request.method === 'POST') {
       try {
         const body = await request.json().catch(() => ({}));

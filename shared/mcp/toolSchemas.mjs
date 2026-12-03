@@ -969,5 +969,17 @@ export const MCP_TOOLS = [
         limit: { type: 'integer' }
       }
     }
+  },
+  {
+    name: 'list_activity_templates',
+    description:
+      'List the starter gallery of 7 playable spray-activity-v1 templates (discovery, collection, transport, chat_unlock, collaborative_build, consensus_key, physics_blueprint) ready to remix or propose onto any Land.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string' },
+        difficulty: { type: 'string', enum: ['simple', 'medium', 'advanced'] }
+      }
+    }
   }
 ];

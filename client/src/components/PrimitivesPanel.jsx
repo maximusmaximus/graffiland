@@ -7,6 +7,8 @@ import XeroIcon from './XeroIcon.jsx';
 import MediaLinkPreviewModal from './MediaLinkPreviewModal.jsx';
 import TransportModal from './TransportModal.jsx';
 import ConsensusKeyModal from './ConsensusKeyModal.jsx';
+import ActivityGalleryModal from './ActivityGalleryModal.jsx';
+import ActivityBuilderModal from './ActivityBuilderModal.jsx';
 
 const TRIGGER_LABELS = {
   press_tap: '👆 Press / Tap',
@@ -91,6 +93,9 @@ export default function PrimitivesPanel({
   const [previewMediaLink, setPreviewMediaLink] = useState(null);
   const [transportOpen, setTransportOpen] = useState(false);
   const [consensusOpen, setConsensusOpen] = useState(false);
+  const [activitiesOpen, setActivitiesOpen] = useState(false);
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [builderTemplate, setBuilderTemplate] = useState(null);
 
   // Add Trigger form
   const [trgType, setTrgType] = useState('press_tap');
@@ -355,6 +360,17 @@ export default function PrimitivesPanel({
             </button>
           ) : (
             <>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                data-testid="prim-open-activities-btn"
+                onClick={() => {
+                  triggerHaptic('tap');
+                  setActivitiesOpen(true);
+                }}
+              >
+                🎮 Activities
+              </button>
               <button
                 type="button"
                 className="btn btn-xs btn-outline"
@@ -887,6 +903,37 @@ export default function PrimitivesPanel({
           setConsensusOpen(false);
         }}
         onClose={() => setConsensusOpen(false)}
+      />
+
+      <ActivityGalleryModal
+        open={activitiesOpen}
+        parcelId={parcelId}
+        user={user}
+        isMobile={compact}
+        onOpenBuilder={(tpl) => {
+          setActivitiesOpen(false);
+          setBuilderTemplate(tpl || null);
+          setBuilderOpen(true);
+        }}
+        onFocusParcel={(pid) => {
+          setActivitiesOpen(false);
+          onFocusParcel?.(pid);
+        }}
+        onClose={() => setActivitiesOpen(false)}
+      />
+
+      <ActivityBuilderModal
+        open={builderOpen}
+        initialParcelId={parcelId}
+        initialTemplate={builderTemplate}
+        user={user}
+        userLocation={userLocation}
+        isMobile={compact}
+        onPublished={() => {
+          loadPrimitives();
+          onChanged?.();
+        }}
+        onClose={() => setBuilderOpen(false)}
       />
     </section>
   );

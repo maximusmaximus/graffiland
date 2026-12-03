@@ -284,7 +284,8 @@ import {
   createActivityOrPropose,
   listActivities,
   getActivityById,
-  recordActivityProgress
+  recordActivityProgress,
+  listActivityTemplates
 } from '../shared/mcpService.mjs';
 import {
   b64ToModelBytes,
@@ -3408,7 +3409,15 @@ export function createAppServer(serverOptions = {}) {
     )
   );
 
-  // ─── PR3: Declarative Activity Builder Core ───
+  // ─── PR3/PR4: Declarative Activity Builder & Seed Gallery Templates ───
+  app.get('/api/activities/templates', (req, res) => {
+    const out = listActivityTemplates({
+      category: String(req.query?.category || ''),
+      difficulty: String(req.query?.difficulty || '')
+    });
+    res.json(out);
+  });
+
   app.post('/api/activities/validate', (req, res) => {
     const out = validateActivityDefinition(req.body?.definition || req.body || {});
     res.status(out.valid ? 200 : 400).json(out);

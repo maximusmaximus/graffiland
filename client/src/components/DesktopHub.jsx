@@ -80,6 +80,8 @@ import GoogleLoginGate from './GoogleLoginGate.jsx';
 import InfoTermsModal from './InfoTermsModal.jsx';
 import InfoTip from './InfoTip.jsx';
 import GovernancePanel from './GovernancePanel.jsx';
+import ActivityGalleryModal from './ActivityGalleryModal.jsx';
+import ActivityBuilderModal from './ActivityBuilderModal.jsx';
 import LandArchiveModal from './LandArchiveModal.jsx';
 import LandCardBackground from './LandCardBackground.jsx';
 import LandManagementModal from './LandManagementModal.jsx';
@@ -239,6 +241,10 @@ export default function DesktopHub({
   const [governanceParcelId, setGovernanceParcelId] = useState('');
   const [governanceProposalId, setGovernanceProposalId] = useState('');
   const [governancePendingCount, setGovernancePendingCount] = useState(0);
+  const [activitiesOpen, setActivitiesOpen] = useState(false);
+  const [activityTargetParcelId, setActivityTargetParcelId] = useState('');
+  const [activityBuilderOpen, setActivityBuilderOpen] = useState(false);
+  const [activityBuilderTemplate, setActivityBuilderTemplate] = useState(null);
   const refreshGovernancePending = useCallback(() => {
     if (!user?.id || typeof api.listGovernedLands !== 'function') {
       setGovernancePendingCount(0);
@@ -3033,6 +3039,20 @@ export default function DesktopHub({
           )}
           <button
             type="button"
+            className="btn desktop-gov-btn"
+            data-testid="desktop-activities-btn"
+            onClick={() => {
+              setActivityTargetParcelId(governanceParcelId || landManageParcelId || '');
+              setActivitiesOpen(true);
+            }}
+            aria-label="Activities and Games Gallery"
+            title="Playable Activities, Starter Gallery & Visual Activity Builder"
+          >
+            <XeroIcon emoji="🎮" size={15} />
+            <span className="desktop-gov-label">Activities</span>
+          </button>
+          <button
+            type="button"
             className={`btn desktop-gov-btn ${governancePendingCount > 0 ? 'has-pending' : ''}`}
             data-testid="desktop-governance-btn"
             onClick={() =>
@@ -4463,6 +4483,11 @@ export default function DesktopHub({
             setLandManageSingleOnly(Boolean(pid));
             setLandManageOpen(true);
           }}
+          onOpenActivities={(pid) => {
+            setGovernanceOpen(false);
+            setActivityTargetParcelId(pid || '');
+            setActivitiesOpen(true);
+          }}
           onFocusParcel={(pid) => {
             const match = (parcels || []).find(
               (p) => String(p.parcelId).toUpperCase() === String(pid || '').toUpperCase()
@@ -4483,6 +4508,50 @@ export default function DesktopHub({
             refreshMyLands();
           }}
           onClose={() => setGovernanceOpen(false)}
+        />
+      )}
+
+      {activitiesOpen && (
+        <ActivityGalleryModal
+          open={activitiesOpen}
+          parcelId={activityTargetParcelId}
+          user={user}
+          isMobile={false}
+          onOpenBuilder={(tpl) => {
+            setActivitiesOpen(false);
+            setActivityBuilderTemplate(tpl || null);
+            setActivityBuilderOpen(true);
+          }}
+          onFocusParcel={(pid) => {
+            const match = (parcels || []).find(
+              (p) => String(p.parcelId).toUpperCase() === String(pid || '').toUpperCase()
+            );
+            if (match) {
+              const cLat = Number(match.volume?.centerLat ?? match.centerLat ?? match.bounds?.center?.[0]);
+              const cLng = Number(match.volume?.centerLng ?? match.centerLng ?? match.bounds?.center?.[1]);
+              if (Number.isFinite(cLat) && Number.isFinite(cLng)) {
+                setMapFocusTarget({ lat: cLat, lng: cLng, zoom: 17.8, ts: Date.now() });
+                setMapViewport((prev) => ({ ...(prev || {}), lat: cLat, lng: cLng, zoom: 17.8 }));
+              }
+            }
+          }}
+          onClose={() => setActivitiesOpen(false)}
+        />
+      )}
+
+      {activityBuilderOpen && (
+        <ActivityBuilderModal
+          open={activityBuilderOpen}
+          initialParcelId={activityTargetParcelId}
+          initialTemplate={activityBuilderTemplate}
+          user={user}
+          userLocation={userLocation}
+          isMobile={false}
+          onPublished={() => {
+            refreshGovernancePending();
+            setNotifRefreshSignal((v) => v + 1);
+          }}
+          onClose={() => setActivityBuilderOpen(false)}
         />
       )}
 

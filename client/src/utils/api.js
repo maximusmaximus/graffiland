@@ -771,6 +771,13 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request(`/api/consensus-keys/status${suffix}`);
   },
+  listActivityTemplates: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.category) qs.set('category', String(params.category));
+    if (params.difficulty) qs.set('difficulty', String(params.difficulty));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/activities/templates${suffix}`);
+  },
   validateActivity: (definition = {}) =>
     request('/api/activities/validate', {
       method: 'POST',

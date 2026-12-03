@@ -8,6 +8,7 @@ import { notifySettingsSaved } from '../utils/toastNotice.js';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandIsometricPreview from './LandIsometricPreview.jsx';
+import DaoStatsPanel from './DaoStatsPanel.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const QUEUE_FILTER_OPTIONS = [
@@ -53,13 +54,17 @@ export default function GovernancePanel({
   userLocation = null,
   isMobile = false,
   onOpenLandManage = null,
+  onOpenActivities = null,
   onFocusParcel = null,
   onGovernanceChanged = null,
   onOpenLogin = null,
   onClose
 }) {
   const [activeTab, setActiveTab] = useState(
-    initialTab === 'create' || initialTab === 'manage' || initialTab === 'lands'
+    initialTab === 'create' ||
+      initialTab === 'manage' ||
+      initialTab === 'lands' ||
+      initialTab === 'stats'
       ? initialTab
       : 'lands'
   );
@@ -398,22 +403,38 @@ export default function GovernancePanel({
               in-app Notifications, and paired AI agents.
             </InfoTip>
           </div>
-          <button
-            type="button"
-            className="btn btn-sm gov-close-btn"
-            data-testid="governance-close-btn"
-            onClick={() => {
-              triggerHaptic('tap');
-              onClose?.();
-            }}
-            aria-label="Close Governance"
-          >
-            ✕
-          </button>
+          <div className="prim-header-actions">
+            {onOpenActivities && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                data-testid="gov-open-activities-btn"
+                onClick={() => {
+                  triggerHaptic('tap');
+                  onOpenActivities(selectedLand?.parcelId || selectedParcelId || '');
+                }}
+              >
+                <XeroIcon emoji="🎮" size={14} />
+                <span>Activities</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm gov-close-btn"
+              data-testid="governance-close-btn"
+              onClick={() => {
+                triggerHaptic('tap');
+                onClose?.();
+              }}
+              aria-label="Close Governance"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
-        {/* Primary 3-Tab Switcher (thumb-friendly >= 44px) */}
-        <div className="gov-tabs" role="tablist" aria-label="Governance sections">
+        {/* Primary 4-Tab Switcher (thumb-friendly >= 44px) */}
+        <div className="gov-tabs has-4-tabs" role="tablist" aria-label="Governance sections">
           <button
             type="button"
             role="tab"
@@ -461,6 +482,20 @@ export default function GovernancePanel({
           >
             <XeroIcon emoji="➕" size={14} />
             <span>{isMobile ? 'Create' : 'Create Proposal'}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'stats'}
+            data-testid="gov-tab-stats"
+            className={`gov-tab-btn ${activeTab === 'stats' ? 'is-active' : ''}`}
+            onClick={() => {
+              triggerHaptic('tap');
+              setActiveTab('stats');
+            }}
+          >
+            <XeroIcon emoji="📊" size={14} />
+            <span>{isMobile ? 'Stats' : 'Stats & Treasury'}</span>
           </button>
         </div>
 
@@ -1059,6 +1094,39 @@ export default function GovernancePanel({
                     {busyId === 'create' ? 'Submitting Proposal…' : 'Submit Proposal'}
                   </button>
                 </form>
+              )}
+
+              {/* TAB 4: DESKTOP DAO STATS, PARTICIPATION & ROBINHOOD CHAIN TREASURY */}
+              {activeTab === 'stats' && (
+                <div className="gov-section" data-testid="gov-stats-tab-panel">
+                  {governedLands.length > 0 && (
+                    <div className="gov-land-picker-row">
+                      <label htmlFor="gov-stats-land-select">Land</label>
+                      <select
+                        id="gov-stats-land-select"
+                        className="input"
+                        value={selectedLand?.parcelId || selectedParcelId}
+                        onChange={(e) => setSelectedParcelId(e.target.value)}
+                      >
+                        {governedLands.map((l) => (
+                          <option key={l.parcelId} value={l.parcelId}>
+                            {l.displayName || l.parcelId} (
+                            {l.governanceMode === 'dao' ? `${l.preset} DAO` : 'Owner'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <DaoStatsPanel
+                    parcelId={selectedLand?.parcelId || selectedParcelId}
+                    daoDetail={daoDetail}
+                    user={user}
+                    onChanged={() => {
+                      loadGovernanceData();
+                      onGovernanceChanged?.();
+                    }}
+                  />
+                </div>
               )}
             </>
           )}

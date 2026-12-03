@@ -406,8 +406,67 @@ export async function getLandDao(
     eligibleChatMemberCount = preview.length;
   }
 
+  // PR4 Desktop DAO Stats: per-member voting participation & primitive totals
+  const pid = roleCtx.parcel.parcelId;
+  const allVotes = await db
+    .all(
+      'SELECT voter_sub, decision, presence_verified, pol_verified, created_at FROM land_dao_votes WHERE parcel_id = ?',
+      [pid]
+    )
+    .catch(() => []);
+  const votesBySub = new Map();
+  for (const v of allVotes || []) {
+    const sub = String(v.voter_sub || '');
+    if (!votesBySub.has(sub)) {
+      votesBySub.set(sub, { votesCast: 0, accepts: 0, rejects: 0, presenceVerifiedVotes: 0, lastVotedAt: '' });
+    }
+    const stat = votesBySub.get(sub);
+    stat.votesCast += 1;
+    if (v.decision === 'accept') stat.accepts += 1;
+    else if (v.decision === 'reject') stat.rejects += 1;
+    if (Number(v.presence_verified || 0) === 1) stat.presenceVerifiedVotes += 1;
+    if (!stat.lastVotedAt || String(v.created_at || '') > stat.lastVotedAt) {
+      stat.lastVotedAt = String(v.created_at || '');
+    }
+  }
+
+  const totalProposalsCount = proposalsOut.proposals.length;
+  const memberStats = (roleCtx.dao?.members || []).map((m) => {
+    const s = votesBySub.get(m.userSub) || {
+      votesCast: 0,
+      accepts: 0,
+      rejects: 0,
+      presenceVerifiedVotes: 0,
+      lastVotedAt: ''
+    };
+    const participationPct =
+      totalProposalsCount > 0 ? Math.min(100, Math.round((s.votesCast / totalProposalsCount) * 100)) : 0;
+    return {
+      ...m,
+      ...s,
+      participationPct,
+      isOriginalLandholder: m.userSub === roleCtx.dao?.originalLandholderSub
+    };
+  });
+
+  const [trgCnt, lnkCnt, actCnt, keyCnt] = await Promise.all([
+    db.get('SELECT COUNT(*) AS cnt FROM land_triggers WHERE parcel_id = ? AND enabled = 1', [pid]).catch(() => ({ cnt: 0 })),
+    db.get('SELECT COUNT(*) AS cnt FROM entity_links WHERE parcel_id = ? AND enabled = 1', [pid]).catch(() => ({ cnt: 0 })),
+    db.get("SELECT COUNT(*) AS cnt FROM land_activities WHERE parcel_id = ? AND status = 'active'", [pid]).catch(() => ({ cnt: 0 })),
+    db.get('SELECT COUNT(*) AS cnt FROM physical_key_objects WHERE parcel_id = ? AND enabled = 1', [pid]).catch(() => ({ cnt: 0 }))
+  ]);
+
+  let pendingProposals = 0;
+  let acceptedProposals = 0;
+  let rejectedProposals = 0;
+  for (const p of proposalsOut.proposals || []) {
+    if (p.status === 'pending') pendingProposals += 1;
+    else if (p.status === 'accepted') acceptedProposals += 1;
+    else if (p.status === 'rejected') rejectedProposals += 1;
+  }
+
   return {
-    parcelId: roleCtx.parcel.parcelId,
+    parcelId: pid,
     active: roleCtx.isDaoActive,
     callerRole: roleCtx.role,
     canActivateDao: roleCtx.isLandholderPreDao && !roleCtx.isDaoActive,
@@ -417,7 +476,19 @@ export async function getLandDao(
     landSettings: roleCtx.landSettings,
     treasury,
     proposalsSummary: proposalsOut.queuesSummary,
-    recentProposals: proposalsOut.proposals.slice(0, 20)
+    recentProposals: proposalsOut.proposals.slice(0, 20),
+    memberStats,
+    overviewStats: {
+      totalProposals: totalProposalsCount,
+      pendingProposals,
+      acceptedProposals,
+      rejectedProposals,
+      totalVotesCast: (allVotes || []).length,
+      activeTriggersCount: Number(trgCnt?.cnt || 0),
+      activeLinksCount: Number(lnkCnt?.cnt || 0),
+      activeActivitiesCount: Number(actCnt?.cnt || 0),
+      physicalKeysCount: Number(keyCnt?.cnt || 0)
+    }
   };
 }
 
