@@ -807,8 +807,17 @@ export default function PlotVisitView({
       onRequestLogin();
       return;
     }
-    if (actionType === 'enable_camera' && typeof onViewInAR === 'function' && activeParcel) {
-      onViewInAR(activeParcel, activeSculptures);
+    if (actionType === 'enable_camera' || actionType === 'open_calibration') {
+      dispatchErrorResolveAction({
+        actionType,
+        parcelId: activeParcel?.parcelId || '',
+        land: plotChatLand || activeParcel,
+        chatTarget: plotChatTarget || null,
+        returnToChat: true,
+        source: 'chat',
+        href: res?.href || directionsUrl,
+        code: plotChatAvailability.code || ''
+      });
       return;
     }
     if (actionType === 'add_art' && typeof onMakeArt === 'function' && activeParcel) {
@@ -822,7 +831,10 @@ export default function PlotVisitView({
     dispatchErrorResolveAction({
       actionType: actionType || 'enable_camera',
       parcelId: activeParcel?.parcelId || '',
-      land: activeParcel,
+      land: plotChatLand || activeParcel,
+      chatTarget: plotChatTarget || null,
+      returnToChat: true,
+      source: 'chat',
       href: res?.href || directionsUrl,
       code: plotChatAvailability.code || ''
     });

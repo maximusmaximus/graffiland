@@ -186,6 +186,9 @@ export default function ARLandInspectorPanel({
       actionType: res?.actionType || 'enable_camera',
       parcelId: land?.parcelId || '',
       land,
+      chatTarget: canonicalChatTarget || null,
+      returnToChat: true,
+      source: 'chat',
       href: res?.href || land?.googleMapsUrl || '',
       code: chatAvailability.code || ''
     });

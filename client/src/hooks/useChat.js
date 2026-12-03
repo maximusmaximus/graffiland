@@ -11,6 +11,7 @@ import {
   unwrapOrbPackCacheEntry
 } from '../utils/orbMatcher.js';
 import { buildGoogleMapsLandUrl } from '../utils/landMapHelpers.js';
+import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
   decryptPinnedIpfsBatch,
@@ -41,6 +42,7 @@ export function useChat({
   orbTrackerRef,
   latestOrbProofRef,
   handleEnrollPasskey,
+  onQueueChatAfterCalibration = null,
   setArSelectHint,
   showTemporaryHint
 }) {
@@ -348,6 +350,17 @@ export function useChat({
       const isCameraLive = Boolean(cameraReadyRef.current || isWebXrLive || hasLiveVideoTrack);
 
       if (!isCameraLive) {
+        const pendingAction = {
+          actionType: 'enable_camera',
+          parcelId: sc?.parcelId || '',
+          chatTarget: sc,
+          rayHitDistanceM,
+          pinPreviewData,
+          returnToChat: true,
+          source: 'chat',
+          code: 'no_camera'
+        };
+        onQueueChatAfterCalibration?.(pendingAction);
         ensureCameraLive?.({ reason: 'open_land_chat', allowRestart: true });
         return notifyBlocked(
           'Turn on your live mobile AR camera to confirm you are on site and unlock Chat.',
@@ -357,6 +370,8 @@ export function useChat({
             actionType: 'enable_camera',
             actionLabel: '📷 Enable AR Camera',
             onAction: () => {
+              onQueueChatAfterCalibration?.(pendingAction);
+              dispatchErrorResolveAction(pendingAction);
               ensureCameraLive?.({ reason: 'open_land_chat_retry', allowRestart: true });
             }
           }
@@ -464,7 +479,17 @@ export function useChat({
       });
       return true;
     },
-    [cameraReadyRef, ensureCameraLive, locationRef, polRef, setArSelectHint, showTemporaryHint, videoRef, webxrActiveRef]
+    [
+      cameraReadyRef,
+      ensureCameraLive,
+      locationRef,
+      onQueueChatAfterCalibration,
+      polRef,
+      setArSelectHint,
+      showTemporaryHint,
+      videoRef,
+      webxrActiveRef
+    ]
   );
 
   return {

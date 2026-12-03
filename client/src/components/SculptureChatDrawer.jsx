@@ -1085,6 +1085,9 @@ export default function SculptureChatDrawer({
             dispatchErrorResolveAction({
               actionType: resolved.actionType,
               parcelId: sculpture?.parcelId || '',
+              chatTarget: sculpture,
+              returnToChat: true,
+              source: 'chat',
               href: resolved.actionHref || '',
               message: errorMsg
             });
@@ -1559,26 +1562,55 @@ export default function SculptureChatDrawer({
               </strong>
             </div>
 
-            {pinUnlockError && (
-              <div className="chat-board-clue-card">
-                <div style={{ fontSize: 12, color: 'var(--accent-gold)' }}>
-                  <XeroIcon emoji="🔒" size={12} /> {pinUnlockError}
+            {pinUnlockError && (() => {
+              const pinResolved = resolveErrorNextAction(pinUnlockError, {
+                tone: 'warning',
+                parcelId: sculpture?.parcelId || ''
+              });
+              const canCalibrateForPin =
+                pinResolved.actionType === 'open_calibration' ||
+                pinResolved.actionType === 'enable_camera';
+              return (
+                <div className="chat-board-clue-card">
+                  <div style={{ fontSize: 12, color: 'var(--accent-gold)' }}>
+                    <XeroIcon emoji="🔒" size={12} /> {pinUnlockError}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                    {pinUnlockStatus === 'locked' && (
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        onClick={() => {
+                          pinAttemptedRef.current = false;
+                          syncBoard({ force: true });
+                        }}
+                      >
+                        Retry Parcel Unlock
+                      </button>
+                    )}
+                    {canCalibrateForPin && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        data-testid="chat-pin-error-calibrate-btn"
+                        onClick={() => {
+                          dispatchErrorResolveAction({
+                            actionType: pinResolved.actionType,
+                            parcelId: sculpture?.parcelId || '',
+                            chatTarget: sculpture,
+                            returnToChat: true,
+                            source: 'chat',
+                            message: pinUnlockError
+                          });
+                        }}
+                      >
+                        {pinResolved.actionLabel}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {pinUnlockStatus === 'locked' && (
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    style={{ alignSelf: 'flex-start', marginTop: 6 }}
-                    onClick={() => {
-                      pinAttemptedRef.current = false;
-                      syncBoard({ force: true });
-                    }}
-                  >
-                    Retry Parcel Unlock
-                  </button>
-                )}
-              </div>
-            )}
+              );
+            })()}
 
             <div className="chat-board-pins-list">
               {pinnedItems.length > 0 ? (
