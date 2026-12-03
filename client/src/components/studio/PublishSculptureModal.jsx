@@ -698,26 +698,28 @@ export default function PublishSculptureModal({
               </InfoTip>
             )}
           </h3>
-          {mintReceipt?.sculpture?.id && (
-            <button
-              type="button"
-              className={`btn ${shareLinkCopied ? 'is-copy-confirmed' : ''}`}
-              data-testid="publish-header-copy-link-btn"
-              aria-label="Copy shareable link to published sculpture"
-              title="Copy shareable link to published sculpture"
-              onClick={async () => {
-                const ok = await copyToClipboard(buildSculptureShareUrl(mintReceipt.sculpture.id));
-                if (ok) {
-                  setShareLinkCopied(true);
-                  setTimeout(() => setShareLinkCopied(false), 1800);
-                }
-                onShowHint?.(ok ? 'Copied shareable deep link!' : 'Copy unavailable');
-              }}
-            >
-              {shareLinkCopied ? '✓' : <CopyLinkIcon size={16} />}
-            </button>
-          )}
           </div>
+          {mintReceipt?.sculpture?.id && (
+            <div className="modal-header-actions publish-modal-right-actions">
+              <button
+                type="button"
+                className={`btn ${shareLinkCopied ? 'is-copy-confirmed' : ''}`}
+                data-testid="publish-header-copy-link-btn"
+                aria-label="Copy shareable link to published sculpture"
+                title="Copy shareable link to published sculpture"
+                onClick={async () => {
+                  const ok = await copyToClipboard(buildSculptureShareUrl(mintReceipt.sculpture.id));
+                  if (ok) {
+                    setShareLinkCopied(true);
+                    setTimeout(() => setShareLinkCopied(false), 1800);
+                  }
+                  onShowHint?.(ok ? 'Copied shareable deep link!' : 'Copy unavailable');
+                }}
+              >
+                {shareLinkCopied ? '✓' : <CopyLinkIcon size={16} />}
+              </button>
+            </div>
+          )}
         </div>
 
         {mintReceipt ? (
