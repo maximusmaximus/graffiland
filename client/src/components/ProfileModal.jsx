@@ -44,6 +44,8 @@ import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
 import { GlobalNotificationBell, useNotificationCenter } from './NotificationCenter.jsx';
+import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
+import SnapshotScrubBar from './SnapshotScrubBar.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -70,10 +72,14 @@ export default function ProfileModal({
   webxrActive = false,
   onEnableWebxr = null,
   onDisableWebxr = null,
+  initialSnapshotId = '',
+  viewerSnapshotEligible = null,
   onClose,
   fetchProfileFn = null,
   checkUsernameFn = null,
-  saveProfileFn = null
+  saveProfileFn = null,
+  reorderSnapshotsFn = null,
+  deleteSnapshotFn = null
 }) {
   const targetHandle = handle || user?.username || user?.id || '';
   const isOwnTarget = Boolean(
@@ -158,8 +164,69 @@ export default function ProfileModal({
   const sculptures = useMemo(() => data?.sculptures || [], [data?.sculptures]);
   const listings = useMemo(() => data?.listings || [], [data?.listings]);
   const actions = useMemo(() => data?.actions || [], [data?.actions]);
+  const snapshots = useMemo(() => (Array.isArray(data?.snapshots) ? data.snapshots : []), [data?.snapshots]);
+  const snapshotStatus = data?.snapshotStatus || null;
+  const [activeSnapshotId, setActiveSnapshotId] = useState(initialSnapshotId || '');
+
+  useEffect(() => {
+    if (initialSnapshotId) setActiveSnapshotId(initialSnapshotId);
+  }, [initialSnapshotId]);
+
+  const activeSnapshot = useMemo(
+    () => (activeSnapshotId ? snapshots.find((s) => s?.id === activeSnapshotId) || null : null),
+    [activeSnapshotId, snapshots]
+  );
 
   const isOwner = Boolean(user?.id && profile?.id && String(user.id) === String(profile.id));
+  const showSnapshotScrubBar = isOwner
+    ? Boolean(snapshotStatus?.eligible)
+    : Boolean(snapshots.length > 0 && viewerSnapshotEligible !== false);
+
+  const handleReorderSnapshots = useCallback(
+    async (orderedIds, optimisticList) => {
+      if (!isOwner || !Array.isArray(orderedIds) || orderedIds.length === 0) return;
+      if (Array.isArray(optimisticList)) {
+        setData((prev) => (prev ? { ...prev, snapshots: optimisticList } : prev));
+      }
+      try {
+        const saver = reorderSnapshotsFn || ((ids) => api.reorderSnapshots(ids));
+        const res = await saver(orderedIds);
+        if (Array.isArray(res?.snapshots)) {
+          setData((prev) => (prev ? { ...prev, snapshots: res.snapshots } : prev));
+        }
+      } catch (err) {
+        notifySettingsSaved(err?.message || 'Could not save snapshot order.', { tone: 'error' });
+      }
+    },
+    [isOwner, reorderSnapshotsFn]
+  );
+
+  const handleDeleteSnapshot = useCallback(
+    async (snap) => {
+      if (!isOwner || !snap?.id) return;
+      try {
+        const remover = deleteSnapshotFn || ((id) => api.deleteSnapshot(id));
+        const res = await remover(snap.id);
+        setData((prev) => {
+          if (!prev) return prev;
+          const nextSnaps = Array.isArray(res?.snapshots)
+            ? res.snapshots
+            : (prev.snapshots || []).filter((item) => item?.id !== snap.id);
+          return {
+            ...prev,
+            snapshots: nextSnaps,
+            snapshotStatus: res?.snapshotStatus || prev.snapshotStatus,
+            stats: prev.stats ? { ...prev.stats, snapshotCount: nextSnaps.length } : prev.stats
+          };
+        });
+        setActiveSnapshotId((curId) => (curId === snap.id ? '' : curId));
+        notifySettingsSaved('Removed camera snapshot from profile.');
+      } catch (err) {
+        notifySettingsSaved(err?.message || 'Could not delete snapshot.', { tone: 'error' });
+      }
+    },
+    [isOwner, deleteSnapshotFn]
+  );
   const notifCtx = useNotificationCenter();
   const [fallbackMintStatus, setFallbackMintStatus] = useState(null);
   const { unitSystem } = useMeasurementUnits();
@@ -1710,6 +1777,18 @@ export default function ProfileModal({
               </div>
             )}
 
+            {/* Camera Snapshots Scrub Bar (hidden completely until user has visited lands & made art on land) */}
+            {showSnapshotScrubBar && (
+              <SnapshotScrubBar
+                snapshots={snapshots}
+                snapshotStatus={snapshotStatus}
+                isOwner={isOwner}
+                onSelectSnapshot={(snap) => snap?.id && setActiveSnapshotId(snap.id)}
+                onReorderSnapshots={handleReorderSnapshots}
+                onDeleteSnapshot={handleDeleteSnapshot}
+              />
+            )}
+
             {/* Public & Owner Content Tabs */}
             <div className="profile-tabs" role="tablist" aria-label="Profile content">
               <button
@@ -2180,6 +2259,18 @@ export default function ProfileModal({
           </div>
         )}
       </div>
+
+      <SnapshotLightboxModal
+        open={Boolean(activeSnapshot)}
+        snapshot={activeSnapshot}
+        snapshots={snapshots}
+        snapshotStatus={snapshotStatus}
+        canDelete={isOwner}
+        onSelectSnapshot={(snap) => snap?.id && setActiveSnapshotId(snap.id)}
+        onDeleteSnapshot={handleDeleteSnapshot}
+        onShowHint={onShowHint}
+        onClose={() => setActiveSnapshotId('')}
+      />
     </div>
   );
 }
