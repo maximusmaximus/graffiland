@@ -617,5 +617,191 @@ export const api = {
   deleteSnapshot: (id) =>
     request(`/api/snapshots/${encodeURIComponent(id)}`, {
       method: 'DELETE'
+    }),
+  // --- SPRAY.LAND Framework PR1/PR2 APIs: Triggers, Links, Proposal Queues & Land DAO Governance ---
+  listTriggers: (parcelId, params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.sculptureId) qs.set('sculptureId', String(params.sculptureId));
+    if (params.includeHidden) qs.set('includeHidden', '1');
+    if (params.unlockSecret) qs.set('unlockSecret', String(params.unlockSecret));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/lands/${encodeURIComponent(parcelId)}/triggers${suffix}`);
+  },
+  createTrigger: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/triggers`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  fireTrigger: (triggerId, payload = {}) =>
+    request(`/api/triggers/${encodeURIComponent(triggerId)}/fire`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  listTriggerAudit: (parcelId, params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.triggerId) qs.set('triggerId', String(params.triggerId));
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/lands/${encodeURIComponent(parcelId)}/triggers/audit${suffix}`);
+  },
+  listLinks: (parcelId, params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.sculptureId) qs.set('sculptureId', String(params.sculptureId));
+    if (params.includeHidden) qs.set('includeHidden', '1');
+    if (Array.isArray(params.unlockedTriggerIds) && params.unlockedTriggerIds.length > 0) {
+      qs.set('unlockedTriggerIds', params.unlockedTriggerIds.join(','));
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/lands/${encodeURIComponent(parcelId)}/links${suffix}`);
+  },
+  createLink: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/links`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  deleteLink: (linkId, payload = {}) =>
+    request(`/api/links/${encodeURIComponent(linkId)}`, {
+      method: 'DELETE',
+      body: JSON.stringify(payload)
+    }),
+  listProposals: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.parcelId) qs.set('parcelId', String(params.parcelId));
+    if (params.queueType) qs.set('queueType', String(params.queueType));
+    if (params.status) qs.set('status', String(params.status));
+    if (params.mine) qs.set('mine', '1');
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/proposals${suffix}`);
+  },
+  listLandProposals: (parcelId, params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.queueType) qs.set('queueType', String(params.queueType));
+    if (params.status) qs.set('status', String(params.status));
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/lands/${encodeURIComponent(parcelId)}/proposals${suffix}`);
+  },
+  getProposalStatus: (proposalId) =>
+    request(`/api/proposals/${encodeURIComponent(proposalId)}`),
+  createProposal: (payload = {}) =>
+    request('/api/proposals', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  respondToProposal: (proposalId, payload = {}) =>
+    request(`/api/proposals/${encodeURIComponent(proposalId)}/respond`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  listGovernedLands: () => request('/api/governance/lands'),
+  getLandDao: (parcelId) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/dao`),
+  activateLandDao: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/dao/activate`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  createDaoProposal: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/dao/proposals`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  voteDaoProposal: (parcelId, proposalId, payload = {}) =>
+    request(
+      `/api/lands/${encodeURIComponent(parcelId)}/dao/proposals/${encodeURIComponent(proposalId)}/vote`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
+  recordTreasuryDeposit: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/dao/treasury/deposits`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  getTreasurySpendBundle: (parcelId, proposalId) =>
+    request(
+      `/api/lands/${encodeURIComponent(parcelId)}/dao/treasury/proposals/${encodeURIComponent(proposalId)}/bundle`
+    ),
+  // --- SPRAY.LAND Framework PR3 APIs: Transport, Physical Object Consensus Keys & Declarative Activities ---
+  resolveViewportTransport: (payload = {}) =>
+    request('/api/transport/viewport', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  proposeEntityTransport: (payload = {}) =>
+    request('/api/transport/propose', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  executeTransport: (transportId, payload = {}) =>
+    request(`/api/transport/${encodeURIComponent(transportId)}/execute`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  listTransports: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.parcelId) qs.set('parcelId', String(params.parcelId));
+    if (params.sculptureId) qs.set('sculptureId', String(params.sculptureId));
+    if (params.status) qs.set('status', String(params.status));
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/transport${suffix}`);
+  },
+  listPhysicalConsensusKeys: (parcelId, { includeDisabled = false } = {}) =>
+    request(
+      `/api/lands/${encodeURIComponent(parcelId)}/consensus-keys${includeDisabled ? '?includeDisabled=1' : ''}`
+    ),
+  registerPhysicalConsensusKey: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/consensus-keys`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  submitConsensusAttestation: (keyObjectId, payload = {}) =>
+    request(`/api/consensus-keys/${encodeURIComponent(keyObjectId)}/attest`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  getConsensusStatus: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.keyObjectId) qs.set('keyObjectId', String(params.keyObjectId));
+    if (params.sessionId) qs.set('sessionId', String(params.sessionId));
+    if (params.parcelId) qs.set('parcelId', String(params.parcelId));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/consensus-keys/status${suffix}`);
+  },
+  listActivityTemplates: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.category) qs.set('category', String(params.category));
+    if (params.difficulty) qs.set('difficulty', String(params.difficulty));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/activities/templates${suffix}`);
+  },
+  validateActivity: (definition = {}) =>
+    request('/api/activities/validate', {
+      method: 'POST',
+      body: JSON.stringify({ definition })
+    }),
+  listActivities: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.parcelId) qs.set('parcelId', String(params.parcelId));
+    if (params.category) qs.set('category', String(params.category));
+    if (params.status) qs.set('status', String(params.status));
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/activities${suffix}`);
+  },
+  getActivity: (activityId) =>
+    request(`/api/activities/${encodeURIComponent(activityId)}`),
+  createActivity: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/activities`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  recordActivityPlay: (activityId, payload = {}) =>
+    request(`/api/activities/${encodeURIComponent(activityId)}/play`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
     })
 };

@@ -283,6 +283,62 @@ export const ABUSE_BUDGETS = Object.freeze({
     requirePowAtLevel2: false,
     level3MinSpacingSec: 10,
     duplicateWindowSec: 0
+  },
+  transport_propose: {
+    label: 'Transport proposal',
+    burstMax: 40,
+    burstWindowSec: 600,
+    newAccountBurstMax: 20,
+    sustainedMax: 200,
+    sustainedWindowSec: 86400,
+    newAccountSustainedMax: 60,
+    minSpacingSec: 1,
+    dualKeyIp: true,
+    requirePowAtLevel2: true,
+    level3MinSpacingSec: 30,
+    duplicateWindowSec: 20
+  },
+  transport_execute: {
+    label: 'Transport execution',
+    burstMax: 60,
+    burstWindowSec: 600,
+    newAccountBurstMax: 30,
+    sustainedMax: 300,
+    sustainedWindowSec: 86400,
+    newAccountSustainedMax: 100,
+    minSpacingSec: 0,
+    dualKeyIp: false,
+    requirePowAtLevel2: true,
+    level3MinSpacingSec: 20,
+    duplicateWindowSec: 0
+  },
+  consensus_attest: {
+    label: 'Physical Key camera attestation',
+    burstMax: 30,
+    burstWindowSec: 300,
+    newAccountBurstMax: 15,
+    sustainedMax: 180,
+    sustainedWindowSec: 86400,
+    newAccountSustainedMax: 60,
+    minSpacingSec: 2,
+    dualKeyIp: true,
+    requirePowAtLevel2: true,
+    level3MinSpacingSec: 60,
+    duplicateWindowSec: 0
+  },
+  activity_create: {
+    label: 'Activity creation / proposal',
+    burstMax: 30,
+    burstWindowSec: 600,
+    newAccountBurstMax: 15,
+    sustainedMax: 150,
+    sustainedWindowSec: 86400,
+    newAccountSustainedMax: 40,
+    minSpacingSec: 1,
+    dualKeyIp: true,
+    requirePowAtLevel2: true,
+    level3MinSpacingSec: 30,
+    duplicateWindowSec: 20
   }
 });
 

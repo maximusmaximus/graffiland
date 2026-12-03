@@ -349,8 +349,8 @@ export function verifyLandPresence({
     if ((targetLat === null || targetLng === null) && parcel.geohash) {
       try {
         const bounds = decodeGeohashBounds(parcel.geohash);
-        targetLat = bounds.lat;
-        targetLng = bounds.lng;
+        targetLat = Array.isArray(bounds?.center) ? bounds.center[0] : null;
+        targetLng = Array.isArray(bounds?.center) ? bounds.center[1] : null;
       } catch {
         // fallback below
       }

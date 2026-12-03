@@ -217,3 +217,66 @@ export interface LandDaoConfigRecord {
     joinedAt: string;
   }>;
 }
+
+export type TransportKind = 'viewport' | 'entity';
+export type FeaturePersistencePolicy = 'keep_all' | 'keep_links_only' | 'strip_all';
+export type PhysicalKeyOutcomeType =
+  | 'transport_user'
+  | 'transport_digital_twin'
+  | 'transport_both'
+  | 'faucet_reward'
+  | 'trigger';
+
+export interface TransportRequestRecord {
+  id: string;
+  transportKind: TransportKind;
+  sourceParcelId: string;
+  targetParcelId: string;
+  sculptureId: string;
+  linkId: string;
+  featurePersistencePolicy: FeaturePersistencePolicy;
+  resolvedPersistencePolicy: FeaturePersistencePolicy | '';
+  sourceConsentStatus: string;
+  targetConsentStatus: string;
+  replayNonce: string;
+  nonceConsumed: boolean;
+  status: 'pending' | 'ready' | 'executed' | 'rejected' | 'expired';
+  createdAt: string;
+  updatedAt: string;
+  executedAt: string;
+  expiresAt: string;
+}
+
+export interface PhysicalKeyObjectRecord {
+  id: string;
+  parcelId: string;
+  name: string;
+  description: string;
+  objectCategory: string;
+  requiredCameras: number;
+  sessionWindowSec: number;
+  maxDistanceM: number;
+  outcomeType: PhysicalKeyOutcomeType;
+  outcomePayload: Record<string, any>;
+  enabled: boolean;
+  consensusCount: number;
+  lastConsensusAt: string;
+}
+
+export interface ActivityDefinitionV1 {
+  schemaVersion: 'spray-activity-v1';
+  templateId?: string;
+  title: string;
+  description?: string;
+  category: string;
+  difficulty: 'simple' | 'medium' | 'advanced';
+  triggers: Array<Record<string, any>>;
+  links: Array<Record<string, any>>;
+  transports: Array<Record<string, any>>;
+  consensusKeys: Array<Record<string, any>>;
+  rewards: Array<Record<string, any>>;
+  steps: Array<{ order: number; title: string; instruction: string; primitiveRef?: string }>;
+  physicsMeta?: Record<string, any>;
+  handInteraction?: Record<string, any>;
+  interfaceHints?: Record<string, any>;
+}

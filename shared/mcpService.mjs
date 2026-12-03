@@ -123,6 +123,26 @@ import {
   recordTreasuryDeposit,
   voteDaoProposal
 } from './daoService.mjs';
+import {
+  executeTransportRequest,
+  listTransportRequests,
+  proposeEntityTransport,
+  resolveViewportTransport
+} from './transportService.mjs';
+import {
+  getConsensusStatus,
+  listPhysicalKeyObjects,
+  registerPhysicalKeyObject,
+  submitConsensusAttestation
+} from './consensusKeyService.mjs';
+import {
+  createActivityOrPropose,
+  getActivityById,
+  listActivities,
+  recordActivityProgress,
+  validateActivityDefinition
+} from './activityBuilderService.mjs';
+import { getActivityTemplate, listActivityTemplates } from './activityTemplates.mjs';
 
 export async function directOwnerCreateSculptureOnLand(
   db,
@@ -239,7 +259,22 @@ export {
   listTriggers,
   recordTreasuryDeposit,
   respondToProposal,
-  voteDaoProposal
+  voteDaoProposal,
+  resolveViewportTransport,
+  proposeEntityTransport,
+  executeTransportRequest,
+  listTransportRequests,
+  registerPhysicalKeyObject,
+  listPhysicalKeyObjects,
+  submitConsensusAttestation,
+  getConsensusStatus,
+  validateActivityDefinition,
+  createActivityOrPropose,
+  listActivities,
+  getActivityById,
+  recordActivityProgress,
+  listActivityTemplates,
+  getActivityTemplate
 };
 
 export async function handleMcpJsonRpc(
@@ -341,7 +376,11 @@ export async function handleMcpJsonRpc(
       respond_to_proposal: 'proposal_respond',
       activate_land_dao: 'dao_activate',
       create_dao_proposal: 'proposal_create',
-      vote_dao_proposal: 'dao_vote'
+      vote_dao_proposal: 'dao_vote',
+      propose_transport: 'transport_propose',
+      execute_transport: 'transport_execute',
+      register_consensus_key: 'proposal_create',
+      create_activity: 'activity_create'
     };
     let domainScope = MCP_TOOL_ABUSE_SCOPE[toolName] || '';
     if (toolName === 'land_chat') {
@@ -1341,6 +1380,7 @@ export async function handleMcpJsonRpc(
         proposalId: args.proposalId,
         decision: args.decision,
         note: args.note || '',
+        featurePersistencePolicy: args.featurePersistencePolicy || '',
         user: ownerUser,
         signerAddress: signerAddr,
         signature: args.signature || '',
@@ -1390,6 +1430,91 @@ export async function handleMcpJsonRpc(
         lat: args.lat,
         lng: args.lng,
         notifyMobileFn
+      });
+    } else if (toolName === 'propose_transport') {
+      const kind = String(args.transportKind || (args.sculptureId ? 'entity' : 'viewport'))
+        .trim()
+        .toLowerCase();
+      if (kind === 'viewport') {
+        toolResult = await resolveViewportTransport(db, {
+          targetParcelId: args.targetParcelId || '',
+          linkId: args.linkId || '',
+          sourceParcelId: args.sourceParcelId || '',
+          user: ownerUser
+        });
+      } else {
+        toolResult = await proposeEntityTransport(db, {
+          sculptureId: args.sculptureId,
+          targetParcelId: args.targetParcelId,
+          linkId: args.linkId || '',
+          featurePersistencePolicy: args.featurePersistencePolicy || '',
+          targetAnchor: args.targetAnchor || {},
+          autoFit: args.autoFit !== false,
+          reason: args.reason || '',
+          user: ownerUser,
+          isAgentRequest: true,
+          pairing,
+          lat: args.lat,
+          lng: args.lng,
+          notifyMobileFn
+        });
+      }
+    } else if (toolName === 'execute_transport') {
+      toolResult = await executeTransportRequest(db, {
+        transportId: args.transportId,
+        replayNonce: args.replayNonce || '',
+        featurePersistencePolicy: args.featurePersistencePolicy || '',
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing
+      });
+    } else if (toolName === 'list_transports') {
+      toolResult = await listTransportRequests(db, {
+        parcelId: args.parcelId || '',
+        sculptureId: args.sculptureId || '',
+        status: args.status || '',
+        limit: args.limit || 50
+      });
+    } else if (toolName === 'register_consensus_key') {
+      toolResult = await registerPhysicalKeyObject(db, {
+        parcelId: args.parcelId,
+        input: args,
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        notifyMobileFn
+      });
+    } else if (toolName === 'get_consensus_status') {
+      toolResult = await getConsensusStatus(db, {
+        keyObjectId: args.keyObjectId || '',
+        sessionId: args.sessionId || '',
+        parcelId: args.parcelId || ''
+      });
+    } else if (toolName === 'validate_activity') {
+      toolResult = validateActivityDefinition(args.definition || args);
+    } else if (toolName === 'create_activity') {
+      toolResult = await createActivityOrPropose(db, {
+        parcelId: args.parcelId,
+        definition: args.definition || {},
+        materializePrimitives: args.materializePrimitives !== false,
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        lat: args.lat,
+        lng: args.lng,
+        notifyMobileFn
+      });
+    } else if (toolName === 'list_activities') {
+      toolResult = await listActivities(db, {
+        parcelId: args.parcelId || '',
+        category: args.category || '',
+        status: args.status || 'active',
+        limit: args.limit || 50
+      });
+    } else if (toolName === 'list_activity_templates') {
+      toolResult = listActivityTemplates({
+        category: args.category || '',
+        difficulty: args.difficulty || ''
       });
     } else {
       throw new McpServiceError(`Unknown MCP tool: ${toolName}`, 404);
