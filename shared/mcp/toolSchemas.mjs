@@ -818,6 +818,11 @@ export const MCP_TOOLS = [
         proposalId: { type: 'string' },
         decision: { type: 'string', enum: ['accept', 'reject'] },
         note: { type: 'string' },
+        featurePersistencePolicy: {
+          type: 'string',
+          enum: ['keep_all', 'keep_links_only', 'strip_all'],
+          description: 'Optional Transport inbound persistence override (defaults to keep_all).'
+        },
         signature: { type: 'string' },
         signerAddress: { type: 'string' },
         treasuryEip712Signature: { type: 'string' },
@@ -826,6 +831,143 @@ export const MCP_TOOLS = [
         polProof: { type: 'object' }
       },
       required: ['proposalId', 'decision']
+    }
+  },
+  {
+    name: 'propose_transport',
+    description:
+      'Propose cross-land Transport of a 3D Object (with size/cavity validation, multi-party consent, replay nonce, and default keep_all feature persistence) or resolve a Viewport teleport destination.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        transportKind: { type: 'string', enum: ['entity', 'viewport'] },
+        sculptureId: { type: 'string' },
+        targetParcelId: { type: 'string' },
+        sourceParcelId: { type: 'string' },
+        linkId: { type: 'string' },
+        featurePersistencePolicy: {
+          type: 'string',
+          enum: ['keep_all', 'keep_links_only', 'strip_all']
+        },
+        targetAnchor: { type: 'object' },
+        autoFit: { type: 'boolean' },
+        reason: { type: 'string' },
+        lat: { type: 'number' },
+        lng: { type: 'number' }
+      },
+      required: ['targetParcelId']
+    }
+  },
+  {
+    name: 'execute_transport',
+    description:
+      'Execute an approved (ready) cross-land Object Transport by consuming its single-use replayNonce.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        transportId: { type: 'string' },
+        replayNonce: { type: 'string' },
+        featurePersistencePolicy: {
+          type: 'string',
+          enum: ['keep_all', 'keep_links_only', 'strip_all']
+        }
+      },
+      required: ['transportId', 'replayNonce']
+    }
+  },
+  {
+    name: 'list_transports',
+    description: 'List Transport requests involving a Land or 3D Object.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        sculptureId: { type: 'string' },
+        status: { type: 'string', enum: ['pending', 'ready', 'executed', 'rejected', 'expired'] },
+        limit: { type: 'integer' }
+      }
+    }
+  },
+  {
+    name: 'register_consensus_key',
+    description:
+      'Propose registering a real-world Physical Object Consensus Key on a Land (2+ on-land human cameras within 120s trigger Transport, Faucet rewards, or Triggers).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        objectCategory: {
+          type: 'string',
+          enum: ['sculpture', 'art_piece', 'collectible', 'badge', 'plant', 'custom']
+        },
+        referenceDHash: { type: 'string' },
+        referenceOrbHash: { type: 'string' },
+        requiredCameras: { type: 'integer', minimum: 2, maximum: 10 },
+        sessionWindowSec: { type: 'integer', minimum: 30, maximum: 600 },
+        maxDistanceM: { type: 'number' },
+        outcomeType: {
+          type: 'string',
+          enum: ['transport_user', 'transport_digital_twin', 'transport_both', 'faucet_reward', 'trigger']
+        },
+        outcomePayload: { type: 'object' }
+      },
+      required: ['parcelId', 'name', 'outcomeType']
+    }
+  },
+  {
+    name: 'get_consensus_status',
+    description:
+      'Inspect PII-minimized multi-camera consensus status for a Physical Key Object, active consensus session, or Land.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        keyObjectId: { type: 'string' },
+        sessionId: { type: 'string' },
+        parcelId: { type: 'string' }
+      }
+    }
+  },
+  {
+    name: 'validate_activity',
+    description:
+      'Validate a declarative spray-activity-v1 JSON definition (Triggers, Links, Transports, Consensus Keys, Rewards, physicsMeta/handInteraction hooks) without writing.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definition: { type: 'object' }
+      },
+      required: ['definition']
+    }
+  },
+  {
+    name: 'create_activity',
+    description:
+      'Propose (for agents/DAO/non-owners) or publish a declarative Activity / Game composition on a Land.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        definition: { type: 'object' },
+        materializePrimitives: { type: 'boolean' },
+        lat: { type: 'number' },
+        lng: { type: 'number' }
+      },
+      required: ['parcelId', 'definition']
+    }
+  },
+  {
+    name: 'list_activities',
+    description: 'List published Activities by Land, category, or status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        category: { type: 'string' },
+        status: { type: 'string' },
+        limit: { type: 'integer' }
+      }
     }
   }
 ];

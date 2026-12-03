@@ -4,6 +4,9 @@ import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import InfoTip from './InfoTip.jsx';
 import XeroIcon from './XeroIcon.jsx';
+import MediaLinkPreviewModal from './MediaLinkPreviewModal.jsx';
+import TransportModal from './TransportModal.jsx';
+import ConsensusKeyModal from './ConsensusKeyModal.jsx';
 
 const TRIGGER_LABELS = {
   press_tap: '👆 Press / Tap',
@@ -62,7 +65,9 @@ async function downscaleMediaPreviewFile(file) {
  */
 export default function PrimitivesPanel({
   parcelId = '',
+  parcelName = '',
   sculptureId = '',
+  sculpture = null,
   user = null,
   userLocation = null,
   compact = false,
@@ -83,6 +88,9 @@ export default function PrimitivesPanel({
   const [unlockInput, setUnlockInput] = useState('');
   const [showAddTrigger, setShowAddTrigger] = useState(false);
   const [showAddLink, setShowAddLink] = useState(false);
+  const [previewMediaLink, setPreviewMediaLink] = useState(null);
+  const [transportOpen, setTransportOpen] = useState(false);
+  const [consensusOpen, setConsensusOpen] = useState(false);
 
   // Add Trigger form
   const [trgType, setTrgType] = useState('press_tap');
@@ -332,34 +340,74 @@ export default function PrimitivesPanel({
             changes into typed approval queues.
           </InfoTip>
         </div>
-        {user && (
-          <div className="prim-header-actions">
+        <div className="prim-header-actions">
+          {sculptureId ? (
             <button
               type="button"
               className="btn btn-xs btn-outline"
-              data-testid="prim-toggle-add-trigger-btn"
+              data-testid="prim-open-transport-btn"
               onClick={() => {
                 triggerHaptic('tap');
-                setShowAddTrigger((v) => !v);
-                setShowAddLink(false);
+                setTransportOpen(true);
               }}
             >
-              {showAddTrigger ? 'Close' : '+ Trigger'}
+              🌀 Transport
             </button>
-            <button
-              type="button"
-              className="btn btn-xs btn-outline"
-              data-testid="prim-toggle-add-link-btn"
-              onClick={() => {
-                triggerHaptic('tap');
-                setShowAddLink((v) => !v);
-                setShowAddTrigger(false);
-              }}
-            >
-              {showAddLink ? 'Close' : '+ Link'}
-            </button>
-          </div>
-        )}
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                data-testid="prim-open-consensus-btn"
+                onClick={() => {
+                  triggerHaptic('tap');
+                  setConsensusOpen(true);
+                }}
+              >
+                🔑 Keys
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                data-testid="prim-open-transport-btn"
+                onClick={() => {
+                  triggerHaptic('tap');
+                  setTransportOpen(true);
+                }}
+              >
+                🌀 Teleport
+              </button>
+            </>
+          )}
+          {user && (
+            <>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                data-testid="prim-toggle-add-trigger-btn"
+                onClick={() => {
+                  triggerHaptic('tap');
+                  setShowAddTrigger((v) => !v);
+                  setShowAddLink(false);
+                }}
+              >
+                {showAddTrigger ? 'Close' : '+ Trigger'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                data-testid="prim-toggle-add-link-btn"
+                onClick={() => {
+                  triggerHaptic('tap');
+                  setShowAddLink((v) => !v);
+                  setShowAddTrigger(false);
+                }}
+              >
+                {showAddLink ? 'Close' : '+ Link'}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {errorMsg && (
@@ -689,11 +737,22 @@ export default function PrimitivesPanel({
               {links.map((l) => (
                 <div key={l.id} className="prim-item-row" data-testid={`prim-link-row-${l.id}`}>
                   {l.media?.previewUrl && (
-                    <img
-                      src={l.media.previewUrl}
-                      alt={l.title}
-                      className="prim-link-thumb"
-                    />
+                    <button
+                      type="button"
+                      className="prim-link-thumb-btn"
+                      aria-label={`Preview media ${l.title}`}
+                      data-testid={`prim-media-preview-trigger-${l.id}`}
+                      onClick={() => {
+                        triggerHaptic('tap');
+                        setPreviewMediaLink(l);
+                      }}
+                    >
+                      <img
+                        src={l.media.previewUrl}
+                        alt={l.title}
+                        className="prim-link-thumb"
+                      />
+                    </button>
                   )}
                   <div className="prim-item-info">
                     <div className="prim-item-title">
@@ -716,16 +775,42 @@ export default function PrimitivesPanel({
                     )}
                   </div>
                   <div className="prim-item-actions">
+                    {(l.linkType === 'media' || l.linkType === 'old_medium') && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        data-testid={`prim-media-preview-btn-${l.id}`}
+                        onClick={() => {
+                          triggerHaptic('tap');
+                          setPreviewMediaLink(l);
+                        }}
+                      >
+                        Preview
+                      </button>
+                    )}
                     {l.targetParcelId && onFocusParcel && (
                       <button
                         type="button"
                         className="btn btn-xs btn-primary"
-                        onClick={() => onFocusParcel(l.targetParcelId)}
+                        data-testid={`prim-teleport-link-${l.id}`}
+                        onClick={async () => {
+                          triggerHaptic('tap');
+                          try {
+                            const dest = await api.resolveViewportTransport({
+                              linkId: l.id,
+                              targetParcelId: l.targetParcelId,
+                              sourceParcelId: parcelId
+                            });
+                            onFocusParcel(dest.targetParcelId, dest);
+                          } catch {
+                            onFocusParcel(l.targetParcelId);
+                          }
+                        }}
                       >
-                        Go
+                        🚀 Go
                       </button>
                     )}
-                    {l.targetUrl && (
+                    {l.targetUrl && l.linkType !== 'media' && l.linkType !== 'old_medium' && (
                       <a
                         className="btn btn-xs btn-outline"
                         href={l.targetUrl}
@@ -759,6 +844,50 @@ export default function PrimitivesPanel({
           )}
         </div>
       )}
+
+      <MediaLinkPreviewModal
+        open={Boolean(previewMediaLink)}
+        link={previewMediaLink}
+        onLandPresent={Boolean(userLocation?.lat != null && userLocation?.lng != null)}
+        onClose={() => setPreviewMediaLink(null)}
+      />
+
+      <TransportModal
+        open={transportOpen}
+        mode={sculptureId ? 'entity' : 'viewport'}
+        sourceParcelId={parcelId}
+        sculpture={sculpture || (sculptureId ? { id: sculptureId, title: sculptureId } : null)}
+        links={links}
+        user={user}
+        userLocation={userLocation}
+        onViewportTeleport={(dest) => {
+          if (dest?.targetParcelId && onFocusParcel) {
+            onFocusParcel(dest.targetParcelId, dest);
+          }
+          setTransportOpen(false);
+        }}
+        onTransportCreated={() => {
+          loadPrimitives();
+          onChanged?.();
+        }}
+        onClose={() => setTransportOpen(false)}
+      />
+
+      <ConsensusKeyModal
+        open={consensusOpen}
+        parcelId={parcelId}
+        parcelName={parcelName}
+        user={user}
+        userLocation={userLocation}
+        isMobile={compact}
+        onViewportTeleport={(dest) => {
+          if (dest?.targetParcelId && onFocusParcel) {
+            onFocusParcel(dest.targetParcelId, dest);
+          }
+          setConsensusOpen(false);
+        }}
+        onClose={() => setConsensusOpen(false)}
+      />
     </section>
   );
 }

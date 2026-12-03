@@ -1786,9 +1786,10 @@ export default function LandManagementModal({
                   }
                 />
 
-                {/* 2c) Land Triggers & Surface Links */}
+                {/* 2c) Land Triggers, Surface Links, Physical Keys & Viewport Transport */}
                 <PrimitivesPanel
                   parcelId={activeParcel.parcelId}
+                  parcelName={activeParcel.displayName || activeParcel.customName || activeParcel.parcelId}
                   user={user}
                   userLocation={userLocation}
                   onFocusParcel={(targetPid) => {

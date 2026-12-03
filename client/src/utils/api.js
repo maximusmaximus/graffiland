@@ -723,5 +723,78 @@ export const api = {
   getTreasurySpendBundle: (parcelId, proposalId) =>
     request(
       `/api/lands/${encodeURIComponent(parcelId)}/dao/treasury/proposals/${encodeURIComponent(proposalId)}/bundle`
-    )
+    ),
+  // --- SPRAY.LAND Framework PR3 APIs: Transport, Physical Object Consensus Keys & Declarative Activities ---
+  resolveViewportTransport: (payload = {}) =>
+    request('/api/transport/viewport', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  proposeEntityTransport: (payload = {}) =>
+    request('/api/transport/propose', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  executeTransport: (transportId, payload = {}) =>
+    request(`/api/transport/${encodeURIComponent(transportId)}/execute`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  listTransports: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.parcelId) qs.set('parcelId', String(params.parcelId));
+    if (params.sculptureId) qs.set('sculptureId', String(params.sculptureId));
+    if (params.status) qs.set('status', String(params.status));
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/transport${suffix}`);
+  },
+  listPhysicalConsensusKeys: (parcelId, { includeDisabled = false } = {}) =>
+    request(
+      `/api/lands/${encodeURIComponent(parcelId)}/consensus-keys${includeDisabled ? '?includeDisabled=1' : ''}`
+    ),
+  registerPhysicalConsensusKey: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/consensus-keys`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  submitConsensusAttestation: (keyObjectId, payload = {}) =>
+    request(`/api/consensus-keys/${encodeURIComponent(keyObjectId)}/attest`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  getConsensusStatus: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.keyObjectId) qs.set('keyObjectId', String(params.keyObjectId));
+    if (params.sessionId) qs.set('sessionId', String(params.sessionId));
+    if (params.parcelId) qs.set('parcelId', String(params.parcelId));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/consensus-keys/status${suffix}`);
+  },
+  validateActivity: (definition = {}) =>
+    request('/api/activities/validate', {
+      method: 'POST',
+      body: JSON.stringify({ definition })
+    }),
+  listActivities: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.parcelId) qs.set('parcelId', String(params.parcelId));
+    if (params.category) qs.set('category', String(params.category));
+    if (params.status) qs.set('status', String(params.status));
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/activities${suffix}`);
+  },
+  getActivity: (activityId) =>
+    request(`/api/activities/${encodeURIComponent(activityId)}`),
+  createActivity: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/activities`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  recordActivityPlay: (activityId, payload = {}) =>
+    request(`/api/activities/${encodeURIComponent(activityId)}/play`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
 };

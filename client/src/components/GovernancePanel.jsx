@@ -74,6 +74,7 @@ export default function GovernancePanel({
   const [errorMsg, setErrorMsg] = useState('');
   const [notice, setNotice] = useState('');
   const [copiedParcelId, setCopiedParcelId] = useState('');
+  const [transportPolicyByProp, setTransportPolicyByProp] = useState({});
 
   // Create Proposal form state
   const [propQueueType, setPropQueueType] = useState('dao_config');
@@ -215,8 +216,15 @@ export default function GovernancePanel({
     setErrorMsg('');
     setNotice('');
     try {
+      const chosenPolicy =
+        proposal.action === 'approve_transport_inbound'
+          ? transportPolicyByProp[proposal.id] ||
+            proposal.payload?.featurePersistencePolicy ||
+            'keep_all'
+          : undefined;
       const payload = {
         decision,
+        ...(chosenPolicy ? { featurePersistencePolicy: chosenPolicy } : {}),
         ...(userLocation?.lat != null && userLocation?.lng != null
           ? { lat: userLocation.lat, lng: userLocation.lng, accuracy: userLocation.accuracy }
           : {})
@@ -736,6 +744,48 @@ export default function GovernancePanel({
                             {p.governanceMode === 'dao' && (
                               <div className="gov-quorum-bar" aria-label="Quorum progress">
                                 <div className="gov-quorum-fill" style={{ width: `${pct}%` }} />
+                              </div>
+                            )}
+
+                            {/* PRD Sec 3.3 + User Decision A1: Landholder/DAO chooses feature persistence on inbound Transport */}
+                            {p.status === 'pending' && p.action === 'approve_transport_inbound' && (
+                              <div
+                                className="gov-transport-policy-box"
+                                data-testid={`gov-transport-policy-${p.id}`}
+                              >
+                                <label htmlFor={`gov-tp-${p.id}`}>
+                                  Incoming Object Features (
+                                  {Number(p.payload?.attachedTriggersCount || 0)}{' '}
+                                  {Number(p.payload?.attachedTriggersCount || 0) === 1 ? 'Trigger' : 'Triggers'} ·{' '}
+                                  {Number(p.payload?.attachedLinksCount || 0)}{' '}
+                                  {Number(p.payload?.attachedLinksCount || 0) === 1 ? 'Link' : 'Links'})
+                                </label>
+                                <select
+                                  id={`gov-tp-${p.id}`}
+                                  className="input"
+                                  data-testid={`gov-transport-policy-select-${p.id}`}
+                                  value={
+                                    transportPolicyByProp[p.id] ||
+                                    p.payload?.featurePersistencePolicy ||
+                                    'keep_all'
+                                  }
+                                  onChange={(e) =>
+                                    setTransportPolicyByProp((prev) => ({
+                                      ...prev,
+                                      [p.id]: e.target.value
+                                    }))
+                                  }
+                                >
+                                  <option value="keep_all">
+                                    Keep all Triggers &amp; Links (Default)
+                                  </option>
+                                  <option value="keep_links_only">
+                                    Keep Surface Links only (Strip Triggers)
+                                  </option>
+                                  <option value="strip_all">
+                                    Strip all Triggers &amp; Links
+                                  </option>
+                                </select>
                               </div>
                             )}
 

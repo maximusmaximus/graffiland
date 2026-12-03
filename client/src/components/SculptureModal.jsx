@@ -3768,11 +3768,12 @@ export default function SculptureModal({
           googleMapsUrl={googleMapsUrl}
         />
 
-        {/* 3b. Triggers & Surface Links on this Object */}
+        {/* 3b. Triggers, Surface Links & Transport on this Object */}
         {sculpture?.parcelId && (
           <PrimitivesPanel
             parcelId={sculpture.parcelId}
             sculptureId={sculpture.id}
+            sculpture={sculpture}
             user={user}
             userLocation={userLocation}
             compact={Boolean(isMobileViewer)}

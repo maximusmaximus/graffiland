@@ -262,7 +262,20 @@ import {
   listTriggers,
   recordTreasuryDeposit,
   respondToProposal,
-  voteDaoProposal
+  voteDaoProposal,
+  resolveViewportTransport,
+  proposeEntityTransport,
+  executeTransportRequest,
+  listTransportRequests,
+  registerPhysicalKeyObject,
+  listPhysicalKeyObjects,
+  submitConsensusAttestation,
+  getConsensusStatus,
+  validateActivityDefinition,
+  createActivityOrPropose,
+  listActivities,
+  getActivityById,
+  recordActivityProgress
 } from '../../shared/mcpService.mjs';
 import { buildViewerDedupKey, recordLandView } from '../../shared/landViewService.mjs';
 import {
@@ -4546,6 +4559,7 @@ export default {
           proposalId,
           decision: body?.decision,
           note: body?.note || '',
+          featurePersistencePolicy: body?.featurePersistencePolicy || '',
           user,
           signerAddress: body?.signerAddress || '',
           signature: body?.signature || '',
@@ -4625,6 +4639,7 @@ export default {
           proposalId,
           decision: body?.decision,
           note: body?.note || '',
+          featurePersistencePolicy: body?.featurePersistencePolicy || '',
           user,
           signerAddress: body?.signerAddress || '',
           signature: body?.signature || '',
@@ -4720,6 +4735,249 @@ export default {
         return jsonResponse(out, 200, request);
       } catch (err) {
         return jsonResponse({ error: err.message || 'Failed to inspect Land DAO' }, err?.statusCode || 400, request);
+      }
+    }
+
+    // ─── PR3: Transport (Viewport & Cross-Land Entity Movement) ───
+    if (pathname === '/api/transport/viewport' && request.method === 'POST') {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        const body = await request.json().catch(() => ({}));
+        const out = await resolveViewportTransport(d1Adapter, {
+          targetParcelId: body?.targetParcelId || '',
+          linkId: body?.linkId || '',
+          sourceParcelId: body?.sourceParcelId || '',
+          user
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Viewport transport failed' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (pathname === '/api/transport/propose' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('transport_propose', { user, resourceKey: body?.sculptureId || body?.targetParcelId || '' });
+        const out = await proposeEntityTransport(d1Adapter, {
+          sculptureId: body?.sculptureId,
+          targetParcelId: body?.targetParcelId,
+          linkId: body?.linkId || '',
+          featurePersistencePolicy: body?.featurePersistencePolicy || '',
+          targetAnchor: body?.targetAnchor || {},
+          autoFit: body?.autoFit !== false,
+          executeImmediatelyIfAuthorized: body?.executeImmediatelyIfAuthorized !== false,
+          reason: body?.reason || '',
+          user,
+          signerAddress: body?.signerAddress || '',
+          proposerSignature: body?.signature || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          polProof: body?.polProof || null,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Transport proposal failed', { user, scope: 'transport_propose' });
+      }
+    }
+
+    const transportExecMatch = pathname.match(/^\/api\/transport\/([^/]+)\/execute$/);
+    if (transportExecMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const transportId = decodeURIComponent(transportExecMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('transport_execute', { user, resourceKey: transportId });
+        const out = await executeTransportRequest(d1Adapter, {
+          transportId,
+          replayNonce: body?.replayNonce || '',
+          featurePersistencePolicy: body?.featurePersistencePolicy || '',
+          user
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Transport execution failed', { user, scope: 'transport_execute' });
+      }
+    }
+
+    if (pathname === '/api/transport' && request.method === 'GET') {
+      try {
+        const out = await listTransportRequests(d1Adapter, {
+          parcelId: url.searchParams.get('parcelId') || '',
+          sculptureId: url.searchParams.get('sculptureId') || '',
+          status: url.searchParams.get('status') || '',
+          limit: Number(url.searchParams.get('limit') || 50)
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to list transports' }, err?.statusCode || 400, request);
+      }
+    }
+
+    // ─── PR3: Physical Object Consensus Keys (D1 Multi-Camera Sessions) ───
+    const landConsensusKeysMatch = pathname.match(/^\/api\/lands\/([^/]+)\/consensus-keys$/);
+    if (landConsensusKeysMatch && request.method === 'GET') {
+      try {
+        const parcelId = decodeURIComponent(landConsensusKeysMatch[1]);
+        const out = await listPhysicalKeyObjects(d1Adapter, {
+          parcelId,
+          includeDisabled: url.searchParams.get('includeDisabled') === '1'
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to list Physical Keys' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (landConsensusKeysMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const parcelId = decodeURIComponent(landConsensusKeysMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('proposal_create', { user, resourceKey: parcelId });
+        const out = await registerPhysicalKeyObject(d1Adapter, {
+          parcelId,
+          input: body,
+          user,
+          signerAddress: body?.signerAddress || '',
+          proposerSignature: body?.signature || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          polProof: body?.polProof || null,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Physical Key registration failed', { user, scope: 'proposal_create' });
+      }
+    }
+
+    const consensusAttestMatch = pathname.match(/^\/api\/consensus-keys\/([^/]+)\/attest$/);
+    if (consensusAttestMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const keyObjectId = decodeURIComponent(consensusAttestMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('consensus_attest', { user, resourceKey: keyObjectId });
+        const out = await submitConsensusAttestation(d1Adapter, {
+          keyObjectId,
+          sessionId: body?.sessionId || '',
+          user,
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          visualDHash: body?.visualDHash,
+          orbDescriptorHash: body?.orbDescriptorHash || '',
+          cameraFingerprint: body?.cameraFingerprint || '',
+          viewAngleDeg: body?.viewAngleDeg,
+          cameraFrames: body?.cameraFrames,
+          gyroSamples: body?.gyroSamples,
+          polScore: body?.polScore,
+          attestationNonce: body?.attestationNonce || ''
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Camera consensus attestation failed', { user, scope: 'consensus_attest' });
+      }
+    }
+
+    if (pathname === '/api/consensus-keys/status' && request.method === 'GET') {
+      try {
+        const out = await getConsensusStatus(d1Adapter, {
+          keyObjectId: url.searchParams.get('keyObjectId') || '',
+          sessionId: url.searchParams.get('sessionId') || '',
+          parcelId: url.searchParams.get('parcelId') || ''
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Consensus status lookup failed' }, err?.statusCode || 400, request);
+      }
+    }
+
+    // ─── PR3: Declarative Activity Builder Core ───
+    if (pathname === '/api/activities/validate' && request.method === 'POST') {
+      try {
+        const body = await request.json().catch(() => ({}));
+        const out = validateActivityDefinition(body?.definition || body);
+        return jsonResponse(out, out.valid ? 200 : 400, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Activity validation failed' }, 400, request);
+      }
+    }
+
+    const landActivitiesMatch = pathname.match(/^\/api\/lands\/([^/]+)\/activities$/);
+    if (landActivitiesMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const parcelId = decodeURIComponent(landActivitiesMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('activity_create', { user, resourceKey: parcelId });
+        const out = await createActivityOrPropose(d1Adapter, {
+          parcelId,
+          definition: body?.definition || body,
+          materializePrimitives: body?.materializePrimitives !== false,
+          proposeOnly: Boolean(body?.proposeOnly),
+          user,
+          signerAddress: body?.signerAddress || '',
+          proposerSignature: body?.signature || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          polProof: body?.polProof || null,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Activity creation failed', { user, scope: 'activity_create' });
+      }
+    }
+
+    const activityPlayMatch = pathname.match(/^\/api\/activities\/([^/]+)\/play$/);
+    if (activityPlayMatch && request.method === 'POST') {
+      try {
+        const activityId = decodeURIComponent(activityPlayMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        const out = await recordActivityProgress(d1Adapter, {
+          activityId,
+          completed: Boolean(body?.completed)
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to record activity play' }, err?.statusCode || 400, request);
+      }
+    }
+
+    const activityDetailMatch = pathname.match(/^\/api\/activities\/([^/]+)$/);
+    if (activityDetailMatch && request.method === 'GET') {
+      try {
+        const activityId = decodeURIComponent(activityDetailMatch[1]);
+        const out = await getActivityById(d1Adapter, { activityId });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Activity not found' }, err?.statusCode || 404, request);
+      }
+    }
+
+    if (pathname === '/api/activities' && request.method === 'GET') {
+      try {
+        const out = await listActivities(d1Adapter, {
+          parcelId: url.searchParams.get('parcelId') || '',
+          category: url.searchParams.get('category') || '',
+          status: url.searchParams.get('status') || 'active',
+          limit: Number(url.searchParams.get('limit') || 50)
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to list activities' }, err?.statusCode || 400, request);
       }
     }
 

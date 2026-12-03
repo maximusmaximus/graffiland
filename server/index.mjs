@@ -271,7 +271,20 @@ import {
   listTriggers,
   recordTreasuryDeposit,
   respondToProposal,
-  voteDaoProposal
+  voteDaoProposal,
+  resolveViewportTransport,
+  proposeEntityTransport,
+  executeTransportRequest,
+  listTransportRequests,
+  registerPhysicalKeyObject,
+  listPhysicalKeyObjects,
+  submitConsensusAttestation,
+  getConsensusStatus,
+  validateActivityDefinition,
+  createActivityOrPropose,
+  listActivities,
+  getActivityById,
+  recordActivityProgress
 } from '../shared/mcpService.mjs';
 import {
   b64ToModelBytes,
@@ -3126,6 +3139,7 @@ export function createAppServer(serverOptions = {}) {
           proposalId: req.params.id,
           decision: req.body?.decision,
           note: req.body?.note || '',
+          featurePersistencePolicy: req.body?.featurePersistencePolicy || '',
           user: req.user,
           signerAddress: req.body?.signerAddress || '',
           signature: req.body?.signature || '',
@@ -3213,6 +3227,7 @@ export function createAppServer(serverOptions = {}) {
           proposalId: req.params.id,
           decision: req.body?.decision,
           note: req.body?.note || '',
+          featurePersistencePolicy: req.body?.featurePersistencePolicy || '',
           user: req.user,
           signerAddress: req.body?.signerAddress || '',
           signature: req.body?.signature || '',
@@ -3251,6 +3266,200 @@ export function createAppServer(serverOptions = {}) {
       getTreasurySpendExecutionBundle(chatDb, {
         parcelId: req.params.parcelId,
         proposalId: req.params.id
+      })
+    )
+  );
+
+  // ─── PR3: Transport (Viewport & Cross-Land Entity Movement) ───
+  app.post(
+    '/api/transport/viewport',
+    handleChatRoute((req) =>
+      resolveViewportTransport(chatDb, {
+        targetParcelId: req.body?.targetParcelId || '',
+        linkId: req.body?.linkId || '',
+        sourceParcelId: req.body?.sourceParcelId || '',
+        user: getAuthUserFromRequest(req)
+      })
+    )
+  );
+
+  app.post(
+    '/api/transport/propose',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        proposeEntityTransport(chatDb, {
+          sculptureId: req.body?.sculptureId,
+          targetParcelId: req.body?.targetParcelId,
+          linkId: req.body?.linkId || '',
+          featurePersistencePolicy: req.body?.featurePersistencePolicy || '',
+          targetAnchor: req.body?.targetAnchor || {},
+          autoFit: req.body?.autoFit !== false,
+          executeImmediatelyIfAuthorized: req.body?.executeImmediatelyIfAuthorized !== false,
+          reason: req.body?.reason || '',
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          proposerSignature: req.body?.signature || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          polProof: req.body?.polProof || null,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      {
+        abuseScope: 'transport_propose',
+        resourceKey: (req) => req.body?.sculptureId || req.body?.targetParcelId || ''
+      }
+    )
+  );
+
+  app.post(
+    '/api/transport/:id/execute',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        executeTransportRequest(chatDb, {
+          transportId: req.params.id,
+          replayNonce: req.body?.replayNonce || '',
+          featurePersistencePolicy: req.body?.featurePersistencePolicy || '',
+          user: req.user
+        }),
+      { abuseScope: 'transport_execute', resourceKey: (req) => req.params.id }
+    )
+  );
+
+  app.get(
+    '/api/transport',
+    handleChatRoute((req) =>
+      listTransportRequests(chatDb, {
+        parcelId: String(req.query?.parcelId || ''),
+        sculptureId: String(req.query?.sculptureId || ''),
+        status: String(req.query?.status || ''),
+        limit: Number(req.query?.limit || 50)
+      })
+    )
+  );
+
+  // ─── PR3: Physical Object Consensus Keys (D1 Multi-Camera Sessions) ───
+  app.get(
+    '/api/lands/:parcelId/consensus-keys',
+    handleChatRoute((req) =>
+      listPhysicalKeyObjects(chatDb, {
+        parcelId: req.params.parcelId,
+        includeDisabled: req.query?.includeDisabled === '1'
+      })
+    )
+  );
+
+  app.post(
+    '/api/lands/:parcelId/consensus-keys',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        registerPhysicalKeyObject(chatDb, {
+          parcelId: req.params.parcelId,
+          input: req.body || {},
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          proposerSignature: req.body?.signature || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          polProof: req.body?.polProof || null,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'proposal_create', resourceKey: (req) => req.params.parcelId }
+    )
+  );
+
+  app.post(
+    '/api/consensus-keys/:id/attest',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        submitConsensusAttestation(chatDb, {
+          keyObjectId: req.params.id,
+          sessionId: req.body?.sessionId || '',
+          user: req.user,
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          visualDHash: req.body?.visualDHash,
+          orbDescriptorHash: req.body?.orbDescriptorHash || '',
+          cameraFingerprint: req.body?.cameraFingerprint || '',
+          viewAngleDeg: req.body?.viewAngleDeg,
+          cameraFrames: req.body?.cameraFrames,
+          gyroSamples: req.body?.gyroSamples,
+          polScore: req.body?.polScore,
+          attestationNonce: req.body?.attestationNonce || ''
+        }),
+      { abuseScope: 'consensus_attest', resourceKey: (req) => req.params.id }
+    )
+  );
+
+  app.get(
+    '/api/consensus-keys/status',
+    handleChatRoute((req) =>
+      getConsensusStatus(chatDb, {
+        keyObjectId: String(req.query?.keyObjectId || ''),
+        sessionId: String(req.query?.sessionId || ''),
+        parcelId: String(req.query?.parcelId || '')
+      })
+    )
+  );
+
+  // ─── PR3: Declarative Activity Builder Core ───
+  app.post('/api/activities/validate', (req, res) => {
+    const out = validateActivityDefinition(req.body?.definition || req.body || {});
+    res.status(out.valid ? 200 : 400).json(out);
+  });
+
+  app.get(
+    '/api/activities',
+    handleChatRoute((req) =>
+      listActivities(chatDb, {
+        parcelId: String(req.query?.parcelId || ''),
+        category: String(req.query?.category || ''),
+        status: String(req.query?.status || 'active'),
+        limit: Number(req.query?.limit || 50)
+      })
+    )
+  );
+
+  app.get(
+    '/api/activities/:id',
+    handleChatRoute((req) => getActivityById(chatDb, { activityId: req.params.id }))
+  );
+
+  app.post(
+    '/api/lands/:parcelId/activities',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        createActivityOrPropose(chatDb, {
+          parcelId: req.params.parcelId,
+          definition: req.body?.definition || req.body || {},
+          materializePrimitives: req.body?.materializePrimitives !== false,
+          proposeOnly: Boolean(req.body?.proposeOnly),
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          proposerSignature: req.body?.signature || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          polProof: req.body?.polProof || null,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'activity_create', resourceKey: (req) => req.params.parcelId }
+    )
+  );
+
+  app.post(
+    '/api/activities/:id/play',
+    handleChatRoute((req) =>
+      recordActivityProgress(chatDb, {
+        activityId: req.params.id,
+        completed: Boolean(req.body?.completed)
       })
     )
   );
