@@ -55,7 +55,11 @@ import {
 } from '../utils/map3dLabelOverlay.js';
 import { buildDefaultHudReservedRects, rectsOverlap } from '../utils/canvasLabelLayout.js';
 import { computeScreenEdgeBallRadius } from '../utils/gizmoHandleSizing.js';
-import { createSculptureThreeLayer } from '../utils/map3dSculptureLayer.js';
+import {
+  createSculptureThreeLayer,
+  DESKTOP_MAP_MAX_ACTIVE_LANDS,
+  selectDesktopActive3DLands
+} from '../utils/map3dSculptureLayer.js';
 import {
   applyGraffilandMapLibreTheme,
   getFallbackMapLibreStyleForTheme,
@@ -547,7 +551,9 @@ export default function MapView3D({
   onDismissAuto3dHint = null,
   showCameraSnapshotBtn = false,
   cameraSnapshotCount = 0,
-  onOpenCameraSnapshots = null
+  onOpenCameraSnapshots = null,
+  renderPaused = false,
+  onActive3DLandsChange = null
 }) {
   const stageRef = useRef(null);
   const mapHostRef = useRef(null);
@@ -589,6 +595,13 @@ export default function MapView3D({
   const draftCanvasDragMode = 'orbit';
   const [rendered3dSculptureCount, setRendered3dSculptureCount] = useState(0);
   const [loadedThree3dCount, setLoadedThree3dCount] = useState(0);
+  const [active3dLandIds, setActive3dLandIds] = useState([]);
+  const [active3dLandsZoomedOut, setActive3dLandsZoomedOut] = useState(false);
+  const active3dLandIdsRef = useRef(new Set());
+  const active3dLandsZoomedOutRef = useRef(false);
+  const hasActive3dLandGateRef = useRef(false);
+  const renderPausedRef = useRef(Boolean(renderPaused));
+  const onActive3DLandsChangeRef = useRef(onActive3DLandsChange);
   const [edgeTags, setEdgeTags] = useState([]);
   const [edgeStageDims, setEdgeStageDims] = useState({ width: 0, height: 0 });
   const [qrPopupParcel, setQrPopupParcel] = useState(null);
@@ -794,8 +807,12 @@ export default function MapView3D({
   useEffect(() => {
     onViewModeChangeRef.current = onViewModeChange;
   }, [onViewModeChange]);
+  useEffect(() => {
+    onActive3DLandsChangeRef.current = onActive3DLandsChange;
+  }, [onActive3DLandsChange]);
 
   const drawWireframes = useCallback(() => {
+    if (renderPausedRef.current) return;
     const map = mapRef.current;
     const canvas = wireCanvasRef.current;
     if (!map || !canvas) return;
@@ -1754,16 +1771,63 @@ export default function MapView3D({
     const map = mapRef.current;
     if (!map || !styleReadyRef.current) return;
 
-    const ownedFeatures = (parcelsRef.current || [])
+    const allSculptures = sculpturesRef.current || [];
+    const allParcels = parcelsRef.current || [];
+
+    if (threeLayerRef.current && typeof threeLayerRef.current.setData === 'function') {
+      const c = typeof map.getCenter === 'function' ? map.getCenter() : null;
+      const z = typeof map.getZoom === 'function' ? Number(map.getZoom()) : NaN;
+      if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
+        threeLayerRef.current.setViewport?.({ lat: Number(c.lat), lng: Number(c.lng), zoom: z });
+      }
+      threeLayerRef.current.setData({
+        sculptures: allSculptures,
+        parcels: allParcels,
+        selectedSculptureId: selectedSculptureIdRef.current || '',
+        selectedParcelId: selectedParcelIdRef.current || ''
+      });
+    } else if (typeof map.getCenter === 'function') {
+      const c = map.getCenter();
+      const z = typeof map.getZoom === 'function' ? Number(map.getZoom()) : NaN;
+      if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
+        const sel = selectDesktopActive3DLands({
+          parcels: allParcels,
+          sculptures: allSculptures,
+          viewCenterLat: Number(c.lat),
+          viewCenterLng: Number(c.lng),
+          viewZoom: z,
+          selectedParcelId: selectedParcelIdRef.current || '',
+          selectedSculptureId: selectedSculptureIdRef.current || '',
+          currentActiveParcelIds: active3dLandIdsRef.current,
+          maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS
+        });
+        hasActive3dLandGateRef.current = true;
+        active3dLandIdsRef.current = sel.activeParcelIds;
+        active3dLandsZoomedOutRef.current = Boolean(sel.zoomedOut);
+      }
+    }
+
+    const sculpturesForGeoJson = hasActive3dLandGateRef.current
+      ? allSculptures.filter((sc) => {
+          if (!sc || sc.hidden) return false;
+          if (sc.isPendingPreview) return true;
+          if (active3dLandsZoomedOutRef.current) return false;
+          const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
+          if (!pidUpper) return true;
+          return active3dLandIdsRef.current.has(pidUpper);
+        })
+      : allSculptures;
+
+    const ownedFeatures = allParcels
       .map((p) => parcelToFeature(p))
       .filter(Boolean);
     const draftFeatures = (draftsRef.current || []).map((d) =>
       draftToFeature(d, d.id === selectedDraftIdRef.current)
     );
     const sc3d = buildSculptures3DGeoJson(
-      sculpturesRef.current || [],
+      sculpturesForGeoJson,
       selectedSculptureIdRef.current || '',
-      parcelsRef.current || []
+      allParcels
     );
     setRendered3dSculptureCount(sc3d.renderedCount);
 
@@ -1779,18 +1843,6 @@ export default function MapView3D({
     const sculpturesSrc = map.getSource('sculptures-3d');
     if (sculpturesSrc && typeof sculpturesSrc.setData === 'function') {
       sculpturesSrc.setData(sc3d.geojson);
-    }
-    if (threeLayerRef.current && typeof threeLayerRef.current.setData === 'function') {
-      const c = typeof map.getCenter === 'function' ? map.getCenter() : null;
-      const z = typeof map.getZoom === 'function' ? Number(map.getZoom()) : NaN;
-      if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
-        threeLayerRef.current.setViewport?.({ lat: Number(c.lat), lng: Number(c.lng), zoom: z });
-      }
-      threeLayerRef.current.setData({
-        sculptures: sculpturesRef.current || [],
-        parcels: parcelsRef.current || [],
-        selectedSculptureId: selectedSculptureIdRef.current || ''
-      });
     }
     drawWireframes();
   }, [drawWireframes]);
@@ -1939,12 +1991,26 @@ export default function MapView3D({
             maplibregl,
             resolveUrlFn: resolveApiUrl,
             proximityGating: true,
+            maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS,
+            maxConcurrentLoads: 3,
+            onActiveLandsChange: ({ parcelIds = [], zoomedOut = false } = {}) => {
+              hasActive3dLandGateRef.current = true;
+              active3dLandIdsRef.current = new Set(parcelIds);
+              active3dLandsZoomedOutRef.current = Boolean(zoomedOut);
+              setActive3dLandIds(parcelIds);
+              setActive3dLandsZoomedOut(Boolean(zoomedOut));
+              onActive3DLandsChangeRef.current?.({
+                parcelIds,
+                zoomedOut: Boolean(zoomedOut)
+              });
+            },
             onStatsChange: (stats) => {
               setLoadedThree3dCount(stats?.loadedCount || 0);
               drawWireframes();
             }
           });
           threeLayerRef.current = threeLayer;
+          threeLayer.setPaused?.(Boolean(renderPausedRef.current));
           threeLayer.setGlobalOpacity?.(otherAlphaScale);
           map.addLayer(threeLayer);
           threeMounted = Boolean(map.getLayer('sculptures-three-3d'));
@@ -2201,16 +2267,31 @@ export default function MapView3D({
       unregisterPinchZoom();
       map.remove();
       mapRef.current = null;
+      threeLayerRef.current = null;
+      hasActive3dLandGateRef.current = false;
       styleReadyRef.current = false;
     };
   }, [drawWireframes, ensureCustomLayers]);
 
-  // Sync GeoJSON 3D prisms, 3D sculptures & wireframes whenever data/selection/hover change
+  // Pause map Three.js WebGL & Canvas2D wireframe rendering while full-screen modals cover the map
+  useEffect(() => {
+    renderPausedRef.current = Boolean(renderPaused);
+    threeLayerRef.current?.setPaused?.(Boolean(renderPaused));
+    if (!renderPaused) {
+      mapRef.current?.triggerRepaint?.();
+      drawWireframes();
+    }
+  }, [renderPaused, drawWireframes]);
+
+  // Sync GeoJSON 3D prisms, 3D sculptures & wireframes whenever data/selection/hover/active lands change
   useEffect(() => {
     syncGeoJsonSources();
   }, [
     sculptures,
     selectedSculptureId,
+    selectedParcelId,
+    active3dLandIds,
+    active3dLandsZoomedOut,
     parcels,
     draftParcels,
     selectedDraftId,
@@ -2563,6 +2644,11 @@ export default function MapView3D({
 
         const isSelected = sc.id === selectedSculptureId;
         const isPendingPreview = Boolean(sc.isPendingPreview);
+        if (hasActive3dLandGateRef.current && !isPendingPreview) {
+          if (active3dLandsZoomedOut) continue;
+          const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
+          if (pidUpper && !active3dLandIdsRef.current.has(pidUpper)) continue;
+        }
         const isOwnedArtwork =
           !isPendingPreview && isSculptureOwnedByUser(sc, { user, ownedParcelIds });
         const iconEmoji = isPendingPreview ? '⏳' : isSelected ? '📍' : '🧊';
@@ -2744,7 +2830,18 @@ export default function MapView3D({
       }
       artMap.clear();
     };
-  }, [sculptures, parcels, user, ownedParcelIds, userLocation, selectedSculptureId, config, drawWireframes]);
+  }, [
+    sculptures,
+    parcels,
+    user,
+    ownedParcelIds,
+    userLocation,
+    selectedSculptureId,
+    active3dLandIds,
+    active3dLandsZoomedOut,
+    config,
+    drawWireframes
+  ]);
 
   // Render floating action & label pins strictly above wireframes (+, Title, Copy Share Link for owned; Copy Link for public)
   useEffect(() => {
@@ -4286,6 +4383,10 @@ export default function MapView3D({
       data-owned-count={parcels.length}
       data-rendered-3d-sculptures={rendered3dSculptureCount}
       data-three-3d-models={loadedThree3dCount}
+      data-active-3d-lands={active3dLandIds.join(',')}
+      data-active-3d-land-count={String(active3dLandIds.length)}
+      data-3d-zoomed-out={active3dLandsZoomedOut ? 'true' : 'false'}
+      data-render-paused={renderPaused ? 'true' : 'false'}
       data-selected-draft-id={selectedDraftId || ''}
       data-selected-parcel-id={selectedParcelId || ''}
       data-focus-parcel-id={focusTarget?.parcelId || ''}

@@ -10,12 +10,54 @@ import {
 const THUMB_WIDTH = 240;
 const THUMB_HEIGHT = 180;
 const MAX_CACHE_ENTRIES = 120;
+export const OFFSCREEN_THUMB_IDLE_DISPOSE_MS = 15000;
 
 const thumbCache = new Map();
 const inflightBySig = new Map();
 let renderChain = Promise.resolve();
 let sharedCtx = null;
 let webglUnavailable = false;
+let activeThumbRenderCount = 0;
+let idleDisposeTimer = null;
+
+function cancelIdleDisposeTimer() {
+  if (idleDisposeTimer) {
+    clearTimeout(idleDisposeTimer);
+    idleDisposeTimer = null;
+  }
+}
+
+export function hasActiveThumbnailWebglContext() {
+  return Boolean(sharedCtx);
+}
+
+export function disposeIdleThumbnailContext() {
+  cancelIdleDisposeTimer();
+  if (!sharedCtx || activeThumbRenderCount > 0) return false;
+  const ctx = sharedCtx;
+  sharedCtx = null;
+  try {
+    if (ctx.scene) ctx.scene.environment = null;
+    ctx.envRT?.dispose?.();
+    ctx.renderer?.dispose?.();
+    ctx.renderer?.forceContextLoss?.();
+  } catch {
+    // ignore WebGL teardown errors on already-lost contexts
+  }
+  return true;
+}
+
+function scheduleIdleDispose(delayMs = OFFSCREEN_THUMB_IDLE_DISPOSE_MS) {
+  cancelIdleDisposeTimer();
+  if (!sharedCtx || activeThumbRenderCount > 0) return;
+  idleDisposeTimer = setTimeout(() => {
+    idleDisposeTimer = null;
+    disposeIdleThumbnailContext();
+  }, Math.max(0, Number(delayMs) || 0));
+  if (typeof idleDisposeTimer?.unref === 'function') {
+    idleDisposeTimer.unref();
+  }
+}
 
 export function resolveDirectPreviewUrl(sc) {
   const raw = String(sc?.previewDataUrl || '').trim();
@@ -259,6 +301,7 @@ export function projectVoxelsToIsoCubes(
 }
 
 function getSharedOffscreenContext() {
+  cancelIdleDisposeTimer();
   if (webglUnavailable || typeof document === 'undefined') return null;
   if (sharedCtx) return sharedCtx;
 
@@ -299,7 +342,7 @@ function getSharedOffscreenContext() {
     const camera = new THREE.PerspectiveCamera(40, THUMB_WIDTH / THUMB_HEIGHT, 0.02, 500);
     const maxAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() || 4;
 
-    sharedCtx = { renderer, scene, camera, maxAnisotropy };
+    sharedCtx = { renderer, scene, camera, envRT, maxAnisotropy };
     return sharedCtx;
   } catch {
     webglUnavailable = true;
@@ -308,14 +351,23 @@ function getSharedOffscreenContext() {
 }
 
 async function renderOneThumbnail(sc) {
+  activeThumbRenderCount += 1;
+  cancelIdleDisposeTimer();
   const ctx = getSharedOffscreenContext();
-  if (!ctx) return '';
+  if (!ctx) {
+    activeThumbRenderCount = Math.max(0, activeThumbRenderCount - 1);
+    return '';
+  }
 
   const isCustom3d = Boolean(
     (sc.modelType === 'custom-3d' || sc.customModel?.format) && sc.customModel?.format
   );
   const hasVoxels = Array.isArray(sc.voxels) && sc.voxels.length > 0;
-  if (!isCustom3d && !hasVoxels) return '';
+  if (!isCustom3d && !hasVoxels) {
+    activeThumbRenderCount = Math.max(0, activeThumbRenderCount - 1);
+    if (activeThumbRenderCount === 0) scheduleIdleDispose();
+    return '';
+  }
 
   let root = null;
   try {
@@ -367,6 +419,10 @@ async function renderOneThumbnail(sc) {
     if (root) {
       ctx.scene.remove(root);
       disposeObject3D(root);
+    }
+    activeThumbRenderCount = Math.max(0, activeThumbRenderCount - 1);
+    if (activeThumbRenderCount === 0) {
+      scheduleIdleDispose();
     }
   }
 }

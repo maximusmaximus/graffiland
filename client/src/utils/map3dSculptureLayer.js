@@ -18,14 +18,152 @@ import {
 import { resolveTerrainGroundMeters } from './map3dProjection.js';
 
 /**
- * Neighborhood proximity gating for Desktop 3D Map model loading (~3–4 city blocks).
- * Models outside this radius stay unloaded until the viewer zooms/pans within a few blocks,
- * with distance & zoom hysteresis so panning near the edge never thrashes GPU allocations.
+ * Neighborhood proximity & closest-3-lands gating for Desktop 3D Map model loading.
+ * Only the 3 closest lands to the active viewport center (at neighborhood zoom >= 14.5)
+ * mount full 3D models — rendering EVERY model inside those 3 lands with no per-land cap —
+ * while lands #4+ stay lightweight glowing perimeters & pins until panned/clicked into focus.
+ * When zoomed far out (< 14.5 / evict < 13.5), all heavy 3D models unmount cleanly.
  */
 export const DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS = 350;
 export const DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS = 460;
 export const DESKTOP_MAP_MODEL_MIN_ZOOM = 14.5;
 export const DESKTOP_MAP_MODEL_EVICT_ZOOM = 13.5;
+export const DESKTOP_MAP_MAX_ACTIVE_LANDS = 3;
+export const DESKTOP_MAP_LAND_HYSTERESIS_METERS = 18;
+
+function resolveParcelCenterLatLng(parcel) {
+  if (!parcel) return null;
+  const volLat = Number(parcel?.volume?.centerLat);
+  const volLng = Number(parcel?.volume?.centerLng);
+  if (Number.isFinite(volLat) && Number.isFinite(volLng)) {
+    return { lat: volLat, lng: volLng };
+  }
+  const cLat = Number(parcel?.centerLat);
+  const cLng = Number(parcel?.centerLng);
+  if (Number.isFinite(cLat) && Number.isFinite(cLng)) {
+    return { lat: cLat, lng: cLng };
+  }
+  const b = parcel?.bounds;
+  if (b && Number.isFinite(Number(b.south)) && Number.isFinite(Number(b.north))) {
+    const lat = (Number(b.south) + Number(b.north)) * 0.5;
+    const lng = (Number(b.west) + Number(b.east)) * 0.5;
+    if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
+  }
+  return null;
+}
+
+/**
+ * Pure selector picking at most `maxActiveLands` (default 3) closest lands around the active
+ * desktop map viewport center at neighborhood zoom.
+ *
+ * Rules:
+ * - When zoomed far out (`viewZoom < minZoom`, or `< evictZoom` if already active), returns empty
+ *   so only lightweight glowing land outlines & pins render until zoomed in.
+ * - Any explicitly selected land (or land owning `selectedSculptureId`) within neighborhood range
+ *   receives Slot #1, followed by the closest remaining lands up to `maxActiveLands` (3).
+ * - Uses small distance hysteresis for already-active lands so micro-pans never thrash GPU mounts.
+ */
+export function selectDesktopActive3DLands({
+  parcels = [],
+  sculptures = [],
+  viewCenterLat,
+  viewCenterLng,
+  viewZoom,
+  selectedParcelId = '',
+  selectedSculptureId = '',
+  currentActiveParcelIds = null,
+  maxActiveLands = DESKTOP_MAP_MAX_ACTIVE_LANDS,
+  loadRadiusMeters = DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
+  evictRadiusMeters = DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS,
+  minZoom = DESKTOP_MAP_MODEL_MIN_ZOOM,
+  evictZoom = DESKTOP_MAP_MODEL_EVICT_ZOOM,
+  hysteresisMeters = DESKTOP_MAP_LAND_HYSTERESIS_METERS
+} = {}) {
+  const cap = Math.max(1, Math.floor(Number(maxActiveLands) || DESKTOP_MAP_MAX_ACTIVE_LANDS));
+  const vLat = Number(viewCenterLat);
+  const vLng = Number(viewCenterLng);
+  const prevSet =
+    currentActiveParcelIds instanceof Set
+      ? currentActiveParcelIds
+      : new Set(
+          Array.isArray(currentActiveParcelIds)
+            ? currentActiveParcelIds.map((id) => String(id || '').toUpperCase()).filter(Boolean)
+            : []
+        );
+
+  if (!Number.isFinite(vLat) || !Number.isFinite(vLng)) {
+    return { activeParcelIds: new Set(), orderedParcelIds: [], zoomedOut: true };
+  }
+
+  const z = Number(viewZoom);
+  const hasZoom = Number.isFinite(z);
+  const hadActive = prevSet.size > 0;
+  if (hasZoom && (hadActive ? z < evictZoom : z < minZoom)) {
+    return { activeParcelIds: new Set(), orderedParcelIds: [], zoomedOut: true };
+  }
+
+  const selPidUpper = String(selectedParcelId || '').trim().toUpperCase();
+  const selScId = String(selectedSculptureId || '').trim();
+  let selectedSculpturePid = '';
+
+  /** @type {Map<string, { parcelId: string, lat: number, lng: number }>} */
+  const landCoordsById = new Map();
+  for (const p of parcels || []) {
+    const pid = String(p?.parcelId || '').trim().toUpperCase();
+    if (!pid) continue;
+    const coords = resolveParcelCenterLatLng(p);
+    if (coords) {
+      landCoordsById.set(pid, { parcelId: pid, lat: coords.lat, lng: coords.lng });
+    }
+  }
+
+  for (const sc of sculptures || []) {
+    if (!sc || sc.hidden) continue;
+    const pid = String(sc.parcelId || '').trim().toUpperCase();
+    if (selScId && String(sc.id) === selScId && pid) {
+      selectedSculpturePid = pid;
+    }
+    if (!pid || landCoordsById.has(pid)) continue;
+    const sLat = Number(sc.lat);
+    const sLng = Number(sc.lng);
+    if (Number.isFinite(sLat) && Number.isFinite(sLng)) {
+      landCoordsById.set(pid, { parcelId: pid, lat: sLat, lng: sLng });
+    }
+  }
+
+  const priorityPid = selPidUpper || selectedSculpturePid;
+  const candidates = [];
+
+  for (const land of landCoordsById.values()) {
+    const dist = haversineMeters(vLat, vLng, land.lat, land.lng);
+    const isCurrent = prevSet.has(land.parcelId);
+    const isPriority = Boolean(priorityPid && land.parcelId === priorityPid);
+    const maxRadius = isCurrent || isPriority ? evictRadiusMeters : loadRadiusMeters;
+    if (dist > maxRadius) continue;
+
+    candidates.push({
+      parcelId: land.parcelId,
+      distanceMeters: dist,
+      rankDistance: dist - (isCurrent ? hysteresisMeters : 0),
+      isPriority
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.isPriority !== b.isPriority) return a.isPriority ? -1 : 1;
+    if (Math.abs(a.rankDistance - b.rankDistance) > 0.01) {
+      return a.rankDistance - b.rankDistance;
+    }
+    return a.distanceMeters - b.distanceMeters;
+  });
+
+  const orderedParcelIds = candidates.slice(0, cap).map((c) => c.parcelId);
+  return {
+    activeParcelIds: new Set(orderedParcelIds),
+    orderedParcelIds,
+    zoomedOut: false
+  };
+}
 
 /**
  * Pure predicate determining whether a sculpture's 3D model should be loaded/kept mounted
@@ -318,9 +456,11 @@ export function createSculptureThreeLayer({
   maplibregl,
   resolveUrlFn = (u) => u,
   onStatsChange = null,
-  maxConcurrentLoads = 6,
+  onActiveLandsChange = null,
+  maxConcurrentLoads = 3,
   maxAnisotropyCap = 16,
   proximityGating = false,
+  maxActiveLands = DESKTOP_MAP_MAX_ACTIVE_LANDS,
   loadRadiusMeters = DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
   evictRadiusMeters = DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS,
   minZoom = DESKTOP_MAP_MODEL_MIN_ZOOM,
@@ -335,10 +475,14 @@ export function createSculptureThreeLayer({
   let envAttempted = false;
   let maxAnisotropy = Math.min(maxAnisotropyCap, 8);
   let disposed = false;
+  let paused = false;
   let inFlightLoads = 0;
   let currentViewport = null;
+  let activeParcelIds = new Set();
+  let activeOrderedParcelIds = [];
+  let lastActiveLandsSig = '';
   const loadQueue = [];
-  const loadConcurrency = Math.max(1, Math.floor(Number(maxConcurrentLoads) || 6));
+  const loadConcurrency = Math.max(1, Math.floor(Number(maxConcurrentLoads) || 3));
 
   function drainLoadQueue() {
     while (!disposed && inFlightLoads < loadConcurrency && loadQueue.length > 0) {
@@ -426,8 +570,9 @@ export function createSculptureThreeLayer({
 
   /** @type {Map<string, any>} */
   const entries = new Map();
-  let pendingInput = { sculptures: [], parcels: [], selectedSculptureId: '' };
+  let pendingInput = { sculptures: [], parcels: [], selectedSculptureId: '', selectedParcelId: '' };
   let selectedId = '';
+  let selectedParcelIdUpper = '';
   let globalOpacity = 1;
   let distanceFadeActive = false;
   /** @type {Map<string, number>} */
@@ -501,6 +646,12 @@ export function createSculptureThreeLayer({
     const existing = entries.get(scId);
     if (!existing) return;
     existing.cancelled = true;
+    // Cancel any unstarted queued download for this sculpture immediately on eviction/pan
+    for (let i = loadQueue.length - 1; i >= 0; i -= 1) {
+      if (loadQueue[i]?.entry === existing || loadQueue[i]?.entry?.id === scId) {
+        loadQueue.splice(i, 1);
+      }
+    }
     if (existing.container && scene) {
       scene.remove(existing.container);
     }
@@ -682,13 +833,44 @@ export function createSculptureThreeLayer({
     pendingInput = {
       sculptures: Array.isArray(input.sculptures) ? input.sculptures : [],
       parcels: Array.isArray(input.parcels) ? input.parcels : [],
-      selectedSculptureId: String(input.selectedSculptureId || '')
+      selectedSculptureId: String(input.selectedSculptureId || ''),
+      selectedParcelId: String(input.selectedParcelId || '')
     };
     selectedId = pendingInput.selectedSculptureId;
+    selectedParcelIdUpper = String(pendingInput.selectedParcelId || '').trim().toUpperCase();
 
     if (!scene || disposed) return;
 
     const activeViewport = proximityGating ? readActiveViewport() : null;
+    let activeLandsResult = null;
+    if (proximityGating && maxActiveLands > 0) {
+      activeLandsResult = selectDesktopActive3DLands({
+        parcels: pendingInput.parcels,
+        sculptures: pendingInput.sculptures,
+        viewCenterLat: activeViewport?.lat,
+        viewCenterLng: activeViewport?.lng,
+        viewZoom: activeViewport?.zoom,
+        selectedParcelId: selectedParcelIdUpper,
+        selectedSculptureId: selectedId,
+        currentActiveParcelIds: activeParcelIds,
+        maxActiveLands,
+        loadRadiusMeters,
+        evictRadiusMeters,
+        minZoom,
+        evictZoom
+      });
+      activeParcelIds = activeLandsResult.activeParcelIds;
+      activeOrderedParcelIds = activeLandsResult.orderedParcelIds;
+      const nextSig = `${activeLandsResult.zoomedOut ? 'out' : 'in'}:${activeOrderedParcelIds.join(',')}`;
+      if (nextSig !== lastActiveLandsSig) {
+        lastActiveLandsSig = nextSig;
+        onActiveLandsChange?.({
+          parcelIds: activeOrderedParcelIds.slice(),
+          zoomedOut: Boolean(activeLandsResult.zoomedOut)
+        });
+      }
+    }
+
     const volumeByParcelId = new Map();
     for (const p of pendingInput.parcels) {
       if (p?.parcelId && p?.volume) {
@@ -714,28 +896,61 @@ export function createSculptureThreeLayer({
       const parcelVolume = pid ? volumeByParcelId.get(pid) || null : null;
 
       if (proximityGating) {
-        const scLat = Number.isFinite(Number(sc.lat))
-          ? Number(sc.lat)
-          : Number(parcelVolume?.centerLat);
-        const scLng = Number.isFinite(Number(sc.lng))
-          ? Number(sc.lng)
-          : Number(parcelVolume?.centerLng);
-        const withinRange = shouldLoadDesktopMapModel({
-          scLat,
-          scLng,
-          viewCenterLat: activeViewport?.lat,
-          viewCenterLng: activeViewport?.lng,
-          viewZoom: activeViewport?.zoom,
-          isSelected: selectedId === scId,
-          isPendingPreview: Boolean(sc.isPendingPreview),
-          currentlyLoaded: entries.has(scId),
-          loadRadiusMeters,
-          evictRadiusMeters,
-          minZoom,
-          evictZoom
-        });
-        if (!withinRange) {
-          continue;
+        if (!sc.isPendingPreview) {
+          if (activeLandsResult) {
+            if (activeLandsResult.zoomedOut) {
+              continue;
+            }
+            if (pid) {
+              // Strictly render every model inside the 3 closest active lands; leave lands #4+ unloaded
+              if (!activeLandsResult.activeParcelIds.has(pid)) {
+                continue;
+              }
+            } else {
+              // Legacy unparceled sculpture fallback when fewer than maxActiveLands are nearby
+              const scLat = Number(sc.lat);
+              const scLng = Number(sc.lng);
+              const withinRange = shouldLoadDesktopMapModel({
+                scLat,
+                scLng,
+                viewCenterLat: activeViewport?.lat,
+                viewCenterLng: activeViewport?.lng,
+                viewZoom: activeViewport?.zoom,
+                isSelected: false,
+                isPendingPreview: false,
+                currentlyLoaded: entries.has(scId),
+                loadRadiusMeters,
+                evictRadiusMeters,
+                minZoom,
+                evictZoom
+              });
+              if (!withinRange) continue;
+            }
+          } else {
+            const scLat = Number.isFinite(Number(sc.lat))
+              ? Number(sc.lat)
+              : Number(parcelVolume?.centerLat);
+            const scLng = Number.isFinite(Number(sc.lng))
+              ? Number(sc.lng)
+              : Number(parcelVolume?.centerLng);
+            const withinRange = shouldLoadDesktopMapModel({
+              scLat,
+              scLng,
+              viewCenterLat: activeViewport?.lat,
+              viewCenterLng: activeViewport?.lng,
+              viewZoom: activeViewport?.zoom,
+              isSelected: selectedId === scId,
+              isPendingPreview: Boolean(sc.isPendingPreview),
+              currentlyLoaded: entries.has(scId),
+              loadRadiusMeters,
+              evictRadiusMeters,
+              minZoom,
+              evictZoom
+            });
+            if (!withinRange) {
+              continue;
+            }
+          }
         }
       }
 
@@ -884,12 +1099,29 @@ export function createSculptureThreeLayer({
       return entries.get(String(scId || ''))?.transform || null;
     },
 
+    getActiveLandIds() {
+      return activeOrderedParcelIds.slice();
+    },
+
+    setPaused(nextPaused) {
+      const flag = Boolean(nextPaused);
+      if (paused === flag) return;
+      paused = flag;
+      if (!paused && mapInstance && typeof mapInstance.triggerRepaint === 'function') {
+        mapInstance.triggerRepaint();
+      }
+    },
+
     getStats() {
       let loadedCount = 0;
       for (const e of entries.values()) {
         if (e.loaded) loadedCount += 1;
       }
-      return { total: entries.size, loadedCount };
+      return {
+        total: entries.size,
+        loadedCount,
+        activeLandCount: activeOrderedParcelIds.length
+      };
     },
 
     onAdd(map, gl) {
@@ -941,7 +1173,8 @@ export function createSculptureThreeLayer({
     },
 
     render(gl, options) {
-      if (disposed || !renderer || !scene || !camera || !maplibregl?.MercatorCoordinate) return;
+      if (disposed || paused || !renderer || !scene || !camera || !maplibregl?.MercatorCoordinate) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (entries.size === 0) return;
       if (typeof gl?.isContextLost === 'function' && gl.isContextLost()) return;
 

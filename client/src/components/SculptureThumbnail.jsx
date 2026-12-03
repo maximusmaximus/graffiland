@@ -14,7 +14,8 @@ export default function SculptureThumbnail({
   size = null,
   hideBadge = false,
   className = '',
-  testId = 'gallery-sculpture-thumb'
+  testId = 'gallery-sculpture-thumb',
+  allowWebgl = true
 }) {
   const isSquare = variant === 'square';
   const directUrl = resolveDirectPreviewUrl(sculpture);
@@ -31,7 +32,7 @@ export default function SculptureThumbnail({
   }, [sig, directUrl, sculpture]);
 
   useEffect(() => {
-    if (isVisible || directUrl || thumbUrl) return undefined;
+    if (!allowWebgl || isVisible || directUrl || thumbUrl) return undefined;
     const node = hostRef.current;
     if (!node || typeof IntersectionObserver !== 'function') {
       setIsVisible(true);
@@ -48,10 +49,10 @@ export default function SculptureThumbnail({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [isVisible, directUrl, thumbUrl]);
+  }, [allowWebgl, isVisible, directUrl, thumbUrl]);
 
   useEffect(() => {
-    if (!isVisible || directUrl || thumbUrl || !sculpture) return undefined;
+    if (!allowWebgl || !isVisible || directUrl || thumbUrl || !sculpture) return undefined;
     let cancelled = false;
     renderSculptureThumbnail(sculpture).then((url) => {
       if (!cancelled && url) {
@@ -61,7 +62,7 @@ export default function SculptureThumbnail({
     return () => {
       cancelled = true;
     };
-  }, [isVisible, directUrl, thumbUrl, sig, sculpture]);
+  }, [allowWebgl, isVisible, directUrl, thumbUrl, sig, sculpture]);
 
   const svgW = isSquare ? 120 : 160;
   const svgH = 120;
@@ -94,6 +95,7 @@ export default function SculptureThumbnail({
       style={frameStyle}
       data-testid={testId}
       data-thumb-variant={variant}
+      data-webgl-deferred={!allowWebgl && !directUrl && !thumbUrl ? 'true' : 'false'}
       data-thumb-kind={
         thumbUrl ? 'image' : isoCubes.length > 0 ? 'voxel-iso' : 'model-placeholder'
       }

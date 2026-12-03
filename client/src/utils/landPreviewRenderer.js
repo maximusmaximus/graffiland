@@ -12,12 +12,54 @@ const DEFAULT_WIDTH = 560;
 const DEFAULT_HEIGHT = 315;
 const MAX_CACHE_ENTRIES = 80;
 const MAX_3D_SCULPTURES = 12;
+export const OFFSCREEN_WEBGL_IDLE_DISPOSE_MS = 15000;
 
 const previewCache = new Map();
 const inflightByKey = new Map();
 let renderChain = Promise.resolve();
 let sharedLandCtx = null;
 let webglUnavailable = false;
+let activeLandRenderCount = 0;
+let idleDisposeTimer = null;
+
+function cancelIdleDisposeTimer() {
+  if (idleDisposeTimer) {
+    clearTimeout(idleDisposeTimer);
+    idleDisposeTimer = null;
+  }
+}
+
+export function hasActiveLandPreviewWebglContext() {
+  return Boolean(sharedLandCtx);
+}
+
+export function disposeIdleLandPreviewContext() {
+  cancelIdleDisposeTimer();
+  if (!sharedLandCtx || activeLandRenderCount > 0) return false;
+  const ctx = sharedLandCtx;
+  sharedLandCtx = null;
+  try {
+    if (ctx.scene) ctx.scene.environment = null;
+    ctx.envRT?.dispose?.();
+    ctx.renderer?.dispose?.();
+    ctx.renderer?.forceContextLoss?.();
+  } catch {
+    // ignore WebGL teardown errors on already-lost contexts
+  }
+  return true;
+}
+
+function scheduleIdleDispose(delayMs = OFFSCREEN_WEBGL_IDLE_DISPOSE_MS) {
+  cancelIdleDisposeTimer();
+  if (!sharedLandCtx || activeLandRenderCount > 0) return;
+  idleDisposeTimer = setTimeout(() => {
+    idleDisposeTimer = null;
+    disposeIdleLandPreviewContext();
+  }, Math.max(0, Number(delayMs) || 0));
+  if (typeof idleDisposeTimer?.unref === 'function') {
+    idleDisposeTimer.unref();
+  }
+}
 
 function setCacheEntry(key, value) {
   if (!key || !value) return;
@@ -254,6 +296,7 @@ export function buildLandLowAngleSvgDataUrl(land, sculpturesOverride = null) {
 }
 
 function getSharedLandContext(width, height) {
+  cancelIdleDisposeTimer();
   if (webglUnavailable || typeof document === 'undefined') return null;
   if (!sharedLandCtx) {
     try {
@@ -296,7 +339,7 @@ function getSharedLandContext(width, height) {
 
       const camera = new THREE.PerspectiveCamera(38, width / height, 0.05, 1000);
       const maxAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() || 4;
-      sharedLandCtx = { renderer, scene, camera, maxAnisotropy, width, height };
+      sharedLandCtx = { renderer, scene, camera, envRT, maxAnisotropy, width, height };
     } catch {
       webglUnavailable = true;
       return null;
@@ -314,8 +357,13 @@ function getSharedLandContext(width, height) {
 }
 
 async function renderOneLandPreview(land, sculpturesOverride, { width, height }) {
+  activeLandRenderCount += 1;
+  cancelIdleDisposeTimer();
   const ctx = getSharedLandContext(width, height);
-  if (!ctx) return buildLandLowAngleSvgDataUrl(land, sculpturesOverride);
+  if (!ctx) {
+    activeLandRenderCount = Math.max(0, activeLandRenderCount - 1);
+    return buildLandLowAngleSvgDataUrl(land, sculpturesOverride);
+  }
 
   const { widthM, depthM, heightM } = resolveLandMetrics(land);
   const visible = getVisibleSculptures(land, sculpturesOverride).slice(0, MAX_3D_SCULPTURES);
@@ -488,6 +536,10 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
   } finally {
     ctx.scene.remove(root);
     disposeObject3D(root);
+    activeLandRenderCount = Math.max(0, activeLandRenderCount - 1);
+    if (activeLandRenderCount === 0) {
+      scheduleIdleDispose();
+    }
   }
 }
 
