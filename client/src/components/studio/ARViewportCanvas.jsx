@@ -11,11 +11,21 @@ import {
 } from '../../../../shared/voxelStroke.mjs';
 import SceneErrorBoundary from '../SceneErrorBoundary.jsx';
 import {
+  computeSolarLightVector,
   createLiveEnvUpdater,
   deviceOrientationToQuaternion,
   disposeObject3D,
   VOXEL_STEP
 } from '../VoxelEngine3D.js';
+import { registerKtx2Renderer } from '../../utils/customModelLoader.js';
+import {
+  applyPreviewHqFocusToSharpness,
+  computeTightLandShadowFrustum,
+  createAdaptiveQualityGovernor,
+  detectPreviewQualityCapability,
+  selectPreviewHighQualityLand,
+  stepAdaptiveQualityGovernor
+} from '../../utils/arLandPreviewQuality.js';
 import { updateThreeWireframeDepthFade } from '../../utils/prismDepthFade.js';
 import { filterStrokeAgainstPlacedItems } from '../../utils/arItemCollision.js';
 import { createObjectTransformGizmo } from '../../utils/arTransformGizmo3D.js';
@@ -179,7 +189,8 @@ function ARViewportCanvasInner({
   nearbyCameraLandRef = null,
   onSnapshotStillnessUpdate = null,
   onAutoSnapshotCapture = null,
-  snapshotCaptureBridgeRef = null
+  snapshotCaptureBridgeRef = null,
+  onPreviewHqLandChange = null
 }) {
   const [contextLost, setContextLost] = useState(false);
   const contextLostRef = useRef(false);
@@ -192,6 +203,8 @@ function ARViewportCanvasInner({
   onSnapshotStillnessUpdateRef.current = onSnapshotStillnessUpdate;
   const onAutoSnapshotCaptureRef = useRef(onAutoSnapshotCapture);
   onAutoSnapshotCaptureRef.current = onAutoSnapshotCapture;
+  const onPreviewHqLandChangeRef = useRef(onPreviewHqLandChange);
+  onPreviewHqLandChangeRef.current = onPreviewHqLandChange;
   const webxrActivePropRef = useRef(Boolean(webxrActive));
   webxrActivePropRef.current = Boolean(webxrActive);
 
@@ -322,8 +335,10 @@ function ARViewportCanvasInner({
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
       antialias: true,
-      preserveDrawingBuffer: true
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance'
     });
+    registerKtx2Renderer(renderer);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(host.clientWidth, host.clientHeight);
     renderer.setClearColor(0x000000, 0);
@@ -398,6 +413,36 @@ function ARViewportCanvasInner({
     shadowCatcher.visible = !initArViewOnly;
     scene.add(shadowCatcher);
     shadowPlaneRef.current = shadowCatcher;
+
+    // Dedicated Preview HQ Hero Land Lighting & Tight Shadow Rig:
+    // Engages ONLY when >= 90% of a specific land is framed in Preview view so that land
+    // receives razor-sharp tight shadows, rim highlights, and live studio IBL while off-focus
+    // lands stay lean and regular Preview mode incurs zero extra GPU cost.
+    const hqKeyLight = new THREE.DirectionalLight(0xfff8ec, 0);
+    hqKeyLight.position.set(5, 11, 4);
+    hqKeyLight.castShadow = false;
+    hqKeyLight.shadow.mapSize.width = 1024;
+    hqKeyLight.shadow.mapSize.height = 1024;
+    hqKeyLight.shadow.camera.near = 0.5;
+    hqKeyLight.shadow.camera.far = 48;
+    hqKeyLight.shadow.bias = -0.00035;
+    hqKeyLight.shadow.normalBias = 0.025;
+    hqKeyLight.shadow.radius = 2.5;
+    scene.add(hqKeyLight);
+    scene.add(hqKeyLight.target);
+
+    const hqRimLight = new THREE.DirectionalLight(0xbbe6ff, 0);
+    hqRimLight.position.set(-5, 7, -4);
+    scene.add(hqRimLight);
+    scene.add(hqRimLight.target);
+
+    const hqLandShadowGeo = new THREE.PlaneGeometry(1, 1);
+    const hqLandShadowMat = new THREE.ShadowMaterial({ opacity: 0.34 });
+    const hqLandShadowCatcher = new THREE.Mesh(hqLandShadowGeo, hqLandShadowMat);
+    hqLandShadowCatcher.rotation.x = -Math.PI / 2;
+    hqLandShadowCatcher.receiveShadow = true;
+    hqLandShadowCatcher.visible = false;
+    scene.add(hqLandShadowCatcher);
 
     const grid = new THREE.GridHelper(6, 30, 0x00f5d4, 0x26324d);
     grid.position.y = -0.805;
@@ -547,6 +592,10 @@ function ARViewportCanvasInner({
       syncLiveLensFov();
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      if (previewQualityCap?.hw) {
+        previewQualityCap.hw.viewportWidth = w;
+        previewQualityCap.hw.viewportHeight = h;
+      }
       if (occlusionCanvasRef.current) {
         const occW = Math.min(280, Math.max(96, w));
         const occH = Math.max(96, Math.round((occW * h) / Math.max(1, w)));
@@ -610,6 +659,36 @@ function ARViewportCanvasInner({
     let cachedSnapshotTarget = null;
     let lastSnapshotUiKey = '';
     const maxAnisotropy = Math.min(16, renderer.capabilities?.getMaxAnisotropy?.() || 8);
+    let previewQualityCap = detectPreviewQualityCapability({
+      renderer,
+      viewportWidth: host.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 390),
+      viewportHeight: host.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 844)
+    });
+    let qualityGovernor = createAdaptiveQualityGovernor(previewQualityCap);
+    let activePreviewHq = null;
+    let activePreviewHqConfig = previewQualityCap.config;
+    let lastPreviewHqCheck = 0;
+    let lastPreviewHqEnvPush = 0;
+    let lastPreviewHqKey = '';
+    let lastHqShadowMapSize = 1024;
+    let lastSolarVecAt = 0;
+    let cachedSolarVec = null;
+
+    const handleNetworkConnectionChange = () => {
+      const nextCap = detectPreviewQualityCapability({
+        renderer,
+        viewportWidth: host.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 390),
+        viewportHeight: host.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 844)
+      });
+      previewQualityCap = nextCap;
+      qualityGovernor = createAdaptiveQualityGovernor(nextCap);
+      activePreviewHqConfig = nextCap.config;
+    };
+    const netConn =
+      typeof navigator !== 'undefined'
+        ? navigator.connection || navigator.mozConnection || navigator.webkitConnection || null
+        : null;
+    netConn?.addEventListener?.('change', handleNetworkConnectionChange);
     const fusedQuat = new THREE.Quaternion();
     const baseCameraPos = { x: 0, y: 0.4, z: 2.2 };
     const scanFwdVec = new THREE.Vector3();
@@ -1430,6 +1509,185 @@ function ARViewportCanvasInner({
         }
         trackedPrismNodes = prismNodes;
 
+        // 90%-Framed Mobile Preview HQ Detection + Adaptive Connection/Browser/FPS Governor:
+        // When >= 90% of a specific land fits inside the mobile Preview viewport, promote ONLY
+        // that land to maximum sustainable quality (full native DPR up to 3x, 2048px tight shadows,
+        // rim lighting, 512x256 live camera PMREM IBL, 16x anisotropy, 0 haze, full voxel detail).
+        const isMobilePreviewFrame = Boolean(modeRef.current === 'preview' && !isPublishIsolatedFrame);
+        if (isMobilePreviewFrame && prismNodes.length > 0) {
+          if (now - lastPreviewHqCheck > 120 || !activePreviewHq) {
+            lastPreviewHqCheck = now;
+            activePreviewHq = selectPreviewHighQualityLand({
+              prismNodes,
+              nearbyGroupMatrixWorld: nearbyGroupRef.current.matrixWorld,
+              camera,
+              currentHqParcelId: activePreviewHq?.parcelId || '',
+              selectedLandId
+            });
+          }
+          const govSnap = stepAdaptiveQualityGovernor(qualityGovernor, {
+            dtMs,
+            nowMs: now,
+            active: Boolean(activePreviewHq)
+          });
+          activePreviewHqConfig = govSnap.config;
+        } else {
+          activePreviewHq = null;
+          stepAdaptiveQualityGovernor(qualityGovernor, { dtMs, nowMs: now, active: false });
+        }
+
+        if (activePreviewHq) {
+          const hqCfg = activePreviewHqConfig;
+          // Boost WebGL DPR to the highest native/budgeted resolution this browser can sustain
+          if (!activeXrSession) {
+            const hqDpr = hqCfg.targetPixelRatio;
+            if (Math.abs(hqDpr - lastPixelRatio) >= 0.04) {
+              lastPixelRatio = hqDpr;
+              renderer.setPixelRatio(hqDpr);
+            }
+            if (lastCanvasFilter !== '') {
+              lastCanvasFilter = '';
+              renderer.domElement.style.filter = '';
+            }
+          }
+          renderer.toneMappingExposure = hqCfg.toneMappingExposure;
+
+          // Focus dedicated tight shadow frustum + solar key + rim lighting directly onto THIS land
+          if (now - lastSolarVecAt > 30000 || !cachedSolarVec) {
+            lastSolarVecAt = now;
+            const loc = locationRef.current;
+            cachedSolarVec =
+              loc && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lng))
+                ? computeSolarLightVector(Number(loc.lat), Number(loc.lng))
+                : null;
+          }
+          const frustum = computeTightLandShadowFrustum(activePreviewHq.worldBounds, cachedSolarVec);
+          if (frustum) {
+            hqKeyLight.position.set(
+              frustum.lightPosition.x,
+              frustum.lightPosition.y,
+              frustum.lightPosition.z
+            );
+            hqKeyLight.target.position.set(frustum.target.x, frustum.target.y, frustum.target.z);
+            hqKeyLight.target.updateMatrixWorld();
+
+            if (hqCfg.enableShadows && hqCfg.shadowMapSize > 0) {
+              if (lastHqShadowMapSize !== hqCfg.shadowMapSize) {
+                lastHqShadowMapSize = hqCfg.shadowMapSize;
+                hqKeyLight.shadow.mapSize.width = hqCfg.shadowMapSize;
+                hqKeyLight.shadow.mapSize.height = hqCfg.shadowMapSize;
+                if (hqKeyLight.shadow.map) {
+                  hqKeyLight.shadow.map.dispose();
+                  hqKeyLight.shadow.map = null;
+                }
+              }
+              hqKeyLight.shadow.camera.left = -frustum.frustumBound;
+              hqKeyLight.shadow.camera.right = frustum.frustumBound;
+              hqKeyLight.shadow.camera.top = frustum.frustumBound;
+              hqKeyLight.shadow.camera.bottom = -frustum.frustumBound;
+              hqKeyLight.shadow.camera.near = frustum.near;
+              hqKeyLight.shadow.camera.far = frustum.far;
+              hqKeyLight.shadow.camera.updateProjectionMatrix();
+              hqKeyLight.shadow.radius = hqCfg.shadowRadius;
+              hqKeyLight.castShadow = true;
+              hqKeyLight.intensity = 1.28;
+              dirLight.intensity = 0.52;
+
+              hqLandShadowCatcher.position.set(frustum.target.x, frustum.groundY, frustum.target.z);
+              hqLandShadowCatcher.scale.set(frustum.catcherWidth, frustum.catcherDepth, 1);
+              hqLandShadowCatcher.visible = true;
+            } else {
+              hqKeyLight.castShadow = false;
+              hqKeyLight.intensity = 0.35;
+              dirLight.intensity = 1.25;
+              hqLandShadowCatcher.visible = false;
+            }
+
+            if (hqCfg.enableRimLight) {
+              hqRimLight.position.set(
+                frustum.rimPosition.x,
+                frustum.rimPosition.y,
+                frustum.rimPosition.z
+              );
+              hqRimLight.target.position.set(frustum.target.x, frustum.target.y, frustum.target.z);
+              hqRimLight.target.updateMatrixWorld();
+              hqRimLight.intensity = 0.58;
+            } else {
+              hqRimLight.intensity = 0;
+            }
+          }
+
+          // Live camera PMREM environment reflections in Preview HQ (512x256 on Ultra),
+          // plus procedural studio-sky IBL fallback when WebXR releases <video>
+          if (
+            !activeXrSession &&
+            videoRef.current &&
+            envUpdaterRef.current &&
+            hqCfg.envRefreshIntervalMs > 0 &&
+            now - lastPreviewHqEnvPush > hqCfg.envRefreshIntervalMs
+          ) {
+            lastPreviewHqEnvPush = now;
+            const envData = envUpdaterRef.current.update(videoRef.current, {
+              resolutionTier: hqCfg.envResolutionTier
+            });
+            if (envData) {
+              hasCapturedEnvRef.current = true;
+              scene.environment = envData.envTexture;
+              hemiLight.color.setHex(envData.skyColor);
+              hemiLight.groundColor.setHex(envData.groundColor);
+              if (atmosphericTintRef && Number.isFinite(envData.skyColor)) {
+                atmosphericTintRef.current = envData.skyColor;
+              }
+            }
+          } else if (!scene.environment && envUpdaterRef.current?.getStudioFallbackEnv) {
+            const studioEnv = envUpdaterRef.current.getStudioFallbackEnv();
+            if (studioEnv) {
+              scene.environment = studioEnv.envTexture;
+              hemiLight.color.setHex(studioEnv.skyColor);
+              hemiLight.groundColor.setHex(studioEnv.groundColor);
+            }
+          }
+
+          host.dataset.previewHqLand = activePreviewHq.parcelId;
+          host.dataset.previewHqTier = hqCfg.tier;
+          host.dataset.previewHqCoverage = String(activePreviewHq.visiblePct);
+          const nextHqKey = `${activePreviewHq.parcelId}:${hqCfg.tier}:${hqCfg.anisotropy}`;
+          if (nextHqKey !== lastPreviewHqKey) {
+            lastPreviewHqKey = nextHqKey;
+            onPreviewHqLandChangeRef.current?.({
+              parcelId: activePreviewHq.parcelId,
+              displayName: activePreviewHq.displayName,
+              visiblePct: activePreviewHq.visiblePct,
+              tier: hqCfg.tier,
+              tierLabel: hqCfg.label,
+              anisotropy: hqCfg.anisotropy,
+              targetPixelRatio: hqCfg.targetPixelRatio,
+              shadowMapSize: hqCfg.shadowMapSize,
+              maxHydratedSculptures: hqCfg.maxHydratedSculptures,
+              concurrentModelLoads: hqCfg.concurrentModelLoads,
+              networkTier: previewQualityCap.networkTier
+            });
+          }
+        } else {
+          if (hqKeyLight.castShadow || hqKeyLight.intensity > 0) {
+            hqKeyLight.castShadow = false;
+            hqKeyLight.intensity = 0;
+          }
+          if (hqRimLight.intensity > 0) hqRimLight.intensity = 0;
+          if (hqLandShadowCatcher.visible) hqLandShadowCatcher.visible = false;
+          if (dirLight.intensity !== 1.45) dirLight.intensity = 1.45;
+          if (renderer.toneMappingExposure !== 1.08) renderer.toneMappingExposure = 1.08;
+          if (lastPreviewHqKey !== '') {
+            lastPreviewHqKey = '';
+            host.dataset.previewHqLand = '';
+            host.dataset.previewHqTier = '';
+            host.dataset.previewHqCoverage = '0';
+            onPreviewHqLandChangeRef.current?.(null);
+          }
+        }
+
+        const activeHqParcelId = activePreviewHq?.parcelId || '';
+
         const nowWallMs = Date.now();
         const liveSpeedMps = Math.max(
           Number(locationRef.current?.speed || 0),
@@ -1464,7 +1722,11 @@ function ARViewportCanvasInner({
             selectedLandObj = sub;
           }
           const liveDistM = liveDistByParcelId.get(ud.parcelId) ?? ud.distanceMeters ?? 0;
-          const landSharp = computeProximitySharpness(liveDistM, { hazeTintHex });
+          const isHqFocusedLand = Boolean(activeHqParcelId && ud.parcelId === activeHqParcelId);
+          const rawLandSharp = computeProximitySharpness(liveDistM, { hazeTintHex });
+          const landSharp = isHqFocusedLand
+            ? applyPreviewHqFocusToSharpness(rawLandSharp, activePreviewHqConfig)
+            : rawLandSharp;
           const pPulse = 0.5 + 0.5 * Math.sin(now * (isSelLand ? 0.0075 : 0.0045));
           const baseWireOpacity = isSelLand
             ? 0.86 + pPulse * 0.14
@@ -1563,21 +1825,34 @@ function ARViewportCanvasInner({
             isPainting: isPaintingNow
           });
 
-          const effSharp = scApproach.sharpnessProfile;
-          const effFadeMul = scApproach.fadeMultiplier;
-          const effApproach = scApproach.approachProgress;
+          const isHqFocusedSc = Boolean(activeHqParcelId && ud.parcelId === activeHqParcelId);
+          const effSharp = isHqFocusedSc
+            ? applyPreviewHqFocusToSharpness(scApproach.sharpnessProfile, activePreviewHqConfig)
+            : activeHqParcelId
+            ? { ...scApproach.sharpnessProfile, enableShadows: false }
+            : scApproach.sharpnessProfile;
+          const effFadeMul = isHqFocusedSc ? 1 : scApproach.fadeMultiplier;
+          const effApproach = isHqFocusedSc ? 1 : scApproach.approachProgress;
+          const effAniso = isHqFocusedSc ? activePreviewHqConfig.anisotropy : maxAnisotropy;
+          const hqStateKey = isHqFocusedSc
+            ? `hq:${activePreviewHqConfig.tier}:${effAniso}:${activePreviewHqConfig.enableShadows ? 1 : 0}`
+            : activeHqParcelId
+            ? 'bg-noshadow'
+            : 'std';
 
           if (
             Math.abs(effSharp.sharpness - (ud._lastSharpness ?? -1)) >= 0.02 ||
             Math.abs(effFadeMul - (ud._lastFadeMul ?? -1)) >= 0.02 ||
             Math.abs(effApproach - (ud._lastApproach ?? -1)) >= 0.02 ||
-            ud._lastHazeHex !== hazeTintHex
+            ud._lastHazeHex !== hazeTintHex ||
+            ud._lastHqState !== hqStateKey
           ) {
             ud._lastSharpness = effSharp.sharpness;
             ud._lastFadeMul = effFadeMul;
             ud._lastApproach = effApproach;
             ud._lastHazeHex = hazeTintHex;
-            applyProximitySharpnessToObject3D(sub, effSharp, maxAnisotropy, {
+            ud._lastHqState = hqStateKey;
+            applyProximitySharpnessToObject3D(sub, effSharp, effAniso, {
               fadeMultiplier: effFadeMul,
               hazeTintHex
             });
@@ -1605,7 +1880,26 @@ function ARViewportCanvasInner({
             ud.baseGlowRing.scale.set(s, s, 1);
           }
         }
-      } else if (!isPublishIsolatedFrame && !cameraHiddenRef.current && walkingApproachRef) {
+      } else {
+        if (activePreviewHq) {
+          activePreviewHq = null;
+        }
+        if (hqKeyLight.castShadow || hqKeyLight.intensity > 0) {
+          hqKeyLight.castShadow = false;
+          hqKeyLight.intensity = 0;
+        }
+        if (hqRimLight.intensity > 0) hqRimLight.intensity = 0;
+        if (hqLandShadowCatcher.visible) hqLandShadowCatcher.visible = false;
+        if (dirLight.intensity !== 1.45) dirLight.intensity = 1.45;
+        if (renderer.toneMappingExposure !== 1.08) renderer.toneMappingExposure = 1.08;
+        if (lastPreviewHqKey !== '') {
+          lastPreviewHqKey = '';
+          host.dataset.previewHqLand = '';
+          host.dataset.previewHqTier = '';
+          host.dataset.previewHqCoverage = '0';
+          onPreviewHqLandChangeRef.current?.(null);
+        }
+        if (!isPublishIsolatedFrame && !cameraHiddenRef.current && walkingApproachRef) {
         const nowWallMs = Date.now();
         const liveSpeedMps = Math.max(
           Number(locationRef.current?.speed || 0),
@@ -1625,6 +1919,7 @@ function ARViewportCanvasInner({
           hasUnsavedDraft: (voxelsRef.current?.length || 0) > 0,
           updatedAt: nowWallMs
         };
+        }
       }
 
       // Live 60fps 3D-to-2D center-tracking for floating AR land name pills (zero React re-renders!)
@@ -1771,7 +2066,7 @@ function ARViewportCanvasInner({
             selectedLandApproach?.sharpnessProfile ||
             computeProximitySharpness(effectiveSelDist);
 
-          if (!activeXrSession) {
+          if (!activeXrSession && !activePreviewHq) {
             const nativeDpr = Math.min(window.devicePixelRatio || 1, 2.5);
             const targetDpr = Math.max(
               0.85,
@@ -1786,6 +2081,7 @@ function ARViewportCanvasInner({
           const hasDraftBlocks = (voxelsRef.current?.length || 0) > 0;
           const nextFilter =
             !activeXrSession &&
+            !activePreviewHq &&
             !isInsideSelectedLand &&
             interactingLand &&
             !hasDraftBlocks &&
@@ -1831,7 +2127,7 @@ function ARViewportCanvasInner({
             lastCanvasFilter = '';
             renderer.domElement.style.filter = '';
           }
-          if (!activeXrSession) {
+          if (!activeXrSession && !activePreviewHq) {
             const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
             if (Math.abs(baseDpr - lastPixelRatio) >= 0.12) {
               lastPixelRatio = baseDpr;
@@ -2113,6 +2409,7 @@ function ARViewportCanvasInner({
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleViewportOrFullscreenTransition);
       window.visualViewport?.removeEventListener?.('resize', handleResize);
+      netConn?.removeEventListener?.('change', handleNetworkConnectionChange);
       if (typeof document !== 'undefined') {
         document.removeEventListener('fullscreenchange', handleViewportOrFullscreenTransition);
         document.removeEventListener('webkitfullscreenchange', handleViewportOrFullscreenTransition);
@@ -2121,6 +2418,9 @@ function ARViewportCanvasInner({
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       envUpdaterRef.current?.dispose();
       disposeObject3D(nearbyGroup);
+      hqKeyLight.shadow?.map?.dispose?.();
+      hqLandShadowGeo.dispose();
+      hqLandShadowMat.dispose();
       ringGeo.dispose();
       ringMat.dispose();
       dotGeo.dispose();
