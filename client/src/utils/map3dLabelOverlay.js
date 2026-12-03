@@ -3,7 +3,7 @@ import {
   extractSculptureScale,
   parcelLocalOffsetToWorldLatLng
 } from '../../../shared/sculpturePlacement.mjs';
-import { placeFloatingLabelRect } from './canvasLabelLayout.js';
+import { placeFloatingLabelRect, rectsOverlap } from './canvasLabelLayout.js';
 import { buildSculptureShareUrl } from './clipboard.js';
 
 /**
@@ -658,6 +658,82 @@ export function planOutsideBoxArtworkTag({
  * slightly outside the closest side of the projected land box and computes the exact
  * `boxEntry` point where its leader line crosses the box edge so the interior fades cleanly.
  */
+function findCollisionFreeVerticalY({
+  idealY,
+  x,
+  w,
+  h,
+  minTop,
+  maxTop,
+  blockers = [],
+  gapPx = 6
+}) {
+  const clampedIdeal = Math.max(minTop, Math.min(maxTop, idealY));
+  if (!Array.isArray(blockers) || blockers.length === 0) return clampedIdeal;
+
+  const tryWithPad = (pad) => {
+    const forbidden = [];
+    for (const b of blockers) {
+      if (!b || !(b.w > 0) || !(b.h > 0)) continue;
+      // Only blockers whose X span overlaps [x, x + w] (with pad) constrain Y
+      if (x + w + pad <= b.x || b.x + b.w + pad <= x) continue;
+      const lo = b.y - pad - h;
+      const hi = b.y + b.h + pad;
+      if (hi <= minTop || lo >= maxTop) continue;
+      forbidden.push([lo, hi]);
+    }
+    if (forbidden.length === 0) return clampedIdeal;
+
+    forbidden.sort((a, b) => a[0] - b[0]);
+    const merged = [forbidden[0]];
+    for (let i = 1; i < forbidden.length; i += 1) {
+      const cur = forbidden[i];
+      const prev = merged[merged.length - 1];
+      if (cur[0] <= prev[1]) {
+        prev[1] = Math.max(prev[1], cur[1]);
+      } else {
+        merged.push(cur);
+      }
+    }
+
+    const free = [];
+    let cursor = minTop;
+    for (const [lo, hi] of merged) {
+      if (lo >= cursor) {
+        free.push([cursor, Math.min(maxTop, lo)]);
+      }
+      if (hi > cursor) {
+        cursor = hi;
+      }
+    }
+    if (cursor <= maxTop) {
+      free.push([cursor, maxTop]);
+    }
+    if (free.length === 0) return null;
+
+    let bestY = null;
+    let bestDist = Infinity;
+    for (const [a, b] of free) {
+      if (b < a) continue;
+      const cand = Math.max(a, Math.min(b, clampedIdeal));
+      const dist = Math.abs(cand - clampedIdeal);
+      // Slight tie-break favoring pushing downward below top blockers instead of jumping above
+      const tieBias = cand >= clampedIdeal ? 0 : 0.25;
+      if (dist + tieBias < bestDist) {
+        bestDist = dist + tieBias;
+        bestY = cand;
+      }
+    }
+    return bestY;
+  };
+
+  for (const pad of [gapPx, Math.min(2, gapPx), 0]) {
+    const found = tryWithPad(pad);
+    if (found !== null) return found;
+  }
+  return clampedIdeal;
+}
+
 export function computeSideArtworkCallouts({
   sculptures = [],
   volume = null,
@@ -669,28 +745,27 @@ export function computeSideArtworkCallouts({
   topInsetPx = 62,
   bottomInsetPx = 46,
   marginPx = 10,
-  labelHeight = 36,
-  gapPx = 8,
+  labelHeight = 28,
+  gapPx = 6,
   landBox = null,
   dockOutsideBox = false,
-  boxGapPx = 20
+  boxGapPx = 20,
+  avoidRects = []
 } = {}) {
   const visible = (sculptures || []).filter((sc) => sc && !sc.hidden && sc.id);
   if (visible.length === 0 || viewportWidth <= 0 || viewportHeight <= 0) return [];
 
   const isNarrow = viewportWidth < 520;
-  const minLabelWidth = isNarrow ? 112 : 132;
-  const elbowStub = isNarrow ? 10 : dockOutsideBox && landBox ? Math.max(8, Math.round(boxGapPx * 0.45)) : 18;
+  const minLabelWidth = isNarrow ? 72 : 104;
+  const elbowStub = isNarrow ? 8 : dockOutsideBox && landBox ? Math.max(8, Math.round(boxGapPx * 0.45)) : 16;
   const estimateCalloutWidth = (item, maxAllowed) => {
     const titleStr = String(item?.title || '');
-    const subStr = String(item?.subtitle || '');
-    const previewPad = item?.isPendingPreview ? 52 : 0;
-    // Bold 11.5px title (~7.1px avg char width) + 9.5px mono meta (~5.9px avg char) + padding & 26px ↗ button
-    const chromePx = isNarrow ? 42 : 48;
-    const neededTitle = Math.ceil(titleStr.length * (isNarrow ? 6.6 : 7.2)) + previewPad;
-    const neededSub = Math.ceil(subStr.length * 6.0);
-    const desired = Math.max(neededTitle, neededSub) + chromePx;
-    return Math.max(minLabelWidth, Math.min(maxAllowed, desired));
+    const previewPad = item?.isPendingPreview ? 46 : 0;
+    // Compact single-line sculpture title (9.5px narrow / 10.5px desktop) + padding & 24px ↗ button
+    const chromePx = isNarrow ? 34 : 44;
+    const neededTitle = Math.ceil(titleStr.length * (isNarrow ? 5.8 : 7.0)) + previewPad;
+    const desired = neededTitle + chromePx;
+    return Math.max(Math.min(minLabelWidth, maxAllowed), Math.min(maxAllowed, desired));
   };
 
   const baseAlt = Number(volume?.baseAltitudeM || 0);
@@ -865,63 +940,137 @@ export function computeSideArtworkCallouts({
   }
 
   const hasBothSides = leftItems.length > 0 && rightItems.length > 0;
+  const hardHalfCap = hasBothSides
+    ? Math.max(64, Math.floor((viewportWidth - marginPx * 2 - 12) / 2))
+    : Math.max(88, viewportWidth - marginPx * 2);
   const maxLabelWidth = isNarrow
-    ? Math.min(hasBothSides ? 168 : 210, Math.max(120, Math.round(viewportWidth * (hasBothSides ? 0.39 : 0.48))))
-    : Math.min(hasBothSides ? 256 : 292, Math.max(168, Math.round(viewportWidth * (hasBothSides ? 0.31 : 0.38))));
+    ? Math.min(hardHalfCap, hasBothSides ? 142 : 186)
+    : Math.min(hardHalfCap, hasBothSides ? 256 : 292);
+
+  const normalizedAvoidRects = Array.isArray(avoidRects)
+    ? avoidRects.filter(
+        (r) =>
+          r &&
+          Number.isFinite(Number(r.x)) &&
+          Number.isFinite(Number(r.y)) &&
+          Number(r.w) > 0 &&
+          Number(r.h) > 0
+      )
+    : [];
+
+  const computeCalloutX = (side, itemWidth, yPos) => {
+    if (dockOutsideBox && landBox) {
+      const bandSpan = getHorizontalSpanForBand(landBox, yPos, yPos + labelHeight) || {
+        leftX: landBox.minX,
+        rightX: landBox.maxX
+      };
+      const idealX =
+        side === 'left'
+          ? bandSpan.leftX - boxGapPx - itemWidth
+          : bandSpan.rightX + boxGapPx;
+      return Math.max(marginPx, Math.min(viewportWidth - marginPx - itemWidth, idealX));
+    }
+    return side === 'left' ? marginPx : Math.max(marginPx, viewportWidth - marginPx - itemWidth);
+  };
+
+  const placedAllRects = [];
 
   const placeColumn = (items, side) => {
     const sorted = [...items].sort((a, b) => a.targetY - b.targetY);
     const minTop = topInsetPx;
     const maxBottom = Math.max(minTop + labelHeight, viewportHeight - bottomInsetPx);
-    const placed = sorted.map((item) => {
-      const idealY = item.targetY - labelHeight / 2;
-      return {
+    const maxTop = Math.max(minTop, maxBottom - labelHeight);
+
+    // Phase 1: Initial monotonic placement avoiding HUD / land-label blockers
+    const placed = [];
+    for (let i = 0; i < sorted.length; i += 1) {
+      const item = sorted[i];
+      const itemWidth = estimateCalloutWidth(item, maxLabelWidth);
+      const prevFloor = i > 0 ? placed[i - 1].y + labelHeight + gapPx : minTop;
+      const desiredY = Math.max(prevFloor, Math.min(maxTop, item.targetY - labelHeight / 2));
+      let x = computeCalloutX(side, itemWidth, desiredY);
+      const blockers = [
+        ...normalizedAvoidRects,
+        ...placedAllRects,
+        ...placed.map((p) => ({ x: p.x, y: p.y, w: p.width, h: labelHeight }))
+      ];
+      let y = findCollisionFreeVerticalY({
+        idealY: desiredY,
+        x,
+        w: itemWidth,
+        h: labelHeight,
+        minTop: prevFloor <= maxTop ? prevFloor : minTop,
+        maxTop,
+        blockers,
+        gapPx
+      });
+      // Re-evaluate X for sloped land box at resolved Y, then verify Y once more if X shifted
+      const nextX = computeCalloutX(side, itemWidth, y);
+      if (Math.abs(nextX - x) > 1) {
+        x = nextX;
+        const collidesAfterXShift = blockers.some((b) =>
+          rectsOverlap({ x, y, w: itemWidth, h: labelHeight }, b, gapPx)
+        );
+        if (collidesAfterXShift) {
+          y = findCollisionFreeVerticalY({
+            idealY: y,
+            x,
+            w: itemWidth,
+            h: labelHeight,
+            minTop: prevFloor <= maxTop ? prevFloor : minTop,
+            maxTop,
+            blockers,
+            gapPx
+          });
+        }
+      }
+      placed.push({
         ...item,
         side,
-        y: Math.max(minTop, Math.min(maxBottom - labelHeight, idealY))
-      };
-    });
-
-    // Forward pass: push overlapping cards downward
-    for (let i = 1; i < placed.length; i++) {
-      const prevBottom = placed[i - 1].y + labelHeight + gapPx;
-      if (placed[i].y < prevBottom) {
-        placed[i].y = prevBottom;
-      }
+        x,
+        y,
+        width: itemWidth
+      });
     }
-    // Backward pass: pull back upward if bottom overflowed
+
+    // Phase 2: Gentle backward pull-up if bottom overflowed, strictly preserving zero overlap with blockers
     if (placed.length > 0) {
       const overflow = placed[placed.length - 1].y + labelHeight - maxBottom;
       if (overflow > 0) {
-        for (let i = placed.length - 1; i >= 0; i--) {
-          placed[i].y = Math.max(minTop, placed[i].y - overflow);
-          if (i < placed.length - 1) {
-            const maxAllowed = placed[i + 1].y - labelHeight - gapPx;
-            if (placed[i].y > maxAllowed) placed[i].y = Math.max(minTop, maxAllowed);
-          }
+        for (let i = placed.length - 1; i >= 0; i -= 1) {
+          const item = placed[i];
+          const upperBound =
+            i < placed.length - 1 ? placed[i + 1].y - labelHeight - gapPx : maxTop;
+          const targetPullY = Math.max(minTop, Math.min(upperBound, item.y - overflow));
+          const otherBlockers = [
+            ...normalizedAvoidRects,
+            ...placedAllRects,
+            ...placed
+              .filter((_, idx) => idx !== i)
+              .map((p) => ({ x: p.x, y: p.y, w: p.width, h: labelHeight }))
+          ];
+          item.y = findCollisionFreeVerticalY({
+            idealY: targetPullY,
+            x: item.x,
+            w: item.width,
+            h: labelHeight,
+            minTop,
+            maxTop: Math.max(minTop, upperBound),
+            blockers: otherBlockers,
+            gapPx
+          });
+          item.x = computeCalloutX(side, item.width, item.y);
         }
       }
     }
 
     return placed.map((item) => {
-      const itemWidth = estimateCalloutWidth(item, maxLabelWidth);
-      let x;
-      if (dockOutsideBox && landBox) {
-        const bandSpan = getHorizontalSpanForBand(landBox, item.y, item.y + labelHeight) || {
-          leftX: landBox.minX,
-          rightX: landBox.maxX
-        };
-        const idealX =
-          side === 'left'
-            ? bandSpan.leftX - boxGapPx - itemWidth
-            : bandSpan.rightX + boxGapPx;
-        x = Math.max(marginPx, Math.min(viewportWidth - marginPx - itemWidth, idealX));
-      } else {
-        x = side === 'left' ? marginPx : Math.max(marginPx, viewportWidth - marginPx - itemWidth);
-      }
+      const rx = Math.round(item.x);
+      const ry = Math.round(item.y);
+      placedAllRects.push({ x: rx, y: ry, w: item.width, h: labelHeight });
 
-      const fromX = side === 'left' ? x + itemWidth : x;
-      const fromY = item.y + labelHeight / 2;
+      const fromX = side === 'left' ? rx + item.width : rx;
+      const fromY = ry + labelHeight / 2;
       const elbowX = side === 'left' ? fromX + elbowStub : fromX - elbowStub;
       const elbowY = fromY;
       const boxEntry = landBox
@@ -935,9 +1084,9 @@ export function computeSideArtworkCallouts({
 
       return {
         ...item,
-        x: Math.round(x),
-        y: Math.round(item.y),
-        width: itemWidth,
+        x: rx,
+        y: ry,
+        width: item.width,
         height: labelHeight,
         fromX: Math.round(fromX),
         fromY: Math.round(fromY),

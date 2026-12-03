@@ -43,7 +43,7 @@ import {
   buildProjectedLandBox,
   computeSideArtworkCallouts
 } from '../utils/map3dLabelOverlay.js';
-import { formatDimensionTriple, useMeasurementUnits } from '../utils/measurementUnits.js';
+import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
 import { computeNeighborEdgeArrows } from '../utils/neighborEdgeArrows.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
@@ -379,19 +379,6 @@ export default function PlotVisitView({
     { defaultName: 'Land' }
   );
   const landDimensions = formatLandDimensions(activeParcel, unitSystem);
-  const activeParcelVolume = useMemo(
-    () => (activeParcel ? resolveParcelVolume(activeParcel) : null),
-    [activeParcel]
-  );
-  const landCompactDims = activeParcelVolume
-    ? formatDimensionTriple(
-        activeParcelVolume.widthMeters,
-        activeParcelVolume.depthMeters,
-        activeParcelVolume.heightMeters,
-        unitSystem,
-        { compact: true }
-      )
-    : '';
   const landExpiration = formatLandExpiration(activeParcel);
 
   const userWallets = useMemo(() => {
@@ -1033,20 +1020,22 @@ export default function PlotVisitView({
       const topCenterX = pts.reduce((sum, p) => sum + p.x, 0) / pts.length;
       const topCenterY = Math.min(...pts.map((p) => p.y));
       const bottomCenterY = Math.max(...pts.map((p) => p.y));
-      const pillHeight = w < 520 ? 46 : 44;
-      const minTopY = w < 520 ? 58 : 48;
-      const idealAboveY = topCenterY - pillHeight - 22;
+      const pillHeight = w < 520 ? 34 : 36;
+      const minTopY = w < 520 ? 50 : 46;
+      const idealAboveY = topCenterY - pillHeight - 20;
       const placeBelow =
-        idealAboveY < minTopY && bottomCenterY + 20 + pillHeight <= h - 20;
+        idealAboveY < minTopY && bottomCenterY + 18 + pillHeight <= h - 20;
       const labelY = placeBelow
-        ? Math.min(h - pillHeight - 16, bottomCenterY + 20)
+        ? Math.min(h - pillHeight - 16, bottomCenterY + 18)
         : Math.max(minTopY, idealAboveY);
-      const halfPad = Math.min(148, Math.max(84, Math.round(w * 0.34)));
+      const halfPad = Math.min(140, Math.max(80, Math.round(w * 0.32)));
       const clampedX = Math.max(halfPad, Math.min(w - halfPad, topCenterX));
       if (topCenterX >= -80 && topCenterX <= w + 80 && topCenterY >= -60 && topCenterY <= h + 80) {
         landTag = {
           centerX: Math.round(clampedX),
           y: Math.round(labelY),
+          w: Math.round(halfPad * 2),
+          h: pillHeight,
           fromX: Math.round(clampedX),
           fromY: Math.round(placeBelow ? labelY : labelY + pillHeight),
           toX: Math.round(topCenterX),
@@ -1057,20 +1046,24 @@ export default function PlotVisitView({
     }
 
     const landBox2d = pts.length >= 3 ? buildProjectedLandBox(pts) : null;
+    const land2dAvoidRects = landTag
+      ? [{ x: landTag.centerX - landTag.w / 2, y: landTag.y, w: landTag.w, h: landTag.h }]
+      : [];
     const allCallouts = computeSideArtworkCallouts({
       sculptures: visibleSculpturesRef.current || [],
       volume: curParcel?.volume || null,
       viewportWidth: w,
       viewportHeight: h,
       selectedSculptureId: selectedSculptureIdRef.current || '',
-      topInsetPx: w < 520 ? 112 : 76,
-      bottomInsetPx: w < 520 ? 54 : 46,
+      topInsetPx: w < 520 ? 52 : 48,
+      bottomInsetPx: w < 520 ? 48 : 44,
       marginPx: w < 520 ? 8 : 14,
-      labelHeight: 46,
-      gapPx: 8,
+      labelHeight: w < 520 ? 26 : 30,
+      gapPx: 6,
       landBox: landBox2d,
       dockOutsideBox: true,
-      boxGapPx: w < 520 ? 14 : 20,
+      boxGapPx: w < 520 ? 14 : 18,
+      avoidRects: land2dAvoidRects,
       projectScreenPt: (lng, lat) => {
         const pt = map.latLngToContainerPoint([Number(lat), Number(lng)]);
         return { x: pt.x, y: pt.y };
@@ -2164,14 +2157,6 @@ export default function PlotVisitView({
                           <span className="plot-iso-land-dot" aria-hidden="true" />
                           <span className="plot-iso-land-label-text">
                             <span className="plot-iso-land-name">{landDisplayName}</span>
-                            {landCompactDims && (
-                              <span
-                                className="plot-iso-land-dims mono"
-                                data-testid="plot-land-label-size"
-                              >
-                                {landCompactDims}
-                              </span>
-                            )}
                           </span>
                         </button>
                         {canOpenPlotChat && (
@@ -2325,7 +2310,6 @@ export default function PlotVisitView({
                           )}
                           <span className="plot-iso-callout-title">{c.title}</span>
                         </span>
-                        <span className="plot-iso-callout-meta mono">{c.subtitle}</span>
                       </button>
                       {c.isPendingPreview ? (
                         <button
