@@ -7,9 +7,40 @@
 import { useEffect, useState } from 'react';
 import { countLeadingZeroBits, formatCooldownDuration } from '../../../shared/abuseGuard.mjs';
 
-const cooldownMap = new Map(); // scope -> { expiresAtMs, reason, level }
+const cooldownMap = new Map(); // scope -> { scope, expiresAtMs, reason, level }
 const cooldownListeners = new Set();
 const noticeListeners = new Set();
+
+export const COOLDOWN_POLL_INTERVAL_MS = 5000;
+
+const SLOWDOWN_SCOPE_LABELS = {
+  draft_save: 'saving drafts',
+  chat_message: 'sending chat messages',
+  chat_admin: 'updating chat settings',
+  publish: 'publishing art',
+  land_create: 'creating a new Land',
+  land_settings: 'updating Land settings',
+  profile_update: 'updating your profile',
+  media_upload: 'uploading images',
+  social_write: 'updating land activity',
+  auth_anon: 'signing in',
+  mcp_write: 'agent actions'
+};
+
+/**
+ * Returns simple, plain-English copy explaining a temporary Slow Down pause.
+ * @param {{ scope?: string, formatted?: string, reason?: string } | null | undefined} cooldown
+ */
+export function getSlowdownExplanation(cooldown) {
+  const scopeKey = String(cooldown?.scope || '').trim();
+  const actionLabel = SLOWDOWN_SCOPE_LABELS[scopeKey] || 'that action';
+  const waitText = cooldown?.formatted ? ` (${cooldown.formatted} left)` : '';
+  return {
+    title: 'Why am I seeing Slow down?',
+    summary: `To prevent spam and keep SPRAY.LAND fast for everyone, ${actionLabel} pauses briefly when too many requests happen back-to-back${waitText}.`,
+    tip: 'Your art, drafts, and chats are safe. Wait for the timer to reach zero before trying again — tapping repeatedly during the pause can make the wait longer.'
+  };
+}
 
 function notifyCooldownListeners() {
   for (const fn of cooldownListeners) {
@@ -35,7 +66,12 @@ export function recordActionCooldown({
   if (sec <= 0) return;
   const expiresAtMs = Date.now() + sec * 1000;
   const cleanScope = String(scope || 'global');
-  const entry = { expiresAtMs, reason: String(reason || ''), level: Number(cooldownLevel || 1) };
+  const entry = {
+    scope: cleanScope,
+    expiresAtMs,
+    reason: String(reason || ''),
+    level: Number(cooldownLevel || 1)
+  };
   cooldownMap.set(cleanScope, entry);
   cooldownMap.set('global', entry);
   notifyCooldownListeners();
@@ -47,16 +83,17 @@ export function recordActionCooldown({
  */
 export function getActionCooldown(scope = 'global') {
   const entry = cooldownMap.get(String(scope || 'global'));
-  if (!entry) return { active: false, remainingSec: 0, reason: '', level: 0 };
+  if (!entry) return { active: false, remainingSec: 0, scope: '', reason: '', level: 0 };
   const remainingSec = Math.max(0, Math.ceil((entry.expiresAtMs - Date.now()) / 1000));
   if (remainingSec <= 0) {
     cooldownMap.delete(String(scope || 'global'));
-    return { active: false, remainingSec: 0, reason: '', level: 0 };
+    return { active: false, remainingSec: 0, scope: '', reason: '', level: 0 };
   }
   return {
     active: true,
     remainingSec,
     formatted: formatCooldownDuration(remainingSec),
+    scope: entry.scope || String(scope || 'global'),
     reason: entry.reason,
     level: entry.level
   };
@@ -109,12 +146,17 @@ export function useActionCooldown(scope = 'global') {
     const ensureTimer = (active) => {
       if (active && interval === null) {
         interval = setInterval(() => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
           const next = getActionCooldown(scope);
           setState((prev) =>
-            prev.remainingSec === next.remainingSec && prev.active === next.active ? prev : next
+            prev.remainingSec === next.remainingSec &&
+            prev.active === next.active &&
+            prev.scope === next.scope
+              ? prev
+              : next
           );
           if (!next.active) stopTimer();
-        }, 500);
+        }, COOLDOWN_POLL_INTERVAL_MS);
         if (typeof interval?.unref === 'function') interval.unref();
       } else if (!active) {
         stopTimer();
@@ -123,15 +165,30 @@ export function useActionCooldown(scope = 'global') {
     const sync = () => {
       const next = getActionCooldown(scope);
       setState((prev) =>
-        prev.remainingSec === next.remainingSec && prev.active === next.active ? prev : next
+        prev.remainingSec === next.remainingSec &&
+        prev.active === next.active &&
+        prev.scope === next.scope
+          ? prev
+          : next
       );
       ensureTimer(next.active);
     };
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        sync();
+      }
+    };
     sync();
     const unsub = subscribeActionCooldowns(sync);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
     return () => {
       unsub();
       stopTimer();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
     };
   }, [scope]);
 

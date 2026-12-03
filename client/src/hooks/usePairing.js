@@ -323,6 +323,7 @@ export function usePairing({
     if (!reqId) return undefined;
     let cancelled = false;
     const poll = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       try {
         const res = await api.getSignatureRequest(reqId, agentPublishPrompt.pairingCode);
         const reqObj = res?.request;
@@ -335,7 +336,7 @@ export function usePairing({
         // keep polling
       }
     };
-    const timer = setInterval(poll, 2200);
+    const timer = setInterval(poll, 22000);
     return () => {
       cancelled = true;
       clearInterval(timer);

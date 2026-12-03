@@ -38,7 +38,9 @@ export default function SceneCoverageWidget({
   onExploreLands = null,
   onOpenNearbyObjects = null,
   dismissedReason = '',
-  stuckHint = false
+  stuckHint = false,
+  pendingChatLabel = '',
+  onCancelPendingChat = null
 }) {
   const { unitSystem } = useMeasurementUnits();
   const activeLoss = mappingRestartPrompt || calibrationLoss || null;
@@ -545,11 +547,33 @@ export default function SceneCoverageWidget({
 
           <div className="scene-scan-hint">{activeHint}</div>
 
-          {isCenteredOverlay && (
-            <div className="calibration-gate-note">
-              Drawing unlocks automatically once calibrated
-            </div>
-          )}
+          {isCenteredOverlay &&
+            (pendingChatLabel ? (
+              <div
+                className="calibration-pending-chat-note"
+                data-testid="calibration-pending-chat-note"
+                role="status"
+              >
+                <span>
+                  <XeroIcon emoji="💬" size={12} /> Opening <strong>{pendingChatLabel}</strong>{' '}
+                  Chat automatically once calibrated
+                </span>
+                {onCancelPendingChat && (
+                  <button
+                    type="button"
+                    className="calibration-pending-chat-cancel"
+                    data-testid="calibration-cancel-pending-chat-btn"
+                    onClick={() => onCancelPendingChat()}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="calibration-gate-note">
+                Drawing unlocks automatically once calibrated
+              </div>
+            ))}
 
           {isCenteredOverlay && stuckHint && onOpenNearbyObjects && (
             <button

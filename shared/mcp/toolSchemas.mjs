@@ -571,5 +571,261 @@ export const MCP_TOOLS = [
       },
       required: ['listingId']
     }
+  },
+  // --- SPRAY.LAND Framework PR1 Primitives & Land DAO Tools ---
+  {
+    name: 'create_trigger',
+    description:
+      'Create or propose a Trigger on a Land or Sculpture (press_tap, move_drag, proximity_enter, chat_command; optional Hidden Trigger unlocked via chat command or key; forward-compatible physicsMeta). AI agents always queue into the Landholder/DAO approval queue and cannot execute without approval.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        sculptureId: { type: 'string', description: 'Optional Sculpture ID on the Land to bind this Trigger to.' },
+        triggerType: {
+          type: 'string',
+          enum: ['press_tap', 'move_drag', 'proximity_enter', 'chat_command']
+        },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        isHidden: { type: 'boolean', description: 'Hide from public visitors until unlocked via chat command or key.' },
+        unlockMode: { type: 'string', enum: ['none', 'chat_command', 'key', 'physical_key'] },
+        unlockSecret: { type: 'string', description: 'Secret phrase or key (stored as SHA-256 hash only).' },
+        unlockHint: { type: 'string' },
+        chatCommand: { type: 'string', description: 'Slash command for chat_command triggers (e.g. "/open").' },
+        proximityRadiusM: { type: 'number', description: 'Radius in meters for proximity_enter (0.5–50m).' },
+        actionType: {
+          type: 'string',
+          enum: ['notify', 'reveal_hidden', 'open_link', 'transport', 'reward', 'webhook_event', 'custom']
+        },
+        actionPayload: { type: 'object' },
+        physicsMeta: { type: 'object', description: 'Optional metadata hooks for future hand/physics model actions.' },
+        cooldownSec: { type: 'number' },
+        signature: { type: 'string', description: 'Optional EIP-191 creation signature.' },
+        signerAddress: { type: 'string' },
+        nonce: { type: 'string' }
+      },
+      required: ['parcelId', 'triggerType', 'name']
+    }
+  },
+  {
+    name: 'list_triggers',
+    description:
+      'List active Triggers on a Land or Sculpture. Hidden Triggers stay masked unless unlocked with unlockSecret or inspected by a Landholder/DAO member.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        sculptureId: { type: 'string' },
+        includeHidden: { type: 'boolean' },
+        unlockSecret: { type: 'string' }
+      },
+      required: ['parcelId']
+    }
+  },
+  {
+    name: 'fire_trigger',
+    description:
+      'Fire/invoke a Trigger by ID (validating hidden unlock secret/chatCommand, proximity coordinates, cooldowns, and writing to trigger_audit_log).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        triggerId: { type: 'string' },
+        chatCommand: { type: 'string' },
+        unlockSecret: { type: 'string' },
+        lat: { type: 'number' },
+        lng: { type: 'number' },
+        eventData: { type: 'object' }
+      },
+      required: ['triggerId']
+    }
+  },
+  {
+    name: 'create_link',
+    description:
+      'Attach or propose a bidirectional Link (pull/send/bidirectional) on a surface or shape of a Land or Sculpture. Supports web, land, sculpture, app, transport, and media/old_medium links with platform-cached low-res previews (R2 MEDIA_BUCKET, <=150 KB, <=512px) and creator/app-defined fullResPolicy. AI agents route to approval queue.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        sculptureId: { type: 'string' },
+        linkType: {
+          type: 'string',
+          enum: ['land', 'sculpture', 'web', 'media', 'old_medium', 'app', 'transport']
+        },
+        direction: { type: 'string', enum: ['pull', 'send', 'bidirectional'] },
+        title: { type: 'string' },
+        description: { type: 'string' },
+        targetUrl: { type: 'string', description: 'Safe https:// URL (private/local hosts rejected).' },
+        targetParcelId: { type: 'string' },
+        targetSculptureId: { type: 'string' },
+        surfaceAttachment: {
+          type: 'object',
+          description: 'Surface attachment metadata: { face, shapeAnchor, localOffset: {x,y,z}, normal: {x,y,z}, uv: {u,v} }.'
+        },
+        isHidden: { type: 'boolean' },
+        unlockTriggerId: { type: 'string' },
+        previewDataUrl: { type: 'string', description: 'Optional base64 WebP/JPEG/PNG/GIF low-res thumbnail (<=150 KB).' },
+        previewWidth: { type: 'number', description: 'Thumbnail width in px (<=512).' },
+        previewHeight: { type: 'number', description: 'Thumbnail height in px (<=512).' },
+        fullResPolicy: { type: 'string', enum: ['creator_url', 'linked_app', 'on_land_unlock'] },
+        fullResUrl: { type: 'string' }
+      },
+      required: ['parcelId', 'title']
+    }
+  },
+  {
+    name: 'list_links',
+    description:
+      'List active Links on a Land or Sculpture, hiding Hidden Links unless unlocked via Trigger or viewed by authorized governance members.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        sculptureId: { type: 'string' },
+        includeHidden: { type: 'boolean' },
+        unlockedTriggerIds: { type: 'array', items: { type: 'string' } }
+      },
+      required: ['parcelId']
+    }
+  },
+  {
+    name: 'delete_link',
+    description:
+      'Remove or propose removal of an existing Link. Pre-DAO Landholders delete directly; DAO Lands and AI agents queue a link-removal proposal.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        linkId: { type: 'string' }
+      },
+      required: ['linkId']
+    }
+  },
+  {
+    name: 'list_proposals',
+    description:
+      'Query typed proposal queues (edit, trigger, link, transport, dao_config, dao_treasury, activity) filtered by parcelId, queueType, status, or proposer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        queueType: {
+          type: 'string',
+          enum: ['edit', 'trigger', 'link', 'transport', 'dao_config', 'dao_treasury', 'activity']
+        },
+        status: { type: 'string', enum: ['pending', 'accepted', 'rejected', 'expired'] },
+        mineOnly: { type: 'boolean' },
+        limit: { type: 'number' }
+      }
+    }
+  },
+  {
+    name: 'get_proposal_status',
+    description:
+      'Inspect the live status, DAO vote tally, EIP-712 treasury payload, execution outcome, and signed audit trail of a proposal.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        proposalId: { type: 'string' }
+      },
+      required: ['proposalId']
+    }
+  },
+  {
+    name: 'respond_to_proposal',
+    description:
+      'Accept or Reject a pending proposal (Accept or Reject ONLY). Over MCP, requires a verified human EIP-191 decision signature from the Landholder or DAO member wallet; unsigned agent approvals are forbidden.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        proposalId: { type: 'string' },
+        decision: { type: 'string', enum: ['accept', 'reject'] },
+        note: { type: 'string' },
+        signature: { type: 'string', description: 'Human EIP-191 signature over SPRAY.LAND Governance Proposal Decision.' },
+        signerAddress: { type: 'string' },
+        treasuryEip712Signature: {
+          type: 'string',
+          description: 'Optional EIP-712 SpendProposal signature matching GraffilandLandTreasury.sol for dao_treasury accepts.'
+        },
+        lat: { type: 'number' },
+        lng: { type: 'number' },
+        polProof: { type: 'object' }
+      },
+      required: ['proposalId', 'decision']
+    }
+  },
+  {
+    name: 'activate_land_dao',
+    description:
+      'Activate a structural Land DAO (3-of-5, 5-of-9, or 6-of-11 from the first N distinct Land Chat members) with full delegation (original Landholder becomes ordinary member), separate presence toggles, and Robinhood Chain GraffilandLandTreasury vault binding. Requires human Landholder authorization.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        preset: { type: 'string', enum: ['3-of-5', '5-of-9', '6-of-11'] },
+        requirePresenceChat: { type: 'boolean' },
+        requirePresenceProposals: { type: 'boolean' },
+        requirePresenceMajorDecisions: { type: 'boolean' },
+        requirePolMajorDecisions: { type: 'boolean' },
+        treasuryContractAddress: { type: 'string' },
+        treasuryChainId: { type: 'number' }
+      },
+      required: ['parcelId', 'preset']
+    }
+  },
+  {
+    name: 'get_land_dao',
+    description:
+      'Inspect a Land DAO configuration, active members & seats, quorum threshold, presence rules, on-chain GraffilandLandTreasury balances/ledger, and pending proposals.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' }
+      },
+      required: ['parcelId']
+    }
+  },
+  {
+    name: 'create_dao_proposal',
+    description:
+      'Submit a proposal to a Land DAO (dao_config, dao_treasury spend with EIP-712 payload, trigger, link, edit, transport, or activity). AI agents may propose freely; quorum voting by human DAO members is required for execution.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        queueType: {
+          type: 'string',
+          enum: ['dao_config', 'dao_treasury', 'edit', 'trigger', 'link', 'transport', 'activity']
+        },
+        action: { type: 'string' },
+        title: { type: 'string' },
+        summary: { type: 'string' },
+        payload: { type: 'object' },
+        sculptureId: { type: 'string' },
+        lat: { type: 'number' },
+        lng: { type: 'number' }
+      },
+      required: ['parcelId', 'queueType', 'action', 'title']
+    }
+  },
+  {
+    name: 'vote_dao_proposal',
+    description:
+      'Cast a human DAO member Accept or Reject vote on an active Land DAO proposal (supports EIP-191 vote signature, EIP-712 GraffilandLandTreasury SpendProposal signature, and GPS/PoL presence verification).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        proposalId: { type: 'string' },
+        decision: { type: 'string', enum: ['accept', 'reject'] },
+        note: { type: 'string' },
+        signature: { type: 'string' },
+        signerAddress: { type: 'string' },
+        treasuryEip712Signature: { type: 'string' },
+        lat: { type: 'number' },
+        lng: { type: 'number' },
+        polProof: { type: 'object' }
+      },
+      required: ['proposalId', 'decision']
+    }
   }
 ];
