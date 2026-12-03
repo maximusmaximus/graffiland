@@ -369,6 +369,115 @@ export function computeArLandCameraGuidance({
 }
 
 /**
+ * Evaluates all rendered models/artworks belonging to the land the user is currently
+ * standing on and returns a pure horizontal side-arrow cue (`left` | `right`) whenever
+ * NONE of those models are currently inside the camera's view.
+ *
+ * Returns `{ hasModels: true, facingAnyModel: true, cue: null }` as soon as any model
+ * enters the user's view so the temporary side arrow immediately disappears.
+ */
+export function computeOnLandModelSideCue({
+  models = [],
+  camera = null,
+  nearbyGroupMatrixWorld = null
+} = {}) {
+  if (!camera || !Array.isArray(models) || models.length === 0) {
+    return { hasModels: false, facingAnyModel: false, cue: null };
+  }
+
+  if (typeof camera.updateMatrixWorld === 'function') {
+    camera.updateMatrixWorld();
+  }
+  const invWorld =
+    camera.matrixWorldInverse ||
+    new THREE.Matrix4().copy(camera.matrixWorld).invert();
+
+  const evaluated = [];
+  for (const item of models) {
+    if (!item) continue;
+    let worldPos = toVec3(item.worldPosition);
+    if (!worldPos) {
+      const localPos = toVec3(item.localPosition);
+      if (!localPos) continue;
+      worldPos = nearbyGroupMatrixWorld
+        ? localPos.clone().applyMatrix4(nearbyGroupMatrixWorld)
+        : localPos;
+    }
+
+    const camLocal = worldPos.clone().applyMatrix4(invWorld);
+    const vx = camLocal.x;
+    const vy = camLocal.y;
+    const vz = camLocal.z;
+    const isBehind = vz >= -0.05;
+    const horizForward = Math.max(1e-5, Math.hypot(vx, -vz));
+    const yawDeg = Math.round((Math.atan2(vx, -vz) * 180) / Math.PI);
+    const pitchDeg = Math.round((Math.atan2(vy, horizForward) * 180) / Math.PI);
+    const ndc = worldPos.clone().project(camera);
+
+    const ndcInView =
+      !isBehind &&
+      Number.isFinite(ndc.x) &&
+      Number.isFinite(ndc.y) &&
+      Math.abs(ndc.x) <= 0.92 &&
+      Math.abs(ndc.y) <= 0.92;
+    const closeAheadInView =
+      !isBehind && Math.abs(yawDeg) <= 34 && Math.abs(pitchDeg) <= 48;
+
+    const inView = ndcInView || closeAheadInView;
+    const dist = Number.isFinite(Number(item.distanceMeters))
+      ? Math.max(0, Number(item.distanceMeters))
+      : Number(Math.hypot(vx, vy, vz).toFixed(2));
+
+    evaluated.push({
+      sculptureId: String(item.sculptureId || item.id || ''),
+      title: String(item.title || '').trim() || 'Artwork',
+      inView,
+      isBehind,
+      vx,
+      yawDeg,
+      absYaw: Math.abs(yawDeg),
+      distanceMeters: dist
+    });
+  }
+
+  if (evaluated.length === 0) {
+    return { hasModels: false, facingAnyModel: false, cue: null };
+  }
+
+  if (evaluated.some((m) => m.inView)) {
+    return {
+      hasModels: true,
+      facingAnyModel: true,
+      modelCount: evaluated.length,
+      cue: null
+    };
+  }
+
+  // Pick the model requiring the smallest horizontal turn (tie-break by closest distance)
+  evaluated.sort((a, b) => {
+    if (Math.abs(a.absYaw - b.absYaw) > 6) return a.absYaw - b.absYaw;
+    return a.distanceMeters - b.distanceMeters;
+  });
+  const best = evaluated[0];
+  const side = best.yawDeg === 0 ? (best.vx < 0 ? 'left' : 'right') : best.yawDeg > 0 ? 'right' : 'left';
+
+  return {
+    hasModels: true,
+    facingAnyModel: false,
+    modelCount: evaluated.length,
+    cue: {
+      side,
+      sculptureId: best.sculptureId,
+      title: best.title,
+      modelCount: evaluated.length,
+      turnDegrees: best.absYaw,
+      distanceMeters: Number(best.distanceMeters.toFixed(1)),
+      isBehind: best.isBehind
+    }
+  };
+}
+
+/**
  * Losslessly applies atmospheric perspective & proximity sharpness (plus optional draw-mode
  * ghost fade multiplier) to a Three.js sculpture object tree:
  * - Blends distant colors smoothly toward ambient sky haze with subtle aerial desaturation

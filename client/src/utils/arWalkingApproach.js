@@ -369,7 +369,8 @@ export function computeApproachedLandOpacityProfile({
   const safeBaseWall = clamp(Number.isFinite(Number(baseWallOpacity)) ? Number(baseWallOpacity) : 0.08, 0, 0.35);
 
   const activeApproach = Boolean(isWalking && isApproaching && !isPainting);
-  if (!activeApproach) {
+  const onLandClarity = Boolean(insideParcel && !isPainting);
+  if (!activeApproach && !onLandClarity) {
     return {
       isApproachedWhileWalking: false,
       approachProgress: 0,
@@ -378,6 +379,38 @@ export function computeApproachedLandOpacityProfile({
       prismWireOpacity: Number(clamp(safeBaseWire * sharp.prismOpacityScale, 0, 1).toFixed(3)),
       prismWallOpacity: Number(clamp(safeBaseWall * sharp.prismOpacityScale, 0, 0.35).toFixed(3)),
       sharpnessProfile: sharp
+    };
+  }
+
+  // When standing physically ON a land (even stationary, e.g. looking around in Review/Preview),
+  // render that land and all its artworks/models with crisp zero-haze clarity.
+  if (onLandClarity && !activeApproach) {
+    const clearSharpnessProfile = {
+      ...sharp,
+      sharpness: 1,
+      sharpnessPct: 100,
+      tier: 'ultra',
+      tierLabel: 'Ultra-Sharp',
+      canvasBlurPx: 0,
+      pixelRatioScale: 1,
+      atmosphericHaze: 0,
+      saturationScale: 1,
+      emissiveScale: 1,
+      roughnessSoftening: 0,
+      anisotropyRatio: 1,
+      sculptureOpacity: 1,
+      prismOpacityScale: 1,
+      enableShadows: true
+    };
+    return {
+      isApproachedWhileWalking: false,
+      isOnLandClarity: true,
+      approachProgress: 1,
+      fadeMultiplier: safeBaseFade,
+      sculptureOpacity: Number(clamp(safeBaseFade, 0, 1).toFixed(3)),
+      prismWireOpacity: Number(clamp(Math.max(safeBaseWire, 0.94), 0, 1).toFixed(3)),
+      prismWallOpacity: Number(clamp(Math.max(safeBaseWall, 0.14), 0, 0.35).toFixed(3)),
+      sharpnessProfile: clearSharpnessProfile
     };
   }
 

@@ -14,6 +14,11 @@ import { api } from '../utils/api';
 import { getSlowdownExplanation, useAnyActiveCooldown } from '../utils/abusePow.js';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import { buildLandChatLockNoticeOptions } from '../utils/landChatHelpers.js';
+import {
+  collectActiveFeatureKeys,
+  isNotificationInActiveFeature,
+  resolveNotificationFeatureKey
+} from '../utils/notificationFeatureContext.js';
 import { isPendingSculptureAction } from '../utils/pendingApprovalPreview.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import InfoTip from './InfoTip.jsx';
@@ -131,6 +136,8 @@ function useNotificationEngine({
   pendingApprovals = null,
   pendingApprovalsLoaded = true,
   liveLandChats = null,
+  draftAlerts = null,
+  activeFeatures = null,
   onRequestPendingRefresh = null,
   onApprovalResolved = null,
   onSnapshotOptInResolved = null,
@@ -148,6 +155,9 @@ function useNotificationEngine({
   const [viewedWhileOpenIds, setViewedWhileOpenIds] = useState(() => new Set());
   const [dismissedLiveChatIds, setDismissedLiveChatIds] = useState(() => new Set());
   const [seenLiveChatIds, setSeenLiveChatIds] = useState(() => new Set());
+  const [dismissedDraftKeys, setDismissedDraftKeys] = useState(() => new Set());
+  const [seenDraftKeys, setSeenDraftKeys] = useState(() => new Set());
+  const [visitedFeatureKeys, setVisitedFeatureKeys] = useState(() => new Set());
   const [approvalBusyId, setApprovalBusyId] = useState('');
   const [approvalErrors, setApprovalErrors] = useState({});
   const [approvalNotice, setApprovalNotice] = useState(null);
@@ -185,6 +195,9 @@ function useNotificationEngine({
   const seenIdsRef = useRef(new Set());
   const viewedWhileOpenIdsRef = useRef(new Set());
   const viewedLiveChatIdsRef = useRef(new Set());
+  const viewedDraftKeysRef = useRef(new Set());
+  const lastLiveChatCountByParcelRef = useRef(new Map());
+  const autoReadActiveIdsRef = useRef(new Set());
   const requestedPendingSyncIdsRef = useRef(new Set());
   const openRef = useRef(false);
   const initializedRef = useRef(false);
@@ -255,52 +268,160 @@ function useNotificationEngine({
     const chatWord = isMobileVariant ? 'Chat' : 'Land Chat';
     return list
       .filter((entry) => entry && entry.parcelId && !dismissedLiveChatIds.has(entry.parcelId))
-      .map((entry) => ({
-        id: entry.id || `live-land-chat:${entry.parcelId}`,
-        isLiveLandChat: true,
-        isSyntheticPending: true,
-        read: seenLiveChatIds.has(entry.parcelId),
-        category: 'live_land_chat',
-        severity: 'action',
-        title: entry.title || `Live ${chatWord} at ${entry.displayName || 'this land'}`,
-        message:
-          entry.message ||
-          `You're on ${entry.displayName || 'this land'} — encrypted ${chatWord} is live here.`,
-        parcelId: entry.parcelId,
-        displayName: entry.displayName || 'this land',
-        land: entry.land || null,
-        chatTarget: entry.chatTarget || null,
-        chatAvailability: entry.chatAvailability || {
-          canChat: true,
-          code: 'ready',
-          title: '',
-          reason: ''
-        },
-        messageCount: Number(entry.messageCount || 0),
-        pinCount: Number(entry.pinCount || 0),
-        actionType: 'open_land_chat',
-        actionLabel: isMobileVariant ? 'Open Chat' : 'Open Land Chat',
-        createdAt: '',
-        meta: {
+      .map((entry) => {
+        const baseItem = {
+          id: entry.id || `live-land-chat:${entry.parcelId}`,
+          isLiveLandChat: true,
+          isSyntheticPending: true,
+          category: 'live_land_chat',
+          severity: 'action',
+          title: entry.title || `Live ${chatWord} at ${entry.displayName || 'this land'}`,
+          message:
+            entry.message ||
+            `You're on ${entry.displayName || 'this land'} — encrypted ${chatWord} is live here.`,
           parcelId: entry.parcelId,
-          landTitle: entry.displayName || ''
-        }
-      }));
-  }, [liveLandChats, dismissedLiveChatIds, isMobileVariant, seenLiveChatIds]);
+          displayName: entry.displayName || 'this land',
+          land: entry.land || null,
+          chatTarget: entry.chatTarget || null,
+          chatAvailability: entry.chatAvailability || {
+            canChat: true,
+            code: 'ready',
+            title: '',
+            reason: ''
+          },
+          messageCount: Number(entry.messageCount || 0),
+          pinCount: Number(entry.pinCount || 0),
+          actionType: 'open_land_chat',
+          actionLabel: isMobileVariant ? 'Open Chat' : 'Open Land Chat',
+          createdAt: '',
+          meta: {
+            parcelId: entry.parcelId,
+            landTitle: entry.displayName || ''
+          }
+        };
+        const fKey = resolveNotificationFeatureKey(baseItem);
+        const inActiveFeature = isNotificationInActiveFeature(baseItem, activeFeatures);
+        const visitedFeature =
+          inActiveFeature || (Boolean(fKey) && visitedFeatureKeys.has(fKey));
+        return {
+          ...baseItem,
+          featureKey: fKey,
+          inActiveFeature,
+          visitedFeature,
+          read: Boolean(seenLiveChatIds.has(entry.parcelId) || visitedFeature)
+        };
+      });
+  }, [
+    liveLandChats,
+    dismissedLiveChatIds,
+    isMobileVariant,
+    seenLiveChatIds,
+    activeFeatures,
+    visitedFeatureKeys
+  ]);
 
-  // Prune dismissed/seen live land chat entries once the user leaves those lands so re-entering alerts fresh
+  const activeDraftNotifs = useMemo(() => {
+    const list = Array.isArray(draftAlerts) ? draftAlerts : [];
+    return list
+      .filter((entry) => entry && entry.draftKey && !dismissedDraftKeys.has(entry.draftKey))
+      .map((entry) => {
+        const baseItem = {
+          ...entry,
+          id: entry.id || `saved-draft-notif:${entry.draftKey}`,
+          isDraftAlert: true,
+          isSyntheticPending: true,
+          category: 'drafts',
+          severity: 'action',
+          actionType: 'resume_draft',
+          actionLabel: entry.actionLabel || (entry.draftCount === 1 ? 'Resume & Place' : 'Resume Draft')
+        };
+        const fKey = resolveNotificationFeatureKey(baseItem);
+        const inActiveFeature = isNotificationInActiveFeature(baseItem, activeFeatures);
+        const visitedFeature =
+          inActiveFeature || (Boolean(fKey) && visitedFeatureKeys.has(fKey));
+        return {
+          ...baseItem,
+          featureKey: fKey,
+          inActiveFeature,
+          visitedFeature,
+          read: Boolean(seenDraftKeys.has(entry.draftKey) || visitedFeature)
+        };
+      });
+  }, [draftAlerts, dismissedDraftKeys, seenDraftKeys, activeFeatures, visitedFeatureKeys]);
+
+  // Whenever the user enters a feature (e.g. Live Chat, Drafts, Land Details, Snapshot, Sculpture),
+  // record that feature as visited so its alert badge hides and its notification shows a right-side ✓.
   useEffect(() => {
-    const activeIds = new Set(
-      (Array.isArray(liveLandChats) ? liveLandChats : [])
-        .map((entry) => entry?.parcelId)
-        .filter(Boolean)
-    );
+    const activeKeys = collectActiveFeatureKeys(activeFeatures);
+    if (activeKeys.size === 0) return;
+    setVisitedFeatureKeys((prev) => {
+      let changed = false;
+      for (const k of activeKeys) {
+        if (!prev.has(k)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set(prev);
+      for (const k of activeKeys) next.add(k);
+      return next;
+    });
+
+    // Also mark any matching unread persisted notifications read so the bell badge clears immediately
+    const matchingUnreadIds = [];
+    for (const n of rawNotifications) {
+      if (!n?.id || n.read || autoReadActiveIdsRef.current.has(n.id)) continue;
+      if (isNotificationInActiveFeature(n, activeFeatures)) {
+        autoReadActiveIdsRef.current.add(n.id);
+        matchingUnreadIds.push(n.id);
+      }
+    }
+    if (matchingUnreadIds.length > 0) {
+      const idSet = new Set(matchingUnreadIds);
+      setRawNotifications((prev) =>
+        prev.map((n) => (idSet.has(n.id) ? { ...n, read: true } : n))
+      );
+      setServerUnreadCount((c) => Math.max(0, c - matchingUnreadIds.length));
+      if (typeof api.markNotificationsRead === 'function') {
+        api.markNotificationsRead({ ids: matchingUnreadIds }).catch(() => {});
+      }
+    }
+  }, [activeFeatures, rawNotifications]);
+
+  // Prune dismissed/seen/visited live land chat entries once the user leaves those lands so re-entering alerts fresh,
+  // and re-arm if brand-new chat messages arrive while the user is NOT currently inside that chat.
+  useEffect(() => {
+    const list = Array.isArray(liveLandChats) ? liveLandChats : [];
+    const activeIds = new Set(list.map((entry) => entry?.parcelId).filter(Boolean));
+    const rearmedParcelIds = new Set();
+
+    for (const entry of list) {
+      if (!entry?.parcelId) continue;
+      const pid = entry.parcelId;
+      const nextCount = Number(entry.messageCount || 0);
+      const prevCount = lastLiveChatCountByParcelRef.current.get(pid);
+      const inChatNow = isNotificationInActiveFeature(
+        { isLiveLandChat: true, parcelId: pid, actionType: 'open_land_chat' },
+        activeFeatures
+      );
+      if (prevCount !== undefined && nextCount > prevCount && !inChatNow) {
+        rearmedParcelIds.add(pid);
+      }
+      lastLiveChatCountByParcelRef.current.set(pid, nextCount);
+    }
+    for (const oldPid of Array.from(lastLiveChatCountByParcelRef.current.keys())) {
+      if (!activeIds.has(oldPid)) {
+        lastLiveChatCountByParcelRef.current.delete(oldPid);
+      }
+    }
+
     setDismissedLiveChatIds((prev) => {
       if (prev.size === 0) return prev;
       let changed = false;
       const next = new Set();
       for (const id of prev) {
-        if (activeIds.has(id)) next.add(id);
+        if (activeIds.has(id) && !rearmedParcelIds.has(id)) next.add(id);
         else changed = true;
       }
       return changed ? next : prev;
@@ -310,19 +431,77 @@ function useNotificationEngine({
       let changed = false;
       const next = new Set();
       for (const id of prev) {
-        if (activeIds.has(id)) next.add(id);
+        if (activeIds.has(id) && !rearmedParcelIds.has(id)) next.add(id);
         else changed = true;
       }
       return changed ? next : prev;
     });
-  }, [liveLandChats]);
+    setVisitedFeatureKeys((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const activeChatKeys = new Set(
+        Array.from(activeIds).map((id) => `chat:${String(id).trim().toUpperCase()}`)
+      );
+      const rearmedChatKeys = new Set(
+        Array.from(rearmedParcelIds).map((id) => `chat:${String(id).trim().toUpperCase()}`)
+      );
+      const next = new Set();
+      for (const key of prev) {
+        if (key.startsWith('chat:')) {
+          if (activeChatKeys.has(key) && !rearmedChatKeys.has(key)) next.add(key);
+          else changed = true;
+        } else {
+          next.add(key);
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [liveLandChats, activeFeatures]);
+
+  // Prune dismissed/seen draft alerts once drafts are cleared/published so new drafts alert fresh
+  useEffect(() => {
+    const activeKeys = new Set(
+      (Array.isArray(draftAlerts) ? draftAlerts : []).map((d) => d?.draftKey).filter(Boolean)
+    );
+    setDismissedDraftKeys((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set();
+      for (const k of prev) {
+        if (activeKeys.has(k)) next.add(k);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+    setSeenDraftKeys((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set();
+      for (const k of prev) {
+        if (activeKeys.has(k)) next.add(k);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+    if (activeKeys.size === 0) {
+      setVisitedFeatureKeys((prev) => {
+        if (!prev.has('drafts')) return prev;
+        const next = new Set(prev);
+        next.delete('drafts');
+        return next;
+      });
+    }
+  }, [draftAlerts]);
 
   useEffect(() => {
-    if (!open || activeTab !== 'inbox' || activeLiveLandChatNotifs.length === 0) return;
+    if (!open || activeTab !== 'inbox') return;
     for (const item of activeLiveLandChatNotifs) {
       if (item.parcelId) viewedLiveChatIdsRef.current.add(item.parcelId);
     }
-  }, [open, activeTab, activeLiveLandChatNotifs]);
+    for (const item of activeDraftNotifs) {
+      if (item.draftKey) viewedDraftKeysRef.current.add(item.draftKey);
+    }
+  }, [open, activeTab, activeLiveLandChatNotifs, activeDraftNotifs]);
 
   const markLiveChatSeen = useCallback((parcelId) => {
     if (!parcelId) return;
@@ -331,6 +510,30 @@ function useNotificationEngine({
       if (prev.has(parcelId)) return prev;
       const next = new Set(prev);
       next.add(parcelId);
+      return next;
+    });
+    const fKey = `chat:${String(parcelId).trim().toUpperCase()}`;
+    setVisitedFeatureKeys((prev) => {
+      if (prev.has(fKey)) return prev;
+      const next = new Set(prev);
+      next.add(fKey);
+      return next;
+    });
+  }, []);
+
+  const markDraftSeen = useCallback((draftKey) => {
+    if (!draftKey) return;
+    viewedDraftKeysRef.current.delete(draftKey);
+    setSeenDraftKeys((prev) => {
+      if (prev.has(draftKey)) return prev;
+      const next = new Set(prev);
+      next.add(draftKey);
+      return next;
+    });
+    setVisitedFeatureKeys((prev) => {
+      if (prev.has('drafts')) return prev;
+      const next = new Set(prev);
+      next.add('drafts');
       return next;
     });
   }, []);
@@ -347,6 +550,18 @@ function useNotificationEngine({
     });
   }, []);
 
+  const handleDismissDraftAlert = useCallback((e, draftKey) => {
+    e?.stopPropagation?.();
+    if (!draftKey) return;
+    viewedDraftKeysRef.current.delete(draftKey);
+    setDismissedDraftKeys((prev) => {
+      if (prev.has(draftKey)) return prev;
+      const next = new Set(prev);
+      next.add(draftKey);
+      return next;
+    });
+  }, []);
+
   const closePopover = useCallback(() => {
     openRef.current = false;
     setOpen(false);
@@ -357,6 +572,15 @@ function useNotificationEngine({
       setSeenLiveChatIds((prev) => {
         const next = new Set(prev);
         for (const pid of seenNow) next.add(pid);
+        return next;
+      });
+    }
+    if (viewedDraftKeysRef.current.size > 0) {
+      const seenDraftNow = Array.from(viewedDraftKeysRef.current);
+      viewedDraftKeysRef.current.clear();
+      setSeenDraftKeys((prev) => {
+        const next = new Set(prev);
+        for (const k of seenDraftNow) next.add(k);
         return next;
       });
     }
@@ -1029,6 +1253,7 @@ function useNotificationEngine({
 
   const displayNotifications = [
     ...activeLiveLandChatNotifs,
+    ...activeDraftNotifs,
     ...syntheticPendingNotifs,
     ...notifications
   ].filter((item) => {
@@ -1044,12 +1269,15 @@ function useNotificationEngine({
   const unreadRegularCount = useMemo(() => {
     const visibleUnreadRegular = notifications.filter((n) => {
       if (n.read || viewedWhileOpenIds.has(n.id)) return false;
+      if (isNotificationInActiveFeature(n, activeFeatures)) return false;
       const pendingReqId = n.actionType === 'open_land_approval' ? n.meta?.requestId : '';
       if (pendingReqId && pendingById.has(pendingReqId)) return false; // counted via livePendingList
       return true;
     }).length;
     if (open && activeTab === 'inbox') return 0;
-    const rawUnreadInPage = rawNotifications.filter((n) => !n.read).length;
+    const rawUnreadInPage = rawNotifications.filter(
+      (n) => !n.read && !isNotificationInActiveFeature(n, activeFeatures)
+    ).length;
     const extraBeyondPage =
       viewedWhileOpenIds.size === 0 ? Math.max(0, serverUnreadCount - rawUnreadInPage) : 0;
     return visibleUnreadRegular + extraBeyondPage;
@@ -1060,19 +1288,37 @@ function useNotificationEngine({
     open,
     activeTab,
     rawNotifications,
-    serverUnreadCount
+    serverUnreadCount,
+    activeFeatures
   ]);
 
   const unseenLiveChatCount = useMemo(() => {
     if (open && activeTab === 'inbox') return 0;
-    return activeLiveLandChatNotifs.filter((n) => !seenLiveChatIds.has(n.parcelId)).length;
+    return activeLiveLandChatNotifs.filter(
+      (n) => !n.inActiveFeature && !n.visitedFeature && !seenLiveChatIds.has(n.parcelId)
+    ).length;
   }, [activeLiveLandChatNotifs, seenLiveChatIds, open, activeTab]);
 
-  // Bell badge reflects unread notifications + unresolved pending approvals + active unseen on-land live chats + active Slow Down notice
+  const unseenDraftCount = useMemo(() => {
+    if (open && activeTab === 'inbox') return 0;
+    return activeDraftNotifs.filter(
+      (n) => !n.inActiveFeature && !n.visitedFeature && !seenDraftKeys.has(n.draftKey)
+    ).length;
+  }, [activeDraftNotifs, seenDraftKeys, open, activeTab]);
+
+  const activePendingApprovalsCount = activeFeatures?.approvalsOpen ? 0 : livePendingList.length;
+
+  // Bell badge reflects unread notifications + unresolved pending approvals + active unseen on-land live chats + unseen saved drafts + active Slow Down notice
+  // Any notification whose target feature the user is already inside (or has visited) is suppressed from the alert badge.
   const badgeCount =
-    unreadRegularCount + livePendingList.length + unseenLiveChatCount + (hasSlowdown ? 1 : 0);
+    unreadRegularCount +
+    activePendingApprovalsCount +
+    unseenLiveChatCount +
+    unseenDraftCount +
+    (hasSlowdown ? 1 : 0);
   const hasLiveChatAlerts = activeLiveLandChatNotifs.length > 0;
-  const canShowBell = Boolean(user || hasLiveChatAlerts || hasSlowdown);
+  const hasDraftAlerts = activeDraftNotifs.length > 0;
+  const canShowBell = Boolean(user || hasLiveChatAlerts || hasDraftAlerts || hasSlowdown);
 
   const renderNotificationList = (items) => (
     <div className="notif-list">
@@ -1084,6 +1330,17 @@ function useNotificationEngine({
           item.meta?.parcelUrl ||
           (item.parcelId ? `?parcel=${encodeURIComponent(item.parcelId)}` : '');
         const isLiveLandChat = Boolean(item.isLiveLandChat);
+        const isDraftAlert = Boolean(item.isDraftAlert || item.actionType === 'resume_draft');
+        const featureKey = item.featureKey || resolveNotificationFeatureKey(item);
+        const inActiveFeature =
+          item.inActiveFeature !== undefined
+            ? Boolean(item.inActiveFeature)
+            : isNotificationInActiveFeature(item, activeFeatures);
+        const visitedFeature =
+          item.visitedFeature !== undefined
+            ? Boolean(item.visitedFeature)
+            : Boolean(inActiveFeature || (featureKey && visitedFeatureKeys.has(featureKey)));
+        const effectivelyRead = Boolean(item.read || visitedFeature);
         const liveChatAvail = item.chatAvailability || {
           canChat: true,
           code: 'ready',
@@ -1135,7 +1392,7 @@ function useNotificationEngine({
             })
           );
         };
-        const isApprovalLink = !isLiveLandChat && item.actionType === 'open_land_approval';
+        const isApprovalLink = !isLiveLandChat && !isDraftAlert && item.actionType === 'open_land_approval';
         const requestId = isApprovalLink ? String(item.meta?.requestId || '') : '';
         const liveReq = requestId ? pendingById.get(requestId) || null : null;
         const effectiveReq =
@@ -1159,10 +1416,11 @@ function useNotificationEngine({
           itemApprovalErr?.code === 'exceeds_land_bounds' &&
           Number(itemApprovalErr?.maxSafeScale) >= 0.001;
         const isRepairAlert = Boolean(item.meta?.needsRepair);
-        const isSnapshotOptIn = !isLiveLandChat && item.actionType === 'sign_snapshot_terms';
-        const isSnapshotReady = !isLiveLandChat && item.actionType === 'open_snapshot';
+        const isSnapshotOptIn = !isLiveLandChat && !isDraftAlert && item.actionType === 'sign_snapshot_terms';
+        const isSnapshotReady = !isLiveLandChat && !isDraftAlert && item.actionType === 'open_snapshot';
         const isLandLink =
           !isLiveLandChat &&
+          !isDraftAlert &&
           !isApprovalLink &&
           !isSnapshotOptIn &&
           !isSnapshotReady &&
@@ -1170,6 +1428,7 @@ function useNotificationEngine({
           Boolean(parcelHref);
         const isArtLink =
           !isLiveLandChat &&
+          !isDraftAlert &&
           !isApprovalLink &&
           !isSnapshotOptIn &&
           !isSnapshotReady &&
@@ -1180,13 +1439,19 @@ function useNotificationEngine({
           <div
             key={item.id}
             className={`notif-item severity-${item.severity || 'info'} ${
-              item.read ? 'is-read' : 'is-unread'
+              effectivelyRead ? 'is-read' : 'is-unread'
             } ${isLiveLandChat ? 'is-live-land-chat' : ''} ${
+              isDraftAlert ? 'is-draft-alert' : ''
+            } ${visitedFeature ? 'is-feature-visited' : ''} ${
+              inActiveFeature ? 'is-in-active-feature' : ''
+            } ${
               isSnapshotOptIn ? 'is-snapshot-optin' : isSnapshotReady ? 'is-snapshot-ready' : ''
             }`}
             data-testid={
               isLiveLandChat
                 ? 'notif-live-land-chat-item'
+                : isDraftAlert
+                ? 'notif-saved-draft-item'
                 : isSnapshotOptIn
                 ? 'notif-snapshot-optin-item'
                 : isSnapshotReady
@@ -1196,8 +1461,14 @@ function useNotificationEngine({
             data-parcel-id={isLiveLandChat ? item.parcelId : undefined}
             data-request-id={requestId || undefined}
             data-snapshot-id={item.meta?.snapshotId || undefined}
+            data-in-feature={inActiveFeature ? 'true' : 'false'}
+            data-feature-visited={visitedFeature ? 'true' : 'false'}
             onClick={() => {
               if (isSnapshotOptIn) return;
+              if (inActiveFeature && !isApprovalLink) {
+                closePopover();
+                return;
+              }
               if (isLiveLandChat) {
                 if (isLiveChatLocked) {
                   showLockedLiveChatToast();
@@ -1205,6 +1476,11 @@ function useNotificationEngine({
                 }
                 markLiveChatSeen(item.parcelId);
                 handleNotificationAction(item, { actionType: 'open_land_chat' });
+                return;
+              }
+              if (isDraftAlert) {
+                markDraftSeen(item.draftKey);
+                handleNotificationAction(item, { actionType: 'resume_draft' });
                 return;
               }
               if (hasSculpturePreview && effectiveReq) {
@@ -1220,6 +1496,8 @@ function useNotificationEngine({
             <div className="notif-item-icon" aria-hidden="true">
               {isLiveLandChat
                 ? '💬'
+                : isDraftAlert
+                ? '💾'
                 : isSnapshotOptIn || isSnapshotReady
                 ? '📸'
                 : isApprovalLink
@@ -1243,6 +1521,14 @@ function useNotificationEngine({
                       Live
                     </span>
                   )}
+                  {isDraftAlert && (
+                    <span
+                      className="notif-draft-pill"
+                      data-testid="notif-draft-pill"
+                    >
+                      Draft
+                    </span>
+                  )}
                   {hasSculpturePreview && (
                     <span
                       className="map-preview-pill"
@@ -1254,7 +1540,13 @@ function useNotificationEngine({
                   {item.title}
                 </strong>
                 <span className="notif-item-time">
-                  {isLiveLandChat ? 'On site' : formatRelativeTime(item.createdAt)}
+                  {inActiveFeature
+                    ? 'Here now'
+                    : isLiveLandChat
+                    ? 'On site'
+                    : isDraftAlert
+                    ? 'Saved'
+                    : formatRelativeTime(item.createdAt)}
                 </span>
               </div>
               <p className="notif-item-msg">{item.message}</p>
@@ -1343,7 +1635,8 @@ function useNotificationEngine({
                   ) : null}
                 </div>
               )}
-              {(item.actionLabel || isLiveLandChat || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq)) && (
+              {!(inActiveFeature && !isApprovalLink && !isSnapshotOptIn) &&
+                (item.actionLabel || isLiveLandChat || isDraftAlert || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq)) && (
                 <div className="notif-item-actions">
                   {isLiveLandChat ? (
                     isLiveChatLocked ? (
@@ -1407,6 +1700,19 @@ function useNotificationEngine({
                         💬 {item.actionLabel || (isMobileVariant ? 'Open Chat' : 'Open Land Chat')} →
                       </button>
                     )
+                  ) : isDraftAlert ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary notif-action-btn notif-resume-draft-btn"
+                      data-testid="notif-resume-draft-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        markDraftSeen(item.draftKey);
+                        handleNotificationAction(item, { actionType: 'resume_draft' });
+                      }}
+                    >
+                      🎨 {item.actionLabel || 'Resume & Place'} →
+                    </button>
                   ) : isApprovalLink && effectiveReq ? (
                     <>
                       <button
@@ -1562,7 +1868,7 @@ function useNotificationEngine({
                         : `${item.actionLabel} →`}
                     </button>
                   )}
-                  {!isLiveLandChat && !isApprovalLink && !isSnapshotOptIn && !isSnapshotReady && !isLandLink && parcelHref && (
+                  {!isLiveLandChat && !isDraftAlert && !isApprovalLink && !isSnapshotOptIn && !isSnapshotReady && !isLandLink && parcelHref && (
                     <a
                       href={parcelHref}
                       className="notif-secondary-link notif-land-pill-link"
@@ -1581,33 +1887,69 @@ function useNotificationEngine({
                 </div>
               )}
             </div>
-            {isLiveLandChat ? (
-              <button
-                type="button"
-                className="notif-dismiss-btn"
-                data-testid="notif-dismiss-live-chat-btn"
-                aria-label="Dismiss live land chat alert"
-                title="Dismiss"
-                onClick={(e) => handleDismissLiveChat(e, item.parcelId)}
-              >
-                ×
-              </button>
-            ) : !item.isSyntheticPending ? (
-              <button
-                type="button"
-                className="notif-dismiss-btn"
-                aria-label="Dismiss notification"
-                title="Dismiss"
-                onClick={(e) => handleDelete(e, item.id)}
-              >
-                ×
-              </button>
-            ) : null}
+            <div className="notif-item-right">
+              {visitedFeature && (
+                <span
+                  className={`notif-visited-check ${inActiveFeature ? 'is-current' : ''}`.trim()}
+                  data-testid="notif-visited-check"
+                  data-in-feature={inActiveFeature ? 'true' : 'false'}
+                  title={inActiveFeature ? 'You are currently in this feature' : 'Already visited'}
+                  aria-label={inActiveFeature ? 'Currently in this feature' : 'Already visited this feature'}
+                >
+                  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
+                    <path
+                      d="M3.2 8.4L6.5 11.6L12.8 4.8"
+                      stroke="currentColor"
+                      strokeWidth="2.3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </span>
+              )}
+              {isLiveLandChat ? (
+                <button
+                  type="button"
+                  className="notif-dismiss-btn"
+                  data-testid="notif-dismiss-live-chat-btn"
+                  aria-label="Dismiss live land chat alert"
+                  title="Dismiss"
+                  onClick={(e) => handleDismissLiveChat(e, item.parcelId)}
+                >
+                  ×
+                </button>
+              ) : isDraftAlert ? (
+                <button
+                  type="button"
+                  className="notif-dismiss-btn"
+                  data-testid="notif-dismiss-draft-btn"
+                  aria-label="Dismiss draft notification"
+                  title="Dismiss"
+                  onClick={(e) => handleDismissDraftAlert(e, item.draftKey)}
+                >
+                  ×
+                </button>
+              ) : !item.isSyntheticPending ? (
+                <button
+                  type="button"
+                  className="notif-dismiss-btn"
+                  aria-label="Dismiss notification"
+                  title="Dismiss"
+                  onClick={(e) => handleDelete(e, item.id)}
+                >
+                  ×
+                </button>
+              ) : null}
+            </div>
           </div>
         );
       })}
     </div>
   );
+
+  const activeAlertCount = displayNotifications.filter(
+    (n) => !n.inActiveFeature && !n.visitedFeature
+  ).length;
 
   const popoverNode =
     open && canShowBell ? (
@@ -1629,8 +1971,10 @@ function useNotificationEngine({
             {badgeCount > 0 && (
               <span className="notif-pill-unread">
                 {badgeCount}{' '}
-                {unseenLiveChatCount > 0 && unreadRegularCount === 0 && livePendingList.length === 0
+                {unseenLiveChatCount > 0 && unreadRegularCount === 0 && activePendingApprovalsCount === 0 && unseenDraftCount === 0
                   ? 'live'
+                  : unseenDraftCount > 0 && unreadRegularCount === 0 && activePendingApprovalsCount === 0 && unseenLiveChatCount === 0
+                  ? 'draft'
                   : unreadRegularCount > 0
                   ? 'new'
                   : 'pending'}
@@ -1713,8 +2057,10 @@ function useNotificationEngine({
               <span className="notif-toolbar-meta">
                 {loading
                   ? 'Refreshing...'
+                  : activeAlertCount > 0
+                  ? `${activeAlertCount} alert${activeAlertCount === 1 ? '' : 's'}`
                   : displayNotifications.length > 0
-                  ? `${displayNotifications.length} alert${displayNotifications.length === 1 ? '' : 's'}`
+                  ? 'All caught up'
                   : 'No unread alerts'}
               </span>
               <div className="notif-toolbar-btns">
@@ -1974,6 +2320,8 @@ export function NotificationProvider({
   pendingApprovals = null,
   pendingApprovalsLoaded = true,
   liveLandChats = null,
+  draftAlerts = null,
+  activeFeatures = null,
   onRequestPendingRefresh = null,
   onApprovalResolved = null,
   onSnapshotOptInResolved = null,
@@ -1988,6 +2336,8 @@ export function NotificationProvider({
     pendingApprovals,
     pendingApprovalsLoaded,
     liveLandChats,
+    draftAlerts,
+    activeFeatures,
     onRequestPendingRefresh,
     onApprovalResolved,
     onSnapshotOptInResolved,
