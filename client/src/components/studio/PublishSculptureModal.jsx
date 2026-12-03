@@ -631,7 +631,10 @@ export default function PublishSculptureModal({
           onFocusCapture={handleCardFocusCapture}
         >
         <div className="modal-header publish-modal-header">
-          <div className="publish-modal-title-group">
+          <div
+            className="modal-header-actions publish-modal-top-left-actions"
+            data-testid="publish-modal-header-actions"
+          >
             <button
               type="button"
               className="btn publish-back-btn"
@@ -641,9 +644,19 @@ export default function PublishSculptureModal({
               aria-label={returnLabel}
               title={returnLabel}
             >
-              <span aria-hidden="true">←</span>
-              <span>Back</span>
+              <XeroIcon emoji="⬅️" size={16} />
             </button>
+            <GlobalNotificationBell compact testId="publish-modal-notif-bell-btn" />
+            <button
+              type="button"
+              className="btn publish-close-btn"
+              onClick={onClose}
+              aria-label="Close publish sheet"
+            >
+              <XeroIcon emoji="❌" size={15} />
+            </button>
+          </div>
+          <div className="publish-modal-title-group">
             <h3
               className="modal-title"
               style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}
@@ -675,7 +688,7 @@ export default function PublishSculptureModal({
                       : 'Mints gas-free on IPFS & Robinhood Chain (5% resale royalty).'}
                   </div>
                   <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    {safeVoxels.length} voxels · {polStats?.frames ?? 0} frames / {polStats?.flow ?? 0}% flow
+                    {polStats?.frames ?? 0} frames / {polStats?.flow ?? 0}% flow
                     {location?.altitude != null ? ` · ${Math.round(location.altitude)}m alt` : ''}
                     {orbStatus?.features >= 12
                       ? ` · ${orbStatus.keyframes}/3 ORB angles (${orbStatus.features} pts)`
@@ -685,31 +698,25 @@ export default function PublishSculptureModal({
               </InfoTip>
             )}
           </h3>
-          </div>
-          <div className="modal-header-actions" data-testid="publish-modal-header-actions">
-            <GlobalNotificationBell compact testId="publish-modal-notif-bell-btn" />
-            {mintReceipt?.sculpture?.id && (
-              <button
-                type="button"
-                className={`btn ${shareLinkCopied ? 'is-copy-confirmed' : ''}`}
-                data-testid="publish-header-copy-link-btn"
-                aria-label="Copy shareable link to published sculpture"
-                title="Copy shareable link to published sculpture"
-                onClick={async () => {
-                  const ok = await copyToClipboard(buildSculptureShareUrl(mintReceipt.sculpture.id));
-                  if (ok) {
-                    setShareLinkCopied(true);
-                    setTimeout(() => setShareLinkCopied(false), 1800);
-                  }
-                  onShowHint?.(ok ? 'Copied shareable deep link!' : 'Copy unavailable');
-                }}
-              >
-                {shareLinkCopied ? '✓' : <CopyLinkIcon size={16} />}
-              </button>
-            )}
-            <button className="btn" onClick={onClose} aria-label="Close publish sheet">
-              <XeroIcon emoji="❌" size={15} />
+          {mintReceipt?.sculpture?.id && (
+            <button
+              type="button"
+              className={`btn ${shareLinkCopied ? 'is-copy-confirmed' : ''}`}
+              data-testid="publish-header-copy-link-btn"
+              aria-label="Copy shareable link to published sculpture"
+              title="Copy shareable link to published sculpture"
+              onClick={async () => {
+                const ok = await copyToClipboard(buildSculptureShareUrl(mintReceipt.sculpture.id));
+                if (ok) {
+                  setShareLinkCopied(true);
+                  setTimeout(() => setShareLinkCopied(false), 1800);
+                }
+                onShowHint?.(ok ? 'Copied shareable deep link!' : 'Copy unavailable');
+              }}
+            >
+              {shareLinkCopied ? '✓' : <CopyLinkIcon size={16} />}
             </button>
+          )}
           </div>
         </div>
 
@@ -943,58 +950,11 @@ export default function PublishSculptureModal({
           <form onSubmit={onSubmitPublish} style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
             {isolatedArtPreviewBlock}
 
-            {(placedCatalogItem || safeVoxels.length > 0 || (user && isWebAuthnSupported())) && (
+            {placedCatalogItem && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                {placedCatalogItem && (
-                  <span className="badge gold" data-testid="publish-catalog-item-badge">
-                    <XeroIcon emoji="🧊" size={13} /> {placedCatalogItem.title}
-                  </span>
-                )}
-                {(safeVoxels.length > 0 || !placedCatalogItem) && (
-                  <span className="badge teal">
-                    <XeroIcon emoji="🧱" size={13} /> {safeVoxels.length} blocks
-                  </span>
-                )}
-                {user && isWebAuthnSupported() && (
-                  <span
-                    className="publish-passkey-group"
-                    data-testid="publish-passkey-group"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                  >
-                    <button
-                      type="button"
-                      className="btn"
-                      data-testid="publish-passkey-btn"
-                      style={{ fontSize: 11, padding: '3px 9px' }}
-                      disabled={passkeyBusy}
-                      onClick={async () => {
-                        setPublishError('');
-                        try {
-                          await onEnrollPasskey();
-                        } catch (err) {
-                          setPublishError(err.message || 'Passkey registration failed');
-                        }
-                      }}
-                    >
-                      <XeroIcon emoji="🛡️" size={12} />{' '}
-                      {passkeyCount > 0 ? `Passkey (${passkeyCount})` : 'Add Passkey'}
-                    </button>
-                    <InfoTip title="Why & How Passkeys Are Used" mode="popover">
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <div>
-                          <strong>Why:</strong> Locks your embedded SPRAY.LAND wallet with your
-                          device&apos;s Face ID, fingerprint, or PIN so nobody else can export your
-                          private key or move your art even if they access your account.
-                        </div>
-                        <div>
-                          <strong>How:</strong> Tap <strong>Passkey</strong> to link this device
-                          (you can add multiple devices as backups). You&apos;ll only be prompted
-                          when exporting your wallet key or confirming protected wallet actions.
-                        </div>
-                      </div>
-                    </InfoTip>
-                  </span>
-                )}
+                <span className="badge gold" data-testid="publish-catalog-item-badge">
+                  <XeroIcon emoji="🧊" size={13} /> {placedCatalogItem.title}
+                </span>
               </div>
             )}
 
@@ -1214,6 +1174,49 @@ export default function PublishSculptureModal({
                   copyTestId="publish-wallet-copy-btn"
                   onCopied={(ok) => onShowHint?.(ok ? 'Copied wallet address!' : 'Copy unavailable')}
                 />
+              </div>
+            )}
+
+            {user && isWebAuthnSupported() && (
+              <div className="publish-passkey-row">
+                <span
+                  className="publish-passkey-group"
+                  data-testid="publish-passkey-group"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <button
+                    type="button"
+                    className="btn"
+                    data-testid="publish-passkey-btn"
+                    style={{ fontSize: 11.5, padding: '5px 11px' }}
+                    disabled={passkeyBusy}
+                    onClick={async () => {
+                      setPublishError('');
+                      try {
+                        await onEnrollPasskey();
+                      } catch (err) {
+                        setPublishError(err.message || 'Passkey registration failed');
+                      }
+                    }}
+                  >
+                    <XeroIcon emoji="🛡️" size={12} />{' '}
+                    {passkeyCount > 0 ? `Passkey (${passkeyCount})` : 'Add Passkey'}
+                  </button>
+                  <InfoTip title="Why & How Passkeys Are Used" mode="inline">
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div>
+                        <strong>Why:</strong> Locks your embedded SPRAY.LAND wallet with your
+                        device&apos;s Face ID, fingerprint, or PIN so nobody else can export your
+                        private key or move your art even if they access your account.
+                      </div>
+                      <div>
+                        <strong>How:</strong> Tap <strong>Passkey</strong> to link this device
+                        (you can add multiple devices as backups). You&apos;ll only be prompted
+                        when exporting your wallet key or confirming protected wallet actions.
+                      </div>
+                    </div>
+                  </InfoTip>
+                </span>
               </div>
             )}
 

@@ -5,6 +5,7 @@ import {
 } from '../../../shared/chatPolicy.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
+import { getActionCooldown } from '../utils/abusePow.js';
 import { exitDomFullscreenSafely, resumeVideoElementPlayback } from '../utils/cameraRecovery.js';
 import {
   ORB_DEFAULT_MAX_REPROJ_ERR_PX,
@@ -22,6 +23,8 @@ import {
   wrapRoomKeyForRecipient
 } from '../utils/chatCrypto.js';
 import { isWebAuthnSupported, requestPasskeyAssertion } from '../utils/passkeyClient.js';
+
+export const CHAT_PENDING_GRANTS_POLL_MS = 150000;
 
 /**
  * Manages background E2EE ECDH key-wrap auto-granting, AR Pinned IPFS message unlocking
@@ -56,6 +59,8 @@ export function useChat({
     if (!user?.id) return undefined;
     let active = true;
     async function processPending() {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (getActionCooldown('chat_admin').active || getActionCooldown('global').active) return;
       try {
         const res = await api.listPendingChatGrants();
         const grants = res.grants || [];
@@ -63,6 +68,7 @@ export function useChat({
         const identity = await getOrCreateDeviceIdentity(user.id);
         for (const reqGrant of grants) {
           if (!active) break;
+          if (getActionCooldown('chat_admin').active || getActionCooldown('global').active) break;
           if (reqGrant.sightDistanceM > 75 || reqGrant.sightScore < 45) continue;
           const roomKeyB64 = loadLocalRoomKey(user.id, reqGrant.sculptureId, reqGrant.keyEpoch);
           if (!roomKeyB64) continue;
@@ -87,7 +93,7 @@ export function useChat({
       }
     }
     const initTimer = setTimeout(processPending, 1800);
-    const intervalId = setInterval(processPending, 15000);
+    const intervalId = setInterval(processPending, CHAT_PENDING_GRANTS_POLL_MS);
     return () => {
       active = false;
       clearTimeout(initTimer);

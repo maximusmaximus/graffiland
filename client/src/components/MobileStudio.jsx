@@ -34,6 +34,7 @@ import {
 } from '../utils/pendingChatAfterCalibration.js';
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { setLastKnownUnitLocation, useMeasurementUnits } from '../utils/measurementUnits.js';
+import { recordToolUsage } from '../utils/toolUsageOrder.js';
 import {
   describeApiErrorForMobile,
   describeCameraNeededAction,
@@ -1006,6 +1007,7 @@ export default function MobileStudio({
           ? lastSelectedToolId
           : brush.tool || 'brush';
       brush.stopBrushPainting();
+      recordToolUsage(target);
       brush.selectKeyTool(target, { silent: false });
       if (brush.modeRef.current === 'preview') {
         brush.setMode(target === 'transform' ? 'transform' : 'draw');
@@ -1016,6 +1018,7 @@ export default function MobileStudio({
 
   const handleRightToggleSelectReview = useCallback(() => {
     brush.stopBrushPainting();
+    recordToolUsage('preview');
     if (brush.modeRef.current === 'transform') {
       brush.commitTransformAndExit('preview');
       return;
@@ -3759,74 +3762,78 @@ export default function MobileStudio({
           brush.mode === 'draw' &&
           !isArViewOnly &&
           !brush.painting &&
-          brush.canUndo && (
-            <button
-              type="button"
-              className="ar-edge-history-btn is-left"
-              data-testid="ar-edge-undo-btn"
-              aria-label="Undo last stroke"
-              title="Undo"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                brush.handleUndo();
-              }}
+          (brush.canUndo || brush.canRedo) && (
+            <div
+              className="ar-edge-history-stack hud-interactive"
+              data-testid="ar-edge-history-stack"
+              data-position="left-middle"
+              role="group"
+              aria-label="Redo and Undo controls"
             >
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
-                <path
-                  d="M9 14L4 9l5-5"
-                  stroke="currentColor"
-                  strokeWidth="2.3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"
-                  stroke="currentColor"
-                  strokeWidth="2.3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-          )}
+              {brush.canRedo && (
+                <button
+                  type="button"
+                  className="ar-edge-history-btn is-left is-redo"
+                  data-testid="ar-edge-redo-btn"
+                  aria-label="Redo stroke"
+                  title="Redo"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    brush.handleRedo();
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+                    <path
+                      d="M15 14l5-5-5-5"
+                      stroke="currentColor"
+                      strokeWidth="2.3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"
+                      stroke="currentColor"
+                      strokeWidth="2.3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+              )}
 
-        {!hasFullscreenOverlay &&
-          !catalogSearchOpen &&
-          !drafts.agentOpen &&
-          brush.mode === 'draw' &&
-          !isArViewOnly &&
-          !brush.painting &&
-          brush.canRedo && (
-            <button
-              type="button"
-              className="ar-edge-history-btn is-right"
-              data-testid="ar-edge-redo-btn"
-              aria-label="Redo stroke"
-              title="Redo"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                brush.handleRedo();
-              }}
-            >
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
-                <path
-                  d="M15 14l5-5-5-5"
-                  stroke="currentColor"
-                  strokeWidth="2.3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"
-                  stroke="currentColor"
-                  strokeWidth="2.3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
+              {brush.canUndo && (
+                <button
+                  type="button"
+                  className="ar-edge-history-btn is-left is-undo"
+                  data-testid="ar-edge-undo-btn"
+                  aria-label="Undo last stroke"
+                  title="Undo"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    brush.handleUndo();
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+                    <path
+                      d="M9 14L4 9l5-5"
+                      stroke="currentColor"
+                      strokeWidth="2.3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"
+                      stroke="currentColor"
+                      strokeWidth="2.3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+              )}
+            </div>
           )}
 
         <StudioHudTopBar

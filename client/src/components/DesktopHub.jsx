@@ -488,7 +488,7 @@ export default function DesktopHub({
         // non-fatal; keep existing ticker feed
       }
     };
-    const timer = setInterval(pollActivity, 25000);
+    const timer = setInterval(pollActivity, 250000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -787,7 +787,7 @@ export default function DesktopHub({
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       refreshPairingAndApprovals();
     };
-    const timer = setInterval(tick, 15000);
+    const timer = setInterval(tick, 150000);
     const onVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         refreshPairingAndApprovals();
