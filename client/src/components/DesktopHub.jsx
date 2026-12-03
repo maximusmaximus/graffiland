@@ -79,6 +79,7 @@ import DesktopLandBuilderPanel from './DesktopLandBuilderPanel.jsx';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
 import InfoTermsModal from './InfoTermsModal.jsx';
 import InfoTip from './InfoTip.jsx';
+import GovernancePanel from './GovernancePanel.jsx';
 import LandArchiveModal from './LandArchiveModal.jsx';
 import LandCardBackground from './LandCardBackground.jsx';
 import LandManagementModal from './LandManagementModal.jsx';
@@ -233,6 +234,24 @@ export default function DesktopHub({
   const [snapshotStatus, setSnapshotStatus] = useState(null);
   const [activeNotifSnapshot, setActiveNotifSnapshot] = useState(null);
   const [snapshotHubOpen, setSnapshotHubOpen] = useState(false);
+  const [governanceOpen, setGovernanceOpen] = useState(false);
+  const [governanceTab, setGovernanceTab] = useState('lands');
+  const [governanceParcelId, setGovernanceParcelId] = useState('');
+  const [governanceProposalId, setGovernanceProposalId] = useState('');
+  const [governancePendingCount, setGovernancePendingCount] = useState(0);
+  const refreshGovernancePending = useCallback(() => {
+    if (!user?.id || typeof api.listGovernedLands !== 'function') {
+      setGovernancePendingCount(0);
+      return;
+    }
+    api
+      .listGovernedLands()
+      .then((res) => setGovernancePendingCount(Number(res?.totalPendingProposals || 0)))
+      .catch(() => {});
+  }, [user?.id]);
+  useEffect(() => {
+    refreshGovernancePending();
+  }, [refreshGovernancePending, notifRefreshSignal]);
   const snapshotEligible = Boolean(user && snapshotStatus?.eligible);
   useEffect(() => {
     if (!user?.id || typeof api.getSnapshotStatus !== 'function') {
@@ -1497,8 +1516,27 @@ export default function DesktopHub({
     if (!keepPlot) setVisitedParcel(null);
   }
 
+  function openDesktopGovernance(parcelId = '', tab = 'lands', proposalId = '') {
+    setGovernanceParcelId(parcelId || '');
+    setGovernanceTab(tab);
+    setGovernanceProposalId(proposalId || '');
+    setGovernanceOpen(true);
+  }
+
   async function handleNotificationAction(item) {
     if (!item) return;
+    if (
+      item.actionType === 'open_governance_proposal' ||
+      item.actionType === 'open_governance_land'
+    ) {
+      dismissOverlaysForNotification();
+      openDesktopGovernance(
+        String(item.parcelId || item.meta?.parcelId || ''),
+        item.actionType === 'open_governance_proposal' ? 'manage' : 'lands',
+        String(item.meta?.proposalId || '')
+      );
+      return;
+    }
     if (item.actionType === 'open_snapshot') {
       dismissOverlaysForNotification();
       const snapId = String(item.meta?.snapshotId || '').trim();
@@ -2993,6 +3031,28 @@ export default function DesktopHub({
               <XeroIcon emoji="🛡️" size={15} /> Admin
             </button>
           )}
+          <button
+            type="button"
+            className={`btn desktop-gov-btn ${governancePendingCount > 0 ? 'has-pending' : ''}`}
+            data-testid="desktop-governance-btn"
+            onClick={() =>
+              openDesktopGovernance('', governancePendingCount > 0 ? 'manage' : 'lands')
+            }
+            aria-label={
+              governancePendingCount > 0
+                ? `Governance (${governancePendingCount} pending proposals)`
+                : 'Land Governance & Proposals'
+            }
+            title="Land DAO Governance, Governed Lands & Proposals"
+          >
+            <XeroIcon emoji="🏛️" size={15} />
+            <span className="desktop-gov-label">Gov</span>
+            {governancePendingCount > 0 && (
+              <span className="mobile-gov-badge" data-testid="desktop-governance-badge">
+                {governancePendingCount}
+              </span>
+            )}
+          </button>
           <NotificationCenter
             user={user}
             variant="desktop"
@@ -4373,6 +4433,7 @@ export default function DesktopHub({
             setLandManageSingleOnly(false);
             setLandManageHideWallet(false);
           }}
+          onOpenGovernance={(pid, tab) => openDesktopGovernance(pid, tab || 'manage')}
           onWorkspaceChanged={() => {
             refreshData();
             refreshMyLands();
@@ -4383,6 +4444,45 @@ export default function DesktopHub({
             setLandManageSingleOnly(false);
             setLandManageHideWallet(false);
           }}
+        />
+      )}
+
+      {governanceOpen && (
+        <GovernancePanel
+          open={governanceOpen}
+          user={user}
+          initialTab={governanceTab}
+          initialParcelId={governanceParcelId}
+          initialProposalId={governanceProposalId}
+          userLocation={userLocation}
+          isMobile={false}
+          onOpenLogin={() => setLoginOpen(true)}
+          onOpenLandManage={(pid) => {
+            setGovernanceOpen(false);
+            setLandManageParcelId(pid || '');
+            setLandManageSingleOnly(Boolean(pid));
+            setLandManageOpen(true);
+          }}
+          onFocusParcel={(pid) => {
+            const match = (parcels || []).find(
+              (p) => String(p.parcelId).toUpperCase() === String(pid || '').toUpperCase()
+            );
+            if (match) {
+              const cLat = Number(match.volume?.centerLat ?? match.centerLat ?? match.bounds?.center?.[0]);
+              const cLng = Number(match.volume?.centerLng ?? match.centerLng ?? match.bounds?.center?.[1]);
+              if (Number.isFinite(cLat) && Number.isFinite(cLng)) {
+                setMapFocusTarget({ lat: cLat, lng: cLng, zoom: 17.8, ts: Date.now() });
+                setMapViewport((prev) => ({ ...(prev || {}), lat: cLat, lng: cLng, zoom: 17.8 }));
+              }
+            }
+            setGovernanceOpen(false);
+          }}
+          onGovernanceChanged={() => {
+            refreshGovernancePending();
+            setNotifRefreshSignal((v) => v + 1);
+            refreshMyLands();
+          }}
+          onClose={() => setGovernanceOpen(false)}
         />
       )}
 

@@ -100,7 +100,12 @@ export default function StudioHudTopBar({
   onNotificationAction = null,
   onApprovalResolved = null,
   onPreviewPending = null,
-  onNavigateToLand = null
+  onNavigateToLand = null,
+  onOpenGovernance = null,
+  governancePendingCount = 0,
+  arLandTriggers = [],
+  arLandLinks = [],
+  onFireArTrigger = null
 }) {
   const [pairHubOpen, setPairHubOpen] = useState(false);
   const [pairHubTab, setPairHubTab] = useState('pair');
@@ -227,6 +232,27 @@ export default function StudioHudTopBar({
       {isInteractingWithLand || isSnapshotMode ? (
       <div className="mobile-top-hud-right hud-interactive" data-testid="ar-land-top-right-hud">
         <div className="mobile-top-hud-row">
+          {!isSnapshotMode && typeof onOpenGovernance === 'function' && (
+            <button
+              type="button"
+              className={`mobile-gov-btn ${governancePendingCount > 0 ? 'has-pending' : ''}`}
+              data-testid="mobile-governance-btn"
+              onClick={() => onOpenGovernance()}
+              aria-label={
+                governancePendingCount > 0
+                  ? `Land Governance (${governancePendingCount} pending proposals)`
+                  : 'Land Governance & Proposals'
+              }
+              title="Governance: Create & Manage Proposals, Governed Lands"
+            >
+              <XeroIcon emoji="🏛️" size={17} />
+              {governancePendingCount > 0 && (
+                <span className="mobile-gov-badge" data-testid="mobile-governance-badge">
+                  {governancePendingCount}
+                </span>
+              )}
+            </button>
+          )}
           <NotificationCenter
             user={user}
             variant="mobile"
@@ -240,6 +266,27 @@ export default function StudioHudTopBar({
       ) : (
       <div className="mobile-top-hud-right hud-interactive">
         <div className="mobile-top-hud-row">
+          {typeof onOpenGovernance === 'function' && (
+            <button
+              type="button"
+              className={`mobile-gov-btn ${governancePendingCount > 0 ? 'has-pending' : ''}`}
+              data-testid="mobile-governance-btn"
+              onClick={() => onOpenGovernance()}
+              aria-label={
+                governancePendingCount > 0
+                  ? `Land Governance (${governancePendingCount} pending proposals)`
+                  : 'Land Governance & Proposals'
+              }
+              title="Governance: Create & Manage Proposals, Governed Lands"
+            >
+              <XeroIcon emoji="🏛️" size={17} />
+              {governancePendingCount > 0 && (
+                <span className="mobile-gov-badge" data-testid="mobile-governance-badge">
+                  {governancePendingCount}
+                </span>
+              )}
+            </button>
+          )}
           <NotificationCenter
             user={user}
             variant="mobile"
@@ -951,6 +998,43 @@ export default function StudioHudTopBar({
             </div>
 
             {cardDescription && <div className="ar-select-desc">{cardDescription}</div>}
+
+            {(arLandTriggers.length > 0 || arLandLinks.length > 0) && (
+              <div
+                className="ar-primitives-quick-row"
+                data-testid="ar-primitives-quick-row"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {arLandTriggers.slice(0, 2).map((trg) => (
+                  <button
+                    key={trg.id}
+                    type="button"
+                    className="btn btn-xs btn-primary ar-prim-pill"
+                    data-testid={`ar-quick-trigger-${trg.id}`}
+                    onClick={() => onFireArTrigger?.(trg)}
+                  >
+                    ⚡ {trg.name}
+                  </button>
+                ))}
+                {arLandLinks.slice(0, 2).map((lnk) =>
+                  lnk.targetUrl ? (
+                    <a
+                      key={lnk.id}
+                      className="btn btn-xs btn-outline ar-prim-pill"
+                      href={lnk.targetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      🔗 {lnk.title}
+                    </a>
+                  ) : (
+                    <span key={lnk.id} className="btn btn-xs btn-outline ar-prim-pill">
+                      🔗 {lnk.title}
+                    </span>
+                  )
+                )}
+              </div>
+            )}
 
             {activePin?.status === 'loading' && (
               <div className="ar-select-pin locked">
