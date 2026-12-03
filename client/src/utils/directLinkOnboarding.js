@@ -74,14 +74,18 @@ export function parseDirectLinkTarget(search, pathname) {
 
   let sculptureId = '';
   let directions = false;
+  let focus = false;
   try {
     const sp = new URLSearchParams(rawSearch);
     sculptureId = String(sp.get('sculpture') || '').trim();
     const dirParam = String(sp.get('directions') || sp.get('nav') || '').trim().toLowerCase();
     directions = dirParam === '1' || dirParam === 'true' || dirParam === 'ar';
+    const focusParam = String(sp.get('focus') || '').trim().toLowerCase();
+    focus = focusParam === '1' || focusParam === 'true' || focusParam === 'map';
   } catch {
     sculptureId = '';
     directions = false;
+    focus = false;
   }
   if (!sculptureId) {
     const scPathMatch = rawPathname.match(/\/share\/sculpture\/([^/?#]+)\/?$/i);
@@ -120,7 +124,8 @@ export function parseDirectLinkTarget(search, pathname) {
     slug: parsedParcel.slug || '',
     sculptureId,
     profileHandle,
-    directions
+    directions,
+    focus
   };
 }
 
