@@ -10,7 +10,7 @@ import {
   resolveSafeUserAvatar
 } from '../../../shared/userDisplay.mjs';
 import { api } from '../utils/api.js';
-import { useActionCooldown } from '../utils/abusePow.js';
+import { getActionCooldown, useActionCooldown } from '../utils/abusePow.js';
 import { exitDomFullscreenSafely } from '../utils/cameraRecovery.js';
 import {
   buildChatProfileHref,
@@ -45,6 +45,8 @@ import { EmojiInput } from './EmojiField.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
+
+export const CHAT_BOARD_POLL_INTERVAL_MS = 28000;
 
 export default function SculptureChatDrawer({
   sculpture,
@@ -471,8 +473,11 @@ export default function SculptureChatDrawer({
         }
       }
 
+      const chatAdminCoolingDown =
+        getActionCooldown('chat_admin').active || getActionCooldown('global').active;
+
       // If locked and no pending/granted request exists for THIS device, submit an ECDH grant request automatically
-      if (!activeKey && !myDeviceGrant && !reqSentRef.current) {
+      if (!activeKey && !myDeviceGrant && !reqSentRef.current && !chatAdminCoolingDown) {
         reqSentRef.current = true;
         await api
           .requestSculptureChatGrant(canonicalBoardId, {
@@ -510,9 +515,9 @@ export default function SculptureChatDrawer({
           }
         }
         setMessages(decList);
-        if (res.pendingRequestsCount > 0) {
+        if (res.pendingRequestsCount > 0 && !chatAdminCoolingDown) {
           await autoWrapPendingGrants(activeKey, idObj, canonicalBoardId);
-        } else {
+        } else if (res.pendingRequestsCount === 0) {
           setPendingGrants([]);
         }
       } else {
@@ -532,7 +537,10 @@ export default function SculptureChatDrawer({
 
   useEffect(() => {
     syncBoard();
-    const timer = setInterval(syncBoard, 2800);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      syncBoard();
+    }, CHAT_BOARD_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [syncBoard]);
 
@@ -1738,83 +1746,15 @@ export default function SculptureChatDrawer({
           </div>
         )}
 
-        {/* TAB 3: ACCESS, E2EE SECURITY & ON-SITE CLUE */}
+        {/* TAB 3: ACCESS, E2EE SECURITY & ON-SITE CLUE (interactive controls first, read-only info below) */}
         {activeTab === 'access' && (
           <div className="chat-board-panel" role="tabpanel" data-testid="chat-panel-access">
-            <div className="chat-access-grid">
-              <div className="chat-access-stat">
-                <span className="chat-access-label">Encryption</span>
-                <strong className="chat-access-val">AES-256-GCM · Epoch {entered?.board?.keyEpoch || 1}</strong>
-              </div>
-              {creatorProfileHref && (
-                <div className="chat-access-stat">
-                  <span className="chat-access-label">Land Holder</span>
-                  <div className="chat-access-val">
-                    {renderProfileBadgeLink(creatorUserObj, {
-                      fallback: 'Land Holder',
-                      size: 'xs',
-                      testId: 'chat-access-holder-link'
-                    })}
-                  </div>
-                </div>
-              )}
-              <div className="chat-access-stat">
-                <span className="chat-access-label">Sight Proximity</span>
-                <strong className="chat-access-val">{distLabel}</strong>
-              </div>
-              <div className="chat-access-stat">
-                <span className="chat-access-label">Room Key Status</span>
-                <strong className="chat-access-val">
-                  {isUnlocked ? '🔓 Unlocked on Device' : '🔒 Awaiting Unlock'}
-                </strong>
-              </div>
-              <div className="chat-access-stat" data-testid="chat-access-policy-stat">
-                <span className="chat-access-label">Chat Access</span>
-                <strong className="chat-access-val">
-                  {formatLandChatAccessModeLabel(entered?.chatAccessMode)}
-                </strong>
-              </div>
-              {entered?.chatAllowAgents !== undefined && (
-                <div className="chat-access-stat" data-testid="chat-access-agents-stat">
-                  <span className="chat-access-label">Paired Agents</span>
-                  <strong className="chat-access-val">
-                    {entered.chatAllowAgents ? '🤖 Allowed' : '🚫 Humans Only'}
-                  </strong>
-                </div>
-              )}
-              {entered?.viewerChatRole && (
-                <div className="chat-access-stat" data-testid="chat-access-role-stat">
-                  <span className="chat-access-label">Your Access</span>
-                  <strong className="chat-access-val">
-                    {entered.viewerChatRole === 'land_holder'
-                      ? '👑 Land Holder'
-                      : entered.viewerChatRole === 'contributor'
-                      ? '🎨 Land Contributor'
-                      : entered.viewerChatRole === 'whitelisted'
-                      ? '✅ Whitelisted'
-                      : '📍 On-Site Visitor'}
-                  </strong>
-                </div>
-              )}
-              {identity && (
-                <div className="chat-access-stat">
-                  <span className="chat-access-label">Device Fingerprint</span>
-                  <strong className="chat-access-val mono">{identity.pubFingerprint}</strong>
-                </div>
-              )}
-            </div>
-
-            {sculpture.description && (
-              <div className="chat-pin-card">
-                <span className="chat-access-label">Artwork Description</span>
-                <div style={{ fontSize: 12.5, marginTop: 4, lineHeight: 1.4 }}>
-                  {sculpture.description}
-                </div>
-              </div>
-            )}
-
             {entered?.board?.hasClue && !roomKeyB64 && (
-              <form onSubmit={handleUnlockClue} className="chat-board-clue-card">
+              <form
+                onSubmit={handleUnlockClue}
+                className="chat-board-clue-card"
+                data-testid="chat-access-clue-unlock-form"
+              >
                 <div className="chat-board-clue-title">
                   <XeroIcon emoji="🧩" size={14} /> Unlock with On-Site Visual Clue
                 </div>
@@ -1838,7 +1778,7 @@ export default function SculptureChatDrawer({
             {user &&
               (entered?.board?.creatorSub === user.id || entered?.isLandHolder) &&
               roomKeyB64 && (
-              <div className="chat-pin-card">
+              <div className="chat-pin-card" data-testid="chat-access-clue-editor-card">
                 <div className="chat-board-section-head" style={{ marginBottom: 6 }}>
                   <strong>
                     <XeroIcon emoji="🧩" size={13} /> On-Site Visual Clue (Optional)
@@ -1846,6 +1786,7 @@ export default function SculptureChatDrawer({
                   <button
                     type="button"
                     className="btn btn-xs"
+                    data-testid="chat-access-edit-clue-btn"
                     onClick={() => {
                       setNewCluePrompt(entered.board.cluePrompt || '');
                       setClueEditOpen((o) => !o);
@@ -1884,6 +1825,78 @@ export default function SculptureChatDrawer({
                     </button>
                   </form>
                 )}
+              </div>
+            )}
+
+            <div className="chat-access-grid" data-testid="chat-access-details-grid">
+              {creatorProfileHref && (
+                <div className="chat-access-stat">
+                  <span className="chat-access-label">Land Holder</span>
+                  <div className="chat-access-val">
+                    {renderProfileBadgeLink(creatorUserObj, {
+                      fallback: 'Land Holder',
+                      size: 'xs',
+                      testId: 'chat-access-holder-link'
+                    })}
+                  </div>
+                </div>
+              )}
+              <div className="chat-access-stat" data-testid="chat-access-policy-stat">
+                <span className="chat-access-label">Chat Access</span>
+                <strong className="chat-access-val">
+                  {formatLandChatAccessModeLabel(entered?.chatAccessMode)}
+                </strong>
+              </div>
+              {entered?.chatAllowAgents !== undefined && (
+                <div className="chat-access-stat" data-testid="chat-access-agents-stat">
+                  <span className="chat-access-label">Paired Agents</span>
+                  <strong className="chat-access-val">
+                    {entered.chatAllowAgents ? '🤖 Allowed' : '🚫 Humans Only'}
+                  </strong>
+                </div>
+              )}
+              {entered?.viewerChatRole && (
+                <div className="chat-access-stat" data-testid="chat-access-role-stat">
+                  <span className="chat-access-label">Your Access</span>
+                  <strong className="chat-access-val">
+                    {entered.viewerChatRole === 'land_holder'
+                      ? '👑 Land Holder'
+                      : entered.viewerChatRole === 'contributor'
+                      ? '🎨 Land Contributor'
+                      : entered.viewerChatRole === 'whitelisted'
+                      ? '✅ Whitelisted'
+                      : '📍 On-Site Visitor'}
+                  </strong>
+                </div>
+              )}
+              <div className="chat-access-stat">
+                <span className="chat-access-label">Room Key Status</span>
+                <strong className="chat-access-val">
+                  {isUnlocked ? '🔓 Unlocked on Device' : '🔒 Awaiting Unlock'}
+                </strong>
+              </div>
+              <div className="chat-access-stat">
+                <span className="chat-access-label">Sight Proximity</span>
+                <strong className="chat-access-val">{distLabel}</strong>
+              </div>
+              <div className="chat-access-stat">
+                <span className="chat-access-label">Encryption</span>
+                <strong className="chat-access-val">AES-256-GCM · Epoch {entered?.board?.keyEpoch || 1}</strong>
+              </div>
+              {identity && (
+                <div className="chat-access-stat">
+                  <span className="chat-access-label">Device Fingerprint</span>
+                  <strong className="chat-access-val mono">{identity.pubFingerprint}</strong>
+                </div>
+              )}
+            </div>
+
+            {sculpture.description && (
+              <div className="chat-pin-card">
+                <span className="chat-access-label">Artwork Description</span>
+                <div style={{ fontSize: 12.5, marginTop: 4, lineHeight: 1.4 }}>
+                  {sculpture.description}
+                </div>
               </div>
             )}
           </div>

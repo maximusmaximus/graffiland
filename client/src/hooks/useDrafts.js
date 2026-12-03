@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getActionCooldown } from '../utils/abusePow.js';
 import { api } from '../utils/api.js';
 import {
   clearLocalDraft,
   saveLocalDraft
 } from '../utils/clipboard.js';
+
+export const CLOUD_DRAFT_AUTOSAVE_DEBOUNCE_MS = 20000;
+export const AGENT_SESSION_POLL_INTERVAL_MS = 25000;
 
 /**
  * Manages local auto-saved drafts, cloud account drafts, and AI Agent Sculpture Code sessions.
@@ -81,6 +85,12 @@ export function useDrafts({
   const persistCloudDraft = useCallback(
     async ({ source = 'auto', forceNew = false, previewDataUrl = '' } = {}) => {
       if (!user?.id) return null;
+      if (
+        source === 'auto' &&
+        (getActionCooldown('draft_save').active || getActionCooldown('global').active)
+      ) {
+        return null;
+      }
       const currentVoxels = voxelsRef.current || [];
       const currentTitle = title.trim();
       const currentDesc = description.trim();
@@ -240,12 +250,15 @@ export function useDrafts({
     if (lastCloudSyncSigRef.current === sig) return undefined;
 
     const timer = setTimeout(() => {
+      if (getActionCooldown('draft_save').active || getActionCooldown('global').active) {
+        return;
+      }
       persistCloudDraft({ source: 'auto' })
         .then((saved) => {
           if (saved) lastCloudSyncSigRef.current = sig;
         })
         .catch(() => {});
-    }, 2000);
+    }, CLOUD_DRAFT_AUTOSAVE_DEBOUNCE_MS);
 
     return () => clearTimeout(timer);
   }, [activeDraftId, description, persistCloudDraft, surfaceAnchor, title, user?.id, voxels]);
@@ -336,6 +349,7 @@ export function useDrafts({
     const code = agentSession?.code;
     if (!code) return undefined;
     const poll = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       try {
         const res = await api.getAgentSession(code);
         if (res?.session) {
@@ -352,7 +366,7 @@ export function useDrafts({
         // retry on next tick
       }
     };
-    const id = setInterval(poll, 2500);
+    const id = setInterval(poll, AGENT_SESSION_POLL_INTERVAL_MS);
     return () => clearInterval(id);
   }, [agentSession?.code, applyAgentSessionDraft]);
 

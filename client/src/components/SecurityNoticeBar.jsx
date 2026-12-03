@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { subscribeSecurityNotices, useActionCooldown } from '../utils/abusePow.js';
+import { subscribeSecurityNotices } from '../utils/abusePow.js';
 import XeroIcon from './XeroIcon.jsx';
 
 export default function SecurityNoticeBar() {
   const [powMessage, setPowMessage] = useState('');
-  const globalCooldown = useActionCooldown('global');
 
   useEffect(() => {
     return subscribeSecurityNotices((notice) => {
@@ -16,7 +15,8 @@ export default function SecurityNoticeBar() {
     });
   }, []);
 
-  if (!powMessage && !globalCooldown.active) return null;
+  // Slow down notices now live at the top of Notifications so they never overlap headers.
+  if (!powMessage) return null;
 
   return (
     <div
@@ -33,9 +33,7 @@ export default function SecurityNoticeBar() {
         padding: '8px 14px',
         borderRadius: 999,
         background: 'rgba(11, 18, 34, 0.94)',
-        border: powMessage
-          ? '1px solid rgba(0, 245, 212, 0.55)'
-          : '1px solid rgba(255, 209, 102, 0.65)',
+        border: '1px solid rgba(0, 245, 212, 0.55)',
         color: '#f3f6ff',
         fontSize: 12.5,
         fontWeight: 600,
@@ -46,12 +44,8 @@ export default function SecurityNoticeBar() {
         pointerEvents: 'none'
       }}
     >
-      <XeroIcon emoji={powMessage ? '🛡️' : '⏳'} size={15} />
-      <span>
-        {powMessage
-          ? powMessage
-          : `Slow down — please wait ${globalCooldown.formatted}`}
-      </span>
+      <XeroIcon emoji="🛡️" size={15} />
+      <span>{powMessage}</span>
     </div>
   );
 }
