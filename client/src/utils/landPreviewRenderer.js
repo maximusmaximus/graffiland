@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { computeLandOgContentSig } from '../../../shared/landOgImage.mjs';
 import { buildVoxelGroup, disposeObject3D } from '../components/VoxelEngine3D.js';
 import { resolveApiUrl } from './api.js';
@@ -7,6 +6,10 @@ import {
   enforceCrispTexturesAndShading,
   loadCustomModelObject
 } from './customModelLoader.js';
+import {
+  applyUnifiedRendererSettings,
+  attachUnifiedStudioLighting
+} from './modelRenderContinuity.js';
 
 const DEFAULT_WIDTH = 560;
 const DEFAULT_HEIGHT = 315;
@@ -309,33 +312,18 @@ function getSharedLandContext(width, height) {
         alpha: false,
         preserveDrawingBuffer: true
       });
-      renderer.setPixelRatio(1);
+      applyUnifiedRendererSettings(renderer, { isMobile: false, maxDpr: 1 });
       renderer.setSize(width, height, false);
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.12;
 
       const scene = new THREE.Scene();
       scene.background = new THREE.Color('#070d1d');
       scene.fog = new THREE.FogExp2('#070d1d', 0.008);
 
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      const roomEnv = new RoomEnvironment();
-      const envRT = pmrem.fromScene(roomEnv, 0.04);
-      roomEnv.dispose();
-      pmrem.dispose();
-      scene.environment = envRT.texture;
-
-      scene.add(new THREE.HemisphereLight(0xdff6ff, 0x182238, 1.0));
-      const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
-      keyLight.position.set(14, 18, 12);
-      scene.add(keyLight);
-      const cyanRim = new THREE.DirectionalLight(0x00f5d4, 0.65);
-      cyanRim.position.set(-14, 9, -10);
-      scene.add(cyanRim);
-      const pinkRim = new THREE.DirectionalLight(0xff3e7f, 0.38);
-      pinkRim.position.set(10, 6, -14);
-      scene.add(pinkRim);
+      const studioRig = attachUnifiedStudioLighting(scene, renderer, {
+        includeEnvironment: true,
+        enableShadows: false
+      });
+      const envRT = studioRig.envRT;
 
       const camera = new THREE.PerspectiveCamera(38, width / height, 0.05, 1000);
       const maxAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() || 4;
@@ -411,7 +399,11 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
     prismLines.position.y = heightM / 2;
     root.add(prismLines);
 
-    // Load and position up to 12 sculptures inside the land
+    // Load and position up to 12 sculptures inside the land, tracking artwork bounds so the
+    // preview prominently showcases the actual artwork on the land rather than an empty grid.
+    const artGroup = new THREE.Group();
+    root.add(artGroup);
+    let mountedArtworkCount = 0;
     const palette = [0x00f5d4, 0xff3e7f, 0x00bbf9, 0xffd166, 0x9b5de5, 0x4ade80];
     for (let i = 0; i < visible.length; i += 1) {
       const sc = visible[i];
@@ -434,9 +426,11 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
           if (loaded?.object3d) {
             enforceCrispTexturesAndShading(loaded.object3d, ctx.maxAnisotropy);
             obj = loaded.object3d;
+            mountedArtworkCount += 1;
           }
         } else if (hasVoxels) {
           obj = buildVoxelGroup(sc.voxels, { simplifyLod: true });
+          if (obj) mountedArtworkCount += 1;
         }
       } catch {
         obj = null;
@@ -470,7 +464,7 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
         rawBox.getCenter(rawCenter);
         rawBox.getSize(rawSize);
         const maxDim = Math.max(rawSize.x, rawSize.y, rawSize.z, 0.2);
-        const maxAllowed = Math.min(widthM, depthM) * 0.42;
+        const maxAllowed = Math.min(widthM, depthM) * 0.48;
         const effectiveScale =
           maxDim * pos.scale > maxAllowed
             ? Math.max(0.2, maxAllowed / maxDim)
@@ -485,31 +479,38 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
           (pos.roll * Math.PI) / 180
         );
         holder.position.set(pos.dx, pos.dy, pos.dz);
-        root.add(holder);
+        artGroup.add(holder);
       } else {
-        root.add(obj);
+        artGroup.add(obj);
       }
     }
 
     ctx.scene.add(root);
 
-    // Frame with a dramatic LOW-ANGLE ISOMETRIC camera (~21° pitch, 38° yaw) fitting the land + all artworks
-    const sceneBox = new THREE.Box3().setFromObject(root);
+    // Frame directly onto the land's artwork when present so desktop previews clearly show the art
+    const artBox = mountedArtworkCount > 0 ? new THREE.Box3().setFromObject(artGroup) : null;
+    const focusBox = artBox && !artBox.isEmpty() ? artBox : new THREE.Box3().setFromObject(root);
     const center = new THREE.Vector3();
     const size = new THREE.Vector3();
-    sceneBox.getCenter(center);
-    sceneBox.getSize(size);
-    // Keep vertical target slightly low so horizon & sculptures tower cinematically
-    const targetY = Math.min(center.y * 0.72, heightM * 0.38);
-    const target = new THREE.Vector3(center.x, Math.max(0.4, targetY), center.z);
+    focusBox.getCenter(center);
+    focusBox.getSize(size);
+    const targetY =
+      mountedArtworkCount > 0
+        ? Math.max(0.35, center.y * 0.92)
+        : Math.min(center.y * 0.72, heightM * 0.38);
+    const target = new THREE.Vector3(center.x, Math.max(0.35, targetY), center.z);
 
-    const radius = Math.max(3.5, Math.hypot(size.x, size.z, size.y * 0.75) * 0.54);
+    const minFrameRadius = mountedArtworkCount > 0 ? 1.35 : 3.5;
+    const radius = Math.max(
+      minFrameRadius,
+      Math.hypot(size.x, size.z, size.y * 0.9) * (mountedArtworkCount > 0 ? 0.64 : 0.54)
+    );
     const fovRad = (ctx.camera.fov * Math.PI) / 180;
     const aspect = width / height;
     const vDist = radius / Math.sin(fovRad / 2);
     const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
     const hDist = radius / Math.sin(hFov / 2);
-    const dist = Math.max(vDist, hDist) * 0.96;
+    const dist = Math.max(vDist, hDist) * (mountedArtworkCount > 0 ? 1.12 : 0.96);
 
     // Low-angle isometric direction (elevation ~21 deg, azimuth ~38 deg)
     const elevRad = (21 * Math.PI) / 180;

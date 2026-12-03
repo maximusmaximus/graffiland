@@ -5,11 +5,12 @@ import {
   buildStdioMcpSnippet
 } from '../../../../shared/landSignatureMessage.mjs';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
-import { API_BASE } from '../../utils/api.js';
+import { API_BASE, sanitizeApiErrorMessage } from '../../utils/api.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
 import { parseDesktopPairQrText } from '../../utils/qrPairScanner.js';
 import { isPendingSculptureAction } from '../../utils/pendingApprovalPreview.js';
 import InfoTip from '../InfoTip.jsx';
+import NotificationModelPreview3D from '../NotificationModelPreview3D.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import DesktopQrScanner from './DesktopQrScanner.jsx';
@@ -566,13 +567,28 @@ export default function MobilePairApprovalDropdown({
 
                     <p className="mobile-approval-desc">{desc}</p>
 
+                    {isPendingSculptureAction(item.action) && (
+                      <NotificationModelPreview3D
+                        request={item}
+                        onOpenFullPreview={(reqObj) => {
+                          onClose?.();
+                          onPreviewPending?.({
+                            ...(reqObj || item),
+                            returnToNotificationsOnClose: true
+                          });
+                        }}
+                      />
+                    )}
+
                     {itemError?.message && (
                       <div
                         className="approval-inline-error"
                         data-testid="mobile-approval-error"
                         role="alert"
                       >
-                        <div className="approval-inline-error-msg">⚠️ {itemError.message}</div>
+                        <div className="approval-inline-error-msg">
+                          ⚠️ {sanitizeApiErrorMessage(itemError.message, 0, itemError.code || '')}
+                        </div>
                         {canAutoFit && (
                           <button
                             type="button"

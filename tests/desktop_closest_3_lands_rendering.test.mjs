@@ -305,12 +305,19 @@ describe('Desktop Closest-3-Lands 3D Resource Strategy', () => {
     assert.equal(layer.getTransform('s-p4-a'), null, '4th land models must NOT be mounted');
     assert.equal(layer.getTransform('s-p5-a'), null, '5th land models must NOT be mounted');
 
-    // Zoom out below eviction threshold -> unmount ALL regular 3D models (keep only active pending preview)
+    // Zoom out below eviction threshold -> evict lands #2..#5 while ALWAYS keeping the #1 closest
+    // land with artwork (PLOT-1) mounted so desktop always previews what's on the closest land!
     mockZoom = 12.4;
     layer.setViewport({ lat: centerLat, lng: centerLng, zoom: 12.4 });
-    assert.deepEqual(layer.getActiveLandIds(), []);
-    assert.equal(layer.getStats().loadedCount, 1, 'Only pending preview should remain mounted when zoomed out');
-    assert.equal(layer.getTransform('s-p1-0'), null);
+    assert.deepEqual(layer.getActiveLandIds(), ['PLOT-1']);
+    assert.equal(
+      layer.getStats().loadedCount,
+      16,
+      'Closest artwork land (15 models) + pending preview (1) remain mounted when zoomed out; lands #2+ evicted'
+    );
+    assert.ok(layer.getTransform('s-p1-0'), 'Closest land artwork must stay rendered on desktop');
+    assert.equal(layer.getTransform('s-p2-a'), null, '2nd land models must unmount when zoomed out');
+    assert.equal(layer.getTransform('s-p3-a'), null, '3rd land models must unmount when zoomed out');
     assert.ok(layer.getTransform('s-pending-draft'));
     assert.equal(activeEvents[activeEvents.length - 1]?.zoomedOut, true);
 

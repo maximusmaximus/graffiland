@@ -9,6 +9,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { computeLegacyAutoFitCompensation } from '../../../shared/model3d.mjs';
 import { extractSculptureScale } from '../../../shared/sculpturePlacement.mjs';
 import { getStoredToken } from './api.js';
+import { normalizeMaterialContinuity } from './modelRenderContinuity.js';
 
 let sharedDracoLoader = null;
 function getSharedDracoLoader() {
@@ -70,52 +71,12 @@ function getSharedKtx2Loader() {
   }
 }
 
-const TEXTURE_SLOTS = [
-  'map',
-  'normalMap',
-  'roughnessMap',
-  'metalnessMap',
-  'emissiveMap',
-  'aoMap',
-  'bumpMap',
-  'specularMap',
-  'alphaMap'
-];
-
 /**
  * Ensures every texture & geometry on a loaded 3D model uses smooth linear + anisotropic
- * filtering and valid vertex normals so models never appear pixelated on maps, previews, or AR.
+ * filtering, sRGB color space continuity, and valid vertex normals across all devices.
  */
 export function enforceCrispTexturesAndShading(root, maxAnisotropy = 8) {
-  if (!root || typeof root.traverse !== 'function') return root;
-  const aniso = Math.max(1, Math.min(16, Number(maxAnisotropy) || 8));
-
-  root.traverse((obj) => {
-    if (!obj?.isMesh && !obj?.isPoints && !obj?.isLine) return;
-    if (
-      obj.isMesh &&
-      obj.geometry &&
-      !obj.geometry.attributes?.normal &&
-      typeof obj.geometry.computeVertexNormals === 'function'
-    ) {
-      obj.geometry.computeVertexNormals();
-    }
-    const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
-    for (const mat of mats) {
-      if (!mat) continue;
-      for (const slot of TEXTURE_SLOTS) {
-        const tex = mat[slot];
-        if (!tex) continue;
-        tex.magFilter = THREE.LinearFilter;
-        tex.minFilter =
-          tex.generateMipmaps === false ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
-        tex.anisotropy = Math.max(tex.anisotropy || 1, aniso);
-        tex.needsUpdate = true;
-      }
-      mat.needsUpdate = true;
-    }
-  });
-  return root;
+  return normalizeMaterialContinuity(root, { maxAnisotropy });
 }
 
 function normalizeLoadedObject(

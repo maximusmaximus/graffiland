@@ -12,6 +12,7 @@ import {
 } from '../../../shared/sculpturePlacement.mjs';
 import { formatShortLength } from '../utils/measurementUnits.js';
 import { api, resolveApiUrl } from '../utils/api.js';
+import { MODEL_RENDER_CONTINUITY } from '../utils/modelRenderContinuity.js';
 import {
   enforceCrispTexturesAndShading,
   loadCustomModelObject
@@ -323,11 +324,11 @@ export default function SculptureViewer3D({
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.maxWidth = '100%';
     renderer.domElement.style.height = fillHeightRef.current ? '100%' : `${initHeight}px`;
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.outputColorSpace = MODEL_RENDER_CONTINUITY.colorSpace;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMapping = MODEL_RENDER_CONTINUITY.toneMapping;
+    renderer.toneMappingExposure = MODEL_RENDER_CONTINUITY.toneMappingExposure;
     maxAnisotropyRef.current = renderer.capabilities?.getMaxAnisotropy?.() || 8;
     host.appendChild(renderer.domElement);
 
@@ -385,9 +386,18 @@ export default function SculptureViewer3D({
     controls.addEventListener('start', onControlsStart);
     controls.addEventListener('end', onControlsEnd);
 
-    scene.add(new THREE.HemisphereLight(0xd9f0ff, 0x1e2438, 0.85));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
-    keyLight.position.set(4, 7, 5);
+    scene.add(
+      new THREE.HemisphereLight(
+        MODEL_RENDER_CONTINUITY.hemiSkyColor,
+        MODEL_RENDER_CONTINUITY.hemiGroundColor,
+        MODEL_RENDER_CONTINUITY.hemiIntensity
+      )
+    );
+    const keyLight = new THREE.DirectionalLight(
+      MODEL_RENDER_CONTINUITY.keyColor,
+      MODEL_RENDER_CONTINUITY.keyIntensity
+    );
+    keyLight.position.set(...MODEL_RENDER_CONTINUITY.keyPosition);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 0.5;
@@ -399,8 +409,17 @@ export default function SculptureViewer3D({
     keyLight.shadow.bias = -0.0005;
     scene.add(keyLight);
     scene.add(keyLight.target);
-    const rimLight = new THREE.DirectionalLight(0x00f5d4, 0.45);
-    rimLight.position.set(-4, -2, -4);
+    const fillLight = new THREE.DirectionalLight(
+      MODEL_RENDER_CONTINUITY.fillColor,
+      MODEL_RENDER_CONTINUITY.fillIntensity
+    );
+    fillLight.position.set(...MODEL_RENDER_CONTINUITY.fillPosition);
+    scene.add(fillLight);
+    const rimLight = new THREE.DirectionalLight(
+      MODEL_RENDER_CONTINUITY.rimColor,
+      MODEL_RENDER_CONTINUITY.rimIntensity
+    );
+    rimLight.position.set(...MODEL_RENDER_CONTINUITY.rimPosition);
     scene.add(rimLight);
 
     const grid = new THREE.GridHelper(6, 24, 0x00f5d4, 0x1e2842);

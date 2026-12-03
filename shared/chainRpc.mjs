@@ -35,33 +35,68 @@ export function isRpcRateLimitError(err) {
   );
 }
 
-export function formatChainRpcError(err, networkName = 'Robinhood Chain') {
-  if (!err) return new Error(`${networkName} RPC error.`);
+export const FRIENDLY_RETRY_SHORTLY_MESSAGE =
+  'Please try again shortly (about 30 seconds).';
+
+export function isBlockchainTechnicalErrorMessage(raw = '') {
+  const text = String(raw || '').toLowerCase();
+  if (!text) return false;
+  return (
+    text.includes('robinhood chain') ||
+    text.includes('blockchain') ||
+    /\brpc\b/.test(text) ||
+    text.includes('jsonrpc') ||
+    text.includes('json-rpc') ||
+    text.includes('testnet') ||
+    text.includes('mainnet') ||
+    text.includes('code=server_error') ||
+    text.includes('code=network_error') ||
+    text.includes('code=timeout') ||
+    text.includes('code=call_exception') ||
+    text.includes('code=replacement_underpriced') ||
+    text.includes('code=nonce_expired') ||
+    text.includes('code=insufficient_funds') ||
+    text.includes('execution reverted') ||
+    text.includes('transaction reverted') ||
+    text.includes('replacement transaction underpriced') ||
+    text.includes('nonce too low') ||
+    text.includes('already known') ||
+    text.includes('insufficient funds for gas') ||
+    text.includes('gas required exceeds') ||
+    text.includes('relayer') ||
+    text.includes('"responsebody"') ||
+    (text.includes('429') &&
+      (text.includes('rate limit') ||
+        text.includes('too many requests') ||
+        text.includes('exceeded maximum retry limit')))
+  );
+}
+
+export function formatChainRpcError(err, _networkName = 'Robinhood Chain') {
+  if (!err) {
+    /** @type {any} */
+    const clean = new Error(FRIENDLY_RETRY_SHORTLY_MESSAGE);
+    clean.statusCode = 503;
+    clean.extra = { code: 'RPC_UNAVAILABLE', retryAfterSec: 30 };
+    return clean;
+  }
   if (isRpcRateLimitError(err)) {
     /** @type {any} */
-    const clean = new Error(
-      `${networkName} RPC is temporarily rate-limited (429). Please wait 30–60 seconds and try again.`
-    );
+    const clean = new Error(FRIENDLY_RETRY_SHORTLY_MESSAGE);
     clean.statusCode = 503;
-    clean.extra = { code: 'RPC_RATE_LIMITED', retryAfterSec: 60 };
+    clean.extra = { code: 'RPC_RATE_LIMITED', retryAfterSec: 30 };
     return clean;
   }
   const msg = String(err?.message || '');
   if (
-    msg.includes('code=SERVER_ERROR') ||
-    msg.includes('code=NETWORK_ERROR') ||
-    msg.includes('code=TIMEOUT') ||
+    isBlockchainTechnicalErrorMessage(msg) ||
+    isBlockchainTechnicalErrorMessage(err?.shortMessage || '') ||
     msg.length > 260
   ) {
-    const shortMsg = String(err?.shortMessage || err?.reason || '').trim();
-    const summary =
-      shortMsg && shortMsg.length <= 180
-        ? `${networkName} RPC error: ${shortMsg}`
-        : `${networkName} RPC is temporarily unavailable. Please retry in a moment.`;
     /** @type {any} */
-    const clean = new Error(summary);
+    const clean = new Error(FRIENDLY_RETRY_SHORTLY_MESSAGE);
     clean.statusCode = 503;
-    clean.extra = { code: 'RPC_UNAVAILABLE' };
+    clean.extra = { code: 'RPC_UNAVAILABLE', retryAfterSec: 30 };
     return clean;
   }
   return err;

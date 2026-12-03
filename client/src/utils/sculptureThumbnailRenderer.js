@@ -1,11 +1,14 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { buildVoxelGroup, disposeObject3D } from '../components/VoxelEngine3D.js';
 import { resolveApiUrl } from './api.js';
 import {
   enforceCrispTexturesAndShading,
   loadCustomModelObject
 } from './customModelLoader.js';
+import {
+  applyUnifiedRendererSettings,
+  attachUnifiedStudioLighting
+} from './modelRenderContinuity.js';
 
 const THUMB_WIDTH = 240;
 const THUMB_HEIGHT = 180;
@@ -315,29 +318,17 @@ function getSharedOffscreenContext() {
       alpha: false,
       preserveDrawingBuffer: true
     });
-    renderer.setPixelRatio(1);
+    applyUnifiedRendererSettings(renderer, { isMobile: false, maxDpr: 1 });
     renderer.setSize(THUMB_WIDTH, THUMB_HEIGHT, false);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#0b1222');
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envRT = pmrem.fromScene(roomEnv, 0.04);
-    roomEnv.dispose();
-    pmrem.dispose();
-    scene.environment = envRT.texture;
-
-    scene.add(new THREE.HemisphereLight(0xdff6ff, 0x1b2338, 0.95));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
-    keyLight.position.set(5, 8, 6);
-    scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0x00f5d4, 0.55);
-    rimLight.position.set(-6, 4, -5);
-    scene.add(rimLight);
+    const studioRig = attachUnifiedStudioLighting(scene, renderer, {
+      includeEnvironment: true,
+      enableShadows: false
+    });
+    const envRT = studioRig.envRT;
 
     const camera = new THREE.PerspectiveCamera(40, THUMB_WIDTH / THUMB_HEIGHT, 0.02, 500);
     const maxAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() || 4;

@@ -10,14 +10,34 @@ import React, {
 import { createPortal } from 'react-dom';
 import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import { CAMERA_SNAPSHOT_POLICY, LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
-import { api } from '../utils/api';
+import {
+  api,
+  isTemporaryRetryableError,
+  sanitizeApiErrorMessage
+} from '../utils/api';
 import { getSlowdownExplanation, useAnyActiveCooldown } from '../utils/abusePow.js';
+import {
+  clearAllDriftWarningNotifications,
+  dismissDriftWarningNotification,
+  getActiveDriftWarningNotifications,
+  subscribeDriftWarningNotifications
+} from '../utils/driftWarningNotif.js';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import { buildLandChatLockNoticeOptions } from '../utils/landChatHelpers.js';
 import { isPendingSculptureAction } from '../utils/pendingApprovalPreview.js';
+import {
+  cancelRetryNotification,
+  clearAllActiveRetryNotifications,
+  dismissRetryNotification,
+  getActiveRetryNotifications,
+  scheduleRetryNotification,
+  subscribeRetryNotifications,
+  triggerRetryNotificationAction
+} from '../utils/retryReminder.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
+import NotificationModelPreview3D from './NotificationModelPreview3D.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -150,6 +170,49 @@ function useNotificationEngine({
   const [viewedWhileOpenIds, setViewedWhileOpenIds] = useState(() => new Set());
   const [dismissedLiveChatIds, setDismissedLiveChatIds] = useState(() => new Set());
   const [seenLiveChatIds, setSeenLiveChatIds] = useState(() => new Set());
+  const [retryReminderNotifs, setRetryReminderNotifs] = useState(() =>
+    getActiveRetryNotifications()
+  );
+  const [driftWarningNotifs, setDriftWarningNotifs] = useState(() =>
+    getActiveDriftWarningNotifications()
+  );
+
+  useEffect(() => {
+    setRetryReminderNotifs(getActiveRetryNotifications());
+    const unsubRetry = subscribeRetryNotifications(() => {
+      setRetryReminderNotifs(getActiveRetryNotifications());
+    });
+    setDriftWarningNotifs(getActiveDriftWarningNotifications());
+    const unsubDrift = subscribeDriftWarningNotifications(() => {
+      setDriftWarningNotifs(getActiveDriftWarningNotifications());
+    });
+    const onRetryReady = (ev) => {
+      if (openRef.current) return;
+      const title = String(ev?.detail?.title || 'Ready to try again').trim();
+      notifySettingsSaved(`${title} — tap to retry.`, {
+        tone: 'info',
+        durationMs: 6000,
+        actionLabel: '🔔 Open Alerts',
+        onAction: () => {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+            );
+          }
+        }
+      });
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('sprayland:retry-reminder-ready', onRetryReady);
+    }
+    return () => {
+      unsubRetry();
+      unsubDrift();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('sprayland:retry-reminder-ready', onRetryReady);
+      }
+    };
+  }, []);
   const [approvalBusyId, setApprovalBusyId] = useState('');
   const [approvalBusyAction, setApprovalBusyAction] = useState(''); // 'approve' | 'reject' | ''
   const [approvalErrors, setApprovalErrors] = useState({});
@@ -621,7 +684,7 @@ function useNotificationEngine({
   );
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !user) return undefined;
+    if (typeof window === 'undefined') return undefined;
     const onOpenEvent = (ev) => {
       const tab = ev?.detail?.tab || 'inbox';
       const trigger =
@@ -630,7 +693,7 @@ function useNotificationEngine({
     };
     window.addEventListener('sprayland:open-notifications', onOpenEvent);
     return () => window.removeEventListener('sprayland:open-notifications', onOpenEvent);
-  }, [user, openNotifications]);
+  }, [openNotifications]);
 
   const toggleNotifications = useCallback(
     (preferredTab = '', anchorEl = null) => {
@@ -647,7 +710,14 @@ function useNotificationEngine({
     const effective = overrideAction ? { ...item, ...overrideAction } : item;
     const pendingReqId = item?.actionType === 'open_land_approval' ? item?.meta?.requestId : '';
     const isStillPendingApproval = Boolean(pendingReqId && pendingById.has(pendingReqId));
-    if (item?.id && !item.isSyntheticPending && !isStillPendingApproval) {
+    if (
+      item?.id &&
+      !item.isSyntheticPending &&
+      !item.isRetryReminder &&
+      !item.isDriftWarning &&
+      !item.isLiveLandChat &&
+      !isStillPendingApproval
+    ) {
       viewedWhileOpenIdsRef.current.add(item.id);
       setViewedWhileOpenIds(new Set(viewedWhileOpenIdsRef.current));
       api.markNotificationsRead({ ids: [item.id] }).catch(() => {});
@@ -772,6 +842,7 @@ function useNotificationEngine({
         ? { ...signRes.notification, read: true }
         : null;
 
+      cancelRetryNotification(`approve:${requestId}`);
       scheduleItemExit({ item, requestId, outcome: 'approved' });
       setResolvedRequestIds((prev) => new Set([...prev, requestId]));
       setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
@@ -849,7 +920,11 @@ function useNotificationEngine({
         sculptureId: targetSculptureId
       };
     } catch (err) {
-      const errMsg = err?.message || 'Could not approve transaction.';
+      const errMsg = sanitizeApiErrorMessage(
+        err?.message || 'Could not approve transaction.',
+        err?.status || 0,
+        err?.data?.code || ''
+      );
       const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
       setApprovalErrors((prev) => ({
         ...prev,
@@ -859,6 +934,31 @@ function useNotificationEngine({
           maxSafeScale: Number.isFinite(maxSafe) && maxSafe > 0 ? maxSafe : null
         }
       }));
+      if (isTemporaryRetryableError(err)) {
+        const cleanTitle =
+          reqObj?.summaryTitle ||
+          String(item?.title || 'Approval').replace(/^✍️\s*Approval needed:\s*/i, '');
+        scheduleRetryNotification({
+          key: `approve:${requestId}`,
+          actionTitle: cleanTitle,
+          actionLabel: 'Retry Approval',
+          requestId,
+          parcelId: reqObj?.parcelId || item?.parcelId || '',
+          onRetry: async () => {
+            if (approvalBusyId || approveAllState.running) return;
+            try {
+              await approveSingleRequest(reqObj, item, {
+                autoFitScale: Boolean(autoFitScale),
+                suppressNotice: false,
+                isBatch: false
+              });
+            } finally {
+              setApprovalBusyId('');
+              setApprovalBusyAction('');
+            }
+          }
+        });
+      }
       if (!suppressNotice) {
         notifySettingsSaved(`⚠️ ${errMsg}`, { tone: 'error', durationMs: 6500 });
       }
@@ -1059,11 +1159,28 @@ function useNotificationEngine({
         parcelId: reqObj?.parcelId || item?.parcelId || ''
       });
     } catch (err) {
-      const errMsg = err?.message || 'Could not reject transaction.';
+      const errMsg = sanitizeApiErrorMessage(
+        err?.message || 'Could not reject transaction.',
+        err?.status || 0,
+        err?.data?.code || ''
+      );
       setApprovalErrors((prev) => ({
         ...prev,
         [requestId]: { message: errMsg, code: '', maxSafeScale: null }
       }));
+      if (isTemporaryRetryableError(err)) {
+        const cleanTitle =
+          reqObj?.summaryTitle ||
+          String(item?.title || 'Request').replace(/^✍️\s*Approval needed:\s*/i, '');
+        scheduleRetryNotification({
+          key: `reject:${requestId}`,
+          actionTitle: `Reject ${cleanTitle}`,
+          actionLabel: 'Retry Reject',
+          requestId,
+          parcelId: reqObj?.parcelId || item?.parcelId || '',
+          onRetry: () => handleInlineReject({ stopPropagation: () => {} }, reqObj, item)
+        });
+      }
     } finally {
       setApprovalBusyId('');
       setApprovalBusyAction('');
@@ -1152,6 +1269,19 @@ function useNotificationEngine({
 
   const handleDelete = async (e, id) => {
     e.stopPropagation();
+    const retryTarget = retryReminderNotifs.find((n) => n.id === id);
+    if (retryTarget) {
+      scheduleItemExit({ item: retryTarget, outcome: 'dismissed' });
+      dismissRetryNotification(id);
+      return;
+    }
+    const driftTarget = driftWarningNotifs.find((n) => n.id === id);
+    if (driftTarget) {
+      // Safe dismiss: hides ONLY this notification card — never touches or breaks active drawing
+      scheduleItemExit({ item: driftTarget, outcome: 'dismissed' });
+      dismissDriftWarningNotification(id);
+      return;
+    }
     const target = rawNotifications.find((n) => n.id === id);
     if (target) {
       scheduleItemExit({ item: target, outcome: 'dismissed' });
@@ -1163,16 +1293,20 @@ function useNotificationEngine({
 
   const handleClearAllHistory = async (e) => {
     e?.stopPropagation?.();
-    if (clearingAll || allNotifications.length === 0) return;
+    const hasLocalOnly = retryReminderNotifs.length > 0 || driftWarningNotifs.length > 0;
+    if (clearingAll || (allNotifications.length === 0 && !hasLocalOnly)) return;
     setClearingAll(true);
     try {
-      if (typeof api.clearNotifications === 'function') {
+      if (allNotifications.length > 0 && typeof api.clearNotifications === 'function') {
         await api.clearNotifications('all');
       }
       setRawNotifications([]);
       setServerUnreadCount(0);
       viewedWhileOpenIdsRef.current.clear();
       setViewedWhileOpenIds(new Set());
+      // Clearing notifications clears ONLY alert items — never disrupts active drawing
+      clearAllActiveRetryNotifications();
+      clearAllDriftWarningNotifications();
       notifySettingsSaved('Cleared notification history.');
     } catch {
       notifySettingsSaved('Could not clear notification history.', { tone: 'error' });
@@ -1301,6 +1435,8 @@ function useNotificationEngine({
   }, [exitingItems]);
 
   const baseDisplayNotifications = [
+    ...retryReminderNotifs,
+    ...driftWarningNotifs,
     ...activeLiveLandChatNotifs,
     ...syntheticPendingNotifs,
     ...notifications
@@ -1387,11 +1523,22 @@ function useNotificationEngine({
     return activeLiveLandChatNotifs.filter((n) => !seenLiveChatIds.has(n.parcelId)).length;
   }, [activeLiveLandChatNotifs, seenLiveChatIds, open, activeTab]);
 
-  // Bell badge reflects unread notifications + unresolved pending approvals + active unseen on-land live chats + active Slow Down notice
+  // Bell badge reflects unread notifications + unresolved pending approvals + active unseen on-land live chats + active retry/drift alerts + active Slow Down notice
   const badgeCount =
-    unreadRegularCount + livePendingList.length + unseenLiveChatCount + (hasSlowdown ? 1 : 0);
+    unreadRegularCount +
+    livePendingList.length +
+    unseenLiveChatCount +
+    retryReminderNotifs.length +
+    driftWarningNotifs.length +
+    (hasSlowdown ? 1 : 0);
   const hasLiveChatAlerts = activeLiveLandChatNotifs.length > 0;
-  const canShowBell = Boolean(user || hasLiveChatAlerts || hasSlowdown);
+  const canShowBell = Boolean(
+    user ||
+      hasLiveChatAlerts ||
+      retryReminderNotifs.length > 0 ||
+      driftWarningNotifs.length > 0 ||
+      hasSlowdown
+  );
 
   const renderNotificationList = (items) => (
     <div className="notif-list">
@@ -1403,6 +1550,8 @@ function useNotificationEngine({
           item.meta?.parcelUrl ||
           (item.parcelId ? `?parcel=${encodeURIComponent(item.parcelId)}` : '');
         const isLiveLandChat = Boolean(item.isLiveLandChat);
+        const isRetryReminder = Boolean(item.isRetryReminder || item.actionType === 'retry_scheduled_action');
+        const isDriftWarning = Boolean(item.isDriftWarning || item.actionType === 'land_drift_warning');
         const liveChatAvail = item.chatAvailability || {
           canChat: true,
           code: 'ready',
@@ -1515,7 +1664,11 @@ function useNotificationEngine({
               isSnapshotOptIn ? 'is-snapshot-optin' : isSnapshotReady ? 'is-snapshot-ready' : ''
             } ${isBusyApproval ? 'is-pending-busy' : ''}`.trim()}
             data-testid={
-              isLiveLandChat
+              isRetryReminder
+                ? 'notif-retry-reminder-item'
+                : isDriftWarning
+                ? 'notif-drift-warning-item'
+                : isLiveLandChat
                 ? 'notif-live-land-chat-item'
                 : isSnapshotOptIn
                 ? 'notif-snapshot-optin-item'
@@ -1523,12 +1676,16 @@ function useNotificationEngine({
                 ? 'notif-snapshot-ready-item'
                 : undefined
             }
-            data-parcel-id={isLiveLandChat ? item.parcelId : undefined}
+            data-parcel-id={isLiveLandChat || isDriftWarning ? item.parcelId : undefined}
             data-request-id={requestId || undefined}
             data-snapshot-id={item.meta?.snapshotId || undefined}
             data-exit-outcome={exitOutcome || undefined}
             onClick={() => {
-              if (isExiting || isSnapshotOptIn) return;
+              if (isExiting || isSnapshotOptIn || isDriftWarning) return;
+              if (isRetryReminder) {
+                triggerRetryNotificationAction(item.id);
+                return;
+              }
               if (isLiveLandChat) {
                 if (isLiveChatLocked) {
                   showLockedLiveChatToast();
@@ -1541,7 +1698,8 @@ function useNotificationEngine({
               if (hasSculpturePreview && effectiveReq) {
                 handleNotificationAction(item, {
                   actionType: 'preview_pending_sculpture',
-                  pendingRequest: liveReq || effectiveReq
+                  pendingRequest: liveReq || effectiveReq,
+                  returnToNotificationsOnClose: true
                 });
                 return;
               }
@@ -1550,11 +1708,15 @@ function useNotificationEngine({
           >
             <div className="notif-item-icon" aria-hidden="true">
               {isBusyApproval ? (
-                <SprayCanPendingLoader size={20} testId="notif-row-spray-loader" />
+                <SprayCanPendingLoader size={24} testId="notif-row-spray-loader" />
               ) : exitOutcome === 'approved' ? (
                 '✅'
               ) : exitOutcome === 'rejected' ? (
                 '✕'
+              ) : isRetryReminder ? (
+                '🔄'
+              ) : isDriftWarning ? (
+                '⚠️'
               ) : isLiveLandChat ? (
                 '💬'
               ) : isSnapshotOptIn || isSnapshotReady ? (
@@ -1597,6 +1759,18 @@ function useNotificationEngine({
                 </span>
               </div>
               <p className="notif-item-msg">{item.message}</p>
+              {isApprovalLink && hasSculpturePreview && (liveReq || effectiveReq) && !isExiting && (
+                <NotificationModelPreview3D
+                  request={liveReq || effectiveReq}
+                  onOpenFullPreview={(reqObj) => {
+                    handleNotificationAction(item, {
+                      actionType: 'preview_pending_sculpture',
+                      pendingRequest: reqObj || liveReq || effectiveReq,
+                      returnToNotificationsOnClose: true
+                    });
+                  }}
+                />
+              )}
               {isSnapshotOptIn && (
                 <div
                   className="notif-snapshot-terms-card"
@@ -1682,9 +1856,48 @@ function useNotificationEngine({
                   ) : null}
                 </div>
               )}
-              {(item.actionLabel || isLiveLandChat || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq)) && (
+              {(item.actionLabel || isRetryReminder || isDriftWarning || isLiveLandChat || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq)) && (
                 <div className="notif-item-actions">
-                  {isLiveLandChat ? (
+                  {isRetryReminder ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary notif-action-btn"
+                      data-testid="notif-retry-reminder-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerRetryNotificationAction(item.id);
+                      }}
+                    >
+                      <XeroIcon emoji="🔄" size={16} /> {item.actionLabel || 'Retry Now'}
+                    </button>
+                  ) : isDriftWarning ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary notif-action-btn"
+                        data-testid="notif-drift-navigate-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closePopover();
+                          item.onNavigateToLand?.();
+                        }}
+                      >
+                        <XeroIcon emoji="🧭" size={16} /> Navigate to Land
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs notif-action-btn"
+                        data-testid="notif-drift-own-land-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closePopover();
+                          item.onMakeOwnLand?.();
+                        }}
+                      >
+                        <XeroIcon emoji="🌱" size={16} /> I want my own land for this
+                      </button>
+                    </>
+                  ) : isLiveLandChat ? (
                     isLiveChatLocked ? (
                       <span
                         className="chat-locked-inline-group"
@@ -1783,29 +1996,30 @@ function useNotificationEngine({
                       {hasSculpturePreview && (
                         <button
                           type="button"
-                          className="btn-xs notif-action-btn"
+                          className="btn btn-xs notif-action-btn"
                           data-testid="notif-preview-btn"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleNotificationAction(item, {
                               actionType: 'preview_pending_sculpture',
-                              pendingRequest: liveReq || effectiveReq
+                              pendingRequest: liveReq || effectiveReq,
+                              returnToNotificationsOnClose: true
                             });
                           }}
                         >
-                          👁️ Preview
+                          <XeroIcon emoji="👁️" size={16} /> Preview
                         </button>
                       )}
                       <button
                         type="button"
-                        className="notif-secondary-link notif-secondary-btn"
+                        className="btn btn-xs notif-action-btn notif-open-land-btn"
                         data-testid="notif-approve-land-btn"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleNotificationAction(item);
                         }}
                       >
-                        Open Land →
+                        <XeroIcon emoji="🗺️" size={16} /> Open Land
                       </button>
                     </>
                   ) : isSnapshotOptIn ? (

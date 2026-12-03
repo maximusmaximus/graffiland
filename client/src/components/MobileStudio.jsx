@@ -7,7 +7,12 @@ import {
   scaleVoxelsUniformly
 } from '../../../shared/sculpturePlacement.mjs';
 import { parseProfileParamFromLocation } from '../../../shared/profileRules.mjs';
-import { api, resolveApiUrl } from '../utils/api.js';
+import {
+  api,
+  isTemporaryRetryableError,
+  resolveApiUrl,
+  sanitizeApiErrorMessage
+} from '../utils/api.js';
 import {
   isInAppBrowser,
   parseDirectLinkTarget
@@ -33,7 +38,7 @@ import {
   shouldForwardPendingChatAfterCalibration
 } from '../utils/pendingChatAfterCalibration.js';
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
-import { setLastKnownUnitLocation, useMeasurementUnits } from '../utils/measurementUnits.js';
+import { formatDistance, setLastKnownUnitLocation, useMeasurementUnits } from '../utils/measurementUnits.js';
 import { recordToolUsage } from '../utils/toolUsageOrder.js';
 import {
   describeApiErrorForMobile,
@@ -128,6 +133,14 @@ import ToolCarouselBar from './studio/ToolCarouselBar.jsx';
 import { evaluateMobileArToolAccess } from '../utils/arSensorPermissions.js';
 import { trackTelemetryEvent } from '../utils/clientTelemetry.js';
 import { isPhoneUserAgent } from '../utils/device.js';
+import {
+  dismissDriftWarningNotification,
+  upsertDriftWarningNotification
+} from '../utils/driftWarningNotif.js';
+import {
+  cancelRetryNotification,
+  scheduleRetryNotification
+} from '../utils/retryReminder.js';
 import { loadCustomModelObject } from '../utils/customModelLoader.js';
 import { capturePublishReturnView } from '../utils/publishReturnView.js';
 import { disposeObject3D } from './VoxelEngine3D.js';
@@ -313,6 +326,7 @@ export default function MobileStudio({
   const [initialPlacementLand, setInitialPlacementLand] = useState(null);
   const [outsideLandApprovedParcelId, setOutsideLandApprovedParcelId] = useState('');
   const [outsideLandPromptChoice, setOutsideLandPromptChoice] = useState('pending'); // 'pending' | 'yes' | 'no'
+  const [outsideLandPopupDismissed, setOutsideLandPopupDismissed] = useState(false);
   const walkingApproachRef = useRef({
     isWalking: false,
     walkingSpeedMps: 0,
@@ -1873,21 +1887,39 @@ export default function MobileStudio({
   // Track the initial Land where the user began drawing or placed a 3D model, and reset when empty.
   useEffect(() => {
     if (!hasActiveStagedArt) {
+      if (initialPlacementLand?.parcelId) {
+        dismissDriftWarningNotification(initialPlacementLand.parcelId);
+      }
       if (initialPlacementLand) setInitialPlacementLand(null);
       if (outsideLandApprovedParcelId) setOutsideLandApprovedParcelId('');
       if (outsideLandPromptChoice !== 'pending') setOutsideLandPromptChoice('pending');
+      if (outsideLandPopupDismissed) setOutsideLandPopupDismissed(false);
       return;
     }
-    if (!initialPlacementLand && !outsideLandApprovedParcelId && activeInsideLand?.parcelId) {
-      setInitialPlacementLand(activeInsideLand);
+    const preferredLandObj = preferredDrawLandId
+      ? (ar.allLandsSorted || []).find(
+          (l) => String(l?.parcelId || '').toUpperCase() === String(preferredDrawLandId).toUpperCase()
+        ) || null
+      : null;
+    const candidateInitialLand = activeInsideLand?.parcelId
+      ? activeInsideLand
+      : preferredLandObj?.parcelId
+      ? preferredLandObj
+      : null;
+    if (!initialPlacementLand && !outsideLandApprovedParcelId && candidateInitialLand?.parcelId) {
+      setInitialPlacementLand(candidateInitialLand);
       setOutsideLandPromptChoice('pending');
+      setOutsideLandPopupDismissed(false);
     }
   }, [
     activeInsideLand,
+    ar.allLandsSorted,
     hasActiveStagedArt,
     initialPlacementLand,
     outsideLandApprovedParcelId,
-    outsideLandPromptChoice
+    outsideLandPopupDismissed,
+    outsideLandPromptChoice,
+    preferredDrawLandId
   ]);
 
   const initialLandDeparture = useMemo(
@@ -1908,15 +1940,23 @@ export default function MobileStudio({
     ]
   );
 
-  // Automatically clear dashed return guidance once the user walks back inside their initial Land
+  // Automatically clear dashed return guidance & drift notification once the user walks back inside their initial Land
   useEffect(() => {
-    if (initialLandDeparture.returnedToInitialLand && outsideLandPromptChoice === 'no') {
-      setOutsideLandPromptChoice('pending');
-      showTemporaryHint(`✨ Back inside "${initialLandDeparture.landName}" — ready to place!`);
+    if (initialLandDeparture.returnedToInitialLand) {
+      if (initialPlacementLand?.parcelId) {
+        dismissDriftWarningNotification(initialPlacementLand.parcelId);
+      }
+      if (outsideLandPopupDismissed) setOutsideLandPopupDismissed(false);
+      if (outsideLandPromptChoice === 'no') {
+        setOutsideLandPromptChoice('pending');
+        showTemporaryHint(`✨ Back inside "${initialLandDeparture.landName}" — ready to place!`);
+      }
     }
   }, [
     initialLandDeparture.landName,
     initialLandDeparture.returnedToInitialLand,
+    initialPlacementLand?.parcelId,
+    outsideLandPopupDismissed,
     outsideLandPromptChoice,
     showTemporaryHint
   ]);
@@ -1952,15 +1992,17 @@ export default function MobileStudio({
     const departedName = initialLandDeparture.landName || 'previous land';
     if (departedId) {
       setOutsideLandApprovedParcelId(departedId);
+      dismissDriftWarningNotification(departedId);
     }
     setOutsideLandPromptChoice('yes');
+    setOutsideLandPopupDismissed(false);
     setPreferredDrawLandId('');
     returnGuidanceLandIdRef.current = '';
     if (placedCatalogItemRef.current) {
       handleRecenterCatalogHere();
     }
     showTemporaryHint(
-      `Placing outside "${departedName}" — publishing here creates your own new Land!`,
+      `🌱 Creating your own new Land here (outside "${departedName}") — your drawing is safe!`,
       5000
     );
   }, [
@@ -1971,10 +2013,49 @@ export default function MobileStudio({
   ]);
 
   const handleGuideBackToInitialLand = useCallback(() => {
+    const departedId = String(initialPlacementLand?.parcelId || '').trim();
     const departedName = initialLandDeparture.landName || 'your land';
+    if (departedId) {
+      dismissDriftWarningNotification(departedId);
+    }
     setOutsideLandPromptChoice('no');
-    showTemporaryHint(`Follow the dashed arrows back to "${departedName}".`, 5000);
-  }, [initialLandDeparture.landName, showTemporaryHint]);
+    setOutsideLandPopupDismissed(false);
+    showTemporaryHint(`🧭 Navigating back to "${departedName}" — follow the dashed arrows.`, 5000);
+  }, [initialLandDeparture.landName, initialPlacementLand?.parcelId, showTemporaryHint]);
+
+  // Also push a live Notification whenever artwork drifts outside the initial Land so
+  // users can always revisit Navigate / Make Own Land from Notifications (clearing it never breaks drawing).
+  useEffect(() => {
+    const pid = String(initialPlacementLand?.parcelId || '').trim();
+    if (!pid) return;
+    if (initialLandDeparture.departed && outsideLandPromptChoice === 'pending') {
+      const distLabel =
+        Number.isFinite(Number(initialLandDeparture.distanceMeters)) &&
+        Number(initialLandDeparture.distanceMeters) > 0
+          ? formatDistance(Number(initialLandDeparture.distanceMeters), unitSystem, { compact: true })
+          : '';
+      upsertDriftWarningNotification({
+        parcelId: pid,
+        landName: initialLandDeparture.landName || 'Land',
+        distanceLabel: distLabel,
+        isCatalogModel: Boolean(placedCatalogItem),
+        onNavigateToLand: handleGuideBackToInitialLand,
+        onMakeOwnLand: handleConfirmPlaceOutsideLand
+      });
+    } else if (!initialLandDeparture.departed || outsideLandPromptChoice !== 'pending') {
+      dismissDriftWarningNotification(pid);
+    }
+  }, [
+    handleConfirmPlaceOutsideLand,
+    handleGuideBackToInitialLand,
+    initialLandDeparture.departed,
+    initialLandDeparture.distanceMeters,
+    initialLandDeparture.landName,
+    initialPlacementLand?.parcelId,
+    outsideLandPromptChoice,
+    placedCatalogItem,
+    unitSystem
+  ]);
 
   const activeInsideLandSculptures = useMemo(() => {
     if (!activeInsideLand?.parcelId) return [];
@@ -3072,6 +3153,7 @@ export default function MobileStudio({
         }
       }
 
+      cancelRetryNotification('publish-art');
       resetFormAfterPublish(res);
       api
         .listParcels()
@@ -3080,8 +3162,23 @@ export default function MobileStudio({
         })
         .catch(() => {});
     } catch (err) {
-      const msg = describeApiErrorForMobile(err);
+      const msg = sanitizeApiErrorMessage(
+        describeApiErrorForMobile(err),
+        err?.status || 0,
+        err?.data?.code || ''
+      );
       setPublishError(msg);
+      if (isTemporaryRetryableError(err)) {
+        scheduleRetryNotification({
+          key: 'publish-art',
+          actionTitle: title.trim() || placedCatalogItem?.title || 'Publish artwork',
+          actionLabel: 'Retry Publish',
+          onRetry: () => {
+            brush.setMode('publish');
+            executePublishFlow({ autoFit: false });
+          }
+        });
+      }
       if (err?.status === 409 && err?.data?.canAutoFit) {
         setPublishFitIssue({
           code: err.data.code || 'placement_conflict',
@@ -3868,7 +3965,10 @@ export default function MobileStudio({
         }
       }
       if (previewSc) {
-        ar.setMapSelectedSculpture(previewSc);
+        ar.setMapSelectedSculpture({
+          ...previewSc,
+          returnToNotificationsOnClose: item.returnToNotificationsOnClose !== false
+        });
         return;
       }
       if (item.parcelId) {
@@ -4597,9 +4697,9 @@ export default function MobileStudio({
         )}
 
         {!hasFullscreenOverlay &&
-          !isInteractingWithLand &&
           initialLandDeparture.departed &&
-          outsideLandPromptChoice === 'pending' && (
+          outsideLandPromptChoice === 'pending' &&
+          !outsideLandPopupDismissed && (
             <OutsideLandConfirmBanner
               landName={initialLandDeparture.landName}
               distanceMeters={initialLandDeparture.distanceMeters}
@@ -4607,6 +4707,7 @@ export default function MobileStudio({
               unitSystem={unitSystem}
               onConfirmOutside={handleConfirmPlaceOutsideLand}
               onGuideBackToLand={handleGuideBackToInitialLand}
+              onDismiss={() => setOutsideLandPopupDismissed(true)}
             />
           )}
 
@@ -5322,7 +5423,17 @@ export default function MobileStudio({
               ? pairing.pendingSigErrors?.[ar.mapSelectedSculpture.pendingRequestId] || null
               : null
           }
-          onClose={() => ar.setMapSelectedSculpture(null)}
+          onClose={() => {
+            const shouldReturnToNotifs = Boolean(
+              ar.mapSelectedSculpture?.returnToNotificationsOnClose
+            );
+            ar.setMapSelectedSculpture(null);
+            if (shouldReturnToNotifs && typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+              );
+            }
+          }}
         />
       )}
 

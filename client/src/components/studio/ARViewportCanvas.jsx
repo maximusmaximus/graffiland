@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { haversineMeters } from '../../../../shared/chatPolicy.mjs';
+import { MODEL_RENDER_CONTINUITY } from '../../utils/modelRenderContinuity.js';
 import {
   advanceFluidSprayPoint,
   buildConnectedVoxelPath,
@@ -324,14 +326,29 @@ function ARViewportCanvasInner({
       antialias: true,
       preserveDrawingBuffer: true
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MODEL_RENDER_CONTINUITY.maxDprMobile));
     renderer.setSize(host.clientWidth, host.clientHeight);
     renderer.setClearColor(0x000000, 0);
+    renderer.outputColorSpace = MODEL_RENDER_CONTINUITY.colorSpace;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMapping = MODEL_RENDER_CONTINUITY.toneMapping;
+    renderer.toneMappingExposure = MODEL_RENDER_CONTINUITY.toneMappingExposure;
     host.appendChild(renderer.domElement);
+
+    // Attach initial neutral RoomEnvironment PMREM fallback so metallic/PBR GLB models
+    // match Desktop previews immediately before live camera environment sampling warms up.
+    let fallbackEnvRT = null;
+    try {
+      const initPmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      fallbackEnvRT = initPmrem.fromScene(roomEnv, 0.04);
+      scene.environment = fallbackEnvRT.texture;
+      roomEnv.dispose();
+      initPmrem.dispose();
+    } catch {
+      fallbackEnvRT = null;
+    }
 
     const onContextLost = (ev) => {
       ev.preventDefault();
@@ -363,7 +380,11 @@ function ARViewportCanvasInner({
     const envUpdater = createLiveEnvUpdater(renderer);
     envUpdaterRef.current = envUpdater;
 
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.85);
+    const hemiLight = new THREE.HemisphereLight(
+      MODEL_RENDER_CONTINUITY.hemiSkyColor,
+      MODEL_RENDER_CONTINUITY.hemiGroundColor,
+      MODEL_RENDER_CONTINUITY.hemiIntensity
+    );
     scene.add(hemiLight);
     hemiLightRef.current = hemiLight;
 
@@ -371,8 +392,11 @@ function ARViewportCanvasInner({
       isArViewOnlyRef?.current || isInteractingWithLandRef?.current || modeRef.current === 'preview'
     );
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.45);
-    dirLight.position.set(4, 8, 3);
+    const dirLight = new THREE.DirectionalLight(
+      MODEL_RENDER_CONTINUITY.keyColor,
+      MODEL_RENDER_CONTINUITY.keyIntensity
+    );
+    dirLight.position.set(...MODEL_RENDER_CONTINUITY.keyPosition);
     dirLight.castShadow = !initArViewOnly;
     dirLight.shadow.mapSize.width = 1024;
     dirLight.shadow.mapSize.height = 1024;
@@ -387,6 +411,20 @@ function ARViewportCanvasInner({
     scene.add(dirLight);
     scene.add(dirLight.target);
     dirLightRef.current = dirLight;
+
+    const fillLight = new THREE.DirectionalLight(
+      MODEL_RENDER_CONTINUITY.fillColor,
+      MODEL_RENDER_CONTINUITY.fillIntensity
+    );
+    fillLight.position.set(...MODEL_RENDER_CONTINUITY.fillPosition);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(
+      MODEL_RENDER_CONTINUITY.rimColor,
+      MODEL_RENDER_CONTINUITY.rimIntensity
+    );
+    rimLight.position.set(...MODEL_RENDER_CONTINUITY.rimPosition);
+    scene.add(rimLight);
 
     const shadowCatcher = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 24),
@@ -2143,6 +2181,11 @@ function ARViewportCanvasInner({
       for (const mat of draftMatCache.values()) mat.dispose();
       draftMatCache.clear();
       draftMeshMap.clear();
+      if (fallbackEnvRT) {
+        if (scene.environment === fallbackEnvRT.texture) scene.environment = null;
+        fallbackEnvRT.dispose();
+        fallbackEnvRT = null;
+      }
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {
         host.removeChild(renderer.domElement);

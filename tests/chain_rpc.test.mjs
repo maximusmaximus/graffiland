@@ -34,14 +34,16 @@ describe('Resilient Robinhood Chain RPC & Receipt Handling (shared/chainRpc.mjs)
     );
   });
 
-  test('formatChainRpcError turns raw ethers 429 JSON dumps into concise HTTP 503 RPC_RATE_LIMITED errors', () => {
+  test('formatChainRpcError turns raw ethers 429 JSON dumps into friendly HTTP 503 retry-shortly errors without blockchain/RPC jargon', () => {
     const rawErr = new Error(RAW_429_ETHERS_MSG);
     assert.equal(isRpcRateLimitError(rawErr), true);
     const formatted = formatChainRpcError(rawErr, 'Robinhood Chain Testnet');
     assert.equal(formatted.statusCode, 503);
     assert.equal(formatted.extra?.code, 'RPC_RATE_LIMITED');
-    assert.equal(formatted.extra?.retryAfterSec, 60);
-    assert.ok(formatted.message.includes('rate-limited (429)'));
+    assert.equal(formatted.extra?.retryAfterSec, 30);
+    assert.match(formatted.message, /try again shortly/i);
+    assert.match(formatted.message, /30 seconds/i);
+    assert.doesNotMatch(formatted.message, /robinhood|blockchain|\brpc\b|429|testnet/i);
     assert.ok(formatted.message.length < 130, `Expected concise error, got ${formatted.message.length} chars`);
   });
 
