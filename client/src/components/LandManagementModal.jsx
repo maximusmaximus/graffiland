@@ -27,9 +27,11 @@ import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandDeedPanel from './LandDeedPanel.jsx';
+import LandDaoSettingsCard from './LandDaoSettingsCard.jsx';
 import LandIsometricPreview from './LandIsometricPreview.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
+import PrimitivesPanel from './PrimitivesPanel.jsx';
 import SculptureRevisionsPanel from './SculptureRevisionsPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
@@ -73,6 +75,7 @@ export default function LandManagementModal({
   onSelectSculpture,
   onOpenAddLandItem = null,
   onFocusParcel = null,
+  onOpenGovernance = null,
   onWorkspaceChanged,
   onClose
 }) {
@@ -1764,6 +1767,35 @@ export default function LandManagementModal({
                     </div>
                   )}
                 </div>
+
+                {/* 2b) Governance, Public Editing Permissions & Land DAO Activation */}
+                <LandDaoSettingsCard
+                  parcelId={activeParcel.parcelId}
+                  initialSettings={activeParcel.settings}
+                  onSettingsUpdated={() => {
+                    loadWorkspace();
+                    onWorkspaceChanged?.();
+                  }}
+                  onOpenGovernance={
+                    onOpenGovernance
+                      ? (pid, tab) => {
+                          onClose?.();
+                          onOpenGovernance(pid, tab);
+                        }
+                      : null
+                  }
+                />
+
+                {/* 2c) Land Triggers & Surface Links */}
+                <PrimitivesPanel
+                  parcelId={activeParcel.parcelId}
+                  user={user}
+                  userLocation={userLocation}
+                  onFocusParcel={(targetPid) => {
+                    if (onFocusParcel) onFocusParcel({ parcelId: targetPid });
+                  }}
+                  onChanged={() => onWorkspaceChanged?.()}
+                />
 
                 {/* 3) 3D Items & Direct File Upload */}
                 <div className="card land-mgmt-section">
