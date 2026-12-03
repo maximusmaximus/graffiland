@@ -33,6 +33,8 @@ export function useVisualViewportLayout(
   const inputFocusedRef = useRef(false);
   const vkOverlayActiveRef = useRef(false);
   const vkInsetHeightRef = useRef(0);
+  const hasObservedNativeResizeRef = useRef(false);
+  const lastLiveKeyboardRef = useRef(false);
 
   const [metrics, setMetrics] = useState(() => {
     if (typeof window === 'undefined') {
@@ -41,28 +43,43 @@ export function useVisualViewportLayout(
         left: 0,
         width: 0,
         height: 0,
+        baselineHeight: 0,
         keyboardInset: 0,
         keyboardOpen: false,
         compact: false,
         vkOverlaysContent: false,
         vkInsetHeight: 0,
         viewportShrunk: false,
-        inputFocused: false
+        inputFocused: false,
+        hasObservedNativeResize: false
       };
     }
-    const init = computeVisualViewportLayout(window);
-    baselineRef.current = { width: init.width, height: Math.max(init.height, window.innerHeight || 0) };
+    const init = computeVisualViewportLayout(window, {
+      doc: typeof document !== 'undefined' ? document : null
+    });
+    const initBaselineH = Math.max(
+      init.height,
+      Math.round(window.innerHeight || 0),
+      Math.round(window.visualViewport?.height || 0)
+    );
+    baselineRef.current = { width: init.width, height: initBaselineH };
     const vkSupported = Boolean(preferVirtualKeyboardOverlay && isVirtualKeyboardSupported());
-    const initVkH = vkSupported ? readVirtualKeyboardInsetHeight() : 0;
+    const initViewportShrunk = init.keyboardInset >= 110;
+    const rawInitVkH = readVirtualKeyboardInsetHeight();
+    const initVkH = initViewportShrunk ? 0 : rawInitVkH;
+    const initObserved = Boolean(initViewportShrunk || initVkH >= 80);
+    hasObservedNativeResizeRef.current = initObserved;
     return {
       ...init,
+      baselineHeight: initBaselineH,
       keyboardInset: Math.max(init.keyboardInset, initVkH),
       keyboardOpen: Boolean(init.keyboardOpen || initVkH >= 80),
       compact: Boolean(init.compact || initVkH >= 80),
       vkOverlaysContent: vkSupported,
       vkInsetHeight: initVkH,
-      viewportShrunk: init.keyboardInset >= 110,
-      inputFocused: false
+      viewportShrunk: initViewportShrunk,
+      inputFocused: false,
+      hasObservedNativeResize: initObserved
     };
   });
 
@@ -88,35 +105,44 @@ export function useVisualViewportLayout(
       // Reset baseline when device rotates (width changes significantly)
       if (Math.abs(curW - baselineRef.current.width) > 40) {
         baselineRef.current = { width: curW, height: curH };
+        hasObservedNativeResizeRef.current = false;
       } else if (curH > baselineRef.current.height) {
         baselineRef.current.height = curH;
       }
 
       const base = computeVisualViewportLayout(window, {
         baselineHeight: baselineRef.current.height,
-        inputFocused: inputFocusedRef.current
+        inputFocused: inputFocusedRef.current,
+        doc: typeof document !== 'undefined' ? document : null
       });
 
       const vkActive = Boolean(vkOverlayActiveRef.current);
-      const liveVkH = vkActive
-        ? Math.max(0, vkInsetHeightRef.current, readVirtualKeyboardInsetHeight())
-        : 0;
-      const vkInsetHeight = vkActive ? liveVkH : 0;
       const viewportShrunk = base.keyboardInset >= 110;
+      const liveVkH = Math.max(0, vkInsetHeightRef.current, readVirtualKeyboardInsetHeight());
+      // Never double-pad if the viewport itself already shrank; otherwise honor
+      // VirtualKeyboard boundingRect even outside explicit WebXR overlay mode.
+      const vkInsetHeight = viewportShrunk ? 0 : liveVkH;
+      if (viewportShrunk || vkInsetHeight >= 80) {
+        hasObservedNativeResizeRef.current = true;
+      }
       const keyboardInset = Math.max(base.keyboardInset, vkInsetHeight);
       const keyboardOpen = Boolean(base.keyboardOpen || vkInsetHeight >= 80);
       const compact = Boolean(base.compact || keyboardOpen);
       const inputFocused = Boolean(inputFocusedRef.current);
+      const hasObservedNativeResize = Boolean(hasObservedNativeResizeRef.current);
+      lastLiveKeyboardRef.current = Boolean(viewportShrunk || vkInsetHeight >= 80);
 
       const next = {
         ...base,
+        baselineHeight: baselineRef.current.height,
         keyboardInset,
         keyboardOpen,
         compact,
         vkOverlaysContent: vkActive,
         vkInsetHeight,
         viewportShrunk,
-        inputFocused
+        inputFocused,
+        hasObservedNativeResize
       };
 
       setMetrics((prev) => {
@@ -125,13 +151,15 @@ export function useVisualViewportLayout(
           prev.left === next.left &&
           prev.width === next.width &&
           prev.height === next.height &&
+          prev.baselineHeight === next.baselineHeight &&
           prev.keyboardInset === next.keyboardInset &&
           prev.keyboardOpen === next.keyboardOpen &&
           prev.compact === next.compact &&
           prev.vkOverlaysContent === next.vkOverlaysContent &&
           prev.vkInsetHeight === next.vkInsetHeight &&
           prev.viewportShrunk === next.viewportShrunk &&
-          prev.inputFocused === next.inputFocused
+          prev.inputFocused === next.inputFocused &&
+          prev.hasObservedNativeResize === next.hasObservedNativeResize
         ) {
           return prev;
         }
@@ -140,6 +168,8 @@ export function useVisualViewportLayout(
     };
 
     let vkLease = null;
+    let passiveVk = null;
+    let passiveVkHandler = null;
     if (preferVirtualKeyboardOverlay) {
       vkLease = acquireVirtualKeyboardOverlay({
         onGeometryChange: (heightPx) => {
@@ -151,27 +181,68 @@ export function useVisualViewportLayout(
       vkInsetHeightRef.current = vkLease.insetHeight;
     } else {
       vkOverlayActiveRef.current = false;
-      vkInsetHeightRef.current = 0;
+      vkInsetHeightRef.current = readVirtualKeyboardInsetHeight();
+      // Passively listen to VirtualKeyboard geometrychange even when overlaysContent wasn't
+      // explicitly requested (handles Chrome Android builds where overlaysContent stayed on
+      // or boundingRect reports IME height without resizing visualViewport).
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.virtualKeyboard &&
+        typeof navigator.virtualKeyboard.addEventListener === 'function'
+      ) {
+        passiveVk = navigator.virtualKeyboard;
+        passiveVkHandler = () => {
+          vkInsetHeightRef.current = readVirtualKeyboardInsetHeight();
+          measure();
+        };
+        try {
+          passiveVk.addEventListener('geometrychange', passiveVkHandler);
+        } catch {
+          passiveVk = null;
+          passiveVkHandler = null;
+        }
+      }
     }
 
+    let lastFocusProbeAt = 0;
     const onFocusIn = (e) => {
       if (isTextInputElement(e?.target)) {
         inputFocusedRef.current = true;
         measure();
-        // Follow-up measurements after mobile virtual keyboard animation completes
-        queueTimeout(measure, 160);
-        queueTimeout(measure, 360);
+        const now = Date.now();
+        if (now - lastFocusProbeAt > 40) {
+          lastFocusProbeAt = now;
+          // Follow-up measurements cover fast iOS/Gboard and slower Samsung One UI IME animations
+          for (const delayMs of [80, 180, 340, 560, 820]) {
+            queueTimeout(measure, delayMs);
+          }
+        }
       }
     };
 
+    const onInput = (e) => {
+      if (isTextInputElement(e?.target)) {
+        inputFocusedRef.current = true;
+        if (!lastLiveKeyboardRef.current) {
+          measure();
+        }
+      }
+    };
+
+    let lastBlurProbeAt = 0;
     const onFocusOut = () => {
-      queueTimeout(() => {
+      const now = Date.now();
+      if (now - lastBlurProbeAt <= 40) return;
+      lastBlurProbeAt = now;
+      const checkBlur = () => {
         inputFocusedRef.current = isTextInputElement(document.activeElement);
-        if (!inputFocusedRef.current && vkOverlayActiveRef.current) {
+        if (!inputFocusedRef.current) {
           vkInsetHeightRef.current = readVirtualKeyboardInsetHeight();
         }
         measure();
-      }, 60);
+      };
+      queueTimeout(checkBlur, 60);
+      queueTimeout(checkBlur, 260);
     };
 
     const onFullscreenTransition = () => {
@@ -182,6 +253,18 @@ export function useVisualViewportLayout(
 
     measure();
 
+    let docResizeObserver = null;
+    if (typeof ResizeObserver === 'function' && document.documentElement) {
+      try {
+        docResizeObserver = new ResizeObserver(() => {
+          measure();
+        });
+        docResizeObserver.observe(document.documentElement);
+      } catch {
+        docResizeObserver = null;
+      }
+    }
+
     const vv = window.visualViewport;
     vv?.addEventListener?.('resize', measure);
     vv?.addEventListener?.('scroll', measure);
@@ -191,10 +274,21 @@ export function useVisualViewportLayout(
     document.addEventListener('webkitfullscreenchange', onFullscreenTransition);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
+    document.addEventListener('focus', onFocusIn, true);
+    document.addEventListener('blur', onFocusOut, true);
+    document.addEventListener('input', onInput, { passive: true });
 
     return () => {
       for (const id of timers) clearTimeout(id);
       timers.clear();
+      docResizeObserver?.disconnect?.();
+      if (passiveVk && passiveVkHandler) {
+        try {
+          passiveVk.removeEventListener('geometrychange', passiveVkHandler);
+        } catch {
+          // ignore listener cleanup errors
+        }
+      }
       vkLease?.release?.();
       vkOverlayActiveRef.current = false;
       vkInsetHeightRef.current = 0;
@@ -206,6 +300,9 @@ export function useVisualViewportLayout(
       document.removeEventListener('webkitfullscreenchange', onFullscreenTransition);
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
+      document.removeEventListener('focus', onFocusIn, true);
+      document.removeEventListener('blur', onFocusOut, true);
+      document.removeEventListener('input', onInput);
     };
   }, [active, preferVirtualKeyboardOverlay]);
 

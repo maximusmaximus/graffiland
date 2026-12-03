@@ -25,6 +25,11 @@ import { formatDistanceMeters } from '../utils/landMapHelpers.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { useVisualViewportLayout } from '../hooks/useVisualViewportLayout.js';
 import {
+  computeFallbackKeyboardInset,
+  isCoarseTouchMobileViewport
+} from '../utils/visualViewportMetrics.js';
+import { scrollFieldInsideContainer } from '../utils/virtualKeyboardOverlay.js';
+import {
   computeRoomPossessionProof,
   decryptChatMessage,
   decryptPinnedIpfsBatch,
@@ -95,10 +100,11 @@ export default function SculptureChatDrawer({
   const [newClueAnswer, setNewClueAnswer] = useState('');
   const [savingClue, setSavingClue] = useState(false);
   const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'pins' | 'access'
-  const [isWebXrOverlay] = useState(() =>
+  const [isWebXrOverlay, setIsWebXrOverlay] = useState(() =>
     typeof document !== 'undefined' &&
     Boolean(document.documentElement?.classList?.contains('webxr-ar-active'))
   );
+  const [fallbackKeyboardInset, setFallbackKeyboardInset] = useState(0);
   const viewport = useVisualViewportLayout(true, {
     preferVirtualKeyboardOverlay: isWebXrOverlay
   });
@@ -115,6 +121,11 @@ export default function SculptureChatDrawer({
   const polTrackerRef = useRef(polTracker);
   const pinUnlockStatusRef = useRef(pinUnlockStatus);
   const boardIdRef = useRef(sculpture.id);
+  const backdropRef = useRef(null);
+  const modalRef = useRef(null);
+  const accessPanelRef = useRef(null);
+  const focusScrollTimersRef = useRef(new Set());
+  const fallbackInsetRef = useRef(0);
   const listEndRef = useRef(null);
   const feedRef = useRef(null);
   const composerInputRef = useRef(null);
@@ -123,6 +134,7 @@ export default function SculptureChatDrawer({
   cameraReadyRef.current = cameraReady;
   polTrackerRef.current = polTracker;
   pinUnlockStatusRef.current = pinUnlockStatus;
+  fallbackInsetRef.current = fallbackKeyboardInset;
   if (initialSightProof && !sightRef.current) {
     sightRef.current = initialSightProof;
   }
@@ -141,14 +153,107 @@ export default function SculptureChatDrawer({
     } catch {
       // ignore non-scrollable environments
     }
+
+    let xrObserver = null;
+    if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.documentElement) {
+      try {
+        xrObserver = new MutationObserver(() => {
+          setIsWebXrOverlay(Boolean(document.documentElement?.classList?.contains('webxr-ar-active')));
+        });
+        xrObserver.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ['class']
+        });
+      } catch {
+        xrObserver = null;
+      }
+    }
+
+    const focusTimers = focusScrollTimersRef.current;
     return () => {
       mountedRef.current = false;
+      xrObserver?.disconnect?.();
+      for (const tid of focusTimers) clearTimeout(tid);
+      focusTimers.clear();
       if (typeof document !== 'undefined') {
         document.documentElement?.classList?.remove('chat-modal-open');
         document.body?.classList?.remove('chat-modal-open');
       }
     };
   }, []);
+
+  // Defense-in-depth safety lift for mobile browsers/WebViews (e.g. Android Chrome with
+  // Bottom Address Bar + Samsung Keyboard) where ALL native resize signals report 0 shrink
+  // while the user is actively focused/typing in a chat input.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    if (
+      viewport.viewportShrunk ||
+      viewport.vkInsetHeight >= 80 ||
+      viewport.hasObservedNativeResize
+    ) {
+      setFallbackKeyboardInset(0);
+      return undefined;
+    }
+
+    if (!viewport.inputFocused) {
+      if (fallbackInsetRef.current <= 0) return undefined;
+      // Hold briefly on blur so tapping Send/Emoji never shifts away mid-tap.
+      const clearTimer = setTimeout(() => {
+        if (mountedRef.current) setFallbackKeyboardInset(0);
+      }, 160);
+      return () => clearTimeout(clearTimer);
+    }
+
+    const settleTimer = setTimeout(() => {
+      if (!mountedRef.current) return;
+      const coarseMobile = isCoarseTouchMobileViewport(
+        window,
+        typeof navigator !== 'undefined' ? navigator : null
+      );
+      const baselineH = Math.max(viewport.baselineHeight || 0, viewport.height || 0);
+      const bdRect = backdropRef.current?.getBoundingClientRect?.();
+      const cssViewportShrunk = Boolean(
+        bdRect && bdRect.height > 0 && baselineH > 0 && bdRect.height <= baselineH - 80
+      );
+      let cssEnvInsetPx = 0;
+      if (
+        fallbackInsetRef.current === 0 &&
+        modalRef.current &&
+        typeof window.getComputedStyle === 'function'
+      ) {
+        try {
+          const pb = parseFloat(window.getComputedStyle(modalRef.current).paddingBottom || '0');
+          if (Number.isFinite(pb) && pb > 0) cssEnvInsetPx = pb;
+        } catch {
+          cssEnvInsetPx = 0;
+        }
+      }
+      const nextFallback = computeFallbackKeyboardInset({
+        baselineHeight: baselineH,
+        viewportWidth: viewport.width || window.innerWidth || 0,
+        viewportHeight: viewport.height || window.innerHeight || 0,
+        isCoarseTouch: coarseMobile,
+        inputFocused: true,
+        hasObservedNativeResize: viewport.hasObservedNativeResize,
+        viewportShrunk: viewport.viewportShrunk,
+        vkInsetHeight: viewport.vkInsetHeight,
+        cssViewportShrunk,
+        cssEnvInsetPx
+      });
+      setFallbackKeyboardInset(nextFallback);
+    }, 420);
+
+    return () => clearTimeout(settleTimer);
+  }, [
+    viewport.baselineHeight,
+    viewport.hasObservedNativeResize,
+    viewport.height,
+    viewport.inputFocused,
+    viewport.viewportShrunk,
+    viewport.vkInsetHeight,
+    viewport.width
+  ]);
 
   const scrollFeedToBottom = useCallback((smooth = false) => {
     const feedEl = feedRef.current;
@@ -548,11 +653,24 @@ export default function SculptureChatDrawer({
     scrollFeedToBottom(true);
   }, [messages.length, scrollFeedToBottom]);
 
+  const scheduleComposerScrollToBottom = useCallback(() => {
+    scrollFeedToBottom(false);
+    for (const delayMs of [160, 440]) {
+      const id = setTimeout(() => {
+        focusScrollTimersRef.current.delete(id);
+        if (mountedRef.current) {
+          scrollFeedToBottom(false);
+        }
+      }, delayMs);
+      focusScrollTimersRef.current.add(id);
+    }
+  }, [scrollFeedToBottom]);
+
   // Keep latest messages & composer smoothly visible whenever the virtual keyboard opens or resizes
   useEffect(() => {
     if (activeTab !== 'chat') return;
     scrollFeedToBottom(false);
-  }, [activeTab, scrollFeedToBottom, viewport.height, viewport.keyboardOpen]);
+  }, [activeTab, fallbackKeyboardInset, scrollFeedToBottom, viewport.height, viewport.keyboardOpen, viewport.vkInsetHeight]);
 
   // Lock background document scrolling while full-screen chat is open and support Escape to close
   useEffect(() => {
@@ -955,31 +1073,66 @@ export default function SculptureChatDrawer({
   };
 
   const vkOverlayActive = Boolean(viewport.vkOverlaysContent && !viewport.viewportShrunk);
+  const effectiveVkInset = viewport.viewportShrunk
+    ? 0
+    : Math.max(0, viewport.vkInsetHeight || 0, fallbackKeyboardInset);
+  const effectiveKeyboardOpen = Boolean(viewport.keyboardOpen || effectiveVkInset >= 80);
+  const effectiveCompact = Boolean(viewport.compact || effectiveKeyboardOpen);
   const backdropStyle = vkOverlayActive
     ? {
-        '--chat-vk-inset': `${Math.max(0, viewport.vkInsetHeight || 0)}px`
+        '--chat-vk-inset': `${effectiveVkInset}px`
       }
     : viewport.height > 0
     ? {
         top: `${viewport.top}px`,
         left: `${viewport.left}px`,
         height: `${viewport.height}px`,
-        width: viewport.width > 0 ? `${viewport.width}px` : '100%'
+        width: viewport.width > 0 ? `${viewport.width}px` : '100%',
+        '--chat-vk-inset': `${effectiveVkInset}px`
+      }
+    : effectiveVkInset > 0
+    ? {
+        '--chat-vk-inset': `${effectiveVkInset}px`
       }
     : undefined;
 
+  const handleAccessPanelFocusCapture = (e) => {
+    const target = e?.target;
+    if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) return;
+    const scrollAccessField = () => {
+      if (!mountedRef.current || !accessPanelRef.current) return;
+      scrollFieldInsideContainer(accessPanelRef.current, target, {
+        bottomObstructionPx: 0,
+        topMarginPx: 14,
+        bottomMarginPx: 20
+      });
+    };
+    scrollAccessField();
+    for (const delayMs of [120, 320, 480]) {
+      const id = setTimeout(() => {
+        focusScrollTimersRef.current.delete(id);
+        scrollAccessField();
+      }, delayMs);
+      focusScrollTimersRef.current.add(id);
+    }
+  };
+
   return (
     <div
+      ref={backdropRef}
       className={`modal-backdrop chat-board-backdrop ${
-        viewport.keyboardOpen ? 'is-keyboard-open' : ''
-      } ${viewport.compact ? 'is-compact-viewport' : ''} ${
+        effectiveKeyboardOpen ? 'is-keyboard-open' : ''
+      } ${effectiveCompact ? 'is-compact-viewport' : ''} ${
         vkOverlayActive ? 'is-vk-overlay' : ''
+      } ${viewport.viewportShrunk ? 'is-viewport-shrunk' : ''} ${
+        fallbackKeyboardInset > 0 ? 'is-keyboard-fallback' : ''
       }`.trim()}
       data-testid="sculpture-chat-backdrop"
       data-fullscreen="true"
-      data-keyboard-open={viewport.keyboardOpen ? 'true' : 'false'}
+      data-keyboard-open={effectiveKeyboardOpen ? 'true' : 'false'}
       data-vk-overlay={vkOverlayActive ? 'true' : 'false'}
-      data-vk-inset={String(viewport.vkInsetHeight || 0)}
+      data-vk-inset={String(effectiveVkInset)}
+      data-keyboard-fallback={fallbackKeyboardInset > 0 ? 'true' : 'false'}
       style={backdropStyle}
       role="dialog"
       aria-modal="true"
@@ -987,6 +1140,7 @@ export default function SculptureChatDrawer({
       onClick={onClose}
     >
       <div
+        ref={modalRef}
         className="modal-card chat-board-modal"
         data-testid="sculpture-chat-drawer"
         onClick={(e) => e.stopPropagation()}
@@ -1490,7 +1644,7 @@ export default function SculptureChatDrawer({
                       maxLength={500}
                       enterKeyHint="send"
                       autoComplete="off"
-                      onFocus={() => scrollFeedToBottom(false)}
+                      onFocus={scheduleComposerScrollToBottom}
                       onChange={(e) => setMsgInput(e.target.value)}
                       placeholder={`Message ${landDisplayName}…`}
                       required
@@ -1505,6 +1659,7 @@ export default function SculptureChatDrawer({
                       className="chat-composer-emoji-btn"
                       aria-label="Insert emoji shortcode"
                       title="Add emoji (type :name:)"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         setMsgInput((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}:`);
                         composerInputRef.current?.focus?.();
@@ -1723,6 +1878,7 @@ export default function SculptureChatDrawer({
                 <div className="chat-composer-pill">
                   <EmojiInput
                     className="input chat-composer-input"
+                    data-testid="chat-pin-composer-input"
                     wrapperStyle={{ flex: 1, minWidth: 0 }}
                     value={pinInput}
                     maxLength={500}
@@ -1735,6 +1891,7 @@ export default function SculptureChatDrawer({
                 </div>
                 <button
                   className={`chat-board-send-btn ${pinInput.trim() && !pinBusy ? 'is-ready' : ''}`}
+                  data-testid="chat-pin-composer-send"
                   type="submit"
                   aria-label="Pin encrypted note"
                   disabled={pinBusy || !pinInput.trim()}
@@ -1748,7 +1905,13 @@ export default function SculptureChatDrawer({
 
         {/* TAB 3: ACCESS, E2EE SECURITY & ON-SITE CLUE (interactive controls first, read-only info below) */}
         {activeTab === 'access' && (
-          <div className="chat-board-panel" role="tabpanel" data-testid="chat-panel-access">
+          <div
+            ref={accessPanelRef}
+            className="chat-board-panel"
+            role="tabpanel"
+            data-testid="chat-panel-access"
+            onFocusCapture={handleAccessPanelFocusCapture}
+          >
             {entered?.board?.hasClue && !roomKeyB64 && (
               <form
                 onSubmit={handleUnlockClue}

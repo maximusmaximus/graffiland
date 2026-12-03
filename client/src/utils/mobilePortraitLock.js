@@ -172,6 +172,7 @@ export function syncMobileViewportDimensions(
   const vvW = Number(vv?.width || 0);
   const vvH = Number(vv?.height || 0);
   const editingInput = isEditableElementFocused(doc);
+  const inChatModal = Boolean(doc.documentElement?.classList?.contains('chat-modal-open'));
   const inDomFullscreen = Boolean(
     doc.fullscreenElement ||
       doc.webkitFullscreenElement ||
@@ -179,7 +180,7 @@ export function syncMobileViewportDimensions(
   );
 
   let visibleH = innerH;
-  if (!editingInput && vvH > 0) {
+  if ((!editingInput || (inChatModal && !inDomFullscreen)) && vvH > 0) {
     // During browser/DOM fullscreen transitions visualViewport can briefly lag behind
     // window.innerHeight — use max() in fullscreen so camera & HUD fill 100% of the screen.
     visibleH = innerH > 0 ? (inDomFullscreen ? Math.max(vvH, innerH) : Math.min(vvH, innerH)) : vvH;
@@ -188,7 +189,7 @@ export function syncMobileViewportDimensions(
   }
 
   let visibleW = innerW;
-  if (!editingInput && vvW > 0) {
+  if ((!editingInput || (inChatModal && !inDomFullscreen)) && vvW > 0) {
     visibleW = innerW > 0 ? (inDomFullscreen ? Math.max(vvW, innerW) : Math.min(vvW, innerW)) : vvW;
   } else if (visibleW <= 0 && vvW > 0) {
     visibleW = vvW;
