@@ -27,12 +27,18 @@ import { updateUserProfile } from '../shared/profileService.mjs';
 import { saveUserDraft } from '../shared/draftService.mjs';
 import { createArtQuest } from '../shared/agentQuestService.mjs';
 import {
+  ABUSE_BUDGETS,
   AbuseGuardError,
+  LEVEL2_STRIKE_THRESHOLD,
+  LEVEL3_STRIKE_THRESHOLD,
+  MAX_COOLDOWN_SECONDS,
+  USERNAME_CHANGE_COOLDOWN_DAYS,
   adminClearAbuseActor,
   adminMuteAbuseActor,
   checkOrRecordMediaUploadDedupe,
   computeAccountTrust,
   computeDecayedStrikes,
+  computeEffectiveAutoCooldownSec,
   enforceAbuseGuard,
   getBackoffSecondsForStrikes,
   getTickerSuppressedUserIds,
@@ -43,7 +49,13 @@ import {
   verifyPowResponse
 } from '../shared/abuseGuard.mjs';
 import { queryPublicActivityFeed } from '../shared/activityFeed.mjs';
-import { solveAbusePowChallenge } from '../client/src/utils/abusePow.js';
+import {
+  clearAllActionCooldowns,
+  getActionCooldown,
+  getAnyActiveCooldown,
+  recordActionCooldown,
+  solveAbusePowChallenge
+} from '../client/src/utils/abusePow.js';
 
 function createMemoryDb() {
   const sqlite = new DatabaseSync(':memory:');
@@ -195,14 +207,21 @@ describe('Layer 1: Unified Field Hardening (shared/textGuard.mjs + all field val
 });
 
 describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp & Ticker Suppression', () => {
-  test('enforces publish min spacing, duplicate-content blocking, chat slow-mode, SHA-256 media dedupe & 7-day username cooldown', async () => {
+  test('enforces laid-back publish spacing, strike-free short duplicate blocking, relaxed chat slow-mode, SHA-256 media dedupe & 24h username cooldown', async () => {
     const { sqlite, db } = createMemoryDb();
     const oldDate = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
     seedUser(sqlite, { id: 'u-trusted', email: 'trusted@test.local', username: '', createdAt: oldDate });
     const user = { id: 'u-trusted', username: 'trusted', created_at: oldDate };
     const t0 = Date.now();
 
-    // 1. Publish spacing (min 20s)
+    assert.equal(MAX_COOLDOWN_SECONDS, 180);
+    assert.equal(USERNAME_CHANGE_COOLDOWN_DAYS, 1);
+    assert.ok(ABUSE_BUDGETS.publish.burstMax >= 40);
+    assert.ok(ABUSE_BUDGETS.land_create.burstMax >= 20);
+    assert.ok(ABUSE_BUDGETS.chat_message.burstMax >= 80);
+    assert.ok(!ABUSE_BUDGETS.land_create.level3BlockSec);
+
+    // 1. Publish spacing (laid-back 2s min spacing, gentle 5s strike-1 cooldown)
     await enforceAbuseGuard(db, {
       scope: 'publish',
       user,
@@ -217,12 +236,17 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
           user,
           duplicatePayload: ['Second Art', 'Different description', 'GLAND-2'],
           strict: true,
-          nowMs: t0 + 5000
+          nowMs: t0 + 1000
         }),
-      (err) => err instanceof AbuseGuardError && err.statusCode === 429 && err.retryAfterSec >= 15
+      (err) =>
+        err instanceof AbuseGuardError &&
+        err.statusCode === 429 &&
+        err.retryAfterSec >= 5 &&
+        err.retryAfterSec <= MAX_COOLDOWN_SECONDS
     );
 
-    // 2. Duplicate-content blocking after cooldown expires & spacing passes
+    // 2. Duplicate-content blocking within 30s does NOT add abuse strikes and expires cleanly after 30s
+    const beforeDupRow = await db.get('SELECT strikes FROM abuse_strikes WHERE actor_key = ?', ['user:u-trusted']);
     await assert.rejects(
       () =>
         enforceAbuseGuard(db, {
@@ -230,21 +254,35 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
           user,
           duplicatePayload: ['Neon Dragon', 'Painted on roof', 'GLAND-1'],
           strict: true,
-          nowMs: t0 + 40_000 // > 20s spacing and > 15s strike-1 cooldown, still within 10m duplicate window
+          nowMs: t0 + 10_000 // > 2s spacing & > 5s strike-1 cooldown, still within 30s duplicate window
         }),
-      (err) => err instanceof AbuseGuardError && err.code === 'DUPLICATE_CONTENT'
+      (err) => err instanceof AbuseGuardError && err.code === 'DUPLICATE_CONTENT' && err.retryAfterSec <= 15
     );
+    const afterDupRow = await db.get('SELECT strikes FROM abuse_strikes WHERE actor_key = ?', ['user:u-trusted']);
+    assert.equal(
+      Number(afterDupRow?.strikes || 0),
+      Number(beforeDupRow?.strikes || 0),
+      'Duplicate check must not add an abuse strike'
+    );
+    const afterDupWindow = await enforceAbuseGuard(db, {
+      scope: 'publish',
+      user,
+      duplicatePayload: ['Neon Dragon', 'Painted on roof', 'GLAND-1'],
+      strict: true,
+      nowMs: t0 + 35_000 // past 30s duplicate window
+    });
+    assert.equal(afterDupWindow.allowed, true);
 
-    // 3. Chat micro-burst slow-mode (>4 msgs in 10s triggers 10s slow-mode)
+    // 3. Chat micro-burst slow-mode (>30 msgs in 10s triggers gentle 5s slow-mode)
     await adminClearAbuseActor(db, { actorKey: 'user:u-trusted' });
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 30; i += 1) {
       await enforceAbuseGuard(db, {
         scope: 'chat_message',
         user,
         resourceKey: 'room-1',
         duplicatePayload: ['room-1', `msg-${i}`],
         strict: true,
-        nowMs: t0 + 100_000 + i * 1000
+        nowMs: t0 + 100_000 + i * 200
       });
     }
     await assert.rejects(
@@ -253,11 +291,15 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
           scope: 'chat_message',
           user,
           resourceKey: 'room-1',
-          duplicatePayload: ['room-1', 'msg-5'],
+          duplicatePayload: ['room-1', 'msg-31'],
           strict: true,
-          nowMs: t0 + 105_000
+          nowMs: t0 + 106_500
         }),
-      (err) => err instanceof AbuseGuardError && err.statusCode === 429 && err.retryAfterSec >= 10
+      (err) =>
+        err instanceof AbuseGuardError &&
+        err.statusCode === 429 &&
+        err.retryAfterSec >= 5 &&
+        err.retryAfterSec <= MAX_COOLDOWN_SECONDS
     );
 
     // 4. SHA-256 media upload dedupe
@@ -276,7 +318,7 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
     assert.equal(d2.deduplicated, true);
     assert.equal(d2.storageUrl, 'https://api.spray.land/media/og1.png');
 
-    // 5. Username change 7-day cooldown (first-time onboarding allowed, immediate rename blocked)
+    // 5. Username change 24h cooldown (first-time onboarding allowed, immediate rename blocked <= 24h)
     await updateUserProfile(db, {
       user: { id: 'u-trusted' },
       username: 'first_handle',
@@ -289,25 +331,30 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
           username: 'second_handle',
           strictAbuseGuard: true
         }),
-      (err) => err.statusCode === 429 && err.extra?.code === 'USERNAME_COOLDOWN'
+      (err) =>
+        err.statusCode === 429 &&
+        err.extra?.code === 'USERNAME_COOLDOWN' &&
+        err.extra?.retryAfterSec <= 86400 &&
+        /24 hours/i.test(err.message)
     );
   });
 
-  test('escalates cooldown ladder with 1.5x hammering extension, decays strikes every 6h, enforces Level 2 PoW & Level 3 cooling box + ticker suppression', async () => {
+  test('uses gentle 3m-capped cooldown ladder without 1.5x retry extension, auto-frees legacy 24h rows, isolates scopes & MCP agents, decays strikes every 30m, and enforces Level 2 PoW & Level 3 ticker suppression', async () => {
     const { sqlite, db } = createMemoryDb();
     const oldDate = new Date(Date.now() - 72 * 3600 * 1000).toISOString();
     seedUser(sqlite, { id: 'u-abuser', email: 'abuser@test.local', username: 'spammer', createdAt: oldDate });
     const user = { id: 'u-abuser', username: 'spammer', created_at: oldDate };
     const t0 = Date.now();
 
-    assert.equal(getBackoffSecondsForStrikes(1), 15);
-    assert.equal(getBackoffSecondsForStrikes(2), 45);
-    assert.equal(getBackoffSecondsForStrikes(3), 120);
-    assert.equal(getBackoffSecondsForStrikes(4), 600);
-    assert.equal(getBackoffSecondsForStrikes(5), 3600);
-    assert.equal(getBackoffSecondsForStrikes(6), 86400);
+    assert.equal(getBackoffSecondsForStrikes(1), 5);
+    assert.equal(getBackoffSecondsForStrikes(2), 10);
+    assert.equal(getBackoffSecondsForStrikes(3), 20);
+    assert.equal(getBackoffSecondsForStrikes(4), 45);
+    assert.equal(getBackoffSecondsForStrikes(5), 90);
+    assert.equal(getBackoffSecondsForStrikes(6), 180);
+    assert.equal(getBackoffSecondsForStrikes(12), 180);
 
-    // Strike 1 -> 15s cooldown; hammering during active cooldown extends by 1.5x
+    // Strike 1 -> 5s cooldown on `publish`; retrying does NOT extend timer by 1.5x, AND unrelated scopes stay unblocked!
     await recordAbuseStrike(db, {
       actorKey: 'user:u-abuser',
       userId: 'u-abuser',
@@ -316,28 +363,101 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
       reason: 'Policy test',
       nowMs: t0
     });
-    let hammerErr;
+    let retryErr;
     try {
       await enforceAbuseGuard(db, {
         scope: 'publish',
         user,
         strict: true,
-        nowMs: t0 + 1000 // 14s remaining -> extended to ceil(14 * 1.5) = 21s
+        nowMs: t0 + 1000 // 4s remaining -> MUST stay 4s, never multiplied by 1.5x
       });
     } catch (e) {
-      hammerErr = e;
+      retryErr = e;
     }
-    assert.ok(hammerErr instanceof AbuseGuardError);
-    assert.equal(hammerErr.statusCode, 429);
-    assert.ok(hammerErr.retryAfterSec >= 21, `Expected 1.5x extended cooldown >=21s, got ${hammerErr.retryAfterSec}s`);
+    assert.ok(retryErr instanceof AbuseGuardError);
+    assert.equal(retryErr.statusCode, 429);
+    assert.equal(retryErr.retryAfterSec, 4, `Expected remaining 4s without 1.5x extension, got ${retryErr.retryAfterSec}s`);
 
-    // Strike decay check (-1 strike every 6h)
+    // Unrelated scope (chat_message) MUST NOT be blocked by publish's automatic cooldown
+    const otherScopeRes = await enforceAbuseGuard(db, {
+      scope: 'chat_message',
+      user,
+      strict: true,
+      nowMs: t0 + 1500
+    });
+    assert.equal(otherScopeRes.allowed, true);
+
+    // Client cooldown store isolates scopes too (draft_save does NOT poison global or chat_message)
+    clearAllActionCooldowns();
+    recordActionCooldown({ scope: 'draft_save', retryAfterSec: 12, reason: 'Brief draft pause' });
+    assert.equal(getActionCooldown('draft_save').active, true);
+    assert.equal(getActionCooldown('global').active, false);
+    assert.equal(getActionCooldown('chat_message').active, false);
+    assert.equal(getAnyActiveCooldown().active, true);
+    assert.equal(getAnyActiveCooldown().scope, 'draft_save');
+    clearAllActionCooldowns();
+
+    // Auto-free legacy 24h D1 lockouts (>3m since last strike -> immediately freed!)
+    sqlite
+      .prepare(
+        `UPDATE abuse_strikes
+         SET last_strike_at = ?, cooldown_until = ?
+         WHERE actor_key = ?`
+      )
+      .run(
+        new Date(t0 - 10 * 60 * 1000).toISOString(),
+        new Date(t0 + 23 * 3600 * 1000).toISOString(),
+        'user:u-abuser'
+      );
+    const legacyRow = await db.get('SELECT * FROM abuse_strikes WHERE actor_key = ?', ['user:u-abuser']);
+    assert.equal(computeEffectiveAutoCooldownSec(legacyRow, t0), 0);
+    const freedRes = await enforceAbuseGuard(db, {
+      scope: 'publish',
+      user,
+      strict: true,
+      nowMs: t0
+    });
+    assert.equal(freedRes.allowed, true, 'Legacy 24h lockout from >3m ago must be freed immediately');
+
+    // MCP agent strikes in `mcp:<userId>` NEVER spill onto the human's `user:<userId>` UI
+    await recordAbuseStrike(db, {
+      actorKey: 'mcp:u-abuser',
+      actorType: 'agent',
+      userId: 'u-abuser',
+      scope: 'publish',
+      reason: 'Busy paired agent',
+      nowMs: t0
+    });
+    const humanUnaffected = await enforceAbuseGuard(db, {
+      scope: 'publish',
+      user,
+      strict: true,
+      nowMs: t0 + 3000
+    });
+    assert.equal(humanUnaffected.allowed, true, 'MCP cooldown must not block human UI');
+
+    // Strike decay check (-1 strike every 30m)
+    await adminClearAbuseActor(db, { actorKey: 'user:u-abuser' });
+    await recordAbuseStrike(db, {
+      actorKey: 'user:u-abuser',
+      userId: 'u-abuser',
+      username: 'spammer',
+      scope: 'publish',
+      reason: 'Decay test',
+      nowMs: t0
+    });
     const row1 = await db.get('SELECT * FROM abuse_strikes WHERE actor_key = ?', ['user:u-abuser']);
-    assert.equal(computeDecayedStrikes(row1, t0 + 6 * 3600 * 1000 + 1000), 0);
+    assert.equal(computeDecayedStrikes(row1, t0 + 30 * 60 * 1000 + 1000), 0);
 
-    // Push to Level 2 (3 strikes), advance past cooldown -> requires 428 Micro-PoW
-    await recordAbuseStrike(db, { actorKey: 'user:u-abuser', userId: 'u-abuser', scope: 'publish', severity: 2, nowMs: t0 });
-    const afterCooldown = t0 + 300_000;
+    // Push to Level 2 (15 strikes), advance past 3m cooldown -> requires 428 Micro-PoW
+    await recordAbuseStrike(db, {
+      actorKey: 'user:u-abuser',
+      userId: 'u-abuser',
+      scope: 'publish',
+      severity: LEVEL2_STRIKE_THRESHOLD - 1,
+      nowMs: t0
+    });
+    const afterCooldown = t0 + 200_000;
     let powErr;
     try {
       await enforceAbuseGuard(db, {
@@ -390,12 +510,12 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
       (err) => err instanceof AbuseGuardError && err.statusCode === 428
     );
 
-    // Push to Level 3 (5 strikes -> 1h cooldown; after 2h cooldown expires, Level 3 Cooling Box still blocks land_create 24h)
+    // Push to Level 3 (30 strikes -> ticker suppressed, NO 24h land_create lockout!)
     await recordAbuseStrike(db, {
       actorKey: 'user:u-abuser',
       userId: 'u-abuser',
       scope: 'publish',
-      severity: 2,
+      severity: LEVEL3_STRIKE_THRESHOLD - LEVEL2_STRIKE_THRESHOLD,
       nowMs: afterCooldown
     });
     const suppressedSet = await getTickerSuppressedUserIds(db, afterCooldown + 1000);
@@ -439,16 +559,36 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
     assert.ok(feed.some((e) => e.sculptureId === 'sc-clean'), 'Clean artist should appear on ticker');
     assert.ok(!feed.some((e) => e.sculptureId === 'sc-abuser'), 'Level 3 abuser should be suppressed from ticker');
 
-    // Level 3 blocks land_create for 24h even after auto cooldown window passes
+    // Level 3 NO LONGER hard-blocks land_create for 24h; instead asks for quick PoW (428)
     await assert.rejects(
       () =>
         enforceAbuseGuard(db, {
           scope: 'land_create',
           user,
           strict: true,
-          nowMs: afterCooldown + 2 * 3600 * 1000 // > 1h strike-5 cooldown, still >= 5 strikes (only 2h < 6h decay)
+          powDifficultyOverride: 10,
+          nowMs: afterCooldown + 200_000
         }),
-      (err) => err instanceof AbuseGuardError && err.code === 'ABUSE_COOLING_BOX' && err.retryAfterSec === 86400
+      (err) => err instanceof AbuseGuardError && err.statusCode === 428 && err.code === 'POW_REQUIRED'
+    );
+
+    // Admin manual mute on `user:u-abuser` still blocks their isolated `mcp:u-abuser` agent too
+    await adminMuteAbuseActor(db, {
+      actorKey: 'user:u-abuser',
+      durationHours: 24,
+      suppressTicker: true,
+      nowMs: afterCooldown + 200_000
+    });
+    await assert.rejects(
+      () =>
+        enforceAbuseGuard(db, {
+          scope: 'publish',
+          user,
+          actorKeyPrefix: 'mcp',
+          strict: true,
+          nowMs: afterCooldown + 201_000
+        }),
+      (err) => err instanceof AbuseGuardError && err.statusCode === 429 && err.scope === 'global'
     );
 
     // Prune helper runs cleanly
@@ -456,7 +596,7 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
     assert.equal(pruned.ok, true);
   });
 
-  test('enforces Layer 4 new-account trust ramp (Passkey graduates immediately) and dual-key IP Sybil tracking', async () => {
+  test('enforces Layer 4 new-account trust ramp (10x relaxed new-account burst + Passkey graduation) and dual-key IP Sybil tracking', async () => {
     const { sqlite, db } = createMemoryDb();
     const freshNow = new Date().toISOString();
     seedUser(sqlite, { id: 'u-new1', email: 'new1@test.local', username: 'newbie1', createdAt: freshNow });
@@ -476,17 +616,18 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
     assert.equal(trustAfter.tier, 'trusted');
     assert.equal(trustAfter.hasPasskey, true);
 
-    // Dual-key IP Sybil test: new2 hits new-account burst limit of 1 on land_create
-    // Anchor t0 near the start of a 10-minute fixed window so t0 + 90s never crosses a bucket boundary.
+    // Dual-key IP Sybil test: new2 has relaxed new-account burst limit of 10 on land_create (5s min spacing)
     const t0 = Math.floor(Date.now() / 600_000) * 600_000 + 10_000;
     const sharedIpReq = { headers: { 'cf-connecting-ip': '198.51.100.42' } };
-    await enforceAbuseGuard(db, {
-      scope: 'land_create',
-      user: { id: 'u-new2', created_at: freshNow },
-      req: sharedIpReq,
-      strict: true,
-      nowMs: t0
-    });
+    for (let i = 0; i < ABUSE_BUDGETS.land_create.newAccountBurstMax; i += 1) {
+      await enforceAbuseGuard(db, {
+        scope: 'land_create',
+        user: { id: 'u-new2', created_at: freshNow },
+        req: sharedIpReq,
+        strict: true,
+        nowMs: t0 + i * 6000
+      });
+    }
     await assert.rejects(
       () =>
         enforceAbuseGuard(db, {
@@ -494,7 +635,7 @@ describe('Layers 2, 3 & 4: Budgets, Progressive Slowdown, Micro-PoW, Trust Ramp 
           user: { id: 'u-new2', created_at: freshNow },
           req: sharedIpReq,
           strict: true,
-          nowMs: t0 + 90_000
+          nowMs: t0 + ABUSE_BUDGETS.land_create.newAccountBurstMax * 6000
         }),
       (err) => err instanceof AbuseGuardError && err.statusCode === 429
     );
@@ -571,14 +712,15 @@ describe('Express + Cloudflare Worker Parity & Phase 3 Admin Visibility', () => 
     });
     assert.equal(badBioRes.status, 400);
 
-    // Immediate next profile save hits 429 cooldown with Retry-After header!
+    // Immediate next profile save hits gentle 429 cooldown (5s <= Retry-After <= 180s)
     const throttledRes = await fetch(`${baseUrl}/api/profile`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userToken}` },
       body: JSON.stringify({ username: 'sec_creator', bio: 'Clean bio now' })
     });
     assert.equal(throttledRes.status, 429);
-    assert.ok(Number(throttledRes.headers.get('Retry-After')) >= 15);
+    const expressRetry = Number(throttledRes.headers.get('Retry-After'));
+    assert.ok(expressRetry >= 1 && expressRetry <= MAX_COOLDOWN_SECONDS, `Expected gentle Retry-After <= 180s, got ${expressRetry}`);
     const throttledBody = await throttledRes.json();
     assert.equal(throttledBody.code, 'ABUSE_COOLDOWN');
 
@@ -707,7 +849,25 @@ describe('Express + Cloudflare Worker Parity & Phase 3 Admin Visibility', () => 
       env
     );
     assert.equal(w429.status, 429);
-    assert.ok(Number(w429.headers.get('Retry-After')) >= 15);
+    const workerRetry = Number(w429.headers.get('Retry-After'));
+    assert.ok(workerRetry >= 1 && workerRetry <= MAX_COOLDOWN_SECONDS, `Expected gentle Retry-After <= 180s, got ${workerRetry}`);
+
+    // Verify read-only pin handshakes (/pins/owner-seal, /pins/challenge, /pins/unlock) never trip chat_admin 429s
+    for (let i = 0; i < 6; i += 1) {
+      const pinRes = await worker.fetch(
+        new Request('https://api.spray.land/api/sculptures/nonexistent-sc/pins/owner-seal', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${uData.token}`,
+            'CF-Connecting-IP': '198.51.100.77'
+          },
+          body: JSON.stringify({})
+        }),
+        env
+      );
+      assert.notEqual(pinRes.status, 429, 'Read-only pin owner-seal must not trigger 429 rate limits');
+    }
 
     // Admin fetches /api/admin/abuse and clears actor in Worker
     const wAbuse = await worker.fetch(

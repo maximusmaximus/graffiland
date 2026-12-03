@@ -38,7 +38,7 @@ export function getSlowdownExplanation(cooldown) {
   return {
     title: 'Why am I seeing Slow down?',
     summary: `To prevent spam and keep SPRAY.LAND fast for everyone, ${actionLabel} pauses briefly when too many requests happen back-to-back${waitText}.`,
-    tip: 'Your art, drafts, and chats are safe. Wait for the timer to reach zero before trying again — tapping repeatedly during the pause can make the wait longer.'
+    tip: 'Your art, drafts, and chats are safe. Only that specific action pauses briefly — wait for the timer to reach zero and try again.'
   };
 }
 
@@ -53,7 +53,8 @@ function notifyCooldownListeners() {
 }
 
 /**
- * Records a server-issued cooldown deadline for a scope (and 'global' fallback).
+ * Records a server-issued cooldown deadline strictly for the affected scope.
+ * (No longer mirrors scoped pauses onto `'global'` so unrelated features stay unblocked.)
  * @param {{ scope?: string, retryAfterSec?: number, reason?: string, cooldownLevel?: number }} info
  */
 export function recordActionCooldown({
@@ -65,7 +66,7 @@ export function recordActionCooldown({
   const sec = Math.max(0, Math.ceil(Number(retryAfterSec || 0)));
   if (sec <= 0) return;
   const expiresAtMs = Date.now() + sec * 1000;
-  const cleanScope = String(scope || 'global');
+  const cleanScope = String(scope || 'global').trim() || 'global';
   const entry = {
     scope: cleanScope,
     expiresAtMs,
@@ -73,30 +74,67 @@ export function recordActionCooldown({
     level: Number(cooldownLevel || 1)
   };
   cooldownMap.set(cleanScope, entry);
-  cooldownMap.set('global', entry);
   notifyCooldownListeners();
 }
 
 /**
  * Returns remaining cooldown seconds + metadata for `scope`.
+ * Pass `'any'` to return the longest currently active cooldown across all scopes (for Notifications).
  * @param {string} [scope='global']
  */
 export function getActionCooldown(scope = 'global') {
-  const entry = cooldownMap.get(String(scope || 'global'));
+  const cleanScope = String(scope || 'global').trim() || 'global';
+  if (cleanScope === 'any') {
+    return getAnyActiveCooldown();
+  }
+  const entry = cooldownMap.get(cleanScope);
   if (!entry) return { active: false, remainingSec: 0, scope: '', reason: '', level: 0 };
   const remainingSec = Math.max(0, Math.ceil((entry.expiresAtMs - Date.now()) / 1000));
   if (remainingSec <= 0) {
-    cooldownMap.delete(String(scope || 'global'));
+    cooldownMap.delete(cleanScope);
     return { active: false, remainingSec: 0, scope: '', reason: '', level: 0 };
   }
   return {
     active: true,
     remainingSec,
     formatted: formatCooldownDuration(remainingSec),
-    scope: entry.scope || String(scope || 'global'),
+    scope: entry.scope || cleanScope,
     reason: entry.reason,
     level: entry.level
   };
+}
+
+/**
+ * Returns the longest currently active cooldown across all scopes (clearing expired entries).
+ */
+export function getAnyActiveCooldown() {
+  const now = Date.now();
+  let best = null;
+  for (const [key, entry] of Array.from(cooldownMap.entries())) {
+    const remainingSec = Math.max(0, Math.ceil((entry.expiresAtMs - now) / 1000));
+    if (remainingSec <= 0) {
+      cooldownMap.delete(key);
+      continue;
+    }
+    if (!best || remainingSec > best.remainingSec) {
+      best = {
+        active: true,
+        remainingSec,
+        formatted: formatCooldownDuration(remainingSec),
+        scope: entry.scope || key,
+        reason: entry.reason,
+        level: entry.level
+      };
+    }
+  }
+  return best || { active: false, remainingSec: 0, scope: '', reason: '', level: 0 };
+}
+
+/**
+ * React hook returning the longest currently active cooldown across any scope (for Notifications).
+ */
+export function useAnyActiveCooldown() {
+  return useActionCooldown('any');
 }
 
 export function clearAllActionCooldowns() {

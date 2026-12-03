@@ -223,7 +223,7 @@ async function computeCanonicalDigestHex(obj) {
  */
 export async function checkAndConsumeRelayerQuota(
   db,
-  { userId, isAdmin = false, dailyQuota = 25 }
+  { userId, isAdmin = false, dailyQuota = 250 }
 ) {
   if (!userId || isAdmin || !Number.isFinite(dailyQuota) || dailyQuota <= 0) {
     return { allowed: true, used: 0, limit: dailyQuota, consumed: false };

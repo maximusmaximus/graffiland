@@ -27,7 +27,7 @@ export const CONFIG = {
   sessionSecret: process.env.SESSION_SECRET || 'graffiland-dev-session-secret-change-me',
   walletEncryptionKey: process.env.WALLET_ENCRYPTION_KEY || 'graffiland-dev-wallet-key-change-me',
   pinMasterKek: process.env.PIN_MASTER_KEK || process.env.WALLET_ENCRYPTION_KEY || 'graffiland-dev-pin-kek-change-me',
-  relayerDailyQuota: Number(process.env.RELAYER_DAILY_QUOTA || 25),
+  relayerDailyQuota: Number(process.env.RELAYER_DAILY_QUOTA || 250),
   googleClientId: process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '',
   googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || '',
   allowDevGoogleAuth: process.env.ALLOW_DEV_GOOGLE_AUTH !== 'false',

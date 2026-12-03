@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import { CAMERA_SNAPSHOT_POLICY, LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { api } from '../utils/api';
-import { getSlowdownExplanation, useActionCooldown } from '../utils/abusePow.js';
+import { getSlowdownExplanation, useAnyActiveCooldown } from '../utils/abusePow.js';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import { buildLandChatLockNoticeOptions } from '../utils/landChatHelpers.js';
 import { isPendingSculptureAction } from '../utils/pendingApprovalPreview.js';
@@ -194,7 +194,7 @@ function useNotificationEngine({
   const onRequestPendingRefreshRef = useRef(onRequestPendingRefresh);
   onRequestPendingRefreshRef.current = onRequestPendingRefresh;
 
-  const globalCooldown = useActionCooldown('global');
+  const globalCooldown = useAnyActiveCooldown();
   const hasSlowdown = Boolean(globalCooldown?.active);
   const slowdownExplanation = useMemo(
     () => (hasSlowdown ? getSlowdownExplanation(globalCooldown) : null),

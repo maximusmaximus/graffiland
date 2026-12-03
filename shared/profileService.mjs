@@ -140,7 +140,7 @@ export async function updateUserProfile(
       throw makeError(`@${check.username} is already taken. Choose a different username.`, 409);
     }
     usernameChanged = check.username.toLowerCase() !== nextUsername.toLowerCase();
-    // Layer 2: Username change cooldown (1x per 7 days after initial onboarding handle is set)
+    // Layer 2: Username change cooldown (1x per 24h after initial onboarding handle is set)
     if (
       usernameChanged &&
       nextUsername &&
@@ -154,8 +154,17 @@ export async function updateUserProfile(
       if (Number.isFinite(lastUpdatedMs) && Date.now() - lastUpdatedMs < cooldownMs) {
         const retryAfterSec = Math.max(1, Math.ceil((lastUpdatedMs + cooldownMs - Date.now()) / 1000));
         const daysLeft = Math.max(1, Math.ceil(retryAfterSec / 86400));
+        const hoursLeft = Math.max(1, Math.ceil(retryAfterSec / 3600));
+        const unitLabel =
+          USERNAME_CHANGE_COOLDOWN_DAYS === 1
+            ? '24 hours'
+            : `${USERNAME_CHANGE_COOLDOWN_DAYS} days`;
+        const waitLabel =
+          retryAfterSec <= 86400
+            ? `${hoursLeft} hour${hoursLeft === 1 ? '' : 's'}`
+            : `${daysLeft} day${daysLeft === 1 ? '' : 's'}`;
         throw makeError(
-          `Usernames can only be changed once every ${USERNAME_CHANGE_COOLDOWN_DAYS} days. Please wait ${daysLeft} day${daysLeft === 1 ? '' : 's'}.`,
+          `Usernames can only be changed once every ${unitLabel}. Please wait ${waitLabel}.`,
           429,
           { code: 'USERNAME_COOLDOWN', retryAfterSec, scope: 'profile_update' }
         );
