@@ -17,6 +17,7 @@ import {
   buildOpenApiSpec,
   buildOpenSearchXml,
   buildPoppyManifest,
+  buildPrimitivesSpecMarkdown,
   buildRobotsTxt,
   buildSitemapXml,
   DEFAULT_API_ORIGIN,
@@ -54,6 +55,7 @@ export async function generateAgentDiscoveryFiles({
   emit('sitemap.xml', buildSitemapXml({ publicOrigin }));
   emit('llms.txt', buildLlmsTxt(apiOrigin));
   emit('llms-full.txt', buildLlmsFullTxt(opts));
+  emit('primitives.md', buildPrimitivesSpecMarkdown(opts));
   emit('auth.md', buildAuthMd(opts));
   emit('openapi.json', `${JSON.stringify(buildOpenApiSpec(opts), null, 2)}\n`);
   emit('opensearch.xml', buildOpenSearchXml(opts));

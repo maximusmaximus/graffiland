@@ -387,10 +387,11 @@ describe('IsItAgentReady Full Stack — Discovery, Headers, Markdown Negotiation
       apiClient: mockApi
     });
 
-    assert.equal(toolsByName.size, 5);
+    assert.equal(toolsByName.size, 11);
     const overview = await toolsByName.get('sprayland_get_overview').execute();
     assert.equal(overview.name, 'SPRAY.LAND');
     assert.ok(overview.discovery.mcpServerCard.endsWith('/.well-known/mcp/server-card.json'));
+    assert.ok(overview.discovery.primitivesMd.endsWith('/primitives.md'));
 
     const searchOut = await toolsByName
       .get('sprayland_search_3d_catalog')
@@ -424,7 +425,7 @@ describe('IsItAgentReady Full Stack — Discovery, Headers, Markdown Negotiation
       },
       apiClient: mockApi
     });
-    assert.equal(provided?.tools?.length, 5);
+    assert.equal(provided?.tools?.length, 11);
     cleanup2();
     assert.equal(cleared, 1);
   });

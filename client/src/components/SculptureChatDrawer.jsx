@@ -20,6 +20,7 @@ import {
   tokenizeChatMessageText
 } from '../utils/chatMessageHelpers.js';
 import { copyToClipboard } from '../utils/clipboard.js';
+import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { dispatchErrorResolveAction, resolveErrorNextAction } from '../utils/errorResolution.js';
 import { formatDistanceMeters } from '../utils/landMapHelpers.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
@@ -802,9 +803,44 @@ export default function SculptureChatDrawer({
         sightProof: freshSight,
         deviceProfile: { isMobile: true }
       });
+      const sentText = msgInput.trim();
       setMsgInput('');
       setReplyTarget(null);
       await syncBoard({ force: true });
+
+      // Framework PR2: Check if a slash command in Land Chat unlocks/fires a chat_command Trigger
+      const parcelForCmd = String(sculpture?.parcelId || '').trim();
+      if (sentText.startsWith('/') && parcelForCmd && typeof api.listTriggers === 'function') {
+        try {
+          const cmdToken = sentText.split(/\s+/)[0].toLowerCase();
+          const trgRes = await api.listTriggers(parcelForCmd, {
+            unlockSecret: cmdToken
+          });
+          const matched = (trgRes?.triggers || []).find(
+            (t) =>
+              (t.triggerType === 'chat_command' &&
+                String(t.chatCommand || '').toLowerCase() === cmdToken) ||
+              (t.isHidden && t.unlocked)
+          );
+          if (matched && typeof api.fireTrigger === 'function') {
+            const fired = await api.fireTrigger(matched.id, {
+              chatCommand: cmdToken,
+              unlockSecret: cmdToken,
+              ...(location?.lat != null && location?.lng != null
+                ? { lat: location.lat, lng: location.lng }
+                : {})
+            });
+            const linksCount = fired?.outcome?.revealedLinks?.length || 0;
+            notifySettingsSaved(
+              linksCount > 0
+                ? `⚡ Trigger "${matched.name}" unlocked ${linksCount} hidden Link${linksCount === 1 ? '' : 's'}!`
+                : `⚡ Trigger "${matched.name}" fired!`
+            );
+          }
+        } catch {
+          // Non-fatal: normal chat message already delivered
+        }
+      }
     } catch (err) {
       setErrorMsg(err.message || 'Failed to send encrypted message');
     } finally {

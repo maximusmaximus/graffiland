@@ -36,6 +36,12 @@ import {
   insertLinkRecord,
   validateLinkInput
 } from './linkService.mjs';
+import { applyTransportConsentDecision } from './transportService.mjs';
+import {
+  insertPhysicalKeyRecord,
+  validatePhysicalKeyInput
+} from './consensusKeyService.mjs';
+import { insertAndMaterializeActivity } from './activityBuilderService.mjs';
 
 export const PROPOSAL_QUEUE_TYPES = Object.freeze([
   'edit',
@@ -819,7 +825,11 @@ export async function getProposalStatus(db, { proposalId }) {
 /**
  * Executes an accepted proposal's payload against its target primitive or DAO ledger.
  */
-async function executeAcceptedProposal(db, row, { offloadPreviewFn = null } = {}) {
+async function executeAcceptedProposal(
+  db,
+  row,
+  { offloadPreviewFn = null, featurePersistencePolicy = '' } = {}
+) {
   const payload = parseJsonSafe(row.payload_json, {});
   const action = String(row.action || '').toLowerCase();
 
@@ -1043,8 +1053,65 @@ async function executeAcceptedProposal(db, row, { offloadPreviewFn = null } = {}
     };
   }
 
-  // Forward-compatible execution hook for PR3+ queues (transport, activity, edit)
+  if (action === 'approve_transport_outbound' || action === 'approve_transport_inbound') {
+    const direction = action === 'approve_transport_outbound' ? 'outbound' : 'inbound';
+    const res = await applyTransportConsentDecision(db, {
+      transportId: String(payload.transportId || ''),
+      direction,
+      decision: 'accept',
+      featurePersistencePolicy:
+        direction === 'inbound'
+          ? featurePersistencePolicy || payload.featurePersistencePolicy || ''
+          : ''
+    });
+    return { executed: true, action, ...res };
+  }
+
+  if (action === 'register_physical_key') {
+    const keyInput = payload.keyInput || payload;
+    const validated = await validatePhysicalKeyInput(db, {
+      parcelId: row.parcel_id,
+      input: keyInput
+    });
+    const keyObject = await insertPhysicalKeyRecord(db, {
+      validated,
+      createdBySub: row.proposer_sub,
+      createdByRole: row.proposer_role
+    });
+    return { executed: true, action, keyObject };
+  }
+
+  if (action === 'publish_activity') {
+    const res = await insertAndMaterializeActivity(db, {
+      parcelId: row.parcel_id,
+      definition: payload.definition || payload,
+      createdBySub: row.proposer_sub,
+      createdByRole: row.proposer_role,
+      proposalId: row.id,
+      materializePrimitives: payload.materializePrimitives !== false
+    });
+    return { executed: true, action, ...res };
+  }
+
+  // Forward-compatible execution hook for custom edit proposals
   return { executed: true, action, acceptedPayload: payload };
+}
+
+/**
+ * Propagates rejection state to multi-party primitives (e.g. Transport requests).
+ */
+async function onRejectedProposal(db, row) {
+  const payload = parseJsonSafe(row.payload_json, {});
+  const action = String(row.action || '').toLowerCase();
+  if (action === 'approve_transport_outbound' || action === 'approve_transport_inbound') {
+    const direction = action === 'approve_transport_outbound' ? 'outbound' : 'inbound';
+    return applyTransportConsentDecision(db, {
+      transportId: String(payload.transportId || ''),
+      direction,
+      decision: 'reject'
+    });
+  }
+  return {};
 }
 
 /**
@@ -1059,6 +1126,7 @@ export async function respondToProposal(
     proposalId,
     decision,
     note = '',
+    featurePersistencePolicy = '',
     user,
     signerAddress = '',
     signature = '',
@@ -1258,10 +1326,14 @@ export async function respondToProposal(
     let resolvedAt = '';
 
     if (acceptCount >= threshold) {
-      executionResult = await executeAcceptedProposal(db, row, { offloadPreviewFn });
+      executionResult = await executeAcceptedProposal(db, row, {
+        offloadPreviewFn,
+        featurePersistencePolicy
+      });
       nextStatus = 'accepted';
       resolvedAt = now;
     } else if (rejectCount > maxPossibleRejectsBeforeImpossible) {
+      executionResult = await onRejectedProposal(db, row);
       nextStatus = 'rejected';
       resolvedAt = now;
     }
@@ -1366,7 +1438,12 @@ export async function respondToProposal(
   let executionResult = {};
   const nextStatus = cleanDecision === 'accept' ? 'accepted' : 'rejected';
   if (cleanDecision === 'accept') {
-    executionResult = await executeAcceptedProposal(db, row, { offloadPreviewFn });
+    executionResult = await executeAcceptedProposal(db, row, {
+      offloadPreviewFn,
+      featurePersistencePolicy
+    });
+  } else {
+    executionResult = await onRejectedProposal(db, row);
   }
 
   await db.run(

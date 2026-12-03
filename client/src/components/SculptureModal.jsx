@@ -93,6 +93,7 @@ import SculptureOverviewPanel from './sculpture/SculptureOverviewPanel.jsx';
 import SculptureIrlChatPanel from './sculpture/SculptureIrlChatPanel.jsx';
 import SculptureMetadataPanel from './sculpture/SculptureMetadataPanel.jsx';
 import SculptureTransferPanel from './sculpture/SculptureTransferPanel.jsx';
+import PrimitivesPanel from './PrimitivesPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -3766,6 +3767,18 @@ export default function SculptureModal({
           distanceLabel={distanceLabel}
           googleMapsUrl={googleMapsUrl}
         />
+
+        {/* 3b. Triggers, Surface Links & Transport on this Object */}
+        {sculpture?.parcelId && (
+          <PrimitivesPanel
+            parcelId={sculpture.parcelId}
+            sculptureId={sculpture.id}
+            sculpture={sculpture}
+            user={user}
+            userLocation={userLocation}
+            compact={Boolean(isMobileViewer)}
+          />
+        )}
 
         {/* 4. Metadata (formerly "IPFS, 3D GLB & Robinhood Chain NFT") with nested "Proof of Location" */}
         <SculptureMetadataPanel

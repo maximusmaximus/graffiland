@@ -1,7 +1,10 @@
 import { POLICY, STEWARD_DEFAULTS, TRANSACTION_FEES } from './constants.mjs';
 import { MCP_TOOLS } from './mcp/toolSchemas.mjs';
 import { buildAgentSpec, buildLlmsTxt, buildWellKnownAgentCard } from './agentService.mjs';
+import { buildPrimitivesSpecMarkdown, ROLE_MATRIX } from './primitivesSpec.mjs';
 import { resolveLandDisplayName } from './landVolume.mjs';
+
+export { buildPrimitivesSpecMarkdown, ROLE_MATRIX };
 
 export const DEFAULT_PUBLIC_ORIGIN = 'https://spray.land';
 export const DEFAULT_API_ORIGIN = 'https://api.spray.land';
@@ -120,6 +123,7 @@ export function buildDiscoveryLinkHeader({
     `<${relPath('/.well-known/api-catalog')}>; rel="api-catalog"; type="application/linkset+json"`,
     `<${relPath('/openapi.json')}>; rel="service-desc"; type="application/openapi+json"`,
     `<${relPath('/llms.txt')}>; rel="describedby"; type="text/markdown"`,
+    `<${relPath('/primitives.md')}>; rel="describedby"; type="text/markdown"`,
     `<${relPath('/auth.md')}>; rel="service-doc"; type="text/markdown"`,
     `<${relPath('/.well-known/mcp/server-card.json')}>; rel="https://modelcontextprotocol.io/rel/server-card"; type="application/json"`,
     `<${relPath('/.well-known/agent-skills/index.json')}>; rel="https://agentskills.io/rel/index"; type="application/json"`
@@ -140,6 +144,7 @@ export function buildRobotsTxt({
     'Allow: /',
     'Allow: /llms.txt',
     'Allow: /llms-full.txt',
+    'Allow: /primitives.md',
     'Allow: /auth.md',
     'Allow: /openapi.json',
     'Allow: /opensearch.xml',
@@ -460,6 +465,7 @@ export function buildLlmsFullTxt({
 - Robots & Content Signals: ${pub}/robots.txt
 - XML Sitemap: ${pub}/sitemap.xml
 - Auth Guide: ${pub}/auth.md
+- Open Primitives Spec (Role Matrix, Triggers, Links, Transport, Consensus Keys, Land DAOs, Activities & Swappable Interfaces): ${pub}/primitives.md
 - OpenAPI 3.1 Spec: ${pub}/openapi.json
 - OpenSearch Descriptor: ${pub}/opensearch.xml
 - API Catalog (RFC 9727): ${pub}/.well-known/api-catalog
@@ -781,6 +787,7 @@ export function buildApiCatalogLinkset({
         'service-desc': [{ href: `${pub}/openapi.json`, type: 'application/openapi+json' }],
         'service-doc': [
           { href: `${pub}/llms.txt`, type: 'text/markdown' },
+          { href: `${pub}/primitives.md`, type: 'text/markdown' },
           { href: `${pub}/auth.md`, type: 'text/markdown' }
         ],
         status: [{ href: `${api}/api/health`, type: 'application/json' }]

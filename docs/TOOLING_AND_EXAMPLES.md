@@ -184,4 +184,50 @@ Admins inspect live 14-day funnel lock rates, calibration drop-off by blocking s
 
 ## 4. Browser WebMCP Tools (`navigator.modelContext`)
 
-When opened in WebMCP-capable browsers, [`client/src/utils/webMcpBridge.js`](../client/src/utils/webMcpBridge.js) registers in-page browser tools automatically on `navigator.modelContext`, enabling browser-embedded agents to search lands/artworks, search the 9,000+ 3D catalog, inspect parcel details, and retrieve official skills without scraping DOM elements.
+When opened in WebMCP-capable browsers, [`client/src/utils/webMcpBridge.js`](../client/src/utils/webMcpBridge.js) registers in-page browser tools automatically on `navigator.modelContext`, enabling browser-embedded agents to search lands/artworks, search the 13,000+ 3D catalog, inspect Triggers, Links, Proposals, Land DAOs, Physical Key Consensus status, and Starter Activity Templates without scraping DOM elements.
+
+---
+
+## SPRAY.LAND Open Primitives Framework — MCP & CLI Examples (56 MCP Tools)
+
+Read the full machine-readable Open Primitives Specification & 4-Role Matrix at:
+```bash
+curl -sS https://spray.land/primitives.md
+# or via CLI:
+npx graffiland primitives
+```
+
+### Propose a Trigger, Surface Media Link, or Cross-Land Object Transport via MCP
+```bash
+# 1. Propose a Hidden Chat-Command Trigger (routes to Landholder/DAO approval queue)
+curl -sS -X POST https://api.spray.land/api/mcp \
+  -H "Content-Type: application/json" \
+  -H "X-Graffiland-Pairing-Code: GLP-XXXX-XXXX-XXXX-XXXX" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 10,
+    "method": "tools/call",
+    "params": {
+      "name": "create_trigger",
+      "arguments": {
+        "parcelId": "GLAND-9Q8YYWE3",
+        "triggerType": "chat_command",
+        "name": "Aurora Secret Vault",
+        "isHidden": true,
+        "unlockMode": "chat_command",
+        "chatCommand": "/aurora",
+        "actionType": "reveal_hidden"
+      }
+    }
+  }'
+
+# 2. Propose moving a 3D Object to another Land (validates size/cavity, keeps features by default)
+npx graffiland transport propose --sculpture sc-neon-trophy --target GLAND-9Q9P1BBB --policy keep_all
+
+# 3. Inspect PII-minimized Physical Object Consensus Key status (2+ human cameras on-land within 120s)
+npx graffiland consensus status --parcel GLAND-9Q8YYWE3
+
+# 4. Browse the 7 playable starter Activity templates & propose an Activity to a Land
+npx graffiland activities templates
+npx graffiland activities create --parcel GLAND-9Q8YYWE3 --file ./my-activity.json
+```
