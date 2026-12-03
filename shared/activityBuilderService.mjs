@@ -1,0 +1,693 @@
+// @ts-check
+/**
+ * SPRAY.LAND Framework Layer 4 — Declarative Activity / Game / Experience Builder Core.
+ *
+ * Composes core primitives (Triggers, Links, Transport, Physical Object Consensus Keys, Rewards)
+ * plus typed `physicsMeta` and `handInteraction` schema hooks (User Decision A3) into portable,
+ * swappable-Interface JSON definitions (`spray-activity-v1`) usable by both humans and AI Agents.
+ *
+ * Zero Node-only built-ins — runs identically on Cloudflare Workers (D1) and Node Express (SQLite).
+ */
+import { sanitizeAndValidateText } from './textGuard.mjs';
+import {
+  McpServiceError,
+  hashPayloadCanonical,
+  normalizeParcelId
+} from './mcp/helpers.mjs';
+import {
+  generateFrameworkId,
+  requireExistingParcel,
+  resolveActorLandRole
+} from './frameworkPermissions.mjs';
+import {
+  TRIGGER_TYPES,
+  TRIGGER_ACTION_TYPES,
+  insertTriggerRecord,
+  validateTriggerInput
+} from './triggerService.mjs';
+import {
+  LINK_TYPES,
+  LINK_DIRECTIONS,
+  LINK_FULL_RES_POLICIES,
+  insertLinkRecord,
+  validateLinkInput
+} from './linkService.mjs';
+import {
+  DEFAULT_FEATURE_PERSISTENCE_POLICY,
+  FEATURE_PERSISTENCE_POLICIES,
+  TRANSPORT_KINDS
+} from './transportService.mjs';
+import {
+  DEFAULT_REQUIRED_CAMERAS,
+  PHYSICAL_KEY_OUTCOME_TYPES,
+  insertPhysicalKeyRecord,
+  validatePhysicalKeyInput
+} from './consensusKeyService.mjs';
+import { createProposal } from './proposalQueueService.mjs';
+
+export const ACTIVITY_SCHEMA_VERSION = 'spray-activity-v1';
+
+export const ACTIVITY_CATEGORIES = Object.freeze([
+  'discovery',
+  'collection',
+  'transport',
+  'chat_unlock',
+  'collaborative_build',
+  'consensus_key',
+  'physics_blueprint',
+  'custom'
+]);
+
+export const ACTIVITY_DIFFICULTIES = Object.freeze(['simple', 'medium', 'advanced']);
+
+export const HAND_INTERACTION_MODES = Object.freeze([
+  'none',
+  'tap_impulse',
+  'grab',
+  'push',
+  'gesture_wave',
+  'pinch_scale'
+]);
+
+export const ACTIVITY_REWARD_TYPES = Object.freeze([
+  'badge',
+  'faucet_token',
+  'unlock_hidden',
+  'treasury_grant',
+  'custom'
+]);
+
+function parseJsonSafe(raw, fallback = {}) {
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function slugifyTitle(title) {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+}
+
+/**
+ * Normalizes typed hand/physics hooks (User Decision A3: typed schema hooks for current & post-v1 WebXR).
+ * @param {any} rawPhysics
+ * @param {any} rawHand
+ */
+export function normalizePhysicsAndHandHooks(rawPhysics = {}, rawHand = {}) {
+  const p = rawPhysics && typeof rawPhysics === 'object' ? rawPhysics : {};
+  const h = rawHand && typeof rawHand === 'object' ? rawHand : {};
+  const rawMode = String(h.interactionMode || p.interactionMode || 'none').trim().toLowerCase();
+  const interactionMode = HAND_INTERACTION_MODES.includes(rawMode) ? rawMode : 'none';
+
+  return {
+    physicsMeta: {
+      gravityEnabled: Boolean(p.gravityEnabled),
+      massKg: Math.max(0, Math.min(10000, Number(p.massKg ?? 1) || 0)),
+      restitution: Math.max(0, Math.min(1, Number(p.restitution ?? 0.35) || 0)),
+      snapSurface: String(p.snapSurface || 'ground').slice(0, 32),
+      collisionMode: ['box', 'sphere', 'none'].includes(String(p.collisionMode || '').toLowerCase())
+        ? String(p.collisionMode).toLowerCase()
+        : 'box',
+      notes: String(p.notes || '').slice(0, 240)
+    },
+    handInteraction: {
+      interactionMode,
+      twoHanded: Boolean(h.twoHanded),
+      hapticPulseMs: Math.max(0, Math.min(200, Math.round(Number(h.hapticPulseMs ?? 20) || 0))),
+      webxrTarget: 'post-v1',
+      fallbackInput: String(h.fallbackInput || 'tap_or_drag').slice(0, 40)
+    }
+  };
+}
+
+/**
+ * Validates a declarative `spray-activity-v1` JSON definition without writing to the database.
+ * Usable both standalone (`validate_activity` MCP tool / visual builder live check) and before creation.
+ *
+ * @param {Record<string, any>} rawDef
+ */
+export function validateActivityDefinition(rawDef = {}) {
+  const errors = [];
+  if (!rawDef || typeof rawDef !== 'object' || Array.isArray(rawDef)) {
+    return {
+      valid: false,
+      errors: ['Activity definition must be a JSON object.'],
+      normalized: null,
+      stats: null,
+      definitionHash: ''
+    };
+  }
+
+  const titleCheck = sanitizeAndValidateText(rawDef.title, {
+    fieldLabel: 'Activity title',
+    minLen: 2,
+    maxLen: 90,
+    singleLine: true,
+    allowEmpty: false,
+    allowUrls: false
+  });
+  if (!titleCheck.ok) errors.push(titleCheck.error);
+
+  let cleanDescription = '';
+  if (rawDef.description && String(rawDef.description).trim()) {
+    const descCheck = sanitizeAndValidateText(rawDef.description, {
+      fieldLabel: 'Activity description',
+      minLen: 1,
+      maxLen: 500,
+      singleLine: false,
+      allowEmpty: true,
+      allowUrls: false
+    });
+    if (!descCheck.ok) errors.push(descCheck.error);
+    else cleanDescription = descCheck.value;
+  }
+
+  const rawCategory = String(rawDef.category || 'discovery').trim().toLowerCase();
+  const category = ACTIVITY_CATEGORIES.includes(rawCategory) ? rawCategory : 'custom';
+
+  const rawDifficulty = String(rawDef.difficulty || 'simple').trim().toLowerCase();
+  const difficulty = ACTIVITY_DIFFICULTIES.includes(rawDifficulty) ? rawDifficulty : 'simple';
+
+  // Validate triggers[]
+  const rawTriggers = Array.isArray(rawDef.triggers) ? rawDef.triggers : [];
+  if (rawTriggers.length > 20) errors.push('An Activity may define at most 20 triggers.');
+  const triggers = [];
+  for (let i = 0; i < Math.min(20, rawTriggers.length); i += 1) {
+    const t = rawTriggers[i] || {};
+    const tType = String(t.triggerType || 'press_tap').trim().toLowerCase();
+    if (!TRIGGER_TYPES.includes(tType)) {
+      errors.push(`triggers[${i}].triggerType "${t.triggerType}" is invalid.`);
+    }
+    const aType = String(t.actionType || 'notify').trim().toLowerCase();
+    if (!TRIGGER_ACTION_TYPES.includes(aType)) {
+      errors.push(`triggers[${i}].actionType "${t.actionType}" is invalid.`);
+    }
+    const tName = String(t.name || `Trigger ${i + 1}`).trim().slice(0, 80);
+    if (tName.length < 2) errors.push(`triggers[${i}].name must be at least 2 characters.`);
+    triggers.push({
+      name: tName,
+      description: String(t.description || '').slice(0, 240),
+      triggerType: TRIGGER_TYPES.includes(tType) ? tType : 'press_tap',
+      targetType: String(t.targetType || 'land') === 'sculpture' ? 'sculpture' : 'land',
+      sculptureId: String(t.sculptureId || '').trim(),
+      isHidden: Boolean(t.isHidden),
+      unlockMode: String(t.unlockMode || (t.isHidden ? 'chat_command' : 'none')),
+      unlockSecret: String(t.unlockSecret || '').slice(0, 64),
+      unlockHint: String(t.unlockHint || '').slice(0, 140),
+      chatCommand: String(t.chatCommand || '').slice(0, 64),
+      proximityRadiusM: Math.max(0.5, Math.min(50, Number(t.proximityRadiusM ?? 4) || 4)),
+      actionType: TRIGGER_ACTION_TYPES.includes(aType) ? aType : 'notify',
+      actionPayload: t.actionPayload && typeof t.actionPayload === 'object' ? t.actionPayload : {},
+      physicsMeta: t.physicsMeta && typeof t.physicsMeta === 'object' ? t.physicsMeta : {}
+    });
+  }
+
+  // Validate links[]
+  const rawLinks = Array.isArray(rawDef.links) ? rawDef.links : [];
+  if (rawLinks.length > 20) errors.push('An Activity may define at most 20 links.');
+  const links = [];
+  for (let i = 0; i < Math.min(20, rawLinks.length); i += 1) {
+    const l = rawLinks[i] || {};
+    const lType = String(l.linkType || 'web').trim().toLowerCase();
+    if (!LINK_TYPES.includes(lType)) {
+      errors.push(`links[${i}].linkType "${l.linkType}" is invalid.`);
+    }
+    const dir = String(l.direction || 'bidirectional').trim().toLowerCase();
+    const policy = String(l.fullResPolicy || 'creator_url').trim().toLowerCase();
+    links.push({
+      title: String(l.title || `Link ${i + 1}`).trim().slice(0, 80),
+      description: String(l.description || '').slice(0, 240),
+      linkType: LINK_TYPES.includes(lType) ? lType : 'web',
+      direction: LINK_DIRECTIONS.includes(dir) ? dir : 'bidirectional',
+      entityType: String(l.entityType || 'land') === 'sculpture' ? 'sculpture' : 'land',
+      sculptureId: String(l.sculptureId || '').trim(),
+      targetUrl: String(l.targetUrl || '').trim().slice(0, 500),
+      targetParcelId: String(l.targetParcelId || '').trim().toUpperCase(),
+      isHidden: Boolean(l.isHidden),
+      fullResPolicy: LINK_FULL_RES_POLICIES.includes(policy) ? policy : 'creator_url',
+      fullResUrl: String(l.fullResUrl || '').trim().slice(0, 500),
+      surfaceAttachment: l.surfaceAttachment && typeof l.surfaceAttachment === 'object' ? l.surfaceAttachment : {}
+    });
+  }
+
+  // Validate transports[]
+  const rawTransports = Array.isArray(rawDef.transports) ? rawDef.transports : [];
+  if (rawTransports.length > 10) errors.push('An Activity may define at most 10 transports.');
+  const transports = [];
+  for (let i = 0; i < Math.min(10, rawTransports.length); i += 1) {
+    const tr = rawTransports[i] || {};
+    const kind = String(tr.transportKind || 'viewport').trim().toLowerCase();
+    if (!TRANSPORT_KINDS.includes(kind)) {
+      errors.push(`transports[${i}].transportKind "${tr.transportKind}" must be viewport or entity.`);
+    }
+    const persistence = String(tr.featurePersistencePolicy || DEFAULT_FEATURE_PERSISTENCE_POLICY)
+      .trim()
+      .toLowerCase();
+    transports.push({
+      label: String(tr.label || `Transport ${i + 1}`).trim().slice(0, 80),
+      transportKind: TRANSPORT_KINDS.includes(kind) ? kind : 'viewport',
+      targetParcelId: String(tr.targetParcelId || '').trim().toUpperCase(),
+      sculptureId: String(tr.sculptureId || '').trim(),
+      featurePersistencePolicy: FEATURE_PERSISTENCE_POLICIES.includes(persistence)
+        ? persistence
+        : DEFAULT_FEATURE_PERSISTENCE_POLICY
+    });
+  }
+
+  // Validate consensusKeys[]
+  const rawKeys = Array.isArray(rawDef.consensusKeys) ? rawDef.consensusKeys : [];
+  if (rawKeys.length > 5) errors.push('An Activity may define at most 5 physical consensus keys.');
+  const consensusKeys = [];
+  for (let i = 0; i < Math.min(5, rawKeys.length); i += 1) {
+    const ck = rawKeys[i] || {};
+    const oType = String(ck.outcomeType || 'trigger').trim().toLowerCase();
+    if (!PHYSICAL_KEY_OUTCOME_TYPES.includes(oType)) {
+      errors.push(`consensusKeys[${i}].outcomeType "${ck.outcomeType}" is invalid.`);
+    }
+    consensusKeys.push({
+      name: String(ck.name || `Physical Key ${i + 1}`).trim().slice(0, 80),
+      description: String(ck.description || '').slice(0, 240),
+      objectCategory: String(ck.objectCategory || 'custom').trim().toLowerCase(),
+      requiredCameras: Math.max(2, Math.min(10, Math.round(Number(ck.requiredCameras ?? DEFAULT_REQUIRED_CAMERAS)))),
+      sessionWindowSec: Math.max(30, Math.min(600, Math.round(Number(ck.sessionWindowSec ?? 120)))),
+      outcomeType: PHYSICAL_KEY_OUTCOME_TYPES.includes(oType) ? oType : 'trigger',
+      outcomePayload: ck.outcomePayload && typeof ck.outcomePayload === 'object' ? ck.outcomePayload : {}
+    });
+  }
+
+  // Validate rewards[]
+  const rawRewards = Array.isArray(rawDef.rewards) ? rawDef.rewards : [];
+  const rewards = rawRewards.slice(0, 10).map((r, i) => {
+    const rt = String(r?.rewardType || 'badge').trim().toLowerCase();
+    return {
+      rewardType: ACTIVITY_REWARD_TYPES.includes(rt) ? rt : 'custom',
+      label: String(r?.label || `Reward ${i + 1}`).trim().slice(0, 80),
+      amountEth: Math.max(0, Number(r?.amountEth || 0) || 0),
+      description: String(r?.description || '').slice(0, 200)
+    };
+  });
+
+  // Validate steps[]
+  const rawSteps = Array.isArray(rawDef.steps) ? rawDef.steps : [];
+  const steps = rawSteps.slice(0, 15).map((s, i) => ({
+    order: i + 1,
+    title: String(typeof s === 'string' ? s : s?.title || `Step ${i + 1}`).trim().slice(0, 100),
+    instruction: String(typeof s === 'string' ? s : s?.instruction || '').trim().slice(0, 280),
+    primitiveRef: String(s?.primitiveRef || '').trim().slice(0, 64)
+  }));
+
+  if (
+    triggers.length === 0 &&
+    links.length === 0 &&
+    transports.length === 0 &&
+    consensusKeys.length === 0 &&
+    steps.length === 0
+  ) {
+    errors.push(
+      'Activity must include at least one primitive (trigger, link, transport, consensusKey) or player step.'
+    );
+  }
+
+  const { physicsMeta, handInteraction } = normalizePhysicsAndHandHooks(
+    rawDef.physicsMeta,
+    rawDef.handInteraction
+  );
+
+  const interfaceHints =
+    rawDef.interfaceHints && typeof rawDef.interfaceHints === 'object' && !Array.isArray(rawDef.interfaceHints)
+      ? {
+          arOverlayMode: String(rawDef.interfaceHints.arOverlayMode || 'standard').slice(0, 40),
+          hudTheme: String(rawDef.interfaceHints.hudTheme || 'neon').slice(0, 40),
+          swappableInterfaceContract: 'spray-primitives-v1'
+        }
+      : {
+          arOverlayMode: 'standard',
+          hudTheme: 'neon',
+          swappableInterfaceContract: 'spray-primitives-v1'
+        };
+
+  const normalized = {
+    schemaVersion: ACTIVITY_SCHEMA_VERSION,
+    templateId: String(rawDef.templateId || '').trim().slice(0, 64),
+    title: titleCheck.ok ? titleCheck.value : String(rawDef.title || '').trim(),
+    description: cleanDescription,
+    category,
+    difficulty,
+    triggers,
+    links,
+    transports,
+    consensusKeys,
+    rewards,
+    steps,
+    physicsMeta,
+    handInteraction,
+    interfaceHints
+  };
+
+  const definitionHash = hashPayloadCanonical(normalized);
+  const stats = {
+    triggersCount: triggers.length,
+    linksCount: links.length,
+    transportsCount: transports.length,
+    consensusKeysCount: consensusKeys.length,
+    rewardsCount: rewards.length,
+    stepsCount: steps.length,
+    hasPhysicsHooks: physicsMeta.gravityEnabled || handInteraction.interactionMode !== 'none'
+  };
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    normalized,
+    stats,
+    definitionHash
+  };
+}
+
+/**
+ * Serializes a `land_activities` row.
+ * @param {any} row
+ */
+export function serializeActivityRow(row) {
+  if (!row) return null;
+  const definition = parseJsonSafe(row.definition_json, {});
+  return {
+    id: row.id,
+    parcelId: row.parcel_id,
+    slug: row.slug || '',
+    title: row.title,
+    description: row.description || '',
+    category: row.category || 'discovery',
+    difficulty: row.difficulty || 'simple',
+    templateId: row.template_id || '',
+    schemaVersion: row.schema_version || ACTIVITY_SCHEMA_VERSION,
+    definition,
+    definitionHash: row.definition_hash || '',
+    status: row.status || 'active',
+    playCount: Number(row.play_count || 0),
+    completionCount: Number(row.completion_count || 0),
+    createdBySub: row.created_by_sub,
+    createdByRole: row.created_by_role || 'landholder',
+    proposalId: row.proposal_id || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+/**
+ * Persists a validated Activity into `land_activities` and optionally materializes its
+ * declarative Triggers, Links, and Physical Consensus Keys directly onto the Land.
+ *
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{
+ *   parcelId: string,
+ *   definition: Record<string, any>,
+ *   createdBySub: string,
+ *   createdByRole?: string,
+ *   proposalId?: string,
+ *   materializePrimitives?: boolean
+ * }} params
+ */
+export async function insertAndMaterializeActivity(
+  db,
+  {
+    parcelId,
+    definition,
+    createdBySub,
+    createdByRole = 'landholder',
+    proposalId = '',
+    materializePrimitives = true
+  }
+) {
+  const parcel = await requireExistingParcel(db, parcelId);
+  const check = validateActivityDefinition(definition);
+  if (!check.valid || !check.normalized) {
+    throw new McpServiceError(`Invalid Activity definition: ${check.errors.join(' ')}`, 400, {
+      code: 'INVALID_ACTIVITY_DEFINITION',
+      errors: check.errors
+    });
+  }
+
+  const def = check.normalized;
+  const materialized = {
+    triggers: [],
+    links: [],
+    consensusKeys: []
+  };
+
+  if (materializePrimitives) {
+    for (const trig of def.triggers) {
+      try {
+        const vTrig = await validateTriggerInput(db, {
+          parcelId: parcel.parcelId,
+          input: {
+            ...trig,
+            physicsMeta: { ...def.physicsMeta, ...(trig.physicsMeta || {}) }
+          }
+        });
+        const createdTrig = await insertTriggerRecord(db, {
+          validated: vTrig,
+          createdBySub,
+          createdByRole
+        });
+        materialized.triggers.push(createdTrig.id);
+      } catch {
+        // Keep activity creation resilient if an optional trigger targets an uncreated object
+      }
+    }
+
+    for (const lnk of def.links) {
+      try {
+        const vLink = await validateLinkInput(db, {
+          parcelId: parcel.parcelId,
+          input: lnk
+        });
+        const createdLink = await insertLinkRecord(db, {
+          validated: vLink,
+          createdBySub,
+          createdByRole
+        });
+        materialized.links.push(createdLink.id);
+      } catch {
+        // Keep resilient for draft/blueprint links
+      }
+    }
+
+    for (const ck of def.consensusKeys) {
+      try {
+        const vKey = await validatePhysicalKeyInput(db, {
+          parcelId: parcel.parcelId,
+          input: ck
+        });
+        const createdKey = await insertPhysicalKeyRecord(db, {
+          validated: vKey,
+          createdBySub,
+          createdByRole
+        });
+        materialized.consensusKeys.push(createdKey.id);
+      } catch {
+        // Keep resilient
+      }
+    }
+  }
+
+  const id = generateFrameworkId('act');
+  const now = new Date().toISOString();
+  const slug = slugifyTitle(def.title) || id;
+
+  await db.run(
+    `INSERT INTO land_activities (
+      id, parcel_id, slug, title, description, category, difficulty,
+      template_id, schema_version, definition_json, definition_hash,
+      status, play_count, completion_count, created_by_sub, created_by_role,
+      proposal_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0, 0, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      parcel.parcelId,
+      slug,
+      def.title,
+      def.description,
+      def.category,
+      def.difficulty,
+      def.templateId,
+      def.schemaVersion,
+      JSON.stringify({ ...def, materialized }),
+      check.definitionHash,
+      createdBySub,
+      createdByRole,
+      proposalId,
+      now,
+      now
+    ]
+  );
+
+  const row = await db.get('SELECT * FROM land_activities WHERE id = ?', [id]);
+  return {
+    activity: serializeActivityRow(row),
+    materialized
+  };
+}
+
+/**
+ * Creates a declarative Activity directly (pre-DAO Landholder) or submits it to the `'activity'`
+ * proposal queue (AI Agents, other humans, or active Land DAOs).
+ */
+export async function createActivityOrPropose(
+  db,
+  {
+    parcelId,
+    definition,
+    materializePrimitives = true,
+    proposeOnly = false,
+    user,
+    signerAddress = '',
+    proposerSignature = '',
+    isAgentRequest = false,
+    pairing = null,
+    lat = null,
+    lng = null,
+    accuracy = null,
+    polProof = null,
+    notifyMobileFn = null
+  }
+) {
+  if (!user) throw new McpServiceError('Authentication required to create or propose an Activity.', 401);
+  const parcel = await requireExistingParcel(db, parcelId);
+  const check = validateActivityDefinition(definition);
+  if (!check.valid || !check.normalized) {
+    throw new McpServiceError(`Invalid Activity definition: ${check.errors.join(' ')}`, 400, {
+      code: 'INVALID_ACTIVITY_DEFINITION',
+      errors: check.errors
+    });
+  }
+
+  const roleCtx = await resolveActorLandRole(db, {
+    parcelId: parcel.parcelId,
+    user,
+    signerAddress,
+    isAgentRequest,
+    pairing
+  });
+
+  if (!proposeOnly && !roleCtx.isAgent && roleCtx.isLandholderPreDao && !roleCtx.isDaoActive) {
+    const res = await insertAndMaterializeActivity(db, {
+      parcelId: parcel.parcelId,
+      definition: check.normalized,
+      createdBySub: roleCtx.actorSub,
+      createdByRole: roleCtx.role,
+      materializePrimitives
+    });
+    return {
+      mode: 'created',
+      activity: res.activity,
+      materialized: res.materialized,
+      stats: check.stats
+    };
+  }
+
+  const proposed = await createProposal(db, {
+    parcelId: parcel.parcelId,
+    queueType: 'activity',
+    action: 'publish_activity',
+    title: `Activity: ${check.normalized.title}`,
+    summary:
+      check.normalized.description ||
+      `${check.normalized.category} (${check.normalized.difficulty}) — ${check.stats.triggersCount} triggers, ${check.stats.linksCount} links, ${check.stats.transportsCount} transports, ${check.stats.consensusKeysCount} physical keys.`,
+    payload: {
+      definition: check.normalized,
+      materializePrimitives: Boolean(materializePrimitives),
+      stats: check.stats
+    },
+    user,
+    signerAddress,
+    proposerSignature,
+    isAgentRequest,
+    pairing,
+    lat,
+    lng,
+    accuracy,
+    polProof,
+    notifyMobileFn
+  });
+
+  return {
+    mode: 'proposed',
+    proposal: proposed.proposal,
+    stats: check.stats
+  };
+}
+
+/**
+ * Lists Activities across a Land or globally (filterable by category & status).
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ parcelId?: string, category?: string, status?: string, limit?: number }} [params]
+ */
+export async function listActivities(
+  db,
+  { parcelId = '', category = '', status = 'active', limit = 50 } = {}
+) {
+  const where = [];
+  const params = [];
+  if (parcelId) {
+    where.push('parcel_id = ?');
+    params.push(normalizeParcelId(parcelId));
+  }
+  if (category) {
+    where.push('category = ?');
+    params.push(String(category).trim().toLowerCase());
+  }
+  if (status && status !== 'all') {
+    where.push('status = ?');
+    params.push(String(status).trim().toLowerCase());
+  }
+  const cleanLimit = Math.min(100, Math.max(1, Number(limit || 50)));
+  const sql = `SELECT * FROM land_activities ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`;
+  params.push(cleanLimit);
+  const rows = await db.all(sql, params);
+  return {
+    activities: (rows || []).map(serializeActivityRow),
+    total: (rows || []).length
+  };
+}
+
+/**
+ * Gets a single Activity by ID.
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ activityId: string }} params
+ */
+export async function getActivityById(db, { activityId }) {
+  const cleanId = String(activityId || '').trim();
+  if (!cleanId) throw new McpServiceError('activityId is required.', 400);
+  const row = await db.get('SELECT * FROM land_activities WHERE id = ?', [cleanId]);
+  if (!row) throw new McpServiceError('Activity not found.', 404);
+  return { activity: serializeActivityRow(row) };
+}
+
+/**
+ * Records a human play / completion counter increment for an Activity.
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ activityId: string, completed?: boolean }} params
+ */
+export async function recordActivityProgress(db, { activityId, completed = false }) {
+  const cleanId = String(activityId || '').trim();
+  const row = await db.get('SELECT * FROM land_activities WHERE id = ?', [cleanId]);
+  if (!row) throw new McpServiceError('Activity not found.', 404);
+  const now = new Date().toISOString();
+  await db.run(
+    `UPDATE land_activities
+     SET play_count = play_count + 1,
+         completion_count = completion_count + ?,
+         updated_at = ?
+     WHERE id = ?`,
+    [completed ? 1 : 0, now, cleanId]
+  );
+  const updated = await db.get('SELECT * FROM land_activities WHERE id = ?', [cleanId]);
+  return { activity: serializeActivityRow(updated) };
+}

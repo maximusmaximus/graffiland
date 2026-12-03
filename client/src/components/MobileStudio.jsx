@@ -54,6 +54,7 @@ import {
 } from '../utils/seenLands.js';
 import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import { triggerHaptic } from '../utils/haptics.js';
 import {
   CAMERA_FIRST_TOOLS_SEEN_KEY,
   loadBoolPreference,
@@ -86,6 +87,7 @@ import { useProofOfLocation } from '../hooks/useProofOfLocation.js';
 import { useVoxelBrush } from '../hooks/useVoxelBrush.js';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
 import InfoTermsModal from './InfoTermsModal.jsx';
+import GovernancePanel from './GovernancePanel.jsx';
 import LandArchiveModal from './LandArchiveModal.jsx';
 import LandManagementModal from './LandManagementModal.jsx';
 import { NotificationProvider } from './NotificationCenter.jsx';
@@ -174,6 +176,14 @@ export default function MobileStudio({
   const [dockOpen, setDockOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [infoInitialTab, setInfoInitialTab] = useState('guide');
+  const [governanceOpen, setGovernanceOpen] = useState(false);
+  const [governanceTab, setGovernanceTab] = useState('lands');
+  const [governanceParcelId, setGovernanceParcelId] = useState('');
+  const [governanceProposalId, setGovernanceProposalId] = useState('');
+  const [governancePendingCount, setGovernancePendingCount] = useState(0);
+  const [arLandTriggers, setArLandTriggers] = useState([]);
+  const [arLandLinks, setArLandLinks] = useState([]);
+  const firedProximityTriggersRef = useRef(new Set());
   const [archiveOpen, setArchiveOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -3637,8 +3647,115 @@ export default function MobileStudio({
     showTemporaryHint
   ]);
 
+  const refreshGovernancePending = useCallback(() => {
+    if (!user?.id || typeof api.listGovernedLands !== 'function') {
+      setGovernancePendingCount(0);
+      return;
+    }
+    api
+      .listGovernedLands()
+      .then((res) => setGovernancePendingCount(Number(res?.totalPendingProposals || 0)))
+      .catch(() => {});
+  }, [user?.id]);
+
+  useEffect(() => {
+    refreshGovernancePending();
+  }, [refreshGovernancePending, notifRefreshBump]);
+
+  // Framework PR2: Hydrate AR Triggers & Links for the active nearby Land and auto-fire proximity_enter triggers
+  const arActiveParcelId = String(
+    (activeInsideLand || ar.primaryCameraLand)?.parcelId || ''
+  ).trim();
+  const arIsInsideActiveLand = Boolean(activeInsideLand?.isInside);
+
+  useEffect(() => {
+    if (!arActiveParcelId || typeof api.listTriggers !== 'function') {
+      setArLandTriggers([]);
+      setArLandLinks([]);
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.all([
+      api.listTriggers(arActiveParcelId).catch(() => ({ triggers: [] })),
+      api.listLinks(arActiveParcelId).catch(() => ({ links: [] }))
+    ]).then(([tRes, lRes]) => {
+      if (cancelled) return;
+      const tList = Array.isArray(tRes?.triggers) ? tRes.triggers : [];
+      const lList = Array.isArray(lRes?.links) ? lRes.links : [];
+      setArLandTriggers(tList);
+      setArLandLinks(lList);
+
+      // Auto-fire proximity_enter Triggers once per session when physically inside the Land
+      if (arIsInsideActiveLand && pol.location?.lat != null && pol.location?.lng != null) {
+        for (const trg of tList) {
+          if (
+            trg.triggerType === 'proximity_enter' &&
+            !trg.isHidden &&
+            !firedProximityTriggersRef.current.has(trg.id)
+          ) {
+            firedProximityTriggersRef.current.add(trg.id);
+            api
+              .fireTrigger(trg.id, {
+                lat: pol.location.lat,
+                lng: pol.location.lng
+              })
+              .then(() => {
+                triggerHaptic('success');
+                notifySettingsSaved(`⚡ Entered Trigger: ${trg.name}`);
+              })
+              .catch(() => {});
+          }
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [arActiveParcelId, arIsInsideActiveLand, pol.location?.lat, pol.location?.lng]);
+
+  const handleFireArTrigger = async (trg) => {
+    if (!trg?.id || typeof api.fireTrigger !== 'function') return;
+    triggerHaptic('tap');
+    try {
+      const res = await api.fireTrigger(trg.id, {
+        ...(pol.location?.lat != null && pol.location?.lng != null
+          ? { lat: pol.location.lat, lng: pol.location.lng }
+          : {})
+      });
+      triggerHaptic('success');
+      const revealed = res?.outcome?.revealedLinks?.length || 0;
+      notifySettingsSaved(
+        revealed > 0
+          ? `⚡ "${trg.name}" unlocked ${revealed} hidden Link${revealed === 1 ? '' : 's'}!`
+          : `⚡ Triggered "${trg.name}"`
+      );
+    } catch (err) {
+      notifySettingsSaved(err?.message || 'Could not trigger action');
+    }
+  };
+
+  const openMobileGovernance = (parcelId = '', tab = 'lands', proposalId = '') => {
+    triggerHaptic('tap');
+    setGovernanceParcelId(parcelId || arActiveParcelId || '');
+    setGovernanceTab(tab);
+    setGovernanceProposalId(proposalId || '');
+    setGovernanceOpen(true);
+  };
+
   const handleMobileNotificationAction = async (item) => {
     if (!item) return;
+    if (
+      item.actionType === 'open_governance_proposal' ||
+      item.actionType === 'open_governance_land'
+    ) {
+      dismissMobileOverlaysForNotification();
+      openMobileGovernance(
+        String(item.parcelId || item.meta?.parcelId || ''),
+        item.actionType === 'open_governance_proposal' ? 'manage' : 'lands',
+        String(item.meta?.proposalId || '')
+      );
+      return;
+    }
     if (item.actionType === 'open_snapshot') {
       dismissMobileOverlaysForNotification();
       const snapId = String(item.meta?.snapshotId || '').trim();
@@ -4214,6 +4331,11 @@ export default function MobileStudio({
             }
           }}
           onNotificationAction={handleMobileNotificationAction}
+          onOpenGovernance={() => openMobileGovernance('', governancePendingCount > 0 ? 'manage' : 'lands')}
+          governancePendingCount={governancePendingCount}
+          arLandTriggers={arLandTriggers}
+          arLandLinks={arLandLinks}
+          onFireArTrigger={handleFireArTrigger}
         />
 
         {canShowDrawTools && !isInteractingWithLand && !isArViewOnly && brush.mode === 'draw' && (
@@ -5214,6 +5336,7 @@ export default function MobileStudio({
             setLandManageHideWallet(false);
             ar.setMapOpen(true);
           }}
+          onOpenGovernance={(pid, tab) => openMobileGovernance(pid, tab || 'manage')}
           onWorkspaceChanged={async () => {
             await lands.refreshMyLands();
             ar.loadPublicMapData();
@@ -5246,6 +5369,35 @@ export default function MobileStudio({
           }}
           onRequestLogin={() => setLoginOpen(true)}
           onClose={() => chat.setChatSelection(null)}
+        />
+      )}
+
+      {governanceOpen && (
+        <GovernancePanel
+          open={governanceOpen}
+          user={user}
+          initialTab={governanceTab}
+          initialParcelId={governanceParcelId}
+          initialProposalId={governanceProposalId}
+          userLocation={pol.location}
+          isMobile={true}
+          onOpenLogin={() => setLoginOpen(true)}
+          onOpenLandManage={(pid) => {
+            setGovernanceOpen(false);
+            lands.setLandManageParcelId(pid || '');
+            setLandManageSingleOnly(Boolean(pid));
+            lands.setLandManageOpen(true);
+          }}
+          onFocusParcel={(pid) => {
+            setGovernanceOpen(false);
+            if (pid) ar.openAreaMap({ focusParcelId: pid });
+          }}
+          onGovernanceChanged={() => {
+            refreshGovernancePending();
+            setNotifRefreshBump((v) => v + 1);
+            lands.refreshMyLands();
+          }}
+          onClose={() => setGovernanceOpen(false)}
         />
       )}
 
