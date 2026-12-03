@@ -18,9 +18,11 @@ import { isPendingSculptureAction } from '../utils/pendingApprovalPreview.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 export const NOTIF_POLL_INTERVAL_MS = 150000;
+export const NOTIF_EXIT_ANIM_MS = 380;
 const NOTIF_FOCUS_MIN_GAP_MS = 30000;
 
 const CATEGORY_META = [
@@ -149,8 +151,21 @@ function useNotificationEngine({
   const [dismissedLiveChatIds, setDismissedLiveChatIds] = useState(() => new Set());
   const [seenLiveChatIds, setSeenLiveChatIds] = useState(() => new Set());
   const [approvalBusyId, setApprovalBusyId] = useState('');
+  const [approvalBusyAction, setApprovalBusyAction] = useState(''); // 'approve' | 'reject' | ''
   const [approvalErrors, setApprovalErrors] = useState({});
   const [approvalNotice, setApprovalNotice] = useState(null);
+  const [approveAllConfirmOpen, setApproveAllConfirmOpen] = useState(false);
+  const [approveAllState, setApproveAllState] = useState({
+    running: false,
+    total: 0,
+    completed: 0,
+    succeeded: 0,
+    failed: 0,
+    currentTitle: ''
+  });
+  const [exitingItems, setExitingItems] = useState([]); // [{ key, item, requestId, outcome, index }]
+  const exitingTimersRef = useRef(new Map());
+  const mountedRef = useRef(true);
   const [snapshotOptInBusyId, setSnapshotOptInBusyId] = useState('');
   const [snapshotOptInError, setSnapshotOptInError] = useState('');
   const [preferences, setPreferences] = useState(DEFAULT_PREFS);
@@ -165,8 +180,15 @@ function useNotificationEngine({
   const settingsNoticeTimerRef = useRef(null);
 
   useEffect(() => {
+    mountedRef.current = true;
+    const timers = exitingTimersRef.current;
     return () => {
+      mountedRef.current = false;
       if (settingsNoticeTimerRef.current) clearTimeout(settingsNoticeTimerRef.current);
+      for (const timerId of timers.values()) {
+        clearTimeout(timerId);
+      }
+      timers.clear();
     };
   }, []);
 
@@ -351,6 +373,14 @@ function useNotificationEngine({
     openRef.current = false;
     setOpen(false);
     setApprovalNotice(null);
+    setApproveAllConfirmOpen(false);
+    if (exitingTimersRef.current.size > 0) {
+      for (const timerId of exitingTimersRef.current.values()) {
+        clearTimeout(timerId);
+      }
+      exitingTimersRef.current.clear();
+      setExitingItems([]);
+    }
     if (viewedLiveChatIdsRef.current.size > 0) {
       const seenNow = Array.from(viewedLiveChatIdsRef.current);
       viewedLiveChatIdsRef.current.clear();
@@ -628,20 +658,60 @@ function useNotificationEngine({
     }
   };
 
-  const handleInlineApprove = async (e, reqObj, item, options = {}) => {
-    e.stopPropagation();
+  const baseDisplayNotifsRef = useRef([]);
+  const actionablePendingApprovalsRef = useRef([]);
+
+  const scheduleItemExit = useCallback(({ item, requestId = '', outcome = 'approved' }) => {
+    const key = String(requestId || item?.id || '').trim();
+    if (!key || !item) return;
+    const currentList = baseDisplayNotifsRef.current || [];
+    const foundIdx = currentList.findIndex(
+      (n) =>
+        (requestId && n?.meta?.requestId === requestId) ||
+        (item?.id && n?.id === item.id)
+    );
+    const snapshotIndex = foundIdx >= 0 ? foundIdx : 0;
+    const snapshot = {
+      key,
+      requestId: String(requestId || ''),
+      outcome,
+      index: snapshotIndex,
+      item: { ...item }
+    };
+
+    setExitingItems((prev) => {
+      const filtered = prev.filter((e) => e.key !== key);
+      return [...filtered, snapshot];
+    });
+
+    const prevTimer = exitingTimersRef.current.get(key);
+    if (prevTimer) clearTimeout(prevTimer);
+    const timerId = setTimeout(() => {
+      exitingTimersRef.current.delete(key);
+      if (!mountedRef.current) return;
+      setExitingItems((prev) => prev.filter((e) => e.key !== key));
+    }, NOTIF_EXIT_ANIM_MS);
+    exitingTimersRef.current.set(key, timerId);
+  }, []);
+
+  const approveSingleRequest = async (
+    reqObj,
+    item,
+    { autoFitScale = false, suppressNotice = false, isBatch = false, retryTransientOnce = false } = {}
+  ) => {
     const requestId = reqObj?.id || item?.meta?.requestId || '';
-    if (!requestId || approvalBusyId) return;
-    const autoFitScale = Boolean(options?.autoFitScale);
+    if (!requestId) return { ok: false, error: 'Missing request ID' };
     setApprovalBusyId(requestId);
-    setApprovalNotice(null);
+    setApprovalBusyAction('approve');
+    if (!suppressNotice) setApprovalNotice(null);
     setApprovalErrors((prev) => {
       if (!prev[requestId]) return prev;
       const next = { ...prev };
       delete next[requestId];
       return next;
     });
-    try {
+
+    const executeSignCall = async () => {
       let extSig = '';
       if (
         !autoFitScale &&
@@ -662,6 +732,24 @@ function useNotificationEngine({
         ...(autoFitScale ? { autoFitScale: true } : {})
       };
       const signRes = await api.mobileSignRequest(requestId, signPayload);
+      if (signRes?.ok === false || signRes?.status === 'failed') {
+        throw new Error(signRes?.error || 'Approval did not confirm on server.');
+      }
+      return signRes;
+    };
+
+    try {
+      let signRes;
+      try {
+        signRes = await executeSignCall();
+      } catch (firstErr) {
+        const status = Number(firstErr?.status || 0);
+        const isTransient = retryTransientOnce && (!status || status >= 500 || status === 429);
+        if (!isTransient) throw firstErr;
+        await new Promise((r) => setTimeout(r, 320));
+        signRes = await executeSignCall();
+      }
+
       const targetParcelId = String(
         signRes?.result?.sculpture?.parcelId ||
           signRes?.result?.parcel?.parcelId ||
@@ -680,8 +768,11 @@ function useNotificationEngine({
           item?.meta?.landTitle ||
           ''
       ).trim();
-      const executedNotif = signRes?.notification?.id ? signRes.notification : null;
+      const executedNotif = signRes?.notification?.id
+        ? { ...signRes.notification, read: true }
+        : null;
 
+      scheduleItemExit({ item, requestId, outcome: 'approved' });
       setResolvedRequestIds((prev) => new Set([...prev, requestId]));
       setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
       setRawNotifications((prev) => {
@@ -693,56 +784,70 @@ function useNotificationEngine({
         );
         return executedNotif ? [executedNotif, ...filtered] : filtered;
       });
-      if (item?.id && !item.isSyntheticPending) {
-        api.markNotificationsRead({ ids: [item.id] }).catch(() => {});
+      const readIdsToMark = [];
+      if (item?.id && !item.isSyntheticPending) readIdsToMark.push(item.id);
+      if (executedNotif?.id) readIdsToMark.push(executedNotif.id);
+      if (readIdsToMark.length > 0) {
+        api.markNotificationsRead({ ids: readIdsToMark }).catch(() => {});
       }
+
       const title =
         reqObj?.summaryTitle ||
         String(item?.title || 'Land Transaction').replace(/^✍️\s*Approval needed:\s*/i, '');
       const quotedTitle = title.includes('"') ? title : `"${title}"`;
       const fitSuffix = signRes?.autoFittedScale ? ` (auto-fitted to ${signRes.autoFittedScale}×)` : '';
       const msg = `Approved & minted ${quotedTitle}${fitSuffix}!`;
-      setApprovalNotice({
-        text: msg,
-        parcelId: targetParcelId,
-        landTitle: targetLandTitle,
-        sculptureId: targetSculptureId,
-        isApproved: true
-      });
-      const goLandItem = targetParcelId
-        ? {
-            id: executedNotif?.id || '',
-            isSyntheticPending: !executedNotif?.id,
-            parcelId: targetParcelId,
-            sculptureId: targetSculptureId,
-            actionType: 'open_land',
-            actionLabel: 'Go to Land',
-            meta: {
-              parcelId: targetParcelId,
-              parcelUrl: `?parcel=${encodeURIComponent(targetParcelId)}`,
-              sculptureId: targetSculptureId,
-              landTitle: targetLandTitle
-            }
-          }
-        : null;
-      notifySettingsSaved(
-        msg,
-        goLandItem && onAction
+      if (!suppressNotice) {
+        setApprovalNotice({
+          text: msg,
+          parcelId: targetParcelId,
+          landTitle: targetLandTitle,
+          sculptureId: targetSculptureId,
+          isApproved: true
+        });
+        const goLandItem = targetParcelId
           ? {
-              actionLabel: '📍 Go to Land →',
-              onAction: () => {
-                closePopover();
-                onAction(goLandItem);
+              id: executedNotif?.id || '',
+              isSyntheticPending: !executedNotif?.id,
+              parcelId: targetParcelId,
+              sculptureId: targetSculptureId,
+              actionType: 'open_land',
+              actionLabel: 'Go to Land',
+              meta: {
+                parcelId: targetParcelId,
+                parcelUrl: `?parcel=${encodeURIComponent(targetParcelId)}`,
+                sculptureId: targetSculptureId,
+                landTitle: targetLandTitle
               }
             }
-          : undefined
-      );
+          : null;
+        notifySettingsSaved(
+          msg,
+          goLandItem && onAction
+            ? {
+                actionLabel: '📍 Go to Land →',
+                onAction: () => {
+                  closePopover();
+                  onAction(goLandItem);
+                }
+              }
+            : undefined
+        );
+      }
       onApprovalResolved?.({
         type: 'approved',
         requestId,
         parcelId: targetParcelId,
-        result: signRes
+        result: signRes,
+        isBatch
       });
+      return {
+        ok: true,
+        requestId,
+        parcelId: targetParcelId,
+        landTitle: targetLandTitle,
+        sculptureId: targetSculptureId
+      };
     } catch (err) {
       const errMsg = err?.message || 'Could not approve transaction.';
       const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
@@ -754,17 +859,170 @@ function useNotificationEngine({
           maxSafeScale: Number.isFinite(maxSafe) && maxSafe > 0 ? maxSafe : null
         }
       }));
-      notifySettingsSaved(`⚠️ ${errMsg}`, { tone: 'error', durationMs: 6500 });
+      if (!suppressNotice) {
+        notifySettingsSaved(`⚠️ ${errMsg}`, { tone: 'error', durationMs: 6500 });
+      }
+      return { ok: false, requestId, error: errMsg };
+    }
+  };
+
+  const handleInlineApprove = async (e, reqObj, item, options = {}) => {
+    e.stopPropagation();
+    const requestId = reqObj?.id || item?.meta?.requestId || '';
+    if (!requestId || approvalBusyId || approveAllState.running) return;
+    setApproveAllConfirmOpen(false);
+    try {
+      await approveSingleRequest(reqObj, item, {
+        autoFitScale: Boolean(options?.autoFitScale),
+        suppressNotice: false,
+        isBatch: false
+      });
     } finally {
       setApprovalBusyId('');
+      setApprovalBusyAction('');
+    }
+  };
+
+  const handleConfirmApproveAll = async () => {
+    if (approvalBusyId || approveAllState.running) return;
+    const queue = [...(actionablePendingApprovalsRef.current || [])];
+    if (queue.length === 0) {
+      setApproveAllConfirmOpen(false);
+      return;
+    }
+
+    setApproveAllConfirmOpen(false);
+    setApprovalNotice(null);
+    setApproveAllState({
+      running: true,
+      total: queue.length,
+      completed: 0,
+      succeeded: 0,
+      failed: 0,
+      currentTitle: ''
+    });
+
+    const succeededIds = [];
+    const failedEntries = [];
+    let lastTarget = { parcelId: '', landTitle: '', sculptureId: '' };
+
+    try {
+      for (let i = 0; i < queue.length; i += 1) {
+        const entry = queue[i];
+        const cleanTitle =
+          entry.reqObj?.summaryTitle ||
+          String(entry.item?.title || 'Pending item').replace(/^✍️\s*Approval needed:\s*/i, '');
+        setApproveAllState((prev) => ({
+          ...prev,
+          currentTitle: cleanTitle
+        }));
+        const res = await approveSingleRequest(entry.reqObj, entry.item, {
+          suppressNotice: true,
+          isBatch: true,
+          retryTransientOnce: true
+        });
+        if (res.ok) {
+          succeededIds.push(entry.requestId);
+          if (res.parcelId) {
+            lastTarget = {
+              parcelId: res.parcelId,
+              landTitle: res.landTitle || '',
+              sculptureId: res.sculptureId || ''
+            };
+          }
+        } else {
+          failedEntries.push(entry);
+        }
+        setApproveAllState((prev) => ({
+          ...prev,
+          completed: i + 1,
+          succeeded: succeededIds.length,
+          failed: failedEntries.length
+        }));
+      }
+
+      // Server verification pass: confirm none of the approved requests remained pending on server
+      if (typeof api.listPendingSignatures === 'function') {
+        try {
+          const verifyRes = await api.listPendingSignatures();
+          if (Array.isArray(verifyRes?.requests)) {
+            const stillPendingMap = new Map(
+              verifyRes.requests
+                .filter((r) => r && r.id && r.status === 'pending')
+                .map((r) => [r.id, r])
+            );
+            for (const entry of queue) {
+              if (!stillPendingMap.has(entry.requestId)) continue;
+              if (failedEntries.some((f) => f.requestId === entry.requestId)) continue;
+              const retryRes = await approveSingleRequest(stillPendingMap.get(entry.requestId), entry.item, {
+                suppressNotice: true,
+                isBatch: true
+              });
+              if (!retryRes.ok) {
+                failedEntries.push(entry);
+              }
+            }
+            const resolvedSet = new Set(
+              succeededIds.filter((id) => !failedEntries.some((f) => f.requestId === id))
+            );
+            setFetchedPending(
+              verifyRes.requests.filter(
+                (r) => r && r.id && r.status === 'pending' && !resolvedSet.has(r.id)
+              )
+            );
+          }
+        } catch {
+          // non-fatal verification sync error
+        }
+      }
+      onRequestPendingRefreshRef.current?.();
+
+      const confirmedCount = queue.length - failedEntries.length;
+      if (failedEntries.length === 0) {
+        const msg = `Approved & confirmed all ${confirmedCount} item${confirmedCount === 1 ? '' : 's'}!`;
+        setApprovalNotice({
+          text: msg,
+          parcelId: lastTarget.parcelId,
+          landTitle: lastTarget.landTitle,
+          sculptureId: lastTarget.sculptureId,
+          isApproved: true
+        });
+        notifySettingsSaved(msg);
+      } else {
+        const msg =
+          confirmedCount > 0
+            ? `Confirmed ${confirmedCount} of ${queue.length} items — ${failedEntries.length} could not be confirmed.`
+            : `Could not confirm ${failedEntries.length} pending item${failedEntries.length === 1 ? '' : 's'} — check details below.`;
+        setApprovalNotice({
+          text: msg,
+          parcelId: lastTarget.parcelId,
+          landTitle: lastTarget.landTitle,
+          sculptureId: lastTarget.sculptureId,
+          isApproved: confirmedCount > 0
+        });
+        notifySettingsSaved(`⚠️ ${msg}`, { tone: 'error', durationMs: 6500 });
+      }
+    } finally {
+      setApprovalBusyId('');
+      setApprovalBusyAction('');
+      setApproveAllState({
+        running: false,
+        total: 0,
+        completed: 0,
+        succeeded: 0,
+        failed: 0,
+        currentTitle: ''
+      });
     }
   };
 
   const handleInlineReject = async (e, reqObj, item) => {
     e.stopPropagation();
     const requestId = reqObj?.id || item?.meta?.requestId || '';
-    if (!requestId || approvalBusyId) return;
+    if (!requestId || approvalBusyId || approveAllState.running) return;
+    setApproveAllConfirmOpen(false);
     setApprovalBusyId(requestId);
+    setApprovalBusyAction('reject');
     setApprovalNotice(null);
     setApprovalErrors((prev) => {
       if (!prev[requestId]) return prev;
@@ -774,6 +1032,7 @@ function useNotificationEngine({
     });
     try {
       await api.rejectSignatureRequest(requestId);
+      scheduleItemExit({ item, requestId, outcome: 'rejected' });
       setResolvedRequestIds((prev) => new Set([...prev, requestId]));
       setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
       setRawNotifications((prev) =>
@@ -807,6 +1066,7 @@ function useNotificationEngine({
       }));
     } finally {
       setApprovalBusyId('');
+      setApprovalBusyAction('');
     }
   };
 
@@ -893,6 +1153,9 @@ function useNotificationEngine({
   const handleDelete = async (e, id) => {
     e.stopPropagation();
     const target = rawNotifications.find((n) => n.id === id);
+    if (target) {
+      scheduleItemExit({ item: target, outcome: 'dismissed' });
+    }
     setRawNotifications((prev) => prev.filter((n) => n.id !== id));
     if (target && !target.read) setServerUnreadCount((c) => Math.max(0, c - 1));
     api.deleteNotification(id).catch(() => {});
@@ -1027,14 +1290,70 @@ function useNotificationEngine({
       };
     });
 
-  const displayNotifications = [
+  const exitingKeySet = useMemo(() => {
+    const set = new Set();
+    for (const entry of exitingItems) {
+      if (entry.key) set.add(entry.key);
+      if (entry.requestId) set.add(entry.requestId);
+      if (entry.item?.id) set.add(entry.item.id);
+    }
+    return set;
+  }, [exitingItems]);
+
+  const baseDisplayNotifications = [
     ...activeLiveLandChatNotifs,
     ...syntheticPendingNotifs,
     ...notifications
   ].filter((item) => {
     const reqId = item.actionType === 'open_land_approval' ? item.meta?.requestId : '';
-    return !(reqId && resolvedRequestIds.has(reqId));
+    if (reqId && (resolvedRequestIds.has(reqId) || exitingKeySet.has(reqId))) return false;
+    if (item?.id && exitingKeySet.has(item.id)) return false;
+    return true;
   });
+  baseDisplayNotifsRef.current = baseDisplayNotifications;
+
+  const actionablePendingApprovals = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    for (const item of baseDisplayNotifications) {
+      if (item.isLiveLandChat || item.actionType !== 'open_land_approval') continue;
+      const reqId = String(item.meta?.requestId || '').trim();
+      if (!reqId || seen.has(reqId) || resolvedRequestIds.has(reqId) || exitingKeySet.has(reqId)) {
+        continue;
+      }
+      const liveReq = pendingById.get(reqId) || null;
+      const reqObj = liveReq || {
+        id: reqId,
+        parcelId: item.parcelId || '',
+        action: item.meta?.action || '',
+        summaryTitle: String(item.title || '').replace(/^✍️\s*Approval needed:\s*/i, '')
+      };
+      seen.add(reqId);
+      list.push({ requestId: reqId, reqObj, item });
+    }
+    return list;
+  }, [baseDisplayNotifications, resolvedRequestIds, exitingKeySet, pendingById]);
+  actionablePendingApprovalsRef.current = actionablePendingApprovals;
+
+  // Keep exiting notifications mounted in their exact list slots for 380ms so they fade/slide out
+  // while remaining notifications below glide smoothly upward into place.
+  const displayNotifications = useMemo(() => {
+    if (exitingItems.length === 0) return baseDisplayNotifications;
+    const merged = [...baseDisplayNotifications];
+    const sortedExiting = [...exitingItems].sort((a, b) => a.index - b.index);
+    for (const entry of sortedExiting) {
+      const insertAt = Math.max(0, Math.min(merged.length, entry.index));
+      merged.splice(insertAt, 0, {
+        ...entry.item,
+        _exitOutcome: entry.outcome,
+        _exitKey: entry.key
+      });
+    }
+    return merged;
+  }, [baseDisplayNotifications, exitingItems]);
+
+  const activeAlertCount = baseDisplayNotifications.length;
+  const hasMultiplePendingApprovals = actionablePendingApprovals.length > 1;
 
   const historyDisplayNotifications = allNotifications.filter((item) => {
     const reqId = item.actionType === 'open_land_approval' ? item.meta?.requestId : '';
@@ -1154,6 +1473,10 @@ function useNotificationEngine({
               isPendingSculptureAction(effectiveReq?.action || ''))
         );
         const isBusyApproval = Boolean(requestId && approvalBusyId === requestId);
+        const isBusyApproving = isBusyApproval && approvalBusyAction !== 'reject';
+        const isBusyRejecting = isBusyApproval && approvalBusyAction === 'reject';
+        const exitOutcome = String(item._exitOutcome || '');
+        const isExiting = Boolean(exitOutcome);
         const itemApprovalErr = requestId ? approvalErrors?.[requestId] || null : null;
         const canAutoFit =
           itemApprovalErr?.code === 'exceeds_land_bounds' &&
@@ -1178,12 +1501,19 @@ function useNotificationEngine({
           (item.actionType === 'open_sculpture' || Boolean(item.sculptureId));
         return (
           <div
-            key={item.id}
+            key={item._exitKey ? `exit:${item._exitKey}` : item.id}
+            className={`notif-item-slot ${
+              isExiting ? `is-exiting is-exiting-${exitOutcome}` : ''
+            }`.trim()}
+            data-exit-state={exitOutcome || 'idle'}
+          >
+          <div className="notif-item-slot-inner">
+          <div
             className={`notif-item severity-${item.severity || 'info'} ${
               item.read ? 'is-read' : 'is-unread'
             } ${isLiveLandChat ? 'is-live-land-chat' : ''} ${
               isSnapshotOptIn ? 'is-snapshot-optin' : isSnapshotReady ? 'is-snapshot-ready' : ''
-            }`}
+            } ${isBusyApproval ? 'is-pending-busy' : ''}`.trim()}
             data-testid={
               isLiveLandChat
                 ? 'notif-live-land-chat-item'
@@ -1196,8 +1526,9 @@ function useNotificationEngine({
             data-parcel-id={isLiveLandChat ? item.parcelId : undefined}
             data-request-id={requestId || undefined}
             data-snapshot-id={item.meta?.snapshotId || undefined}
+            data-exit-outcome={exitOutcome || undefined}
             onClick={() => {
-              if (isSnapshotOptIn) return;
+              if (isExiting || isSnapshotOptIn) return;
               if (isLiveLandChat) {
                 if (isLiveChatLocked) {
                   showLockedLiveChatToast();
@@ -1218,19 +1549,27 @@ function useNotificationEngine({
             }}
           >
             <div className="notif-item-icon" aria-hidden="true">
-              {isLiveLandChat
-                ? '💬'
-                : isSnapshotOptIn || isSnapshotReady
-                ? '📸'
-                : isApprovalLink
-                ? '✍️'
-                : isRepairAlert
-                ? '🔗'
-                : item.meta?.approvedAndMinted
-                ? '✨'
-                : item.meta?.landMinted
-                ? '🗺️'
-                : iconForCategory(item.category)}
+              {isBusyApproval ? (
+                <SprayCanPendingLoader size={20} testId="notif-row-spray-loader" />
+              ) : exitOutcome === 'approved' ? (
+                '✅'
+              ) : exitOutcome === 'rejected' ? (
+                '✕'
+              ) : isLiveLandChat ? (
+                '💬'
+              ) : isSnapshotOptIn || isSnapshotReady ? (
+                '📸'
+              ) : isApprovalLink ? (
+                '✍️'
+              ) : isRepairAlert ? (
+                '🔗'
+              ) : item.meta?.approvedAndMinted ? (
+                '✨'
+              ) : item.meta?.landMinted ? (
+                '🗺️'
+              ) : (
+                iconForCategory(item.category)
+              )}
             </div>
             <div className="notif-item-content">
               <div className="notif-item-top">
@@ -1413,19 +1752,33 @@ function useNotificationEngine({
                         type="button"
                         className="btn btn-xs btn-primary notif-inline-approve-btn"
                         data-testid="notif-inline-approve-btn"
-                        disabled={Boolean(approvalBusyId)}
+                        disabled={Boolean(approvalBusyId) || approveAllState.running || isExiting}
                         onClick={(e) => handleInlineApprove(e, effectiveReq, item)}
                       >
-                        {isBusyApproval ? 'Approving…' : '✅ Approve'}
+                        {isBusyApproving ? (
+                          <span className="notif-btn-pending-inline">
+                            <SprayCanPendingLoader size={15} testId="notif-btn-spray-loader" />
+                            <span>Approving…</span>
+                          </span>
+                        ) : (
+                          '✅ Approve'
+                        )}
                       </button>
                       <button
                         type="button"
                         className="btn btn-xs btn-danger notif-inline-reject-btn"
                         data-testid="notif-inline-reject-btn"
-                        disabled={Boolean(approvalBusyId)}
+                        disabled={Boolean(approvalBusyId) || approveAllState.running || isExiting}
                         onClick={(e) => handleInlineReject(e, effectiveReq, item)}
                       >
-                        {isBusyApproval ? '…' : '✕ Reject'}
+                        {isBusyRejecting ? (
+                          <span className="notif-btn-pending-inline">
+                            <SprayCanPendingLoader size={15} testId="notif-btn-spray-loader" />
+                            <span>Rejecting…</span>
+                          </span>
+                        ) : (
+                          '✕ Reject'
+                        )}
                       </button>
                       {hasSculpturePreview && (
                         <button
@@ -1604,6 +1957,8 @@ function useNotificationEngine({
               </button>
             ) : null}
           </div>
+          </div>
+          </div>
         );
       })}
     </div>
@@ -1628,12 +1983,17 @@ function useNotificationEngine({
             <strong>🔔 Notifications</strong>
             {badgeCount > 0 && (
               <span className="notif-pill-unread">
-                {badgeCount}{' '}
-                {unseenLiveChatCount > 0 && unreadRegularCount === 0 && livePendingList.length === 0
-                  ? 'live'
-                  : unreadRegularCount > 0
-                  ? 'new'
-                  : 'pending'}
+                {(livePendingList.length > 0 || Boolean(approvalBusyId) || approveAllState.running) && (
+                  <SprayCanPendingLoader size={15} testId="notif-pending-spray-loader" />
+                )}
+                <span>
+                  {badgeCount}{' '}
+                  {unseenLiveChatCount > 0 && unreadRegularCount === 0 && livePendingList.length === 0
+                    ? 'live'
+                    : unreadRegularCount > 0
+                    ? 'new'
+                    : 'pending'}
+                </span>
               </span>
             )}
           </div>
@@ -1713,11 +2073,25 @@ function useNotificationEngine({
               <span className="notif-toolbar-meta">
                 {loading
                   ? 'Refreshing...'
-                  : displayNotifications.length > 0
-                  ? `${displayNotifications.length} alert${displayNotifications.length === 1 ? '' : 's'}`
+                  : activeAlertCount > 0
+                  ? `${activeAlertCount} alert${activeAlertCount === 1 ? '' : 's'}`
                   : 'No unread alerts'}
               </span>
               <div className="notif-toolbar-btns">
+                {hasMultiplePendingApprovals && !approveAllConfirmOpen && !approveAllState.running && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary notif-approve-all-btn"
+                    data-testid="notif-approve-all-btn"
+                    disabled={Boolean(approvalBusyId)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setApproveAllConfirmOpen(true);
+                    }}
+                  >
+                    ✅ Approve All ({actionablePendingApprovals.length})
+                  </button>
+                )}
                 {user && !preferences.browser_push_enabled && browserPerm !== 'unsupported' && (
                   <button
                     type="button"
@@ -1729,6 +2103,65 @@ function useNotificationEngine({
                 )}
               </div>
             </div>
+
+            {approveAllConfirmOpen && hasMultiplePendingApprovals && !approveAllState.running && (
+              <div
+                className="notif-approve-all-confirm"
+                data-testid="notif-approve-all-confirm"
+                role="alertdialog"
+                aria-label="Confirm approve all pending notifications"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="notif-approve-all-confirm-copy">
+                  <strong>Are you sure?</strong>
+                  <span>
+                    Approve and confirm all {actionablePendingApprovals.length} pending notifications?
+                  </span>
+                </div>
+                <div className="notif-approve-all-confirm-actions">
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    data-testid="notif-approve-all-confirm-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleConfirmApproveAll();
+                    }}
+                  >
+                    ✅ Yes, Approve All ({actionablePendingApprovals.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    data-testid="notif-approve-all-cancel-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setApproveAllConfirmOpen(false);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {approveAllState.running && (
+              <div
+                className="notif-approve-all-progress"
+                data-testid="notif-approve-all-progress"
+                role="status"
+                aria-live="polite"
+              >
+                <SprayCanPendingLoader size={24} testId="notif-approve-all-spray-loader" />
+                <div className="notif-approve-all-progress-copy">
+                  <strong>
+                    Confirming {Math.min(approveAllState.completed + 1, approveAllState.total)} of{' '}
+                    {approveAllState.total}…
+                  </strong>
+                  {approveAllState.currentTitle && <span>{approveAllState.currentTitle}</span>}
+                </div>
+              </div>
+            )}
 
             {approvalNotice?.text && (
               <div
