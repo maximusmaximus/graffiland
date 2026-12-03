@@ -1724,9 +1724,23 @@ export default function MobileStudio({
     refreshSnapshotStatus();
   }, [user?.id, refreshSnapshotStatus]);
 
+  const autoEnteredSnapshotQueryRef = useRef(false);
   useEffect(() => {
-    if (!snapshotEligible && brush.mode === 'snapshot') {
-      brush.setMode('preview');
+    if (!snapshotEligible) {
+      if (brush.mode === 'snapshot') {
+        brush.setMode('preview');
+      }
+      return;
+    }
+    if (autoEnteredSnapshotQueryRef.current || typeof window === 'undefined') return;
+    try {
+      const requestedMode = new URLSearchParams(window.location.search).get('mode');
+      if (requestedMode === 'snapshot') {
+        autoEnteredSnapshotQueryRef.current = true;
+        brush.setMode('snapshot');
+      }
+    } catch {
+      // ignore invalid query strings
     }
   }, [snapshotEligible, brush]);
 

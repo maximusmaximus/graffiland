@@ -67,6 +67,7 @@ import {
   buildNeighborArrowsSignature,
   computeNeighborEdgeArrows
 } from '../utils/neighborEdgeArrows.js';
+import { SnapshotCameraIcon } from './SnapshotActionIcons.jsx';
 import { X_LOGO_SVG_PATH } from './XLogoIcon.jsx';
 import {
   colorWithAlpha,
@@ -543,7 +544,10 @@ export default function MapView3D({
   onNavigateSculpture = null,
   focusTarget = null,
   onViewModeChange = null,
-  onDismissAuto3dHint = null
+  onDismissAuto3dHint = null,
+  showCameraSnapshotBtn = false,
+  cameraSnapshotCount = 0,
+  onOpenCameraSnapshots = null
 }) {
   const stageRef = useRef(null);
   const mapHostRef = useRef(null);
@@ -4551,29 +4555,57 @@ export default function MapView3D({
           </div>
         )}
 
-        {/* Glowing Wireframe Color Legend */}
-        <div className="map3d-legend map3d-ui-stop" data-testid="map3d-legend">
-          <span className="map3d-legend-item">
-            <span className="map3d-swatch is-considering" /> Draft ({draftParcels.length})
-          </span>
-          <span
-            className="map3d-legend-item"
-            data-testid="map3d-legend-permanent"
-            title="Permanent lands minted with in-person human AR artwork (no expiry)"
-          >
-            <span className="map3d-swatch is-permanent" /> Permanent ({landLifecycleCounts.permanent})
-          </span>
-          <span
-            className="map3d-legend-item"
-            data-testid="map3d-legend-needs-human-art"
-            title="Temporary lands waiting for a human to visit in person on Mobile AR and place artwork"
-          >
-            <span className="map3d-swatch is-needs-human-art" /> Needs Human Art (
-            {landLifecycleCounts.needsHumanArt})
-          </span>
-          <span className="map3d-legend-item">
-            <span className="map3d-swatch is-sculptures" /> Art ({sculptures.length})
-          </span>
+        {/* Bottom-Left Stack: Eligibility-gated Camera Snapshot Shortcut + Wireframe Legend */}
+        <div className="map3d-bottom-left-dock">
+          {showCameraSnapshotBtn && typeof onOpenCameraSnapshots === 'function' && (
+            <button
+              type="button"
+              className="desktop-camera-snapshot-fab map3d-ui-stop"
+              data-testid="desktop-camera-snapshot-btn"
+              aria-label="Open Camera Snapshot Mode"
+              title="Camera Snapshot Mode — view, manage & launch AR snapshots"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenCameraSnapshots();
+              }}
+            >
+              <SnapshotCameraIcon size={22} />
+              {cameraSnapshotCount > 0 && (
+                <span
+                  className="desktop-camera-snapshot-badge mono"
+                  data-testid="desktop-camera-snapshot-badge"
+                  aria-label={`${cameraSnapshotCount} saved snapshots`}
+                >
+                  {cameraSnapshotCount > 99 ? '99+' : cameraSnapshotCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* Glowing Wireframe Color Legend */}
+          <div className="map3d-legend map3d-ui-stop" data-testid="map3d-legend">
+            <span className="map3d-legend-item">
+              <span className="map3d-swatch is-considering" /> Draft ({draftParcels.length})
+            </span>
+            <span
+              className="map3d-legend-item"
+              data-testid="map3d-legend-permanent"
+              title="Permanent lands minted with in-person human AR artwork (no expiry)"
+            >
+              <span className="map3d-swatch is-permanent" /> Permanent ({landLifecycleCounts.permanent})
+            </span>
+            <span
+              className="map3d-legend-item"
+              data-testid="map3d-legend-needs-human-art"
+              title="Temporary lands waiting for a human to visit in person on Mobile AR and place artwork"
+            >
+              <span className="map3d-swatch is-needs-human-art" /> Needs Human Art (
+              {landLifecycleCounts.needsHumanArt})
+            </span>
+            <span className="map3d-legend-item">
+              <span className="map3d-swatch is-sculptures" /> Art ({sculptures.length})
+            </span>
+          </div>
         </div>
       </div>
 
