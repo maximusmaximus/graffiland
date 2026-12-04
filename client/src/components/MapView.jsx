@@ -21,7 +21,10 @@ import {
   isLandPubliclyAddable,
   resolveLandColorTheme
 } from '../utils/landMapHelpers.js';
-import { resolveParcelVolume } from '../utils/landPreviewHelpers.js';
+import {
+  computeExpandedMobileMapFit,
+  resolveParcelVolume
+} from '../utils/landPreviewHelpers.js';
 import {
   buildNeighborArrowsSignature,
   computeNeighborEdgeArrows
@@ -77,6 +80,11 @@ export default function MapView({
   const onAdd3DItemForParcelRef = useRef(onAdd3DItemForParcel);
   onAdd3DItemForParcelRef.current = onAdd3DItemForParcel;
   const isFullExpandedRef = useRef(Boolean(isFullExpanded));
+  const prevFullExpandedRef = useRef(Boolean(isFullExpanded));
+  const parcelsRef = useRef(parcels);
+  parcelsRef.current = parcels;
+  const selectedParcelIdRef = useRef(selectedParcelId);
+  selectedParcelIdRef.current = selectedParcelId;
   const lastHandledFocusTickRef = useRef(focusParcelTick);
   const userAdjustedViewRef = useRef(
     Boolean(
@@ -828,6 +836,8 @@ export default function MapView({
   }, [focusParcelTick, selectedParcelId, parcels, compact, reposition2dLandLabels]);
 
   useEffect(() => {
+    const enteringFull = Boolean(isFullExpanded) && !prevFullExpandedRef.current;
+    prevFullExpandedRef.current = Boolean(isFullExpanded);
     isFullExpandedRef.current = Boolean(isFullExpanded);
     if (isFullExpanded) {
       userAdjustedViewRef.current = true;
@@ -838,6 +848,36 @@ export default function MapView({
       try {
         map.invalidateSize({ animate: false, pan: false });
         recomputeFocusedNeighborArrows();
+        if (allowAutoFit && enteringFull && compactRef.current) {
+          const allParcels = parcelsRef.current || [];
+          const selId = selectedParcelIdRef.current || '';
+          const targetParcel =
+            (selId && allParcels.find((p) => p?.parcelId === selId)) || allParcels[0] || null;
+          const stageW = mapHostRef.current?.clientWidth || 390;
+          const stageH = mapHostRef.current?.clientHeight || 600;
+          const expandedFit = targetParcel
+            ? computeExpandedMobileMapFit({
+                targetEntry: targetParcel,
+                entries: allParcels,
+                viewportWidth: stageW,
+                viewportHeight: stageH,
+                includeNearbyGroup: true
+              })
+            : null;
+          if (expandedFit?.boundsLatLng) {
+            const padX = Math.max(14, Math.round(stageW * 0.075));
+            const padTop = Math.max(48, Math.round(stageH * 0.09));
+            const padBottom = Math.max(36, Math.round(stageH * 0.075));
+            map.fitBounds(expandedFit.boundsLatLng, {
+              paddingTopLeft: [padX, padTop],
+              paddingBottomRight: [padX, padBottom],
+              maxZoom: 22,
+              animate: true
+            });
+            setTimeout(() => reposition2dLandLabels(), 260);
+            return;
+          }
+        }
         if (allowAutoFit && !isFullExpanded && !userAdjustedViewRef.current && lastAutoBoundsRef.current) {
           map.fitBounds(lastAutoBoundsRef.current, {
             paddingTopLeft: [14, 42],
@@ -861,11 +901,51 @@ export default function MapView({
       clearTimeout(t1);
       clearTimeout(t2);
     };
-  }, [isFullExpanded, recomputeFocusedNeighborArrows]);
+  }, [isFullExpanded, recomputeFocusedNeighborArrows, reposition2dLandLabels]);
 
   function fitClosestLands() {
     const map = mapRef.current;
     if (!map) return;
+    if (compactRef.current && isFullExpandedRef.current) {
+      const allParcels = parcelsRef.current || [];
+      const selId = selectedParcelIdRef.current || '';
+      const targetParcel =
+        (selId && allParcels.find((p) => p?.parcelId === selId)) || allParcels[0] || null;
+      const stageW = mapHostRef.current?.clientWidth || 390;
+      const stageH = mapHostRef.current?.clientHeight || 600;
+      const expandedFit = targetParcel
+        ? computeExpandedMobileMapFit({
+            targetEntry: targetParcel,
+            entries: allParcels,
+            viewportWidth: stageW,
+            viewportHeight: stageH,
+            includeNearbyGroup: true
+          })
+        : null;
+      if (expandedFit?.boundsLatLng) {
+        userAdjustedViewRef.current = true;
+        lastAutoBoundsRef.current = expandedFit.boundsLatLng;
+        recomputeFocusedNeighborArrows();
+        suppressViewSaveRef.current = true;
+        try {
+          const padX = Math.max(14, Math.round(stageW * 0.075));
+          const padTop = Math.max(48, Math.round(stageH * 0.09));
+          const padBottom = Math.max(36, Math.round(stageH * 0.075));
+          map.fitBounds(expandedFit.boundsLatLng, {
+            paddingTopLeft: [padX, padTop],
+            paddingBottomRight: [padX, padBottom],
+            maxZoom: 22,
+            animate: true
+          });
+        } finally {
+          setTimeout(() => {
+            suppressViewSaveRef.current = false;
+            reposition2dLandLabels();
+          }, 160);
+        }
+        return;
+      }
+    }
     const hasUser =
       userLocation &&
       Number.isFinite(Number(userLocation.lat)) &&

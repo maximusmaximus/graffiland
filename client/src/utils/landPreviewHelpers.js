@@ -307,6 +307,311 @@ export function computeIsometricCameraFit(
   };
 }
 
+function normalizeExpandedGroupEntry(item) {
+  if (!item || typeof item !== 'object') return null;
+  const vol =
+    item.volume &&
+    Array.isArray(item.volume.corners) &&
+    item.volume.corners.length >= 4 &&
+    Number.isFinite(Number(item.volume.centerLat)) &&
+    Number.isFinite(Number(item.volume.centerLng))
+      ? item.volume
+      : resolveParcelVolume(item.parcel || item);
+  if (!vol || !Number.isFinite(Number(vol.centerLat)) || !Number.isFinite(Number(vol.centerLng))) {
+    return null;
+  }
+  const parcelId = String(
+    item.parcel?.parcelId || item.parcelId || vol.parcelId || ''
+  )
+    .trim()
+    .toUpperCase();
+  const diagM = Math.max(
+    2,
+    Math.hypot(Number(vol.widthMeters || 4), Number(vol.depthMeters || 4))
+  );
+  return {
+    item,
+    parcelId,
+    volume: vol,
+    centerLat: Number(vol.centerLat),
+    centerLng: Number(vol.centerLng),
+    diagM,
+    radiusM: diagM * 0.5
+  };
+}
+
+/**
+ * Selects the targeted land plus ONLY immediately adjacent/nearby lands that belong
+ * to the same tight local group, excluding distant lands (e.g. 0.3-0.5 mi across town)
+ * so expanding the mobile map never zooms out to city scale.
+ */
+export function selectNearbyExpandedLandGroup(
+  targetEntryOrParcel,
+  entriesOrParcels = [],
+  {
+    maxLands = 8,
+    maxEdgeGapMeters = null,
+    maxClusterSpanMeters = null,
+    maxAbsoluteSpanMeters = 180
+  } = {}
+) {
+  const normalizedAll = [];
+  const seenIds = new Set();
+  for (const raw of entriesOrParcels || []) {
+    const norm = normalizeExpandedGroupEntry(raw);
+    if (!norm) continue;
+    const key = norm.parcelId || `${norm.centerLat.toFixed(6)},${norm.centerLng.toFixed(6)}`;
+    if (seenIds.has(key)) continue;
+    seenIds.add(key);
+    normalizedAll.push(norm);
+  }
+
+  let anchor = normalizeExpandedGroupEntry(targetEntryOrParcel);
+  if (anchor && anchor.parcelId) {
+    const matching = normalizedAll.find((n) => n.parcelId === anchor.parcelId);
+    if (matching) anchor = matching;
+  }
+  if (!anchor) {
+    anchor = normalizedAll[0] || null;
+  }
+  if (!anchor) return [];
+
+  const targetDiagM = Math.max(4, anchor.diagM);
+  const edgeThresholdM =
+    maxEdgeGapMeters !== null &&
+    maxEdgeGapMeters !== undefined &&
+    Number.isFinite(Number(maxEdgeGapMeters)) &&
+    Number(maxEdgeGapMeters) >= 0
+      ? Number(maxEdgeGapMeters)
+      : Math.max(18, Math.min(45, targetDiagM * 1.6));
+  const spanLimitM =
+    maxClusterSpanMeters !== null &&
+    maxClusterSpanMeters !== undefined &&
+    Number.isFinite(Number(maxClusterSpanMeters)) &&
+    Number(maxClusterSpanMeters) > 0
+      ? Number(maxClusterSpanMeters)
+      : Math.min(maxAbsoluteSpanMeters, Math.max(24, targetDiagM * 4.8));
+
+  const edgeGap = (a, b) =>
+    Math.max(
+      0,
+      haversineMeters(a.centerLat, a.centerLng, b.centerLat, b.centerLng) -
+        a.radiusM -
+        b.radiusM
+    );
+
+  const mPerDegLng = metersPerDegLngAtLat(anchor.centerLat);
+  const computeGroupMaxAxisSpan = (group) => {
+    let minE = Infinity;
+    let maxE = -Infinity;
+    let minN = Infinity;
+    let maxN = -Infinity;
+    for (const member of group) {
+      const corners =
+        Array.isArray(member.volume.corners) && member.volume.corners.length > 0
+          ? member.volume.corners
+          : [[member.centerLng, member.centerLat]];
+      for (const [cLng, cLat] of corners) {
+        const e = (Number(cLng) - anchor.centerLng) * mPerDegLng;
+        const n = (Number(cLat) - anchor.centerLat) * METERS_PER_DEG_LAT;
+        if (e < minE) minE = e;
+        if (e > maxE) maxE = e;
+        if (n < minN) minN = n;
+        if (n > maxN) maxN = n;
+      }
+    }
+    if (!Number.isFinite(minE) || !Number.isFinite(minN)) return 0;
+    return Math.max(maxE - minE, maxN - minN);
+  };
+
+  const selected = [anchor];
+  const anchorKey =
+    anchor.parcelId || `${anchor.centerLat.toFixed(6)},${anchor.centerLng.toFixed(6)}`;
+  const remaining = normalizedAll.filter((n) => {
+    const key = n.parcelId || `${n.centerLat.toFixed(6)},${n.centerLng.toFixed(6)}`;
+    return key !== anchorKey;
+  });
+
+  while (selected.length < maxLands && remaining.length > 0) {
+    let bestIdx = -1;
+    let bestGap = Infinity;
+    let bestAnchorDist = Infinity;
+    for (let i = 0; i < remaining.length; i += 1) {
+      const cand = remaining[i];
+      let minGap = Infinity;
+      for (const member of selected) {
+        const g = edgeGap(member, cand);
+        if (g < minGap) minGap = g;
+      }
+      const distFromAnchor = haversineMeters(
+        anchor.centerLat,
+        anchor.centerLng,
+        cand.centerLat,
+        cand.centerLng
+      );
+      if (
+        minGap < bestGap - 1e-6 ||
+        (Math.abs(minGap - bestGap) <= 1e-6 && distFromAnchor < bestAnchorDist)
+      ) {
+        bestGap = minGap;
+        bestAnchorDist = distFromAnchor;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx === -1 || bestGap > edgeThresholdM) break;
+
+    const [cand] = remaining.splice(bestIdx, 1);
+    if (computeGroupMaxAxisSpan([...selected, cand]) <= spanLimitM) {
+      selected.push(cand);
+    }
+  }
+
+  return selected.map((entry) => entry.item);
+}
+
+/**
+ * Computes a tight 3D isometric camera fit for the expanded mobile map view,
+ * framing either the targeted land or its immediately adjacent nearby land group
+ * so the land(s) fill 80-90% of the mobile viewport.
+ */
+export function computeExpandedMobileMapFit({
+  targetEntry = null,
+  entries = [],
+  viewportWidth = 390,
+  viewportHeight = 600,
+  bearingOffsetDeg = 0,
+  targetFillRatio = 0.85,
+  maxZoom = 22.4,
+  minZoom = 10.5,
+  includeNearbyGroup = true
+} = {}) {
+  const groupItems = includeNearbyGroup
+    ? selectNearbyExpandedLandGroup(targetEntry, entries)
+    : targetEntry
+      ? [targetEntry]
+      : [];
+  const normalizedGroup = groupItems.map(normalizeExpandedGroupEntry).filter(Boolean);
+  if (normalizedGroup.length === 0) return null;
+
+  const anchorVol = normalizedGroup[0].volume;
+  const vw = Math.max(200, Number(viewportWidth) || 390);
+  const vh = Math.max(200, Number(viewportHeight) || 600);
+  const pitch = 55;
+  const pitchRad = (pitch * Math.PI) / 180;
+  const bearing = normalizeSignedBearing(
+    (Number(anchorVol.rotationDeg) || 0) - 45 + Number(bearingOffsetDeg || 0)
+  );
+  const bearingRad = (bearing * Math.PI) / 180;
+  const cosB = Math.cos(bearingRad);
+  const sinB = Math.sin(bearingRad);
+
+  const originLat = Number(anchorVol.centerLat);
+  const originLng = Number(anchorVol.centerLng);
+  const mPerDegLng = metersPerDegLngAtLat(originLat);
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  let maxTotalHeightM = 0;
+
+  for (const entry of normalizedGroup) {
+    const vol = entry.volume;
+    const totalH = Math.max(0, Number(vol.baseAltitudeM || 0)) + Math.max(0, Number(vol.heightMeters || 0));
+    if (totalH > maxTotalHeightM) maxTotalHeightM = totalH;
+    const corners =
+      Array.isArray(vol.corners) && vol.corners.length > 0
+        ? vol.corners
+        : [[vol.centerLng, vol.centerLat]];
+    for (const [rawLng, rawLat] of corners) {
+      const cLng = Number(rawLng);
+      const cLat = Number(rawLat);
+      if (!Number.isFinite(cLng) || !Number.isFinite(cLat)) continue;
+      if (cLat < minLat) minLat = cLat;
+      if (cLat > maxLat) maxLat = cLat;
+      if (cLng < minLng) minLng = cLng;
+      if (cLng > maxLng) maxLng = cLng;
+      const eastM = (cLng - originLng) * mPerDegLng;
+      const northM = (cLat - originLat) * METERS_PER_DEG_LAT;
+      const u = eastM * cosB - northM * sinB;
+      const v = eastM * sinB + northM * cosB;
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+  }
+
+  const spanU = Math.max(1.0, Number.isFinite(maxU - minU) ? maxU - minU : anchorVol.widthMeters);
+  const spanV = Math.max(1.0, Number.isFinite(maxV - minV) ? maxV - minV : anchorVol.depthMeters);
+  const midU = Number.isFinite(minU) && Number.isFinite(maxU) ? (minU + maxU) / 2 : 0;
+  const midV = Number.isFinite(minV) && Number.isFinite(maxV) ? (minV + maxV) / 2 : 0;
+
+  const centerEastM = midU * cosB + midV * sinB;
+  const centerNorthM = -midU * sinB + midV * cosB;
+  const centerLat = originLat + centerNorthM / METERS_PER_DEG_LAT;
+  const centerLng = originLng + centerEastM / mPerDegLng;
+
+  const projectedHeightM =
+    spanV * Math.cos(pitchRad) + maxTotalHeightM * Math.sin(pitchRad);
+
+  const cosLat = Math.max(0.1, Math.cos((centerLat * Math.PI) / 180));
+  const metersPerPxAtZ0 = (EARTH_CIRCUMFERENCE_M * cosLat) / 512;
+
+  const fill = Math.max(0.8, Math.min(0.9, Number(targetFillRatio) || 0.85));
+  const usableW = vw;
+  const usableH = Math.max(160, vh - 80);
+
+  const targetMetersPerPx = Math.max(
+    spanU / (usableW * fill),
+    Math.max(1.0, projectedHeightM) / (usableH * fill)
+  );
+  const rawZoom = Math.log2(metersPerPxAtZ0 / Math.max(0.004, targetMetersPerPx));
+  const zoom = Math.max(minZoom, Math.min(maxZoom, rawZoom));
+  const actualMetersPerPx = metersPerPxAtZ0 / Math.pow(2, zoom);
+
+  const halfHeightLiftPx = Math.round(
+    ((maxTotalHeightM * Math.sin(pitchRad)) / Math.max(0.01, actualMetersPerPx)) * 0.5
+  );
+  const padTop = Math.min(Math.floor(vh * 0.36), Math.max(66, 36 + Math.max(0, halfHeightLiftPx)));
+  const padBottom = 38;
+
+  const projectedWidthPx = spanU / actualMetersPerPx;
+  const projectedHeightPx = projectedHeightM / actualMetersPerPx;
+
+  return {
+    center: [centerLng, centerLat],
+    zoom: Number(zoom.toFixed(2)),
+    pitch,
+    bearing,
+    padding: {
+      top: padTop,
+      bottom: padBottom,
+      left: 10,
+      right: 10
+    },
+    metersPerPixel: Number(actualMetersPerPx.toFixed(4)),
+    groupItems: normalizedGroup.map((n) => n.item),
+    groupVolumes: normalizedGroup.map((n) => n.volume),
+    boundsLngLat: [
+      [minLng, minLat],
+      [maxLng, maxLat]
+    ],
+    boundsLatLng: [
+      [minLat, minLng],
+      [maxLat, maxLng]
+    ],
+    projectedWidthPx: Number(projectedWidthPx.toFixed(1)),
+    projectedHeightPx: Number(projectedHeightPx.toFixed(1)),
+    viewportWidthFill: Number((projectedWidthPx / usableW).toFixed(3)),
+    viewportHeightFill: Number((projectedHeightPx / usableH).toFixed(3))
+  };
+}
+
 /**
  * Resolves the exact world coordinates (lat, lng) and 3D bounding size of a sculpture/object
  * placed inside a Land parcel, honoring live Three.js transform or parcel anchorOffset.
