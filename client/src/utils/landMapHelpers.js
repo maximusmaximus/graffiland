@@ -280,6 +280,33 @@ export function resolveLandColorTheme(parcel, { nowMs = Date.now(), isSelected =
 }
 
 /**
+ * Resolve a soft, much lighter 2D outline style for neighboring lands so users can
+ * clearly see nearby parcel footprints without competing visually with the focused land.
+ * @param {any} parcel
+ * @param {{ isLightMap?: boolean, isExpanded?: boolean, nowMs?: number }} [opts]
+ */
+export function resolveNeighborLand2dStyle(
+  parcel,
+  { isLightMap = false, isExpanded = false, nowMs = Date.now() } = {}
+) {
+  const theme = resolveLandColorTheme(parcel, { nowMs });
+  let color;
+  if (isLightMap) {
+    color = theme.isFrozen ? '#60a5fa' : theme.needsHumanArt ? '#eab308' : '#e879b0';
+  } else {
+    color = theme.isFrozen ? '#bae6fd' : theme.needsHumanArt ? '#fde6b3' : '#f9b8db';
+  }
+  return {
+    color,
+    fillColor: color,
+    opacity: isExpanded ? 0.65 : isLightMap ? 0.48 : 0.45,
+    weight: isExpanded ? 1.8 : 1.5,
+    dashArray: theme.dashed ? '5 4' : undefined,
+    fillOpacity: isExpanded ? 0.09 : isLightMap ? 0.06 : 0.045
+  };
+}
+
+/**
  * Format 3D parcel volume dimensions into a crisp single-line summary.
  * @param {any} parcel
  * @param {'imperial' | 'metric'} [unitSystem='metric']

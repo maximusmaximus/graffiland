@@ -13,7 +13,10 @@ import {
   formatBearingCardinal,
   resolveParcelVolume
 } from '../utils/landPreviewHelpers.js';
-import { resolveLandColorTheme } from '../utils/landMapHelpers.js';
+import {
+  resolveLandColorTheme,
+  resolveNeighborLand2dStyle
+} from '../utils/landMapHelpers.js';
 import { hasWebGLSupport, loadMapLibre } from '../utils/loadMapLibre.js';
 import {
   computePrismScreenGeometry,
@@ -801,10 +804,32 @@ export default function LandIsometricPreview({
     if (selSrc && typeof selSrc.setData === 'function') {
       selSrc.setData({ type: 'FeatureCollection', features: selectedFeat ? [selectedFeat] : [] });
     }
-    // Never render extrusion boxes/lines of other lands when focused on a land
+    // In 2D top-down mode, show neighboring lands with a much lighter outline so users can
+    // spot nearby footprints; in 3D isometric mode keep other lands' wireframes hidden.
     const othSrc = map.getSource('preview-other-lands');
     if (othSrc && typeof othSrc.setData === 'function') {
-      othSrc.setData(EMPTY_FC);
+      if (viewModeRef.current === '2d') {
+        const isLight2dMap = mapThemeRef.current === 'light';
+        const otherFeatures = (otherEntriesRef.current || [])
+          .map(({ parcel: otherP, volume: otherVol }) => {
+            const feat = volumeToFeature(otherP, otherVol, { isSelected: false });
+            if (!feat) return null;
+            const neighborStyle = resolveNeighborLand2dStyle(otherP, {
+              isLightMap: isLight2dMap
+            });
+            return {
+              ...feat,
+              properties: {
+                ...feat.properties,
+                color: neighborStyle.color
+              }
+            };
+          })
+          .filter(Boolean);
+        othSrc.setData({ type: 'FeatureCollection', features: otherFeatures });
+      } else {
+        othSrc.setData(EMPTY_FC);
+      }
     }
     const scSrc = map.getSource('preview-sculptures-3d');
     if (scSrc && typeof scSrc.setData === 'function') {
@@ -918,7 +943,7 @@ export default function LandIsometricPreview({
             source: 'preview-other-lands',
             paint: {
               'fill-color': ['get', 'color'],
-              'fill-opacity': 0.13
+              'fill-opacity': 0.05
             }
           });
         }
@@ -929,8 +954,8 @@ export default function LandIsometricPreview({
             source: 'preview-other-lands',
             paint: {
               'line-color': ['get', 'color'],
-              'line-width': 1.8,
-              'line-opacity': 0.72
+              'line-width': 1.5,
+              'line-opacity': 0.45
             }
           });
         }
@@ -1243,10 +1268,19 @@ export default function LandIsometricPreview({
     }
   }, [mapTheme]);
 
-  // Whenever the selected parcel, display overrides, hydrated sculptures, or other lands update, sync layers
+  // Whenever the selected parcel, display overrides, hydrated sculptures, view mode, theme, or other lands update, sync layers
   useEffect(() => {
     syncMapData();
-  }, [parcel, effectiveDisplayName, effectiveFrozen, otherParcelEntries, hydratedPreviewSculptures, syncMapData]);
+  }, [
+    parcel,
+    effectiveDisplayName,
+    effectiveFrozen,
+    otherParcelEntries,
+    hydratedPreviewSculptures,
+    viewMode,
+    mapTheme,
+    syncMapData
+  ]);
 
   // Compute neighbor edge arrows immediately for SVG fallback mode (or before WebGL finishes initial paint)
   useEffect(() => {

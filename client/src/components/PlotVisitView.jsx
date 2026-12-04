@@ -32,7 +32,8 @@ import {
   formatShortDate,
   isLandOwnedByUser,
   isSculptureOwnedByUser,
-  resolveLandColorTheme
+  resolveLandColorTheme,
+  resolveNeighborLand2dStyle
 } from '../utils/landMapHelpers.js';
 import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
 import {
@@ -1327,40 +1328,44 @@ export default function PlotVisitView({
     layer.clearLayers();
     map.invalidateSize({ animate: false, pan: false });
 
-    // In Full View, render neighboring lands too so users can navigate freely across lands
-    if (isMapFull) {
-      for (const other of stageParcels) {
-        if (!other?.parcelId || other.parcelId === activeParcel?.parcelId) continue;
-        const otherTheme = resolveLandColorTheme(other);
-        const otherColor = otherTheme.outerColor;
-        const otherCorners = Array.isArray(other?.volume?.corners) ? other.volume.corners : [];
-        let otherLayer = null;
-        if (otherCorners.length >= 4) {
-          otherLayer = L.polygon(
-            otherCorners.slice(0, 4).map(([lng, lat]) => [Number(lat), Number(lng)]),
-            {
-              color: otherColor,
-              weight: 2,
-              dashArray: otherTheme.dashed ? '6 4' : undefined,
-              fillColor: otherColor,
-              fillOpacity: 0.16
-            }
-          );
-        } else if (other?.bounds?.sw && other?.bounds?.ne) {
-          otherLayer = L.rectangle([other.bounds.sw, other.bounds.ne], {
-            color: otherColor,
-            weight: 2,
-            dashArray: otherTheme.dashed ? '6 4' : undefined,
-            fillColor: otherColor,
-            fillOpacity: 0.16
-          });
-        }
-        if (otherLayer) {
-          otherLayer
-            .bindTooltip(resolveLandDisplayName(other, { defaultName: 'Land' }))
-            .on('click', () => handleSelectNeighborOnMap(other))
-            .addTo(layer);
-        }
+    // Always render neighboring lands in 2D view with a much lighter outline color
+    // so users can clearly see where nearby lands sit relative to the focused land.
+    const isLight2dMap = mapTheme === 'light';
+    for (const other of stageParcels) {
+      if (!other?.parcelId || other.parcelId === activeParcel?.parcelId) continue;
+      const neighborStyle = resolveNeighborLand2dStyle(other, {
+        isLightMap: isLight2dMap,
+        isExpanded: Boolean(isMapFull)
+      });
+      const resolvedOtherVol =
+        Array.isArray(other?.volume?.corners) && other.volume.corners.length >= 4
+          ? other.volume
+          : resolveParcelVolume(other);
+      const otherCorners = Array.isArray(resolvedOtherVol?.corners)
+        ? resolvedOtherVol.corners
+        : Array.isArray(resolvedOtherVol?.ring) && resolvedOtherVol.ring.length >= 4
+        ? resolvedOtherVol.ring.slice(0, 4)
+        : [];
+      let otherLayer = null;
+      if (otherCorners.length >= 4) {
+        otherLayer = L.polygon(
+          otherCorners.slice(0, 4).map(([lng, lat]) => [Number(lat), Number(lng)]),
+          {
+            ...neighborStyle,
+            className: 'plot-2d-neighbor-land-outline'
+          }
+        );
+      } else if (other?.bounds?.sw && other?.bounds?.ne) {
+        otherLayer = L.rectangle([other.bounds.sw, other.bounds.ne], {
+          ...neighborStyle,
+          className: 'plot-2d-neighbor-land-outline'
+        });
+      }
+      if (otherLayer) {
+        otherLayer
+          .bindTooltip(resolveLandDisplayName(other, { defaultName: 'Land' }))
+          .on('click', () => handleSelectNeighborOnMap(other))
+          .addTo(layer);
       }
     }
 
@@ -1464,6 +1469,7 @@ export default function PlotVisitView({
     centerLng,
     isFrozen,
     isMapFull,
+    mapTheme,
     landDisplayName,
     mapDimensionMode,
     handleSelectLandTarget,
