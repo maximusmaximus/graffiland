@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   getCachedSculptureThumbnail,
   getSculptureThumbnailSignature,
+  hasLive3dThumbnailGeometry,
   projectVoxelsToIsoCubes,
   renderSculptureThumbnail,
   resolveDirectPreviewUrl
@@ -19,20 +20,31 @@ export default function SculptureThumbnail({
 }) {
   const isSquare = variant === 'square';
   const directUrl = resolveDirectPreviewUrl(sculpture);
+  const hasLive3d = hasLive3dThumbnailGeometry(sculpture);
   const sig = getSculptureThumbnailSignature(sculpture);
-  const [thumbUrl, setThumbUrl] = useState(() => getCachedSculptureThumbnail(sculpture));
+  const [thumbUrl, setThumbUrl] = useState(() =>
+    getCachedSculptureThumbnail(sculpture, { preferLive3d: hasLive3d })
+  );
+  const [renderedLive3d, setRenderedLive3d] = useState(
+    () => Boolean(hasLive3d && thumbUrl && thumbUrl !== directUrl)
+  );
   const [isVisible, setIsVisible] = useState(
     () => typeof IntersectionObserver !== 'function'
   );
   const hostRef = useRef(null);
 
   useEffect(() => {
-    const cached = getCachedSculptureThumbnail(sculpture);
+    const cached = getCachedSculptureThumbnail(sculpture, { preferLive3d: hasLive3d });
     setThumbUrl(cached);
-  }, [sig, directUrl, sculpture]);
+    setRenderedLive3d(Boolean(hasLive3d && cached && cached !== directUrl));
+  }, [sig, directUrl, hasLive3d, sculpture]);
+
+  const needsLiveRender = Boolean(
+    allowWebgl && hasLive3d && !renderedLive3d && sculpture
+  );
 
   useEffect(() => {
-    if (!allowWebgl || isVisible || directUrl || thumbUrl) return undefined;
+    if (!needsLiveRender || isVisible) return undefined;
     const node = hostRef.current;
     if (!node || typeof IntersectionObserver !== 'function') {
       setIsVisible(true);
@@ -49,20 +61,21 @@ export default function SculptureThumbnail({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [allowWebgl, isVisible, directUrl, thumbUrl]);
+  }, [needsLiveRender, isVisible]);
 
   useEffect(() => {
-    if (!allowWebgl || !isVisible || directUrl || thumbUrl || !sculpture) return undefined;
+    if (!needsLiveRender || !isVisible || !sculpture) return undefined;
     let cancelled = false;
-    renderSculptureThumbnail(sculpture).then((url) => {
+    renderSculptureThumbnail(sculpture, { preferLive3d: true }).then((url) => {
       if (!cancelled && url) {
         setThumbUrl(url);
+        setRenderedLive3d(true);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [allowWebgl, isVisible, directUrl, thumbUrl, sig, sculpture]);
+  }, [needsLiveRender, isVisible, sig, sculpture]);
 
   const svgW = isSquare ? 120 : 160;
   const svgH = 120;
@@ -77,10 +90,14 @@ export default function SculptureThumbnail({
     badgeLabel ||
     (sculpture?.modelType === 'custom-3d'
       ? String(sculpture?.customModel?.format || '3D').toUpperCase()
-      : `${sculpture?.voxelCount || sculpture?.voxels?.length || 0} blk`);
+      : '');
 
   const title = sculpture?.title || 'Sculpture';
-  const showBadge = !hideBadge && !(isSquare && Number(size || 0) > 0 && Number(size) <= 68);
+  const showBadge = Boolean(
+    !hideBadge &&
+      formatTag &&
+      !(isSquare && Number(size || 0) > 0 && Number(size) <= 68)
+  );
   const frameStyle =
     isSquare && Number(size) > 0
       ? { width: Number(size), height: Number(size), flexShrink: 0 }
@@ -107,6 +124,10 @@ export default function SculptureThumbnail({
           className="gallery-thumb-img"
           loading="lazy"
           decoding="async"
+          onError={() => {
+            setThumbUrl('');
+            setRenderedLive3d(false);
+          }}
         />
       ) : isoCubes.length > 0 ? (
         <svg

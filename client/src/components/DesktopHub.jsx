@@ -3584,6 +3584,8 @@ export default function DesktopHub({
                   <div className="desktop-closest-land-preview-thumb">
                     <SculptureThumbnail
                       sculpture={closestViewerArtworkPreview.featuredArtwork}
+                      variant="square"
+                      hideBadge={true}
                       allowWebgl={true}
                     />
                   </div>
@@ -4047,11 +4049,6 @@ export default function DesktopHub({
                             <XeroIcon emoji="🎨" size={10} /> {land.sculptures.length}{' '}
                             {land.sculptures.length === 1 ? 'sculpture' : 'sculptures'}
                           </span>
-                          {land.compactDimensionsLabel && (
-                            <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                              {land.compactDimensionsLabel}
-                            </span>
-                          )}
                           {exp.state !== 'permanent' && (
                             <span
                               className="land-preview-timer-group"
