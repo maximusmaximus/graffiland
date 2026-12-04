@@ -151,12 +151,16 @@ export default function PairWorkbench3D({
       }
     }
 
-    if (typeof WebSocket !== 'function') return;
+    const WsCtor =
+      typeof window !== 'undefined' && typeof window.WebSocket === 'function'
+        ? window.WebSocket
+        : null;
+    if (!WsCtor) return;
 
     const preferredCode = forceNew ? '' : pairCodeRef.current || loadSavedDesktopPairCode();
     let ws = null;
     try {
-      ws = new WebSocket(getWsUrl());
+      ws = new WsCtor(getWsUrl());
     } catch {
       return;
     }
@@ -275,8 +279,14 @@ export default function PairWorkbench3D({
     };
   }, []);
 
+  const shouldAutoConnectWs =
+    mode !== 'live-view' ||
+    liveViewFullscreen ||
+    Boolean(pairCode || loadSavedDesktopPairCode());
+
   useEffect(() => {
     unmountedRef.current = false;
+    if (!shouldAutoConnectWs) return undefined;
     startSession({ forceNew: false });
 
     const tryReconnect = () => {
@@ -314,7 +324,7 @@ export default function PairWorkbench3D({
         }
       }
     };
-  }, [startSession]);
+  }, [startSession, shouldAutoConnectWs]);
 
   useEffect(() => {
     if (liveVoxels.length > 0 && hasClearedBackup) {
