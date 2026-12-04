@@ -18824,6 +18824,7 @@ html.mobile-portrait-locked .mobile-map-sheet {
 .viewer-corner-stack.is-top-left {
   top: 10px;
   left: 10px;
+  z-index: 30;
   max-width: min(54%, 380px);
   align-items: flex-start;
 }
@@ -18831,6 +18832,7 @@ html.mobile-portrait-locked .mobile-map-sheet {
 .viewer-corner-stack.is-top-right {
   top: 10px;
   right: 10px;
+  z-index: 32;
   max-width: min(44%, 340px);
   align-items: flex-end;
 }
@@ -18870,6 +18872,12 @@ html.mobile-portrait-locked .mobile-map-sheet {
   z-index: 30;
 }
 
+.viewer-stats-info-tip {
+  display: inline-flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
 .viewer-stats-info-tip .info-tip-btn {
   width: 28px;
   height: 28px;
@@ -18882,9 +18890,10 @@ html.mobile-portrait-locked .mobile-map-sheet {
 }
 
 .viewer-stats-info-tip .info-tip-popover {
-  width: min(330px, 84vw);
-  max-height: min(340px, 64vh);
+  width: min(320px, calc(100vw - 40px));
+  max-height: min(300px, 58vh);
   overflow-y: auto;
+  z-index: 95;
 }
 
 .viewer-stats-popover-body {

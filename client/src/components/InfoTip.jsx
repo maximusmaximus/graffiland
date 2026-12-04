@@ -118,7 +118,14 @@ export default function InfoTip({
     };
 
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') {
+          e.stopImmediatePropagation();
+        }
+        setOpen(false);
+      }
     };
 
     const scrollParent = findScrollParent(panelRef.current || btnRef.current);
@@ -144,6 +151,7 @@ export default function InfoTip({
     const onScroll = (e) => {
       const el = panelRef.current;
       if (!el) return;
+      if (e?.target && el.contains(e.target)) return;
       const scTarget =
         e?.target && e.target !== document && e.target !== window && e.target.getBoundingClientRect
           ? e.target
@@ -169,7 +177,7 @@ export default function InfoTip({
     document.addEventListener('click', onOutsideClick);
     document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
 
     return () => {
       tipCloseHandlers.delete(tipId);
@@ -177,7 +185,7 @@ export default function InfoTip({
       document.removeEventListener('click', onOutsideClick);
       document.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open, tipId]);
 
