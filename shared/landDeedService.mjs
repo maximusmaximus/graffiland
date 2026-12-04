@@ -456,10 +456,11 @@ export async function ensureLandDeedMinted(
 
   const now = new Date().toISOString();
   if (!tokenId) {
-    const countRow = await db
-      .get('SELECT COUNT(*) AS c FROM land_deed_nfts')
-      .catch(() => ({ c: 0 }));
-    tokenId = String(Number(countRow?.c || 0) + 1);
+    const maxRow = await db
+      .get('SELECT MAX(CAST(token_id AS INTEGER)) AS max_id, COUNT(*) AS c FROM land_deed_nfts')
+      .catch(() => ({ max_id: 0, c: 0 }));
+    const nextNum = Math.max(Number(maxRow?.max_id || 0), Number(maxRow?.c || 0)) + 1;
+    tokenId = String(nextNum);
     txHash =
       txHash ||
       ethers.keccak256(
@@ -499,6 +500,174 @@ export async function ensureLandDeedMinted(
     alreadyMinted: false,
     eligible: true,
     status: 'permanent',
+    deed: serializeLandDeedRow(inserted)
+  };
+}
+
+/**
+ * Replaces an existing Land Deed NFT for `parcelId` with a freshly minted Land Deed NFT,
+ * cleanly forgetting the previous deed record (and any stale transfers/active listings
+ * tied to the old token). Mints the new token BEFORE deleting the old DB row so a failed
+ * RPC/contract call never leaves a parcel deedless.
+ */
+export async function reissueLandDeed(
+  db,
+  {
+    parcelId = '',
+    ownerSub = '',
+    ownerAddress = '',
+    trigger = 'reissue',
+    chainCfg = /** @type {any} */ ({}),
+    publicUrl = 'https://spray.land',
+    mintLandDeedFn = null,
+    forgetPrevious = true,
+    force = false,
+    requireLiveChain = false
+  } = /** @type {any} */ ({})
+) {
+  await ensureLandDeedSchema(db);
+  const cleanParcel = normalizeParcelId(parcelId);
+  if (!cleanParcel) throw new McpServiceError('Invalid parcelId.', 400);
+
+  const ctx = await loadParcelOwnerContext(db, cleanParcel);
+  const previousDeed = serializeLandDeedRow(ctx.deedRow);
+
+  if (!force) {
+    const eligibility = evaluateLandDeedEligibility(ctx);
+    if (!eligibility.eligible) {
+      throw new McpServiceError(
+        eligibility.reason || 'Parcel is not eligible for a permanent Land Deed NFT.',
+        409
+      );
+    }
+  }
+
+  const canonical = resolveCanonicalParcelOwner(ctx);
+  const resolvedAddr =
+    ownerAddress && ethers.isAddress(ownerAddress)
+      ? ethers.getAddress(ownerAddress)
+      : previousDeed?.ownerAddress && ethers.isAddress(previousDeed.ownerAddress)
+        ? ethers.getAddress(previousDeed.ownerAddress)
+        : canonical.ownerAddress;
+  if (!resolvedAddr) {
+    throw new McpServiceError('Parcel has no valid owner EVM wallet address.', 400);
+  }
+  const resolvedSub = ownerSub || previousDeed?.ownerSub || canonical.ownerSub || '';
+  const metadataUri = `${String(publicUrl || 'https://spray.land').replace(/\/$/, '')}/api/lands/${encodeURIComponent(cleanParcel)}/deed.json`;
+
+  const volumeRow = await db
+    .get('SELECT center_lat, center_lng FROM land_volumes WHERE parcel_id = ?', [cleanParcel])
+    .catch(() => null);
+  const lat = Number(volumeRow?.center_lat ?? ctx.parcelRow?.center_lat ?? ctx.firstSculpture?.lat ?? 0);
+  const lng = Number(volumeRow?.center_lng ?? ctx.parcelRow?.center_lng ?? ctx.firstSculpture?.lng ?? 0);
+  const proofHash =
+    ctx.firstSculpture?.proof_hash && /^0x[0-9a-fA-F]{64}$/.test(ctx.firstSculpture.proof_hash)
+      ? ctx.firstSculpture.proof_hash
+      : ethers.keccak256(ethers.toUtf8Bytes(`land-deed-proof:${cleanParcel}:${resolvedAddr}`));
+
+  let tokenId = '';
+  let txHash = '';
+  let contractAddress =
+    chainCfg?.landDeedContractAddress && ethers.isAddress(chainCfg.landDeedContractAddress)
+      ? ethers.getAddress(chainCfg.landDeedContractAddress)
+      : DEFAULT_SIMULATED_LAND_DEED_CONTRACT;
+  let simulated = true;
+
+  if (requireLiveChain && typeof mintLandDeedFn !== 'function') {
+    throw new McpServiceError(
+      'Live Land Deed contract is not configured (set ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS and ROBINHOOD_RELAYER_PRIVATE_KEY).',
+      503
+    );
+  }
+
+  if (typeof mintLandDeedFn === 'function') {
+    const res = await mintLandDeedFn({
+      recipient: resolvedAddr,
+      parcelId: cleanParcel,
+      metadataUri,
+      proofHash,
+      lat,
+      lng,
+      reissue: true,
+      previousTokenId: previousDeed?.tokenId || ''
+    });
+    if (res?.tokenId) {
+      tokenId = String(res.tokenId);
+      txHash = String(res.txHash || '');
+      if (res.contractAddress && ethers.isAddress(res.contractAddress)) {
+        contractAddress = ethers.getAddress(res.contractAddress);
+      }
+      simulated = Boolean(res.simulated);
+    } else if (requireLiveChain) {
+      throw new McpServiceError('On-chain Land Deed reissue did not return a valid tokenId.', 502);
+    }
+  }
+
+  const now = new Date().toISOString();
+  if (!tokenId) {
+    const maxRow = await db
+      .get('SELECT MAX(CAST(token_id AS INTEGER)) AS max_id, COUNT(*) AS c FROM land_deed_nfts')
+      .catch(() => ({ max_id: 0, c: 0 }));
+    const prevNum = Number(previousDeed?.tokenId || 0) || 0;
+    const nextNum = Math.max(Number(maxRow?.max_id || 0), Number(maxRow?.c || 0), prevNum) + 1;
+    tokenId = String(nextNum);
+    txHash =
+      txHash ||
+      ethers.keccak256(
+        ethers.toUtf8Bytes(`land-deed-reissue:${cleanParcel}:${tokenId}:${resolvedAddr}:${now}`)
+      );
+    simulated = true;
+  }
+
+  if (forgetPrevious) {
+    await db
+      .run('DELETE FROM land_deed_transfers WHERE parcel_id = ?', [cleanParcel])
+      .catch(() => null);
+    await db
+      .run(
+        "DELETE FROM land_marketplace_listings WHERE parcel_id = ? AND status != 'sold'",
+        [cleanParcel]
+      )
+      .catch(() => null);
+  } else {
+    await db
+      .run(
+        "UPDATE land_marketplace_listings SET status = 'cancelled', updated_at = ? WHERE parcel_id = ? AND status = 'active'",
+        [now, cleanParcel]
+      )
+      .catch(() => null);
+  }
+
+  await db.run('DELETE FROM land_deed_nfts WHERE parcel_id = ?', [cleanParcel]);
+  await db.run(
+    `INSERT INTO land_deed_nfts (
+      parcel_id, token_id, contract_address, chain_id, chain_name,
+      owner_sub, owner_address, original_steward_address,
+      tx_hash, metadata_uri, simulated, mint_trigger, minted_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      cleanParcel,
+      tokenId,
+      contractAddress,
+      Number(chainCfg?.chainId || 46630),
+      chainCfg?.chainName || 'Robinhood Chain Testnet',
+      resolvedSub,
+      resolvedAddr,
+      resolvedAddr,
+      txHash,
+      metadataUri,
+      simulated ? 1 : 0,
+      trigger || 'reissue',
+      now,
+      now
+    ]
+  );
+
+  const inserted = await db.get('SELECT * FROM land_deed_nfts WHERE parcel_id = ?', [cleanParcel]);
+  return {
+    reissued: true,
+    forgottenPrevious: Boolean(forgetPrevious && previousDeed),
+    previousDeed: previousDeed || null,
     deed: serializeLandDeedRow(inserted)
   };
 }
@@ -1483,7 +1652,11 @@ export function buildLandDeedMetadata({ parcelId, displayName, description = '',
   if (volume) {
     attrs.push(
       { trait_type: 'Width (m)', display_type: 'number', value: Number(volume.widthMeters || 0) },
-      { trait_type: 'Length (m)', display_type: 'number', value: Number(volume.lengthMeters || 0) },
+      {
+        trait_type: 'Length (m)',
+        display_type: 'number',
+        value: Number(volume.depthMeters ?? volume.lengthMeters ?? 0)
+      },
       { trait_type: 'Height (m)', display_type: 'number', value: Number(volume.heightMeters || 0) }
     );
   }

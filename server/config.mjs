@@ -40,6 +40,7 @@ export const CONFIG = {
   ipfsGateway: process.env.IPFS_GATEWAY || 'https://gateway.pinata.cloud/ipfs',
   robinhoodNetwork: ROBINHOOD_NETWORKS[activeNetKey],
   robinhoodContractAddress: process.env.ROBINHOOD_CONTRACT_ADDRESS || '',
+  robinhoodLandDeedContractAddress: process.env.ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS || '',
   robinhoodSnapshotContractAddress: process.env.ROBINHOOD_SNAPSHOT_CONTRACT_ADDRESS || '',
   robinhoodRelayerPrivateKey: process.env.ROBINHOOD_RELAYER_PRIVATE_KEY || '',
   robinhoodRoyaltyReceiver: process.env.ROBINHOOD_ROYALTY_RECEIVER || '',

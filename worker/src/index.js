@@ -159,10 +159,12 @@ import {
   getLandDeedSummary,
   listActiveLandMarketplaceListings,
   listLandDeedForSale,
+  reissueLandDeed,
   serializeLandDeedRow,
   syncLandDeedOwnership,
   transferLandDeed
 } from '../../shared/landDeedService.mjs';
+import { ERC721_LAND_DEED_ABI } from '../../shared/transferMessage.mjs';
 import {
   buildSnapshotNftMetadata,
   createCameraSnapshot,
@@ -598,6 +600,12 @@ function getRuntimeConfig(env) {
     resaleFeePercent: resaleFeeBps / 100,
     contractAddress: env.ROBINHOOD_CONTRACT_ADDRESS || '0x0000000000000000000000000000000000466300',
     liveChainReady: Boolean(env.ROBINHOOD_CONTRACT_ADDRESS && env.ROBINHOOD_RELAYER_PRIVATE_KEY),
+    landDeedContractAddress: env.ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS || '',
+    landDeedLiveReady: Boolean(
+      env.ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS &&
+        ethers.isAddress(env.ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS) &&
+        env.ROBINHOOD_RELAYER_PRIVATE_KEY
+    ),
     relayerAddress,
     royaltyReceiver:
       env.ROBINHOOD_ROYALTY_RECEIVER ||
@@ -2081,6 +2089,8 @@ export default {
             network: cfg.network,
             contractAddress: cfg.contractAddress,
             liveReady: cfg.liveChainReady,
+            landDeedContractAddress: cfg.landDeedContractAddress || '',
+            landDeedLiveReady: cfg.landDeedLiveReady,
             relayerAddress: cfg.relayerAddress,
             royaltyReceiver: cfg.royaltyReceiver,
             resaleFeeBps: cfg.resaleFeeBps,
@@ -3274,6 +3284,65 @@ export default {
       landDeedContractAddress: env.ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS || ''
     };
 
+    const workerMintLandDeedFn =
+      landDeedChainCfg.landDeedContractAddress &&
+      ethers.isAddress(landDeedChainCfg.landDeedContractAddress) &&
+      env.ROBINHOOD_RELAYER_PRIVATE_KEY
+        ? async ({ recipient, parcelId, metadataUri, proofHash, lat, lng, reissue = false }) => {
+            const provider = createLowNoiseJsonRpcProvider(cfg.network.rpcUrl, cfg.network.chainId);
+            const relayer = new ethers.Wallet(env.ROBINHOOD_RELAYER_PRIVATE_KEY, provider);
+            const contract = new ethers.Contract(
+              landDeedChainCfg.landDeedContractAddress,
+              ERC721_LAND_DEED_ABI,
+              relayer
+            );
+            const parcelBytes32 = ethers.keccak256(ethers.toUtf8Bytes(String(parcelId || '').toUpperCase()));
+            const latE6 = Math.round(Number(lat || 0) * 1e6);
+            const lngE6 = Math.round(Number(lng || 0) * 1e6);
+            const tx = reissue
+              ? await contract.reissueLandDeed(
+                  recipient,
+                  parcelBytes32,
+                  metadataUri,
+                  proofHash,
+                  latE6,
+                  lngE6
+                )
+              : await contract.mintLandDeed(
+                  recipient,
+                  parcelBytes32,
+                  metadataUri,
+                  proofHash,
+                  latE6,
+                  lngE6
+                );
+            const receipt = await waitForTxReceiptResilient({
+              provider,
+              txHash: tx.hash,
+              explorerUrl: cfg.network.explorerUrl,
+              contractInterface: contract.interface,
+              maxWaitMs: 12000
+            });
+            let resolvedTokenId = receipt.tokenId && receipt.tokenId !== '0' ? String(receipt.tokenId) : '';
+            if (!resolvedTokenId) {
+              try {
+                const onChainId = await contract.parcelTokenId(parcelBytes32);
+                if (onChainId && BigInt(onChainId) > 0n) {
+                  resolvedTokenId = BigInt(onChainId).toString();
+                }
+              } catch {
+                // fallback below
+              }
+            }
+            return {
+              simulated: false,
+              contractAddress: ethers.getAddress(landDeedChainCfg.landDeedContractAddress),
+              tokenId: resolvedTokenId || '0',
+              txHash: receipt.hash || tx.hash
+            };
+          }
+        : null;
+
     if (pathname === '/api/contract/land-deeds.json' && request.method === 'GET') {
       return jsonResponse(
         {
@@ -3587,7 +3656,8 @@ export default {
         const summary = await getLandDeedSummary(d1Adapter, {
           parcelId: decodeURIComponent(landDeedMetaMatch[1]),
           chainCfg: landDeedChainCfg,
-          publicUrl: cfg.publicUrl
+          publicUrl: cfg.publicUrl,
+          mintLandDeedFn: workerMintLandDeedFn
         });
         if (!summary.deed) {
           return jsonResponse(
@@ -3621,7 +3691,8 @@ export default {
           parcelId: decodeURIComponent(landDeedInfoMatch[1]),
           callerUser: caller,
           chainCfg: landDeedChainCfg,
-          publicUrl: cfg.publicUrl
+          publicUrl: cfg.publicUrl,
+          mintLandDeedFn: workerMintLandDeedFn
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
@@ -3645,7 +3716,8 @@ export default {
           externalTxHash: body?.externalTxHash || '',
           walletSignature: body?.walletSignature || '',
           chainCfg: landDeedChainCfg,
-          publicUrl: cfg.publicUrl
+          publicUrl: cfg.publicUrl,
+          mintLandDeedFn: workerMintLandDeedFn
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
@@ -3696,7 +3768,8 @@ export default {
           ),
           platformAddress: cfg.royaltyReceiver,
           chainCfg: landDeedChainCfg,
-          publicUrl: cfg.publicUrl
+          publicUrl: cfg.publicUrl,
+          mintLandDeedFn: workerMintLandDeedFn
         });
         return jsonResponse(out, 201, request);
       } catch (err) {
@@ -6099,7 +6172,10 @@ export default {
           isCustomModel: Boolean(resolvedCustomModel),
           questId: body?.questId || '',
           plinthSlotId: body?.plinthSlotId || '',
-          platformAddress: cfg.royaltyReceiver
+          platformAddress: cfg.royaltyReceiver,
+          chainCfg: landDeedChainCfg,
+          publicUrl: cfg.publicUrl,
+          mintLandDeedFn: workerMintLandDeedFn
         });
 
         if (body?.draftId) {
@@ -6115,7 +6191,8 @@ export default {
               ownerAddress: attachingToExistingLand ? '' : recipientAddress,
               trigger: attachingToExistingLand ? 'awakened' : 'mobile_ar_mint',
               chainCfg: landDeedChainCfg,
-              publicUrl: cfg.publicUrl
+              publicUrl: cfg.publicUrl,
+              mintLandDeedFn: workerMintLandDeedFn
             });
             landDeed = deedRes?.deed || null;
           } catch {
@@ -6301,6 +6378,36 @@ export default {
         pruneExpiredStagedBlobs(env, { maxDeletes: 100 })
       ]);
       return jsonResponse({ ok: true, r2MediaEnabled: Boolean(env.MEDIA_BUCKET), offload, pruned }, 200, request);
+    }
+
+    // Admin: mint & attach a brand-new Land Deed NFT, cleanly forgetting the previous deed
+    const adminLandDeedReissueMatch = pathname.match(/^\/api\/admin\/lands\/([^/]+)\/deed\/reissue$/);
+    if (adminLandDeedReissueMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        const out = await reissueLandDeed(d1Adapter, {
+          parcelId: decodeURIComponent(adminLandDeedReissueMatch[1]),
+          ownerSub: body?.ownerSub || '',
+          ownerAddress: body?.ownerAddress || '',
+          trigger: body?.trigger || 'admin_reissue',
+          chainCfg: landDeedChainCfg,
+          publicUrl: cfg.publicUrl,
+          mintLandDeedFn: workerMintLandDeedFn,
+          forgetPrevious: body?.forgetPrevious !== false,
+          force: Boolean(body?.force),
+          requireLiveChain: Boolean(body?.requireLiveChain)
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not reissue Land Deed NFT' },
+          err?.statusCode || 400,
+          request
+        );
+      }
     }
 
     // Admin list

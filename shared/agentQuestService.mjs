@@ -1147,7 +1147,10 @@ export async function awakenParcelByHumanVisit(
     isCustomModel = false,
     questId = '',
     plinthSlotId = '',
-    platformAddress = ''
+    platformAddress = '',
+    chainCfg = {},
+    publicUrl = 'https://spray.land',
+    mintLandDeedFn = null
   }
 ) {
   const cleanParcel = normalizeParcelId(parcelId);
@@ -1444,7 +1447,10 @@ export async function awakenParcelByHumanVisit(
   try {
     const deedRes = await ensureLandDeedMinted(db, {
       parcelId: cleanParcel,
-      trigger: awakenedNow ? 'awakened' : 'human_art_permanent'
+      trigger: awakenedNow ? 'awakened' : 'human_art_permanent',
+      chainCfg,
+      publicUrl,
+      mintLandDeedFn
     });
     landDeed = deedRes?.deed || null;
   } catch {

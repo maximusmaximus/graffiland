@@ -24,6 +24,7 @@
     "start": "node server/index.mjs --prod",
     "contract:compile": "node contracts/compile.mjs",
     "contract:deploy": "node contracts/deploy.mjs",
+    "contract:deploy:land-deed": "node contracts/deploy-land-deed.mjs",
     "deploy:worker": "node scripts/build-pages.mjs && npx wrangler deploy --config worker/wrangler.toml",
     "deploy:worker:db": "npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/schema.sql --yes",
     "media:backfill:r2": "node scripts/backfill-r2-media.mjs",
