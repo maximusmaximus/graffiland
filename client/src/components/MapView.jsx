@@ -19,7 +19,8 @@ import {
   extractParcelPerimeterPoints,
   formatSimpleLandLabel,
   isLandPubliclyAddable,
-  resolveLandColorTheme
+  resolveLandColorTheme,
+  resolveNeighborLand2dStyle
 } from '../utils/landMapHelpers.js';
 import {
   computeExpandedMobileMapFit,
@@ -511,16 +512,63 @@ export default function MapView({
       focusedArrowsContextRef.current = { focusedEntry: null, otherEntries: [] };
     }
 
+    const isLight2dMap = mapTheme === 'light';
+    // When focused on a specific land in compact 2D view, draw neighboring lands in a much lighter
+    // outline underneath so users can see nearby footprints while keeping labels focused.
+    if (isFocusedSingleLand) {
+      for (const other of parcelList) {
+        if (!other?.parcelId || other.parcelId === selectedParcelId) continue;
+        const neighborStyle = resolveNeighborLand2dStyle(other, { isLightMap: isLight2dMap });
+        const resolvedVol =
+          Array.isArray(other?.volume?.corners) && other.volume.corners.length >= 4
+            ? other.volume
+            : resolveParcelVolume(other);
+        const otherCorners = Array.isArray(resolvedVol?.corners)
+          ? resolvedVol.corners
+          : Array.isArray(resolvedVol?.ring) && resolvedVol.ring.length >= 4
+          ? resolvedVol.ring.slice(0, 4)
+          : [];
+        const neighborShape =
+          otherCorners.length >= 4
+            ? L.polygon(
+                otherCorners.slice(0, 4).map(([lng, lat]) => [Number(lat), Number(lng)]),
+                { ...neighborStyle, className: 'plot-2d-neighbor-land-outline' }
+              )
+            : other?.bounds?.sw && other?.bounds?.ne
+            ? L.rectangle([other.bounds.sw, other.bounds.ne], {
+                ...neighborStyle,
+                className: 'plot-2d-neighbor-land-outline'
+              })
+            : null;
+        if (!neighborShape) continue;
+        neighborShape
+          .bindTooltip(resolveLandDisplayName(other, { defaultName: 'Land' }))
+          .on('click', () => {
+            if (onSelectParcelRef.current) onSelectParcelRef.current(other);
+          })
+          .addTo(layer);
+      }
+    }
+
     const renderedParcels = isFocusedSingleLand
       ? parcelList.filter((p) => p.parcelId === selectedParcelId)
       : parcelList;
+    // Draw non-selected neighboring lands before the selected land so the active land border stays crisp on top,
+    // while preserving each land's original display index (#1, #2, ...).
+    const indexedParcels = renderedParcels.map((p, origIdx) => ({ p, origIdx }));
+    const orderedParcels = effectiveSelectedParcelId
+      ? [
+          ...indexedParcels.filter(({ p }) => p.parcelId !== effectiveSelectedParcelId),
+          ...indexedParcels.filter(({ p }) => p.parcelId === effectiveSelectedParcelId)
+        ]
+      : indexedParcels;
     labelMarkersRef.current = [];
 
-    for (let idx = 0; idx < renderedParcels.length; idx++) {
-      const p = renderedParcels[idx];
+    for (const { p, origIdx: idx } of orderedParcels) {
       const parcelSculptures = sculptures.filter((s) => s.parcelId === p.parcelId);
       const isSelectedParcel =
         Boolean(effectiveSelectedParcelId) && p.parcelId === effectiveSelectedParcelId;
+      const isSoftNeighbor = Boolean(effectiveSelectedParcelId) && !isSelectedParcel;
       const isDormant = p.stewardStatus === 'dormant';
       const landTheme = resolveLandColorTheme(p);
       const isFrozen = landTheme.isFrozen;
@@ -536,13 +584,21 @@ export default function MapView({
         ? '#c026d3'
         : landTheme.outerColor;
 
-      const styleOpts = {
-        color: strokeColor,
-        weight: isSelectedParcel ? 3 : needsHumanArt ? 2.5 : 2,
-        dashArray: needsHumanArt ? '6 4' : undefined,
-        fillColor: strokeColor,
-        fillOpacity: isSelectedParcel ? 0.34 : needsHumanArt ? 0.24 : 0.22
-      };
+      const styleOpts = isSoftNeighbor
+        ? {
+            ...resolveNeighborLand2dStyle(p, {
+              isLightMap: isLight2dMap,
+              isExpanded: Boolean(isFullExpanded)
+            }),
+            className: 'plot-2d-neighbor-land-outline'
+          }
+        : {
+            color: strokeColor,
+            weight: isSelectedParcel ? 3 : needsHumanArt ? 2.5 : 2,
+            dashArray: needsHumanArt ? '6 4' : undefined,
+            fillColor: strokeColor,
+            fillOpacity: isSelectedParcel ? 0.34 : needsHumanArt ? 0.24 : 0.22
+          };
 
       const corners = Array.isArray(p?.volume?.corners) ? p.volume.corners : [];
       const shape =
@@ -790,6 +846,7 @@ export default function MapView({
     isFullExpanded,
     selectedSculptureId,
     selectedParcelId,
+    mapTheme,
     config,
     onSelectSculpture,
     recomputeFocusedNeighborArrows,
