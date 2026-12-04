@@ -889,7 +889,7 @@ export default function PublishSculptureModal({
                           <strong>guaranteed founding Land DAO seat</strong>.
                         </>
                       ) : mintReceipt.awakening.qualifiesForContributorPool ? (
-                        '✅ Your Mobile AR art minted gas-free as your ERC-721 Sculpture NFT and qualified for the permanent 2% Human Contributor Pool share on this Land.'
+                        '✅ Qualified for permanent 2% Human Contributor Pool share on this Land (and your Mobile AR art minted gas-free as your ERC-721 Sculpture NFT).'
                       ) : (
                         `Your Mobile AR art minted gas-free as your ERC-721 Sculpture NFT. Sculpt at least ${mintReceipt.awakening.minVoxelsRequired || 3} voxels next time to unlock the 2% Human Contributor Pool share.`
                       )}

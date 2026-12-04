@@ -203,8 +203,33 @@ export async function getParcelQualifiedHumanContributors(db, parcelId) {
 }
 
 /**
- * Resolves whether a parcel has a permanent distinct First-Spark human awakener
- * (e.g., an AI-agent land awakened by a human in Mobile AR).
+ * Returns true if the parcel originated as an AI-agent-claimed land (either currently stewarded
+ * by an agent OR originally deeded to an autonomous agent wallet in `agent_accounts`), so
+ * First-Spark awakener rights persist across subsequent Land Deed transfers while human-created
+ * lands keep standard human Landholder rules.
+ */
+export async function isAgentOriginatedLand(db, stewardRow, deedRow = null) {
+  if (
+    stewardRow?.steward_type === 'agent' ||
+    String(stewardRow?.steward_sub || '').startsWith('agent:')
+  ) {
+    return true;
+  }
+  const origAddr = String(deedRow?.original_steward_address || '').trim();
+  if (origAddr) {
+    const agentRow = await db
+      .get('SELECT agent_id FROM agent_accounts WHERE LOWER(wallet_address) = LOWER(?) LIMIT 1', [
+        origAddr
+      ])
+      .catch(() => null);
+    if (agentRow?.agent_id) return true;
+  }
+  return false;
+}
+
+/**
+ * Resolves whether an AI-agent-originated parcel has a permanent distinct First-Spark human
+ * awakener (e.g., an AI-agent land awakened by a human in Mobile AR).
  * Remains true across subsequent Land Deed transfers unless the First-Spark human
  * themselves acquires the Land Deed (in which case they receive the full 3% steward cut).
  */
@@ -215,8 +240,11 @@ export async function resolveParcelFirstSparkContext(db, parcelId) {
     db.get('SELECT * FROM land_deed_nfts WHERE parcel_id = ?', [cleanParcel]).catch(() => null)
   ]);
 
+  const agentOriginated = await isAgentOriginatedLand(db, st, deedRow);
   const firstHumanSub = String(st?.first_human_sub || '').trim();
-  const isHumanAwakener = Boolean(firstHumanSub && !firstHumanSub.startsWith('agent:'));
+  const isHumanAwakener = Boolean(
+    agentOriginated && firstHumanSub && !firstHumanSub.startsWith('agent:')
+  );
   let firstHumanUser = null;
   if (isHumanAwakener) {
     firstHumanUser = await db

@@ -48,6 +48,7 @@ import {
   serializeLandDeedRow,
   serializeLandListingRow
 } from '../landDeedService.mjs';
+import { isAgentOriginatedLand } from '../marketplaceService.mjs';
 import { consumeDraftOnPublish } from '../draftService.mjs';
 import { sanitizeVoxels, validatePublishPayload } from '../../server/services/moderation.mjs';
 import { decodeGeohashBounds, encodeGeohash } from '../../server/services/pol.mjs';
@@ -256,6 +257,13 @@ export async function listLandsWithCurations(db) {
     ])
   );
 
+  const agentWalletRows = await db
+    .all('SELECT LOWER(wallet_address) AS wallet_lower FROM agent_accounts')
+    .catch(() => []);
+  const agentWalletSet = new Set(
+    (agentWalletRows || []).map((r) => String(r.wallet_lower || '').trim()).filter(Boolean)
+  );
+
   const allParcelIds = new Set([...scMap.keys(), ...lpMap.keys()]);
   const parcels = [];
 
@@ -367,6 +375,26 @@ export async function listLandsWithCurations(db) {
       { fallback: 'Land Holder', includeAt: true }
     );
 
+    const origStewardLower = String(
+      deedRow?.original_steward_address || st?.steward_address || ''
+    ).toLowerCase();
+    const firstHumanAddrLower = String(st?.first_human_address || '').toLowerCase();
+    const isAgentOriginated = Boolean(
+      st?.steward_type === 'agent' ||
+        String(st?.steward_sub || '').startsWith('agent:') ||
+        (origStewardLower && agentWalletSet.has(origStewardLower))
+    );
+    const hasDistinctFirstSpark = Boolean(
+      isAgentOriginated &&
+        st?.first_human_sub &&
+        !String(st.first_human_sub).startsWith('agent:') &&
+        firstHumanAddrLower &&
+        origStewardLower &&
+        origStewardLower !== firstHumanAddrLower &&
+        String(deedRow?.owner_address || st?.steward_address || '').toLowerCase() !==
+          firstHumanAddrLower
+    );
+
     parcels.push({
       parcelId,
       geohash,
@@ -395,38 +423,11 @@ export async function listLandsWithCurations(db) {
       awakenedAt: st?.awakened_at || '',
       firstHumanSub: st?.first_human_sub || '',
       firstHumanAddress: st?.first_human_address || '',
-      hasDistinctFirstSpark: Boolean(
-        st?.first_human_sub &&
-          !String(st.first_human_sub).startsWith('agent:') &&
-          st?.first_human_address &&
-          (deedRow?.original_steward_address || st?.steward_address) &&
-          String(deedRow?.original_steward_address || st?.steward_address).toLowerCase() !==
-            String(st.first_human_address).toLowerCase() &&
-          String(deedRow?.owner_address || st?.steward_address || '').toLowerCase() !==
-            String(st.first_human_address).toLowerCase()
-      ),
-      firstSparkRoyaltyBps:
-        st?.first_human_sub &&
-        !String(st.first_human_sub).startsWith('agent:') &&
-        st?.first_human_address &&
-        (deedRow?.original_steward_address || st?.steward_address) &&
-        String(deedRow?.original_steward_address || st?.steward_address).toLowerCase() !==
-          String(st.first_human_address).toLowerCase() &&
-        String(deedRow?.owner_address || st?.steward_address || '').toLowerCase() !==
-          String(st.first_human_address).toLowerCase()
-          ? TRANSACTION_FEES.firstSparkAwakenerBps
-          : 0,
-      stewardRoyaltyBps:
-        st?.first_human_sub &&
-        !String(st.first_human_sub).startsWith('agent:') &&
-        st?.first_human_address &&
-        (deedRow?.original_steward_address || st?.steward_address) &&
-        String(deedRow?.original_steward_address || st?.steward_address).toLowerCase() !==
-          String(st.first_human_address).toLowerCase() &&
-        String(deedRow?.owner_address || st?.steward_address || '').toLowerCase() !==
-          String(st.first_human_address).toLowerCase()
-          ? TRANSACTION_FEES.awakenedAgentStewardBps
-          : TRANSACTION_FEES.agentStewardBps,
+      hasDistinctFirstSpark,
+      firstSparkRoyaltyBps: hasDistinctFirstSpark ? TRANSACTION_FEES.firstSparkAwakenerBps : 0,
+      stewardRoyaltyBps: hasDistinctFirstSpark
+        ? TRANSACTION_FEES.awakenedAgentStewardBps
+        : TRANSACTION_FEES.agentStewardBps,
       humanContributorCount: Number(st?.human_contributor_count || 0),
       openQuestCount: questMap.get(parcelId) || 0,
       totalVolumeEth: Number(st?.total_tx_volume_eth || 0),
@@ -3026,9 +3027,10 @@ async function assertNotProtectedFirstSparkArt(
   if (isAdmin || viaDaoQuorum || !sculptureRow?.parcel_id) return;
   const [st, deed] = await Promise.all([
     db
-      .get('SELECT first_human_sub, first_human_address, steward_sub, steward_address FROM land_steward_state WHERE parcel_id = ?', [
-        sculptureRow.parcel_id
-      ])
+      .get(
+        'SELECT first_human_sub, first_human_address, steward_sub, steward_address, steward_type FROM land_steward_state WHERE parcel_id = ?',
+        [sculptureRow.parcel_id]
+      )
       .catch(() => null),
     db
       .get('SELECT original_steward_address, owner_address FROM land_deed_nfts WHERE parcel_id = ?', [
@@ -3036,6 +3038,8 @@ async function assertNotProtectedFirstSparkArt(
       ])
       .catch(() => null)
   ]);
+  const agentOriginated = await isAgentOriginatedLand(db, st, deed);
+  if (!agentOriginated) return;
   const firstHumanSub = String(st?.first_human_sub || '').trim();
   const firstHumanAddr = String(st?.first_human_address || '').trim().toLowerCase();
   const origStewardAddr = String(deed?.original_steward_address || st?.steward_address || '')

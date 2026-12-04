@@ -12,6 +12,7 @@
  */
 import { ethers } from 'ethers';
 import { McpServiceError, normalizeParcelId } from './mcp/helpers.mjs';
+import { isAgentOriginatedLand } from './marketplaceService.mjs';
 import { resolveLandDisplayName } from './landVolume.mjs';
 import { createNotification } from './notificationService.mjs';
 import {
@@ -98,14 +99,21 @@ export async function resolveFirstNChatMembers(db, { parcelId, landholderUser, m
     seen.add(holderSub);
   }
 
-  // Guaranteed Founding DAO Seat for the First-Spark human who awakened this land
-  const stewardRow = await db
-    .get('SELECT first_human_sub, steward_sub FROM land_steward_state WHERE parcel_id = ?', [
-      cleanParcelId
-    ])
-    .catch(() => null);
+  // Guaranteed Founding DAO Seat for the First-Spark human who awakened an agent-claimed land
+  const [stewardRow, deedRow] = await Promise.all([
+    db
+      .get('SELECT first_human_sub, steward_sub, steward_type FROM land_steward_state WHERE parcel_id = ?', [
+        cleanParcelId
+      ])
+      .catch(() => null),
+    db
+      .get('SELECT original_steward_address FROM land_deed_nfts WHERE parcel_id = ?', [cleanParcelId])
+      .catch(() => null)
+  ]);
+  const agentOriginated = await isAgentOriginatedLand(db, stewardRow, deedRow);
   const firstSparkSub = String(stewardRow?.first_human_sub || '').trim();
   if (
+    agentOriginated &&
     firstSparkSub &&
     !firstSparkSub.startsWith('agent:') &&
     !seen.has(firstSparkSub) &&
@@ -787,6 +795,9 @@ export async function listGovernedLandsForUser(db, { user }) {
   const coCuratorRows = await db
     .all(
       `SELECT lss.parcel_id,
+              lss.steward_sub,
+              lss.steward_type,
+              ldn.original_steward_address,
               COALESCE(pc.custom_name, '') AS custom_name,
               COALESCE(lv.center_lat, lp.center_lat) AS center_lat,
               COALESCE(lv.center_lng, lp.center_lng) AS center_lng,
@@ -806,6 +817,12 @@ export async function listGovernedLandsForUser(db, { user }) {
 
   for (const r of coCuratorRows || []) {
     if (daoParcelIds.has(r.parcel_id) || ownedParcelIds.has(r.parcel_id)) continue;
+    const isAgentOrig = await isAgentOriginatedLand(
+      db,
+      { steward_sub: r.steward_sub, steward_type: r.steward_type },
+      { original_steward_address: r.original_steward_address }
+    );
+    if (!isAgentOrig) continue;
     const activeDao = await getActiveLandDaoRecord(db, r.parcel_id);
     if (activeDao) continue;
     lands.push({

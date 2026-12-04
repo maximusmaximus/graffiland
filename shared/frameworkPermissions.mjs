@@ -12,6 +12,7 @@ import {
   resolvePreferredOwnerWallet,
   resolveUserWalletAddresses
 } from './mcp/helpers.mjs';
+import { isAgentOriginatedLand } from './marketplaceService.mjs';
 
 export const USER_ROLES = Object.freeze({
   LANDHOLDER: 'landholder',
@@ -131,10 +132,12 @@ export async function requireExistingParcel(db, parcelId) {
   const originalStewardAddress = String(
     deedRow?.original_steward_address || stewardRow?.steward_address || ownerAddress || ''
   ).trim();
+  const agentOriginated = await isAgentOriginatedLand(db, stewardRow, deedRow);
   const firstHumanSub = String(stewardRow?.first_human_sub || '').trim();
   const firstHumanAddress = String(stewardRow?.first_human_address || '').trim();
   const hasDistinctFirstSpark = Boolean(
-    firstHumanSub &&
+    agentOriginated &&
+      firstHumanSub &&
       !firstHumanSub.startsWith('agent:') &&
       firstHumanAddress &&
       originalStewardAddress &&
