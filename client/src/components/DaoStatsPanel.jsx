@@ -23,6 +23,7 @@ function shortAddr(addr) {
  */
 export default function DaoStatsPanel({
   parcelId = '',
+  landName = '',
   daoDetail = null,
   user = null,
   onChanged = null
@@ -38,10 +39,12 @@ export default function DaoStatsPanel({
   if (!parcelId || !daoDetail) {
     return (
       <div className="gov-empty-card">
-        Select a governed Land to inspect DAO participation stats and Treasury ledger tables.
+        Select a governed land to inspect DAO participation stats and Treasury records.
       </div>
     );
   }
+
+  const displayLandName = String(landName || '').trim() || parcelId;
 
   const isDao = Boolean(daoDetail.active && daoDetail.dao);
   const dao = daoDetail.dao;
@@ -153,82 +156,115 @@ export default function DaoStatsPanel({
         </div>
       )}
 
-      {/* KPI Summary Strip */}
+      {/* KPI Summary Strip with (i) InfoTips on every metric */}
       <div className="dao-kpi-grid" data-testid="dao-kpi-grid">
         <div className="dao-kpi-card">
-          <span className="dao-kpi-label">Governance Model</span>
+          <div className="gov-field-head">
+            <span className="dao-kpi-label">Governance Model</span>
+            <InfoTip title="Governance Model">
+              Shows whether this land is controlled directly by a single Landholder or co-governed
+              by a multi-seat Land DAO where members vote on proposals.
+            </InfoTip>
+          </div>
           <strong className="dao-kpi-value">
-            {isDao ? `${dao.preset} DAO` : 'Landholder (Pre-DAO)'}
+            {isDao ? `${dao.preset} DAO` : 'Landholder (Owner)'}
           </strong>
           <span className="dao-kpi-sub">
-            {isDao ? `Full Delegation · ${memberStats.length}/${dao.memberCap} seats` : 'Single-holder mode'}
+            {isDao
+              ? `${memberStats.length} of ${dao.memberCap} active seats`
+              : 'Direct owner approval'}
           </span>
         </div>
         <div className="dao-kpi-card">
-          <span className="dao-kpi-label">DAO Treasury Balance</span>
+          <div className="gov-field-head">
+            <span className="dao-kpi-label">DAO Treasury</span>
+            <InfoTip title="DAO Treasury Balance">
+              Shared balance tracked for this land’s upgrades, community rewards, and approved
+              spending proposals.
+            </InfoTip>
+          </div>
           <strong className="dao-kpi-value mono">{primaryBalance}</strong>
           <span className="dao-kpi-sub">
-            {hasVaultContract ? `Vault ${shortAddr(vaultAddress)}` : 'Off-Chain D1 Ledger Active'}
+            {hasVaultContract ? `On-chain vault ${shortAddr(vaultAddress)}` : 'Treasury ledger active'}
           </span>
         </div>
         <div className="dao-kpi-card">
-          <span className="dao-kpi-label">Proposals &amp; Votes</span>
+          <div className="gov-field-head">
+            <span className="dao-kpi-label">Proposals &amp; Votes</span>
+            <InfoTip title="Proposals & Voting History">
+              Total proposals submitted for this land, how many are still open for review, and how
+              many votes have been cast so far.
+            </InfoTip>
+          </div>
           <strong className="dao-kpi-value">
             {overview.totalProposals || 0} ({overview.pendingProposals || 0} open)
           </strong>
           <span className="dao-kpi-sub">
-            ✓ {overview.acceptedProposals || 0} accepted · ✕ {overview.rejectedProposals || 0} rejected ·{' '}
-            {overview.totalVotesCast || 0} votes
+            ✓ {overview.acceptedProposals || 0} accepted · ✕ {overview.rejectedProposals || 0}{' '}
+            rejected · {overview.totalVotesCast || 0} votes
           </span>
         </div>
         <div className="dao-kpi-card">
-          <span className="dao-kpi-label">Active Land Primitives</span>
+          <div className="gov-field-head">
+            <span className="dao-kpi-label">Active Features</span>
+            <InfoTip title="Active Land Features">
+              Counts interactive elements live on this land right now: Triggers, Surface Links,
+              Consensus Keys, and playable Activities.
+            </InfoTip>
+          </div>
           <strong className="dao-kpi-value">
             ⚡ {overview.activeTriggersCount || 0} · 🔗 {overview.activeLinksCount || 0}
           </strong>
           <span className="dao-kpi-sub">
-            🔑 {overview.physicalKeysCount || 0} keys · 🎮 {overview.activeActivitiesCount || 0} activities
+            🔑 {overview.physicalKeysCount || 0} keys · 🎮 {overview.activeActivitiesCount || 0}{' '}
+            activities
           </span>
         </div>
       </div>
 
-      {/* Robinhood Chain Vault Status Banner (User Decision A2) */}
+      {/* DAO Treasury Vault Banner */}
       <div className="dao-vault-banner" data-testid="dao-vault-status-banner">
         <div>
           <div className="gov-field-head">
-            <strong>Robinhood Chain DAO Treasury Vault</strong>
-            <InfoTip title="DAO Treasury Vault & EIP-712 Quorum Spends">
-              Spending proposals collect ascending-sorted EIP-712 signatures from DAO members. Once
-              the <code>GraffilandLandTreasury</code> contract address is configured on the Worker,
-              any member can submit the quorum bundle on-chain with one click. Until then, all
-              deposits and approved spends track cleanly in the auditable D1 treasury ledger.
+            <strong>Shared DAO Treasury Vault</strong>
+            <InfoTip title="How the Shared Treasury Works">
+              DAO spending proposals collect signed member approvals until quorum is met. Deposits
+              and approved spends are tracked in the auditable ledger below, and when the on-chain
+              vault is live for this land any member can submit an approved payout with one click.
             </InfoTip>
           </div>
           <div className="prim-item-meta">
             {hasVaultContract ? (
               <>
                 <span className="dao-vault-pill is-live">● On-Chain Vault Active</span>{' '}
-                <span className="mono">{vaultAddress}</span> (Chain #{dao?.treasuryChainId || 46630})
+                <span className="mono">{shortAddr(vaultAddress)}</span>
               </>
             ) : (
               <>
                 <span className="dao-vault-pill is-awaiting" data-testid="dao-vault-awaiting-badge">
-                  ⏳ Awaiting Vault Deploy (Off-Chain Ledger Active)
+                  ⏳ Treasury Ledger Active
                 </span>{' '}
-                Set <code>ROBINHOOD_TREASURY_CONTRACT_ADDRESS</code> to enable 1-click on-chain spends.
+                Deposits and approved spends track here; on-chain payouts unlock automatically when
+                vault deployment is enabled.
               </>
             )}
           </div>
         </div>
         {user && (
-          <button
-            type="button"
-            className="btn btn-xs btn-primary"
-            data-testid="dao-toggle-deposit-btn"
-            onClick={() => setShowDepositForm((v) => !v)}
-          >
-            {showDepositForm ? 'Cancel' : '+ Record Deposit'}
-          </button>
+          <div className="gov-inline-group">
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              data-testid="dao-toggle-deposit-btn"
+              onClick={() => setShowDepositForm((v) => !v)}
+            >
+              {showDepositForm ? 'Cancel' : '+ Record Deposit'}
+            </button>
+            <InfoTip title="Record a Treasury Deposit">
+              Log a new contribution to this land’s shared Treasury ledger with an optional
+              transaction hash for transparency.
+            </InfoTip>
+          </div>
         )}
       </div>
 
@@ -251,7 +287,7 @@ export default function DaoStatsPanel({
           </div>
           <input
             className="input mono"
-            placeholder="Optional Robinhood Chain deposit tx hash (0x…)"
+            placeholder="Optional transaction hash (0x…)"
             value={depositTxHash}
             onChange={(e) => setDepositTxHash(e.target.value)}
           />
@@ -264,19 +300,30 @@ export default function DaoStatsPanel({
       {/* Member Participation Table */}
       <div className="dao-table-section">
         <div className="prim-form-head">
-          <strong>DAO Member Participation ({memberStats.length})</strong>
+          <div className="gov-field-head">
+            <strong>DAO Member Participation ({memberStats.length})</strong>
+            <InfoTip title="DAO Member Participation">
+              Shows each seated member in this Land DAO, how many proposals they voted on, their
+              Accept/Reject totals, how many votes were verified on-land by GPS, and overall
+              participation rate.
+            </InfoTip>
+          </div>
           {isDao && (
             <span className="prim-chip">
-              Presence Rules: Chat {dao.requirePresenceChat ? '📍' : '🌐'} · Proposals{' '}
+              Presence: Chat {dao.requirePresenceChat ? '📍' : '🌐'} · Proposals{' '}
               {dao.requirePresenceProposals ? '📍' : '🌐'} · Major{' '}
-              {dao.requirePresenceMajorDecisions ? (dao.requirePolMajorDecisions ? '📍+📷' : '📍') : '🌐'}
+              {dao.requirePresenceMajorDecisions
+                ? dao.requirePolMajorDecisions
+                  ? '📍+📷'
+                  : '📍'
+                : '🌐'}
             </span>
           )}
         </div>
         {memberStats.length === 0 ? (
           <div className="prim-muted">
-            Activate a Land DAO (`3-of-5`, `5-of-9`, or `6-of-11`) in Land Settings to populate the
-            multi-member voting roster table.
+            Activate a Land DAO (3-of-5, 5-of-9, or 6-of-11) in Land Settings to track member
+            voting participation here.
           </div>
         ) : (
           <div className="dao-table-scroll">
@@ -300,7 +347,7 @@ export default function DaoStatsPanel({
                       <strong>{m.displayName || m.userSub}</strong>
                       {m.isOriginalLandholder && (
                         <span className="prim-chip" style={{ marginLeft: 6 }}>
-                          Original Holder (Delegated)
+                          Original Holder
                         </span>
                       )}
                     </td>
@@ -322,11 +369,18 @@ export default function DaoStatsPanel({
       {/* Treasury Ledger Table */}
       <div className="dao-table-section">
         <div className="prim-form-head">
-          <strong>Treasury Ledger ({ledger.length} entries)</strong>
+          <div className="gov-field-head">
+            <strong>Treasury Ledger ({ledger.length} entries)</strong>
+            <InfoTip title="Treasury Ledger">
+              Chronological record of deposits into this land’s Treasury and approved spending
+              proposals. Use <strong>Bundle</strong> to copy an approved spend package or execute it
+              on-chain when available.
+            </InfoTip>
+          </div>
         </div>
         {ledger.length === 0 ? (
           <div className="prim-muted">
-            No treasury deposits or spend proposals recorded yet for {parcelId}.
+            No treasury deposits or spend proposals recorded yet for {displayLandName}.
           </div>
         ) : (
           <div className="dao-table-scroll">

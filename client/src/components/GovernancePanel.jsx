@@ -6,20 +6,61 @@ import { triggerHaptic } from '../utils/haptics.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
-import InfoTip from './InfoTip.jsx';
-import LandIsometricPreview from './LandIsometricPreview.jsx';
 import DaoStatsPanel from './DaoStatsPanel.jsx';
+import InfoTip from './InfoTip.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
+const INITIAL_LANDS_VISIBLE = 24;
+
 const QUEUE_FILTER_OPTIONS = [
-  { key: 'all', label: 'All Queues', emoji: '📋' },
-  { key: 'trigger', label: 'Triggers', emoji: '⚡' },
-  { key: 'link', label: 'Links', emoji: '🔗' },
-  { key: 'edit', label: 'Edits', emoji: '✏️' },
-  { key: 'dao_config', label: 'DAO Config', emoji: '🏛️' },
-  { key: 'dao_treasury', label: 'Treasury', emoji: '💰' },
-  { key: 'transport', label: 'Transport', emoji: '🌀' },
-  { key: 'activity', label: 'Activity', emoji: '🎮' }
+  {
+    key: 'all',
+    label: 'All Queues',
+    emoji: '📋',
+    hint: 'Shows every proposal type together in one unified review list.'
+  },
+  {
+    key: 'trigger',
+    label: 'Triggers',
+    emoji: '⚡',
+    hint: 'Interactive events on a land (such as tap, drag, walk-in, or chat commands).'
+  },
+  {
+    key: 'link',
+    label: 'Links',
+    emoji: '🔗',
+    hint: 'Web or media links attached to a land surface or artwork.'
+  },
+  {
+    key: 'edit',
+    label: 'Edits',
+    emoji: '✏️',
+    hint: 'Changes to land editing rules, settings, or community updates.'
+  },
+  {
+    key: 'dao_config',
+    label: 'DAO Config',
+    emoji: '🏛️',
+    hint: 'Updates to Land DAO rules such as on-land GPS presence and camera verification.'
+  },
+  {
+    key: 'dao_treasury',
+    label: 'Treasury',
+    emoji: '💰',
+    hint: 'Requests to spend shared Land DAO treasury funds.'
+  },
+  {
+    key: 'transport',
+    label: 'Transport',
+    emoji: '🌀',
+    hint: 'Requests to move a 3D object onto or off a governed land.'
+  },
+  {
+    key: 'activity',
+    label: 'Activity',
+    emoji: '🎮',
+    hint: 'Playable games, quests, and interactive activities proposed for a land.'
+  }
 ];
 
 const QUEUE_LABELS = {
@@ -32,6 +73,16 @@ const QUEUE_LABELS = {
   activity: 'Activity'
 };
 
+const QUEUE_DESCRIPTIONS = {
+  trigger: 'Adds or updates an interactive Trigger event on this land.',
+  link: 'Attaches or updates a Surface Link pointing visitors to an HTTPS destination.',
+  edit: 'Updates this land’s editing permissions or settings.',
+  dao_config: 'Changes governance rules, editing mode, or on-land presence requirements for this Land DAO.',
+  dao_treasury: 'Spends shared Land DAO treasury funds once enough members vote Accept.',
+  transport: 'Moves a 3D object between lands and lets you choose whether its Triggers and Links stay attached.',
+  activity: 'Deploys or updates a playable Activity (such as a hunt or interactive game) on this land.'
+};
+
 function formatStatusBadge(status) {
   if (status === 'accepted') return { label: 'Accepted', cls: 'is-accepted' };
   if (status === 'rejected') return { label: 'Rejected', cls: 'is-rejected' };
@@ -39,11 +90,61 @@ function formatStatusBadge(status) {
   return { label: 'Pending', cls: 'is-pending' };
 }
 
+function formatProposerLabel(proposal) {
+  const cleanName = String(proposal?.proposerName || '').trim();
+  if (cleanName) return cleanName;
+  const role = String(proposal?.proposerRole || '').trim();
+  if (role === 'ai_agent') return 'AI Agent';
+  if (role === 'dao_member') return 'DAO Member';
+  if (role === 'landholder') return 'Landholder';
+  return 'Community Member';
+}
+
+/**
+ * Crisp, zero-WebGL isometric wireframe cube emblem for Governed Land cards.
+ * Keeps browsing 50+ lands instant, readable, and free of squished map chrome.
+ */
+function GovLandCubeThumb({ isDao = false, hasPending = false }) {
+  const stroke = isDao ? '#00f5d4' : hasPending ? '#ff6ba3' : '#ffd166';
+  const fillTop = isDao
+    ? 'rgba(0, 245, 212, 0.2)'
+    : hasPending
+    ? 'rgba(255, 62, 127, 0.22)'
+    : 'rgba(255, 209, 102, 0.18)';
+  const fillLeft = isDao
+    ? 'rgba(0, 245, 212, 0.1)'
+    : hasPending
+    ? 'rgba(255, 62, 127, 0.12)'
+    : 'rgba(255, 209, 102, 0.09)';
+  const fillRight = isDao
+    ? 'rgba(56, 189, 248, 0.12)'
+    : hasPending
+    ? 'rgba(255, 138, 178, 0.14)'
+    : 'rgba(255, 184, 77, 0.12)';
+
+  return (
+    <svg
+      width="48"
+      height="48"
+      viewBox="0 0 48 48"
+      fill="none"
+      aria-hidden="true"
+      className="gov-land-cube-svg"
+    >
+      <polygon points="24,6 40,15 24,24 8,15" fill={fillTop} stroke={stroke} strokeWidth="1.6" />
+      <polygon points="8,15 24,24 24,42 8,33" fill={fillLeft} stroke={stroke} strokeWidth="1.5" />
+      <polygon points="40,15 24,24 24,42 40,33" fill={fillRight} stroke={stroke} strokeWidth="1.5" />
+      <line x1="24" y1="24" x2="24" y2="42" stroke={stroke} strokeWidth="1.4" strokeOpacity="0.85" />
+    </svg>
+  );
+}
+
 /**
  * SPRAY.LAND Governance & Proposal Hub (Mobile & Desktop).
- * - Governed Lands list with isometric preview + Create / Manage / Copy quick icons (PRD Sec 3.5).
- * - Manage Proposals tab with separate typed queues and strict Accept / Reject actions (PRD Sec 3.6).
+ * - Governed Lands directory with search, quick filters, clean cards & quick actions.
+ * - Manage Proposals tab with separate typed queues and strict Accept / Reject decisions.
  * - Create Proposal tab for Land DAO settings, treasury spends, Triggers, Links, and edits.
+ * - Stats & Treasury tab for participation metrics and treasury ledger.
  */
 export default function GovernancePanel({
   open = true,
@@ -68,7 +169,11 @@ export default function GovernancePanel({
       ? initialTab
       : 'lands'
   );
+  const [isExpanded, setIsExpanded] = useState(false);
   const [governedLands, setGovernedLands] = useState([]);
+  const [landsSearch, setLandsSearch] = useState('');
+  const [landsFilter, setLandsFilter] = useState('all'); // 'all' | 'pending' | 'dao' | 'owner'
+  const [visibleLandsCount, setVisibleLandsCount] = useState(INITIAL_LANDS_VISIBLE);
   const [selectedParcelId, setSelectedParcelId] = useState(initialParcelId || '');
   const [daoDetail, setDaoDetail] = useState(null);
   const [proposals, setProposals] = useState([]);
@@ -128,6 +233,10 @@ export default function GovernancePanel({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
+
+  useEffect(() => {
+    setVisibleLandsCount(INITIAL_LANDS_VISIBLE);
+  }, [landsSearch, landsFilter]);
 
   const loadGovernanceData = useCallback(async () => {
     if (!user?.id) return;
@@ -219,6 +328,38 @@ export default function GovernancePanel({
     () => governedLands.reduce((acc, l) => acc + Number(l.pendingProposals || 0), 0),
     [governedLands]
   );
+
+  const landsCounts = useMemo(() => {
+    let pending = 0;
+    let dao = 0;
+    let owner = 0;
+    for (const l of governedLands) {
+      if (Number(l.pendingProposals || 0) > 0) pending += 1;
+      if (l.governanceMode === 'dao') dao += 1;
+      else owner += 1;
+    }
+    return { all: governedLands.length, pending, dao, owner };
+  }, [governedLands]);
+
+  const filteredLands = useMemo(() => {
+    const q = landsSearch.trim().toLowerCase();
+    return governedLands.filter((land) => {
+      if (landsFilter === 'pending' && Number(land.pendingProposals || 0) <= 0) return false;
+      if (landsFilter === 'dao' && land.governanceMode !== 'dao') return false;
+      if (landsFilter === 'owner' && land.governanceMode === 'dao') return false;
+      if (!q) return true;
+      const name = resolveLandDisplayName(
+        { customName: land.customName, displayName: land.displayName },
+        { defaultName: land.parcelId }
+      ).toLowerCase();
+      return name.includes(q) || String(land.parcelId || '').toLowerCase().includes(q);
+    });
+  }, [governedLands, landsFilter, landsSearch]);
+
+  const displayedLands = useMemo(() => {
+    if (landsSearch.trim() || landsFilter !== 'all') return filteredLands;
+    return filteredLands.slice(0, visibleLandsCount);
+  }, [filteredLands, landsSearch, landsFilter, visibleLandsCount]);
 
   const filteredProposals = useMemo(() => {
     const list = (proposals || []).filter((p) => {
@@ -319,9 +460,10 @@ export default function GovernancePanel({
     setNotice('');
     try {
       const isDao = Boolean(daoDetail?.active || selectedLand?.governanceMode === 'dao');
-      const effectiveQueue = !isDao && (propQueueType === 'dao_config' || propQueueType === 'dao_treasury')
-        ? 'edit'
-        : propQueueType;
+      const effectiveQueue =
+        !isDao && (propQueueType === 'dao_config' || propQueueType === 'dao_treasury')
+          ? 'edit'
+          : propQueueType;
 
       let action = 'update_land_settings';
       let payload = {};
@@ -369,7 +511,7 @@ export default function GovernancePanel({
         };
       } else {
         action = 'update_land_settings';
-        payload = { publicEditMode: propPublicEditMode, note: propSummary.trim() };
+        payload = { publicEditMode: propPublicEditMode };
       }
 
       const locFields =
@@ -402,7 +544,7 @@ export default function GovernancePanel({
       setPropTitle('');
       setPropSummary('');
       setPropLinkUrl('');
-      setNotice('Proposal queued! All members notified across Chat, App & Paired Agents.');
+      setNotice('Proposal queued! Reviewers will see it in their Notification Bell and Governance.');
       notifySettingsSaved('Proposal submitted');
       setActiveTab('manage');
       setStatusFilter('pending');
@@ -419,19 +561,31 @@ export default function GovernancePanel({
   if (!open) return null;
 
   const isSelectedDao = Boolean(daoDetail?.active || selectedLand?.governanceMode === 'dao');
+  const selectedLandDisplayName = selectedLand
+    ? resolveLandDisplayName(
+        { customName: selectedLand.customName, displayName: selectedLand.displayName },
+        { defaultName: selectedLand.parcelId }
+      )
+    : selectedParcelId;
+  const expandedDesktop = !isMobile && isExpanded;
 
   return (
     <div
-      className={`modal-backdrop gov-backdrop ${isMobile ? 'is-mobile' : ''}`}
+      className={`modal-backdrop gov-backdrop ${isMobile ? 'is-mobile' : ''} ${
+        expandedDesktop ? 'is-expanded' : ''
+      }`}
       data-testid="governance-panel-backdrop"
       {...backdropProps}
     >
       <div
-        className={`modal-sheet gov-sheet ${isMobile ? 'is-mobile' : ''}`}
+        className={`modal-sheet gov-sheet ${isMobile ? 'is-mobile' : ''} ${
+          expandedDesktop ? 'is-expanded' : ''
+        }`}
         role="dialog"
         aria-modal="true"
         aria-label="Land Governance and Proposals"
         data-testid="governance-panel"
+        data-expanded={expandedDesktop ? 'true' : 'false'}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -441,30 +595,66 @@ export default function GovernancePanel({
             <h2>Governance</h2>
             {pendingTotal > 0 && (
               <span className="gov-badge-count" data-testid="gov-total-pending-badge">
-                {pendingTotal}
+                {pendingTotal} pending
               </span>
             )}
-            <InfoTip title="Land Governance & Proposals" mode="popover" align="left">
-              Manage all Lands you hold or co-govern in a Land DAO. Proposals are separated by type
-              (Triggers, Links, Edits, DAO Config, Treasury) and use strictly{' '}
-              <strong>Accept</strong> or <strong>Reject</strong> decisions. Alerts sync across Chat,
-              in-app Notifications, and paired AI agents.
+            <InfoTip title="How Governance Works" mode="popover" align="left">
+              Governance is your control center for every land you own or co-govern in a Land DAO.
+              Browse your lands, review incoming community or AI agent proposals with simple{' '}
+              <strong>Accept</strong> or <strong>Reject</strong> decisions, submit new proposals,
+              and track DAO participation and treasury activity.
             </InfoTip>
           </div>
-          <div className="prim-header-actions">
+          <div className="gov-header-actions">
             {onOpenActivities && (
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                data-testid="gov-open-activities-btn"
-                onClick={() => {
-                  triggerHaptic('tap');
-                  onOpenActivities(selectedLand?.parcelId || selectedParcelId || '');
-                }}
-              >
-                <XeroIcon emoji="🎮" size={14} />
-                <span>Activities</span>
-              </button>
+              <div className="gov-inline-group">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline gov-header-pill-btn"
+                  data-testid="gov-open-activities-btn"
+                  onClick={() => {
+                    triggerHaptic('tap');
+                    onOpenActivities(selectedLand?.parcelId || selectedParcelId || '');
+                  }}
+                >
+                  <XeroIcon emoji="🎮" size={14} />
+                  <span>Activities</span>
+                </button>
+                <InfoTip title="Activities & Games" mode="popover" align="right">
+                  Open the playable Activities Gallery and Builder to launch hunts, interactive
+                  games, or quests directly on your lands.
+                </InfoTip>
+              </div>
+            )}
+            {!isMobile && (
+              <div className="gov-inline-group">
+                <button
+                  type="button"
+                  className={`btn btn-sm gov-expand-btn ${expandedDesktop ? 'is-active' : ''}`}
+                  data-testid="governance-expand-btn"
+                  aria-pressed={expandedDesktop}
+                  aria-label={
+                    expandedDesktop
+                      ? 'Restore compact Governance window'
+                      : 'Expand Governance to full screen'
+                  }
+                  title={
+                    expandedDesktop
+                      ? 'Restore compact window'
+                      : 'Expand Governance to full screen'
+                  }
+                  onClick={() => {
+                    triggerHaptic('tap');
+                    setIsExpanded((prev) => !prev);
+                  }}
+                >
+                  <XeroIcon emoji={expandedDesktop ? '↙️' : '↗️'} size={15} />
+                </button>
+                <InfoTip title="Full-Screen View" mode="popover" align="right">
+                  Toggle full-screen mode on desktop so you can browse more lands, proposals, and
+                  DAO tables side-by-side at once.
+                </InfoTip>
+              </div>
             )}
             <button
               type="button"
@@ -481,77 +671,111 @@ export default function GovernancePanel({
           </div>
         </div>
 
-        {/* Primary 4-Tab Switcher (thumb-friendly >= 44px) */}
+        {/* Primary 4-Tab Navigation with per-tab (i) InfoTips */}
         <div className="gov-tabs has-4-tabs" role="tablist" aria-label="Governance sections">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'lands'}
-            data-testid="gov-tab-lands"
-            className={`gov-tab-btn ${activeTab === 'lands' ? 'is-active' : ''}`}
-            onClick={() => {
-              triggerHaptic('tap');
-              setActiveTab('lands');
-            }}
-          >
-            <XeroIcon emoji="🗺️" size={14} />
-            <span>
-              {isMobile ? `Lands (${governedLands.length})` : `Governed Lands (${governedLands.length})`}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'manage'}
-            data-testid="gov-tab-manage"
-            className={`gov-tab-btn ${activeTab === 'manage' ? 'is-active' : ''}`}
-            onClick={() => {
-              triggerHaptic('tap');
-              setActiveTab('manage');
-            }}
-          >
-            <XeroIcon emoji="🗳️" size={14} />
-            <span>
-              {isMobile
-                ? `Proposals${pendingTotal > 0 ? ` (${pendingTotal})` : ''}`
-                : `Manage Proposals${pendingTotal > 0 ? ` (${pendingTotal})` : ''}`}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'create'}
-            data-testid="gov-tab-create"
-            className={`gov-tab-btn ${activeTab === 'create' ? 'is-active' : ''}`}
-            onClick={() => {
-              triggerHaptic('tap');
-              setActiveTab('create');
-            }}
-          >
-            <XeroIcon emoji="➕" size={14} />
-            <span>{isMobile ? 'Create' : 'Create Proposal'}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'stats'}
-            data-testid="gov-tab-stats"
-            className={`gov-tab-btn ${activeTab === 'stats' ? 'is-active' : ''}`}
-            onClick={() => {
-              triggerHaptic('tap');
-              setActiveTab('stats');
-            }}
-          >
-            <XeroIcon emoji="📊" size={14} />
-            <span>{isMobile ? 'Stats' : 'Stats & Treasury'}</span>
-          </button>
+          <div className={`gov-tab-item ${activeTab === 'lands' ? 'is-active' : ''}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'lands'}
+              data-testid="gov-tab-lands"
+              className={`gov-tab-btn ${activeTab === 'lands' ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('tap');
+                setActiveTab('lands');
+              }}
+            >
+              <XeroIcon emoji="🗺️" size={14} />
+              <span>
+                {isMobile
+                  ? `Lands (${governedLands.length})`
+                  : `Governed Lands (${governedLands.length})`}
+              </span>
+            </button>
+            <InfoTip title="Governed Lands" mode="popover" align="left">
+              Lists every land you hold as an Owner or co-govern as a Land DAO member. Search by
+              name, filter to lands with pending proposals, or jump straight into Manage, Settings,
+              or the Map.
+            </InfoTip>
+          </div>
+
+          <div className={`gov-tab-item ${activeTab === 'manage' ? 'is-active' : ''}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'manage'}
+              data-testid="gov-tab-manage"
+              className={`gov-tab-btn ${activeTab === 'manage' ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('tap');
+                setActiveTab('manage');
+              }}
+            >
+              <XeroIcon emoji="🗳️" size={14} />
+              <span>
+                {isMobile
+                  ? `Proposals${pendingTotal > 0 ? ` (${pendingTotal})` : ''}`
+                  : `Manage Proposals${pendingTotal > 0 ? ` (${pendingTotal})` : ''}`}
+              </span>
+            </button>
+            <InfoTip title="Manage Proposals" mode="popover" align="left">
+              Shows proposals across all your governed lands in one place, grouped by type. Click{' '}
+              <strong>Accept</strong> to approve or cast your DAO vote, or <strong>Reject</strong>{' '}
+              to decline.
+            </InfoTip>
+          </div>
+
+          <div className={`gov-tab-item ${activeTab === 'create' ? 'is-active' : ''}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'create'}
+              data-testid="gov-tab-create"
+              className={`gov-tab-btn ${activeTab === 'create' ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('tap');
+                setActiveTab('create');
+              }}
+            >
+              <XeroIcon emoji="➕" size={14} />
+              <span>{isMobile ? 'Create' : 'Create Proposal'}</span>
+            </button>
+            <InfoTip title="Create Proposal" mode="popover" align="right">
+              Submit a new Trigger, Link, land editing rule update, DAO configuration change, or
+              Treasury spend request for any land you govern.
+            </InfoTip>
+          </div>
+
+          <div className={`gov-tab-item ${activeTab === 'stats' ? 'is-active' : ''}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'stats'}
+              data-testid="gov-tab-stats"
+              className={`gov-tab-btn ${activeTab === 'stats' ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('tap');
+                setActiveTab('stats');
+              }}
+            >
+              <XeroIcon emoji="📊" size={14} />
+              <span>{isMobile ? 'Stats' : 'Stats & Treasury'}</span>
+            </button>
+            <InfoTip title="Stats & Treasury" mode="popover" align="right">
+              View a land’s governance setup, active features, DAO member voting participation, and
+              shared Treasury balance and history.
+            </InfoTip>
+          </div>
         </div>
 
         {/* Scrollable Body */}
         <div className="gov-body">
           {!user ? (
             <div className="gov-empty-card">
-              <p>Sign in with Google to view your governed Lands, activate a Land DAO, or vote on proposals.</p>
+              <p>
+                Sign in with Google to view your governed lands, activate a Land DAO, or vote on
+                proposals.
+              </p>
               {onOpenLogin && (
                 <button
                   type="button"
@@ -578,139 +802,296 @@ export default function GovernancePanel({
                 </div>
               )}
 
-              {/* TAB 1: GOVERNED LANDS (PRD Sec 3.5: preview + Create / Manage / Copy icons) */}
+              {/* TAB 1: GOVERNED LANDS */}
               {activeTab === 'lands' && (
                 <div className="gov-lands-section" data-testid="gov-lands-list">
+                  {governedLands.length > 0 && (
+                    <div className="gov-lands-toolbar">
+                      <div className="gov-search-wrap">
+                        <input
+                          type="search"
+                          className="input gov-search-input"
+                          data-testid="gov-lands-search-input"
+                          placeholder="Search your lands by name…"
+                          aria-label="Search governed lands"
+                          value={landsSearch}
+                          onChange={(e) => setLandsSearch(e.target.value)}
+                        />
+                        {landsSearch && (
+                          <button
+                            type="button"
+                            className="gov-search-clear"
+                            aria-label="Clear land search"
+                            onClick={() => setLandsSearch('')}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                      <div className="gov-lands-filter-row">
+                        <div className="gov-lands-filters" role="group" aria-label="Filter lands">
+                          <button
+                            type="button"
+                            data-testid="gov-lands-filter-all"
+                            className={`gov-filter-chip ${landsFilter === 'all' ? 'is-active' : ''}`}
+                            onClick={() => setLandsFilter('all')}
+                          >
+                            All ({landsCounts.all})
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="gov-lands-filter-pending"
+                            className={`gov-filter-chip ${
+                              landsFilter === 'pending' ? 'is-active' : ''
+                            } ${landsCounts.pending > 0 ? 'has-alert' : ''}`}
+                            onClick={() => setLandsFilter('pending')}
+                          >
+                            Needs Review ({landsCounts.pending})
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="gov-lands-filter-dao"
+                            className={`gov-filter-chip ${landsFilter === 'dao' ? 'is-active' : ''}`}
+                            onClick={() => setLandsFilter('dao')}
+                          >
+                            DAO ({landsCounts.dao})
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="gov-lands-filter-owner"
+                            className={`gov-filter-chip ${
+                              landsFilter === 'owner' ? 'is-active' : ''
+                            }`}
+                            onClick={() => setLandsFilter('owner')}
+                          >
+                            Owner ({landsCounts.owner})
+                          </button>
+                        </div>
+                        <InfoTip title="Finding & Managing Your Lands">
+                          Filter to <strong>Needs Review</strong> to jump straight to lands with
+                          open proposals. On any card: <strong>Manage</strong> reviews proposals,{' '}
+                          <strong>Create</strong> drafts a new proposal, <strong>Copy</strong>{' '}
+                          copies a share link, <strong>Settings</strong> opens Land &amp; DAO
+                          options, and <strong>Map</strong> focuses the land on the map.
+                        </InfoTip>
+                      </div>
+                    </div>
+                  )}
+
                   {loading && governedLands.length === 0 ? (
-                    <div className="gov-empty-card">Loading your governed Lands…</div>
+                    <div className="gov-empty-card">Loading your governed lands…</div>
                   ) : governedLands.length === 0 ? (
                     <div className="gov-empty-card">
-                      <strong>No governed Lands yet</strong>
+                      <strong>No governed lands yet</strong>
                       <p>
-                        Claim a Land or join a Land Chat to become one of the first N members of a
+                        Claim a land or join a Land Chat to become one of the first members of a
                         Land DAO (3-of-5, 5-of-9, or 6-of-11).
                       </p>
                     </div>
+                  ) : displayedLands.length === 0 ? (
+                    <div className="gov-empty-card">
+                      <strong>No lands match that filter</strong>
+                      <p>Clear your search or switch back to All to see all governed lands.</p>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => {
+                          setLandsSearch('');
+                          setLandsFilter('all');
+                        }}
+                      >
+                        Show all {governedLands.length} lands
+                      </button>
+                    </div>
                   ) : (
-                    <div className="gov-land-grid">
-                      {governedLands.map((land) => {
-                        const displayName = resolveLandDisplayName(
-                          { customName: land.customName, displayName: land.displayName },
-                          { defaultName: land.parcelId }
-                        );
-                        const isDao = land.governanceMode === 'dao';
-                        const isSelected =
-                          String(land.parcelId).toUpperCase() ===
-                          String(selectedParcelId).toUpperCase();
-                        return (
-                          <article
-                            key={land.parcelId}
-                            className={`gov-land-card ${isSelected ? 'is-selected' : ''}`}
-                            data-testid={`gov-land-card-${land.parcelId}`}
-                          >
-                            <div
-                              className="gov-land-preview-wrap"
-                              onClick={() => {
-                                setSelectedParcelId(land.parcelId);
-                                onFocusParcel?.(land.parcelId);
-                              }}
+                    <>
+                      <div className="gov-land-grid">
+                        {displayedLands.map((land) => {
+                          const displayName = resolveLandDisplayName(
+                            { customName: land.customName, displayName: land.displayName },
+                            { defaultName: land.parcelId }
+                          );
+                          const isDao = land.governanceMode === 'dao';
+                          const pendingCount = Number(land.pendingProposals || 0);
+                          const isSelected =
+                            Boolean(selectedParcelId) &&
+                            String(land.parcelId).toUpperCase() ===
+                              String(selectedParcelId).toUpperCase();
+                          return (
+                            <article
+                              key={land.parcelId}
+                              className={`gov-land-card ${isSelected ? 'is-selected' : ''} ${
+                                pendingCount > 0 ? 'has-pending-items' : ''
+                              }`}
+                              data-testid={`gov-land-card-${land.parcelId}`}
                             >
-                              <LandIsometricPreview
-                                parcel={{
-                                  parcelId: land.parcelId,
-                                  customName: land.customName || land.displayName,
-                                  centerLat: land.centerLat,
-                                  centerLng: land.centerLng
+                              <button
+                                type="button"
+                                className="gov-land-thumb-btn"
+                                title={`Focus ${displayName} on map`}
+                                aria-label={`Focus ${displayName} on map`}
+                                onClick={() => {
+                                  triggerHaptic('tap');
+                                  setSelectedParcelId(land.parcelId);
+                                  onFocusParcel?.(land.parcelId);
                                 }}
-                                width={120}
-                                height={86}
-                              />
-                            </div>
-                            <div className="gov-land-meta">
-                              <div className="gov-land-title-row">
-                                <strong className="gov-land-name">{displayName}</strong>
-                                <span
-                                  className={`gov-mode-pill ${isDao ? 'is-dao' : 'is-owner'}`}
-                                >
-                                  {isDao ? `🏛️ ${land.preset} DAO` : '👑 Landholder'}
-                                </span>
-                              </div>
-                              <div className="gov-land-sub">
-                                <span className="mono">{land.parcelId}</span>
-                                {isDao && <span>· Seat #{land.seatIndex}</span>}
-                                {Number(land.pendingProposals || 0) > 0 && (
-                                  <span className="gov-pending-chip">
-                                    {land.pendingProposals} pending
-                                  </span>
-                                )}
-                              </div>
-                              {/* PRD Sec 3.5 exact 3 action icons: Create, Manage, Copy */}
-                              <div className="gov-land-actions">
-                                <button
-                                  type="button"
-                                  className="btn btn-sm gov-icon-action"
-                                  data-testid={`gov-land-create-${land.parcelId}`}
-                                  title="Create Proposal for this Land"
-                                  aria-label={`Create proposal on ${displayName}`}
-                                  onClick={() => {
-                                    triggerHaptic('tap');
-                                    setSelectedParcelId(land.parcelId);
-                                    setActiveTab('create');
-                                  }}
-                                >
-                                  <XeroIcon emoji="➕" size={14} />
-                                  <span>Create</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm gov-icon-action"
-                                  data-testid={`gov-land-manage-${land.parcelId}`}
-                                  title="Manage Proposals & Settings"
-                                  aria-label={`Manage ${displayName}`}
-                                  onClick={() => {
-                                    triggerHaptic('tap');
-                                    setSelectedParcelId(land.parcelId);
-                                    setActiveTab('manage');
-                                  }}
-                                >
-                                  <XeroIcon emoji="⚙️" size={14} />
-                                  <span>Manage</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm gov-icon-action"
-                                  data-testid={`gov-land-copy-${land.parcelId}`}
-                                  title="Copy Land Link"
-                                  aria-label={`Copy link for ${displayName}`}
-                                  onClick={() => handleCopyLandLink(land)}
-                                >
-                                  <CopyLinkIcon size={14} />
-                                  <span>
-                                    {copiedParcelId === land.parcelId ? 'Copied' : 'Copy'}
-                                  </span>
-                                </button>
-                                {onOpenLandManage && (
+                              >
+                                <GovLandCubeThumb isDao={isDao} hasPending={pendingCount > 0} />
+                              </button>
+
+                              <div className="gov-land-meta">
+                                <div className="gov-land-title-row">
+                                  <strong className="gov-land-name" title={displayName}>
+                                    {displayName}
+                                  </strong>
+                                  <div className="gov-land-badges">
+                                    {pendingCount > 0 && (
+                                      <button
+                                        type="button"
+                                        className="gov-pending-chip is-clickable"
+                                        title="Review pending proposals for this land"
+                                        onClick={() => {
+                                          triggerHaptic('tap');
+                                          setSelectedParcelId(land.parcelId);
+                                          setStatusFilter('pending');
+                                          setQueueFilter('all');
+                                          setActiveTab('manage');
+                                        }}
+                                      >
+                                        {pendingCount} pending →
+                                      </button>
+                                    )}
+                                    <span
+                                      className={`gov-mode-pill ${isDao ? 'is-dao' : 'is-owner'}`}
+                                    >
+                                      {isDao ? `🏛️ ${land.preset} DAO` : '👑 Landholder'}
+                                    </span>
+                                    <InfoTip
+                                      title={isDao ? `${land.preset} Land DAO` : 'Landholder Control'}
+                                    >
+                                      {isDao
+                                        ? `Shared governance with ${land.memberCap} seats. Proposals pass once ${land.quorumThreshold} members vote Accept. You hold Seat #${land.seatIndex}.`
+                                        : 'You govern this land directly — your single Accept or Reject decision resolves proposals immediately. You can upgrade to a Land DAO anytime in Settings.'}
+                                    </InfoTip>
+                                  </div>
+                                </div>
+
+                                <div className="gov-land-sub">
+                                  {isDao ? (
+                                    <span>
+                                      Seat #{land.seatIndex} · {land.quorumThreshold} of{' '}
+                                      {land.memberCap} votes needed to pass
+                                    </span>
+                                  ) : (
+                                    <span>Direct owner approval</span>
+                                  )}
+                                </div>
+
+                                <div className="gov-land-actions">
+                                  <button
+                                    type="button"
+                                    className={`btn btn-sm gov-icon-action ${
+                                      pendingCount > 0 ? 'btn-primary' : ''
+                                    }`}
+                                    data-testid={`gov-land-manage-${land.parcelId}`}
+                                    title="Review proposals for this land"
+                                    aria-label={`Manage ${displayName}`}
+                                    onClick={() => {
+                                      triggerHaptic('tap');
+                                      setSelectedParcelId(land.parcelId);
+                                      setStatusFilter('pending');
+                                      setQueueFilter('all');
+                                      setActiveTab('manage');
+                                    }}
+                                  >
+                                    <XeroIcon emoji="🗳️" size={14} />
+                                    <span>Manage</span>
+                                  </button>
                                   <button
                                     type="button"
                                     className="btn btn-sm gov-icon-action"
-                                    title="Open Land Settings & DAO Activation"
-                                    aria-label={`Land Settings for ${displayName}`}
+                                    data-testid={`gov-land-create-${land.parcelId}`}
+                                    title="Create a new proposal for this land"
+                                    aria-label={`Create proposal on ${displayName}`}
                                     onClick={() => {
                                       triggerHaptic('tap');
-                                      onClose?.();
-                                      onOpenLandManage(land.parcelId);
+                                      setSelectedParcelId(land.parcelId);
+                                      setActiveTab('create');
                                     }}
                                   >
-                                    <XeroIcon emoji="🛠️" size={14} />
-                                    <span>Settings</span>
+                                    <XeroIcon emoji="➕" size={14} />
+                                    <span>Create</span>
                                   </button>
-                                )}
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm gov-icon-action"
+                                    data-testid={`gov-land-copy-${land.parcelId}`}
+                                    title="Copy shareable link to this land"
+                                    aria-label={`Copy link for ${displayName}`}
+                                    onClick={() => handleCopyLandLink(land)}
+                                  >
+                                    <CopyLinkIcon size={14} />
+                                    <span>
+                                      {copiedParcelId === land.parcelId ? 'Copied' : 'Copy'}
+                                    </span>
+                                  </button>
+                                  {onOpenLandManage && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm gov-icon-action"
+                                      title="Open Land Settings & DAO setup"
+                                      aria-label={`Land Settings for ${displayName}`}
+                                      onClick={() => {
+                                        triggerHaptic('tap');
+                                        onClose?.();
+                                        onOpenLandManage(land.parcelId);
+                                      }}
+                                    >
+                                      <XeroIcon emoji="🛠️" size={14} />
+                                      <span>Settings</span>
+                                    </button>
+                                  )}
+                                  {onFocusParcel && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm gov-icon-action"
+                                      title="Locate this land on the map"
+                                      aria-label={`Locate ${displayName} on map`}
+                                      onClick={() => {
+                                        triggerHaptic('tap');
+                                        setSelectedParcelId(land.parcelId);
+                                        onFocusParcel(land.parcelId);
+                                      }}
+                                    >
+                                      <XeroIcon emoji="🗺️" size={14} />
+                                      <span>Map</span>
+                                    </button>
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                          </article>
-                        );
-                      })}
-                    </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+
+                      {!landsSearch.trim() &&
+                        landsFilter === 'all' &&
+                        filteredLands.length > displayedLands.length && (
+                          <div className="gov-load-more-row">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline"
+                              data-testid="gov-lands-load-more-btn"
+                              onClick={() =>
+                                setVisibleLandsCount((n) => n + INITIAL_LANDS_VISIBLE)
+                              }
+                            >
+                              Show more lands ({filteredLands.length - displayedLands.length}{' '}
+                              remaining)
+                            </button>
+                          </div>
+                        )}
+                    </>
                   )}
                 </div>
               )}
@@ -719,65 +1100,102 @@ export default function GovernancePanel({
               {activeTab === 'manage' && (
                 <div className="gov-manage-section" data-testid="gov-manage-section">
                   {governedLands.length > 0 && (
-                    <div className="gov-land-picker-row">
-                      <label htmlFor="gov-manage-parcel-select">Land</label>
-                      <select
-                        id="gov-manage-parcel-select"
-                        data-testid="gov-manage-parcel-select"
-                        className="input gov-select"
-                        value={selectedParcelId}
-                        onChange={(e) => setSelectedParcelId(e.target.value)}
-                      >
-                        <option value="">
-                          All My Governed Lands ({governedLands.length})
-                          {pendingTotal > 0 ? ` · ${pendingTotal} pending` : ''}
-                        </option>
-                        {governedLands.map((l) => (
-                          <option key={l.parcelId} value={l.parcelId}>
-                            {l.displayName || l.parcelId} (
-                            {l.governanceMode === 'dao' ? l.preset : 'Owner'})
-                            {Number(l.pendingProposals || 0) > 0
-                              ? ` · ${l.pendingProposals} pending`
-                              : ''}
+                    <div className="gov-filter-bar">
+                      <div className="gov-filter-group is-grow">
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-manage-parcel-select">Land Scope</label>
+                          <InfoTip title="Land Scope Filter">
+                            Keep <strong>All My Governed Lands</strong> selected to review every
+                            proposal across all of your lands at once, or pick a single land to
+                            focus only on its history. Lands with pending proposals appear at the
+                            top of the list.
+                          </InfoTip>
+                        </div>
+                        <select
+                          id="gov-manage-parcel-select"
+                          data-testid="gov-manage-parcel-select"
+                          className="input gov-select"
+                          value={selectedParcelId}
+                          onChange={(e) => setSelectedParcelId(e.target.value)}
+                        >
+                          <option value="">
+                            All My Governed Lands ({governedLands.length})
+                            {pendingTotal > 0 ? ` · ${pendingTotal} pending` : ''}
                           </option>
-                        ))}
-                      </select>
-                      <select
-                        aria-label="Filter proposal status"
-                        data-testid="gov-manage-status-select"
-                        className="input gov-select-sm"
-                        value={statusFilter}
-                        onChange={(e) => setStatusFilter(e.target.value)}
-                      >
-                        <option value="pending">Pending</option>
-                        <option value="accepted">Accepted</option>
-                        <option value="rejected">Rejected</option>
-                        <option value="all">All</option>
-                      </select>
+                          {governedLands.map((l) => (
+                            <option key={l.parcelId} value={l.parcelId}>
+                              {l.displayName || l.parcelId} (
+                              {l.governanceMode === 'dao' ? l.preset : 'Owner'})
+                              {Number(l.pendingProposals || 0) > 0
+                                ? ` · ${l.pendingProposals} pending`
+                                : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="gov-filter-group is-status">
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-manage-status-select">Status</label>
+                          <InfoTip title="Proposal Status Filter">
+                            Switch between <strong>Pending</strong> (needs your decision),{' '}
+                            <strong>Accepted</strong> (approved &amp; applied),{' '}
+                            <strong>Rejected</strong> (declined), or <strong>All</strong>.
+                          </InfoTip>
+                        </div>
+                        <select
+                          id="gov-manage-status-select"
+                          aria-label="Filter proposal status"
+                          data-testid="gov-manage-status-select"
+                          className="input gov-select-sm"
+                          value={statusFilter}
+                          onChange={(e) => setStatusFilter(e.target.value)}
+                        >
+                          <option value="pending">Pending</option>
+                          <option value="accepted">Accepted</option>
+                          <option value="rejected">Rejected</option>
+                          <option value="all">All</option>
+                        </select>
+                      </div>
                     </div>
                   )}
 
-                  {/* Separate Typed Queue Pills */}
-                  <div className="gov-queue-pills" role="group" aria-label="Proposal queues">
-                    {QUEUE_FILTER_OPTIONS.map((q) => {
-                      const count = queueCounts[q.key] || 0;
-                      return (
-                        <button
-                          key={q.key}
-                          type="button"
-                          data-testid={`gov-queue-pill-${q.key}`}
-                          className={`gov-queue-pill ${queueFilter === q.key ? 'is-active' : ''}`}
-                          onClick={() => {
-                            triggerHaptic('tap');
-                            setQueueFilter(q.key);
-                          }}
-                        >
-                          <span>{q.emoji}</span>
-                          <span>{q.label}</span>
-                          {count > 0 && <span className="gov-pill-num">{count}</span>}
-                        </button>
-                      );
-                    })}
+                  {/* Separate Typed Queue Pills + InfoTip */}
+                  <div className="gov-queue-section">
+                    <div className="gov-field-head">
+                      <span className="gov-section-label">Proposal Queues</span>
+                      <InfoTip title="How Proposal Queues Work">
+                        Proposals are organized by category so you can review them quickly:{' '}
+                        <strong>Triggers</strong> (interactive events), <strong>Links</strong>{' '}
+                        (attached URLs), <strong>Edits</strong> (land rules),{' '}
+                        <strong>DAO Config</strong> (voting/presence rules),{' '}
+                        <strong>Treasury</strong> (fund spends), <strong>Transport</strong>{' '}
+                        (moving 3D items between lands), and <strong>Activity</strong> (playable
+                        games &amp; hunts).
+                      </InfoTip>
+                    </div>
+                    <div className="gov-queue-pills" role="group" aria-label="Proposal queues">
+                      {QUEUE_FILTER_OPTIONS.map((q) => {
+                        const count = queueCounts[q.key] || 0;
+                        return (
+                          <button
+                            key={q.key}
+                            type="button"
+                            data-testid={`gov-queue-pill-${q.key}`}
+                            className={`gov-queue-pill ${queueFilter === q.key ? 'is-active' : ''}`}
+                            title={q.hint}
+                            onClick={() => {
+                              triggerHaptic('tap');
+                              setQueueFilter(q.key);
+                            }}
+                          >
+                            <span>{q.emoji}</span>
+                            <span>{q.label}</span>
+                            {count > 0 && <span className="gov-pill-num">{count}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   {loading && proposals.length === 0 ? (
@@ -785,18 +1203,19 @@ export default function GovernancePanel({
                   ) : filteredProposals.length === 0 ? (
                     <div className="gov-empty-card">
                       <strong>
-                        No {statusFilter === 'all' ? '' : `${statusFilter} `}proposals in this queue
+                        No {statusFilter === 'all' ? '' : `${statusFilter} `}proposals in this
+                        queue
                       </strong>
                       <p>
-                        Community edits, agent proposals, Triggers, Links, and DAO votes appear here
-                        grouped by type.
+                        Community edits, AI agent proposals, Triggers, Links, Activities, and DAO
+                        votes appear here organized by type.
                       </p>
                       {selectedParcelId && pendingTotal > 0 ? (
                         <button
                           type="button"
                           className="btn btn-sm btn-primary"
                           data-testid="gov-show-all-lands-btn"
-                          style={{ marginTop: 10 }}
+                          style={{ marginTop: 8 }}
                           onClick={() => {
                             triggerHaptic('tap');
                             setSelectedParcelId('');
@@ -807,12 +1226,13 @@ export default function GovernancePanel({
                           View all {pendingTotal} pending proposal{pendingTotal === 1 ? '' : 's'}{' '}
                           across all lands
                         </button>
-                      ) : proposals.length > 0 && (queueFilter !== 'all' || statusFilter !== 'all') ? (
+                      ) : proposals.length > 0 &&
+                        (queueFilter !== 'all' || statusFilter !== 'all') ? (
                         <button
                           type="button"
                           className="btn btn-sm btn-primary"
                           data-testid="gov-reset-filters-btn"
-                          style={{ marginTop: 10 }}
+                          style={{ marginTop: 8 }}
                           onClick={() => {
                             triggerHaptic('tap');
                             setQueueFilter('all');
@@ -839,11 +1259,14 @@ export default function GovernancePanel({
                           },
                           { defaultName: '' }
                         );
+                        const cleanLandName =
+                          landLabel && landLabel !== 'Land' ? landLabel : p.parcelId;
                         const required = Math.max(1, Number(p.requiredApprovals || 1));
                         const pct = Math.min(
                           100,
                           Math.round((Number(p.acceptCount || 0) / required) * 100)
                         );
+                        const isDaoProp = p.governanceMode === 'dao';
                         return (
                           <article
                             key={p.id}
@@ -863,46 +1286,66 @@ export default function GovernancePanel({
                                   📍 {p.requiresPol ? 'GPS + Camera PoL' : 'On-Land GPS'}
                                 </span>
                               )}
+                              <InfoTip
+                                title={`${QUEUE_LABELS[p.queueType] || 'Governance'} Proposal`}
+                              >
+                                {QUEUE_DESCRIPTIONS[p.queueType] ||
+                                  'Reviews a proposed change for this land.'}{' '}
+                                {isDaoProp
+                                  ? `Requires ${required} DAO member approvals to pass (currently ${p.acceptCount}/${required}).`
+                                  : 'As Landholder, accepting applies this change immediately.'}
+                              </InfoTip>
                             </div>
 
                             <h3 className="gov-prop-title">{p.title}</h3>
                             {p.summary && <p className="gov-prop-summary">{p.summary}</p>}
 
-                            <div className="gov-prop-meta mono">
-                              {landLabel &&
-                              landLabel !== 'Land' &&
-                              landLabel.toUpperCase() !== String(p.parcelId || '').toUpperCase() ? (
+                            <div className="gov-prop-meta">
+                              <span className="gov-prop-land-name">📍 {cleanLandName}</span>
+                              <span>· by {formatProposerLabel(p)}</span>
+                              {isDaoProp ? (
                                 <span>
-                                  📍 {landLabel} ({p.parcelId})
+                                  · {p.acceptCount} of {required} accepts
+                                  {Number(p.rejectCount || 0) > 0
+                                    ? ` · ${p.rejectCount} rejects`
+                                    : ''}
                                 </span>
-                              ) : (
-                                <span>{p.parcelId}</span>
-                              )}
-                              <span>· by {p.proposerName || p.proposerRole}</span>
-                              <span>
-                                · {p.acceptCount}/{required} accepts · {p.rejectCount} rejects
-                              </span>
+                              ) : p.status === 'pending' ? (
+                                <span>· Awaiting your decision</span>
+                              ) : null}
                             </div>
 
-                            {p.governanceMode === 'dao' && (
+                            {isDaoProp && (
                               <div className="gov-quorum-bar" aria-label="Quorum progress">
                                 <div className="gov-quorum-fill" style={{ width: `${pct}%` }} />
                               </div>
                             )}
 
-                            {/* PRD Sec 3.3 + User Decision A1: Landholder/DAO chooses feature persistence on inbound Transport */}
+                            {/* Inbound Transport feature persistence choice */}
                             {p.status === 'pending' && p.action === 'approve_transport_inbound' && (
                               <div
                                 className="gov-transport-policy-box"
                                 data-testid={`gov-transport-policy-${p.id}`}
                               >
-                                <label htmlFor={`gov-tp-${p.id}`}>
-                                  Incoming Object Features (
-                                  {Number(p.payload?.attachedTriggersCount || 0)}{' '}
-                                  {Number(p.payload?.attachedTriggersCount || 0) === 1 ? 'Trigger' : 'Triggers'} ·{' '}
-                                  {Number(p.payload?.attachedLinksCount || 0)}{' '}
-                                  {Number(p.payload?.attachedLinksCount || 0) === 1 ? 'Link' : 'Links'})
-                                </label>
+                                <div className="gov-field-head">
+                                  <label htmlFor={`gov-tp-${p.id}`}>
+                                    Incoming Object Features (
+                                    {Number(p.payload?.attachedTriggersCount || 0)}{' '}
+                                    {Number(p.payload?.attachedTriggersCount || 0) === 1
+                                      ? 'Trigger'
+                                      : 'Triggers'}{' '}
+                                    · {Number(p.payload?.attachedLinksCount || 0)}{' '}
+                                    {Number(p.payload?.attachedLinksCount || 0) === 1
+                                      ? 'Link'
+                                      : 'Links'}
+                                    )
+                                  </label>
+                                  <InfoTip title="Incoming Object Features">
+                                    Choose whether this arriving 3D object keeps all of its
+                                    attached Triggers and Links, keeps only Links, or arrives clean
+                                    without extra features.
+                                  </InfoTip>
+                                </div>
                                 <select
                                   id={`gov-tp-${p.id}`}
                                   className="input"
@@ -925,34 +1368,45 @@ export default function GovernancePanel({
                                   <option value="keep_links_only">
                                     Keep Surface Links only (Strip Triggers)
                                   </option>
-                                  <option value="strip_all">
-                                    Strip all Triggers &amp; Links
-                                  </option>
+                                  <option value="strip_all">Strip all Triggers &amp; Links</option>
                                 </select>
                               </div>
                             )}
 
-                            {/* PRD Sec 3.6: Strictly Accept or Reject ONLY */}
+                            {/* Strictly Accept or Reject ONLY (with InfoTip placed above the 2-button row) */}
                             {p.status === 'pending' && (
-                              <div className="gov-decision-row">
-                                <button
-                                  type="button"
-                                  className="btn gov-btn-accept"
-                                  data-testid={`gov-accept-btn-${p.id}`}
-                                  disabled={busyId !== ''}
-                                  onClick={() => handleDecision(p, 'accept')}
-                                >
-                                  {busyId === `${p.id}:accept` ? 'Accepting…' : '✓ Accept'}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn gov-btn-reject"
-                                  data-testid={`gov-reject-btn-${p.id}`}
-                                  disabled={busyId !== ''}
-                                  onClick={() => handleDecision(p, 'reject')}
-                                >
-                                  {busyId === `${p.id}:reject` ? 'Rejecting…' : '✕ Reject'}
-                                </button>
+                              <div className="gov-decision-block">
+                                <div className="gov-field-head gov-decision-head">
+                                  <span className="gov-section-label">Your Decision</span>
+                                  <InfoTip title="Accept or Reject">
+                                    <strong>Accept</strong>{' '}
+                                    {isDaoProp
+                                      ? 'casts your DAO approval vote (the change executes automatically once quorum is reached).'
+                                      : 'approves and applies this proposal immediately.'}{' '}
+                                    <strong>Reject</strong> turns the proposal down without
+                                    changing your land.
+                                  </InfoTip>
+                                </div>
+                                <div className="gov-decision-row">
+                                  <button
+                                    type="button"
+                                    className="btn gov-btn-accept"
+                                    data-testid={`gov-accept-btn-${p.id}`}
+                                    disabled={busyId !== ''}
+                                    onClick={() => handleDecision(p, 'accept')}
+                                  >
+                                    {busyId === `${p.id}:accept` ? 'Accepting…' : '✓ Accept'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn gov-btn-reject"
+                                    data-testid={`gov-reject-btn-${p.id}`}
+                                    disabled={busyId !== ''}
+                                    onClick={() => handleDecision(p, 'reject')}
+                                  >
+                                    {busyId === `${p.id}:reject` ? 'Rejecting…' : '✕ Reject'}
+                                  </button>
+                                </div>
                               </div>
                             )}
                           </article>
@@ -971,7 +1425,13 @@ export default function GovernancePanel({
                   onSubmit={handleCreateProposalSubmit}
                 >
                   <div className="gov-field">
-                    <label htmlFor="gov-create-parcel">Target Land</label>
+                    <div className="gov-field-head">
+                      <label htmlFor="gov-create-parcel">Target Land</label>
+                      <InfoTip title="Target Land">
+                        Choose which governed land this proposal applies to. DAO lands also unlock
+                        DAO Config and Treasury Spend proposal types.
+                      </InfoTip>
+                    </div>
                     <select
                       id="gov-create-parcel"
                       className="input"
@@ -987,7 +1447,7 @@ export default function GovernancePanel({
                       {governedLands.map((l) => (
                         <option key={l.parcelId} value={l.parcelId}>
                           {l.displayName || l.parcelId} (
-                          {l.governanceMode === 'dao' ? `${l.preset} DAO` : 'Landholder'})
+                          {l.governanceMode === 'dao' ? `${l.preset} DAO` : 'Owner'})
                         </option>
                       ))}
                     </select>
@@ -996,9 +1456,9 @@ export default function GovernancePanel({
                   <div className="gov-field">
                     <div className="gov-field-head">
                       <label htmlFor="gov-create-queue">Proposal Queue</label>
-                      <InfoTip title="Separate Proposal Queues">
-                        Each proposal routes into its own typed queue so DAO members and Landholders
-                        can review Triggers, Links, Land Config, and Treasury Spends cleanly without
+                      <InfoTip title="Proposal Queues">
+                        Each proposal routes into its own category so owners and DAO voters can
+                        review Triggers, Links, Land Rules, and Treasury Spends cleanly without
                         clutter.
                       </InfoTip>
                     </div>
@@ -1009,7 +1469,9 @@ export default function GovernancePanel({
                       value={propQueueType}
                       onChange={(e) => setPropQueueType(e.target.value)}
                     >
-                      {isSelectedDao && <option value="dao_config">🏛️ DAO Config &amp; Presence</option>}
+                      {isSelectedDao && (
+                        <option value="dao_config">🏛️ DAO Config &amp; Presence</option>
+                      )}
                       {isSelectedDao && <option value="dao_treasury">💰 DAO Treasury Spend</option>}
                       <option value="trigger">⚡ Add Trigger</option>
                       <option value="link">🔗 Attach Link</option>
@@ -1018,13 +1480,19 @@ export default function GovernancePanel({
                   </div>
 
                   <div className="gov-field">
-                    <label htmlFor="gov-create-title">Title</label>
+                    <div className="gov-field-head">
+                      <label htmlFor="gov-create-title">Title</label>
+                      <InfoTip title="Proposal Title">
+                        Write a short, clear headline describing what will change. This title
+                        appears in the Notification Bell and the proposal list.
+                      </InfoTip>
+                    </div>
                     <input
                       id="gov-create-title"
                       className="input"
                       data-testid="gov-create-title-input"
                       maxLength={120}
-                      placeholder="Short, clear title for voters"
+                      placeholder="Short, clear title for reviewers"
                       value={propTitle}
                       onChange={(e) => setPropTitle(e.target.value)}
                       required
@@ -1032,7 +1500,13 @@ export default function GovernancePanel({
                   </div>
 
                   <div className="gov-field">
-                    <label htmlFor="gov-create-summary">Summary</label>
+                    <div className="gov-field-head">
+                      <label htmlFor="gov-create-summary">Summary</label>
+                      <InfoTip title="Proposal Summary">
+                        Explain why this change is useful and what visitors or members will notice
+                        once it is accepted.
+                      </InfoTip>
+                    </div>
                     <textarea
                       id="gov-create-summary"
                       className="input"
@@ -1048,7 +1522,15 @@ export default function GovernancePanel({
                   {(propQueueType === 'dao_config' || propQueueType === 'edit') && (
                     <div className="gov-subcard">
                       <div className="gov-field">
-                        <label htmlFor="gov-public-edit-mode">Public Editing Mode</label>
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-public-edit-mode">Public Editing Mode</label>
+                          <InfoTip title="Public Editing Mode">
+                            <strong>Open to Proposals</strong> lets anyone suggest updates for your
+                            approval. <strong>Open Direct</strong> lets community edits go live
+                            immediately. <strong>Restricted</strong> limits edits strictly to the
+                            Owner or Land DAO.
+                          </InfoTip>
+                        </div>
                         <select
                           id="gov-public-edit-mode"
                           className="input"
@@ -1064,6 +1546,14 @@ export default function GovernancePanel({
                       </div>
                       {isSelectedDao && (
                         <div className="gov-toggle-stack">
+                          <div className="gov-field-head">
+                            <span className="gov-section-label">On-Land Presence Rules</span>
+                            <InfoTip title="On-Land Presence & Proof-of-Location">
+                              Optional safeguards requiring members to physically visit the land
+                              (GPS) or verify with their camera (Proof-of-Location) before chatting,
+                              proposing, or voting on major DAO decisions.
+                            </InfoTip>
+                          </div>
                           <label className="gov-check-row">
                             <input
                               type="checkbox"
@@ -1104,7 +1594,13 @@ export default function GovernancePanel({
                   {propQueueType === 'dao_treasury' && isSelectedDao && (
                     <div className="gov-subcard">
                       <div className="gov-field">
-                        <label htmlFor="gov-treasury-recipient">Recipient 0x Address</label>
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-treasury-recipient">Recipient Wallet Address</label>
+                          <InfoTip title="Recipient Wallet">
+                            Enter the 0x wallet address that will receive funds if DAO members reach
+                            quorum and approve this spend proposal.
+                          </InfoTip>
+                        </div>
                         <input
                           id="gov-treasury-recipient"
                           className="input mono"
@@ -1115,7 +1611,13 @@ export default function GovernancePanel({
                         />
                       </div>
                       <div className="gov-field">
-                        <label htmlFor="gov-treasury-amount">Amount (Robinhood Chain ETH)</label>
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-treasury-amount">Amount (ETH)</label>
+                          <InfoTip title="Treasury Spend Amount">
+                            The amount to transfer from this land’s shared DAO Treasury once
+                            approved by quorum.
+                          </InfoTip>
+                        </div>
                         <input
                           id="gov-treasury-amount"
                           type="number"
@@ -1133,7 +1635,14 @@ export default function GovernancePanel({
                   {propQueueType === 'trigger' && (
                     <div className="gov-subcard">
                       <div className="gov-field">
-                        <label htmlFor="gov-trigger-type">Trigger Type</label>
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-trigger-type">Trigger Event</label>
+                          <InfoTip title="How Trigger Events Fire">
+                            Choose what visitor action activates this Trigger: tapping an object,
+                            moving/dragging it, walking onto the land, or typing a secret chat
+                            command.
+                          </InfoTip>
+                        </div>
                         <select
                           id="gov-trigger-type"
                           className="input"
@@ -1147,7 +1656,13 @@ export default function GovernancePanel({
                         </select>
                       </div>
                       <div className="gov-field">
-                        <label htmlFor="gov-trigger-action">Action</label>
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-trigger-action">Trigger Action</label>
+                          <InfoTip title="What Happens When Triggered">
+                            Pick the response when the Trigger fires: display a notification, reveal
+                            hidden links, open a link, or grant a reward.
+                          </InfoTip>
+                        </div>
                         <select
                           id="gov-trigger-action"
                           className="input"
@@ -1166,7 +1681,13 @@ export default function GovernancePanel({
                   {propQueueType === 'link' && (
                     <div className="gov-subcard">
                       <div className="gov-field">
-                        <label htmlFor="gov-link-url">Target HTTPS URL</label>
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-link-url">Target HTTPS URL</label>
+                          <InfoTip title="Attached Link URL">
+                            Must be a secure <code>https://</code> address. Visitors can open this
+                            link directly from your land once accepted.
+                          </InfoTip>
+                        </div>
                         <input
                           id="gov-link-url"
                           type="url"
@@ -1178,7 +1699,14 @@ export default function GovernancePanel({
                         />
                       </div>
                       <div className="gov-field">
-                        <label htmlFor="gov-link-dir">Direction</label>
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-link-dir">Link Direction</label>
+                          <InfoTip title="Link Direction">
+                            <strong>Bidirectional</strong> both sends visitors out and pulls preview
+                            context in; <strong>Pull</strong> brings external content onto the land;{' '}
+                            <strong>Send</strong> directs visitors outward.
+                          </InfoTip>
+                        </div>
                         <select
                           id="gov-link-dir"
                           className="input"
@@ -1193,40 +1721,55 @@ export default function GovernancePanel({
                     </div>
                   )}
 
-                  <button
-                    type="submit"
-                    className="btn btn-primary gov-submit-btn"
-                    data-testid="gov-create-submit-btn"
-                    disabled={busyId !== ''}
-                  >
-                    {busyId === 'create' ? 'Submitting Proposal…' : 'Submit Proposal'}
-                  </button>
+                  <div className="gov-submit-row">
+                    <button
+                      type="submit"
+                      className="btn btn-primary gov-submit-btn"
+                      data-testid="gov-create-submit-btn"
+                      disabled={busyId !== ''}
+                    >
+                      {busyId === 'create' ? 'Submitting Proposal…' : 'Submit Proposal'}
+                    </button>
+                    <InfoTip title="Submitting a Proposal">
+                      Your proposal is queued right away and alerts reviewers in their Notification
+                      Bell so they can Accept or Reject it in Manage Proposals.
+                    </InfoTip>
+                  </div>
                 </form>
               )}
 
-              {/* TAB 4: DESKTOP DAO STATS, PARTICIPATION & ROBINHOOD CHAIN TREASURY */}
+              {/* TAB 4: DAO STATS, PARTICIPATION & TREASURY */}
               {activeTab === 'stats' && (
                 <div className="gov-section" data-testid="gov-stats-tab-panel">
                   {governedLands.length > 0 && (
-                    <div className="gov-land-picker-row">
-                      <label htmlFor="gov-stats-land-select">Land</label>
-                      <select
-                        id="gov-stats-land-select"
-                        className="input"
-                        value={selectedLand?.parcelId || selectedParcelId}
-                        onChange={(e) => setSelectedParcelId(e.target.value)}
-                      >
-                        {governedLands.map((l) => (
-                          <option key={l.parcelId} value={l.parcelId}>
-                            {l.displayName || l.parcelId} (
-                            {l.governanceMode === 'dao' ? `${l.preset} DAO` : 'Owner'})
-                          </option>
-                        ))}
-                      </select>
+                    <div className="gov-filter-bar">
+                      <div className="gov-filter-group is-grow">
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-stats-land-select">Inspect Land</label>
+                          <InfoTip title="Land Stats & Treasury">
+                            Choose any governed land to view its governance mode, active Triggers
+                            and Links, DAO voting participation table, and shared Treasury balance.
+                          </InfoTip>
+                        </div>
+                        <select
+                          id="gov-stats-land-select"
+                          className="input gov-select"
+                          value={selectedLand?.parcelId || selectedParcelId}
+                          onChange={(e) => setSelectedParcelId(e.target.value)}
+                        >
+                          {governedLands.map((l) => (
+                            <option key={l.parcelId} value={l.parcelId}>
+                              {l.displayName || l.parcelId} (
+                              {l.governanceMode === 'dao' ? `${l.preset} DAO` : 'Owner'})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
                   )}
                   <DaoStatsPanel
                     parcelId={selectedLand?.parcelId || selectedParcelId}
+                    landName={selectedLandDisplayName}
                     daoDetail={daoDetail}
                     user={user}
                     onChanged={() => {
