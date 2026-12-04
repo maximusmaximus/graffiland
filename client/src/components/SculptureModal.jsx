@@ -82,6 +82,16 @@ import {
 import { resolvePublishedShareTarget } from '../utils/publishedShareHelpers.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import InfoTip from './InfoTip.jsx';
+import {
+  DEFAULT_MODEL_SPLIT_RATIO,
+  MAX_MODEL_SPLIT_RATIO,
+  MIN_MODEL_SPLIT_RATIO,
+  MODEL_SPLIT_KEYBOARD_STEP,
+  clampModelSplitRatio,
+  computeModelSplitFromPointerY,
+  loadSavedModelSplitRatio,
+  saveModelSplitRatio
+} from '../utils/stageSplitRatio.js';
 import SculptureViewer3D from './SculptureViewer3D.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import MobileIsometricMap from './studio/MobileIsometricMap.jsx';
@@ -262,6 +272,130 @@ export default function SculptureModal({
   const mobileTopbarRef = useRef(null);
   const studioPanelRef = useRef(null);
   const scrollBodyRef = useRef(null);
+  const stageShellRef = useRef(null);
+  const [modelSplitRatio, setModelSplitRatio] = useState(() => loadSavedModelSplitRatio());
+  const [isResizingStageSplit, setIsResizingStageSplit] = useState(false);
+  const modelSplitRatioRef = useRef(modelSplitRatio);
+  modelSplitRatioRef.current = modelSplitRatio;
+  const splitDragCleanupRef = useRef(null);
+
+  useEffect(
+    () => () => {
+      splitDragCleanupRef.current?.();
+      splitDragCleanupRef.current = null;
+    },
+    []
+  );
+
+  const notifyStageSplitResize = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    window.requestAnimationFrame(() => {
+      try {
+        window.dispatchEvent(new window.Event('resize'));
+      } catch {
+        // Ignore in restricted environments
+      }
+    });
+  }, []);
+
+  const handleStageSplitReset = useCallback(() => {
+    const next = saveModelSplitRatio(DEFAULT_MODEL_SPLIT_RATIO);
+    setModelSplitRatio(next);
+    notifyStageSplitResize();
+  }, [notifyStageSplitResize]);
+
+  const handleStageSplitKeyDown = useCallback(
+    (e) => {
+      let next = null;
+      if (e.key === 'ArrowUp') {
+        next = clampModelSplitRatio(modelSplitRatioRef.current - MODEL_SPLIT_KEYBOARD_STEP);
+      } else if (e.key === 'ArrowDown') {
+        next = clampModelSplitRatio(modelSplitRatioRef.current + MODEL_SPLIT_KEYBOARD_STEP);
+      } else if (e.key === 'Home') {
+        next = DEFAULT_MODEL_SPLIT_RATIO;
+      }
+      if (next == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setModelSplitRatio(saveModelSplitRatio(next));
+      notifyStageSplitResize();
+    },
+    [notifyStageSplitResize]
+  );
+
+  const handleStageSplitPointerDown = useCallback(
+    (e) => {
+      if (e.button != null && e.button !== 0) return;
+      const shellEl = stageShellRef.current;
+      if (!shellEl) return;
+      e.preventDefault();
+      e.stopPropagation();
+      splitDragCleanupRef.current?.();
+      const rect = shellEl.getBoundingClientRect();
+      if (!rect || rect.height <= 0) return;
+
+      const handleEl = e.currentTarget;
+      const pointerId = e.pointerId;
+      try {
+        if (pointerId != null && typeof handleEl?.setPointerCapture === 'function') {
+          handleEl.setPointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore capture errors in synthetic events
+      }
+
+      setIsResizingStageSplit(true);
+      let latestRatio = modelSplitRatioRef.current;
+
+      const applyClientY = (clientY) => {
+        if (!Number.isFinite(Number(clientY))) return;
+        const liveRect = stageShellRef.current?.getBoundingClientRect() || rect;
+        const next = computeModelSplitFromPointerY({
+          clientY,
+          containerTop: liveRect.top,
+          containerHeight: liveRect.height
+        });
+        latestRatio = next;
+        setModelSplitRatio(next);
+      };
+
+      const onMove = (ev) => {
+        ev.preventDefault?.();
+        applyClientY(ev.clientY);
+      };
+
+      const finish = () => {
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', finish);
+          window.removeEventListener('pointercancel', finish);
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', finish);
+        }
+        try {
+          if (pointerId != null && typeof handleEl?.releasePointerCapture === 'function') {
+            handleEl.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore release errors
+        }
+        splitDragCleanupRef.current = null;
+        setIsResizingStageSplit(false);
+        saveModelSplitRatio(latestRatio);
+        notifyStageSplitResize();
+      };
+
+      splitDragCleanupRef.current = finish;
+      if (typeof window !== 'undefined') {
+        window.addEventListener('pointermove', onMove, { passive: false });
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', finish);
+      }
+    },
+    [notifyStageSplitResize]
+  );
   const [mobileScrollTop, setMobileScrollTop] = useState(0);
   const [activeMobileSection, setActiveMobileSection] = useState('3d');
   const identityModelNameInputRef = useRef(null);
@@ -2620,12 +2754,26 @@ export default function SculptureModal({
           {!isCompactViewport && identityPanelNode}
 
           <div
+            ref={stageShellRef}
             className={`preview-stage-shell ${showModelView3dMap ? 'has-large-art-3d-map' : ''} ${
-              mobileStageCollapse.isShrunk ? 'is-mobile-shrunk' : ''
-            }`.trim()}
+              isResizingStageSplit ? 'is-resizing-split' : ''
+            } ${mobileStageCollapse.isShrunk ? 'is-mobile-shrunk' : ''}`.trim()}
             data-large-art-3d-map={showModelView3dMap ? 'on' : 'off'}
+            data-model-split-pct={
+              showModelView3dMap ? String(Math.round(modelSplitRatio * 100)) : undefined
+            }
             data-mobile-stage-height={
               isCompactViewport && !isPendingPreview ? String(mobileStageCollapse.heightPx) : undefined
+            }
+            style={
+              showModelView3dMap
+                ? {
+                    '--model-split-top-weight': String(Math.round(modelSplitRatio * 1000) / 10),
+                    '--model-split-bottom-weight': String(
+                      Math.round((1 - modelSplitRatio) * 1000) / 10
+                    )
+                  }
+                : undefined
             }
           >
             <SculptureViewer3D
@@ -2973,6 +3121,27 @@ export default function SculptureModal({
               onRedoEdit={!isPendingPreview && canModifySculpture ? handleRedoEdit : null}
               onSaveArtwork={!isPendingPreview && canModifySculpture ? handleSaveSculptureEdit : null}
             />
+
+            {/* Adjustable middle seam divider between MODEL (top, main focus) and LAND (bottom) */}
+            {showModelView3dMap && (
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize Model and Land views"
+                aria-valuemin={Math.round(MIN_MODEL_SPLIT_RATIO * 100)}
+                aria-valuemax={Math.round(MAX_MODEL_SPLIT_RATIO * 100)}
+                aria-valuenow={Math.round(modelSplitRatio * 100)}
+                tabIndex={0}
+                className={`sculpture-stage-split-bar ${isResizingStageSplit ? 'is-dragging' : ''}`}
+                data-testid="sculpture-stage-split-bar"
+                title="Drag up or down to resize Model and Land views (double-click to reset)"
+                onPointerDown={handleStageSplitPointerDown}
+                onDoubleClick={handleStageSplitReset}
+                onKeyDown={handleStageSplitKeyDown}
+              >
+                <span className="sculpture-stage-split-grip" aria-hidden="true" />
+              </div>
+            )}
 
             {/* For large artworks (> 25 ft / 7.62 m), render the clean 3D map directly beneath the model with no map buttons */}
             {showModelView3dMap && (
