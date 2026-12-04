@@ -4,6 +4,11 @@ import {
   buildParcelShareUrl,
   resolveLandDisplayName
 } from '../../../../shared/landVolume.mjs';
+import {
+  extractSculptureBaseDimensions,
+  extractSculptureScale,
+  parcelLocalOffsetToWorldLatLng
+} from '../../../../shared/sculpturePlacement.mjs';
 import { api, resolveApiUrl } from '../../utils/api.js';
 import { buildLandShareToXUrl, buildSculptureShareUrl, copyToClipboard } from '../../utils/clipboard.js';
 import {
@@ -18,6 +23,7 @@ import {
   resolveLandColorTheme
 } from '../../utils/landMapHelpers.js';
 import {
+  computeExpandedMobileMapFit,
   computeIsometricCameraFit,
   computeScaleBarForZoom,
   computeSculptureIsometricCameraFit,
@@ -1336,6 +1342,103 @@ export default function MobileIsometricMap({
       return;
     }
 
+    const activeVol = primaryEntryRef.current?.volume || null;
+    const focusedPid = primaryEntryRef.current?.parcel?.parcelId || '';
+    const focusedCalloutSculptures = focusedPid
+      ? (hydratedSculpturesRef.current || []).filter(
+          (sc) => sc && !sc.hidden && sc.id && (!sc.parcelId || sc.parcelId === focusedPid)
+        )
+      : (hydratedSculpturesRef.current || []).filter((sc) => sc && !sc.hidden && sc.id);
+
+    const projectSculptureScreenBounds = (sc, info) => {
+      if (!sc || !info || !Number.isFinite(info.lat) || !Number.isFinite(info.lng)) return null;
+      const liveTransform = threeLayerRef.current?.getTransform?.(sc.id) || null;
+      const baseDims = extractSculptureBaseDimensions(sc);
+      const userScale = extractSculptureScale(sc);
+      const renderedW = Math.max(
+        0.4,
+        Number(liveTransform?.renderedSize?.x || 0) || baseDims.width * userScale
+      );
+      const renderedD = Math.max(
+        0.4,
+        Number(liveTransform?.renderedSize?.z || 0) || baseDims.depth * userScale
+      );
+      const renderedH = Math.max(
+        0.4,
+        Number(liveTransform?.renderedSize?.y || 0) || baseDims.height * userScale
+      );
+      const baseAltM = Math.max(0, Number(info.alt || 0) - renderedH * 0.5);
+      const topAltM = baseAltM + renderedH;
+      const hw = renderedW * 0.5;
+      const hd = renderedD * 0.5;
+      const rotDeg = Number(activeVol?.rotationDeg || 0);
+      const localCorners = [
+        [-hw, -hd],
+        [hw, -hd],
+        [hw, hd],
+        [-hw, hd]
+      ];
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const [dx, dz] of localCorners) {
+        const wPos = parcelLocalOffsetToWorldLatLng(info.lat, info.lng, dx, dz, rotDeg);
+        for (const altM of [baseAltM, topAltM]) {
+          const sp = projectLngLatAltToScreen(map, maplibregl, wPos.lng, wPos.lat, altM);
+          if (!sp || sp.visible === false || !Number.isFinite(sp.x) || !Number.isFinite(sp.y)) {
+            continue;
+          }
+          if (sp.x < minX) minX = sp.x;
+          if (sp.x > maxX) maxX = sp.x;
+          if (sp.y < minY) minY = sp.y;
+          if (sp.y > maxY) maxY = sp.y;
+        }
+      }
+      if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return null;
+      return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+    };
+
+    const primaryObjectScreenRects = [];
+    for (const sc of focusedCalloutSculptures) {
+      const liveTransform = threeLayerRef.current?.getTransform?.(sc.id) || null;
+      const baseDims = extractSculptureBaseDimensions(sc);
+      const userScale = extractSculptureScale(sc);
+      const renderedH = Math.max(
+        0.2,
+        Number(liveTransform?.renderedSize?.y || 0) || baseDims.height * userScale
+      );
+      let scLat;
+      let scLng;
+      let scAlt;
+      if (
+        liveTransform &&
+        Number.isFinite(Number(liveTransform.worldLat)) &&
+        Number.isFinite(Number(liveTransform.worldLng))
+      ) {
+        scLat = Number(liveTransform.worldLat);
+        scLng = Number(liveTransform.worldLng);
+        scAlt = Number(liveTransform.altitudeMeters || 0) + renderedH * 0.5;
+      } else {
+        const wPos = parcelLocalOffsetToWorldLatLng(
+          Number.isFinite(Number(sc.lat)) ? Number(sc.lat) : Number(activeVol?.centerLat),
+          Number.isFinite(Number(sc.lng)) ? Number(sc.lng) : Number(activeVol?.centerLng),
+          Number(sc.anchorOffset?.dx || 0),
+          Number(sc.anchorOffset?.dz || 0),
+          Number(activeVol?.rotationDeg || 0)
+        );
+        scLat = wPos.lat;
+        scLng = wPos.lng;
+        scAlt =
+          Math.max(0, Number(activeVol?.baseAltitudeM || 0) + Math.max(0, Number(sc.anchorOffset?.dy || 0))) +
+          renderedH * 0.5;
+      }
+      const b = projectSculptureScreenBounds(sc, { lat: scLat, lng: scLng, alt: scAlt });
+      if (b) primaryObjectScreenRects.push(b);
+    }
+
+    const landBottomInset = w < 520 && isFullExpandedRef.current ? 50 : 44;
+
     // Pass 2: Position clickable floating Land Label (linked strictly to top center of land boundary)
     // and Left/Right Side Artwork Callout Labels + elbow pointers with direct sculpture links FIRST
     // so secondary distant land labels never block primary land or artwork labels.
@@ -1361,10 +1464,13 @@ export default function MobileIsometricMap({
           (w < 520 ? 34 : 36);
         const landBox = computeFloatingLandLabelBox(primaryGeom, {
           viewportWidth: w,
+          viewportHeight: h,
           liftPx: 18,
           minY: landMinY,
+          bottomInsetPx: landBottomInset,
           pillHeight: pillH,
-          approxWidth: approxW
+          approxWidth: approxW,
+          objectRects: w < 520 ? primaryObjectScreenRects : []
         });
         if (landBox) {
           drawFloatingCenterArrow(ctx, {
@@ -1394,14 +1500,6 @@ export default function MobileIsometricMap({
       }
     }
 
-    const activeVol = primaryEntryRef.current?.volume || null;
-    const focusedPid = primaryEntryRef.current?.parcel?.parcelId || '';
-    const focusedCalloutSculptures = focusedPid
-      ? (hydratedSculpturesRef.current || []).filter(
-          (sc) => sc && !sc.hidden && sc.id && (!sc.parcelId || sc.parcelId === focusedPid)
-        )
-      : (hydratedSculpturesRef.current || []).filter((sc) => sc && !sc.hidden && sc.id);
-
     const primaryLandBox = primaryGeom ? buildProjectedLandBox(primaryGeom) : null;
     const compactCalloutH = w < 520 ? 26 : 30;
     const allCallouts = computeSideArtworkCallouts({
@@ -1411,7 +1509,7 @@ export default function MobileIsometricMap({
       viewportHeight: h,
       selectedSculptureId: selectedSculptureIdRef.current || '',
       topInsetPx: landMinY,
-      bottomInsetPx: 44,
+      bottomInsetPx: landBottomInset,
       marginPx: w < 520 ? 8 : 14,
       labelHeight: compactCalloutH,
       gapPx: 6,
@@ -1419,9 +1517,11 @@ export default function MobileIsometricMap({
       dockOutsideBox: Boolean(isDesktopRef.current || w >= 520),
       boxGapPx: 18,
       avoidRects: [...reservedRects, ...placedRects],
+      avoidObjects: true,
       getSculptureTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
       projectScreenPt: (lng, lat, alt) =>
-        projectLngLatAltToScreen(map, maplibregl, lng, lat, alt)
+        projectLngLatAltToScreen(map, maplibregl, lng, lat, alt),
+      projectObjectBounds: projectSculptureScreenBounds
     });
     const callouts = isDesktopRef.current
       ? allCallouts.filter((c) => !c.isOffScreen)
@@ -1459,7 +1559,11 @@ export default function MobileIsometricMap({
       }
     }
 
-    // Pass 3: Draw canvas land labels strictly ON TOP of wireframes without overlapping HUD or artwork callouts
+    // Pass 3: Draw canvas land labels strictly ON TOP of wireframes without overlapping HUD, artwork callouts, or objects
+    const secondaryReservedRects =
+      w < 520 && primaryObjectScreenRects.length > 0
+        ? [...reservedRects, ...primaryObjectScreenRects]
+        : reservedRects;
     const landHitTargets = [];
     for (const item of pendingLabels) {
       const beforeCount = placedRects.length;
@@ -1467,7 +1571,7 @@ export default function MobileIsometricMap({
         ...item,
         stageWidth: w,
         stageHeight: h,
-        reservedRects,
+        reservedRects: secondaryReservedRects,
         placedRects
       });
       const labelRect = placedRects.length > beforeCount ? placedRects[placedRects.length - 1] : null;
@@ -1639,6 +1743,42 @@ export default function MobileIsometricMap({
       const hostCanvas = map?.getCanvas?.();
       const vw = hostCanvas?.clientWidth || rootRef.current?.clientWidth || 360;
       const vh = hostCanvas?.clientHeight || rootRef.current?.clientHeight || 240;
+
+      // Expanded mobile map view -> fit targeted land (or tight immediately adjacent group) to 80-90% of viewport
+      if (isFullExpandedRef.current && !isDesktopRef.current) {
+        const expandedFit = computeExpandedMobileMapFit({
+          targetEntry: entry,
+          entries: entriesRef.current || [entry],
+          viewportWidth: vw,
+          viewportHeight: vh,
+          bearingOffsetDeg: effOffset,
+          targetFillRatio: 0.85,
+          maxZoom: 22.4,
+          includeNearbyGroup: Boolean(fitCluster)
+        });
+        if (!expandedFit) return;
+        setLiveBearing(expandedFit.bearing);
+        setLiveZoom(expandedFit.zoom);
+        if (!map) return;
+
+        suppressMoveFlagRef.current = true;
+        const opts = {
+          center: expandedFit.center,
+          zoom: expandedFit.zoom,
+          pitch: expandedFit.pitch,
+          bearing: expandedFit.bearing,
+          padding: expandedFit.padding
+        };
+        if (animate) {
+          map.easeTo({ ...opts, duration: 520, essential: true });
+        } else {
+          map.jumpTo(opts);
+        }
+        setTimeout(() => {
+          suppressMoveFlagRef.current = false;
+        }, animate ? 560 : 80);
+        return;
+      }
 
       // Single land or explicit parcel focus -> exact isometric camera fit accounting for 3D Z-height
       if (!fitCluster || (entriesRef.current || []).length <= 1) {
@@ -1936,12 +2076,23 @@ export default function MobileIsometricMap({
         );
         const initFit =
           !hasSavedView && initVol
-            ? computeIsometricCameraFit(initVol, {
-                viewportWidth: vw,
-                viewportHeight: vh,
-                viewMode: 'isometric',
-                bearingOffsetDeg: bearingOffsetRef.current
-              })
+            ? isFullExpandedRef.current && !isDesktopRef.current
+              ? computeExpandedMobileMapFit({
+                  targetEntry: primaryEntryRef.current,
+                  entries: entriesRef.current || [],
+                  viewportWidth: vw,
+                  viewportHeight: vh,
+                  bearingOffsetDeg: bearingOffsetRef.current,
+                  targetFillRatio: 0.85,
+                  maxZoom: 22.4,
+                  includeNearbyGroup: !showcaseModeRef.current
+                })
+              : computeIsometricCameraFit(initVol, {
+                  viewportWidth: vw,
+                  viewportHeight: vh,
+                  viewMode: 'isometric',
+                  bearingOffsetDeg: bearingOffsetRef.current
+                })
             : null;
 
         const fallbackCenter =
@@ -2112,6 +2263,17 @@ export default function MobileIsometricMap({
           setMapReady(true);
           if (!userMovedRef.current && !isFullExpandedRef.current && primaryEntryRef.current) {
             fitCameraToTarget({ targetEntry: primaryEntryRef.current, animate: false });
+          } else if (
+            !hasSavedView &&
+            isFullExpandedRef.current &&
+            !isDesktopRef.current &&
+            primaryEntryRef.current
+          ) {
+            fitCameraToTarget({
+              targetEntry: primaryEntryRef.current,
+              fitCluster: !showcaseModeRef.current,
+              animate: false
+            });
           }
         });
 
@@ -2417,8 +2579,12 @@ export default function MobileIsometricMap({
         // ignore if mid-teardown
       }
       if (!allowReframe) return;
-      if (enteringFull && !showcaseModeRef.current && (entriesRef.current || []).length > 1) {
-        fitCameraToTarget({ targetEntry: primaryEntryRef.current, fitCluster: true, animate: true });
+      if (enteringFull && primaryEntryRef.current) {
+        if (!showcaseModeRef.current) {
+          fitCameraToTarget({ targetEntry: primaryEntryRef.current, fitCluster: true, animate: true });
+        } else if (!isDesktopRef.current) {
+          fitCameraToTarget({ targetEntry: primaryEntryRef.current, fitCluster: false, animate: true });
+        }
       } else if (!isFullExpanded && !userMovedRef.current && primaryEntryRef.current) {
         fitCameraToTarget({ targetEntry: primaryEntryRef.current, animate: true });
       }
@@ -2438,9 +2604,13 @@ export default function MobileIsometricMap({
   }, [isFullExpanded, drawWireframes, fitCameraToTarget]);
 
   function handleFitLand() {
-    // Explicit user recenter: fit the land cleanly, keeping free-navigation unlocked in Full View
+    // Explicit user recenter: fit the targeted land (or nearby group on expanded mobile) cleanly
     userMovedRef.current = Boolean(isFullExpandedRef.current);
-    fitCameraToTarget({ targetEntry: primaryEntry, animate: true });
+    fitCameraToTarget({
+      targetEntry: primaryEntry,
+      fitCluster: Boolean(isFullExpandedRef.current && !isDesktopRef.current && !showcaseModeRef.current),
+      animate: true
+    });
   }
 
   function handleCenterMe() {

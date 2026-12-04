@@ -225,11 +225,22 @@ export function drawFloatingLandLabel(
 
 /**
  * Computes screen placement for a clickable HTML land label floating strictly above
- * a 3D prism wireframe, clamped cleanly inside viewport bounds.
+ * a 3D prism wireframe, clamped cleanly inside viewport bounds. When `objectRects`
+ * are supplied and top placement would cover projected 3D objects while clear space
+ * exists below the land prism, shifts the label cleanly below instead.
  */
 export function computeFloatingLandLabelBox(
   geom,
-  { viewportWidth = 400, liftPx = 22, minY = 52, pillHeight = 28, approxWidth = 170 } = {}
+  {
+    viewportWidth = 400,
+    viewportHeight = 0,
+    liftPx = 22,
+    minY = 52,
+    bottomInsetPx = 46,
+    pillHeight = 28,
+    approxWidth = 170,
+    objectRects = []
+  } = {}
 ) {
   const anchor = getPrismLabelAnchor(geom);
   if (!anchor || !anchor.visible) return null;
@@ -237,15 +248,62 @@ export function computeFloatingLandLabelBox(
   const minCenterX = Math.min(viewportWidth / 2, halfW + 10);
   const maxCenterX = Math.max(viewportWidth / 2, viewportWidth - halfW - 10);
   const centerX = Math.max(minCenterX, Math.min(maxCenterX, anchor.roofCenter.x));
-  const y = Math.max(minY, anchor.highestTopY - pillHeight - liftPx);
+  const topY = Math.max(minY, anchor.highestTopY - pillHeight - liftPx);
+
+  const validObjRects = Array.isArray(objectRects)
+    ? objectRects.filter(
+        (r) =>
+          r &&
+          Number.isFinite(Number(r.x)) &&
+          Number.isFinite(Number(r.y)) &&
+          Number(r.w) > 0 &&
+          Number(r.h) > 0
+      )
+    : [];
+
+  if (validObjRects.length > 0 && viewportHeight > minY + pillHeight + bottomInsetPx + 12) {
+    const topRect = { x: centerX - halfW, y: topY, w: approxWidth, h: pillHeight };
+    const topObjOverlap = validObjRects.reduce(
+      (sum, r) => sum + computeRectIntersectionArea(topRect, r, 4),
+      0
+    );
+    if (topObjOverlap > 0) {
+      const lowestBottomY = Math.max(
+        anchor.baseCenter.y,
+        ...(geom.bottom || []).map((pt) => (Number.isFinite(pt?.y) ? pt.y : anchor.baseCenter.y))
+      );
+      const maxBottomY = viewportHeight - bottomInsetPx - pillHeight;
+      const belowY = Math.min(maxBottomY, Math.max(minY, lowestBottomY + 10));
+      const belowRect = { x: centerX - halfW, y: belowY, w: approxWidth, h: pillHeight };
+      const belowObjOverlap = validObjRects.reduce(
+        (sum, r) => sum + computeRectIntersectionArea(belowRect, r, 4),
+        0
+      );
+      if (belowY >= minY && belowObjOverlap < topObjOverlap) {
+        return {
+          centerX,
+          y: belowY,
+          height: pillHeight,
+          fromX: centerX,
+          fromY: belowY,
+          toX: anchor.baseCenter.x,
+          toY: anchor.baseCenter.y,
+          placement: 'south',
+          anchor
+        };
+      }
+    }
+  }
+
   return {
     centerX,
-    y,
+    y: topY,
     height: pillHeight,
     fromX: centerX,
-    fromY: y + pillHeight,
+    fromY: topY + pillHeight,
     toX: anchor.roofCenter.x,
     toY: anchor.roofCenter.y,
+    placement: 'north',
     anchor
   };
 }
@@ -852,6 +910,61 @@ export function planOutsideBoxArtworkTag({
  * slightly outside the closest side of the projected land box and computes the exact
  * `boxEntry` point where its leader line crosses the box edge so the interior fades cleanly.
  */
+function computeFreeVerticalIntervals({
+  x,
+  w,
+  h,
+  minTop,
+  maxTop,
+  blockers = [],
+  pad = 6
+}) {
+  if (maxTop < minTop) return [];
+  if (!Array.isArray(blockers) || blockers.length === 0) {
+    return [[minTop, maxTop]];
+  }
+  const forbidden = [];
+  for (const b of blockers) {
+    if (!b || !(b.w > 0) || !(b.h > 0)) continue;
+    // Only blockers whose X span overlaps [x, x + w] (with pad) constrain Y
+    if (x + w + pad <= b.x || b.x + b.w + pad <= x) continue;
+    const lo = b.y - pad - h;
+    const hi = b.y + b.h + pad;
+    if (hi <= minTop || lo >= maxTop) continue;
+    forbidden.push([lo, hi]);
+  }
+  if (forbidden.length === 0) {
+    return [[minTop, maxTop]];
+  }
+
+  forbidden.sort((a, b) => a[0] - b[0]);
+  const merged = [forbidden[0]];
+  for (let i = 1; i < forbidden.length; i += 1) {
+    const cur = forbidden[i];
+    const prev = merged[merged.length - 1];
+    if (cur[0] <= prev[1]) {
+      prev[1] = Math.max(prev[1], cur[1]);
+    } else {
+      merged.push(cur);
+    }
+  }
+
+  const free = [];
+  let cursor = minTop;
+  for (const [lo, hi] of merged) {
+    if (lo >= cursor) {
+      free.push([cursor, Math.min(maxTop, lo)]);
+    }
+    if (hi > cursor) {
+      cursor = hi;
+    }
+  }
+  if (cursor <= maxTop) {
+    free.push([cursor, maxTop]);
+  }
+  return free.filter(([a, b]) => b >= a);
+}
+
 function findCollisionFreeVerticalY({
   idealY,
   x,
@@ -860,49 +973,22 @@ function findCollisionFreeVerticalY({
   minTop,
   maxTop,
   blockers = [],
-  gapPx = 6
+  gapPx = 6,
+  strict = false
 }) {
   const clampedIdeal = Math.max(minTop, Math.min(maxTop, idealY));
   if (!Array.isArray(blockers) || blockers.length === 0) return clampedIdeal;
 
   const tryWithPad = (pad) => {
-    const forbidden = [];
-    for (const b of blockers) {
-      if (!b || !(b.w > 0) || !(b.h > 0)) continue;
-      // Only blockers whose X span overlaps [x, x + w] (with pad) constrain Y
-      if (x + w + pad <= b.x || b.x + b.w + pad <= x) continue;
-      const lo = b.y - pad - h;
-      const hi = b.y + b.h + pad;
-      if (hi <= minTop || lo >= maxTop) continue;
-      forbidden.push([lo, hi]);
-    }
-    if (forbidden.length === 0) return clampedIdeal;
-
-    forbidden.sort((a, b) => a[0] - b[0]);
-    const merged = [forbidden[0]];
-    for (let i = 1; i < forbidden.length; i += 1) {
-      const cur = forbidden[i];
-      const prev = merged[merged.length - 1];
-      if (cur[0] <= prev[1]) {
-        prev[1] = Math.max(prev[1], cur[1]);
-      } else {
-        merged.push(cur);
-      }
-    }
-
-    const free = [];
-    let cursor = minTop;
-    for (const [lo, hi] of merged) {
-      if (lo >= cursor) {
-        free.push([cursor, Math.min(maxTop, lo)]);
-      }
-      if (hi > cursor) {
-        cursor = hi;
-      }
-    }
-    if (cursor <= maxTop) {
-      free.push([cursor, maxTop]);
-    }
+    const free = computeFreeVerticalIntervals({
+      x,
+      w,
+      h,
+      minTop,
+      maxTop,
+      blockers,
+      pad
+    });
     if (free.length === 0) return null;
 
     let bestY = null;
@@ -925,7 +1011,45 @@ function findCollisionFreeVerticalY({
     const found = tryWithPad(pad);
     if (found !== null) return found;
   }
-  return clampedIdeal;
+  return strict ? null : clampedIdeal;
+}
+
+function countIntervalCapacity(intervals, step) {
+  let total = 0;
+  for (const [a, b] of intervals) {
+    if (b < a) continue;
+    total += Math.floor((b - a) / step) + 1;
+  }
+  return total;
+}
+
+function packSlotsFromBottom(intervals, count, step) {
+  if (count <= 0 || !intervals.length) return [];
+  const ys = [];
+  for (let idx = intervals.length - 1; idx >= 0 && ys.length < count; idx -= 1) {
+    const [a, b] = intervals[idx];
+    let cur = b;
+    while (cur >= a - 1e-4 && ys.length < count) {
+      ys.push(Math.max(a, cur));
+      cur -= step;
+    }
+  }
+  ys.reverse();
+  return ys;
+}
+
+function packSlotsFromTop(intervals, count, step) {
+  if (count <= 0 || !intervals.length) return [];
+  const ys = [];
+  for (let idx = 0; idx < intervals.length && ys.length < count; idx += 1) {
+    const [a, b] = intervals[idx];
+    let cur = a;
+    while (cur <= b + 1e-4 && ys.length < count) {
+      ys.push(Math.min(b, cur));
+      cur += step;
+    }
+  }
+  return ys;
 }
 
 export function computeSideArtworkCallouts({
@@ -934,6 +1058,7 @@ export function computeSideArtworkCallouts({
   viewportWidth = 400,
   viewportHeight = 300,
   projectScreenPt = null,
+  projectObjectBounds = null,
   getSculptureTransform = null,
   selectedSculptureId = '',
   topInsetPx = 62,
@@ -944,7 +1069,8 @@ export function computeSideArtworkCallouts({
   landBox = null,
   dockOutsideBox = false,
   boxGapPx = 20,
-  avoidRects = []
+  avoidRects = [],
+  avoidObjects = true
 } = {}) {
   const visible = (sculptures || []).filter((sc) => sc && !sc.hidden && sc.id);
   if (visible.length === 0 || viewportWidth <= 0 || viewportHeight <= 0) return [];
@@ -1053,7 +1179,7 @@ export function computeSideArtworkCallouts({
       ? ''
       : buildSculptureShareUrl(sc.id) || `?sculpture=${encodeURIComponent(String(sc.id))}`;
 
-    return {
+    const baseItem = {
       sculpture: sc,
       sculptureId: String(sc.id),
       isPendingPreview,
@@ -1068,6 +1194,52 @@ export function computeSideArtworkCallouts({
       targetX,
       targetY,
       isSelected: Boolean(selectedSculptureId && String(selectedSculptureId) === String(sc.id))
+    };
+
+    const minObjW = isNarrow ? 54 : 46;
+    const minObjH = isNarrow ? 42 : 36;
+    const maxObjW = Math.max(minObjW, viewportWidth * 0.55);
+    const maxObjH = Math.max(minObjH, viewportHeight * 0.42);
+    let rawBounds = null;
+    if (!isOffScreen && typeof projectObjectBounds === 'function') {
+      try {
+        rawBounds = projectObjectBounds(sc, baseItem);
+      } catch {
+        rawBounds = null;
+      }
+    }
+    let objectRect = null;
+    if (!isOffScreen) {
+      if (
+        rawBounds &&
+        Number.isFinite(Number(rawBounds.x)) &&
+        Number.isFinite(Number(rawBounds.y)) &&
+        Number(rawBounds.w) > 0 &&
+        Number(rawBounds.h) > 0
+      ) {
+        const cxObj = Number(rawBounds.x) + Number(rawBounds.w) * 0.5;
+        const cyObj = Number(rawBounds.y) + Number(rawBounds.h) * 0.5;
+        const clampedW = Math.max(minObjW, Math.min(maxObjW, Number(rawBounds.w) + 12));
+        const clampedH = Math.max(minObjH, Math.min(maxObjH, Number(rawBounds.h) + 12));
+        objectRect = {
+          x: cxObj - clampedW * 0.5,
+          y: cyObj - clampedH * 0.5,
+          w: clampedW,
+          h: clampedH
+        };
+      } else {
+        objectRect = {
+          x: targetX - minObjW * 0.5,
+          y: targetY - minObjH * 0.5,
+          w: minObjW,
+          h: minObjH
+        };
+      }
+    }
+
+    return {
+      ...baseItem,
+      objectRect
     };
   });
 
@@ -1167,6 +1339,38 @@ export function computeSideArtworkCallouts({
     return side === 'left' ? marginPx : Math.max(marginPx, viewportWidth - marginPx - itemWidth);
   };
 
+  const objectKeepOutRects = avoidObjects
+    ? projected.map((item) => item.objectRect).filter(Boolean)
+    : [];
+  let objectsBandRect = null;
+  if (objectKeepOutRects.length > 0) {
+    let bMinX = Infinity;
+    let bMaxX = -Infinity;
+    let bMinY = Infinity;
+    let bMaxY = -Infinity;
+    for (const r of objectKeepOutRects) {
+      if (r.x < bMinX) bMinX = r.x;
+      if (r.x + r.w > bMaxX) bMaxX = r.x + r.w;
+      if (r.y < bMinY) bMinY = r.y;
+      if (r.y + r.h > bMaxY) bMaxY = r.y + r.h;
+    }
+    // When a land fills a large share of viewport width (e.g. 80-90% expanded mobile map),
+    // extend the objects clear-band across the land's horizontal footprint so labels shift
+    // cleanly above or below the objects rather than sitting across the middle of the land.
+    if (landBox && landBox.width >= viewportWidth * 0.52) {
+      bMinX = Math.min(bMinX, landBox.minX);
+      bMaxX = Math.max(bMaxX, landBox.maxX);
+    }
+    if (Number.isFinite(bMinX) && bMaxX > bMinX && bMaxY > bMinY) {
+      objectsBandRect = {
+        x: bMinX,
+        y: bMinY,
+        w: bMaxX - bMinX,
+        h: bMaxY - bMinY
+      };
+    }
+  }
+
   const placedAllRects = [];
 
   const placeColumn = (items, side) => {
@@ -1174,99 +1378,266 @@ export function computeSideArtworkCallouts({
     const minTop = topInsetPx;
     const maxBottom = Math.max(minTop + labelHeight, viewportHeight - bottomInsetPx);
     const maxTop = Math.max(minTop, maxBottom - labelHeight);
+    const step = labelHeight + gapPx;
 
-    // Phase 1: Initial monotonic placement avoiding HUD / land-label blockers
+    const itemWidths = sorted.map((item) => estimateCalloutWidth(item, maxLabelWidth));
+    const colMaxWidth = itemWidths.length > 0 ? Math.max(...itemWidths) : minLabelWidth;
+    const probeY =
+      sorted.length > 0
+        ? Math.max(minTop, Math.min(maxTop, sorted[Math.floor(sorted.length / 2)].targetY - labelHeight / 2))
+        : minTop;
+    const probeX = computeCalloutX(side, colMaxWidth, probeY);
+    const columnIntersectsObjects =
+      Boolean(avoidObjects && objectsBandRect) &&
+      (probeX + colMaxWidth + gapPx > objectsBandRect.x &&
+        objectsBandRect.x + objectsBandRect.w + gapPx > probeX);
+
     const placed = [];
-    for (let i = 0; i < sorted.length; i += 1) {
-      const item = sorted[i];
-      const itemWidth = estimateCalloutWidth(item, maxLabelWidth);
-      const prevFloor = i > 0 ? placed[i - 1].y + labelHeight + gapPx : minTop;
-      const desiredY = Math.max(prevFloor, Math.min(maxTop, item.targetY - labelHeight / 2));
-      let x = computeCalloutX(side, itemWidth, desiredY);
-      const blockers = [
-        ...normalizedAvoidRects,
-        ...placedAllRects,
-        ...placed.map((p) => ({ x: p.x, y: p.y, w: p.width, h: labelHeight }))
-      ];
-      let y = findCollisionFreeVerticalY({
-        idealY: desiredY,
-        x,
-        w: itemWidth,
+
+    // When a zoomed-in land's objects share this column's horizontal span, shift labels cleanly
+    // UP above the objects and/or DOWN below the objects so users can see through the land unobstructed.
+    let usedClearBandPartition = false;
+    if (sorted.length > 0 && columnIntersectsObjects && objectsBandRect) {
+      const hardBlockersBase = [...normalizedAvoidRects, ...placedAllRects];
+      const tier1Intervals = computeFreeVerticalIntervals({
+        x: probeX,
+        w: colMaxWidth,
         h: labelHeight,
-        minTop: prevFloor <= maxTop ? prevFloor : minTop,
+        minTop,
         maxTop,
-        blockers,
-        gapPx
+        blockers: [...hardBlockersBase, objectsBandRect],
+        pad: gapPx
       });
-      // Re-evaluate X for sloped land box at resolved Y, then verify Y once more if X shifted
-      const nextX = computeCalloutX(side, itemWidth, y);
-      if (Math.abs(nextX - x) > 1) {
-        x = nextX;
-        const collidesAfterXShift = blockers.some((b) =>
-          rectsOverlap({ x, y, w: itemWidth, h: labelHeight }, b, gapPx)
+      const bandMidY = objectsBandRect.y + objectsBandRect.h * 0.5;
+      const aboveIntervals = tier1Intervals.filter(([, b]) => b + labelHeight * 0.5 <= bandMidY);
+      const belowIntervals = tier1Intervals.filter(([, b]) => b + labelHeight * 0.5 > bandMidY);
+      const capAbove = countIntervalCapacity(aboveIntervals, step);
+      const capBelow = countIntervalCapacity(belowIntervals, step);
+
+      if (sorted.length <= capAbove + capBelow) {
+        const nearestAboveBottom =
+          aboveIntervals.length > 0 ? aboveIntervals[aboveIntervals.length - 1][1] : null;
+        const nearestBelowTop = belowIntervals.length > 0 ? belowIntervals[0][0] : null;
+        let naturalAboveCount = 0;
+        for (const item of sorted) {
+          const ideal = item.targetY - labelHeight / 2;
+          const distUp =
+            nearestAboveBottom !== null ? Math.abs(ideal - nearestAboveBottom) : Infinity;
+          const distDown =
+            nearestBelowTop !== null ? Math.abs(ideal - nearestBelowTop) : Infinity;
+          if (distUp < distDown) naturalAboveCount += 1;
+        }
+        const minK = Math.max(0, sorted.length - capBelow);
+        const maxK = Math.min(capAbove, sorted.length);
+        const kAbove = Math.max(minK, Math.min(maxK, naturalAboveCount));
+        const kBelow = sorted.length - kAbove;
+
+        const aboveYs = packSlotsFromBottom(aboveIntervals, kAbove, step);
+        const belowYs = packSlotsFromTop(belowIntervals, kBelow, step);
+        const assignedYs = [...aboveYs, ...belowYs];
+
+        if (assignedYs.length === sorted.length) {
+          let allValid = true;
+          const candidatePlaced = [];
+          for (let i = 0; i < sorted.length; i += 1) {
+            const item = sorted[i];
+            const itemWidth = itemWidths[i];
+            const y = assignedYs[i];
+            const x = computeCalloutX(side, itemWidth, y);
+            const rect = { x, y, w: itemWidth, h: labelHeight };
+            const collidesHard =
+              hardBlockersBase.some((b) => rectsOverlap(rect, b, 0)) ||
+              candidatePlaced.some((p) =>
+                rectsOverlap(rect, { x: p.x, y: p.y, w: p.width, h: labelHeight }, 0)
+              );
+            if (collidesHard) {
+              allValid = false;
+              break;
+            }
+            candidatePlaced.push({
+              ...item,
+              side,
+              x,
+              y,
+              width: itemWidth
+            });
+          }
+          if (allValid) {
+            placed.push(...candidatePlaced);
+            usedClearBandPartition = true;
+          }
+        }
+      }
+    }
+
+    if (!usedClearBandPartition) {
+      // Phase 1: Monotonic or object-clearing vertical placement avoiding HUD / land-label / object blockers
+      for (let i = 0; i < sorted.length; i += 1) {
+        const item = sorted[i];
+        const itemWidth = itemWidths[i];
+        const prevFloor = i > 0 ? placed[i - 1].y + labelHeight + gapPx : minTop;
+        const desiredY = Math.max(
+          columnIntersectsObjects ? minTop : prevFloor,
+          Math.min(maxTop, item.targetY - labelHeight / 2)
         );
-        if (collidesAfterXShift) {
+        let x = computeCalloutX(side, itemWidth, desiredY);
+        const hardBlockers = [
+          ...normalizedAvoidRects,
+          ...placedAllRects,
+          ...placed.map((p) => ({ x: p.x, y: p.y, w: p.width, h: labelHeight }))
+        ];
+        const searchMinTop = columnIntersectsObjects
+          ? minTop
+          : prevFloor <= maxTop
+            ? prevFloor
+            : minTop;
+
+        let y = null;
+        if (columnIntersectsObjects && objectsBandRect) {
           y = findCollisionFreeVerticalY({
-            idealY: y,
+            idealY: desiredY,
             x,
             w: itemWidth,
             h: labelHeight,
-            minTop: prevFloor <= maxTop ? prevFloor : minTop,
+            minTop: searchMinTop,
             maxTop,
-            blockers,
-            gapPx
+            blockers: [...hardBlockers, objectsBandRect],
+            gapPx,
+            strict: true
           });
+          if (y === null && objectKeepOutRects.length > 0) {
+            y = findCollisionFreeVerticalY({
+              idealY: desiredY,
+              x,
+              w: itemWidth,
+              h: labelHeight,
+              minTop: searchMinTop,
+              maxTop,
+              blockers: [...hardBlockers, ...objectKeepOutRects],
+              gapPx,
+              strict: true
+            });
+          }
         }
-      }
-      placed.push({
-        ...item,
-        side,
-        x,
-        y,
-        width: itemWidth
-      });
-    }
-
-    // Phase 2: Gentle backward pull-up if bottom overflowed, strictly preserving zero overlap with blockers
-    if (placed.length > 0) {
-      const overflow = placed[placed.length - 1].y + labelHeight - maxBottom;
-      if (overflow > 0) {
-        for (let i = placed.length - 1; i >= 0; i -= 1) {
-          const item = placed[i];
-          const upperBound =
-            i < placed.length - 1 ? placed[i + 1].y - labelHeight - gapPx : maxTop;
-          const targetPullY = Math.max(minTop, Math.min(upperBound, item.y - overflow));
-          const otherBlockers = [
-            ...normalizedAvoidRects,
-            ...placedAllRects,
-            ...placed
-              .filter((_, idx) => idx !== i)
-              .map((p) => ({ x: p.x, y: p.y, w: p.width, h: labelHeight }))
-          ];
-          item.y = findCollisionFreeVerticalY({
-            idealY: targetPullY,
-            x: item.x,
-            w: item.width,
+        if (y === null) {
+          y = findCollisionFreeVerticalY({
+            idealY: desiredY,
+            x,
+            w: itemWidth,
             h: labelHeight,
-            minTop,
-            maxTop: Math.max(minTop, upperBound),
-            blockers: otherBlockers,
+            minTop: searchMinTop,
+            maxTop,
+            blockers: hardBlockers,
             gapPx
           });
-          item.x = computeCalloutX(side, item.width, item.y);
+        }
+        // Re-evaluate X for sloped land box at resolved Y, then verify Y once more if X shifted
+        const nextX = computeCalloutX(side, itemWidth, y);
+        if (Math.abs(nextX - x) > 1) {
+          x = nextX;
+          const collidesAfterXShift = hardBlockers.some((b) =>
+            rectsOverlap({ x, y, w: itemWidth, h: labelHeight }, b, gapPx)
+          );
+          if (collidesAfterXShift) {
+            y = findCollisionFreeVerticalY({
+              idealY: y,
+              x,
+              w: itemWidth,
+              h: labelHeight,
+              minTop: searchMinTop,
+              maxTop,
+              blockers: hardBlockers,
+              gapPx
+            });
+          }
+        }
+        placed.push({
+          ...item,
+          side,
+          x,
+          y,
+          width: itemWidth
+        });
+      }
+
+      // Phase 2: Gentle backward pull-up if bottom overflowed, strictly preserving zero overlap with blockers
+      if (placed.length > 0 && !columnIntersectsObjects) {
+        const overflow = placed[placed.length - 1].y + labelHeight - maxBottom;
+        if (overflow > 0) {
+          for (let i = placed.length - 1; i >= 0; i -= 1) {
+            const item = placed[i];
+            const upperBound =
+              i < placed.length - 1 ? placed[i + 1].y - labelHeight - gapPx : maxTop;
+            const targetPullY = Math.max(minTop, Math.min(upperBound, item.y - overflow));
+            const otherBlockers = [
+              ...normalizedAvoidRects,
+              ...placedAllRects,
+              ...placed
+                .filter((_, idx) => idx !== i)
+                .map((p) => ({ x: p.x, y: p.y, w: p.width, h: labelHeight }))
+            ];
+            item.y = findCollisionFreeVerticalY({
+              idealY: targetPullY,
+              x: item.x,
+              w: item.width,
+              h: labelHeight,
+              minTop,
+              maxTop: Math.max(minTop, upperBound),
+              blockers: otherBlockers,
+              gapPx
+            });
+            item.x = computeCalloutX(side, item.width, item.y);
+          }
         }
       }
     }
 
-    return placed.map((item) => {
+    return placed.map((item, idx) => {
       const rx = Math.round(item.x);
       const ry = Math.round(item.y);
       placedAllRects.push({ x: rx, y: ry, w: item.width, h: labelHeight });
 
-      const fromX = side === 'left' ? rx + item.width : rx;
-      const fromY = ry + labelHeight / 2;
-      const elbowX = side === 'left' ? fromX + elbowStub : fromX - elbowStub;
-      const elbowY = fromY;
+      // Default side-edge elbow keeps stacked leader lines cleanly outside the column of pills.
+      // Only exit from top/bottom edge when target lies horizontally inside this pill AND no peer
+      // pill in the same column sits between the pill and its target (avoiding doubling back over itself).
+      const targetInsidePillX = item.targetX > rx + 8 && item.targetX < rx + item.width - 8;
+      const pillStrictlyBelow = ry - 6 > item.targetY;
+      const pillStrictlyAbove = ry + labelHeight + 6 < item.targetY;
+      let hasPeerInBetween = false;
+      if (targetInsidePillX && (pillStrictlyBelow || pillStrictlyAbove)) {
+        const segMinY = pillStrictlyBelow ? item.targetY : ry + labelHeight;
+        const segMaxY = pillStrictlyBelow ? ry : item.targetY;
+        for (let j = 0; j < placed.length; j += 1) {
+          if (j === idx) continue;
+          const peer = placed[j];
+          if (
+            peer.y + labelHeight > segMinY &&
+            peer.y < segMaxY &&
+            item.targetX >= peer.x - 4 &&
+            item.targetX <= peer.x + peer.width + 4
+          ) {
+            hasPeerInBetween = true;
+            break;
+          }
+        }
+      }
+
+      let fromX;
+      let fromY;
+      let elbowX;
+      let elbowY;
+      if (targetInsidePillX && (pillStrictlyBelow || pillStrictlyAbove) && !hasPeerInBetween) {
+        fromX = Math.max(rx + 10, Math.min(rx + item.width - 10, item.targetX));
+        fromY = pillStrictlyBelow ? ry : ry + labelHeight;
+        elbowX = fromX;
+        elbowY = fromY;
+      } else {
+        fromX = side === 'left' ? rx + item.width : rx;
+        fromY = ry + labelHeight / 2;
+        elbowX = side === 'left' ? fromX + elbowStub : fromX - elbowStub;
+        elbowY = fromY;
+      }
+
       const boxEntry = landBox
         ? findBoxEntryPoint(
             landBox,
