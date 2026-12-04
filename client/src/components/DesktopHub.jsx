@@ -3196,7 +3196,7 @@ export default function DesktopHub({
     <div className="desktop-shell">
       <header className="desktop-nav">
         <div className="brand">
-          <BrandLogo variant="lockup" height={34} />
+          <BrandLogo variant="mark" height={40} className="desktop-nav-brand-mark" />
         </div>
 
         <DesktopLiveActivityTicker

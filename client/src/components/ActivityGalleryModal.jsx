@@ -48,6 +48,7 @@ export default function ActivityGalleryModal({
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [notice, setNotice] = useState('');
+  const [lastDeployed, setLastDeployed] = useState(null); // { activityId, title, parcelId }
   const [errorMsg, setErrorMsg] = useState('');
 
   const loadGallery = useCallback(async () => {
@@ -74,6 +75,7 @@ export default function ActivityGalleryModal({
   useEffect(() => {
     if (open) {
       setNotice('');
+      setLastDeployed(null);
       setActivePlayItem(null);
       setCheckedSteps({});
       loadGallery();
@@ -87,6 +89,7 @@ export default function ActivityGalleryModal({
     setActivePlayItem({ item, isLive });
     setCheckedSteps({});
     setNotice('');
+    setLastDeployed(null);
   };
 
   const handleCompletePlay = async () => {
@@ -104,6 +107,7 @@ export default function ActivityGalleryModal({
       }
     }
     const msg = `Completed "${activePlayItem.item?.title || 'Activity'}"!`;
+    setLastDeployed(null);
     setNotice(msg);
     notifySettingsSaved(msg);
   };
@@ -121,21 +125,50 @@ export default function ActivityGalleryModal({
     setBusyId(`deploy:${tpl.templateId}`);
     setErrorMsg('');
     setNotice('');
+    setLastDeployed(null);
     try {
       const res = await api.createActivity(parcelId, {
         definition: tpl,
         materializePrimitives: true
       });
       triggerHaptic('success');
-      const msg =
-        res.mode === 'proposed'
-          ? `Proposed "${tpl.title}" into ${parcelId}'s Activity queue!`
-          : `Deployed "${tpl.title}" live on ${parcelId}!`;
+      const isProposed = res.mode === 'proposed';
+      const msg = isProposed
+        ? `Proposed "${tpl.title}" into ${parcelId}'s Activity queue!`
+        : `Deployed "${tpl.title}" live on ${parcelId}!`;
+      if (!isProposed && res.activity?.id) {
+        setLastDeployed({
+          activityId: res.activity.id,
+          title: tpl.title,
+          parcelId
+        });
+      }
       setNotice(msg);
       notifySettingsSaved(msg);
       await loadGallery();
     } catch (err) {
       setErrorMsg(err?.message || 'Could not deploy template.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleUndoDeploy = async () => {
+    if (!lastDeployed?.activityId) return;
+    const target = lastDeployed;
+    triggerHaptic('tap');
+    setBusyId(`undo:${target.activityId}`);
+    setErrorMsg('');
+    try {
+      await api.deleteActivity(target.activityId);
+      triggerHaptic('success');
+      setLastDeployed(null);
+      const msg = `Undid "${target.title}" on ${target.parcelId}.`;
+      setNotice(msg);
+      notifySettingsSaved(msg);
+      await loadGallery();
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not undo deployed Activity.');
     } finally {
       setBusyId('');
     }
@@ -242,8 +275,25 @@ export default function ActivityGalleryModal({
             </div>
           )}
           {notice && (
-            <div className="status-banner status-banner-ok" role="status">
-              ✅ {notice}
+            <div
+              className={`status-banner status-banner-ok ${
+                lastDeployed ? 'status-banner-with-action' : ''
+              }`.trim()}
+              role="status"
+              data-testid="activity-deploy-status-banner"
+            >
+              <span>✅ {notice}</span>
+              {lastDeployed && (
+                <button
+                  type="button"
+                  className="btn btn-xs status-banner-undo-btn"
+                  data-testid="activity-deploy-undo-btn"
+                  disabled={busyId === `undo:${lastDeployed.activityId}`}
+                  onClick={handleUndoDeploy}
+                >
+                  {busyId === `undo:${lastDeployed.activityId}` ? 'Undoing…' : '↩ Undo'}
+                </button>
+              )}
             </div>
           )}
 

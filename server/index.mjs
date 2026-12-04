@@ -283,6 +283,7 @@ import {
   getConsensusStatus,
   validateActivityDefinition,
   createActivityOrPropose,
+  deleteActivity,
   listActivities,
   getActivityById,
   recordActivityProgress,
@@ -3470,6 +3471,17 @@ export function createAppServer(serverOptions = {}) {
       recordActivityProgress(chatDb, {
         activityId: req.params.id,
         completed: Boolean(req.body?.completed)
+      })
+    )
+  );
+
+  app.delete(
+    '/api/activities/:id',
+    requireAuth,
+    handleChatRoute((req) =>
+      deleteActivity(chatDb, {
+        activityId: req.params.id,
+        user: req.user
       })
     )
   );

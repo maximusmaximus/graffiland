@@ -185,8 +185,8 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     const welcomeSelector = '[aria-label="SPRAY.LAND first-visit overview"]';
     const welcomeVisible = await page.isVisible(welcomeSelector);
     assert.equal(welcomeVisible, true);
-    // Verify official Voxel Spray Can brand lockup renders in both navbar & intro card, with NO "Welcome"
-    assert.equal(await page.locator('.desktop-nav [data-testid="brand-logo-lockup"]').isVisible(), true);
+    // Verify official Voxel Spray Can mark in desktop navbar & full lockup in intro card, with NO "Welcome"
+    assert.equal(await page.locator('.desktop-nav [data-testid="brand-logo-mark"]').isVisible(), true);
     assert.equal(await page.locator('.welcome-overlay-card [data-testid="brand-logo-lockup"]').isVisible(), true);
     const introCardText = await page.locator('.welcome-overlay-card').textContent();
     assert.equal(/welcome/i.test(introCardText || ''), false, 'Intro card should not say Welcome');
