@@ -3076,10 +3076,28 @@ export function createAppServer(serverOptions = {}) {
 
   app.get(
     '/api/proposals',
-    handleChatRoute((req) => {
+    handleChatRoute(async (req) => {
       const authUser = getAuthUserFromRequest(req);
+      const parcelId = String(req.query?.parcelId || '').trim();
+      const rawParcelIds = String(req.query?.parcelIds || '').trim();
+      const governedOnly = String(req.query?.governedOnly || '') === '1';
+      let parcelIds = null;
+      if (!parcelId && rawParcelIds) {
+        parcelIds = rawParcelIds
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+      } else if (!parcelId && governedOnly) {
+        if (!authUser?.id) {
+          parcelIds = [];
+        } else {
+          const gov = await listGovernedLandsForUser(chatDb, { user: authUser });
+          parcelIds = (gov?.lands || []).map((l) => l.parcelId).filter(Boolean);
+        }
+      }
       return listProposals(chatDb, {
-        parcelId: String(req.query?.parcelId || ''),
+        parcelId,
+        parcelIds,
         queueType: String(req.query?.queueType || ''),
         status: String(req.query?.status || ''),
         proposerSub: String(req.query?.mine || '') === '1' ? authUser?.id || '' : '',

@@ -75,8 +75,24 @@ const CATEGORY_META = [
     icon: '💎',
     label: 'Sales, royalties & land activity',
     hint: 'Marketplace purchases, royalties, and quest updates on your lands.'
+  },
+  {
+    key: 'governance_proposals',
+    icon: '🏛️',
+    label: 'Proposals & Land DAO governance',
+    hint: 'Incoming edit, Trigger, Link, Transport, Activity, and DAO vote proposals to review in Governance.'
   }
 ];
+
+const GOV_QUEUE_DISPLAY_LABELS = {
+  trigger: 'Trigger',
+  link: 'Link',
+  edit: 'Edit',
+  dao_config: 'DAO Config',
+  dao_treasury: 'Treasury',
+  transport: 'Transport',
+  activity: 'Activity'
+};
 
 const DEFAULT_PREFS = {
   sculpture_on_land: true,
@@ -84,6 +100,7 @@ const DEFAULT_PREFS = {
   mint_limit_reached: true,
   land_expiring: true,
   land_activity: true,
+  governance_proposals: true,
   browser_push_enabled: false
 };
 
@@ -152,6 +169,8 @@ function useNotificationEngine({
   refreshSignal = 0,
   pendingApprovals = null,
   pendingApprovalsLoaded = true,
+  pendingGovernanceProposals = null,
+  pendingGovernanceProposalsLoaded = true,
   liveLandChats = null,
   onRequestPendingRefresh = null,
   onApprovalResolved = null,
@@ -166,6 +185,8 @@ function useNotificationEngine({
   const [serverUnreadCount, setServerUnreadCount] = useState(0);
   const [fetchedPending, setFetchedPending] = useState([]);
   const [fetchedPendingLoaded, setFetchedPendingLoaded] = useState(false);
+  const [fetchedGovProposals, setFetchedGovProposals] = useState([]);
+  const [fetchedGovProposalsLoaded, setFetchedGovProposalsLoaded] = useState(false);
   const [resolvedRequestIds, setResolvedRequestIds] = useState(() => new Set());
   const [viewedWhileOpenIds, setViewedWhileOpenIds] = useState(() => new Set());
   const [dismissedLiveChatIds, setDismissedLiveChatIds] = useState(() => new Set());
@@ -276,6 +297,8 @@ function useNotificationEngine({
   const lastFocusRefreshMsRef = useRef(0);
   const pendingApprovalsRef = useRef(pendingApprovals);
   pendingApprovalsRef.current = pendingApprovals;
+  const pendingGovProposalsRef = useRef(pendingGovernanceProposals);
+  pendingGovProposalsRef.current = pendingGovernanceProposals;
   const onRequestPendingRefreshRef = useRef(onRequestPendingRefresh);
   onRequestPendingRefreshRef.current = onRequestPendingRefresh;
 
@@ -290,6 +313,9 @@ function useNotificationEngine({
   const hasPendingSync = Array.isArray(pendingApprovals)
     ? pendingApprovalsLoaded !== false
     : fetchedPendingLoaded;
+  const hasGovProposalsSync = Array.isArray(pendingGovernanceProposals)
+    ? pendingGovernanceProposalsLoaded !== false
+    : fetchedGovProposalsLoaded;
 
   const livePendingList = useMemo(() => {
     const source = Array.isArray(pendingApprovals) ? pendingApprovals : fetchedPending;
@@ -305,6 +331,22 @@ function useNotificationEngine({
     }
     return map;
   }, [livePendingList]);
+
+  const livePendingGovProposals = useMemo(() => {
+    if (preferences.governance_proposals === false) return [];
+    const source = Array.isArray(pendingGovernanceProposals)
+      ? pendingGovernanceProposals
+      : fetchedGovProposals;
+    return (source || []).filter((p) => p && p.id && p.status === 'pending');
+  }, [pendingGovernanceProposals, fetchedGovProposals, preferences.governance_proposals]);
+
+  const pendingGovById = useMemo(() => {
+    const map = new Map();
+    for (const prop of livePendingGovProposals) {
+      map.set(String(prop.id), prop);
+    }
+    return map;
+  }, [livePendingGovProposals]);
 
   // Reactively derive history & inbox lists so async pendingApprovals updates NEVER drop alerts
   const allNotifications = useMemo(
@@ -329,9 +371,27 @@ function useNotificationEngine({
           if (pendingById.has(n.meta.requestId)) return true;
           return !hasPendingSync && !n.read;
         }
+        if (n.actionType === 'open_governance_proposal' && n.meta?.proposalId) {
+          const propId = String(n.meta.proposalId);
+          const isPendingPropAlert = !n.meta?.status || n.meta.status === 'pending';
+          if (isPendingPropAlert) {
+            if (pendingGovById.has(propId)) return true;
+            if (hasGovProposalsSync) return false;
+            return !n.read;
+          }
+        }
         return !n.read || (open && viewedWhileOpenIds.has(n.id));
       }),
-    [allNotifications, resolvedRequestIds, pendingById, hasPendingSync, open, viewedWhileOpenIds]
+    [
+      allNotifications,
+      resolvedRequestIds,
+      pendingById,
+      hasPendingSync,
+      pendingGovById,
+      hasGovProposalsSync,
+      open,
+      viewedWhileOpenIds
+    ]
   );
 
   const isMobileVariant = variant === 'mobile';
@@ -485,6 +545,8 @@ function useNotificationEngine({
         setServerUnreadCount(0);
         setFetchedPending([]);
         setFetchedPendingLoaded(false);
+        setFetchedGovProposals([]);
+        setFetchedGovProposalsLoaded(false);
         setResolvedRequestIds(new Set());
         setViewedWhileOpenIds(new Set());
         setMintStatus(null);
@@ -495,10 +557,18 @@ function useNotificationEngine({
         const shouldFetchPending =
           !Array.isArray(pendingApprovalsRef.current) &&
           typeof api.listPendingSignatures === 'function';
-        const [res, sigRes] = await Promise.all([
+        const shouldFetchGovProposals =
+          !Array.isArray(pendingGovProposalsRef.current) &&
+          typeof api.listProposals === 'function';
+        const [res, sigRes, govRes] = await Promise.all([
           api.getNotifications(40),
           shouldFetchPending
             ? api.listPendingSignatures().catch(() => null)
+            : Promise.resolve(null),
+          shouldFetchGovProposals
+            ? api
+                .listProposals({ governedOnly: true, status: 'pending', limit: 40 })
+                .catch(() => null)
             : Promise.resolve(null)
         ]);
         const list = Array.isArray(res?.notifications) ? res.notifications : [];
@@ -516,6 +586,13 @@ function useNotificationEngine({
             }
             return next;
           });
+        }
+        if (govRes && Array.isArray(govRes.proposals)) {
+          const freshGovPending = govRes.proposals.filter(
+            (p) => p && p.id && p.status === 'pending'
+          );
+          setFetchedGovProposals(freshGovPending);
+          setFetchedGovProposalsLoaded(true);
         }
         const computedPageUnread = list.filter((n) => n && !n.read).length;
         const reportedUnread = Number.isFinite(Number(res?.unreadCount))
@@ -581,6 +658,8 @@ function useNotificationEngine({
       setServerUnreadCount(0);
       setFetchedPending([]);
       setFetchedPendingLoaded(false);
+      setFetchedGovProposals([]);
+      setFetchedGovProposalsLoaded(false);
       setMintStatus(null);
       return;
     }
@@ -625,7 +704,7 @@ function useNotificationEngine({
   }, [user, refreshSignal]);
 
   // Automatically mark displayed non-approval inbox notifications as seen/read when the user opens Inbox
-  // (Pending approvals stay actionable & keep their bell badge count until approved or rejected!)
+  // (Pending approvals & pending governance proposals stay actionable in the bell until resolved!)
   useEffect(() => {
     if (!open || activeTab !== 'inbox' || !user) return;
     const newlyViewedIds = notifications
@@ -633,6 +712,9 @@ function useNotificationEngine({
         if (viewedWhileOpenIdsRef.current.has(n.id)) return false;
         const pendingReqId = n.actionType === 'open_land_approval' ? n.meta?.requestId : '';
         if (pendingReqId && pendingById.has(pendingReqId)) return false;
+        const pendingPropId =
+          n.actionType === 'open_governance_proposal' ? String(n.meta?.proposalId || '') : '';
+        if (pendingPropId && pendingGovById.has(pendingPropId)) return false;
         if (n.actionType === 'sign_snapshot_terms') return false;
         return !n.read;
       })
@@ -643,7 +725,7 @@ function useNotificationEngine({
     }
     setViewedWhileOpenIds(new Set(viewedWhileOpenIdsRef.current));
     api.markNotificationsRead({ ids: newlyViewedIds }).catch(() => {});
-  }, [open, activeTab, notifications, pendingById, user]);
+  }, [open, activeTab, notifications, pendingById, pendingGovById, user]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -710,13 +792,17 @@ function useNotificationEngine({
     const effective = overrideAction ? { ...item, ...overrideAction } : item;
     const pendingReqId = item?.actionType === 'open_land_approval' ? item?.meta?.requestId : '';
     const isStillPendingApproval = Boolean(pendingReqId && pendingById.has(pendingReqId));
+    const pendingPropId =
+      item?.actionType === 'open_governance_proposal' ? String(item?.meta?.proposalId || '') : '';
+    const isStillPendingGovProposal = Boolean(pendingPropId && pendingGovById.has(pendingPropId));
     if (
       item?.id &&
       !item.isSyntheticPending &&
       !item.isRetryReminder &&
       !item.isDriftWarning &&
       !item.isLiveLandChat &&
-      !isStillPendingApproval
+      !isStillPendingApproval &&
+      !isStillPendingGovProposal
     ) {
       viewedWhileOpenIdsRef.current.add(item.id);
       setViewedWhileOpenIds(new Set(viewedWhileOpenIdsRef.current));
@@ -1424,6 +1510,42 @@ function useNotificationEngine({
       };
     });
 
+  const existingGovPropIdsInNotifs = new Set(
+    notifications
+      .filter((n) => n.actionType === 'open_governance_proposal' && n.meta?.proposalId)
+      .map((n) => String(n.meta.proposalId))
+  );
+  const syntheticGovProposalNotifs = livePendingGovProposals
+    .filter((prop) => !existingGovPropIdsInNotifs.has(String(prop.id)))
+    .map((prop) => {
+      const queueLabel = GOV_QUEUE_DISPLAY_LABELS[prop.queueType] || 'Governance';
+      const landTitle = prop.landDisplayName || prop.parcelId || 'your Land';
+      const byLabel = prop.proposerName ? ` by ${prop.proposerName}` : '';
+      return {
+        id: `gov-proposal:${prop.id}`,
+        isSyntheticPending: true,
+        isGovProposal: true,
+        read: false,
+        category: 'governance_proposals',
+        severity: prop.queueType === 'dao_treasury' ? 'warning' : 'action',
+        title: `🏛️ Proposal: ${prop.title || 'Governance Proposal'}`,
+        message: `${queueLabel} proposal on ${landTitle}${byLabel} — open Governance to review all pending proposals.`,
+        parcelId: prop.parcelId || '',
+        sculptureId: prop.sculptureId || '',
+        actionType: 'open_governance_proposal',
+        actionLabel: 'Review in Governance',
+        createdAt: prop.createdAt || '',
+        meta: {
+          proposalId: prop.id,
+          queueType: prop.queueType || '',
+          action: prop.action || '',
+          status: 'pending',
+          governanceMode: prop.governanceMode || 'landholder',
+          landTitle
+        }
+      };
+    });
+
   const exitingKeySet = useMemo(() => {
     const set = new Set();
     for (const entry of exitingItems) {
@@ -1439,6 +1561,7 @@ function useNotificationEngine({
     ...driftWarningNotifs,
     ...activeLiveLandChatNotifs,
     ...syntheticPendingNotifs,
+    ...syntheticGovProposalNotifs,
     ...notifications
   ].filter((item) => {
     const reqId = item.actionType === 'open_land_approval' ? item.meta?.requestId : '';
@@ -1501,6 +1624,9 @@ function useNotificationEngine({
       if (n.read || viewedWhileOpenIds.has(n.id)) return false;
       const pendingReqId = n.actionType === 'open_land_approval' ? n.meta?.requestId : '';
       if (pendingReqId && pendingById.has(pendingReqId)) return false; // counted via livePendingList
+      const pendingPropId =
+        n.actionType === 'open_governance_proposal' ? String(n.meta?.proposalId || '') : '';
+      if (pendingPropId && pendingGovById.has(pendingPropId)) return false; // counted via livePendingGovProposals
       return true;
     }).length;
     if (open && activeTab === 'inbox') return 0;
@@ -1512,6 +1638,7 @@ function useNotificationEngine({
     notifications,
     viewedWhileOpenIds,
     pendingById,
+    pendingGovById,
     open,
     activeTab,
     rawNotifications,
@@ -1523,10 +1650,11 @@ function useNotificationEngine({
     return activeLiveLandChatNotifs.filter((n) => !seenLiveChatIds.has(n.parcelId)).length;
   }, [activeLiveLandChatNotifs, seenLiveChatIds, open, activeTab]);
 
-  // Bell badge reflects unread notifications + unresolved pending approvals + active unseen on-land live chats + active retry/drift alerts + active Slow Down notice
+  // Bell badge reflects unread notifications + unresolved pending approvals + pending governance proposals + active unseen on-land live chats + active retry/drift alerts + active Slow Down notice
   const badgeCount =
     unreadRegularCount +
     livePendingList.length +
+    livePendingGovProposals.length +
     unseenLiveChatCount +
     retryReminderNotifs.length +
     driftWarningNotifs.length +
@@ -1631,11 +1759,15 @@ function useNotificationEngine({
           itemApprovalErr?.code === 'exceeds_land_bounds' &&
           Number(itemApprovalErr?.maxSafeScale) >= 0.001;
         const isRepairAlert = Boolean(item.meta?.needsRepair);
+        const isGovProposal =
+          !isLiveLandChat &&
+          (Boolean(item.isGovProposal) || item.actionType === 'open_governance_proposal');
         const isSnapshotOptIn = !isLiveLandChat && item.actionType === 'sign_snapshot_terms';
         const isSnapshotReady = !isLiveLandChat && item.actionType === 'open_snapshot';
         const isLandLink =
           !isLiveLandChat &&
           !isApprovalLink &&
+          !isGovProposal &&
           !isSnapshotOptIn &&
           !isSnapshotReady &&
           item.actionType === 'open_land' &&
@@ -1643,6 +1775,7 @@ function useNotificationEngine({
         const isArtLink =
           !isLiveLandChat &&
           !isApprovalLink &&
+          !isGovProposal &&
           !isSnapshotOptIn &&
           !isSnapshotReady &&
           !isLandLink &&
@@ -1670,13 +1803,16 @@ function useNotificationEngine({
                 ? 'notif-drift-warning-item'
                 : isLiveLandChat
                 ? 'notif-live-land-chat-item'
+                : isGovProposal
+                ? 'notif-gov-proposal-item'
                 : isSnapshotOptIn
                 ? 'notif-snapshot-optin-item'
                 : isSnapshotReady
                 ? 'notif-snapshot-ready-item'
                 : undefined
             }
-            data-parcel-id={isLiveLandChat || isDriftWarning ? item.parcelId : undefined}
+            data-parcel-id={isLiveLandChat || isDriftWarning || isGovProposal ? item.parcelId : undefined}
+            data-proposal-id={isGovProposal ? item.meta?.proposalId || undefined : undefined}
             data-request-id={requestId || undefined}
             data-snapshot-id={item.meta?.snapshotId || undefined}
             data-exit-outcome={exitOutcome || undefined}
@@ -1719,6 +1855,8 @@ function useNotificationEngine({
                 '⚠️'
               ) : isLiveLandChat ? (
                 '💬'
+              ) : isGovProposal ? (
+                '🏛️'
               ) : isSnapshotOptIn || isSnapshotReady ? (
                 '📸'
               ) : isApprovalLink ? (
@@ -1743,6 +1881,9 @@ function useNotificationEngine({
                     >
                       Live
                     </span>
+                  )}
+                  {isGovProposal && (!item.meta?.status || item.meta.status === 'pending') && (
+                    <span className="notif-gov-proposal-pill">Proposal</span>
                   )}
                   {hasSculpturePreview && (
                     <span
@@ -1856,7 +1997,7 @@ function useNotificationEngine({
                   ) : null}
                 </div>
               )}
-              {(item.actionLabel || isRetryReminder || isDriftWarning || isLiveLandChat || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq)) && (
+              {(item.actionLabel || isRetryReminder || isDriftWarning || isLiveLandChat || isGovProposal || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq)) && (
                 <div className="notif-item-actions">
                   {isRetryReminder ? (
                     <button
@@ -2022,6 +2163,20 @@ function useNotificationEngine({
                         <XeroIcon emoji="🗺️" size={16} /> Open Land
                       </button>
                     </>
+                  ) : isGovProposal ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary notif-action-btn notif-gov-review-btn"
+                      data-testid="notif-gov-review-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleNotificationAction(item, {
+                          actionType: 'open_governance_proposal'
+                        });
+                      }}
+                    >
+                      <XeroIcon emoji="🏛️" size={15} /> Review in Governance →
+                    </button>
                   ) : isSnapshotOptIn ? (
                     <>
                       <button
@@ -2202,7 +2357,10 @@ function useNotificationEngine({
                 )}
                 <span>
                   {badgeCount}{' '}
-                  {unseenLiveChatCount > 0 && unreadRegularCount === 0 && livePendingList.length === 0
+                  {unseenLiveChatCount > 0 &&
+                  unreadRegularCount === 0 &&
+                  livePendingList.length === 0 &&
+                  livePendingGovProposals.length === 0
                     ? 'live'
                     : unreadRegularCount > 0
                     ? 'new'
@@ -2573,6 +2731,7 @@ function useNotificationEngine({
       hasSlowdown,
       unreadCount: unreadRegularCount,
       pendingCount: livePendingList.length,
+      pendingGovCount: livePendingGovProposals.length,
       liveLandChatCount: activeLiveLandChatNotifs.length,
       historyCount: historyDisplayNotifications.length,
       mintStatus,
@@ -2591,6 +2750,7 @@ function useNotificationEngine({
       hasSlowdown,
       unreadRegularCount,
       livePendingList.length,
+      livePendingGovProposals.length,
       activeLiveLandChatNotifs.length,
       historyDisplayNotifications.length,
       mintStatus,
@@ -2620,6 +2780,8 @@ export function NotificationProvider({
   refreshSignal = 0,
   pendingApprovals = null,
   pendingApprovalsLoaded = true,
+  pendingGovernanceProposals = null,
+  pendingGovernanceProposalsLoaded = true,
   liveLandChats = null,
   onRequestPendingRefresh = null,
   onApprovalResolved = null,
@@ -2634,6 +2796,8 @@ export function NotificationProvider({
     refreshSignal,
     pendingApprovals,
     pendingApprovalsLoaded,
+    pendingGovernanceProposals,
+    pendingGovernanceProposalsLoaded,
     liveLandChats,
     onRequestPendingRefresh,
     onApprovalResolved,

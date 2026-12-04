@@ -100,12 +100,12 @@ describe('SPRAY.LAND Framework PR2: Governance Emoji HUD, GovernancePanel, Primi
     }
   });
 
-  test('StudioHudTopBar renders Governance emoji button immediately LEFT of the notification bell with pending badge', async () => {
+  test('StudioHudTopBar renders clean Governance emoji button immediately LEFT of the notification bell without separate Gov badge', async () => {
     const { default: StudioHudTopBar } = await loadJsxModule(
       'client/src/components/studio/StudioHudTopBar.jsx'
     );
     let openedGov = 0;
-    const { container, getByTestId } = RTL.render(
+    const { container, getByTestId, queryByTestId } = RTL.render(
       React.createElement(StudioHudTopBar, {
         user: { id: 'u-1', username: 'builder', name: 'Builder' },
         mode: 'draw',
@@ -115,14 +115,16 @@ describe('SPRAY.LAND Framework PR2: Governance Emoji HUD, GovernancePanel, Primi
         sceneScan: { optimal: true },
         onOpenGovernance: () => {
           openedGov += 1;
-        },
-        governancePendingCount: 3
+        }
       })
     );
 
     const govBtn = getByTestId('mobile-governance-btn');
-    const badge = getByTestId('mobile-governance-badge');
-    assert.equal(badge.textContent, '3');
+    assert.equal(
+      queryByTestId('mobile-governance-badge'),
+      null,
+      'Governance proposal badges belong strictly in the regular Notification Bell, not on the Gov icon'
+    );
 
     // Verify Governance emoji sits immediately before the notification bell wrapper in DOM order
     const topRightRow = container.querySelector('.mobile-top-hud-row');

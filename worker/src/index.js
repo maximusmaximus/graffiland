@@ -4514,8 +4514,26 @@ export default {
     if (pathname === '/api/proposals' && request.method === 'GET') {
       try {
         const authUser = await getAuthUser(request, env, cfg);
+        const parcelId = String(url.searchParams.get('parcelId') || '').trim();
+        const rawParcelIds = String(url.searchParams.get('parcelIds') || '').trim();
+        const governedOnly = url.searchParams.get('governedOnly') === '1';
+        let parcelIds = null;
+        if (!parcelId && rawParcelIds) {
+          parcelIds = rawParcelIds
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+        } else if (!parcelId && governedOnly) {
+          if (!authUser?.id) {
+            parcelIds = [];
+          } else {
+            const gov = await listGovernedLandsForUser(d1Adapter, { user: authUser });
+            parcelIds = (gov?.lands || []).map((l) => l.parcelId).filter(Boolean);
+          }
+        }
         const out = await listProposals(d1Adapter, {
-          parcelId: url.searchParams.get('parcelId') || '',
+          parcelId,
+          parcelIds,
           queueType: url.searchParams.get('queueType') || '',
           status: url.searchParams.get('status') || '',
           proposerSub: url.searchParams.get('mine') === '1' ? authUser?.id || '' : '',
