@@ -592,45 +592,37 @@ export function createAppServer(serverOptions = {}) {
       return next();
     }
     const { origin } = applyDiscoveryHeaders(req, res);
-    const parcelParam = String(req.query?.p || req.query?.parcel || '').trim();
+    const parcelParam = String(
+      req.query?.parcel || req.query?.land || req.query?.p || req.query?.l || ''
+    ).trim();
     const sculptureParam = String(req.query?.sculpture || req.query?.s || '').trim();
     const userParam = String(req.query?.u || '').trim();
     let md = '';
 
     if (parcelParam) {
       try {
-        const pRow = db
-          .prepare('SELECT * FROM land_parcels WHERE UPPER(parcel_id) = UPPER(?) OR LOWER(slug) = LOWER(?) LIMIT 1')
-          .get(parcelParam, parcelParam);
-        if (pRow) {
-          const scRows = db
-            .prepare(
-              'SELECT id, title, model_format, voxel_count FROM sculptures WHERE parcel_id = ? AND hidden = 0 ORDER BY created_at DESC LIMIT 40'
-            )
-            .all(pRow.parcel_id);
-          let vol = null;
-          try {
-            vol = pRow.volume_json ? JSON.parse(pRow.volume_json) : null;
-          } catch {
-            vol = null;
-          }
+        const detail = await getPublicParcelDetail(chatDb, {
+          parcelOrSlug: parcelParam,
+          publicOrigin: origin
+        });
+        if (detail?.parcel) {
           md = buildLandMarkdown({
             publicOrigin: origin,
             apiOrigin: origin,
             parcel: {
-              parcelId: pRow.parcel_id,
-              slug: pRow.slug,
-              customName: pRow.custom_name,
-              description: pRow.description,
-              lat: pRow.center_lat,
-              lng: pRow.center_lng,
-              volume: vol
+              parcelId: detail.parcel.parcelId,
+              slug: detail.parcel.slug,
+              customName: detail.parcel.customName || detail.parcel.displayName || '',
+              description: detail.parcel.description || detail.parcel.curationNote || '',
+              lat: detail.parcel.centerLat ?? detail.parcel.volume?.centerLat,
+              lng: detail.parcel.centerLng ?? detail.parcel.volume?.centerLng,
+              volume: detail.parcel.volume || null
             },
-            sculptures: scRows.map((r) => ({
+            sculptures: (detail.sculptures || []).slice(0, 40).map((r) => ({
               id: r.id,
               title: r.title,
-              modelFormat: r.model_format,
-              voxelCount: r.voxel_count
+              modelFormat: r.customModel?.format || '',
+              voxelCount: r.voxelCount || r.voxels?.length || 0
             }))
           });
         }

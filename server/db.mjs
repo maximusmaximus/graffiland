@@ -259,6 +259,7 @@ export function getDb() {
       featured_sculpture_id TEXT DEFAULT '',
       allow_public_ar INTEGER NOT NULL DEFAULT 1,
       last_signed_tx_hash TEXT DEFAULT '',
+      previous_slugs_json TEXT NOT NULL DEFAULT '[]',
       updated_at TEXT NOT NULL
     );
 
@@ -1456,7 +1457,8 @@ export function getDb() {
     "ALTER TABLE land_settings ADD COLUMN public_edit_mode TEXT NOT NULL DEFAULT 'proposal_required'",
     'ALTER TABLE land_settings ADD COLUMN allow_public_triggers INTEGER NOT NULL DEFAULT 1',
     'ALTER TABLE land_settings ADD COLUMN allow_public_links INTEGER NOT NULL DEFAULT 1',
-    'ALTER TABLE user_notification_prefs ADD COLUMN governance_proposals INTEGER NOT NULL DEFAULT 1'
+    'ALTER TABLE user_notification_prefs ADD COLUMN governance_proposals INTEGER NOT NULL DEFAULT 1',
+    "ALTER TABLE parcel_curations ADD COLUMN previous_slugs_json TEXT NOT NULL DEFAULT '[]'"
   ]) {
     try {
       db.exec(ddl);

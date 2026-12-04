@@ -90,6 +90,7 @@ import { useLandManagement } from '../hooks/useLandManagement.js';
 import { usePairing } from '../hooks/usePairing.js';
 import { useProofOfLocation } from '../hooks/useProofOfLocation.js';
 import { useVoxelBrush } from '../hooks/useVoxelBrush.js';
+import AddLandItemModal from './AddLandItemModal.jsx';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
 import InfoTermsModal from './InfoTermsModal.jsx';
 import GovernancePanel from './GovernancePanel.jsx';
@@ -264,6 +265,7 @@ export default function MobileStudio({
         }
       : null
   ); // { loading, parcel, sculptures, error, directionsMode? }
+  const [addItemParcelId, setAddItemParcelId] = useState('');
   const [deepSculptureLoading, setDeepSculptureLoading] = useState(
     () => initialDirectLink.kind === 'sculpture'
   );
@@ -1682,14 +1684,29 @@ export default function MobileStudio({
       });
       const savedName =
         res?.parcel?.customName !== undefined ? res.parcel.customName : nextCustomName;
+      const savedDisplayName = res?.parcel?.displayName || savedName || land.displayName;
+      const savedSlug = res?.parcel?.slug || land.slug;
       const patch = (prev) =>
         (prev || []).map((p) =>
           p.parcelId === land.parcelId
-            ? { ...p, customName: savedName, slug: res?.parcel?.slug || p.slug }
+            ? { ...p, customName: savedName, displayName: savedDisplayName, slug: savedSlug }
             : p
         );
       ar.setMapParcels(patch);
       ar.setNearbyParcels(patch);
+      setParcelVisit((prev) =>
+        prev?.parcel?.parcelId === land.parcelId
+          ? {
+              ...prev,
+              parcel: {
+                ...prev.parcel,
+                customName: savedName,
+                displayName: savedDisplayName,
+                slug: savedSlug
+              }
+            }
+          : prev
+      );
       lands.refreshMyLands();
       ar.loadPublicMapData();
     },
@@ -5212,6 +5229,10 @@ export default function MobileStudio({
             lands.setLandManageParcelId(pid || '');
             lands.setLandManageOpen(true);
           }}
+          onOpenAddLandItem={(pid) => {
+            const targetPid = String(pid || parcelVisit?.parcel?.parcelId || '').trim().toUpperCase();
+            if (targetPid) setAddItemParcelId(targetPid);
+          }}
           onOpenPair={() => {
             setParcelVisit(null);
             setOpenPairHubSignal({ tab: 'pair', ts: Date.now() });
@@ -5231,12 +5252,85 @@ export default function MobileStudio({
                   }
                 : prev
             );
+            if (nextParcel?.parcelId) {
+              const patchParcel = (prev) =>
+                (prev || []).map((p) =>
+                  p?.parcelId === nextParcel.parcelId ? { ...p, ...nextParcel } : p
+                );
+              ar.setMapParcels(patchParcel);
+              ar.setNearbyParcels(patchParcel);
+            }
             ar.loadPublicMapData();
             lands.refreshMyLands();
           }}
           onClose={() => setParcelVisit(null)}
         />
       )}
+
+      {addItemParcelId && (() => {
+        const pidUpper = String(addItemParcelId).toUpperCase();
+        const addItemParcel =
+          (parcelVisit?.parcel?.parcelId?.toUpperCase() === pidUpper ? parcelVisit.parcel : null) ||
+          (lands.myLands?.parcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === pidUpper) ||
+          (ar.mapParcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === pidUpper) ||
+          (ar.nearbyParcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === pidUpper) ||
+          null;
+        if (!addItemParcel) return null;
+        const addItemSculptures =
+          parcelVisit?.parcel?.parcelId?.toUpperCase() === pidUpper
+            ? parcelVisit.sculptures || []
+            : (ar.mapSculptures || []).filter(
+                (s) => String(s?.parcelId || '').toUpperCase() === pidUpper
+              );
+        return (
+          <AddLandItemModal
+            parcel={addItemParcel}
+            existingSculptures={addItemSculptures}
+            user={user}
+            mcpState={pairing.mcpPairingsState}
+            onMcpStateChange={pairing.setMcpPairingsState}
+            onSculptureUploaded={async (createdSculpture) => {
+              setAddItemParcelId('');
+              if (createdSculpture?.id) {
+                ar.setMapSelectedSculpture(createdSculpture);
+              }
+              if (parcelVisit?.parcel?.parcelId?.toUpperCase() === pidUpper) {
+                api
+                  .getLandDetail(pidUpper)
+                  .then((res) => {
+                    if (res?.parcel) {
+                      setParcelVisit((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              parcel: res.parcel,
+                              sculptures: res.sculptures || []
+                            }
+                          : prev
+                      );
+                    }
+                  })
+                  .catch(() => {});
+              }
+              ar.loadPublicMapData();
+              lands.refreshMyLands();
+            }}
+            onSelectSculpture={(sc) => {
+              setAddItemParcelId('');
+              ar.setMapSelectedSculpture(sc);
+            }}
+            onOpenLandManagement={(pid, opts = {}) => {
+              setAddItemParcelId('');
+              lands.setLandManageParcelId(pid || '');
+              setLandManageSingleOnly(Boolean(opts?.singleLandOnly && pid));
+              setLandManageHideWallet(Boolean(opts?.hideWalletInfo));
+              lands.setLandManageOpen(true);
+            }}
+            onRequestLogin={() => setLoginOpen(true)}
+            onClose={() => setAddItemParcelId('')}
+          />
+        );
+      })()}
 
       {calibrationLowLightNotice && (
         <CalibrationLowLightModal
@@ -5736,14 +5830,18 @@ export default function MobileStudio({
       {loginOpen && (
         <GoogleLoginGate
           config={config}
+          backdropClassName="direct-link-login-backdrop"
           subtitle={
             pendingPublishAfterLogin
               ? 'Sign in with Google to publish your 3D art.'
+              : parcelVisit?.parcel
+              ? 'Sign in with Google to edit this land or add 3D art.'
               : ''
           }
           onSuccess={(u) => {
             onUserUpdate(u);
             setLoginOpen(false);
+            lands.refreshMyLands();
             const pending = pendingPublishAfterLoginRef.current;
             pendingPublishAfterLoginRef.current = null;
             setPendingPublishAfterLogin(false);

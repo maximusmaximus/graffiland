@@ -406,6 +406,16 @@ export async function listLandsWithCurations(db) {
       description: cur?.curation_note || '',
       curationNote: cur?.curation_note || '',
       slug: slugifyLandTitle(cur?.custom_name || '') || parcelId.toLowerCase(),
+      previousSlugs: (() => {
+        try {
+          const arr = JSON.parse(cur?.previous_slugs_json || '[]');
+          return Array.isArray(arr)
+            ? arr.map((s) => slugifyLandTitle(String(s || ''))).filter(Boolean)
+            : [];
+        } catch {
+          return [];
+        }
+      })(),
       featuredSculptureId: cur?.featured_sculpture_id || '',
       lastSignedTxHash: cur?.last_signed_tx_hash || '',
       frozen: Boolean(settingsMap.get(parcelId)?.freeze_placements),
@@ -3165,24 +3175,84 @@ export async function applyUpdateParcel(db, { parcelCtx, ownerUser, ownerAddress
   }
 
   const now = new Date().toISOString();
-  await db.run(
-    `INSERT INTO parcel_curations (
-      parcel_id, owner_sub, owner_address, custom_name, curation_note,
-      featured_sculpture_id, allow_public_ar, last_signed_tx_hash, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
-    ON CONFLICT(parcel_id) DO UPDATE SET
-      owner_sub = excluded.owner_sub,
-      owner_address = excluded.owner_address,
-      custom_name = excluded.custom_name,
-      curation_note = excluded.curation_note,
-      featured_sculpture_id = excluded.featured_sculpture_id,
-      last_signed_tx_hash = CASE
-        WHEN excluded.last_signed_tx_hash != '' THEN excluded.last_signed_tx_hash
-        ELSE parcel_curations.last_signed_tx_hash
-      END,
-      updated_at = excluded.updated_at`,
-    [parcelCtx.parcelId, ownerUser.id, ownerAddress, customName, curationNote, featuredId, txHash || '', now]
-  );
+  const prevSlugList = (() => {
+    try {
+      const parsed = JSON.parse(existing?.previous_slugs_json || '[]');
+      return Array.isArray(parsed)
+        ? parsed.map((s) => slugifyLandTitle(String(s || ''))).filter(Boolean)
+        : [];
+    } catch {
+      return [];
+    }
+  })();
+  const oldSlug = slugifyLandTitle(existing?.custom_name || '');
+  const nextSlugClean = slugifyLandTitle(customName);
+  const mergedPrevSlugs = [];
+  if (oldSlug && oldSlug !== nextSlugClean) {
+    mergedPrevSlugs.push(oldSlug);
+  }
+  for (const s of prevSlugList) {
+    if (s && s !== nextSlugClean && !mergedPrevSlugs.includes(s)) {
+      mergedPrevSlugs.push(s);
+    }
+    if (mergedPrevSlugs.length >= 20) break;
+  }
+  const previousSlugsJson = JSON.stringify(mergedPrevSlugs);
+
+  try {
+    await db.run(
+      `INSERT INTO parcel_curations (
+        parcel_id, owner_sub, owner_address, custom_name, curation_note,
+        featured_sculpture_id, allow_public_ar, last_signed_tx_hash, previous_slugs_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+      ON CONFLICT(parcel_id) DO UPDATE SET
+        owner_sub = excluded.owner_sub,
+        owner_address = excluded.owner_address,
+        custom_name = excluded.custom_name,
+        curation_note = excluded.curation_note,
+        featured_sculpture_id = excluded.featured_sculpture_id,
+        last_signed_tx_hash = CASE
+          WHEN excluded.last_signed_tx_hash != '' THEN excluded.last_signed_tx_hash
+          ELSE parcel_curations.last_signed_tx_hash
+        END,
+        previous_slugs_json = excluded.previous_slugs_json,
+        updated_at = excluded.updated_at`,
+      [
+        parcelCtx.parcelId,
+        ownerUser.id,
+        ownerAddress,
+        customName,
+        curationNote,
+        featuredId,
+        txHash || '',
+        previousSlugsJson,
+        now
+      ]
+    );
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (!/previous_slugs_json|no such column/i.test(msg)) {
+      throw err;
+    }
+    await db.run(
+      `INSERT INTO parcel_curations (
+        parcel_id, owner_sub, owner_address, custom_name, curation_note,
+        featured_sculpture_id, allow_public_ar, last_signed_tx_hash, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+      ON CONFLICT(parcel_id) DO UPDATE SET
+        owner_sub = excluded.owner_sub,
+        owner_address = excluded.owner_address,
+        custom_name = excluded.custom_name,
+        curation_note = excluded.curation_note,
+        featured_sculpture_id = excluded.featured_sculpture_id,
+        last_signed_tx_hash = CASE
+          WHEN excluded.last_signed_tx_hash != '' THEN excluded.last_signed_tx_hash
+          ELSE parcel_curations.last_signed_tx_hash
+        END,
+        updated_at = excluded.updated_at`,
+      [parcelCtx.parcelId, ownerUser.id, ownerAddress, customName, curationNote, featuredId, txHash || '', now]
+    );
+  }
 
   const row = await db.get('SELECT * FROM parcel_curations WHERE parcel_id = ?', [parcelCtx.parcelId]);
   const slug = slugifyLandTitle(row.custom_name || '') || parcelCtx.parcelId.toLowerCase();
@@ -3200,6 +3270,7 @@ export async function applyUpdateParcel(db, { parcelCtx, ownerUser, ownerAddress
       description: row.curation_note,
       curationNote: row.curation_note,
       slug,
+      previousSlugs: mergedPrevSlugs,
       shareUrl: buildParcelShareUrl({
         parcelId: parcelCtx.parcelId,
         customName: row.custom_name,
@@ -3226,7 +3297,10 @@ export async function getPublicParcelDetail(
   const matched =
     allParcels.find((p) => p.parcelId === upper) ||
     allParcels.find((p) => p.slug === cleanSlug && cleanSlug !== '') ||
-    allParcels.find((p) => slugifyLandTitle(p.customName || '') === cleanSlug && cleanSlug !== '');
+    allParcels.find((p) => slugifyLandTitle(p.customName || '') === cleanSlug && cleanSlug !== '') ||
+    allParcels.find(
+      (p) => cleanSlug !== '' && Array.isArray(p.previousSlugs) && p.previousSlugs.includes(cleanSlug)
+    );
 
   if (!matched) {
     throw new McpServiceError(`Virtual Land "${raw}" not found.`, 404);

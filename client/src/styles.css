@@ -8405,6 +8405,147 @@ html.publish-modal-open .webgl-overlay {
   overflow: hidden;
 }
 
+.plot-iso-land-label-stack {
+  position: absolute;
+  z-index: 24;
+  pointer-events: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  max-width: min(94%, 440px);
+}
+
+.plot-iso-land-owner-row {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plot-iso-land-label-stack > .plot-iso-land-label-pill {
+  position: relative;
+  max-width: 100%;
+}
+
+.plot-login-edit-banner {
+  position: relative;
+  z-index: 1140;
+  margin: 6px 10px 0;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: rgba(7, 17, 34, 0.9);
+  border: 1px solid rgba(0, 245, 212, 0.42);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.plot-login-edit-banner-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #e6fffb;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.plot-login-edit-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.plot-login-edit-dismiss-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.plot-login-edit-dismiss-btn:hover {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.plot-header-signin-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Clean full-screen mobile map presentation on shared land links */
+.plot-visit-shell.is-mobile.is-clean-fullscreen {
+  display: block;
+}
+
+.plot-visit-shell.is-mobile.is-clean-fullscreen .plot-visit-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  border-bottom: none;
+}
+
+.plot-visit-shell.is-mobile.is-clean-fullscreen .plot-visit-header {
+  position: relative;
+  z-index: 1150;
+  margin: max(8px, env(safe-area-inset-top)) 10px 0;
+  padding: 8px 11px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 14, 28, 0.78);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.plot-visit-shell.is-mobile.is-clean-fullscreen .plot-visit-drawer-wrap {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  z-index: 1120;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 14, 28, 0.84);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+}
+
+.plot-visit-shell.is-mobile.is-clean-fullscreen .map-compact-fab-row {
+  top: calc(74px + env(safe-area-inset-top));
+  right: 10px;
+}
+
+.plot-visit-shell.is-mobile.is-clean-fullscreen.has-login-banner .map-compact-fab-row {
+  top: calc(128px + env(safe-area-inset-top));
+}
+
+.plot-visit-shell.is-mobile.is-clean-fullscreen .plot-directions-bottom-bar {
+  bottom: calc(82px + env(safe-area-inset-bottom));
+}
+
+.plot-visit-shell.is-mobile.is-clean-fullscreen .mobile-iso-bottom-bar {
+  bottom: calc(68px + env(safe-area-inset-bottom));
+}
+
 .plot-iso-land-label-pill {
   position: absolute;
   pointer-events: auto;
