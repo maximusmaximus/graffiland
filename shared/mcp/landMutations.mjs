@@ -165,10 +165,11 @@ export async function listLandsWithCurations(db) {
   const userRows = await db
     .all('SELECT id, username, avatar_image, user_number FROM users')
     .catch(() => []);
-  // Single combined query for permanent Land Deed NFTs + active marketplace listings (keeps D1 O(1) <= 15)
+  // Single combined query for permanent Land Deed NFTs + active marketplace listings + agent originator (keeps D1 O(1) <= 15)
   const landDeedJoinRows = await db
     .all(
       `SELECT d.*,
+              aa.agent_id AS original_steward_agent_id,
               l.id AS listing_id,
               l.seller_sub AS listing_seller_sub,
               l.seller_name AS listing_seller_name,
@@ -181,6 +182,8 @@ export async function listLandsWithCurations(db) {
               l.created_at AS listing_created_at,
               l.updated_at AS listing_updated_at
        FROM land_deed_nfts d
+       LEFT JOIN agent_accounts aa
+         ON LOWER(aa.wallet_address) = LOWER(d.original_steward_address)
        LEFT JOIN land_marketplace_listings l
          ON l.parcel_id = d.parcel_id AND l.status = 'active'`
     )
@@ -255,13 +258,6 @@ export async function listLandsWithCurations(db) {
         userNumber: Number(u.user_number || 0)
       }
     ])
-  );
-
-  const agentWalletRows = await db
-    .all('SELECT LOWER(wallet_address) AS wallet_lower FROM agent_accounts')
-    .catch(() => []);
-  const agentWalletSet = new Set(
-    (agentWalletRows || []).map((r) => String(r.wallet_lower || '').trim()).filter(Boolean)
   );
 
   const allParcelIds = new Set([...scMap.keys(), ...lpMap.keys()]);
@@ -382,7 +378,7 @@ export async function listLandsWithCurations(db) {
     const isAgentOriginated = Boolean(
       st?.steward_type === 'agent' ||
         String(st?.steward_sub || '').startsWith('agent:') ||
-        (origStewardLower && agentWalletSet.has(origStewardLower))
+        Boolean(deedRow?.original_steward_agent_id)
     );
     const hasDistinctFirstSpark = Boolean(
       isAgentOriginated &&
