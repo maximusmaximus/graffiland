@@ -22,6 +22,7 @@ import {
   cancelRetryNotification,
   scheduleRetryNotification
 } from '../utils/retryReminder.js';
+import { resolveDesktopUrlState } from '../utils/appUrlSync.js';
 import { parseDirectLinkTarget } from '../utils/directLinkOnboarding.js';
 import { useInAppBackHistory } from '../utils/inAppHistory.js';
 import {
@@ -204,6 +205,20 @@ export default function DesktopHub({
       ? 'sculptures'
       : 'land'
   ); // 'land' | 'sculptures'
+  const initialDirectTarget = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return {
+        isDirectLink: false,
+        kind: null,
+        parcelId: '',
+        slug: '',
+        sculptureId: '',
+        profileHandle: '',
+        directions: false
+      };
+    }
+    return parseDirectLinkTarget(window.location.search, window.location.pathname);
+  }, []);
   const [selectedLandParcelId, setSelectedLandParcelId] = useState('');
   const selectedLandParcelIdRef = useRef(selectedLandParcelId);
   selectedLandParcelIdRef.current = selectedLandParcelId;
@@ -297,10 +312,16 @@ export default function DesktopHub({
     () => initialSession.lastSculptureSnapshot || null
   );
   const [selected, setSelected] = useState(() =>
-    initialSession.activeView === 'sculpture' && initialSession.lastSculptureSnapshot
+    !initialDirectTarget.isDirectLink &&
+    initialSession.activeView === 'sculpture' &&
+    initialSession.lastSculptureSnapshot
       ? initialSession.lastSculptureSnapshot
       : null
   );
+  const [deepSculptureLoading, setDeepSculptureLoading] = useState(
+    () => initialDirectTarget.kind === 'sculpture'
+  );
+  const [plotActiveTarget, setPlotActiveTarget] = useState(null);
   const [pairOpen, setPairOpen] = useState(() => initialSession.activeView === 'pair');
   const [infoOpen, setInfoOpen] = useState(() => initialSession.activeView === 'info');
   const [infoInitialTab, setInfoInitialTab] = useState('guide');
@@ -337,11 +358,14 @@ export default function DesktopHub({
   const [deleteConfirmError, setDeleteConfirmError] = useState('');
   const hydratedProximityVoxelIdsRef = useRef(new Set());
   const proximityHydrateInFlightRef = useRef('');
-  const [visitedParcel, setVisitedParcel] = useState(() => {
-    if (typeof window === 'undefined') return null;
-    const direct = parseDirectLinkTarget(window.location.search, window.location.pathname);
-    return direct.kind === 'land' ? { loading: true, parcel: null, sculptures: [], error: '' } : null;
-  });
+  const [visitedParcel, setVisitedParcel] = useState(() =>
+    initialDirectTarget.kind === 'land'
+      ? { loading: true, parcel: null, sculptures: [], error: '' }
+      : null
+  );
+  useEffect(() => {
+    setPlotActiveTarget(null);
+  }, [visitedParcel?.parcel?.parcelId]);
   useEffect(() => {
     const pid = visitedParcel?.parcel?.parcelId;
     if (!user?.id || !pid || typeof api.recordSnapshotLandVisit !== 'function') return;
@@ -463,8 +487,42 @@ export default function DesktopHub({
     ? `land:${selectedLandParcelId}`
     : 'desktop-map';
 
+  const desktopUrlState = useMemo(
+    () =>
+      resolveDesktopUrlState({
+        selected,
+        visitedParcel,
+        plotActiveTarget,
+        selectedLandParcelId,
+        parcels,
+        myLandsParcels: myLands?.parcels,
+        sculptures,
+        profileHandle,
+        archiveOpen,
+        archiveInitialId,
+        deepSculptureLoading,
+        currentSearch: typeof window !== 'undefined' ? window.location.search : '',
+        currentPathname: typeof window !== 'undefined' ? window.location.pathname : '/'
+      }),
+    [
+      selected,
+      visitedParcel,
+      plotActiveTarget,
+      selectedLandParcelId,
+      parcels,
+      myLands?.parcels,
+      sculptures,
+      profileHandle,
+      archiveOpen,
+      archiveInitialId,
+      deepSculptureLoading
+    ]
+  );
+
   useInAppBackHistory({
     activeViewKey: desktopHistoryViewKey,
+    activeUrl: desktopUrlState.url,
+    activeTitle: desktopUrlState.title,
     onBackStep: ({ previousKey } = {}) => {
       if (loginOpen) {
         setLoginOpen(false);
@@ -776,7 +834,7 @@ export default function DesktopHub({
     const rawDeepLng = urlParams.get('lng');
     const deepLat = rawDeepLat !== null && rawDeepLat !== '' ? Number(rawDeepLat) : NaN;
     const deepLng = rawDeepLng !== null && rawDeepLng !== '' ? Number(rawDeepLng) : NaN;
-    if (deepParcel || deepSlug) {
+    if ((deepParcel || deepSlug) && !deepId) {
       const lookupToken = deepParcel || deepSlug;
       setVisitedParcel({ loading: true, parcel: null, sculptures: [], error: '' });
       api
@@ -842,6 +900,7 @@ export default function DesktopHub({
         });
     }
     if (deepId) {
+      setDeepSculptureLoading(true);
       api
         .getSculpture(deepId)
         .then((res) => {
@@ -874,7 +933,8 @@ export default function DesktopHub({
             }
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setDeepSculptureLoading(false));
     }
   }, [refreshData, refreshMyLands, updateSelectedLandParcelId]);
 
@@ -4584,7 +4644,11 @@ export default function DesktopHub({
             refreshPairingAndApprovals();
             setNotifRefreshSignal((n) => n + 1);
           }}
-          onClose={() => setVisitedParcel(null)}
+          onActiveTargetChange={setPlotActiveTarget}
+          onClose={() => {
+            setPlotActiveTarget(null);
+            setVisitedParcel(null);
+          }}
         />
       )}
 

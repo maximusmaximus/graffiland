@@ -4,10 +4,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import {
   buildParcelShareUrl,
-  buildSyncedLandLocationUrl,
   resolveLandDisplayName
 } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
+import { buildSelectionUrlAndTitle } from '../utils/appUrlSync.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import {
   buildLandOgShareUrl,
@@ -136,6 +136,7 @@ export default function PlotVisitView({
   onModifyInCanvas = null,
   onRequestLogin = null,
   onPlotUpdated = null,
+  onActiveTargetChange = null,
   onClose
 }) {
   const isDesktop = variant === 'desktop';
@@ -1509,18 +1510,59 @@ export default function PlotVisitView({
     setStatusBanner({ text: '', isError: false });
   }, [activeParcel]);
 
-  // Keep deep-linked browser URL synced with immutable parcelId + live slug across renames
+  // Report the active target (Land vs specific 3D Object) upward so parent history & URL stay
+  // synced live; when rendered standalone without a parent handler, sync the URL directly.
+  const onActiveTargetChangeRef = useRef(onActiveTargetChange);
+  onActiveTargetChangeRef.current = onActiveTargetChange;
   useEffect(() => {
-    if (typeof window === 'undefined' || !activeParcel?.parcelId) return;
+    if (!activeParcel?.parcelId) return;
+    const targetingRealArtwork = Boolean(
+      selectedTarget === 'artwork' && selectedArtwork?.id && !selectedArtwork.isPendingPreview
+    );
+    if (typeof onActiveTargetChangeRef.current === 'function') {
+      onActiveTargetChangeRef.current({
+        kind: targetingRealArtwork ? 'artwork' : 'land',
+        parcel: activeParcel,
+        sculpture: targetingRealArtwork ? selectedArtwork : null
+      });
+      return;
+    }
+    if (typeof window === 'undefined') return;
     try {
-      const nextUrl = buildSyncedLandLocationUrl(window.location.href, activeParcel);
-      if (nextUrl && nextUrl !== window.location.href) {
-        window.history.replaceState(window.history.state || {}, '', nextUrl);
+      const next = buildSelectionUrlAndTitle(
+        targetingRealArtwork
+          ? {
+              kind: 'sculpture',
+              sculpture: selectedArtwork,
+              parcel: activeParcel,
+              parcelId: activeParcel.parcelId,
+              landName: activeParcel.customName || landDisplayName || '',
+              currentSearch: window.location.search,
+              currentPathname: window.location.pathname
+            }
+          : {
+              kind: 'land',
+              parcel: activeParcel,
+              parcelId: activeParcel.parcelId,
+              landName: activeParcel.customName || '',
+              directions: Boolean(directionsMode),
+              currentSearch: window.location.search,
+              currentPathname: window.location.pathname
+            }
+      );
+      if (next.url) {
+        const curRel = `${window.location.pathname || '/'}${window.location.search || ''}`;
+        if (next.url !== curRel) {
+          window.history.replaceState(window.history.state || {}, '', next.url);
+        }
+      }
+      if (next.title && typeof document !== 'undefined') {
+        document.title = next.title;
       }
     } catch {
       // ignore history errors in restricted frames
     }
-  }, [activeParcel]);
+  }, [activeParcel, directionsMode, landDisplayName, selectedArtwork, selectedTarget]);
 
   async function handleSaveLandDetails(e) {
     e.preventDefault();
