@@ -22327,7 +22327,7 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   gap: 6px;
 }
 
-/* Large artwork (> 25 ft) clean 3D map joined seamlessly underneath the 3D model (no gap, flush seam) */
+/* Large artwork (> 25 ft) clean 3D map joined seamlessly underneath the 3D model (no gap, flush adjustable seam) */
 .preview-stage-shell.has-large-art-3d-map {
   display: flex;
   flex-direction: column;
@@ -22336,32 +22336,97 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 
 .preview-stage-shell.has-large-art-3d-map .sculpture-viewer-wrap,
 .preview-stage-shell.has-large-art-3d-map .sculpture-viewer-wrap.is-fill-height {
-  flex: 1.35 1 0;
-  min-height: 200px;
+  flex: var(--model-split-top-weight, 58) 1 0%;
+  height: auto !important;
+  min-height: 120px;
   border-bottom-left-radius: 0 !important;
   border-bottom-right-radius: 0 !important;
   border-bottom: none !important;
 }
 
 .sculpture-large-art-3d-map-wrap {
-  flex: 0.9 0 185px;
-  min-height: 175px;
+  flex: var(--model-split-bottom-weight, 42) 1 0%;
+  min-height: 96px;
   width: 100%;
   border-radius: 0 0 12px 12px;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
   overflow: hidden;
   border: 1px solid rgba(0, 245, 212, 0.3);
-  border-top: 1px solid rgba(0, 245, 212, 0.22);
+  border-top: none;
   background: #080d19;
   position: relative;
+}
+
+.preview-stage-shell.has-large-art-3d-map.is-resizing-split {
+  cursor: row-resize;
+  user-select: none;
+}
+
+.preview-stage-shell.has-large-art-3d-map.is-resizing-split .sculpture-viewer-wrap,
+.preview-stage-shell.has-large-art-3d-map.is-resizing-split .sculpture-large-art-3d-map-wrap {
+  pointer-events: none;
+}
+
+.sculpture-stage-split-bar {
+  position: relative;
+  flex: 0 0 10px;
+  height: 10px;
+  width: 100%;
+  z-index: 32;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  background: rgba(8, 13, 25, 0.96);
+  border-left: 1px solid rgba(0, 245, 212, 0.3);
+  border-right: 1px solid rgba(0, 245, 212, 0.3);
+  border-top: 1px solid rgba(0, 245, 212, 0.22);
+  border-bottom: 1px solid rgba(0, 245, 212, 0.22);
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.sculpture-stage-split-bar::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -5px;
+  bottom: -5px;
+}
+
+.sculpture-stage-split-grip {
+  width: 44px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(148, 226, 213, 0.45);
+  transition: width 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.sculpture-stage-split-bar:hover,
+.sculpture-stage-split-bar:focus-visible,
+.sculpture-stage-split-bar.is-dragging {
+  background: rgba(0, 245, 212, 0.14);
+  border-top-color: rgba(0, 245, 212, 0.65);
+  border-bottom-color: rgba(0, 245, 212, 0.65);
+  outline: none;
+}
+
+.sculpture-stage-split-bar:hover .sculpture-stage-split-grip,
+.sculpture-stage-split-bar:focus-visible .sculpture-stage-split-grip,
+.sculpture-stage-split-bar.is-dragging .sculpture-stage-split-grip {
+  width: 64px;
+  background: #00f5d4;
+  box-shadow: 0 0 10px rgba(0, 245, 212, 0.55);
 }
 
 .sculpture-large-art-3d-map-wrap .mobile-iso-map-root,
 .sculpture-large-art-3d-map-wrap .mobile-iso-map-stage {
   width: 100%;
   height: 100%;
-  min-height: 175px;
+  min-height: 96px;
   border-top-left-radius: 0 !important;
   border-top-right-radius: 0 !important;
   border-radius: 0 0 12px 12px !important;
@@ -22434,23 +22499,24 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 
 @media (max-width: 959px) {
   .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell.has-large-art-3d-map {
-    height: auto;
+    height: 368px;
   }
 
   .modal-card.sculpture-modal-card.is-studio-split .preview-stage-shell.has-large-art-3d-map .sculpture-viewer-wrap.is-fill-height {
-    height: 196px !important;
-    min-height: 184px;
-    flex: 0 0 auto;
+    height: auto !important;
+    min-height: 120px;
+    flex: var(--model-split-top-weight, 58) 1 0%;
   }
 
   .sculpture-large-art-3d-map-wrap {
-    flex: 0 0 132px;
-    min-height: 132px;
-    height: 132px;
+    flex: var(--model-split-bottom-weight, 42) 1 0%;
+    min-height: 84px;
+    height: auto;
   }
 
-  .sculpture-large-art-3d-map-wrap .mobile-iso-map-root {
-    min-height: 132px;
+  .sculpture-large-art-3d-map-wrap .mobile-iso-map-root,
+  .sculpture-large-art-3d-map-wrap .mobile-iso-map-stage {
+    min-height: 84px;
   }
 
   .sculpture-identity-fields {
