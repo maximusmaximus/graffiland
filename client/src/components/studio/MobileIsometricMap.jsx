@@ -81,6 +81,7 @@ import CopyLinkIcon from '../CopyLinkIcon.jsx';
 import InfoTip from '../InfoTip.jsx';
 import LandQrCodePopover from '../LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from '../NeighborEdgeArrowsOverlay.jsx';
+import ScrollingCalloutTitle from '../ScrollingCalloutTitle.jsx';
 import XLogoIcon from '../XLogoIcon.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
@@ -259,6 +260,8 @@ function MobileIsoSvgFallback({
 
   const fallbackLandBox = buildProjectedLandBox([...b, ...t]);
   const fallbackAvoidRects = primaryEntry ? [{ x: 64, y: 8, w: 232, h: 36 }] : [];
+  const fallbackOwnerBtnCount =
+    (onEditSculpture ? 1 : 0) + (onDeleteSculpture ? 1 : 0) + (onCopySculptureLink ? 1 : 0);
   const fallbackCallouts =
     !hideCallouts && (showcaseMode || sculptures.length > 0)
       ? computeSideArtworkCallouts({
@@ -276,6 +279,10 @@ function MobileIsoSvgFallback({
           dockOutsideBox: Boolean(isDesktop),
           boxGapPx: 14,
           avoidRects: fallbackAvoidRects,
+          getExtraChromePx: (sc) =>
+            isDesktop && fallbackOwnerBtnCount > 0 && canOwnerManageSculpture?.(sc)
+              ? fallbackOwnerBtnCount * 24 + 4
+              : 0,
           projectScreenPt: (_lng, _lat, _alt, _sc, idx, total) => {
             const frac = total <= 1 ? 0 : idx / (total - 1) - 0.5;
             return {
@@ -665,7 +672,11 @@ function MobileIsoSvgFallback({
                       Preview
                     </span>
                   )}
-                  <span className="plot-iso-callout-title">{c.title}</span>
+                  <ScrollingCalloutTitle
+                    text={c.title}
+                    estimatedOverflowPx={c.titleOverflowPx}
+                    className="plot-iso-callout-title"
+                  />
                 </span>
               </button>
               {c.isPendingPreview ? (
@@ -887,13 +898,32 @@ export default function MobileIsometricMap({
   const hideControlsRef = useRef(hideControls);
   const landSelectedRef = useRef(landSelected);
   const onSelectLandRef = useRef(onSelectLand);
+  const ownerActionMetaRef = useRef({
+    canManage: canOwnerManageSculpture,
+    btnCount:
+      (onEditSculpture ? 1 : 0) + (onDeleteSculpture ? 1 : 0) + (onCopySculptureLink ? 1 : 0)
+  });
 
   useEffect(() => {
     showcaseModeRef.current = showcaseMode;
     hideControlsRef.current = Boolean(hideControls);
     landSelectedRef.current = landSelected;
     onSelectLandRef.current = onSelectLand;
-  }, [hideControls, landSelected, onSelectLand, showcaseMode]);
+    ownerActionMetaRef.current = {
+      canManage: canOwnerManageSculpture,
+      btnCount:
+        (onEditSculpture ? 1 : 0) + (onDeleteSculpture ? 1 : 0) + (onCopySculptureLink ? 1 : 0)
+    };
+  }, [
+    canOwnerManageSculpture,
+    hideControls,
+    landSelected,
+    onCopySculptureLink,
+    onDeleteSculpture,
+    onEditSculpture,
+    onSelectLand,
+    showcaseMode
+  ]);
 
   // Resolve 3D volumes for all parcels
   const resolvedEntries = useMemo(() => {
@@ -1502,6 +1532,8 @@ export default function MobileIsometricMap({
 
     const primaryLandBox = primaryGeom ? buildProjectedLandBox(primaryGeom) : null;
     const compactCalloutH = w < 520 ? 26 : 30;
+    const ownerMeta = ownerActionMetaRef.current;
+    const ownerBtnWidthPx = w < 520 ? 24 : 34;
     const allCallouts = computeSideArtworkCallouts({
       sculptures: focusedCalloutSculptures,
       volume: activeVol,
@@ -1518,6 +1550,10 @@ export default function MobileIsometricMap({
       boxGapPx: 18,
       avoidRects: [...reservedRects, ...placedRects],
       avoidObjects: true,
+      getExtraChromePx: (sc) =>
+        isDesktopRef.current && ownerMeta.btnCount > 0 && ownerMeta.canManage?.(sc)
+          ? ownerMeta.btnCount * ownerBtnWidthPx + 4
+          : 0,
       getSculptureTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
       projectScreenPt: (lng, lat, alt) =>
         projectLngLatAltToScreen(map, maplibregl, lng, lat, alt),
@@ -1542,6 +1578,7 @@ export default function MobileIsometricMap({
         btn.style.width = `${c.width}px`;
         btn.style.display = 'flex';
         btn.dataset.calloutSide = c.side;
+        btn.dataset.titleOverflow = c.titleOverflowPx > 0 ? 'true' : 'false';
         btn.classList.toggle('is-left', c.side === 'left');
         btn.classList.toggle('is-right', c.side === 'right');
       }
@@ -2979,7 +3016,10 @@ export default function MobileIsometricMap({
                             Preview
                           </span>
                         )}
-                        <span className="plot-iso-callout-title">{sc.title || '3D Artwork'}</span>
+                        <ScrollingCalloutTitle
+                          text={sc.title || '3D Artwork'}
+                          className="plot-iso-callout-title"
+                        />
                       </span>
                     </button>
                     {isPendingPreview ? (

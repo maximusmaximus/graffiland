@@ -59,6 +59,7 @@ import InfoTip from './InfoTip.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
+import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XLogoIcon from './XLogoIcon.jsx';
@@ -655,6 +656,8 @@ export default function PlotVisitView({
       ),
     [isDesktop, user, isLandOwner, activeParcel?.parcelId]
   );
+  const canOwnerManageLabelArtworkRef = useRef(canOwnerManageLabelArtwork);
+  canOwnerManageLabelArtworkRef.current = canOwnerManageLabelArtwork;
 
   const handleCopyLabelArtworkLink = useCallback(async (sc) => {
     if (!sc?.id) return;
@@ -1072,6 +1075,8 @@ export default function PlotVisitView({
       dockOutsideBox: true,
       boxGapPx: w < 520 ? 14 : 18,
       avoidRects: land2dAvoidRects,
+      getExtraChromePx: (sc) =>
+        canOwnerManageLabelArtworkRef.current?.(sc) ? 3 * (w < 520 ? 24 : 34) + 4 : 0,
       projectScreenPt: (lng, lat) => {
         const pt = map.latLngToContainerPoint([Number(lat), Number(lng)]);
         return { x: pt.x, y: pt.y };
@@ -2466,7 +2471,11 @@ export default function PlotVisitView({
                               Preview
                             </span>
                           )}
-                          <span className="plot-iso-callout-title">{c.title}</span>
+                          <ScrollingCalloutTitle
+                            text={c.title}
+                            estimatedOverflowPx={c.titleOverflowPx}
+                            className="plot-iso-callout-title"
+                          />
                         </span>
                       </button>
                       {c.isPendingPreview ? (

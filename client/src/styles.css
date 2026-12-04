@@ -9176,7 +9176,7 @@ html.publish-modal-open .webgl-overlay {
 
 .plot-iso-callout-title {
   display: block;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
   font-size: 10.5px;
@@ -9185,6 +9185,71 @@ html.publish-modal-open .webgl-overlay {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.callout-marquee-wrap {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.callout-marquee-track {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.callout-marquee-wrap.is-scrolling {
+  text-overflow: clip;
+  text-align: left;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 92%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 5%, #000 92%, transparent 100%);
+}
+
+.callout-marquee-wrap.is-scrolling .callout-marquee-track {
+  animation: callout-title-scroll var(--callout-scroll-duration, 7s) ease-in-out infinite;
+}
+
+.plot-iso-artwork-callout:hover .callout-marquee-wrap.is-scrolling .callout-marquee-track,
+.plot-iso-artwork-callout:focus-within .callout-marquee-wrap.is-scrolling .callout-marquee-track,
+.viewer-art-callout-pill:hover .callout-marquee-wrap.is-scrolling .callout-marquee-track {
+  animation-play-state: paused;
+}
+
+.plot-iso-artwork-callout.is-right .plot-iso-callout-title-row:has(.callout-marquee-wrap.is-scrolling) {
+  justify-content: flex-start;
+}
+
+.plot-iso-artwork-callout.is-right .plot-iso-callout-main:has(.callout-marquee-wrap.is-scrolling) {
+  text-align: left;
+}
+
+@keyframes callout-title-scroll {
+  0%,
+  16% {
+    transform: translateX(0);
+  }
+  48%,
+  64% {
+    transform: translateX(var(--callout-scroll-dist, -40px));
+  }
+  94%,
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .callout-marquee-wrap.is-scrolling .callout-marquee-track {
+    animation: none;
+  }
+  .callout-marquee-wrap.is-scrolling {
+    text-overflow: ellipsis;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
 }
 
 .plot-iso-callout-meta {

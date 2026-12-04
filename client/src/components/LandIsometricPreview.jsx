@@ -42,6 +42,7 @@ import {
 } from '../utils/mapTheme.js';
 import InfoTip from './InfoTip.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
+import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
@@ -274,7 +275,11 @@ function IsometricFallbackBlueprint({
                 title={`Open 3D view of "${c.title}"`}
                 onClick={() => onSelectSculpture?.(c.sculpture)}
               >
-                <span className="plot-iso-callout-title">{c.title}</span>
+                <ScrollingCalloutTitle
+                  text={c.title}
+                  estimatedOverflowPx={c.titleOverflowPx}
+                  className="plot-iso-callout-title"
+                />
               </button>
               <a
                 href={c.sculptureUrl}
@@ -1436,7 +1441,10 @@ export default function LandIsometricPreview({
                           title={`Open 3D view of "${sc.title || 'Artwork'}"`}
                           onClick={() => onSelectSculpture?.(sc)}
                         >
-                          <span className="plot-iso-callout-title">{sc.title || '3D Artwork'}</span>
+                          <ScrollingCalloutTitle
+                            text={sc.title || '3D Artwork'}
+                            className="plot-iso-callout-title"
+                          />
                         </button>
                         <a
                           href={sculptureUrl}
