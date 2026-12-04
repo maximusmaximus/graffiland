@@ -96,6 +96,7 @@ function formatProposerLabel(proposal) {
   const role = String(proposal?.proposerRole || '').trim();
   if (role === 'ai_agent') return 'AI Agent';
   if (role === 'dao_member') return 'DAO Member';
+  if (role === 'co_curator') return 'First-Spark Co-Curator';
   if (role === 'landholder') return 'Landholder';
   return 'Community Member';
 }
@@ -912,6 +913,8 @@ export default function GovernancePanel({
                             { defaultName: land.parcelId }
                           );
                           const isDao = land.governanceMode === 'dao';
+                          const isCoCurator =
+                            land.governanceMode === 'co_curator' || land.role === 'co_curator';
                           const pendingCount = Number(land.pendingProposals || 0);
                           const isSelected =
                             Boolean(selectedParcelId) &&
@@ -962,16 +965,30 @@ export default function GovernancePanel({
                                       </button>
                                     )}
                                     <span
-                                      className={`gov-mode-pill ${isDao ? 'is-dao' : 'is-owner'}`}
+                                      className={`gov-mode-pill ${
+                                        isDao ? 'is-dao' : isCoCurator ? 'is-cocurator' : 'is-owner'
+                                      }`}
                                     >
-                                      {isDao ? `🏛️ ${land.preset} DAO` : '👑 Landholder'}
+                                      {isDao
+                                        ? `🏛️ ${land.preset} DAO`
+                                        : isCoCurator
+                                          ? '🔥 Co-Curator'
+                                          : '👑 Landholder'}
                                     </span>
                                     <InfoTip
-                                      title={isDao ? `${land.preset} Land DAO` : 'Landholder Control'}
+                                      title={
+                                        isDao
+                                          ? `${land.preset} Land DAO`
+                                          : isCoCurator
+                                            ? 'First-Spark Co-Curator Rights'
+                                            : 'Landholder Control'
+                                      }
                                     >
                                       {isDao
                                         ? `Shared governance with ${land.memberCap} seats. Proposals pass once ${land.quorumThreshold} members vote Accept. You hold Seat #${land.seatIndex}.`
-                                        : 'You govern this land directly — your single Accept or Reject decision resolves proposals immediately. You can upgrade to a Land DAO anytime in Settings.'}
+                                        : isCoCurator
+                                          ? 'You awakened this land in Mobile AR! You permanently hold 1% First-Spark royalties (from the 3% steward tier), Co-Curator proposal approval/rejection alongside the steward, protected awakening artwork, and a guaranteed founding seat if a Land DAO activates.'
+                                          : 'You govern this land directly — your single Accept or Reject decision resolves proposals immediately. You can upgrade to a Land DAO anytime in Settings.'}
                                     </InfoTip>
                                   </div>
                                 </div>
@@ -981,6 +998,10 @@ export default function GovernancePanel({
                                     <span>
                                       Seat #{land.seatIndex} · {land.quorumThreshold} of{' '}
                                       {land.memberCap} votes needed to pass
+                                    </span>
+                                  ) : isCoCurator ? (
+                                    <span>
+                                      First-Spark Co-Curator · 1% royalty · Guaranteed DAO seat
                                     </span>
                                   ) : (
                                     <span>Direct owner approval</span>

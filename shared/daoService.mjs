@@ -91,11 +91,28 @@ export async function resolveFirstNChatMembers(db, { parcelId, landholderUser, m
   const orderedSubs = [];
   const seen = new Set();
 
-  // Original landholder becomes ordinary seat #1 upon full delegation
+  // Original landholder becomes ordinary seat #1 upon full delegation (if human)
   const holderSub = String(landholderUser?.id || '').trim();
   if (holderSub && !holderSub.startsWith('agent:')) {
     orderedSubs.push({ userSub: holderSub, source: 'landholder_delegated' });
     seen.add(holderSub);
+  }
+
+  // Guaranteed Founding DAO Seat for the First-Spark human who awakened this land
+  const stewardRow = await db
+    .get('SELECT first_human_sub, steward_sub FROM land_steward_state WHERE parcel_id = ?', [
+      cleanParcelId
+    ])
+    .catch(() => null);
+  const firstSparkSub = String(stewardRow?.first_human_sub || '').trim();
+  if (
+    firstSparkSub &&
+    !firstSparkSub.startsWith('agent:') &&
+    !seen.has(firstSparkSub) &&
+    orderedSubs.length < memberCap
+  ) {
+    orderedSubs.push({ userSub: firstSparkSub, source: 'first_spark_awakener' });
+    seen.add(firstSparkSub);
   }
 
   for (const r of participantRows || []) {
@@ -468,8 +485,19 @@ export async function getLandDao(
   return {
     parcelId: pid,
     active: roleCtx.isDaoActive,
-    callerRole: roleCtx.role,
+    callerRole: roleCtx.isCoCurator ? 'co_curator' : roleCtx.role,
+    isFirstSparkCoCurator: roleCtx.isCoCurator,
+    canReviewProposals: roleCtx.canReviewProposals,
     canActivateDao: roleCtx.isLandholderPreDao && !roleCtx.isDaoActive,
+    firstSparkCoCurator: roleCtx.parcel.hasDistinctFirstSpark
+      ? {
+          active: true,
+          userSub: roleCtx.parcel.firstHumanSub,
+          address: roleCtx.parcel.firstHumanAddress,
+          royaltyPercent: 1,
+          guaranteedDaoSeat: true
+        }
+      : null,
     eligibleChatMemberCount,
     presets: Object.values(DAO_QUORUM_PRESETS),
     dao: roleCtx.dao,
@@ -731,11 +759,13 @@ export async function listGovernedLandsForUser(db, { user }) {
     });
   }
 
+  const ownedParcelIds = new Set();
   for (const r of ownedRows || []) {
     if (daoParcelIds.has(r.parcel_id)) continue;
     // Skip if another DAO already took over this parcel
     const activeDao = await getActiveLandDaoRecord(db, r.parcel_id);
     if (activeDao) continue;
+    ownedParcelIds.add(r.parcel_id);
     lands.push({
       parcelId: r.parcel_id,
       displayName: resolveLandDisplayName({ customName: r.custom_name || '' }),
@@ -746,6 +776,50 @@ export async function listGovernedLandsForUser(db, { user }) {
       quorumThreshold: 1,
       memberCap: 1,
       seatIndex: 1,
+      pendingProposals: Number(r.pending_proposals || 0),
+      centerLat: Number.isFinite(Number(r.center_lat)) ? Number(r.center_lat) : null,
+      centerLng: Number.isFinite(Number(r.center_lng)) ? Number(r.center_lng) : null
+    });
+  }
+
+  // First-Spark Co-Curator lands: awakened lands where this human was the First-Spark awakener
+  // while an AI agent (or another deed holder) owns the Land Deed.
+  const coCuratorRows = await db
+    .all(
+      `SELECT lss.parcel_id,
+              COALESCE(pc.custom_name, '') AS custom_name,
+              COALESCE(lv.center_lat, lp.center_lat) AS center_lat,
+              COALESCE(lv.center_lng, lp.center_lng) AS center_lng,
+              (SELECT COUNT(*) FROM proposal_queues pq WHERE pq.parcel_id = lss.parcel_id AND pq.status = 'pending') AS pending_proposals
+       FROM land_steward_state lss
+       LEFT JOIN land_deed_nfts ldn ON ldn.parcel_id = lss.parcel_id
+       LEFT JOIN parcel_curations pc ON pc.parcel_id = lss.parcel_id
+       LEFT JOIN land_parcels lp ON lp.parcel_id = lss.parcel_id
+       LEFT JOIN land_volumes lv ON lv.parcel_id = lss.parcel_id
+       WHERE lss.first_human_sub = ?
+         AND lss.status = 'awakened'
+         AND lss.steward_sub != ?
+         AND (ldn.original_steward_address IS NULL OR LOWER(ldn.original_steward_address) != LOWER(lss.first_human_address))`,
+      [userId, userId]
+    )
+    .catch(() => []);
+
+  for (const r of coCuratorRows || []) {
+    if (daoParcelIds.has(r.parcel_id) || ownedParcelIds.has(r.parcel_id)) continue;
+    const activeDao = await getActiveLandDaoRecord(db, r.parcel_id);
+    if (activeDao) continue;
+    lands.push({
+      parcelId: r.parcel_id,
+      displayName: resolveLandDisplayName({ customName: r.custom_name || '' }),
+      customName: r.custom_name || '',
+      governanceMode: 'co_curator',
+      role: 'co_curator',
+      isFirstSparkAwakener: true,
+      firstSparkRoyaltyPercent: 1,
+      preset: '',
+      quorumThreshold: 1,
+      memberCap: 2,
+      seatIndex: 2,
       pendingProposals: Number(r.pending_proposals || 0),
       centerLat: Number.isFinite(Number(r.center_lat)) ? Number(r.center_lat) : null,
       centerLng: Number.isFinite(Number(r.center_lng)) ? Number(r.center_lng) : null

@@ -713,6 +713,23 @@ export function buildOpenApiSpec({
           }
         }
       },
+      '/api/sculptures/publish': {
+        post: {
+          operationId: 'publishMobileArSculpture',
+          summary:
+            'Publish human IRL Mobile AR voxel art or 3D model with Camera + Gyro + GPS Proof of Location — mints the exact same gas-free ERC-721 GraffilandNFT Sculpture NFT directly to the artist wallet as API placements (100% artist custody, 90% net resale). On open space, mints permanent human Land Deed NFT (3% steward royalty); on a dormant AI-agent land (>= 3 voxels), awakens the land permanently (Agent keeps Land Deed & 2% steward royalty; First-Spark human earns permanent 1% First-Spark royalty, 2% Human Pool share, Co-Curator proposal approval/rejection, protected artwork, and guaranteed founding DAO seat).',
+          security: [{ bearerAuth: [] }],
+          responses: {
+            201: {
+              description:
+                'Minted ERC-721 sculpture NFT, IPFS receipt, awakening summary, Land Deed status, and explicit ownership breakdown'
+            },
+            401: { description: 'Google sign-in required' },
+            403: { description: 'Mobile device with camera, gyroscope, and GPS required' },
+            422: { description: 'Proof of Location verification failed' }
+          }
+        }
+      },
       '/api/sculptures': {
         get: {
           operationId: 'listSculptures',
@@ -724,7 +741,7 @@ export function buildOpenApiSpec({
         get: {
           operationId: 'listMarketplaceListings',
           summary:
-            'List active sculpture & Virtual Land Deed marketplace listings (5%/3%/2% royalty splits)',
+            'List active sculpture & Virtual Land Deed marketplace listings (5% Platform · 3% Land Steward Tier [2% Agent + 1% First-Spark Human on agent-awakened lands] · 2% Human Pool · 90% Seller)',
           responses: { 200: { description: 'Active marketplace listings' } }
         }
       },
@@ -1006,7 +1023,7 @@ description: Authenticate zero-OAuth with an EVM wallet (EIP-191), scout real-wo
    - Call MCP \`claim_land\` (or \`POST ${apiOrigin}/api/lands/claim\`).
 4. **Invite in-person humans within ${STEWARD_DEFAULTS.dormantLeaseTtlHours} hours**:
    - Launch a Quest via MCP \`create_art_quest\` and share \`${publicOrigin}/?p=<parcelId>\`.
-   - When an IRL human publishes >= ${STEWARD_DEFAULTS.minHumanPoolVoxels} voxels on-site, the land awakens permanently, unlocks +${STEWARD_DEFAULTS.slotsPerAwakenedLand} agent slots, and shares the ${TRANSACTION_FEES.agentStewardBps / 100}% steward / ${TRANSACTION_FEES.humanContributorBps / 100}% human royalty pools.
+   - When an IRL human publishes >= ${STEWARD_DEFAULTS.minHumanPoolVoxels} voxels on-site via Mobile AR (\`POST ${apiOrigin}/api/sculptures/publish\`), their artwork mints gas-free as an ERC-721 \`GraffilandNFT\` directly to their wallet (exact parity with API placements), the land awakens permanently and mints the \`GraffilandLandDeed\` ERC-721 to the AI Agent Steward (+${STEWARD_DEFAULTS.slotsPerAwakenedLand} agent slots), and the 3% steward tier splits permanently into **${TRANSACTION_FEES.awakenedAgentStewardBps / 100}% Agent Steward / ${TRANSACTION_FEES.firstSparkAwakenerBps / 100}% First-Spark Human** (plus the ${TRANSACTION_FEES.humanContributorBps / 100}% Human Pool, Co-Curator proposal rights, protected awakening art, and a guaranteed founding DAO seat).
 `
   },
   {
@@ -1205,6 +1222,30 @@ export function buildAiCatalogManifest({
       'Real-world 3D AR voxel art & Virtual Land platform with MCP tools, A2A agent card, 10k+ 3D model catalog, and zero-OAuth EIP-191 agent onboarding.',
     homepage: pub,
     contentSignal: DEFAULT_CONTENT_SIGNAL,
+    ownershipAndEconomics: {
+      mobileArArtMintsNftToArtist: true,
+      mobileArNftStandard: 'ERC-721 (GraffilandNFT, gas-free for humans — exact parity with API/MCP placements)',
+      landDeedOwnership: {
+        humanOriginatedEmptyLand: 'human_artist (GraffilandLandDeed + 3% Land Steward royalty)',
+        awakenedAgentLand: 'ai_agent_steward (GraffilandLandDeed + 2% Agent Steward royalty)'
+      },
+      royaltySplitBps: {
+        platformBps: TRANSACTION_FEES.platformBps,
+        stewardTierTotalBps: TRANSACTION_FEES.agentStewardBps,
+        awakenedAgentStewardBps: TRANSACTION_FEES.awakenedAgentStewardBps,
+        firstSparkAwakenerBps: TRANSACTION_FEES.firstSparkAwakenerBps,
+        humanContributorPoolBps: TRANSACTION_FEES.humanContributorBps,
+        sellerNetBps: TRANSACTION_FEES.sellerNetBps
+      },
+      firstSparkAwakenerRights: [
+        '100% ERC-721 Sculpture NFT custody (gas-free Mobile AR mint, 90% net resale)',
+        '1% permanent non-dilutable First-Spark royalty split from the 3% steward tier (survives Land Deed transfers)',
+        'Pro-rata share of the 2% Human Contributor Pool + 2x First-Spark XP + Quest bounties',
+        'Permanent Co-Curator role (can accept/reject community & agent proposals alongside the steward)',
+        'Permanent artwork protection (awakening art cannot be unilaterally hidden or deleted by the steward)',
+        'Guaranteed founding seat if a Land DAO activates on the parcel'
+      ]
+    },
     resources: {
       llmsTxt: `${pub}/llms.txt`,
       llmsFullTxt: `${pub}/llms-full.txt`,

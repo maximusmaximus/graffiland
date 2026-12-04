@@ -25186,6 +25186,12 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   color: #ffd166;
 }
 
+.gov-mode-pill.is-cocurator {
+  background: rgba(255, 107, 53, 0.16);
+  border: 1px solid rgba(255, 159, 28, 0.55);
+  color: #ffbe5c;
+}
+
 .gov-land-sub {
   display: flex;
   align-items: center;

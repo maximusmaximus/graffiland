@@ -3,7 +3,8 @@ import { TRANSACTION_FEES } from './constants.mjs';
 import { resolveLandDisplayName } from './landVolume.mjs';
 import {
   calculateFeeSplitBreakdown,
-  getParcelQualifiedHumanContributors
+  getParcelQualifiedHumanContributors,
+  resolveParcelFirstSparkContext
 } from './marketplaceService.mjs';
 import {
   McpServiceError,
@@ -958,11 +959,17 @@ export async function listLandDeedForSale(
   }
 
   const sellerAddress = ethers.getAddress(deedRow.owner_address);
-  const contributors = await getParcelQualifiedHumanContributors(db, cleanParcel);
+  const [contributors, firstSpark] = await Promise.all([
+    getParcelQualifiedHumanContributors(db, cleanParcel),
+    resolveParcelFirstSparkContext(db, cleanParcel)
+  ]);
   const splits = calculateFeeSplitBreakdown(numericPrice, {
     sellerAddress,
     platformAddress: platformAddress || sellerAddress,
     agentStewardAddress: sellerAddress,
+    firstSparkAwakenerAddress: firstSpark?.active ? firstSpark.address : '',
+    firstSparkAwakenerSub: firstSpark?.active ? firstSpark.userSub : '',
+    firstSparkAwakenerName: firstSpark?.active ? firstSpark.name : '',
     humanContributors: contributors
   });
 
@@ -1077,11 +1084,17 @@ export async function buyLandDeed(
     throw new McpServiceError('Buyer already owns this Land Deed NFT.', 400);
   }
 
-  const contributors = await getParcelQualifiedHumanContributors(db, listing.parcel_id);
+  const [contributors, firstSpark] = await Promise.all([
+    getParcelQualifiedHumanContributors(db, listing.parcel_id),
+    resolveParcelFirstSparkContext(db, listing.parcel_id)
+  ]);
   const splits = calculateFeeSplitBreakdown(listing.price_eth, {
     sellerAddress: sellerAddr,
     platformAddress: platformAddress || sellerAddr,
     agentStewardAddress: sellerAddr,
+    firstSparkAwakenerAddress: firstSpark?.active ? firstSpark.address : '',
+    firstSparkAwakenerSub: firstSpark?.active ? firstSpark.userSub : '',
+    firstSparkAwakenerName: firstSpark?.active ? firstSpark.name : '',
     humanContributors: contributors
   });
 
@@ -1174,6 +1187,19 @@ export async function buyLandDeed(
       amountEth: splits.agentSteward.amountEth,
       amountWei: splits.agentSteward.amountWei
     },
+    ...(splits.firstSparkAwakener?.active && Number(splits.firstSparkAwakener.amountEth || 0) > 0
+      ? [
+          {
+            role: 'first_spark_awakener',
+            sub: splits.firstSparkAwakener.userId || '',
+            name: `${splits.firstSparkAwakener.name || 'First-Spark Human'} (1% Awakener)`,
+            address: splits.firstSparkAwakener.address,
+            bps: splits.firstSparkAwakener.bps,
+            amountEth: splits.firstSparkAwakener.amountEth,
+            amountWei: splits.firstSparkAwakener.amountWei
+          }
+        ]
+      : []),
     ...splits.humanContributors.perContributor.map((c) => ({
       role: 'human_contributor',
       sub: c.userId || '',
@@ -1223,7 +1249,8 @@ export async function buyLandDeed(
       [
         splits.grossEth,
         splits.agentSteward.amountEth,
-        splits.humanContributors.poolEth,
+        Number(splits.humanContributors.poolEth || 0) +
+          Number(splits.firstSparkAwakener?.amountEth || 0),
         splits.platform.amountEth,
         now,
         listing.parcel_id
@@ -1444,6 +1471,16 @@ export async function getLandDeedSummary(
     .catch(() => ({ c: 0 }));
 
   const isCallerOwner = doesUserOwnLandDeed(callerUser, ctx.deedRow, ctx.stewardRow, ctx.curationRow);
+  const firstSpark = await resolveParcelFirstSparkContext(db, cleanParcel);
+  const callerWallets = callerUser
+    ? resolveUserWalletAddresses(callerUser).map((w) => w.toLowerCase())
+    : [];
+  const isCallerFirstSpark = Boolean(
+    firstSpark.active &&
+      callerUser &&
+      ((callerUser.id && firstSpark.userSub === callerUser.id) ||
+        (firstSpark.address && callerWallets.includes(firstSpark.address.toLowerCase())))
+  );
 
   return {
     parcelId: cleanParcel,
@@ -1459,6 +1496,20 @@ export async function getLandDeedSummary(
     justBackfilled: Boolean(mintRes?.minted),
     deed,
     isOwner: isCallerOwner,
+    firstSparkAwakener: {
+      ...firstSpark,
+      isCallerFirstSpark
+    },
+    royaltySplit: {
+      platformBps: TRANSACTION_FEES.platformBps,
+      stewardBps: firstSpark.stewardRoyaltyBps,
+      firstSparkAwakenerBps: firstSpark.royaltyBps,
+      humanPoolBps: TRANSACTION_FEES.humanContributorBps,
+      sellerNetBps: TRANSACTION_FEES.sellerNetBps,
+      summary: firstSpark.active
+        ? '5% Platform · 2% Land Steward · 1% First-Spark Human · 2% Human Pool · 90% Seller'
+        : '5% Platform · 3% Land Steward · 2% Human Pool · 90% Seller'
+    },
     activeListing: serializeLandListingRow(activeListingRow),
     transfers: transferRows.map(serializeLandTransferRow),
     ownerOwnedArtworks: ownedArtworks,
@@ -1469,14 +1520,37 @@ export async function getLandDeedSummary(
   };
 }
 
-export function buildLandDeedMetadata({ parcelId, displayName, description = '', deed, volume = null, artworkCount = 0, publicUrl = 'https://spray.land' }) {
+export function buildLandDeedMetadata({
+  parcelId,
+  displayName,
+  description = '',
+  deed,
+  firstSpark = null,
+  volume = null,
+  artworkCount = 0,
+  publicUrl = 'https://spray.land'
+}) {
   const cleanUrl = String(publicUrl || 'https://spray.land').replace(/\/$/, '');
   const encodedParcel = encodeURIComponent(parcelId);
+  const hasDistinctFirstSpark = Boolean(firstSpark?.active && firstSpark?.address);
+  const stewardRoyaltyPct = hasDistinctFirstSpark
+    ? TRANSACTION_FEES.awakenedAgentStewardBps / 100
+    : TRANSACTION_FEES.agentStewardBps / 100;
   const attrs = [
     { trait_type: 'Parcel ID', value: parcelId },
     { trait_type: 'Collection', value: 'SPRAY.LAND Virtual Land Deeds' },
     { trait_type: 'Artworks Placed', display_type: 'number', value: Number(artworkCount || 0) },
-    { trait_type: 'Land Steward Royalty', value: `${TRANSACTION_FEES.agentStewardBps / 100}%` },
+    { trait_type: 'Land Steward Royalty', value: `${stewardRoyaltyPct}%` },
+    ...(hasDistinctFirstSpark
+      ? [
+          {
+            trait_type: 'First-Spark Awakener Royalty',
+            value: `${TRANSACTION_FEES.firstSparkAwakenerBps / 100}%`
+          },
+          { trait_type: 'First-Spark Co-Curator', value: firstSpark.address },
+          { trait_type: 'Guaranteed DAO Founding Seat', value: 'First-Spark Awakener' }
+        ]
+      : []),
     { trait_type: 'Human Contributor Pool', value: `${TRANSACTION_FEES.humanContributorBps / 100}%` },
     { trait_type: 'Platform Fee', value: `${TRANSACTION_FEES.platformBps / 100}%` }
   ];
@@ -1491,10 +1565,12 @@ export function buildLandDeedMetadata({ parcelId, displayName, description = '',
     name: `${displayName || parcelId} — Land Deed #${deed?.tokenId || '1'}`,
     description:
       description ||
-      `Permanent SPRAY.LAND Virtual Land Deed NFT (${parcelId}). Grants curation ownership and future 3% Land Steward royalties on Robinhood Chain.`,
+      (hasDistinctFirstSpark
+        ? `Permanent SPRAY.LAND Virtual Land Deed NFT (${parcelId}). Grants curation ownership and future 2% Land Steward royalties on Robinhood Chain, while permanently honoring the First-Spark human awakener's 1% royalty cut, Co-Curator rights, protected artwork, and guaranteed founding DAO seat.`
+        : `Permanent SPRAY.LAND Virtual Land Deed NFT (${parcelId}). Grants curation ownership and future 3% Land Steward royalties on Robinhood Chain.`),
     image: `${cleanUrl}/api/lands/${encodedParcel}/og-image.svg`,
     external_url: `${cleanUrl}/?parcel=${encodedParcel}`,
-    seller_fee_basis_points: TRANSACTION_FEES.totalFeeBps,
+    seller_fee_basis_points: TRANSACTION_FEES.totalBps,
     owner: deed?.ownerAddress || '',
     token_id: deed?.tokenId || '',
     contract_address: deed?.contractAddress || '',
@@ -1503,6 +1579,15 @@ export function buildLandDeedMetadata({ parcelId, displayName, description = '',
       parcel_id: parcelId,
       owner: deed?.ownerAddress || '',
       original_steward: deed?.originalStewardAddress || '',
+      first_spark_awakener: hasDistinctFirstSpark
+        ? {
+            address: firstSpark.address,
+            royalty_bps: TRANSACTION_FEES.firstSparkAwakenerBps,
+            co_curator: true,
+            art_protected: true,
+            guaranteed_dao_seat: true
+          }
+        : null,
       mint_trigger: deed?.mintTrigger || 'awakened',
       minted_at: deed?.mintedAt || ''
     },

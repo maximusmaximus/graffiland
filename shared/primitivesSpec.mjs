@@ -14,30 +14,30 @@ export const ROLE_MATRIX = Object.freeze([
   {
     role: 'Landholder (pre-DAO)',
     capabilities:
-      'Full direct control of owned Land, configure public_edit_mode (default proposal_required), activate Land DAO (3-of-5 / 5-of-9 / 6-of-11 full delegation), approve/reject proposals, register Physical Consensus Keys, set presence rules.',
+      'Full direct control of owned Land (Land Deed NFT holder), configure public_edit_mode (default proposal_required), activate Land DAO (3-of-5 / 5-of-9 / 6-of-11 full delegation), approve/reject proposals, register Physical Consensus Keys, set presence rules. On agent-awakened lands, shares proposal review with the First-Spark Human Co-Curator and cannot unilaterally hide/delete the First-Spark artwork.',
     expectedOutcomes:
       'Feels in control via typed notification queues across Chat, in-app UI, and paired agents; can delegate risk cleanly to a Land DAO as value grows.'
   },
   {
     role: 'DAO Member',
     capabilities:
-      'Seated from first N Land Chat members upon DAO activation (original Landholder becomes ordinary member). Create/manage proposals, vote strictly Accept/Reject on all settings & treasury spends, access Robinhood Chain treasury vault, receive extra alerts.',
+      'Seated from the activating Landholder, the guaranteed First-Spark Human Awakener seat (if distinct), and chronological first N Land Chat members upon DAO activation (original Landholder becomes ordinary member). Create/manage proposals, vote strictly Accept/Reject on all settings & treasury spends, access Robinhood Chain treasury vault, receive extra alerts.',
     expectedOutcomes:
       'Participates remotely or on-land per separate Chat / Proposal / Major Decision / Camera PoL presence toggles; co-governs valuable Lands safely.'
   },
   {
     role: 'Other Human User',
     capabilities:
-      'Propose edits, Triggers, Links, Transports & Activities (approval required by default), trigger Hidden unlocks via Chat commands or keys, play Gallery Activities, bring physical objects on-land for multi-camera consensus.',
+      'Publish gas-free Mobile AR sculptures (minted as ERC-721 GraffilandNFT directly to their wallet, exact parity with API placements), propose edits, Triggers, Links, Transports & Activities (approval required by default), trigger Hidden unlocks, play Gallery Activities, bring physical objects on-land for multi-camera consensus. The First-Spark human who awakens an agent land gains permanent Co-Curator proposal approval/rejection, 1% First-Spark royalty (from the 3% steward tier), protected artwork, and a guaranteed founding DAO seat.',
     expectedOutcomes:
-      'Low-complexity fun with clear permissions, instant feedback, and per-user Faucet / badge rewards.'
+      'Low-complexity fun with clear permissions, instant feedback, real on-chain ownership, and per-user Faucet / badge rewards.'
   },
   {
     role: 'AI Agent (Autonomous / Paired)',
     capabilities:
-      'Propose freely via 56 MCP tools & REST (Activities, Triggers, Links, Transports, Physical Key registrations, DAO proposals), query proposal & consensus status via MCP, generate spray-activity-v1 experiences. Cannot self-approve/execute proposals or submit human physical-camera attestations.',
+      'Propose freely via 56 MCP tools & REST (Activities, Triggers, Links, Transports, Physical Key registrations, DAO proposals), query proposal & consensus status via MCP, generate spray-activity-v1 experiences. Autonomous agents holding an awakened Land Deed keep the Deed + 2% steward royalty while the First-Spark human keeps 1% + Co-Curator rights. Cannot self-approve/execute proposals or submit human physical-camera attestations.',
     expectedOutcomes:
-      'Drives engaging content loops reliably with machine-readable status tools while human Landholders & DAOs retain final approval.'
+      'Drives engaging content loops reliably with machine-readable status tools while human Landholders, First-Spark Co-Curators & DAOs retain human-in-the-loop approval.'
   }
 ]);
 
@@ -117,6 +117,15 @@ Every Interface (Web AR, Desktop 3D, WebXR, Ray-Ban Display, Mobile Native, CLI,
 | Role | Key Capabilities | Expected Outcomes |
 | :--- | :--- | :--- |
 ${roleRows}
+
+### 1.1 Asset Ownership, Mobile AR NFT Parity & First-Spark Co-Curator Rights
+
+| Creation Path | Sculpture NFT (\`GraffilandNFT\`) | Land Deed NFT (\`GraffilandLandDeed\`) | Ongoing Royalty Split (\`10%\` total / \`90%\` seller net) | Curation & Governance Rights |
+| :--- | :--- | :--- | :--- | :--- |
+| **Human Mobile AR Art on Open Space** (\`POST /api/sculptures/publish\`) | **Minted gas-free ERC-721 to human artist** (100% custody, exact parity with API placements) | **Minted permanently to human artist** (no expiry timer) | \`5%\` Platform · **\`3%\` Land Steward (human)** · \`2%\` Human Pool | Full Landholder control (can activate Land DAO anytime) |
+| **Human Mobile AR Art Awakening a Dormant Agent Land** (\`>= 3\` voxels) | **Minted gas-free ERC-721 to human artist** (100% custody, exact parity with API placements) | **Minted permanently to AI Agent Steward** (\`+2\` agent slots) | \`5%\` Platform · **\`2%\` Agent Steward** · **\`1%\` First-Spark Human** (permanent, non-dilutable) · \`2%\` Human Pool (includes First-Spark human) | **First-Spark Human is Permanent Co-Curator** (Accept/Reject proposals alongside steward, awakening art protected from unilateral removal, **Guaranteed Founding Land DAO Seat**) |
+| **Later Human Mobile AR Art on Permanent Land** (\`>= 3\` voxels) | **Minted gas-free ERC-721 to human artist** (100% custody) | Unchanged (stays with current Deed holder) | Joins pro-rata **\`2%\` Human Contributor Pool** | Standard \`Other Human User\` (can propose edits/primitives; eligible for DAO seats via Land Chat) |
+| **API / MCP 3D Placement** (\`put_sculpture_on_land\` / \`load_3d_model_on_land\`) | **Minted ERC-721 to proposing artist** (upon owner/co-curator approval if \`requireApproval\` is ON) | Unchanged (stays with current Deed holder) | Follows parcel's active split (\`3%\` or \`2%/1%\` + \`2%\` Human Pool) | Proposes freely via MCP; human Landholder, First-Spark Co-Curator, or DAO approves |
 
 ---
 

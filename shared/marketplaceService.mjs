@@ -14,12 +14,23 @@ function weiToEthNumber(wei) {
 }
 
 /**
- * Computes exact wei & ETH allocations on every transaction:
- * 5% Platform + 3% Agent Steward + 2% Pro-Rata Human Contributor Pool + 90% Seller Net.
+ * Computes exact wei & ETH allocations on every transaction (10% total fee, 90% Seller Net):
+ * - Human-created land (no distinct First-Spark awakener):
+ *   5% Platform + 3% Land Steward + 2% Pro-Rata Human Contributor Pool + 90% Seller Net.
+ * - Agent-claimed land awakened by a distinct First-Spark human:
+ *   5% Platform + 2% Agent Land Steward + 1% First-Spark Human Awakener + 2% Pro-Rata Human Pool + 90% Seller Net.
  */
 export function calculateFeeSplitBreakdown(
   grossAmountEth,
-  { sellerAddress, platformAddress, agentStewardAddress = '', humanContributors = [] }
+  {
+    sellerAddress,
+    platformAddress,
+    agentStewardAddress = '',
+    firstSparkAwakenerAddress = '',
+    firstSparkAwakenerSub = '',
+    firstSparkAwakenerName = '',
+    humanContributors = []
+  }
 ) {
   const numericGross = Number(grossAmountEth);
   if (!Number.isFinite(numericGross) || numericGross <= 0) {
@@ -40,11 +51,25 @@ export function calculateFeeSplitBreakdown(
   const cleanSteward = ethers.isAddress(agentStewardAddress)
     ? ethers.getAddress(agentStewardAddress)
     : cleanPlatform;
+  const cleanFirstSpark = ethers.isAddress(firstSparkAwakenerAddress)
+    ? ethers.getAddress(firstSparkAwakenerAddress)
+    : '';
+  const hasDistinctFirstSpark = Boolean(
+    cleanFirstSpark && cleanFirstSpark.toLowerCase() !== cleanSteward.toLowerCase()
+  );
 
   const platformWei = (grossWei * BigInt(TRANSACTION_FEES.platformBps)) / 10000n;
-  const agentStewardWei = (grossWei * BigInt(TRANSACTION_FEES.agentStewardBps)) / 10000n;
+  const stewardTierWei = (grossWei * BigInt(TRANSACTION_FEES.agentStewardBps)) / 10000n;
+  const firstSparkWei = hasDistinctFirstSpark
+    ? (grossWei * BigInt(TRANSACTION_FEES.firstSparkAwakenerBps)) / 10000n
+    : 0n;
+  const agentStewardWei = stewardTierWei - firstSparkWei;
+  const agentStewardBps = hasDistinctFirstSpark
+    ? TRANSACTION_FEES.awakenedAgentStewardBps
+    : TRANSACTION_FEES.agentStewardBps;
+  const firstSparkBps = hasDistinctFirstSpark ? TRANSACTION_FEES.firstSparkAwakenerBps : 0;
   const humanPoolWei = (grossWei * BigInt(TRANSACTION_FEES.humanContributorBps)) / 10000n;
-  const sellerNetWei = grossWei - platformWei - agentStewardWei - humanPoolWei;
+  const sellerNetWei = grossWei - platformWei - stewardTierWei - humanPoolWei;
 
   const uniqueHumans = [];
   const seen = new Set();
@@ -91,7 +116,10 @@ export function calculateFeeSplitBreakdown(
   return {
     grossEth: weiToEthNumber(grossWei),
     grossWei: grossWei.toString(),
-    summary: '5% Platform · 3% Agent Steward · 2% Human Pool · 90% Seller',
+    stewardTierBps: TRANSACTION_FEES.agentStewardBps,
+    summary: hasDistinctFirstSpark
+      ? '5% Platform · 2% Agent Steward · 1% First-Spark Human · 2% Human Pool · 90% Seller'
+      : '5% Platform · 3% Land Steward · 2% Human Pool · 90% Seller',
     seller: {
       bps: TRANSACTION_FEES.sellerNetBps,
       percent: TRANSACTION_FEES.sellerNetBps / 100,
@@ -107,11 +135,21 @@ export function calculateFeeSplitBreakdown(
       amountEth: weiToEthNumber(platformWei)
     },
     agentSteward: {
-      bps: TRANSACTION_FEES.agentStewardBps,
-      percent: TRANSACTION_FEES.agentStewardBps / 100,
+      bps: agentStewardBps,
+      percent: agentStewardBps / 100,
       address: cleanSteward,
       amountWei: agentStewardWei.toString(),
       amountEth: weiToEthNumber(agentStewardWei)
+    },
+    firstSparkAwakener: {
+      active: hasDistinctFirstSpark,
+      bps: firstSparkBps,
+      percent: firstSparkBps / 100,
+      userId: hasDistinctFirstSpark ? String(firstSparkAwakenerSub || '') : '',
+      name: hasDistinctFirstSpark ? String(firstSparkAwakenerName || 'First-Spark Human') : '',
+      address: hasDistinctFirstSpark ? cleanFirstSpark : '',
+      amountWei: firstSparkWei.toString(),
+      amountEth: weiToEthNumber(firstSparkWei)
     },
     humanContributors: {
       bps: TRANSACTION_FEES.humanContributorBps,
@@ -164,14 +202,112 @@ export async function getParcelQualifiedHumanContributors(db, parcelId) {
     .filter((r) => ethers.isAddress(r.address));
 }
 
+/**
+ * Resolves whether a parcel has a permanent distinct First-Spark human awakener
+ * (e.g., an AI-agent land awakened by a human in Mobile AR).
+ * Remains true across subsequent Land Deed transfers unless the First-Spark human
+ * themselves acquires the Land Deed (in which case they receive the full 3% steward cut).
+ */
+export async function resolveParcelFirstSparkContext(db, parcelId) {
+  const cleanParcel = String(parcelId || '').trim().toUpperCase();
+  const [st, deedRow] = await Promise.all([
+    db.get('SELECT * FROM land_steward_state WHERE parcel_id = ?', [cleanParcel]).catch(() => null),
+    db.get('SELECT * FROM land_deed_nfts WHERE parcel_id = ?', [cleanParcel]).catch(() => null)
+  ]);
+
+  const firstHumanSub = String(st?.first_human_sub || '').trim();
+  const isHumanAwakener = Boolean(firstHumanSub && !firstHumanSub.startsWith('agent:'));
+  let firstHumanUser = null;
+  if (isHumanAwakener) {
+    firstHumanUser = await db
+      .get(
+        'SELECT id, name, username, wallet_address, custom_payout_address FROM users WHERE id = ?',
+        [firstHumanSub]
+      )
+      .catch(() => null);
+  }
+  const rawFirstHumanAddr =
+    (firstHumanUser?.custom_payout_address && ethers.isAddress(firstHumanUser.custom_payout_address)
+      ? firstHumanUser.custom_payout_address
+      : '') ||
+    (st?.first_human_address && ethers.isAddress(st.first_human_address)
+      ? st.first_human_address
+      : '') ||
+    (firstHumanUser?.wallet_address && ethers.isAddress(firstHumanUser.wallet_address)
+      ? firstHumanUser.wallet_address
+      : '');
+  const firstHumanAddress = rawFirstHumanAddr ? ethers.getAddress(rawFirstHumanAddr) : '';
+
+  const rawCurrentStewardAddr =
+    (deedRow?.owner_address && ethers.isAddress(deedRow.owner_address)
+      ? deedRow.owner_address
+      : '') ||
+    (st?.steward_address && ethers.isAddress(st.steward_address) ? st.steward_address : '');
+  const currentStewardAddress = rawCurrentStewardAddr ? ethers.getAddress(rawCurrentStewardAddr) : '';
+
+  const rawOriginalStewardAddr =
+    (deedRow?.original_steward_address && ethers.isAddress(deedRow.original_steward_address)
+      ? deedRow.original_steward_address
+      : '') ||
+    (st?.steward_address && ethers.isAddress(st.steward_address) ? st.steward_address : '');
+  const originalStewardAddress = rawOriginalStewardAddr
+    ? ethers.getAddress(rawOriginalStewardAddr)
+    : '';
+
+  const wasDistinctAwakener = Boolean(
+    isHumanAwakener &&
+      firstHumanAddress &&
+      originalStewardAddress &&
+      originalStewardAddress.toLowerCase() !== firstHumanAddress.toLowerCase()
+  );
+  const isDistinctFromCurrentOwner = Boolean(
+    isHumanAwakener &&
+      firstHumanAddress &&
+      currentStewardAddress &&
+      currentStewardAddress.toLowerCase() !== firstHumanAddress.toLowerCase()
+  );
+  const active = wasDistinctAwakener && isDistinctFromCurrentOwner;
+  const firstHumanName = isHumanAwakener
+    ? resolvePublicUserHandle(
+        {
+          id: firstHumanSub,
+          username: firstHumanUser?.username || '',
+          name: firstHumanUser?.name || ''
+        },
+        { fallback: 'First-Spark Human', includeAt: true }
+      )
+    : '';
+
+  return {
+    active,
+    wasDistinctAwakener,
+    userSub: active ? firstHumanSub : '',
+    firstHumanSub: isHumanAwakener ? firstHumanSub : '',
+    name: active ? firstHumanName : '',
+    address: active ? firstHumanAddress : '',
+    firstHumanAddress,
+    royaltyBps: active ? TRANSACTION_FEES.firstSparkAwakenerBps : 0,
+    stewardRoyaltyBps: active
+      ? TRANSACTION_FEES.awakenedAgentStewardBps
+      : TRANSACTION_FEES.agentStewardBps,
+    coCurator: active,
+    artProtected: active,
+    guaranteedDaoSeat: wasDistinctAwakener
+  };
+}
+
 async function resolveParcelStewardRecipient(db, parcelId, fallbackAddress) {
-  const st = await db.get('SELECT * FROM land_steward_state WHERE parcel_id = ?', [parcelId]);
+  const [st, firstSpark] = await Promise.all([
+    db.get('SELECT * FROM land_steward_state WHERE parcel_id = ?', [parcelId]),
+    resolveParcelFirstSparkContext(db, parcelId)
+  ]);
   if (st?.steward_address && ethers.isAddress(st.steward_address)) {
     return {
       stewardSub: st.steward_sub || '',
       stewardName: st.steward_name || 'Land Steward',
       stewardAddress: ethers.getAddress(st.steward_address),
-      stewardType: st.steward_type || 'human'
+      stewardType: st.steward_type || 'human',
+      firstSpark
     };
   }
   const lp = await db.get('SELECT * FROM land_parcels WHERE parcel_id = ?', [parcelId]);
@@ -180,19 +316,22 @@ async function resolveParcelStewardRecipient(db, parcelId, fallbackAddress) {
       stewardSub: lp.first_claimant_sub || '',
       stewardName: 'Parcel Steward',
       stewardAddress: ethers.getAddress(lp.first_claimant_address),
-      stewardType: String(lp.first_claimant_sub || '').startsWith('agent:') ? 'agent' : 'human'
+      stewardType: String(lp.first_claimant_sub || '').startsWith('agent:') ? 'agent' : 'human',
+      firstSpark
     };
   }
   return {
     stewardSub: '',
     stewardName: 'Platform Steward',
     stewardAddress: fallbackAddress,
-    stewardType: 'platform'
+    stewardType: 'platform',
+    firstSpark
   };
 }
 
 /**
- * Lists an owned sculpture on the built-in SPRAY.LAND Marketplace with live 5%/3%/2% breakdown.
+ * Lists an owned sculpture on the built-in SPRAY.LAND Marketplace with live 5%/3%/2% breakdown
+ * (2% Agent Steward + 1% First-Spark Human on agent-awakened lands).
  */
 export async function createMarketplaceListing(
   db,
@@ -211,6 +350,9 @@ export async function createMarketplaceListing(
     sellerAddress,
     platformAddress,
     agentStewardAddress: steward.stewardAddress,
+    firstSparkAwakenerAddress: steward.firstSpark?.active ? steward.firstSpark.address : '',
+    firstSparkAwakenerSub: steward.firstSpark?.active ? steward.firstSpark.userSub : '',
+    firstSparkAwakenerName: steward.firstSpark?.active ? steward.firstSpark.name : '',
     humanContributors: contributors
   });
 
@@ -395,12 +537,27 @@ export async function recordFeeLedgerSplit(
     {
       role: 'agent_steward',
       sub: stewardSub,
-      name: stewardName || 'Land Steward (3%)',
+      name:
+        stewardName ||
+        (splits.firstSparkAwakener?.active ? 'Agent Land Steward (2%)' : 'Land Steward (3%)'),
       address: splits.agentSteward.address,
       bps: splits.agentSteward.bps,
       amountEth: splits.agentSteward.amountEth,
       amountWei: splits.agentSteward.amountWei
     },
+    ...(splits.firstSparkAwakener?.active && Number(splits.firstSparkAwakener.amountEth || 0) > 0
+      ? [
+          {
+            role: 'first_spark_awakener',
+            sub: splits.firstSparkAwakener.userId || '',
+            name: `${splits.firstSparkAwakener.name || 'First-Spark Human'} (1% Awakener)`,
+            address: splits.firstSparkAwakener.address,
+            bps: splits.firstSparkAwakener.bps,
+            amountEth: splits.firstSparkAwakener.amountEth,
+            amountWei: splits.firstSparkAwakener.amountWei
+          }
+        ]
+      : []),
     ...(splits.humanContributors?.perContributor || []).map((c) => ({
       role: 'human_contributor',
       sub: c.userId || '',
@@ -475,6 +632,9 @@ export async function executeMarketplacePurchase(
     sellerAddress: listing.seller_address,
     platformAddress,
     agentStewardAddress: steward.stewardAddress,
+    firstSparkAwakenerAddress: steward.firstSpark?.active ? steward.firstSpark.address : '',
+    firstSparkAwakenerSub: steward.firstSpark?.active ? steward.firstSpark.userSub : '',
+    firstSparkAwakenerName: steward.firstSpark?.active ? steward.firstSpark.name : '',
     humanContributors: contributors
   });
 
@@ -536,7 +696,8 @@ export async function executeMarketplacePurchase(
     [
       splits.grossEth,
       splits.agentSteward.amountEth,
-      splits.humanContributors.poolEth,
+      Number(splits.humanContributors.poolEth || 0) +
+        Number(splits.firstSparkAwakener?.amountEth || 0),
       splits.platform.amountEth,
       now,
       listing.parcel_id
@@ -617,6 +778,7 @@ export async function getEconomySplitsSummary(db, { parcelId = '', address = '' 
     totalsByRole: {
       platform: byRole.platform || { entryCount: 0, totalEth: 0 },
       agentSteward: byRole.agent_steward || { entryCount: 0, totalEth: 0 },
+      firstSparkAwakener: byRole.first_spark_awakener || { entryCount: 0, totalEth: 0 },
       humanContributors: byRole.human_contributor || { entryCount: 0, totalEth: 0 },
       sellerNet: byRole.seller || { entryCount: 0, totalEth: 0 }
     },

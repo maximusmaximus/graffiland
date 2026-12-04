@@ -11,13 +11,19 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
  * @title GraffilandLandDeed
  * @notice Dedicated ERC-721 collection for permanent, awakened SPRAY.LAND Virtual Land Deeds
  *         on Robinhood Chain. Separate from individual 3D Artwork NFTs (GraffilandNFT) so
- *         land ownership, curation control, and the 3% Land Steward royalty stream can transfer
+ *         land ownership, curation control, and the Land Steward royalty stream can transfer
  *         cleanly between humans and autonomous AI agents while collaborative artworks remain
  *         owned by their respective creators/collectors.
+ *         When a distinct First-Spark human awakens a dormant AI-agent land via Mobile AR art,
+ *         that awakener is permanently recorded on the parcel with a non-dilutable 1% First-Spark
+ *         royalty cut (splitting the 3% steward tier into 2% Steward / 1% First-Spark Human),
+ *         Co-Curator authority, and a guaranteed founding seat in any Land DAO.
  */
 contract GraffilandLandDeed is ERC721, ERC721Enumerable, ERC721URIStorage, ERC721Royalty, Ownable {
     uint96 public constant RESALE_FEE_BPS = 500; // 5.00% Platform base fee
-    uint96 public constant AGENT_STEWARD_FEE_BPS = 300; // 3.00% Land Steward fee
+    uint96 public constant AGENT_STEWARD_FEE_BPS = 300; // 3.00% Total Land Steward tier
+    uint96 public constant AWAKENED_STEWARD_FEE_BPS = 200; // 2.00% Steward cut when awakened by a distinct human
+    uint96 public constant FIRST_SPARK_AWAKENER_FEE_BPS = 100; // 1.00% Permanent First-Spark human cut
     uint96 public constant HUMAN_CONTRIBUTOR_FEE_BPS = 200; // 2.00% Human Contributor pool
     uint96 public constant TOTAL_TX_FEE_BPS = 1000; // 10.00% Combined split via GraffilandRoyaltyRouter
 
@@ -37,8 +43,17 @@ contract GraffilandLandDeed is ERC721, ERC721Enumerable, ERC721URIStorage, ERC72
         uint64 mintedAt;
     }
 
+    struct FirstSparkRecord {
+        address awakener;
+        uint16 royaltyBps;
+        bool coCurator;
+        bool guaranteedDaoSeat;
+        uint64 recordedAt;
+    }
+
     mapping(uint256 => LandDeedRecord) public deedRecords;
     mapping(bytes32 => uint256) public parcelTokenId;
+    mapping(bytes32 => FirstSparkRecord) public firstSparkRecords;
 
     event LandDeedMinted(
         uint256 indexed tokenId,
@@ -48,6 +63,14 @@ contract GraffilandLandDeed is ERC721, ERC721Enumerable, ERC721URIStorage, ERC72
         string tokenURI,
         int32 latE6,
         int32 lngE6
+    );
+    event FirstSparkAwakenerRecorded(
+        bytes32 indexed landParcelId,
+        uint256 indexed tokenId,
+        address indexed firstSparkAwakener,
+        uint16 royaltyBps,
+        bool coCurator,
+        bool guaranteedDaoSeat
     );
     event LandDeedTransferred(
         uint256 indexed tokenId,
@@ -115,6 +138,89 @@ contract GraffilandLandDeed is ERC721, ERC721Enumerable, ERC721URIStorage, ERC72
         int32 latE6,
         int32 lngE6
     ) external onlyRelayerOrOwner returns (uint256 tokenId) {
+        return _mintLandDeedInternal(
+            recipient,
+            address(0),
+            landParcelId,
+            metadataURI,
+            proofOfLocationHash,
+            latE6,
+            lngE6
+        );
+    }
+
+    /**
+     * @notice Mints a permanent Land Deed NFT for an agent-claimed land awakened by a distinct
+     *         First-Spark human artist, permanently recording their 1% royalty cut, Co-Curator
+     *         rights, and guaranteed founding DAO seat on-chain.
+     */
+    function mintAwakenedLandDeed(
+        address recipient,
+        address firstSparkAwakener,
+        bytes32 landParcelId,
+        string calldata metadataURI,
+        bytes32 proofOfLocationHash,
+        int32 latE6,
+        int32 lngE6
+    ) external onlyRelayerOrOwner returns (uint256 tokenId) {
+        return _mintLandDeedInternal(
+            recipient,
+            firstSparkAwakener,
+            landParcelId,
+            metadataURI,
+            proofOfLocationHash,
+            latE6,
+            lngE6
+        );
+    }
+
+    /**
+     * @notice Records the immutable First-Spark human awakener on an already-minted parcel deed
+     *         (write-once: cannot be overwritten or revoked after being recorded).
+     */
+    function setFirstSparkAwakener(bytes32 landParcelId, address firstSparkAwakener)
+        external
+        onlyRelayerOrOwner
+    {
+        uint256 tokenId = parcelTokenId[landParcelId];
+        require(tokenId != 0, "GraffilandLandDeed: parcel not minted");
+        require(firstSparkAwakener != address(0), "GraffilandLandDeed: zero awakener");
+        require(
+            firstSparkRecords[landParcelId].awakener == address(0),
+            "GraffilandLandDeed: awakener already recorded"
+        );
+        address originalSteward = deedRecords[tokenId].originalSteward;
+        require(
+            firstSparkAwakener != originalSteward,
+            "GraffilandLandDeed: awakener matches original steward"
+        );
+        _recordFirstSpark(landParcelId, tokenId, firstSparkAwakener);
+    }
+
+    function getFirstSparkRecord(bytes32 landParcelId)
+        external
+        view
+        returns (
+            address awakener,
+            uint16 royaltyBps,
+            bool coCurator,
+            bool guaranteedDaoSeat,
+            uint64 recordedAt
+        )
+    {
+        FirstSparkRecord storage rec = firstSparkRecords[landParcelId];
+        return (rec.awakener, rec.royaltyBps, rec.coCurator, rec.guaranteedDaoSeat, rec.recordedAt);
+    }
+
+    function _mintLandDeedInternal(
+        address recipient,
+        address firstSparkAwakener,
+        bytes32 landParcelId,
+        string calldata metadataURI,
+        bytes32 proofOfLocationHash,
+        int32 latE6,
+        int32 lngE6
+    ) internal returns (uint256 tokenId) {
         require(recipient != address(0), "GraffilandLandDeed: zero recipient");
         require(landParcelId != bytes32(0), "GraffilandLandDeed: invalid parcel");
         require(parcelTokenId[landParcelId] == 0, "GraffilandLandDeed: parcel already minted");
@@ -150,6 +256,26 @@ contract GraffilandLandDeed is ERC721, ERC721Enumerable, ERC721URIStorage, ERC72
             latE6,
             lngE6
         );
+
+        if (firstSparkAwakener != address(0) && firstSparkAwakener != recipient) {
+            _recordFirstSpark(landParcelId, tokenId, firstSparkAwakener);
+        }
+    }
+
+    function _recordFirstSpark(
+        bytes32 landParcelId,
+        uint256 tokenId,
+        address firstSparkAwakener
+    ) internal {
+        uint16 bps = uint16(FIRST_SPARK_AWAKENER_FEE_BPS);
+        firstSparkRecords[landParcelId] = FirstSparkRecord({
+            awakener: firstSparkAwakener,
+            royaltyBps: bps,
+            coCurator: true,
+            guaranteedDaoSeat: true,
+            recordedAt: uint64(block.timestamp)
+        });
+        emit FirstSparkAwakenerRecorded(landParcelId, tokenId, firstSparkAwakener, bps, true, true);
     }
 
     /**
