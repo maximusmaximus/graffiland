@@ -203,18 +203,187 @@ export function buildPendingPreviewSculpture(
 
 export function buildPendingPreviewSculptures(
   pendingRequests = [],
-  { parcels = [], existingSculptures = [] } = {}
+  { parcels = [], existingSculptures = [], allowFallbackCoords = false } = {}
 ) {
   if (!Array.isArray(pendingRequests) || pendingRequests.length === 0) return [];
   const out = [];
   const seenReqIds = new Set();
   for (const req of pendingRequests) {
     if (!req?.id || seenReqIds.has(req.id)) continue;
-    const preview = buildPendingPreviewSculpture(req, { parcels, existingSculptures });
+    const preview = buildPendingPreviewSculpture(req, {
+      parcels,
+      existingSculptures,
+      allowFallbackCoords
+    });
     if (preview) {
       seenReqIds.add(req.id);
       out.push(preview);
     }
   }
   return out;
+}
+
+/**
+ * Builds the full ordered approval preview queue across all pending sculpture requests,
+ * including requests whose land is not currently loaded in the active map viewport.
+ */
+export function buildPendingPreviewQueue(
+  pendingRequests = [],
+  { parcels = [], existingSculptures = [] } = {}
+) {
+  return buildPendingPreviewSculptures(pendingRequests, {
+    parcels,
+    existingSculptures,
+    allowFallbackCoords: true
+  });
+}
+
+function attachReturnToNotificationsFlag(preview, returnToNotificationsOnClose = false) {
+  if (!preview) return null;
+  if (!returnToNotificationsOnClose) return preview;
+  return {
+    ...preview,
+    returnToNotificationsOnClose: true
+  };
+}
+
+/**
+ * Computes the user's current position inside the pending approval preview queue
+ * (e.g. item 1 of 5) so the Preview modal can render a compact queue counter & stepper.
+ */
+export function getPendingPreviewQueuePosition(
+  pendingRequests = [],
+  currentRequestId = '',
+  { parcels = [], existingSculptures = [] } = {}
+) {
+  const queue = buildPendingPreviewQueue(pendingRequests, { parcels, existingSculptures });
+  const total = queue.length;
+  if (!total) {
+    return {
+      index: -1,
+      currentNumber: 0,
+      total: 0,
+      hasPrev: false,
+      hasNext: false,
+      prevTitle: '',
+      nextTitle: ''
+    };
+  }
+  const cleanId = String(currentRequestId || '').trim();
+  const idx = cleanId ? queue.findIndex((p) => p.pendingRequestId === cleanId) : -1;
+  if (idx < 0) {
+    return {
+      index: -1,
+      currentNumber: 1,
+      total,
+      hasPrev: total > 1,
+      hasNext: total > 1,
+      prevTitle: queue[total - 1]?.title || '',
+      nextTitle: queue[0]?.title || ''
+    };
+  }
+  const prevIdx = (idx - 1 + total) % total;
+  const nextIdx = (idx + 1) % total;
+  return {
+    index: idx,
+    currentNumber: idx + 1,
+    total,
+    hasPrev: total > 1,
+    hasNext: total > 1,
+    prevTitle: queue[prevIdx]?.title || '',
+    nextTitle: queue[nextIdx]?.title || ''
+  };
+}
+
+/**
+ * Steps backward (-1) or forward (+1) through the pending approval preview queue
+ * with wrap-around so users can skip or inspect other pending items without closing the modal.
+ */
+export function stepPendingPreviewQueue({
+  pendingRequests = [],
+  currentRequestId = '',
+  direction = 1,
+  parcels = [],
+  existingSculptures = [],
+  returnToNotificationsOnClose = false
+} = {}) {
+  const queue = buildPendingPreviewQueue(pendingRequests, { parcels, existingSculptures });
+  if (queue.length <= 1) return null;
+  const cleanId = String(currentRequestId || '').trim();
+  const idx = queue.findIndex((p) => p.pendingRequestId === cleanId);
+  const delta = direction < 0 ? -1 : 1;
+  const targetIdx = idx >= 0 ? (idx + delta + queue.length) % queue.length : 0;
+  return attachReturnToNotificationsFlag(queue[targetIdx], returnToNotificationsOnClose);
+}
+
+/**
+ * Determines what the approval UI should display next immediately after approving or rejecting
+ * `currentRequestId`, so users with multiple pending items automatically advance to the next
+ * item to approve without being kicked back out to the map or notification bell.
+ */
+export function resolvePendingApprovalAdvance({
+  pendingRequests = [],
+  currentRequestId = '',
+  parcels = [],
+  existingSculptures = [],
+  returnToNotificationsOnClose = false
+} = {}) {
+  const cleanId = String(currentRequestId || '').trim();
+  const activePending = [];
+  const seen = new Set();
+  for (const r of Array.isArray(pendingRequests) ? pendingRequests : []) {
+    if (!r?.id || seen.has(r.id) || r.status !== 'pending') continue;
+    seen.add(r.id);
+    activePending.push(r);
+  }
+
+  const currentQueue = buildPendingPreviewQueue(activePending, { parcels, existingSculptures });
+  const currentIdx = cleanId
+    ? currentQueue.findIndex((p) => p.pendingRequestId === cleanId)
+    : -1;
+
+  const remainingRequests = cleanId
+    ? activePending.filter((r) => r.id !== cleanId)
+    : activePending;
+  const remainingPreviews = buildPendingPreviewQueue(remainingRequests, {
+    parcels,
+    existingSculptures
+  });
+
+  if (remainingPreviews.length > 0) {
+    const nextIdx =
+      currentIdx >= 0 ? currentIdx % remainingPreviews.length : 0;
+    return {
+      nextPreview: attachReturnToNotificationsFlag(
+        remainingPreviews[nextIdx],
+        returnToNotificationsOnClose
+      ),
+      nextHydrateRequest: null,
+      nextNonPreviewRequest: null,
+      remainingPreviewCount: remainingPreviews.length,
+      remainingTotalCount: remainingRequests.length
+    };
+  }
+
+  if (remainingRequests.length > 0) {
+    const nextHydrateRequest =
+      remainingRequests.find((r) => isPendingSculptureAction(r.action)) || null;
+    const nextNonPreviewRequest =
+      remainingRequests.find((r) => !isPendingSculptureAction(r.action)) || null;
+    return {
+      nextPreview: null,
+      nextHydrateRequest,
+      nextNonPreviewRequest,
+      remainingPreviewCount: 0,
+      remainingTotalCount: remainingRequests.length
+    };
+  }
+
+  return {
+    nextPreview: null,
+    nextHydrateRequest: null,
+    nextNonPreviewRequest: null,
+    remainingPreviewCount: 0,
+    remainingTotalCount: 0
+  };
 }

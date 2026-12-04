@@ -158,6 +158,8 @@ export default function SculptureModal({
   onRequestLogin = null,
   onApprovePending = null,
   onRejectPending = null,
+  pendingQueueInfo = null,
+  onStepPendingPreview = null,
   pendingApprovalBusy = false,
   pendingApprovalError = null,
   isMobile = false,
@@ -214,6 +216,7 @@ export default function SculptureModal({
   const [switchingSiblingId, setSwitchingSiblingId] = useState('');
   const historyBySculptureRef = useRef(new Map());
   const activeSculptureIdRef = useRef(initialSculpture?.id || '');
+  const activeParcelIdRef = useRef(String(initialSculpture?.parcelId || '').toUpperCase());
   const activeGestureRef = useRef('');
   const coalesceGroupRef = useRef({ key: '', ts: 0 });
   const undoStackRef = useRef(undoStack);
@@ -284,7 +287,10 @@ export default function SculptureModal({
 
   const loadSculptureIntoEditor = useCallback((nextSc, { preserveHistory = false } = {}) => {
     if (!nextSc) return;
+    const prevParcelId = activeParcelIdRef.current;
+    const nextParcelId = String(nextSc.parcelId || '').toUpperCase();
     activeSculptureIdRef.current = nextSc.id || '';
+    activeParcelIdRef.current = nextParcelId;
     activeGestureRef.current = '';
     coalesceGroupRef.current = { key: '', ts: 0 };
     const snap = createSnapshotFromSculpture(nextSc);
@@ -307,7 +313,17 @@ export default function SculptureModal({
     setPendingAutoResolveMove(null);
     setConfirmRemove(false);
     setParcelFrozen(Boolean(nextSc.parcelFrozen));
-    setLandCustomName((prev) => nextSc.parcelName || prev || '');
+    if (nextSc.isPendingPreview) {
+      setLandCustomName(nextSc.parcelName || '');
+      setPreviewViewMode('isometric');
+      setPreviewResetTick((t) => t + 1);
+      if (prevParcelId && nextParcelId && prevParcelId !== nextParcelId) {
+        setParcelDetail(null);
+        setParcelSculptures([]);
+      }
+    } else {
+      setLandCustomName((prev) => nextSc.parcelName || prev || '');
+    }
     setNftNotice('');
     setNftError('');
     setTransferError('');
@@ -2629,6 +2645,7 @@ export default function SculptureModal({
             }
           >
             <SculptureViewer3D
+              key={isPendingPreview ? sculpture.id || sculpture.pendingRequestId : 'live-studio'}
               sculpture={sculpture}
               voxels={sculpture.voxels || []}
               height={
@@ -2966,6 +2983,55 @@ export default function SculptureModal({
           >
             <div className="preview-meta-strip">
               <span className="preview-meta-chip is-gold">⏳ Needs Approval</span>
+              {pendingQueueInfo?.total > 1 && (
+                <span
+                  className="preview-queue-stepper"
+                  data-testid="preview-queue-nav"
+                  title={
+                    pendingQueueInfo.nextTitle
+                      ? `Approving or rejecting advances automatically to "${pendingQueueInfo.nextTitle}"`
+                      : 'Approving or rejecting advances automatically to the next pending item'
+                  }
+                >
+                  {typeof onStepPendingPreview === 'function' && (
+                    <button
+                      type="button"
+                      className="preview-queue-step-btn"
+                      data-testid="preview-queue-prev-btn"
+                      disabled={effectivePendingBusy}
+                      onClick={() => onStepPendingPreview(-1)}
+                      aria-label="Previous pending approval"
+                      title={
+                        pendingQueueInfo.prevTitle
+                          ? `Previous: ${pendingQueueInfo.prevTitle}`
+                          : 'Previous pending item'
+                      }
+                    >
+                      ‹
+                    </button>
+                  )}
+                  <span className="preview-queue-count mono" data-testid="preview-queue-count">
+                    {pendingQueueInfo.currentNumber} of {pendingQueueInfo.total}
+                  </span>
+                  {typeof onStepPendingPreview === 'function' && (
+                    <button
+                      type="button"
+                      className="preview-queue-step-btn"
+                      data-testid="preview-queue-next-btn"
+                      disabled={effectivePendingBusy}
+                      onClick={() => onStepPendingPreview(1)}
+                      aria-label="Next pending approval"
+                      title={
+                        pendingQueueInfo.nextTitle
+                          ? `Next: ${pendingQueueInfo.nextTitle}`
+                          : 'Next pending item'
+                      }
+                    >
+                      ›
+                    </button>
+                  )}
+                </span>
+              )}
               <span className="preview-meta-chip mono">
                 {sculpture.modelType === 'custom-3d'
                   ? `${String(sculpture.customModel?.format || '3D').toUpperCase()} · ${Number(
@@ -3020,8 +3086,19 @@ export default function SculptureModal({
                 data-testid="preview-modal-approve-btn"
                 disabled={effectivePendingBusy}
                 onClick={() => handlePreviewApprove()}
+                title={
+                  pendingQueueInfo?.total > 1
+                    ? pendingQueueInfo.nextTitle
+                      ? `Approve & mint, then advance to "${pendingQueueInfo.nextTitle}"`
+                      : 'Approve & mint, then advance to the next pending item'
+                    : 'Approve & mint this item'
+                }
               >
-                {effectivePendingBusy ? 'Approving & Minting…' : '✅ Approve & Mint'}
+                {effectivePendingBusy
+                  ? 'Approving & Minting…'
+                  : pendingQueueInfo?.total > 1
+                    ? '✅ Approve & Mint · Next →'
+                    : '✅ Approve & Mint'}
               </button>
               <button
                 type="button"

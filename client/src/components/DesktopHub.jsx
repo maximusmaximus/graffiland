@@ -70,7 +70,10 @@ import {
 } from '../utils/landPreviewHelpers.js';
 import {
   buildPendingPreviewSculpture,
-  buildPendingPreviewSculptures
+  buildPendingPreviewSculptures,
+  getPendingPreviewQueuePosition,
+  resolvePendingApprovalAdvance,
+  stepPendingPreviewQueue
 } from '../utils/pendingApprovalPreview.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
@@ -368,6 +371,10 @@ export default function DesktopHub({
   const [pendingApprovalsLoaded, setPendingApprovalsLoaded] = useState(false);
   const [previewApprovalBusyId, setPreviewApprovalBusyId] = useState('');
   const [previewApprovalErrors, setPreviewApprovalErrors] = useState({});
+  const pendingApprovalsRef = useRef(pendingApprovals);
+  pendingApprovalsRef.current = pendingApprovals;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const notifiedRepairKeysRef = useRef(new Set());
   const [mcpNotice, setMcpNotice] = useState('');
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
@@ -1296,12 +1303,99 @@ export default function DesktopHub({
     [displayedSculptures, pendingPreviewSculptures]
   );
 
+  const desktopPendingQueueInfo = useMemo(() => {
+    if (!selected?.isPendingPreview || !selected.pendingRequestId) return null;
+    const info = getPendingPreviewQueuePosition(pendingApprovals, selected.pendingRequestId, {
+      parcels,
+      existingSculptures: sculptures
+    });
+    return info.total > 0 ? info : null;
+  }, [pendingApprovals, selected, parcels, sculptures]);
+
+  function handleStepDesktopPendingPreview(direction = 1) {
+    const active = selectedRef.current;
+    if (!active?.isPendingPreview || !active.pendingRequestId || previewApprovalBusyId) return;
+    const target = stepPendingPreviewQueue({
+      pendingRequests: pendingApprovalsRef.current,
+      currentRequestId: active.pendingRequestId,
+      direction,
+      parcels,
+      existingSculptures: sculptures,
+      returnToNotificationsOnClose: Boolean(active.returnToNotificationsOnClose)
+    });
+    if (!target) return;
+    focusLandForSculpture(target);
+    setSelected(target);
+  }
+
   function handleDesktopApprovalResolved({ requestId = '' } = {}) {
     if (requestId) {
-      setPendingApprovals((prev) => prev.filter((r) => r.id !== requestId));
-      setSelected((prev) =>
-        prev?.isPendingPreview && prev.pendingRequestId === requestId ? null : prev
-      );
+      const currentApprovals = pendingApprovalsRef.current || [];
+      const activeSelected = selectedRef.current;
+      const remainingApprovals = currentApprovals.filter((r) => r.id !== requestId);
+      pendingApprovalsRef.current = remainingApprovals;
+      setPendingApprovals(remainingApprovals);
+
+      if (activeSelected?.isPendingPreview && activeSelected.pendingRequestId === requestId) {
+        const returnToNotifs = Boolean(activeSelected.returnToNotificationsOnClose);
+        const advance = resolvePendingApprovalAdvance({
+          pendingRequests: currentApprovals,
+          currentRequestId: requestId,
+          parcels,
+          existingSculptures: sculptures,
+          returnToNotificationsOnClose: returnToNotifs
+        });
+        if (advance.nextPreview) {
+          focusLandForSculpture(advance.nextPreview);
+          setSelected(advance.nextPreview);
+        } else if (advance.nextHydrateRequest && typeof api.getSignatureRequest === 'function') {
+          const hydrateId = advance.nextHydrateRequest.id;
+          api
+            .getSignatureRequest(hydrateId)
+            .then((sigRes) => {
+              const fullReq = sigRes?.request || sigRes;
+              const hydrated = fullReq?.id
+                ? buildPendingPreviewSculpture(fullReq, {
+                    parcels,
+                    existingSculptures: sculptures,
+                    allowFallbackCoords: true
+                  })
+                : null;
+              if (hydrated) {
+                const nextSc = returnToNotifs
+                  ? { ...hydrated, returnToNotificationsOnClose: true }
+                  : hydrated;
+                focusLandForSculpture(nextSc);
+                setSelected(nextSc);
+              } else {
+                setSelected(null);
+              }
+            })
+            .catch(() => {
+              setSelected(null);
+            });
+        } else if (advance.nextNonPreviewRequest) {
+          setSelected(null);
+          if (returnToNotifs && typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+            );
+          } else if (advance.nextNonPreviewRequest.parcelId) {
+            const targetPid = String(advance.nextNonPreviewRequest.parcelId);
+            const match =
+              (parcels || []).find(
+                (p) => String(p.parcelId || '').toUpperCase() === targetPid.toUpperCase()
+              ) || { parcelId: targetPid };
+            openLandShowcase(match);
+          } else if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+            );
+          }
+        } else {
+          setSelected(null);
+        }
+      }
     }
     refreshData();
     refreshMyLands();
@@ -4501,6 +4595,8 @@ export default function DesktopHub({
           onOpenAddLandItem={(pid) => handleOpenAddLandItem(pid)}
           onApprovePending={handleApprovePendingFromPreview}
           onRejectPending={handleRejectPendingFromPreview}
+          pendingQueueInfo={desktopPendingQueueInfo}
+          onStepPendingPreview={handleStepDesktopPendingPreview}
           pendingApprovalBusy={Boolean(
             selected?.pendingRequestId && previewApprovalBusyId === selected.pendingRequestId
           )}
