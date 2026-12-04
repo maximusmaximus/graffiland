@@ -2712,71 +2712,168 @@ export default function SculptureModal({
               }
               cornerTopRight={
                 !isPendingPreview ? (
-                  <div className="viewer-corner-stats" data-testid="sculpture-corner-stats">
-                    {sculpture.modelType === 'custom-3d' && sculpture.customModel ? (
-                      <span className="viewer-corner-pill is-teal mono">
-                        <XeroIcon emoji="🗿" size={11} /> {String(sculpture.customModel.format || 'glb').toUpperCase()}
-                        {sculpture.meshStats?.triangleCount > 0 &&
-                          ` · ${sculpture.meshStats.triangleCount.toLocaleString()} tris`}
-                        {sculpture.meshStats?.hasDraco && ' · Draco'}
-                        {sculpture.meshStats?.hasMeshopt && ' · Meshopt'}
-                      </span>
-                    ) : (
-                      <span className="viewer-corner-pill mono">
-                        <XeroIcon emoji="🧱" size={11} /> {sculpture.voxelCount} voxels
-                      </span>
-                    )}
-                    <span className="viewer-corner-pill is-teal mono">v{sculpture.currentRev || 1}</span>
-                    {sculpture.polScore != null && (
-                      <span className="viewer-corner-pill is-gold mono">
-                        <XeroIcon emoji="✅" size={11} /> PoL {sculpture.polScore}/100
-                      </span>
-                    )}
-                    <span className="viewer-corner-pill is-pink mono">
-                      <XeroIcon emoji="🪙" size={11} /> {sculpture.chain?.royaltyPercent || 5}% Fee
-                    </span>
-                    <span
-                      className={`viewer-corner-pill ${
-                        sculpture.layerRole === 'steward_stage' ? 'is-gold' : 'is-teal'
-                      }`}
+                  <div
+                    className="viewer-corner-stats viewer-corner-stats-info-wrap"
+                    data-testid="sculpture-corner-stats"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <InfoTip
+                      title="Model Stats & Breakdown"
+                      mode="popover"
+                      align="right"
+                      className="viewer-stats-info-tip"
                     >
-                      {sculpture.layerRole === 'steward_stage'
-                        ? '🤖 Steward Stage'
-                        : sculpture.qualifiesForContributorPool !== false
-                        ? '🎨 2% Pool'
-                        : '🌱 Micro (<3)'}
-                    </span>
-                    {Math.abs(currentSavedScale - 1) > 0.01 && (
-                      <span className="viewer-corner-pill is-gold mono" data-testid="sculpture-scale-badge">
-                        📐 {currentSavedScale.toFixed(2)}×
-                      </span>
-                    )}
-                    {(sculpture.anchorOffset?.dx ||
-                      sculpture.anchorOffset?.dy ||
-                      sculpture.anchorOffset?.dz ||
-                      sculpture.anchorOffset?.yaw) ? (
-                      <span className="viewer-corner-pill mono" data-testid="sculpture-corner-offset-pill">
-                        📌{' '}
-                        {formatOffsetTriple(
-                          sculpture.anchorOffset.dx,
-                          sculpture.anchorOffset.dy,
-                          sculpture.anchorOffset.dz,
-                          unitSystem
-                        )}
-                      </span>
-                    ) : null}
-                    {sculpture.hidden && (
-                      <span className="viewer-corner-pill is-danger">🙈 Hidden</span>
-                    )}
-                    {parcelFrozen && (
-                      <span className="viewer-corner-pill is-danger">❄️ Frozen</span>
-                    )}
-                    {isLandOwner && !isPropertyOwner && (
-                      <span className="viewer-corner-pill is-gold">🏠 Land Owner</span>
-                    )}
-                    {isContributor && (
-                      <span className="viewer-corner-pill is-gold">🤝 Contributor</span>
-                    )}
+                      <div className="viewer-stats-popover-body" data-testid="sculpture-stats-popover">
+                        <div className="viewer-stats-key-pills" data-testid="sculpture-stats-key-pills">
+                          {sculpture.modelType === 'custom-3d' && sculpture.customModel ? (
+                            <span className="viewer-corner-pill is-teal mono">
+                              <XeroIcon emoji="🗿" size={11} />{' '}
+                              {String(sculpture.customModel.format || 'glb').toUpperCase()}
+                              {sculpture.meshStats?.triangleCount > 0 &&
+                                ` · ${sculpture.meshStats.triangleCount.toLocaleString()} tris`}
+                              {sculpture.meshStats?.hasDraco && ' · Draco'}
+                              {sculpture.meshStats?.hasMeshopt && ' · Meshopt'}
+                            </span>
+                          ) : (
+                            <span className="viewer-corner-pill mono">
+                              <XeroIcon emoji="🧱" size={11} /> {sculpture.voxelCount} voxels
+                            </span>
+                          )}
+                          <span className="viewer-corner-pill is-teal mono">
+                            v{sculpture.currentRev || 1}
+                          </span>
+                          {sculpture.polScore != null && (
+                            <span className="viewer-corner-pill is-gold mono">
+                              <XeroIcon emoji="✅" size={11} /> PoL {sculpture.polScore}/100
+                            </span>
+                          )}
+                          <span className="viewer-corner-pill is-pink mono">
+                            <XeroIcon emoji="🪙" size={11} /> {sculpture.chain?.royaltyPercent || 5}% Fee
+                          </span>
+                          <span
+                            className={`viewer-corner-pill ${
+                              sculpture.layerRole === 'steward_stage' ? 'is-gold' : 'is-teal'
+                            }`}
+                          >
+                            {sculpture.layerRole === 'steward_stage'
+                              ? '🤖 Steward Stage'
+                              : sculpture.qualifiesForContributorPool !== false
+                              ? '🎨 2% Pool'
+                              : '🌱 Micro (<3)'}
+                          </span>
+                          {Math.abs(currentSavedScale - 1) > 0.01 && (
+                            <span className="viewer-corner-pill is-gold mono" data-testid="sculpture-scale-badge">
+                              📐 {currentSavedScale.toFixed(2)}×
+                            </span>
+                          )}
+                          {(sculpture.anchorOffset?.dx ||
+                            sculpture.anchorOffset?.dy ||
+                            sculpture.anchorOffset?.dz ||
+                            sculpture.anchorOffset?.yaw) ? (
+                            <span className="viewer-corner-pill mono" data-testid="sculpture-corner-offset-pill">
+                              📌{' '}
+                              {formatOffsetTriple(
+                                sculpture.anchorOffset.dx,
+                                sculpture.anchorOffset.dy,
+                                sculpture.anchorOffset.dz,
+                                unitSystem
+                              )}
+                            </span>
+                          ) : null}
+                          {sculpture.hidden && (
+                            <span className="viewer-corner-pill is-danger">🙈 Hidden</span>
+                          )}
+                          {parcelFrozen && (
+                            <span className="viewer-corner-pill is-danger">❄️ Frozen</span>
+                          )}
+                          {isLandOwner && !isPropertyOwner && (
+                            <span className="viewer-corner-pill is-gold">🏠 Land Owner</span>
+                          )}
+                          {isContributor && (
+                            <span className="viewer-corner-pill is-gold">🤝 Contributor</span>
+                          )}
+                        </div>
+
+                        <ul className="viewer-stats-explain-list" data-testid="sculpture-stats-explanations">
+                          <li>
+                            <strong>
+                              {sculpture.modelType === 'custom-3d' ? 'Model Format & Triangles' : 'Voxels'}:
+                            </strong>{' '}
+                            {sculpture.modelType === 'custom-3d'
+                              ? '3D file format and polygon count (Draco/Meshopt means compressed for fast loading).'
+                              : 'Total 3D blocks painted into this voxel sculpture.'}
+                          </li>
+                          <li>
+                            <strong>Version (v{sculpture.currentRev || 1}):</strong> Revision counter that
+                            increments each time changes are saved.
+                          </li>
+                          {sculpture.polScore != null && (
+                            <li>
+                              <strong>PoL ({sculpture.polScore}/100):</strong> Proof of Location score
+                              confirming real-world GPS &amp; AR presence when placed.
+                            </li>
+                          )}
+                          <li>
+                            <strong>{sculpture.chain?.royaltyPercent || 5}% Fee:</strong> Marketplace fee
+                            split across Platform (5%), Land Steward (3%), and Human Contributors (2%).
+                          </li>
+                          <li>
+                            <strong>
+                              {sculpture.layerRole === 'steward_stage'
+                                ? 'Steward Stage'
+                                : sculpture.qualifiesForContributorPool !== false
+                                ? '2% Pool'
+                                : 'Micro (<3)'}
+                              :
+                            </strong>{' '}
+                            {sculpture.layerRole === 'steward_stage'
+                              ? 'Land steward centerpiece model placed on this parcel.'
+                              : sculpture.qualifiesForContributorPool !== false
+                              ? 'Qualifies for the 2% Human Contributor Pool and awakens/keeps land active.'
+                              : 'Small micro piece under 3 blocks — add more blocks to qualify for the 2% pool.'}
+                          </li>
+                          {Math.abs(currentSavedScale - 1) > 0.01 && (
+                            <li>
+                              <strong>Scale ({currentSavedScale.toFixed(2)}×):</strong> Saved size multiplier
+                              relative to the artwork&apos;s base dimensions.
+                            </li>
+                          )}
+                          {(sculpture.anchorOffset?.dx ||
+                            sculpture.anchorOffset?.dy ||
+                            sculpture.anchorOffset?.dz ||
+                            sculpture.anchorOffset?.yaw) ? (
+                            <li>
+                              <strong>Offset:</strong> Saved (X, Y, Z) distance from the Land center where
+                              this model is positioned.
+                            </li>
+                          ) : null}
+                          {sculpture.hidden && (
+                            <li>
+                              <strong>Hidden:</strong> Temporarily hidden from public AR &amp; map visitors.
+                            </li>
+                          )}
+                          {parcelFrozen && (
+                            <li>
+                              <strong>Frozen:</strong> This land is frozen by its owner — new public edits
+                              are paused.
+                            </li>
+                          )}
+                          {(isLandOwner && !isPropertyOwner) && (
+                            <li>
+                              <strong>Land Owner:</strong> You own the host land and can reposition, scale,
+                              hide, or moderate this artwork.
+                            </li>
+                          )}
+                          {isContributor && (
+                            <li>
+                              <strong>Contributor:</strong> You placed this artwork on another steward&apos;s
+                              land.
+                            </li>
+                          )}
+                        </ul>
+                      </div>
+                    </InfoTip>
                   </div>
                 ) : null
               }

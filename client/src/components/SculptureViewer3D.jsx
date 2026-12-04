@@ -2910,16 +2910,17 @@ export default function SculptureViewer3D({
             <button
               type="button"
               className={`btn viewer-edit-action-btn is-save ${
-                hasUnsavedChanges ? 'btn-primary is-dirty' : ''
+                hasUnsavedChanges ? 'btn-primary is-dirty is-flashing-save' : ''
               }`.trim()}
               data-testid="viewer-save-btn"
+              data-flashing={hasUnsavedChanges && !savingArtwork ? 'true' : 'false'}
               disabled={!canSaveArtwork || savingArtwork}
               aria-label="Save artwork changes"
               title={
                 savingArtwork
                   ? 'Saving…'
                   : hasUnsavedChanges
-                  ? 'Save Artwork Changes'
+                  ? 'Unsaved edits — click to Save Artwork Changes'
                   : 'Save Artwork Changes'
               }
               onClick={(e) => {

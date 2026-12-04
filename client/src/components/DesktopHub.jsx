@@ -111,6 +111,7 @@ import XeroIcon from './XeroIcon.jsx';
 const DESKTOP_SESSION_KEY = 'graffiland_desktop_session_v1';
 const NEARBY_RADIUS_METERS = 5000;
 const SIDEBAR_PAGE_SIZE = 24;
+const GALLERY_PAGE_SIZE = 10;
 
 function loadDesktopSession() {
   try {
@@ -376,9 +377,14 @@ export default function DesktopHub({
   const [interactedLandIds, setInteractedLandIds] = useState(() => new Set());
   const [interactedSculptureIds, setInteractedSculptureIds] = useState(() => new Set());
   const [sidebarVisibleCount, setSidebarVisibleCount] = useState(SIDEBAR_PAGE_SIZE);
+  const [galleryVisibleCount, setGalleryVisibleCount] = useState(GALLERY_PAGE_SIZE);
+  const galleryScrollRef = useRef(null);
+  const galleryLoadMoreRef = useRef(null);
+  const openAddLandItemRef = useRef(null);
 
   useEffect(() => {
     setSidebarVisibleCount(SIDEBAR_PAGE_SIZE);
+    setGalleryVisibleCount(GALLERY_PAGE_SIZE);
   }, [sidebarTab, nearbyCategory, areaFilter, sidebarSearchQuery]);
 
   const handleActive3DLandsChange = useCallback(({ parcelIds = [] } = {}) => {
@@ -1901,6 +1907,34 @@ export default function DesktopHub({
     [filteredSidebarSculptures, sidebarVisibleCount]
   );
 
+  const visibleGallerySculptures = useMemo(
+    () => filteredSidebarSculptures.slice(0, galleryVisibleCount),
+    [filteredSidebarSculptures, galleryVisibleCount]
+  );
+
+  const hasMoreGalleryItems = filteredSidebarSculptures.length > visibleGallerySculptures.length;
+
+  const loadMoreGalleryItems = useCallback(() => {
+    setGalleryVisibleCount((c) => Math.min(filteredSidebarSculptures.length, c + GALLERY_PAGE_SIZE));
+  }, [filteredSidebarSculptures.length]);
+
+  useEffect(() => {
+    if (sidebarTab !== 'gallery' || !hasMoreGalleryItems) return undefined;
+    const sentinel = galleryLoadMoreRef.current;
+    const scrollRoot = galleryScrollRef.current;
+    if (!sentinel || typeof IntersectionObserver !== 'function') return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          loadMoreGalleryItems();
+        }
+      },
+      { root: scrollRoot || null, rootMargin: '120px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [sidebarTab, hasMoreGalleryItems, loadMoreGalleryItems, visibleGallerySculptures.length]);
+
   const activeAddItemParcel = useMemo(() => {
     if (!addItemParcelId) return null;
     const pid = String(addItemParcelId).toUpperCase();
@@ -2424,6 +2458,66 @@ export default function DesktopHub({
     handlePasteCopiedLand
   ]);
 
+  const copyMintedLandAgentPrompt = useCallback(
+    async (mintedRecord) => {
+      if (!mintedRecord?.parcelId) return;
+      const origin = API_BASE || (typeof window !== 'undefined' ? window.location.origin : 'https://spray.land');
+      let pairingCode =
+        mcpState?.activePairing?.code ||
+        mcpState?.pairings?.find((p) => p?.status === 'pending')?.code ||
+        '';
+      if (!pairingCode && user?.id) {
+        try {
+          const listed = await api.listMcpPairings();
+          pairingCode =
+            listed?.activePairing?.code ||
+            listed?.pairings?.find((p) => p?.status === 'pending')?.code ||
+            '';
+          if (!pairingCode) {
+            const created = await api.createMcpPairing({ apiOrigin: origin });
+            pairingCode = created?.pairing?.code || '';
+          }
+        } catch {
+          // Proceed with land-aware prompt even if pairing endpoint is unavailable
+        }
+      }
+      const vol = mintedRecord.volume || {};
+      const landTitle = mintedRecord.customName || 'New Land';
+      const dimsLabel =
+        vol.widthMeters && vol.depthMeters && vol.heightMeters
+          ? `${Math.round(vol.widthMeters)}×${Math.round(vol.depthMeters)}×${Math.round(vol.heightMeters)}m`
+          : '';
+      const coordsLabel =
+        Number.isFinite(Number(vol.centerLat)) && Number.isFinite(Number(vol.centerLng))
+          ? `(${Number(vol.centerLat).toFixed(6)}, ${Number(vol.centerLng).toFixed(6)})`
+          : '';
+      const shareUrl = buildParcelShareUrl({
+        origin: typeof window !== 'undefined' ? window.location.origin : origin,
+        pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+        parcelId: mintedRecord.parcelId,
+        customName: landTitle,
+        compact: true
+      });
+      const basePrompt = buildPropertyOwnerPrompt({
+        apiOrigin: origin,
+        pairingCode: pairingCode || undefined,
+        ownerAddress: user?.activeMintRecipient || user?.walletAddress || '',
+        parcelId: mintedRecord.parcelId
+      });
+      const header = [
+        `Newly Minted SPRAY.LAND Parcel: "${landTitle}" (${mintedRecord.parcelId})`,
+        dimsLabel ? `Dimensions: ${dimsLabel}` : '',
+        coordsLabel ? `Coordinates: ${coordsLabel}` : '',
+        `Share URL: ${shareUrl}`,
+        ''
+      ]
+        .filter((line, idx, arr) => line !== '' || idx === arr.length - 1)
+        .join('\n');
+      await copyToClipboard(`${header}\n${basePrompt}`);
+    },
+    [mcpState?.activePairing?.code, mcpState?.pairings, user?.activeMintRecipient, user?.id, user?.walletAddress]
+  );
+
   const handleMintDraft = useCallback(async (draft) => {
     if (!draft) return;
     if (!user?.id) {
@@ -2472,6 +2566,7 @@ export default function DesktopHub({
       ]);
       const remainingDrafts = draftParcelsRawRef.current.filter((item) => item.id !== draft.id);
       applyDraftState(remainingDrafts, `owned:${res.parcelId}`);
+      updateSelectedLandParcelId(res.parcelId);
       pruneMintedDraftsFromHistory([draft.id]);
       setLandStatus({
         text: `Minted "${mintedParcelRecord.customName}" (${Math.round(draft.widthMeters)}×${Math.round(draft.depthMeters)}×${Math.round(draft.heightMeters)}m) — ${res.gasPaidBy === 'platform-relayer' ? 'Gas Sponsored' : 'Minted'}! Visit in person on Mobile AR and add art within 28 days to clear the timer and permanently own it.`
@@ -2490,7 +2585,7 @@ export default function DesktopHub({
         {
           tone: 'success',
           title: 'New Land Minted',
-          durationMs: 7500,
+          durationMs: 11000,
           parcelId: res.parcelId,
           actionLabel: 'Rename Land',
           actionType: 'open_land_manage',
@@ -2499,7 +2594,27 @@ export default function DesktopHub({
             setLandManageSingleOnly(Boolean(res.parcelId));
             setLandManageHideWallet(true);
             setLandManageOpen(true);
-          }
+          },
+          extraActions: [
+            {
+              label: 'Add 3D Item',
+              emoji: '🧊',
+              actionType: 'add_3d_item',
+              testId: 'settings-toast-add-3d-item-btn',
+              onAction: () => {
+                openAddLandItemRef.current?.(mintedParcelRecord);
+              }
+            },
+            {
+              label: 'Copy Agent Prompt',
+              copiedLabel: 'Copied Prompt!',
+              emoji: '📋',
+              actionType: 'copy_agent_prompt',
+              testId: 'settings-toast-copy-agent-prompt-btn',
+              keepOpen: true,
+              onAction: () => copyMintedLandAgentPrompt(mintedParcelRecord)
+            }
+          ]
         }
       );
       cancelRetryNotification(`claim-land:${draft.parcelId || draft.id || 'draft'}`);
@@ -2541,7 +2656,9 @@ export default function DesktopHub({
     refreshData,
     refreshMyLands,
     applyDraftState,
-    pruneMintedDraftsFromHistory
+    pruneMintedDraftsFromHistory,
+    updateSelectedLandParcelId,
+    copyMintedLandAgentPrompt
   ]);
 
   const handleMintAll = useCallback(async () => {
@@ -2639,6 +2756,7 @@ export default function DesktopHub({
       setNotifRefreshSignal((n) => n + 1);
       const firstMinted = mintedRecords[0];
       if (firstMinted?.parcelId) {
+        updateSelectedLandParcelId(firstMinted.parcelId);
         notifySettingsSaved(
           mintedRecords.length === 1
             ? `Land "${firstMinted.customName}" minted! You can update your Land's name anytime in Land Settings.`
@@ -2646,7 +2764,7 @@ export default function DesktopHub({
           {
             tone: 'success',
             title: mintedRecords.length === 1 ? 'New Land Minted' : 'New Lands Minted',
-            durationMs: 7500,
+            durationMs: 11000,
             parcelId: firstMinted.parcelId,
             actionLabel: 'Rename Land',
             actionType: 'open_land_manage',
@@ -2655,7 +2773,27 @@ export default function DesktopHub({
               setLandManageSingleOnly(Boolean(firstMinted.parcelId));
               setLandManageHideWallet(true);
               setLandManageOpen(true);
-            }
+            },
+            extraActions: [
+              {
+                label: 'Add 3D Item',
+                emoji: '🧊',
+                actionType: 'add_3d_item',
+                testId: 'settings-toast-add-3d-item-btn',
+                onAction: () => {
+                  openAddLandItemRef.current?.(firstMinted);
+                }
+              },
+              {
+                label: 'Copy Agent Prompt',
+                copiedLabel: 'Copied Prompt!',
+                emoji: '📋',
+                actionType: 'copy_agent_prompt',
+                testId: 'settings-toast-copy-agent-prompt-btn',
+                keepOpen: true,
+                onAction: () => copyMintedLandAgentPrompt(firstMinted)
+              }
+            ]
           }
         );
       }
@@ -2704,7 +2842,9 @@ export default function DesktopHub({
     refreshData,
     refreshMyLands,
     applyDraftState,
-    pruneMintedDraftsFromHistory
+    pruneMintedDraftsFromHistory,
+    updateSelectedLandParcelId,
+    copyMintedLandAgentPrompt
   ]);
 
   const handleUpdateOwnedVolume = useCallback(async (parcelId, nextVolume) => {
@@ -2895,6 +3035,7 @@ export default function DesktopHub({
     },
     [ownedParcelIds, ownedUserParcels, parcels, user, visitedParcel]
   );
+  openAddLandItemRef.current = handleOpenAddLandItem;
 
   useEffect(() => {
     if (!welcomeRequest?.type) return;
@@ -2977,7 +3118,6 @@ export default function DesktopHub({
       <header className="desktop-nav">
         <div className="brand">
           <BrandLogo variant="lockup" height={34} />
-          <span className="badge teal desktop-brand-mode-badge">Desktop Map Explorer</span>
         </div>
 
         <DesktopLiveActivityTicker
@@ -3247,7 +3387,9 @@ export default function DesktopHub({
               onCopyParcelShareLink={handleCopyParcelShareLink}
               onViewModeChange={(nextMode) => setViewMode(nextMode)}
               onDismissAuto3dHint={() => setAutoSwitchedHint(false)}
-              showCameraSnapshotBtn={snapshotEligible}
+              showCameraSnapshotBtn={
+                snapshotEligible && Number(snapshotStatus?.readySnapshotCount || 0) > 1
+              }
               cameraSnapshotCount={Number(snapshotStatus?.readySnapshotCount || 0)}
               onOpenCameraSnapshots={() => setSnapshotHubOpen(true)}
               renderPaused={desktopMapRenderPaused}
@@ -3309,22 +3451,17 @@ export default function DesktopHub({
               >
                 <XeroIcon emoji="📍" size={11} /> List
               </button>
-              <button
-                type="button"
-                className={`btn ${sidebarTab === 'land' ? 'btn-primary' : ''}`}
-                style={{ padding: '4px 7px', fontSize: 11, flex: '1 1 auto' }}
-                onClick={openMintLandMode}
-              >
-                <XeroIcon emoji="🏗️" size={11} /> Mint Land{draftParcels.length > 0 ? ` (${draftParcels.length})` : ''}
-              </button>
-              <button
-                type="button"
-                className={`btn ${sidebarTab === 'market' ? 'btn-primary' : ''}`}
-                style={{ padding: '4px 7px', fontSize: 11, flex: '1 1 auto' }}
-                onClick={() => switchSidebarTab('market')}
-              >
-                <XeroIcon emoji="🛒" size={11} /> Market ({listings.length})
-              </button>
+              {sidebarTab !== 'leaders' && (
+                <button
+                  type="button"
+                  className={`btn ${sidebarTab === 'market' ? 'btn-primary' : ''}`}
+                  data-testid="desktop-sidebar-market-btn"
+                  style={{ padding: '4px 7px', fontSize: 11, flex: '1 1 auto' }}
+                  onClick={() => switchSidebarTab('market')}
+                >
+                  <XeroIcon emoji="🛒" size={11} /> Market ({listings.length})
+                </button>
+              )}
               <button
                 type="button"
                 className={`btn ${sidebarTab === 'gallery' ? 'btn-primary' : ''}`}
@@ -3671,9 +3808,18 @@ export default function DesktopHub({
               </div>
             ) : sidebarTab === 'gallery' ? (
               <div
+                ref={galleryScrollRef}
                 className="desktop-nearby-list desktop-gallery-grid"
                 aria-label="Sculpture Gallery"
                 data-testid="desktop-gallery-grid"
+                data-gallery-page-size={String(GALLERY_PAGE_SIZE)}
+                onScroll={(e) => {
+                  if (!hasMoreGalleryItems) return;
+                  const el = e.currentTarget;
+                  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 96) {
+                    loadMoreGalleryItems();
+                  }
+                }}
               >
                 {filteredSidebarSculptures.length === 0 ? (
                   <div
@@ -3690,14 +3836,8 @@ export default function DesktopHub({
                   </div>
                 ) : (
                   <>
-                    {visibleSidebarSculptures.map((sc) => {
+                    {visibleGallerySculptures.map((sc) => {
                       const isActive = (selected?.id || lastSculpture?.id) === sc.id;
-                      const scPidUpper = String(sc.parcelId || '').trim().toUpperCase();
-                      const allowThumbWebgl = Boolean(
-                        isActive ||
-                          (scPidUpper && active3dLandSet.has(scPidUpper)) ||
-                          interactedSculptureIds.has(sc.id)
-                      );
                       return (
                         <div
                           key={sc.id}
@@ -3717,7 +3857,11 @@ export default function DesktopHub({
                             }
                           }}
                         >
-                          <SculptureThumbnail sculpture={sc} allowWebgl={allowThumbWebgl} />
+                          <SculptureThumbnail
+                            sculpture={sc}
+                            variant="square"
+                            allowWebgl={true}
+                          />
                           <div className="gallery-card-body">
                             <strong className="gallery-card-title" title={sc.title}>
                               {sc.title}
@@ -3773,17 +3917,23 @@ export default function DesktopHub({
                         </div>
                       );
                     })}
-                    {filteredSidebarSculptures.length > visibleSidebarSculptures.length && (
-                      <button
-                        type="button"
-                        className="btn"
-                        data-testid="desktop-sidebar-show-more-btn"
-                        style={{ gridColumn: '1 / -1', width: '100%', justifyContent: 'center' }}
-                        onClick={() => setSidebarVisibleCount((c) => c + SIDEBAR_PAGE_SIZE)}
+                    {hasMoreGalleryItems && (
+                      <div
+                        ref={galleryLoadMoreRef}
+                        className="desktop-gallery-load-more-wrap"
+                        data-testid="desktop-gallery-load-more-sentinel"
                       >
-                        Show more ({filteredSidebarSculptures.length - visibleSidebarSculptures.length}{' '}
-                        remaining)
-                      </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          data-testid="desktop-gallery-load-more-btn"
+                          style={{ width: '100%', justifyContent: 'center' }}
+                          onClick={loadMoreGalleryItems}
+                        >
+                          Load more ({filteredSidebarSculptures.length - visibleGallerySculptures.length}{' '}
+                          remaining)
+                        </button>
+                      </div>
                     )}
                   </>
                 )}

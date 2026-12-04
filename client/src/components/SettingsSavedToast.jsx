@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { subscribeSettingsSaved } from '../utils/toastNotice.js';
+import XeroIcon from './XeroIcon.jsx';
 
 export default function SettingsSavedToast() {
   const [toast, setToast] = useState(null);
+  const [copiedActionKey, setCopiedActionKey] = useState('');
   const timerRef = useRef(null);
 
   useEffect(() => {
@@ -11,6 +13,7 @@ export default function SettingsSavedToast() {
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
+      setCopiedActionKey('');
       setToast(detail);
       timerRef.current = setTimeout(() => {
         setToast((cur) => (cur && cur.id === detail.id ? null : cur));
@@ -30,9 +33,11 @@ export default function SettingsSavedToast() {
 
   const isError = toast.tone === 'error';
   const isWarning = toast.tone === 'warning';
-  const hasAction = Boolean(
+  const hasPrimaryAction = Boolean(
     toast.actionLabel && (typeof toast.onAction === 'function' || toast.actionHref)
   );
+  const extraActions = Array.isArray(toast.extraActions) ? toast.extraActions : [];
+  const hasAction = hasPrimaryAction || extraActions.length > 0;
   const icon = isError ? '⚠️' : isWarning ? '🔒' : toast.tone === 'info' ? 'ℹ️' : '✅';
 
   return (
@@ -61,33 +66,88 @@ export default function SettingsSavedToast() {
           </div>
           {hasAction && (
             <div className="settings-saved-toast-actions">
-              {toast.actionHref && typeof toast.onAction !== 'function' ? (
-                <a
-                  href={toast.actionHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-xs btn-primary settings-saved-toast-action"
-                  data-testid="settings-toast-action-btn"
-                  data-resolve-action={toast.actionType || ''}
-                  onClick={() => setToast(null)}
-                >
-                  {toast.actionLabel}
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-xs btn-primary settings-saved-toast-action"
-                  data-testid="settings-toast-action-btn"
-                  data-resolve-action={toast.actionType || ''}
-                  onClick={() => {
-                    const fn = toast.onAction;
-                    setToast(null);
-                    fn?.();
-                  }}
-                >
-                  {toast.actionLabel}
-                </button>
-              )}
+              {hasPrimaryAction &&
+                (toast.actionHref && typeof toast.onAction !== 'function' ? (
+                  <a
+                    href={toast.actionHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-xs btn-primary settings-saved-toast-action"
+                    data-testid="settings-toast-action-btn"
+                    data-resolve-action={toast.actionType || ''}
+                    onClick={() => setToast(null)}
+                  >
+                    {toast.actionLabel}
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary settings-saved-toast-action"
+                    data-testid="settings-toast-action-btn"
+                    data-resolve-action={toast.actionType || ''}
+                    onClick={() => {
+                      const fn = toast.onAction;
+                      setToast(null);
+                      fn?.();
+                    }}
+                  >
+                    {toast.actionLabel}
+                  </button>
+                ))}
+              {extraActions.map((act, idx) => {
+                const key = act.actionType || `${act.label}-${idx}`;
+                const isCopied = copiedActionKey === key;
+                const displayLabel = isCopied && act.copiedLabel ? act.copiedLabel : act.label;
+                const btnClass = `btn btn-xs ${
+                  act.variant === 'primary' ? 'btn-primary' : ''
+                } settings-saved-toast-action ${isCopied ? 'is-copy-confirmed' : ''}`.trim();
+                if (act.href && typeof act.onAction !== 'function') {
+                  return (
+                    <a
+                      key={key}
+                      href={act.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={btnClass}
+                      data-testid={act.testId || `settings-toast-extra-action-${idx}`}
+                      data-resolve-action={act.actionType || ''}
+                      onClick={() => {
+                        if (!act.keepOpen) setToast(null);
+                      }}
+                    >
+                      {act.emoji && <XeroIcon emoji={act.emoji} size={13} />}{' '}
+                      <span>{displayLabel}</span>
+                    </a>
+                  );
+                }
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={btnClass}
+                    data-testid={act.testId || `settings-toast-extra-action-${idx}`}
+                    data-resolve-action={act.actionType || ''}
+                    onClick={async () => {
+                      const fn = act.onAction;
+                      if (!act.keepOpen) {
+                        setToast(null);
+                      }
+                      await fn?.();
+                      if (act.keepOpen && act.copiedLabel) {
+                        setCopiedActionKey(key);
+                        setTimeout(() => {
+                          setCopiedActionKey((cur) => (cur === key ? '' : cur));
+                        }, 2200);
+                      }
+                    }}
+                  >
+                    {act.emoji && (
+                      <XeroIcon emoji={isCopied ? '✅' : act.emoji} size={13} />
+                    )}{' '}
+                    <span>{displayLabel}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
