@@ -864,5 +864,9 @@ export const api = {
     request(`/api/activities/${encodeURIComponent(activityId)}/play`, {
       method: 'POST',
       body: JSON.stringify(payload)
+    }),
+  deleteActivity: (activityId) =>
+    request(`/api/activities/${encodeURIComponent(activityId)}`, {
+      method: 'DELETE'
     })
 };

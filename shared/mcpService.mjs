@@ -137,6 +137,7 @@ import {
 } from './consensusKeyService.mjs';
 import {
   createActivityOrPropose,
+  deleteActivity,
   getActivityById,
   listActivities,
   recordActivityProgress,
@@ -270,6 +271,7 @@ export {
   getConsensusStatus,
   validateActivityDefinition,
   createActivityOrPropose,
+  deleteActivity,
   listActivities,
   getActivityById,
   recordActivityProgress,

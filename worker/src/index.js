@@ -274,6 +274,7 @@ import {
   getConsensusStatus,
   validateActivityDefinition,
   createActivityOrPropose,
+  deleteActivity,
   listActivities,
   getActivityById,
   recordActivityProgress,
@@ -4996,6 +4997,22 @@ export default {
         return jsonResponse(out, 200, request);
       } catch (err) {
         return jsonResponse({ error: err.message || 'Activity not found' }, err?.statusCode || 404, request);
+      }
+    }
+
+    if (activityDetailMatch && request.method === 'DELETE') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const activityId = decodeURIComponent(activityDetailMatch[1]);
+        const out = await deleteActivity(d1Adapter, { activityId, user });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Failed to undo activity' },
+          err?.statusCode || 400,
+          request
+        );
       }
     }
 

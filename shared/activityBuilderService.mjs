@@ -691,3 +691,108 @@ export async function recordActivityProgress(db, { activityId, completed = false
   const updated = await db.get('SELECT * FROM land_activities WHERE id = ?', [cleanId]);
   return { activity: serializeActivityRow(updated) };
 }
+
+/**
+ * Undoes / deletes a deployed Activity and cleans up any materialized primitives
+ * (triggers, surface links, physical consensus keys) that were created with it.
+ * Permitted for the activity creator, the land owner/steward, or an admin.
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ activityId: string, user: any }} params
+ */
+export async function deleteActivity(db, { activityId, user }) {
+  if (!user) {
+    throw new McpServiceError('Authentication required to undo or remove an Activity.', 401);
+  }
+  const cleanId = String(activityId || '').trim();
+  if (!cleanId) {
+    throw new McpServiceError('activityId is required.', 400);
+  }
+  const row = await db.get('SELECT * FROM land_activities WHERE id = ?', [cleanId]);
+  if (!row) {
+    throw new McpServiceError('Activity not found.', 404);
+  }
+
+  const actorSub = String(user.id || user.sub || '').trim();
+  let permitted = Boolean(user.isAdmin || (actorSub && row.created_by_sub === actorSub));
+  if (!permitted && row.parcel_id) {
+    try {
+      const roleCtx = await resolveActorLandRole(db, {
+        parcelId: row.parcel_id,
+        user
+      });
+      if (roleCtx.isLandholderPreDao || roleCtx.role === 'landholder') {
+        permitted = true;
+      }
+    } catch {
+      // non-fatal; keep permitted = false
+    }
+  }
+  if (!permitted) {
+    throw new McpServiceError('Only the creator or land owner can undo this Activity.', 403);
+  }
+
+  let def = {};
+  try {
+    def = row.definition_json ? JSON.parse(row.definition_json) : {};
+  } catch {
+    def = {};
+  }
+  const mat = def && typeof def.materialized === 'object' && def.materialized ? def.materialized : {};
+  const triggerIds = Array.isArray(mat.triggers) ? mat.triggers : [];
+  const linkIds = Array.isArray(mat.links) ? mat.links : [];
+  const keyIds = Array.isArray(mat.consensusKeys) ? mat.consensusKeys : [];
+
+  const removedPrimitives = { triggers: 0, links: 0, consensusKeys: 0 };
+
+  for (const tid of triggerIds) {
+    const cleanTid = String(tid || '').trim();
+    if (!cleanTid) continue;
+    try {
+      await db.run('DELETE FROM land_triggers WHERE id = ? AND parcel_id = ?', [
+        cleanTid,
+        row.parcel_id
+      ]);
+      removedPrimitives.triggers += 1;
+    } catch {
+      // continue cleanup
+    }
+  }
+
+  for (const lid of linkIds) {
+    const cleanLid = String(lid || '').trim();
+    if (!cleanLid) continue;
+    try {
+      await db.run('DELETE FROM entity_links WHERE id = ? AND parcel_id = ?', [
+        cleanLid,
+        row.parcel_id
+      ]);
+      removedPrimitives.links += 1;
+    } catch {
+      // continue cleanup
+    }
+  }
+
+  for (const kid of keyIds) {
+    const cleanKid = String(kid || '').trim();
+    if (!cleanKid) continue;
+    try {
+      await db.run('DELETE FROM physical_key_objects WHERE id = ? AND parcel_id = ?', [
+        cleanKid,
+        row.parcel_id
+      ]);
+      removedPrimitives.consensusKeys += 1;
+    } catch {
+      // continue cleanup
+    }
+  }
+
+  await db.run('DELETE FROM land_activities WHERE id = ?', [cleanId]);
+
+  return {
+    ok: true,
+    deletedActivityId: cleanId,
+    parcelId: row.parcel_id,
+    title: row.title || 'Activity',
+    removedPrimitives
+  };
+}

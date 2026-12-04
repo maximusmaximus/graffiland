@@ -95,6 +95,7 @@ export default function ActivityBuilderModal({
   const [materializePrimitives, setMaterializePrimitives] = useState(true);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
+  const [lastDeployed, setLastDeployed] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -109,6 +110,7 @@ export default function ActivityBuilderModal({
     setJsonDraft(JSON.stringify(base, null, 2));
     setValidation(null);
     setNotice('');
+    setLastDeployed(null);
     setErrorMsg('');
     if (initialParcelId) setTargetParcelId(initialParcelId);
     if (user) {
@@ -174,9 +176,11 @@ export default function ActivityBuilderModal({
     setBusy('publish');
     setErrorMsg('');
     setNotice('');
+    setLastDeployed(null);
     try {
       const candidate = resolveActiveDefinition();
-      const res = await api.createActivity(targetParcelId.trim(), {
+      const pid = targetParcelId.trim();
+      const res = await api.createActivity(pid, {
         definition: candidate,
         materializePrimitives,
         ...(userLocation?.lat != null && userLocation?.lng != null
@@ -184,15 +188,42 @@ export default function ActivityBuilderModal({
           : {})
       });
       triggerHaptic('success');
-      const msg =
-        res.mode === 'proposed'
-          ? `Activity "${candidate.title}" submitted to the Activity proposal queue on ${targetParcelId.trim()}!`
-          : `Activity "${candidate.title}" published live on ${targetParcelId.trim()}!`;
+      const isProposed = res.mode === 'proposed';
+      const msg = isProposed
+        ? `Activity "${candidate.title}" submitted to the Activity proposal queue on ${pid}!`
+        : `Deployed "${candidate.title}" live on ${pid}!`;
+      if (!isProposed && res.activity?.id) {
+        setLastDeployed({
+          activityId: res.activity.id,
+          title: candidate.title || 'Activity',
+          parcelId: pid
+        });
+      }
       setNotice(msg);
       notifySettingsSaved(msg);
       onPublished?.(res);
     } catch (err) {
       setErrorMsg(err?.message || 'Could not publish Activity.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleUndoDeploy = async () => {
+    if (!lastDeployed?.activityId) return;
+    const target = lastDeployed;
+    triggerHaptic('tap');
+    setBusy('undo');
+    setErrorMsg('');
+    try {
+      await api.deleteActivity(target.activityId);
+      triggerHaptic('success');
+      setLastDeployed(null);
+      const msg = `Undid "${target.title}" on ${target.parcelId}.`;
+      setNotice(msg);
+      notifySettingsSaved(msg);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not undo deployed Activity.');
     } finally {
       setBusy('');
     }
@@ -362,8 +393,25 @@ export default function ActivityBuilderModal({
             </div>
           )}
           {notice && (
-            <div className="status-banner status-banner-ok" role="status">
-              ✅ {notice}
+            <div
+              className={`status-banner status-banner-ok ${
+                lastDeployed ? 'status-banner-with-action' : ''
+              }`.trim()}
+              role="status"
+              data-testid="activity-builder-status-banner"
+            >
+              <span>✅ {notice}</span>
+              {lastDeployed && (
+                <button
+                  type="button"
+                  className="btn btn-xs status-banner-undo-btn"
+                  data-testid="activity-builder-deploy-undo-btn"
+                  disabled={busy === 'undo'}
+                  onClick={handleUndoDeploy}
+                >
+                  {busy === 'undo' ? 'Undoing…' : '↩ Undo'}
+                </button>
+              )}
             </div>
           )}
 
