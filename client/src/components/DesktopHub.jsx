@@ -4220,10 +4220,10 @@ export default function DesktopHub({
             <div className="modal-header">
               <div>
                 <h2 className="modal-title">
-                  <XeroIcon emoji="🔗" size={22} /> Pairing · Phone QR &amp; AI Agent (MCP)
+                  <XeroIcon emoji="🔗" size={22} /> Pairing
                 </h2>
                 <p className="pair-modal-subtitle">
-                  Scan on mobile to sculpt in AR with a live full-size 3D desktop monitor, or connect your AI Agent (MCP) below.
+                  Connect your phone or your AI agent using the codes below.
                 </p>
               </div>
               <div className="modal-header-actions">
@@ -4239,97 +4239,98 @@ export default function DesktopHub({
               </div>
             </div>
 
-            <PairWorkbench3D
-              inModal
-              onPhonePairedChange={(paired) => setDesktopPhonePaired(Boolean(paired))}
-            />
+            <div className="pair-two-col-grid" data-testid="pair-two-col-grid">
+              <PairWorkbench3D
+                inModal
+                mode="phone-only"
+                onPhonePairedChange={(paired) => setDesktopPhonePaired(Boolean(paired))}
+              />
 
-            {/* Structured Revealable AI Agent Pairing (MCP) Accordion */}
-            <div className="pair-agent-accordion" data-testid="pair-agent-accordion">
-              <button
-                type="button"
-                className="pair-agent-accordion-trigger"
-                data-testid="pair-agent-reveal-toggle"
-                aria-expanded={agentPairExpanded}
-                onClick={() => setAgentPairExpanded((prev) => !prev)}
+              {/* Right Column: AI Agent Pairing (MCP) */}
+              <div
+                className="card pair-col-card pair-agent-accordion"
+                data-testid="pair-agent-accordion"
               >
-                <div className="pair-agent-trigger-left">
-                  <span className="pair-agent-icon" aria-hidden="true">🤖</span>
-                  <div>
-                    <strong>AI Agent Pairing (MCP)</strong>
-                    <span className="pair-agent-sub">
-                      Connect your AI agent to co-build, stage 3D models, or manage your lands
+                <button
+                  type="button"
+                  className="pair-agent-accordion-trigger pair-agent-col-header"
+                  data-testid="pair-agent-reveal-toggle"
+                  aria-expanded={agentPairExpanded}
+                  onClick={() => setAgentPairExpanded((prev) => !prev)}
+                >
+                  <div className="pair-card-title">
+                    <XeroIcon emoji="🤖" size={18} />
+                    <span>Agent Pairing (MCP)</span>
+                  </div>
+                  <div className="pair-agent-trigger-right">
+                    {(mcpState.needsRepair || mcpState.expiringSoon || mcpState.mcpActive) && (
+                      <span
+                        className={`badge ${
+                          mcpState.needsRepair
+                            ? 'danger'
+                            : mcpState.expiringSoon
+                            ? 'gold'
+                            : 'teal'
+                        }`}
+                      >
+                        {mcpState.needsRepair
+                          ? '⚠️ Re-pair'
+                          : mcpState.expiringSoon
+                          ? '⏳ Expiring Soon'
+                          : mcpState.activePairing?.keyConnected
+                          ? '🟢 Connected'
+                          : '🟢 Active'}
+                      </span>
+                    )}
+                    <span className="pair-agent-caret">
+                      {agentPairExpanded ? '▴' : '▾'}
                     </span>
                   </div>
-                </div>
-                <div className="pair-agent-trigger-right">
-                  <span
-                    className={`badge ${
-                      mcpState.needsRepair
-                        ? 'danger'
-                        : mcpState.expiringSoon
-                        ? 'gold'
-                        : mcpState.mcpActive
-                        ? 'teal'
-                        : 'gold'
-                    }`}
-                  >
-                    {mcpState.needsRepair
-                      ? '⚠️ Re-pair Needed'
-                      : mcpState.expiringSoon
-                      ? '⏳ Expiring Soon'
-                      : mcpState.mcpActive
-                      ? mcpState.activePairing?.keyConnected
-                        ? '🟢 Connected'
-                        : '🟢 Active'
-                      : 'Optional Setup'}
-                  </span>
-                  <span className="pair-agent-caret">
-                    {agentPairExpanded ? 'Hide ▴' : 'Reveal Steps ▾'}
-                  </span>
-                </div>
-              </button>
+                </button>
 
-              {agentPairExpanded && (
-                <div className="pair-agent-body" data-testid="pair-agent-structured-steps">
-                  {user && (mcpState.needsRepair || mcpState.expiringSoon) && (
-                    <div
-                      className="desktop-repair-banner"
-                      data-testid="desktop-repair-banner"
-                      role="alert"
-                      style={{ marginBottom: 10 }}
-                    >
-                      <span>
-                        🔗{' '}
-                        {mcpState.expiringSoon
-                          ? `Your active agent pairing (${mcpState.activePairing?.code || 'MCP'}) expires soon — generate a fresh code below to stay connected.`
-                          : `Your previous agent pairing (${mcpState.latestPairing?.code || 'MCP'}) ${
-                              mcpState.repairReason === 'disconnected' ? 'was disconnected' : 'expired'
-                            } — generate a fresh code below to re-pair.`}
-                      </span>
-                    </div>
-                  )}
-                  {!user ? (
-                    <div className="pair-agent-signin-row">
-                      <span>Sign in first to generate a personal MCP Agent Pairing code and prompt.</span>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => {
-                          setPairOpen(false);
-                          setLoginOpen(true);
-                        }}
+                <p className="pair-col-desc" data-testid="pair-agent-col-desc">
+                  Connect an AI agent (like Claude or Cursor) so it can help build and place 3D art on your lands.
+                </p>
+
+                {agentPairExpanded && (
+                  <div className="pair-agent-body" data-testid="pair-agent-structured-steps">
+                    {user && (mcpState.needsRepair || mcpState.expiringSoon) && (
+                      <div
+                        className="desktop-repair-banner"
+                        data-testid="desktop-repair-banner"
+                        role="alert"
+                        style={{ marginBottom: 10 }}
                       >
-                        <XeroIcon emoji="🔐" size={13} /> Sign In to Pair Agent
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="pair-agent-steps-grid">
-                        <div className="pair-agent-step-card">
-                          <div className="pair-agent-step-num">STEP 1</div>
-                          <strong>Generate Pairing Code</strong>
-                          <p>Creates a personal <code>GLP-…</code> pairing code linked to your wallet.</p>
+                        <span>
+                          🔗{' '}
+                          {mcpState.expiringSoon
+                            ? `Your agent code (${mcpState.activePairing?.code || 'MCP'}) expires soon. Create a new code below.`
+                            : `Your last agent code (${mcpState.latestPairing?.code || 'MCP'}) ${
+                                mcpState.repairReason === 'disconnected' ? 'was disconnected' : 'expired'
+                              }. Create a new code below.`}
+                        </span>
+                      </div>
+                    )}
+                    {!user ? (
+                      <div className="pair-agent-signin-box">
+                        <p className="pair-agent-signin-text">
+                          Sign in to get your personal agent pairing code.
+                        </p>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={() => {
+                            setPairOpen(false);
+                            setLoginOpen(true);
+                          }}
+                        >
+                          <XeroIcon emoji="🔐" size={13} /> Sign In to Pair Agent
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="pair-agent-code-stage">
+                          <span className="pair-code-label">AGENT PAIRING CODE</span>
                           {(() => {
                             const displayMcpCode =
                               mcpState.activePairing?.code || mcpState.pairings?.[0]?.code || '';
@@ -4337,7 +4338,7 @@ export default function DesktopHub({
                               if (!displayMcpCode) return;
                               await copyToClipboard(displayMcpCode);
                               setCopiedMcpCode(true);
-                              setMcpNotice(`Copied pairing code ${displayMcpCode}.`);
+                              setMcpNotice(`Copied agent code ${displayMcpCode}.`);
                               clearTimeout(copiedMcpCodeTimerRef.current);
                               copiedMcpCodeTimerRef.current = window.setTimeout(
                                 () => setCopiedMcpCode(false),
@@ -4356,16 +4357,16 @@ export default function DesktopHub({
                                   onClick={handleCopyMcpCode}
                                   title={
                                     displayMcpCode
-                                      ? 'Click to copy pairing code'
-                                      : 'Generate a pairing code in Step 2'
+                                      ? 'Click to copy agent code'
+                                      : 'Click New Code below to create one'
                                   }
                                   aria-label={
                                     displayMcpCode
-                                      ? `Copy pairing code ${displayMcpCode}`
-                                      : 'Pairing code not generated yet'
+                                      ? `Copy agent pairing code ${displayMcpCode}`
+                                      : 'No agent pairing code yet'
                                   }
                                 >
-                                  <span>{displayMcpCode || 'Not generated yet'}</span>
+                                  <span>{displayMcpCode || 'No code yet'}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -4373,8 +4374,8 @@ export default function DesktopHub({
                                   data-testid="pair-agent-code-copy-btn"
                                   disabled={!displayMcpCode}
                                   onClick={handleCopyMcpCode}
-                                  title="Copy pairing code"
-                                  aria-label="Copy pairing code"
+                                  title="Copy agent pairing code"
+                                  aria-label="Copy agent pairing code"
                                 >
                                   <XeroIcon emoji={copiedMcpCode ? '✅' : '📋'} size={13} />
                                   <span>{copiedMcpCode ? 'Copied' : 'Copy'}</span>
@@ -4382,15 +4383,10 @@ export default function DesktopHub({
                               </div>
                             );
                           })()}
-                        </div>
 
-                        <div className="pair-agent-step-card">
-                          <div className="pair-agent-step-num">STEP 2</div>
-                          <strong>Copy Structured MCP Prompt</strong>
-                          <p>Paste the prompt into Claude, OpenClaw, Cursor, or any MCP-ready agent.</p>
                           <button
                             type="button"
-                            className="btn btn-sm btn-primary"
+                            className="btn btn-sm btn-primary pair-agent-primary-btn"
                             data-testid="pair-agent-generate-copy-btn"
                             onClick={async () => {
                               const created = await api.createMcpPairing({
@@ -4408,25 +4404,20 @@ export default function DesktopHub({
                               setAgentPairPromptPreview(prompt);
                               await copyToClipboard(prompt);
                               setMcpNotice(
-                                `Generated ${created.pairing?.code} & copied structured MCP Agent Prompt.`
+                                `Created code ${created.pairing?.code} and copied setup instructions.`
                               );
                             }}
                           >
-                            <XeroIcon emoji="🔑" size={13} /> Generate Code &amp; Copy Prompt
+                            <XeroIcon emoji="🔑" size={13} /> New Code &amp; Copy Instructions
                           </button>
-                        </div>
 
-                        <div className="pair-agent-step-card">
-                          <div className="pair-agent-step-num">STEP 3</div>
-                          <strong>Verify &amp; Control Access</strong>
-                          <p>Revoke or rotate your agent pairing code anytime with one click.</p>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                            <span className={`badge ${mcpState.mcpActive ? 'teal' : 'gold'}`}>
+                          <div className="pair-agent-status-row">
+                            <span className={`badge ${mcpState.mcpActive ? 'teal' : ''}`}>
                               {mcpState.mcpActive
                                 ? mcpState.activePairing?.keyConnected
-                                  ? 'Keys Verified'
-                                  : 'Awaiting Agent Handshake'
-                                : 'Standby'}
+                                  ? '🟢 Agent Connected'
+                                  : 'Waiting for Agent'
+                                : 'Not Connected'}
                             </span>
                             {mcpState.activePairing && (
                               <button
@@ -4437,7 +4428,7 @@ export default function DesktopHub({
                                   const updated = await api.listMcpPairings();
                                   setMcpState(updated);
                                   setAgentPairPromptPreview('');
-                                  setMcpNotice('Disconnected MCP pairing.');
+                                  setMcpNotice('Disconnected agent.');
                                 }}
                               >
                                 Disconnect
@@ -4445,28 +4436,33 @@ export default function DesktopHub({
                             )}
                           </div>
                         </div>
-                      </div>
 
-                      {mcpNotice && (
-                        <div className="status-banner" role="status" style={{ marginTop: 10 }}>
-                          {mcpNotice}
-                        </div>
-                      )}
+                        <ol className="pair-quick-steps">
+                          <li><strong>Click New Code &amp; Copy Instructions</strong> above.</li>
+                          <li><strong>Paste into your AI agent</strong> (Claude, Cursor, or OpenClaw) to connect.</li>
+                        </ol>
 
-                      {agentPairPromptPreview && (
-                        <textarea
-                          readOnly
-                          className="land-agent-preview"
-                          aria-label="Structured MCP agent pairing prompt"
-                          value={agentPairPromptPreview}
-                          rows={5}
-                          style={{ marginTop: 8 }}
-                        />
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
+                        {mcpNotice && (
+                          <div className="status-banner" role="status" style={{ marginTop: 10 }}>
+                            {mcpNotice}
+                          </div>
+                        )}
+
+                        {agentPairPromptPreview && (
+                          <textarea
+                            readOnly
+                            className="land-agent-preview"
+                            aria-label="MCP agent pairing instructions"
+                            value={agentPairPromptPreview}
+                            rows={4}
+                            style={{ marginTop: 8 }}
+                          />
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -4881,6 +4877,7 @@ export default function DesktopHub({
           }}
           onSelectSculpture={(sc) => openSculpture(sc)}
           onOpenMintGuide={openMintLandMode}
+          onOpenPairing={() => setPairOpen(true)}
           onOpenLand={(land) => {
             const cLat = Number(land?.centerLat ?? land?.volume?.centerLat);
             const cLng = Number(land?.centerLng ?? land?.volume?.centerLng);
