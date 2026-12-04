@@ -250,6 +250,200 @@ export function computeFloatingLandLabelBox(
   };
 }
 
+function computeRectIntersectionArea(a, b, pad = 0) {
+  if (!a || !b) return 0;
+  const xOverlap = Math.min(a.x + a.w + pad, b.x + b.w) - Math.max(a.x - pad, b.x);
+  if (xOverlap <= 0) return 0;
+  const yOverlap = Math.min(a.y + a.h + pad, b.y + b.h) - Math.max(a.y - pad, b.y);
+  if (yOverlap <= 0) return 0;
+  return xOverlap * yOverlap;
+}
+
+function computeRectEdgeExitPoint(cx, cy, halfW, halfH, targetX, targetY) {
+  const dx = targetX - cx;
+  const dy = targetY - cy;
+  if (Math.hypot(dx, dy) < 1) {
+    return { fromX: cx, fromY: cy + halfH };
+  }
+  const scaleX = Math.abs(dx) > 1e-4 ? halfW / Math.abs(dx) : Infinity;
+  const scaleY = Math.abs(dy) > 1e-4 ? halfH / Math.abs(dy) : Infinity;
+  const t = Math.min(scaleX, scaleY, 1);
+  return {
+    fromX: cx + dx * t,
+    fromY: cy + dy * t
+  };
+}
+
+/**
+ * Plans angled, non-overlapping screen placement for desktop 3D map land labels so
+ * unselected lands display crisp clickable name pills connected by clean angled leader
+ * lines, nearby/distant lands fan outward cleanly without colliding, and focused land
+ * action bars stay legible and unobstructed.
+ */
+export function planAngledLandLabelPlacement({
+  anchor,
+  labelWidth = 140,
+  labelHeight = 30,
+  viewportWidth = 900,
+  viewportHeight = 600,
+  placedRects = [],
+  reservedRects = [],
+  isFocused = false,
+  clusterCenter = null,
+  minTopY = 58,
+  marginPx = 12
+}) {
+  if (!anchor || !anchor.roofCenter) return null;
+  const tx = Number(anchor.roofCenter.x);
+  const ty = Number(anchor.roofCenter.y);
+  const highestTopY = Number.isFinite(Number(anchor.highestTopY))
+    ? Math.min(Number(anchor.highestTopY), ty)
+    : ty;
+  if (!Number.isFinite(tx) || !Number.isFinite(ty)) return null;
+
+  const w = Math.max(120, Number(viewportWidth) || 900);
+  const h = Math.max(120, Number(viewportHeight) || 600);
+  const halfW = Math.max(24, Number(labelWidth) || 140) / 2;
+  const halfH = Math.max(14, Number(labelHeight) || 30) / 2;
+  const minCx = Math.min(w * 0.5, marginPx + halfW);
+  const maxCx = Math.max(w * 0.5, w - marginPx - halfW);
+  const minCy = Math.min(h * 0.5, Math.max(marginPx, minTopY) + halfH);
+  const maxCy = Math.max(h * 0.5, h - marginPx - halfH);
+
+  // Preferred outward angle away from cluster centroid so dense/distant lands fan cleanly apart
+  let outwardDeg = null;
+  if (
+    !isFocused &&
+    clusterCenter &&
+    Number.isFinite(clusterCenter.x) &&
+    Number.isFinite(clusterCenter.y)
+  ) {
+    const cdx = tx - clusterCenter.x;
+    const cdy = ty - clusterCenter.y;
+    if (Math.hypot(cdx, cdy) > 10) {
+      // 0 deg = straight up (0, -1), +deg = right, -deg = left
+      outwardDeg = (Math.atan2(cdx, -cdy) * 180) / Math.PI;
+    }
+  }
+
+  const baseAngles = isFocused
+    ? [0, -22, 22, -45, 45, -68, 68, -94, 94, -126, 126, 180]
+    : [0, -28, 28, -54, 54, -78, 78, -104, 104, -134, 134, 180];
+  const candidateAngles =
+    outwardDeg !== null ? [Math.round(outwardDeg), ...baseAngles] : baseAngles;
+
+  const roofLift = Math.max(0, ty - highestTopY);
+  const baseRadius = Math.max(30, roofLift + halfH + (isFocused ? 20 : 18));
+  const radialRings = isFocused
+    ? [baseRadius, baseRadius + 46, baseRadius + 96]
+    : [baseRadius, baseRadius + 44, baseRadius + 92, baseRadius + 142];
+
+  const angleDiff = (a, b) => {
+    let d = ((a - b + 540) % 360) - 180;
+    if (d < -180) d += 360;
+    return Math.abs(d);
+  };
+
+  let best = null;
+  for (let ringIdx = 0; ringIdx < radialRings.length; ringIdx++) {
+    const radius = radialRings[ringIdx];
+    for (let ai = 0; ai < candidateAngles.length; ai++) {
+      const deg = candidateAngles[ai];
+      const rad = (deg * Math.PI) / 180;
+      // Scale horizontal reach gently by halfW so angled side labels clear the prism cleanly
+      const reachX = radius + Math.abs(Math.sin(rad)) * Math.min(halfW * 0.72, 62);
+      const reachY = radius + Math.abs(Math.cos(rad)) * (halfH * 0.25);
+      const rawCx = tx + Math.sin(rad) * reachX;
+      const rawCy = ty - Math.cos(rad) * reachY;
+      const cx = Math.max(minCx, Math.min(maxCx, rawCx));
+      const cy = Math.max(minCy, Math.min(maxCy, rawCy));
+      const rect = { x: cx - halfW, y: cy - halfH, w: halfW * 2, h: halfH * 2 };
+
+      let rawPeerOverlap = 0;
+      let paddedPeerOverlap = 0;
+      for (const other of placedRects) {
+        const rawA = computeRectIntersectionArea(rect, other, 0);
+        if (rawA > 0) rawPeerOverlap += rawA;
+        const padA = computeRectIntersectionArea(rect, other, 5);
+        if (padA > 0) paddedPeerOverlap += padA;
+      }
+
+      let hudOverlap = 0;
+      for (const hud of reservedRects) {
+        const ha = computeRectIntersectionArea(rect, hud, 4);
+        if (ha > 0) hudOverlap += ha;
+      }
+
+      const clampPenalty = Math.hypot(cx - rawCx, cy - rawCy) * 2.2;
+      const distFromTarget = Math.hypot(cx - tx, cy - ty);
+      const outwardBonus =
+        outwardDeg !== null ? angleDiff(deg, outwardDeg) * 0.32 : Math.abs(deg) * 0.22;
+      const upwardPref = isFocused ? Math.abs(deg) * 0.65 : Math.abs(deg) * 0.14;
+      // Slight penalty for pointing straight down unless needed
+      const downPenalty = Math.abs(deg) > 135 ? 36 : 0;
+
+      const score =
+        hudOverlap * 240 +
+        rawPeerOverlap * 130 +
+        paddedPeerOverlap * 16 +
+        ringIdx * 34 +
+        distFromTarget * 0.22 +
+        clampPenalty +
+        outwardBonus +
+        upwardPref +
+        downPenalty;
+
+      if (!best || score < best.score) {
+        best = {
+          cx,
+          cy,
+          rect,
+          angleDeg: deg,
+          score,
+          rawOverlap: rawPeerOverlap + hudOverlap
+        };
+      }
+      // Fast exit if first ring finds an ideal zero-overlap spot
+      if (ringIdx === 0 && rawPeerOverlap === 0 && paddedPeerOverlap === 0 && hudOverlap === 0 && clampPenalty < 1 && ai <= 1) {
+        break;
+      }
+    }
+    if (best && best.rawOverlap === 0 && ringIdx === 0 && best.score < 85) {
+      break;
+    }
+  }
+
+  const chosen = best || {
+    cx: Math.max(minCx, Math.min(maxCx, tx)),
+    cy: Math.max(minCy, Math.min(maxCy, highestTopY - halfH - 22)),
+    angleDeg: 0,
+    rawOverlap: 0
+  };
+  const finalRect = chosen.rect || {
+    x: chosen.cx - halfW,
+    y: chosen.cy - halfH,
+    w: halfW * 2,
+    h: halfH * 2
+  };
+  const edgePt = computeRectEdgeExitPoint(chosen.cx, chosen.cy, halfW, halfH, tx, ty);
+
+  return {
+    cx: chosen.cx,
+    cy: chosen.cy,
+    x: finalRect.x,
+    y: finalRect.y,
+    w: finalRect.w,
+    h: finalRect.h,
+    rect: finalRect,
+    fromX: edgePt.fromX,
+    fromY: edgePt.fromY,
+    toX: tx,
+    toY: ty,
+    angleDeg: chosen.angleDeg,
+    hasOverlap: chosen.rawOverlap > 0
+  };
+}
+
 function computeConvexHull2D(points) {
   if (!Array.isArray(points) || points.length < 3) return [];
   const sorted = [...points]

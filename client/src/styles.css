@@ -6883,6 +6883,38 @@ html.publish-modal-open .webgl-overlay {
   z-index: 8;
 }
 
+/* Unselected desktop lands show ONLY a sleek clickable land-name pill + angled leader line;
+   full action buttons expand ONLY when that land is selected/focused in view. */
+.map3d-owned-action-pin.is-compact-name-only .map3d-owned-action-row,
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-search-btn,
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-nav-btn,
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-qr-btn,
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-copy-btn,
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-x-btn {
+  display: none !important;
+}
+
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-pill {
+  border-radius: 999px;
+  background: rgba(6, 11, 22, 0.92);
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.58),
+    0 0 8px color-mix(in srgb, var(--land-tag-accent, #00f5d4) 28%, transparent);
+}
+
+.map3d-owned-action-pin.is-compact-name-only .map3d-owned-plus-tag {
+  padding: 5px 11px;
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
+}
+
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-pill:hover {
+  background: rgba(12, 22, 42, 0.98);
+  box-shadow:
+    0 4px 16px rgba(0, 0, 0, 0.65),
+    0 0 14px color-mix(in srgb, var(--land-tag-accent, #00f5d4) 48%, transparent);
+}
+
 .map3d-owned-plus-btn {
   pointer-events: auto;
   min-width: 30px;
@@ -18090,6 +18122,17 @@ button.user-handle-badge:hover .user-handle-text {
   justify-content: center;
 }
 
+.gallery-thumb-frame.is-square,
+.desktop-gallery-card .gallery-thumb-frame {
+  aspect-ratio: 1 / 1;
+}
+
+.desktop-gallery-load-more-wrap {
+  grid-column: 1 / -1;
+  width: 100%;
+  padding-top: 2px;
+}
+
 .gallery-thumb-img,
 .gallery-thumb-svg {
   width: 100%;
@@ -18781,6 +18824,7 @@ html.mobile-portrait-locked .mobile-map-sheet {
 .viewer-corner-stack.is-top-left {
   top: 10px;
   left: 10px;
+  z-index: 30;
   max-width: min(54%, 380px);
   align-items: flex-start;
 }
@@ -18788,6 +18832,7 @@ html.mobile-portrait-locked .mobile-map-sheet {
 .viewer-corner-stack.is-top-right {
   top: 10px;
   right: 10px;
+  z-index: 32;
   max-width: min(44%, 340px);
   align-items: flex-end;
 }
@@ -18820,6 +18865,64 @@ html.mobile-portrait-locked .mobile-map-sheet {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 4px;
+}
+
+.viewer-corner-stats-info-wrap {
+  pointer-events: auto;
+  z-index: 30;
+}
+
+.viewer-stats-info-tip {
+  display: inline-flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
+.viewer-stats-info-tip .info-tip-btn {
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+  background: rgba(6, 11, 24, 0.86);
+  border: 1.5px solid rgba(0, 245, 212, 0.55);
+  color: #b7fff5;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(8px);
+}
+
+.viewer-stats-info-tip .info-tip-popover {
+  width: min(320px, calc(100vw - 40px));
+  max-height: min(300px, 58vh);
+  overflow-y: auto;
+  z-index: 95;
+}
+
+.viewer-stats-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.viewer-stats-key-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.viewer-stats-explain-list {
+  margin: 0;
+  padding: 0 0 0 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(226, 232, 240, 0.9);
+}
+
+.viewer-stats-explain-list li strong {
+  color: #f8fafc;
 }
 
 .viewer-corner-pill {
@@ -19071,10 +19174,34 @@ html.mobile-portrait-locked .mobile-map-sheet {
   cursor: not-allowed;
 }
 
+@keyframes viewerSaveDiskFlash {
+  0%,
+  100% {
+    background: linear-gradient(135deg, rgba(0, 245, 212, 0.34), rgba(56, 189, 248, 0.36));
+    border-color: rgba(0, 245, 212, 0.98);
+    box-shadow:
+      0 0 0 2px rgba(0, 245, 212, 0.35),
+      0 0 22px rgba(0, 245, 212, 0.55);
+    transform: scale(1);
+  }
+  50% {
+    background: linear-gradient(135deg, rgba(255, 209, 102, 0.56), rgba(0, 245, 212, 0.62));
+    border-color: #ffd166;
+    box-shadow:
+      0 0 0 5px rgba(255, 209, 102, 0.42),
+      0 0 32px rgba(0, 245, 212, 0.88);
+    transform: scale(1.07);
+  }
+}
+
 .viewer-edit-action-btn.is-save.is-dirty {
-  background: linear-gradient(135deg, rgba(0, 245, 212, 0.28), rgba(56, 189, 248, 0.3));
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.34), rgba(56, 189, 248, 0.36));
   border-color: rgba(0, 245, 212, 0.95);
-  box-shadow: 0 0 0 2px rgba(0, 245, 212, 0.22), 0 8px 22px rgba(0, 245, 212, 0.28);
+  box-shadow: 0 0 0 2px rgba(0, 245, 212, 0.28), 0 8px 22px rgba(0, 245, 212, 0.35);
+}
+
+.viewer-edit-action-btn.is-save.is-dirty.is-flashing-save:not(:disabled) {
+  animation: viewerSaveDiskFlash 1.05s ease-in-out infinite;
 }
 
 @media (max-width: 959px) {

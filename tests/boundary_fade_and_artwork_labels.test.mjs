@@ -473,9 +473,9 @@ describe('Depth-Faded 3D Boundaries (>=25% Far-Side Fade Across MapLibre, Viewer
     assert.match(viewerSrc, /fadeNearWhenUncontained:\s*true/);
     assert.match(arSrc, /fadeNearWhenUncontained:\s*true/);
 
-    // MapView3D keeps close-up land labels & buttons clamped inside the viewport
+    // MapView3D keeps close-up & clustered land labels clamped and non-overlapping inside the viewport
     assert.match(map3dSrc, /isCloseUpInView/);
-    assert.match(map3dSrc, /clampedCenterX/);
+    assert.match(map3dSrc, /planAngledLandLabelPlacement/);
 
     // Copy Link buttons use crisp custom vector CopyLinkIcon SVG across viewports
     assert.match(copyIconSrc, /copy-link-svg-icon/);

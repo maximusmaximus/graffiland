@@ -51,9 +51,10 @@ import {
   drawFloatingCenterArrow,
   drawFloatingLandLabel,
   getPrismLabelAnchor,
+  planAngledLandLabelPlacement,
   planOutsideBoxArtworkTag
 } from '../utils/map3dLabelOverlay.js';
-import { buildDefaultHudReservedRects, rectsOverlap } from '../utils/canvasLabelLayout.js';
+import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
 import { computeScreenEdgeBallRadius } from '../utils/gizmoHandleSizing.js';
 import {
   createSculptureThreeLayer,
@@ -1219,18 +1220,59 @@ export default function MapView3D({
       }
       landPinEntries.push({ pid, el, entry, anchor, isCloseUpInView });
     }
-    // Place foreground / selected parcels first so closest lands claim the cleanest anchor spots
+    // Place foreground / selected parcels first so closest/targeted lands claim the cleanest spots
     landPinEntries.sort((a, b) => {
-      const aSel = a.pid === String(selectedParcelIdRef.current || '').toUpperCase() ? 1 : 0;
-      const bSel = b.pid === String(selectedParcelIdRef.current || '').toUpperCase() ? 1 : 0;
+      const aSel = a.pid === selectedPidUpper ? 1 : 0;
+      const bSel = b.pid === selectedPidUpper ? 1 : 0;
       if (aSel !== bSel) return bSel - aSel;
       return (a.entry.geom.avgDepth || 0) - (b.entry.geom.avgDepth || 0);
     });
 
+    // Compute live HUD reserved boxes (toolbar, search, zoom, legend) so land pills never collide with controls
+    const hudReservedRects = buildDefaultHudReservedRects(w, h);
+    const stageEl = mapHostRef.current?.closest?.('.map3d-stage') || null;
+    if (stageEl && typeof stageEl.getBoundingClientRect === 'function') {
+      const stageRect = stageEl.getBoundingClientRect();
+      for (const sel of [
+        '.map3d-overlay-toolbar',
+        '.map3d-search-box',
+        '.map3d-bottom-left-dock',
+        '.maplibregl-ctrl-top-right'
+      ]) {
+        const node = stageEl.querySelector(sel);
+        if (!node || typeof node.getBoundingClientRect !== 'function') continue;
+        const r = node.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          hudReservedRects.push({
+            x: r.left - stageRect.left,
+            y: r.top - stageRect.top,
+            w: r.width,
+            h: r.height
+          });
+        }
+      }
+    }
+
+    // Compute visible land cluster center so nearby & farther lands fan their angled labels cleanly outward
+    let clusterCenter = null;
+    if (landPinEntries.length >= 2) {
+      let sumX = 0;
+      let sumY = 0;
+      for (const item of landPinEntries) {
+        sumX += item.anchor.roofCenter.x;
+        sumY += item.anchor.roofCenter.y;
+      }
+      clusterCenter = {
+        x: sumX / landPinEntries.length,
+        y: sumY / landPinEntries.length
+      };
+    }
+
+    let focusedLandInView = false;
+
     for (const { pid, el, entry, anchor, isCloseUpInView } of landPinEntries) {
-      const isFocusedPin = Boolean(
-        selectedParcelIdRef.current && String(selectedParcelIdRef.current).toUpperCase() === pid
-      );
+      const isFocusedPin = Boolean(selectedPidUpper && selectedPidUpper === pid);
+      if (isFocusedPin) focusedLandInView = true;
       const distFade = entry.distFade || {
         landAlpha: 1,
         labelAlpha: 1,
@@ -1238,10 +1280,8 @@ export default function MapView3D({
         labelBlurPx: 0,
         isFocused: true
       };
-      const labelFadeAlpha = isFocusedPin || isCloseUpInView ? 1 : distFade.labelAlpha;
-      const labelScale = isFocusedPin || isCloseUpInView ? 1 : distFade.labelScale;
-      const labelBlurPx = isFocusedPin || isCloseUpInView ? 0 : distFade.labelBlurPx;
-      if (labelFadeAlpha <= DEFAULT_3D_DISTANCE_FADE.minVisibleLabelAlpha) {
+      const rawFadeAlpha = isFocusedPin || isCloseUpInView ? 1 : distFade.labelAlpha;
+      if (rawFadeAlpha <= DEFAULT_3D_DISTANCE_FADE.minVisibleLabelAlpha) {
         el.style.display = 'none';
         el.style.opacity = '0';
         el.style.pointerEvents = 'none';
@@ -1249,21 +1289,31 @@ export default function MapView3D({
         continue;
       }
 
+      // Unselected desktop lands show ONLY a sleek clickable land-name pill + angled leader line;
+      // the targeted/selected land expands its full action buttons only when selected & in view.
+      const isCompactNameOnly = !isFocusedPin;
+      // Keep distant visible land names crisp & legible so angled labels stay easy to read & click
+      const labelFadeAlpha = isFocusedPin ? 1 : Math.max(0.84, rawFadeAlpha);
+      const labelScale = isFocusedPin ? 1 : Math.max(0.9, distFade.labelScale || 1);
+      const labelBlurPx = 0;
+
       el.style.display = 'flex';
+      el.classList.toggle('is-focused', isFocusedPin);
+      el.classList.toggle('is-compact-name-only', isCompactNameOnly);
+      el.classList.toggle('is-distance-faded', !(isFocusedPin || isCloseUpInView || distFade.isFocused));
+      el.dataset.focused = isFocusedPin ? 'true' : 'false';
+      el.dataset.compactNameOnly = isCompactNameOnly ? 'true' : 'false';
       el.style.opacity = String(Number(labelFadeAlpha.toFixed(3)));
       el.style.filter = labelBlurPx > 0.05 ? `blur(${labelBlurPx}px)` : '';
-      el.style.pointerEvents =
-        labelFadeAlpha < DEFAULT_3D_DISTANCE_FADE.minInteractiveLabelAlpha ? 'none' : '';
+      el.style.pointerEvents = '';
       el.dataset.focusAlpha = String(Number(labelFadeAlpha.toFixed(3)));
       el.dataset.distanceFocus =
         isFocusedPin || isCloseUpInView || distFade.isFocused ? 'focused' : 'faded';
-      el.classList.toggle('is-focused', isFocusedPin);
-      el.classList.toggle('is-distance-faded', !(isFocusedPin || isCloseUpInView || distFade.isFocused));
-      el.dataset.focused = isFocusedPin ? 'true' : 'false';
-      el.style.zIndex = isFocusedPin ? '24' : labelFadeAlpha >= 0.8 ? '18' : '12';
+      el.style.zIndex = isFocusedPin ? '26' : labelFadeAlpha >= 0.85 ? '18' : '14';
       const pillEl = el.querySelector('.map3d-land-label-pill');
       if (pillEl) {
         pillEl.classList.toggle('is-focused', isFocusedPin);
+        pillEl.classList.toggle('is-compact-name-only', isCompactNameOnly);
         pillEl.dataset.focused = isFocusedPin ? 'true' : 'false';
       }
       const badgeEl = el.querySelector('[data-testid="map3d-land-label"]');
@@ -1280,61 +1330,62 @@ export default function MapView3D({
         );
         badgeEl.title = isFocusedPin
           ? `${labelLandName}${themeSuffix} — click again to open detailed view`
-          : `${labelLandName}${themeSuffix} — click to zoom & select, click again for details`;
+          : `${labelLandName}${themeSuffix} — click to zoom & focus on map`;
       }
       if (el.dataset.landAccent !== entry.outerColor) {
         el.dataset.landAccent = entry.outerColor;
         el.style.setProperty('--land-tag-accent', entry.outerColor);
         el.style.setProperty('--land-tag-text', entry.innerColor);
       }
-      const pinW = el.offsetWidth || 180;
-      const pinH = el.offsetHeight || 52;
-      // Keep label & its buttons cleanly clamped inside the viewport even when zoomed close to a land
-      const minCenterX = Math.min(w * 0.5, pinW * 0.5 + 12);
-      const maxCenterX = Math.max(w * 0.5, w - pinW * 0.5 - 12);
-      const clampedCenterX = Math.max(minCenterX, Math.min(maxCenterX, anchor.roofCenter.x));
-      const minBottomY = Math.max(pinH + 14, isCloseUpInView ? pinH + 58 : 48);
-      let pinBottomY = Math.max(
-        minBottomY,
-        Math.min(h - 18, Math.min(anchor.highestTopY, anchor.roofCenter.y) - 22)
-      );
-      // Stagger vertically above colliding sibling land labels while keeping leader lines strictly plumb
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const rect = {
-          x: clampedCenterX - pinW / 2,
-          y: pinBottomY - pinH,
-          w: pinW,
-          h: pinH
-        };
-        if (!placedOverlayRects.some((r) => rectsOverlap(rect, r, 4))) break;
-        const shifted = pinBottomY - (pinH + 6);
-        if (shifted < pinH + 6) break;
-        pinBottomY = shifted;
-      }
+      // Measure AFTER toggling compact/focused class so placement uses exact rendered pill size
+      const pinW = el.offsetWidth || (isFocusedPin ? 220 : 124);
+      const pinH = el.offsetHeight || (isFocusedPin ? 52 : 28);
+
+      const placement = planAngledLandLabelPlacement({
+        anchor,
+        labelWidth: pinW,
+        labelHeight: pinH,
+        viewportWidth: w,
+        viewportHeight: h,
+        placedRects: placedOverlayRects,
+        reservedRects: hudReservedRects,
+        isFocused: isFocusedPin,
+        clusterCenter,
+        minTopY: isCloseUpInView ? 58 : 48,
+        marginPx: 12
+      });
+
+      const cx = placement ? placement.cx : anchor.roofCenter.x;
+      const cy = placement ? placement.cy : Math.max(pinH / 2 + 14, anchor.highestTopY - pinH / 2 - 22);
+      const angleDeg = placement ? placement.angleDeg : 0;
+      el.dataset.leaderAngleDeg = String(Math.round(angleDeg));
 
       el.style.transform =
         labelScale < 0.995
-          ? `translate3d(${Math.round(clampedCenterX)}px, ${Math.round(
-              pinBottomY
-            )}px, 0) translate(-50%, -100%) scale(${labelScale})`
-          : `translate3d(${Math.round(clampedCenterX)}px, ${Math.round(
-              pinBottomY
-            )}px, 0) translate(-50%, -100%)`;
+          ? `translate3d(${Math.round(cx)}px, ${Math.round(cy)}px, 0) translate(-50%, -50%) scale(${labelScale})`
+          : `translate3d(${Math.round(cx)}px, ${Math.round(cy)}px, 0) translate(-50%, -50%)`;
 
-      placedOverlayRects.push({
-        x: clampedCenterX - pinW / 2,
-        y: pinBottomY - pinH,
-        w: pinW,
-        h: pinH
-      });
+      placedOverlayRects.push(
+        placement?.rect || {
+          x: cx - pinW / 2,
+          y: cy - pinH / 2,
+          w: pinW,
+          h: pinH
+        }
+      );
 
-      // Extend land leader line strictly to the exact top center of the land boundary when roof is on-screen
-      if (anchor.roofCenter.y >= pinBottomY - 4 && anchor.roofCenter.y <= h + 40) {
+      // Draw crisp angled leader line from the nearest pill border directly to the land's top center
+      if (
+        anchor.roofCenter.y >= -40 &&
+        anchor.roofCenter.y <= h + 40 &&
+        anchor.roofCenter.x >= -40 &&
+        anchor.roofCenter.x <= w + 40
+      ) {
         ctx.save();
         ctx.globalAlpha = otherLandAlpha * labelFadeAlpha;
         drawFloatingCenterArrow(ctx, {
-          fromX: clampedCenterX,
-          fromY: pinBottomY,
+          fromX: placement ? placement.fromX : cx,
+          fromY: placement ? placement.fromY : cy + pinH / 2,
           toX: anchor.roofCenter.x,
           toY: anchor.roofCenter.y,
           color: entry.outerColor,
@@ -1344,7 +1395,8 @@ export default function MapView3D({
       }
     }
 
-    // PASS 2b: Floating artwork labels strictly ABOVE all wireframe & leader lines (z-index 10)
+    // PASS 2b: Floating artwork labels — ONLY shown when the targeted land is selected & in view
+    // (or for an actively selected sculpture / pending approval preview)
     const artworkEntries = [];
     for (const [scId, info] of floatingArtworkMapRef.current.entries()) {
       const el = info?.el;
@@ -1352,6 +1404,17 @@ export default function MapView3D({
       if (!el || !sc) continue;
       const liveTransform = threeLayerRef.current?.getTransform?.(scId) || null;
       const scPid = String(sc.parcelId || '').toUpperCase();
+      const isSelectedArt = scId === selectedSculptureIdRef.current;
+      const isPendingArt = Boolean(sc.isPendingPreview);
+      const belongsToFocusedLandInView = Boolean(
+        selectedPidUpper && focusedLandInView && scPid === selectedPidUpper
+      );
+      if (!belongsToFocusedLandInView && !isSelectedArt && !isPendingArt) {
+        el.style.display = 'none';
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
       const parentVol = scPid ? parcelGeomMap.get(scPid)?.vol || null : null;
       const parcelRotDeg = Number(parentVol?.rotationDeg || 0);
 
@@ -2416,11 +2479,14 @@ export default function MapView3D({
       if (!el) continue;
       const isFocusedPin = Boolean(selectedUpper && selectedUpper === pid);
       el.classList.toggle('is-focused', isFocusedPin);
+      el.classList.toggle('is-compact-name-only', !isFocusedPin);
       el.dataset.focused = isFocusedPin ? 'true' : 'false';
-      el.style.zIndex = isFocusedPin ? '24' : '';
+      el.dataset.compactNameOnly = isFocusedPin ? 'false' : 'true';
+      el.style.zIndex = isFocusedPin ? '26' : '';
       const pillEl = el.querySelector('.map3d-land-label-pill');
       if (pillEl) {
         pillEl.classList.toggle('is-focused', isFocusedPin);
+        pillEl.classList.toggle('is-compact-name-only', !isFocusedPin);
         pillEl.dataset.focused = isFocusedPin ? 'true' : 'false';
       }
       const badgeEl = el.querySelector('[data-testid="map3d-land-label"]');
@@ -2883,10 +2949,13 @@ export default function MapView3D({
         selectedParcelIdRef.current && String(selectedParcelIdRef.current).toUpperCase() === pid
       );
       const wrap = document.createElement('div');
-      wrap.className = `map3d-owned-action-pin map3d-ui-stop ${isFocusedLand ? 'is-focused' : ''}`.trim();
+      wrap.className = `map3d-owned-action-pin map3d-ui-stop ${
+        isFocusedLand ? 'is-focused' : 'is-compact-name-only'
+      }`.trim();
       wrap.dataset.focused = isFocusedLand ? 'true' : 'false';
+      wrap.dataset.compactNameOnly = isFocusedLand ? 'false' : 'true';
       if (isFocusedLand) {
-        wrap.style.zIndex = '24';
+        wrap.style.zIndex = '26';
       }
 
       if (isOwned) {
@@ -2931,7 +3000,9 @@ export default function MapView3D({
       const labelPill = document.createElement('div');
       labelPill.className = `map3d-land-label-pill map3d-ui-stop ${
         landTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
-      } ${isEmptyLand ? 'is-empty-land' : ''} ${isFocusedLand ? 'is-focused' : ''}`.trim();
+      } ${isEmptyLand ? 'is-empty-land' : ''} ${
+        isFocusedLand ? 'is-focused' : 'is-compact-name-only'
+      }`.trim();
       labelPill.dataset.focused = isFocusedLand ? 'true' : 'false';
       labelPill.dataset.emptyLand = isEmptyLand ? 'true' : 'false';
       labelPill.dataset.landLifecycle = landTheme.status;
@@ -4656,9 +4727,9 @@ export default function MapView3D({
           </div>
         )}
 
-        {/* Bottom-Left Stack: Eligibility-gated Camera Snapshot Shortcut + Wireframe Legend */}
+        {/* Bottom-Left Stack: Camera Snapshot Shortcut (shown only when > 1 snapshot exists) + Wireframe Legend */}
         <div className="map3d-bottom-left-dock">
-          {showCameraSnapshotBtn && typeof onOpenCameraSnapshots === 'function' && (
+          {showCameraSnapshotBtn && cameraSnapshotCount > 1 && typeof onOpenCameraSnapshots === 'function' && (
             <button
               type="button"
               className="desktop-camera-snapshot-fab map3d-ui-stop"

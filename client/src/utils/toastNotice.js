@@ -30,6 +30,17 @@ function nextToastId() {
  *   actionHref?: string,
  *   actionType?: string,
  *   onAction?: (() => void) | null,
+ *   extraActions?: Array<{
+ *     label: string,
+ *     copiedLabel?: string,
+ *     emoji?: string,
+ *     actionType?: string,
+ *     testId?: string,
+ *     variant?: 'primary' | 'secondary',
+ *     keepOpen?: boolean,
+ *     href?: string,
+ *     onAction?: (() => void | Promise<void>) | null
+ *   }>,
  *   directionsUrl?: string,
  *   parcelId?: string,
  *   land?: any
@@ -46,6 +57,7 @@ export function notifySettingsSaved(
     actionHref = '',
     actionType = '',
     onAction = null,
+    extraActions = [],
     directionsUrl = '',
     parcelId = '',
     land = null
@@ -112,7 +124,15 @@ export function notifySettingsSaved(
     }
   }
 
-  const hasAction = Boolean(resolvedActionLabel && (resolvedOnAction || resolvedActionHref));
+  const cleanExtraActions = Array.isArray(extraActions)
+    ? extraActions.filter(
+        (act) => act && act.label && (typeof act.onAction === 'function' || act.href)
+      )
+    : [];
+  const hasAction = Boolean(
+    (resolvedActionLabel && (resolvedOnAction || resolvedActionHref)) ||
+      cleanExtraActions.length > 0
+  );
   const defaultDuration = hasAction ? 6800 : isErrorOrWarning ? 5600 : 3400;
   const detail = {
     id: nextToastId(),
@@ -120,15 +140,16 @@ export function notifySettingsSaved(
     tone,
     ...(resolvedTitle ? { title: resolvedTitle } : {}),
     ...(code ? { code: String(code) } : {}),
-    durationMs: Math.max(1200, Math.min(14000, Number(durationMs) || defaultDuration)),
-    ...(hasAction
+    durationMs: Math.max(1200, Math.min(18000, Number(durationMs) || defaultDuration)),
+    ...(resolvedActionLabel && (resolvedOnAction || resolvedActionHref)
       ? {
           actionLabel: resolvedActionLabel,
           actionType: resolvedActionType || 'custom',
           ...(resolvedActionHref ? { actionHref: resolvedActionHref } : {}),
           ...(resolvedOnAction ? { onAction: resolvedOnAction } : {})
         }
-      : {})
+      : {}),
+    ...(cleanExtraActions.length > 0 ? { extraActions: cleanExtraActions } : {})
   };
 
   if (

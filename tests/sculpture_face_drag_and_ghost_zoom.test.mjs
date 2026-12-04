@@ -485,10 +485,16 @@ describe('SculptureModal Ghost Click -> 25% Viewport Zoom Integration (React + j
       assert.equal(view.queryByTestId('sculpture-move-dx-input'), null);
       RTL.fireEvent.click(view.getByTestId('sculpture-studio-toggle'));
 
-      // All Modify readouts + corner pills show feet (ft), NOT meters
+      // All Modify readouts + corner pills show feet (ft), NOT meters (top-right stats folded inside "i")
       assert.ok(view.getByTestId('sculpture-corner-transform-pill').textContent.includes('ft'));
       assert.ok(!view.getByTestId('sculpture-corner-transform-pill').textContent.includes('m ·'));
+      const statsInfoBtn = view
+        .getByTestId('sculpture-corner-stats')
+        .querySelector('.info-tip-btn');
+      assert.ok(statsInfoBtn, 'Top-right stats must be folded inside an "i" button');
+      RTL.fireEvent.click(statsInfoBtn);
       assert.ok(view.getByTestId('sculpture-corner-offset-pill').textContent.includes('ft'));
+      assert.ok(view.getByTestId('sculpture-stats-explanations'));
       assert.ok(view.getByTestId('sculpture-scale-dims-summary').textContent.includes('ft inside'));
       assert.ok(view.getByTestId('sculpture-scale-dims-summary').textContent.includes('ft land'));
       assert.equal(view.getByTestId('sculpture-move-dx-readout').textContent.trim(), '11.43 ft');

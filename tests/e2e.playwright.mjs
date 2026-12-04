@@ -349,7 +349,7 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     });
 
     const bodyText = await page.textContent('body');
-    assert.ok(bodyText.includes('Desktop Map Explorer'));
+    assert.equal(bodyText.includes('Desktop Map Explorer'), false);
     assert.ok(bodyText.includes('Make art in 3D in the real world — make your own land and help develop others.'));
     // Desktop defaults to Land folder tab (larger, emoji icons, no "Around You")
     assert.equal(await page.getByTestId('desktop-nearby-tab-land').getAttribute('aria-selected'), 'true');
@@ -2284,6 +2284,7 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
 
     // Save transform and verify persistence + pushed sibling strictly inside bounds
     await page.locator('[data-testid="sculpture-save-transform-btn"]').click();
+    await page.locator('[data-testid="sculpture-corner-stats"] .info-tip-btn').click();
     await page.waitForFunction(
       () =>
         globalThis.document

@@ -307,9 +307,35 @@ describe(
       } finally {
         await ineligible.context.close();
       }
+      // Signed in, eligible, but only 1 snapshot saved -> STILL hidden (requires > 1 snapshot)
+      const singleSnap = await openDesktopPage({ width: 1280, height: 800 }, eligibleToken);
+      try {
+        assert.equal(
+          await singleSnap.page.locator('[data-testid="desktop-camera-snapshot-btn"]').count(),
+          0,
+          'Main screen camera icon must remain hidden when only 1 snapshot exists'
+        );
+      } finally {
+        await singleSnap.context.close();
+      }
     });
 
-    test('2. Eligible user sees bottom-left camera icon clear of legend on 1280x800 & 640x820 and can open Snapshot Hub -> Lightbox', async () => {
+    test('2. Eligible user with > 1 snapshot sees bottom-left camera icon clear of legend on 1280x800 & 640x820 and can open Snapshot Hub -> Lightbox', async () => {
+      // Seed a 2nd snapshot so user has > 1 snapshot on file
+      const secondSnapRes = await fetch(`${baseUrl}/api/snapshots`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${eligibleToken}` },
+        body: JSON.stringify({
+          imageDataUrl: samplePng,
+          thumbDataUrl: samplePng,
+          parcelId: seededParcelId,
+          landName: 'Neon Spire Land',
+          modelName: 'Neon Spire Angle 2',
+          targetType: 'model'
+        })
+      }).then((r) => r.json());
+      assert.equal(secondSnapRes.status, 'ready');
+
       for (const vp of [
         { name: 'Desktop-1280', width: 1280, height: 800 },
         { name: 'Compact-640', width: 640, height: 820 }
@@ -347,7 +373,7 @@ describe(
           );
           assert.equal(
             (await page.locator('[data-testid="desktop-camera-snapshot-badge"]').textContent()).trim(),
-            '1'
+            '2'
           );
 
           if (vp.width === 1280) {

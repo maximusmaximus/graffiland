@@ -2441,7 +2441,7 @@ export default function MobileStudio({
           {
             tone: 'success',
             title: 'New Land Minted',
-            durationMs: 7500,
+            durationMs: 11000,
             parcelId: mintedParcelId,
             ...(mintedParcelId
               ? {
@@ -2454,7 +2454,44 @@ export default function MobileStudio({
                     setLandManageSingleOnly(Boolean(mintedParcelId));
                     setLandManageHideWallet(true);
                     lands.setLandManageOpen(true);
-                  }
+                  },
+                  extraActions: [
+                    {
+                      label: 'Add 3D Item',
+                      emoji: '🧊',
+                      actionType: 'add_3d_item',
+                      testId: 'settings-toast-add-3d-item-btn',
+                      onAction: () => {
+                        setMintReceipt(null);
+                        brush.setMode('draw');
+                        setCatalogSearchOpen(true);
+                      }
+                    },
+                    {
+                      label: 'Copy Agent Prompt',
+                      copiedLabel: 'Copied Prompt!',
+                      emoji: '📋',
+                      actionType: 'copy_agent_prompt',
+                      testId: 'settings-toast-copy-agent-prompt-btn',
+                      keepOpen: true,
+                      onAction: async () => {
+                        const [{ buildPropertyOwnerPrompt }, { copyToClipboard }] = await Promise.all([
+                          import('../../../shared/landSignatureMessage.mjs'),
+                          import('../utils/clipboard.js')
+                        ]);
+                        const origin =
+                          typeof window !== 'undefined' ? window.location.origin : 'https://spray.land';
+                        const prompt = buildPropertyOwnerPrompt({
+                          apiOrigin: origin,
+                          ownerAddress: user?.activeMintRecipient || user?.walletAddress || '',
+                          parcelId: mintedParcelId
+                        });
+                        await copyToClipboard(
+                          `Newly Minted SPRAY.LAND Parcel: "${mintedLandLabel}" (${mintedParcelId})\n\n${prompt}`
+                        );
+                      }
+                    }
+                  ]
                 }
               : {})
           }
@@ -2468,7 +2505,17 @@ export default function MobileStudio({
           .catch(() => {});
       }
     },
-    [ar, brush, clearPlacedCatalogItem, drafts, lands, pol, refreshSnapshotStatus]
+    [
+      ar,
+      brush,
+      clearPlacedCatalogItem,
+      drafts,
+      lands,
+      pol,
+      refreshSnapshotStatus,
+      user?.activeMintRecipient,
+      user?.walletAddress
+    ]
   );
 
   const {

@@ -238,8 +238,11 @@ describe('SculptureModal Split Studio & Corner Stats UI (jsdom + Testing Library
       assert.equal(viewer.getAttribute('data-camera-mode'), 'model-in-land');
       assert.equal(viewer.getAttribute('data-land-bounds-preview'), 'on');
 
-      // Valuable model stats live inside the viewer corners (NOT cluttering the right tooling pane)
+      // Valuable model stats are folded neatly inside the top-right "i" info popover (NOT cluttering the right tooling pane)
       const topRight = view.getByTestId('sculpture-viewer-corner-tr');
+      const statsInfoBtn = topRight.querySelector('.info-tip-btn');
+      assert.ok(statsInfoBtn, 'Top-right corner stats must expose an "i" button');
+      RTL.fireEvent.click(statsInfoBtn);
       assert.match(topRight.textContent, /GLB/);
       assert.match(topRight.textContent, /37,342 tris/);
       assert.match(topRight.textContent, /PoL 95\/100/);
