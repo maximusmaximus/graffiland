@@ -24647,14 +24647,18 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   -webkit-overflow-scrolling: touch;
 }
 
+.gov-backdrop.is-expanded {
+  padding: 12px;
+}
+
 .gov-backdrop.is-mobile {
   padding: 0;
   align-items: flex-end;
 }
 
 .gov-sheet {
-  width: min(760px, 100%);
-  max-height: min(88dvh, 840px);
+  width: min(840px, 100%);
+  max-height: min(88dvh, 860px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -24663,6 +24667,15 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   background: linear-gradient(180deg, rgba(14, 21, 35, 0.98) 0%, rgba(9, 14, 24, 0.99) 100%);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
   color: var(--text, #f0f6fc);
+  transition: width 0.18s ease, height 0.18s ease, max-height 0.18s ease, border-radius 0.18s ease;
+}
+
+.gov-sheet.is-expanded {
+  width: calc(100vw - 24px);
+  max-width: none;
+  height: calc(100dvh - 24px);
+  max-height: calc(100dvh - 24px);
+  border-radius: 14px;
 }
 
 .gov-sheet.is-mobile {
@@ -24674,13 +24687,16 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 }
 
 .gov-header {
+  position: relative;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 14px 16px 10px;
+  padding: 14px 16px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   flex: 0 0 auto;
+  flex-wrap: wrap;
 }
 
 .gov-header-title {
@@ -24697,47 +24713,109 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   letter-spacing: -0.01em;
 }
 
+.gov-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gov-inline-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gov-header-pill-btn {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border-radius: 10px;
+}
+
+.gov-expand-btn {
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0 8px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(0, 245, 212, 0.34);
+  background: rgba(0, 245, 212, 0.08);
+}
+
+.gov-expand-btn:hover,
+.gov-expand-btn.is-active {
+  border-color: rgba(0, 245, 212, 0.75);
+  background: rgba(0, 245, 212, 0.18);
+}
+
 .gov-badge-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 22px;
   height: 22px;
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: 999px;
   background: rgba(255, 62, 127, 0.22);
   border: 1px solid rgba(255, 62, 127, 0.55);
   color: #ff8ab2;
   font-size: 11px;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .gov-close-btn {
-  min-width: 40px;
-  min-height: 40px;
+  min-width: 38px;
+  min-height: 38px;
   border-radius: 10px;
 }
 
 .gov-tabs {
+  position: relative;
+  z-index: 3;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 10px 16px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   flex: 0 0 auto;
 }
 
+.gov-tab-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 2px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  min-width: 0;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.gov-tab-item.is-active {
+  background: rgba(0, 245, 212, 0.12);
+  border-color: rgba(0, 245, 212, 0.65);
+}
+
 .gov-tab-btn {
-  min-height: 44px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 10px;
-  border-radius: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.03);
-  color: rgba(235, 245, 255, 0.78);
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  color: rgba(235, 245, 255, 0.8);
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
@@ -24747,26 +24825,26 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 }
 
 .gov-tab-btn.is-active {
-  background: rgba(0, 245, 212, 0.14);
-  border-color: rgba(0, 245, 212, 0.65);
   color: #00f5d4;
 }
 
 .gov-body {
+  position: relative;
+  z-index: 1;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 14px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  padding: 16px 18px calc(20px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .gov-empty-card {
-  padding: 20px 16px;
+  padding: 24px 18px;
   border-radius: 14px;
   border: 1px dashed rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.025);
@@ -24779,38 +24857,150 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   font-size: 13px;
 }
 
-.gov-land-grid {
+.gov-lands-section,
+.gov-manage-section,
+.gov-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gov-lands-toolbar {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.gov-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.gov-search-input {
+  width: 100%;
+  min-height: 40px;
+  padding-right: 34px;
+}
+
+.gov-search-clear {
+  position: absolute;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e9f4ff;
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gov-lands-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gov-lands-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gov-filter-chip {
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(235, 245, 255, 0.82);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.gov-filter-chip.has-alert:not(.is-active) {
+  border-color: rgba(255, 62, 127, 0.48);
+  color: #ff9ec0;
+}
+
+.gov-filter-chip.is-active {
+  background: rgba(0, 245, 212, 0.16);
+  border-color: rgba(0, 245, 212, 0.65);
+  color: #00f5d4;
+}
+
+.gov-land-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.gov-sheet.is-expanded .gov-land-grid {
+  grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+  gap: 12px;
 }
 
 .gov-land-card {
   display: flex;
-  align-items: stretch;
-  gap: 12px;
-  padding: 11px;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 14px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(255, 255, 255, 0.032);
   min-width: 0;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.gov-land-card:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.048);
+}
+
+.gov-land-card.has-pending-items {
+  border-color: rgba(255, 62, 127, 0.42);
 }
 
 .gov-land-card.is-selected {
-  border-color: rgba(0, 245, 212, 0.52);
+  border-color: rgba(0, 245, 212, 0.55);
   background: rgba(0, 245, 212, 0.06);
 }
 
-.gov-land-preview-wrap {
-  flex: 0 0 108px;
-  border-radius: 10px;
-  overflow: hidden;
-  background: rgba(5, 10, 18, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  display: flex;
+.gov-land-thumb-btn {
+  flex: 0 0 58px;
+  width: 58px;
+  height: 58px;
+  padding: 0;
+  border-radius: 12px;
+  background: rgba(7, 13, 24, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+
+.gov-land-thumb-btn:hover {
+  border-color: rgba(0, 245, 212, 0.65);
+  transform: translateY(-1px);
+}
+
+.gov-land-cube-svg {
+  display: block;
 }
 
 .gov-land-meta {
@@ -24825,22 +25015,30 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gov-land-badges {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
 
 .gov-land-name {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 800;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 100%;
 }
 
 .gov-mode-pill {
   font-size: 11px;
   font-weight: 700;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
   white-space: nowrap;
 }
@@ -24862,18 +25060,27 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted, #8ea4be);
 }
 
 .gov-pending-chip {
-  background: rgba(255, 62, 127, 0.18);
-  border: 1px solid rgba(255, 62, 127, 0.45);
-  color: #ff8ab2;
-  padding: 1px 7px;
+  background: rgba(255, 62, 127, 0.2);
+  border: 1px solid rgba(255, 62, 127, 0.55);
+  color: #ff9ec0;
+  padding: 2px 9px;
   border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.gov-pending-chip.is-clickable {
+  cursor: pointer;
+}
+
+.gov-pending-chip.is-clickable:hover {
+  background: rgba(255, 62, 127, 0.32);
+  color: #fff;
 }
 
 .gov-land-actions {
@@ -24885,37 +25092,111 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 }
 
 .gov-icon-action {
-  min-height: 36px;
+  min-height: 34px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
+  padding: 4px 10px;
   font-size: 12px;
   border-radius: 9px;
 }
 
-.gov-land-picker-row {
+.gov-load-more-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
+  justify-content: center;
+  padding: 6px 0;
 }
 
-.gov-land-picker-row label {
-  font-size: 12px;
+.gov-filter-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.gov-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gov-filter-group.is-grow {
+  flex: 1 1 240px;
+}
+
+.gov-filter-group.is-status {
+  flex: 0 0 148px;
+}
+
+.gov-filter-group label,
+.gov-section-label {
+  font-size: 11.5px;
   font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--muted, #8ea4be);
 }
 
+.gov-queue-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
 .gov-select {
-  flex: 1 1 180px;
+  width: 100%;
   min-height: 40px;
 }
 
 .gov-select-sm {
-  flex: 0 0 116px;
+  width: 100%;
   min-height: 40px;
+}
+
+.gov-sheet.is-expanded .gov-proposal-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.gov-prop-land-name {
+  font-weight: 700;
+  color: rgba(235, 245, 255, 0.92);
+}
+
+.gov-decision-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.gov-decision-head {
+  justify-content: flex-start;
+}
+
+.gov-submit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gov-submit-row .gov-submit-btn {
+  flex: 1 1 auto;
+}
+
+.gov-sheet.is-expanded .gov-create-form {
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
 }
 
 .gov-queue-pills {
@@ -25454,20 +25735,23 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
     gap: 6px;
   }
   .gov-tab-btn {
-    flex-direction: column;
-    gap: 3px;
-    font-size: 11px;
-    padding: 7px 6px;
-    min-height: 48px;
+    gap: 4px;
+    font-size: 11.5px;
+    padding: 6px 5px;
+    min-height: 38px;
   }
   .gov-land-card {
-    flex-direction: column;
+    align-items: flex-start;
+    padding: 11px 12px;
+    gap: 10px;
   }
-  .gov-land-preview-wrap {
-    flex: 0 0 auto;
-    height: auto;
-    min-height: 116px;
-    padding: 6px;
+  .gov-land-thumb-btn {
+    flex: 0 0 46px;
+    width: 46px;
+    height: 46px;
+  }
+  .gov-filter-group.is-status {
+    flex: 1 1 120px;
   }
   .prim-form-grid {
     grid-template-columns: 1fr;
