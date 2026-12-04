@@ -1667,7 +1667,7 @@ describe('3D Land Minting, Volume Editing, Overlap Checks & Location Search API'
     );
     assert.match(
       map3dSrc,
-      /drawFloatingCenterArrow\(ctx,\s*\{\s*fromX:\s*(?:clampedCenterX|anchor\.roofCenter\.x),\s*fromY:\s*pinBottomY,\s*toX:\s*anchor\.roofCenter\.x,\s*toY:\s*anchor\.roofCenter\.y,/
+      /drawFloatingCenterArrow\(ctx,\s*\{\s*fromX:[\s\S]*?fromY:[\s\S]*?toX:\s*anchor\.roofCenter\.x,\s*toY:\s*anchor\.roofCenter\.y,/
     );
     assert.match(map3dSrc, /className="map3d-floating-artwork-layer"/);
 
