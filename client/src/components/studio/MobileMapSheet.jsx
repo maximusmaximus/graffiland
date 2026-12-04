@@ -60,6 +60,7 @@ export default function MobileMapSheet({
   onRetryCalibration = null,
   onSelectParcel,
   onSelectSculpture,
+  onFocusedLandChange = null,
   onFindLandInAR = null,
   onMarkLandSeen = null,
   onOpenProfile = null,
@@ -245,6 +246,13 @@ export default function MobileMapSheet({
       null,
     [displayedLands, effectiveSelectedParcelId]
   );
+  const onFocusedLandChangeRef = useRef(onFocusedLandChange);
+  onFocusedLandChangeRef.current = onFocusedLandChange;
+  useEffect(() => {
+    if (typeof onFocusedLandChangeRef.current === 'function') {
+      onFocusedLandChangeRef.current(focusedLand || null);
+    }
+  }, [focusedLand]);
   const focusedLandChatAccess = useMemo(
     () =>
       focusedLand && typeof onOpenLandChat === 'function'

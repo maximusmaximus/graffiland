@@ -174,6 +174,7 @@ describe('Two-Click Land Name Activation (1st Click Zoom & Select -> 2nd Click L
 
   test('1. Desktop Land list & 3D map label: 1st click zooms & selects, 2nd click loads details, switching resets', async () => {
     const { default: DesktopHub } = await loadJsxModule('client/src/components/DesktopHub.jsx');
+    globalThis.window.history.replaceState({}, '', '/');
     localStorage.clear();
     localStorage.setItem('graffiland_first_visit_welcome_seen_v1', '1');
 
@@ -280,6 +281,7 @@ describe('Two-Click Land Name Activation (1st Click Zoom & Select -> 2nd Click L
 
   test('2. Explicit Inspect Land button still opens details on a single click even when unselected', async () => {
     const { default: DesktopHub } = await loadJsxModule('client/src/components/DesktopHub.jsx');
+    globalThis.window.history.replaceState({}, '', '/');
     localStorage.clear();
     localStorage.setItem('graffiland_first_visit_welcome_seen_v1', '1');
 

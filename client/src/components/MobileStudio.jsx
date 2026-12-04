@@ -13,6 +13,7 @@ import {
   resolveApiUrl,
   sanitizeApiErrorMessage
 } from '../utils/api.js';
+import { resolveMobileUrlState } from '../utils/appUrlSync.js';
 import {
   isInAppBrowser,
   parseDirectLinkTarget
@@ -265,6 +266,11 @@ export default function MobileStudio({
         }
       : null
   ); // { loading, parcel, sculptures, error, directionsMode? }
+  const [plotActiveTarget, setPlotActiveTarget] = useState(null);
+  const [activeMapLand, setActiveMapLand] = useState(null);
+  useEffect(() => {
+    setPlotActiveTarget(null);
+  }, [parcelVisit?.parcel?.parcelId]);
   const [addItemParcelId, setAddItemParcelId] = useState('');
   const [deepSculptureLoading, setDeepSculptureLoading] = useState(
     () => initialDirectLink.kind === 'sculpture'
@@ -1411,7 +1417,7 @@ export default function MobileStudio({
         });
     }
     const targetToken = direct.parcelId || direct.slug;
-    if (targetToken) {
+    if (targetToken && !deepId) {
       const wantDirections = Boolean(direct.directions);
       setParcelVisit(
         (prev) =>
@@ -2856,8 +2862,60 @@ export default function MobileStudio({
     ? 'map'
     : `camera:${brush.mode}`;
 
+  useEffect(() => {
+    if (!ar.mapOpen) {
+      setActiveMapLand(null);
+    }
+  }, [ar.mapOpen]);
+
+  const mobileUrlState = useMemo(
+    () =>
+      resolveMobileUrlState({
+        mapSelectedSculpture: ar.mapSelectedSculpture,
+        deepSculptureLoading,
+        parcelVisit,
+        plotActiveTarget,
+        mapOpen: ar.mapOpen,
+        activeMapLand,
+        mapSelectedParcelId: ar.mapSelectedParcelId,
+        arTargetedSculpture: ar.arTargetedSculpture,
+        isInteractingWithLand,
+        activeArLand: ar.activeArLand,
+        arSelectedLandId: ar.arSelectedLandId,
+        mapParcels: ar.mapParcels,
+        nearbyParcels: ar.nearbyParcels,
+        myLandsParcels: lands.myLands?.parcels,
+        profileHandle,
+        archiveOpen,
+        archiveInitialId,
+        currentSearch: typeof window !== 'undefined' ? window.location.search : '',
+        currentPathname: typeof window !== 'undefined' ? window.location.pathname : '/'
+      }),
+    [
+      ar.mapSelectedSculpture,
+      deepSculptureLoading,
+      parcelVisit,
+      plotActiveTarget,
+      ar.mapOpen,
+      activeMapLand,
+      ar.mapSelectedParcelId,
+      ar.arTargetedSculpture,
+      isInteractingWithLand,
+      ar.activeArLand,
+      ar.arSelectedLandId,
+      ar.mapParcels,
+      ar.nearbyParcels,
+      lands.myLands?.parcels,
+      profileHandle,
+      archiveOpen,
+      archiveInitialId
+    ]
+  );
+
   useInAppBackHistory({
     activeViewKey: mobileActiveViewKey,
+    activeUrl: mobileUrlState.url,
+    activeTitle: mobileUrlState.title,
     onBackStep: () => {
       if (calibrationLowLightNotice) {
         handleLowLightGoToNearbyLands();
@@ -5263,7 +5321,11 @@ export default function MobileStudio({
             ar.loadPublicMapData();
             lands.refreshMyLands();
           }}
-          onClose={() => setParcelVisit(null)}
+          onActiveTargetChange={setPlotActiveTarget}
+          onClose={() => {
+            setPlotActiveTarget(null);
+            setParcelVisit(null);
+          }}
         />
       )}
 
@@ -5363,6 +5425,7 @@ export default function MobileStudio({
           onRetryCalibration={handleRetryCalibrationFromFallback}
           onSelectParcel={ar.focusMapParcel}
           onSelectSculpture={ar.setMapSelectedSculpture}
+          onFocusedLandChange={setActiveMapLand}
           onMarkLandSeen={markSeenLand}
           onFindLandInAR={(land) => {
             if (!land?.parcelId) return;
