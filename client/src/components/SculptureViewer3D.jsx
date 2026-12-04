@@ -48,6 +48,7 @@ import {
   VOXEL_STEP
 } from './VoxelEngine3D.js';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
+import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import InfoTip from './InfoTip.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -2545,7 +2546,10 @@ export default function SculptureViewer3D({
                   title={c.title}
                 >
                   <span className="viewer-art-callout-icon" aria-hidden="true">🧊</span>
-                  <span className="viewer-art-callout-text">{c.displayTitle}</span>
+                  <ScrollingCalloutTitle
+                    text={c.title || c.displayTitle}
+                    className="viewer-art-callout-text"
+                  />
                   {showOwnerCalloutActions && (
                     <span
                       className="viewer-art-callout-actions"
@@ -2633,7 +2637,10 @@ export default function SculptureViewer3D({
                   <span className="viewer-art-callout-icon" aria-hidden="true">
                     {c.canEdit ? '👻' : '🔒'}
                   </span>
-                  <span className="viewer-art-callout-text">{c.displayTitle}</span>
+                  <ScrollingCalloutTitle
+                    text={c.title || c.displayTitle}
+                    className="viewer-art-callout-text"
+                  />
                 </button>
               )
             )}

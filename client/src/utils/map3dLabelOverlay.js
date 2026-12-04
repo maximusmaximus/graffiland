@@ -1060,6 +1060,7 @@ export function computeSideArtworkCallouts({
   projectScreenPt = null,
   projectObjectBounds = null,
   getSculptureTransform = null,
+  getExtraChromePx = null,
   selectedSculptureId = '',
   topInsetPx = 62,
   bottomInsetPx = 46,
@@ -1076,16 +1077,41 @@ export function computeSideArtworkCallouts({
   if (visible.length === 0 || viewportWidth <= 0 || viewportHeight <= 0) return [];
 
   const isNarrow = viewportWidth < 520;
-  const minLabelWidth = isNarrow ? 72 : 104;
+  const charPx = isNarrow ? 6.2 : 7.4;
+  const minTextFloorPx = isNarrow ? 54 : 74;
+  const minLabelWidth = isNarrow ? 78 : 112;
   const elbowStub = isNarrow ? 8 : dockOutsideBox && landBox ? Math.max(8, Math.round(boxGapPx * 0.45)) : 16;
-  const estimateCalloutWidth = (item, maxAllowed) => {
+  const getItemChromePx = (item) => {
+    const previewPad = item?.isPendingPreview ? 48 : 0;
+    // Base padding + borders + 24px ↗ open button
+    const baseChromePx = isNarrow ? 38 : 48;
+    const extraChrome =
+      !item?.isPendingPreview && typeof getExtraChromePx === 'function'
+        ? Math.max(0, Number(getExtraChromePx(item?.sculpture, item)) || 0)
+        : 0;
+    return baseChromePx + previewPad + extraChrome;
+  };
+  const computeCalloutMetrics = (item, maxAllowed, hardCap) => {
     const titleStr = String(item?.title || '');
-    const previewPad = item?.isPendingPreview ? 46 : 0;
-    // Compact single-line sculpture title (9.5px narrow / 10.5px desktop) + padding & 24px ↗ button
-    const chromePx = isNarrow ? 34 : 44;
-    const neededTitle = Math.ceil(titleStr.length * (isNarrow ? 5.8 : 7.0)) + previewPad;
-    const desired = neededTitle + chromePx;
-    return Math.max(Math.min(minLabelWidth, maxAllowed), Math.min(maxAllowed, desired));
+    const chromePx = getItemChromePx(item);
+    const fullTitlePx = Math.max(24, Math.ceil(titleStr.length * charPx));
+    // Guarantee at least 1/2 of the title text is visible (and never squished to 1-2 letters)
+    const minVisibleTitlePx = Math.min(
+      fullTitlePx,
+      Math.max(Math.ceil(fullTitlePx * 0.5), Math.min(fullTitlePx, minTextFloorPx))
+    );
+    const minNeededWidth = Math.max(minLabelWidth, minVisibleTitlePx + chromePx);
+    const desiredWidth = fullTitlePx + chromePx;
+    const effectiveMax = Math.min(hardCap, Math.max(maxAllowed, minNeededWidth));
+    const width = Math.max(
+      Math.min(minNeededWidth, effectiveMax),
+      Math.min(effectiveMax, desiredWidth)
+    );
+    const availTitlePx = Math.max(0, width - chromePx);
+    const titleOverflowPx = Math.max(0, fullTitlePx - availTitlePx);
+    const visibleTitleRatio =
+      fullTitlePx > 0 ? Math.min(1, Math.round((availTitlePx / fullTitlePx) * 1000) / 1000) : 1;
+    return { width, chromePx, fullTitlePx, availTitlePx, titleOverflowPx, visibleTitleRatio };
   };
 
   const baseAlt = Number(volume?.baseAltitudeM || 0);
@@ -1310,8 +1336,8 @@ export function computeSideArtworkCallouts({
     ? Math.max(64, Math.floor((viewportWidth - marginPx * 2 - 12) / 2))
     : Math.max(88, viewportWidth - marginPx * 2);
   const maxLabelWidth = isNarrow
-    ? Math.min(hardHalfCap, hasBothSides ? 142 : 186)
-    : Math.min(hardHalfCap, hasBothSides ? 256 : 292);
+    ? Math.min(hardHalfCap, hasBothSides ? 168 : 230)
+    : Math.min(hardHalfCap, hasBothSides ? 340 : 390);
 
   const normalizedAvoidRects = Array.isArray(avoidRects)
     ? avoidRects.filter(
@@ -1380,7 +1406,10 @@ export function computeSideArtworkCallouts({
     const maxTop = Math.max(minTop, maxBottom - labelHeight);
     const step = labelHeight + gapPx;
 
-    const itemWidths = sorted.map((item) => estimateCalloutWidth(item, maxLabelWidth));
+    const itemMetrics = sorted.map((item) =>
+      computeCalloutMetrics(item, maxLabelWidth, hardHalfCap)
+    );
+    const itemWidths = itemMetrics.map((m) => m.width);
     const colMaxWidth = itemWidths.length > 0 ? Math.max(...itemWidths) : minLabelWidth;
     const probeY =
       sorted.length > 0
@@ -1459,7 +1488,9 @@ export function computeSideArtworkCallouts({
               side,
               x,
               y,
-              width: itemWidth
+              width: itemWidth,
+              titleOverflowPx: itemMetrics[i].titleOverflowPx,
+              visibleTitleRatio: itemMetrics[i].visibleTitleRatio
             });
           }
           if (allValid) {
@@ -1556,7 +1587,9 @@ export function computeSideArtworkCallouts({
           side,
           x,
           y,
-          width: itemWidth
+          width: itemWidth,
+          titleOverflowPx: itemMetrics[i].titleOverflowPx,
+          visibleTitleRatio: itemMetrics[i].visibleTitleRatio
         });
       }
 
