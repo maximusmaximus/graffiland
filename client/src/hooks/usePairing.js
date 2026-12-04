@@ -665,6 +665,7 @@ export function usePairing({
           ...(overrideScale ? { overrideScale } : {})
         };
         const res = await api.mobileSignRequest(reqItem.id, payload);
+        setPendingSignatures((prev) => prev.filter((r) => r.id !== reqItem.id));
         await refreshPendingSignatures({ includeHistory: true });
         onSignatureExecutedRef.current?.(res, reqItem);
         const label =
@@ -735,9 +736,11 @@ export function usePairing({
       });
       try {
         await api.rejectSignatureRequest(reqId);
+        setPendingSignatures((prev) => prev.filter((r) => r.id !== reqId));
         await refreshPendingSignatures({ includeHistory: true });
         notifySettingsSaved('Signature request rejected.');
         showHintRef.current?.('Signature request rejected.');
+        return true;
       } catch (err) {
         const errMsg = err?.message || 'Could not reject request';
         setPendingSigErrors((prev) => ({
@@ -746,6 +749,7 @@ export function usePairing({
         }));
         notifySettingsSaved(`⚠️ ${errMsg}`, { tone: 'error', durationMs: 5500 });
         showHintRef.current?.(errMsg);
+        return false;
       } finally {
         setPendingSigBusyId('');
       }

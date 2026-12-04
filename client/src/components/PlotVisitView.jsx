@@ -47,7 +47,10 @@ import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
 import { computeNeighborEdgeArrows } from '../utils/neighborEdgeArrows.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
-import { buildPendingPreviewSculptures } from '../utils/pendingApprovalPreview.js';
+import {
+  buildPendingPreviewSculptures,
+  resolvePendingApprovalAdvance
+} from '../utils/pendingApprovalPreview.js';
 import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { recordUserAction } from '../utils/userHistory.js';
@@ -482,7 +485,19 @@ export default function PlotVisitView({
         ...(autoFitScale ? { autoFitScale: true } : {})
       };
       const signRes = await api.mobileSignRequest(item.id, signPayload);
+      const nextAdvance =
+        selectedTarget === 'artwork' && selectedArtwork?.isPendingPreview && selectedArtwork.pendingRequestId === item.id
+          ? resolvePendingApprovalAdvance({
+              pendingRequests: pendingApprovals,
+              currentRequestId: item.id,
+              parcels: activeParcel ? [activeParcel] : [],
+              existingSculptures: activeSculptures
+            })
+          : null;
       setPendingApprovals((prev) => prev.filter((r) => r.id !== item.id));
+      if (nextAdvance?.nextPreview) {
+        setSelectedSculptureId(nextAdvance.nextPreview.id);
+      }
       const title =
         item.summaryTitle ||
         String(item.action || 'Land Transaction')
@@ -543,7 +558,19 @@ export default function PlotVisitView({
     });
     try {
       await api.rejectSignatureRequest(item.id);
+      const nextAdvance =
+        selectedTarget === 'artwork' && selectedArtwork?.isPendingPreview && selectedArtwork.pendingRequestId === item.id
+          ? resolvePendingApprovalAdvance({
+              pendingRequests: pendingApprovals,
+              currentRequestId: item.id,
+              parcels: activeParcel ? [activeParcel] : [],
+              existingSculptures: activeSculptures
+            })
+          : null;
       setPendingApprovals((prev) => prev.filter((r) => r.id !== item.id));
+      if (nextAdvance?.nextPreview) {
+        setSelectedSculptureId(nextAdvance.nextPreview.id);
+      }
       const title = item.summaryTitle || String(item.action || 'Land Transaction').replace(/_/g, ' ');
       recordUserAction(user?.id, {
         type: 'reject_land_tx',

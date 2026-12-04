@@ -49,7 +49,12 @@ import {
   evaluateMobileModelPlacementGate,
   formatModelPlacementError
 } from '../utils/modelPlacementGate.js';
-import { buildPendingPreviewSculpture } from '../utils/pendingApprovalPreview.js';
+import {
+  buildPendingPreviewSculpture,
+  getPendingPreviewQueuePosition,
+  resolvePendingApprovalAdvance,
+  stepPendingPreviewQueue
+} from '../utils/pendingApprovalPreview.js';
 import {
   countUnseenMapItems,
   loadSeenLands,
@@ -3404,13 +3409,129 @@ export default function MobileStudio({
     setArNearbyParcelsForViews
   ]);
 
-  const handleMobileApprovalResolved = ({ requestId = '' } = {}) => {
+  const mobileKnownParcels = useMemo(
+    () => [
+      ...(ar.mapParcels || []),
+      ...(ar.nearbyParcels || []),
+      ...(lands.myLands?.parcels || [])
+    ],
+    [ar.mapParcels, ar.nearbyParcels, lands.myLands?.parcels]
+  );
+
+  const mobileKnownSculptures = useMemo(
+    () => [...(ar.mapSculptures || []), ...(ar.nearbySculptures || [])],
+    [ar.mapSculptures, ar.nearbySculptures]
+  );
+
+  const mobilePendingSignaturesRef = useRef(pairing.pendingSignatures);
+  mobilePendingSignaturesRef.current = pairing.pendingSignatures;
+  const mobileSelectedSculptureRef = useRef(ar.mapSelectedSculpture);
+  mobileSelectedSculptureRef.current = ar.mapSelectedSculpture;
+
+  const mobilePendingQueueInfo = useMemo(() => {
+    const active = ar.mapSelectedSculpture;
+    if (!active?.isPendingPreview || !active.pendingRequestId) return null;
+    const info = getPendingPreviewQueuePosition(
+      pairing.pendingSignatures || [],
+      active.pendingRequestId,
+      {
+        parcels: mobileKnownParcels,
+        existingSculptures: mobileKnownSculptures
+      }
+    );
+    return info.total > 0 ? info : null;
+  }, [
+    ar.mapSelectedSculpture,
+    pairing.pendingSignatures,
+    mobileKnownParcels,
+    mobileKnownSculptures
+  ]);
+
+  const handleStepMobilePendingPreview = (direction = 1) => {
+    const active = mobileSelectedSculptureRef.current;
+    if (!active?.isPendingPreview || !active.pendingRequestId || pairing.pendingSigBusyId) return;
+    const target = stepPendingPreviewQueue({
+      pendingRequests: mobilePendingSignaturesRef.current || [],
+      currentRequestId: active.pendingRequestId,
+      direction,
+      parcels: mobileKnownParcels,
+      existingSculptures: mobileKnownSculptures,
+      returnToNotificationsOnClose: Boolean(active.returnToNotificationsOnClose)
+    });
+    if (target) {
+      ar.setMapSelectedSculpture(target);
+    }
+  };
+
+  const advanceMobilePendingPreview = (resolvedRequestId, snapshotRequests = null) => {
+    const active = mobileSelectedSculptureRef.current;
     if (
-      requestId &&
-      ar.mapSelectedSculpture?.isPendingPreview &&
-      ar.mapSelectedSculpture.pendingRequestId === requestId
+      !resolvedRequestId ||
+      !active?.isPendingPreview ||
+      active.pendingRequestId !== resolvedRequestId
     ) {
-      ar.setMapSelectedSculpture(null);
+      return;
+    }
+    const baseList = Array.isArray(snapshotRequests)
+      ? snapshotRequests
+      : mobilePendingSignaturesRef.current || [];
+    const mergedRequests = [...baseList, ...(mobilePendingSignaturesRef.current || [])];
+    const returnToNotifs = Boolean(active.returnToNotificationsOnClose);
+    const advance = resolvePendingApprovalAdvance({
+      pendingRequests: mergedRequests,
+      currentRequestId: resolvedRequestId,
+      parcels: mobileKnownParcels,
+      existingSculptures: mobileKnownSculptures,
+      returnToNotificationsOnClose: returnToNotifs
+    });
+    if (advance.nextPreview) {
+      ar.setMapSelectedSculpture(advance.nextPreview);
+      return;
+    }
+    if (advance.nextHydrateRequest && typeof api.getSignatureRequest === 'function') {
+      api
+        .getSignatureRequest(advance.nextHydrateRequest.id)
+        .then((sigRes) => {
+          const fullReq = sigRes?.request || sigRes;
+          const hydrated = fullReq?.id
+            ? buildPendingPreviewSculpture(fullReq, {
+                parcels: mobileKnownParcels,
+                existingSculptures: mobileKnownSculptures,
+                allowFallbackCoords: true
+              })
+            : null;
+          if (hydrated) {
+            ar.setMapSelectedSculpture(
+              returnToNotifs ? { ...hydrated, returnToNotificationsOnClose: true } : hydrated
+            );
+          } else {
+            ar.setMapSelectedSculpture(null);
+          }
+        })
+        .catch(() => {
+          ar.setMapSelectedSculpture(null);
+        });
+      return;
+    }
+    ar.setMapSelectedSculpture(null);
+    if (advance.nextNonPreviewRequest) {
+      if (returnToNotifs && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+        );
+      } else if (advance.nextNonPreviewRequest.parcelId) {
+        navigateToLandById(advance.nextNonPreviewRequest.parcelId);
+      } else if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+        );
+      }
+    }
+  };
+
+  const handleMobileApprovalResolved = ({ requestId = '' } = {}) => {
+    if (requestId) {
+      advanceMobilePendingPreview(requestId);
     }
     pairing.refreshPendingSignatures?.();
     ar.loadPublicMapData();
@@ -5402,18 +5523,24 @@ export default function MobileStudio({
           }}
           onApprovePending={async (reqItem, options = {}) => {
             if (!reqItem?.id) return;
+            const beforePending = mobilePendingSignaturesRef.current || [];
             const res = await pairing.handleMobileSignPending(reqItem, options);
             if (res) {
-              ar.setMapSelectedSculpture(null);
+              advanceMobilePendingPreview(reqItem.id, beforePending);
               setNotifRefreshBump((n) => n + 1);
             }
           }}
           onRejectPending={async (reqItem) => {
             if (!reqItem?.id) return;
-            await pairing.handleMobileRejectPending(reqItem.id);
-            ar.setMapSelectedSculpture(null);
-            setNotifRefreshBump((n) => n + 1);
+            const beforePending = mobilePendingSignaturesRef.current || [];
+            const rejectedOk = await pairing.handleMobileRejectPending(reqItem.id);
+            if (rejectedOk) {
+              advanceMobilePendingPreview(reqItem.id, beforePending);
+              setNotifRefreshBump((n) => n + 1);
+            }
           }}
+          pendingQueueInfo={mobilePendingQueueInfo}
+          onStepPendingPreview={handleStepMobilePendingPreview}
           pendingApprovalBusy={Boolean(
             ar.mapSelectedSculpture?.pendingRequestId &&
               pairing.pendingSigBusyId === ar.mapSelectedSculpture.pendingRequestId

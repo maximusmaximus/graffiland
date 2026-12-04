@@ -17964,6 +17964,52 @@ button.user-handle-badge:hover .user-handle-text {
   border-color: rgba(255, 209, 102, 0.42);
 }
 
+.preview-queue-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.12);
+  border: 1px solid rgba(0, 245, 212, 0.36);
+  color: #9bf7ea;
+}
+
+.preview-queue-count {
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #d8fff9;
+  white-space: nowrap;
+}
+
+.preview-queue-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e8fffb;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.preview-queue-step-btn:hover:not(:disabled) {
+  background: rgba(0, 245, 212, 0.28);
+  color: #ffffff;
+}
+
+.preview-queue-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .preview-meta-hint {
   margin-left: auto;
   font-size: 10.5px;
