@@ -47,6 +47,7 @@ import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
 import { GlobalNotificationBell, useNotificationCenter } from './NotificationCenter.jsx';
+import PairWorkbench3D from './PairWorkbench3D.jsx';
 import ProfileObjectAngleEditor from './ProfileObjectAngleEditor.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
@@ -70,6 +71,7 @@ export default function ProfileModal({
   onSelectSculpture = null,
   onOpenLand = null,
   onOpenMintGuide = null,
+  onOpenPairing = null,
   onOpenWalletSettings = null,
   onLogout = null,
   onShowHint = null,
@@ -2624,6 +2626,45 @@ export default function ProfileModal({
                   })
                 )}
               </div>
+            )}
+
+            {/* Secret Tools (Experimental Features) at the bottom of your profile */}
+            {isOwner && (
+              <section
+                className="profile-secret-tools-section"
+                data-testid="profile-secret-tools"
+                aria-label="Secret Tools"
+              >
+                <div className="profile-secret-tools-head">
+                  <div className="profile-secret-tools-title-row">
+                    <XeroIcon emoji="🧪" size={16} />
+                    <strong>Secret Tools</strong>
+                    <span
+                      className="badge gold"
+                      data-testid="secret-tools-experimental-badge"
+                      style={{ fontSize: 10 }}
+                    >
+                      Experimental Feature
+                    </span>
+                  </div>
+                  <p className="profile-secret-tools-intro">
+                    Experimental tools you can try out on your account.
+                  </p>
+                </div>
+
+                <PairWorkbench3D
+                  mode="live-view"
+                  inModal
+                  onOpenPairing={
+                    onOpenPairing
+                      ? () => {
+                          onClose?.();
+                          onOpenPairing();
+                        }
+                      : null
+                  }
+                />
+              </section>
             )}
           </div>
         )}
