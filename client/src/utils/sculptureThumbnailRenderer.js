@@ -10,8 +10,8 @@ import {
   attachUnifiedStudioLighting
 } from './modelRenderContinuity.js';
 
-const THUMB_WIDTH = 240;
-const THUMB_HEIGHT = 180;
+const THUMB_WIDTH = 256;
+const THUMB_HEIGHT = 256;
 const MAX_CACHE_ENTRIES = 120;
 export const OFFSCREEN_THUMB_IDLE_DISPOSE_MS = 15000;
 
@@ -62,16 +62,37 @@ function scheduleIdleDispose(delayMs = OFFSCREEN_THUMB_IDLE_DISPOSE_MS) {
   }
 }
 
+export function hasLive3dThumbnailGeometry(sc) {
+  if (!sc) return false;
+  const isCustom3d = Boolean(
+    (sc.modelType === 'custom-3d' || sc.customModel?.format) && sc.customModel?.format
+  );
+  const hasVoxels = Array.isArray(sc.voxels) && sc.voxels.length > 0;
+  return isCustom3d || hasVoxels;
+}
+
+const PNG_IEND_BASE64_RE = /(?:AAAAAElFTkSuQmCC|AAAABJRU5ErkJggg={0,2}|AAAASUVORK5CYII=?)$/;
+const MIN_TRUNCATED_PNG_CHECK_CHARS = 65536;
+
+export function isTruncatedPngDataUrl(raw) {
+  const str = String(raw || '').trim();
+  if (!str.startsWith('data:image/png;base64,')) return false;
+  if (str.length < MIN_TRUNCATED_PNG_CHECK_CHARS) return false;
+  return !PNG_IEND_BASE64_RE.test(str);
+}
+
 export function resolveDirectPreviewUrl(sc) {
   const raw = String(sc?.previewDataUrl || '').trim();
   if (!raw) return '';
-  if (
-    raw.startsWith('data:image/') ||
-    raw.startsWith('https://') ||
-    raw.startsWith('http://') ||
-    raw.startsWith('/')
-  ) {
+  if (raw.startsWith('data:image/')) {
+    if (isTruncatedPngDataUrl(raw)) return '';
     return raw;
+  }
+  if (raw.startsWith('https://') || raw.startsWith('http://')) {
+    return raw;
+  }
+  if (raw.startsWith('/')) {
+    return resolveApiUrl(raw) || raw;
   }
   return '';
 }
@@ -97,11 +118,13 @@ export function getSculptureThumbnailSignature(sc) {
   ].join('|');
 }
 
-export function getCachedSculptureThumbnail(sc) {
+export function getCachedSculptureThumbnail(sc, { preferLive3d = false } = {}) {
+  const sig = getSculptureThumbnailSignature(sc);
+  const rendered = sig ? thumbCache.get(sig) || '' : '';
+  if (preferLive3d && rendered) return rendered;
   const direct = resolveDirectPreviewUrl(sc);
   if (direct) return direct;
-  const sig = getSculptureThumbnailSignature(sc);
-  return sig ? thumbCache.get(sig) || '' : '';
+  return rendered;
 }
 
 function setCachedThumbnail(sig, dataUrl) {
@@ -181,7 +204,8 @@ export function projectVoxelsToIsoCubes(
   const cy = (minY + maxY) / 2;
   const cz = (minZ + maxZ) / 2;
 
-  // Estimate block spacing from smallest non-zero coordinate difference
+  // Estimate block spacing from smallest non-zero coordinate difference, clamped safely for dense freeform art
+  const maxSpan = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
   let gridStep = Infinity;
   for (let i = 0; i < Math.min(sampled.length, 48); i++) {
     for (let j = i + 1; j < Math.min(sampled.length, 48); j++) {
@@ -193,8 +217,11 @@ export function projectVoxelsToIsoCubes(
       }
     }
   }
+  const minSaneStep = maxSpan > 0 ? Math.max(0.03, maxSpan / 42) : 0.05;
   if (!Number.isFinite(gridStep) || gridStep <= 0) {
-    gridStep = Math.max(0.1, Math.max(maxX - minX, maxY - minY, maxZ - minZ) / 3 || 0.2);
+    gridStep = Math.max(0.1, maxSpan / 3 || 0.2);
+  } else if (gridStep < minSaneStep) {
+    gridStep = minSaneStep;
   }
 
   const yawRad = ((Number(yawDeg) || 0) * Math.PI) / 180;
@@ -374,6 +401,13 @@ async function renderOneThumbnail(sc) {
       root = buildVoxelGroup(sc.voxels, { simplifyLod: false });
     }
 
+    root.traverse?.((obj) => {
+      if (obj?.isInstancedMesh && typeof obj.computeBoundingBox === 'function') {
+        obj.computeBoundingBox();
+      }
+    });
+    root.updateMatrixWorld?.(true);
+
     const box = new THREE.Box3().setFromObject(root);
     if (box.isEmpty()) return '';
 
@@ -382,25 +416,29 @@ async function renderOneThumbnail(sc) {
     box.getSize(size);
     box.getCenter(center);
 
-    // Center object cleanly at origin and fit camera tightly to bounding sphere
+    // Center object cleanly at origin and fit camera tightly to bounding sphere with crisp margin
     root.position.sub(center);
+    root.updateMatrixWorld?.(true);
     ctx.scene.add(root);
 
-    const radius = Math.max(0.25, size.length() * 0.5);
+    const radius = Math.max(0.12, size.length() * 0.5);
     const fovRad = (ctx.camera.fov * Math.PI) / 180;
     const aspect = THUMB_WIDTH / THUMB_HEIGHT;
     const vDist = radius / Math.sin(fovRad / 2);
     const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
     const hDist = radius / Math.sin(hFov / 2);
-    const dist = Math.max(vDist, hDist) * 1.12;
+    const dist = Math.max(vDist, hDist) * 1.14;
 
-    const dir = new THREE.Vector3(1.0, 0.68, 1.12).normalize();
+    const dir = new THREE.Vector3(0.95, 0.58, 1.05).normalize();
     ctx.camera.position.copy(dir.multiplyScalar(dist));
     ctx.camera.near = Math.max(0.01, dist * 0.02);
     ctx.camera.far = Math.max(100, dist * 10);
     ctx.camera.lookAt(0, 0, 0);
     ctx.camera.updateProjectionMatrix();
 
+    ctx.renderer.setRenderTarget?.(null);
+    ctx.renderer.setViewport?.(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
+    ctx.renderer.setScissorTest?.(false);
     ctx.renderer.render(ctx.scene, ctx.camera);
     const dataUrl = ctx.renderer.domElement.toDataURL('image/png');
     return dataUrl && dataUrl.startsWith('data:image/') ? dataUrl : '';
@@ -422,15 +460,17 @@ async function renderOneThumbnail(sc) {
  * Renders (and caches) a crisp 3D thumbnail image for any SPRAY.LAND sculpture using one shared
  * offscreen WebGL context queued sequentially so scrolling large galleries never exhausts GPU contexts.
  */
-export function renderSculptureThumbnail(sc) {
-  const direct = resolveDirectPreviewUrl(sc);
-  if (direct) return Promise.resolve(direct);
-
+export function renderSculptureThumbnail(sc, { preferLive3d = false } = {}) {
   const sig = getSculptureThumbnailSignature(sc);
   if (!sig) return Promise.resolve('');
 
-  const cached = thumbCache.get(sig);
-  if (cached) return Promise.resolve(cached);
+  const cachedRendered = thumbCache.get(sig);
+  if (cachedRendered) return Promise.resolve(cachedRendered);
+
+  if (!preferLive3d || !hasLive3dThumbnailGeometry(sc)) {
+    const direct = resolveDirectPreviewUrl(sc);
+    if (direct) return Promise.resolve(direct);
+  }
 
   if (inflightBySig.has(sig)) return inflightBySig.get(sig);
 
