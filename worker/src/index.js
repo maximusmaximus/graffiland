@@ -1871,7 +1871,13 @@ export default {
       pathname === '/' &&
       wantsMarkdownResponse(request.headers.get('Accept'), url.searchParams.get('format'))
     ) {
-      const parcelParam = (url.searchParams.get('p') || url.searchParams.get('parcel') || '').trim();
+      const parcelParam = (
+        url.searchParams.get('parcel') ||
+        url.searchParams.get('land') ||
+        url.searchParams.get('p') ||
+        url.searchParams.get('l') ||
+        ''
+      ).trim();
       const sculptureParam = (url.searchParams.get('sculpture') || url.searchParams.get('s') || '').trim();
       const userParam = (url.searchParams.get('u') || '').trim();
       let md = '';

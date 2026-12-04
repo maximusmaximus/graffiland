@@ -252,6 +252,7 @@ CREATE TABLE IF NOT EXISTS parcel_curations (
   featured_sculpture_id TEXT DEFAULT '',
   allow_public_ar INTEGER NOT NULL DEFAULT 1,
   last_signed_tx_hash TEXT DEFAULT '',
+  previous_slugs_json TEXT NOT NULL DEFAULT '[]',
   updated_at TEXT NOT NULL
 );
 

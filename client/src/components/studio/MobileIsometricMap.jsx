@@ -163,6 +163,8 @@ function MobileIsoSvgFallback({
   onOpenAddLandItem = null,
   onOpenLandQr = null,
   canAddToPrimaryLand = null,
+  isPrimaryLandOwner = false,
+  onRenamePrimaryLand = null,
   canChatOnPrimaryLand = false,
   onOpenLandChat = null,
   onSelectSculpture = null,
@@ -242,7 +244,7 @@ function MobileIsoSvgFallback({
       onOpenAddLandItem &&
       (typeof canAddToPrimaryLand === 'boolean'
         ? canAddToPrimaryLand
-        : isLandPubliclyAddable(primaryEntry.parcel))
+        : showcaseMode || isLandPubliclyAddable(primaryEntry.parcel))
   );
   const label = landDims ? `${landName} · ${landDims}` : '3D Isometric Land View';
 
@@ -443,18 +445,67 @@ function MobileIsoSvgFallback({
                 )
               : '';
             const showEmptyCopyText = isEmptyLand && showcaseMode;
+            const showOwnerRow = Boolean(
+              showcaseMode &&
+                isPrimaryLandOwner &&
+                (typeof onOpenAddLandItem === 'function' ||
+                  typeof onRenamePrimaryLand === 'function')
+            );
             return (
               <div
-                className={`plot-iso-land-label-pill is-focused ${landSelected ? 'is-selected' : ''} ${
-                  primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
-                } ${isEmptyLand ? 'is-empty-land' : ''} ${
-                  showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
-                }`.trim()}
-                data-focused="true"
-                data-empty-land={isEmptyLand ? 'true' : 'false'}
-                data-land-lifecycle={primaryTheme.status}
+                className="plot-iso-land-label-stack"
                 style={{ left: '50%', top: 10, transform: 'translateX(-50%)' }}
               >
+                {showOwnerRow && (
+                  <div
+                    className="plot-iso-land-owner-row"
+                    data-testid="plot-land-owner-actions"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {typeof onOpenAddLandItem === 'function' && (
+                      <button
+                        type="button"
+                        className={`map3d-owned-plus-btn ${
+                          primaryEntry.parcel?.frozen ? 'is-frozen' : ''
+                        }`}
+                        data-testid="plot-land-label-owner-add-btn"
+                        aria-label={`Add 3D item to ${landName}`}
+                        title={`Add 3D item to ${landName}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenAddLandItem(primaryEntry.parcel.parcelId);
+                        }}
+                      >
+                        {primaryEntry.parcel?.frozen ? '+ ❄️' : '+'}
+                      </button>
+                    )}
+                    {typeof onRenamePrimaryLand === 'function' && (
+                      <button
+                        type="button"
+                        className="map3d-owned-mini-btn"
+                        data-testid="plot-land-label-owner-rename-btn"
+                        aria-label={`Rename or edit ${landName}`}
+                        title={`Rename or edit ${landName}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRenamePrimaryLand(primaryEntry.parcel);
+                        }}
+                      >
+                        ✎
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div
+                  className={`plot-iso-land-label-pill is-focused ${landSelected ? 'is-selected' : ''} ${
+                    primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
+                  } ${isEmptyLand ? 'is-empty-land' : ''} ${
+                    showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
+                  }`.trim()}
+                  data-focused="true"
+                  data-empty-land={isEmptyLand ? 'true' : 'false'}
+                  data-land-lifecycle={primaryTheme.status}
+                >
                 <button
                   type="button"
                   className={`plot-iso-land-label-btn ${landSelected ? 'is-selected' : ''}`}
@@ -553,7 +604,8 @@ function MobileIsoSvgFallback({
                     href={buildLandShareToXUrl({
                       parcelId: primaryEntry.parcel.parcelId,
                       customName: primaryEntry.parcel.customName || '',
-                      landName
+                      landName,
+                      isOwnLand: isPrimaryLandOwner
                     })}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -566,6 +618,7 @@ function MobileIsoSvgFallback({
                     <XLogoIcon size={13} />
                   </a>
                 )}
+                </div>
               </div>
             );
           })()}
@@ -744,6 +797,8 @@ export default function MobileIsometricMap({
   onCopyLandShareLink = null,
   onOpenAddLandItem = null,
   canAddToPrimaryLand = null,
+  isPrimaryLandOwner = false,
+  onRenamePrimaryLand = null,
   canChatOnPrimaryLand = false,
   onOpenLandChat = null,
   onSelectSculpture = null,
@@ -2486,7 +2541,7 @@ export default function MobileIsometricMap({
       onOpenAddLandItem &&
       (typeof canAddToPrimaryLand === 'boolean'
         ? canAddToPrimaryLand
-        : isLandPubliclyAddable(primaryEntry.parcel))
+        : showcaseMode || isLandPubliclyAddable(primaryEntry.parcel))
   );
 
   const primaryLandNavUrl = primaryEntry
@@ -2536,19 +2591,68 @@ export default function MobileIsometricMap({
               {primaryEntry && (() => {
                 const primaryTheme = resolveLandColorTheme(primaryEntry.parcel);
                 const showEmptyCopyText = isEmptyPrimaryLand && showcaseMode;
+                const showOwnerRow = Boolean(
+                  showcaseMode &&
+                    isPrimaryLandOwner &&
+                    (typeof onOpenAddLandItem === 'function' ||
+                      typeof onRenamePrimaryLand === 'function')
+                );
                 return (
                 <div
                   ref={landLabelBtnRef}
-                  className={`plot-iso-land-label-pill is-focused ${landSelected ? 'is-selected' : ''} ${
-                    primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
-                  } ${isEmptyPrimaryLand ? 'is-empty-land' : ''} ${
-                    showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
-                  }`.trim()}
-                  data-focused="true"
-                  data-empty-land={isEmptyPrimaryLand ? 'true' : 'false'}
-                  data-land-lifecycle={primaryTheme.status}
+                  className="plot-iso-land-label-stack"
                   style={{ display: 'none', transform: 'translateX(-50%)' }}
                 >
+                  {showOwnerRow && (
+                    <div
+                      className="plot-iso-land-owner-row"
+                      data-testid="plot-land-owner-actions"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {typeof onOpenAddLandItem === 'function' && (
+                        <button
+                          type="button"
+                          className={`map3d-owned-plus-btn ${
+                            primaryEntry.parcel?.frozen ? 'is-frozen' : ''
+                          }`}
+                          data-testid="plot-land-label-owner-add-btn"
+                          aria-label={`Add 3D item to ${primaryLandLabel}`}
+                          title={`Add 3D item to ${primaryLandLabel}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenAddLandItem(primaryEntry.parcel.parcelId);
+                          }}
+                        >
+                          {primaryEntry.parcel?.frozen ? '+ ❄️' : '+'}
+                        </button>
+                      )}
+                      {typeof onRenamePrimaryLand === 'function' && (
+                        <button
+                          type="button"
+                          className="map3d-owned-mini-btn"
+                          data-testid="plot-land-label-owner-rename-btn"
+                          aria-label={`Rename or edit ${primaryLandLabel}`}
+                          title={`Rename or edit ${primaryLandLabel}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRenamePrimaryLand(primaryEntry.parcel);
+                          }}
+                        >
+                          ✎
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div
+                    className={`plot-iso-land-label-pill is-focused ${landSelected ? 'is-selected' : ''} ${
+                      primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
+                    } ${isEmptyPrimaryLand ? 'is-empty-land' : ''} ${
+                      showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
+                    }`.trim()}
+                    data-focused="true"
+                    data-empty-land={isEmptyPrimaryLand ? 'true' : 'false'}
+                    data-land-lifecycle={primaryTheme.status}
+                  >
                   <button
                     type="button"
                     className={`plot-iso-land-label-btn ${landSelected ? 'is-selected' : ''}`}
@@ -2647,7 +2751,8 @@ export default function MobileIsometricMap({
                       href={buildLandShareToXUrl({
                         parcelId: primaryEntry.parcel.parcelId,
                         customName: primaryEntry.parcel.customName || '',
-                        landName: primaryLandLabel
+                        landName: primaryLandLabel,
+                        isOwnLand: isPrimaryLandOwner
                       })}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -2660,6 +2765,7 @@ export default function MobileIsometricMap({
                       <XLogoIcon size={13} />
                     </a>
                   )}
+                  </div>
                 </div>
                 );
               })()}
@@ -2848,6 +2954,8 @@ export default function MobileIsometricMap({
           onOpenAddLandItem={onOpenAddLandItem}
           onOpenLandQr={(parcel) => setQrPopupParcel(parcel)}
           canAddToPrimaryLand={canAddToPrimaryLand}
+          isPrimaryLandOwner={isPrimaryLandOwner}
+          onRenamePrimaryLand={onRenamePrimaryLand}
           canChatOnPrimaryLand={canChatOnPrimaryLand}
           onOpenLandChat={onOpenLandChat}
           onSelectSculpture={onSelectSculpture}

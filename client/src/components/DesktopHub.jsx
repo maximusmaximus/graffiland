@@ -2973,22 +2973,41 @@ export default function DesktopHub({
 
   const handleSaveOwnedTitle = useCallback(
     async (parcelId, { customName, description }) => {
-      await api.updateLandParcel(parcelId, {
+      const res = await api.updateLandParcel(parcelId, {
         customName,
         description,
         curationNote: description
       });
+      const savedName = res?.parcel?.customName ?? customName;
+      const savedDisplayName = res?.parcel?.displayName || savedName || getLiveLandName(parcelId);
+      const savedSlug = res?.parcel?.slug || '';
+      setVisitedParcel((prev) =>
+        prev?.parcel?.parcelId &&
+        String(prev.parcel.parcelId).toUpperCase() === String(parcelId).toUpperCase()
+          ? {
+              ...prev,
+              parcel: {
+                ...prev.parcel,
+                customName: savedName,
+                displayName: savedDisplayName,
+                description: res?.parcel?.description ?? description,
+                curationNote: res?.parcel?.curationNote ?? description,
+                slug: savedSlug || prev.parcel.slug
+              }
+            }
+          : prev
+      );
       setLandStatus({
-        text: customName
-          ? `Renamed land to "${customName}".`
-          : `Saved details for "${getLiveLandName(parcelId)}".`
+        text: savedName
+          ? `Renamed land to "${savedName}".`
+          : `Saved details for "${savedDisplayName}".`
       });
       recordUserAction(user?.id, {
         type: 'rename_land',
         icon: '✏️',
-        title: customName
-          ? `Renamed land to "${customName}"`
-          : `Updated details for "${getLiveLandName(parcelId)}"`,
+        title: savedName
+          ? `Renamed land to "${savedName}"`
+          : `Updated details for "${savedDisplayName}"`,
         detail: 'Saved land metadata',
         parcelId,
         linkLabel: 'Land'
@@ -4542,7 +4561,10 @@ export default function DesktopHub({
             setAgentPairExpanded(true);
             openPairModal();
           }}
-          onOpenAddLandItem={(pid) => handleOpenAddLandItem(pid)}
+          onOpenAddLandItem={(pid) => {
+            const targetPid = String(pid || visitedParcel?.parcel?.parcelId || '').trim().toUpperCase();
+            if (targetPid) setAddItemParcelId(targetPid);
+          }}
           onOpenProfile={(handle) => {
             if (handle) setProfileHandle(handle);
           }}

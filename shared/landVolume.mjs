@@ -1358,32 +1358,90 @@ export function slugifyLandTitle(name = '') {
     .slice(0, 48);
 }
 
+const PARCEL_ID_TOKEN_RE = /^GLAND-[0-9A-Z]{4,16}$/i;
+
 /**
- * Parses a shared parcel ID or friendly slug from URL search params or /p/<slug> pathname.
+ * Parses a shared parcel ID or friendly slug from URL search params
+ * (?parcel=..., ?land=..., ?p=..., ?l=..., ?slug=...) or pathnames
+ * (/p/<token>, /l/<token>, /land/<token>, /share/land/<token>).
  */
 export function parseParcelParamFromLocation(search = '', pathname = '') {
   try {
     const params = new URLSearchParams(String(search || ''));
     const rawParcel = String(params.get('parcel') || '').trim();
+    const rawLand = String(
+      params.get('land') || params.get('p') || params.get('l') || ''
+    ).trim();
     const rawSlug = String(params.get('slug') || '').trim();
-    if (rawParcel) {
-      return { parcelId: rawParcel.toUpperCase(), slug: rawSlug };
+
+    const primaryToken = rawParcel || rawLand;
+    if (primaryToken) {
+      if (rawParcel || PARCEL_ID_TOKEN_RE.test(primaryToken)) {
+        return { parcelId: primaryToken.toUpperCase(), slug: rawSlug };
+      }
+      return { parcelId: '', slug: rawSlug || primaryToken.toLowerCase() };
     }
     if (rawSlug) {
       return { parcelId: '', slug: rawSlug };
     }
-    const pathMatch = String(pathname || '').match(/\/p\/([a-z0-9-]+)\/?$/i);
+    const pathMatch = String(pathname || '').match(
+      /\/(?:p|l|land|share\/land)\/([^/?#]+)\/?$/i
+    );
     if (pathMatch) {
-      const token = pathMatch[1];
-      if (/^GLAND-[0-9A-Z]{6,10}$/i.test(token)) {
+      const token = decodeURIComponent(pathMatch[1]).trim();
+      if (PARCEL_ID_TOKEN_RE.test(token)) {
         return { parcelId: token.toUpperCase(), slug: '' };
       }
-      return { parcelId: '', slug: token.toLowerCase() };
+      if (token) {
+        return { parcelId: '', slug: token.toLowerCase() };
+      }
     }
   } catch {
     // ignore malformed URL params
   }
   return { parcelId: '', slug: '' };
+}
+
+/**
+ * Computes an updated browser URL when a land is loaded or renamed while viewing a land deep link.
+ * Preserves the immutable parcelId (never breaks links on rename) and keeps the friendly slug
+ * synced with the live land name. Returns '' when the current URL is not a land deep link.
+ */
+export function buildSyncedLandLocationUrl(currentHref = '', parcel = null) {
+  try {
+    const parcelId = String(parcel?.parcelId || '').trim().toUpperCase();
+    if (!currentHref || !parcelId) return '';
+    const url = new URL(String(currentHref));
+    const parsed = parseParcelParamFromLocation(url.search, url.pathname);
+    if (!parsed.parcelId && !parsed.slug) return '';
+
+    const nextSlug = slugifyLandTitle(parcel?.customName || '');
+    const hadLandParam = url.searchParams.has('land');
+    const hadShortParam = url.searchParams.has('p') || url.searchParams.has('l');
+    const isLandPath = /\/(?:p|l|land|share\/land)\/[^/?#]+\/?$/i.test(url.pathname);
+
+    if (isLandPath) {
+      url.pathname = '/';
+    }
+    if (hadLandParam && !url.searchParams.has('parcel')) {
+      url.searchParams.set('land', parcelId);
+    } else {
+      url.searchParams.set('parcel', parcelId);
+      if (hadLandParam) url.searchParams.delete('land');
+    }
+    if (hadShortParam) {
+      url.searchParams.delete('p');
+      url.searchParams.delete('l');
+    }
+    if (nextSlug) {
+      url.searchParams.set('slug', nextSlug);
+    } else {
+      url.searchParams.delete('slug');
+    }
+    return url.toString();
+  } catch {
+    return '';
+  }
 }
 
 /**
