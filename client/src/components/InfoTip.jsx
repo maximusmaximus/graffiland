@@ -151,7 +151,7 @@ export default function InfoTip({
     const onScroll = (e) => {
       const el = panelRef.current;
       if (!el) return;
-      if (e?.target && el.contains(e.target)) return;
+      if (e?.target && typeof e.target.nodeType === 'number' && el.contains(e.target)) return;
       const scTarget =
         e?.target && e.target !== document && e.target !== window && e.target.getBoundingClientRect
           ? e.target
