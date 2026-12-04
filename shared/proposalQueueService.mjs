@@ -70,6 +70,7 @@ export function serializeProposalRow(row, votes = []) {
   return {
     id: row.id,
     parcelId: row.parcel_id,
+    landDisplayName: String(row.land_display_name || '').trim(),
     sculptureId: row.sculpture_id || '',
     queueType: row.queue_type,
     action: row.action,
@@ -729,46 +730,106 @@ export async function deleteLinkOrPropose(
 }
 
 /**
- * Lists proposals filtered by parcel, separate queueType, status, or proposer.
+ * Lists proposals filtered by parcel, parcel list, separate queueType, status, or proposer.
+ *
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{
+ *   parcelId?: string,
+ *   parcelIds?: string[] | null,
+ *   queueType?: string,
+ *   status?: string,
+ *   proposerSub?: string,
+ *   limit?: number
+ * }} [opts]
  */
 export async function listProposals(
   db,
-  { parcelId = '', queueType = '', status = '', proposerSub = '', limit = 50 } = {}
+  { parcelId = '', parcelIds = null, queueType = '', status = '', proposerSub = '', limit = 50 } = {}
 ) {
-  const where = [];
-  const params = [];
+  const baseWhere = [];
+  const baseParams = [];
 
   if (parcelId) {
-    where.push('parcel_id = ?');
-    params.push(normalizeParcelId(parcelId));
+    baseWhere.push('pq.parcel_id = ?');
+    baseParams.push(normalizeParcelId(parcelId));
   }
   if (queueType) {
     const cleanQueue = String(queueType).trim().toLowerCase();
     if (!PROPOSAL_QUEUE_TYPES.includes(cleanQueue)) {
       throw new McpServiceError(`Invalid queueType "${queueType}".`, 400);
     }
-    where.push('queue_type = ?');
-    params.push(cleanQueue);
+    baseWhere.push('pq.queue_type = ?');
+    baseParams.push(cleanQueue);
   }
   if (status) {
-    where.push('status = ?');
-    params.push(String(status).trim().toLowerCase());
+    baseWhere.push('pq.status = ?');
+    baseParams.push(String(status).trim().toLowerCase());
   }
   if (proposerSub) {
-    where.push('proposer_sub = ?');
-    params.push(String(proposerSub).trim());
+    baseWhere.push('pq.proposer_sub = ?');
+    baseParams.push(String(proposerSub).trim());
   }
 
   const cleanLimit = Math.min(200, Math.max(1, Number(limit || 50)));
-  const sql = `SELECT * FROM proposal_queues ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`;
-  params.push(cleanLimit);
 
-  const rows = await db.all(sql, params);
-  const proposals = [];
   const queuesSummary = {};
   for (const qt of PROPOSAL_QUEUE_TYPES) {
     queuesSummary[qt] = { pending: 0, accepted: 0, rejected: 0, expired: 0 };
   }
+
+  /** @param {string[]} whereClauses @param {any[]} queryParams */
+  const queryProposalRows = async (whereClauses, queryParams) => {
+    const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : '';
+    const joinedSql = `SELECT pq.*, COALESCE(pc.custom_name, '') AS land_display_name
+      FROM proposal_queues pq
+      LEFT JOIN parcel_curations pc ON pc.parcel_id = pq.parcel_id
+      ${whereSql}
+      ORDER BY pq.created_at DESC
+      LIMIT ?`;
+    try {
+      return (await db.all(joinedSql, [...queryParams, cleanLimit])) || [];
+    } catch {
+      const plainWhere = whereClauses.map((clause) => clause.replace(/\bpq\./g, ''));
+      const plainSql = `SELECT * FROM proposal_queues ${
+        plainWhere.length ? `WHERE ${plainWhere.join(' AND ')}` : ''
+      } ORDER BY created_at DESC LIMIT ?`;
+      return (await db.all(plainSql, [...queryParams, cleanLimit])) || [];
+    }
+  };
+
+  let rows = [];
+  if (!parcelId && Array.isArray(parcelIds)) {
+    const cleanIds = Array.from(
+      new Set(parcelIds.map((id) => normalizeParcelId(id)).filter(Boolean))
+    );
+    if (cleanIds.length === 0) {
+      return { proposals: [], total: 0, queuesSummary };
+    }
+    // Chunk into batches of 50 to stay comfortably under D1's SQL bind-parameter limit
+    const CHUNK_SIZE = 50;
+    const seenRowIds = new Set();
+    for (let i = 0; i < cleanIds.length; i += CHUNK_SIZE) {
+      const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const chunkRows = await queryProposalRows(
+        [...baseWhere, `pq.parcel_id IN (${placeholders})`],
+        [...baseParams, ...chunk]
+      );
+      for (const row of chunkRows) {
+        if (!row?.id || seenRowIds.has(row.id)) continue;
+        seenRowIds.add(row.id);
+        rows.push(row);
+      }
+    }
+    rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    if (rows.length > cleanLimit) {
+      rows = rows.slice(0, cleanLimit);
+    }
+  } else {
+    rows = await queryProposalRows(baseWhere, baseParams);
+  }
+
+  const proposals = [];
 
   for (const row of rows || []) {
     const votes = await db

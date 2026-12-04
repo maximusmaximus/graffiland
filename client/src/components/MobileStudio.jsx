@@ -3961,7 +3961,8 @@ export default function MobileStudio({
 
   const openMobileGovernance = (parcelId = '', tab = 'lands', proposalId = '') => {
     triggerHaptic('tap');
-    setGovernanceParcelId(parcelId || arActiveParcelId || '');
+    const resolvedParcelId = parcelId || (tab === 'manage' ? '' : arActiveParcelId || '');
+    setGovernanceParcelId(resolvedParcelId);
     setGovernanceTab(tab);
     setGovernanceProposalId(proposalId || '');
     setGovernanceOpen(true);
@@ -3974,11 +3975,11 @@ export default function MobileStudio({
       item.actionType === 'open_governance_land'
     ) {
       dismissMobileOverlaysForNotification();
-      openMobileGovernance(
-        String(item.parcelId || item.meta?.parcelId || ''),
-        item.actionType === 'open_governance_proposal' ? 'manage' : 'lands',
-        String(item.meta?.proposalId || '')
-      );
+      if (item.actionType === 'open_governance_proposal') {
+        openMobileGovernance('', 'manage', String(item.meta?.proposalId || ''));
+      } else {
+        openMobileGovernance(String(item.parcelId || item.meta?.parcelId || ''), 'lands', '');
+      }
       return;
     }
     if (item.actionType === 'open_snapshot') {
@@ -4560,7 +4561,6 @@ export default function MobileStudio({
           }}
           onNotificationAction={handleMobileNotificationAction}
           onOpenGovernance={() => openMobileGovernance('', governancePendingCount > 0 ? 'manage' : 'lands')}
-          governancePendingCount={governancePendingCount}
           arLandTriggers={arLandTriggers}
           arLandLinks={arLandLinks}
           onFireArTrigger={handleFireArTrigger}

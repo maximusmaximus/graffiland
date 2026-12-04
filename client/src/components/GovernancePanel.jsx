@@ -100,16 +100,25 @@ export default function GovernancePanel({
   const backdropProps = useSafeBackdropClose(onClose);
 
   useEffect(() => {
-    if (initialTab === 'create' || initialTab === 'manage' || initialTab === 'lands') {
+    if (
+      initialTab === 'create' ||
+      initialTab === 'manage' ||
+      initialTab === 'lands' ||
+      initialTab === 'stats'
+    ) {
       setActiveTab(initialTab);
     }
-  }, [initialTab]);
+  }, [initialTab, open]);
 
   useEffect(() => {
-    if (initialParcelId) {
-      setSelectedParcelId(initialParcelId);
-    }
-  }, [initialParcelId]);
+    if (!open) return;
+    setSelectedParcelId(initialParcelId || '');
+  }, [initialParcelId, open]);
+
+  useEffect(() => {
+    if (!open || !initialProposalId) return;
+    setQueueFilter('all');
+  }, [initialProposalId, open]);
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return undefined;
@@ -126,23 +135,41 @@ export default function GovernancePanel({
     setErrorMsg('');
     try {
       const govRes = await api.listGovernedLands();
-      const landsList = Array.isArray(govRes?.lands) ? govRes.lands : [];
+      const landsList = (Array.isArray(govRes?.lands) ? [...govRes.lands] : []).sort((a, b) => {
+        const pendingDiff = Number(b?.pendingProposals || 0) - Number(a?.pendingProposals || 0);
+        if (pendingDiff !== 0) return pendingDiff;
+        const daoDiff = (b?.governanceMode === 'dao' ? 1 : 0) - (a?.governanceMode === 'dao' ? 1 : 0);
+        if (daoDiff !== 0) return daoDiff;
+        return String(a?.displayName || a?.parcelId || '').localeCompare(
+          String(b?.displayName || b?.parcelId || '')
+        );
+      });
       setGovernedLands(landsList);
 
-      const effectiveParcel =
-        selectedParcelId || initialParcelId || landsList[0]?.parcelId || '';
-      if (effectiveParcel && effectiveParcel !== selectedParcelId) {
-        setSelectedParcelId(effectiveParcel);
-      }
+      // Keep selectedParcelId === '' as "All My Governed Lands" so Manage Proposals shows
+      // proposals across every governed land instead of locking onto landsList[0].
+      const daoTargetParcel = selectedParcelId || landsList[0]?.parcelId || '';
 
       const [propRes, daoRes] = await Promise.all([
-        api.listProposals({
-          ...(effectiveParcel ? { parcelId: effectiveParcel } : {}),
-          limit: 80
-        }),
-        effectiveParcel ? api.getLandDao(effectiveParcel).catch(() => null) : Promise.resolve(null)
+        api.listProposals(
+          selectedParcelId
+            ? { parcelId: selectedParcelId, limit: 120 }
+            : { governedOnly: true, limit: 120 }
+        ),
+        daoTargetParcel
+          ? api.getLandDao(daoTargetParcel).catch(() => null)
+          : Promise.resolve(null)
       ]);
-      setProposals(Array.isArray(propRes?.proposals) ? propRes.proposals : []);
+      const loadedProposals = Array.isArray(propRes?.proposals) ? propRes.proposals : [];
+      setProposals(loadedProposals);
+      if (initialProposalId) {
+        const matched = loadedProposals.find(
+          (p) => String(p?.id || '') === String(initialProposalId)
+        );
+        if (matched && matched.status && matched.status !== 'pending') {
+          setStatusFilter('all');
+        }
+      }
       setDaoDetail(daoRes);
       if (daoRes?.dao) {
         setPropPresenceChat(Boolean(daoRes.dao.requirePresenceChat));
@@ -158,7 +185,7 @@ export default function GovernancePanel({
     } finally {
       setLoading(false);
     }
-  }, [user?.id, selectedParcelId, initialParcelId]);
+  }, [user?.id, selectedParcelId, initialProposalId]);
 
   useEffect(() => {
     if (open && user?.id) {
@@ -166,11 +193,23 @@ export default function GovernancePanel({
     }
   }, [open, user?.id, loadGovernanceData]);
 
+  const landByParcelId = useMemo(() => {
+    const map = new Map();
+    for (const l of governedLands) {
+      if (l?.parcelId) {
+        map.set(String(l.parcelId).toUpperCase(), l);
+      }
+    }
+    return map;
+  }, [governedLands]);
+
   const selectedLand = useMemo(
     () =>
-      governedLands.find(
-        (l) => String(l.parcelId).toUpperCase() === String(selectedParcelId).toUpperCase()
-      ) ||
+      (selectedParcelId
+        ? governedLands.find(
+            (l) => String(l.parcelId).toUpperCase() === String(selectedParcelId).toUpperCase()
+          )
+        : null) ||
       governedLands[0] ||
       null,
     [governedLands, selectedParcelId]
@@ -182,22 +221,31 @@ export default function GovernancePanel({
   );
 
   const filteredProposals = useMemo(() => {
-    return (proposals || []).filter((p) => {
+    const list = (proposals || []).filter((p) => {
       if (queueFilter !== 'all' && p.queueType !== queueFilter) return false;
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
       return true;
     });
-  }, [proposals, queueFilter, statusFilter]);
+    if (initialProposalId && list.length > 1) {
+      const targetStr = String(initialProposalId);
+      list.sort((a, b) => {
+        const aHit = String(a?.id || '') === targetStr ? 1 : 0;
+        const bHit = String(b?.id || '') === targetStr ? 1 : 0;
+        return bHit - aHit;
+      });
+    }
+    return list;
+  }, [proposals, queueFilter, statusFilter, initialProposalId]);
 
-  const queuePendingCounts = useMemo(() => {
+  const queueCounts = useMemo(() => {
     const counts = { all: 0 };
     for (const p of proposals || []) {
-      if (p.status !== 'pending') continue;
+      if (statusFilter !== 'all' && p.status !== statusFilter) continue;
       counts.all += 1;
       counts[p.queueType] = (counts[p.queueType] || 0) + 1;
     }
     return counts;
-  }, [proposals]);
+  }, [proposals, statusFilter]);
 
   const handleCopyLandLink = async (land) => {
     if (!land?.parcelId) return;
@@ -675,19 +723,28 @@ export default function GovernancePanel({
                       <label htmlFor="gov-manage-parcel-select">Land</label>
                       <select
                         id="gov-manage-parcel-select"
+                        data-testid="gov-manage-parcel-select"
                         className="input gov-select"
                         value={selectedParcelId}
                         onChange={(e) => setSelectedParcelId(e.target.value)}
                       >
-                        <option value="">All My Governed Lands</option>
+                        <option value="">
+                          All My Governed Lands ({governedLands.length})
+                          {pendingTotal > 0 ? ` · ${pendingTotal} pending` : ''}
+                        </option>
                         {governedLands.map((l) => (
                           <option key={l.parcelId} value={l.parcelId}>
-                            {l.displayName || l.parcelId} ({l.governanceMode === 'dao' ? l.preset : 'Owner'})
+                            {l.displayName || l.parcelId} (
+                            {l.governanceMode === 'dao' ? l.preset : 'Owner'})
+                            {Number(l.pendingProposals || 0) > 0
+                              ? ` · ${l.pendingProposals} pending`
+                              : ''}
                           </option>
                         ))}
                       </select>
                       <select
                         aria-label="Filter proposal status"
+                        data-testid="gov-manage-status-select"
                         className="input gov-select-sm"
                         value={statusFilter}
                         onChange={(e) => setStatusFilter(e.target.value)}
@@ -703,7 +760,7 @@ export default function GovernancePanel({
                   {/* Separate Typed Queue Pills */}
                   <div className="gov-queue-pills" role="group" aria-label="Proposal queues">
                     {QUEUE_FILTER_OPTIONS.map((q) => {
-                      const count = queuePendingCounts[q.key] || 0;
+                      const count = queueCounts[q.key] || 0;
                       return (
                         <button
                           key={q.key}
@@ -727,11 +784,44 @@ export default function GovernancePanel({
                     <div className="gov-empty-card">Loading proposals…</div>
                   ) : filteredProposals.length === 0 ? (
                     <div className="gov-empty-card">
-                      <strong>No {statusFilter === 'all' ? '' : `${statusFilter} `}proposals in this queue</strong>
+                      <strong>
+                        No {statusFilter === 'all' ? '' : `${statusFilter} `}proposals in this queue
+                      </strong>
                       <p>
                         Community edits, agent proposals, Triggers, Links, and DAO votes appear here
                         grouped by type.
                       </p>
+                      {selectedParcelId && pendingTotal > 0 ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          data-testid="gov-show-all-lands-btn"
+                          style={{ marginTop: 10 }}
+                          onClick={() => {
+                            triggerHaptic('tap');
+                            setSelectedParcelId('');
+                            setQueueFilter('all');
+                            setStatusFilter('pending');
+                          }}
+                        >
+                          View all {pendingTotal} pending proposal{pendingTotal === 1 ? '' : 's'}{' '}
+                          across all lands
+                        </button>
+                      ) : proposals.length > 0 && (queueFilter !== 'all' || statusFilter !== 'all') ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          data-testid="gov-reset-filters-btn"
+                          style={{ marginTop: 10 }}
+                          onClick={() => {
+                            triggerHaptic('tap');
+                            setQueueFilter('all');
+                            setStatusFilter('all');
+                          }}
+                        >
+                          Show all {proposals.length} proposal{proposals.length === 1 ? '' : 's'}
+                        </button>
+                      ) : null}
                     </div>
                   ) : (
                     <div className="gov-proposal-list">
@@ -739,6 +829,16 @@ export default function GovernancePanel({
                         const badge = formatStatusBadge(p.status);
                         const isTarget =
                           initialProposalId && String(p.id) === String(initialProposalId);
+                        const matchedLand = p.parcelId
+                          ? landByParcelId.get(String(p.parcelId).toUpperCase())
+                          : null;
+                        const landLabel = resolveLandDisplayName(
+                          {
+                            customName: matchedLand?.customName || p.landDisplayName || '',
+                            displayName: matchedLand?.displayName || p.landDisplayName || ''
+                          },
+                          { defaultName: '' }
+                        );
                         const required = Math.max(1, Number(p.requiredApprovals || 1));
                         const pct = Math.min(
                           100,
@@ -769,7 +869,15 @@ export default function GovernancePanel({
                             {p.summary && <p className="gov-prop-summary">{p.summary}</p>}
 
                             <div className="gov-prop-meta mono">
-                              <span>{p.parcelId}</span>
+                              {landLabel &&
+                              landLabel !== 'Land' &&
+                              landLabel.toUpperCase() !== String(p.parcelId || '').toUpperCase() ? (
+                                <span>
+                                  📍 {landLabel} ({p.parcelId})
+                                </span>
+                              ) : (
+                                <span>{p.parcelId}</span>
+                              )}
                               <span>· by {p.proposerName || p.proposerRole}</span>
                               <span>
                                 · {p.acceptCount}/{required} accepts · {p.rejectCount} rejects

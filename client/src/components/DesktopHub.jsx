@@ -1676,11 +1676,11 @@ export default function DesktopHub({
       item.actionType === 'open_governance_land'
     ) {
       dismissOverlaysForNotification();
-      openDesktopGovernance(
-        String(item.parcelId || item.meta?.parcelId || ''),
-        item.actionType === 'open_governance_proposal' ? 'manage' : 'lands',
-        String(item.meta?.proposalId || '')
-      );
+      if (item.actionType === 'open_governance_proposal') {
+        openDesktopGovernance('', 'manage', String(item.meta?.proposalId || ''));
+      } else {
+        openDesktopGovernance(String(item.parcelId || item.meta?.parcelId || ''), 'lands', '');
+      }
       return;
     }
     if (item.actionType === 'open_snapshot') {
@@ -3364,25 +3364,15 @@ export default function DesktopHub({
           </button>
           <button
             type="button"
-            className={`btn desktop-gov-btn ${governancePendingCount > 0 ? 'has-pending' : ''}`}
+            className="btn desktop-gov-btn desktop-gov-icon-btn"
             data-testid="desktop-governance-btn"
             onClick={() =>
               openDesktopGovernance('', governancePendingCount > 0 ? 'manage' : 'lands')
             }
-            aria-label={
-              governancePendingCount > 0
-                ? `Governance (${governancePendingCount} pending proposals)`
-                : 'Land Governance & Proposals'
-            }
+            aria-label="Land Governance & Proposals"
             title="Land DAO Governance, Governed Lands & Proposals"
           >
-            <XeroIcon emoji="🏛️" size={15} />
-            <span className="desktop-gov-label">Gov</span>
-            {governancePendingCount > 0 && (
-              <span className="mobile-gov-badge" data-testid="desktop-governance-badge">
-                {governancePendingCount}
-              </span>
-            )}
+            <XeroIcon emoji="🏛️" size={17} />
           </button>
           <NotificationCenter
             user={user}

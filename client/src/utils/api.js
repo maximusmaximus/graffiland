@@ -728,6 +728,10 @@ export const api = {
   listProposals: (params = {}) => {
     const qs = new URLSearchParams();
     if (params.parcelId) qs.set('parcelId', String(params.parcelId));
+    if (Array.isArray(params.parcelIds) && params.parcelIds.length > 0) {
+      qs.set('parcelIds', params.parcelIds.map((p) => String(p || '').trim()).filter(Boolean).join(','));
+    }
+    if (params.governedOnly) qs.set('governedOnly', '1');
     if (params.queueType) qs.set('queueType', String(params.queueType));
     if (params.status) qs.set('status', String(params.status));
     if (params.mine) qs.set('mine', '1');

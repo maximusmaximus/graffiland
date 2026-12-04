@@ -24578,6 +24578,27 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   cursor: pointer;
 }
 
+.desktop-gov-icon-btn {
+  min-width: 40px;
+  height: 40px;
+  padding: 0 10px;
+}
+
+.notif-gov-proposal-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin-right: 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+  color: #09131f;
+  background: linear-gradient(135deg, #00f5d4, #5ce1ff);
+}
+
 .mobile-gov-btn {
   width: 38px;
   height: 38px;

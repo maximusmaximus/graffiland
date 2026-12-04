@@ -102,7 +102,6 @@ export default function StudioHudTopBar({
   onPreviewPending = null,
   onNavigateToLand = null,
   onOpenGovernance = null,
-  governancePendingCount = 0,
   arLandTriggers = [],
   arLandLinks = [],
   onFireArTrigger = null
@@ -235,22 +234,13 @@ export default function StudioHudTopBar({
           {!isSnapshotMode && typeof onOpenGovernance === 'function' && (
             <button
               type="button"
-              className={`mobile-gov-btn ${governancePendingCount > 0 ? 'has-pending' : ''}`}
+              className="mobile-gov-btn"
               data-testid="mobile-governance-btn"
               onClick={() => onOpenGovernance()}
-              aria-label={
-                governancePendingCount > 0
-                  ? `Land Governance (${governancePendingCount} pending proposals)`
-                  : 'Land Governance & Proposals'
-              }
+              aria-label="Land Governance & Proposals"
               title="Governance: Create & Manage Proposals, Governed Lands"
             >
               <XeroIcon emoji="🏛️" size={17} />
-              {governancePendingCount > 0 && (
-                <span className="mobile-gov-badge" data-testid="mobile-governance-badge">
-                  {governancePendingCount}
-                </span>
-              )}
             </button>
           )}
           <NotificationCenter
@@ -269,22 +259,13 @@ export default function StudioHudTopBar({
           {typeof onOpenGovernance === 'function' && (
             <button
               type="button"
-              className={`mobile-gov-btn ${governancePendingCount > 0 ? 'has-pending' : ''}`}
+              className="mobile-gov-btn"
               data-testid="mobile-governance-btn"
               onClick={() => onOpenGovernance()}
-              aria-label={
-                governancePendingCount > 0
-                  ? `Land Governance (${governancePendingCount} pending proposals)`
-                  : 'Land Governance & Proposals'
-              }
+              aria-label="Land Governance & Proposals"
               title="Governance: Create & Manage Proposals, Governed Lands"
             >
               <XeroIcon emoji="🏛️" size={17} />
-              {governancePendingCount > 0 && (
-                <span className="mobile-gov-badge" data-testid="mobile-governance-badge">
-                  {governancePendingCount}
-                </span>
-              )}
             </button>
           )}
           <NotificationCenter

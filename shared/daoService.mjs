@@ -752,6 +752,14 @@ export async function listGovernedLandsForUser(db, { user }) {
     });
   }
 
+  lands.sort((a, b) => {
+    const pendingDiff = Number(b.pendingProposals || 0) - Number(a.pendingProposals || 0);
+    if (pendingDiff !== 0) return pendingDiff;
+    const daoDiff = (b.governanceMode === 'dao' ? 1 : 0) - (a.governanceMode === 'dao' ? 1 : 0);
+    if (daoDiff !== 0) return daoDiff;
+    return String(a.displayName || a.parcelId).localeCompare(String(b.displayName || b.parcelId));
+  });
+
   return {
     lands,
     totalGovernedLands: lands.length,
