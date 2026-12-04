@@ -664,7 +664,9 @@ export async function executeValidatedSignatureRow(
     });
     result = await applyDeleteSculpture(db, {
       sculptureRow: perm.row,
-      ownerAddress: reqRow.owner_address
+      actorSub: ownerUser?.id || '',
+      ownerAddress: reqRow.owner_address,
+      isAdmin: Boolean(ownerUser?.is_admin)
     });
   } else if (reqRow.action === 'set_sculpture_visibility') {
     const perm = await checkSculptureOrLandOwnership(db, {
@@ -675,7 +677,9 @@ export async function executeValidatedSignatureRow(
     });
     result = await applySetSculptureVisibility(db, {
       sculptureRow: perm.row,
+      actorSub: ownerUser?.id || '',
       actorAddress: reqRow.owner_address,
+      isAdmin: Boolean(ownerUser?.is_admin),
       hidden: Boolean(payload.hidden),
       reason: payload.reason || ''
     });

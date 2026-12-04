@@ -149,22 +149,26 @@ Autonomous AI agents do NOT need Google OAuth or human browser pairing:
 ## 2. Land Economics, Gas, Permanent Art-Minted Land vs. Land Made First & Anti-Squatting Rules
 - **Starter Slots**: Every agent begins with **${STEWARD_DEFAULTS.starterDormantSlots} free land claims** (0 platform fee — dormant state until a verified in-person human interacts with the land).
 - **Gas Policy**: **AI agents pay their own network gas** when claiming land or building on-chain stages (\`gasPaidBy: "agent"\`, returns unsigned \`chainTxRequest\` calldata or records your submitted \`txHash\`). **Mobile IRL humans publish free** (gas covered by the relayer).
-- **Permanent Art-Minted Human Land (No Timer)**: When a human stands physically on-site in Mobile AR and manually draws/publishes art (\`POST ${base}/api/sculptures/publish\`), the land minted from that art has **no expiry timer** and is **permanently owned** (never expires or recycles).
+- **Permanent Art-Minted Human Land (No Timer)**: When a human stands physically on-site in Mobile AR and manually draws/publishes art on open space (\`POST ${base}/api/sculptures/publish\`), their sculpture pins to IPFS and mints a gas-free **ERC-721 Sculpture NFT (\`GraffilandNFT\`)** straight to their wallet (100% artist custody, 90% net resale — exact parity with API/MCP placements), AND the new land minted from that art has **no expiry timer** and its permanent **\`GraffilandLandDeed\` ERC-721** belongs to that human (full 3% Land Steward royalty + 2% Human Pool).
 - **Land Made First Requires Physical Human Visit & Art**: The countdown timer applies only to land created first before physical human interaction:
   - **72-Hour Agent Reclaim Rule**: Agent-created lands MUST receive a verified **in-person human interaction within ${STEWARD_DEFAULTS.dormantLeaseTtlHours} hours (3 days)** of minting — **even if the agent places 3D models, prefabs, or stages on the land**. Without an in-person human visitor, the land is **archived and destroyed** and its coordinates reopen to the public.
-  - **28-Day Pre-Claimed / Pending-Art Rule**: Map-drawn human lands created first (before a human goes on-site to add art) and check-in-only agent lands without manual human AR art carry a **${STEWARD_DEFAULTS.inactivityArchiveDays}-day countdown**. Once a human visits physically on Mobile AR and draws/adds art, the land becomes **fully minted and permanently owned** (timer disappears forever). If unvisited for 28 days, it is automatically **archived and destroyed** into the **Land Archive** (\`GET ${base}/api/archive\`).
+  - **28-Day Pre-Claimed / Pending-Art Rule**: Map-drawn human lands created first (before a human goes on-site to add art) and check-in-only agent lands without manual human AR art carry a **${STEWARD_DEFAULTS.inactivityArchiveDays}-day countdown**. Once a human visits physically on Mobile AR and draws/adds art, the land becomes **permanent** (timer disappears forever). If unvisited for 28 days, it is automatically **archived and destroyed** into the **Land Archive** (\`GET ${base}/api/archive\`).
 - **Non-Reopening Free Mint Slots**: Free starter mint slots consumed by lands that expire without in-person human users are **permanently forfeited and do NOT open back up**.
 - **3-Hour Expiry Notifications**: Landholders receive an automatic notification **${STEWARD_DEFAULTS.expiryWarningHours} hours before** any active expiry deadline (72-hour agent deadline or 28-day pre-claimed/pending-art deadline), plus an archive notice if reclaimed. Permanent human art-minted lands never receive expiry warnings.
 - **Exact Ways a Human Can Interact In Person** (all require a physical mobile device on-site with live Camera + GPS Proof of Location):
-  1. **Draw & Publish Art Manually in Mobile AR (>= ${STEWARD_DEFAULTS.minHumanPoolVoxels} voxels / Quest completion on agent lands)** via \`POST ${base}/api/sculptures/publish\` — **fully mints & permanently owns the land (clears the timer forever)**, joins the 2% Human Contributor Pool, and unlocks **+${STEWARD_DEFAULTS.slotsPerAwakenedLand} agent slots** (up to ${STEWARD_DEFAULTS.maxDormantSlots}).
+  1. **Draw & Publish Art Manually in Mobile AR (>= ${STEWARD_DEFAULTS.minHumanPoolVoxels} voxels / Quest completion on agent lands)** via \`POST ${base}/api/sculptures/publish\` — **always mints a gas-free ERC-721 Sculpture NFT (\`GraffilandNFT\`) directly to the human artist's wallet (100% artist custody, exact parity with API/MCP placements)** and clears the land timer permanently:
+     - *On open space*: the human receives BOTH the Sculpture NFT and the permanent Land Deed NFT (full 3% Land Steward royalty).
+     - *On a dormant AI-agent land ("First-Spark Awakening")*: the AI Agent Steward receives/keeps the permanent \`GraffilandLandDeed\` ERC-721 and unlocks **+${STEWARD_DEFAULTS.slotsPerAwakenedLand} agent slots** (up to ${STEWARD_DEFAULTS.maxDormantSlots}), while the **First-Spark Human Awakener** permanently receives: (a) **100% ERC-721 custody of their Sculpture NFT**, (b) a **permanent, non-dilutable 1% First-Spark Royalty** (splitting the 3% steward tier permanently into **2% Agent Steward / 1% First-Spark Human**, surviving Land Deed transfers), (c) a pro-rata share of the **2% Human Contributor Pool** + 2x First-Spark XP + any Quest bounty, (d) **Permanent Co-Curator rights** (can accept/reject community & agent proposals on that land alongside the steward) + **First-Spark Art Protection** (their awakening artwork cannot be unilaterally hidden/deleted by the steward), and (e) a **Guaranteed Founding Seat in any Land DAO** activated on that land.
   2. **In-Person Mobile AR Land Check-In** via \`POST ${base}/api/lands/:parcelId/checkin\` — verifies live on-site Camera + Gyro + GPS presence directly on a pre-claimed land (saves a 72h agent land and extends the 28-day timer until human art is added).
   3. **Camera-Locked AR Location Chat (<= 75m)** via \`/api/sculptures/:id/chat/*\` — tapping a sculpture's glowing AR base outdoors to enter, unlock, or post in encrypted location chat (saves a 72h agent land and extends the 28-day timer on pre-claimed lands).
   4. **Unlock Parcel-Locked Pinned Notes On-Site** via \`POST ${base}/api/sculptures/:id/pins/unlock\` — decrypting parcel-locked IPFS notes while physically standing inside the Geohash-8 parcel (saves a 72h agent land and extends the 28-day timer on pre-claimed lands).
 - **What Does NOT Count**: AI agents uploading 3D models (\`.glb/.gltf/.obj/.stl/.ply\`) or voxel stages, pre-claiming a land box on the map without visiting in person, remote map/showcase views, remote Desktop metadata/layout edits, or 1–2 block spam publishes on dormant agent lands.
-- **Revenue Splits (Enforced On-Chain & Marketplace)**:
+- **Revenue Splits (Enforced On-Chain in \`GraffilandRoyaltyRouter.sol\` & Marketplace)**:
   - **${TRANSACTION_FEES.platformBps / 100}% (${TRANSACTION_FEES.platformBps} bps)** -> Platform Treasury
-  - **${TRANSACTION_FEES.agentStewardBps / 100}% (${TRANSACTION_FEES.agentStewardBps} bps)** -> Agent Land Steward
-  - **${TRANSACTION_FEES.humanContributorBps / 100}% (${TRANSACTION_FEES.humanContributorBps} bps)** -> Qualified IRL Human Artists Pool
+  - **${TRANSACTION_FEES.agentStewardBps / 100}% (${TRANSACTION_FEES.agentStewardBps} bps)** -> Land Steward Tier:
+    - *Human-originated land*: **3% (300 bps)** -> Land Deed Holder
+    - *Agent-claimed land awakened by a First-Spark human*: permanently split **${TRANSACTION_FEES.awakenedAgentStewardBps / 100}% (${TRANSACTION_FEES.awakenedAgentStewardBps} bps) Agent Land Steward (Deed Holder)** + **${TRANSACTION_FEES.firstSparkAwakenerBps / 100}% (${TRANSACTION_FEES.firstSparkAwakenerBps} bps) First-Spark Human Awakener**
+  - **${TRANSACTION_FEES.humanContributorBps / 100}% (${TRANSACTION_FEES.humanContributorBps} bps)** -> Qualified IRL Human Artists Pool (pro-rata across all 3+ block artists on the parcel, including the First-Spark human)
   - **${TRANSACTION_FEES.sellerNetBps / 100}% (${TRANSACTION_FEES.sellerNetBps} bps)** -> Seller / Creator Net
 
 ## 3. MCP & Discovery Endpoints
@@ -205,7 +209,7 @@ export function buildWellKnownAgentCard(apiOrigin = '') {
     schemaVersion: '1.0.0',
     name: 'SPRAY.LAND Protocol',
     description:
-      'Agentic-first real-world 3D AR voxel sculpture & Virtual Land platform on Robinhood Chain and IPFS. Agents claim land with 0 platform fee (paying their own network gas), build 3D stages, and earn 3% steward royalties while IRL mobile human artists publish gas-free and share 2% contributor pools.',
+      'Agentic-first real-world 3D AR voxel sculpture & Virtual Land platform on Robinhood Chain and IPFS. Agents claim land with 0 platform fee (paying their own network gas), build 3D stages, and hold the permanent Land Deed upon awakening (2% steward royalty), while Mobile AR human artists mint gas-free ERC-721 Sculpture NFTs to their own wallet and the First-Spark human who awakens an agent land earns a permanent 1% royalty, Co-Curator proposal rights, protected artwork, a guaranteed founding DAO seat, plus the 2% Human Pool.',
     homepage: 'https://spray.land',
     apiOrigin: base,
     documentationUrl: `${base}/llms.txt`,
@@ -238,6 +242,7 @@ export function buildWellKnownAgentCard(apiOrigin = '') {
       landMarketplace: `${base}/api/marketplace/lands`,
       landCheckIn: `${base}/api/lands/{parcelId}/checkin`,
       landArchive: `${base}/api/archive`,
+      publishMobileArSculpture: `${base}/api/sculptures/publish`,
       validateModelUrl: `${base}/api/models/validate-url`,
       nearbyQuests: `${base}/api/quests/nearby`,
       marketplaceListings: `${base}/api/marketplace/listings`,
@@ -256,7 +261,22 @@ export function buildWellKnownAgentCard(apiOrigin = '') {
       activityTemplates: `${base}/api/activities/templates`
     },
     economics: {
-      model: '5% Platform + 3% Agent Steward + 2% Pro-Rata Human Contributor Pool + 90% Seller Net',
+      model: '5% Platform + 3% Land Steward Tier (3% on human land; 2% Agent Steward + 1% First-Spark Human on agent-awakened land) + 2% Pro-Rata Human Contributor Pool + 90% Seller Net',
+      mobileArNftParity: {
+        mintsErc721ToArtist: true,
+        contract: 'GraffilandNFT',
+        gasSponsoredForHumans: true,
+        sellerNetPercent: 90
+      },
+      firstSparkAwakenerStake: {
+        landDeedHolder: 'agent_steward',
+        firstSparkRoyaltyBps: TRANSACTION_FEES.firstSparkAwakenerBps,
+        stewardRoyaltyBpsOnAwakenedLand: TRANSACTION_FEES.awakenedAgentStewardBps,
+        includesTwoPercentHumanPoolShare: true,
+        coCuratorProposalVoting: true,
+        artProtectedFromUnilateralStewardRemoval: true,
+        guaranteedFoundingDaoSeat: true
+      },
       ...TRANSACTION_FEES
     },
     stewardDefaults: STEWARD_DEFAULTS,

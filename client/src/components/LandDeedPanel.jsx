@@ -58,6 +58,9 @@ export default function LandDeedPanel({
   }, [loadDeed]);
 
   const deed = summary?.deed || parcel?.landDeed || null;
+  const firstSpark = summary?.firstSparkAwakener || null;
+  const hasDistinctFirstSpark = Boolean(firstSpark?.active && firstSpark?.address);
+  const stewardPctLabel = hasDistinctFirstSpark ? '2%' : '3%';
   const activeListing = summary?.activeListing || parcel?.activeLandListing || null;
   const eligible = summary ? Boolean(summary.eligible) : Boolean(deed || parcel?.landDeedEligible);
   const eligibilityReason =
@@ -255,9 +258,15 @@ export default function LandDeedPanel({
           <strong>Land Deed NFT (SLAND)</strong>
           <InfoTip title="Transferable Land Deed NFT">
             Every permanent / awakened parcel mints its own ERC-721 Land Deed NFT (separate from
-            individual artwork NFTs). Transferring or selling this Deed moves curation control and
-            all future <strong>3% Land Steward royalties</strong> to the new owner, while keeping
-            the <strong>2% Human Contributor pool</strong> with the original IRL artists and
+            individual artwork NFTs, which always mint to their artists in both Mobile AR and API
+            flows). Transferring or selling this Deed moves land ownership and future{' '}
+            <strong>
+              {hasDistinctFirstSpark
+                ? '2% Land Steward royalties (with 1% permanently reserved for the First-Spark human who awakened this land)'
+                : '3% Land Steward royalties (2% Steward / 1% First-Spark Human on agent-awakened lands)'}
+            </strong>{' '}
+            to the new owner, while keeping the <strong>2% Human Contributor pool</strong>,
+            First-Spark Co-Curator rights &amp; guaranteed founding DAO seat intact and
             auto-cancelling previous pending agent approvals.
           </InfoTip>
         </div>
@@ -334,6 +343,35 @@ export default function LandDeedPanel({
             </button>
           </div>
 
+          {hasDistinctFirstSpark && (
+            <div
+              className="land-deed-subcard"
+              data-testid="land-deed-first-spark-card"
+              style={{
+                borderColor: 'rgba(255, 159, 28, 0.45)',
+                background: 'rgba(255, 159, 28, 0.08)'
+              }}
+            >
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: '#ffd166' }}>
+                🔥 First-Spark Human Co-Curator ({firstSpark.name || 'Awakener'})
+              </div>
+              <div style={{ fontSize: 10.5, color: 'var(--muted)', lineHeight: 1.4 }}>
+                Permanently holds <strong>1% First-Spark royalties</strong> (split from the 3%
+                steward tier; survives Deed transfers), <strong>2% Human Pool</strong> share,{' '}
+                <strong>Co-Curator</strong> proposal voting, <strong>protected awakening art</strong>
+                , and a <strong>guaranteed founding Land DAO seat</strong>.
+              </div>
+              <div className="mono" style={{ fontSize: 10.5, display: 'flex', alignItems: 'center', gap: 5 }}>
+                <span>Awakener Wallet:</span>
+                <EthAddressBadge
+                  address={firstSpark.address}
+                  testId="land-deed-first-spark-wallet"
+                  copyTestId="land-deed-first-spark-copy-btn"
+                />
+              </div>
+            </div>
+          )}
+
           {/* Transfer Land Deed (+ Optional 1-click Bundle of Owner's Artworks) */}
           <form onSubmit={handleEmbeddedTransfer} className="land-deed-subcard">
             <div style={{ fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -366,8 +404,12 @@ export default function LandDeedPanel({
             )}
 
             <div style={{ fontSize: 10.5, color: 'var(--muted)', lineHeight: 1.35 }}>
-              Transfers curation rights &amp; future <strong>3% Steward royalties</strong> and cancels
-              pending agent approvals.
+              Transfers Deed ownership &amp; future{' '}
+              <strong>{stewardPctLabel} Steward royalties</strong> and cancels pending agent
+              approvals.
+              {hasDistinctFirstSpark
+                ? ' The First-Spark human keeps their permanent 1% royalty, Co-Curator role, protected art & founding DAO seat.'
+                : ''}
               {thirdPartyCount > 0
                 ? ` ${thirdPartyCount} third-party artwork${thirdPartyCount === 1 ? ' stays' : 's stay'} with their creators.`
                 : ''}
@@ -398,7 +440,11 @@ export default function LandDeedPanel({
           {/* Sell Land Deed on SPRAY.LAND Marketplace */}
           <div className="land-deed-subcard">
             <div style={{ fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <XeroIcon emoji="💎" size={13} /> Marketplace Listing (5% Platform · 3% Steward · 2% Human Pool)
+              <XeroIcon emoji="💎" size={13} /> Marketplace Listing (5% Platform ·{' '}
+              {hasDistinctFirstSpark
+                ? '2% Steward · 1% First-Spark · '
+                : '3% Steward · '}
+              2% Human Pool)
             </div>
             {activeListing ? (
               <div className="land-deed-active-listing" data-testid="land-deed-active-listing">

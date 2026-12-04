@@ -375,7 +375,13 @@ describe('Transferable Virtual Land Deed NFTs (SLAND) — Contracts, Backend, MC
     const buyOut = buyRes.body.result.structuredContent;
     assert.equal(buyOut.deed.ownerAddress.toLowerCase(), agent2.walletAddress.toLowerCase());
     assert.equal(buyOut.splits.platform.bps, 500);
-    assert.equal(buyOut.splits.agentSteward.bps, 300);
+    assert.equal(buyOut.splits.agentSteward.bps, 200);
+    assert.equal(buyOut.splits.firstSparkAwakener.active, true);
+    assert.equal(buyOut.splits.firstSparkAwakener.bps, 100);
+    assert.equal(
+      buyOut.splits.firstSparkAwakener.address.toLowerCase(),
+      awakenHuman.walletAddress.toLowerCase()
+    );
     assert.equal(buyOut.splits.humanContributors.bps, 200);
     assert.equal(buyOut.splits.seller.bps, 9000);
     assert.equal(buyOut.splits.humanContributors.perContributor.length, 1);

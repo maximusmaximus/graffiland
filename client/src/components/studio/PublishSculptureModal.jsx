@@ -820,6 +820,9 @@ export default function PublishSculptureModal({
                     </div>
                   )}
                   <div>
+                    <strong>Sculpture NFT:</strong> 100% yours (gas-free ERC-721 · 90% net resale)
+                  </div>
+                  <div>
                     <strong>Resale Fee:</strong> 5% (ERC-2981)
                   </div>
                   {!isMobile && mintReceipt.ipfs?.metadataCid && (
@@ -871,17 +874,47 @@ export default function PublishSculptureModal({
                       ? `🔥 First-Spark Awakening! (+${mintReceipt.awakening.xpAwarded} XP · 2x Rush)`
                       : `⚡ Published to Land (+${mintReceipt.awakening.xpAwarded} XP)`}
                   </span>
-                  <InfoTip title="Land Rewards & Contributor Pool" mode="popover">
+                  <InfoTip title="Land Rewards, NFT Ownership & First-Spark Stake" mode="popover">
                     <div data-testid="publish-qualified-info-body">
-                      {mintReceipt.awakening.qualifiesForContributorPool
-                        ? '✅ Qualified for permanent 2% Human Contributor Pool share on this Land.'
-                        : `Sculpt at least ${mintReceipt.awakening.minVoxelsRequired || 3} voxels next time to unlock the 2% Human Contributor Pool share.`}
+                      {mintReceipt.awakening.awakenedParcel &&
+                      mintReceipt.awakening.firstSparkRights?.isFirstSparkAwakener ? (
+                        <>
+                          🔥 <strong>First-Spark Co-Curator unlocked!</strong> Your Mobile AR
+                          artwork minted gas-free as your ERC-721 Sculpture NFT (100% custody). The
+                          AI Agent keeps the permanent Land Deed (2% steward royalty), while you
+                          permanently earn a <strong>1% First-Spark royalty</strong> (non-dilutable,
+                          survives Deed transfers), your <strong>2% Human Contributor Pool</strong>{' '}
+                          share, <strong>Co-Curator</strong> proposal voting,{' '}
+                          <strong>protected artwork</strong>, and a{' '}
+                          <strong>guaranteed founding Land DAO seat</strong>.
+                        </>
+                      ) : mintReceipt.awakening.qualifiesForContributorPool ? (
+                        '✅ Qualified for permanent 2% Human Contributor Pool share on this Land (and your Mobile AR art minted gas-free as your ERC-721 Sculpture NFT).'
+                      ) : (
+                        `Your Mobile AR art minted gas-free as your ERC-721 Sculpture NFT. Sculpt at least ${mintReceipt.awakening.minVoxelsRequired || 3} voxels next time to unlock the 2% Human Contributor Pool share.`
+                      )}
                       {mintReceipt.awakening.slotsUnlockedForAgent > 0
                         ? ` AI Steward unlocked +${mintReceipt.awakening.slotsUnlockedForAgent} more free land slots!`
                         : ''}
                     </div>
                   </InfoTip>
                 </div>
+                {mintReceipt.awakening.awakenedParcel &&
+                  mintReceipt.awakening.firstSparkRights?.isFirstSparkAwakener && (
+                    <div
+                      data-testid="publish-first-spark-stake-summary"
+                      style={{
+                        marginTop: 6,
+                        fontSize: 11,
+                        lineHeight: 1.4,
+                        color: 'var(--text)'
+                      }}
+                    >
+                      ✅ Your NFT minted gas-free · Permanent <strong>1% First-Spark royalty</strong>{' '}
+                      + <strong>2% Human Pool</strong> · <strong>Co-Curator</strong> &amp;{' '}
+                      <strong>Guaranteed DAO Seat</strong>
+                    </div>
+                  )}
               </div>
             )}
             <div className="publish-receipt-actions-row">

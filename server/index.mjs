@@ -2245,6 +2245,7 @@ export function createAppServer(serverOptions = {}) {
           parcelId: row.parcel_id,
           displayName: summary.displayName,
           deed: serializeLandDeedRow(row),
+          firstSpark: summary.firstSparkAwakener,
           volume: summary.volume,
           artworkCount: summary.totalArtworkCount,
           publicUrl: publicOrigin
@@ -2273,6 +2274,7 @@ export function createAppServer(serverOptions = {}) {
           parcelId: summary.parcelId,
           displayName: summary.displayName,
           deed: summary.deed,
+          firstSpark: summary.firstSparkAwakener,
           volume: summary.volume,
           artworkCount: summary.totalArtworkCount,
           publicUrl: publicOrigin
@@ -4415,6 +4417,24 @@ export function createAppServer(serverOptions = {}) {
         ipfs: ipfsResult,
         awakening,
         landDeed,
+        ownership: {
+          sculptureNft: {
+            standard: 'ERC-721',
+            contractAddress: mintResult?.contractAddress || '',
+            tokenId: mintResult?.tokenId ?? null,
+            mintedTo: recipientAddress,
+            custody: 'artist_100_percent',
+            sellerNetPercent: 90,
+            gasSponsoredByPlatform: true,
+            parityWithApiPlacements: true
+          },
+          landDeed: {
+            tokenId: landDeed?.tokenId || '',
+            ownerAddress: landDeed?.ownerAddress || '',
+            ownedByArtist: isLandOwner
+          },
+          firstSparkStake: awakening?.firstSparkRights || null
+        },
         addedToExistingLand: attachingToExistingLand,
         mintedNewLand: !attachingToExistingLand,
         isLandOwner,

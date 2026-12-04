@@ -12,6 +12,7 @@ import {
   resolvePreferredOwnerWallet,
   resolveUserWalletAddresses
 } from './mcp/helpers.mjs';
+import { isAgentOriginatedLand } from './marketplaceService.mjs';
 
 export const USER_ROLES = Object.freeze({
   LANDHOLDER: 'landholder',
@@ -110,7 +111,9 @@ export async function requireExistingParcel(db, parcelId) {
 
   // Resolve canonical pre-DAO owner sub & address
   const deedRow = await db
-    .get('SELECT owner_sub, owner_address FROM land_deed_nfts WHERE parcel_id = ?', [cleanParcelId])
+    .get('SELECT owner_sub, owner_address, original_steward_address FROM land_deed_nfts WHERE parcel_id = ?', [
+      cleanParcelId
+    ])
     .catch(() => null);
   const ownerSub = String(
     deedRow?.owner_sub ||
@@ -126,6 +129,22 @@ export async function requireExistingParcel(db, parcelId) {
       scRow?.recipient_address ||
       ''
   ).trim();
+  const originalStewardAddress = String(
+    deedRow?.original_steward_address || stewardRow?.steward_address || ownerAddress || ''
+  ).trim();
+  const agentOriginated = await isAgentOriginatedLand(db, stewardRow, deedRow);
+  const firstHumanSub = String(stewardRow?.first_human_sub || '').trim();
+  const firstHumanAddress = String(stewardRow?.first_human_address || '').trim();
+  const hasDistinctFirstSpark = Boolean(
+    agentOriginated &&
+      firstHumanSub &&
+      !firstHumanSub.startsWith('agent:') &&
+      firstHumanAddress &&
+      originalStewardAddress &&
+      originalStewardAddress.toLowerCase() !== firstHumanAddress.toLowerCase() &&
+      ownerAddress &&
+      ownerAddress.toLowerCase() !== firstHumanAddress.toLowerCase()
+  );
 
   return {
     parcelId: cleanParcelId,
@@ -136,6 +155,11 @@ export async function requireExistingParcel(db, parcelId) {
     depthMeters: Number(volumeRow?.depth_meters || 14),
     ownerSub,
     ownerAddress,
+    originalStewardAddress,
+    firstHumanSub,
+    firstHumanAddress,
+    hasDistinctFirstSpark,
+    stewardRow,
     parcelRow,
     volumeRow
   };
@@ -251,6 +275,14 @@ export async function resolveActorLandRole(
       signerAddress
     }));
 
+  const isFirstSparkAwakener = Boolean(
+    !isAgent &&
+      parcel.hasDistinctFirstSpark &&
+      ((userId && parcel.firstHumanSub && userId === parcel.firstHumanSub) ||
+        (parcel.firstHumanAddress && walletSet.has(parcel.firstHumanAddress.toLowerCase())))
+  );
+  const isCoCurator = Boolean(isFirstSparkAwakener && !dao && !ownsParcel);
+
   /** @type {'landholder' | 'dao_member' | 'other_human' | 'ai_agent'} */
   let role = USER_ROLES.OTHER_HUMAN;
   if (isAgent) {
@@ -264,6 +296,8 @@ export async function resolveActorLandRole(
 
   // Only a pre-DAO human Landholder can execute governed land mutations directly without a proposal queue
   const canExecuteDirectly = role === USER_ROLES.LANDHOLDER && !dao;
+  // Pre-DAO proposal reviewers: Landholder OR First-Spark Co-Curator; post-DAO: active DAO members
+  const canReviewProposals = Boolean(dao ? isDaoMember : role === USER_ROLES.LANDHOLDER || isCoCurator);
 
   return {
     parcel,
@@ -272,6 +306,9 @@ export async function resolveActorLandRole(
     role,
     isAgent,
     isLandholderPreDao: role === USER_ROLES.LANDHOLDER,
+    isFirstSparkAwakener,
+    isCoCurator,
+    canReviewProposals,
     isDaoMember,
     daoMemberSeat,
     ownsParcelDeed: ownsParcel,

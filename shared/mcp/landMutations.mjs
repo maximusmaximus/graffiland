@@ -16,7 +16,8 @@ import {
 import {
   HUMAN_MAX_DRAW_SPAN_FEET,
   HUMAN_MAX_DRAW_SPAN_METERS,
-  POLICY
+  POLICY,
+  TRANSACTION_FEES
 } from '../constants.mjs';
 import {
   buildDefaultVolumeFromBounds,
@@ -47,6 +48,7 @@ import {
   serializeLandDeedRow,
   serializeLandListingRow
 } from '../landDeedService.mjs';
+import { isAgentOriginatedLand } from '../marketplaceService.mjs';
 import { consumeDraftOnPublish } from '../draftService.mjs';
 import { sanitizeVoxels, validatePublishPayload } from '../../server/services/moderation.mjs';
 import { decodeGeohashBounds, encodeGeohash } from '../../server/services/pol.mjs';
@@ -163,10 +165,11 @@ export async function listLandsWithCurations(db) {
   const userRows = await db
     .all('SELECT id, username, avatar_image, user_number FROM users')
     .catch(() => []);
-  // Single combined query for permanent Land Deed NFTs + active marketplace listings (keeps D1 O(1) <= 15)
+  // Single combined query for permanent Land Deed NFTs + active marketplace listings + agent originator (keeps D1 O(1) <= 15)
   const landDeedJoinRows = await db
     .all(
       `SELECT d.*,
+              aa.agent_id AS original_steward_agent_id,
               l.id AS listing_id,
               l.seller_sub AS listing_seller_sub,
               l.seller_name AS listing_seller_name,
@@ -179,6 +182,8 @@ export async function listLandsWithCurations(db) {
               l.created_at AS listing_created_at,
               l.updated_at AS listing_updated_at
        FROM land_deed_nfts d
+       LEFT JOIN agent_accounts aa
+         ON LOWER(aa.wallet_address) = LOWER(d.original_steward_address)
        LEFT JOIN land_marketplace_listings l
          ON l.parcel_id = d.parcel_id AND l.status = 'active'`
     )
@@ -366,6 +371,26 @@ export async function listLandsWithCurations(db) {
       { fallback: 'Land Holder', includeAt: true }
     );
 
+    const origStewardLower = String(
+      deedRow?.original_steward_address || st?.steward_address || ''
+    ).toLowerCase();
+    const firstHumanAddrLower = String(st?.first_human_address || '').toLowerCase();
+    const isAgentOriginated = Boolean(
+      st?.steward_type === 'agent' ||
+        String(st?.steward_sub || '').startsWith('agent:') ||
+        Boolean(deedRow?.original_steward_agent_id)
+    );
+    const hasDistinctFirstSpark = Boolean(
+      isAgentOriginated &&
+        st?.first_human_sub &&
+        !String(st.first_human_sub).startsWith('agent:') &&
+        firstHumanAddrLower &&
+        origStewardLower &&
+        origStewardLower !== firstHumanAddrLower &&
+        String(deedRow?.owner_address || st?.steward_address || '').toLowerCase() !==
+          firstHumanAddrLower
+    );
+
     parcels.push({
       parcelId,
       geohash,
@@ -392,6 +417,13 @@ export async function listLandsWithCurations(db) {
       lastHumanInteractionType: st?.last_human_interaction_type || '',
       hadHumanInteraction: Number(st?.had_human_interaction || 0) === 1,
       awakenedAt: st?.awakened_at || '',
+      firstHumanSub: st?.first_human_sub || '',
+      firstHumanAddress: st?.first_human_address || '',
+      hasDistinctFirstSpark,
+      firstSparkRoyaltyBps: hasDistinctFirstSpark ? TRANSACTION_FEES.firstSparkAwakenerBps : 0,
+      stewardRoyaltyBps: hasDistinctFirstSpark
+        ? TRANSACTION_FEES.awakenedAgentStewardBps
+        : TRANSACTION_FEES.agentStewardBps,
       humanContributorCount: Number(st?.human_contributor_count || 0),
       openQuestCount: questMap.get(parcelId) || 0,
       totalVolumeEth: Number(st?.total_tx_volume_eth || 0),
@@ -2979,10 +3011,75 @@ export async function applyCreateSculptureOnLand(
   };
 }
 
+/**
+ * Protects the First-Spark human awakener's artwork on an awakened agent/third-party land from
+ * unilateral hiding or deletion by the steward. Only the First-Spark artist themselves, an active
+ * Land DAO quorum decision, or platform moderation/admin may hide or remove it.
+ */
+async function assertNotProtectedFirstSparkArt(
+  db,
+  { sculptureRow, actorSub = '', actorAddress = '', isAdmin = false, viaDaoQuorum = false }
+) {
+  if (isAdmin || viaDaoQuorum || !sculptureRow?.parcel_id) return;
+  const [st, deed] = await Promise.all([
+    db
+      .get(
+        'SELECT first_human_sub, first_human_address, steward_sub, steward_address, steward_type FROM land_steward_state WHERE parcel_id = ?',
+        [sculptureRow.parcel_id]
+      )
+      .catch(() => null),
+    db
+      .get('SELECT original_steward_address, owner_address FROM land_deed_nfts WHERE parcel_id = ?', [
+        sculptureRow.parcel_id
+      ])
+      .catch(() => null)
+  ]);
+  const agentOriginated = await isAgentOriginatedLand(db, st, deed);
+  if (!agentOriginated) return;
+  const firstHumanSub = String(st?.first_human_sub || '').trim();
+  const firstHumanAddr = String(st?.first_human_address || '').trim().toLowerCase();
+  const origStewardAddr = String(deed?.original_steward_address || st?.steward_address || '')
+    .trim()
+    .toLowerCase();
+  const isDistinctAwakenerLand = Boolean(
+    firstHumanSub &&
+      !firstHumanSub.startsWith('agent:') &&
+      firstHumanAddr &&
+      origStewardAddr &&
+      origStewardAddr !== firstHumanAddr
+  );
+  if (!isDistinctAwakenerLand) return;
+
+  const isFirstSparkArtwork =
+    String(sculptureRow.creator_sub || '').trim() === firstHumanSub ||
+    String(sculptureRow.recipient_address || '').trim().toLowerCase() === firstHumanAddr;
+  if (!isFirstSparkArtwork) return;
+
+  const actorIsArtist =
+    (actorSub && String(actorSub).trim() === firstHumanSub) ||
+    (actorAddress && String(actorAddress).trim().toLowerCase() === firstHumanAddr);
+  if (actorIsArtist) return;
+
+  throw new McpServiceError(
+    `Cannot hide or remove "${sculptureRow.title || 'this artwork'}": artwork created by the First-Spark human who awakened this land is permanently protected from unilateral steward removal. Only the artist, an active Land DAO quorum vote, or platform moderation may remove it.`,
+    403,
+    { code: 'FIRST_SPARK_ART_PROTECTED', parcelId: sculptureRow.parcel_id }
+  );
+}
+
 export async function applySetSculptureVisibility(
   db,
-  { sculptureRow, actorAddress, hidden = true, reason = '' }
+  { sculptureRow, actorSub = '', actorAddress, isAdmin = false, viaDaoQuorum = false, hidden = true, reason = '' }
 ) {
+  if (hidden) {
+    await assertNotProtectedFirstSparkArt(db, {
+      sculptureRow,
+      actorSub,
+      actorAddress,
+      isAdmin,
+      viaDaoQuorum
+    });
+  }
   const now = new Date().toISOString();
   const hideFlag = hidden ? 1 : 0;
   const cleanReason = hideFlag
@@ -3013,7 +3110,17 @@ export async function applySetSculptureVisibility(
   };
 }
 
-export async function applyDeleteSculpture(db, { sculptureRow, ownerAddress }) {
+export async function applyDeleteSculpture(
+  db,
+  { sculptureRow, actorSub = '', ownerAddress, isAdmin = false, viaDaoQuorum = false }
+) {
+  await assertNotProtectedFirstSparkArt(db, {
+    sculptureRow,
+    actorSub,
+    actorAddress: ownerAddress,
+    isAdmin,
+    viaDaoQuorum
+  });
   const now = new Date().toISOString();
   await db.run(
     `UPDATE sculptures SET hidden = 1, hidden_reason = 'Removed by property owner', hidden_by = ? WHERE id = ?`,
@@ -3879,7 +3986,9 @@ export async function directOwnerSetSculptureVisibility(
   });
   return applySetSculptureVisibility(db, {
     sculptureRow: perm.row,
+    actorSub: user.id || '',
     actorAddress: resolvePreferredOwnerWallet(user) || perm.ownerAddress,
+    isAdmin: Boolean(user.is_admin),
     hidden: Boolean(hidden),
     reason
   });

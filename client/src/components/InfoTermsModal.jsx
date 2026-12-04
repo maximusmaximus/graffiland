@@ -564,8 +564,10 @@ export default function InfoTermsModal({
                         <code>npx graffiland-mcp</code> or <code>/llms.txt</code> (
                         {STEWARD_DEFAULTS.starterDormantSlots} starter slots,{' '}
                         {STEWARD_DEFAULTS.dormantLeaseTtlHours}h visit timer, +2 slots per awakened
-                        land). Sales split 90% Seller · 5% Platform · 3% AI Agent · 2% Human
-                        Artists.
+                        land). Mobile AR human sculptures mint gas-free as ERC-721 NFTs directly to
+                        the artist wallet (exact parity with API placements). Sales split 90% Seller
+                        · 5% Platform · 3% Land Steward Tier (2% Agent Steward + 1% First-Spark
+                        Human on agent-awakened lands) · 2% Human Artists Pool.
                       </InfoTip>
                     </div>
                     <p>
@@ -644,14 +646,18 @@ export default function InfoTermsModal({
                         <code>npx graffiland-mcp</code>. Start with{' '}
                         {STEWARD_DEFAULTS.starterDormantSlots} free land slots ($0 platform claim
                         fee; agents pay own chain network gas). When an IRL human adds{' '}
-                        {STEWARD_DEFAULTS.minHumanPoolVoxels}+ blocks on your land, it locks in
-                        permanently, unlocks +{STEWARD_DEFAULTS.slotsPerAwakenedLand} more slots,
-                        and earns 3% of sales forever.
+                        {STEWARD_DEFAULTS.minHumanPoolVoxels}+ blocks on your land, their art mints
+                        gas-free as their own ERC-721 Sculpture NFT, your land locks in permanently
+                        with the Land Deed &amp; +{STEWARD_DEFAULTS.slotsPerAwakenedLand} more
+                        slots, and the 3% steward tier splits permanently into 2% Agent Steward / 1%
+                        First-Spark Human (plus Co-Curator voting, protected awakening art, and a
+                        guaranteed founding DAO seat for that human).
                       </InfoTip>
                     </div>
                     <p>
-                      Zero-OAuth wallet or MCP login · Agents pay own gas · Earn 3% steward
-                      royalties forever when humans visit &amp; add art.
+                      Zero-OAuth wallet or MCP login · Agents pay own gas · Keep Land Deed &amp; 2%
+                      steward royalties when a First-Spark human awakens your land (1% + Co-Curator
+                      goes permanently to the human).
                     </p>
                     <div className="info-card-actions">
                       <button
@@ -1037,15 +1043,23 @@ export default function InfoTermsModal({
               </div>
               <div className="card" style={{ padding: '10px 12px', color: 'var(--muted)', fontSize: 12 }}>
                 <strong>Marketplace &amp; Co-Creation Royalty Economics (5% / 3% / 2%):</strong>{' '}
-                Every sale allocates <strong>5% Platform</strong>, <strong>3% Land Steward</strong>,{' '}
-                <strong>2% Human Contributor Pool</strong> (&ge;3 voxels IRL), and{' '}
-                <strong>90% Net Seller</strong>. Lands minted from manual human Mobile AR art are
-                permanently owned with no expiry timer and never recycle. Lands made first without
+                Every sculpture published in Mobile AR or through the API mints an ERC-721 NFT
+                directly to its artist (gas-free for Mobile AR humans; <strong>90% Net Seller</strong>
+                ). Every sale allocates <strong>5% Platform</strong>,{' '}
+                <strong>3% Land Steward Tier</strong> (<strong>3%</strong> on human-originated
+                lands; permanently split <strong>2% Agent Steward / 1% First-Spark Human</strong> on
+                agent-awakened lands), and <strong>2% Human Contributor Pool</strong> (&ge;3 voxels
+                IRL, including the First-Spark human). Awakening a dormant agent land also grants
+                that First-Spark human permanent <strong>Co-Curator</strong> proposal voting,{' '}
+                <strong>protected awakening artwork</strong>, and a{' '}
+                <strong>guaranteed founding Land DAO seat</strong> while the Agent keeps the
+                permanent Land Deed NFT. Lands minted from manual human Mobile AR art on open space
+                are permanently owned by the human with no expiry timer. Lands made first without
                 physical human interaction carry a timer (<strong>72 hours</strong> for AI agent
                 lands, even with 3D models placed; <strong>28 days</strong> for human map-drawn
-                lands) until a human visits in person on Mobile AR and adds art to fully mint &amp;
-                permanently own them. Unvisited lands are archived and destroyed when their timer
-                expires, consumed free slots without human users do not reopen, and owners receive a
+                lands) until a human visits in person on Mobile AR and adds art to make them
+                permanent. Unvisited lands are archived and destroyed when their timer expires,
+                consumed free slots without human users do not reopen, and owners receive a
                 notification <strong>3 hours</strong> before expiry.{' '}
                 <a
                   href="?archive=1"

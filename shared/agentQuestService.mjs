@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { decodeGeohashBounds, encodeGeohash, haversineMeters } from '../server/services/pol.mjs';
-import { LAND_VOLUME_LIMITS, STEWARD_DEFAULTS } from './constants.mjs';
+import { LAND_VOLUME_LIMITS, STEWARD_DEFAULTS, TRANSACTION_FEES } from './constants.mjs';
 import {
   buildDefaultVolumeFromBounds,
   buildParcelShareUrl,
@@ -17,6 +17,7 @@ import {
   reapAndArchiveExpiredLands
 } from './landArchiveService.mjs';
 import {
+  createNotification,
   getUserMintCapacityStatus,
   notifyAfterSculpturePublished,
   notifyFreeLimitReached,
@@ -37,7 +38,8 @@ import { generateVoxelPrefab } from './proceduralSculpt.mjs';
 import {
   calculateFeeSplitBreakdown,
   getParcelQualifiedHumanContributors,
-  recordFeeLedgerSplit
+  recordFeeLedgerSplit,
+  resolveParcelFirstSparkContext
 } from './marketplaceService.mjs';
 import { getLandSecurityPolicy, seedLandSecurityPolicy } from './landmarkService.mjs';
 
@@ -1335,11 +1337,17 @@ export async function awakenParcelByHumanVisit(
     );
 
     if (Number(activeQuest.bounty_eth || 0) > 0) {
-      const contributors = await getParcelQualifiedHumanContributors(db, cleanParcel);
+      const [contributors, bountyFirstSpark] = await Promise.all([
+        getParcelQualifiedHumanContributors(db, cleanParcel),
+        resolveParcelFirstSparkContext(db, cleanParcel)
+      ]);
       const splits = calculateFeeSplitBreakdown(activeQuest.bounty_eth, {
         sellerAddress: artistAddress,
         platformAddress,
         agentStewardAddress: steward?.steward_address || platformAddress,
+        firstSparkAwakenerAddress: bountyFirstSpark?.active ? bountyFirstSpark.address : '',
+        firstSparkAwakenerSub: bountyFirstSpark?.active ? bountyFirstSpark.userSub : '',
+        firstSparkAwakenerName: bountyFirstSpark?.active ? bountyFirstSpark.name : '',
         humanContributors: contributors
       });
       bountyPaidEth = splits.seller.amountEth;
@@ -1363,7 +1371,8 @@ export async function awakenParcelByHumanVisit(
         [
           splits.grossEth,
           splits.agentSteward.amountEth,
-          splits.humanContributors.poolEth,
+          Number(splits.humanContributors.poolEth || 0) +
+            Number(splits.firstSparkAwakener?.amountEth || 0),
           splits.platform.amountEth,
           now,
           cleanParcel
@@ -1451,6 +1460,61 @@ export async function awakenParcelByHumanVisit(
     // Non-fatal: deed will lazily backfill on next detail/management query
   }
 
+  const firstSparkCtx = await resolveParcelFirstSparkContext(db, cleanParcel).catch(() => ({
+    active: false,
+    wasDistinctAwakener: false,
+    userSub: '',
+    firstHumanSub: '',
+    address: '',
+    royaltyBps: 0,
+    stewardRoyaltyBps: TRANSACTION_FEES.agentStewardBps,
+    coCurator: false,
+    artProtected: false,
+    guaranteedDaoSeat: false
+  }));
+  const isArtistFirstSpark = Boolean(
+    firstSparkCtx.active && artistUser?.id && firstSparkCtx.userSub === artistUser.id
+  );
+  const firstSparkRights = {
+    isFirstSparkAwakener: isArtistFirstSpark,
+    activeOnLand: Boolean(firstSparkCtx.active),
+    royaltyBps: firstSparkCtx.active ? TRANSACTION_FEES.firstSparkAwakenerBps : 0,
+    royaltyPercent: firstSparkCtx.active ? TRANSACTION_FEES.firstSparkAwakenerBps / 100 : 0,
+    stewardRoyaltyBps: firstSparkCtx.stewardRoyaltyBps,
+    stewardRoyaltyPercent: firstSparkCtx.stewardRoyaltyBps / 100,
+    coCurator: isArtistFirstSpark,
+    artProtected: isArtistFirstSpark,
+    guaranteedDaoSeat: Boolean(
+      firstSparkCtx.wasDistinctAwakener &&
+        artistUser?.id &&
+        firstSparkCtx.firstHumanSub === artistUser.id
+    ),
+    sculptureNftCustody: 'artist_100_percent',
+    landDeedHolder: firstSparkCtx.active ? steward?.steward_type || 'agent' : 'artist'
+  };
+
+  if (awakenedNow && isArtistFirstSpark && artistUser?.id) {
+    await createNotification(db, {
+      userSub: artistUser.id,
+      category: 'governance_proposals',
+      severity: 'info',
+      title: `🔥 First-Spark Co-Curator unlocked on ${cleanParcel}`,
+      message:
+        'Your Mobile AR sculpture minted as your ERC-721 NFT and made this land permanent! You permanently earned 1% First-Spark royalties (split from the 3% steward tier), your 2% Human Pool share, Co-Curator proposal voting, protected artwork status, and a guaranteed founding DAO seat.',
+      parcelId: cleanParcel,
+      sculptureId,
+      actionType: 'open_governance_land',
+      actionLabel: 'Open Governance',
+      meta: {
+        parcelId: cleanParcel,
+        firstSparkRoyaltyBps: TRANSACTION_FEES.firstSparkAwakenerBps,
+        stewardRoyaltyBps: TRANSACTION_FEES.awakenedAgentStewardBps,
+        coCurator: true,
+        guaranteedDaoSeat: true
+      }
+    }).catch(() => {});
+  }
+
   return {
     parcelId: cleanParcel,
     awakenedParcel: awakenedNow,
@@ -1459,6 +1523,8 @@ export async function awakenParcelByHumanVisit(
     qualifiesForContributorPool: qualifiesForPool,
     minVoxelsRequired: STEWARD_DEFAULTS.minHumanPoolVoxels,
     contributorPoolPercent: 2,
+    firstSparkRoyaltyPercent: firstSparkRights.royaltyPercent,
+    firstSparkRights,
     humanContributorCount: humanCount,
     xpAwarded,
     questCompleted
@@ -1487,9 +1553,10 @@ export async function getLandTelemetry(db, parcelId) {
     [cleanParcel]
   );
   const counts = Object.fromEntries((layerCounts || []).map((r) => [r.role, Number(r.cnt || 0)]));
-  const [contributors, securityPolicy] = await Promise.all([
+  const [contributors, securityPolicy, firstSpark] = await Promise.all([
     getParcelQualifiedHumanContributors(db, cleanParcel),
-    getLandSecurityPolicy(db, cleanParcel)
+    getLandSecurityPolicy(db, cleanParcel),
+    resolveParcelFirstSparkContext(db, cleanParcel)
   ]);
 
   return {
@@ -1514,6 +1581,7 @@ export async function getLandTelemetry(db, parcelId) {
           awakenedAt: steward.awakened_at
         }
       : null,
+    firstSparkAwakener: firstSpark,
     layers: {
       stewardStageCount: counts.steward_stage || 0,
       artistWorkCount: counts.artist_work || 0
@@ -1523,7 +1591,14 @@ export async function getLandTelemetry(db, parcelId) {
       totalVolumeEth: Number(steward?.total_tx_volume_eth || 0),
       platformFeesEth: Number(steward?.platform_fees_eth || 0),
       agentRoyaltiesEth: Number(steward?.agent_royalties_eth || 0),
-      humanRoyaltiesEth: Number(steward?.human_royalties_eth || 0)
+      humanRoyaltiesEth: Number(steward?.human_royalties_eth || 0),
+      royaltySplitBps: {
+        platformBps: TRANSACTION_FEES.platformBps,
+        stewardBps: firstSpark.stewardRoyaltyBps,
+        firstSparkAwakenerBps: firstSpark.royaltyBps,
+        humanPoolBps: TRANSACTION_FEES.humanContributorBps,
+        sellerNetBps: TRANSACTION_FEES.sellerNetBps
+      }
     },
     quests: (quests || []).map((q) => serializeQuestRow(q, steward, curation, parcel))
   };

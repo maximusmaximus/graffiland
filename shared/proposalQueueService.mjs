@@ -452,12 +452,13 @@ export async function createProposal(
   const row = await db.get('SELECT * FROM proposal_queues WHERE id = ?', [id]);
   const proposal = serializeProposalRow(row, []);
 
-  // Notify Landholder (pre-DAO) or ALL DAO members (post-DAO) across In-App, Paired Agents, and Chat metadata
-  const recipients = dao
-    ? dao.members.map((m) => m.userSub)
-    : roleCtx.parcel.ownerSub
-      ? [roleCtx.parcel.ownerSub]
-      : [];
+  // Notify Landholder + First-Spark Co-Curator (pre-DAO) or ALL DAO members (post-DAO) across In-App, Paired Agents, and Chat metadata
+  const preDaoRecipients = [];
+  if (roleCtx.parcel.ownerSub) preDaoRecipients.push(roleCtx.parcel.ownerSub);
+  if (roleCtx.parcel.hasDistinctFirstSpark && roleCtx.parcel.firstHumanSub) {
+    preDaoRecipients.push(roleCtx.parcel.firstHumanSub);
+  }
+  const recipients = dao ? dao.members.map((m) => m.userSub) : preDaoRecipients;
   const notifiedUsers = await dispatchGovernanceNotifications(db, {
     recipientSubs: recipients,
     parcelId: roleCtx.parcel.parcelId,
@@ -1487,10 +1488,10 @@ export async function respondToProposal(
     };
   }
 
-  // Case 2: Pre-DAO Landholder single-owner approval
-  if (!roleCtx.isLandholderPreDao) {
+  // Case 2: Pre-DAO Landholder OR First-Spark Co-Curator approval
+  if (!roleCtx.isLandholderPreDao && !roleCtx.isCoCurator) {
     throw new McpServiceError(
-      `Only the Landholder of ${row.parcel_id} can accept or reject proposals.`,
+      `Only the Landholder or First-Spark Co-Curator of ${row.parcel_id} can accept or reject proposals.`,
       403,
       { code: 'LANDHOLDER_REQUIRED' }
     );
@@ -1535,28 +1536,36 @@ export async function respondToProposal(
     ]
   );
 
+  const actorDecisionLabel = roleCtx.isCoCurator ? 'co_curator' : 'landholder';
   await recordProposalAudit(db, {
     proposalId: cleanId,
     parcelId: row.parcel_id,
-    eventType: `landholder_${nextStatus}`,
+    eventType: `${actorDecisionLabel}_${nextStatus}`,
     actorSub: roleCtx.actorSub,
-    actorRole: roleCtx.role,
+    actorRole: roleCtx.isCoCurator ? 'co_curator' : roleCtx.role,
     actorAddress: verifiedSigner,
     signature: String(signature || ''),
-    detail: { decision: cleanDecision, note: cleanNote }
+    detail: { decision: cleanDecision, note: cleanNote, isCoCurator: Boolean(roleCtx.isCoCurator) }
   });
 
   const updatedRow = await db.get('SELECT * FROM proposal_queues WHERE id = ?', [cleanId]);
   const serialized = serializeProposalRow(updatedRow, []);
 
+  const decisionRecipients = [row.proposer_sub];
+  if (roleCtx.isCoCurator && roleCtx.parcel.ownerSub) {
+    decisionRecipients.push(roleCtx.parcel.ownerSub);
+  } else if (roleCtx.parcel.hasDistinctFirstSpark && roleCtx.parcel.firstHumanSub) {
+    decisionRecipients.push(roleCtx.parcel.firstHumanSub);
+  }
+
   await dispatchGovernanceNotifications(db, {
-    recipientSubs: [row.proposer_sub],
+    recipientSubs: decisionRecipients,
     parcelId: row.parcel_id,
     sculptureId: row.sculpture_id || '',
     proposal: serialized,
     eventLabel: `proposal_${nextStatus}`,
     title: `Proposal ${nextStatus}: ${row.title}`,
-    message: `Landholder ${nextStatus} your proposal "${row.title}" on ${row.parcel_id}.`,
+    message: `${roleCtx.isCoCurator ? 'First-Spark Co-Curator' : 'Landholder'} ${nextStatus} proposal "${row.title}" on ${row.parcel_id}.`,
     notifyMobileFn
   });
 

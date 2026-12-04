@@ -31,14 +31,37 @@ describe('GRAFFILAND V2 Contracts & 5%/3%/2% Economic Constants', () => {
     for (const fn of [
       'PLATFORM_BPS',
       'AGENT_STEWARD_BPS',
+      'AWAKENED_AGENT_STEWARD_BPS',
+      'FIRST_SPARK_AWAKENER_BPS',
       'HUMAN_POOL_BPS',
       'TOTAL_FEE_BPS',
       'computeFeeSplit',
+      'computeFeeSplitWithAwakener',
       'setParcelParticipants',
+      'setParcelParticipantsWithAwakener',
+      'setParcelFirstSparkAwakener',
+      'getParcelFirstSparkAwakener',
       'depositParcelFee',
       'withdraw'
     ]) {
       assert.ok(routerAbiNames.has(fn), `GraffilandRoyaltyRouter missing ABI member ${fn}`);
+    }
+
+    assert.ok(artifacts.GraffilandLandDeed?.bytecode?.startsWith('0x60'));
+    const deedAbiNames = new Set(
+      artifacts.GraffilandLandDeed.abi.map((x) => x.name).filter(Boolean)
+    );
+    for (const fn of [
+      'AGENT_STEWARD_FEE_BPS',
+      'AWAKENED_STEWARD_FEE_BPS',
+      'FIRST_SPARK_AWAKENER_FEE_BPS',
+      'mintLandDeed',
+      'mintAwakenedLandDeed',
+      'setFirstSparkAwakener',
+      'getFirstSparkRecord',
+      'firstSparkRecords'
+    ]) {
+      assert.ok(deedAbiNames.has(fn), `GraffilandLandDeed missing ABI member ${fn}`);
     }
 
     const marketAbiNames = new Set(
@@ -57,6 +80,8 @@ describe('GRAFFILAND V2 Contracts & 5%/3%/2% Economic Constants', () => {
 
     assert.equal(TRANSACTION_FEES.platformBps, 500);
     assert.equal(TRANSACTION_FEES.agentStewardBps, 300);
+    assert.equal(TRANSACTION_FEES.awakenedAgentStewardBps, 200);
+    assert.equal(TRANSACTION_FEES.firstSparkAwakenerBps, 100);
     assert.equal(TRANSACTION_FEES.humanContributorBps, 200);
     assert.equal(TRANSACTION_FEES.totalBps, 1000);
     assert.equal(TRANSACTION_FEES.sellerNetBps, 9000);

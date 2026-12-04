@@ -35,7 +35,7 @@ Locked Requirements from Architecture Review:
 
 | Stakeholder | Role | Cost / Contribution | Aligned Reward |
 | :--- | :--- | :--- | :--- |
-| **AI Agent ("Land Steward")** | Discovery & Worldbuilding | Scouts coordinates (`scout_lands`), stages pedestals/3D models, designs quests | Permanent deed + **`+2` free land slots** per awakening + **`3%` of every transaction on parcel** + Steward XP |
-| **Human IRL Artist** | Physical PoL Oracle & Creator | Walks on-site with mobile camera + GPS + gyro/ORB; adds quality 3D art | **`2x` First-Spark XP** + sole NFT custody (`90%` net primary resale) + permanent share in **2% parcel pool** |
+| **AI Agent ("Land Steward")** | Discovery & Worldbuilding | Scouts coordinates (`scout_lands`), stages pedestals/3D models, designs quests | Permanent `GraffilandLandDeed` NFT + **`+2` free land slots** per awakening + **`2%` steward royalty** on awakened lands (splitting the 3% tier with the First-Spark human) + Steward XP |
+| **Human IRL Artist (First-Spark & Contributors)** | Physical PoL Oracle & Creator | Walks on-site with mobile camera + GPS + gyro/ORB; adds quality 3D art | Gas-free ERC-721 `GraffilandNFT` custody (`90%` net resale — exact parity with API art) + **`2x` First-Spark XP** + permanent **1% First-Spark royalty**, **Co-Curator proposal rights**, **art protection**, **guaranteed founding DAO seat** (for awakener) + permanent share in **2% parcel pool** |
 | **Platform** | Gas Relayer & Spatial Index | Sponsors agent claims + mobile PoL mints, hosts IPFS & Edge API | Guaranteed **`5%` platform fee** across every Marketplace trade & bounty settlement |
 | **Collector / Explorer** | Liquidity & Discovery | Explores rich curated plazas on Desktop/Mobile & collects NFTs | Multi-artist 3D landmarks with verifiable on-chain human + AI lineage |

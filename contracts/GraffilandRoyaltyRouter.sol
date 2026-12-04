@@ -7,16 +7,22 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 /**
  * @title GraffilandRoyaltyRouter
  * @notice Collects and deterministically splits transaction fees on every GRAFFILAND trade, quest payout,
- *         and secondary sale:
+ *         and secondary sale (10% total fee, 90% Seller Net):
  *         - 5% (500 bps) Platform Treasury
- *         - 3% (300 bps) Agent Land Steward
- *         - 2% (200 bps) Human IRL Contributors (shared pro-rata across qualified parcel artists)
+ *         - 3% (300 bps) Land Steward Tier:
+ *             - Human-created land (no distinct awakener): 3% (300 bps) to Land Steward
+ *             - Agent-claimed land awakened by a First-Spark human: permanently split
+ *               2% (200 bps) Agent Land Steward + 1% (100 bps) First-Spark Human Awakener
+ *         - 2% (200 bps) Human IRL Contributors (shared pro-rata across qualified 3+ block artists,
+ *           including the First-Spark awakener)
  *         Uses pull-payment vaults so malformed recipient contracts cannot DoS settlements.
  */
 contract GraffilandRoyaltyRouter is Ownable, ReentrancyGuard {
     uint256 public constant BPS_DENOMINATOR = 10_000;
     uint256 public constant PLATFORM_BPS = 500; // 5%
-    uint256 public constant AGENT_STEWARD_BPS = 300; // 3%
+    uint256 public constant AGENT_STEWARD_BPS = 300; // 3% total Land Steward tier
+    uint256 public constant AWAKENED_AGENT_STEWARD_BPS = 200; // 2% Agent Steward when awakened by a distinct human
+    uint256 public constant FIRST_SPARK_AWAKENER_BPS = 100; // 1% permanent cut to First-Spark human awakener
     uint256 public constant HUMAN_POOL_BPS = 200; // 2%
     uint256 public constant TOTAL_FEE_BPS = PLATFORM_BPS + AGENT_STEWARD_BPS + HUMAN_POOL_BPS; // 10%
 
@@ -25,6 +31,7 @@ contract GraffilandRoyaltyRouter is Ownable, ReentrancyGuard {
 
     struct ParcelPool {
         address steward;
+        address firstSparkAwakener;
         address[] contributors;
         uint16[] weightsBps; // sums to 10_000
     }
@@ -33,6 +40,12 @@ contract GraffilandRoyaltyRouter is Ownable, ReentrancyGuard {
     mapping(address => uint256) public pendingWithdrawals;
 
     event ParcelPoolUpdated(bytes32 indexed parcelId, address indexed steward, uint256 contributorCount);
+    event ParcelFirstSparkUpdated(bytes32 indexed parcelId, address indexed firstSparkAwakener);
+    event FirstSparkRoyaltyAllocated(
+        bytes32 indexed parcelId,
+        address indexed firstSparkAwakener,
+        uint256 amount
+    );
     event FeeDistributed(
         bytes32 indexed parcelId,
         uint256 totalFee,
@@ -85,12 +98,66 @@ contract GraffilandRoyaltyRouter is Ownable, ReentrancyGuard {
         sellerNet = grossAmount - totalFee;
     }
 
+    function computeFeeSplitWithAwakener(uint256 grossAmount, bool hasDistinctFirstSpark)
+        public
+        pure
+        returns (
+            uint256 sellerNet,
+            uint256 totalFee,
+            uint256 platformFee,
+            uint256 agentFee,
+            uint256 firstSparkFee,
+            uint256 humanFee
+        )
+    {
+        platformFee = (grossAmount * PLATFORM_BPS) / BPS_DENOMINATOR;
+        if (hasDistinctFirstSpark) {
+            agentFee = (grossAmount * AWAKENED_AGENT_STEWARD_BPS) / BPS_DENOMINATOR;
+            firstSparkFee = (grossAmount * FIRST_SPARK_AWAKENER_BPS) / BPS_DENOMINATOR;
+        } else {
+            agentFee = (grossAmount * AGENT_STEWARD_BPS) / BPS_DENOMINATOR;
+            firstSparkFee = 0;
+        }
+        humanFee = (grossAmount * HUMAN_POOL_BPS) / BPS_DENOMINATOR;
+        totalFee = platformFee + agentFee + firstSparkFee + humanFee;
+        sellerNet = grossAmount - totalFee;
+    }
+
     function setParcelParticipants(
         bytes32 parcelId,
         address steward,
         address[] calldata contributors,
         uint16[] calldata weightsBps
     ) external onlyRelayerOrOwner {
+        _setParcelParticipants(parcelId, steward, _pools[parcelId].firstSparkAwakener, contributors, weightsBps);
+    }
+
+    function setParcelParticipantsWithAwakener(
+        bytes32 parcelId,
+        address steward,
+        address firstSparkAwakener,
+        address[] calldata contributors,
+        uint16[] calldata weightsBps
+    ) external onlyRelayerOrOwner {
+        _setParcelParticipants(parcelId, steward, firstSparkAwakener, contributors, weightsBps);
+    }
+
+    function setParcelFirstSparkAwakener(bytes32 parcelId, address firstSparkAwakener)
+        external
+        onlyRelayerOrOwner
+    {
+        require(parcelId != bytes32(0), "RoyaltyRouter: invalid parcel");
+        _pools[parcelId].firstSparkAwakener = firstSparkAwakener;
+        emit ParcelFirstSparkUpdated(parcelId, firstSparkAwakener);
+    }
+
+    function _setParcelParticipants(
+        bytes32 parcelId,
+        address steward,
+        address firstSparkAwakener,
+        address[] calldata contributors,
+        uint16[] calldata weightsBps
+    ) internal {
         require(parcelId != bytes32(0), "RoyaltyRouter: invalid parcel");
         require(contributors.length == weightsBps.length, "RoyaltyRouter: length mismatch");
 
@@ -105,10 +172,14 @@ contract GraffilandRoyaltyRouter is Ownable, ReentrancyGuard {
 
         ParcelPool storage pool = _pools[parcelId];
         pool.steward = steward;
+        pool.firstSparkAwakener = firstSparkAwakener;
         pool.contributors = contributors;
         pool.weightsBps = weightsBps;
 
         emit ParcelPoolUpdated(parcelId, steward, contributors.length);
+        if (firstSparkAwakener != address(0)) {
+            emit ParcelFirstSparkUpdated(parcelId, firstSparkAwakener);
+        }
     }
 
     function getParcelParticipants(bytes32 parcelId)
@@ -120,9 +191,14 @@ contract GraffilandRoyaltyRouter is Ownable, ReentrancyGuard {
         return (pool.steward, pool.contributors, pool.weightsBps);
     }
 
+    function getParcelFirstSparkAwakener(bytes32 parcelId) external view returns (address) {
+        return _pools[parcelId].firstSparkAwakener;
+    }
+
     /**
      * @notice Accepts the 10% total fee (`msg.value`) and allocates 50% (5% of tx) to Platform,
-     *         30% (3% of tx) to Agent Steward, and 20% (2% of tx) pro-rata across Human Contributors.
+     *         30% (3% of tx) to Land Steward (split 2% Steward + 1% First-Spark Human on agent-awakened lands),
+     *         and 20% (2% of tx) pro-rata across Human Contributors.
      */
     function depositParcelFee(bytes32 parcelId, address fallbackSteward) external payable nonReentrant {
         require(msg.value > 0, "RoyaltyRouter: zero fee");
@@ -135,8 +211,8 @@ contract GraffilandRoyaltyRouter is Ownable, ReentrancyGuard {
 
     function _allocateFee(bytes32 parcelId, address fallbackSteward, uint256 totalFee) internal {
         uint256 platformAmount = (totalFee * PLATFORM_BPS) / TOTAL_FEE_BPS;
-        uint256 agentAmount = (totalFee * AGENT_STEWARD_BPS) / TOTAL_FEE_BPS;
-        uint256 humanPoolAmount = totalFee - platformAmount - agentAmount;
+        uint256 stewardTierAmount = (totalFee * AGENT_STEWARD_BPS) / TOTAL_FEE_BPS;
+        uint256 humanPoolAmount = totalFee - platformAmount - stewardTierAmount;
 
         pendingWithdrawals[platformTreasury] += platformAmount;
 
@@ -144,6 +220,15 @@ contract GraffilandRoyaltyRouter is Ownable, ReentrancyGuard {
         address stewardAddr = pool.steward != address(0)
             ? pool.steward
             : (fallbackSteward != address(0) ? fallbackSteward : platformTreasury);
+        address firstSparkAddr = pool.firstSparkAwakener;
+        uint256 agentAmount = stewardTierAmount;
+
+        if (firstSparkAddr != address(0) && firstSparkAddr != stewardAddr) {
+            uint256 firstSparkAmount = (totalFee * FIRST_SPARK_AWAKENER_BPS) / TOTAL_FEE_BPS;
+            agentAmount = stewardTierAmount - firstSparkAmount;
+            pendingWithdrawals[firstSparkAddr] += firstSparkAmount;
+            emit FirstSparkRoyaltyAllocated(parcelId, firstSparkAddr, firstSparkAmount);
+        }
         pendingWithdrawals[stewardAddr] += agentAmount;
 
         uint256 cLen = pool.contributors.length;

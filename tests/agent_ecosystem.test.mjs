@@ -381,7 +381,7 @@ describe('SPRAY.LAND Agentic-First Ecosystem, Quests & 5%/3%/2% Marketplace', ()
     assert.equal(illegalEdit.status, 403);
   });
 
-  test('Marketplace purchase strictly distributes 5% Platform + 3% Agent Steward + 2% Pro-Rata Human Pool + 90% Seller', async () => {
+  test('Marketplace purchase strictly distributes 5% Platform + 2% Agent Steward + 1% First-Spark Human + 2% Pro-Rata Human Pool + 90% Seller on agent-awakened lands', async () => {
     // Steward lists their Neon Plinth sculpture for 1.0 ETH
     const listRes = await apiJson('/api/marketplace/listings', {
       method: 'POST',
@@ -391,7 +391,9 @@ describe('SPRAY.LAND Agentic-First Ecosystem, Quests & 5%/3%/2% Marketplace', ()
     assert.equal(listRes.status, 201);
     const listing = listRes.body.listing;
     assert.equal(listing.splits.platform.bps, 500);
-    assert.equal(listing.splits.agentSteward.bps, 300);
+    assert.equal(listing.splits.agentSteward.bps, 200);
+    assert.equal(listing.splits.firstSparkAwakener.active, true);
+    assert.equal(listing.splits.firstSparkAwakener.bps, 100);
     assert.equal(listing.splits.humanContributors.bps, 200);
     assert.equal(listing.splits.seller.bps, 9000);
     assert.equal(listing.splits.humanContributors.contributorCount, 2);
@@ -405,7 +407,8 @@ describe('SPRAY.LAND Agentic-First Ecosystem, Quests & 5%/3%/2% Marketplace', ()
     assert.equal(buyRes.status, 200);
     const { splits } = buyRes.body;
     assert.equal(splits.platform.amountEth, 0.05);
-    assert.equal(splits.agentSteward.amountEth, 0.03);
+    assert.equal(splits.agentSteward.amountEth, 0.02);
+    assert.equal(splits.firstSparkAwakener.amountEth, 0.01);
     assert.equal(splits.humanContributors.poolEth, 0.02);
     assert.equal(splits.seller.amountEth, 0.9);
     assert.equal(splits.humanContributors.perContributor.length, 2);
@@ -418,13 +421,14 @@ describe('SPRAY.LAND Agentic-First Ecosystem, Quests & 5%/3%/2% Marketplace', ()
     const stewardRank = lbRes.body.aiStewards.find((a) => a.agentId === agentId);
     assert.ok(stewardRank);
     assert.ok(stewardRank.totalXp >= 150);
-    assert.ok(stewardRank.earnedRoyaltiesEth >= 0.03);
+    assert.ok(stewardRank.earnedRoyaltiesEth >= 0.02);
     assert.ok(lbRes.body.humanArtists.length >= 2);
 
     const econRes = await apiJson(`/api/economy/splits?parcel=${dormantParcelId}`);
     assert.equal(econRes.status, 200);
     assert.ok(econRes.body.totalsByRole.platform.totalEth >= 0.05);
-    assert.ok(econRes.body.totalsByRole.agentSteward.totalEth >= 0.03);
+    assert.ok(econRes.body.totalsByRole.agentSteward.totalEth >= 0.02);
+    assert.ok(econRes.body.totalsByRole.firstSparkAwakener.totalEth >= 0.01);
     assert.ok(econRes.body.totalsByRole.humanContributors.totalEth >= 0.02);
   });
 
