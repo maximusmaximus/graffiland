@@ -121,6 +121,7 @@ import {
 import {
   emitMetadataUpdateOnChain,
   getChainStatus,
+  mintLandDeedOnRobinhoodChain,
   mintOnRobinhoodChain
 } from './services/blockchain.mjs';
 import {
@@ -165,6 +166,7 @@ import {
   getLandDeedSummary,
   listActiveLandMarketplaceListings,
   listLandDeedForSale,
+  reissueLandDeed,
   serializeLandDeedRow,
   syncLandDeedOwnership,
   transferLandDeed
@@ -2258,10 +2260,12 @@ export function createAppServer(serverOptions = {}) {
   app.get('/api/lands/:parcelId/deed.json', async (req, res) => {
     try {
       const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const chainCfg = getChainStatus();
       const summary = await getLandDeedSummary(chatDb, {
         parcelId: req.params.parcelId,
-        chainCfg: getChainStatus(),
-        publicUrl: publicOrigin
+        chainCfg,
+        publicUrl: publicOrigin,
+        mintLandDeedFn: chainCfg.landDeedLiveReady ? mintLandDeedOnRobinhoodChain : null
       });
       if (!summary.deed) {
         return res.status(404).json({
@@ -2287,11 +2291,13 @@ export function createAppServer(serverOptions = {}) {
     try {
       const caller = getAuthUserFromRequest(req);
       const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const chainCfg = getChainStatus();
       const out = await getLandDeedSummary(chatDb, {
         parcelId: req.params.parcelId,
         callerUser: caller,
-        chainCfg: getChainStatus(),
-        publicUrl: publicOrigin
+        chainCfg,
+        publicUrl: publicOrigin,
+        mintLandDeedFn: chainCfg.landDeedLiveReady ? mintLandDeedOnRobinhoodChain : null
       });
       res.json(out);
     } catch (err) {
@@ -2312,7 +2318,8 @@ export function createAppServer(serverOptions = {}) {
         externalTxHash: req.body?.externalTxHash || '',
         walletSignature: req.body?.walletSignature || '',
         chainCfg,
-        publicUrl: publicOrigin
+        publicUrl: publicOrigin,
+        mintLandDeedFn: chainCfg.landDeedLiveReady ? mintLandDeedOnRobinhoodChain : null
       });
       res.json(out);
     } catch (err) {
@@ -4343,6 +4350,8 @@ export function createAppServer(serverOptions = {}) {
         changeSummary: autoFitApplied ? 'Initial mobile publish (auto-fitted to open spot)' : 'Initial mobile publish'
       });
 
+      const serverChainCfg = getChainStatus();
+      const serverMintLandDeedFn = serverChainCfg.landDeedLiveReady ? mintLandDeedOnRobinhoodChain : null;
       const awakening = await awakenParcelByHumanVisit(chatDb, {
         parcelId: effectiveParcelId,
         sculptureId,
@@ -4352,7 +4361,10 @@ export function createAppServer(serverOptions = {}) {
         isCustomModel: Boolean(resolvedCustomModel),
         questId: req.body?.questId || '',
         plinthSlotId: req.body?.plinthSlotId || '',
-        platformAddress: getChainStatus().royaltyReceiver
+        platformAddress: serverChainCfg.royaltyReceiver,
+        chainCfg: serverChainCfg,
+        publicUrl: CONFIG.publicUrl,
+        mintLandDeedFn: serverMintLandDeedFn
       });
 
       if (req.body?.draftId) {
@@ -4367,7 +4379,9 @@ export function createAppServer(serverOptions = {}) {
             ownerSub: attachingToExistingLand ? '' : req.user.id,
             ownerAddress: attachingToExistingLand ? '' : recipientAddress,
             trigger: attachingToExistingLand ? 'awakened' : 'mobile_ar_mint',
-            chainCfg: getChainStatus()
+            chainCfg: serverChainCfg,
+            publicUrl: CONFIG.publicUrl,
+            mintLandDeedFn: serverMintLandDeedFn
           });
           landDeed = deedRes?.deed || null;
         } catch {
@@ -4512,6 +4526,28 @@ export function createAppServer(serverOptions = {}) {
       res.status(err?.statusCode || 400).json({ error: err.message || 'Could not mute actor' });
     }
   });
+  app.post('/api/admin/lands/:parcelId/deed/reissue', requireAdmin, async (req, res) => {
+    try {
+      const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const chainCfg = getChainStatus();
+      const out = await reissueLandDeed(chatDb, {
+        parcelId: req.params.parcelId,
+        ownerSub: req.body?.ownerSub || '',
+        ownerAddress: req.body?.ownerAddress || '',
+        trigger: req.body?.trigger || 'admin_reissue',
+        chainCfg,
+        publicUrl: publicOrigin,
+        mintLandDeedFn: chainCfg.landDeedLiveReady ? mintLandDeedOnRobinhoodChain : null,
+        forgetPrevious: req.body?.forgetPrevious !== false,
+        force: Boolean(req.body?.force),
+        requireLiveChain: Boolean(req.body?.requireLiveChain)
+      });
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Could not reissue Land Deed NFT' });
+    }
+  });
+
   app.get('/api/admin/sculptures', requireAdmin, (_req, res) => {
     const rows = db.prepare('SELECT * FROM sculptures ORDER BY created_at DESC').all();
     res.json({

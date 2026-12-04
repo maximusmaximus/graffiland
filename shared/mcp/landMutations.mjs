@@ -256,6 +256,29 @@ export async function listLandsWithCurations(db) {
   );
 
   const allParcelIds = new Set([...scMap.keys(), ...lpMap.keys()]);
+  const allNeighborVolumes = [];
+  for (const [pid, vr] of volumeMap.entries()) {
+    if (!vr) continue;
+    let corners = [];
+    if (vr.corners_json) {
+      try {
+        const parsed = JSON.parse(vr.corners_json);
+        if (Array.isArray(parsed) && parsed.length >= 4) corners = parsed.slice(0, 4);
+      } catch {
+        corners = [];
+      }
+    }
+    allNeighborVolumes.push({
+      parcelId: pid,
+      centerLat: Number(vr.center_lat),
+      centerLng: Number(vr.center_lng),
+      widthMeters: Number(vr.width_meters),
+      depthMeters: Number(vr.depth_meters),
+      heightMeters: Number(vr.height_meters),
+      rotationDeg: Number(vr.rotation_deg || 0),
+      corners
+    });
+  }
   const parcels = [];
 
   for (const parcelId of allParcelIds) {
@@ -325,7 +348,10 @@ export async function listLandsWithCurations(db) {
 
     const volume =
       parcelScRows.length > 0
-        ? ensureLandVolumeFitsSculptures(rawVolume, parcelScRows, { paddingFraction: 0.1 })
+        ? ensureLandVolumeFitsSculptures(rawVolume, parcelScRows, {
+            paddingFraction: 0.1,
+            neighborVolumes: allNeighborVolumes
+          })
         : rawVolume;
 
     const stewardStatus = st?.status || 'awakened';
@@ -1353,6 +1379,30 @@ export async function listOwnerLandsAndSculptures(db, ownerUser) {
     bucket.push(s);
   }
 
+  const allOwnerNeighborVolumes = [];
+  for (const [vpid, vr] of volumeMap.entries()) {
+    if (!vr) continue;
+    let corners = [];
+    if (vr.corners_json) {
+      try {
+        const parsed = JSON.parse(vr.corners_json);
+        if (Array.isArray(parsed) && parsed.length >= 4) corners = parsed.slice(0, 4);
+      } catch {
+        corners = [];
+      }
+    }
+    allOwnerNeighborVolumes.push({
+      parcelId: vpid,
+      centerLat: Number(vr.center_lat),
+      centerLng: Number(vr.center_lng),
+      widthMeters: Number(vr.width_meters),
+      depthMeters: Number(vr.depth_meters),
+      heightMeters: Number(vr.height_meters),
+      rotationDeg: Number(vr.rotation_deg || 0),
+      corners
+    });
+  }
+
   const parcels = [];
   for (const pid of ownedParcelIds) {
     const onLand = sculpturesByParcel.get(pid) || [];
@@ -1442,7 +1492,10 @@ export async function listOwnerLandsAndSculptures(db, ownerUser) {
 
     const volume =
       rawOwnerVolume && visibleOnLand.length > 0
-        ? ensureLandVolumeFitsSculptures(rawOwnerVolume, visibleOnLand, { paddingFraction: 0.1 })
+        ? ensureLandVolumeFitsSculptures(rawOwnerVolume, visibleOnLand, {
+            paddingFraction: 0.1,
+            neighborVolumes: allOwnerNeighborVolumes
+          })
         : rawOwnerVolume;
 
     const visibleCount = visibleOnLand.length;

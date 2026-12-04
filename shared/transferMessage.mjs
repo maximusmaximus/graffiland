@@ -13,10 +13,12 @@ export const ERC721_TRANSFER_ABI = [
 export const ERC721_LAND_DEED_ABI = [
   ...ERC721_TRANSFER_ABI,
   'function mintLandDeed(address recipient, bytes32 landParcelId, string calldata metadataURI, bytes32 proofOfLocationHash, int32 latE6, int32 lngE6) external returns (uint256)',
+  'function reissueLandDeed(address recipient, bytes32 landParcelId, string calldata metadataURI, bytes32 proofOfLocationHash, int32 latE6, int32 lngE6) external returns (uint256)',
   'function updateLandURI(uint256 tokenId, string calldata newURI) external',
   'function ownerOfParcel(bytes32 landParcelId) view returns (address)',
   'function parcelTokenId(bytes32 landParcelId) view returns (uint256)',
   'event LandDeedMinted(uint256 indexed tokenId, address indexed recipient, bytes32 indexed landParcelId, bytes32 proofOfLocationHash, string tokenURI, int32 latE6, int32 lngE6)',
+  'event LandDeedReissued(uint256 indexed previousTokenId, uint256 indexed newTokenId, bytes32 indexed landParcelId, address recipient)',
   'event LandDeedTransferred(uint256 indexed tokenId, bytes32 indexed landParcelId, address indexed from, address to)'
 ];
 

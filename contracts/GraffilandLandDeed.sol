@@ -49,6 +49,12 @@ contract GraffilandLandDeed is ERC721, ERC721Enumerable, ERC721URIStorage, ERC72
         int32 latE6,
         int32 lngE6
     );
+    event LandDeedReissued(
+        uint256 indexed previousTokenId,
+        uint256 indexed newTokenId,
+        bytes32 indexed landParcelId,
+        address recipient
+    );
     event LandDeedTransferred(
         uint256 indexed tokenId,
         bytes32 indexed landParcelId,
@@ -141,6 +147,60 @@ contract GraffilandLandDeed is ERC721, ERC721Enumerable, ERC721URIStorage, ERC72
             _setTokenRoyalty(tokenId, defaultRoyaltyReceiver, RESALE_FEE_BPS);
         }
 
+        emit LandDeedMinted(
+            tokenId,
+            recipient,
+            landParcelId,
+            proofOfLocationHash,
+            metadataURI,
+            latE6,
+            lngE6
+        );
+    }
+
+    /**
+     * @notice Mints a fresh ERC-721 Land Deed NFT for `landParcelId` and detaches any
+     *         previously associated deed token so the parcel cleanly binds only to the new token.
+     */
+    function reissueLandDeed(
+        address recipient,
+        bytes32 landParcelId,
+        string calldata metadataURI,
+        bytes32 proofOfLocationHash,
+        int32 latE6,
+        int32 lngE6
+    ) external onlyRelayerOrOwner returns (uint256 tokenId) {
+        require(recipient != address(0), "GraffilandLandDeed: zero recipient");
+        require(landParcelId != bytes32(0), "GraffilandLandDeed: invalid parcel");
+        require(bytes(metadataURI).length > 0, "GraffilandLandDeed: empty URI");
+        require(proofOfLocationHash != bytes32(0), "GraffilandLandDeed: missing proof");
+
+        uint256 previousTokenId = parcelTokenId[landParcelId];
+        if (previousTokenId != 0) {
+            deedRecords[previousTokenId].landParcelId = bytes32(0);
+        }
+
+        tokenId = _nextTokenId++;
+        parcelTokenId[landParcelId] = tokenId;
+        deedRecords[tokenId] = LandDeedRecord({
+            landParcelId: landParcelId,
+            proofOfLocationHash: proofOfLocationHash,
+            latE6: latE6,
+            lngE6: lngE6,
+            originalSteward: recipient,
+            mintedAt: uint64(block.timestamp)
+        });
+
+        _safeMint(recipient, tokenId);
+        _setTokenURI(tokenId, metadataURI);
+
+        if (royaltyRouter != address(0)) {
+            _setTokenRoyalty(tokenId, royaltyRouter, TOTAL_TX_FEE_BPS);
+        } else {
+            _setTokenRoyalty(tokenId, defaultRoyaltyReceiver, RESALE_FEE_BPS);
+        }
+
+        emit LandDeedReissued(previousTokenId, tokenId, landParcelId, recipient);
         emit LandDeedMinted(
             tokenId,
             recipient,

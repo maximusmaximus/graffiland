@@ -125,6 +125,12 @@ export function extractTokenIdFromLogs(logs = [], contractInterface = null) {
         if (parsed?.name === 'SculptureMinted' && parsed?.args?.tokenId !== undefined) {
           return parsed.args.tokenId.toString();
         }
+        if (parsed?.name === 'LandDeedMinted' && parsed?.args?.tokenId !== undefined) {
+          return parsed.args.tokenId.toString();
+        }
+        if (parsed?.name === 'LandDeedReissued' && parsed?.args?.newTokenId !== undefined) {
+          return parsed.args.newTokenId.toString();
+        }
         if (parsed?.name === 'Transfer' && parsed?.args?.tokenId !== undefined) {
           return parsed.args.tokenId.toString();
         }

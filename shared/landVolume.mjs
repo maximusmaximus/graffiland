@@ -806,14 +806,16 @@ export function buildMultiObjectFittedLandVolume({
  * Ensures an existing land volume genuinely encloses all visible voxel sculptures on it.
  * Repairs legacy parcels minted when `buildObjectFittedLandVolume` omitted `(midX, midZ)`
  * so artworks never render outside their parcel boundaries.
+ * When `neighborVolumes` are supplied, horizontal expansion is skipped if expanding would
+ * introduce a brand-new footprint intersection with a neighboring parcel.
  * @param {any} volume
  * @param {any[]} sculptures
- * @param {{ paddingFraction?: number }} [options]
+ * @param {{ paddingFraction?: number, neighborVolumes?: any[] }} [options]
  */
 export function ensureLandVolumeFitsSculptures(
   volume,
   sculptures = [],
-  { paddingFraction = 0.1 } = {}
+  { paddingFraction = 0.1, neighborVolumes = [] } = {}
 ) {
   if (!volume || !Array.isArray(sculptures) || sculptures.length === 0) return volume;
   const cLat = Number(volume.centerLat);
@@ -955,7 +957,7 @@ export function ensureLandVolumeFitsSculptures(
     rotationDeg
   });
   const footprintAreaSqM = Number((roundedW * roundedD).toFixed(2));
-  return {
+  const expanded = {
     ...volume,
     centerLat: Number(nextLat.toFixed(6)),
     centerLng: Number(nextLng.toFixed(6)),
@@ -968,6 +970,39 @@ export function ensureLandVolumeFitsSculptures(
     corners,
     ring
   };
+
+  if (Array.isArray(neighborVolumes) && neighborVolumes.length > 0) {
+    const selfId = String(volume.parcelId || '').toUpperCase();
+    for (const neighbor of neighborVolumes) {
+      if (!neighbor) continue;
+      const otherId = String(neighbor.parcelId || '').toUpperCase();
+      if (selfId && otherId && otherId === selfId) continue;
+      if (
+        !Number.isFinite(Number(neighbor.centerLat)) ||
+        !Number.isFinite(Number(neighbor.centerLng))
+      ) {
+        continue;
+      }
+      if (
+        Math.abs(Number(neighbor.centerLat) - nextLat) > 0.005 ||
+        Math.abs(Number(neighbor.centerLng) - nextLng) > 0.008
+      ) {
+        continue;
+      }
+      if (footprintsOverlap(expanded, neighbor, 0.15) && !footprintsOverlap(volume, neighbor, 0.15)) {
+        const preservedArea = Number((volW * volD).toFixed(2));
+        return {
+          ...volume,
+          heightMeters: roundedH,
+          zScale: Number((roundedH / LAND_VOLUME_LIMITS.defaultHeightMeters).toFixed(3)),
+          footprintAreaSqM: preservedArea,
+          volumeCubicM: Number((preservedArea * roundedH).toFixed(2))
+        };
+      }
+    }
+  }
+
+  return expanded;
 }
 
 function toLocalMetersCorners(vol, originLat, originLng) {

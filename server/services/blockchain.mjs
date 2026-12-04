@@ -8,6 +8,7 @@ import {
   sendMintTxResilient,
   waitForTxReceiptResilient
 } from '../../shared/chainRpc.mjs';
+import { ERC721_LAND_DEED_ABI } from '../../shared/transferMessage.mjs';
 import { CONFIG, ROOT_DIR } from '../config.mjs';
 import { getDb } from '../db.mjs';
 
@@ -49,10 +50,66 @@ export function getChainStatus() {
     network: CONFIG.robinhoodNetwork,
     contractAddress: CONFIG.robinhoodContractAddress || '0x0000000000000000000000000000000000466300',
     liveReady,
+    landDeedContractAddress: CONFIG.robinhoodLandDeedContractAddress || '',
+    landDeedLiveReady: Boolean(
+      CONFIG.robinhoodLandDeedContractAddress &&
+        ethers.isAddress(CONFIG.robinhoodLandDeedContractAddress) &&
+        CONFIG.robinhoodRelayerPrivateKey
+    ),
     relayerAddress,
     royaltyReceiver,
     resaleFeeBps: CONFIG.resaleFeeBps,
     resaleFeePercent: CONFIG.resaleFeeBps / 100
+  };
+}
+
+export async function mintLandDeedOnRobinhoodChain({
+  recipient,
+  parcelId,
+  metadataUri,
+  proofHash,
+  lat,
+  lng,
+  reissue = false
+}) {
+  const status = getChainStatus();
+  if (!status.landDeedLiveReady) return null;
+  const provider = createLowNoiseJsonRpcProvider(status.network.rpcUrl, status.network.chainId);
+  const relayer = new ethers.Wallet(CONFIG.robinhoodRelayerPrivateKey, provider);
+  const contract = new ethers.Contract(
+    status.landDeedContractAddress,
+    ERC721_LAND_DEED_ABI,
+    relayer
+  );
+  const parcelBytes32 = ethers.keccak256(ethers.toUtf8Bytes(String(parcelId || '').toUpperCase()));
+  const latE6 = Math.round(Number(lat || 0) * 1e6);
+  const lngE6 = Math.round(Number(lng || 0) * 1e6);
+  const tx = reissue
+    ? await contract.reissueLandDeed(recipient, parcelBytes32, metadataUri, proofHash, latE6, lngE6)
+    : await contract.mintLandDeed(recipient, parcelBytes32, metadataUri, proofHash, latE6, lngE6);
+  const receipt = await waitForTxReceiptResilient({
+    provider,
+    txHash: tx.hash,
+    explorerUrl: status.network.explorerUrl,
+    contractInterface: contract.interface,
+    maxWaitMs: 12000
+  });
+  let resolvedTokenId = receipt.tokenId && receipt.tokenId !== '0' ? String(receipt.tokenId) : '';
+  if (!resolvedTokenId) {
+    try {
+      const onChainId = await contract.parcelTokenId(parcelBytes32);
+      if (onChainId && BigInt(onChainId) > 0n) {
+        resolvedTokenId = BigInt(onChainId).toString();
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  return {
+    simulated: false,
+    contractAddress: ethers.getAddress(status.landDeedContractAddress),
+    tokenId: resolvedTokenId || '0',
+    txHash: receipt.hash || tx.hash
   };
 }
 
