@@ -8,7 +8,7 @@
 --    POST /api/admin/lands/GLAND-9R1652QM/deed/reissue mints a brand-new live on-chain
 --    GraffilandLandDeed ERC-721 NFT on Robinhood Chain Testnet.
 --
--- Run via Grok Bot AFTER deploying GraffilandLandDeed.sol + setting ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS
+-- Run AFTER deploying GraffilandLandDeed.sol + setting ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS
 -- + deploying the updated Cloudflare Worker:
 --   npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=scripts/fix-stibblez-land.sql --yes
 
