@@ -16,7 +16,7 @@ import {
   validateProfileImage,
   validateUsername
 } from '../../../shared/profileRules.mjs';
-import { api } from '../utils/api.js';
+import { api, resolveApiUrl } from '../utils/api.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import { buildSculptureShareUrl, copyToClipboard } from '../utils/clipboard.js';
 import {
@@ -25,7 +25,10 @@ import {
   formatSculptureAssetMeta,
   formatShortDate
 } from '../utils/landMapHelpers.js';
-import { prepareProfileImageFile } from '../utils/profileImageHelper.js';
+import {
+  prepareProfileImageFile,
+  prepareProfileImageFromUrl
+} from '../utils/profileImageHelper.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { isTelemetryOptedOut, setTelemetryOptedOut } from '../utils/clientTelemetry.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
@@ -44,6 +47,8 @@ import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
 import { GlobalNotificationBell, useNotificationCenter } from './NotificationCenter.jsx';
+import ProfileObjectAngleEditor from './ProfileObjectAngleEditor.jsx';
+import SculptureThumbnail from './SculptureThumbnail.jsx';
 import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
 import SnapshotScrubBar from './SnapshotScrubBar.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
@@ -113,6 +118,10 @@ export default function ProfileModal({
   const [headerDirty, setHeaderDirty] = useState(false);
   const [mediaBusy, setMediaBusy] = useState('');
   const [mediaError, setMediaError] = useState('');
+  const [avatarMediaTab, setAvatarMediaTab] = useState('upload'); // 'upload' | 'objects' | 'snapshots'
+  const [headerMediaTab, setHeaderMediaTab] = useState('upload'); // 'upload' | 'objects' | 'snapshots'
+  const [active3dEditor, setActive3dEditor] = useState(null); // { kind: 'avatar' | 'header', sculpture } | null
+  const [fetchedOwnerSnapshots, setFetchedOwnerSnapshots] = useState([]);
   const [availability, setAvailability] = useState({
     state: 'idle',
     username: '',
@@ -153,6 +162,7 @@ export default function ProfileModal({
         sculptureCount: 0,
         activeListingCount: 0,
         questCount: 0,
+        landsVisitedIrl: 0,
         actionCount: 0,
         totalBlocks: 0,
         awakenedLands: 0,
@@ -165,6 +175,18 @@ export default function ProfileModal({
   const listings = useMemo(() => data?.listings || [], [data?.listings]);
   const actions = useMemo(() => data?.actions || [], [data?.actions]);
   const snapshots = useMemo(() => (Array.isArray(data?.snapshots) ? data.snapshots : []), [data?.snapshots]);
+  const editableSnapshots = useMemo(() => {
+    const merged = [];
+    const seen = new Set();
+    for (const s of [...snapshots, ...fetchedOwnerSnapshots]) {
+      if (!s || (!s.imageUrl && !s.thumbUrl)) continue;
+      const key = String(s.id || s.imageUrl || s.thumbUrl);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(s);
+    }
+    return merged;
+  }, [snapshots, fetchedOwnerSnapshots]);
   const snapshotStatus = data?.snapshotStatus || null;
   const [activeSnapshotId, setActiveSnapshotId] = useState(initialSnapshotId || '');
 
@@ -178,6 +200,23 @@ export default function ProfileModal({
   );
 
   const isOwner = Boolean(user?.id && profile?.id && String(user.id) === String(profile.id));
+  useEffect(() => {
+    if (!editing || !isOwner || snapshots.length > 0) return undefined;
+    if (typeof api.listSnapshots !== 'function') return undefined;
+    let cancelled = false;
+    api
+      .listSnapshots()
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res?.snapshots) ? res.snapshots : [];
+        if (list.length > 0) setFetchedOwnerSnapshots(list);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [editing, isOwner, snapshots.length]);
+
   const showSnapshotScrubBar = isOwner
     ? Boolean(snapshotStatus?.eligible)
     : Boolean(snapshots.length > 0 && viewerSnapshotEligible !== false);
@@ -367,7 +406,7 @@ export default function ProfileModal({
         String(res?.profile?.username || (isSelfLoaded ? curUser?.username || '' : ''))
       );
       setBioInput(
-        res?.profile?.bio !== undefined && res?.profile?.bio !== ''
+        res?.profile?.bio !== undefined
           ? String(res.profile.bio)
           : isSelfLoaded
           ? String(curUser?.bio || '')
@@ -586,6 +625,14 @@ export default function ProfileModal({
     flashCopy(key, ok ? `Copied ${label}!` : 'Copy unavailable');
   }
 
+  const usernameUnchanged = Boolean(
+    currentUsernameNorm && localUsernameValidation.username === currentUsernameNorm
+  );
+  const usernameReadyToSave =
+    usernameUnchanged ||
+    (availability.state === 'available' &&
+      availability.username === localUsernameValidation.username);
+
   const canSaveEdit =
     !saving &&
     !mediaBusy &&
@@ -593,8 +640,7 @@ export default function ProfileModal({
     localBioValidation.ok &&
     (!avatarDirty || localAvatarValidation.ok) &&
     (!headerDirty || localHeaderValidation.ok) &&
-    availability.state === 'available' &&
-    availability.username === localUsernameValidation.username;
+    usernameReadyToSave;
 
   async function handleImageUpload(e, kind) {
     const file = e.target.files?.[0];
@@ -612,11 +658,68 @@ export default function ProfileModal({
         setHeaderInput(dataUrl);
         setHeaderDirty(true);
       }
+      setActive3dEditor(null);
     } catch (err) {
       setMediaError(err?.message || 'Could not process selected image.');
     } finally {
       setMediaBusy('');
     }
+  }
+
+  async function handleSelectSnapshotForProfile(snap, kind) {
+    const rawUrl = String(snap?.imageUrl || snap?.thumbUrl || '').trim();
+    if (!rawUrl) return;
+    setMediaBusy(kind);
+    setMediaError('');
+    setSaveError('');
+    try {
+      const resolvedSrc = rawUrl.startsWith('data:') ? rawUrl : resolveApiUrl(rawUrl) || rawUrl;
+      let prepared = '';
+      try {
+        prepared = await prepareProfileImageFromUrl(resolvedSrc, kind);
+      } catch {
+        // Fallback cleanly to validated rawUrl (supports same-origin /api/snapshots/... or https://)
+        const directCheck = validateProfileImage(rawUrl, { kind });
+        if (!directCheck.ok) throw new Error(directCheck.error || 'Could not apply snapshot.');
+        prepared = directCheck.value;
+      }
+      if (kind === 'avatar') {
+        setAvatarInput(prepared);
+        setAvatarDirty(true);
+      } else {
+        setHeaderInput(prepared);
+        setHeaderDirty(true);
+      }
+      setActive3dEditor(null);
+      notifySettingsSaved(
+        kind === 'header'
+          ? 'Snapshot applied to Profile Banner preview — tap Save Profile to publish.'
+          : 'Snapshot applied to Bio Image preview — tap Save Profile to publish.'
+      );
+    } catch (err) {
+      setMediaError(err?.message || 'Could not apply snapshot image.');
+    } finally {
+      setMediaBusy('');
+    }
+  }
+
+  function handleApplyRendered3dImage(dataUrl, kind) {
+    if (!dataUrl) return;
+    setMediaError('');
+    setSaveError('');
+    if (kind === 'avatar') {
+      setAvatarInput(dataUrl);
+      setAvatarDirty(true);
+    } else {
+      setHeaderInput(dataUrl);
+      setHeaderDirty(true);
+    }
+    setActive3dEditor(null);
+    notifySettingsSaved(
+      kind === 'header'
+        ? 'High-quality 3D banner rendered — tap Save Profile to publish.'
+        : 'High-quality 3D bio image rendered — tap Save Profile to publish.'
+    );
   }
 
   async function handleSaveProfile(e) {
@@ -645,9 +748,11 @@ export default function ProfileModal({
       const saver = saveProfileFn || ((payload) => api.updateProfile(payload));
       /** @type {any} */
       const payload = {
-        username: localUsernameValidation.username,
         bio: localBioValidation.bio
       };
+      if (usernameDirty || !currentUsernameNorm) {
+        payload.username = localUsernameValidation.username;
+      }
       if (avatarDirty) {
         payload.avatarImage = localAvatarValidation.value;
       }
@@ -660,13 +765,18 @@ export default function ProfileModal({
       }
       if (res?.profile) {
         setData(res);
+        setUsernameInput(res.profile.username || localUsernameValidation.username);
+        setBioInput(res.profile.bio !== undefined ? String(res.profile.bio) : localBioValidation.bio);
         setAvatarInput(res.profile.avatarImage || '');
         setHeaderInput(res.profile.headerImage || '');
       } else {
         await loadProfile();
       }
+      setUsernameDirty(false);
+      setBioDirty(false);
       setAvatarDirty(false);
       setHeaderDirty(false);
+      setActive3dEditor(null);
       setEditing(false);
       setSaveNotice('Profile saved!');
       notifySettingsSaved(`Profile settings saved (@${localUsernameValidation.username}).`);
@@ -738,11 +848,15 @@ export default function ProfileModal({
     .slice(0, 2)
     .toUpperCase();
 
-  const liveAvatarSrc = editing && avatarDirty
+  const rawAvatarSrc = editing && avatarDirty
     ? localAvatarValidation.ok
       ? localAvatarValidation.value
       : ''
     : profile?.avatarImage || '';
+  const liveAvatarSrc =
+    rawAvatarSrc && rawAvatarSrc.startsWith('/api/')
+      ? resolveApiUrl(rawAvatarSrc) || rawAvatarSrc
+      : rawAvatarSrc;
 
   const liveHeaderValue = editing && headerDirty
     ? localHeaderValidation.ok
@@ -757,7 +871,7 @@ export default function ProfileModal({
     if (!editing) {
       setUsernameInput(String(profile?.username || user?.username || ''));
       setBioInput(
-        profile?.bio !== undefined && profile?.bio !== ''
+        profile?.bio !== undefined
           ? String(profile.bio)
           : String(user?.bio || '')
       );
@@ -767,6 +881,7 @@ export default function ProfileModal({
       setBioDirty(false);
       setAvatarDirty(false);
       setHeaderDirty(false);
+      setActive3dEditor(null);
       setMediaError('');
       setSaveError('');
       setEditing(true);
@@ -781,7 +896,11 @@ export default function ProfileModal({
   const headerPreset = liveHeaderValue.startsWith('preset:') || !liveHeaderValue
     ? findHeaderPreset(liveHeaderValue)
     : null;
-  const headerBgImageUrl = !headerPreset && liveHeaderValue ? liveHeaderValue : '';
+  const rawHeaderBgUrl = !headerPreset && liveHeaderValue ? liveHeaderValue : '';
+  const headerBgImageUrl =
+    rawHeaderBgUrl && rawHeaderBgUrl.startsWith('/api/')
+      ? resolveApiUrl(rawHeaderBgUrl) || rawHeaderBgUrl
+      : rawHeaderBgUrl;
   const userNumberLabel =
     profile?.userNumberLabel || formatUserNumber(profile?.userNumber || user?.userNumber || 0);
 
@@ -1272,6 +1391,7 @@ export default function ProfileModal({
                 className="card profile-edit-card"
                 data-testid="profile-edit-form"
                 onSubmit={handleSaveProfile}
+                noValidate
               >
                 <div className="profile-edit-section-head">
                   <strong style={{ fontSize: 13.5 }}>
@@ -1279,13 +1399,14 @@ export default function ProfileModal({
                   </strong>
                   <InfoTip title="Profile Banner & Image Tips">
                     Your public banner above updates live as you edit. Upload any PNG, JPEG, or WebP
-                    photo (auto-cropped to a crisp 256×256 icon or 960×320 widescreen banner), paste
-                    an HTTPS image URL, or pick a curated header background preset.
+                    photo (auto-cropped to a crisp 512×512 icon or 1200×400 widescreen banner), frame
+                    and render any of your placed 3D objects in HD, choose a saved Camera Snapshot,
+                    paste an HTTPS image URL, or pick a curated header background preset.
                   </InfoTip>
                 </div>
 
                 {/* Bio Image (Profile Icon) Controls */}
-                <div className="profile-media-block">
+                <div className="profile-media-block" data-testid="profile-avatar-editor-block">
                   <div className="profile-media-head">
                     <span className="field-label" style={{ marginBottom: 0 }}>
                       Bio Image (Profile Icon)
@@ -1309,6 +1430,7 @@ export default function ProfileModal({
                             setAvatarInput('');
                             setAvatarDirty(true);
                             setMediaError('');
+                            if (active3dEditor?.kind === 'avatar') setActive3dEditor(null);
                           }}
                         >
                           Reset
@@ -1316,21 +1438,139 @@ export default function ProfileModal({
                       )}
                     </div>
                   </div>
-                  <input
-                    type="url"
-                    className="input"
-                    aria-label="Bio image URL"
-                    placeholder="Or paste an https:// image URL…"
-                    value={avatarInput.startsWith('data:') ? '' : avatarInput}
-                    onChange={(e) => {
-                      setAvatarInput(e.target.value.trim());
-                      setAvatarDirty(true);
-                      setMediaError('');
-                    }}
-                  />
-                  {avatarInput.startsWith('data:') && (
+
+                  {/* Source Tabs: Image/URL, Placed 3D Objects, Saved Snapshots */}
+                  <div className="profile-media-source-tabs" role="tablist" aria-label="Bio image source">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={avatarMediaTab === 'upload'}
+                      className={`btn btn-xs ${avatarMediaTab === 'upload' ? 'btn-primary' : ''}`}
+                      data-testid="profile-avatar-tab-upload"
+                      onClick={() => setAvatarMediaTab('upload')}
+                    >
+                      <XeroIcon emoji="📷" size={12} /> Image / URL
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={avatarMediaTab === 'objects'}
+                      className={`btn btn-xs ${avatarMediaTab === 'objects' ? 'btn-primary' : ''}`}
+                      data-testid="profile-avatar-tab-objects"
+                      onClick={() => setAvatarMediaTab('objects')}
+                    >
+                      <XeroIcon emoji="🧊" size={12} /> My 3D Objects ({sculptures.length})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={avatarMediaTab === 'snapshots'}
+                      className={`btn btn-xs ${avatarMediaTab === 'snapshots' ? 'btn-primary' : ''}`}
+                      data-testid="profile-avatar-tab-snapshots"
+                      onClick={() => setAvatarMediaTab('snapshots')}
+                    >
+                      <XeroIcon emoji="📸" size={12} /> My Snapshots ({editableSnapshots.length})
+                    </button>
+                  </div>
+
+                  {avatarMediaTab === 'upload' && (
+                    <input
+                      type="text"
+                      inputMode="url"
+                      className="input"
+                      aria-label="Bio image URL"
+                      placeholder="Or paste an https:// image URL…"
+                      value={
+                        avatarInput.startsWith('data:') || avatarInput.startsWith('/api/')
+                          ? ''
+                          : avatarInput
+                      }
+                      onChange={(e) => {
+                        setAvatarInput(e.target.value.trim());
+                        setAvatarDirty(true);
+                        setMediaError('');
+                      }}
+                    />
+                  )}
+
+                  {avatarMediaTab === 'objects' && (
+                    <div className="profile-media-picker-panel" data-testid="profile-avatar-objects-picker">
+                      {sculptures.length === 0 ? (
+                        <div className="profile-media-empty">
+                          Place a 3D artwork or model in the world first to render it here in HD!
+                        </div>
+                      ) : (
+                        <div className="profile-media-picker-grid">
+                          {sculptures.map((sc) => {
+                            const isActive =
+                              active3dEditor?.kind === 'avatar' && active3dEditor?.sculpture?.id === sc.id;
+                            return (
+                              <button
+                                key={sc.id}
+                                type="button"
+                                className={`profile-media-pick-card ${isActive ? 'is-active' : ''}`}
+                                data-testid={`profile-avatar-pick-object-${sc.id}`}
+                                onClick={() => setActive3dEditor({ kind: 'avatar', sculpture: sc })}
+                              >
+                                <div className="profile-media-pick-thumb">
+                                  <SculptureThumbnail sculpture={sc} allowWebgl={false} />
+                                </div>
+                                <span className="profile-media-pick-name">{sc.title || '3D Object'}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {active3dEditor?.kind === 'avatar' && active3dEditor.sculpture && (
+                        <ProfileObjectAngleEditor
+                          sculpture={active3dEditor.sculpture}
+                          targetKind="avatar"
+                          onApplyImage={(dataUrl) => handleApplyRendered3dImage(dataUrl, 'avatar')}
+                          onCancel={() => setActive3dEditor(null)}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {avatarMediaTab === 'snapshots' && (
+                    <div className="profile-media-picker-panel" data-testid="profile-avatar-snapshots-picker">
+                      {editableSnapshots.length === 0 ? (
+                        <div className="profile-media-empty">
+                          No camera snapshots on file yet. Take an AR snapshot on a land to use it here!
+                        </div>
+                      ) : (
+                        <div className="profile-media-picker-grid">
+                          {editableSnapshots.map((snap) => {
+                            const rawImg = snap.thumbUrl || snap.imageUrl || '';
+                            const src = rawImg.startsWith('/api/') ? resolveApiUrl(rawImg) || rawImg : rawImg;
+                            return (
+                              <button
+                                key={snap.id}
+                                type="button"
+                                className="profile-media-pick-card"
+                                data-testid={`profile-avatar-pick-snapshot-${snap.id}`}
+                                disabled={Boolean(mediaBusy)}
+                                onClick={() => handleSelectSnapshotForProfile(snap, 'avatar')}
+                              >
+                                <div className="profile-media-pick-thumb">
+                                  <img src={src} alt={snap.modelName || snap.landName || 'Snapshot'} />
+                                </div>
+                                <span className="profile-media-pick-name">
+                                  {snap.modelName || snap.landName || 'Snapshot'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(avatarInput.startsWith('data:') || avatarInput.startsWith('/api/')) && (
                     <div className="profile-media-hint mono">
-                      ✓ Custom bio image ready ({Math.round(avatarInput.length / 1024)} KB)
+                      {avatarInput.startsWith('data:')
+                        ? `✓ Custom bio image ready (${Math.round(avatarInput.length / 1024)} KB)`
+                        : '✓ Selected snapshot / hosted bio image ready'}
                     </div>
                   )}
                   {avatarDirty && !localAvatarValidation.ok && (
@@ -1339,7 +1579,7 @@ export default function ProfileModal({
                 </div>
 
                 {/* Profile Header (Banner Background) Controls */}
-                <div className="profile-media-block">
+                <div className="profile-media-block" data-testid="profile-header-editor-block">
                   <div className="profile-media-head">
                     <span className="field-label" style={{ marginBottom: 0 }}>
                       Profile Header Background
@@ -1363,6 +1603,7 @@ export default function ProfileModal({
                             setHeaderInput('');
                             setHeaderDirty(true);
                             setMediaError('');
+                            if (active3dEditor?.kind === 'header') setActive3dEditor(null);
                           }}
                         >
                           Reset
@@ -1371,55 +1612,172 @@ export default function ProfileModal({
                     </div>
                   </div>
 
-                  {/* Curated Background Theme Presets */}
-                  <div
-                    className="profile-header-presets"
-                    role="group"
-                    aria-label="Profile header background presets"
-                  >
-                    {PROFILE_HEADER_PRESETS.map((preset) => {
-                      const active =
-                        (headerInput || 'preset:cyber-grid').toLowerCase() === preset.token;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          className={`profile-preset-swatch ${active ? 'is-active' : ''}`}
-                          style={{ background: preset.background }}
-                          aria-pressed={active}
-                          aria-label={`Header preset: ${preset.label}`}
-                          title={preset.label}
-                          onClick={() => {
-                            setHeaderInput(preset.token);
-                            setHeaderDirty(true);
-                            setMediaError('');
-                          }}
-                        >
-                          <span className="profile-preset-label">{preset.label}</span>
-                        </button>
-                      );
-                    })}
+                  {/* Source Tabs: Image/Presets, Placed 3D Objects, Saved Snapshots */}
+                  <div className="profile-media-source-tabs" role="tablist" aria-label="Profile banner source">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={headerMediaTab === 'upload'}
+                      className={`btn btn-xs ${headerMediaTab === 'upload' ? 'btn-primary' : ''}`}
+                      data-testid="profile-header-tab-upload"
+                      onClick={() => setHeaderMediaTab('upload')}
+                    >
+                      <XeroIcon emoji="🖼️" size={12} /> Image / Presets
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={headerMediaTab === 'objects'}
+                      className={`btn btn-xs ${headerMediaTab === 'objects' ? 'btn-primary' : ''}`}
+                      data-testid="profile-header-tab-objects"
+                      onClick={() => setHeaderMediaTab('objects')}
+                    >
+                      <XeroIcon emoji="🧊" size={12} /> My 3D Objects ({sculptures.length})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={headerMediaTab === 'snapshots'}
+                      className={`btn btn-xs ${headerMediaTab === 'snapshots' ? 'btn-primary' : ''}`}
+                      data-testid="profile-header-tab-snapshots"
+                      onClick={() => setHeaderMediaTab('snapshots')}
+                    >
+                      <XeroIcon emoji="📸" size={12} /> My Snapshots ({editableSnapshots.length})
+                    </button>
                   </div>
 
-                  <input
-                    type="url"
-                    className="input"
-                    aria-label="Profile header URL"
-                    placeholder="Or paste an https:// banner image URL…"
-                    value={
-                      headerInput.startsWith('data:') || headerInput.startsWith('preset:')
-                        ? ''
-                        : headerInput
-                    }
-                    onChange={(e) => {
-                      setHeaderInput(e.target.value.trim());
-                      setHeaderDirty(true);
-                      setMediaError('');
-                    }}
-                  />
-                  {headerInput.startsWith('data:') && (
+                  {headerMediaTab === 'upload' && (
+                    <>
+                      {/* Curated Background Theme Presets */}
+                      <div
+                        className="profile-header-presets"
+                        role="group"
+                        aria-label="Profile header background presets"
+                      >
+                        {PROFILE_HEADER_PRESETS.map((preset) => {
+                          const active =
+                            (headerInput || 'preset:cyber-grid').toLowerCase() === preset.token;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              className={`profile-preset-swatch ${active ? 'is-active' : ''}`}
+                              style={{ background: preset.background }}
+                              aria-pressed={active}
+                              aria-label={`Header preset: ${preset.label}`}
+                              title={preset.label}
+                              onClick={() => {
+                                setHeaderInput(preset.token);
+                                setHeaderDirty(true);
+                                setMediaError('');
+                              }}
+                            >
+                              <span className="profile-preset-label">{preset.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <input
+                        type="text"
+                        inputMode="url"
+                        className="input"
+                        aria-label="Profile header URL"
+                        placeholder="Or paste an https:// banner image URL…"
+                        value={
+                          headerInput.startsWith('data:') ||
+                          headerInput.startsWith('preset:') ||
+                          headerInput.startsWith('/api/')
+                            ? ''
+                            : headerInput
+                        }
+                        onChange={(e) => {
+                          setHeaderInput(e.target.value.trim());
+                          setHeaderDirty(true);
+                          setMediaError('');
+                        }}
+                      />
+                    </>
+                  )}
+
+                  {headerMediaTab === 'objects' && (
+                    <div className="profile-media-picker-panel" data-testid="profile-header-objects-picker">
+                      {sculptures.length === 0 ? (
+                        <div className="profile-media-empty">
+                          Place a 3D artwork or model in the world first to frame &amp; render it as an HD banner!
+                        </div>
+                      ) : (
+                        <div className="profile-media-picker-grid">
+                          {sculptures.map((sc) => {
+                            const isActive =
+                              active3dEditor?.kind === 'header' && active3dEditor?.sculpture?.id === sc.id;
+                            return (
+                              <button
+                                key={sc.id}
+                                type="button"
+                                className={`profile-media-pick-card ${isActive ? 'is-active' : ''}`}
+                                data-testid={`profile-header-pick-object-${sc.id}`}
+                                onClick={() => setActive3dEditor({ kind: 'header', sculpture: sc })}
+                              >
+                                <div className="profile-media-pick-thumb">
+                                  <SculptureThumbnail sculpture={sc} allowWebgl={false} />
+                                </div>
+                                <span className="profile-media-pick-name">{sc.title || '3D Object'}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {active3dEditor?.kind === 'header' && active3dEditor.sculpture && (
+                        <ProfileObjectAngleEditor
+                          sculpture={active3dEditor.sculpture}
+                          targetKind="header"
+                          onApplyImage={(dataUrl) => handleApplyRendered3dImage(dataUrl, 'header')}
+                          onCancel={() => setActive3dEditor(null)}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {headerMediaTab === 'snapshots' && (
+                    <div className="profile-media-picker-panel" data-testid="profile-header-snapshots-picker">
+                      {editableSnapshots.length === 0 ? (
+                        <div className="profile-media-empty">
+                          No camera snapshots on file yet. Take an AR snapshot on a land to use it as your banner!
+                        </div>
+                      ) : (
+                        <div className="profile-media-picker-grid">
+                          {editableSnapshots.map((snap) => {
+                            const rawImg = snap.thumbUrl || snap.imageUrl || '';
+                            const src = rawImg.startsWith('/api/') ? resolveApiUrl(rawImg) || rawImg : rawImg;
+                            return (
+                              <button
+                                key={snap.id}
+                                type="button"
+                                className="profile-media-pick-card"
+                                data-testid={`profile-header-pick-snapshot-${snap.id}`}
+                                disabled={Boolean(mediaBusy)}
+                                onClick={() => handleSelectSnapshotForProfile(snap, 'header')}
+                              >
+                                <div className="profile-media-pick-thumb">
+                                  <img src={src} alt={snap.modelName || snap.landName || 'Snapshot'} />
+                                </div>
+                                <span className="profile-media-pick-name">
+                                  {snap.modelName || snap.landName || 'Snapshot'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(headerInput.startsWith('data:') || headerInput.startsWith('/api/')) && (
                     <div className="profile-media-hint mono">
-                      ✓ Custom header photo ready ({Math.round(headerInput.length / 1024)} KB)
+                      {headerInput.startsWith('data:')
+                        ? `✓ Custom header photo ready (${Math.round(headerInput.length / 1024)} KB)`
+                        : '✓ Selected snapshot / hosted header banner ready'}
                     </div>
                   )}
                   {headerDirty && !localHeaderValidation.ok && (
@@ -1512,7 +1870,7 @@ export default function ProfileModal({
                     onClick={() => {
                       setUsernameInput(String(profile?.username || user?.username || ''));
                       setBioInput(
-                        profile?.bio !== undefined && profile?.bio !== ''
+                        profile?.bio !== undefined
                           ? String(profile.bio)
                           : String(user?.bio || '')
                       );
@@ -1522,6 +1880,7 @@ export default function ProfileModal({
                       setBioDirty(false);
                       setAvatarDirty(false);
                       setHeaderDirty(false);
+                      setActive3dEditor(null);
                       setMediaError('');
                       setEditing(false);
                       setSaveError('');
@@ -1607,7 +1966,7 @@ export default function ProfileModal({
             </div>
 
             {/* Stats Row */}
-            <div className="profile-stats-grid">
+            <div className="profile-stats-grid" data-testid="profile-stats-grid">
               <div className="profile-stat-box">
                 <div className="profile-stat-val">{stats.landCount}</div>
                 <div className="profile-stat-lbl">Lands</div>
@@ -1620,7 +1979,17 @@ export default function ProfileModal({
                 <div className="profile-stat-val">{Number(stats.totalBlocks || 0).toLocaleString()}</div>
                 <div className="profile-stat-lbl">3D Blocks</div>
               </div>
-              <div className="profile-stat-box">
+              <div
+                className="profile-stat-box"
+                data-testid="profile-stat-lands-visited-irl"
+                title="Distinct Lands visited in person (IRL)"
+              >
+                <div className="profile-stat-val" data-testid="profile-stat-lands-visited-irl-val">
+                  {Number(stats.landsVisitedIrl || 0).toLocaleString()}
+                </div>
+                <div className="profile-stat-lbl">Lands Visited IRL</div>
+              </div>
+              <div className="profile-stat-box" data-testid="profile-stat-actions">
                 <div className="profile-stat-val">
                   {isOwner ? Math.max(Number(stats.actionCount || 0), combinedActions.length) : stats.actionCount}
                 </div>

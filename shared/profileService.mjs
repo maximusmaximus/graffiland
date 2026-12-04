@@ -431,7 +431,10 @@ export async function getPublicProfile(
             s.pol_score, s.tx_hash, s.token_id, s.simulated_chain, s.created_at,
             COALESCE(pc.custom_name, '') AS parcel_custom_name,
             l.layer_role,
-            m.model_format AS model_format, m.byte_length AS model_bytes
+            m.model_format AS model_format, m.byte_length AS model_bytes,
+            m.model_url AS model_url, m.model_cid AS model_cid,
+            m.gateway_url AS model_gateway_url, m.scale AS model_scale,
+            m.rotation_y AS model_rotation_y
      FROM sculptures s
      LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
      LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
@@ -462,7 +465,15 @@ export async function getPublicProfile(
       voxelCount: Number(r.voxel_count || 0),
       modelType: r.model_format ? 'custom-3d' : 'voxel',
       customModel: r.model_format
-        ? { format: r.model_format, byteLength: Number(r.model_bytes || 0) }
+        ? {
+            format: r.model_format,
+            byteLength: Number(r.model_bytes || 0),
+            downloadUrl: r.model_gateway_url || r.model_url || '',
+            proxyUrl: `/api/sculptures/${encodeURIComponent(r.id)}/model`,
+            ipfsCid: r.model_cid || '',
+            scale: Number.isFinite(Number(r.model_scale)) && Number(r.model_scale) > 0 ? Number(r.model_scale) : 1,
+            rotationY: Number.isFinite(Number(r.model_rotation_y)) ? Number(r.model_rotation_y) : 0
+          }
         : null,
       polScore: Number(r.pol_score || 0),
       layerRole: r.layer_role || 'artist_work',
@@ -580,7 +591,7 @@ export async function getPublicProfile(
     .get(
       `SELECT COALESCE(SUM(xp_awarded), 0) AS xp, COALESCE(SUM(awakened_parcel), 0) AS awakened
        FROM land_quest_completions
-       WHERE human_sub = ?`,
+       WHERE artist_sub = ?`,
       [userId]
     )
     .catch(() => null);
@@ -708,19 +719,62 @@ export async function getPublicProfile(
   const effectivePicture = avatarImage || '';
 
   const publicOrigin = origin || 'https://spray.land';
-  const snapshotStatus = isViewerOwner
-    ? await getSnapshotEligibilityStatus(db, {
-        id: userId,
-        username: publicHandle,
-        walletAddress: userRow.wallet_address || '',
-        payoutAddress: userRow.custom_payout_address || ''
-      }).catch(() => null)
-    : null;
-  const snapshots = isViewerOwner
-    ? snapshotStatus?.eligible
-      ? await listUserSnapshots(db, { userSub: userId, publicUrl: publicOrigin }).catch(() => [])
-      : []
-    : await listUserSnapshots(db, { userSub: userId, publicUrl: publicOrigin }).catch(() => []);
+  const [snapshotStatus, snapshots, irlViewRows, irlQuestRows, irlSnapPrefRow] = await Promise.all([
+    isViewerOwner
+      ? getSnapshotEligibilityStatus(db, {
+          id: userId,
+          username: publicHandle,
+          walletAddress: userRow.wallet_address || '',
+          payoutAddress: userRow.custom_payout_address || ''
+        }).catch(() => null)
+      : Promise.resolve(null),
+    listUserSnapshots(db, { userSub: userId, publicUrl: publicOrigin }).catch(() => []),
+    db
+      .all(
+        `SELECT DISTINCT UPPER(parcel_id) AS parcel_id
+         FROM land_view_events
+         WHERE viewer_key = ? AND view_type = 'in_person' AND parcel_id != ''`,
+        [`u:${userId}`]
+      )
+      .catch(() => []),
+    db
+      .all(
+        `SELECT DISTINCT UPPER(parcel_id) AS parcel_id
+         FROM land_quest_completions
+         WHERE artist_sub = ? AND parcel_id != ''`,
+        [userId]
+      )
+      .catch(() => []),
+    db
+      .get(
+        `SELECT visited_parcel_id FROM user_snapshot_prefs WHERE user_sub = ?`,
+        [userId]
+      )
+      .catch(() => null)
+  ]);
+
+  const irlVisitedParcelSet = new Set();
+  for (const r of irlViewRows || []) {
+    const pid = String(r?.parcel_id || '').trim().toUpperCase();
+    if (pid) irlVisitedParcelSet.add(pid);
+  }
+  for (const r of irlQuestRows || []) {
+    const pid = String(r?.parcel_id || '').trim().toUpperCase();
+    if (pid) irlVisitedParcelSet.add(pid);
+  }
+  const snapVisitedPid = String(irlSnapPrefRow?.visited_parcel_id || '').trim().toUpperCase();
+  if (snapVisitedPid) irlVisitedParcelSet.add(snapVisitedPid);
+  for (const snap of snapshots || []) {
+    const pid = String(snap?.parcelId || '').trim().toUpperCase();
+    if (pid) irlVisitedParcelSet.add(pid);
+  }
+  for (const sc of sculptures || []) {
+    const pid = String(sc?.parcelId || '').trim().toUpperCase();
+    if (pid && Number(sc?.polScore || 0) > 0) {
+      irlVisitedParcelSet.add(pid);
+    }
+  }
+  const landsVisitedIrl = irlVisitedParcelSet.size;
 
   return {
     isPrivate: false,
@@ -749,6 +803,7 @@ export async function getPublicProfile(
       sculptureCount: sculptures.length,
       activeListingCount: listings.length,
       questCount: quests.length,
+      landsVisitedIrl,
       actionCount: actions.length,
       snapshotCount: snapshots.length,
       totalBlocks,

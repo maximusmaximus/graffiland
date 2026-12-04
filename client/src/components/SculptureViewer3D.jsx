@@ -172,6 +172,7 @@ export default function SculptureViewer3D({
   placementBlocked = false,
   unitSystem = 'imperial',
   minimalMobileHud = false,
+  seamlessBottom = false,
   viewLabel = '',
   onMobileResetOrigin = null,
   showArtworkCallouts = true,
@@ -2458,11 +2459,12 @@ export default function SculptureViewer3D({
       data-unit-system={unitSystem}
       data-measured-height-m={hudDims.effH.toFixed(3)}
       data-ghost-count={showLandBounds ? (siblingBoxes || []).length : 0}
+      data-seamless-bottom={seamlessBottom ? 'true' : 'false'}
       style={{
         position: 'relative',
         width: '100%',
         height: fillHeight ? '100%' : height,
-        borderRadius: 12,
+        borderRadius: seamlessBottom ? '12px 12px 0 0' : 12,
         overflow: 'hidden',
         border: `1px solid ${
           placementBlocked
@@ -2470,7 +2472,8 @@ export default function SculptureViewer3D({
             : showLandBounds || showEditGizmo
             ? 'rgba(0, 245, 212, 0.45)'
             : 'var(--border)'
-        }`
+        }`,
+        ...(seamlessBottom ? { borderBottom: 'none' } : {})
       }}
     >
       <div

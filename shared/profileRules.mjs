@@ -3,8 +3,8 @@ import { detectProhibitedContent, sanitizeAndValidateText } from './textGuard.mj
 export const USERNAME_MIN_LEN = 3;
 export const USERNAME_MAX_LEN = 24;
 export const BIO_MAX_LEN = 280;
-export const MAX_AVATAR_DATA_URL_LEN = 300_000;
-export const MAX_HEADER_DATA_URL_LEN = 620_000;
+export const MAX_AVATAR_DATA_URL_LEN = 450_000;
+export const MAX_HEADER_DATA_URL_LEN = 850_000;
 export const MAX_PROFILE_IMAGE_URL_LEN = 512;
 
 export const PROFILE_HEADER_PRESETS = [
@@ -348,6 +348,24 @@ export function validateProfileImage(raw, { kind = 'avatar' } = {}) {
       };
     }
     return { ok: true, value: val, format: 'data-url', error: '' };
+  }
+
+  if (/^\/api\/(media|snapshots)\//i.test(val)) {
+    if (
+      val.length > MAX_PROFILE_IMAGE_URL_LEN ||
+      /\s/.test(val) ||
+      val.includes('..') ||
+      val.includes('\\') ||
+      /\.svg($|[?#])/i.test(val)
+    ) {
+      return {
+        ok: false,
+        value: '',
+        format: 'none',
+        error: `${label} path is invalid.`
+      };
+    }
+    return { ok: true, value: val, format: 'https', error: '' };
   }
 
   if (/^https:\/\//i.test(val)) {

@@ -11931,16 +11931,23 @@ html.publish-modal-open .webgl-overlay {
 
 .profile-stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
 }
 
+@media (max-width: 560px) {
+  .profile-stats-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .profile-stat-box {
-  padding: 8px 6px;
+  padding: 8px 5px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
   text-align: center;
+  min-width: 0;
 }
 
 .profile-stat-val {
@@ -11950,9 +11957,10 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .profile-stat-lbl {
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--muted);
   margin-top: 2px;
+  line-height: 1.2;
 }
 
 .profile-mint-card {
@@ -21924,33 +21932,44 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   gap: 6px;
 }
 
-/* Large artwork (> 25 ft) clean 3D map stacked directly underneath the 3D model */
+/* Large artwork (> 25 ft) clean 3D map joined seamlessly underneath the 3D model (no gap, flush seam) */
 .preview-stage-shell.has-large-art-3d-map {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
 }
 
+.preview-stage-shell.has-large-art-3d-map .sculpture-viewer-wrap,
 .preview-stage-shell.has-large-art-3d-map .sculpture-viewer-wrap.is-fill-height {
   flex: 1.35 1 0;
   min-height: 200px;
+  border-bottom-left-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+  border-bottom: none !important;
 }
 
 .sculpture-large-art-3d-map-wrap {
   flex: 0.9 0 185px;
   min-height: 175px;
   width: 100%;
-  border-radius: 12px;
+  border-radius: 0 0 12px 12px;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
   overflow: hidden;
   border: 1px solid rgba(0, 245, 212, 0.3);
+  border-top: 1px solid rgba(0, 245, 212, 0.22);
   background: #080d19;
   position: relative;
 }
 
-.sculpture-large-art-3d-map-wrap .mobile-iso-map-root {
+.sculpture-large-art-3d-map-wrap .mobile-iso-map-root,
+.sculpture-large-art-3d-map-wrap .mobile-iso-map-stage {
   width: 100%;
   height: 100%;
   min-height: 175px;
+  border-top-left-radius: 0 !important;
+  border-top-right-radius: 0 !important;
+  border-radius: 0 0 12px 12px !important;
 }
 
 /* Top-Left "Model" / "Land" viewport badge & Mobile Top-Right Reset Origin View emoji button */
@@ -25844,6 +25863,279 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   .hud-pill .xero-icon {
     flex-shrink: 0;
   }
+}
+
+/* Profile Media Pickers (3D Placed Objects + Saved Snapshots) & HD 3D Angle Editor */
+.profile-media-source-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  margin-bottom: 8px;
+}
+
+.profile-media-picker-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(8, 13, 26, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.profile-media-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.profile-media-pick-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, transform 0.12s ease, background 0.15s ease;
+}
+
+.profile-media-pick-card:hover:not(:disabled) {
+  border-color: rgba(0, 245, 212, 0.55);
+  background: rgba(0, 245, 212, 0.08);
+  transform: translateY(-1px);
+}
+
+.profile-media-pick-card.is-active {
+  border-color: #00f5d4;
+  background: rgba(0, 245, 212, 0.14);
+  box-shadow: 0 0 0 1px rgba(0, 245, 212, 0.35);
+}
+
+.profile-media-pick-card:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.profile-media-pick-thumb {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(4, 9, 20, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.profile-media-pick-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.profile-media-pick-thumb .sculpture-thumb-wrap {
+  width: 100%;
+  height: 100%;
+}
+
+.profile-media-pick-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-media-empty {
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+  padding: 12px 8px;
+  line-height: 1.45;
+}
+
+.profile-3d-angle-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(0, 245, 212, 0.35);
+  background: linear-gradient(180deg, rgba(10, 17, 34, 0.96), rgba(6, 10, 22, 0.98));
+}
+
+.profile-3d-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.profile-3d-editor-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.profile-3d-editor-stage {
+  position: relative;
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.profile-3d-editor-stage:active {
+  cursor: grabbing;
+}
+
+.profile-3d-editor-stage.is-avatar {
+  max-width: 240px;
+  aspect-ratio: 1 / 1;
+  margin: 0 auto;
+}
+
+.profile-3d-editor-stage.is-header {
+  aspect-ratio: 3 / 1;
+  min-height: 132px;
+}
+
+.profile-3d-editor-canvas-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.profile-3d-editor-canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+.profile-3d-editor-fallback-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.profile-3d-editor-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 10, 22, 0.55);
+  pointer-events: none;
+}
+
+.profile-3d-editor-drag-hint {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(248, 250, 252, 0.92);
+  background: rgba(5, 10, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+
+.profile-3d-editor-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: center;
+}
+
+.profile-3d-editor-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.profile-3d-slider-row {
+  display: grid;
+  grid-template-columns: 62px 1fr 44px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.profile-3d-slider-row input[type='range'] {
+  width: 100%;
+  accent-color: #00f5d4;
+}
+
+.profile-3d-slider-row .mono {
+  text-align: right;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.profile-3d-backdrop-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.profile-3d-backdrop-lbl {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.profile-3d-backdrop-chip {
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.profile-3d-backdrop-chip:hover {
+  transform: translateY(-1px);
+}
+
+.profile-3d-backdrop-chip.is-active {
+  box-shadow: 0 0 0 2px rgba(0, 245, 212, 0.4);
+}
+
+.profile-3d-editor-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* Respect the OS "reduce motion" setting. */

@@ -2677,6 +2677,7 @@ export default function SculptureModal({
               placementBlocked={Boolean(!isPendingPreview && canModifySculpture && livePlacement && !livePlacement.ok)}
               unitSystem={unitSystem}
               minimalMobileHud={!isPendingPreview && isMobileViewer}
+              seamlessBottom={showModelView3dMap}
               viewLabel="Model"
               onMobileResetOrigin={!isPendingPreview && isMobileViewer ? handleResetModelOriginView : null}
               cornerTopLeftExtra={
