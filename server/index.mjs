@@ -2705,7 +2705,10 @@ export function createAppServer(serverOptions = {}) {
     try {
       const apiOrigin = `${req.protocol}://${req.get('host')}`;
       const randomParam = String(req.query?.random || '').trim().toLowerCase();
-      const isRandom = Boolean(randomParam && randomParam !== '0' && randomParam !== 'false');
+      const sortParam = String(req.query?.sort || 'relevance').trim().toLowerCase();
+      const isMostUsed = sortParam === 'most_used' || sortParam === 'popular';
+      const isRandom =
+        !isMostUsed && Boolean(randomParam && randomParam !== '0' && randomParam !== 'false');
       const user = getAuthUserFromRequest(req);
       const [userModels, usageCounts] = await Promise.all([
         user?.id ? listUserCreatedCatalogModels(chatDb, user.id, { apiOrigin }) : [],
@@ -2714,6 +2717,7 @@ export function createAppServer(serverOptions = {}) {
       const result = await search3dAssetCatalog({
         query: String(req.query?.q ?? req.query?.query ?? ''),
         source: String(req.query?.source || 'all'),
+        sort: isMostUsed ? 'most_used' : 'relevance',
         limit: Number(req.query?.limit || 12),
         random: isRandom,
         seed: String(req.query?.seed || ''),
@@ -2721,8 +2725,11 @@ export function createAppServer(serverOptions = {}) {
         userModels,
         usageCounts
       });
-      result.items = await hydrateCatalogUsageCounts(chatDb, result.items);
-      res.set('Cache-Control', isRandom || user ? 'private, no-store' : 'public, max-age=120');
+      result.items = await hydrateCatalogUsageCounts(chatDb, result.items, { sort: result.sort });
+      res.set(
+        'Cache-Control',
+        isRandom || user || isMostUsed ? 'private, no-store' : 'public, max-age=120'
+      );
       return res.json(result);
     } catch (err) {
       return res.status(500).json({ error: err?.message || 'Catalog search failed.' });

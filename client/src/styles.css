@@ -20863,8 +20863,9 @@ html.mobile-portrait-locked .mobile-map-sheet {
 
 .catalog-search-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -21043,8 +21044,35 @@ html.mobile-portrait-locked .mobile-map-sheet {
 .catalog-search-head-actions {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.catalog-most-used-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-color: rgba(251, 146, 60, 0.42);
+  background: rgba(251, 146, 60, 0.1);
+  color: #fed7aa;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.catalog-most-used-btn:hover:not(:disabled) {
+  background: rgba(251, 146, 60, 0.22);
+  color: #ffffff;
+}
+
+.catalog-most-used-btn.is-active {
+  border-color: rgba(251, 146, 60, 0.9);
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.34), rgba(250, 204, 21, 0.24));
+  color: #fff7ed;
+  box-shadow: 0 0 10px rgba(249, 115, 22, 0.28);
+  font-weight: 700;
 }
 
 .catalog-shuffle-btn {

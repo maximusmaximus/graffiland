@@ -626,4 +626,172 @@ describe('Night view pre-calibration routing & upgraded 3D model search/autocomp
       globalThis.fetch = origFetch;
     }
   });
+
+  test('7. search3dAssetCatalog sort=most_used orders strictly by highest usageCount (including historical sculpture_models counts) without letting weak noise jump strong matches', async () => {
+    resetCatalogCacheForTests();
+    const fetchImpl = makeMockCatalogFetch();
+    const schemaSql = fs.readFileSync(path.join(ROOT, 'worker', 'schema.sql'), 'utf8');
+    const sqlite = new DatabaseSync(':memory:');
+    sqlite.exec(schemaSql);
+    const db = createSqliteAdapter(sqlite);
+
+    try {
+      const now = new Date().toISOString();
+      // Record tracked usage in catalog_model_usage
+      await incrementCatalogModelUsage(db, { catalogItemId: 'pixels:cactus' });
+      await incrementCatalogModelUsage(db, { catalogItemId: 'pixels:cactus' });
+      await incrementCatalogModelUsage(db, { catalogItemId: 'pixels:cactus' });
+      await incrementCatalogModelUsage(db, { catalogItemId: 'pixels:dragon_egg' });
+      // Also seed 5 historical rows directly in sculpture_models (simulating pre-migration placements)
+      const histUrl =
+        'https://huggingface.co/datasets/codepawl/pixel-atlas-glb/resolve/main/objects/acoustic_guitar/acoustic_guitar.glb';
+      for (let i = 0; i < 5; i += 1) {
+        sqlite
+          .prepare(
+            `INSERT INTO sculpture_models (
+               sculpture_id, parcel_id, model_format, mime_type, source_type, model_url,
+               model_cid, model_uri, gateway_url, inline_b64, byte_length, scale, rotation_y, updated_at
+             ) VALUES (?, 'GLAND-HIST', 'glb', 'model/gltf-binary', 'ipfs', ?, '', '', '', '', 1024, 1, 0, ?)`
+          )
+          .run(`hist_sc_${i}`, histUrl, now);
+      }
+
+      const usageCounts = await loadUsageCountsMapForSearch(db);
+      assert.equal(usageCounts.get('pixels:acoustic_guitar'), 5);
+      assert.equal(usageCounts.get('pixels:cactus'), 3);
+      assert.equal(usageCounts.get('pixels:dragon_egg'), 1);
+
+      // Browse mode (empty query) with sort='most_used' overrides random=true and sorts strictly descending
+      const browseMostUsed = await search3dAssetCatalog({
+        query: '',
+        source: 'pixels',
+        sort: 'most_used',
+        random: true,
+        limit: 5,
+        fetchImpl,
+        usageCounts
+      });
+      assert.equal(browseMostUsed.sort, 'most_used');
+      assert.deepEqual(
+        browseMostUsed.items.slice(0, 3).map((it) => [it.id, it.usageCount]),
+        [
+          ['pixels:acoustic_guitar', 5],
+          ['pixels:cactus', 3],
+          ['pixels:dragon_egg', 1]
+        ]
+      );
+
+      // Keyword search with sort='most_used': strong matches ("race_car") stay ahead of weak substring noise ("red_scarf")
+      // even if "red_scarf" has a huge usage count!
+      usageCounts.set('pixels:red_scarf', 99);
+      usageCounts.set('pixels:race_car', 2);
+      const carMostUsed = await search3dAssetCatalog({
+        query: 'car',
+        source: 'pixels',
+        sort: 'most_used',
+        limit: 6,
+        fetchImpl,
+        usageCounts
+      });
+      assert.equal(carMostUsed.sort, 'most_used');
+      const raceIdx = carMostUsed.items.findIndex((it) => it.id === 'pixels:race_car');
+      const scarfIdx = carMostUsed.items.findIndex((it) => it.id === 'pixels:red_scarf');
+      assert.ok(raceIdx >= 0);
+      if (scarfIdx >= 0) {
+        assert.ok(raceIdx < scarfIdx, 'Strong word-boundary match must outrank weak substring match even in Most Used');
+      }
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test('8. Catalog3DSearchBox Most Used toggle requests sort=most_used without random=1, updates aria-pressed, and resets on New 6 shuffle', async () => {
+    const { default: Catalog3DSearchBox } = await loadJsxModule(
+      'client/src/components/Catalog3DSearchBox.jsx'
+    );
+    const origFetch = globalThis.fetch;
+    const seenRequests = [];
+
+    globalThis.fetch = async (url) => {
+      const u = new URL(String(url), 'https://api.spray.land');
+      const sort = u.searchParams.get('sort') || 'relevance';
+      const random = u.searchParams.get('random') || '';
+      seenRequests.push({ sort, random });
+      const baseItems = [
+        {
+          id: 'kenney:tree',
+          rawId: 'tree',
+          source: 'kenney',
+          sourceName: 'Kenney 3D (CC0)',
+          title: 'Tree',
+          modelFormat: 'glb',
+          modelUrl: 'https://cdn.jsdelivr.net/gh/maximusmaximus/kenney@3694c687/3d/tree.glb',
+          previewImageUrl: 'https://api.spray.land/t1.png',
+          usageCount: 2
+        },
+        {
+          id: 'kaykit:chest',
+          rawId: 'chest',
+          source: 'kaykit',
+          sourceName: 'KayKit 3D (CC0)',
+          title: 'Chest Gold',
+          modelFormat: 'glb',
+          modelUrl: 'https://cdn.jsdelivr.net/gh/KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0@b0ca9bd9/chest.glb',
+          previewImageUrl: 'https://api.spray.land/t2.png',
+          usageCount: 45
+        }
+      ];
+      const ordered =
+        sort === 'most_used'
+          ? [...baseItems].sort((a, b) => b.usageCount - a.usageCount)
+          : baseItems;
+      return new Response(
+        JSON.stringify({
+          query: u.searchParams.get('q') || '',
+          source: u.searchParams.get('source') || 'all',
+          sort,
+          totalMatches: ordered.length,
+          suggestions: [],
+          sources: [],
+          items: ordered
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    try {
+      const view = RTL.render(
+        React.createElement(Catalog3DSearchBox, { onPlaceItem: async () => {} })
+      );
+
+      // Initial browse load uses random=1 and Most Used is off
+      const initialBadges = await view.findAllByTestId('catalog-usage-badge');
+      assert.deepEqual(initialBadges.map((b) => b.textContent.trim()), ['2', '45']);
+      const mostUsedBtn = view.getByTestId('catalog-sort-most-used-btn');
+      assert.equal(mostUsedBtn.getAttribute('aria-pressed'), 'false');
+
+      // Clicking "Most Used" sets aria-pressed=true, sends sort=most_used with NO random=1, and reorders descending
+      RTL.fireEvent.click(mostUsedBtn);
+      assert.equal(mostUsedBtn.getAttribute('aria-pressed'), 'true');
+      await RTL.waitFor(() => {
+        const badges = view.getAllByTestId('catalog-usage-badge');
+        assert.deepEqual(badges.map((b) => b.textContent.trim()), ['45', '2']);
+      });
+      const lastMostUsedReq = seenRequests[seenRequests.length - 1];
+      assert.equal(lastMostUsedReq.sort, 'most_used');
+      assert.equal(lastMostUsedReq.random, '');
+
+      // Clicking "New 6" resets Most Used back to false and requests fresh random items
+      RTL.fireEvent.click(view.getByTestId('catalog-shuffle-btn'));
+      assert.equal(mostUsedBtn.getAttribute('aria-pressed'), 'false');
+      await RTL.waitFor(() => {
+        const lastReq = seenRequests[seenRequests.length - 1];
+        assert.equal(lastReq.sort, 'relevance');
+        assert.equal(lastReq.random, '1');
+      });
+    } finally {
+      cleanup();
+      globalThis.fetch = origFetch;
+    }
+  });
 });

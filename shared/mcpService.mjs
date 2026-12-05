@@ -584,12 +584,15 @@ export async function handleMcpJsonRpc(
       toolResult = await search3dAssetCatalog({
         query: args.query ?? args.q ?? '',
         source: args.source || 'all',
+        sort: args.sort || 'relevance',
         limit: args.limit ?? 12,
         apiOrigin,
         userModels,
         usageCounts
       });
-      toolResult.items = await hydrateCatalogUsageCounts(db, toolResult.items);
+      toolResult.items = await hydrateCatalogUsageCounts(db, toolResult.items, {
+        sort: toolResult.sort
+      });
     } else if (toolName === 'validate_3d_model_url') {
       const catItem = args.catalogItemId
         ? resolveCatalogItemReference({ catalogItemId: args.catalogItemId, apiOrigin })
