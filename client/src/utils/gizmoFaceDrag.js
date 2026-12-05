@@ -467,3 +467,89 @@ export function computeFaceAxisDragTransform({
   }
   return { dx: nextDx, dz: nextDz };
 }
+
+/**
+ * Computes the world-space start, end, midpoint, and travel limits (`minT..maxT`) for the
+ * glowing 3D axis guide rail displayed while hovering or dragging a center face ball.
+ * Intersects the outward axis ray against `moveRanges` (handling any yaw rotation) so the
+ * rail accurately spans the valid movement corridor inside the land bounds.
+ */
+export function computeFaceAxisGuideSpan({
+  axisDir = [0, 0, 1],
+  originPos = [0, 0, 0],
+  startDx = 0,
+  startDy = 0,
+  startDz = 0,
+  moveRanges = null,
+  fallbackHalfLen = 3,
+  maxHalfLen = 28
+}) {
+  const [ax, ay, az] = normalizeVec3(axisDir, [0, 0, 1]);
+  const ox = Number(originPos?.x ?? originPos?.[0] ?? 0);
+  const oy = Number(originPos?.y ?? originPos?.[1] ?? 0);
+  const oz = Number(originPos?.z ?? originPos?.[2] ?? 0);
+  const isVertical = Math.abs(ay) > 0.7;
+  const fallback = Math.max(0.4, Number(fallbackHalfLen) || 3);
+  const cap = Math.max(0.5, Number(maxHalfLen) || 28);
+
+  let minT = -fallback;
+  let maxT = fallback;
+
+  if (moveRanges && typeof moveRanges === 'object') {
+    if (isVertical) {
+      const maxDy = Math.max(0.5, Number(moveRanges.maxDy || 12));
+      const curDy = Math.max(0, Number(startDy || 0));
+      const tLow = (0 - curDy) / ay;
+      const tHigh = (maxDy - curDy) / ay;
+      minT = Math.min(tLow, tHigh);
+      maxT = Math.max(tLow, tHigh);
+    } else {
+      let lo = -Infinity;
+      let hi = Infinity;
+      const intersectSlab = (cur, coeff, boundMin, boundMax) => {
+        if (Math.abs(coeff) <= 1e-4) return;
+        if (!Number.isFinite(boundMin) || !Number.isFinite(boundMax)) return;
+        const t1 = (boundMin - cur) / coeff;
+        const t2 = (boundMax - cur) / coeff;
+        lo = Math.max(lo, Math.min(t1, t2));
+        hi = Math.min(hi, Math.max(t1, t2));
+      };
+      intersectSlab(
+        Number(startDx || 0),
+        ax,
+        Number(moveRanges.minDx),
+        Number(moveRanges.maxDx)
+      );
+      intersectSlab(
+        Number(startDz || 0),
+        az,
+        Number(moveRanges.minDz),
+        Number(moveRanges.maxDz)
+      );
+      if (Number.isFinite(lo) && Number.isFinite(hi) && lo <= hi) {
+        minT = lo;
+        maxT = hi;
+      }
+    }
+  }
+
+  minT = Math.max(-cap, Math.min(0, minT));
+  maxT = Math.min(cap, Math.max(0, maxT));
+  if (maxT - minT < 0.3) {
+    minT = Math.min(minT, -0.35);
+    maxT = Math.max(maxT, 0.35);
+  }
+
+  const midT = (minT + maxT) / 2;
+  return {
+    axisDir: [ax, ay, az],
+    isVertical,
+    origin: [ox, oy, oz],
+    minT: round2(minT),
+    maxT: round2(maxT),
+    length: round2(Math.max(0, maxT - minT)),
+    startPoint: [ox + ax * minT, oy + ay * minT, oz + az * minT],
+    endPoint: [ox + ax * maxT, oy + ay * maxT, oz + az * maxT],
+    midpoint: [ox + ax * midT, oy + ay * midT, oz + az * midT]
+  };
+}
