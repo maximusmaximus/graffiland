@@ -267,7 +267,21 @@ export function resolveErrorNextAction(message, opts = {}) {
     };
   }
 
-  // 10b) Temporary busy / retry shortly (never exposes blockchain/RPC jargon)
+  // 10b) Duplicate submission guard -> let user tweak title/content and retry immediately
+  if (
+    code === 'duplicate_content' ||
+    /\bduplicate\b[\s\S]*\b(detected|change your content)\b/i.test(lower)
+  ) {
+    return {
+      title: explicitTitle || 'Edit Content or Retry',
+      actionType: 'edit_publish_content',
+      actionLabel: '✏️ Edit Title & Retry',
+      actionHref: '',
+      onAction: null
+    };
+  }
+
+  // 10c) Temporary busy / retry shortly (never exposes blockchain/RPC jargon)
   if (
     code === 'rpc_rate_limited' ||
     code === 'rpc_unavailable' ||

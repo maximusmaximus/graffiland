@@ -1120,7 +1120,10 @@ export default function PublishSculptureModal({
                 required
                 maxLength={policy?.titleMax || 48}
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (publishError && /duplicate/i.test(publishError)) setPublishError('');
+                }}
                 placeholder="Name your art"
               />
             </div>
@@ -1144,7 +1147,10 @@ export default function PublishSculptureModal({
                 required
                 maxLength={policy?.descriptionMax || 240}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  if (publishError && /duplicate/i.test(publishError)) setPublishError('');
+                }}
                 placeholder="Short note about this piece..."
               />
             </div>
@@ -1332,6 +1338,12 @@ export default function PublishSculptureModal({
                 : null;
               const handlePublishErrorResolve = () => {
                 if (!publishErrAction) return;
+                if (publishErrAction.actionType === 'edit_publish_content') {
+                  setPublishError('');
+                  titleInputRef.current?.focus?.();
+                  titleInputRef.current?.select?.();
+                  return;
+                }
                 if (publishErrAction.actionType === 'sign_in' && typeof onRequestLogin === 'function') {
                   onRequestLogin();
                   return;

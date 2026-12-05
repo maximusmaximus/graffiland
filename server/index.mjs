@@ -329,10 +329,12 @@ import {
 import {
   adminClearAbuseActor,
   adminMuteAbuseActor,
+  buildPublishArtFingerprint,
   checkOrRecordMediaUploadDedupe,
   enforceAbuseGuard,
   listAdminAbuseReport,
-  recordPolicyViolationStrike
+  recordPolicyViolationStrike,
+  releaseAbuseGuardOnFailure
 } from '../shared/abuseGuard.mjs';
 import {
   buildPropertyOwnerPrompt,
@@ -3647,12 +3649,17 @@ export function createAppServer(serverOptions = {}) {
           windowSec: 60,
           maxRequests: effectivePublishRateLimit
         });
-        await guardWrite('publish', req, {
+        const publishGuardResult = await guardWrite('publish', req, {
           resourceKey: req.params.parcelId,
           duplicatePayload: [
             String(req.body?.title || ''),
             String(req.body?.description || ''),
-            req.params.parcelId
+            req.params.parcelId,
+            buildPublishArtFingerprint({
+              voxels: req.body?.voxels,
+              catalogItemId: req.body?.catalogItemId,
+              modelUrl: req.body?.modelUrl || req.body?.customModel?.modelUrl
+            })
           ]
         });
         const quotaRes = await checkAndConsumeRelayerQuota(chatDb, {
@@ -3660,6 +3667,7 @@ export function createAppServer(serverOptions = {}) {
           isAdmin: Boolean(req.user.is_admin),
           dailyQuota: effectiveRelayerDailyQuota
         });
+        let createSucceeded = false;
         try {
           const out = await directOwnerCreateSculptureOnLand(chatDb, {
             parcelId: req.params.parcelId,
@@ -3672,12 +3680,17 @@ export function createAppServer(serverOptions = {}) {
           if (out?.requiresOwnerApproval && quotaRes?.consumed) {
             await refundRelayerQuota(chatDb, { userId: req.user.id });
           }
+          createSucceeded = true;
           return out;
         } catch (err) {
           if (quotaRes?.consumed) {
             await refundRelayerQuota(chatDb, { userId: req.user.id });
           }
           throw err;
+        } finally {
+          if (!createSucceeded && publishGuardResult) {
+            await releaseAbuseGuardOnFailure(chatDb, publishGuardResult);
+          }
         }
       },
       { abuseScope: null }
@@ -3876,6 +3889,8 @@ export function createAppServer(serverOptions = {}) {
 
   // Publish & Mint Sculpture (Mobile-created + PoL + IPFS + Robinhood Chain)
   app.post('/api/sculptures/publish', requireAuth, async (req, res) => {
+    let publishGuardResult = null;
+    let publishSucceeded = false;
     try {
       const ua = String(req.headers['user-agent'] || '');
       const deviceProfile = req.body?.deviceProfile || {};
@@ -3945,11 +3960,17 @@ export function createAppServer(serverOptions = {}) {
         windowSec: 60,
         maxRequests: effectivePublishRateLimit
       });
-      await guardWrite('publish', req, {
+      publishGuardResult = await guardWrite('publish', req, {
         duplicatePayload: [
           validation.title,
           validation.description,
-          String(req.body?.targetParcelId || '')
+          String(req.body?.targetParcelId || ''),
+          buildPublishArtFingerprint({
+            voxels: validation.cleanVoxels,
+            customModel: resolvedCustomModel,
+            catalogItemId: req.body?.catalogItemId,
+            modelUrl: req.body?.modelUrl
+          })
         ]
       });
 
@@ -4442,11 +4463,16 @@ export function createAppServer(serverOptions = {}) {
         landDisplayName: resolvedTarget.displayName || serializedSculpture.landDisplayName || '',
         ...(autoFitApplied ? { autoFitApplied } : {})
       });
+      publishSucceeded = true;
     } catch (err) {
       console.error('Publish failed:', err);
       res.status(err?.statusCode || 400);
       if (err?.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
       res.json({ error: err.message || 'Failed to publish sculpture', ...(err?.extra || {}) });
+    } finally {
+      if (!publishSucceeded && publishGuardResult) {
+        await releaseAbuseGuardOnFailure(chatDb, publishGuardResult);
+      }
     }
   });
 

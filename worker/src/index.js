@@ -321,11 +321,13 @@ import {
 import {
   adminClearAbuseActor,
   adminMuteAbuseActor,
+  buildPublishArtFingerprint,
   checkOrRecordMediaUploadDedupe,
   enforceAbuseGuard,
   listAdminAbuseReport,
   pruneExpiredAbuseRecords,
-  recordPolicyViolationStrike
+  recordPolicyViolationStrike,
+  releaseAbuseGuardOnFailure
 } from '../../shared/abuseGuard.mjs';
 import {
   buildPropertyOwnerPrompt,
@@ -5217,6 +5219,8 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       let quotaConsumed = false;
+      let publishGuardResult = null;
+      let createSucceeded = false;
       try {
         const parcelId = decodeURIComponent(landCreateMatch[1]);
         const body = await request.json().catch(() => ({}));
@@ -5226,10 +5230,19 @@ export default {
           windowSec: 60,
           maxRequests: 300
         });
-        await guardWorkerWrite('publish', {
+        publishGuardResult = await guardWorkerWrite('publish', {
           user,
           resourceKey: parcelId,
-          duplicatePayload: [String(body?.title || ''), String(body?.description || ''), parcelId]
+          duplicatePayload: [
+            String(body?.title || ''),
+            String(body?.description || ''),
+            parcelId,
+            buildPublishArtFingerprint({
+              voxels: body?.voxels,
+              catalogItemId: body?.catalogItemId,
+              modelUrl: body?.modelUrl || body?.customModel?.modelUrl
+            })
+          ]
         });
         const qRes = await checkAndConsumeRelayerQuota(d1Adapter, {
           userId: user.id,
@@ -5250,10 +5263,15 @@ export default {
           await refundRelayerQuota(d1Adapter, { userId: user.id });
           quotaConsumed = false;
         }
+        createSucceeded = true;
         return jsonResponse(out, out?.requiresOwnerApproval ? 202 : 200, request);
       } catch (err) {
         if (quotaConsumed) await refundRelayerQuota(d1Adapter, { userId: user.id });
         return workerWriteError(err, 'Create sculpture on land failed', { user, scope: 'publish' });
+      } finally {
+        if (!createSucceeded && publishGuardResult) {
+          await releaseAbuseGuardOnFailure(d1Adapter, publishGuardResult);
+        }
       }
     }
 
@@ -5611,6 +5629,8 @@ export default {
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
 
       let quotaConsumed = false;
+      let publishGuardResult = null;
+      let publishSucceeded = false;
       try {
         const body = await request.json().catch(() => ({}));
         const ua = request.headers.get('User-Agent') || '';
@@ -5686,12 +5706,18 @@ export default {
           windowSec: 60,
           maxRequests: 300
         });
-        await guardWorkerWrite('publish', {
+        publishGuardResult = await guardWorkerWrite('publish', {
           user,
           duplicatePayload: [
             validation.title,
             validation.description,
-            String(body?.targetParcelId || '')
+            String(body?.targetParcelId || ''),
+            buildPublishArtFingerprint({
+              voxels: validation.cleanVoxels,
+              customModel: resolvedCustomModel,
+              catalogItemId: body?.catalogItemId,
+              modelUrl: body?.modelUrl
+            })
           ]
         });
 
@@ -6198,6 +6224,7 @@ export default {
                   (ownerRow.first_claimant_address &&
                     String(ownerRow.first_claimant_address).toLowerCase() === recipientAddress.toLowerCase()))
             );
+        publishSucceeded = true;
         return jsonResponse(
           {
             sculpture: serializedSculpture,
@@ -6243,6 +6270,10 @@ export default {
           safeErr?.statusCode || 400,
           request
         );
+      } finally {
+        if (!publishSucceeded && publishGuardResult) {
+          await releaseAbuseGuardOnFailure(d1Adapter, publishGuardResult);
+        }
       }
     }
 
