@@ -295,8 +295,9 @@ export function evaluateCalibrationReadiness({
     subHint = 'Allow camera access so we can line up your surroundings.';
   } else if (lensOccluded || cameraTooDark) {
     blockingStep = 'occluded';
-    headline = 'Camera View Too Dark';
-    subHint = 'Area is too dark — try again to use placement items when the scene is well lit.';
+    headline = 'Night View Detected';
+    subHint =
+      'Too dark to calibrate new land — place objects on existing lands now, or retry when well lit in daytime.';
   } else if (motionDenied) {
     blockingStep = 'motion';
     headline = 'Motion Access Blocked';
@@ -790,4 +791,43 @@ export function stepCalibrationHealthMonitor(
   }
 
   return { status: 'calibrated', silentRelocked: false, loss: null };
+}
+
+/**
+ * Returns true if an existing land parcel is active and open to placing 3D objects
+ * during night view (when camera calibration is unavailable for creating new land).
+ */
+export function isLandAvailableForNightPlacement(land) {
+  if (!land || !land.parcelId) return false;
+  if (land.frozen || land.settings?.frozen) return false;
+  if (land.expired || land.archived) return false;
+  const status = String(land.status || '').toLowerCase();
+  if (status === 'archived' || status === 'expired') return false;
+  return true;
+}
+
+/**
+ * Decides the night-view action when darkness is detected before calibration:
+ * - If the user is currently standing inside an active existing land -> automatically
+ *   direct them into the place model view for that land (`place_model`).
+ * - Otherwise -> inform them of night view and offer the 2D map showing available lands
+ *   as the main button (`prompt_2d_map`).
+ */
+export function resolveNightViewCalibrationAction({
+  activeInsideLand = null,
+  fallbackLands = []
+} = {}) {
+  if (
+    activeInsideLand &&
+    activeInsideLand.isInside !== false &&
+    isLandAvailableForNightPlacement(activeInsideLand)
+  ) {
+    return { action: 'place_model', land: activeInsideLand };
+  }
+  for (const land of fallbackLands || []) {
+    if (land?.isInside && isLandAvailableForNightPlacement(land)) {
+      return { action: 'place_model', land };
+    }
+  }
+  return { action: 'prompt_2d_map', land: null };
 }

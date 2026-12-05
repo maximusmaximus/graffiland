@@ -334,11 +334,17 @@ describe('Calibration low-light dismissal & stuck-calibration Nearby Objects red
 
     try {
       const modal = view.getByTestId('calibration-low-light-modal');
-      assert.ok(modal.textContent.includes('too dark'));
-      assert.ok(
-        view
-          .getByTestId('low-light-well-lit-note')
-          .textContent.includes('Try again to use the placement items when the scene is well lit.')
+      assert.match(modal.textContent, /night view/i);
+      assert.match(modal.textContent, /too dark/i);
+      assert.match(modal.textContent, /existing lands/i);
+      assert.match(modal.textContent, /until daytime/i);
+      assert.match(
+        view.getByTestId('low-light-well-lit-note').textContent,
+        /daytime.*well lit|well lit/i
+      );
+      assert.match(
+        view.getByTestId('low-light-nearby-lands-btn').textContent,
+        /2D Map/i
       );
 
       // Dragging starting inside card and releasing on backdrop must NOT dismiss
@@ -526,8 +532,9 @@ describe('Calibration low-light dismissal & stuck-calibration Nearby Objects red
     assert.match(studioSrc, /<CalibrationLowLightModal/);
     assert.match(
       studioSrc,
-      /ar\.openAreaMap\(\{\s*initialListTab:\s*'lands',\s*fallbackReason:\s*'too_dark'\s*\}\)/
+      /ar\.openAreaMap\(\{\s*initialDimensionMode:\s*'2d',\s*initialListTab:\s*'lands',\s*fallbackReason:\s*'too_dark'\s*\}\)/
     );
+    assert.match(studioSrc, /resolveNightViewCalibrationAction/);
     assert.match(
       studioSrc,
       /ar\.openAreaMap\(\{\s*initialListTab:\s*'objects',\s*fallbackReason:\s*'calibration_stuck'\s*\}\)/

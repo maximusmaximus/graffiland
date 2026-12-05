@@ -300,6 +300,9 @@ import {
 } from '../../shared/model3d.mjs';
 import {
   buildCatalogEmojiGlb,
+  hydrateCatalogUsageCounts,
+  listUserCreatedCatalogModels,
+  loadUsageCountsMapForSearch,
   resolveCatalogItemReference,
   search3dAssetCatalog
 } from '../../shared/catalogSearchService.mjs';
@@ -2151,6 +2154,18 @@ export default {
       publicOrigin: cfg.publicUrl || 'https://spray.land',
       waitUntil: (p) => ctx?.waitUntil?.(p)
     });
+    d1Adapter.readModelBytesByCid = async (cid) => {
+      if (!cid) return null;
+      if (env.MEDIA_BUCKET) {
+        const r2Model = await getModelBinaryFromMedia(env, cid).catch(() => null);
+        if (r2Model?.bytes && r2Model.bytes.length > 0) return r2Model.bytes;
+      }
+      if (env.IPFS_KV) {
+        const { value } = await env.IPFS_KV.getWithMetadata(`cid:${cid}`).catch(() => ({ value: null }));
+        if (value) return b64ToModelBytes(value);
+      }
+      return null;
+    };
     const stagedBlobStore = createWorkerStagedBlobStore(env);
     const abuseSecret = String(env.ABUSE_GUARD_SECRET || cfg.sessionSecret || '');
     const abusePowDifficultyOverride = Number(env.ABUSE_POW_DIFFICULTY_OVERRIDE || 0);
@@ -4018,19 +4033,27 @@ export default {
       try {
         const randomParam = String(url.searchParams.get('random') || '').trim().toLowerCase();
         const isRandom = Boolean(randomParam && randomParam !== '0' && randomParam !== 'false');
+        const user = await getAuthUser(request, env, cfg).catch(() => null);
+        const [userModels, usageCounts] = await Promise.all([
+          user?.id ? listUserCreatedCatalogModels(d1Adapter, user.id, { apiOrigin: url.origin }) : [],
+          loadUsageCountsMapForSearch(d1Adapter)
+        ]);
         const result = await search3dAssetCatalog({
           query: url.searchParams.get('q') ?? url.searchParams.get('query') ?? '',
           source: url.searchParams.get('source') || 'all',
           limit: Number(url.searchParams.get('limit') || 12),
           random: isRandom,
           seed: url.searchParams.get('seed') || '',
-          apiOrigin: url.origin
+          apiOrigin: url.origin,
+          userModels,
+          usageCounts
         });
+        result.items = await hydrateCatalogUsageCounts(d1Adapter, result.items);
         return new Response(JSON.stringify(result), {
           status: 200,
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': isRandom ? 'no-store' : 'public, max-age=120',
+            'Cache-Control': isRandom || user ? 'private, no-store' : 'public, max-age=120',
             ...corsHeaders(request)
           }
         });
@@ -4088,7 +4111,11 @@ export default {
       const parcelId = String(body?.parcelId || '').trim();
       const modelScale = Number(body?.modelScale ?? body?.scale ?? 1);
       const anchorOffset = body?.anchorOffset && typeof body.anchorOffset === 'object' ? body.anchorOffset : {};
-      const checked = await validate3dModelUrl(modelUrl, { formatHint });
+      const checked = await validate3dModelUrl(modelUrl, {
+        formatHint,
+        db: d1Adapter,
+        gatewayBase: cfg.ipfsGateway
+      });
       let landFit = null;
       if (checked.valid && parcelId) {
         landFit = await inspectParcelFitForModel(d1Adapter, {
@@ -5833,7 +5860,9 @@ export default {
                 formatHint:
                   modelExtract.customModel.format && modelExtract.customModel.format !== 'auto'
                     ? modelExtract.customModel.format
-                    : ''
+                    : '',
+                db: d1Adapter,
+                gatewayBase: cfg.ipfsGateway
               });
               if (!urlCheck.valid || !urlCheck.customModel) {
                 return jsonResponse(
@@ -5845,7 +5874,13 @@ export default {
               resolvedCustomModel = {
                 ...urlCheck.customModel,
                 scale: modelExtract.customModel.scale,
-                rotationY: modelExtract.customModel.rotationY
+                rotationY: modelExtract.customModel.rotationY,
+                ...(modelExtract.customModel.catalogItemId || urlCheck.customModel.catalogItemId
+                  ? {
+                      catalogItemId:
+                        modelExtract.customModel.catalogItemId || urlCheck.customModel.catalogItemId
+                    }
+                  : {})
               };
             }
           }
@@ -6272,7 +6307,8 @@ export default {
             sculptureId,
             parcelId: effectiveParcelId,
             customModel: resolvedCustomModel,
-            ipfsResult
+            ipfsResult,
+            catalogItemId: String(body?.catalogItemId || resolvedCustomModel.catalogItemId || '')
           });
         }
 

@@ -81,23 +81,27 @@ describe('3D Asset Catalog Search, Quantized GLB BBox, 3D Emoji GLB & MCP Integr
     assert.equal(CATALOG_SOURCES.quaternius.repo, 'maximusmaximus/quaternius-showcase');
     assert.equal(CATALOG_SOURCES.nasa.repo, 'nasa/NASA-3D-Resources');
     assert.equal(CATALOG_SOURCES.khronos.repo, 'KhronosGroup/glTF-Sample-Assets');
+    assert.equal(CATALOG_SOURCES.kaykit.repo, 'KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0');
+    assert.equal(CATALOG_SOURCES.babylon.repo, 'BabylonJS/Assets');
     assert.equal(CATALOG_SOURCES.pixels.repo, 'maximusmaximus/pixels');
     assert.equal(CATALOG_SOURCES.xeroemoji.repo, 'maximusmaximus/xeroemoji-pile');
 
-    // Empty query returns balanced featured items across all 6 active libraries
+    // Empty query returns balanced featured items across all 8 active libraries
     const featured = await search3dAssetCatalog({
       query: '',
       source: 'all',
-      limit: 6,
+      limit: 8,
       apiOrigin: 'https://api.spray.land',
       fetchImpl
     });
-    assert.equal(featured.items.length, 6);
+    assert.equal(featured.items.length, 8);
     const featuredSources = new Set(featured.items.map((it) => it.source));
     assert.ok(featuredSources.has('kenney'));
     assert.ok(featuredSources.has('quaternius'));
     assert.ok(featuredSources.has('nasa'));
     assert.ok(featuredSources.has('khronos'));
+    assert.ok(featuredSources.has('kaykit'));
+    assert.ok(featuredSources.has('babylon'));
     assert.ok(featuredSources.has('pixels'));
     assert.ok(featuredSources.has('xeroemoji'));
     assert.ok(!featuredSources.has('simready'));

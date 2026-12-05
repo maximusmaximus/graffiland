@@ -1,8 +1,10 @@
 import {
   buildCatalogEmojiGlb,
   extractCatalogEmojiId,
+  extractUserModelSculptureId,
   resolveCatalogItemReference
 } from './catalogSearchService.mjs';
+import { buildSculptureGlb } from './glb.mjs';
 
 export const CUSTOM_MODEL_MAX_BYTES = 4 * 1024 * 1024;
 export const INLINE_MODEL_DB_MAX_BYTES = 180 * 1024;
@@ -903,7 +905,8 @@ export function extractCustomModelInput(input = {}) {
     stats = inspected.stats;
   } else if (rawUrl) {
     const isCatalogEmojiRel = Boolean(extractCatalogEmojiId({ modelUrl: rawUrl, catalogItemId }));
-    if (!isCatalogEmojiRel && !/^(https?:\/\/|ipfs:\/\/)/i.test(rawUrl)) {
+    const isUserModelRel = Boolean(extractUserModelSculptureId({ modelUrl: rawUrl, catalogItemId }));
+    if (!isCatalogEmojiRel && !isUserModelRel && !/^(https?:\/\/|ipfs:\/\/)/i.test(rawUrl)) {
       return {
         provided: true,
         error: 'modelUrl must start with https://, http://, or ipfs://',
@@ -932,6 +935,7 @@ export function extractCustomModelInput(input = {}) {
       bytes: decodedBytes,
       byteLength: decodedBytes ? decodedBytes.length : 0,
       externalUrl: rawUrl,
+      ...(catalogItemId ? { catalogItemId } : {}),
       scale,
       rotationY,
       stats
@@ -1026,10 +1030,124 @@ export function isBlockedModelHost(rawHost) {
   return false;
 }
 
-export async function validate3dModelUrl(rawUrl, { formatHint = '', timeoutMs = 9000 } = {}) {
+export async function validate3dModelUrl(
+  rawUrl,
+  {
+    formatHint = '',
+    timeoutMs = 9000,
+    db = null,
+    readModelBytesByCid = null,
+    gatewayBase = 'https://gateway.pinata.cloud/ipfs'
+  } = {}
+) {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) {
     return { valid: false, error: 'Enter a 3D model URL (https://... or ipfs://...).' };
+  }
+
+  // Fast in-process resolution for user-created SPRAY.LAND models (avoids Worker self-fetch / SSRF block)
+  const userSculptureId = extractUserModelSculptureId({ modelUrl: trimmed, catalogItemId: trimmed });
+  if (userSculptureId && db) {
+    try {
+      const scRow = await db.get(
+        'SELECT * FROM sculptures WHERE id = ? AND COALESCE(hidden, 0) = 0',
+        [userSculptureId]
+      );
+      if (!scRow) {
+        return { valid: false, error: 'Referenced 3D model could not be found.' };
+      }
+      const customRow = await db.get(
+        'SELECT * FROM sculpture_models WHERE sculpture_id = ?',
+        [scRow.id]
+      );
+      let resolvedBytes = null;
+      let resolvedFormat = 'glb';
+      if (customRow) {
+        resolvedFormat = String(customRow.model_format || 'glb').toLowerCase();
+        const cid = customRow.model_cid || scRow.ipfs_model_cid || '';
+        if (customRow.inline_b64) {
+          resolvedBytes = b64ToModelBytes(customRow.inline_b64);
+        }
+        const cidReader =
+          typeof readModelBytesByCid === 'function'
+            ? readModelBytesByCid
+            : typeof db?.readModelBytesByCid === 'function'
+              ? db.readModelBytesByCid
+              : null;
+        if (!resolvedBytes && cid && cidReader) {
+          const cached = await cidReader(cid).catch(() => null);
+          if (cached && cached.length > 0) {
+            resolvedBytes = cached instanceof Uint8Array ? cached : new Uint8Array(cached);
+          }
+        }
+        if (!resolvedBytes && (cid || customRow.model_url || customRow.gateway_url)) {
+          const extUrl = String(customRow.model_url || '');
+          const safeExternalUrl = extractUserModelSculptureId({ modelUrl: extUrl }) ? '' : extUrl;
+          const fetched = await fetchModelBytesFromGateways({
+            cid,
+            gatewayBase,
+            gatewayUrl: customRow.gateway_url || '',
+            externalUrl: safeExternalUrl,
+            format: resolvedFormat,
+            maxBytes: CUSTOM_MODEL_MAX_BYTES
+          });
+          const fetchedBytes =
+            fetched instanceof Uint8Array
+              ? fetched
+              : fetched && typeof fetched === 'object' && 'bytes' in fetched
+                ? fetched.bytes
+                : null;
+          if (fetchedBytes && fetchedBytes.length > 0) {
+            resolvedBytes = fetchedBytes;
+          }
+        }
+      } else {
+        const voxels = JSON.parse(scRow.voxels_json || '[]');
+        if (!Array.isArray(voxels) || voxels.length === 0) {
+          return { valid: false, error: 'Sculpture has no geometry data to export as 3D model.' };
+        }
+        resolvedBytes = buildSculptureGlb(voxels, {
+          id: scRow.id,
+          title: scRow.title,
+          parcelId: scRow.parcel_id,
+          geohash: scRow.geohash
+        });
+        resolvedFormat = 'glb';
+      }
+      if (!resolvedBytes || resolvedBytes.length === 0) {
+        return { valid: false, error: 'Could not load stored 3D geometry for this model.' };
+      }
+      const checkedUserModel = extractCustomModelInput({
+        modelFormat: resolvedFormat,
+        modelBase64: modelBytesToB64(resolvedBytes)
+      });
+      if (checkedUserModel.error || !checkedUserModel.customModel) {
+        return { valid: false, error: checkedUserModel.error || 'Stored 3D model failed validation.' };
+      }
+      const canonicalRelUrl = `/api/sculptures/${encodeURIComponent(scRow.id)}/model.glb`;
+      return {
+        valid: true,
+        error: null,
+        format: checkedUserModel.customModel.format,
+        mimeType: checkedUserModel.customModel.mimeType,
+        byteLength: resolvedBytes.length,
+        stats: checkedUserModel.customModel.stats,
+        suggestedTitle: String(scRow.title || '').trim() || 'My 3D Model',
+        resolvedUrl: canonicalRelUrl,
+        originalUrl: trimmed,
+        bytes: resolvedBytes,
+        customModel: {
+          ...checkedUserModel.customModel,
+          externalUrl: canonicalRelUrl,
+          catalogItemId: `user_model:${scRow.id}`
+        }
+      };
+    } catch (err) {
+      return {
+        valid: false,
+        error: err?.message || 'Could not load your saved 3D model.'
+      };
+    }
   }
 
   // Fast in-process resolution for dynamic XeroEmoji 3D GLBs (avoids Worker self-fetch)

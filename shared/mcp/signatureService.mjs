@@ -1090,7 +1090,7 @@ export async function getSignatureRequestPreviewModel(
   let resolved = extracted.customModel;
   if (!resolved.bytes && resolved.externalUrl) {
     const formatHint = resolved.format && resolved.format !== 'auto' ? resolved.format : '';
-    const checked = await validate3dModelUrl(resolved.externalUrl, { formatHint });
+    const checked = await validate3dModelUrl(resolved.externalUrl, { formatHint, db });
     if (!checked.valid || !checked.customModel?.bytes) {
       throw new McpServiceError(
         checked.error || 'Could not load 3D model preview from source URL.',

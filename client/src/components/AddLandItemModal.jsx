@@ -168,6 +168,8 @@ export default function AddLandItemModal({
   onSelectSculpture = null,
   onOpenLandManagement = null,
   onRequestLogin = null,
+  nightViewNotice = null,
+  onOpen2DMap = null,
   onClose
 }) {
   const [itemFormat, setItemFormat] = useState('glb');
@@ -718,8 +720,9 @@ export default function AddLandItemModal({
             <InfoTip title="AI Agent Prompt, Search to Add & Manual Upload">
               Copy the ready-to-paste MCP prompt below so your AI agent can search &amp; place 3D
               items, use <strong>Search to Add</strong> to pick ready-made CC0 &amp; open 3D props
-              from Kenney, Quaternius, NASA, Khronos, Pixels Atlas, and XeroEmoji Pile one at a
-              time, or expand <strong>Add Manually</strong> to upload any custom 3D model URL
+              from Kenney, Quaternius, KayKit, BabylonJS, NASA, Khronos, Pixels Atlas, XeroEmoji
+              Pile, or your own previously created models (<strong>★ My Models</strong>), or expand{' '}
+              <strong>Add Manually</strong> to upload any custom 3D model URL
               (.glb/.gltf/.obj/.stl/.ply).
             </InfoTip>
           </h2>
@@ -779,6 +782,32 @@ export default function AddLandItemModal({
             )}
           </div>
         </div>
+
+        {nightViewNotice && (
+          <div
+            className="add-item-night-view-banner"
+            data-testid="add-item-night-view-banner"
+            role="status"
+          >
+            <div className="add-item-night-view-copy">
+              <XeroIcon emoji="🌙" size={15} />
+              <span>
+                <strong>Night view detected</strong> — you can only place 3D objects on existing
+                lands right now. Making art as a new land waits until daytime.
+              </span>
+            </div>
+            {onOpen2DMap && (
+              <button
+                type="button"
+                className="btn btn-xs"
+                data-testid="add-item-night-view-map-btn"
+                onClick={() => onOpen2DMap()}
+              >
+                <XeroIcon emoji="🗺️" size={12} /> 2D Map
+              </button>
+            )}
+          </div>
+        )}
 
         {!desktopPlacementGate.canPlace && (
           <div

@@ -83,6 +83,7 @@ import {
   shouldShowWebXrPreCalibrationPrompt,
   useArSettings
 } from '../utils/arSettings.js';
+import { resolveNightViewCalibrationAction } from '../utils/arCalibrationManager.js';
 import { captureIsolatedDraftSnapshot } from '../utils/publishArtPreview.js';
 import { useARPreview } from '../hooks/useARPreview.js';
 import { useChat } from '../hooks/useChat.js';
@@ -315,6 +316,8 @@ export default function MobileStudio({
   const [webxrStarting, setWebxrStarting] = useState(false);
   const [dismissedArCardKey, setDismissedArCardKey] = useState('');
   const [calibrationLowLightNotice, setCalibrationLowLightNotice] = useState(null);
+  const [nightViewPlacementNotice, setNightViewPlacementNotice] = useState(null);
+  const openNightViewPlaceModelForLandRef = useRef(null);
   const lastHandledTooDarkTsRef = useRef(0);
   const lastHandledStuckTsRef = useRef(0);
   const calibrationPausedRef = useRef(false);
@@ -2209,6 +2212,17 @@ export default function MobileStudio({
   };
 
   openCatalogSearchRef.current = () => {
+    if (pol.calibrationDismissedReason === 'too_dark') {
+      const decision = resolveNightViewCalibrationAction({
+        activeInsideLand: activeInsideLandRef.current,
+        fallbackLands: ar.immediateCameraLands
+      });
+      if (decision.action === 'place_model' && decision.land?.parcelId) {
+        return Boolean(openNightViewPlaceModelForLandRef.current?.(decision.land));
+      }
+      setCalibrationLowLightNotice({ ts: Date.now() });
+      return false;
+    }
     if (!mobileModelPlacementGate.canPlace) {
       showPlacementBlockedGuidance(mobileModelPlacementGate);
       return false;
@@ -2729,6 +2743,7 @@ export default function MobileStudio({
       infoOpen ||
       archiveOpen ||
       loginOpen ||
+      Boolean(addItemParcelId) ||
       calibrationLowLightNotice
   );
   cameraSuspendedRef.current = Boolean(
@@ -2825,9 +2840,44 @@ export default function MobileStudio({
   const handleLowLightGoToNearbyLands = useCallback(() => {
     clearPendingChatAfterCalibration();
     setCalibrationLowLightNotice(null);
+    setNightViewPlacementNotice(null);
+    setAddItemParcelId('');
     pol.dismissCalibrationFallback('too_dark');
-    ar.openAreaMap({ initialListTab: 'lands', fallbackReason: 'too_dark' });
+    ar.openAreaMap({
+      initialDimensionMode: '2d',
+      initialListTab: 'lands',
+      fallbackReason: 'too_dark'
+    });
   }, [ar, clearPendingChatAfterCalibration, pol]);
+
+  const openNightViewPlaceModelForLand = useCallback(
+    (land, { autoRedirected = false } = {}) => {
+      if (!land?.parcelId) return false;
+      const landName = resolveLandDisplayName(land);
+      clearPendingChatAfterCalibration();
+      setDockOpen(false);
+      setCalibrationLowLightNotice(null);
+      ar.setMapOpen(false);
+      pol.dismissCalibrationFallback('too_dark');
+      setPreferredDrawLandId(land.parcelId);
+      setNightViewPlacementNotice({
+        parcelId: land.parcelId,
+        landName,
+        autoRedirected,
+        ts: Date.now()
+      });
+      setAddItemParcelId(land.parcelId);
+      showTemporaryHint(
+        autoRedirected
+          ? `🌙 Night view detected — you can only place objects on existing lands until daytime. Opened model placement for "${landName}".`
+          : `🌙 Night view — placing 3D objects on "${landName}".`,
+        6500
+      );
+      return true;
+    },
+    [ar, clearPendingChatAfterCalibration, pol, showTemporaryHint]
+  );
+  openNightViewPlaceModelForLandRef.current = openNightViewPlaceModelForLand;
 
   const handleOpenNearbyObjectsFromCalibration = useCallback(() => {
     clearPendingChatAfterCalibration();
@@ -2838,6 +2888,7 @@ export default function MobileStudio({
 
   const handleRetryCalibrationFromFallback = useCallback(async () => {
     setCalibrationLowLightNotice(null);
+    setNightViewPlacementNotice(null);
     ar.setMapFallbackReason('');
     ar.setMapOpen(false);
     pol.clearCalibrationDismissed();
@@ -2850,8 +2901,35 @@ export default function MobileStudio({
     if (!ev?.ts || ev.ts === lastHandledTooDarkTsRef.current) return;
     lastHandledTooDarkTsRef.current = ev.ts;
     setDockOpen(false);
+    const decision = resolveNightViewCalibrationAction({
+      activeInsideLand: activeInsideLandRef.current,
+      fallbackLands: ar.immediateCameraLands
+    });
+    if (decision.action === 'place_model' && decision.land?.parcelId) {
+      openNightViewPlaceModelForLand(decision.land, { autoRedirected: true });
+      return;
+    }
     setCalibrationLowLightNotice(ev);
-  }, [pol.calibrationTooDarkEvent]);
+  }, [ar.immediateCameraLands, openNightViewPlaceModelForLand, pol.calibrationTooDarkEvent]);
+
+  // If the night-view notice is showing and GPS/nearby lands resolve that the user is standing
+  // on an active existing land, automatically direct them into the place model view.
+  useEffect(() => {
+    if (!calibrationLowLightNotice || addItemParcelId) return;
+    const decision = resolveNightViewCalibrationAction({
+      activeInsideLand,
+      fallbackLands: ar.immediateCameraLands
+    });
+    if (decision.action === 'place_model' && decision.land?.parcelId) {
+      openNightViewPlaceModelForLand(decision.land, { autoRedirected: true });
+    }
+  }, [
+    activeInsideLand,
+    addItemParcelId,
+    ar.immediateCameraLands,
+    calibrationLowLightNotice,
+    openNightViewPlaceModelForLand
+  ]);
 
   useEffect(() => {
     const ev = pol.calibrationStuckEvent;
@@ -2869,6 +2947,8 @@ export default function MobileStudio({
 
   const mobileActiveViewKey = calibrationLowLightNotice
     ? 'calibration-low-light'
+    : addItemParcelId
+    ? `add-item:${addItemParcelId}`
     : loginOpen
     ? 'login'
     : ar.mapSelectedSculpture
@@ -5459,6 +5539,10 @@ export default function MobileStudio({
         const pidUpper = String(addItemParcelId).toUpperCase();
         const addItemParcel =
           (parcelVisit?.parcel?.parcelId?.toUpperCase() === pidUpper ? parcelVisit.parcel : null) ||
+          (activeInsideLand?.parcelId?.toUpperCase() === pidUpper ? activeInsideLand : null) ||
+          (ar.immediateCameraLands || []).find(
+            (p) => String(p?.parcelId || '').toUpperCase() === pidUpper
+          ) ||
           (lands.myLands?.parcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === pidUpper) ||
           (ar.mapParcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === pidUpper) ||
           (ar.nearbyParcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === pidUpper) ||
@@ -5470,6 +5554,13 @@ export default function MobileStudio({
             : (ar.mapSculptures || []).filter(
                 (s) => String(s?.parcelId || '').toUpperCase() === pidUpper
               );
+        const activeNightNotice =
+          nightViewPlacementNotice &&
+          String(nightViewPlacementNotice.parcelId || '').toUpperCase() === pidUpper
+            ? nightViewPlacementNotice
+            : pol.calibrationDismissedReason === 'too_dark'
+              ? { parcelId: addItemParcel.parcelId, landName: resolveLandDisplayName(addItemParcel) }
+              : null;
         return (
           <AddLandItemModal
             parcel={addItemParcel}
@@ -5477,8 +5568,11 @@ export default function MobileStudio({
             user={user}
             mcpState={pairing.mcpPairingsState}
             onMcpStateChange={pairing.setMcpPairingsState}
+            nightViewNotice={activeNightNotice}
+            onOpen2DMap={activeNightNotice ? handleLowLightGoToNearbyLands : null}
             onSculptureUploaded={async (createdSculpture) => {
               setAddItemParcelId('');
+              setNightViewPlacementNotice(null);
               if (createdSculpture?.id) {
                 ar.setMapSelectedSculpture(createdSculpture);
               }
@@ -5505,17 +5599,22 @@ export default function MobileStudio({
             }}
             onSelectSculpture={(sc) => {
               setAddItemParcelId('');
+              setNightViewPlacementNotice(null);
               ar.setMapSelectedSculpture(sc);
             }}
             onOpenLandManagement={(pid, opts = {}) => {
               setAddItemParcelId('');
+              setNightViewPlacementNotice(null);
               lands.setLandManageParcelId(pid || '');
               setLandManageSingleOnly(Boolean(opts?.singleLandOnly && pid));
               setLandManageHideWallet(Boolean(opts?.hideWalletInfo));
               lands.setLandManageOpen(true);
             }}
             onRequestLogin={() => setLoginOpen(true)}
-            onClose={() => setAddItemParcelId('')}
+            onClose={() => {
+              setAddItemParcelId('');
+              setNightViewPlacementNotice(null);
+            }}
           />
         );
       })()}
@@ -5586,6 +5685,12 @@ export default function MobileStudio({
             lands.setLandManageOpen(true);
           }}
           onOpenSearchAdd={(land) => {
+            const isNightViewFallback =
+              pol.calibrationDismissedReason === 'too_dark' || ar.mapFallbackReason === 'too_dark';
+            if (isNightViewFallback && land?.parcelId) {
+              openNightViewPlaceModelForLand(land);
+              return;
+            }
             const opened = openCatalogSearchForLand(land);
             if (opened) {
               ar.setMapOpen(false);

@@ -54,6 +54,28 @@ export const CATALOG_SOURCES = Object.freeze({
     description: `${MANIFEST_SOURCES.khronos?.count || 86} reference PBR glTF 2.0 binary (.glb) showcase models`,
     glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.khronos?.repo || 'KhronosGroup/glTF-Sample-Assets'}@${manifestCommit('khronos')}/${MANIFEST_SOURCES.khronos?.basePrefix || 'Models/'}`
   },
+  kaykit: {
+    id: 'kaykit',
+    name: 'KayKit 3D (CC0)',
+    shortName: 'KayKit',
+    repo: MANIFEST_SOURCES.kaykit?.repo || 'KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0',
+    repoUrl: `https://github.com/${MANIFEST_SOURCES.kaykit?.repo || 'KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0'}`,
+    license: MANIFEST_SOURCES.kaykit?.license || 'CC0-1.0',
+    commit: manifestCommit('kaykit'),
+    description: `${MANIFEST_SOURCES.kaykit?.count || 203} CC0 stylized fantasy & medieval 3D GLB props (chests, torches, banners, swords, pillars)`,
+    glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.kaykit?.repo || 'KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0'}@${manifestCommit('kaykit')}/${MANIFEST_SOURCES.kaykit?.basePrefix || 'addons/kaykit_dungeon_remastered/Assets/gltf/'}`
+  },
+  babylon: {
+    id: 'babylon',
+    name: 'BabylonJS 3D',
+    shortName: 'Babylon',
+    repo: MANIFEST_SOURCES.babylon?.repo || 'BabylonJS/Assets',
+    repoUrl: `https://github.com/${MANIFEST_SOURCES.babylon?.repo || 'BabylonJS/Assets'}`,
+    license: MANIFEST_SOURCES.babylon?.license || 'CC-BY-4.0',
+    commit: manifestCommit('babylon'),
+    description: `${MANIFEST_SOURCES.babylon?.count || 159} curated BabylonJS PBR 3D showcase models (dragon, cannon, weapons, village & landmarks)`,
+    glbBaseUrl: `https://cdn.jsdelivr.net/gh/${MANIFEST_SOURCES.babylon?.repo || 'BabylonJS/Assets'}@${manifestCommit('babylon')}/${MANIFEST_SOURCES.babylon?.basePrefix || 'meshes/'}`
+  },
   pixels: {
     id: 'pixels',
     name: 'Pixels Atlas',
@@ -78,16 +100,35 @@ export const CATALOG_SOURCES = Object.freeze({
   }
 });
 
+export const MY_MODELS_SOURCE_META = Object.freeze({
+  id: 'my_models',
+  name: 'My Models',
+  shortName: 'My Models',
+  repo: 'spray.land/my-models',
+  repoUrl: '',
+  license: 'Created by You',
+  description: '3D sculptures & models you previously created on SPRAY.LAND'
+});
+
 export const ACTIVE_CATALOG_SOURCE_IDS = Object.freeze([
   'kenney',
   'quaternius',
   'nasa',
   'khronos',
+  'kaykit',
+  'babylon',
   'pixels',
   'xeroemoji'
 ]);
 
-const MANIFEST_SOURCE_IDS = Object.freeze(['kenney', 'quaternius', 'nasa', 'khronos']);
+const MANIFEST_SOURCE_IDS = Object.freeze([
+  'kenney',
+  'quaternius',
+  'nasa',
+  'khronos',
+  'kaykit',
+  'babylon'
+]);
 
 const FALLBACK_PIXELS_IDS = [
   'acoustic_guitar',
@@ -115,6 +156,49 @@ const FALLBACK_XEROEMOJI_TOP_IDS = [
   '1f916', '2615', '1f388', '1f3af', '1f31f', '1f4af'
 ];
 
+// Curated bidirectional 3D asset synonym clusters (applied as a low-priority recall boost
+// so exact and partial word-boundary matches ALWAYS outrank synonym expansions).
+const SYNONYM_CLUSTERS = [
+  ['car', 'auto', 'vehicle', 'sedan', 'coupe', 'truck', 'taxi', 'racer', 'suv'],
+  ['ship', 'boat', 'yacht', 'vessel', 'spacecraft', 'spaceship', 'cruiser', 'frigate'],
+  ['house', 'home', 'cottage', 'cabin', 'building', 'villa', 'hut'],
+  ['sword', 'blade', 'katana', 'saber', 'dagger', 'axe'],
+  ['gun', 'blaster', 'rifle', 'pistol', 'cannon', 'turret'],
+  ['tree', 'pine', 'oak', 'palm', 'bonsai', 'forest', 'sapling'],
+  ['dog', 'puppy', 'hound', 'wolf', 'corgi', 'shiba'],
+  ['cat', 'kitten', 'feline', 'kitty'],
+  ['chair', 'seat', 'stool', 'armchair', 'throne', 'bench'],
+  ['sofa', 'couch', 'loveseat', 'lounge'],
+  ['lamp', 'light', 'lantern', 'torch', 'candle', 'chandelier', 'bulb'],
+  ['rocket', 'shuttle', 'spacecraft', 'spaceship', 'missile'],
+  ['planet', 'globe', 'mars', 'moon', 'earth', 'saturn', 'asteroid'],
+  ['food', 'fruit', 'burger', 'pizza', 'bread', 'cake', 'apple', 'snack'],
+  ['robot', 'mech', 'android', 'bot', 'drone', 'cyborg'],
+  ['monster', 'dragon', 'goblin', 'demon', 'beast', 'creature', 'zombie'],
+  ['flower', 'plant', 'rose', 'tulip', 'cactus', 'bush', 'mushroom'],
+  ['table', 'desk', 'counter', 'workbench'],
+  ['cup', 'mug', 'glass', 'goblet', 'coffee', 'bottle'],
+  ['box', 'crate', 'chest', 'trunk', 'barrel', 'keg', 'container'],
+  ['coin', 'gold', 'treasure', 'gem', 'crystal', 'crown', 'trophy'],
+  ['castle', 'dungeon', 'tower', 'pillar', 'column', 'arch', 'gate', 'wall'],
+  ['guitar', 'piano', 'drum', 'music', 'boombox', 'speaker']
+];
+
+const SYNONYM_MAP = (() => {
+  /** @type {Map<string, string[]>} */
+  const map = new Map();
+  for (const cluster of SYNONYM_CLUSTERS) {
+    for (const term of cluster) {
+      const existing = map.get(term) || [];
+      for (const other of cluster) {
+        if (other !== term && !existing.includes(other)) existing.push(other);
+      }
+      map.set(term, existing);
+    }
+  }
+  return map;
+})();
+
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 const UPSTREAM_FETCH_TIMEOUT_MS = 3500; // Fast circuit-breaker so external slowdowns never stall search
 
@@ -138,6 +222,121 @@ function encodePathSegments(pathStr) {
 }
 
 /**
+ * Lightweight English stemmer for 3D model nouns/adjectives (plurals & basic inflections).
+ */
+export function stemCatalogWord(rawWord) {
+  const w = String(rawWord || '').toLowerCase().trim();
+  if (w.length <= 3) return w;
+  if (w.endsWith('ies') && w.length >= 5) return `${w.slice(0, -3)}y`;
+  if (w.endsWith('ves') && w.length >= 5) return `${w.slice(0, -3)}f`;
+  if (/(?:ches|shes|xes|zes|ses)$/.test(w) && w.length >= 5) return w.slice(0, -2);
+  if (w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') && !w.endsWith('is')) {
+    return w.slice(0, -1);
+  }
+  if (w.endsWith('ing') && w.length >= 6) return w.slice(0, -3);
+  return w;
+}
+
+function tokenizeWords(text) {
+  return String(text || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+/**
+ * Fast O(n) 1-edit Damerau-Levenshtein check (substitution, insertion, deletion, or adjacent swap).
+ * Avoids matrix allocation so scanning 16,000+ models takes only a couple milliseconds.
+ */
+function isWithinOneEdit(a, b) {
+  const lenA = a.length;
+  const lenB = b.length;
+  if (Math.abs(lenA - lenB) > 1) return false;
+  if (a === b) return true;
+  if (lenA === lenB) {
+    let diff = -1;
+    for (let i = 0; i < lenA; i += 1) {
+      if (a.charCodeAt(i) !== b.charCodeAt(i)) {
+        if (diff === -1) {
+          diff = i;
+        } else if (
+          i === diff + 1 &&
+          a.charCodeAt(diff) === b.charCodeAt(i) &&
+          a.charCodeAt(i) === b.charCodeAt(diff)
+        ) {
+          // Adjacent transposition — check remainder is identical
+          for (let j = i + 1; j < lenA; j += 1) {
+            if (a.charCodeAt(j) !== b.charCodeAt(j)) return false;
+          }
+          return true;
+        } else {
+          return false;
+        }
+      }
+    }
+    return diff !== -1;
+  }
+  // Insertion or deletion of 1 character
+  const shorter = lenA < lenB ? a : b;
+  const longer = lenA < lenB ? b : a;
+  let i = 0;
+  let j = 0;
+  let skipped = false;
+  while (i < shorter.length && j < longer.length) {
+    if (shorter.charCodeAt(i) === longer.charCodeAt(j)) {
+      i += 1;
+      j += 1;
+    } else if (!skipped) {
+      skipped = true;
+      j += 1;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function computeBaseVariantKey(sourceId, titleLower, rawId) {
+  const cleanTitle = String(titleLower || '')
+    .replace(/\b(?:pattern\s*[a-z0-9]+|variant\s*[a-z0-9]+|style\s*[a-z0-9]+|v\d+)\b/gi, '')
+    .replace(/\b(?:blue|red|green|yellow|brown|white|black|purple|orange|pink|gold|silver|weathered|skewed|open|closed)\b/gi, '')
+    .replace(/\b[a-d]?\d{1,2}\b/gi, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (cleanTitle.length >= 3) return `${sourceId}:${cleanTitle}`;
+  return `${sourceId}:${String(rawId || '').toLowerCase().replace(/[_-]?\d+$/, '')}`;
+}
+
+function attachSearchFields(entry) {
+  const titleLower = String(entry.plainTitle || entry.title || '').toLowerCase().trim();
+  const titleWords = tokenizeWords(titleLower);
+  const titleStems = titleWords.map(stemCatalogWord);
+  const catWords = tokenizeWords(entry.category || '');
+  const rawWords = tokenizeWords(
+    String(entry.rawId || '')
+      .replace(/\.gltf$/i, '')
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+  );
+  const searchWordsSet = new Set([...titleWords, ...catWords, ...rawWords, ...tokenizeWords(entry.searchText || '')]);
+  const searchWords = [...searchWordsSet];
+  const searchStems = [...new Set(searchWords.map(stemCatalogWord))];
+  const compactTitle = titleWords.join('');
+  const baseVariantKey = computeBaseVariantKey(entry.source, titleLower, entry.rawId);
+
+  return {
+    ...entry,
+    _titleLower: titleLower,
+    _titleWords: titleWords,
+    _titleStems: titleStems,
+    _catWords: catWords,
+    _searchWords: searchWords,
+    _searchStems: searchStems,
+    _compactTitle: compactTitle,
+    _baseVariantKey: baseVariantKey
+  };
+}
+
+/**
  * Formats a repository relative model path (without `.glb`) into a clean display label.
  */
 export function formatCatalogPathLabel(relPath, customLabel = '') {
@@ -148,10 +347,14 @@ export function formatCatalogPathLabel(relPath, customLabel = '') {
   if (!clean) return '3D Model';
   const segments = clean.split('/').filter(Boolean);
   let base = segments[segments.length - 1] || clean;
+  // Strip intermediate `.gltf` extension (e.g. KayKit `banner_blue.gltf.glb` -> `banner_blue`)
+  base = base.replace(/\.gltf$/i, '');
   // For Khronos `Avocado/glTF-Binary/Avocado` or NASA `Folder/Model`, keep crisp filename
   if (base.toLowerCase() === 'scene' && segments.length > 1) {
     base = segments[segments.length - 2];
   }
+  // If BabylonJS uses `Georgia-Tech-Dragon/dragonUV`, strip trailing technical `UV` suffix
+  base = base.replace(/([a-z])UV$/g, '$1');
   const tokens = base
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
@@ -234,6 +437,7 @@ function buildManifestEntry(sourceId, relPath, category, customLabel = '') {
   const manifestSrc = MANIFEST_SOURCES[sourceId];
   const title = formatCatalogPathLabel(relPath, customLabel);
   const pathTokens = String(relPath || '')
+    .replace(/\.gltf$/i, '')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/[/._-]+/g, ' ')
     .toLowerCase();
@@ -247,9 +451,13 @@ function buildManifestEntry(sourceId, relPath, category, customLabel = '') {
       ? 'quaternius cc0 stylized game pack'
       : sourceId === 'nasa'
       ? 'nasa space spacecraft rocket planet public domain'
+      : sourceId === 'kaykit'
+      ? 'kaykit cc0 dungeon medieval fantasy stylized prop'
+      : sourceId === 'babylon'
+      ? 'babylon babylonjs pbr showcase'
       : 'khronos gltf pbr showcase';
 
-  return {
+  return attachSearchFields({
     id: `${sourceId}:${relPath}`,
     rawId: relPath,
     source: sourceId,
@@ -263,7 +471,7 @@ function buildManifestEntry(sourceId, relPath, category, customLabel = '') {
     modelUrl,
     previewImageUrl: null,
     recommendedScale: 1
-  };
+  });
 }
 
 let cachedManifestIndex = null;
@@ -296,7 +504,7 @@ function buildPixelsEntry(rawId) {
   const id = String(rawId || '').trim();
   const title = formatPixelsLabel(id);
   const tokens = id.replace(/[_-]+/g, ' ').toLowerCase();
-  return {
+  return attachSearchFields({
     id: `pixels:${id}`,
     rawId: id,
     source: 'pixels',
@@ -310,7 +518,7 @@ function buildPixelsEntry(rawId) {
     modelUrl: `${CATALOG_SOURCES.pixels.glbBaseUrl}/${encodeURIComponent(id)}/${encodeURIComponent(id)}.glb`,
     previewImageUrl: null,
     recommendedScale: 1
-  };
+  });
 }
 
 function buildXeroEmojiEntry(rawId, rank = 9999, apiOrigin = '') {
@@ -332,7 +540,7 @@ function buildXeroEmojiEntry(rawId, rank = 9999, apiOrigin = '') {
     .join(' ');
   const base = String(apiOrigin || '').replace(/\/$/, '');
   const modelPath = `/api/catalog/emoji/${encodeURIComponent(file)}.glb`;
-  return {
+  return attachSearchFields({
     id: `xeroemoji:${file}`,
     rawId: file,
     source: 'xeroemoji',
@@ -350,7 +558,327 @@ function buildXeroEmojiEntry(rawId, rank = 9999, apiOrigin = '') {
     previewImageUrl: meta.svgUrl,
     pngUrl: meta.pngUrl,
     recommendedScale: 1
-  };
+  });
+}
+
+/**
+ * Extracts a user-created sculpture ID from a `user_model:<id>` catalogItemId
+ * or `/api/sculptures/<id>/model(.glb)?` URL.
+ */
+export function extractUserModelSculptureId({ catalogItemId = '', modelUrl = '' } = {}) {
+  const cid = String(catalogItemId || '').trim();
+  if (/^user_model:/i.test(cid)) {
+    const id = cid.slice(11).trim();
+    if (id && /^[a-zA-Z0-9._-]{2,128}$/.test(id)) return id;
+  }
+  const url = String(modelUrl || '').trim();
+  const match = url.match(/\/api\/sculptures\/([^/?#]+)\/model(?:\.glb)?(?:[?#].*)?$/i);
+  if (match) {
+    try {
+      const decoded = decodeURIComponent(match[1]).trim();
+      if (decoded && /^[a-zA-Z0-9._-]{2,128}$/.test(decoded)) return decoded;
+    } catch {
+      // ignore malformed encoding
+    }
+  }
+  return '';
+}
+
+/**
+ * Builds a search-ready `my_models` catalog entry from a user's sculpture DB row.
+ */
+export function buildUserCreatedCatalogEntry(row, apiOrigin = '') {
+  const id = String(row?.id || '').trim();
+  if (!id) return null;
+  const title = String(row?.title || '').trim() || 'My 3D Model';
+  const desc = String(row?.description || '').trim();
+  const parcelName = String(row?.parcel_name || row?.parcelName || row?.parcel_id || '').trim();
+  const modelFmt = row?.model_format ? String(row.model_format).toLowerCase() : 'glb';
+  const base = String(apiOrigin || '').replace(/\/$/, '');
+  const modelPath = `/api/sculptures/${encodeURIComponent(id)}/model.glb`;
+  const rawPreview = String(row?.og_preview_url || row?.preview_data_url || '').trim();
+  const previewImageUrl =
+    rawPreview && (rawPreview.startsWith('https://') || rawPreview.startsWith('http://') || rawPreview.startsWith('/'))
+      ? rawPreview.startsWith('/') && base
+        ? `${base}${rawPreview}`
+        : rawPreview
+      : null;
+
+  return attachSearchFields({
+    id: `user_model:${id}`,
+    rawId: id,
+    source: 'my_models',
+    sourceName: MY_MODELS_SOURCE_META.name,
+    repoUrl: '',
+    license: MY_MODELS_SOURCE_META.license,
+    title,
+    plainTitle: title,
+    category: row?.model_format ? `my ${modelFmt}` : 'my voxel',
+    searchText: `${title} ${desc} ${parcelName} my model mine custom created ${modelFmt}`.toLowerCase(),
+    modelFormat: modelFmt === 'gltf' || modelFmt === 'obj' || modelFmt === 'stl' || modelFmt === 'ply' ? modelFmt : 'glb',
+    modelUrl: base ? `${base}${modelPath}` : modelPath,
+    previewImageUrl,
+    recommendedScale: Number(row?.scale) > 0 ? Number(row.scale) : 1,
+    parcelId: String(row?.parcel_id || ''),
+    parcelName,
+    createdAt: String(row?.created_at || ''),
+    isUserModel: true
+  });
+}
+
+/**
+ * Lists up to 150 non-hidden 3D models/sculptures created by `userSub` so the user
+ * can search them by name and place them onto other lands.
+ */
+export async function listUserCreatedCatalogModels(db, userSub, { apiOrigin = '', limit = 150 } = {}) {
+  if (!db || !userSub) return [];
+  const maxRows = Math.max(1, Math.min(250, Math.round(Number(limit) || 150)));
+  try {
+    const rows = await db.all(
+      `SELECT
+         s.id,
+         s.title,
+         s.description,
+         s.parcel_id,
+         s.voxel_count,
+         s.preview_data_url,
+         s.og_preview_url,
+         s.created_at,
+         m.model_format,
+         m.model_url,
+         m.scale,
+         pc.custom_name AS parcel_name
+       FROM sculptures s
+       LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+       LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
+       WHERE s.creator_sub = ?
+         AND COALESCE(s.hidden, 0) = 0
+       ORDER BY s.created_at DESC
+       LIMIT ?`,
+      [String(userSub), maxRows]
+    );
+    const out = [];
+    const seenIds = new Set();
+    const seenTitleAndSource = new Set();
+    for (const row of rows || []) {
+      const id = String(row?.id || '').trim();
+      if (!id || seenIds.has(id)) continue;
+      // Skip duplicate re-placements that point back to an earlier user_model by this user
+      const refUserSculptureId = extractUserModelSculptureId({ modelUrl: row?.model_url || '' });
+      if (refUserSculptureId && refUserSculptureId !== id && (rows || []).some((r) => r.id === refUserSculptureId)) {
+        continue;
+      }
+      const dedupeKey = `${String(row?.title || '').trim().toLowerCase()}::${String(row?.model_url || '').trim().toLowerCase()}`;
+      if (row?.model_url && seenTitleAndSource.has(dedupeKey)) continue;
+      if (row?.model_url) seenTitleAndSource.add(dedupeKey);
+      seenIds.add(id);
+      const entry = buildUserCreatedCatalogEntry(row, apiOrigin);
+      if (entry) out.push(entry);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Normalizes any catalogItemId or modelUrl into a stable, commit-SHA-agnostic usage key.
+ */
+export function canonicalizeCatalogUsageKey({ catalogItemId = '', modelUrl = '' } = {}) {
+  const cid = String(catalogItemId || '').trim();
+  if (cid && cid.includes(':')) {
+    const colon = cid.indexOf(':');
+    const src = cid.slice(0, colon).toLowerCase();
+    const rest = cid.slice(colon + 1).trim();
+    if (src === 'xeroemoji') {
+      const k = normalizeXeroEmojiKey(rest);
+      if (k) return `xeroemoji:${k}`;
+    }
+    if (src === 'user_model') {
+      const sid = extractUserModelSculptureId({ catalogItemId: cid });
+      if (sid) return `user_model:${sid}`;
+    }
+    if (rest) return `${src}:${rest.toLowerCase()}`;
+  }
+
+  const rawUrl = String(modelUrl || '').trim();
+  if (!rawUrl) return '';
+
+  const emojiId = extractCatalogEmojiId({ modelUrl: rawUrl });
+  if (emojiId) return `xeroemoji:${emojiId}`;
+
+  const userSculptureId = extractUserModelSculptureId({ modelUrl: rawUrl });
+  if (userSculptureId) return `user_model:${userSculptureId}`;
+
+  // Normalize pinned jsDelivr GitHub repo URLs regardless of commit SHA
+  const jsdMatch = rawUrl.match(/^https:\/\/cdn\.jsdelivr\.net\/gh\/([^@/]+\/[^@/]+)@[^/]+\/(.+?)\.glb(?:[?#].*)?$/i);
+  if (jsdMatch) {
+    const repoLower = jsdMatch[1].toLowerCase();
+    let decodedPath = jsdMatch[2];
+    try {
+      decodedPath = decodedPath
+        .split('/')
+        .map((s) => decodeURIComponent(s))
+        .join('/');
+    } catch {
+      // keep raw path
+    }
+    for (const srcId of MANIFEST_SOURCE_IDS) {
+      const mSrc = MANIFEST_SOURCES[srcId];
+      if (!mSrc) continue;
+      const prefix = String(mSrc.basePrefix || '');
+      const knownRepos = [String(mSrc.repo || '').toLowerCase()];
+      if (srcId === 'kenney') knownRepos.push('shorepine/kenney');
+      if (srcId === 'quaternius') knownRepos.push('trebeljahr/quaternius-showcase');
+      if (knownRepos.includes(repoLower) && decodedPath.toLowerCase().startsWith(prefix.toLowerCase())) {
+        const rel = decodedPath.slice(prefix.length);
+        if (rel) return `${srcId}:${rel.toLowerCase()}`;
+      }
+    }
+  }
+
+  // Normalize Pixels Atlas HuggingFace URLs
+  const pxMatch = rawUrl.match(/\/pixel-atlas-glb\/resolve\/main\/objects\/([^/?#]+)\/\1\.glb(?:[?#].*)?$/i);
+  if (pxMatch) {
+    return `pixels:${decodeURIComponent(pxMatch[1]).toLowerCase()}`;
+  }
+
+  return rawUrl.split('#')[0].toLowerCase();
+}
+
+/**
+ * Increments persistent usage count for a placed 3D model in `catalog_model_usage`.
+ */
+export async function incrementCatalogModelUsage(db, { catalogItemId = '', modelUrl = '' } = {}) {
+  if (!db) return null;
+  const key = canonicalizeCatalogUsageKey({ catalogItemId, modelUrl });
+  if (!key) return null;
+  const cleanUrl = String(modelUrl || '').trim();
+  const now = new Date().toISOString();
+  try {
+    await db.run(
+      `INSERT INTO catalog_model_usage (catalog_item_id, model_url, use_count, updated_at)
+       VALUES (?, ?, 1, ?)
+       ON CONFLICT(catalog_item_id) DO UPDATE SET
+         use_count = catalog_model_usage.use_count + 1,
+         model_url = CASE WHEN excluded.model_url != '' THEN excluded.model_url ELSE catalog_model_usage.model_url END,
+         updated_at = excluded.updated_at`,
+      [key, cleanUrl, now]
+    );
+    return key;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Loads top tracked model usage counts into a fast Map<canonicalKey, count> for search ranking.
+ */
+export async function loadUsageCountsMapForSearch(db, { limit = 500 } = {}) {
+  /** @type {Map<string, number>} */
+  const counts = new Map();
+  if (!db) return counts;
+  try {
+    const rows = await db.all(
+      `SELECT catalog_item_id, use_count
+       FROM catalog_model_usage
+       WHERE use_count > 0
+       ORDER BY use_count DESC
+       LIMIT ?`,
+      [Math.max(1, Math.min(2000, Number(limit) || 500))]
+    );
+    for (const r of rows || []) {
+      const k = String(r?.catalog_item_id || '').toLowerCase();
+      const c = Number(r?.use_count || 0);
+      if (k && c > 0) counts.set(k, c);
+    }
+  } catch {
+    // Table may not exist in minimal legacy DB fixtures
+  }
+  return counts;
+}
+
+/**
+ * Hydrates accurate `usageCount` onto a batch of returned catalog items by combining
+ * `catalog_model_usage` with live counts from `sculpture_models` (so pre-existing placements
+ * before `catalog_model_usage` existed are also reflected).
+ */
+export async function hydrateCatalogUsageCounts(db, items = []) {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  const keys = [];
+  const urls = [];
+  const keyByItemIdx = [];
+  const urlByItemIdx = [];
+
+  for (let i = 0; i < items.length; i += 1) {
+    const it = items[i];
+    const key = canonicalizeCatalogUsageKey({ catalogItemId: it?.id || '', modelUrl: it?.modelUrl || '' });
+    const rawUrl = String(it?.modelUrl || '').trim();
+    const relPathUrl = rawUrl.replace(/^https?:\/\/[^/]+/i, '');
+    keyByItemIdx[i] = key;
+    urlByItemIdx[i] = [rawUrl, relPathUrl].filter(Boolean);
+    if (key) keys.push(key);
+    for (const u of urlByItemIdx[i]) urls.push(u);
+  }
+
+  const uniqueKeys = [...new Set(keys)];
+  const uniqueUrls = [...new Set(urls)];
+  /** @type {Map<string, number>} */
+  const trackedByKey = new Map();
+  /** @type {Map<string, number>} */
+  const liveByKey = new Map();
+
+  if (db && uniqueKeys.length > 0) {
+    try {
+      const placeholders = uniqueKeys.map(() => '?').join(', ');
+      const rows = await db.all(
+        `SELECT catalog_item_id, use_count FROM catalog_model_usage WHERE catalog_item_id IN (${placeholders})`,
+        uniqueKeys
+      );
+      for (const r of rows || []) {
+        const k = String(r?.catalog_item_id || '').toLowerCase();
+        trackedByKey.set(k, Number(r?.use_count || 0));
+      }
+    } catch {
+      // Ignore if table not yet migrated
+    }
+  }
+
+  if (db && uniqueUrls.length > 0) {
+    try {
+      const placeholders = uniqueUrls.map(() => '?').join(', ');
+      const rows = await db.all(
+        `SELECT model_url, COUNT(*) AS cnt
+         FROM sculpture_models
+         WHERE model_url IN (${placeholders})
+         GROUP BY model_url`,
+        uniqueUrls
+      );
+      for (const r of rows || []) {
+        const canonical = canonicalizeCatalogUsageKey({ modelUrl: r?.model_url || '' });
+        const cnt = Number(r?.cnt || 0);
+        if (canonical && cnt > 0) {
+          liveByKey.set(canonical, (liveByKey.get(canonical) || 0) + cnt);
+        }
+      }
+    } catch {
+      // Ignore on minimal DB fixtures
+    }
+  }
+
+  return items.map((it, idx) => {
+    const key = keyByItemIdx[idx];
+    const tracked = trackedByKey.get(key) || 0;
+    const live = liveByKey.get(key) || 0;
+    const isUserModel = it?.source === 'my_models' || String(it?.id || '').startsWith('user_model:');
+    const usageCount = isUserModel
+      ? 1 + Math.max(tracked, live)
+      : Math.max(Number(it?.usageCount || 0), tracked, live);
+    return {
+      ...it,
+      usageCount
+    };
+  });
 }
 
 async function fetchJsonOrTextWithTimeout(
@@ -430,7 +958,7 @@ async function loadXeroEmojiEntries(fetchImpl = globalThis.fetch) {
       seen.add(k);
       ordered.push(buildXeroEmojiEntry(k, i));
     }
-    // Append remaining non-skin-tone Xero emojis from bundled xeroemoji library so any emoji keyword matches!
+    // Append remaining non-skin-tone Xero emojis from bundled xeroemoji library so any emoji keyword matches
     const lookup = getXeroLookup();
     let extraRank = ordered.length;
     for (const [file, meta] of lookup.entries()) {
@@ -457,65 +985,383 @@ export function resetCatalogCacheForTests() {
   }
 }
 
-function scoreEntry(entry, queryLower, queryTokens) {
-  const titleLower = (entry.plainTitle || entry.title || '').toLowerCase();
+function scoreSingleToken(tok, tokStem, entry) {
+  const titleWords = entry._titleWords || [];
+  const titleStems = entry._titleStems || [];
+  const searchWords = entry._searchWords || [];
+  const searchStems = entry._searchStems || [];
+  const titleLower = entry._titleLower || '';
+  const compactTitle = entry._compactTitle || '';
+
+  let best = 0;
+  let matchPos = -1;
+  let matchKind = 'none';
+
+  // 1. Title word exact / prefix / stem (highest relevance)
+  for (let i = 0; i < titleWords.length; i += 1) {
+    const w = titleWords[i];
+    const st = titleStems[i] || w;
+    if (w === tok) {
+      const s = i === 0 ? 230 : 195;
+      if (s > best) {
+        best = s;
+        matchPos = i;
+        matchKind = 'exact';
+      }
+      break;
+    }
+    if (st === tokStem && tokStem.length >= 3) {
+      const s = i === 0 ? 185 : 165;
+      if (s > best) {
+        best = s;
+        matchPos = i;
+        matchKind = 'stem';
+      }
+    }
+    if (w.startsWith(tok)) {
+      // Partial word prefix match (e.g., "drag" -> "dragon", "roc" -> "rocket")
+      const coverage = Math.min(1, tok.length / Math.max(1, w.length));
+      const s = (i === 0 ? 148 : 128) + Math.round(coverage * 48);
+      if (s > best) {
+        best = s;
+        matchPos = i;
+        matchKind = 'prefix';
+      }
+    } else if (tok.length >= 3 && st.startsWith(tokStem) && tokStem.length >= 3) {
+      const coverage = Math.min(1, tokStem.length / Math.max(1, st.length));
+      const s = (i === 0 ? 132 : 114) + Math.round(coverage * 36);
+      if (s > best) {
+        best = s;
+        matchPos = i;
+        matchKind = 'prefix';
+      }
+    }
+  }
+
+  // 2. Compound title match (e.g., "racecar" -> "Race Car", "campfire" -> "Camp Fire")
+  if (best < 140 && tok.length >= 4 && compactTitle) {
+    if (compactTitle === tok) {
+      best = 215;
+      matchPos = 0;
+      matchKind = 'compound';
+    } else if (compactTitle.startsWith(tok)) {
+      best = Math.max(best, 145);
+      if (matchPos === -1) matchPos = 0;
+      matchKind = 'compound';
+    } else if (compactTitle.includes(tok)) {
+      best = Math.max(best, 105);
+      matchKind = 'compound';
+    }
+  }
+
+  // 3. Category / path / search words exact / stem / prefix
+  if (best < 110) {
+    for (let i = 0; i < searchWords.length; i += 1) {
+      const w = searchWords[i];
+      if (w === tok) {
+        best = Math.max(best, 102);
+        if (matchKind === 'none') matchKind = 'meta_exact';
+        break;
+      }
+      if (w.startsWith(tok)) {
+        const coverage = Math.min(1, tok.length / Math.max(1, w.length));
+        const s = 66 + Math.round(coverage * 26);
+        if (s > best) {
+          best = s;
+          if (matchKind === 'none') matchKind = 'meta_prefix';
+        }
+      }
+    }
+    if (best < 90 && tokStem.length >= 3) {
+      for (let i = 0; i < searchStems.length; i += 1) {
+        if (searchStems[i] === tokStem) {
+          best = Math.max(best, 88);
+          if (matchKind === 'none') matchKind = 'meta_stem';
+          break;
+        }
+      }
+    }
+  }
+
+  // 4. 1-edit Damerau-Levenshtein typo tolerance on title/category words (tokens >= 4 chars)
+  if (best === 0 && tok.length >= 4) {
+    for (let i = 0; i < titleWords.length; i += 1) {
+      const w = titleWords[i];
+      if (w.length >= 4 && isWithinOneEdit(tok, w)) {
+        best = i === 0 ? 86 : 76;
+        matchPos = i;
+        matchKind = 'fuzzy';
+        break;
+      }
+    }
+    if (best === 0) {
+      const catWords = entry._catWords || [];
+      for (let i = 0; i < catWords.length; i += 1) {
+        const w = catWords[i];
+        if (w.length >= 4 && isWithinOneEdit(tok, w)) {
+          best = 58;
+          matchKind = 'fuzzy';
+          break;
+        }
+      }
+    }
+  }
+
+  // 5. Curated 3D synonym expansion (only when token has no direct match)
+  if (best === 0 && tok.length >= 3) {
+    const syns = SYNONYM_MAP.get(tok) || SYNONYM_MAP.get(tokStem);
+    if (syns) {
+      for (const syn of syns) {
+        for (let i = 0; i < titleWords.length; i += 1) {
+          const w = titleWords[i];
+          if (w === syn) {
+            best = 60;
+            matchPos = i;
+            matchKind = 'synonym';
+            break;
+          }
+          if (w.startsWith(syn) && syn.length >= 4) {
+            best = Math.max(best, 44);
+            matchKind = 'synonym';
+          }
+        }
+        if (best >= 60) break;
+      }
+    }
+  }
+
+  // 6. Mid-word substring fallback in title (strictly low weight so "car" puts Car >> Scarf)
+  if (best === 0 && tok.length >= 3 && titleLower.includes(tok)) {
+    best = 28;
+    matchKind = 'substring';
+  }
+
+  return { score: best, pos: matchPos, kind: matchKind };
+}
+
+function scoreEntry(entry, queryLower, queryTokens, queryStems, compactQuery, usageCount = 0) {
+  const titleLower = entry._titleLower || (entry.plainTitle || entry.title || '').toLowerCase();
   const rawLower = (entry.rawId || '').toLowerCase();
-  const searchText = entry.searchText || '';
+  const compactTitle = entry._compactTitle || '';
 
   // Exact emoji character match gets top priority
   if (entry.emoji && entry.emoji === queryLower.trim()) {
-    return 1000;
+    return 1050;
   }
 
-  let score = 0;
-  if (titleLower === queryLower || rawLower === queryLower) {
-    score += 500;
-  } else if (titleLower.startsWith(queryLower) || rawLower.startsWith(queryLower)) {
-    score += 320;
-  } else if (titleLower.includes(queryLower)) {
-    score += 220;
-  } else if (searchText.includes(queryLower)) {
-    score += 140;
-  }
-
+  let tokenScoreSum = 0;
   let matchedTokens = 0;
-  for (const tok of queryTokens) {
+  let prevPos = -1;
+  let inOrderHits = 0;
+  let hasStrongMatch = false;
+
+  for (let i = 0; i < queryTokens.length; i += 1) {
+    const tok = queryTokens[i];
     if (!tok) continue;
-    if (titleLower.includes(tok)) {
-      score += 80;
-      matchedTokens += 1;
-    } else if (searchText.includes(tok)) {
-      score += 40;
-      matchedTokens += 1;
+    const tokStem = queryStems[i] || tok;
+    const hit = scoreSingleToken(tok, tokStem, entry);
+    if (hit.score <= 0) {
+      return 0; // Require all search terms to match
+    }
+    tokenScoreSum += hit.score;
+    matchedTokens += 1;
+    if (hit.kind !== 'substring' && hit.kind !== 'synonym') {
+      hasStrongMatch = true;
+    }
+    if (hit.pos >= 0) {
+      if (prevPos >= 0 && hit.pos > prevPos) {
+        inOrderHits += 1;
+      }
+      prevPos = hit.pos;
     }
   }
 
   if (queryTokens.length > 0 && matchedTokens < queryTokens.length) {
-    return 0; // Require all search terms to match
+    return 0;
+  }
+
+  let score = tokenScoreSum;
+
+  // Whole-phrase precision bonuses
+  if (titleLower === queryLower || rawLower === queryLower) {
+    score += 520;
+  } else if (titleLower.startsWith(queryLower)) {
+    const nextChar = titleLower.charAt(queryLower.length);
+    const endsOnBoundary = !nextChar || /[^a-z0-9]/.test(nextChar);
+    score += endsOnBoundary ? 320 : 250;
+  } else if (compactQuery.length >= 4 && compactTitle === compactQuery) {
+    score += 360;
+  } else if (compactQuery.length >= 4 && compactTitle.startsWith(compactQuery)) {
+    score += 210;
+  } else if (` ${titleLower}`.includes(` ${queryLower}`)) {
+    score += 185;
+  }
+
+  // Multi-word order bonus (e.g. "fire sword" matching "Fire Sword" in sequence)
+  if (inOrderHits > 0) {
+    score += inOrderHits * 55;
   }
 
   if (score <= 0) return 0;
 
-  // Prefer shorter, cleaner titles & higher frequency Xero emojis
-  score += Math.max(0, 35 - titleLower.length * 0.6);
+  // Prefer cleaner, tighter titles when match quality is equal
+  if (hasStrongMatch) {
+    score += Math.max(0, 38 - titleLower.length * 0.65);
+  } else {
+    score += Math.max(0, 12 - titleLower.length * 0.35);
+  }
+
+  // Boost user's own created models when they match by name
+  if (entry.source === 'my_models') {
+    score += hasStrongMatch ? 125 : 40;
+  }
+
+  // Popularity boost based on actual placements (logarithmic so exact relevance stays king)
+  if (usageCount > 0) {
+    score += Math.min(60, Math.round(Math.log2(usageCount + 1) * 14));
+  }
+
   if (entry.source === 'xeroemoji' && Number.isFinite(entry.rank)) {
-    score += entry.rank < 500 ? Math.max(5, 45 - entry.rank * 0.08) : 0;
+    score += entry.rank < 500 ? Math.max(5, 42 - entry.rank * 0.08) : 0;
   }
   return score;
 }
 
-function attachApiOriginToItem(entry, apiOrigin = '') {
+/**
+ * Computes partial-completion autocomplete suggestions for the current search query.
+ * Supports single partial words ("dr" -> "Dragon", "Drone"), multi-word partial completion
+ * ("red b" -> "red banner", "wooden ch" -> "wooden chair"), and user-created model names.
+ */
+export function computeCatalogAutocompleteSuggestions({
+  query = '',
+  scoredHits = [],
+  limit = 6
+} = {}) {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) return [];
+  const queryLower = cleanQuery.toLowerCase();
+  const rawTokens = cleanQuery.split(/\s+/).filter(Boolean);
+  const lastTok = (rawTokens[rawTokens.length - 1] || '').toLowerCase();
+  const prefixTokens = rawTokens.slice(0, -1).join(' ');
+  const maxSuggestions = Math.max(1, Math.min(10, Number(limit) || 6));
+
+  /** @type {Map<string, { text: string, score: number, matchCount: number, source: string, isMyModel: boolean }>} */
+  const candidates = new Map();
+
+  const addCandidate = (rawText, weight, source, isMyModel = false) => {
+    const text = String(rawText || '').trim();
+    if (!text) return;
+    const key = text.toLowerCase();
+    if (key === queryLower) return; // Don't suggest the exact string already typed
+    const prev = candidates.get(key);
+    if (prev) {
+      prev.matchCount += 1;
+      if (weight > prev.score) prev.score = weight;
+      if (isMyModel) prev.isMyModel = true;
+    } else {
+      candidates.set(key, {
+        text,
+        score: weight,
+        matchCount: 1,
+        source: source || '',
+        isMyModel: Boolean(isMyModel)
+      });
+    }
+  };
+
+  const scanCap = Math.min(scoredHits.length, 240);
+  for (let i = 0; i < scanCap; i += 1) {
+    const hit = scoredHits[i];
+    const entry = hit?.entry;
+    if (!entry) continue;
+    const plainTitle = String(entry.plainTitle || entry.title || '').trim();
+    const titleLower = entry._titleLower || plainTitle.toLowerCase();
+    const isMyModel = entry.source === 'my_models';
+    const baseWeight = (hit.score || 100) + (isMyModel ? 180 : 0);
+
+    // 1. Full title starts with queryLower (e.g. "drag" -> "Dragon", "Dragon Egg")
+    if (titleLower.startsWith(queryLower) && plainTitle.length <= 42) {
+      addCandidate(plainTitle, baseWeight + 160 - plainTitle.length * 1.2, entry.source, isMyModel);
+    }
+
+    // 2. Single-word partial completion: complete the partial word cleanly (e.g. "roc" -> "Rocket")
+    if (rawTokens.length === 1 && lastTok.length >= 1) {
+      const words = entry._titleWords || [];
+      for (let wIdx = 0; wIdx < words.length; wIdx += 1) {
+        const w = words[wIdx];
+        if (w.length > lastTok.length && w.startsWith(lastTok)) {
+          addCandidate(
+            toTitleCaseWord(w),
+            baseWeight + (wIdx === 0 ? 140 : 95) - w.length,
+            entry.source,
+            isMyModel
+          );
+          // Also offer concise 2-word phrase starting at that word (e.g. "dragon egg", "coffee cup")
+          if (wIdx + 1 < words.length) {
+            const twoWord = `${toTitleCaseWord(w)} ${toTitleCaseWord(words[wIdx + 1])}`;
+            if (twoWord.toLowerCase().startsWith(queryLower) && twoWord.length <= 32) {
+              addCandidate(twoWord, baseWeight + 115 - twoWord.length, entry.source, isMyModel);
+            }
+          }
+        }
+      }
+    } else if (rawTokens.length >= 2 && lastTok.length >= 1) {
+      // 3. Multi-word partial completion: keep typed prefix words and complete the last word
+      const words = entry._titleWords || [];
+      for (const w of words) {
+        if (w.length > lastTok.length && w.startsWith(lastTok)) {
+          const completed = `${prefixTokens} ${toTitleCaseWord(w)}`.trim();
+          addCandidate(completed, baseWeight + 145 - completed.length, entry.source, isMyModel);
+        }
+      }
+      // Also include the full title if it starts with all prefix tokens
+      if (titleLower.includes(queryLower) && plainTitle.length <= 42) {
+        addCandidate(plainTitle, baseWeight + 110 - plainTitle.length, entry.source, isMyModel);
+      }
+    }
+  }
+
+  const ranked = [...candidates.values()]
+    .sort((a, b) => {
+      const aStarts = a.text.toLowerCase().startsWith(queryLower) ? 1 : 0;
+      const bStarts = b.text.toLowerCase().startsWith(queryLower) ? 1 : 0;
+      if (bStarts !== aStarts) return bStarts - aStarts;
+      const aScore = a.score + Math.min(80, Math.log2(a.matchCount + 1) * 24);
+      const bScore = b.score + Math.min(80, Math.log2(b.matchCount + 1) * 24);
+      return bScore - aScore || a.text.length - b.text.length || a.text.localeCompare(b.text);
+    })
+    .slice(0, maxSuggestions);
+
+  return ranked.map((item) => {
+    const startsWithExact = item.text.toLowerCase().startsWith(queryLower);
+    return {
+      text: item.text,
+      completionSuffix: startsWithExact ? item.text.slice(cleanQuery.length) : '',
+      matchCount: item.matchCount,
+      source: item.source,
+      isMyModel: item.isMyModel
+    };
+  });
+}
+
+function attachApiOriginToItem(entry, apiOrigin = '', usageCount = 0) {
   const base = String(apiOrigin || '').replace(/\/$/, '');
   const modelUrl =
-    entry.source === 'xeroemoji' && base && entry.modelUrl.startsWith('/')
+    (entry.source === 'xeroemoji' || entry.source === 'my_models') &&
+    base &&
+    entry.modelUrl.startsWith('/')
       ? `${base}${entry.modelUrl}`
       : entry.modelUrl;
+  const resolvedUsage =
+    entry.source === 'my_models'
+      ? Math.max(1, Number(usageCount || entry.usageCount || 1))
+      : Math.max(0, Number(usageCount || entry.usageCount || 0));
   return {
     id: entry.id,
     rawId: entry.rawId,
     source: entry.source,
     sourceName: entry.sourceName,
-    repoUrl: entry.repoUrl,
+    repoUrl: entry.repoUrl || '',
     license: entry.license || '',
     title: entry.title,
     category: entry.category,
@@ -523,7 +1369,15 @@ function attachApiOriginToItem(entry, apiOrigin = '') {
     modelFormat: entry.modelFormat,
     modelUrl,
     previewImageUrl: entry.previewImageUrl || null,
-    recommendedScale: entry.recommendedScale || 1
+    recommendedScale: entry.recommendedScale || 1,
+    usageCount: resolvedUsage,
+    ...(entry.isUserModel
+      ? {
+          isUserModel: true,
+          parcelId: entry.parcelId || '',
+          parcelName: entry.parcelName || ''
+        }
+      : {})
   };
 }
 
@@ -609,9 +1463,30 @@ function pickFeaturedFromList(list, preferredSubstrings, limit) {
   return picked;
 }
 
+function diversifyVariantHits(hits) {
+  if (hits.length <= 2) return hits;
+  const variantSeen = new Map();
+  const adjusted = hits.map((h) => {
+    const key = h.entry._baseVariantKey || h.entry.id;
+    const count = variantSeen.get(key) || 0;
+    variantSeen.set(key, count + 1);
+    const penalty = count >= 2 ? (count - 1) * 140 : 0;
+    return { entry: h.entry, score: h.score - penalty, rawScore: h.score };
+  });
+  adjusted.sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title));
+  return adjusted;
+}
+
+function lookupUsageCount(entry, usageCountsMap) {
+  if (!usageCountsMap || typeof usageCountsMap.get !== 'function') return 0;
+  const key = canonicalizeCatalogUsageKey({ catalogItemId: entry.id, modelUrl: entry.modelUrl });
+  return Number(usageCountsMap.get(key) || 0);
+}
+
 /**
  * Searches across Kenney 3D (CC0), Quaternius (CC0), NASA 3D (Public Domain),
- * Khronos PBR, Pixels Atlas, and XeroEmoji Pile, returning ranked, preview-ready 3D catalog items.
+ * Khronos PBR, KayKit 3D (CC0), BabylonJS 3D, Pixels Atlas, XeroEmoji Pile,
+ * and (when signed in) the caller's own previously created models (`my_models`).
  */
 export async function search3dAssetCatalog({
   query = '',
@@ -620,26 +1495,49 @@ export async function search3dAssetCatalog({
   random = false,
   seed = '',
   apiOrigin = '',
-  fetchImpl = globalThis.fetch
+  fetchImpl = globalThis.fetch,
+  userModels = [],
+  usageCounts = null
 } = {}) {
   const normalizedSrc = String(source || '').toLowerCase();
-  const cleanSource = ACTIVE_CATALOG_SOURCE_IDS.includes(normalizedSrc) ? normalizedSrc : 'all';
+  const isMyModelsOnly = normalizedSrc === 'my_models';
+  const cleanSource = isMyModelsOnly
+    ? 'my_models'
+    : ACTIVE_CATALOG_SOURCE_IDS.includes(normalizedSrc)
+      ? normalizedSrc
+      : 'all';
   const clampedLimit = Math.max(1, Math.min(40, Math.round(Number(limit) || 12)));
   const cleanQuery = String(query || '').trim();
   const queryLower = cleanQuery.toLowerCase();
-  const queryTokens = queryLower.split(/[\s,]+/).filter(Boolean);
+  const queryTokens = queryLower
+    .split(/[^a-z0-9\p{Extended_Pictographic}]+/u)
+    .filter(Boolean);
+  const queryStems = queryTokens.map(stemCatalogWord);
+  const compactQuery = queryTokens.join('');
   const isRandomMode =
     Boolean(random) &&
     String(random).toLowerCase() !== 'false' &&
     String(random) !== '0';
 
-  const wantedSources = cleanSource === 'all' ? [...ACTIVE_CATALOG_SOURCE_IDS] : [cleanSource];
+  const cleanUserModels = Array.isArray(userModels)
+    ? userModels.map((m) => (m?._titleWords ? m : attachSearchFields(m)))
+    : [];
+
+  const wantedSources = isMyModelsOnly
+    ? ['my_models']
+    : cleanSource === 'all'
+      ? [...ACTIVE_CATALOG_SOURCE_IDS]
+      : [cleanSource];
   const manifestIdx = getManifestIndex();
 
-  const loadedBySource = {};
+  const loadedBySource = {
+    my_models: cleanUserModels
+  };
   await Promise.all(
     wantedSources.map(async (src) => {
-      if (MANIFEST_SOURCE_IDS.includes(src)) {
+      if (src === 'my_models') {
+        loadedBySource.my_models = cleanUserModels;
+      } else if (MANIFEST_SOURCE_IDS.includes(src)) {
         loadedBySource[src] = manifestIdx.bySource[src] || [];
       } else if (src === 'pixels') {
         loadedBySource.pixels = await loadPixelsEntries(fetchImpl);
@@ -649,10 +1547,35 @@ export async function search3dAssetCatalog({
     })
   );
 
-  const totalCatalogCount = Object.values(loadedBySource).reduce(
-    (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
-    0
-  );
+  const totalCatalogCount =
+    Object.entries(loadedBySource)
+      .filter(([k]) => isMyModelsOnly || k !== 'my_models')
+      .reduce((sum, [, list]) => sum + (Array.isArray(list) ? list.length : 0), 0) +
+    (!isMyModelsOnly ? cleanUserModels.length : 0);
+
+  const buildSourcesSummary = (scoredMap = null) => {
+    const base = Object.values(CATALOG_SOURCES).map((s) => ({
+      id: s.id,
+      name: s.name,
+      shortName: s.shortName,
+      repo: s.repo,
+      repoUrl: s.repoUrl,
+      license: s.license || '',
+      count: loadedBySource[s.id]?.length || 0,
+      ...(scoredMap ? { matches: scoredMap[s.id]?.length || 0 } : {})
+    }));
+    base.push({
+      id: MY_MODELS_SOURCE_META.id,
+      name: MY_MODELS_SOURCE_META.name,
+      shortName: MY_MODELS_SOURCE_META.shortName,
+      repo: MY_MODELS_SOURCE_META.repo,
+      repoUrl: MY_MODELS_SOURCE_META.repoUrl,
+      license: MY_MODELS_SOURCE_META.license,
+      count: cleanUserModels.length,
+      ...(scoredMap ? { matches: scoredMap.my_models?.length || 0 } : {})
+    });
+    return base;
+  };
 
   // Empty query + random mode -> return fresh random items balanced across requested sources
   if (!cleanQuery && isRandomMode) {
@@ -692,26 +1615,37 @@ export async function search3dAssetCatalog({
       randomized: true,
       totalMatches: totalCatalogCount,
       totalCatalogCount,
-      sources: Object.values(CATALOG_SOURCES).map((s) => ({
-        id: s.id,
-        name: s.name,
-        shortName: s.shortName,
-        repo: s.repo,
-        repoUrl: s.repoUrl,
-        license: s.license || '',
-        count: loadedBySource[s.id]?.length || 0
-      })),
-      items: chosen.slice(0, clampedLimit).map((e) => attachApiOriginToItem(e, apiOrigin))
+      suggestions: [],
+      sources: buildSourcesSummary(),
+      items: chosen
+        .slice(0, clampedLimit)
+        .map((e) => attachApiOriginToItem(e, apiOrigin, lookupUsageCount(e, usageCounts)))
     };
   }
 
   // Empty query -> return balanced featured picks across requested sources
   if (!cleanQuery) {
+    if (isMyModelsOnly) {
+      return {
+        query: '',
+        source: 'my_models',
+        totalMatches: cleanUserModels.length,
+        totalCatalogCount: cleanUserModels.length,
+        suggestions: [],
+        sources: buildSourcesSummary(),
+        items: cleanUserModels
+          .slice(0, clampedLimit)
+          .map((e) => attachApiOriginToItem(e, apiOrigin, lookupUsageCount(e, usageCounts)))
+      };
+    }
+
     const featuredBySource = {
       kenney: ['tree', 'building', 'car', 'chair', 'lamp', 'bench', 'crate', 'rocket'],
       quaternius: ['alpaca', 'fox', 'tree', 'robot', 'dragon', 'sword', 'house', 'cat'],
       nasa: ['apollo', 'mars', 'voyager', 'hubble', 'iss', 'curiosity', 'shuttle', 'rover'],
       khronos: ['avocado', 'duck', 'lantern', 'boombox', 'damagedhelmet', 'waterbottle', 'fox'],
+      kaykit: ['chest', 'torch', 'sword', 'banner', 'candle', 'barrel', 'table', 'pillar'],
+      babylon: ['dragon', 'cannon', 'snowman', 'frostaxe', 'runesword', 'pumpkin', 'car', 'village'],
       pixels: [
         'acoustic_guitar',
         'arcade_machine',
@@ -737,7 +1671,8 @@ export async function search3dAssetCatalog({
       let addedAny = false;
       for (const b of buckets) {
         if (cursor < b.length && merged.length < clampedLimit) {
-          merged.push(attachApiOriginToItem(b[cursor], apiOrigin));
+          const item = b[cursor];
+          merged.push(attachApiOriginToItem(item, apiOrigin, lookupUsageCount(item, usageCounts)));
           addedAny = true;
         }
       }
@@ -750,60 +1685,94 @@ export async function search3dAssetCatalog({
       source: cleanSource,
       totalMatches: totalCatalogCount,
       totalCatalogCount,
-      sources: Object.values(CATALOG_SOURCES).map((s) => ({
-        id: s.id,
-        name: s.name,
-        shortName: s.shortName,
-        repo: s.repo,
-        repoUrl: s.repoUrl,
-        license: s.license || '',
-        count: loadedBySource[s.id]?.length || 0
-      })),
+      suggestions: [],
+      sources: buildSourcesSummary(),
       items: merged
     };
   }
 
-  // Scored search across requested sources
+  // Scored search across requested sources (always include user's own `my_models` in `all` mode!)
+  const searchSources =
+    cleanSource === 'all' && cleanUserModels.length > 0
+      ? ['my_models', ...wantedSources]
+      : wantedSources;
+
   const scoredBySource = {};
   let totalMatches = 0;
-  for (const src of wantedSources) {
+  let globalTopScore = 0;
+  const allScoredHits = [];
+
+  for (const src of searchSources) {
     const list = loadedBySource[src] || [];
     const hits = [];
     for (const entry of list) {
-      const sc = scoreEntry(entry, queryLower, queryTokens);
-      if (sc > 0) hits.push({ entry, score: sc });
+      const uCount = lookupUsageCount(entry, usageCounts);
+      const sc = scoreEntry(entry, queryLower, queryTokens, queryStems, compactQuery, uCount);
+      if (sc > 0) {
+        hits.push({ entry, score: sc });
+        if (sc > globalTopScore) globalTopScore = sc;
+      }
     }
     hits.sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title));
-    totalMatches += hits.length;
-    scoredBySource[src] = hits;
+    const diversified = diversifyVariantHits(hits);
+    totalMatches += diversified.length;
+    scoredBySource[src] = diversified;
+    for (let i = 0; i < Math.min(diversified.length, 48); i += 1) {
+      allScoredHits.push(diversified[i]);
+    }
   }
 
-  // Interleave top hits across matching sources so no single huge catalog drowns out others
+  allScoredHits.sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title));
+  const suggestions = computeCatalogAutocompleteSuggestions({
+    query: cleanQuery,
+    scoredHits: allScoredHits,
+    limit: 6
+  });
+
+  // Relevance-gated cross-source interleaving so weak hits never beat strong matches,
+  // while user's own matching `my_models` surface right at the top when searched by name.
   let chosen = [];
   if (cleanSource === 'all') {
-    const queues = wantedSources
-      .map((src) => scoredBySource[src] || [])
-      .filter((q) => q.length > 0)
-      .sort((a, b) => b[0].score - a[0].score);
     const taken = new Set();
+
+    // 1. Surface strong matches from the user's own models first (up to 3 slots)
+    const myHits = scoredBySource.my_models || [];
+    const myFloor = Math.max(80, globalTopScore * 0.42);
+    for (let i = 0; i < Math.min(myHits.length, 3) && chosen.length < clampedLimit; i += 1) {
+      if (myHits[i].score >= myFloor && !taken.has(myHits[i].entry.id)) {
+        taken.add(myHits[i].entry.id);
+        chosen.push(myHits[i].entry);
+      }
+    }
+
+    // 2. Interleave high-relevance matching public repositories (>= 58% of top score)
+    const minInterleaveScore = globalTopScore * 0.58;
+    const publicQueues = wantedSources
+      .map((src) => scoredBySource[src] || [])
+      .filter((q) => q.length > 0 && q[0].score >= minInterleaveScore)
+      .sort((a, b) => b[0].score - a[0].score);
+
     for (let round = 0; round < 2 && chosen.length < clampedLimit; round += 1) {
-      for (const q of queues) {
+      for (const q of publicQueues) {
         if (round < q.length && chosen.length < clampedLimit) {
           const hit = q[round];
-          if (!taken.has(hit.entry.id)) {
+          if (hit.score >= minInterleaveScore && !taken.has(hit.entry.id)) {
             taken.add(hit.entry.id);
             chosen.push(hit.entry);
           }
         }
       }
     }
+
+    // 3. Fill remaining slots strictly by global relevance score
     if (chosen.length < clampedLimit) {
-      const rest = queues
-        .flat()
+      const rest = searchSources
+        .flatMap((src) => scoredBySource[src] || [])
         .filter((h) => !taken.has(h.entry.id))
-        .sort((a, b) => b.score - a.score);
+        .sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title));
       for (const hit of rest) {
         if (chosen.length >= clampedLimit) break;
+        taken.add(hit.entry.id);
         chosen.push(hit.entry);
       }
     }
@@ -816,17 +1785,9 @@ export async function search3dAssetCatalog({
     source: cleanSource,
     totalMatches,
     totalCatalogCount,
-    sources: Object.values(CATALOG_SOURCES).map((s) => ({
-      id: s.id,
-      name: s.name,
-      shortName: s.shortName,
-      repo: s.repo,
-      repoUrl: s.repoUrl,
-      license: s.license || '',
-      count: loadedBySource[s.id]?.length || 0,
-      matches: scoredBySource[s.id]?.length || 0
-    })),
-    items: chosen.map((e) => attachApiOriginToItem(e, apiOrigin))
+    suggestions,
+    sources: buildSourcesSummary(scoredBySource),
+    items: chosen.map((e) => attachApiOriginToItem(e, apiOrigin, lookupUsageCount(e, usageCounts)))
   };
 }
 
@@ -850,8 +1811,9 @@ export function extractCatalogEmojiId({ catalogItemId = '', modelUrl = '' } = {}
 
 /**
  * Resolves a `catalogItemId` (e.g., `kenney:blaster/blaster-a`, `quaternius:animals_pack/Alpaca`,
- * `nasa:...`, `khronos:Avocado/glTF-Binary/Avocado`, `pixels:acoustic_guitar`, `xeroemoji:1f525`)
- * into its canonical modelUrl, title, and metadata.
+ * `nasa:...`, `khronos:Avocado/glTF-Binary/Avocado`, `kaykit:banner_blue.gltf`,
+ * `babylon:pirateFort/cannon`, `pixels:acoustic_guitar`, `xeroemoji:1f525`,
+ * or `user_model:<sculptureId>`) into its canonical modelUrl, title, and metadata.
  */
 export function resolveCatalogItemReference({ catalogItemId = '', apiOrigin = '' } = {}) {
   const raw = String(catalogItemId || '').trim();
@@ -875,6 +1837,27 @@ export function resolveCatalogItemReference({ catalogItemId = '', apiOrigin = ''
     const key = normalizeXeroEmojiKey(itemId);
     if (!key || !/^[0-9a-f]{2,8}(?:-[0-9a-f]{2,8})*$/i.test(key)) return null;
     return attachApiOriginToItem(buildXeroEmojiEntry(key, 0, apiOrigin), apiOrigin);
+  }
+  if (source === 'user_model') {
+    if (!/^[a-zA-Z0-9._-]{2,128}$/.test(itemId)) return null;
+    const base = String(apiOrigin || '').replace(/\/$/, '');
+    const modelPath = `/api/sculptures/${encodeURIComponent(itemId)}/model.glb`;
+    return {
+      id: `user_model:${itemId}`,
+      rawId: itemId,
+      source: 'my_models',
+      sourceName: MY_MODELS_SOURCE_META.name,
+      repoUrl: '',
+      license: MY_MODELS_SOURCE_META.license,
+      title: '',
+      category: 'my-model',
+      emoji: '',
+      modelFormat: 'glb',
+      modelUrl: base ? `${base}${modelPath}` : modelPath,
+      previewImageUrl: null,
+      recommendedScale: 1,
+      isUserModel: true
+    };
   }
   return null;
 }
