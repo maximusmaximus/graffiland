@@ -180,6 +180,62 @@ describe('Model Approval Feedback, Land View Navigation & Null-Island Guard', ()
     // SculptureModal fallback approve also notifies with title and navigates to parcel when available
     assert.match(sculptureModalSrc, /title:\s*'Model Approved & Live'/);
     assert.match(sculptureModalSrc, /onSelectParcel\(res\?\.result\?\.parcel \|\| \{ parcelId: targetParcelId \}\)/);
+
+    // styles.css defines pulse highlight animation, live badge, selector pill pulse, and reduced-motion fallback
+    const cssSrc = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
+    assert.match(cssSrc, /@keyframes plotApprovedCalloutPulse/);
+    assert.match(cssSrc, /\.plot-iso-artwork-callout\.is-just-approved/);
+    assert.match(cssSrc, /\.plot-selector-pill\.is-just-approved/);
+    assert.match(cssSrc, /\.plot-callout-live-badge/);
+    assert.match(cssSrc, /prefers-reduced-motion:\s*reduce[\s\S]*?\.plot-iso-artwork-callout\.is-just-approved/);
+  });
+
+  test('drawArtworkCalloutLeader uses luminous emerald color and anchor halo ring when isJustApproved is true', async () => {
+    const { drawArtworkCalloutLeader } = await import(
+      '../client/src/utils/map3dLabelOverlay.js'
+    );
+    const arcs = [];
+    const strokes = [];
+    const mockCtx = {
+      save() {},
+      restore() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      closePath() {},
+      fill() {},
+      setLineDash() {},
+      stroke() {
+        strokes.push({
+          strokeStyle: this.strokeStyle,
+          lineWidth: this.lineWidth,
+          shadowColor: this.shadowColor
+        });
+      },
+      arc(x, y, r) {
+        arcs.push({ x, y, r });
+      }
+    };
+
+    drawArtworkCalloutLeader(mockCtx, {
+      fromX: 40,
+      fromY: 80,
+      elbowX: 90,
+      elbowY: 80,
+      targetX: 160,
+      targetY: 110,
+      isJustApproved: true,
+      fadeInsideBox: false
+    });
+
+    assert.ok(
+      strokes.some((s) => String(s.strokeStyle).includes('#34f5a8') || String(s.shadowColor).includes('#34f5a8')),
+      'Expected luminous emerald (#34f5a8) stroke for just-approved callout leader'
+    );
+    assert.ok(
+      arcs.some((a) => a.r >= 6),
+      'Expected outer emerald anchor halo ring (r >= 6) on the just-approved model'
+    );
   });
 });
 
@@ -191,9 +247,9 @@ describe('Approval Confirmation Banner & Notification Routing UI (React + jsdom)
   let outTmpDir;
   let origFetch;
 
-  async function loadJsxModule(relPath) {
+  async function loadJsxModule(relPath, { stubIsoMap = true } = {}) {
     const absIn = path.join(ROOT, relPath);
-    const safeName = relPath.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeName = `${relPath.replace(/[^a-zA-Z0-9._-]/g, '_')}${stubIsoMap ? '_stub' : '_real'}`;
     const absOut = path.join(outTmpDir, `${safeName}.mjs`);
     await esbuild.build({
       entryPoints: [absIn],
@@ -214,10 +270,18 @@ describe('Approval Confirmation Banner & Notification Routing UI (React + jsdom)
               path: 'stub-url',
               namespace: 'stub-url'
             }));
-            build.onResolve({ filter: /MobileIsometricMap\.jsx$/ }, () => ({
-              path: 'stub-iso-map',
-              namespace: 'stub-iso-map'
-            }));
+            if (stubIsoMap) {
+              build.onResolve({ filter: /MobileIsometricMap\.jsx$/ }, () => ({
+                path: 'stub-iso-map',
+                namespace: 'stub-iso-map'
+              }));
+              build.onLoad({ filter: /.*/, namespace: 'stub-iso-map' }, () => ({
+                contents:
+                  'import React from "react"; export default function StubIsoMap({ sculptures = [], selectedParcelId = "", highlightedSculptureId = "" }) { return React.createElement("div", { "data-testid": "stub-iso-map", "data-parcel-id": selectedParcelId, "data-sculpture-count": String(sculptures.length), "data-highlighted-sculpture-id": highlightedSculptureId }); }',
+                loader: 'js',
+                resolveDir: ROOT
+              }));
+            }
             build.onLoad({ filter: /.*/, namespace: 'stub-css' }, () => ({
               contents: '',
               loader: 'js'
@@ -225,12 +289,6 @@ describe('Approval Confirmation Banner & Notification Routing UI (React + jsdom)
             build.onLoad({ filter: /.*/, namespace: 'stub-url' }, () => ({
               contents: 'export default "";',
               loader: 'js'
-            }));
-            build.onLoad({ filter: /.*/, namespace: 'stub-iso-map' }, () => ({
-              contents:
-                'import React from "react"; export default function StubIsoMap({ sculptures = [], selectedParcelId = "" }) { return React.createElement("div", { "data-testid": "stub-iso-map", "data-parcel-id": selectedParcelId, "data-sculpture-count": String(sculptures.length) }); }',
-              loader: 'js',
-              resolveDir: ROOT
             }));
           }
         }
@@ -285,6 +343,12 @@ describe('Approval Confirmation Banner & Notification Routing UI (React + jsdom)
       });
 
     const inspected = [];
+    const olderSculpture = {
+      id: 'sc-old-statue-0',
+      parcelId: 'GLAND-DRAGON1',
+      title: 'Bronze Statue',
+      modelType: 'custom-3d'
+    };
     const approvedSculpture = {
       id: 'sc-live-dragon-1',
       parcelId: 'GLAND-DRAGON1',
@@ -311,7 +375,7 @@ describe('Approval Confirmation Banner & Notification Routing UI (React + jsdom)
       React.createElement(PlotVisitView, {
         variant: 'desktop',
         parcel,
-        sculptures: [approvedSculpture],
+        sculptures: [olderSculpture, approvedSculpture],
         user: { id: 'u-owner-1', name: 'Owner' },
         ownedParcelIds: ['GLAND-DRAGON1'],
         approvalNotice: {
@@ -334,19 +398,125 @@ describe('Approval Confirmation Banner & Notification Routing UI (React + jsdom)
     assert.match(banner.textContent, /Jade Dragon/);
     assert.match(banner.textContent, /Ferry Building Plaza/);
 
-    // Stub isometric stage received the live approved sculpture right away
+    // Stub isometric stage received both sculptures and forwarded highlightedSculptureId for pulse highlight
     const stage = view.getByTestId('stub-iso-map');
     assert.equal(stage.getAttribute('data-parcel-id'), 'GLAND-DRAGON1');
-    assert.equal(stage.getAttribute('data-sculpture-count'), '1');
+    assert.equal(stage.getAttribute('data-sculpture-count'), '2');
+    assert.equal(stage.getAttribute('data-highlighted-sculpture-id'), 'sc-live-dragon-1');
+
+    // Bottom selector tab highlights ONLY the newly approved model with is-just-approved + Live badge
+    const tabs = view.getAllByTestId('plot-tab-artwork');
+    const oldTab = tabs.find((el) => el.getAttribute('data-sculpture-id') === 'sc-old-statue-0');
+    const newTab = tabs.find((el) => el.getAttribute('data-sculpture-id') === 'sc-live-dragon-1');
+    assert.ok(oldTab && newTab);
+    assert.equal(oldTab.getAttribute('data-just-approved'), null);
+    assert.equal(oldTab.classList.contains('is-just-approved'), false);
+    assert.equal(newTab.getAttribute('data-just-approved'), 'true');
+    assert.equal(newTab.classList.contains('is-just-approved'), true);
+    assert.ok(view.getByTestId('plot-tab-live-badge'));
 
     // Inspect Model button selects the approved sculpture
     RTL.fireEvent.click(view.getByTestId('plot-approval-inspect-model-btn'));
     assert.equal(inspected.length, 1);
     assert.equal(inspected[0].id, 'sc-live-dragon-1');
 
-    // Dismiss button hides the confirmation banner cleanly
+    // Dismiss button hides the banner AND clears the pulse highlight in lockstep
     RTL.fireEvent.click(view.getByTestId('plot-approval-confirmed-dismiss-btn'));
     assert.equal(view.queryByTestId('plot-approval-confirmed-banner'), null);
+    assert.equal(stage.getAttribute('data-highlighted-sculpture-id'), '');
+    assert.equal(newTab.classList.contains('is-just-approved'), false);
+    assert.equal(view.queryByTestId('plot-tab-live-badge'), null);
+    cleanup();
+  });
+
+  test('MobileIsometricMap pulse-highlights only the newly approved model callout label & emerald leader line on a busy land', async () => {
+    const { default: MobileIsometricMap } = await loadJsxModule(
+      'client/src/components/studio/MobileIsometricMap.jsx',
+      { stubIsoMap: false }
+    );
+
+    const parcel = {
+      parcelId: 'GLAND-BUSY99',
+      customName: 'Embarcadero Plaza',
+      centerLat: 37.7955,
+      centerLng: -122.3937,
+      volume: {
+        parcelId: 'GLAND-BUSY99',
+        centerLat: 37.7955,
+        centerLng: -122.3937,
+        widthMeters: 20,
+        depthMeters: 20,
+        heightMeters: 16,
+        rotationDeg: 0
+      }
+    };
+    const sculptures = [
+      {
+        id: 'sc-busy-1',
+        parcelId: 'GLAND-BUSY99',
+        title: 'Existing Arch',
+        lat: 37.79552,
+        lng: -122.39374,
+        anchorOffset: { dx: -3, dy: 0, dz: -2 }
+      },
+      {
+        id: 'sc-busy-new',
+        parcelId: 'GLAND-BUSY99',
+        title: 'Golden Lantern',
+        lat: 37.7955,
+        lng: -122.3937,
+        anchorOffset: { dx: 0, dy: 0, dz: 0 }
+      },
+      {
+        id: 'sc-busy-3',
+        parcelId: 'GLAND-BUSY99',
+        title: 'Marble Bench',
+        lat: 37.79548,
+        lng: -122.39366,
+        anchorOffset: { dx: 3, dy: 0, dz: 2 }
+      }
+    ];
+
+    const view = RTL.render(
+      React.createElement(MobileIsometricMap, {
+        parcels: [parcel],
+        sculptures,
+        selectedParcelId: 'GLAND-BUSY99',
+        highlightedSculptureId: 'sc-busy-new',
+        showcaseMode: true,
+        isDesktop: true
+      })
+    );
+
+    const labels = view.getAllByTestId('plot-artwork-label');
+    assert.equal(labels.length, 3);
+    const newLabelBtn = labels.find((el) => el.getAttribute('data-sculpture-id') === 'sc-busy-new');
+    const oldLabelBtn = labels.find((el) => el.getAttribute('data-sculpture-id') === 'sc-busy-1');
+    assert.ok(newLabelBtn && oldLabelBtn);
+
+    const newCallout = newLabelBtn.closest('.plot-iso-artwork-callout');
+    const oldCallout = oldLabelBtn.closest('.plot-iso-artwork-callout');
+    assert.ok(newCallout && oldCallout);
+    assert.equal(newCallout.classList.contains('is-just-approved'), true);
+    assert.equal(newCallout.getAttribute('data-just-approved'), 'true');
+    assert.equal(oldCallout.classList.contains('is-just-approved'), false);
+    assert.equal(oldCallout.getAttribute('data-just-approved'), null);
+
+    // Exactly one Live badge appears — inside the newly approved model's callout
+    const liveBadges = view.getAllByTestId('plot-callout-live-badge');
+    assert.equal(liveBadges.length, 1);
+    assert.ok(newCallout.contains(liveBadges[0]));
+    assert.match(liveBadges[0].textContent, /Live/i);
+
+    // Leader line for the newly approved model is highlighted with emerald stroke
+    const leaders = view.getAllByTestId('plot-artwork-leader-line');
+    const newLeader = leaders.find((el) => el.getAttribute('data-sculpture-id') === 'sc-busy-new');
+    assert.ok(newLeader);
+    assert.equal(newLeader.getAttribute('data-just-approved'), 'true');
+    assert.ok(
+      newLeader.innerHTML.includes('#34f5a8'),
+      'Expected emerald #34f5a8 leader stroke on newly approved model'
+    );
     cleanup();
   });
 

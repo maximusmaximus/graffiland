@@ -169,6 +169,7 @@ function MobileIsoSvgFallback({
   isDesktop = false,
   sculptures = [],
   selectedSculptureId = '',
+  highlightedSculptureId = '',
   landSelected = false,
   landLabelCopied = false,
   onSelectLand = null,
@@ -387,12 +388,26 @@ function MobileIsoSvgFallback({
           </text>
         ) : null}
         {fallbackCallouts.map((c, idx) => {
-          const lineColor = c.isPendingPreview || c.isSelected ? '#ffd166' : '#00f5d4';
+          const isJustApproved = Boolean(
+            highlightedSculptureId && c.sculptureId === highlightedSculptureId
+          );
+          const lineColor = c.isPendingPreview
+            ? '#ffd166'
+            : isJustApproved
+              ? '#34f5a8'
+              : c.isSelected
+                ? '#ffd166'
+                : '#00f5d4';
           const gradId = `isoFallbackLeaderGrad-${idx}`;
           const hasBoxEntry =
             c.boxEntry && !c.boxEntry.fromInside && Number.isFinite(c.boxEntry.x) && Number.isFinite(c.boxEntry.y);
           return (
-            <g key={c.sculptureId} data-testid="plot-artwork-leader-line" data-sculpture-id={c.sculptureId}>
+            <g
+              key={c.sculptureId}
+              data-testid="plot-artwork-leader-line"
+              data-sculpture-id={c.sculptureId}
+              data-just-approved={isJustApproved ? 'true' : undefined}
+            >
               {hasBoxEntry ? (
                 <>
                   <defs>
@@ -658,14 +673,19 @@ function MobileIsoSvgFallback({
               </div>
             );
           })()}
-          {fallbackCallouts.map((c) => (
+          {fallbackCallouts.map((c) => {
+            const isJustApproved = Boolean(
+              highlightedSculptureId && c.sculptureId === highlightedSculptureId
+            );
+            return (
             <div
               key={c.sculptureId}
               className={`plot-iso-artwork-callout is-${c.side} ${c.isSelected ? 'is-selected' : ''} ${
                 c.isPendingPreview ? 'is-pending-preview' : ''
-              }`.trim()}
+              } ${isJustApproved ? 'is-just-approved' : ''}`.trim()}
               data-callout-side={c.side}
               data-pending-preview={c.isPendingPreview ? 'true' : undefined}
+              data-just-approved={isJustApproved ? 'true' : undefined}
               data-request-id={c.pendingRequestId || undefined}
               style={{
                 left: c.side === 'left' ? 8 : undefined,
@@ -680,6 +700,7 @@ function MobileIsoSvgFallback({
                 data-testid={c.isPendingPreview ? 'plot-preview-label' : 'plot-artwork-label'}
                 data-sculpture-id={c.sculptureId}
                 data-callout-side={c.side}
+                data-just-approved={isJustApproved ? 'true' : undefined}
                 onClick={() => onSelectSculpture?.(c.sculpture)}
                 title={
                   c.isPendingPreview
@@ -693,6 +714,11 @@ function MobileIsoSvgFallback({
                   {c.isPendingPreview && (
                     <span className="map-preview-pill" data-testid="map-preview-badge">
                       Preview
+                    </span>
+                  )}
+                  {!c.isPendingPreview && isJustApproved && (
+                    <span className="plot-callout-live-badge" data-testid="plot-callout-live-badge">
+                      ✓ Live
                     </span>
                   )}
                   <ScrollingCalloutTitle
@@ -809,7 +835,8 @@ function MobileIsoSvgFallback({
                 </>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -822,6 +849,7 @@ export default function MobileIsometricMap({
   userLocation = null,
   selectedParcelId = '',
   selectedSculptureId = '',
+  highlightedSculptureId = '',
   focusParcelTick = 0,
   focusSculptureTick = 0,
   isFullExpanded = false,
@@ -1078,6 +1106,7 @@ export default function MobileIsometricMap({
   const otherEntriesRef = useRef(otherEntries);
   const hydratedSculpturesRef = useRef(hydratedSculptures);
   const selectedSculptureIdRef = useRef(selectedSculptureId);
+  const highlightedSculptureIdRef = useRef(highlightedSculptureId);
   const userLocationRef = useRef(userLocation);
   const bearingOffsetRef = useRef(0);
   const onSelectParcelRef = useRef(onSelectParcel);
@@ -1094,7 +1123,8 @@ export default function MobileIsometricMap({
   useEffect(() => {
     hydratedSculpturesRef.current = hydratedSculptures;
     selectedSculptureIdRef.current = selectedSculptureId;
-  }, [hydratedSculptures, selectedSculptureId]);
+    highlightedSculptureIdRef.current = highlightedSculptureId;
+  }, [hydratedSculptures, selectedSculptureId, highlightedSculptureId]);
   useEffect(() => {
     userLocationRef.current = userLocation;
   }, [userLocation]);
@@ -1745,10 +1775,19 @@ export default function MobileIsometricMap({
       boxGapPx: 18,
       avoidRects: [...reservedRects, ...placedRects],
       avoidObjects: true,
-      getExtraChromePx: (sc) =>
-        isDesktopRef.current && ownerMeta.btnCount > 0 && ownerMeta.canManage?.(sc)
-          ? ownerMeta.btnCount * ownerBtnWidthPx + 4
-          : 0,
+      getExtraChromePx: (sc) => {
+        const ownerChrome =
+          isDesktopRef.current && ownerMeta.btnCount > 0 && ownerMeta.canManage?.(sc)
+            ? ownerMeta.btnCount * ownerBtnWidthPx + 4
+            : 0;
+        const liveBadgeChrome =
+          highlightedSculptureIdRef.current &&
+          sc?.id === highlightedSculptureIdRef.current &&
+          !sc?.isPendingPreview
+            ? 46
+            : 0;
+        return ownerChrome + liveBadgeChrome;
+      },
       getSculptureTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
       projectScreenPt: (lng, lat, alt) =>
         projectLngLatAltToScreen(map, maplibregl, lng, lat, alt),
@@ -1763,7 +1802,9 @@ export default function MobileIsometricMap({
     latestCalloutsRef.current = callouts;
 
     const positionedIds = new Set();
+    const activeHighlightId = String(highlightedSculptureIdRef.current || '').trim();
     for (const c of callouts) {
+      c.isJustApproved = Boolean(activeHighlightId && c.sculptureId === activeHighlightId);
       drawArtworkCalloutLeader(ctx, c);
       positionedIds.add(c.sculptureId);
       const btn = calloutBtnMapRef.current.get(c.sculptureId);
@@ -2742,7 +2783,7 @@ export default function MobileIsometricMap({
   // Keep GeoJSON sources & showcase callouts synced when parcels, sculptures, hydration, full-view, or selection change
   useEffect(() => {
     syncMapSources();
-  }, [resolvedEntries, effectiveSelectedId, hydratedSculptures, selectedSculptureId, landSelected, showcaseMode, isFullExpanded, isDesktop, userLocation, unitSystem, syncMapSources]);
+  }, [resolvedEntries, effectiveSelectedId, hydratedSculptures, selectedSculptureId, highlightedSculptureId, landSelected, showcaseMode, isFullExpanded, isDesktop, userLocation, unitSystem, syncMapSources]);
 
   // Smoothly re-frame on initial mount, switching to another land tag, or explicit land-focus click
   useEffect(() => {
@@ -3266,6 +3307,9 @@ export default function MobileIsometricMap({
               {visibleShowcaseSculptures.map((sc) => {
                 const isSel = Boolean(selectedSculptureId && selectedSculptureId === sc.id);
                 const isPendingPreview = Boolean(sc.isPendingPreview);
+                const isJustApproved = Boolean(
+                  !isPendingPreview && highlightedSculptureId && highlightedSculptureId === sc.id
+                );
                 const sculptureUrl = isPendingPreview
                   ? ''
                   : buildSculptureShareUrl(sc.id) || `?sculpture=${encodeURIComponent(String(sc.id))}`;
@@ -3278,8 +3322,9 @@ export default function MobileIsometricMap({
                     }}
                     className={`plot-iso-artwork-callout ${isSel ? 'is-selected' : ''} ${
                       isPendingPreview ? 'is-pending-preview' : ''
-                    }`.trim()}
+                    } ${isJustApproved ? 'is-just-approved' : ''}`.trim()}
                     data-pending-preview={isPendingPreview ? 'true' : undefined}
+                    data-just-approved={isJustApproved ? 'true' : undefined}
                     data-request-id={sc.pendingRequestId || undefined}
                     style={{ display: 'none' }}
                   >
@@ -3288,6 +3333,7 @@ export default function MobileIsometricMap({
                       className="plot-iso-callout-main"
                       data-testid={isPendingPreview ? 'plot-preview-label' : 'plot-artwork-label'}
                       data-sculpture-id={sc.id}
+                      data-just-approved={isJustApproved ? 'true' : undefined}
                       onClick={() => onSelectSculpture?.(sc)}
                       title={
                         isPendingPreview
@@ -3301,6 +3347,11 @@ export default function MobileIsometricMap({
                         {isPendingPreview && (
                           <span className="map-preview-pill" data-testid="map-preview-badge">
                             Preview
+                          </span>
+                        )}
+                        {isJustApproved && (
+                          <span className="plot-callout-live-badge" data-testid="plot-callout-live-badge">
+                            ✓ Live
                           </span>
                         )}
                         <ScrollingCalloutTitle
@@ -3443,6 +3494,7 @@ export default function MobileIsometricMap({
           isDesktop={isDesktop}
           sculptures={visibleShowcaseSculptures}
           selectedSculptureId={selectedSculptureId}
+          highlightedSculptureId={highlightedSculptureId}
           landSelected={landSelected}
           landLabelCopied={landLabelCopied}
           onSelectLand={onSelectLand}
