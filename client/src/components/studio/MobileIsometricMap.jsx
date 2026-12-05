@@ -89,6 +89,7 @@ import InfoTip from '../InfoTip.jsx';
 import LandQrCodePopover from '../LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from '../NeighborEdgeArrowsOverlay.jsx';
 import ScrollingCalloutTitle from '../ScrollingCalloutTitle.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XLogoIcon from '../XLogoIcon.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
@@ -878,6 +879,7 @@ export default function MobileIsometricMap({
   onCopySculptureLink = null,
   copiedSculptureId = '',
   hideControls = false,
+  hideFloatingButtons = false,
   viewLabel = '',
   showResetOriginButton = false,
   searchFocusLocation = null
@@ -938,8 +940,10 @@ export default function MobileIsometricMap({
   const [liveBearing, setLiveBearing] = useState(-45);
   const [liveZoom, setLiveZoom] = useState(19);
   const [hydrationVersion, setHydrationVersion] = useState(0);
+  const [hydratingModelsCount, setHydratingModelsCount] = useState(0);
   const [visibleParcelIdsForHydration, setVisibleParcelIdsForHydration] = useState([]);
   const [loadedThree3dCount, setLoadedThree3dCount] = useState(0);
+  const [threeLoadingCount, setThreeLoadingCount] = useState(0);
   const [neighborArrows, setNeighborArrows] = useState([]);
   const [stageDims, setStageDims] = useState({ width: 360, height: 240 });
   const neighborArrowsSigRef = useRef('');
@@ -1076,6 +1080,7 @@ export default function MobileIsometricMap({
 
     if (targets.length === 0) return undefined;
     let cancelled = false;
+    setHydratingModelsCount((c) => c + targets.length);
 
     for (const sc of targets) {
       voxelHydrationInFlight.add(sc.id);
@@ -1091,11 +1096,15 @@ export default function MobileIsometricMap({
         .catch(() => {})
         .finally(() => {
           voxelHydrationInFlight.delete(sc.id);
+          if (!cancelled) {
+            setHydratingModelsCount((c) => Math.max(0, c - 1));
+          }
         });
     }
 
     return () => {
       cancelled = true;
+      setHydratingModelsCount(0);
     };
   }, [primaryEntry?.parcel?.parcelId, visibleParcelIdsForHydration, sculptures, hydrationVersion]);
 
@@ -2321,6 +2330,7 @@ export default function MobileIsometricMap({
               overviewVisualBoost: !showcaseModeRef.current,
               onStatsChange: (stats) => {
                 setLoadedThree3dCount(stats?.loadedCount || 0);
+                setThreeLoadingCount(stats?.loadingCount || 0);
                 drawWireframes();
               }
             });
@@ -2763,6 +2773,7 @@ export default function MobileIsometricMap({
         mapRef.current = null;
       }
       setMapReady(false);
+      setThreeLoadingCount(0);
     };
   }, [drawWireframes, fitCameraToTarget, mapRemountNonce, syncMapSources, webglAvailable]);
 
@@ -3477,11 +3488,15 @@ export default function MobileIsometricMap({
               data-testid="mobile-iso-recovering-pill"
               role="status"
             >
-              Refreshing 3D map…
+              <SprayCanPendingLoader size={22} testId="mobile-iso-init-spray-loader" />
+              <span>Refreshing 3D map…</span>
             </div>
           ) : (
             !mapReady && (
-              <div className="mobile-iso-loading-pill mono">Loading 3D Isometric…</div>
+              <div className="mobile-iso-loading-pill mono" role="status">
+                <SprayCanPendingLoader size={22} testId="mobile-iso-init-spray-loader" />
+                <span>Loading 3D Isometric…</span>
+              </div>
             )
           )}
         </>
@@ -3520,6 +3535,21 @@ export default function MobileIsometricMap({
         />
       )}
 
+      {/* Centered Brand Spray-Can Animation While Models on Land Are Loading */}
+      {(!webglAvailable || (mapReady && !webglLost)) &&
+        (threeLoadingCount > 0 || hydratingModelsCount > 0) && (
+          <div
+            className="land-models-loading-center"
+            data-testid="land-models-loading-indicator"
+            data-loading-count={threeLoadingCount + hydratingModelsCount}
+            role="status"
+            aria-live="polite"
+            aria-label="Loading 3D models on land"
+          >
+            <SprayCanPendingLoader size={34} testId="land-models-spray-loader" />
+          </div>
+        )}
+
       {/* Optional top-left viewport label (e.g. "Land" on stacked Model/Land mobile views) */}
       {viewLabel && (
         <span
@@ -3549,8 +3579,8 @@ export default function MobileIsometricMap({
         </button>
       )}
 
-      {/* Top-Right Touch-Safe Floating Map Action Bar (omitted when hideControls=true) */}
-      {!hideControls && (
+      {/* Top-Right Touch-Safe Floating Map Action Bar (omitted when hideControls or hideFloatingButtons is true) */}
+      {!hideControls && !hideFloatingButtons && (
       <div
         className="map-compact-fab-row mobile-iso-fab-row"
         onPointerDown={stopMapGestureLeak}

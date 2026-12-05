@@ -99,6 +99,7 @@ import { buildCopyLinkIconSvgHtml } from './CopyLinkIcon.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const HOLD_TO_DRAW_MS = 380;
@@ -645,6 +646,7 @@ export default function MapView3D({
   const draftCanvasDragMode = 'orbit';
   const [rendered3dSculptureCount, setRendered3dSculptureCount] = useState(0);
   const [loadedThree3dCount, setLoadedThree3dCount] = useState(0);
+  const [threeLoadingCount, setThreeLoadingCount] = useState(0);
   const [active3dLandIds, setActive3dLandIds] = useState([]);
   const [active3dLandsZoomedOut, setActive3dLandsZoomedOut] = useState(false);
   const active3dLandIdsRef = useRef(new Set());
@@ -2238,6 +2240,7 @@ export default function MapView3D({
             },
             onStatsChange: (stats) => {
               setLoadedThree3dCount(stats?.loadedCount || 0);
+              setThreeLoadingCount(stats?.loadingCount || 0);
               drawWireframes();
             }
           });
@@ -4924,6 +4927,20 @@ export default function MapView3D({
             >
               ✕
             </button>
+          </div>
+        )}
+
+        {/* Centered Brand Spray-Can Animation While 3D Models on Land Load */}
+        {threeLoadingCount > 0 && (
+          <div
+            className="land-models-loading-center"
+            data-testid="land-models-loading-indicator"
+            data-loading-count={threeLoadingCount}
+            role="status"
+            aria-live="polite"
+            aria-label="Loading 3D models on land"
+          >
+            <SprayCanPendingLoader size={34} testId="land-models-spray-loader" />
           </div>
         )}
 

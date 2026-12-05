@@ -71,6 +71,7 @@ export default function MapView({
   onAdd3DItemForParcel = null,
   onToggle3D = null,
   isFullExpanded = false,
+  hideFloatingButtons = false,
   onToggleFullMap = null,
   searchFocusLocation = null
 }) {
@@ -1257,7 +1258,9 @@ export default function MapView({
           arrows={neighborArrows}
           onSelectParcel={(p) => onSelectParcelRef.current?.(p)}
         />
-        {compact && (onToggle3D || onToggleFullMap || parcels.length > 0 || userLocation) && (
+        {compact &&
+          !hideFloatingButtons &&
+          (onToggle3D || onToggleFullMap || parcels.length > 0 || userLocation) && (
           <div
             className="map-compact-fab-row"
             onPointerDown={(e) => e.stopPropagation()}

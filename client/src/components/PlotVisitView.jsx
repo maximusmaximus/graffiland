@@ -65,6 +65,7 @@ import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XLogoIcon from './XLogoIcon.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -2392,8 +2393,10 @@ export default function PlotVisitView({
       ) : loading || !activeParcel ? (
         <div
           className="mobile-parcel-body"
-          style={{ alignItems: 'center', justifyContent: 'center' }}
+          style={{ alignItems: 'center', justifyContent: 'center', gap: 10 }}
+          data-testid="plot-loading-center"
         >
+          <SprayCanPendingLoader size={36} testId="land-models-spray-loader" />
           <span className="mono" style={{ fontSize: 13, color: 'var(--muted)' }}>
             Loading isometric plot showcase…
           </span>
