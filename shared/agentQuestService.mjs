@@ -1182,6 +1182,22 @@ export async function awakenParcelByHumanVisit(
   let awakenedNow = false;
   let slotsUnlockedForAgent = 0;
 
+  const isAgentStewardRow = Boolean(
+    steward &&
+      (steward.steward_type === 'agent' || String(steward.steward_sub || '').startsWith('agent:'))
+  );
+  // First qualifying Mobile AR art on either a dormant agent land OR a check-in-only agent land
+  // (where no human art had locked first_human_sub yet) earns the full First-Spark Awakening.
+  const isFirstSparkArtAwakening = Boolean(
+    steward &&
+      qualifiesForPool &&
+      isHumanActor &&
+      (steward.status === 'dormant' ||
+        (steward.status === 'awakened' &&
+          isAgentStewardRow &&
+          !String(steward.first_human_sub || '').trim()))
+  );
+
   // Land minted from manual human Mobile AR art (or upgraded by physical human art on a
   // pre-claimed map/agent land) is immediately permanently owned with NO expiry timer.
   if (!steward || steward.status === 'archived' || steward.status === 'expired') {
@@ -1227,12 +1243,13 @@ export async function awakenParcelByHumanVisit(
         now
       ]
     );
-  } else if (steward.status === 'dormant' && qualifiesForPool && isHumanActor) {
+  } else if (isFirstSparkArtAwakening) {
+    const wasDormantBeforePublish = steward.status === 'dormant';
     awakenedNow = true;
     await db.run(
       `UPDATE land_steward_state
        SET status = 'awakened',
-           awakened_at = ?,
+           awakened_at = COALESCE(NULLIF(awakened_at, ''), ?),
            lease_expires_at = '',
            last_human_interaction_at = ?,
            last_human_interaction_type = 'irl_publish',
@@ -1253,7 +1270,7 @@ export async function awakenParcelByHumanVisit(
         `UPDATE agent_accounts
          SET max_slots = MIN(?, max_slots + ?),
              used_slots = ?,
-             activated_lands_count = activated_lands_count + 1,
+             activated_lands_count = activated_lands_count + ?,
              total_xp = total_xp + ?,
              reputation_score = reputation_score + 25,
              last_seen_at = ?
@@ -1262,6 +1279,7 @@ export async function awakenParcelByHumanVisit(
           STEWARD_DEFAULTS.maxDormantSlots,
           STEWARD_DEFAULTS.slotsPerAwakenedLand,
           usageAfter.usedSlots,
+          wasDormantBeforePublish ? 1 : 0,
           STEWARD_DEFAULTS.agentAwakenXp,
           now,
           steward.steward_sub
@@ -1274,6 +1292,7 @@ export async function awakenParcelByHumanVisit(
     (qualifiesForPool || steward.steward_type === 'human')
   ) {
     // Physical human AR art clears any pre-minted countdown timer permanently -> fully minted & owned.
+    // On agent lands, only qualifying 3+ block art can populate first_human_sub (blocks 1-2 block spam).
     await db.run(
       `UPDATE land_steward_state
        SET lease_expires_at = '',
@@ -1283,11 +1302,21 @@ export async function awakenParcelByHumanVisit(
            last_human_interaction_sub = ?,
            inactivity_expires_at = '',
            had_human_interaction = 1,
-           first_human_sub = COALESCE(NULLIF(first_human_sub, ''), ?),
-           first_human_address = COALESCE(NULLIF(first_human_address, ''), ?),
+           first_human_sub = CASE WHEN ? = 1 THEN COALESCE(NULLIF(first_human_sub, ''), ?) ELSE first_human_sub END,
+           first_human_address = CASE WHEN ? = 1 THEN COALESCE(NULLIF(first_human_address, ''), ?) ELSE first_human_address END,
            updated_at = ?
        WHERE parcel_id = ?`,
-      [now, now, artistUser.id, artistUser.id, artistAddress, now, cleanParcel]
+      [
+        now,
+        now,
+        artistUser.id,
+        qualifiesForPool ? 1 : 0,
+        artistUser.id,
+        qualifiesForPool ? 1 : 0,
+        artistAddress,
+        now,
+        cleanParcel
+      ]
     );
   }
 

@@ -298,7 +298,7 @@ You are connected as my SPRAY.LAND Property Agent (`https://api.spray.land`, doc
 
 **4 Qualifying In-Person Human Interactions** *(all require live Mobile Camera + Gyro + GPS Proof of Location on-site)*:
 1. **Draw & Publish Manual Mobile AR Art** (`POST /api/sculptures/publish` — **always mints a gas-free ERC-721 `GraffilandNFT` directly to the human artist's wallet**, exact parity with API/MCP placements; `>= 3` voxels on dormant agent lands clears all timers permanently, unlocks `+2` agent slots, earns 2x First-Spark XP, locks in a permanent **1% First-Spark Royalty**, joins the **2% Human Pool**, grants **Permanent Co-Curator** proposal rights + **Art Protection**, and reserves a **Guaranteed Founding Land DAO Seat**).
-2. **In-Person Mobile AR Check-In** (`POST /api/lands/:parcelId/checkin`).
+2. **In-Person Mobile AR Check-In** (`POST /api/lands/:parcelId/checkin` — saves a 72h agent land and extends the 28-day timer without claiming the 1% First-Spark royalty, Co-Curator role, or permanent Land Deed, which stay reserved for the first human who publishes `>= 3` block Mobile AR art).
 3. **Camera-Locked AR Location Chat** (`<= 75m`, `/api/sculptures/:id/chat/*`).
 4. **Unlock Parcel-Locked Encrypted Pinned Notes** (`POST /api/sculptures/:id/pins/unlock`).
 

@@ -159,8 +159,8 @@ export async function recordInPersonHumanInteraction(
         String(interactionType || 'ar_checkin'),
         userId,
         nextInactivityExp,
-        userId,
-        user.wallet_address || '',
+        isPermanentArtPublish ? userId : '',
+        isPermanentArtPublish ? user.wallet_address || '' : '',
         nowIso
       ]
     );
@@ -190,6 +190,10 @@ export async function recordInPersonHumanInteraction(
 
   if (steward.status === 'dormant' && awakenDormant) {
     awakenedNow = true;
+    // Non-art visits (Check-In, AR Chat, Pin Unlock) save a 72h agent land and start the 28-day
+    // timer, but MUST NOT claim first_human_sub / first_human_address — the 1% First-Spark
+    // royalty, Co-Curator role, and 2x XP remain strictly reserved for the first human who
+    // publishes 3+ block Mobile AR art making the land permanent.
     await db.run(
       `UPDATE land_steward_state
        SET status = 'awakened',
@@ -200,8 +204,8 @@ export async function recordInPersonHumanInteraction(
            last_human_interaction_sub = ?,
            inactivity_expires_at = ?,
            had_human_interaction = 1,
-           first_human_sub = COALESCE(NULLIF(first_human_sub, ''), ?),
-           first_human_address = COALESCE(NULLIF(first_human_address, ''), ?),
+           first_human_sub = CASE WHEN ? = 1 THEN COALESCE(NULLIF(first_human_sub, ''), ?) ELSE first_human_sub END,
+           first_human_address = CASE WHEN ? = 1 THEN COALESCE(NULLIF(first_human_address, ''), ?) ELSE first_human_address END,
            updated_at = ?
        WHERE parcel_id = ?`,
       [
@@ -210,7 +214,9 @@ export async function recordInPersonHumanInteraction(
         String(interactionType || 'ar_checkin'),
         userId,
         effectiveInactivityExp,
+        isPermanentArtPublish ? 1 : 0,
         userId,
+        isPermanentArtPublish ? 1 : 0,
         user.wallet_address || '',
         nowIso,
         cleanParcel
