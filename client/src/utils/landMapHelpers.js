@@ -206,6 +206,25 @@ export function formatLandExpiration(parcel, nowMs = Date.now()) {
 }
 
 /**
+ * Returns true when a land parcel is on a temporary countdown (72h agent lease,
+ * 28-day map-made-first window, dormant awaiting first visit, or expired) and
+ * still needs in-person human art to become permanent.
+ * @param {any} land
+ * @param {number} [nowMs]
+ * @returns {boolean}
+ */
+export function isLandExpiringOrNeedsHumanArt(land, nowMs = Date.now()) {
+  if (!land || typeof land !== 'object') return false;
+  const state = land.expiration?.state || formatLandExpiration(land, nowMs).state;
+  return (
+    state === 'expiring' ||
+    state === 'expiring-soon' ||
+    state === 'expired' ||
+    state === 'dormant'
+  );
+}
+
+/**
  * Canonical color palette distinguishing Permanent lands (human IRL artwork minted)
  * from temporary lands that still need a human to put IRL AR artwork on them.
  */
@@ -508,11 +527,8 @@ export function groupNearestLandsWithSculptures({
     filterMode === 'nearby' && hasLocation && !autoFallbackToAll ? nearbyLands : allLands;
 
   const displayedSculptures = displayedLands.flatMap((land) => land.sculptures);
-  const expiringCount = displayedLands.filter(
-    (land) =>
-      land.expiration.state === 'expiring' ||
-      land.expiration.state === 'expiring-soon' ||
-      land.expiration.state === 'expired'
+  const expiringCount = displayedLands.filter((land) =>
+    isLandExpiringOrNeedsHumanArt(land, nowMs)
   ).length;
 
   return {

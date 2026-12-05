@@ -11177,6 +11177,48 @@ html.publish-modal-open .webgl-overlay {
   padding: 2px 7px;
 }
 
+.mobile-expiring-filter-btn {
+  appearance: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: inherit;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+}
+
+.mobile-expiring-filter-btn:hover,
+.mobile-expiring-filter-btn:focus-visible {
+  background: rgba(255, 183, 3, 0.24);
+  border-color: rgba(255, 209, 102, 0.85);
+  color: #fff3c4;
+  outline: none;
+}
+
+.mobile-expiring-filter-btn:active {
+  transform: scale(0.96);
+}
+
+.mobile-expiring-filter-btn.is-active {
+  background: linear-gradient(135deg, rgba(255, 183, 3, 0.36), rgba(255, 138, 0, 0.3));
+  border-color: #ffd166;
+  color: #fffbeb;
+  box-shadow: 0 0 0 1px rgba(255, 209, 102, 0.35), 0 0 12px rgba(255, 183, 3, 0.38);
+}
+
+.mobile-expiring-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 2px;
+  font-size: 10px;
+  font-weight: 900;
+  opacity: 0.92;
+}
+
 .mobile-map-fallback-note {
   font-size: 11px;
   color: var(--accent-gold);

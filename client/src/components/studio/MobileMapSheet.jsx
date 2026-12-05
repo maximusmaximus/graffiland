@@ -12,6 +12,7 @@ import {
   formatSculptureAssetMeta,
   formatShortDate,
   groupNearestLandsWithSculptures,
+  isLandExpiringOrNeedsHumanArt,
   isLandOwnedByUser,
   isLandPubliclyAddable,
   resolveLandColorTheme,
@@ -80,6 +81,7 @@ export default function MobileMapSheet({
   const [listTab, setListTab] = useState(() =>
     initialListTab === 'objects' ? 'objects' : 'lands'
   ); // 'lands' | 'objects'
+  const [expiringOnly, setExpiringOnly] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [localSelectedParcelId, setLocalSelectedParcelId] = useState(selectedParcelId || '');
   const [localFocusTick, setLocalFocusTick] = useState(0);
@@ -170,14 +172,45 @@ export default function MobileMapSheet({
     [effectiveParcels, effectiveSculptures, location, areaFilterMode, nowMs, unitSystem]
   );
 
+  const filteredMapLands = useMemo(() => {
+    if (!expiringOnly) return grouped.displayedLands;
+    return grouped.displayedLands.filter((land) => isLandExpiringOrNeedsHumanArt(land, nowMs));
+  }, [expiringOnly, grouped.displayedLands, nowMs]);
+
   const displayedLands = useMemo(() => {
     const q = mobileSearchQuery.trim();
-    if (!q) return grouped.displayedLands;
-    return grouped.allLands.filter((land) =>
-      matchesLandFilterQuery(land, q, land.displayName || '')
-    );
-  }, [mobileSearchQuery, grouped.displayedLands, grouped.allLands]);
-  const totalSculpturesInView = grouped.displayedSculptures.length;
+    const base = !q
+      ? grouped.displayedLands
+      : grouped.allLands.filter((land) =>
+          matchesLandFilterQuery(land, q, land.displayName || '')
+        );
+    if (!expiringOnly) return base;
+    return base.filter((land) => isLandExpiringOrNeedsHumanArt(land, nowMs));
+  }, [mobileSearchQuery, expiringOnly, grouped.displayedLands, grouped.allLands, nowMs]);
+
+  useEffect(() => {
+    if (expiringOnly && grouped.expiringCount === 0 && !mobileSearchQuery.trim()) {
+      setExpiringOnly(false);
+    }
+  }, [expiringOnly, grouped.expiringCount, mobileSearchQuery]);
+
+  useEffect(() => {
+    if (
+      expiringOnly &&
+      localSelectedParcelId &&
+      !filteredMapLands.some((l) => l.parcelId === localSelectedParcelId)
+    ) {
+      setLocalSelectedParcelId('');
+    }
+  }, [expiringOnly, localSelectedParcelId, filteredMapLands]);
+
+  const filteredMapSculptures = useMemo(() => {
+    if (!expiringOnly) return grouped.displayedSculptures;
+    const allowedIds = new Set(filteredMapLands.map((l) => l.parcelId));
+    return grouped.displayedSculptures.filter((sc) => sc?.parcelId && allowedIds.has(sc.parcelId));
+  }, [expiringOnly, filteredMapLands, grouped.displayedSculptures]);
+
+  const totalSculpturesInView = filteredMapSculptures.length;
   const nearbyObjectsList = useMemo(() => {
     const items = [];
     const seenIds = new Set();
@@ -201,8 +234,11 @@ export default function MobileMapSheet({
         });
       }
     }
-    const fallbackPool =
-      grouped.displayedSculptures.length > 0 ? grouped.displayedSculptures : effectiveSculptures;
+    const fallbackPool = expiringOnly
+      ? filteredMapSculptures
+      : grouped.displayedSculptures.length > 0
+      ? grouped.displayedSculptures
+      : effectiveSculptures;
     for (const sc of fallbackPool || []) {
       if (!sc?.id || seenIds.has(sc.id)) continue;
       seenIds.add(sc.id);
@@ -222,7 +258,14 @@ export default function MobileMapSheet({
     }
     items.sort((a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity));
     return items;
-  }, [displayedLands, effectiveSculptures, grouped.displayedSculptures, unitSystem]);
+  }, [
+    displayedLands,
+    expiringOnly,
+    filteredMapSculptures,
+    effectiveSculptures,
+    grouped.displayedSculptures,
+    unitSystem
+  ]);
   const showFallbackBanner = Boolean(
     !bannerDismissed && (fallbackReason === 'too_dark' || fallbackReason === 'calibration_stuck')
   );
@@ -230,13 +273,13 @@ export default function MobileMapSheet({
     () =>
       buildPendingPreviewSculptures(pendingSignatures, {
         parcels: displayedLands,
-        existingSculptures: grouped.displayedSculptures
+        existingSculptures: filteredMapSculptures
       }),
-    [pendingSignatures, displayedLands, grouped.displayedSculptures]
+    [pendingSignatures, displayedLands, filteredMapSculptures]
   );
   const mapDisplaySculptures = useMemo(
-    () => [...grouped.displayedSculptures, ...pendingPreviewSculptures],
-    [grouped.displayedSculptures, pendingPreviewSculptures]
+    () => [...filteredMapSculptures, ...pendingPreviewSculptures],
+    [filteredMapSculptures, pendingPreviewSculptures]
   );
   const isFullMap = mapHeightMode === 'fullscreen';
   const focusedLand = useMemo(
@@ -686,6 +729,7 @@ export default function MobileMapSheet({
       className={`mobile-map-overlay ${isFullMap ? 'is-fullscreen-mode' : ''}`.trim()}
       data-testid="mobile-map-overlay"
       data-map-fullscreen={isFullMap ? 'true' : 'false'}
+      data-expiring-filter={expiringOnly ? 'true' : 'false'}
       role="dialog"
       aria-label="Nearest Lands and Sculptures Map"
     >
@@ -708,6 +752,23 @@ export default function MobileMapSheet({
             </button>
           </div>
           <div className="mobile-map-header-actions">
+            {(grouped.expiringCount > 0 || expiringOnly) && (
+              <button
+                type="button"
+                className={`badge gold mobile-expiring-filter-btn ${expiringOnly ? 'is-active' : ''}`.trim()}
+                data-testid="mobile-map-fullscreen-expiring-filter-btn"
+                aria-pressed={expiringOnly}
+                title={
+                  expiringOnly
+                    ? 'Showing only lands needing human art — tap to show all lands'
+                    : 'Filter map to only lands needing human art'
+                }
+                onClick={() => setExpiringOnly((prev) => !prev)}
+              >
+                <XeroIcon emoji="⏳" size={11} /> {grouped.expiringCount}
+                {expiringOnly && <span className="mobile-expiring-filter-clear" aria-hidden="true">✕</span>}
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-xs btn-primary"
@@ -999,7 +1060,7 @@ export default function MobileMapSheet({
       >
         {mapDimensionMode === '3d' ? (
           <MobileIsometricMap
-            parcels={grouped.displayedLands}
+            parcels={filteredMapLands}
             sculptures={mapDisplaySculptures}
             userLocation={location}
             selectedParcelId={effectiveSelectedParcelId}
@@ -1030,7 +1091,7 @@ export default function MobileMapSheet({
         ) : (
           <MapView
             sculptures={mapDisplaySculptures}
-            parcels={grouped.displayedLands}
+            parcels={filteredMapLands}
             userLocation={location}
             focusArea={areaFilterMode === 'nearby' && !grouped.autoFallbackToAll}
             areaRadiusMeters={5000}
@@ -1161,40 +1222,68 @@ export default function MobileMapSheet({
         className="mobile-map-list"
         data-testid="mobile-nearest-lands-list"
         data-list-tab={listTab}
+        data-expiring-filter={expiringOnly ? 'true' : 'false'}
       >
         <div className="mobile-map-summary">
           <div className="mobile-map-summary-head">
             <div className="mobile-map-summary-left">
               <strong>
                 {listTab === 'objects'
-                  ? `Nearby Objects (${nearbyObjectsList.length})`
+                  ? expiringOnly
+                    ? `Expiring Objects (${nearbyObjectsList.length})`
+                    : `Nearby Objects (${nearbyObjectsList.length})`
+                  : expiringOnly
+                  ? `Expiring Lands (${displayedLands.length})`
                   : grouped.autoFallbackToAll
                   ? `Closest Lands (${displayedLands.length})`
                   : areaFilterMode === 'nearby' && location
                   ? `Nearest Lands (${displayedLands.length})`
                   : `All Lands (${displayedLands.length})`}
               </strong>
-              {grouped.autoFallbackToAll && (
+              {expiringOnly && (
+                <span className="mobile-map-fallback-note" data-testid="mobile-map-expiring-active-note">
+                  Needs human art
+                </span>
+              )}
+              {!expiringOnly && grouped.autoFallbackToAll && (
                 <span className="mobile-map-fallback-note">
                   None within {nearbyRadiusLabel} · sorted closest
                 </span>
               )}
             </div>
-            {listTab === 'lands' && (
-              <div className="mobile-map-summary-badges">
+            <div className="mobile-map-summary-badges">
+              {listTab === 'lands' && (
                 <span className="badge" title={`${totalSculpturesInView} total artworks in view`}>
                   <XeroIcon emoji="🎨" size={11} /> {totalSculpturesInView} art
                 </span>
-                {grouped.expiringCount > 0 && (
-                  <span
-                    className="badge gold"
-                    title={`${grouped.expiringCount} lands awaiting in-person art before timer expires`}
-                  >
-                    <XeroIcon emoji="⏳" size={11} /> {grouped.expiringCount} expiring
-                  </span>
-                )}
-              </div>
-            )}
+              )}
+              {(grouped.expiringCount > 0 || expiringOnly) && (
+                <button
+                  type="button"
+                  className={`badge gold mobile-expiring-filter-btn ${expiringOnly ? 'is-active' : ''}`.trim()}
+                  data-testid="mobile-map-expiring-filter-btn"
+                  aria-pressed={expiringOnly}
+                  aria-label={
+                    expiringOnly
+                      ? `Clear expiring filter (${grouped.expiringCount} lands needing human art)`
+                      : `Filter to ${grouped.expiringCount} expiring lands needing human art`
+                  }
+                  title={
+                    expiringOnly
+                      ? 'Showing only lands needing human art — tap to show all lands'
+                      : `${grouped.expiringCount} lands awaiting in-person art — tap to filter map & list`
+                  }
+                  onClick={() => setExpiringOnly((prev) => !prev)}
+                >
+                  <XeroIcon emoji="⏳" size={11} /> {grouped.expiringCount} expiring
+                  {expiringOnly && (
+                    <span className="mobile-expiring-filter-clear" aria-hidden="true">
+                      ✕
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
           <div className="mobile-map-summary-stats">
             <div className="mobile-map-view-tabs" role="tablist" aria-label="Browse nearby view">
@@ -1331,7 +1420,22 @@ export default function MobileMapSheet({
           <div className="card mobile-land-empty-state">Loading nearest lands &amp; sculptures...</div>
         ) : displayedLands.length === 0 ? (
           <div className="card mobile-land-empty-state">
-            No lands here yet. Paint &amp; mint to create the first Land nearby!
+            {expiringOnly ? (
+              <>
+                <div>No expiring lands match this filter.</div>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary"
+                  style={{ marginTop: 8 }}
+                  data-testid="mobile-map-clear-expiring-btn"
+                  onClick={() => setExpiringOnly(false)}
+                >
+                  Show All Lands
+                </button>
+              </>
+            ) : (
+              'No lands here yet. Paint & mint to create the first Land nearby!'
+            )}
           </div>
         ) : (
           <div className="mobile-land-stack">

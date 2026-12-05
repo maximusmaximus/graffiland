@@ -370,4 +370,120 @@ describe('Readable 2D Map Labels, Pin Decluttering, Toolbar Fit & Organized Near
       'Card metadata must clearly label artwork count with a separator before dimensions'
     );
   });
+
+  test('5. Tapping the expiring badge filters both map and list to lands needing human art, clears stale permanent selection, and works in full-screen mode', async () => {
+    const { isLandExpiringOrNeedsHumanArt } = await import(
+      '../client/src/utils/landMapHelpers.js'
+    );
+    const now = Date.now();
+    const soonIso = new Date(now + 12 * 60 * 60 * 1000).toISOString();
+    const pastIso = new Date(now - 60 * 60 * 1000).toISOString();
+
+    assert.equal(
+      isLandExpiringOrNeedsHumanArt({ stewardStatus: 'awakened' }, now),
+      false,
+      'Permanent awakened land is not expiring'
+    );
+    assert.equal(
+      isLandExpiringOrNeedsHumanArt({ stewardStatus: 'dormant', leaseExpiresAt: soonIso }, now),
+      true,
+      'Active 72h agent lease land needs human art'
+    );
+    assert.equal(
+      isLandExpiringOrNeedsHumanArt({ stewardStatus: 'dormant' }, now),
+      true,
+      'Dormant land without timestamp still needs human art'
+    );
+    assert.equal(
+      isLandExpiringOrNeedsHumanArt({ stewardStatus: 'awakened', inactivityExpiresAt: soonIso }, now),
+      true,
+      '28-day map-made-first land is expiring'
+    );
+    assert.equal(
+      isLandExpiringOrNeedsHumanArt({ stewardStatus: 'expired', leaseExpiresAt: pastIso }, now),
+      true,
+      'Expired reclaimable land matches expiring filter'
+    );
+
+    const sheetSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/studio/MobileMapSheet.jsx'),
+      'utf8'
+    );
+    assert.match(sheetSrc, /<MobileIsometricMap[\s\S]*?parcels=\{filteredMapLands\}/);
+    assert.match(sheetSrc, /<MapView[\s\S]*?parcels=\{filteredMapLands\}/);
+
+    const { default: MobileMapSheet } = await loadJsxModule(
+      'client/src/components/studio/MobileMapSheet.jsx'
+    );
+    const parcels = [
+      {
+        parcelId: 'GLAND-PERM1',
+        customName: 'Permanent Mural',
+        centerLat: 39.7285,
+        centerLng: -121.8375,
+        stewardStatus: 'awakened',
+        sculptureCount: 1
+      },
+      {
+        parcelId: 'GLAND-EXP1',
+        customName: 'Needs Spark',
+        centerLat: 39.7286,
+        centerLng: -121.8374,
+        stewardStatus: 'dormant',
+        leaseExpiresAt: soonIso,
+        sculptureCount: 2
+      }
+    ];
+    const sculptures = [
+      { id: 'sc-p1', parcelId: 'GLAND-PERM1', title: 'Perm Work', lat: 39.7285, lng: -121.8375 },
+      { id: 'sc-e1', parcelId: 'GLAND-EXP1', title: 'Spark A', lat: 39.7286, lng: -121.8374 },
+      { id: 'sc-e2', parcelId: 'GLAND-EXP1', title: 'Spark B', lat: 39.7286, lng: -121.8374 }
+    ];
+
+    const view = RTL.render(
+      React.createElement(MobileMapSheet, {
+        location: { lat: 39.7285, lng: -121.8375 },
+        mapParcels: parcels,
+        displayedMapSculptures: sculptures,
+        areaSculpturesSorted: sculptures,
+        areaFilterMode: 'nearby',
+        selectedParcelId: 'GLAND-PERM1',
+        initialDimensionMode: '3d',
+        onClose: () => {}
+      })
+    );
+
+    assert.equal(view.getAllByTestId('mobile-land-card').length, 2);
+    const filterBtn = view.getByTestId('mobile-map-expiring-filter-btn');
+    assert.equal(filterBtn.getAttribute('aria-pressed'), 'false');
+
+    // Tap "1 expiring" -> filters down to ONLY GLAND-EXP1, excludes Perm Work, and clears stale GLAND-PERM1 selection
+    RTL.fireEvent.click(filterBtn);
+    assert.equal(filterBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(filterBtn.className.includes('is-active'));
+    assert.equal(view.getByTestId('mobile-map-overlay').getAttribute('data-expiring-filter'), 'true');
+    assert.ok(view.getByTestId('mobile-map-expiring-active-note'));
+    const filteredCards = view.getAllByTestId('mobile-land-card');
+    assert.equal(filteredCards.length, 1);
+    assert.equal(filteredCards[0].getAttribute('data-parcel-id'), 'GLAND-EXP1');
+    assert.ok(view.getByTestId('mobile-map-tab-lands').textContent.includes('Lands (1)'));
+    assert.ok(view.getByTestId('mobile-map-tab-objects').textContent.includes('Objects (2)'));
+    assert.equal(
+      view.getByTestId('mobile-map-canvas').getAttribute('data-focused-parcel-id'),
+      '',
+      'Stale selection of a permanent land must clear when expiring-only filter hides it'
+    );
+
+    // Expand full-screen map -> expiring toggle stays visible & interactive in topbar
+    RTL.fireEvent.click(view.getByTestId('mobile-map-expand-header-btn'));
+    const fullFilterBtn = view.getByTestId('mobile-map-fullscreen-expiring-filter-btn');
+    assert.equal(fullFilterBtn.getAttribute('aria-pressed'), 'true');
+
+    // Toggle filter OFF from full-screen and collapse back -> both lands restored
+    RTL.fireEvent.click(fullFilterBtn);
+    assert.equal(fullFilterBtn.getAttribute('aria-pressed'), 'false');
+    RTL.fireEvent.click(view.getByTestId('mobile-map-expand-header-btn'));
+    assert.equal(view.getAllByTestId('mobile-land-card').length, 2);
+    assert.ok(view.getByTestId('mobile-map-tab-objects').textContent.includes('Objects (3)'));
+  });
 });
