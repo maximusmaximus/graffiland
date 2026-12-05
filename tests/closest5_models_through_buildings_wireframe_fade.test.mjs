@@ -139,6 +139,13 @@ describe('Closest 5 Models Rendered, See-Through Building Walls & 20% Building W
     layer.setData({ sculptures, parcels, selectedSculptureId: '', selectedParcelId: '' });
 
     assert.equal(layer.getStats().loadedCount, 5);
+    assert.deepEqual(layer.getClosestSculptureIds().sort(), [
+      'sc-ferry-1',
+      'sc-ferry-2',
+      'sc-ferry-3',
+      'sc-ferry-4',
+      'sc-ferry-5'
+    ]);
     for (let i = 1; i <= 5; i += 1) {
       assert.ok(layer.getTransform(`sc-ferry-${i}`), `Closest model #${i} must be rendered`);
     }
@@ -359,5 +366,31 @@ describe('Closest 5 Models Rendered, See-Through Building Walls & 20% Building W
       const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
       assert.match(src, /collectProjectedBuildingOccluders/, `${rel} must wire building wireframe fade`);
     }
+  });
+
+  test('4. Desktop MapView3D exposes subtle non-blocking hover name tooltips for the closest 5 rendered models', () => {
+    const map3dSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/MapView3D.jsx'),
+      'utf8'
+    );
+    const cssSrc = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
+
+    // Screen hit-boxes built for the closest 5 rendered models & integrated into pointer hover + click
+    assert.match(map3dSrc, /threeLayerRef\.current\?\.getClosestSculptureIds\?\.\(\)/);
+    assert.match(map3dSrc, /function hitTestClosestModelHitBox\(px, py\)/);
+    assert.match(map3dSrc, /const boxHit = hitTestClosestModelHitBox\(px, py\);/);
+    // Never duplicates a model that already has a visible permanent floating artwork label
+    assert.match(map3dSrc, /const alreadyHasVisibleLabel = visibleArtworkLabelIdsRef\.current\.has\(scId\);/);
+    assert.match(map3dSrc, /if \(matchedBox && !alreadyHasVisibleLabel\)/);
+    // Renders subtle tooltip hidden during search / draw mode and cleared on leave / drag / down
+    assert.match(map3dSrc, /\{!isSearchPopupVisible && !drawMode && hoveredModelTooltip && \(/);
+    assert.match(map3dSrc, /data-testid="map3d-model-hover-tooltip"/);
+    assert.match(map3dSrc, /clearHoveredModelTooltip\(\)/);
+
+    // Non-blocking frosted glass pill positioned cleanly below top toolbar (z-index: 13 < 14)
+    assert.match(
+      cssSrc,
+      /\.map3d-model-hover-tooltip\s*\{[\s\S]*?z-index:\s*13;[\s\S]*?pointer-events:\s*none;/
+    );
   });
 });

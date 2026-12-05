@@ -5644,6 +5644,79 @@ html.publish-modal-open .webgl-overlay {
   pointer-events: none;
 }
 
+.map3d-model-hover-tooltip {
+  position: absolute;
+  z-index: 13;
+  pointer-events: none;
+  transform: translate(-50%, -100%) translateY(-10px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 224px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 245, 212, 0.42);
+  background: rgba(8, 13, 25, 0.88);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48), 0 0 12px rgba(0, 245, 212, 0.14);
+  color: #eafffc;
+  animation: map3dHoverTooltipIn 120ms ease-out both;
+}
+
+.map3d-model-hover-tooltip::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: rgba(0, 245, 212, 0.48);
+}
+
+.map3d-model-hover-tooltip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.map3d-model-hover-tooltip-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.map3d-model-hover-tooltip-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #f0fffd;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 145px;
+}
+
+.map3d-model-hover-tooltip-land {
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(186, 230, 253, 0.78);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 96px;
+}
+
+@keyframes map3dHoverTooltipIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -100%) translateY(-5px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -100%) translateY(-10px) scale(1);
+  }
+}
+
 .map3d-floating-toolbar {
   pointer-events: auto;
   display: inline-flex;

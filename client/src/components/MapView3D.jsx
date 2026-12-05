@@ -645,6 +645,10 @@ export default function MapView3D({
   // Interactive hover, hold-to-draw, & gizmo cursor state
   const [hoveredDraftId, setHoveredDraftId] = useState('');
   const [activeHandle, setActiveHandle] = useState('');
+  const [hoveredModelTooltip, setHoveredModelTooltip] = useState(null);
+  const hoveredModelIdRef = useRef('');
+  const renderedModelHitBoxesRef = useRef([]);
+  const visibleArtworkLabelIdsRef = useRef(new Set());
   const [gizmoCursor, setGizmoCursor] = useState('');
   const [gizmoHint, setGizmoHint] = useState('');
   const [holdDrawActive, setHoldDrawActive] = useState(false);
@@ -1678,6 +1682,7 @@ export default function MapView3D({
     }
 
     const sculptureFadeMap = new Map();
+    const visibleArtLabelIds = new Set();
     for (const item of artworkEntries) {
       const { scId, el, pt, scPid, artLat, artLng, isSelected, isPendingPreview } = item;
       const parentFade = scPid ? parcelGeomMap.get(scPid)?.distFade : null;
@@ -1709,6 +1714,7 @@ export default function MapView3D({
         el.style.pointerEvents = 'none';
         continue;
       }
+      visibleArtLabelIds.add(scId);
 
       el.style.display = 'inline-flex';
       el.style.opacity = String(Number(artLabelAlpha.toFixed(3)));
@@ -1775,6 +1781,142 @@ export default function MapView3D({
         });
       }
       ctx.restore();
+    }
+    visibleArtworkLabelIdsRef.current = visibleArtLabelIds;
+
+    // Build screen-space hit-boxes for the closest 5 rendered 3D models so hovering or clicking
+    // any of them (even through translucent building walls) reveals a subtle name tooltip cleanly.
+    const nextModelHitBoxes = [];
+    const layerClosestIds = threeLayerRef.current?.getClosestSculptureIds?.() || [];
+    let closest5IdSet = new Set(layerClosestIds.map((id) => String(id)));
+    if (closest5IdSet.size === 0 && mapCenterCoords) {
+      closest5IdSet = selectClosestRenderedSculptures({
+        sculptures: sculpturesRef.current || [],
+        parcels: parcelsRef.current || [],
+        viewCenterLat: mapCenterCoords.lat,
+        viewCenterLng: mapCenterCoords.lng,
+        selectedParcelId: selectedParcelIdRef.current || '',
+        selectedSculptureId: selectedSculptureIdRef.current || '',
+        minModels: MAP_MIN_CLOSEST_RENDERED_MODELS
+      }).closestSculptureIds;
+    }
+    if (closest5IdSet.size > 0) {
+      const parcelByUpper = new Map();
+      for (const p of parcelsRef.current || []) {
+        const up = String(p?.parcelId || '').trim().toUpperCase();
+        if (up) parcelByUpper.set(up, p);
+      }
+      for (const sc of sculpturesRef.current || []) {
+        if (!sc?.id || sc.hidden) continue;
+        const scId = String(sc.id);
+        if (!closest5IdSet.has(scId)) continue;
+        const scPid = String(sc.parcelId || '').trim().toUpperCase();
+        const parentGeomEntry = scPid ? parcelGeomMap.get(scPid) || null : null;
+        const parentVol = parentGeomEntry?.vol || null;
+        const parentOverviewScale = Number(parentGeomEntry?.overviewScale || 1);
+        const parcelRotDeg = Number(parentVol?.rotationDeg || 0);
+        const liveTransform = threeLayerRef.current?.getTransform?.(scId) || null;
+
+        let artLat;
+        let artLng;
+        let baseAlt = 0;
+        let topAlt = 2;
+        if (
+          liveTransform &&
+          Number.isFinite(Number(liveTransform.lat)) &&
+          Number.isFinite(Number(liveTransform.lng))
+        ) {
+          if (
+            parentOverviewScale <= 1.01 &&
+            Number.isFinite(Number(liveTransform.worldLat)) &&
+            Number.isFinite(Number(liveTransform.worldLng))
+          ) {
+            artLat = Number(liveTransform.worldLat);
+            artLng = Number(liveTransform.worldLng);
+          } else {
+            const wPos = parcelLocalOffsetToWorldLatLng(
+              Number(liveTransform.lat),
+              Number(liveTransform.lng),
+              Number(liveTransform.anchorDx || 0) * parentOverviewScale,
+              Number(liveTransform.anchorDz || 0) * parentOverviewScale,
+              Number(liveTransform.parcelRotationDeg ?? parcelRotDeg)
+            );
+            artLat = wPos.lat;
+            artLng = wPos.lng;
+          }
+          baseAlt = Number(liveTransform.altitudeMeters || 0) * parentOverviewScale;
+          const renderedH = Math.max(0.4, Number(liveTransform.renderedSize?.y || 1.5));
+          topAlt = (Number(liveTransform.altitudeMeters || 0) + renderedH) * parentOverviewScale;
+        } else {
+          const rawLat = Number(sc.lat);
+          const rawLng = Number(sc.lng);
+          if (!Number.isFinite(rawLat) || !Number.isFinite(rawLng)) continue;
+          const dxM = Number(sc.anchorOffset?.dx || 0) * parentOverviewScale;
+          const dyM = Math.max(0, Number(sc.anchorOffset?.dy || 0));
+          const dzM = Number(sc.anchorOffset?.dz || 0) * parentOverviewScale;
+          const wPos = parcelLocalOffsetToWorldLatLng(rawLat, rawLng, dxM, dzM, parcelRotDeg);
+          artLat = wPos.lat;
+          artLng = wPos.lng;
+          const baseDims = extractSculptureBaseDimensions(sc);
+          const userScale = extractSculptureScale(sc);
+          const pBaseAlt = Number(parentVol?.baseAltitudeM || 0);
+          baseAlt = (pBaseAlt + dyM) * parentOverviewScale;
+          topAlt =
+            (pBaseAlt + dyM + Math.max(0.4, baseDims.height * userScale)) * parentOverviewScale;
+        }
+
+        const pBot = projectLngLatAltToScreen(map, maplibregl, artLng, artLat, baseAlt);
+        const pTop = projectLngLatAltToScreen(map, maplibregl, artLng, artLat, topAlt);
+        if (!pTop?.visible || !Number.isFinite(pTop.x) || !Number.isFinite(pTop.y)) continue;
+        if (pTop.x < -30 || pTop.x > w + 30 || pTop.y < -30 || pTop.y > h + 30) continue;
+
+        const botX = pBot?.visible ? pBot.x : pTop.x;
+        const botY = pBot?.visible ? pBot.y : pTop.y + 24;
+        const spanY = Math.abs(botY - pTop.y);
+        const halfW = Math.max(20, Math.min(68, spanY * 0.45 + 14));
+        const padTop = 14;
+        const padBot = 12;
+        const parentParcel = scPid ? parcelByUpper.get(scPid) || null : null;
+        const landName = parentParcel
+          ? resolveLandDisplayName(
+              {
+                customName: parentParcel.customName || sc.parcelName || '',
+                displayName: parentParcel.displayName || sc.landDisplayName || '',
+                firstSculptureTitle: sc.title || '',
+                placeName: sc.placeName || ''
+              },
+              { defaultName: '' }
+            )
+          : String(sc.parcelName || sc.landDisplayName || '').trim();
+
+        nextModelHitBoxes.push({
+          sculpture: sc,
+          scId,
+          title: String(sc.title || '3D Artwork').trim() || '3D Artwork',
+          landName,
+          x: Math.max(88, Math.min(w - 88, pTop.x)),
+          y: Math.max(54, Math.min(h - 32, Math.min(pTop.y, botY))),
+          minX: Math.min(pTop.x, botX) - halfW,
+          maxX: Math.max(pTop.x, botX) + halfW,
+          minY: Math.min(pTop.y, botY) - padTop,
+          maxY: Math.max(pTop.y, botY) + padBot,
+          depth: Number(pTop.depth || 0)
+        });
+      }
+      nextModelHitBoxes.sort((a, b) => a.depth - b.depth);
+    }
+    renderedModelHitBoxesRef.current = nextModelHitBoxes;
+
+    // Clear active hover tooltip if its model is no longer eligible or now shows a full artwork label
+    if (hoveredModelIdRef.current) {
+      const activeId = hoveredModelIdRef.current;
+      const stillEligible =
+        !visibleArtLabelIds.has(activeId) &&
+        nextModelHitBoxes.some((box) => box.scId === activeId);
+      if (!stillEligible) {
+        hoveredModelIdRef.current = '';
+        setHoveredModelTooltip(null);
+      }
     }
 
     threeLayerRef.current?.setDistanceFadeMaps?.({
@@ -2494,6 +2636,10 @@ export default function MapView3D({
     const onDragStart = (ev) => {
       if (ev?.originalEvent) {
         userAdjustedRef.current = true;
+      }
+      if (hoveredModelIdRef.current) {
+        hoveredModelIdRef.current = '';
+        setHoveredModelTooltip(null);
       }
     };
 
@@ -3783,7 +3929,26 @@ export default function MapView3D({
     return null;
   }
 
+  function hitTestClosestModelHitBox(px, py) {
+    const boxes = renderedModelHitBoxesRef.current || [];
+    for (const box of boxes) {
+      if (px >= box.minX && px <= box.maxX && py >= box.minY && py <= box.maxY) {
+        return box;
+      }
+    }
+    return null;
+  }
+
+  function clearHoveredModelTooltip() {
+    if (hoveredModelIdRef.current) {
+      hoveredModelIdRef.current = '';
+      setHoveredModelTooltip(null);
+    }
+  }
+
   function querySculpture3DAtScreenPt(px, py) {
+    const boxHit = hitTestClosestModelHitBox(px, py);
+    if (boxHit?.sculpture) return boxHit.sculpture;
     const map = mapRef.current;
     if (!map || !styleReadyRef.current || !map.getLayer('sculptures-3d-extrusion')) return null;
     try {
@@ -3899,6 +4064,7 @@ export default function MapView3D({
   function handleOverlayPointerDown(e) {
     if (e.button !== 0 || !mapRef.current || !mapHostRef.current) return;
     if (e.target.closest('.map3d-ui-stop, .maplibregl-ctrl')) return;
+    clearHoveredModelTooltip();
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (
       activeEl &&
@@ -4096,6 +4262,7 @@ export default function MapView3D({
       !holdDrawRef.current &&
       e.target.closest('.map3d-ui-stop, .maplibregl-ctrl')
     ) {
+      clearHoveredModelTooltip();
       return;
     }
 
@@ -4358,6 +4525,7 @@ export default function MapView3D({
     // Hover detection: hovering over any unminted land selects it & lights up its 3D controls
     const hit = hitTestGizmoAtScreenPt(px, py);
     if (hit) {
+      clearHoveredModelTooltip();
       hoverDrawPreviewRef.current = null;
       if (hoveredDraftIdRef.current !== hit.draft.id) {
         setHoveredDraftId(hit.draft.id);
@@ -4378,6 +4546,7 @@ export default function MapView3D({
         setGizmoHint('');
       }
       if (drawModeRef.current) {
+        clearHoveredModelTooltip();
         const llHover = mapRef.current.unproject([px, py]);
         if (llHover) {
           hoverDrawPreviewRef.current = {
@@ -4395,11 +4564,34 @@ export default function MapView3D({
           hoverDrawPreviewRef.current = null;
           drawWireframes();
         }
-        const hoveredSc = querySculpture3DAtScreenPt(px, py);
+        const closestHitBox = hitTestClosestModelHitBox(px, py);
+        const hoveredSc = closestHitBox?.sculpture || querySculpture3DAtScreenPt(px, py);
         if (hoveredSc) {
           setGizmoCursor('pointer');
-          setGizmoHint(`🧊 ${hoveredSc.title} · Click for 3D & metadata`);
+          const scId = String(hoveredSc.id || '');
+          const matchedBox =
+            closestHitBox ||
+            (renderedModelHitBoxesRef.current || []).find((b) => b.scId === scId) ||
+            null;
+          const alreadyHasVisibleLabel = visibleArtworkLabelIdsRef.current.has(scId);
+          if (matchedBox && !alreadyHasVisibleLabel) {
+            if (gizmoHint) setGizmoHint('');
+            if (hoveredModelIdRef.current !== scId) {
+              hoveredModelIdRef.current = scId;
+              setHoveredModelTooltip({
+                sculptureId: scId,
+                title: matchedBox.title,
+                landName: matchedBox.landName,
+                x: matchedBox.x,
+                y: matchedBox.y
+              });
+            }
+          } else {
+            clearHoveredModelTooltip();
+            setGizmoHint(`🧊 ${hoveredSc.title} · Click for 3D & metadata`);
+          }
         } else {
+          clearHoveredModelTooltip();
           const hoveredParcel = hitTestMintedParcelAtScreenPt(px, py);
           if (hoveredParcel) {
             const pName = resolveLandDisplayName(hoveredParcel, { defaultName: 'Land' });
@@ -4746,6 +4938,7 @@ export default function MapView3D({
         onPointerUp={handleOverlayPointerUp}
         onPointerCancel={handleOverlayPointerUp}
         onPointerLeave={() => {
+          clearHoveredModelTooltip();
           if (hoverDrawPreviewRef.current) {
             hoverDrawPreviewRef.current = null;
             drawWireframes();
@@ -4766,6 +4959,32 @@ export default function MapView3D({
           data-testid="map3d-floating-artwork-layer"
           data-mint-dimmed={isMintLandView ? 'true' : 'false'}
         />
+        {!isSearchPopupVisible && !drawMode && hoveredModelTooltip && (
+          <div
+            className="map3d-model-hover-tooltip"
+            data-testid="map3d-model-hover-tooltip"
+            data-sculpture-id={hoveredModelTooltip.sculptureId}
+            role="tooltip"
+            style={{
+              left: `${Math.round(hoveredModelTooltip.x)}px`,
+              top: `${Math.round(hoveredModelTooltip.y)}px`
+            }}
+          >
+            <span className="map3d-model-hover-tooltip-icon" aria-hidden="true">
+              <XeroIcon emoji="🧊" size={12} />
+            </span>
+            <span className="map3d-model-hover-tooltip-text">
+              <strong className="map3d-model-hover-tooltip-title">
+                {hoveredModelTooltip.title}
+              </strong>
+              {hoveredModelTooltip.landName && (
+                <span className="map3d-model-hover-tooltip-land">
+                  {hoveredModelTooltip.landName}
+                </span>
+              )}
+            </span>
+          </div>
+        )}
         {!isSearchPopupVisible && (
           <NeighborEdgeArrowsOverlay
             arrows={edgeTags}
