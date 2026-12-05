@@ -63,7 +63,8 @@ import {
 } from '../../utils/mapTheme.js';
 import {
   buildNeighborArrowsSignature,
-  computeNeighborEdgeArrows
+  computeNeighborEdgeArrows,
+  shouldHideCrowdedDesktopEdgeArrows
 } from '../../utils/neighborEdgeArrows.js';
 import {
   compute3DLandDistanceFade,
@@ -1652,8 +1653,14 @@ export default function MobileIsometricMap({
       }
     }
     const desktopPointers = Boolean(isDesktopRef.current);
-    const nextArrows = primary?.volume
-      ? computeNeighborEdgeArrows({
+    const hideShortDesktopArrows = shouldHideCrowdedDesktopEdgeArrows({
+      isDesktop: desktopPointers,
+      showcaseMode: showcaseModeRef.current,
+      viewportHeight: h
+    });
+    const nextArrows =
+      primary?.volume && !hideShortDesktopArrows
+        ? computeNeighborEdgeArrows({
           focusedEntry: primary,
           otherEntries: otherEntriesRef.current || [],
           otherSculptures: offScreenSculptures,
@@ -2603,23 +2610,30 @@ export default function MobileIsometricMap({
     }
     const vw = stageDims.width || 360;
     const vh = stageDims.height || 240;
-    const reservedRects = buildDefaultHudReservedRects({ stageWidth: vw, stageHeight: vh });
-    const nextArrows = computeNeighborEdgeArrows({
-      focusedEntry: primaryEntry,
-      otherEntries,
-      viewportWidth: vw,
-      viewportHeight: vh,
-      bearingDeg: liveBearing,
-      reservedRects,
-      maxArrows: showcaseMode ? 2 : null,
-      unitSystem
+    const hideShortDesktopArrows = shouldHideCrowdedDesktopEdgeArrows({
+      isDesktop,
+      showcaseMode,
+      viewportHeight: vh
     });
+    const reservedRects = buildDefaultHudReservedRects({ stageWidth: vw, stageHeight: vh });
+    const nextArrows = hideShortDesktopArrows
+      ? []
+      : computeNeighborEdgeArrows({
+          focusedEntry: primaryEntry,
+          otherEntries,
+          viewportWidth: vw,
+          viewportHeight: vh,
+          bearingDeg: liveBearing,
+          reservedRects,
+          maxArrows: showcaseMode ? 2 : null,
+          unitSystem
+        });
     const nextSig = buildNeighborArrowsSignature(nextArrows);
     if (nextSig !== neighborArrowsSigRef.current) {
       neighborArrowsSigRef.current = nextSig;
       setNeighborArrows(nextArrows);
     }
-  }, [webglAvailable, mapReady, primaryEntry, otherEntries, stageDims.width, stageDims.height, liveBearing, showcaseMode, unitSystem]);
+  }, [webglAvailable, mapReady, primaryEntry, otherEntries, stageDims.width, stageDims.height, liveBearing, showcaseMode, isDesktop, unitSystem]);
 
   // Entering Full View unlocks free 3D/2D camera navigation & crisply resizes canvas/wireframes
   useEffect(() => {

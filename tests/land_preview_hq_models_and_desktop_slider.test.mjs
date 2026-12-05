@@ -14,6 +14,10 @@ import {
   resolveMapLibrePixelRatio,
   selectPrioritizedThreeLayerSculptures
 } from '../client/src/utils/mobileMapPerformance.js';
+import {
+  SHORT_DESKTOP_STAGE_ARROW_HIDE_HEIGHT_PX,
+  shouldHideCrowdedDesktopEdgeArrows
+} from '../client/src/utils/neighborEdgeArrows.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -349,5 +353,45 @@ describe('Direct Land Preview HQ 3D Model Visibility & Desktop Middle Split Slid
       })
     );
     assert.equal(mobileView.queryByTestId('plot-desktop-split-handle'), null);
+  });
+
+  test('4. Crowded neighbor edge arrows auto-hide when Desktop land preview stage is slid below 200px tall (3D & 2D)', () => {
+    assert.equal(SHORT_DESKTOP_STAGE_ARROW_HIDE_HEIGHT_PX, 200);
+    assert.equal(
+      shouldHideCrowdedDesktopEdgeArrows({ isDesktop: true, showcaseMode: true, viewportHeight: 151 }),
+      true
+    );
+    assert.equal(
+      shouldHideCrowdedDesktopEdgeArrows({ isDesktop: true, showcaseMode: true, viewportHeight: 199 }),
+      true
+    );
+    assert.equal(
+      shouldHideCrowdedDesktopEdgeArrows({ isDesktop: true, showcaseMode: true, viewportHeight: 200 }),
+      false
+    );
+    assert.equal(
+      shouldHideCrowdedDesktopEdgeArrows({ isDesktop: true, showcaseMode: true, viewportHeight: 360 }),
+      false
+    );
+    // Mobile and non-showcase maps are unaffected
+    assert.equal(
+      shouldHideCrowdedDesktopEdgeArrows({ isDesktop: false, showcaseMode: true, viewportHeight: 150 }),
+      false
+    );
+    assert.equal(
+      shouldHideCrowdedDesktopEdgeArrows({ isDesktop: true, showcaseMode: false, viewportHeight: 150 }),
+      false
+    );
+
+    const mobileIsoSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/studio/MobileIsometricMap.jsx'),
+      'utf8'
+    );
+    const plotVisitSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/PlotVisitView.jsx'),
+      'utf8'
+    );
+    assert.match(mobileIsoSrc, /shouldHideCrowdedDesktopEdgeArrows\(/);
+    assert.match(plotVisitSrc, /shouldHideCrowdedDesktopEdgeArrows\(/);
   });
 });
