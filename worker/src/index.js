@@ -4032,7 +4032,10 @@ export default {
     if (pathname === '/api/catalog/search' && request.method === 'GET') {
       try {
         const randomParam = String(url.searchParams.get('random') || '').trim().toLowerCase();
-        const isRandom = Boolean(randomParam && randomParam !== '0' && randomParam !== 'false');
+        const sortParam = String(url.searchParams.get('sort') || 'relevance').trim().toLowerCase();
+        const isMostUsed = sortParam === 'most_used' || sortParam === 'popular';
+        const isRandom =
+          !isMostUsed && Boolean(randomParam && randomParam !== '0' && randomParam !== 'false');
         const user = await getAuthUser(request, env, cfg).catch(() => null);
         const [userModels, usageCounts] = await Promise.all([
           user?.id ? listUserCreatedCatalogModels(d1Adapter, user.id, { apiOrigin: url.origin }) : [],
@@ -4041,6 +4044,7 @@ export default {
         const result = await search3dAssetCatalog({
           query: url.searchParams.get('q') ?? url.searchParams.get('query') ?? '',
           source: url.searchParams.get('source') || 'all',
+          sort: isMostUsed ? 'most_used' : 'relevance',
           limit: Number(url.searchParams.get('limit') || 12),
           random: isRandom,
           seed: url.searchParams.get('seed') || '',
@@ -4048,12 +4052,15 @@ export default {
           userModels,
           usageCounts
         });
-        result.items = await hydrateCatalogUsageCounts(d1Adapter, result.items);
+        result.items = await hydrateCatalogUsageCounts(d1Adapter, result.items, {
+          sort: result.sort
+        });
         return new Response(JSON.stringify(result), {
           status: 200,
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': isRandom || user ? 'private, no-store' : 'public, max-age=120',
+            'Cache-Control':
+              isRandom || user || isMostUsed ? 'private, no-store' : 'public, max-age=120',
             ...corsHeaders(request)
           }
         });

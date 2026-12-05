@@ -132,6 +132,7 @@ export default function Catalog3DSearchBox({
 }) {
   const [query, setQuery] = useState('');
   const [source, setSource] = useState('all');
+  const [sortBy, setSortBy] = useState('relevance'); // 'relevance' | 'most_used'
   const [shuffleSeed, setShuffleSeed] = useState(() => makeFreshShuffleSeed());
   const [items, setItems] = useState([]);
   const [suggestions, setSuggestions] = useState([]);
@@ -158,7 +159,7 @@ export default function Catalog3DSearchBox({
   useEffect(() => {
     const seq = ++reqSeqRef.current;
     const trimmed = query.trim();
-    const isBrowseRandom = !trimmed && source !== 'my_models';
+    const isBrowseRandom = !trimmed && source !== 'my_models' && sortBy !== 'most_used';
     const timer = setTimeout(async () => {
       setLoading(true);
       setError('');
@@ -166,6 +167,7 @@ export default function Catalog3DSearchBox({
         const res = await api.searchCatalog({
           q: trimmed,
           source,
+          sort: sortBy,
           limit,
           random: isBrowseRandom,
           seed: isBrowseRandom ? shuffleSeed : ''
@@ -186,6 +188,13 @@ export default function Catalog3DSearchBox({
         setActiveSlideIdx(0);
         if (carouselRef.current) {
           carouselRef.current.scrollLeft = 0;
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => {
+              if (carouselRef.current) {
+                carouselRef.current.scrollLeft = 0;
+              }
+            });
+          }
         }
       } catch (err) {
         if (reqSeqRef.current !== seq) return;
@@ -198,7 +207,7 @@ export default function Catalog3DSearchBox({
     }, trimmed ? 160 : 0);
 
     return () => clearTimeout(timer);
-  }, [query, source, limit, shuffleSeed]);
+  }, [query, source, sortBy, limit, shuffleSeed]);
 
   const syncScrollMetrics = useCallback(() => {
     const el = carouselRef.current;
@@ -291,7 +300,19 @@ export default function Catalog3DSearchBox({
     setQuery('');
     setSuggestions([]);
     setSelectedId('');
+    setSortBy('relevance');
     setShuffleSeed(makeFreshShuffleSeed());
+  };
+
+  const handleToggleMostUsed = () => {
+    if (loading) return;
+    setSortBy((prev) => {
+      const next = prev === 'most_used' ? 'relevance' : 'most_used';
+      if (next === 'relevance' && !query.trim()) {
+        setShuffleSeed(makeFreshShuffleSeed());
+      }
+      return next;
+    });
   };
 
   const trimmedQuery = query.trim();
@@ -388,6 +409,21 @@ export default function Catalog3DSearchBox({
           {!compact && <span className="catalog-search-sub">{subtitle}</span>}
         </div>
         <div className="catalog-search-head-actions">
+          <button
+            type="button"
+            className={`btn btn-xs catalog-most-used-btn ${sortBy === 'most_used' ? 'is-active' : ''}`}
+            data-testid="catalog-sort-most-used-btn"
+            aria-pressed={sortBy === 'most_used'}
+            disabled={loading}
+            title={
+              sortBy === 'most_used'
+                ? 'Sorting by highest usage count — tap to switch back'
+                : 'Sort models by highest usage count'
+            }
+            onClick={handleToggleMostUsed}
+          >
+            <XeroIcon emoji="🔥" size={12} /> Most Used
+          </button>
           <button
             type="button"
             className="btn btn-xs catalog-shuffle-btn"

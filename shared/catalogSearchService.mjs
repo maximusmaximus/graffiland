@@ -772,12 +772,14 @@ export async function incrementCatalogModelUsage(db, { catalogItemId = '', model
 }
 
 /**
- * Loads top tracked model usage counts into a fast Map<canonicalKey, count> for search ranking.
+ * Loads top tracked model usage counts into a fast Map<canonicalKey, count> for search ranking
+ * and "Most Used" sorting, merging `catalog_model_usage` with historical `sculpture_models` rows.
  */
 export async function loadUsageCountsMapForSearch(db, { limit = 500 } = {}) {
   /** @type {Map<string, number>} */
   const counts = new Map();
   if (!db) return counts;
+  const maxRows = Math.max(1, Math.min(2000, Number(limit) || 500));
   try {
     const rows = await db.all(
       `SELECT catalog_item_id, use_count
@@ -785,15 +787,40 @@ export async function loadUsageCountsMapForSearch(db, { limit = 500 } = {}) {
        WHERE use_count > 0
        ORDER BY use_count DESC
        LIMIT ?`,
-      [Math.max(1, Math.min(2000, Number(limit) || 500))]
+      [maxRows]
     );
     for (const r of rows || []) {
       const k = String(r?.catalog_item_id || '').toLowerCase();
       const c = Number(r?.use_count || 0);
-      if (k && c > 0) counts.set(k, c);
+      if (k && c > 0) counts.set(k, Math.max(counts.get(k) || 0, c));
     }
   } catch {
     // Table may not exist in minimal legacy DB fixtures
+  }
+  try {
+    const liveRows = await db.all(
+      `SELECT model_url, COUNT(*) AS cnt
+       FROM sculpture_models
+       WHERE COALESCE(model_url, '') != ''
+       GROUP BY model_url
+       ORDER BY cnt DESC
+       LIMIT ?`,
+      [maxRows]
+    );
+    /** @type {Map<string, number>} */
+    const liveByCanonical = new Map();
+    for (const r of liveRows || []) {
+      const canonical = canonicalizeCatalogUsageKey({ modelUrl: r?.model_url || '' });
+      const cnt = Number(r?.cnt || 0);
+      if (canonical && cnt > 0) {
+        liveByCanonical.set(canonical, (liveByCanonical.get(canonical) || 0) + cnt);
+      }
+    }
+    for (const [k, cnt] of liveByCanonical.entries()) {
+      counts.set(k, Math.max(counts.get(k) || 0, cnt));
+    }
+  } catch {
+    // Ignore on minimal DB fixtures
   }
   return counts;
 }
@@ -803,7 +830,7 @@ export async function loadUsageCountsMapForSearch(db, { limit = 500 } = {}) {
  * `catalog_model_usage` with live counts from `sculpture_models` (so pre-existing placements
  * before `catalog_model_usage` existed are also reflected).
  */
-export async function hydrateCatalogUsageCounts(db, items = []) {
+export async function hydrateCatalogUsageCounts(db, items = [], { sort = 'relevance' } = {}) {
   if (!Array.isArray(items) || items.length === 0) return items;
   const keys = [];
   const urls = [];
@@ -866,7 +893,7 @@ export async function hydrateCatalogUsageCounts(db, items = []) {
     }
   }
 
-  return items.map((it, idx) => {
+  const hydrated = items.map((it, idx) => {
     const key = keyByItemIdx[idx];
     const tracked = trackedByKey.get(key) || 0;
     const live = liveByKey.get(key) || 0;
@@ -879,6 +906,13 @@ export async function hydrateCatalogUsageCounts(db, items = []) {
       usageCount
     };
   });
+  if (String(sort || '').trim().toLowerCase() === 'most_used') {
+    return hydrated
+      .map((item, idx) => ({ item, idx }))
+      .sort((a, b) => (b.item.usageCount || 0) - (a.item.usageCount || 0) || a.idx - b.idx)
+      .map((x) => x.item);
+  }
+  return hydrated;
 }
 
 async function fetchJsonOrTextWithTimeout(
@@ -1483,6 +1517,11 @@ function lookupUsageCount(entry, usageCountsMap) {
   return Number(usageCountsMap.get(key) || 0);
 }
 
+function lookupEffectiveUsageCount(entry, usageCountsMap) {
+  const raw = lookupUsageCount(entry, usageCountsMap);
+  return entry?.source === 'my_models' ? 1 + raw : raw;
+}
+
 /**
  * Searches across Kenney 3D (CC0), Quaternius (CC0), NASA 3D (Public Domain),
  * Khronos PBR, KayKit 3D (CC0), BabylonJS 3D, Pixels Atlas, XeroEmoji Pile,
@@ -1491,6 +1530,7 @@ function lookupUsageCount(entry, usageCountsMap) {
 export async function search3dAssetCatalog({
   query = '',
   source = 'all',
+  sort = 'relevance',
   limit = 12,
   random = false,
   seed = '',
@@ -1506,6 +1546,9 @@ export async function search3dAssetCatalog({
     : ACTIVE_CATALOG_SOURCE_IDS.includes(normalizedSrc)
       ? normalizedSrc
       : 'all';
+  const normalizedSort = String(sort || '').trim().toLowerCase();
+  const cleanSort =
+    normalizedSort === 'most_used' || normalizedSort === 'popular' ? 'most_used' : 'relevance';
   const clampedLimit = Math.max(1, Math.min(40, Math.round(Number(limit) || 12)));
   const cleanQuery = String(query || '').trim();
   const queryLower = cleanQuery.toLowerCase();
@@ -1515,6 +1558,7 @@ export async function search3dAssetCatalog({
   const queryStems = queryTokens.map(stemCatalogWord);
   const compactQuery = queryTokens.join('');
   const isRandomMode =
+    cleanSort !== 'most_used' &&
     Boolean(random) &&
     String(random).toLowerCase() !== 'false' &&
     String(random) !== '0';
@@ -1612,6 +1656,7 @@ export async function search3dAssetCatalog({
     return {
       query: '',
       source: cleanSource,
+      sort: cleanSort,
       randomized: true,
       totalMatches: totalCatalogCount,
       totalCatalogCount,
@@ -1623,17 +1668,27 @@ export async function search3dAssetCatalog({
     };
   }
 
-  // Empty query -> return balanced featured picks across requested sources
+  // Empty query -> return Most Used items or balanced featured picks across requested sources
   if (!cleanQuery) {
     if (isMyModelsOnly) {
+      const orderedMyModels =
+        cleanSort === 'most_used'
+          ? [...cleanUserModels].sort(
+              (a, b) =>
+                lookupEffectiveUsageCount(b, usageCounts) -
+                  lookupEffectiveUsageCount(a, usageCounts) ||
+                a.title.localeCompare(b.title)
+            )
+          : cleanUserModels;
       return {
         query: '',
         source: 'my_models',
+        sort: cleanSort,
         totalMatches: cleanUserModels.length,
         totalCatalogCount: cleanUserModels.length,
         suggestions: [],
         sources: buildSourcesSummary(),
-        items: cleanUserModels
+        items: orderedMyModels
           .slice(0, clampedLimit)
           .map((e) => attachApiOriginToItem(e, apiOrigin, lookupUsageCount(e, usageCounts)))
       };
@@ -1665,14 +1720,13 @@ export async function search3dAssetCatalog({
       buckets.push(pickFeaturedFromList(list, featuredBySource[src] || [], clampedLimit));
     }
 
-    const merged = [];
+    const featuredMerged = [];
     let cursor = 0;
-    while (merged.length < clampedLimit) {
+    while (featuredMerged.length < clampedLimit) {
       let addedAny = false;
       for (const b of buckets) {
-        if (cursor < b.length && merged.length < clampedLimit) {
-          const item = b[cursor];
-          merged.push(attachApiOriginToItem(item, apiOrigin, lookupUsageCount(item, usageCounts)));
+        if (cursor < b.length && featuredMerged.length < clampedLimit) {
+          featuredMerged.push(b[cursor]);
           addedAny = true;
         }
       }
@@ -1680,14 +1734,59 @@ export async function search3dAssetCatalog({
       cursor += 1;
     }
 
+    if (cleanSort === 'most_used') {
+      const poolSources =
+        cleanSource === 'all' && cleanUserModels.length > 0
+          ? ['my_models', ...wantedSources]
+          : wantedSources;
+      const usedItems = [];
+      const seenUsed = new Set();
+      for (const src of poolSources) {
+        for (const entry of loadedBySource[src] || []) {
+          const eff = lookupEffectiveUsageCount(entry, usageCounts);
+          if (eff > 0 && !seenUsed.has(entry.id)) {
+            seenUsed.add(entry.id);
+            usedItems.push({ entry, usageCount: eff });
+          }
+        }
+      }
+      usedItems.sort(
+        (a, b) => b.usageCount - a.usageCount || a.entry.title.localeCompare(b.entry.title)
+      );
+      const chosenMostUsed = usedItems.slice(0, clampedLimit).map((x) => x.entry);
+      const chosenIds = new Set(chosenMostUsed.map((e) => e.id));
+      for (const fallbackEntry of featuredMerged) {
+        if (chosenMostUsed.length >= clampedLimit) break;
+        if (!chosenIds.has(fallbackEntry.id)) {
+          chosenIds.add(fallbackEntry.id);
+          chosenMostUsed.push(fallbackEntry);
+        }
+      }
+      return {
+        query: '',
+        source: cleanSource,
+        sort: 'most_used',
+        totalMatches: totalCatalogCount,
+        totalCatalogCount,
+        suggestions: [],
+        sources: buildSourcesSummary(),
+        items: chosenMostUsed.map((e) =>
+          attachApiOriginToItem(e, apiOrigin, lookupUsageCount(e, usageCounts))
+        )
+      };
+    }
+
     return {
       query: '',
       source: cleanSource,
+      sort: cleanSort,
       totalMatches: totalCatalogCount,
       totalCatalogCount,
       suggestions: [],
       sources: buildSourcesSummary(),
-      items: merged
+      items: featuredMerged.map((e) =>
+        attachApiOriginToItem(e, apiOrigin, lookupUsageCount(e, usageCounts))
+      )
     };
   }
 
@@ -1732,7 +1831,31 @@ export async function search3dAssetCatalog({
   // Relevance-gated cross-source interleaving so weak hits never beat strong matches,
   // while user's own matching `my_models` surface right at the top when searched by name.
   let chosen = [];
-  if (cleanSource === 'all') {
+  if (cleanSort === 'most_used') {
+    const strongFloor = Math.max(95, globalTopScore * 0.35);
+    const taken = new Set();
+    const rankedByUsage = searchSources
+      .flatMap((src) => scoredBySource[src] || [])
+      .filter((h) => {
+        if (taken.has(h.entry.id)) return false;
+        taken.add(h.entry.id);
+        return true;
+      })
+      .map((h) => ({
+        entry: h.entry,
+        score: h.score,
+        isStrong: h.score >= strongFloor ? 1 : 0,
+        usageCount: lookupEffectiveUsageCount(h.entry, usageCounts)
+      }))
+      .sort(
+        (a, b) =>
+          b.isStrong - a.isStrong ||
+          b.usageCount - a.usageCount ||
+          b.score - a.score ||
+          a.entry.title.localeCompare(b.entry.title)
+      );
+    chosen = rankedByUsage.slice(0, clampedLimit).map((h) => h.entry);
+  } else if (cleanSource === 'all') {
     const taken = new Set();
 
     // 1. Surface strong matches from the user's own models first (up to 3 slots)
@@ -1783,6 +1906,7 @@ export async function search3dAssetCatalog({
   return {
     query: cleanQuery,
     source: cleanSource,
+    sort: cleanSort,
     totalMatches,
     totalCatalogCount,
     suggestions,

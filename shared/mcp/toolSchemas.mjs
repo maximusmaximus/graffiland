@@ -114,6 +114,11 @@ export const MCP_TOOLS = [
         limit: {
           type: 'number',
           description: 'Number of results to return (1-40, default 12).'
+        },
+        sort: {
+          type: 'string',
+          enum: ['relevance', 'most_used'],
+          description: 'Sort order: relevance (default) or most_used (highest usage count first).'
         }
       }
     }
