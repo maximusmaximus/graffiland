@@ -8,6 +8,24 @@ const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 
 /**
+ * Minimum stage height (px) required on Desktop land showcase views before
+ * peripheral neighbor edge arrows are rendered. When a desktop user slides
+ * the middle split handle up to shrink the stage below 200px, hiding edge
+ * arrows prevents top/bottom edge pills from crowding the narrow 3D/2D peek.
+ */
+export const SHORT_DESKTOP_STAGE_ARROW_HIDE_HEIGHT_PX = 200;
+
+export function shouldHideCrowdedDesktopEdgeArrows({
+  isDesktop = false,
+  showcaseMode = false,
+  viewportHeight = 0
+} = {}) {
+  if (!isDesktop || !showcaseMode) return false;
+  const h = Number(viewportHeight);
+  return Number.isFinite(h) && h > 0 && h < SHORT_DESKTOP_STAGE_ARROW_HIDE_HEIGHT_PX;
+}
+
+/**
  * Formats a compact geographic distance string for neighbor edge-arrow labels.
  * @param {number} meters
  * @param {'imperial' | 'metric'} [unitSystem='metric']

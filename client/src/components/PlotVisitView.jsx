@@ -46,7 +46,10 @@ import {
 } from '../utils/map3dLabelOverlay.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
-import { computeNeighborEdgeArrows } from '../utils/neighborEdgeArrows.js';
+import {
+  computeNeighborEdgeArrows,
+  shouldHideCrowdedDesktopEdgeArrows
+} from '../utils/neighborEdgeArrows.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import { buildPendingPreviewSculptures } from '../utils/pendingApprovalPreview.js';
 import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js';
@@ -1262,7 +1265,12 @@ export default function PlotVisitView({
       : [];
 
     let neighborArrows = [];
-    if (desktopPointers) {
+    const hideShortDesktopArrows = shouldHideCrowdedDesktopEdgeArrows({
+      isDesktop: desktopPointers,
+      showcaseMode: true,
+      viewportHeight: h
+    });
+    if (desktopPointers && !hideShortDesktopArrows) {
       const focusedVol = resolveParcelVolume(curParcel);
       const curPid = String(curParcel.parcelId || '');
       const otherEntries = (stageParcelsRef.current || [])
