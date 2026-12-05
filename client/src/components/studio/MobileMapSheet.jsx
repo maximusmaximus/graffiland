@@ -1163,20 +1163,37 @@ export default function MobileMapSheet({
         data-list-tab={listTab}
       >
         <div className="mobile-map-summary">
-          <div className="mobile-map-summary-left">
-            <strong>
-              {listTab === 'objects'
-                ? `Nearby Objects (${nearbyObjectsList.length})`
-                : grouped.autoFallbackToAll
-                ? `Closest Lands (${displayedLands.length})`
-                : areaFilterMode === 'nearby' && location
-                ? `Nearest Lands (${displayedLands.length})`
-                : `All Lands (${displayedLands.length})`}
-            </strong>
-            {grouped.autoFallbackToAll && (
-              <span className="mobile-map-fallback-note">
-                None within {nearbyRadiusLabel} · sorted closest
-              </span>
+          <div className="mobile-map-summary-head">
+            <div className="mobile-map-summary-left">
+              <strong>
+                {listTab === 'objects'
+                  ? `Nearby Objects (${nearbyObjectsList.length})`
+                  : grouped.autoFallbackToAll
+                  ? `Closest Lands (${displayedLands.length})`
+                  : areaFilterMode === 'nearby' && location
+                  ? `Nearest Lands (${displayedLands.length})`
+                  : `All Lands (${displayedLands.length})`}
+              </strong>
+              {grouped.autoFallbackToAll && (
+                <span className="mobile-map-fallback-note">
+                  None within {nearbyRadiusLabel} · sorted closest
+                </span>
+              )}
+            </div>
+            {listTab === 'lands' && (
+              <div className="mobile-map-summary-badges">
+                <span className="badge" title={`${totalSculpturesInView} total artworks in view`}>
+                  <XeroIcon emoji="🎨" size={11} /> {totalSculpturesInView} art
+                </span>
+                {grouped.expiringCount > 0 && (
+                  <span
+                    className="badge gold"
+                    title={`${grouped.expiringCount} lands awaiting in-person art before timer expires`}
+                  >
+                    <XeroIcon emoji="⏳" size={11} /> {grouped.expiringCount} expiring
+                  </span>
+                )}
+              </div>
             )}
           </div>
           <div className="mobile-map-summary-stats">
@@ -1202,16 +1219,6 @@ export default function MobileMapSheet({
                 <XeroIcon emoji="🧊" size={11} /> Objects ({nearbyObjectsList.length})
               </button>
             </div>
-            {listTab === 'lands' && (
-              <span className="badge">
-                <XeroIcon emoji="🎨" size={11} /> {totalSculpturesInView}
-              </span>
-            )}
-            {listTab === 'lands' && grouped.expiringCount > 0 && (
-              <span className="badge gold">
-                <XeroIcon emoji="⏳" size={11} /> {grouped.expiringCount} expiring
-              </span>
-            )}
           </div>
         </div>
 
@@ -1490,17 +1497,23 @@ export default function MobileMapSheet({
                       {/* Compact single-line summary strip so more lands fit inline */}
                       <div className="mobile-land-compact-meta" data-testid="land-compact-meta">
                         {land.distanceLabel && (
-                          <span className="mobile-land-compact-stat is-accent" data-testid="land-distance-badge">
-                            <XeroIcon emoji="📍" size={10} /> {land.distanceLabel}
-                          </span>
+                          <>
+                            <span className="mobile-land-compact-stat is-accent" data-testid="land-distance-badge">
+                              <XeroIcon emoji="📍" size={10} /> {land.distanceLabel}
+                            </span>
+                            <span className="mobile-land-meta-sep" aria-hidden="true">·</span>
+                          </>
                         )}
                         <span className="mobile-land-compact-stat">
-                          <XeroIcon emoji="🎨" size={10} /> {land.sculptures.length}
+                          <XeroIcon emoji="🎨" size={10} /> {land.sculptures.length} art
                         </span>
                         {land.compactDimensionsLabel && (
-                          <span className="mobile-land-compact-stat mono">
-                            {land.compactDimensionsLabel}
-                          </span>
+                          <>
+                            <span className="mobile-land-meta-sep" aria-hidden="true">·</span>
+                            <span className="mobile-land-compact-stat mono">
+                              {land.compactDimensionsLabel}
+                            </span>
+                          </>
                         )}
                         {exp.state !== 'permanent' && (
                           <span

@@ -13,6 +13,10 @@ import {
 } from '../utils/desktopMapPinchZoom.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
+import {
+  plan2dLandLabelLayout,
+  shouldShowFullSculpturePin
+} from '../utils/map2dLabelLayout.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import {
   computeClosestLandsPerimeterFit,
@@ -101,6 +105,13 @@ export default function MapView({
   const lastFilterSignatureRef = useRef('');
   const [neighborArrows, setNeighborArrows] = useState([]);
   const [qrPopupParcel, setQrPopupParcel] = useState(null);
+  const [labelDensity, setLabelDensity] = useState({
+    visibleCount: 0,
+    hiddenInViewCount: 0,
+    totalInViewCount: 0
+  });
+  const [zoomDetailTier, setZoomDetailTier] = useState(0);
+  const labelDensitySigRef = useRef('');
   const neighborArrowsSigRef = useRef('');
   const focusedArrowsContextRef = useRef({ focusedEntry: null, otherEntries: [] });
   const labelMarkersRef = useRef([]);
@@ -172,24 +183,48 @@ export default function MapView({
   const reposition2dLandLabels = useCallback(() => {
     const map = mapRef.current;
     const host = mapHostRef.current;
+    const stage = stageRef.current || host;
     const entries = labelMarkersRef.current;
-    if (!map || !host || !Array.isArray(entries) || entries.length === 0) return;
+    if (!map || !host || !Array.isArray(entries) || entries.length === 0) {
+      if (labelDensitySigRef.current !== '0:0:0') {
+        labelDensitySigRef.current = '0:0:0';
+        setLabelDensity({ visibleCount: 0, hiddenInViewCount: 0, totalInViewCount: 0 });
+      }
+      return;
+    }
 
     const w = host.clientWidth || 0;
     const h = host.clientHeight || 0;
     const isNarrow = Boolean(compactRef.current || (w > 0 && w <= 768));
-    const topSafeY = isNarrow ? 92 : 66;
-    const pillH = isNarrow ? 42 : 36;
-    const pillHalfW = isNarrow ? 112 : 104;
 
-    // Sort so selected label gets first pick of clean placement, then northernmost to southernmost
-    const sorted = entries.slice().sort((a, b) => {
-      if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
-      return b.northLat - a.northLat;
-    });
+    // Measure live HUD controls inside the map stage so labels never cover toolbar, zoom +/-, or attribution
+    const measuredReserved = [];
+    if (stage && typeof stage.getBoundingClientRect === 'function' && w > 0 && h > 0) {
+      const hostRect = host.getBoundingClientRect();
+      const selectors = [
+        '.map-compact-fab-row',
+        '.leaflet-control-zoom',
+        '.leaflet-control-attribution',
+        '.map2d-label-density-pill'
+      ];
+      for (const sel of selectors) {
+        const node = stage.querySelector(sel);
+        if (!node || typeof node.getBoundingClientRect !== 'function') continue;
+        const r = node.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          measuredReserved.push({
+            x: r.left - hostRect.left,
+            y: r.top - hostRect.top,
+            w: r.width,
+            h: r.height
+          });
+        }
+      }
+    }
 
-    const placedBoxes = [];
-    for (const item of sorted) {
+    const layoutItems = [];
+    const entryById = new Map();
+    for (const item of entries) {
       const el = item.marker?.getElement?.();
       const pill = el?.querySelector?.('.map-land-simple-label');
       if (!el || !pill) continue;
@@ -203,65 +238,73 @@ export default function MapView({
         continue;
       }
 
-      const measuredW = pill.offsetWidth > 20 ? pill.offsetWidth : pillHalfW * 2;
-      const measuredH = pill.offsetHeight > 16 ? pill.offsetHeight : pillH;
+      const defaultW = item.isSelected ? (isNarrow ? 210 : 220) : isNarrow ? 116 : 128;
+      const defaultH = item.isSelected ? (isNarrow ? 40 : 38) : 28;
+      const measuredW = pill.offsetWidth > 20 ? pill.offsetWidth : item.lastMeasuredW || defaultW;
+      const measuredH = pill.offsetHeight > 16 ? pill.offsetHeight : item.lastMeasuredH || defaultH;
+      item.lastMeasuredW = measuredW;
+      item.lastMeasuredH = measuredH;
 
-      // Default placement: cleanly lifted ABOVE the parcel's northern edge.
-      // If too close to the top map HUD controls, flip cleanly BELOW the parcel's southern edge.
-      let useBelow = northPt.y - measuredH - 18 < topSafeY && (h <= 0 || southPt.y + measuredH + 22 < h - 18);
+      const entryId = item.id || `${item.rankIndex}:${item.northLat}:${item.lng}`;
+      entryById.set(entryId, { item, el, pill });
+      layoutItems.push({
+        id: entryId,
+        rankIndex: item.rankIndex,
+        isSelected: Boolean(item.isSelected),
+        anchorX: northPt.x,
+        northY: northPt.y,
+        southY: southPt.y,
+        width: measuredW,
+        height: measuredH
+      });
+    }
+
+    const currentZoom = typeof map.getZoom === 'function' ? map.getZoom() : 15;
+    const layout = plan2dLandLabelLayout({
+      items: layoutItems,
+      viewportWidth: w || 360,
+      viewportHeight: h || 360,
+      reservedRects: measuredReserved.length > 0 ? measuredReserved : null,
+      isCompact: Boolean(compactRef.current),
+      isFullExpanded: Boolean(isFullExpandedRef.current),
+      zoom: currentZoom,
+      gapPx: isNarrow ? 7 : 6
+    });
+
+    for (const [entryId, { item, el, pill }] of entryById.entries()) {
+      const plan = layout.placements.get(entryId);
+      const isVisible = Boolean(plan?.visible);
+
+      pill.classList.toggle('is-label-suppressed', !isVisible);
+      el.classList.toggle('is-marker-suppressed', !isVisible);
+      pill.dataset.labelSuppressed = isVisible ? 'false' : 'true';
+      if (!isVisible) {
+        pill.dataset.labelSuppressedReason = plan?.suppressedReason || 'overlap';
+        continue;
+      }
+      delete pill.dataset.labelSuppressedReason;
+
+      const useBelow = plan.placement === 'south';
       const anchorLat = useBelow ? item.southLat : item.northLat;
       const curLatLng = item.marker.getLatLng?.();
       if (!curLatLng || Math.abs(curLatLng.lat - anchorLat) > 1e-8) {
         item.marker.setLatLng([anchorLat, item.lng]);
       }
 
-      const anchorPt = useBelow ? southPt : northPt;
-      let nudgeX = 0;
-      let nudgeY = 0;
-
-      // Clamp horizontally inside viewport so buttons on the label are never cut off at edges
-      if (w > 0) {
-        const leftEdge = anchorPt.x - measuredW / 2;
-        const rightEdge = anchorPt.x + measuredW / 2;
-        if (leftEdge < 8) nudgeX = 8 - leftEdge;
-        else if (rightEdge > w - 8) nudgeX = w - 8 - rightEdge;
-      }
-
-      // De-overlap against previously placed labels so mobile 2D pills never stack on each other
-      const makeRect = (nx, ny) => ({
-        x: anchorPt.x + nx - measuredW / 2 - 4,
-        y: (useBelow ? anchorPt.y + 16 : anchorPt.y - 16 - measuredH) + ny - 3,
-        w: measuredW + 8,
-        h: measuredH + 6
-      });
-      const overlapsAny = (rect) =>
-        placedBoxes.some(
-          (b) =>
-            rect.x < b.x + b.w &&
-            rect.x + rect.w > b.x &&
-            rect.y < b.y + b.h &&
-            rect.y + rect.h > b.y
-        );
-
-      let candidate = makeRect(nudgeX, nudgeY);
-      if (overlapsAny(candidate)) {
-        const stepY = measuredH + 8;
-        for (let attempt = 1; attempt <= 4; attempt += 1) {
-          const tryNudgeY = useBelow ? stepY * attempt : -stepY * attempt;
-          const nextRect = makeRect(nudgeX, tryNudgeY);
-          if (!overlapsAny(nextRect)) {
-            nudgeY = tryNudgeY;
-            candidate = nextRect;
-            break;
-          }
-        }
-      }
-
-      placedBoxes.push(candidate);
       pill.classList.toggle('is-below-parcel', useBelow);
       pill.dataset.labelPlacement = useBelow ? 'south' : 'north';
-      pill.style.setProperty('--label-nudge-x', `${Math.round(nudgeX)}px`);
-      pill.style.setProperty('--label-nudge-y', `${Math.round(nudgeY)}px`);
+      pill.style.setProperty('--label-nudge-x', `${Math.round(plan.nudgeX)}px`);
+      pill.style.setProperty('--label-nudge-y', `${Math.round(plan.nudgeY)}px`);
+    }
+
+    const nextSig = `${layout.visibleCount}:${layout.hiddenInViewCount}:${layout.totalInViewCount}`;
+    if (labelDensitySigRef.current !== nextSig) {
+      labelDensitySigRef.current = nextSig;
+      setLabelDensity({
+        visibleCount: layout.visibleCount,
+        hiddenInViewCount: layout.hiddenInViewCount,
+        totalInViewCount: layout.totalInViewCount
+      });
     }
   }, []);
 
@@ -656,7 +699,19 @@ export default function MapView({
             : Number.isFinite(Number(p?.bounds?.sw?.[0]))
             ? Number(p.bounds.sw[0])
             : pLat;
-        const simpleLabel = formatSimpleLandLabel(p, idx);
+        const isCompactUnselected = !isSelectedParcel && orderedParcels.length > 1;
+        const simpleLabel = formatSimpleLandLabel(p, idx, {
+          maxLength: isCompactUnselected ? 16 : 22
+        });
+        const rankPrefixMatch = /^(#\d+)\s+(.*)$/.exec(simpleLabel);
+        const labelTextInnerHtml = rankPrefixMatch
+          ? `<span class="map-land-label-rank">${escapeHtml(
+              rankPrefixMatch[1]
+            )}</span> <span class="map-land-label-name">${escapeHtml(rankPrefixMatch[2])}</span>`
+          : `<span class="map-land-label-name">${escapeHtml(simpleLabel)}</span>`;
+        const statusDotHtml = `<span class="map-land-label-dot" style="background:${escapeHtml(
+          landTheme.outerColor
+        )}" aria-hidden="true"></span>`;
         const isEmptyLand = scCount === 0;
         const stateCls = isSelectedParcel
           ? 'is-selected is-focused'
@@ -665,6 +720,7 @@ export default function MapView({
           : isDormant
           ? 'is-dormant'
           : '';
+        const compactCls = isCompactUnselected ? 'is-compact-name-only' : '';
         const copyIconHtml = buildCopyLinkIconSvgHtml(18);
         const idleCopyHtml = `${copyIconHtml}${isEmptyLand ? ' Copy' : ''}`;
         const canPublicAdd = isLandPubliclyAddable(p) && Boolean(onAdd3DItemForParcelRef.current);
@@ -689,15 +745,15 @@ export default function MapView({
           : `${landTitle} — click to zoom & select, click again for details`;
         const labelIcon = L.divIcon({
           className: 'map-land-simple-label-marker',
-          html: `<span class="map-land-simple-label is-outside-parcel ${stateCls} ${
+          html: `<span class="map-land-simple-label is-outside-parcel ${stateCls} ${compactCls} ${
             isEmptyLand ? 'is-empty-land' : ''
-          }" data-testid="map-land-label" data-label-anchor="north-edge" data-label-placement="north" data-parcel-id="${escapeHtml(
+          }" data-testid="map-land-label" data-label-anchor="north-edge" data-label-placement="north" data-compact-label="${
+            isCompactUnselected ? 'true' : 'false'
+          }" data-parcel-id="${escapeHtml(
             p.parcelId
           )}" data-focused="${isSelectedParcel ? 'true' : 'false'}" data-public-add="${canPublicAdd ? 'true' : 'false'}" title="${escapeHtml(
             landLabelTitle
-          )}"><span class="map-land-simple-label-text">${escapeHtml(
-            simpleLabel
-          )}</span>${searchBtnHtml}${qrBtnHtml}<button type="button" class="map-land-label-copy-btn" data-testid="map-land-copy-btn" data-parcel-id="${escapeHtml(
+          )}"><span class="map-land-simple-label-text">${statusDotHtml}${labelTextInnerHtml}</span>${searchBtnHtml}${qrBtnHtml}<button type="button" class="map-land-label-copy-btn" data-testid="map-land-copy-btn" data-parcel-id="${escapeHtml(
             p.parcelId
           )}" aria-label="Copy share link for ${escapeHtml(
             landTitle
@@ -706,7 +762,7 @@ export default function MapView({
         });
         const labelMarker = L.marker([northLat, pLng], {
           icon: labelIcon,
-          zIndexOffset: isSelectedParcel ? 500 : 200
+          zIndexOffset: isSelectedParcel ? 700 : 450
         });
         labelMarker.on('click', async (ev) => {
           const qrBtn = ev?.originalEvent?.target?.closest?.('.map-land-label-qr-btn');
@@ -750,6 +806,8 @@ export default function MapView({
         });
         labelMarker.addTo(layer);
         labelMarkersRef.current.push({
+          id: p.parcelId,
+          rankIndex: idx,
           marker: labelMarker,
           northLat,
           southLat,
@@ -773,9 +831,72 @@ export default function MapView({
       ? sculptures.filter((sc) => !sc?.parcelId || sc.parcelId === selectedParcelId)
       : sculptures;
 
+    const currentZoom = typeof map.getZoom === 'function' ? map.getZoom() : 15;
+    const seenOverviewParcelDots = new Set();
+
     for (const sc of renderedSculptures) {
       if (!Number.isFinite(Number(sc.lat)) || !Number.isFinite(Number(sc.lng))) continue;
       const isPendingPreview = Boolean(sc.isPendingPreview);
+      const parentParcel = sc.parcelId ? parcelMap.get(sc.parcelId) : null;
+      const isSelectedScParcel =
+        Boolean(effectiveSelectedParcelId) && sc.parcelId === effectiveSelectedParcelId;
+      const useFullPin = shouldShowFullSculpturePin({
+        isFocusedSingleLand,
+        isSelectedParcel: isSelectedScParcel,
+        isPendingPreview,
+        hasParcel: Boolean(parentParcel),
+        totalParcels: orderedParcels.length,
+        zoom: currentZoom
+      });
+
+      const scLandName = resolveLandDisplayName(
+        {
+          customName: parentParcel?.customName || sc.parcelName || '',
+          displayName: parentParcel?.displayName || sc.landDisplayName || '',
+          firstSculptureTitle: sc.title || '',
+          placeName: sc.placeName || ''
+        },
+        { defaultName: 'Land' }
+      );
+
+      if (!useFullPin) {
+        // In crowded multi-land overview, render 1 clean subtle theme dot per parcel instead of
+        // dozens of giant overlapping red pins stabbing through land labels.
+        if (sc.parcelId && seenOverviewParcelDots.has(sc.parcelId)) continue;
+        if (sc.parcelId) seenOverviewParcelDots.add(sc.parcelId);
+        const dotTheme = parentParcel ? resolveLandColorTheme(parentParcel) : null;
+        const dotColor = dotTheme?.outerColor || '#00f5d4';
+        const parcelScCount = parentParcel
+          ? sculptures.filter((s) => s.parcelId === parentParcel.parcelId).length ||
+            parentParcel.sculptureCount ||
+            1
+          : 1;
+        const dotIcon = L.divIcon({
+          className: 'graffiland-map-overview-dot-marker',
+          html: `<span class="graffiland-map-overview-dot" style="--dot-color:${escapeHtml(
+            dotColor
+          )}" data-testid="map2d-overview-dot"></span>`,
+          iconSize: [12, 12],
+          iconAnchor: [6, 6]
+        });
+        const dotMarker = L.marker([Number(sc.lat), Number(sc.lng)], {
+          icon: dotIcon,
+          zIndexOffset: 120
+        });
+        dotMarker.on('click', () => {
+          if (parentParcel && onSelectParcelRef.current) {
+            onSelectParcelRef.current(parentParcel);
+          } else {
+            onSelectSculpture?.(sc);
+          }
+        });
+        dotMarker.bindTooltip(
+          `${scLandName} · ${parcelScCount} artwork${parcelScCount === 1 ? '' : 's'} (tap to focus)`
+        );
+        dotMarker.addTo(layer);
+        continue;
+      }
+
       const chainLinks = isPendingPreview ? null : getSculptureChainLinks(sc, config);
       const txShort = sc.chain?.txHash ? `${sc.chain.txHash.slice(0, 10)}...` : 'n/a';
       const iconForMarker = isPendingPreview
@@ -789,19 +910,9 @@ export default function MapView({
         : customIcon;
       const marker = L.marker([Number(sc.lat), Number(sc.lng)], {
         icon: iconForMarker,
-        zIndexOffset: isPendingPreview ? 650 : 300
+        zIndexOffset: isPendingPreview ? 650 : 240
       });
       marker.on('click', () => onSelectSculpture?.(sc));
-      const parentParcel = sc.parcelId ? parcelMap.get(sc.parcelId) : null;
-      const scLandName = resolveLandDisplayName(
-        {
-          customName: parentParcel?.customName || sc.parcelName || '',
-          displayName: parentParcel?.displayName || sc.landDisplayName || '',
-          firstSculptureTitle: sc.title || '',
-          placeName: sc.placeName || ''
-        },
-        { defaultName: 'Land' }
-      );
       marker.bindTooltip(
         isPendingPreview
           ? `Preview (Needs Approval) · ${sc.title} · ${scLandName}`
@@ -836,6 +947,17 @@ export default function MapView({
       }
     }
     reposition2dLandLabels();
+    let rafId = 0;
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(() => {
+        reposition2dLandLabels();
+      });
+    }
+    return () => {
+      if (rafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
   }, [
     sculptures,
     parcels,
@@ -847,6 +969,7 @@ export default function MapView({
     selectedSculptureId,
     selectedParcelId,
     mapTheme,
+    zoomDetailTier,
     config,
     onSelectSculpture,
     recomputeFocusedNeighborArrows,
@@ -860,11 +983,16 @@ export default function MapView({
       recomputeFocusedNeighborArrows();
       reposition2dLandLabels();
     };
+    const handleZoomEnd = () => {
+      handleMove();
+      const nextTier = typeof map.getZoom === 'function' && map.getZoom() >= 17.5 ? 1 : 0;
+      setZoomDetailTier((prev) => (prev === nextTier ? prev : nextTier));
+    };
     map.on('move', handleMove);
-    map.on('zoomend', handleMove);
+    map.on('zoomend', handleZoomEnd);
     return () => {
       map.off('move', handleMove);
-      map.off('zoomend', handleMove);
+      map.off('zoomend', handleZoomEnd);
     };
   }, [recomputeFocusedNeighborArrows, reposition2dLandLabels]);
 
@@ -937,12 +1065,13 @@ export default function MapView({
         }
         if (allowAutoFit && !isFullExpanded && !userAdjustedViewRef.current && lastAutoBoundsRef.current) {
           map.fitBounds(lastAutoBoundsRef.current, {
-            paddingTopLeft: [14, 42],
-            paddingBottomRight: [14, 28],
+            paddingTopLeft: compactRef.current ? [24, 68] : [18, 52],
+            paddingBottomRight: compactRef.current ? [24, 42] : [18, 34],
             maxZoom: 21,
             animate: false
           });
         }
+        reposition2dLandLabels();
       } catch {
         // ignore during teardown
       }
@@ -1019,15 +1148,16 @@ export default function MapView({
       suppressViewSaveRef.current = true;
       try {
         map.fitBounds(closestFit.boundsLatLng, {
-          paddingTopLeft: [14, 42],
-          paddingBottomRight: [14, 28],
+          paddingTopLeft: compactRef.current ? [24, 68] : [18, 52],
+          paddingBottomRight: compactRef.current ? [24, 42] : [18, 34],
           maxZoom: 21,
           animate: true
         });
       } finally {
         setTimeout(() => {
           suppressViewSaveRef.current = false;
-        }, 120);
+          reposition2dLandLabels();
+        }, 160);
       }
     }
   }
@@ -1136,7 +1266,7 @@ export default function MapView({
                 onClick={fitClosestLands}
                 title="Zoom to fit closest lands perimeter"
               >
-                <XeroIcon emoji="🗺️" size={13} /> Fit Lands
+                <XeroIcon emoji="🗺️" size={13} /> Fit<span className="map-fab-label-extra"> Lands</span>
               </button>
             )}
             {userLocation && (
@@ -1181,6 +1311,20 @@ export default function MapView({
             </span>
           </div>
         )}
+        {!(compact && !isFullExpanded && selectedParcelId) &&
+          labelDensity.hiddenInViewCount > 0 && (
+            <div
+              className="map2d-label-density-pill"
+              data-testid="map2d-label-density-pill"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="map2d-density-dot" aria-hidden="true" />
+              <span>
+                {labelDensity.visibleCount} closest shown · +{labelDensity.hiddenInViewCount} more · Zoom in
+              </span>
+            </div>
+          )}
         {sculptures.length === 0 && parcels.length === 0 && (
           <div
             style={{

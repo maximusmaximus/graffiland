@@ -3317,6 +3317,10 @@ html.publish-modal-open .webgl-overlay {
   pointer-events: auto;
 }
 
+.map-land-simple-label-marker.is-marker-suppressed {
+  pointer-events: none !important;
+}
+
 .map-land-simple-label {
   position: relative;
   display: inline-flex;
@@ -3340,6 +3344,34 @@ html.publish-modal-open .webgl-overlay {
   max-width: min(360px, calc(100vw - 24px));
   overflow: visible;
   cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.map-land-simple-label.is-label-suppressed {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Compact, clean name-only chip for unselected lands in multi-land 2D overview */
+.map-land-simple-label.is-compact-name-only {
+  font-size: 11.5px;
+  font-weight: 700;
+  max-width: min(172px, calc(100vw - 36px));
+  background: rgba(7, 12, 24, 0.92);
+  border-color: rgba(0, 245, 212, 0.62);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.54);
+}
+
+.map-land-simple-label.is-compact-name-only .map-land-label-search-btn,
+.map-land-simple-label.is-compact-name-only .map-land-label-qr-btn,
+.map-land-simple-label.is-compact-name-only .map-land-label-copy-btn {
+  display: none;
+}
+
+.map-land-simple-label.is-compact-name-only .map-land-simple-label-text {
+  padding: 5px 10px 5px 8px;
+  max-width: 168px;
 }
 
 /* Lift 2D land labels cleanly OUTSIDE the parcel polygon (above northern edge, or below southern edge near HUD) */
@@ -3362,6 +3394,10 @@ html.publish-modal-open .webgl-overlay {
   pointer-events: none;
 }
 
+.map-land-simple-label.is-outside-parcel.is-compact-name-only::after {
+  height: 10px;
+}
+
 .map-land-simple-label.is-outside-parcel.is-below-parcel {
   transform: translate(
     calc(-50% + var(--label-nudge-x, 0px)),
@@ -3376,11 +3412,161 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .map-land-simple-label-text {
-  padding: 7px 11px 7px 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 11px 7px 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 156px;
+  max-width: 168px;
+}
+
+.map-land-label-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.map-land-label-rank {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #5eead4;
+  flex-shrink: 0;
+}
+
+.map-land-label-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.map-land-simple-label.is-selected .map-land-label-rank,
+.map-land-simple-label.is-focused .map-land-label-rank {
+  color: #ffd166;
+}
+
+/* Subtle overview sculpture dot marker (replaces giant overlapping red pins when zoomed out) */
+.graffiland-map-overview-dot-marker {
+  background: transparent;
+  border: none;
+}
+
+.graffiland-map-overview-dot {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--dot-color, #00f5d4);
+  border: 2px solid rgba(6, 10, 20, 0.92);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.32), 0 0 8px var(--dot-color, rgba(0, 245, 212, 0.65));
+}
+
+/* Bottom-left density indicator when dense multi-land overview suppresses overlapping labels */
+.map2d-label-density-pill {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 1050;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #e2e8f0;
+  background: rgba(7, 12, 24, 0.88);
+  border: 1px solid rgba(0, 245, 212, 0.36);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  max-width: calc(100% - 148px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map2d-density-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #00f5d4;
+  flex-shrink: 0;
+  box-shadow: 0 0 6px #00f5d4;
+}
+
+/* Keep Leaflet zoom +/- tucked cleanly below top toolbar on compact mobile maps, never colliding with 3D/Fit */
+.map-container.compact .leaflet-top.leaflet-left {
+  top: 52px;
+  left: 6px;
+}
+
+.map-container.compact .leaflet-control-zoom {
+  margin: 0;
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.48);
+}
+
+.map-container.compact .leaflet-control-zoom a {
+  width: 30px;
+  height: 30px;
+  line-height: 28px;
+  font-size: 16px;
+}
+
+.map-container.compact .map-compact-fab-row {
+  left: 8px;
+  right: 8px;
+  max-width: none;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.map-container.compact .leaflet-control-attribution {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-top-left-radius: 6px;
+  background: rgba(6, 10, 20, 0.72);
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.map-container.compact .is-map-light .leaflet-control-attribution {
+  background: rgba(255, 255, 255, 0.82);
+  color: #334155;
+}
+
+@media (max-width: 440px) {
+  .map-container.compact .map-recenter-fab {
+    height: 34px;
+    min-height: 34px;
+    min-width: 34px;
+    padding: 0 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
+
+  .map-container.compact .map-recenter-fab.is-square-icon {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    font-size: 14px;
+  }
+
+  .map-container.compact .map-fab-label-extra {
+    display: none;
+  }
+
+  .map-container.compact .leaflet-top.leaflet-left {
+    top: 48px;
+  }
 }
 
 .map-land-label-copy-btn {
@@ -3432,6 +3618,16 @@ html.publish-modal-open .webgl-overlay {
     min-width: 40px;
     min-height: 38px;
     padding: 7px 11px;
+  }
+
+  .map-land-simple-label.is-compact-name-only {
+    font-size: 11px;
+    max-width: 148px;
+  }
+
+  .map-land-simple-label.is-compact-name-only .map-land-simple-label-text {
+    max-width: 144px;
+    padding: 4px 9px 4px 7px;
   }
 }
 
@@ -10944,11 +11140,17 @@ html.publish-modal-open .webgl-overlay {
 
 .mobile-map-summary {
   display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 2px 6px;
+}
+
+.mobile-map-summary-head {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 2px 4px;
-  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .mobile-map-summary-left {
@@ -10957,6 +11159,22 @@ html.publish-modal-open .webgl-overlay {
   gap: 6px;
   flex-wrap: wrap;
   font-size: 13px;
+  min-width: 0;
+}
+
+.mobile-map-summary-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+.mobile-map-summary-badges .badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 2px 7px;
 }
 
 .mobile-map-fallback-note {
@@ -10967,7 +11185,14 @@ html.publish-modal-open .webgl-overlay {
 .mobile-map-summary-stats {
   display: flex;
   align-items: center;
+  width: 100%;
   gap: 5px;
+}
+
+.mobile-land-meta-sep {
+  color: rgba(148, 163, 184, 0.45);
+  font-weight: 700;
+  user-select: none;
 }
 
 .mobile-land-empty-state {
@@ -22210,10 +22435,21 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 }
 
 .mobile-map-view-tabs {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  width: 100%;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.mobile-map-view-tabs .btn {
+  width: 100%;
+  justify-content: center;
+  white-space: nowrap;
 }
 
 .mobile-nearby-object-card {
