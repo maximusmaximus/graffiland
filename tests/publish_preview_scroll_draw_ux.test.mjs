@@ -509,13 +509,13 @@ describe('Publish Thumb-Through Preview, :tm: + OBEY Emojis, Save Camera Fix, Mo
       const stageShell = modal.querySelector('.preview-stage-shell');
       assert.equal(stageShell?.getAttribute('data-large-art-3d-map'), 'on');
 
-      // Quick-jump section bar gives 1-tap navigation to every section
+      // Quick-jump section bar gives 1-tap navigation to object sections (no Chat on objects — Land-only!)
       const nav = view.getByTestId('sculpture-section-nav');
       assert.ok(topbar.contains(nav));
       assert.ok(view.getByTestId('sculpture-nav-3d-btn'));
       assert.ok(view.getByTestId('sculpture-nav-overview-btn'));
       const modifyNavBtn = view.getByTestId('sculpture-nav-modify-btn');
-      assert.ok(view.getByTestId('sculpture-nav-chat-btn'));
+      assert.equal(view.queryByTestId('sculpture-nav-chat-btn'), null);
       assert.ok(view.getByTestId('sculpture-nav-metadata-btn'));
       assert.ok(view.getByTestId('sculpture-nav-transfer-btn'));
 

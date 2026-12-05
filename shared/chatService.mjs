@@ -221,29 +221,31 @@ async function resolveLandChatContext(db, requestedId) {
   }
 
   const parcelId = String(target.parcel_id || '').trim();
-  const board = parcelId
-    ? await db
-        .get(
-          `SELECT b.*
-           FROM sculpture_chat_boards b
-           LEFT JOIN sculptures s ON s.id = b.sculpture_id
-           WHERE b.sculpture_id = ?
-              OR b.sculpture_id = ?
-              OR (s.parcel_id = ? AND s.hidden = 0)
-           ORDER BY
-             CASE
-               WHEN b.sculpture_id = ? THEN 0
-               WHEN b.sculpture_id = ? THEN 1
-               ELSE 2
-             END,
-             b.created_at ASC
-           LIMIT 1`,
-          [target.id, parcelId, parcelId, target.id, parcelId]
-        )
-        .catch(() => null)
-    : await db
-        .get('SELECT * FROM sculpture_chat_boards WHERE sculpture_id = ?', [target.id])
-        .catch(() => null);
+  if (!parcelId) {
+    throw new ChatHttpError(
+      400,
+      'Chat is only available on Virtual Lands, not on individual objects.'
+    );
+  }
+  const board = await db
+    .get(
+      `SELECT b.*
+       FROM sculpture_chat_boards b
+       LEFT JOIN sculptures s ON s.id = b.sculpture_id
+       WHERE b.sculpture_id = ?
+          OR b.sculpture_id = ?
+          OR (s.parcel_id = ? AND s.hidden = 0)
+       ORDER BY
+         CASE
+           WHEN b.sculpture_id = ? THEN 0
+           WHEN b.sculpture_id = ? THEN 1
+           ELSE 2
+         END,
+         b.created_at ASC
+       LIMIT 1`,
+      [target.id, parcelId, parcelId, target.id, parcelId]
+    )
+    .catch(() => null);
 
   return {
     target,

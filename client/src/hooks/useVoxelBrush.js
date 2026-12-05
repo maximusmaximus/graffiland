@@ -154,8 +154,7 @@ export function useVoxelBrush({
   nearbyGroupRef,
   arTargetedIdRef,
   setArTargetedSculpture,
-  arPinPreview,
-  openCameraSelectedChat,
+  onInspectSculpture = null,
   onTapArLand = null,
   isInteractingWithLandRef = null,
   recenterAimRef = null,
@@ -3206,7 +3205,12 @@ export function useVoxelBrush({
         const loc = locationRef.current;
         const d = loc ? haversineMeters(loc.lat, loc.lng, hitSc.lat, hitSc.lng) : hitWithSculpture.distance;
         setArTargetedSculpture({ sculpture: hitSc, distanceM: d });
-        openCameraSelectedChat(hitSc, hitWithSculpture.distance, arPinPreview);
+        // Chat is strictly Land-only — tapping a 3D object inspects the object (or its Land), never opens chat.
+        if (typeof onInspectSculpture === 'function') {
+          onInspectSculpture(hitSc);
+        } else if (hitWithSculpture.object?.userData?.parcel && onTapArLand) {
+          onTapArLand(hitWithSculpture.object.userData.parcel, hitSc);
+        }
         return;
       }
       const hitLandOnly = hits.find(
@@ -3220,7 +3224,6 @@ export function useVoxelBrush({
     },
     [
       applyVoxelBatch,
-      arPinPreview,
       arTargetedIdRef,
       assertOriginUnblockedForPaint,
       cameraRef,
@@ -3232,8 +3235,8 @@ export function useVoxelBrush({
       locationRef,
       nearbyGroupRef,
       notifyBlockedByPlacedItem,
+      onInspectSculpture,
       onTapArLand,
-      openCameraSelectedChat,
       selectSurfaceAtScreenPoint,
       setArTargetedSculpture,
       showTemporaryHint,

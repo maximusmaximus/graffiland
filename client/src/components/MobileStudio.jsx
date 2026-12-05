@@ -454,8 +454,6 @@ export default function MobileStudio({
   const openPairModalRef = useRef(null);
   const openAgentHandoffRef = useRef(null);
   const openPublishSheetRef = useRef(null);
-  const openCameraSelectedChatRef = useRef(null);
-  const arPinPreviewRef = useRef(null);
 
   // Brush & Canvas hook (receives AR + Chat bridges via refs initialized right below)
   const recenterAimCaller = useRef((...a) => recenterAimRef.current?.(...a));
@@ -477,6 +475,7 @@ export default function MobileStudio({
   }, []);
   const arTargetedIdRef = useRef('');
   const setArTargetedSculptureBridgeRef = useRef(null);
+  const onInspectSculptureBridgeRef = useRef(null);
   const onTapArLandBridgeRef = useRef(null);
   const onAutoEraseStaleDrawingBridgeRef = useRef(null);
   const isInteractingWithLandRef = useRef(false);
@@ -596,8 +595,7 @@ export default function MobileStudio({
     nearbyGroupRef,
     arTargetedIdRef,
     setArTargetedSculpture: (v) => setArTargetedSculptureBridgeRef.current?.(v),
-    arPinPreview: arPinPreviewRef.current,
-    openCameraSelectedChat: (...args) => openCameraSelectedChatRef.current?.(...args),
+    onInspectSculpture: (sc) => onInspectSculptureBridgeRef.current?.(sc),
     onTapArLand: (...args) => onTapArLandBridgeRef.current?.(...args),
     isInteractingWithLandRef,
     recenterAimRef: recenterAimCaller,
@@ -1134,6 +1132,7 @@ export default function MobileStudio({
       : 'Back to Draw';
 
   setArTargetedSculptureBridgeRef.current = ar.setArTargetedSculpture;
+  onInspectSculptureBridgeRef.current = ar.setMapSelectedSculpture;
   arTargetedIdRef.current = ar.arTargetedIdRef.current;
 
   const markSeenLand = useCallback(
@@ -1524,8 +1523,6 @@ export default function MobileStudio({
     setArSelectHint,
     showTemporaryHint
   });
-  arPinPreviewRef.current = chat.arPinPreview;
-  openCameraSelectedChatRef.current = chat.openCameraSelectedChat;
 
   const captureSculptureSnapshot = useCallback(({ autoFrame = true } = {}) => {
     return captureIsolatedDraftSnapshot({
@@ -3583,8 +3580,15 @@ export default function MobileStudio({
   const openLandChatSafely = useCallback(
     (targetLand, canonicalTargetOverride = null) => {
       if (!targetLand) return false;
-      const canonicalTarget =
+      const baseTarget =
         canonicalTargetOverride || resolveLandChatTarget(targetLand, targetLand.displayName || '');
+      const canonicalTarget = baseTarget
+        ? {
+            ...baseTarget,
+            parcelId: baseTarget.parcelId || targetLand.parcelId || '',
+            isLandChatTarget: true
+          }
+        : null;
       const avail = evaluateLandChatAvailability({
         land: targetLand,
         displayName: targetLand.displayName || '',
@@ -3821,9 +3825,14 @@ export default function MobileStudio({
       return;
     }
     if (resolved.chatTarget) {
+      const landScopedTarget = {
+        ...resolved.chatTarget,
+        parcelId: resolved.chatTarget.parcelId || resolved.parcelId || '',
+        isLandChatTarget: true
+      };
       const opened = Boolean(
         chat.openCameraSelectedChat(
-          resolved.chatTarget,
+          landScopedTarget,
           resolved.rayHitDistanceM,
           resolved.pinPreviewData
         )
@@ -4504,7 +4513,7 @@ export default function MobileStudio({
           arPinPreview={chat.arPinPreview}
           passkeyBusy={pol.passkeyBusy}
           onEnrollPasskeyAndRetryPin={chat.enrollPasskeyAndRetryPinUnlock}
-          onOpenCameraSelectedChat={chat.openCameraSelectedChat}
+          onInspectSculpture={(sc) => ar.setMapSelectedSculpture(sc)}
           arSelectHint={arSelectHint}
           onDismissHint={() => setArSelectHint('')}
           originStatus={brush.originStatus}

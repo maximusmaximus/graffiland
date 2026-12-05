@@ -104,7 +104,12 @@ export function resolveLandChatTarget(land, displayName = '') {
       customName: chosen.customName || land.customName || '',
       landDisplayName: label,
       lat: Number.isFinite(Number(resolvedLat)) ? Number(resolvedLat) : chosen.lat,
-      lng: Number.isFinite(Number(resolvedLng)) ? Number(resolvedLng) : chosen.lng
+      lng: Number.isFinite(Number(resolvedLng)) ? Number(resolvedLng) : chosen.lng,
+      landOwnerSub: land.ownerSub || land.stewardSub || chosen.creatorSub || '',
+      landStewardUsername: land.stewardUsername || chosen.creatorUsername || '',
+      landStewardName: land.stewardName || chosen.creatorName || '',
+      landStewardAvatar: land.stewardAvatar || chosen.creatorAvatar || '',
+      isLandChatTarget: true
     };
   }
 
@@ -123,7 +128,12 @@ export function resolveLandChatTarget(land, displayName = '') {
     creatorUsername: land.stewardUsername || '',
     creatorName: land.stewardName || '',
     creatorAvatar: land.stewardAvatar || '',
-    isParcelChat: true
+    landOwnerSub: land.ownerSub || land.stewardSub || '',
+    landStewardUsername: land.stewardUsername || '',
+    landStewardName: land.stewardName || '',
+    landStewardAvatar: land.stewardAvatar || '',
+    isParcelChat: true,
+    isLandChatTarget: true
   };
 }
 
