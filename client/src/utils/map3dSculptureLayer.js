@@ -1397,6 +1397,10 @@ export function createSculptureThreeLayer({
       return activeOrderedParcelIds.slice();
     },
 
+    getClosestSculptureIds() {
+      return Array.from(closestRenderedSculptureIds);
+    },
+
     setPaused(nextPaused) {
       const flag = Boolean(nextPaused);
       if (paused === flag) return;
