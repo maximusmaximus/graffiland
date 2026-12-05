@@ -41,7 +41,7 @@ export const ABUSE_BUDGETS = Object.freeze({
     dualKeyIp: true,
     requirePowAtLevel2: true,
     level3MinSpacingSec: 180,
-    duplicateWindowSec: 30
+    duplicateWindowSec: 15
   },
   land_create: {
     label: 'new Land creation',
@@ -972,8 +972,50 @@ async function incrementBucket(db, { bucketKey, windowSec, nowMs }) {
 }
 
 /**
+ * Lightweight deterministic fingerprint of a 3D artwork's geometry or catalog model
+ * so two distinct artworks on the same Land with similar titles/descriptions are
+ * never falsely flagged as duplicate publishes.
+ * @param {{ voxels?: any[], customModel?: any, catalogItemId?: string, modelUrl?: string }} [art]
+ */
+export function buildPublishArtFingerprint({
+  voxels = [],
+  customModel = null,
+  catalogItemId = '',
+  modelUrl = ''
+} = {}) {
+  const modelKey = String(
+    catalogItemId ||
+      customModel?.catalogItemId ||
+      customModel?.modelUrl ||
+      modelUrl ||
+      ''
+  ).trim();
+  if (modelKey) {
+    const scaleNum = Number(customModel?.scale ?? 1);
+    const scaleTag = Number.isFinite(scaleNum) ? scaleNum.toFixed(2) : '1.00';
+    return `model:${modelKey.slice(0, 120)}:${scaleTag}`;
+  }
+  if (Array.isArray(voxels) && voxels.length > 0) {
+    const n = voxels.length;
+    const fmt = (v) => {
+      if (!v || typeof v !== 'object') return '';
+      const x = Math.round((Number(v.x) || 0) * 20);
+      const y = Math.round((Number(v.y) || 0) * 20);
+      const z = Math.round((Number(v.z) || 0) * 20);
+      const c = String(v.color || v.c || '').trim().toLowerCase();
+      return `${x},${y},${z},${c}`;
+    };
+    const first = fmt(voxels[0]);
+    const mid = fmt(voxels[Math.floor(n / 2)]);
+    const last = fmt(voxels[n - 1]);
+    return `vox:${n}:${first}|${mid}|${last}`;
+  }
+  return '';
+}
+
+/**
  * Checks & records a short-window duplicate-content hash for `(actorKey, scope, normalizedPayload)`.
- * Rejects repeated identical submissions within `windowSec` (default 10m).
+ * Rejects repeated identical submissions within `windowSec` and reports exact remaining seconds.
  * @param {DbAdapter} db
  * @param {{ actorKey: string, scope: string, payloadParts: string[], windowSec?: number, nowMs?: number }} opts
  */
@@ -981,9 +1023,9 @@ export async function checkDuplicateContent(
   db,
   { actorKey, scope, payloadParts = [], windowSec = DEFAULT_DUPLICATE_WINDOW_SEC, nowMs = Date.now() }
 ) {
-  if (!db || !actorKey || windowSec <= 0) return { duplicate: false, digestKey: '' };
+  if (!db || !actorKey || windowSec <= 0) return { duplicate: false, digestKey: '', remainingSec: 0 };
   const normalized = buildNormalizedDuplicateText(payloadParts);
-  if (!normalized || normalized.length < 3) return { duplicate: false, digestKey: '' };
+  if (!normalized || normalized.length < 3) return { duplicate: false, digestKey: '', remainingSec: 0 };
 
   const digestKey = await sha256Hex(`${actorKey}|${scope}|${normalized}`);
   const nowIso = new Date(nowMs).toISOString();
@@ -991,8 +1033,12 @@ export async function checkDuplicateContent(
     .get('SELECT digest_key, expires_at FROM abuse_content_hashes WHERE digest_key = ?', [digestKey])
     .catch(() => null);
 
-  if (existing && existing.expires_at && Date.parse(existing.expires_at) > nowMs) {
-    return { duplicate: true, digestKey };
+  if (existing && existing.expires_at) {
+    const expiresMs = Date.parse(existing.expires_at);
+    if (Number.isFinite(expiresMs) && expiresMs > nowMs) {
+      const remainingSec = Math.max(1, Math.ceil((expiresMs - nowMs) / 1000));
+      return { duplicate: true, digestKey, remainingSec };
+    }
   }
 
   const expiresIso = new Date(nowMs + windowSec * 1000).toISOString();
@@ -1007,7 +1053,50 @@ export async function checkDuplicateContent(
     )
     .catch(() => {});
 
-  return { duplicate: false, digestKey };
+  return { duplicate: false, digestKey, remainingSec: 0 };
+}
+
+/**
+ * Releases a guard's recorded duplicate-content hash and restores its prior spacing timestamp
+ * whenever a guarded write (such as art publishing) fails validation, hits a 409 Auto-Fit
+ * collision, or fails upstream (IPFS/RPC) before actually persisting.
+ * Prevents failed attempts from poisoning immediate retries or Auto-Fit submissions.
+ * @param {DbAdapter} db
+ * @param {any} guardResult
+ */
+export async function releaseAbuseGuardOnFailure(db, guardResult) {
+  if (!db || !guardResult?.rollbackContext) return;
+  const { duplicateDigestKey = '', actionScopeKey = '', previousActionRow = null } =
+    guardResult.rollbackContext;
+  if (duplicateDigestKey) {
+    await db
+      .run('DELETE FROM abuse_content_hashes WHERE digest_key = ?', [duplicateDigestKey])
+      .catch(() => {});
+  }
+  if (actionScopeKey) {
+    if (previousActionRow?.last_action_at) {
+      await db
+        .run(
+          `UPDATE abuse_action_timestamps
+           SET last_action_at = ?, burst_count = ?, burst_window_start = ?, updated_at = ?
+           WHERE actor_scope_key = ?`,
+          [
+            previousActionRow.last_action_at,
+            Number(previousActionRow.burst_count || 1),
+            Number(previousActionRow.burst_window_start || 0),
+            previousActionRow.updated_at || previousActionRow.last_action_at,
+            actionScopeKey.slice(0, 140)
+          ]
+        )
+        .catch(() => {});
+    } else {
+      await db
+        .run('DELETE FROM abuse_action_timestamps WHERE actor_scope_key = ?', [
+          actionScopeKey.slice(0, 140)
+        ])
+        .catch(() => {});
+    }
+  }
 }
 
 /**
@@ -1354,6 +1443,7 @@ async function evaluateSingleActorGuard(
 
   // 6. Short-window duplicate-content guard (15–30s, gentle 429 without adding abuse strikes)
   const dupWindow = strictMode ? Number(budget.duplicateWindowSec || 0) : 0;
+  let recordedDuplicateDigestKey = '';
   if (dupWindow > 0 && duplicatePayload && duplicatePayload.length > 0) {
     const dupCheck = await checkDuplicateContent(db, {
       actorKey,
@@ -1363,7 +1453,7 @@ async function evaluateSingleActorGuard(
       nowMs
     });
     if (dupCheck.duplicate) {
-      const waitSec = Math.max(5, Math.min(15, dupWindow));
+      const waitSec = Math.max(1, Math.min(15, Number(dupCheck.remainingSec || dupWindow)));
       throw new AbuseGuardError(
         `Duplicate ${budget.label} detected. Please wait ${formatCooldownDuration(waitSec)} or change your content.`,
         {
@@ -1377,6 +1467,7 @@ async function evaluateSingleActorGuard(
         }
       );
     }
+    recordedDuplicateDigestKey = dupCheck.digestKey || '';
   }
 
   // 7. Record successful action timestamp & micro-burst window
@@ -1400,7 +1491,19 @@ async function evaluateSingleActorGuard(
     strikes: effectiveStrikes,
     trust,
     remainingBurst: Math.max(0, burstLimit - burstRes.count),
-    remainingSustained: Math.max(0, sustainedLimit - sustainedRes.count)
+    remainingSustained: Math.max(0, sustainedLimit - sustainedRes.count),
+    rollbackContext: {
+      duplicateDigestKey: recordedDuplicateDigestKey,
+      actionScopeKey: actionScopeKey.slice(0, 140),
+      previousActionRow: actionRow
+        ? {
+            last_action_at: actionRow.last_action_at || '',
+            burst_count: Number(actionRow.burst_count || 1),
+            burst_window_start: Number(actionRow.burst_window_start || 0),
+            updated_at: actionRow.updated_at || ''
+          }
+        : null
+    }
   };
 }
 

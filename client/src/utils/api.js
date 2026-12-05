@@ -159,7 +159,10 @@ async function request(url, options = {}, _powAttempted = false) {
       res.status === 503 ||
       res.status === 502 ||
       res.status === 504;
-    if (res.status === 429 && retryAfterSec > 0) {
+    // DUPLICATE_CONTENT is strictly per-payload (editing title/description/content works immediately),
+    // so never lock the entire action scope button with a global/scope cooldown timer.
+    const isPerPayloadDuplicate = String(data?.code || '').trim().toUpperCase() === 'DUPLICATE_CONTENT';
+    if (res.status === 429 && retryAfterSec > 0 && !isPerPayloadDuplicate) {
       recordActionCooldown({
         scope: data?.scope || 'global',
         retryAfterSec,

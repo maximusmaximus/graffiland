@@ -365,8 +365,9 @@ export default function MobileStudio({
   const [clueAnswer, setClueAnswer] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const publishInFlightRef = useRef(false);
   const isPublishingRef = useRef(false);
-  isPublishingRef.current = publishing;
+  isPublishingRef.current = publishing || publishInFlightRef.current;
   const [publishError, setPublishError] = useState('');
   const [publishFitIssue, setPublishFitIssue] = useState(null);
   const [publishPreviewUrl, setPublishPreviewUrl] = useState('');
@@ -3074,6 +3075,11 @@ export default function MobileStudio({
       setLoginOpen(true);
       return;
     }
+    // Synchronous re-entry lock prevents rapid mobile double-taps from firing
+    // two concurrent publish requests before React renders `publishing === true`.
+    if (publishInFlightRef.current) return;
+    publishInFlightRef.current = true;
+    isPublishingRef.current = true;
     setPublishing(true);
     setPublishError('');
     setPublishFitIssue(null);
@@ -3313,6 +3319,8 @@ export default function MobileStudio({
         setPublishFitIssue(null);
       }
     } finally {
+      publishInFlightRef.current = false;
+      isPublishingRef.current = false;
       setPublishing(false);
     }
   };
@@ -3323,6 +3331,7 @@ export default function MobileStudio({
   };
 
   const handleAutoFitAndMoveForPublish = async ({ submitAfter = true } = {}) => {
+    if (publishInFlightRef.current) return;
     const placedCat = placedCatalogItemRef.current;
     const plan = publishFitIssue?.autoFitPlacement || null;
     const colliders = collectPlacedItemColliders(nearbyGroupRef.current, {
