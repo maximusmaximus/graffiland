@@ -89,6 +89,7 @@ export default function PublishSculptureModal({
     () => (description.trim() ? description.trim().split(/\s+/).filter(Boolean).length : 0),
     [description]
   );
+  const isAddingToExistingLand = Boolean(activeTargetLand);
   const targetLandName = activeTargetLand
     ? resolveLandDisplayName(activeTargetLand, { fallback: 'Land' })
     : '';
@@ -108,8 +109,13 @@ export default function PublishSculptureModal({
   const [thumbInteracted, setThumbInteracted] = useState(false);
   const [autoSpinPaused, setAutoSpinPaused] = useState(false);
   const [secretQuestionEnabled, setSecretQuestionEnabled] = useState(() =>
+    !activeTargetLand &&
     Boolean(String(cluePrompt || '').trim() || String(clueAnswer || '').trim())
   );
+  useEffect(() => {
+    if (!isAddingToExistingLand) return;
+    setSecretQuestionEnabled(false);
+  }, [isAddingToExistingLand]);
   const thumbDragRef = useRef(null);
   const spinResumeTimerRef = useRef(null);
   const focusScrollTimersRef = useRef(new Set());
@@ -1143,85 +1149,87 @@ export default function PublishSculptureModal({
               />
             </div>
 
-            <div className="publish-secret-question-section" data-testid="publish-secret-question-section">
-              <div className="publish-secret-question-row">
-                <span className="publish-field-label-group">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={secretQuestionEnabled}
-                    className={`publish-toggle-switch ${secretQuestionEnabled ? 'is-on' : ''}`}
-                    data-testid="publish-secret-question-toggle"
-                    onClick={() => {
-                      setSecretQuestionEnabled((prev) => {
-                        const next = !prev;
-                        if (!next) {
-                          setCluePrompt('');
-                          setClueAnswer('');
-                        }
-                        return next;
-                      });
-                    }}
-                  >
-                    <span className="publish-toggle-thumb" aria-hidden="true" />
-                  </button>
-                  <span
-                    className="publish-secret-question-label"
-                    onClick={() => {
-                      setSecretQuestionEnabled((prev) => {
-                        const next = !prev;
-                        if (!next) {
-                          setCluePrompt('');
-                          setClueAnswer('');
-                        }
-                        return next;
-                      });
-                    }}
-                  >
-                    <XeroIcon emoji="🗝️" size={14} /> Secret Spot Question
+            {!isAddingToExistingLand && (
+              <div className="publish-secret-question-section" data-testid="publish-secret-question-section">
+                <div className="publish-secret-question-row">
+                  <span className="publish-field-label-group">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={secretQuestionEnabled}
+                      className={`publish-toggle-switch ${secretQuestionEnabled ? 'is-on' : ''}`}
+                      data-testid="publish-secret-question-toggle"
+                      onClick={() => {
+                        setSecretQuestionEnabled((prev) => {
+                          const next = !prev;
+                          if (!next) {
+                            setCluePrompt('');
+                            setClueAnswer('');
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      <span className="publish-toggle-thumb" aria-hidden="true" />
+                    </button>
+                    <span
+                      className="publish-secret-question-label"
+                      onClick={() => {
+                        setSecretQuestionEnabled((prev) => {
+                          const next = !prev;
+                          if (!next) {
+                            setCluePrompt('');
+                            setClueAnswer('');
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      <XeroIcon emoji="🗝️" size={14} /> Secret Spot Question
+                    </span>
+                    <InfoTip title="Secret Spot Question (Solo IRL Chat Unlock)" mode="popover">
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div>
+                          Let people visiting this new Land in real life unlock its private{' '}
+                          <strong>IRL Chat</strong> on their own, 24/7 — just by answering a fun
+                          question about something only someone standing right here can see (like a
+                          nearby sign, mural, or street number).
+                        </div>
+                        <div>
+                          Leave this <strong>OFF</strong> if you&apos;d rather approve visitors in
+                          person. Your answer is scrambled locally on your phone (E2EE · PBKDF2) and
+                          is never sent to our servers.
+                        </div>
+                      </div>
+                    </InfoTip>
                   </span>
-                  <InfoTip title="Secret Spot Question (Solo IRL Chat Unlock)" mode="popover">
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      <div>
-                        Let people visiting this spot in real life unlock the private{' '}
-                        <strong>IRL Chat</strong> on their own, 24/7 — just by answering a fun
-                        question about something only someone standing right here can see (like a
-                        nearby sign, mural, or street number).
-                      </div>
-                      <div>
-                        Leave this <strong>OFF</strong> if you&apos;d rather approve visitors in
-                        person. Your answer is scrambled locally on your phone (E2EE · PBKDF2) and
-                        is never sent to our servers.
-                      </div>
-                    </div>
-                  </InfoTip>
-                </span>
-                <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-                  {secretQuestionEnabled ? 'On' : 'Off'}
-                </span>
-              </div>
-              {secretQuestionEnabled && (
-                <div className="publish-secret-question-fields" data-testid="publish-secret-question-fields">
-                  <EmojiInput
-                    className="input"
-                    data-testid="publish-clue-prompt-input"
-                    maxLength={140}
-                    value={cluePrompt}
-                    onChange={(e) => setCluePrompt(e.target.value)}
-                    placeholder="Ask something only someone here can see…"
-                    required
-                  />
-                  <input
-                    className="input"
-                    data-testid="publish-clue-answer-input"
-                    value={clueAnswer}
-                    onChange={(e) => setClueAnswer(e.target.value)}
-                    placeholder="Secret answer (locked on your phone)"
-                    required
-                  />
+                  <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    {secretQuestionEnabled ? 'On' : 'Off'}
+                  </span>
                 </div>
-              )}
-            </div>
+                {secretQuestionEnabled && (
+                  <div className="publish-secret-question-fields" data-testid="publish-secret-question-fields">
+                    <EmojiInput
+                      className="input"
+                      data-testid="publish-clue-prompt-input"
+                      maxLength={140}
+                      value={cluePrompt}
+                      onChange={(e) => setCluePrompt(e.target.value)}
+                      placeholder="Ask something only someone here can see…"
+                      required
+                    />
+                    <input
+                      className="input"
+                      data-testid="publish-clue-answer-input"
+                      value={clueAnswer}
+                      onChange={(e) => setClueAnswer(e.target.value)}
+                      placeholder="Secret answer (locked on your phone)"
+                      required
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             {user && recipientWallet && (
               <div className="publish-wallet-row">
