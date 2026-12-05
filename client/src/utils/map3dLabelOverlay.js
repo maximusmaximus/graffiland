@@ -187,11 +187,20 @@ export function drawFloatingLandLabel(
   }
 
   const pillCenterX = bx + boxW / 2;
+  const pillCenterY = by + boxH / 2;
+  const edgeExit = computeRectEdgeExitPoint(
+    pillCenterX,
+    pillCenterY,
+    boxW / 2,
+    boxH / 2,
+    anchor.roofCenter.x,
+    anchor.roofCenter.y
+  );
 
-  // Leader arrow from bottom of floating pill strictly to the top center of the land boundary
+  // Leader arrow from nearest pill border cleanly to the top center of the land boundary
   drawFloatingCenterArrow(ctx, {
-    fromX: pillCenterX,
-    fromY: by + boxH,
+    fromX: edgeExit.fromX,
+    fromY: edgeExit.fromY,
     toX: anchor.roofCenter.x,
     toY: anchor.roofCenter.y,
     color: outerColor,

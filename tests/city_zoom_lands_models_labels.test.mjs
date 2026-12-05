@@ -17,6 +17,11 @@ import {
   DESKTOP_MAP_MAX_IN_VIEW_ACTIVE_LANDS,
   selectDesktopActive3DLands
 } from '../client/src/utils/map3dSculptureLayer.js';
+import {
+  MOBILE_3D_MAP_MAX_MODELS_OVERVIEW,
+  selectPrioritizedThreeLayerSculptures
+} from '../client/src/utils/mobileMapPerformance.js';
+import { placeFloatingLabelRect, rectsOverlap } from '../client/src/utils/canvasLabelLayout.js';
 import { computeNeighborEdgeArrows } from '../client/src/utils/neighborEdgeArrows.js';
 
 describe('City & District Zoom: In-View Lands, 3D Models, Labels & Deduped Edge Arrows', () => {
@@ -219,5 +224,96 @@ describe('City & District Zoom: In-View Lands, 3D Models, Labels & Deduped Edge 
     assert.match(map3dSrc, /overviewVisualBoost:\s*true/);
     assert.match(map3dSrc, /visibleParcelIds/);
     assert.match(hubSrc, /for\s*\(\s*const\s+activeId\s+of\s+active3dLandIds/);
+  });
+
+  test('Mobile 3D map round-robin prioritizes visible city-zoom lands, fans dense mobile labels without overlap, and wires MobileIsometricMap', () => {
+    // 1) Round-robin mobile overview model selection guarantees EVERY visible Strip land gets models
+    //    even if an off-screen focused land has many models
+    const offscreenFocusedModels = Array.from({ length: 8 }, (_, idx) => ({
+      id: `sf-${idx}`,
+      parcelId: 'GLAND-SF-OFFSCREEN',
+      lat: 37.7955,
+      lng: -122.3937
+    }));
+    const vegasIds = [
+      'GLAND-9QQJ75VZ',
+      'GLAND-9QQJ7JMS',
+      'GLAND-9QQJ7NMX',
+      'GLAND-9QQJE0QR',
+      'GLAND-9QQJEEBB'
+    ];
+    const vegasModels = vegasIds.flatMap((pid, pIdx) =>
+      Array.from({ length: 3 }, (_, mIdx) => ({
+        id: `lv-${pIdx}-${mIdx}`,
+        parcelId: pid,
+        lat: 36.101 + pIdx * 0.01,
+        lng: -115.172
+      }))
+    );
+
+    const mobileOverview = selectPrioritizedThreeLayerSculptures(
+      [...offscreenFocusedModels, ...vegasModels],
+      {
+        isDesktop: false,
+        isFullExpanded: true,
+        showcaseMode: false,
+        overviewZoom: true,
+        visibleParcelIds: vegasIds,
+        focusedParcelId: 'GLAND-SF-OFFSCREEN',
+        focusCoords: { lat: 36.118, lng: -115.168 }
+      }
+    );
+    assert.equal(mobileOverview.length, MOBILE_3D_MAP_MAX_MODELS_OVERVIEW);
+    assert.equal(
+      mobileOverview.some((s) => s.parcelId === 'GLAND-SF-OFFSCREEN'),
+      false,
+      'off-screen SF models must not starve visible Las Vegas city-zoom lands on mobile'
+    );
+    const coveredVegasLands = new Set(mobileOverview.map((s) => s.parcelId));
+    assert.equal(
+      coveredVegasLands.size,
+      5,
+      `expected round-robin to cover all 5 visible Las Vegas lands, got ${coveredVegasLands.size}`
+    );
+
+    // 2) Dense diagonal mobile land labels on a 390x560 stage fan out cleanly with zero overlap
+    const placed = [];
+    const diagonalAnchors = [
+      { x: 95, y: 340 },
+      { x: 130, y: 312 },
+      { x: 165, y: 282 },
+      { x: 215, y: 242 },
+      { x: 270, y: 196 }
+    ];
+    for (const pt of diagonalAnchors) {
+      const rect = placeFloatingLabelRect({
+        desiredX: pt.x - 58,
+        desiredY: pt.y - 36,
+        width: 116,
+        height: 20,
+        stageWidth: 390,
+        stageHeight: 560,
+        placedRects: placed,
+        topMinY: 52,
+        bottomMargin: 44
+      });
+      assert.ok(rect, `expected diagonal mobile label at (${pt.x}, ${pt.y}) to find a non-overlapping spot`);
+      for (const prev of placed) {
+        assert.equal(rectsOverlap(rect, prev, 4), false, 'mobile labels must never overlap each other');
+      }
+      placed.push(rect);
+    }
+
+    // 3) MobileIsometricMap wires zoom-aware fade, overview scaling, visible parcel sync, and showcase guard
+    const mobileIsoSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'client/src/components/studio/MobileIsometricMap.jsx'),
+      'utf8'
+    );
+    assert.match(mobileIsoSrc, /resolveZoomAware3DFadeBounds/);
+    assert.match(mobileIsoSrc, /computeOverviewVisualScale/);
+    assert.match(mobileIsoSrc, /scaleVolumeForOverview/);
+    assert.match(mobileIsoSrc, /overviewVisualBoost:\s*!showcaseModeRef\.current/);
+    assert.match(mobileIsoSrc, /visibleParcelIds:\s*visibleParcelIdsRef\.current/);
+    assert.match(mobileIsoSrc, /overviewZoom:\s*isOverviewNow/);
   });
 });

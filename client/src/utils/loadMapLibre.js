@@ -52,7 +52,7 @@ export async function loadMapLibre() {
       import('maplibre-gl/dist/maplibre-gl-worker.mjs?url')
     ]).then(([mlMod, , workerMod]) => {
       const maplibregl = mlMod?.default && typeof mlMod.default.Map === 'function' ? mlMod.default : mlMod;
-      const workerUrl = workerMod?.default || '';
+      const workerUrl = typeof workerMod?.default === 'string' ? workerMod.default : '';
       if (typeof maplibregl?.setWorkerUrl === 'function' && workerUrl) {
         maplibregl.setWorkerUrl(workerUrl);
       }

@@ -3,6 +3,7 @@ export const DESKTOP_3D_MAP_MAX_PIXEL_RATIO = 2;
 export const SHOWCASE_3D_MAP_MAX_PIXEL_RATIO = 4;
 export const MOBILE_3D_MAP_MAX_MODELS_COMPACT = 4;
 export const MOBILE_3D_MAP_MAX_MODELS_FULLSCREEN = 6;
+export const MOBILE_3D_MAP_MAX_MODELS_OVERVIEW = 10;
 export const MOBILE_3D_MAP_MAX_CONCURRENT_LOADS = 2;
 export const DESKTOP_3D_MAP_MAX_CONCURRENT_LOADS = 6;
 export const MOBILE_3D_MAP_MAX_ANISOTROPY = 4;
@@ -63,6 +64,8 @@ export function selectPrioritizedThreeLayerSculptures(
     isDesktop = false,
     isFullExpanded = false,
     showcaseMode = false,
+    overviewZoom = false,
+    visibleParcelIds = null,
     focusedParcelId = '',
     selectedSculptureId = '',
     focusCoords = null,
@@ -74,24 +77,86 @@ export function selectPrioritizedThreeLayerSculptures(
   );
   if (isDesktop || showcaseMode) return visible;
 
+  const visibleSet =
+    visibleParcelIds instanceof Set
+      ? new Set(Array.from(visibleParcelIds, (id) => String(id || '').trim().toUpperCase()).filter(Boolean))
+      : Array.isArray(visibleParcelIds)
+        ? new Set(visibleParcelIds.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean))
+        : null;
+  const hasVisibleFilter = Boolean(visibleSet && visibleSet.size > 0);
+
   const cap =
     Number.isFinite(Number(maxMobileModels)) && Number(maxMobileModels) > 0
       ? Math.floor(Number(maxMobileModels))
-      : isFullExpanded
-      ? MOBILE_3D_MAP_MAX_MODELS_FULLSCREEN
-      : MOBILE_3D_MAP_MAX_MODELS_COMPACT;
-
-  if (visible.length <= cap) return visible;
+      : overviewZoom && hasVisibleFilter
+        ? MOBILE_3D_MAP_MAX_MODELS_OVERVIEW
+        : isFullExpanded
+          ? MOBILE_3D_MAP_MAX_MODELS_FULLSCREEN
+          : MOBILE_3D_MAP_MAX_MODELS_COMPACT;
 
   const focusedPid = String(focusedParcelId || '').toUpperCase();
   const selId = String(selectedSculptureId || '');
 
+  // At city/district overview zoom on mobile, distribute GPU model slots round-robin across
+  // all visible lands in view so every visible city land renders real 3D models without OOM.
+  if (overviewZoom && hasVisibleFilter) {
+    const inViewByParcel = new Map();
+    let selectedInView = null;
+    for (let idx = 0; idx < visible.length; idx += 1) {
+      const sc = visible[idx];
+      const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
+      if (!pidUpper || !visibleSet.has(pidUpper)) continue;
+      if (selId && String(sc.id) === selId) {
+        selectedInView = sc;
+        continue;
+      }
+      const distSq = focusCoords ? approxDistSq(sc, focusCoords) : idx;
+      if (!inViewByParcel.has(pidUpper)) {
+        inViewByParcel.set(pidUpper, {
+          pidUpper,
+          isFocused: Boolean(focusedPid && pidUpper === focusedPid),
+          minDistSq: distSq,
+          items: []
+        });
+      }
+      const bucket = inViewByParcel.get(pidUpper);
+      if (distSq < bucket.minDistSq) bucket.minDistSq = distSq;
+      bucket.items.push(sc);
+    }
+
+    const orderedBuckets = Array.from(inViewByParcel.values()).sort((a, b) => {
+      if (a.isFocused !== b.isFocused) return a.isFocused ? -1 : 1;
+      return a.minDistSq - b.minDistSq;
+    });
+
+    if (selectedInView || orderedBuckets.length > 0) {
+      const picked = [];
+      if (selectedInView) picked.push(selectedInView);
+      let round = 0;
+      while (picked.length < cap) {
+        let addedAny = false;
+        for (const bucket of orderedBuckets) {
+          if (picked.length >= cap) break;
+          if (round < bucket.items.length) {
+            picked.push(bucket.items[round]);
+            addedAny = true;
+          }
+        }
+        if (!addedAny) break;
+        round += 1;
+      }
+      return picked;
+    }
+  }
+
+  if (visible.length <= cap) return visible;
+
   const ranked = visible.map((sc, idx) => {
+    const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
     const isSelected = Boolean(selId && String(sc.id) === selId);
-    const isFocusedParcel = Boolean(
-      focusedPid && String(sc.parcelId || '').toUpperCase() === focusedPid
-    );
-    const tier = isSelected ? 0 : isFocusedParcel ? 1 : 2;
+    const isFocusedParcel = Boolean(focusedPid && pidUpper === focusedPid);
+    const isInView = Boolean(hasVisibleFilter && pidUpper && visibleSet.has(pidUpper));
+    const tier = isSelected ? 0 : isFocusedParcel ? 1 : isInView ? 2 : 3;
     const distSq = focusCoords ? approxDistSq(sc, focusCoords) : idx;
     return { sc, tier, distSq, idx };
   });
