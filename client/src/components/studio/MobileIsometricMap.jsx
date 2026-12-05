@@ -3679,7 +3679,7 @@ export default function MobileIsometricMap({
       )}
 
       {/* On-Screen Pointer Tags & Off-Screen Viewport-Edge Directional Labels */}
-      {!hideControls && (
+      {!hideControls && !hideFloatingButtons && (
       <NeighborEdgeArrowsOverlay
         arrows={neighborArrows}
         viewportWidth={stageDims.width}

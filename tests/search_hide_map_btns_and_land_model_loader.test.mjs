@@ -394,5 +394,75 @@ describe('Nearest Lands Search Hides Small Map Buttons & Centered Land Model Loa
     );
     assert.match(cssSrc, /\.mobile-map-search-popover\s*\{[\s\S]*?z-index:\s*1250;/);
     assert.match(cssSrc, /\.mobile-map-canvas\[data-search-open="true"\]\s+\.map-compact-fab-row/);
+    assert.match(
+      cssSrc,
+      /\.mobile-map-canvas\[data-search-open="true"\]\s+\.neighbor-edge-arrows-layer/
+    );
+    assert.match(cssSrc, /\.map3d-stage\[data-search-open="true"\]\s+\.neighbor-edge-arrows-layer/);
+  });
+
+  test('4. Map edge-arrow tags hide behind open search popups on both mobile (3D/2D) and desktop MapView3D', async () => {
+    const { default: MapView3D } = await loadJsxModule('client/src/components/MapView3D.jsx');
+
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ ok: true, results: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+
+    // Live React check on desktop MapView3D: typing a matching land opens search dropdown,
+    // flips data-search-open="true", hides NeighborEdgeArrowsOverlay, and restores on Escape.
+    const deskView = RTL.render(
+      React.createElement(MapView3D, {
+        parcels: [twinPalmsParcel, suitableParcel],
+        sculptures: [],
+        userLocation: { lat: 39.7295, lng: -121.8415 },
+        viewMode: '3d',
+        onSelectParcel: () => {}
+      })
+    );
+
+    const stageEl = deskView.container.querySelector('.map3d-stage');
+    assert.ok(stageEl);
+    assert.equal(stageEl.getAttribute('data-search-open'), 'false');
+
+    const inputEl = deskView.getByPlaceholderText(/Search lands, places, addresses/i);
+    RTL.fireEvent.change(inputEl, { target: { value: 'Twin' } });
+
+    await RTL.waitFor(() => {
+      assert.ok(deskView.container.querySelector('.map3d-search-results'));
+      assert.equal(stageEl.getAttribute('data-search-open'), 'true');
+      assert.equal(deskView.queryByTestId('neighbor-edge-arrows-layer'), null);
+    });
+
+    // Pressing Escape closes the search dropdown and restores data-search-open="false"
+    RTL.fireEvent.keyDown(inputEl, { key: 'Escape' });
+    await RTL.waitFor(() => {
+      assert.equal(deskView.container.querySelector('.map3d-search-results'), null);
+      assert.equal(stageEl.getAttribute('data-search-open'), 'false');
+    });
+    cleanup();
+
+    // Verify mobile 3D (MobileIsometricMap), mobile 2D (MapView), and desktop (MapView3D)
+    // all gate NeighborEdgeArrowsOverlay on the search-open / hideFloatingButtons state.
+    const mobIsoSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/studio/MobileIsometricMap.jsx'),
+      'utf8'
+    );
+    const map2dSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/MapView.jsx'),
+      'utf8'
+    );
+    const map3dSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/MapView3D.jsx'),
+      'utf8'
+    );
+
+    assert.match(
+      mobIsoSrc,
+      /\{!hideControls && !hideFloatingButtons && \(\s*<NeighborEdgeArrowsOverlay/
+    );
+    assert.match(map2dSrc, /\{!hideFloatingButtons && \(\s*<NeighborEdgeArrowsOverlay/);
+    assert.match(map3dSrc, /\{!isSearchPopupVisible && \(\s*<NeighborEdgeArrowsOverlay/);
   });
 });

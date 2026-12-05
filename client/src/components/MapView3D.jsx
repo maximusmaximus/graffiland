@@ -3399,6 +3399,8 @@ export default function MapView3D({
   useEffect(() => {
     const onDocPointerDown = (e) => {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
+        searchSeqRef.current += 1;
+        setSearchBusy(false);
         setSearchOpen(false);
       }
     };
@@ -3516,6 +3518,8 @@ export default function MapView3D({
 
     if (!Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) return;
     skipNextAutoSearchRef.current = true;
+    searchSeqRef.current += 1;
+    setSearchBusy(false);
     setSearchQuery(item.label || '');
     setSearchResults([]);
     setSearchOpen(false);
@@ -4528,6 +4532,8 @@ export default function MapView3D({
 
   function handleSearchKeyDown(e) {
     if (e.key === 'Escape') {
+      searchSeqRef.current += 1;
+      setSearchBusy(false);
       setSearchOpen(false);
       return;
     }
@@ -4639,10 +4645,15 @@ export default function MapView3D({
     map.flyTo({ center: [Number(userLocation.lng), Number(userLocation.lat)], zoom: 17, duration: 750 });
   }
 
+  const isSearchPopupVisible = Boolean(
+    searchOpen && (searchResults.length > 0 || Boolean(searchError))
+  );
+
   return (
     <div
       ref={stageRef}
       className="map3d-stage"
+      data-search-open={isSearchPopupVisible ? 'true' : 'false'}
       data-view-mode={viewMode}
       data-show-buildings={showBuildings ? 'on' : 'off'}
       data-show-terrain={showTerrain ? 'on' : 'off'}
@@ -4708,20 +4719,22 @@ export default function MapView3D({
           data-testid="map3d-floating-artwork-layer"
           data-mint-dimmed={isMintLandView ? 'true' : 'false'}
         />
-        <NeighborEdgeArrowsOverlay
-          arrows={edgeTags}
-          viewportWidth={edgeStageDims.width}
-          viewportHeight={edgeStageDims.height}
-          className="is-map3d-layer"
-          onSelectParcel={(parcel) => {
-            if (onNavigateParcelRef.current) onNavigateParcelRef.current(parcel);
-            else onSelectParcelRef.current?.(parcel);
-          }}
-          onSelectSculpture={(sc) => {
-            if (onNavigateSculptureRef.current) onNavigateSculptureRef.current(sc);
-            else onSelectSculptureRef.current?.(sc);
-          }}
-        />
+        {!isSearchPopupVisible && (
+          <NeighborEdgeArrowsOverlay
+            arrows={edgeTags}
+            viewportWidth={edgeStageDims.width}
+            viewportHeight={edgeStageDims.height}
+            className="is-map3d-layer"
+            onSelectParcel={(parcel) => {
+              if (onNavigateParcelRef.current) onNavigateParcelRef.current(parcel);
+              else onSelectParcelRef.current?.(parcel);
+            }}
+            onSelectSculpture={(sc) => {
+              if (onNavigateSculptureRef.current) onNavigateSculptureRef.current(sc);
+              else onSelectSculptureRef.current?.(sc);
+            }}
+          />
+        )}
 
         {/* Compact Floating Search & Map Controls Directly On Map */}
         <div className="map3d-top-overlay map3d-ui-stop">
@@ -4746,6 +4759,8 @@ export default function MapView3D({
                   className="btn btn-ghost btn-xs"
                   aria-label="Clear search"
                   onClick={() => {
+                    searchSeqRef.current += 1;
+                    setSearchBusy(false);
                     setSearchQuery('');
                     setSearchResults([]);
                     setSearchOpen(false);

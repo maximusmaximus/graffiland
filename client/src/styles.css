@@ -4004,7 +4004,9 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .mobile-map-canvas[data-search-open="true"] .leaflet-control-zoom,
-.mobile-map-canvas[data-search-open="true"] .map-compact-fab-row {
+.mobile-map-canvas[data-search-open="true"] .map-compact-fab-row,
+.mobile-map-canvas[data-search-open="true"] .neighbor-edge-arrows-layer,
+.map3d-stage[data-search-open="true"] .neighbor-edge-arrows-layer {
   opacity: 0;
   pointer-events: none;
 }
