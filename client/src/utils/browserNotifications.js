@@ -33,6 +33,126 @@ export function isWebPushSupported() {
   );
 }
 
+/**
+ * Detects whether the current visitor is on iPhone/iPad (including iPadOS desktop-mode Safari)
+ * in a regular browser tab where Apple requires "Add to Home Screen" (standalone PWA mode)
+ * before iOS exposes `Notification` and Web Push (`PushManager`).
+ */
+export function getIosWebPushContext(overrides = null) {
+  const win = typeof window !== 'undefined' ? window : null;
+  const nav = typeof navigator !== 'undefined' ? navigator : null;
+  const ua = String(overrides?.userAgent ?? nav?.userAgent ?? '');
+  const platform = String(overrides?.platform ?? nav?.platform ?? '');
+  const maxTouchPoints = Number(overrides?.maxTouchPoints ?? nav?.maxTouchPoints ?? 0);
+
+  const isClassicIos = /iPhone|iPad|iPod/i.test(ua);
+  const isIpadDesktopMode =
+    !isClassicIos &&
+    ((platform === 'MacIntel' && maxTouchPoints > 1) ||
+      (/Macintosh/i.test(ua) && maxTouchPoints > 1));
+  const isIos = isClassicIos || isIpadDesktopMode;
+  const deviceLabel = /iPad/i.test(ua) || isIpadDesktopMode ? 'iPad' : 'iPhone';
+
+  const navStandalone =
+    overrides?.standalone !== undefined ? Boolean(overrides.standalone) : Boolean(nav?.standalone);
+  let mediaStandalone = false;
+  try {
+    const mm = overrides?.matchMedia ?? win?.matchMedia;
+    if (typeof mm === 'function') {
+      mediaStandalone = Boolean(mm.call(win, '(display-mode: standalone)')?.matches);
+    }
+  } catch {
+    mediaStandalone = false;
+  }
+  const isStandalone = navStandalone || mediaStandalone;
+
+  const hasNotification =
+    overrides?.hasNotification !== undefined
+      ? Boolean(overrides.hasNotification)
+      : Boolean(win && typeof win.Notification !== 'undefined');
+
+  let browser = 'other';
+  if (isIos) {
+    if (
+      /FBAN|FBAV|Instagram|Line\/|Twitter|TikTok|BytedanceWebview|Snapchat|LinkedInApp|MicroMessenger|WhatsApp/i.test(
+        ua
+      )
+    ) {
+      browser = 'in_app';
+    } else if (/CriOS/i.test(ua)) {
+      browser = 'chrome';
+    } else if (/EdgiOS/i.test(ua)) {
+      browser = 'edge';
+    } else if (/FxiOS/i.test(ua)) {
+      browser = 'firefox';
+    } else if (/OPiOS/i.test(ua)) {
+      browser = 'opera';
+    } else if (/Safari/i.test(ua)) {
+      browser = 'safari';
+    }
+  }
+
+  return {
+    isIos,
+    deviceLabel,
+    isStandalone,
+    browser,
+    isInAppWebView: browser === 'in_app',
+    needsHomeScreenInstall: Boolean(isIos && !isStandalone && !hasNotification)
+  };
+}
+
+export function getIosHomeScreenGuideCopy(ctx = null) {
+  const info = ctx || getIosWebPushContext();
+  const device = info.deviceLabel || 'iPhone';
+
+  if (info.isInAppWebView) {
+    return {
+      title: `Open in Safari to turn on ${device} alerts`,
+      subtitle:
+        'In-app browsers cannot install notifications directly. Switch to Safari first (takes 10 seconds):',
+      steps: [
+        'Tap the menu (⋯) or Share button and choose "Open in Safari" — or copy the link below.',
+        'In Safari, tap the Share icon (square with ↑ arrow) at the bottom of your screen.',
+        'Scroll down, tap "Add to Home Screen", then tap "Add".',
+        'Open SPRAY.LAND from your Home Screen icon to enable bell notifications.'
+      ],
+      footnote:
+        'Once opened from your Home Screen icon, your account remembers your 3-alert unlock and lets you turn on Apple push alerts in one tap.',
+      showCopyLink: true
+    };
+  }
+
+  if (info.browser === 'chrome' || info.browser === 'edge' || info.browser === 'firefox') {
+    return {
+      title: `Add SPRAY.LAND to your ${device} Home Screen`,
+      subtitle: 'Apple only delivers push alerts for sites saved to your Home Screen:',
+      steps: [
+        'Tap the Share icon (square with ↑ arrow) in the address bar.',
+        'Scroll down and tap "Add to Home Screen", then tap "Add".',
+        'Open SPRAY.LAND from your new Home Screen icon and tap "Turn On Browser Notifications".'
+      ],
+      footnote:
+        'Background push notifications work automatically once you launch SPRAY.LAND from your Home Screen.',
+      showCopyLink: false
+    };
+  }
+
+  return {
+    title: `Add SPRAY.LAND to your ${device} Home Screen`,
+    subtitle:
+      'Apple requires saving SPRAY.LAND to your Home Screen before iOS can forward bell alerts:',
+    steps: [
+      'Tap Safari’s Share icon (square with ↑ arrow) at the bottom of your screen.',
+      'Scroll down and tap "Add to Home Screen" (＋), then tap "Add".',
+      'Open SPRAY.LAND from your Home Screen icon and tap "Turn On Browser Notifications".'
+    ],
+    footnote:
+      'After launching from your Home Screen, bell alerts will arrive right on your lock screen — even when the app is closed.',
+    showCopyLink: false
+  };
+}
+
 export function base64UrlToUint8Array(base64Url) {
   const clean = String(base64Url || '').trim().replace(/-/g, '+').replace(/_/g, '/');
   const padded = clean + '='.repeat((4 - (clean.length % 4)) % 4);
@@ -138,12 +258,14 @@ export function shouldOfferBrowserPushPrompt({
   respondedCount = 0,
   promptStatus = '',
   browserPushEnabled = false,
-  browserPermission = 'default'
+  browserPermission = 'default',
+  iosNeedsHomeScreenInstall = false
 } = {}) {
   if (!user) return false;
   if (browserPushEnabled) return false;
   if (promptStatus === 'dismissed' || promptStatus === 'accepted') return false;
-  if (browserPermission === 'unsupported' || browserPermission === 'denied') return false;
+  if (browserPermission === 'denied') return false;
+  if (browserPermission === 'unsupported' && !iosNeedsHomeScreenInstall) return false;
   return Number(respondedCount || 0) >= BROWSER_PUSH_PROMPT_MIN_RESPONSES;
 }
 

@@ -935,4 +935,219 @@ describe('NotificationCenter 3-Response Browser Opt-In UI & SW Routing', () => {
     assert.ok(prefPatches.some((p) => p.browser_push_prompt_status === 'dismissed'));
     cleanup();
   });
+
+  test('detects iPhone Safari, iPadOS desktop-mode Safari, and iOS in-app WebViews and displays Add to Home Screen setup guide in Inbox & Settings', async () => {
+    const helperMod = await loadJsxModule('client/src/utils/browserNotifications.js');
+    const { getIosWebPushContext, getIosHomeScreenGuideCopy, shouldOfferBrowserPushPrompt } =
+      helperMod;
+
+    // 1) Regular iPhone Safari tab (no Notification API until installed to Home Screen)
+    const iphoneSafari = getIosWebPushContext({
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+      standalone: false,
+      hasNotification: false
+    });
+    assert.equal(iphoneSafari.isIos, true);
+    assert.equal(iphoneSafari.deviceLabel, 'iPhone');
+    assert.equal(iphoneSafari.browser, 'safari');
+    assert.equal(iphoneSafari.needsHomeScreenInstall, true);
+    assert.equal(
+      shouldOfferBrowserPushPrompt({
+        user: { id: 'u-ios' },
+        respondedCount: 2,
+        browserPermission: 'unsupported',
+        iosNeedsHomeScreenInstall: iphoneSafari.needsHomeScreenInstall
+      }),
+      false
+    );
+    assert.equal(
+      shouldOfferBrowserPushPrompt({
+        user: { id: 'u-ios' },
+        respondedCount: 3,
+        browserPermission: 'unsupported',
+        iosNeedsHomeScreenInstall: iphoneSafari.needsHomeScreenInstall
+      }),
+      true
+    );
+
+    // 2) Modern iPadOS desktop-mode Safari (Macintosh UA + multi-touch)
+    const ipadDesktop = getIosWebPushContext({
+      userAgent:
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+      platform: 'MacIntel',
+      maxTouchPoints: 5,
+      standalone: false,
+      hasNotification: false
+    });
+    assert.equal(ipadDesktop.isIos, true);
+    assert.equal(ipadDesktop.deviceLabel, 'iPad');
+    assert.equal(ipadDesktop.needsHomeScreenInstall, true);
+
+    // 3) iOS Instagram in-app WebView -> copy asks to Open in Safari first & shows Copy Link button
+    const instaWebView = getIosWebPushContext({
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+      standalone: false,
+      hasNotification: false
+    });
+    assert.equal(instaWebView.isInAppWebView, true);
+    assert.equal(instaWebView.needsHomeScreenInstall, true);
+    const instaCopy = getIosHomeScreenGuideCopy(instaWebView);
+    assert.equal(instaCopy.showCopyLink, true);
+    assert.match(instaCopy.title, /Open in Safari/i);
+
+    // 4) Installed iOS Home Screen standalone PWA -> no install guide needed, uses real Web Push
+    const iphonePwa = getIosWebPushContext({
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+      standalone: true,
+      hasNotification: true
+    });
+    assert.equal(iphonePwa.isStandalone, true);
+    assert.equal(iphonePwa.needsHomeScreenInstall, false);
+
+    // 5) Desktop Chrome -> not iOS
+    const desktopChrome = getIosWebPushContext({
+      userAgent:
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      platform: 'Win32',
+      maxTouchPoints: 0,
+      standalone: false,
+      hasNotification: true
+    });
+    assert.equal(desktopChrome.isIos, false);
+    assert.equal(desktopChrome.needsHomeScreenInstall, false);
+
+    // 6) Live React UI render on simulated iPhone Safari tab (window.Notification === undefined)
+    const notifMod = await loadJsxModule('client/src/components/NotificationCenter.jsx');
+    const NotificationCenter = notifMod.default;
+    const origUaDesc = Object.getOwnPropertyDescriptor(dom.window.navigator, 'userAgent');
+    const origPlatDesc = Object.getOwnPropertyDescriptor(dom.window.navigator, 'platform');
+    const origTouchDesc = Object.getOwnPropertyDescriptor(dom.window.navigator, 'maxTouchPoints');
+
+    Object.defineProperty(dom.window.navigator, 'userAgent', {
+      configurable: true,
+      value:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+    });
+    Object.defineProperty(dom.window.navigator, 'platform', {
+      configurable: true,
+      value: 'iPhone'
+    });
+    Object.defineProperty(dom.window.navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 5
+    });
+    globalThis.Notification = undefined;
+    dom.window.Notification = undefined;
+
+    let accountPushEnabled = false;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/api/notifications/read')) {
+        return new Response(JSON.stringify({ unreadCount: 0 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          notifications: [],
+          unreadCount: 0,
+          preferences: {
+            sculpture_on_land: true,
+            mint_slots_unlocked: true,
+            mint_limit_reached: true,
+            land_expiring: true,
+            land_activity: true,
+            governance_proposals: true,
+            browser_push_enabled: accountPushEnabled,
+            responded_count: 3,
+            browser_push_prompt_status: accountPushEnabled ? 'accepted' : ''
+          },
+          pushPrompt: {
+            respondedCount: 3,
+            threshold: 3,
+            promptStatus: accountPushEnabled ? 'accepted' : '',
+            browserPushEnabled: accountPushEnabled,
+            promptEligible: !accountPushEnabled
+          }
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    try {
+      dom.window.localStorage.clear();
+      const view = RTL.render(
+        React.createElement(NotificationCenter, {
+          user: { id: 'u-ios-safari', name: 'iPhone User' },
+          variant: 'mobile'
+        })
+      );
+
+      await RTL.waitFor(() => {
+        assert.ok(view.getByRole('button', { name: /Notifications/i }));
+      });
+      RTL.fireEvent.click(view.getByRole('button', { name: /Notifications/i }));
+
+      // Opt-in card MUST appear on iPhone Safari after 3 responses even though window.Notification is undefined
+      await RTL.waitFor(() => {
+        assert.ok(view.getByTestId('notif-browser-optin-card'));
+      });
+      assert.match(view.getByTestId('notif-browser-optin-card').textContent, /iPhone/i);
+      assert.equal(view.queryByTestId('notif-ios-install-guide'), null);
+
+      // Tapping the CTA expands the 3-step Safari "Add to Home Screen" guide
+      RTL.fireEvent.click(view.getByTestId('notif-browser-optin-accept'));
+      await RTL.waitFor(() => {
+        assert.ok(view.getByTestId('notif-ios-install-guide'));
+      });
+      const guideText = view.getByTestId('notif-ios-install-guide').textContent;
+      assert.match(guideText, /Share icon/i);
+      assert.match(guideText, /Add to Home Screen/i);
+
+      // Settings tab exposes an ENABLED "How to Enable" / "Hide Steps" button instead of dead "Not supported"
+      RTL.fireEvent.click(view.getByTestId('notif-tab-settings'));
+      const settingsToggleBtn = view.getByRole('button', { name: /Hide Steps|How to Enable/i });
+      assert.equal(settingsToggleBtn.disabled, false);
+      assert.ok(view.getByTestId('notif-ios-install-guide'));
+      RTL.fireEvent.click(settingsToggleBtn);
+      assert.equal(view.queryByTestId('notif-ios-install-guide'), null);
+
+      cleanup();
+
+      // Cross-device sync on iPhone Safari: user enabled push on Desktop -> shows iPhone Home Screen sync card
+      accountPushEnabled = true;
+      const viewSync = RTL.render(
+        React.createElement(NotificationCenter, {
+          user: { id: 'u-ios-sync', name: 'Sync User' },
+          variant: 'mobile'
+        })
+      );
+      await RTL.waitFor(() => {
+        assert.ok(viewSync.getByRole('button', { name: /Notifications/i }));
+      });
+      RTL.fireEvent.click(viewSync.getByRole('button', { name: /Notifications/i }));
+      await RTL.waitFor(() => {
+        assert.ok(viewSync.getByTestId('notif-browser-device-sync-card'));
+      });
+      RTL.fireEvent.click(viewSync.getByTestId('notif-browser-device-sync-accept'));
+      await RTL.waitFor(() => {
+        assert.ok(viewSync.getByTestId('notif-ios-install-guide'));
+      });
+      cleanup();
+    } finally {
+      if (origUaDesc) Object.defineProperty(dom.window.navigator, 'userAgent', origUaDesc);
+      if (origPlatDesc) Object.defineProperty(dom.window.navigator, 'platform', origPlatDesc);
+      if (origTouchDesc) Object.defineProperty(dom.window.navigator, 'maxTouchPoints', origTouchDesc);
+    }
+  });
 });

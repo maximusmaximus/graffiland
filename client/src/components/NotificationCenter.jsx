@@ -21,6 +21,8 @@ import {
   enableBrowserNotificationRouting,
   forwardBellNotificationToBrowser,
   getBrowserNotificationPermission,
+  getIosHomeScreenGuideCopy,
+  getIosWebPushContext,
   readLocalNotifResponseState,
   recordLocalNotifResponse,
   setLocalBrowserPushPromptStatus,
@@ -266,11 +268,21 @@ function useNotificationEngine({
   const [browserPerm, setBrowserPerm] = useState(getBrowserNotificationPermission);
   const [pushFeedback, setPushFeedback] = useState('');
   const [pushRoutingMode, setPushRoutingMode] = useState('');
+  const [iosGuideOpen, setIosGuideOpen] = useState(false);
+  const [iosLinkCopied, setIosLinkCopied] = useState(false);
   const [respondedCount, setRespondedCount] = useState(
     () => readLocalNotifResponseState(user?.id).respondedCount
   );
   const [pushPromptStatus, setPushPromptStatus] = useState(
     () => readLocalNotifResponseState(user?.id).promptStatus
+  );
+  const iosPushCtx = useMemo(
+    () => getIosWebPushContext({ hasNotification: browserPerm !== 'unsupported' }),
+    [browserPerm]
+  );
+  const iosGuideCopy = useMemo(
+    () => (iosPushCtx.needsHomeScreenInstall ? getIosHomeScreenGuideCopy(iosPushCtx) : null),
+    [iosPushCtx]
   );
   const [settingsSavedNotice, setSettingsSavedNotice] = useState('');
   const [anchorStyle, setAnchorStyle] = useState(null);
@@ -628,16 +640,20 @@ function useNotificationEngine({
           respondedCount: nextCount,
           promptStatus: pushPromptStatusRef.current,
           browserPushEnabled: preferencesRef.current.browser_push_enabled,
-          browserPermission: getBrowserNotificationPermission()
+          browserPermission: getBrowserNotificationPermission(),
+          iosNeedsHomeScreenInstall: getIosWebPushContext().needsHomeScreenInstall
         })
       ) {
         toastOfferedForThresholdRef.current = true;
+        const needsIosInstall = getIosWebPushContext().needsHomeScreenInstall;
         notifySettingsSaved(
-          "You've responded to 3 notifications! Forward future bell alerts directly to your browser?",
+          needsIosInstall
+            ? "You've responded to 3 notifications! Add SPRAY.LAND to your Home Screen to get bell alerts on your device."
+            : "You've responded to 3 notifications! Forward future bell alerts directly to your browser?",
           {
             tone: 'info',
             durationMs: 9000,
-            actionLabel: '🔔 Turn On',
+            actionLabel: needsIosInstall ? '📲 Setup Guide' : '🔔 Turn On',
             onAction: () => {
               enableBrowserPushRef.current?.();
             }
@@ -1662,8 +1678,42 @@ function useNotificationEngine({
     }
   };
 
+  const handleCopyIosSafariLink = useCallback(async (e) => {
+    e?.stopPropagation?.();
+    const shareUrl =
+      typeof window !== 'undefined' && window.location?.href
+        ? window.location.href
+        : 'https://spray.land/';
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+      }
+      setIosLinkCopied(true);
+      flashSettingsSaved('Link copied — paste it into Safari to add SPRAY.LAND to your Home Screen.');
+      setTimeout(() => {
+        if (mountedRef.current) setIosLinkCopied(false);
+      }, 2600);
+    } catch {
+      flashSettingsSaved(`Open ${shareUrl} in Safari to add to Home Screen.`, 'info');
+    }
+  }, [flashSettingsSaved]);
+
   const handleEnableBrowserPush = useCallback(async () => {
     setPushFeedback('');
+    const currentIosCtx = getIosWebPushContext();
+    if (currentIosCtx.needsHomeScreenInstall) {
+      if (!openRef.current) {
+        setIosGuideOpen(true);
+        const trigger =
+          typeof document !== 'undefined'
+            ? document.querySelector('[data-notif-trigger="1"]')
+            : null;
+        openNotifications('inbox', trigger);
+      } else {
+        setIosGuideOpen((prev) => !prev);
+      }
+      return false;
+    }
     setSavingPrefKey('browser_push_enabled');
     try {
       const result = await enableBrowserNotificationRouting(api);
@@ -1716,10 +1766,11 @@ function useNotificationEngine({
     } finally {
       setSavingPrefKey('');
     }
-  }, [user?.id, flashSettingsSaved, forwardNotificationItemToBrowser]);
+  }, [user?.id, flashSettingsSaved, forwardNotificationItemToBrowser, openNotifications]);
   enableBrowserPushRef.current = handleEnableBrowserPush;
 
   const handleDismissBrowserPushOptIn = useCallback(async () => {
+    setIosGuideOpen(false);
     pushPromptStatusRef.current = 'dismissed';
     setPushPromptStatus('dismissed');
     if (user?.id) {
@@ -1740,6 +1791,11 @@ function useNotificationEngine({
 
   const handleToggleBrowserPush = async () => {
     setPushFeedback('');
+    const currentIosCtx = getIosWebPushContext();
+    if (currentIosCtx.needsHomeScreenInstall) {
+      setIosGuideOpen((prev) => !prev);
+      return;
+    }
     const currentPerm = getBrowserNotificationPermission();
     setBrowserPerm(currentPerm);
 
@@ -2682,11 +2738,77 @@ function useNotificationEngine({
     respondedCount,
     promptStatus: pushPromptStatus,
     browserPushEnabled: preferences.browser_push_enabled,
-    browserPermission: browserPerm
+    browserPermission: browserPerm,
+    iosNeedsHomeScreenInstall: iosPushCtx.needsHomeScreenInstall
   });
   const showEnableOnThisDeviceCard = Boolean(
-    user && preferences.browser_push_enabled && browserPerm === 'default'
+    user &&
+      preferences.browser_push_enabled &&
+      (browserPerm === 'default' || iosPushCtx.needsHomeScreenInstall)
   );
+
+  const renderIosHomeScreenGuide = () => {
+    if (!iosGuideOpen || !iosGuideCopy) return null;
+    return (
+      <div
+        className="notif-ios-install-guide"
+        data-testid="notif-ios-install-guide"
+        role="region"
+        aria-label="iOS Home Screen push notification setup"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="notif-ios-guide-head">
+          <span className="notif-ios-share-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 3v12" />
+              <path d="M7 8l5-5 5 5" />
+              <path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+            </svg>
+          </span>
+          <div className="notif-ios-guide-titles">
+            <strong>{iosGuideCopy.title}</strong>
+            <span>{iosGuideCopy.subtitle}</span>
+          </div>
+        </div>
+        <ol className="notif-ios-install-steps">
+          {iosGuideCopy.steps.map((stepText, idx) => (
+            <li key={idx}>
+              <span className="notif-ios-step-num" aria-hidden="true">
+                {idx + 1}
+              </span>
+              <span>{stepText}</span>
+            </li>
+          ))}
+        </ol>
+        {iosGuideCopy.footnote && (
+          <div className="notif-ios-guide-footnote">{iosGuideCopy.footnote}</div>
+        )}
+        <div className="notif-ios-guide-actions">
+          {iosGuideCopy.showCopyLink && (
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              data-testid="notif-ios-copy-link-btn"
+              onClick={handleCopyIosSafariLink}
+            >
+              {iosLinkCopied ? '✓ Link Copied' : '📋 Copy Link for Safari'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-xs"
+            data-testid="notif-ios-guide-close"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIosGuideOpen(false);
+            }}
+          >
+            Got it
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   const popoverNode =
     open && canShowBell ? (
@@ -2823,11 +2945,14 @@ function useNotificationEngine({
                   !preferences.browser_push_enabled &&
                   !showBrowserPushOptInCard &&
                   respondedCount >= BROWSER_PUSH_PROMPT_MIN_RESPONSES &&
-                  browserPerm !== 'unsupported' && (
+                  (browserPerm !== 'unsupported' || iosPushCtx.needsHomeScreenInstall) && (
                   <button
                     type="button"
                     className="notif-link-btn"
-                    onClick={() => setActiveTab('settings')}
+                    onClick={() => {
+                      setActiveTab('settings');
+                      if (iosPushCtx.needsHomeScreenInstall) setIosGuideOpen(true);
+                    }}
                   >
                     🔔 Enable Browser Alerts
                   </button>
@@ -2845,14 +2970,18 @@ function useNotificationEngine({
               >
                 <div className="notif-browser-optin-head">
                   <span className="notif-browser-optin-icon" aria-hidden="true">
-                    🔔
+                    {iosPushCtx.needsHomeScreenInstall ? '📲' : '🔔'}
                   </span>
                   <div className="notif-browser-optin-copy">
-                    <strong>Get bell notifications in your browser?</strong>
+                    <strong>
+                      {iosPushCtx.needsHomeScreenInstall
+                        ? `Get bell notifications on your ${iosPushCtx.deviceLabel}?`
+                        : 'Get bell notifications in your browser?'}
+                    </strong>
                     <span>
-                      You’ve responded to your first {BROWSER_PUSH_PROMPT_MIN_RESPONSES}{' '}
-                      notifications. Turn on browser notifications to forward bell alerts right to
-                      this device — even when SPRAY.LAND is closed.
+                      {iosPushCtx.needsHomeScreenInstall
+                        ? `You’ve responded to your first ${BROWSER_PUSH_PROMPT_MIN_RESPONSES} notifications. Add SPRAY.LAND to your Home Screen so Apple can forward bell alerts straight to your lock screen.`
+                        : `You’ve responded to your first ${BROWSER_PUSH_PROMPT_MIN_RESPONSES} notifications. Turn on browser notifications to forward bell alerts right to this device — even when SPRAY.LAND is closed.`}
                     </span>
                   </div>
                 </div>
@@ -2869,6 +2998,10 @@ function useNotificationEngine({
                   >
                     {savingPrefKey === 'browser_push_enabled'
                       ? 'Enabling…'
+                      : iosPushCtx.needsHomeScreenInstall
+                      ? iosGuideOpen
+                        ? '📲 Hide Setup Steps'
+                        : '📲 Show Add to Home Screen Steps'
                       : '🔔 Turn On Browser Notifications'}
                   </button>
                   <button
@@ -2884,6 +3017,7 @@ function useNotificationEngine({
                     Not now
                   </button>
                 </div>
+                {renderIosHomeScreenGuide()}
               </div>
             )}
 
@@ -2900,10 +3034,15 @@ function useNotificationEngine({
                     📲
                   </span>
                   <div className="notif-browser-optin-copy">
-                    <strong>Enable browser alerts on this device too?</strong>
+                    <strong>
+                      {iosPushCtx.needsHomeScreenInstall
+                        ? `Get bell alerts on this ${iosPushCtx.deviceLabel} too?`
+                        : 'Enable browser alerts on this device too?'}
+                    </strong>
                     <span>
-                      Browser notifications are on for your account. Allow them here so bell alerts
-                      also forward to this browser.
+                      {iosPushCtx.needsHomeScreenInstall
+                        ? 'Browser notifications are on for your account. Add SPRAY.LAND to your Home Screen to receive them on this device.'
+                        : 'Browser notifications are on for your account. Allow them here so bell alerts also forward to this browser.'}
                     </span>
                   </div>
                 </div>
@@ -2920,9 +3059,12 @@ function useNotificationEngine({
                   >
                     {savingPrefKey === 'browser_push_enabled'
                       ? 'Enabling…'
+                      : iosPushCtx.needsHomeScreenInstall
+                      ? '📲 Show 3-Step Setup'
                       : '🔔 Enable on This Device'}
                   </button>
                 </div>
+                {renderIosHomeScreenGuide()}
               </div>
             )}
 
@@ -3101,7 +3243,9 @@ function useNotificationEngine({
               <div className="notif-push-info">
                 <strong>🔔 Browser Notifications</strong>
                 <span>
-                  {browserPerm === 'unsupported'
+                  {iosPushCtx.needsHomeScreenInstall
+                    ? `On ${iosPushCtx.deviceLabel}, add SPRAY.LAND to your Home Screen first so Apple enables push alerts.`
+                    : browserPerm === 'unsupported'
                     ? 'Not supported in this browser.'
                     : browserPerm === 'denied'
                     ? 'Blocked in browser permissions — enable in site settings.'
@@ -3117,12 +3261,22 @@ function useNotificationEngine({
                 className={`btn btn-xs notif-push-toggle-btn ${
                   preferences.browser_push_enabled && browserPerm === 'granted' ? 'btn-primary' : ''
                 }`}
-                disabled={savingPrefKey === 'browser_push_enabled' || browserPerm === 'unsupported'}
+                disabled={
+                  savingPrefKey === 'browser_push_enabled' ||
+                  (browserPerm === 'unsupported' && !iosPushCtx.needsHomeScreenInstall)
+                }
                 onClick={handleToggleBrowserPush}
               >
-                {preferences.browser_push_enabled && browserPerm === 'granted' ? 'On ✓' : 'Turn On'}
+                {iosPushCtx.needsHomeScreenInstall
+                  ? iosGuideOpen
+                    ? 'Hide Steps'
+                    : 'How to Enable'
+                  : preferences.browser_push_enabled && browserPerm === 'granted'
+                  ? 'On ✓'
+                  : 'Turn On'}
               </button>
             </div>
+            {renderIosHomeScreenGuide()}
             {pushFeedback && <div className="notif-push-feedback">{pushFeedback}</div>}
 
             <div className="notif-pref-list">
