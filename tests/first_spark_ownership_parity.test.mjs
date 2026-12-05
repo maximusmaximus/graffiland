@@ -501,4 +501,140 @@ describe('Mobile AR ERC-721 NFT Parity & First-Spark Human Awakener Rights', () 
     assert.match(readme, /Who Owns What\?/i);
     assert.match(readme, /2%.*Agent Steward.*1%.*First-Spark Human/i);
   });
+
+  test('6. Check-In loophole sealed: Check-In extends timer to 28d without claiming 1% First-Spark stake, 1-voxel spam cannot claim it, and first 3+ block Mobile AR artist gets 1% + Co-Curator + 2x XP', async () => {
+    const checkInHuman = await registerHuman('checkin-only@sland.test', 'Check-In Visitor');
+    const spamHuman = await registerHuman('one-voxel@sland.test', 'One Block Spammer');
+    const trueArtist = await registerHuman('true-artist@sland.test', 'True First-Spark Artist');
+
+    // Agent2 claims a fresh dormant land
+    const scoutRes = await mcpCall(
+      'scout_lands',
+      { lat: 37.7525, lng: -122.4185, radiusMeters: 1500, statusFilter: 'unclaimed' },
+      agent2Token
+    );
+    assert.equal(scoutRes.status, 200);
+    const checkInParcelId = scoutRes.body.result.structuredContent.parcels[0].parcelId;
+
+    const claimRes = await mcpCall(
+      'claim_land',
+      { parcelId: checkInParcelId, customName: 'Check-In Loophole Test Plaza' },
+      agent2Token
+    );
+    assert.equal(claimRes.status, 200);
+
+    const parcelMeta = await apiJson(`/api/lands/${checkInParcelId}`);
+    const pLat = parcelMeta.body.parcel.centerLat;
+    const pLng = parcelMeta.body.parcel.centerLng;
+
+    // Step 1: Human A taps Mobile AR Check-In -> saves 72h timer to 28d, but gets ZERO First-Spark stake!
+    const checkInRes = await apiJson(`/api/lands/${checkInParcelId}/checkin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${checkInHuman.token}`,
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148'
+      },
+      body: JSON.stringify({
+        location: { lat: pLat, lng: pLng },
+        proofOfLocation: makePolPayload(pLat, pLng),
+        deviceProfile: { isMobile: true, hasCamera: true }
+      })
+    });
+    assert.equal(checkInRes.status, 200);
+    assert.equal(checkInRes.body.checkedIn, true);
+    assert.ok(checkInRes.body.inactivityExpiresAt, 'Check-in must leave 28-day timer active until art is added');
+
+    // Check-In visitor must NOT get Co-Curator or First-Spark status, and Deed must NOT mint yet
+    const deedAfterCheckIn = await apiJson(`/api/lands/${checkInParcelId}/deed`, {
+      headers: { Authorization: `Bearer ${checkInHuman.token}` }
+    });
+    assert.equal(deedAfterCheckIn.status, 200);
+    assert.equal(deedAfterCheckIn.body.eligible, false);
+    assert.equal(deedAfterCheckIn.body.eligibilityStatus, 'pending_human_art');
+    assert.equal(deedAfterCheckIn.body.firstSparkAwakener.active, false);
+
+    const checkInGov = await apiJson('/api/governance/lands', {
+      headers: { Authorization: `Bearer ${checkInHuman.token}` }
+    });
+    assert.equal(
+      (checkInGov.body.lands || []).some((l) => l.parcelId === checkInParcelId),
+      false,
+      'Check-in-only visitor must NOT become Co-Curator'
+    );
+
+    // Step 2: 1-voxel spammer publishes 1 block -> STILL does NOT claim First-Spark stake!
+    const spamPub = await apiJson('/api/sculptures/publish', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${spamHuman.token}`,
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148'
+      },
+      body: JSON.stringify({
+        title: 'Tiny 1-Block Dot',
+        description: 'Single voxel spam after a check-in should never steal First-Spark.',
+        termsAccepted: true,
+        targetParcelId: checkInParcelId,
+        voxels: [{ x: 0.9, y: 0, z: 0.9, color: '#ffffff', material: 'matte', scale: 1 }],
+        location: { lat: pLat, lng: pLng, accuracy: 5, altitude: 10 },
+        proofOfLocation: makePolPayload(pLat, pLng),
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(spamPub.status, 201);
+    assert.equal(spamPub.body.awakening.awakenedParcel, false);
+    assert.equal(spamPub.body.awakening.firstSparkRights.isFirstSparkAwakener, false);
+
+    // Step 3: True Artist publishes 3+ block Mobile AR art -> earns full First-Spark Awakening (2x XP, 1%, Co-Curator, +2 slots)!
+    const artPub = await apiJson('/api/sculptures/publish', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${trueArtist.token}`,
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148'
+      },
+      body: JSON.stringify({
+        title: 'True First-Spark Crown',
+        description: 'First qualifying 3+ voxel Mobile AR artwork after an earlier check-in.',
+        termsAccepted: true,
+        targetParcelId: checkInParcelId,
+        voxels: [
+          { x: -0.4, y: 0, z: -0.4, color: '#ff3e7f', material: 'neon', scale: 1 },
+          { x: -0.35, y: 0.05, z: -0.4, color: '#ffd166', material: 'neon', scale: 1 },
+          { x: -0.4, y: 0.1, z: -0.4, color: '#00f5d4', material: 'glass', scale: 1 }
+        ],
+        location: { lat: pLat, lng: pLng, accuracy: 5, altitude: 10 },
+        proofOfLocation: makePolPayload(pLat, pLng),
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(artPub.status, 201, `Art publish failed: ${JSON.stringify(artPub.body)}`);
+    assert.equal(artPub.body.awakening.awakenedParcel, true);
+    assert.equal(artPub.body.awakening.xpAwarded, 300);
+    assert.equal(artPub.body.awakening.slotsUnlockedForAgent, 2);
+    assert.equal(artPub.body.awakening.firstSparkRights.isFirstSparkAwakener, true);
+    assert.equal(artPub.body.awakening.firstSparkRights.royaltyBps, 100);
+    assert.equal(artPub.body.awakening.firstSparkRights.coCurator, true);
+    assert.equal(artPub.body.awakening.firstSparkRights.guaranteedDaoSeat, true);
+
+    // Permanent Land Deed is now minted & True Artist (NOT Check-In visitor) holds the 1% First-Spark stake + Co-Curator role!
+    const deedAfterArt = await apiJson(`/api/lands/${checkInParcelId}/deed`, {
+      headers: { Authorization: `Bearer ${trueArtist.token}` }
+    });
+    assert.equal(deedAfterArt.status, 200);
+    assert.equal(deedAfterArt.body.eligible, true);
+    assert.equal(deedAfterArt.body.minted, true);
+    assert.equal(deedAfterArt.body.firstSparkAwakener.active, true);
+    assert.equal(
+      deedAfterArt.body.firstSparkAwakener.address.toLowerCase(),
+      trueArtist.walletAddress.toLowerCase()
+    );
+    assert.equal(deedAfterArt.body.royaltySplit.stewardBps, 200);
+    assert.equal(deedAfterArt.body.royaltySplit.firstSparkAwakenerBps, 100);
+
+    const artistGov = await apiJson('/api/governance/lands', {
+      headers: { Authorization: `Bearer ${trueArtist.token}` }
+    });
+    const coCurated = (artistGov.body.lands || []).find((l) => l.parcelId === checkInParcelId);
+    assert.ok(coCurated, 'True First-Spark Artist must appear as Co-Curator in Governance');
+    assert.equal(coCurated.role, 'co_curator');
+  });
 });

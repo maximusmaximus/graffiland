@@ -135,14 +135,22 @@ export function evaluateLandDeedEligibility({
       eligible: false,
       status: 'dormant',
       reason:
-        'Awaken this land with an IRL mobile AR check-in or 3+ voxel artwork to mint its permanent Land Deed NFT.'
+        'Awaken this land with 3+ block Mobile AR human art to make it permanent and mint its Land Deed NFT.'
     };
   }
 
-  // Map-drawn human land still on its 28-day countdown with zero IRL human art/interaction yet
+  // Check-in-only agent land or map-drawn human land still on its 28-day countdown without permanent human art yet
   const isAgentSteward = String(stewardRow?.steward_type || '').toLowerCase() === 'agent';
   const hasTimer = Boolean(String(stewardRow?.inactivity_expires_at || '').trim());
   const hadHumanInteraction = Number(stewardRow?.had_human_interaction || 0) > 0;
+  if (stewardRow && isAgentSteward && hasTimer && humanSculptureCount <= 0) {
+    return {
+      eligible: false,
+      status: 'pending_human_art',
+      reason:
+        'Add 3+ block Mobile AR human art on this land to clear the 28-day timer, mint its permanent Land Deed NFT, and lock in First-Spark Co-Curator rights.'
+    };
+  }
   if (stewardRow && !isAgentSteward && hasTimer && !hadHumanInteraction && humanSculptureCount <= 0) {
     return {
       eligible: false,
