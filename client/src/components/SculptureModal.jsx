@@ -2198,6 +2198,8 @@ export default function SculptureModal({
         ? 'Tilt Up/Down (3D bar)'
         : role === 'move'
         ? 'Move (3D handle)'
+        : role === 'face-axis'
+        ? 'Move (3D face ball)'
         : role === 'face'
         ? 'Move (3D face)'
         : role === 'rotate'

@@ -26,6 +26,8 @@ import {
 import {
   GIZMO_BOX_FACES,
   GIZMO_FACE_BALL_FACES,
+  computeFaceAxisDragSpec,
+  computeFaceAxisDragTransform,
   computeFaceDragPlaneSpec,
   computeFaceDragTransform,
   computeFaceWorldNormal,
@@ -212,6 +214,7 @@ export default function SculptureViewer3D({
   const gizmoOverlayRef = useRef(null);
   const gizmoHitMeshesRef = useRef([]);
   const gizmoFaceMeshesRef = useRef([]);
+  const gizmoFaceBallVisualsRef = useRef([]);
   const gizmoTiltBarMatsRef = useRef({ x: null, z: null });
   const gizmoPivotWorldRef = useRef([0, 0, 0]);
   const gizmoFootSizeRef = useRef([1, 1, 1]);
@@ -499,21 +502,32 @@ export default function SculptureViewer3D({
     const getGizmoCursor = (role) => {
       if (role === 'scale') return 'nwse-resize';
       if (role === 'move' || role === 'face') return 'move';
-      if (role === 'rotate') return 'grab';
+      if (role === 'face-axis' || role === 'rotate') return 'grab';
       if (role === 'tilt' || role === 'height') return 'ns-resize';
       return '';
     };
 
     const syncFaceHighlightOpacity = () => {
       const faceMeshes = gizmoFaceMeshesRef.current;
-      if (!faceMeshes || faceMeshes.length === 0) return;
       const activeId = activeFaceIdRef.current;
       const hoverId = hoveredFaceIdRef.current;
-      for (const mesh of faceMeshes) {
-        const fid = mesh?.userData?.gizmoFace?.id || '';
-        if (!mesh?.material) continue;
-        mesh.material.opacity =
-          activeId && fid === activeId ? 0.24 : hoverId && fid === hoverId ? 0.14 : 0;
+      if (faceMeshes && faceMeshes.length > 0) {
+        for (const mesh of faceMeshes) {
+          const fid = mesh?.userData?.gizmoFace?.id || '';
+          if (!mesh?.material) continue;
+          mesh.material.opacity =
+            activeId && fid === activeId ? 0.24 : hoverId && fid === hoverId ? 0.14 : 0;
+        }
+      }
+      const ballVisuals = gizmoFaceBallVisualsRef.current;
+      if (ballVisuals && ballVisuals.length > 0) {
+        for (const entry of ballVisuals) {
+          const isAct = Boolean(activeId && entry.faceId === activeId);
+          const isHov = Boolean(hoverId && entry.faceId === hoverId);
+          const s = isAct ? 1.24 : isHov ? 1.15 : 1;
+          entry.ball?.scale?.setScalar?.(s);
+          entry.cone?.scale?.setScalar?.(s);
+        }
       }
     };
 
@@ -545,17 +559,23 @@ export default function SculptureViewer3D({
 
       let handleHit = null;
       let handleRole = '';
+      const ballWorldPos = new THREE.Vector3();
       for (const candidate of handleHits) {
         const ud = candidate?.object?.userData;
         const role = ud?.gizmoRole || '';
         if (!role) continue;
-        if (role === 'face' && ud?.gizmoFace) {
+        if ((role === 'face-axis' || role === 'face') && ud?.gizmoFace) {
           const worldNormal = computeFaceWorldNormal(ud.gizmoFace.localNormal, yawRad);
-          if (!isFaceFacingCamera(worldNormal, candidate.point, camera.position, 0.04)) {
+          if (typeof candidate.object.getWorldPosition === 'function') {
+            candidate.object.getWorldPosition(ballWorldPos);
+          } else {
+            ballWorldPos.copy(candidate.point);
+          }
+          if (!isFaceFacingCamera(worldNormal, ballWorldPos, camera.position, -0.05)) {
             continue;
           }
           handleHit = candidate;
-          handleRole = 'face';
+          handleRole = role;
           break;
         }
         if (role === 'tilt') {
@@ -658,7 +678,28 @@ export default function SculptureViewer3D({
           const pivotZ = showLandBoundsRef.current ? baseZ + startDz : 0;
 
           let tiltMeta = null;
-          if (role === 'tilt') {
+          let faceAxisMeta = null;
+          if (role === 'face-axis' && hit?.object?.userData?.gizmoFace) {
+            const face = hit.object.userData.gizmoFace;
+            const camDir = new THREE.Vector3();
+            camera.getWorldDirection(camDir);
+            const axisSpec = computeFaceAxisDragSpec({
+              face,
+              yawRad: gizmoYawRadRef.current || 0,
+              hitPoint: hit.point,
+              cameraPos: camera.position,
+              cameraDir: camDir
+            });
+            dragPlane.setFromNormalAndCoplanarPoint(
+              new THREE.Vector3(axisSpec.normal[0], axisSpec.normal[1], axisSpec.normal[2]),
+              new THREE.Vector3(axisSpec.point[0], axisSpec.point[1], axisSpec.point[2])
+            );
+            faceAxisMeta = {
+              ...axisSpec,
+              startClientX: evt.clientX,
+              startClientY: evt.clientY
+            };
+          } else if (role === 'tilt') {
             const yawRad = gizmoYawRadRef.current || 0;
             const tiltSel = selectPerpendicularTiltBars(
               camera.position,
@@ -729,12 +770,13 @@ export default function SculptureViewer3D({
             startPt: startPt.clone(),
             startDist: Math.max(0.15, startDist),
             startAngle,
-            tiltMeta
+            tiltMeta,
+            faceAxisMeta
           };
 
           isDraggingGizmoRef.current = true;
-          activeFaceIdRef.current = '';
-          hoveredFaceIdRef.current = '';
+          activeFaceIdRef.current = faceAxisMeta?.faceId || '';
+          hoveredFaceIdRef.current = faceAxisMeta?.faceId || '';
           syncFaceHighlightOpacity();
           controls.enabled = false;
           controls.autoRotate = false;
@@ -743,13 +785,20 @@ export default function SculptureViewer3D({
           } catch {
             // ignore if unsupported in headless env
           }
-          renderer.domElement.style.cursor = role === 'rotate' ? 'grabbing' : getGizmoCursor(role);
+          renderer.domElement.style.cursor =
+            role === 'rotate' || role === 'face-axis' ? 'grabbing' : getGizmoCursor(role);
           const uSys = unitSystemRef.current;
           setGizmoStatusText(
             role === 'scale'
               ? `Scaling: ${startScale.toFixed(2)}×`
               : role === 'tilt'
               ? `Tilting: Pitch ${Math.round(startPitch)}° · Roll ${Math.round(startRoll)}°`
+              : role === 'face-axis' && faceAxisMeta
+              ? faceAxisMeta.isVertical
+                ? `Moving Up / Down: Y ${formatShortLength(startDy, uSys, { decimals: 2 })}`
+                : faceAxisMeta.faceId === 'left' || faceAxisMeta.faceId === 'right'
+                ? `Moving Left / Right: X ${formatShortLength(startDx, uSys, { decimals: 1 })} · Z ${formatShortLength(startDz, uSys, { decimals: 1 })}`
+                : `Moving Forward / Back: X ${formatShortLength(startDx, uSys, { decimals: 1 })} · Z ${formatShortLength(startDz, uSys, { decimals: 1 })}`
               : role === 'move'
               ? `Moving: X ${formatShortLength(startDx, uSys, { decimals: 1 })} · Z ${formatShortLength(startDz, uSys, { decimals: 1 })}`
               : role === 'rotate'
@@ -873,8 +922,10 @@ export default function SculptureViewer3D({
         if (showEditGizmoRef.current) {
           const picked = pickGizmoInteraction();
           if (picked?.kind === 'handle') {
-            if (hoveredFaceIdRef.current) {
-              hoveredFaceIdRef.current = '';
+            const nextHoverFace =
+              picked.role === 'face-axis' ? picked.hit?.object?.userData?.gizmoFace?.id || '' : '';
+            if (hoveredFaceIdRef.current !== nextHoverFace) {
+              hoveredFaceIdRef.current = nextHoverFace;
               syncFaceHighlightOpacity();
             }
             updateHoveredSibling(null);
@@ -902,10 +953,42 @@ export default function SculptureViewer3D({
         return;
       }
 
-      if (!raycaster.ray.intersectPlane(dragPlane, hitPoint)) return;
-
       const ranges = moveRangesRef.current;
       const capScale = Math.max(0.2, Number(maxSafeScaleRef.current || 60));
+
+      if (dragState.role === 'face-axis' && dragState.faceAxisMeta) {
+        const meta = dragState.faceAxisMeta;
+        let planeHit = null;
+        if (meta.mode === 'plane') {
+          if (!raycaster.ray.intersectPlane(dragPlane, hitPoint)) return;
+          planeHit = hitPoint;
+        }
+        const patch = computeFaceAxisDragTransform({
+          axisDir: meta.axisDir,
+          mode: meta.mode,
+          startDx: dragState.startDx,
+          startDy: dragState.startDy,
+          startDz: dragState.startDz,
+          startPt: dragState.startPt,
+          hitPoint: planeHit,
+          deltaClientY: evt.clientY - meta.startClientY,
+          pullSign: meta.pullSign,
+          metersPerPx: meta.metersPerPx,
+          moveRanges: ranges
+        });
+        const uSys = unitSystemRef.current;
+        setGizmoStatusText(
+          meta.isVertical
+            ? `Moving Up / Down: Y ${formatShortLength(patch.dy ?? dragState.startDy, uSys, { decimals: 2 })}`
+            : meta.faceId === 'left' || meta.faceId === 'right'
+            ? `Moving Left / Right: X ${formatShortLength(patch.dx ?? dragState.startDx, uSys, { decimals: 1 })} · Z ${formatShortLength(patch.dz ?? dragState.startDz, uSys, { decimals: 1 })}`
+            : `Moving Forward / Back: X ${formatShortLength(patch.dx ?? dragState.startDx, uSys, { decimals: 1 })} · Z ${formatShortLength(patch.dz ?? dragState.startDz, uSys, { decimals: 1 })}`
+        );
+        onTransformChangeRef.current?.(patch);
+        return;
+      }
+
+      if (!raycaster.ray.intersectPlane(dragPlane, hitPoint)) return;
 
       if (dragState.role === 'scale') {
         const curDist = Math.hypot(hitPoint.x - dragState.pivotX, hitPoint.z - dragState.pivotZ);
@@ -1231,6 +1314,7 @@ export default function SculptureViewer3D({
       clearGroup(gizmoOverlay);
       gizmoHitMeshesRef.current = [];
       gizmoFaceMeshesRef.current = [];
+      gizmoFaceBallVisualsRef.current = [];
       gizmoTiltBarMatsRef.current = { x: null, z: null };
       hoveredFaceIdRef.current = '';
       activeFaceIdRef.current = '';
@@ -1535,6 +1619,7 @@ export default function SculptureViewer3D({
     clearGroup(gizmoOverlay);
     gizmoHitMeshesRef.current = [];
     gizmoFaceMeshesRef.current = [];
+    gizmoFaceBallVisualsRef.current = [];
     gizmoTiltBarMatsRef.current = { x: null, z: null };
     siblingHitMeshesRef.current = [];
     gizmoYawRadRef.current = yawRad;
@@ -1736,16 +1821,21 @@ export default function SculptureViewer3D({
         left: { center: [-hw, footH / 2, 0], normal: [-1, 0, 0] }
       };
       const upVec = new THREE.Vector3(0, 1, 0);
+      const faceBallVisualList = [];
       for (const face of GIZMO_FACE_BALL_FACES) {
         const spec = faceBallSpecs[face.id];
         if (!spec) continue;
         const faceR = gizmoSizing.faceBallRadii[face.id] ?? knobR;
+        const isActiveBall = activeFaceIdRef.current === face.id;
+        const isHoverBall = hoveredFaceIdRef.current === face.id;
+        const initBallScale = isActiveBall ? 1.24 : isHoverBall ? 1.15 : 1;
         const faceBall = new THREE.Mesh(new THREE.SphereGeometry(faceR, 16, 14), faceBallMat);
         faceBall.position.set(spec.center[0], spec.center[1], spec.center[2]);
+        faceBall.scale.setScalar(initBallScale);
         faceBall.userData = { gizmoRole: 'face-ball-visual', gizmoFaceId: face.id, radius: faceR };
         gizmoRoot.add(faceBall);
 
-        // Outward directional arrow cone tip on the face ball so users immediately recognize it moves along that face
+        // Outward directional arrow cone tip on the face ball so users immediately recognize it pulls/pushes along that axis
         const normalVec = new THREE.Vector3(spec.normal[0], spec.normal[1], spec.normal[2]).normalize();
         const arrowCone = new THREE.Mesh(
           new THREE.ConeGeometry(faceR * 0.58, faceR * 0.95, 10),
@@ -1755,21 +1845,26 @@ export default function SculptureViewer3D({
         arrowCone.position
           .copy(faceBall.position)
           .addScaledVector(normalVec, faceR * 1.28);
+        arrowCone.scale.setScalar(initBallScale);
         gizmoRoot.add(arrowCone);
+        faceBallVisualList.push({ faceId: face.id, ball: faceBall, cone: arrowCone });
 
         const hitBall = new THREE.Mesh(
-          new THREE.SphereGeometry(Math.max(hitPad, faceR * 2.2), 10, 8),
+          new THREE.SphereGeometry(Math.max(hitPad, faceR * 2.4), 10, 8),
           invisibleHitMat
         );
-        hitBall.position.copy(faceBall.position);
+        hitBall.position
+          .copy(faceBall.position)
+          .addScaledVector(normalVec, faceR * 0.45);
         hitBall.userData = {
-          gizmoRole: 'face',
+          gizmoRole: 'face-axis',
           gizmoFace: face,
           gizmoFaceBall: true
         };
         gizmoRoot.add(hitBall);
         hitList.push(hitBall);
       }
+      gizmoFaceBallVisualsRef.current = faceBallVisualList;
 
       // (E) Vertical Height Measurement Ruler alongside the rotated artwork (0 -> rotated top)
       const rulerOffset = Math.max(0.14, knobR * 1.4);
@@ -2675,7 +2770,7 @@ export default function SculptureViewer3D({
                 align="left"
               >
                 <div className="viewer-gizmo-instructions-body" data-testid="sculpture-gizmo-instructions">
-                  <div>🔴 <strong>Face Balls (arrow):</strong> Drag face to move</div>
+                  <div>🔴 <strong>Face Balls (arrow):</strong> Pull / push along arrow</div>
                   <div>🟡 <strong>Corner Balls (ring):</strong> Drag corner to scale</div>
                   <div>🔵 <strong>Vertical Corner Bars:</strong> Drag to rotate (Yaw)</div>
                   <div>🟢 <strong>Horizontal Edge Bars:</strong> Drag to tilt up/down</div>
@@ -2734,7 +2829,7 @@ export default function SculptureViewer3D({
                       className="viewer-gizmo-instructions-body"
                       data-testid="sculpture-gizmo-instructions"
                     >
-                      <div>🔴 <strong>Face Balls (arrow):</strong> Move along face</div>
+                      <div>🔴 <strong>Face Balls (arrow):</strong> Pull / push forward, back, side, or up</div>
                       <div>🟡 <strong>Corner Balls (ring):</strong> Scale artwork</div>
                       <div>🔵 <strong>Vertical Corner Bars:</strong> Rotate (Yaw)</div>
                       <div>🟢 <strong>Horizontal Edge Bars:</strong> Tilt Up/Down</div>
