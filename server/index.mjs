@@ -79,6 +79,7 @@ import {
 } from '../shared/webPushService.mjs';
 import {
   buildLandSharePageHtml,
+  buildRangeAwareResponsePayload,
   buildSculptureSharePageHtml,
   computeLandOgContentSig,
   computeSculptureOgContentSig,
@@ -2790,6 +2791,28 @@ export function createAppServer(serverOptions = {}) {
     return res.status(checked.valid ? 200 : 400).json(payload);
   });
 
+  const sendRangeAwareOgResponse = (req, res, { bytes, contentType, headers = {} }) => {
+    const rawBytes = bytes instanceof Uint8Array ? bytes : Buffer.from(bytes || '');
+    const payload = buildRangeAwareResponsePayload({
+      bytes: rawBytes,
+      rangeHeader: req.get('Range') || ''
+    });
+    res.set('Content-Type', contentType);
+    res.set('Content-Length', String(payload.contentLength));
+    res.set('Accept-Ranges', 'bytes');
+    res.set('Content-Disposition', 'inline');
+    if (payload.contentRange) {
+      res.set('Content-Range', payload.contentRange);
+    }
+    for (const [k, v] of Object.entries(headers)) {
+      res.set(k, String(v));
+    }
+    if (req.method === 'HEAD' || payload.status === 416) {
+      return res.status(payload.status).end();
+    }
+    return res.status(payload.status).send(Buffer.from(payload.body));
+  };
+
   app.get('/api/og/land/:parcelId', async (req, res) => {
     try {
       const rawId = String(req.params.parcelId || '').replace(/\.png$/i, '').trim();
@@ -2851,15 +2874,18 @@ export function createAppServer(serverOptions = {}) {
         ogSource = ogMode === 'logo' ? 'brand-logo' : 'dynamic-isometric';
       }
 
-      res.set('Content-Type', outMime);
-      res.set(
-        'Cache-Control',
-        req.query?.v ? 'public, max-age=300' : 'public, max-age=60, must-revalidate'
-      );
-      res.set('X-Content-Type-Options', 'nosniff');
-      res.set('X-OG-Source', ogSource);
-      res.set('X-OG-Content-Sig', liveSig);
-      res.send(Buffer.from(outBytes));
+      return sendRangeAwareOgResponse(req, res, {
+        bytes: outBytes,
+        contentType: outMime,
+        headers: {
+          'Cache-Control': req.query?.v
+            ? 'public, max-age=300'
+            : 'public, max-age=60, must-revalidate',
+          'X-Content-Type-Options': 'nosniff',
+          'X-OG-Source': ogSource,
+          'X-OG-Content-Sig': liveSig
+        }
+      });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Failed to render land OG image' });
     }
@@ -2883,9 +2909,13 @@ export function createAppServer(serverOptions = {}) {
         apiOrigin: origin,
         publicUrl: process.env.PUBLIC_URL || origin
       });
-      res.set('Content-Type', 'text/html; charset=utf-8');
-      res.set('Cache-Control', 'public, max-age=60');
-      res.send(html);
+      return sendRangeAwareOgResponse(req, res, {
+        bytes: Buffer.from(html, 'utf8'),
+        contentType: 'text/html; charset=utf-8',
+        headers: {
+          'Cache-Control': 'public, max-age=60'
+        }
+      });
     } catch (err) {
       res.status(500).send(err?.message || 'Failed to build share page');
     }
@@ -2932,15 +2962,18 @@ export function createAppServer(serverOptions = {}) {
           parcel: parcelObj
         });
       }
-      res.set('Content-Type', outMime);
-      res.set(
-        'Cache-Control',
-        req.query?.v ? 'public, max-age=300' : 'public, max-age=60, must-revalidate'
-      );
-      res.set('X-Content-Type-Options', 'nosniff');
-      res.set('X-OG-Source', ogSource);
-      res.set('X-OG-Content-Sig', liveSig);
-      res.send(Buffer.from(outBytes));
+      return sendRangeAwareOgResponse(req, res, {
+        bytes: outBytes,
+        contentType: outMime,
+        headers: {
+          'Cache-Control': req.query?.v
+            ? 'public, max-age=300'
+            : 'public, max-age=60, must-revalidate',
+          'X-Content-Type-Options': 'nosniff',
+          'X-OG-Source': ogSource,
+          'X-OG-Content-Sig': liveSig
+        }
+      });
     } catch (err) {
       res.status(500).json({ error: err?.message || 'Failed to render sculpture OG image' });
     }
@@ -2974,9 +3007,13 @@ export function createAppServer(serverOptions = {}) {
         apiOrigin: origin,
         publicUrl: process.env.PUBLIC_URL || origin
       });
-      res.set('Content-Type', 'text/html; charset=utf-8');
-      res.set('Cache-Control', 'public, max-age=60');
-      res.send(html);
+      return sendRangeAwareOgResponse(req, res, {
+        bytes: Buffer.from(html, 'utf8'),
+        contentType: 'text/html; charset=utf-8',
+        headers: {
+          'Cache-Control': 'public, max-age=60'
+        }
+      });
     } catch (err) {
       res.status(500).send(err?.message || 'Failed to build sculpture share page');
     }

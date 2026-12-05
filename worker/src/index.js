@@ -52,11 +52,15 @@ import {
   upsertPushSubscription
 } from '../../shared/webPushService.mjs';
 import {
+  buildLandOgMetadata,
   buildLandSharePageHtml,
+  buildRangeAwareResponsePayload,
+  buildSculptureOgMetadata,
   buildSculptureSharePageHtml,
   computeLandOgContentSig,
   computeSculptureOgContentSig,
   decodeOgImageDataUrl,
+  injectOgMetaIntoSpaHtml,
   normalizeLandOgImageMode,
   renderBrandLogoOgPng,
   renderLandOgPng,
@@ -4150,6 +4154,142 @@ export default {
       );
     }
 
+    const ogUtf8Encoder = new TextEncoder();
+
+    function buildRangeAwareWorkerResponse({
+      bytes,
+      contentType,
+      extraHeaders = {}
+    }) {
+      const payload = buildRangeAwareResponsePayload({
+        bytes,
+        rangeHeader: request.headers.get('Range') || ''
+      });
+      const outHeaders = new Headers(extraHeaders);
+      outHeaders.delete('Content-Encoding');
+      outHeaders.delete('Content-Range');
+      outHeaders.set('Content-Type', contentType);
+      outHeaders.set('Content-Length', String(payload.contentLength));
+      outHeaders.set('Accept-Ranges', 'bytes');
+      outHeaders.set('Content-Disposition', 'inline');
+      if (payload.contentRange) {
+        outHeaders.set('Content-Range', payload.contentRange);
+      }
+      return new Response(
+        request.method === 'HEAD' || payload.status === 416 ? null : payload.body,
+        {
+          status: payload.status,
+          headers: outHeaders
+        }
+      );
+    }
+
+    async function matchOgEdgeCache(cacheKeyUrl) {
+      try {
+        const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
+        if (!edgeCache) return null;
+        const hit = await edgeCache.match(new Request(cacheKeyUrl, { method: 'GET' }));
+        if (!hit || !hit.ok) return null;
+        const buf = await hit.arrayBuffer();
+        return {
+          bytes: new Uint8Array(buf),
+          contentType: hit.headers.get('Content-Type') || 'application/octet-stream',
+          cacheControl: hit.headers.get('Cache-Control') || '',
+          ogSource: hit.headers.get('X-OG-Source') || '',
+          ogContentSig: hit.headers.get('X-OG-Content-Sig') || ''
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    function storeOgEdgeCache(
+      cacheKeyUrl,
+      { bytes, contentType, cacheControl, ogSource = '', ogContentSig = '' }
+    ) {
+      try {
+        const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
+        if (!edgeCache || !bytes?.byteLength) return;
+        const putHeaders = new Headers({
+          'Content-Type': contentType,
+          'Content-Length': String(bytes.byteLength),
+          'Cache-Control': cacheControl || 'public, max-age=60, s-maxage=120',
+          'Accept-Ranges': 'bytes',
+          'Content-Disposition': 'inline'
+        });
+        if (ogSource) putHeaders.set('X-OG-Source', ogSource);
+        if (ogContentSig) putHeaders.set('X-OG-Content-Sig', ogContentSig);
+        const putPromise = edgeCache
+          .put(
+            new Request(cacheKeyUrl, { method: 'GET' }),
+            new Response(bytes, { status: 200, headers: putHeaders })
+          )
+          .catch(() => {});
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(putPromise);
+        }
+      } catch {
+        // ignore cache write failures on unsupported runtimes
+      }
+    }
+
+    async function loadFastSculptureForOg(rawId) {
+      if (!env?.DB || !rawId) {
+        return {
+          sculptureObj: { id: rawId, title: '3D Artwork', voxels: [] },
+          parcelObj: null
+        };
+      }
+      const row = await env.DB.prepare(
+        `SELECT s.id, s.title, s.description, s.parcel_id, s.place_name,
+                s.voxel_count, s.preview_data_url, s.og_preview_url, s.created_at,
+                m.model_format AS custom_model_format,
+                COALESCE(a.current_rev, 1) AS current_rev,
+                COALESCE(pc.custom_name, '') AS parcel_custom_name,
+                COALESCE(pc.updated_at, '') AS parcel_updated_at
+         FROM sculptures s
+         LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+         LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
+         LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
+         WHERE s.id = ? AND s.hidden = 0
+         LIMIT 1`
+      )
+        .bind(rawId)
+        .first()
+        .catch(() => null);
+      if (!row) {
+        return {
+          sculptureObj: { id: rawId, title: '3D Artwork', voxels: [] },
+          parcelObj: null
+        };
+      }
+      const sculptureObj = {
+        id: row.id,
+        title: row.title || '3D Artwork',
+        description: row.description || '',
+        parcelId: row.parcel_id || '',
+        parcelName: row.parcel_custom_name || '',
+        placeName: row.place_name || '',
+        modelType: row.custom_model_format ? 'custom-3d' : 'voxel',
+        voxelCount: Number(row.voxel_count || 0),
+        voxels: [],
+        previewDataUrl: row.preview_data_url || '',
+        ogPreviewUrl: row.og_preview_url || '',
+        currentRev: Number(row.current_rev || 1),
+        createdAt: row.created_at || '',
+        updatedAt: row.parcel_updated_at || row.created_at || ''
+      };
+      const parcelObj = row.parcel_id
+        ? {
+            parcelId: row.parcel_id,
+            customName: row.parcel_custom_name || '',
+            placeName: row.place_name || '',
+            updatedAt: row.parcel_updated_at || ''
+          }
+        : null;
+      return { sculptureObj, parcelObj };
+    }
+
     async function readStoredOgImageBytes(storedUrl) {
       const raw = String(storedUrl || '').trim();
       if (!raw) return null;
@@ -4175,6 +4315,27 @@ export default {
     if (landOgMatch && (request.method === 'GET' || request.method === 'HEAD')) {
       const rawId = decodeURIComponent(landOgMatch[1] || '').trim();
       const slugHint = String(url.searchParams.get('slug') || '').replace(/-/g, ' ').trim();
+      const hasVersion = Boolean(url.searchParams.get('v'));
+      const cacheKeyUrl = `${url.origin}${pathname}${hasVersion ? `?v=${encodeURIComponent(url.searchParams.get('v'))}` : ''}`;
+      const cached = await matchOgEdgeCache(cacheKeyUrl);
+      if (cached) {
+        return buildRangeAwareWorkerResponse({
+          bytes: cached.bytes,
+          contentType: cached.contentType,
+          extraHeaders: {
+            'Cache-Control':
+              cached.cacheControl ||
+              (hasVersion
+                ? 'public, max-age=300, s-maxage=600'
+                : 'public, max-age=60, must-revalidate'),
+            'X-Content-Type-Options': 'nosniff',
+            'X-OG-Source': cached.ogSource || 'edge-cache',
+            'X-OG-Content-Sig': cached.ogContentSig || '',
+            'X-OG-Cache': 'HIT',
+            ...corsHeaders(request)
+          }
+        });
+      }
       let detail = null;
       try {
         detail = await getPublicParcelDetail(d1Adapter, { parcelOrSlug: rawId });
@@ -4232,17 +4393,25 @@ export default {
         ogSource = ogMode === 'logo' ? 'brand-logo' : 'dynamic-isometric';
       }
 
-      const hasVersion = Boolean(url.searchParams.get('v'));
-      return new Response(request.method === 'HEAD' ? null : outBytes, {
-        status: 200,
-        headers: {
-          'Content-Type': outMime,
-          'Cache-Control': hasVersion
-            ? 'public, max-age=300, s-maxage=600'
-            : 'public, max-age=60, must-revalidate',
+      const cacheControl = hasVersion
+        ? 'public, max-age=300, s-maxage=600'
+        : 'public, max-age=60, must-revalidate';
+      storeOgEdgeCache(cacheKeyUrl, {
+        bytes: outBytes,
+        contentType: outMime,
+        cacheControl,
+        ogSource,
+        ogContentSig: liveSig
+      });
+      return buildRangeAwareWorkerResponse({
+        bytes: outBytes,
+        contentType: outMime,
+        extraHeaders: {
+          'Cache-Control': cacheControl,
           'X-Content-Type-Options': 'nosniff',
           'X-OG-Source': ogSource,
           'X-OG-Content-Sig': liveSig,
+          'X-OG-Cache': 'MISS',
           ...corsHeaders(request)
         }
       });
@@ -4252,6 +4421,18 @@ export default {
     if (landShareMatch && (request.method === 'GET' || request.method === 'HEAD')) {
       const rawId = decodeURIComponent(landShareMatch[1] || '').trim();
       const slugHint = String(url.searchParams.get('slug') || '').replace(/-/g, ' ').trim();
+      const cacheKeyUrl = `${url.origin}${pathname}`;
+      const cached = await matchOgEdgeCache(cacheKeyUrl);
+      if (cached) {
+        return buildRangeAwareWorkerResponse({
+          bytes: cached.bytes,
+          contentType: 'text/html; charset=utf-8',
+          extraHeaders: {
+            'Cache-Control': 'public, max-age=60, s-maxage=120',
+            'X-OG-Cache': 'HIT'
+          }
+        });
+      }
       let detail = null;
       try {
         detail = await getPublicParcelDetail(d1Adapter, { parcelOrSlug: rawId });
@@ -4265,11 +4446,18 @@ export default {
         apiOrigin: url.origin,
         publicUrl: String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '')
       });
-      return new Response(request.method === 'HEAD' ? null : html, {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'public, max-age=60, s-maxage=120'
+      const htmlBytes = ogUtf8Encoder.encode(html);
+      storeOgEdgeCache(cacheKeyUrl, {
+        bytes: htmlBytes,
+        contentType: 'text/html; charset=utf-8',
+        cacheControl: 'public, max-age=60, s-maxage=120'
+      });
+      return buildRangeAwareWorkerResponse({
+        bytes: htmlBytes,
+        contentType: 'text/html; charset=utf-8',
+        extraHeaders: {
+          'Cache-Control': 'public, max-age=60, s-maxage=120',
+          'X-OG-Cache': 'MISS'
         }
       });
     }
@@ -4277,24 +4465,28 @@ export default {
     const sculptureOgMatch = pathname.match(/^\/api\/og\/sculpture\/([^/]+?)(?:\.png)?$/i);
     if (sculptureOgMatch && (request.method === 'GET' || request.method === 'HEAD')) {
       const rawId = decodeURIComponent(sculptureOgMatch[1] || '').trim();
-      const row = await env.DB.prepare(`${WORKER_SCULPTURE_SELECT_SQL} WHERE s.id = ? AND s.hidden = 0`)
-        .bind(rawId)
-        .first()
-        .catch(() => null);
-      const sculptureObj = row
-        ? serializeSculptureRow(row, { includeVoxels: true })
-        : { id: rawId, title: '3D Artwork', voxels: [] };
-      let parcelObj = null;
-      if (sculptureObj?.parcelId) {
-        try {
-          const pDetail = await getPublicParcelDetail(d1Adapter, {
-            parcelOrSlug: sculptureObj.parcelId
-          });
-          parcelObj = pDetail?.parcel || null;
-        } catch {
-          parcelObj = null;
-        }
+      const hasVersion = Boolean(url.searchParams.get('v'));
+      const cacheKeyUrl = `${url.origin}${pathname}${hasVersion ? `?v=${encodeURIComponent(url.searchParams.get('v'))}` : ''}`;
+      const cached = await matchOgEdgeCache(cacheKeyUrl);
+      if (cached) {
+        return buildRangeAwareWorkerResponse({
+          bytes: cached.bytes,
+          contentType: cached.contentType,
+          extraHeaders: {
+            'Cache-Control':
+              cached.cacheControl ||
+              (hasVersion
+                ? 'public, max-age=300, s-maxage=600'
+                : 'public, max-age=60, must-revalidate'),
+            'X-Content-Type-Options': 'nosniff',
+            'X-OG-Source': cached.ogSource || 'edge-cache',
+            'X-OG-Content-Sig': cached.ogContentSig || '',
+            'X-OG-Cache': 'HIT',
+            ...corsHeaders(request)
+          }
+        });
       }
+      const { sculptureObj, parcelObj } = await loadFastSculptureForOg(rawId);
       const liveSig = computeSculptureOgContentSig({
         sculpture: sculptureObj,
         parcel: parcelObj
@@ -4312,22 +4504,43 @@ export default {
         }
       }
       if (!outBytes) {
+        if (sculptureObj.voxelCount > 0 && env?.DB) {
+          const voxRow = await env.DB.prepare('SELECT voxels_json FROM sculptures WHERE id = ? LIMIT 1')
+            .bind(rawId)
+            .first()
+            .catch(() => null);
+          if (voxRow?.voxels_json) {
+            try {
+              sculptureObj.voxels = JSON.parse(voxRow.voxels_json);
+            } catch {
+              sculptureObj.voxels = [];
+            }
+          }
+        }
         outBytes = await renderSculptureOgPng({
           sculpture: sculptureObj,
           parcel: parcelObj
         });
       }
-      const hasVersion = Boolean(url.searchParams.get('v'));
-      return new Response(request.method === 'HEAD' ? null : outBytes, {
-        status: 200,
-        headers: {
-          'Content-Type': outMime,
-          'Cache-Control': hasVersion
-            ? 'public, max-age=300, s-maxage=600'
-            : 'public, max-age=60, must-revalidate',
+      const cacheControl = hasVersion
+        ? 'public, max-age=300, s-maxage=600'
+        : 'public, max-age=60, must-revalidate';
+      storeOgEdgeCache(cacheKeyUrl, {
+        bytes: outBytes,
+        contentType: outMime,
+        cacheControl,
+        ogSource,
+        ogContentSig: liveSig
+      });
+      return buildRangeAwareWorkerResponse({
+        bytes: outBytes,
+        contentType: outMime,
+        extraHeaders: {
+          'Cache-Control': cacheControl,
           'X-Content-Type-Options': 'nosniff',
           'X-OG-Source': ogSource,
           'X-OG-Content-Sig': liveSig,
+          'X-OG-Cache': 'MISS',
           ...corsHeaders(request)
         }
       });
@@ -4336,24 +4549,19 @@ export default {
     const sculptureShareMatch = pathname.match(/^\/share\/sculpture\/([^/]+)$/i);
     if (sculptureShareMatch && (request.method === 'GET' || request.method === 'HEAD')) {
       const rawId = decodeURIComponent(sculptureShareMatch[1] || '').trim();
-      const row = await env.DB.prepare(`${WORKER_SCULPTURE_SELECT_SQL} WHERE s.id = ? AND s.hidden = 0`)
-        .bind(rawId)
-        .first()
-        .catch(() => null);
-      const sculptureObj = row
-        ? serializeSculptureRow(row, { includeVoxels: false })
-        : { id: rawId, title: '3D Artwork' };
-      let parcelObj = null;
-      if (sculptureObj?.parcelId) {
-        try {
-          const pDetail = await getPublicParcelDetail(d1Adapter, {
-            parcelOrSlug: sculptureObj.parcelId
-          });
-          parcelObj = pDetail?.parcel || null;
-        } catch {
-          parcelObj = null;
-        }
+      const cacheKeyUrl = `${url.origin}${pathname}`;
+      const cached = await matchOgEdgeCache(cacheKeyUrl);
+      if (cached) {
+        return buildRangeAwareWorkerResponse({
+          bytes: cached.bytes,
+          contentType: 'text/html; charset=utf-8',
+          extraHeaders: {
+            'Cache-Control': 'public, max-age=60, s-maxage=120',
+            'X-OG-Cache': 'HIT'
+          }
+        });
       }
+      const { sculptureObj, parcelObj } = await loadFastSculptureForOg(rawId);
       const html = buildSculptureSharePageHtml({
         sculptureId: rawId,
         sculpture: sculptureObj,
@@ -4361,11 +4569,18 @@ export default {
         apiOrigin: url.origin,
         publicUrl: String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '')
       });
-      return new Response(request.method === 'HEAD' ? null : html, {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'public, max-age=60, s-maxage=120'
+      const htmlBytes = ogUtf8Encoder.encode(html);
+      storeOgEdgeCache(cacheKeyUrl, {
+        bytes: htmlBytes,
+        contentType: 'text/html; charset=utf-8',
+        cacheControl: 'public, max-age=60, s-maxage=120'
+      });
+      return buildRangeAwareWorkerResponse({
+        bytes: htmlBytes,
+        contentType: 'text/html; charset=utf-8',
+        extraHeaders: {
+          'Cache-Control': 'public, max-age=60, s-maxage=120',
+          'X-OG-Cache': 'MISS'
         }
       });
     }
@@ -4473,6 +4688,21 @@ export default {
           offloadImageFn: ({ dataUrl, prefix, id }) =>
             offloadDataUrlToR2(env, { dataUrl, prefix, id, origin: url.origin })
         });
+        try {
+          const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
+          if (edgeCache) {
+            const cleanPid = encodeURIComponent(String(parcelId || '').trim().toUpperCase());
+            const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '');
+            const purge = Promise.allSettled([
+              edgeCache.delete(new Request(`${url.origin}/share/land/${cleanPid}`, { method: 'GET' })),
+              edgeCache.delete(new Request(`${url.origin}/api/og/land/${cleanPid}.png`, { method: 'GET' })),
+              edgeCache.delete(new Request(`${publicOrigin}/__og_spa__/parcel/${cleanPid}`, { method: 'GET' }))
+            ]);
+            if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(purge);
+          }
+        } catch {
+          // ignore edge cache purge errors
+        }
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'OG preview settings update failed', {
@@ -4504,6 +4734,21 @@ export default {
           offloadImageFn: ({ dataUrl, prefix, id }) =>
             offloadDataUrlToR2(env, { dataUrl, prefix, id, origin: url.origin })
         });
+        try {
+          const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
+          if (edgeCache) {
+            const cleanSid = encodeURIComponent(String(sculptureId || '').trim());
+            const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '');
+            const purge = Promise.allSettled([
+              edgeCache.delete(new Request(`${url.origin}/share/sculpture/${cleanSid}`, { method: 'GET' })),
+              edgeCache.delete(new Request(`${url.origin}/api/og/sculpture/${cleanSid}.png`, { method: 'GET' })),
+              edgeCache.delete(new Request(`${publicOrigin}/__og_spa__/sculpture/${cleanSid}`, { method: 'GET' }))
+            ]);
+            if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(purge);
+          }
+        } catch {
+          // ignore edge cache purge errors
+        }
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Sculpture OG preview upload failed', {
@@ -7179,6 +7424,108 @@ export default {
           }
           for (const [k, v] of Object.entries(buildWebBotAuthHeaders(request, webBotAuthVerdict))) {
             headers.set(k, v);
+          }
+          // Inject dynamic object/land OG meta tags directly into spray.land/?sculpture=... and
+          // spray.land/?parcel=... responses so Signal, X, iMessage & crawlers always get rich
+          // previews with alt tags and descriptions even for direct app URLs!
+          if (isHtml && env?.DB) {
+            const pathScMatch = pathname.match(/^\/sculpture\/([^/]+)$/i);
+            const qSculpture = String(
+              url.searchParams.get('sculpture') ||
+                url.searchParams.get('s') ||
+                (pathScMatch ? decodeURIComponent(pathScMatch[1]) : '')
+            ).trim();
+            const pathLandMatch = pathname.match(/^\/(?:land|p|l)\/([^/]+)$/i);
+            const qParcel = String(
+              url.searchParams.get('parcel') ||
+                url.searchParams.get('land') ||
+                url.searchParams.get('p') ||
+                url.searchParams.get('l') ||
+                (pathLandMatch ? decodeURIComponent(pathLandMatch[1]) : '')
+            ).trim();
+            if (qSculpture || qParcel) {
+              const spaCacheKeyUrl = `${url.origin}/__og_spa__/${
+                qSculpture
+                  ? `sculpture/${encodeURIComponent(qSculpture)}`
+                  : `parcel/${encodeURIComponent(qParcel)}`
+              }`;
+              headers.delete('Content-Encoding');
+              headers.delete('Content-Length');
+              headers.delete('Content-Range');
+              headers.delete('ETag');
+              headers.set('Content-Type', 'text/html; charset=utf-8');
+              const extraHeaders = {};
+              headers.forEach((v, k) => {
+                extraHeaders[k] = v;
+              });
+              const cachedSpa = await matchOgEdgeCache(spaCacheKeyUrl);
+              if (cachedSpa) {
+                return buildRangeAwareWorkerResponse({
+                  bytes: cachedSpa.bytes,
+                  contentType: 'text/html; charset=utf-8',
+                  extraHeaders: {
+                    ...extraHeaders,
+                    'X-OG-Cache': 'HIT'
+                  }
+                });
+              }
+              let dynamicOgMeta = null;
+              if (qSculpture) {
+                const { sculptureObj, parcelObj } = await loadFastSculptureForOg(qSculpture);
+                dynamicOgMeta = buildSculptureOgMetadata({
+                  sculptureId: qSculpture,
+                  sculpture: sculptureObj,
+                  parcel: parcelObj,
+                  apiOrigin: discoveryApiOrigin,
+                  publicUrl: url.origin
+                });
+              } else if (qParcel) {
+                let detail = null;
+                try {
+                  detail = await getPublicParcelDetail(d1Adapter, { parcelOrSlug: qParcel });
+                } catch {
+                  detail = { parcel: { parcelId: qParcel }, sculptures: [] };
+                }
+                dynamicOgMeta = buildLandOgMetadata({
+                  parcelId: qParcel,
+                  parcel: detail?.parcel || { parcelId: qParcel },
+                  sculptures: detail?.sculptures || [],
+                  apiOrigin: discoveryApiOrigin,
+                  publicUrl: url.origin
+                });
+              }
+              if (dynamicOgMeta) {
+                let fullHtmlRes = assetRes;
+                if (
+                  request.method === 'HEAD' ||
+                  request.headers.has('Range') ||
+                  assetRes.status === 206
+                ) {
+                  fullHtmlRes = await env.ASSETS.fetch(
+                    new Request(new URL('/', url.origin).toString(), {
+                      method: 'GET',
+                      headers: { Accept: 'text/html,application/xhtml+xml' }
+                    })
+                  );
+                }
+                const rawHtml = await fullHtmlRes.text();
+                const rewritten = injectOgMetaIntoSpaHtml(rawHtml, dynamicOgMeta);
+                const rewrittenBytes = ogUtf8Encoder.encode(rewritten);
+                storeOgEdgeCache(spaCacheKeyUrl, {
+                  bytes: rewrittenBytes,
+                  contentType: 'text/html; charset=utf-8',
+                  cacheControl: 'public, max-age=0, s-maxage=60'
+                });
+                return buildRangeAwareWorkerResponse({
+                  bytes: rewrittenBytes,
+                  contentType: 'text/html; charset=utf-8',
+                  extraHeaders: {
+                    ...extraHeaders,
+                    'X-OG-Cache': 'MISS'
+                  }
+                });
+              }
+            }
           }
           return new Response(request.method === 'HEAD' ? null : assetRes.body, {
             status: assetRes.status,

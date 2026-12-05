@@ -947,7 +947,8 @@ export default function SculptureModal({
         if (cancelled || !rawThumb) return;
         const composed = await composeCenteredLogoOgPng({
           backgroundDataUrl: rawThumb,
-          mode: 'auto'
+          mode: 'auto',
+          fitMode: 'contain'
         });
         if (cancelled || !composed) return;
         await api.uploadSculptureOgPreview(sculpture.id, { previewDataUrl: composed });

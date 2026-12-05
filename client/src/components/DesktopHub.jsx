@@ -4086,7 +4086,10 @@ export default function DesktopHub({
                                   title="Copy sculpture link"
                                   onClick={async (e) => {
                                     e.stopPropagation();
-                                    await copyToClipboard(buildSculptureShareUrl(sc.id));
+                                    await copyToClipboard(
+                                      buildSculptureOgShareUrl({ sculptureId: sc.id }) ||
+                                        buildSculptureShareUrl(sc.id)
+                                    );
                                     setCopiedId(sc.id);
                                     setTimeout(() => setCopiedId(''), 1800);
                                   }}

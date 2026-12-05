@@ -10,7 +10,12 @@ import {
   parcelLocalOffsetToWorldLatLng
 } from '../../../../shared/sculpturePlacement.mjs';
 import { api, resolveApiUrl } from '../../utils/api.js';
-import { buildLandShareToXUrl, buildSculptureShareUrl, copyToClipboard } from '../../utils/clipboard.js';
+import {
+  buildLandOgShareUrl,
+  buildLandShareToXUrl,
+  buildSculptureShareUrl,
+  copyToClipboard
+} from '../../utils/clipboard.js';
 import {
   registerDesktopZoomableMap,
   zoomMapLibreByDelta
@@ -3049,13 +3054,18 @@ export default function MobileIsometricMap({
         const res = await onCopyLandShareLink(targetParcel);
         ok = res !== false;
       } else {
-        const shareUrl = buildParcelShareUrl({
-          origin: typeof window !== 'undefined' ? window.location.origin : 'https://spray.land',
-          pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
-          parcelId: targetParcel.parcelId,
-          customName: targetParcel.customName || '',
-          compact: true
-        });
+        const shareUrl =
+          buildLandOgShareUrl({
+            parcelId: targetParcel.parcelId,
+            customName: targetParcel.customName || ''
+          }) ||
+          buildParcelShareUrl({
+            origin: typeof window !== 'undefined' ? window.location.origin : 'https://spray.land',
+            pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+            parcelId: targetParcel.parcelId,
+            customName: targetParcel.customName || '',
+            compact: true
+          });
         ok = await copyToClipboard(shareUrl);
       }
       if (ok) {

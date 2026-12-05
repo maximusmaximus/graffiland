@@ -93,6 +93,11 @@ export default function SculptureThumbnail({
       : '');
 
   const title = sculpture?.title || 'Sculpture';
+  const descSnippet = String(sculpture?.description || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+  const previewAlt = descSnippet ? `Preview of ${title} — ${descSnippet}` : `Preview of ${title}`;
   const showBadge = Boolean(
     !hideBadge &&
       formatTag &&
@@ -120,7 +125,7 @@ export default function SculptureThumbnail({
       {thumbUrl ? (
         <img
           src={thumbUrl}
-          alt={`Preview of ${title}`}
+          alt={previewAlt}
           className="gallery-thumb-img"
           loading="lazy"
           decoding="async"
@@ -134,7 +139,7 @@ export default function SculptureThumbnail({
           className="gallery-thumb-svg"
           viewBox={`0 0 ${svgW} ${svgH}`}
           role="img"
-          aria-label={`Preview of ${title}`}
+          aria-label={previewAlt}
         >
           <defs>
             <radialGradient id={`gThumbBg-${sculpture?.id || 'v'}-${variant}`} cx="50%" cy="48%" r="62%">

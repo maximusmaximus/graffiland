@@ -2,6 +2,7 @@ import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
 import { sanitizeApiErrorMessage } from '../../utils/api.js';
 import {
+  buildSculptureOgShareUrl,
   buildSculptureShareUrl,
   buildShareToXUrl,
   copyToClipboard
@@ -720,12 +721,15 @@ export default function PublishSculptureModal({
                 aria-label="Copy shareable link to published sculpture"
                 title="Copy shareable link to published sculpture"
                 onClick={async () => {
-                  const ok = await copyToClipboard(buildSculptureShareUrl(mintReceipt.sculpture.id));
+                  const ok = await copyToClipboard(
+                    buildSculptureOgShareUrl({ sculptureId: mintReceipt.sculpture.id }) ||
+                      buildSculptureShareUrl(mintReceipt.sculpture.id)
+                  );
                   if (ok) {
                     setShareLinkCopied(true);
                     setTimeout(() => setShareLinkCopied(false), 1800);
                   }
-                  onShowHint?.(ok ? 'Copied shareable deep link!' : 'Copy unavailable');
+                  onShowHint?.(ok ? 'Copied shareable link with OG preview!' : 'Copy unavailable');
                 }}
               >
                 {shareLinkCopied ? '✓' : <CopyLinkIcon size={16} />}
