@@ -1254,10 +1254,12 @@ export default function MapView({
 
       <div ref={stageRef} className={`map-container ${compact ? 'compact' : ''}`} data-map-mode="2d" data-map-theme={mapTheme}>
         <div ref={mapHostRef} className={isDarkMap ? '' : 'is-map-light'} style={{ width: '100%', height: '100%' }} />
-        <NeighborEdgeArrowsOverlay
-          arrows={neighborArrows}
-          onSelectParcel={(p) => onSelectParcelRef.current?.(p)}
-        />
+        {!hideFloatingButtons && (
+          <NeighborEdgeArrowsOverlay
+            arrows={neighborArrows}
+            onSelectParcel={(p) => onSelectParcelRef.current?.(p)}
+          />
+        )}
         {compact &&
           !hideFloatingButtons &&
           (onToggle3D || onToggleFullMap || parcels.length > 0 || userLocation) && (
