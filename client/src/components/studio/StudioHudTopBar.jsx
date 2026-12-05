@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
 import { dispatchErrorResolveAction } from '../../utils/errorResolution.js';
 import {
@@ -155,6 +155,43 @@ export default function StudioHudTopBar({
   );
   const openLoginAction = onOpenLogin || onOpenLoginFromHint;
   const isSnapshotMode = mode === 'snapshot';
+  const arSelectCardRef = useRef(null);
+  const showArSelectCard = Boolean(
+    !isInteractingWithLand &&
+      mode === 'preview' &&
+      (arTargetedSculpture || nearbyCameraLand?.isInside)
+  );
+
+  // Measure the live AR bottom card height into a CSS custom property on the HUD layer
+  // so the centered Done pill always lifts cleanly above the card with zero overlap.
+  useEffect(() => {
+    const cardEl = arSelectCardRef.current;
+    const hostEl =
+      cardEl?.closest?.('.hud-layer') ||
+      cardEl?.closest?.('.mobile-studio') ||
+      cardEl?.parentElement ||
+      null;
+    if (!showArSelectCard || !cardEl || !hostEl) {
+      if (hostEl) hostEl.style.removeProperty('--ar-select-card-height');
+      return undefined;
+    }
+    const syncHeight = () => {
+      const h = Math.ceil(cardEl.getBoundingClientRect?.().height || cardEl.offsetHeight || 0);
+      if (h > 0) {
+        hostEl.style.setProperty('--ar-select-card-height', `${h}px`);
+      }
+    };
+    syncHeight();
+    let observer = null;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(syncHeight);
+      observer.observe(cardEl);
+    }
+    return () => {
+      observer?.disconnect();
+      hostEl.style.removeProperty('--ar-select-card-height');
+    };
+  }, [showArSelectCard, arTargetedSculpture, nearbyCameraLand, arPinPreview, arLandTriggers, arLandLinks]);
 
   return (
     <>
@@ -872,6 +909,7 @@ export default function StudioHudTopBar({
         };
         return (
           <div
+            ref={arSelectCardRef}
             className={`ar-select-card hud-interactive${isOnLandCard ? ' is-on-land' : ''}`}
             data-testid="ar-select-card"
             data-on-land={isOnLandCard ? 'true' : 'false'}

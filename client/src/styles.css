@@ -495,12 +495,14 @@ body.webxr-ar-active::backdrop,
   z-index: 25;
 }
 
-/* Right-edge prominent 2-button AR mode toggle (Current Tool <-> Review) */
+/* Right-edge prominent AR mode toggle (Current Tool <-> Review <-> Snap)
+   Anchored cleanly in the upper-middle safe band so it stays strictly below the top HUD
+   and strictly above the bottom AR select card & overhanging Chat FAB on all screen heights. */
 .ar-mode-switch-toggle {
   position: absolute;
-  top: 50%;
+  top: clamp(124px, 27%, calc(100% - 372px));
   right: max(10px, env(safe-area-inset-right));
-  transform: translateY(-50%);
+  transform: none;
   z-index: 36;
   display: flex;
   flex-direction: column;
@@ -1230,6 +1232,14 @@ body.webxr-ar-active::backdrop,
   align-items: center;
   justify-content: center;
   pointer-events: none;
+  transition: bottom 160ms ease;
+}
+
+.draw-done-center-dock.has-ar-select-card {
+  bottom: calc(
+    max(142px, calc(env(safe-area-inset-bottom) + 132px)) +
+      var(--ar-select-card-height, 118px) + 28px
+  );
 }
 
 .draw-done-center-dock.hide-on-dock-mobile {
@@ -2046,6 +2056,10 @@ html.publish-modal-open .webgl-overlay {
   border-radius: 999px;
   background: rgba(8, 12, 22, 0.84);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+}
+
+.scene-scan-box.collapsed.minimized-fab.hide-on-ar-card {
+  display: none;
 }
 
 .scene-scan-box.collapsed.minimized-fab.just-locked {
@@ -4767,6 +4781,10 @@ html.publish-modal-open .webgl-overlay {
   align-items: flex-start;
   gap: 8px;
   padding-right: 48px;
+}
+
+.ar-select-card:not(.is-on-land) .ar-select-card-head {
+  padding-right: 0;
 }
 
 .ar-select-card-head.has-lock-info {
@@ -24969,6 +24987,16 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   .ar-mode-switch-toggle.has-snapshot .ar-mode-switch-btn {
     min-height: 46px;
     padding: 5px 3px;
+  }
+}
+
+@media (max-height: 700px) {
+  .ar-mode-switch-toggle {
+    top: clamp(114px, 24%, calc(100% - 348px));
+  }
+  .ar-mode-switch-toggle.has-snapshot .ar-mode-switch-btn {
+    min-height: 44px;
+    padding: 4px 3px;
   }
 }
 

@@ -20,6 +20,7 @@ export default function ToolCarouselBar({
   painting,
   mode,
   dockOpen,
+  hasArSelectCard = false,
   voxelsLength,
   placedCatalogItem = null,
   transformCollision = null,
@@ -77,9 +78,12 @@ export default function ToolCarouselBar({
     <>
       {showDonePublishCheckbox && (
         <div
-          className={`draw-done-center-dock hud-interactive ${dockOpen ? 'hide-on-dock-mobile' : ''}`}
+          className={`draw-done-center-dock hud-interactive ${
+            dockOpen ? 'hide-on-dock-mobile' : ''
+          } ${hasArSelectCard ? 'has-ar-select-card' : ''}`.trim()}
           data-testid="draw-done-center-dock"
           data-placement="above-calibration-fab"
+          data-above-ar-card={hasArSelectCard ? 'true' : 'false'}
         >
           <button
             type="button"

@@ -11,6 +11,7 @@ export default function SceneCoverageWidget({
   onToggleCollapse,
   dockOpen,
   mode,
+  hasArSelectCard = false,
   onRefreshOrbRescan,
   mappingRestartPrompt = null,
   onRestartMapping = null,
@@ -166,7 +167,7 @@ export default function SceneCoverageWidget({
           isRelocalizing ? 'relocalizing' : 'optimal'
         } ${calibrationJustLocked ? 'just-locked' : ''} ${
           dockOpen || mode === 'transform' ? 'hide-on-dock-mobile' : ''
-        }`}
+        } ${hasArSelectCard ? 'hide-on-ar-card' : ''}`.trim()}
         data-testid="scene-coverage-widget"
         data-placement="above-carousel"
         data-calibration-state={resolvedState}

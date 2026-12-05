@@ -37,7 +37,7 @@ import {
   stepWalkingApproachTracker
 } from '../../utils/arWalkingApproach.js';
 import {
-  computeFloatingLabelSafeTopPx,
+  computeArFloatingHudExclusionZones,
   projectArLandCenterLabels
 } from '../../utils/arFloatingLandLabels.js';
 import {
@@ -636,6 +636,8 @@ function ARViewportCanvasInner({
     let lastGuidancePush = 0;
     let lastSafeTopMeasure = 0;
     let cachedSafeTopPx = 148;
+    let cachedSafeBottomPx = 188;
+    let cachedReservedRects = [];
     let lastGuidanceKey = '';
     let lastFovCheck = 0;
     let lastPixelRatio = renderer.getPixelRatio();
@@ -1676,31 +1678,20 @@ function ARViewportCanvasInner({
           lastSafeTopMeasure = now;
           try {
             const hudRoot = host.parentElement || document;
-            const hostTop = host.getBoundingClientRect().top || 0;
-            let hudBottomPx = 0;
-            const topSelectors = [
-              '[data-testid="ar-nearby-land-pill"]',
-              '.mobile-hud-stack',
-              '.mobile-top-hud-left',
-              '.mobile-top-hud-right'
-            ];
-            for (const sel of topSelectors) {
-              const el = hudRoot.querySelector(sel);
-              if (!el) continue;
-              const rect = el.getBoundingClientRect();
-              if (rect && rect.height > 0) {
-                const relBottom = rect.bottom - hostTop;
-                if (relBottom > hudBottomPx) hudBottomPx = relBottom;
-              }
-            }
-            cachedSafeTopPx = computeFloatingLabelSafeTopPx({
-              hudBottomPx,
+            const hostRect = host.getBoundingClientRect();
+            const zones = computeArFloatingHudExclusionZones({
+              hudRoot,
+              hostRect,
               pillHalfHeightPx: 19,
-              gapPx: 12,
-              fallbackPx: 148
+              gapPx: 12
             });
+            cachedSafeTopPx = zones.safeTopPx;
+            cachedSafeBottomPx = zones.safeBottomPx;
+            cachedReservedRects = zones.reservedRects;
           } catch {
             cachedSafeTopPx = 148;
+            cachedSafeBottomPx = 188;
+            cachedReservedRects = [];
           }
         }
         const projected =
@@ -1719,6 +1710,8 @@ function ARViewportCanvasInner({
                 viewportHeight: vh,
                 selectedLandId,
                 safeTopPx: cachedSafeTopPx,
+                safeBottomPx: cachedSafeBottomPx,
+                reservedRects: cachedReservedRects,
                 allowDockedInside:
                   allowDockedInsideLabelRef?.current !== undefined
                     ? Boolean(allowDockedInsideLabelRef.current)

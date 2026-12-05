@@ -4675,6 +4675,10 @@ export default function MobileStudio({
             painting={brush.painting}
             mode={brush.mode}
             dockOpen={dockOpen}
+            hasArSelectCard={Boolean(
+              brush.mode === 'preview' &&
+                (ar.arTargetedSculpture || (activeInsideLand || ar.primaryCameraLand)?.isInside)
+            )}
             voxelsLength={brush.voxels.length}
             placedCatalogItem={placedCatalogItem}
             transformCollision={brush.transformCollision}
@@ -4713,6 +4717,11 @@ export default function MobileStudio({
             onToggleCollapse={() => pol.setScanBoxCollapsed((v) => !v)}
             dockOpen={dockOpen}
             mode={brush.mode}
+            hasArSelectCard={Boolean(
+              !isInteractingWithLand &&
+                brush.mode === 'preview' &&
+                (ar.arTargetedSculpture || (activeInsideLand || ar.primaryCameraLand)?.isInside)
+            )}
             mappingRestartPrompt={pol.mappingRestartPrompt}
             calibrationState={pol.calibrationState}
             calibrationReadiness={pol.calibrationReadiness}
