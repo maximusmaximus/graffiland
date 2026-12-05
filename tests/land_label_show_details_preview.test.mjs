@@ -258,5 +258,108 @@ describe('Land Label "Show Details" Button -> Full Land Preview Across All Views
     assert.match(css, /\.map-land-label-details-btn\s*\{/);
     assert.match(css, /\.plot-iso-land-details-btn\s*\{/);
     assert.match(css, /\.ar-floating-land-details-btn\s*\{/);
+    assert.match(css, /\.mobile-land-compact-row\s*\{/);
+    assert.match(css, /\.mobile-land-show-details-btn\s*\{/);
+  });
+
+  test('5. Nearest Lands list rows each include a one-tap Show Details button that opens full preview without expanding or focusing the row', async () => {
+    const { default: MobileMapSheet } = await loadJsxModule(
+      'client/src/components/studio/MobileMapSheet.jsx'
+    );
+
+    const openedFull = [];
+    const selectedParcels = [];
+    const parcels = [
+      {
+        parcelId: 'GLAND-SPACE1',
+        customName: 'Spaceman Land',
+        ownerSub: 'user-owner',
+        centerLat: 39.7285,
+        centerLng: -121.8375,
+        stewardStatus: 'awakened',
+        sculptureCount: 1,
+        volume: {
+          centerLat: 39.7285,
+          centerLng: -121.8375,
+          widthMeters: 8,
+          depthMeters: 8,
+          heightMeters: 6
+        }
+      },
+      {
+        parcelId: 'GLAND-SPATIAL2',
+        customName: 'SPATIAL',
+        ownerSub: 'user-other',
+        centerLat: 39.7288,
+        centerLng: -121.8378,
+        stewardStatus: 'awakened',
+        sculptureCount: 2,
+        volume: {
+          centerLat: 39.7288,
+          centerLng: -121.8378,
+          widthMeters: 10,
+          depthMeters: 6,
+          heightMeters: 5
+        }
+      }
+    ];
+
+    const view = RTL.render(
+      React.createElement(MobileMapSheet, {
+        user: { id: 'user-owner', username: 'owner' },
+        ownedParcelIds: ['GLAND-SPACE1'],
+        location: { lat: 39.7285, lng: -121.8375 },
+        mapParcels: parcels,
+        displayedMapSculptures: [],
+        areaSculpturesSorted: [],
+        areaFilterMode: 'all',
+        initialDimensionMode: '3d',
+        onSelectParcel: (pid) => selectedParcels.push(pid),
+        onOpenLandPreview: (land) => openedFull.push(land.parcelId),
+        onClose: () => {}
+      })
+    );
+
+    const cards = view.getAllByTestId('mobile-land-card');
+    assert.equal(cards.length, 2);
+
+    const rowButtons = view.getAllByTestId('land-card-show-details-btn');
+    assert.equal(rowButtons.length, 2, 'Every Nearest Lands row must render a Show Details button');
+    assert.equal(rowButtons[0].textContent, 'Show Details');
+    assert.equal(rowButtons[1].textContent, 'Show Details');
+
+    // Click Show Details on the second (non-owned) land row -> goes straight to full preview
+    RTL.fireEvent.click(rowButtons[1]);
+    assert.deepEqual(openedFull, ['GLAND-SPATIAL2']);
+    assert.deepEqual(
+      selectedParcels,
+      [],
+      'Clicking row Show Details must not trigger card blank-area map focus/selection'
+    );
+    assert.equal(
+      cards[1].getAttribute('data-expanded'),
+      'false',
+      'Clicking row Show Details must not toggle inline card expansion'
+    );
+
+    // Click Show Details on the first (owned) land row -> opens that land too
+    RTL.fireEvent.click(rowButtons[0]);
+    assert.deepEqual(openedFull, ['GLAND-SPATIAL2', 'GLAND-SPACE1']);
+
+    RTL.cleanup();
+
+    // When onOpenLandPreview is omitted, no dead Show Details row button is rendered
+    const noHandlerView = RTL.render(
+      React.createElement(MobileMapSheet, {
+        location: { lat: 39.7285, lng: -121.8375 },
+        mapParcels: parcels,
+        displayedMapSculptures: [],
+        areaSculpturesSorted: [],
+        areaFilterMode: 'all',
+        initialDimensionMode: '3d',
+        onClose: () => {}
+      })
+    );
+    assert.equal(noHandlerView.queryAllByTestId('land-card-show-details-btn').length, 0);
   });
 });

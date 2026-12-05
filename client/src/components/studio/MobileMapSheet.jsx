@@ -1615,42 +1615,6 @@ export default function MobileMapSheet({
                           {renameError}
                         </div>
                       )}
-
-                      {/* Compact single-line summary strip so more lands fit inline */}
-                      <div className="mobile-land-compact-meta" data-testid="land-compact-meta">
-                        {land.distanceLabel && (
-                          <>
-                            <span className="mobile-land-compact-stat is-accent" data-testid="land-distance-badge">
-                              <XeroIcon emoji="📍" size={10} /> {land.distanceLabel}
-                            </span>
-                            <span className="mobile-land-meta-sep" aria-hidden="true">·</span>
-                          </>
-                        )}
-                        <span className="mobile-land-compact-stat">
-                          <XeroIcon emoji="🎨" size={10} /> {land.sculptures.length} art
-                        </span>
-                        {land.compactDimensionsLabel && (
-                          <>
-                            <span className="mobile-land-meta-sep" aria-hidden="true">·</span>
-                            <span className="mobile-land-compact-stat mono">
-                              {land.compactDimensionsLabel}
-                            </span>
-                          </>
-                        )}
-                        {exp.state !== 'permanent' && (
-                          <span
-                            className={`mobile-land-compact-exp ${expBadgeClass}`}
-                            data-testid="land-expiration-badge"
-                            title={exp.detailText}
-                          >
-                            <XeroIcon
-                              emoji={exp.state === 'expired' ? '⏱️' : '⏳'}
-                              size={10}
-                            />{' '}
-                            {exp.badgeText}
-                          </span>
-                        )}
-                      </div>
                     </div>
 
                     {/* Top-Right Actions (Always visible on closed & open card, with Share at top-right) */}
@@ -1678,6 +1642,60 @@ export default function MobileMapSheet({
                         <CopyLinkIcon size={18} />
                       </button>
                     </div>
+                  </div>
+
+                  {/* Compact single-line summary strip + one-tap Show Details button */}
+                  <div className="mobile-land-compact-row">
+                    <div className="mobile-land-compact-meta" data-testid="land-compact-meta">
+                      {land.distanceLabel && (
+                        <>
+                          <span className="mobile-land-compact-stat is-accent" data-testid="land-distance-badge">
+                            <XeroIcon emoji="📍" size={10} /> {land.distanceLabel}
+                          </span>
+                          <span className="mobile-land-meta-sep" aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <span className="mobile-land-compact-stat">
+                        <XeroIcon emoji="🎨" size={10} /> {land.sculptures.length} art
+                      </span>
+                      {land.compactDimensionsLabel && (
+                        <>
+                          <span className="mobile-land-meta-sep" aria-hidden="true">·</span>
+                          <span className="mobile-land-compact-stat mono">
+                            {land.compactDimensionsLabel}
+                          </span>
+                        </>
+                      )}
+                      {exp.state !== 'permanent' && (
+                        <span
+                          className={`mobile-land-compact-exp ${expBadgeClass}`}
+                          data-testid="land-expiration-badge"
+                          title={exp.detailText}
+                        >
+                          <XeroIcon
+                            emoji={exp.state === 'expired' ? '⏱️' : '⏳'}
+                            size={10}
+                          />{' '}
+                          {exp.badgeText}
+                        </span>
+                      )}
+                    </div>
+                    {typeof onOpenLandPreview === 'function' && (
+                      <button
+                        type="button"
+                        className="btn btn-xs mobile-land-show-details-btn"
+                        data-testid="land-card-show-details-btn"
+                        aria-label={`Show full details for ${land.displayName}`}
+                        title={`Open full preview for ${land.displayName}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          markLandSeenById(land.parcelId);
+                          onOpenLandPreview(land);
+                        }}
+                      >
+                        Show Details
+                      </button>
+                    )}
                   </div>
 
                   {/* Expanded Land Details & Sculptures Drawer */}
