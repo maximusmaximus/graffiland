@@ -61,7 +61,42 @@ function drawCoverImage(ctx, img, width, height) {
 }
 
 /**
- * Renders the crisp official SPRAY.LAND 1200x630 Open Graph PNG with the SPRAY.LAND
+ * Draws full-frame contained image centered on the target canvas without chopping tall or wide
+ * 3D models, layered cleanly over a softly dimmed cover backdrop.
+ */
+function drawContainImageWithBackdrop(ctx, img, width, height) {
+  const iw = img.naturalWidth || img.width || width;
+  const ih = img.naturalHeight || img.height || height;
+  if (!iw || !ih) return;
+
+  // Ambient darkened cover fill so side margins harmonize with the artwork
+  ctx.save();
+  try {
+    ctx.filter = 'blur(16px) brightness(0.42)';
+  } catch {
+    // ignore if CanvasRenderingContext2D.filter unsupported
+  }
+  drawCoverImage(ctx, img, width, height);
+  ctx.restore();
+
+  ctx.fillStyle = 'rgba(6, 10, 20, 0.45)';
+  ctx.fillRect(0, 0, width, height);
+
+  // Full-body contained foreground with breathing room
+  const padX = Math.round(width * 0.05);
+  const padY = Math.round(height * 0.04);
+  const availW = Math.max(1, width - padX * 2);
+  const availH = Math.max(1, height - padY * 2);
+  const scale = Math.min(availW / iw, availH / ih);
+  const drawW = iw * scale;
+  const drawH = ih * scale;
+  const dx = (width - drawW) / 2;
+  const dy = (height - drawH) / 2;
+  ctx.drawImage(img, 0, 0, iw, ih, dx, dy, drawW, drawH);
+}
+
+/**
+ * Renders the crisp official SPRAY.LAND 1200x630 Open Graph preview image with the SPRAY.LAND
  * logotype centered directly in the middle over either:
  *  - `mode: 'auto'` -> the low-angle isometric land shot or 3D sculpture render
  *  - `mode: 'custom'` -> the land holder's uploaded custom cover photo
@@ -70,6 +105,7 @@ function drawCoverImage(ctx, img, width, height) {
 export async function composeCenteredLogoOgPng({
   backgroundDataUrl = '',
   mode = 'auto',
+  fitMode = 'cover',
   width = OG_IMAGE_WIDTH,
   height = OG_IMAGE_HEIGHT
 } = {}) {
@@ -101,7 +137,11 @@ export async function composeCenteredLogoOgPng({
   if (hasBackground) {
     const bgImg = await loadImage(backgroundDataUrl);
     if (bgImg) {
-      drawCoverImage(ctx, bgImg, width, height);
+      if (fitMode === 'contain') {
+        drawContainImageWithBackdrop(ctx, bgImg, width, height);
+      } else {
+        drawCoverImage(ctx, bgImg, width, height);
+      }
       drewBackground = true;
     }
   }
@@ -186,8 +226,15 @@ export async function composeCenteredLogoOgPng({
   }
 
   try {
-    const url = canvas.toDataURL('image/png');
-    return url && url.startsWith('data:image/') ? url : '';
+    const pngUrl = canvas.toDataURL('image/png');
+    if (drewBackground && pngUrl && pngUrl.length > 520_000) {
+      // Keep photographic / 3D OG previews well under Signal Desktop's 1 MiB cap for fast mobile previews
+      const jpegUrl = canvas.toDataURL('image/jpeg', 0.88);
+      if (jpegUrl && jpegUrl.startsWith('data:image/jpeg') && jpegUrl.length < pngUrl.length) {
+        return jpegUrl;
+      }
+    }
+    return pngUrl && pngUrl.startsWith('data:image/') ? pngUrl : '';
   } catch {
     return '';
   }

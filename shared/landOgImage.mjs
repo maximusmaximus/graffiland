@@ -943,21 +943,137 @@ export async function renderSculptureOgPng({ sculpture = null, parcel = null } =
   return encodeCanvasPng(canvas);
 }
 
+function truncateCleanText(raw = '', maxLen = 200) {
+  const clean = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+  if (clean.length <= maxLen) return clean;
+  const slice = clean.slice(0, Math.max(1, maxLen - 1));
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxLen * 0.6) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[\s,.;:!?-]+$/, '')}…`;
+}
+
+export function detectOgImageMime(urlOrHint = '') {
+  const raw = String(urlOrHint || '').trim().toLowerCase();
+  if (!raw) return 'image/png';
+  if (raw.startsWith('data:image/jpeg') || raw.startsWith('data:image/jpg') || /\.jpe?g(?:$|[?#])/i.test(raw)) {
+    return 'image/jpeg';
+  }
+  if (raw.startsWith('data:image/webp') || /\.webp(?:$|[?#])/i.test(raw)) {
+    return 'image/webp';
+  }
+  return 'image/png';
+}
+
+function normalizeIsoTimestamp(raw) {
+  if (!raw) return '';
+  const ms = Date.parse(String(raw));
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  return new Date(ms).toISOString();
+}
+
 /**
- * Builds an Open Graph + Twitter/X Card HTML page for a specific land parcel so X, Facebook,
- * Discord, Slack & iMessage render a freshly generated 1200x630 PNG OG preview with the
- * centered SPRAY.LAND logotype while human browsers jump straight to the live land on SPRAY.LAND.
+ * Pure RFC 7233 single-range byte parser supporting `bytes=start-end`, `bytes=start-`, and `bytes=-suffix`.
+ * Used by both Cloudflare Worker and Express OG/share endpoints so Signal, iMessage, and strict
+ * HTTP range clients always receive valid `206 Partial Content`, `Content-Range`, and `Content-Length`.
  */
-export function buildLandSharePageHtml({
+export function parseByteRangeHeader(rangeHeader, totalLength) {
+  const total = Number(totalLength);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  const raw = String(rangeHeader || '').trim();
+  if (!raw) return null;
+  const match = raw.match(/^bytes\s*=\s*(\d*)\s*-\s*(\d*)$/i);
+  if (!match) return { unsatisfiable: true, total };
+  const [, startStr, endStr] = match;
+  if (!startStr && !endStr) return { unsatisfiable: true, total };
+
+  let start;
+  let end;
+  if (!startStr) {
+    const suffix = Number.parseInt(endStr, 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) return { unsatisfiable: true, total };
+    start = Math.max(0, total - suffix);
+    end = total - 1;
+  } else {
+    start = Number.parseInt(startStr, 10);
+    end = endStr ? Number.parseInt(endStr, 10) : total - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
+      return { unsatisfiable: true, total };
+    }
+    end = Math.min(total - 1, end);
+  }
+
+  return {
+    unsatisfiable: false,
+    start,
+    end,
+    total,
+    length: end - start + 1,
+    contentRange: `bytes ${start}-${end}/${total}`
+  };
+}
+
+/**
+ * Slices a Uint8Array response payload according to an optional HTTP `Range` header and returns
+ * exact status (`200`, `206`, or `416`), `Content-Length`, and `Content-Range` metadata.
+ */
+export function buildRangeAwareResponsePayload({ bytes = new Uint8Array(0), rangeHeader = '' } = {}) {
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+  const total = buf.byteLength;
+  if (!rangeHeader || !String(rangeHeader).trim()) {
+    return {
+      status: 200,
+      body: buf,
+      contentLength: total,
+      contentRange: null
+    };
+  }
+  const parsed = parseByteRangeHeader(rangeHeader, total);
+  if (!parsed) {
+    return {
+      status: 200,
+      body: buf,
+      contentLength: total,
+      contentRange: null
+    };
+  }
+  if (parsed.unsatisfiable) {
+    return {
+      status: 416,
+      body: new Uint8Array(0),
+      contentLength: 0,
+      contentRange: `bytes */${total}`
+    };
+  }
+  return {
+    status: 206,
+    body: buf.subarray(parsed.start, parsed.end + 1),
+    contentLength: parsed.length,
+    contentRange: parsed.contentRange
+  };
+}
+
+/**
+ * Builds normalized Open Graph + Twitter/X Card metadata (title, description, image URL, alt text,
+ * MIME type, and timestamps) for a specific land parcel and its visible 3D objects.
+ */
+export function buildLandOgMetadata({
   parcelId = '',
   parcel = null,
   sculptures = [],
-  apiOrigin = 'https://graffiland-api.maxinfeld-artshow.workers.dev',
+  apiOrigin = 'https://api.spray.land',
   publicUrl = 'https://spray.land'
 } = {}) {
   const cleanPid = String(parcel?.parcelId || parcelId || '').trim().toUpperCase();
   const landName = resolveLandDisplayName(parcel || {}, { fallback: 'Land' });
-  const visibleCount = (sculptures || []).filter((s) => s && !s.hidden).length;
+  const visibleObjects = (sculptures || []).filter((s) => s && !s.hidden);
+  const visibleCount = visibleObjects.length;
+  const featuredTitles = visibleObjects
+    .map((s) => truncateCleanText(s?.title || '', 42))
+    .filter(Boolean)
+    .slice(0, 2);
   const targetAppUrl = buildParcelShareUrl({
     origin: publicUrl,
     pathname: '/',
@@ -967,28 +1083,92 @@ export function buildLandSharePageHtml({
   });
   const slug = slugifyLandTitle(parcel?.customName || landName);
   const cleanApiOrigin = String(apiOrigin || '').replace(/\/+$/, '');
+  const cleanPublic = String(publicUrl || 'https://spray.land').replace(/\/+$/, '');
   const sharePageUrl = `${cleanApiOrigin}/share/land/${encodeURIComponent(cleanPid)}${
     slug ? `?slug=${encodeURIComponent(slug)}` : ''
   }`;
   const contentSig = computeLandOgContentSig({ parcel, sculptures });
   const updatedStamp = String(
     parcel?.ogPreviewUpdatedAt || parcel?.settings?.ogPreviewUpdatedAt || ''
-  ).replace(/[^0-9]/g, '').slice(-10);
+  )
+    .replace(/[^0-9]/g, '')
+    .slice(-10);
   const ogVersion = updatedStamp ? `${contentSig}-${updatedStamp}` : contentSig;
   const ogImageUrl = `${cleanApiOrigin}/api/og/land/${encodeURIComponent(cleanPid)}.png?v=${encodeURIComponent(ogVersion)}`;
+  const ogMode = normalizeLandOgImageMode(parcel?.ogImageMode ?? parcel?.settings?.ogImageMode);
+  const storedPreviewUrl =
+    ogMode === 'custom'
+      ? parcel?.ogCustomImageUrl ?? parcel?.settings?.ogCustomImageUrl
+      : ogMode === 'auto'
+      ? parcel?.ogPreviewImageUrl ?? parcel?.settings?.ogPreviewImageUrl
+      : '';
+  const ogImageMime = detectOgImageMime(storedPreviewUrl);
 
   const ogTitle = `${landName} — View & Build in 3D on SPRAY.LAND`;
+  const featuredSuffix =
+    featuredTitles.length > 0 ? ` featuring ${featuredTitles.join(', ')}` : '';
   const ogDescription =
     visibleCount > 0
-      ? `Explore ${landName} (${visibleCount} 3D artwork${visibleCount === 1 ? '' : 's'}) on SPRAY.LAND. View it in 3D, add your own art, or hand this land to your AI agent to add 3D models.`
+      ? truncateCleanText(
+          `Explore ${landName} (${visibleCount} 3D artwork${visibleCount === 1 ? '' : 's'}${featuredSuffix}) on SPRAY.LAND. View it in 3D, add your own art, or hand this land to your AI agent to add 3D models.`,
+          240
+        )
       : `Explore ${landName} on SPRAY.LAND. View it in 3D, add your own art, or hand this land to your AI agent to add 3D models.`;
+  const ogImageAlt =
+    visibleCount > 0
+      ? truncateCleanText(
+          `${landName} — 3D Land preview with ${visibleCount} 3D artwork${visibleCount === 1 ? '' : 's'}${featuredSuffix} on SPRAY.LAND`,
+          180
+        )
+      : `${landName} — 3D Land on SPRAY.LAND`;
+  const modifiedTime = normalizeIsoTimestamp(
+    parcel?.ogPreviewUpdatedAt ||
+      parcel?.settings?.ogPreviewUpdatedAt ||
+      parcel?.updatedAt ||
+      parcel?.createdAt
+  );
 
-  const safeTitle = escapeHtmlAttr(ogTitle);
-  const safeDesc = escapeHtmlAttr(ogDescription);
-  const safeImage = escapeHtmlAttr(ogImageUrl);
-  const safeShareUrl = escapeHtmlAttr(sharePageUrl);
-  const safeAppUrl = escapeHtmlAttr(targetAppUrl);
-  const safeLandName = escapeHtmlAttr(landName);
+  return {
+    parcelId: cleanPid,
+    landName,
+    visibleCount,
+    sharePageUrl,
+    targetAppUrl,
+    publicUrl: cleanPublic,
+    ogImageUrl,
+    ogImageMime,
+    ogTitle,
+    ogDescription,
+    ogImageAlt,
+    modifiedTime
+  };
+}
+
+/**
+ * Builds an Open Graph + Twitter/X Card HTML page for a specific land parcel so Signal, X,
+ * Facebook, Discord, Slack & iMessage render a crisp 1200x630 OG preview with alt text and
+ * description while human browsers jump straight to the live land on SPRAY.LAND.
+ */
+export function buildLandSharePageHtml({
+  parcelId = '',
+  parcel = null,
+  sculptures = [],
+  apiOrigin = 'https://graffiland-api.maxinfeld-artshow.workers.dev',
+  publicUrl = 'https://spray.land'
+} = {}) {
+  const meta = buildLandOgMetadata({ parcelId, parcel, sculptures, apiOrigin, publicUrl });
+  const safeTitle = escapeHtmlAttr(meta.ogTitle);
+  const safeDesc = escapeHtmlAttr(meta.ogDescription);
+  const safeAlt = escapeHtmlAttr(meta.ogImageAlt);
+  const safeImage = escapeHtmlAttr(meta.ogImageUrl);
+  const safeImageMime = escapeHtmlAttr(meta.ogImageMime);
+  const safeShareUrl = escapeHtmlAttr(meta.sharePageUrl);
+  const safeAppUrl = escapeHtmlAttr(meta.targetAppUrl);
+  const safePublic = escapeHtmlAttr(meta.publicUrl);
+  const safeLandName = escapeHtmlAttr(meta.landName);
+  const modifiedTags = meta.modifiedTime
+    ? `\n    <meta property="og:updated_time" content="${escapeHtmlAttr(meta.modifiedTime)}" />\n    <meta property="article:modified_time" content="${escapeHtmlAttr(meta.modifiedTime)}" />`
+    : '';
 
   return `<!doctype html>
 <html lang="en">
@@ -997,51 +1177,60 @@ export function buildLandSharePageHtml({
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${safeTitle}</title>
     <meta name="description" content="${safeDesc}" />
+    <link rel="icon" type="image/png" href="${safePublic}/favicon-32.png" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="SPRAY.LAND" />
     <meta property="og:title" content="${safeTitle}" />
     <meta property="og:description" content="${safeDesc}" />
     <meta property="og:url" content="${safeShareUrl}" />
     <meta property="og:image" content="${safeImage}" />
+    <meta property="og:image:url" content="${safeImage}" />
     <meta property="og:image:secure_url" content="${safeImage}" />
-    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:type" content="${safeImageMime}" />
     <meta property="og:image:width" content="${OG_WIDTH}" />
     <meta property="og:image:height" content="${OG_HEIGHT}" />
-    <meta property="og:image:alt" content="${safeLandName} — 3D Land on SPRAY.LAND" />
+    <meta property="og:image:alt" content="${safeAlt}" />${modifiedTags}
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@sprayland" />
     <meta name="twitter:title" content="${safeTitle}" />
     <meta name="twitter:description" content="${safeDesc}" />
     <meta name="twitter:image" content="${safeImage}" />
-    <meta name="twitter:image:alt" content="${safeLandName} — 3D Land on SPRAY.LAND" />
+    <meta name="twitter:image:alt" content="${safeAlt}" />
     <meta http-equiv="refresh" content="0;url=${safeAppUrl}" />
     <link rel="canonical" href="${safeAppUrl}" />
-    <script>window.location.replace(${JSON.stringify(targetAppUrl)});</script>
+    <script>window.location.replace(${JSON.stringify(meta.targetAppUrl)});</script>
     <style>
-      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #060a14; color: #f3f6ff; font-family: system-ui, sans-serif; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #060a14; color: #f3f6ff; font-family: system-ui, sans-serif; text-align: center; }
+      main { max-width: 640px; }
+      img { width: 100%; height: auto; border-radius: 12px; border: 1px solid rgba(0, 245, 212, 0.3); margin-bottom: 16px; }
       a { color: #00f5d4; font-weight: 700; }
+      p { color: #c7d4eb; line-height: 1.5; }
     </style>
   </head>
   <body>
-    <p>Opening <strong>${safeLandName}</strong> on <a href="${safeAppUrl}">SPRAY.LAND</a>…</p>
+    <main>
+      <img src="${safeImage}" alt="${safeAlt}" width="${OG_WIDTH}" height="${OG_HEIGHT}" />
+      <h1>${safeLandName}</h1>
+      <p>${safeDesc}</p>
+      <p>Opening <strong>${safeLandName}</strong> on <a href="${safeAppUrl}">SPRAY.LAND</a>…</p>
+    </main>
   </body>
 </html>`;
 }
 
 /**
- * Builds an Open Graph + Twitter/X Card HTML page for a specific 3D sculpture so X, Facebook,
- * Discord, and iMessage render its 1200x630 PNG preview with centered SPRAY.LAND logotype
- * while human visitors jump straight to the artwork on SPRAY.LAND.
+ * Builds normalized Open Graph + Twitter/X Card metadata (title, description, image URL, alt text,
+ * MIME type, and timestamps) for an individual 3D object anchored on a land.
  */
-export function buildSculptureSharePageHtml({
+export function buildSculptureOgMetadata({
   sculptureId = '',
   sculpture = null,
   parcel = null,
-  apiOrigin = 'https://graffiland-api.maxinfeld-artshow.workers.dev',
+  apiOrigin = 'https://api.spray.land',
   publicUrl = 'https://spray.land'
 } = {}) {
   const cleanId = String(sculpture?.id || sculptureId || '').trim();
-  const title = String(sculpture?.title || '3D Artwork').trim();
+  const title = String(sculpture?.title || '3D Artwork').trim() || '3D Artwork';
   const landName = resolveLandDisplayName(
     {
       customName: parcel?.customName || sculpture?.parcelName || '',
@@ -1057,18 +1246,67 @@ export function buildSculptureSharePageHtml({
   const sharePageUrl = `${cleanApiOrigin}/share/sculpture/${encodeURIComponent(cleanId)}`;
   const contentSig = computeSculptureOgContentSig({ sculpture, parcel });
   const ogImageUrl = `${cleanApiOrigin}/api/og/sculpture/${encodeURIComponent(cleanId)}.png?v=${encodeURIComponent(contentSig)}`;
+  const ogImageMime = detectOgImageMime(sculpture?.ogPreviewUrl || '');
 
   const ogTitle = `${title} on ${landName} — 3D AR Artwork on SPRAY.LAND`;
-  const ogDescription = sculpture?.description
-    ? String(sculpture.description).trim().slice(0, 220)
+  const rawDesc = String(sculpture?.description || '').trim();
+  const ogDescription = rawDesc
+    ? truncateCleanText(rawDesc, 200)
     : `Inspect "${title}" anchored on ${landName} in 3D & Mobile AR on SPRAY.LAND.`;
+  const altDescSnippet = rawDesc ? ` — ${truncateCleanText(rawDesc, 110)}` : '';
+  const ogImageAlt = truncateCleanText(
+    `${title} on ${landName}${altDescSnippet} — 3D AR Artwork on SPRAY.LAND`,
+    200
+  );
+  const modifiedTime = normalizeIsoTimestamp(sculpture?.updatedAt || sculpture?.createdAt);
 
-  const safeTitle = escapeHtmlAttr(ogTitle);
-  const safeDesc = escapeHtmlAttr(ogDescription);
-  const safeImage = escapeHtmlAttr(ogImageUrl);
-  const safeShareUrl = escapeHtmlAttr(sharePageUrl);
-  const safeAppUrl = escapeHtmlAttr(targetAppUrl);
-  const safeArtTitle = escapeHtmlAttr(title);
+  return {
+    sculptureId: cleanId,
+    title,
+    landName,
+    sharePageUrl,
+    targetAppUrl,
+    publicUrl: cleanPublic,
+    ogImageUrl,
+    ogImageMime,
+    ogTitle,
+    ogDescription,
+    ogImageAlt,
+    modifiedTime
+  };
+}
+
+/**
+ * Builds an Open Graph + Twitter/X Card HTML page for a specific 3D sculpture so Signal, X,
+ * Facebook, Discord, and iMessage render its 1200x630 OG preview with alt text and description
+ * while human visitors jump straight to the artwork on SPRAY.LAND.
+ */
+export function buildSculptureSharePageHtml({
+  sculptureId = '',
+  sculpture = null,
+  parcel = null,
+  apiOrigin = 'https://graffiland-api.maxinfeld-artshow.workers.dev',
+  publicUrl = 'https://spray.land'
+} = {}) {
+  const meta = buildSculptureOgMetadata({
+    sculptureId,
+    sculpture,
+    parcel,
+    apiOrigin,
+    publicUrl
+  });
+  const safeTitle = escapeHtmlAttr(meta.ogTitle);
+  const safeDesc = escapeHtmlAttr(meta.ogDescription);
+  const safeAlt = escapeHtmlAttr(meta.ogImageAlt);
+  const safeImage = escapeHtmlAttr(meta.ogImageUrl);
+  const safeImageMime = escapeHtmlAttr(meta.ogImageMime);
+  const safeShareUrl = escapeHtmlAttr(meta.sharePageUrl);
+  const safeAppUrl = escapeHtmlAttr(meta.targetAppUrl);
+  const safePublic = escapeHtmlAttr(meta.publicUrl);
+  const safeArtTitle = escapeHtmlAttr(meta.title);
+  const modifiedTags = meta.modifiedTime
+    ? `\n    <meta property="og:updated_time" content="${escapeHtmlAttr(meta.modifiedTime)}" />\n    <meta property="article:modified_time" content="${escapeHtmlAttr(meta.modifiedTime)}" />`
+    : '';
 
   return `<!doctype html>
 <html lang="en">
@@ -1077,33 +1315,98 @@ export function buildSculptureSharePageHtml({
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${safeTitle}</title>
     <meta name="description" content="${safeDesc}" />
+    <link rel="icon" type="image/png" href="${safePublic}/favicon-32.png" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="SPRAY.LAND" />
     <meta property="og:title" content="${safeTitle}" />
     <meta property="og:description" content="${safeDesc}" />
     <meta property="og:url" content="${safeShareUrl}" />
     <meta property="og:image" content="${safeImage}" />
+    <meta property="og:image:url" content="${safeImage}" />
     <meta property="og:image:secure_url" content="${safeImage}" />
-    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:type" content="${safeImageMime}" />
     <meta property="og:image:width" content="${OG_WIDTH}" />
     <meta property="og:image:height" content="${OG_HEIGHT}" />
-    <meta property="og:image:alt" content="${safeArtTitle} — 3D AR Artwork on SPRAY.LAND" />
+    <meta property="og:image:alt" content="${safeAlt}" />${modifiedTags}
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@sprayland" />
     <meta name="twitter:title" content="${safeTitle}" />
     <meta name="twitter:description" content="${safeDesc}" />
     <meta name="twitter:image" content="${safeImage}" />
-    <meta name="twitter:image:alt" content="${safeArtTitle} — 3D AR Artwork on SPRAY.LAND" />
+    <meta name="twitter:image:alt" content="${safeAlt}" />
     <meta http-equiv="refresh" content="0;url=${safeAppUrl}" />
     <link rel="canonical" href="${safeAppUrl}" />
-    <script>window.location.replace(${JSON.stringify(targetAppUrl)});</script>
+    <script>window.location.replace(${JSON.stringify(meta.targetAppUrl)});</script>
     <style>
-      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #060a14; color: #f3f6ff; font-family: system-ui, sans-serif; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #060a14; color: #f3f6ff; font-family: system-ui, sans-serif; text-align: center; }
+      main { max-width: 640px; }
+      img { width: 100%; height: auto; border-radius: 12px; border: 1px solid rgba(0, 245, 212, 0.3); margin-bottom: 16px; }
       a { color: #00f5d4; font-weight: 700; }
+      p { color: #c7d4eb; line-height: 1.5; }
     </style>
   </head>
   <body>
-    <p>Opening <strong>${safeArtTitle}</strong> on <a href="${safeAppUrl}">SPRAY.LAND</a>…</p>
+    <main>
+      <img src="${safeImage}" alt="${safeAlt}" width="${OG_WIDTH}" height="${OG_HEIGHT}" />
+      <h1>${safeArtTitle}</h1>
+      <p>${safeDesc}</p>
+      <p>Opening <strong>${safeArtTitle}</strong> on <a href="${safeAppUrl}">SPRAY.LAND</a>…</p>
+    </main>
   </body>
 </html>`;
+}
+
+/**
+ * Rewrites the static SPA `index.html` `<head>` with dynamic Open Graph & Twitter/X Card tags
+ * (including image, alt text, and description) so direct `https://spray.land/?sculpture=...`
+ * and `https://spray.land/?parcel=...` links render full rich previews in Signal, X, iMessage,
+ * Discord, and Slack even without going through `/share/*`.
+ */
+export function injectOgMetaIntoSpaHtml(indexHtml, meta = null) {
+  const html = String(indexHtml || '');
+  if (!html || !meta || !meta.ogTitle || !meta.ogImageUrl) return html;
+
+  const safeTitle = escapeHtmlAttr(meta.ogTitle);
+  const safeDesc = escapeHtmlAttr(meta.ogDescription || meta.ogTitle);
+  const safeAlt = escapeHtmlAttr(meta.ogImageAlt || meta.ogTitle);
+  const safeImage = escapeHtmlAttr(meta.ogImageUrl);
+  const safeImageMime = escapeHtmlAttr(meta.ogImageMime || 'image/png');
+  const safeUrl = escapeHtmlAttr(meta.targetAppUrl || meta.sharePageUrl || 'https://spray.land/');
+  const modifiedTags = meta.modifiedTime
+    ? `\n    <meta property="og:updated_time" content="${escapeHtmlAttr(meta.modifiedTime)}" />\n    <meta property="article:modified_time" content="${escapeHtmlAttr(meta.modifiedTime)}" />`
+    : '';
+
+  const injectedBlock = `
+    <title>${safeTitle}</title>
+    <meta name="description" content="${safeDesc}" />
+    <meta property="og:site_name" content="SPRAY.LAND" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="${safeTitle}" />
+    <meta property="og:description" content="${safeDesc}" />
+    <meta property="og:url" content="${safeUrl}" />
+    <meta property="og:image" content="${safeImage}" />
+    <meta property="og:image:url" content="${safeImage}" />
+    <meta property="og:image:secure_url" content="${safeImage}" />
+    <meta property="og:image:type" content="${safeImageMime}" />
+    <meta property="og:image:width" content="${OG_WIDTH}" />
+    <meta property="og:image:height" content="${OG_HEIGHT}" />
+    <meta property="og:image:alt" content="${safeAlt}" />${modifiedTags}
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@sprayland" />
+    <meta name="twitter:title" content="${safeTitle}" />
+    <meta name="twitter:description" content="${safeDesc}" />
+    <meta name="twitter:image" content="${safeImage}" />
+    <meta name="twitter:image:alt" content="${safeAlt}" />`;
+
+  // Strip any existing static title, description, og:*, article:*, or twitter:* tags cleanly
+  const stripped = html
+    .replace(/<title[^>]*>[\s\S]*?<\/title>\s*/gi, '')
+    .replace(/<meta\b[^>]*\bname\s*=\s*"description"[^>]*\/?>\s*/gi, '')
+    .replace(/<meta\b[^>]*\bproperty\s*=\s*"(?:og|article):[^"]*"[^>]*\/?>\s*/gi, '')
+    .replace(/<meta\b[^>]*\bname\s*=\s*"twitter:[^"]*"[^>]*\/?>\s*/gi, '');
+
+  if (/<\/head>/i.test(stripped)) {
+    return stripped.replace(/<\/head>/i, `${injectedBlock}\n  </head>`);
+  }
+  return `${injectedBlock}\n${stripped}`;
 }

@@ -4,6 +4,7 @@ import { api } from '../../utils/api.js';
 import { getSculptureChainLinks } from '../../utils/chainLinks.js';
 import {
   buildLandOgShareUrl,
+  buildSculptureOgShareUrl,
   buildSculptureShareUrl,
   copyToClipboard
 } from '../../utils/clipboard.js';
@@ -1429,8 +1430,11 @@ export default function MobileMapSheet({
                         aria-label={`Copy share link for ${sc.title}`}
                         onClick={async (e) => {
                           e.stopPropagation();
-                          const ok = await copyToClipboard(buildSculptureShareUrl(sc.id));
-                          onShowHint?.(ok ? 'Copied sculpture link!' : 'Copy unavailable');
+                          const ok = await copyToClipboard(
+                            buildSculptureOgShareUrl({ sculptureId: sc.id }) ||
+                              buildSculptureShareUrl(sc.id)
+                          );
+                          onShowHint?.(ok ? 'Copied social share link with OG preview!' : 'Copy unavailable');
                         }}
                       >
                         <CopyLinkIcon size={18} />
@@ -1978,10 +1982,13 @@ export default function MobileMapSheet({
                                       onClick={async (e) => {
                                         e.stopPropagation();
                                         const ok = await copyToClipboard(
-                                          buildSculptureShareUrl(sc.id)
+                                          buildSculptureOgShareUrl({ sculptureId: sc.id }) ||
+                                            buildSculptureShareUrl(sc.id)
                                         );
                                         onShowHint?.(
-                                          ok ? 'Copied sculpture link!' : 'Copy unavailable'
+                                          ok
+                                            ? 'Copied social share link with OG preview!'
+                                            : 'Copy unavailable'
                                         );
                                       }}
                                     >

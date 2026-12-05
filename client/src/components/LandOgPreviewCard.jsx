@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  buildLandOgMetadata,
   computeLandOgContentSig,
   normalizeLandOgImageMode
 } from '../../../shared/landOgImage.mjs';
@@ -96,6 +97,16 @@ export default function LandOgPreviewCard({
   const liveContentSig = useMemo(
     () => computeLandOgContentSig({ parcel: effectiveParcel, sculptures: visibleSculptures }),
     [effectiveParcel, visibleSculptures]
+  );
+
+  const ogMeta = useMemo(
+    () =>
+      buildLandOgMetadata({
+        parcelId,
+        parcel: effectiveParcel,
+        sculptures: visibleSculptures
+      }),
+    [parcelId, effectiveParcel, visibleSculptures]
   );
 
   const serverOgImageUrl = useMemo(
@@ -412,12 +423,12 @@ export default function LandOgPreviewCard({
         </div>
       </div>
 
-      {/* Exact 1200x630 (1.91:1) Preview Frame as rendered on X.com & Facebook */}
+      {/* Exact 1200x630 (1.91:1) Preview Frame as rendered on Signal, X.com, iMessage & Facebook */}
       <div className="land-og-preview-frame" data-testid="land-og-preview-frame">
         {displaySrc ? (
           <img
             src={displaySrc}
-            alt={`Open Graph share preview for ${landDisplayName}`}
+            alt={ogMeta.ogImageAlt || `Open Graph share preview for ${landDisplayName}`}
             className="land-og-preview-img"
             data-testid="land-og-preview-img"
           />
@@ -438,10 +449,9 @@ export default function LandOgPreviewCard({
 
       <div className="land-og-card-meta-strip">
         <span className="mono land-og-domain">spray.land</span>
-        <span className="land-og-card-title">{landDisplayName} — View &amp; Build in 3D</span>
-        <span className="land-og-card-sub">
-          {visibleSculptures.length}{' '}
-          {visibleSculptures.length === 1 ? '3D artwork' : '3D artworks'} · Freshly synced for X &amp; Facebook
+        <span className="land-og-card-title">{ogMeta.ogTitle}</span>
+        <span className="land-og-card-sub" data-testid="land-og-card-description">
+          {ogMeta.ogDescription}
         </span>
       </div>
 
