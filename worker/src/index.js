@@ -42,8 +42,15 @@ import {
   listUserNotifications,
   markNotificationsRead,
   notifyLandMinted,
+  recordNotificationResponse,
   updateNotificationPreferences
 } from '../../shared/notificationService.mjs';
+import {
+  getOrCreateVapidKeys,
+  listUserPushSubscriptions,
+  removePushSubscription,
+  upsertPushSubscription
+} from '../../shared/webPushService.mjs';
 import {
   buildLandSharePageHtml,
   buildSculptureSharePageHtml,
@@ -395,8 +402,9 @@ async function runD1WithBackoff(fn, { maxRetries = 2, baseDelayMs = 180 } = {}) 
   }
 }
 
-function createResilientD1Adapter(db) {
+function createResilientD1Adapter(db, pushCtx = null) {
   return {
+    _pushCtx: pushCtx,
     get: (sql, params = []) =>
       runD1WithBackoff(() => db.prepare(sql).bind(...params).first(), {
         maxRetries: 3,
@@ -2138,7 +2146,11 @@ export default {
       );
     }
 
-    const d1Adapter = createResilientD1Adapter(env.DB);
+    const d1Adapter = createResilientD1Adapter(env.DB, {
+      env,
+      publicOrigin: cfg.publicUrl || 'https://spray.land',
+      waitUntil: (p) => ctx?.waitUntil?.(p)
+    });
     const stagedBlobStore = createWorkerStagedBlobStore(env);
     const abuseSecret = String(env.ABUSE_GUARD_SECRET || cfg.sessionSecret || '');
     const abusePowDifficultyOverride = Number(env.ABUSE_POW_DIFFICULTY_OVERRIDE || 0);
@@ -2970,6 +2982,107 @@ export default {
       } catch (err) {
         return jsonResponse(
           { error: err.message || 'Could not update notification preferences' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/notifications/respond' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        const out = await recordNotificationResponse(d1Adapter, user.id, {
+          notificationId: body?.notificationId || body?.id || '',
+          ids: Array.isArray(body?.ids) ? body.ids : []
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not record notification response' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/notifications/push/config' && request.method === 'GET') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const [vapid, subs] = await Promise.all([
+          getOrCreateVapidKeys(d1Adapter, env),
+          listUserPushSubscriptions(d1Adapter, user.id)
+        ]);
+        return jsonResponse(
+          {
+            supported: true,
+            publicKey: vapid.publicKey,
+            subscriptionCount: subs.length
+          },
+          200,
+          request
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not load Web Push configuration' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/notifications/push/subscribe' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        const subResult = await upsertPushSubscription(
+          d1Adapter,
+          user.id,
+          body?.subscription || body || {},
+          {
+            userAgent: request.headers.get('User-Agent') || '',
+            platform: String(body?.platform || '').slice(0, 64)
+          }
+        );
+        const preferences = await updateNotificationPreferences(d1Adapter, user.id, {
+          browser_push_enabled: true,
+          browser_push_prompt_status: 'accepted'
+        });
+        return jsonResponse(
+          {
+            ok: true,
+            subscriptionCount: subResult.subscriptionCount,
+            preferences
+          },
+          200,
+          request
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not save browser push subscription' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/notifications/push/unsubscribe' && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        const out = await removePushSubscription(
+          d1Adapter,
+          user.id,
+          String(body?.endpoint || '').trim()
+        );
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not remove browser push subscription' },
           err?.statusCode || 400,
           request
         );
@@ -7016,6 +7129,10 @@ export default {
               contentSignal
             });
             headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+          } else if (pathname === '/sw.js') {
+            headers.set('Content-Type', 'application/javascript; charset=utf-8');
+            headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+            headers.set('Service-Worker-Allowed', '/');
           }
           for (const [k, v] of Object.entries(buildWebBotAuthHeaders(request, webBotAuthVerdict))) {
             headers.set(k, v);
@@ -7065,9 +7182,13 @@ export default {
     return jsonResponse({ error: 'Not found' }, 404, request);
   },
 
-  async scheduled(_event, env) {
+  async scheduled(_event, env, ctx) {
     if (!env?.DB) return;
-    const d1Adapter = createResilientD1Adapter(env.DB);
+    const d1Adapter = createResilientD1Adapter(env.DB, {
+      env,
+      publicOrigin: String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, ''),
+      waitUntil: (p) => ctx?.waitUntil?.(p)
+    });
     const stagedBlobStore = createWorkerStagedBlobStore(env);
     await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
     await rollupAndPruneTelemetry(d1Adapter, { retentionDays: 14 }).catch(() => {});
