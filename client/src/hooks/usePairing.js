@@ -694,7 +694,8 @@ export function usePairing({
         }
         notifySettingsSaved(msg, {
           tone: 'success',
-          durationMs: 6000,
+          title: 'Model Approved & Live',
+          durationMs: 7000,
           ...(targetParcelId && onNavigateToLandRef.current
             ? {
                 actionLabel: '📍 Go to Land →',

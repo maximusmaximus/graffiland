@@ -1,4 +1,5 @@
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
+import { isRealGeoCoord, parseGeoNumber } from './approvalNavigation.js';
 import { resolveLandCoords } from './landMapHelpers.js';
 
 const PENDING_SCULPTURE_ACTIONS = new Set([
@@ -128,26 +129,28 @@ export function buildPendingPreviewSculpture(
   const locBundle = payload.locationBundle && typeof payload.locationBundle === 'object'
     ? payload.locationBundle
     : null;
-  const latCandidates = [
-    parcelCoords?.lat,
-    payload.lat,
-    locBundle?.lat,
-    existing?.lat
+  const coordPairs = [
+    [parcelCoords?.lat, parcelCoords?.lng],
+    [payload.lat, payload.lng],
+    [locBundle?.lat, locBundle?.lng],
+    [existing?.lat, existing?.lng]
   ];
-  const lngCandidates = [
-    parcelCoords?.lng,
-    payload.lng,
-    locBundle?.lng,
-    existing?.lng
-  ];
-  const rawLat = latCandidates.map(Number).find((v) => Number.isFinite(v));
-  const rawLng = lngCandidates.map(Number).find((v) => Number.isFinite(v));
+  let rawLat = null;
+  let rawLng = null;
+  for (const [candLat, candLng] of coordPairs) {
+    if (isRealGeoCoord(candLat, candLng)) {
+      rawLat = parseGeoNumber(candLat);
+      rawLng = parseGeoNumber(candLng);
+      break;
+    }
+  }
 
-  if ((!Number.isFinite(rawLat) || !Number.isFinite(rawLng)) && !allowFallbackCoords) {
+  const hasValidCoords = rawLat !== null && rawLng !== null;
+  if (!hasValidCoords && !allowFallbackCoords) {
     return null;
   }
-  const lat = Number.isFinite(rawLat) ? rawLat : 0;
-  const lng = Number.isFinite(rawLng) ? rawLng : 0;
+  const lat = hasValidCoords ? rawLat : 0;
+  const lng = hasValidCoords ? rawLng : 0;
 
   const landDisplayName = resolveLandDisplayName(
     {
@@ -189,6 +192,8 @@ export function buildPendingPreviewSculpture(
     description: String(payload.description || req.summaryDescription || existing?.description || '').trim(),
     lat,
     lng,
+    hasValidCoords,
+    coordsFallback: !hasValidCoords,
     altitude: Number.isFinite(Number(payload.altitude)) ? Number(payload.altitude) : 0,
     modelType,
     voxels,

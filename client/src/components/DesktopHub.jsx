@@ -73,6 +73,11 @@ import {
   buildPendingPreviewSculpture,
   buildPendingPreviewSculptures
 } from '../utils/pendingApprovalPreview.js';
+import {
+  extractApprovalLandOutcome,
+  isRealGeoCoord,
+  mergeApprovedSculptureIntoList
+} from '../utils/approvalNavigation.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
@@ -862,7 +867,7 @@ export default function DesktopHub({
             });
             const cLat = Number(res.parcel.centerLat ?? res.parcel.volume?.centerLat);
             const cLng = Number(res.parcel.centerLng ?? res.parcel.volume?.centerLng);
-            if (Number.isFinite(cLat) && Number.isFinite(cLng)) {
+            if (isRealGeoCoord(cLat, cLng)) {
               setMapFocusTarget({ lat: cLat, lng: cLng, zoom: 17.8, ts: Date.now() });
               setMapViewport((prev) => ({ ...(prev || {}), lat: cLat, lng: cLng, zoom: 17.8 }));
             }
@@ -933,7 +938,7 @@ export default function DesktopHub({
               b && Number.isFinite(Number(b.minLng)) && Number.isFinite(Number(b.maxLng))
                 ? (Number(b.minLng) + Number(b.maxLng)) / 2
                 : Number(sc.lng);
-            if (Number.isFinite(cLat) && Number.isFinite(cLng)) {
+            if (isRealGeoCoord(cLat, cLng)) {
               setMapFocusTarget({
                 lat: cLat,
                 lng: cLng,
@@ -1286,7 +1291,7 @@ export default function DesktopHub({
     let focusLat = objFit?.center?.[1] ?? parcelCoords?.lat;
     let focusLng = objFit?.center?.[0] ?? parcelCoords?.lng;
 
-    if (!Number.isFinite(focusLat) || !Number.isFinite(focusLng)) {
+    if (!isRealGeoCoord(focusLat, focusLng)) {
       const b = sc.parcelBounds;
       if (
         b &&
@@ -1295,20 +1300,20 @@ export default function DesktopHub({
         Number.isFinite(Number(b.minLng)) &&
         Number.isFinite(Number(b.maxLng))
       ) {
-        focusLat = (Number(b.minLat) + Number(b.maxLat)) / 2;
-        focusLng = (Number(b.minLng) + Number(b.maxLng)) / 2;
+        const bLat = (Number(b.minLat) + Number(b.maxLat)) / 2;
+        const bLng = (Number(b.minLng) + Number(b.maxLng)) / 2;
+        if (isRealGeoCoord(bLat, bLng)) {
+          focusLat = bLat;
+          focusLng = bLng;
+        }
       }
     }
-    if (!Number.isFinite(focusLat) || !Number.isFinite(focusLng)) {
-      const sLat = Number(sc.lat);
-      const sLng = Number(sc.lng);
-      if (Number.isFinite(sLat) && Number.isFinite(sLng)) {
-        focusLat = sLat;
-        focusLng = sLng;
-      }
+    if (!isRealGeoCoord(focusLat, focusLng) && !sc.coordsFallback && isRealGeoCoord(sc.lat, sc.lng)) {
+      focusLat = Number(sc.lat);
+      focusLng = Number(sc.lng);
     }
 
-    if (Number.isFinite(focusLat) && Number.isFinite(focusLng)) {
+    if (isRealGeoCoord(focusLat, focusLng)) {
       const zoom = objFit?.zoom ?? computeLandFocusZoom(matchedParcel);
       const pitch = objFit?.pitch ?? 55;
       const bearing = objFit?.bearing ?? -45;
@@ -1361,13 +1366,25 @@ export default function DesktopHub({
     });
   }
 
+  const allKnownParcels = useMemo(() => {
+    const combined = [];
+    const seen = new Set();
+    for (const p of [...(parcels || []), ...(myLands?.parcels || [])]) {
+      const pid = String(p?.parcelId || '').toUpperCase();
+      if (!pid || seen.has(pid)) continue;
+      seen.add(pid);
+      combined.push(p);
+    }
+    return combined;
+  }, [parcels, myLands?.parcels]);
+
   const pendingPreviewSculptures = useMemo(
     () =>
       buildPendingPreviewSculptures(pendingApprovals, {
-        parcels,
+        parcels: allKnownParcels,
         existingSculptures: sculptures
       }),
-    [pendingApprovals, parcels, sculptures]
+    [pendingApprovals, allKnownParcels, sculptures]
   );
 
   const mapViewSculptures = useMemo(
@@ -1375,17 +1392,71 @@ export default function DesktopHub({
     [displayedSculptures, pendingPreviewSculptures]
   );
 
-  function handleDesktopApprovalResolved({ requestId = '' } = {}) {
+  function handleDesktopApprovalResolved({
+    type = '',
+    requestId = '',
+    parcelId = '',
+    result = null,
+    isBatch = false,
+    batchComplete = false,
+    batchCount = 0,
+    title = '',
+    landTitle = '',
+    sculptureId = '',
+    remainingPendingCount = null,
+    skipLandNavigate = false
+  } = {}) {
     if (requestId) {
       setPendingApprovals((prev) => prev.filter((r) => r.id !== requestId));
       setSelected((prev) =>
         prev?.isPendingPreview && prev.pendingRequestId === requestId ? null : prev
       );
     }
+    const shouldOpenApprovedLand =
+      !skipLandNavigate && type === 'approved' && (!isBatch || batchComplete);
+    if (shouldOpenApprovedLand) {
+      const outcome = extractApprovalLandOutcome({
+        signRes: result,
+        parcelId,
+        title,
+        landTitle,
+        sculptureId,
+        parcels,
+        myParcels: myLands?.parcels,
+        getLiveLandName
+      });
+      if (outcome.parcel) {
+        const approvalNotice =
+          batchComplete && batchCount > 1
+            ? {
+                ...(outcome.notice || {}),
+                id: `batch-approved:${outcome.parcelId}:${Date.now()}`,
+                message: `Approved & placed ${batchCount} items — now live on "${outcome.landTitle}".`,
+                ts: Date.now()
+              }
+            : outcome.notice;
+        setLandManageOpen(false);
+        setAddItemParcelId('');
+        setGovernanceOpen(false);
+        openLandShowcase(outcome.parcel, {
+          approvalNotice,
+          initialSculpture: outcome.sculpture
+        });
+        if (remainingPendingCount === 0 && typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(new window.CustomEvent('sprayland:close-notifications'));
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
     refreshData();
     refreshMyLands();
     refreshPairingAndApprovals();
-    refreshVisitedParcelDetail();
+    if (!shouldOpenApprovedLand) {
+      refreshVisitedParcelDetail();
+    }
     setNotifRefreshSignal((n) => n + 1);
   }
 
@@ -1420,42 +1491,53 @@ export default function DesktopHub({
         ...(autoFitScale ? { autoFitScale: true } : {})
       };
       const signRes = await api.mobileSignRequest(reqItem.id, signPayload);
-      const title = reqItem.summaryTitle || reqItem.payload?.title || 'Sculpture';
-      const fitSuffix = signRes?.autoFittedScale ? ` (auto-fitted to ${signRes.autoFittedScale}×)` : '';
-      const landTitle = getLiveLandName({ parcelId: reqItem.parcelId }, reqItem.landDisplayName || 'your land');
+      const outcome = extractApprovalLandOutcome({
+        signRes,
+        reqItem,
+        parcels,
+        myParcels: myLands?.parcels,
+        getLiveLandName
+      });
       recordUserAction(user?.id, {
         type: 'approve_land_tx',
         icon: '✅',
-        title: `Approved "${title}"${fitSuffix}`,
-        detail: landTitle,
-        parcelId: reqItem.parcelId || '',
-        sculptureId: signRes?.result?.sculpture?.id || reqItem.sculptureId || '',
+        title: `Approved "${outcome.modelTitle}"${outcome.fitSuffix}`,
+        detail: outcome.landTitle,
+        parcelId: outcome.parcelId || reqItem.parcelId || '',
+        sculptureId: outcome.sculptureId,
         linkLabel: 'Land'
       });
-      const targetParcelId = String(
-        signRes?.result?.sculpture?.parcelId ||
-          signRes?.result?.parcel?.parcelId ||
-          signRes?.request?.parcelId ||
-          reqItem.parcelId ||
-          ''
-      ).trim();
-      const quotedTitle = title.includes('"') ? title : `"${title}"`;
-      notifySettingsSaved(
-        `Approved & minted ${quotedTitle}${fitSuffix} on "${landTitle}"!`,
-        targetParcelId
+      if (outcome.parcel) {
+        setLandManageOpen(false);
+        setAddItemParcelId('');
+        setGovernanceOpen(false);
+        openLandShowcase(outcome.parcel, {
+          approvalNotice: outcome.notice,
+          initialSculpture: outcome.sculpture
+        });
+      }
+      notifySettingsSaved(outcome.toastMessage, {
+        title: outcome.toastTitle,
+        durationMs: 7000,
+        ...(outcome.parcel
           ? {
-              actionLabel: '📍 Go to Land →',
+              actionLabel: '📍 View Land →',
               onAction: () => {
-                const localParcel =
-                  (parcels || []).find(
-                    (p) => String(p.parcelId || '').toUpperCase() === targetParcelId.toUpperCase()
-                  ) || { parcelId: targetParcelId };
-                openLandShowcase(localParcel);
+                openLandShowcase(outcome.parcel, {
+                  approvalNotice: outcome.notice,
+                  initialSculpture: outcome.sculpture
+                });
               }
             }
-          : undefined
-      );
-      handleDesktopApprovalResolved({ requestId: reqItem.id });
+          : {})
+      });
+      handleDesktopApprovalResolved({
+        type: 'approved',
+        requestId: reqItem.id,
+        parcelId: outcome.parcelId,
+        result: signRes,
+        skipLandNavigate: Boolean(outcome.parcel)
+      });
     } catch (err) {
       const errMsg = err?.message || 'Could not approve transaction.';
       const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
@@ -1569,7 +1651,7 @@ export default function DesktopHub({
     const coords = resolveLandCoords(land);
     const targetLat = isoFit?.center?.[1] ?? coords?.lat;
     const targetLng = isoFit?.center?.[0] ?? coords?.lng;
-    if (Number.isFinite(targetLat) && Number.isFinite(targetLng)) {
+    if (isRealGeoCoord(targetLat, targetLng)) {
       const zoom = isoFit?.zoom ?? computeLandFocusZoom(land);
       const pitch = isoFit?.pitch ?? 55;
       const bearing = isoFit?.bearing ?? -45;
@@ -1618,44 +1700,73 @@ export default function DesktopHub({
     focusLandOnMap(land);
   }
 
-  function openLandShowcase(land) {
+  function openLandShowcase(land, options = {}) {
     if (!land?.parcelId) return;
-    const hadCoords = Boolean(resolveLandCoords(land));
-    focusLandOnMap(land);
-    const title = getLiveLandName(land, land.displayName || 'Land');
+    const { approvalNotice = null, initialSculpture = null } = options || {};
+    const targetPidUpper = String(land.parcelId).toUpperCase();
+    const matchedKnown = allKnownParcels.find(
+      (p) => String(p?.parcelId || '').toUpperCase() === targetPidUpper
+    );
+    const resolvedLand = matchedKnown ? { ...matchedKnown, ...land } : land;
+    const localCoords = resolveLandCoords(resolvedLand);
+    const hadCoords = Boolean(localCoords && isRealGeoCoord(localCoords.lat, localCoords.lng));
+    focusLandOnMap(resolvedLand);
+    const title = getLiveLandName(resolvedLand, resolvedLand.displayName || 'Land');
     recordUserAction(user?.id, {
       type: 'view_land',
       icon: '🗺️',
       title: `Inspected land "${title}"`,
-      detail: land.compactDimensionsLabel || '3D Land Showcase',
-      parcelId: land.parcelId,
+      detail: resolvedLand.compactDimensionsLabel || '3D Land Showcase',
+      parcelId: resolvedLand.parcelId,
       linkLabel: 'Land'
     });
     setPairOpen(false);
     setInfoOpen(false);
     setSelected(null);
+    const initialSculptures = mergeApprovedSculptureIntoList(
+      Array.isArray(resolvedLand.sculptures) ? resolvedLand.sculptures : [],
+      initialSculpture
+    );
     setVisitedParcel({
-      loading: false,
-      parcel: land,
-      sculptures: Array.isArray(land.sculptures) ? land.sculptures : [],
+      loading: !hadCoords,
+      parcel: resolvedLand,
+      sculptures: initialSculptures,
+      approvalNotice: approvalNotice || null,
       error: ''
     });
     api
-      .getLandDetail(land.parcelId)
+      .getLandDetail(resolvedLand.parcelId)
       .then((res) => {
         if (res?.parcel) {
           if (!hadCoords) {
             focusLandOnMap(res.parcel);
           }
-          setVisitedParcel({
+          const mergedSculptures = mergeApprovedSculptureIntoList(
+            res.sculptures || [],
+            initialSculpture
+          );
+          setVisitedParcel((prev) => ({
             loading: false,
             parcel: res.parcel,
-            sculptures: res.sculptures || [],
+            sculptures: mergedSculptures,
+            approvalNotice:
+              approvalNotice ||
+              (prev?.parcel?.parcelId &&
+              String(prev.parcel.parcelId).toUpperCase() === targetPidUpper
+                ? prev.approvalNotice || null
+                : null),
             error: ''
-          });
+          }));
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        setVisitedParcel((prev) =>
+          prev?.parcel?.parcelId &&
+          String(prev.parcel.parcelId).toUpperCase() === targetPidUpper
+            ? { ...prev, loading: false }
+            : prev
+        );
+      });
   }
 
   function dismissOverlaysForNotification({ keepPlot = false, keepSculpture = false } = {}) {
@@ -1743,7 +1854,7 @@ export default function DesktopHub({
         (reqId && pendingPreviewSculptures.find((p) => p.pendingRequestId === reqId)) ||
         (item.pendingRequest
           ? buildPendingPreviewSculpture(item.pendingRequest, {
-              parcels,
+              parcels: allKnownParcels,
               existingSculptures: sculptures,
               allowFallbackCoords: true
             })
@@ -1754,7 +1865,7 @@ export default function DesktopHub({
           const fullReq = sigRes?.request || sigRes;
           if (fullReq?.id) {
             matchedPreview = buildPendingPreviewSculpture(fullReq, {
-              parcels,
+              parcels: allKnownParcels,
               existingSculptures: sculptures,
               allowFallbackCoords: true
             });
@@ -3265,7 +3376,7 @@ export default function DesktopHub({
                 const previewMatch =
                   pendingPreviewSculptures.find((p) => p.pendingRequestId === first.id) ||
                   buildPendingPreviewSculpture(first, {
-                    parcels,
+                    parcels: allKnownParcels,
                     existingSculptures: sculptures,
                     allowFallbackCoords: true
                   });
@@ -4590,6 +4701,7 @@ export default function DesktopHub({
           userLocation={userLocation}
           loading={Boolean(visitedParcel.loading)}
           error={visitedParcel.error || ''}
+          approvalNotice={visitedParcel.approvalNotice || null}
           onSelectNeighborParcel={async (neighborParcel) => {
             if (!neighborParcel?.parcelId) return;
             const hasLocalCoords = Boolean(resolveLandCoords(neighborParcel));
@@ -4838,7 +4950,7 @@ export default function DesktopHub({
           onFocusParcel={(p, vol) => {
             const cLat = Number(vol?.centerLat ?? p?.volume?.centerLat ?? p?.centerLat ?? p?.bounds?.center?.[0]);
             const cLng = Number(vol?.centerLng ?? p?.volume?.centerLng ?? p?.centerLng ?? p?.bounds?.center?.[1]);
-            if (Number.isFinite(cLat) && Number.isFinite(cLng)) {
+            if (isRealGeoCoord(cLat, cLng)) {
               setMapFocusTarget({ lat: cLat, lng: cLng, zoom: 17.8, ts: Date.now() });
               setMapViewport((prev) => ({ ...(prev || {}), lat: cLat, lng: cLng, zoom: 17.8 }));
             }
@@ -4889,7 +5001,7 @@ export default function DesktopHub({
             if (match) {
               const cLat = Number(match.volume?.centerLat ?? match.centerLat ?? match.bounds?.center?.[0]);
               const cLng = Number(match.volume?.centerLng ?? match.centerLng ?? match.bounds?.center?.[1]);
-              if (Number.isFinite(cLat) && Number.isFinite(cLng)) {
+              if (isRealGeoCoord(cLat, cLng)) {
                 setMapFocusTarget({ lat: cLat, lng: cLng, zoom: 17.8, ts: Date.now() });
                 setMapViewport((prev) => ({ ...(prev || {}), lat: cLat, lng: cLng, zoom: 17.8 }));
               }
@@ -4923,7 +5035,7 @@ export default function DesktopHub({
             if (match) {
               const cLat = Number(match.volume?.centerLat ?? match.centerLat ?? match.bounds?.center?.[0]);
               const cLng = Number(match.volume?.centerLng ?? match.centerLng ?? match.bounds?.center?.[1]);
-              if (Number.isFinite(cLat) && Number.isFinite(cLng)) {
+              if (isRealGeoCoord(cLat, cLng)) {
                 setMapFocusTarget({ lat: cLat, lng: cLng, zoom: 17.8, ts: Date.now() });
                 setMapViewport((prev) => ({ ...(prev || {}), lat: cLat, lng: cLng, zoom: 17.8 }));
               }
@@ -4971,7 +5083,7 @@ export default function DesktopHub({
           onOpenLand={(land) => {
             const cLat = Number(land?.centerLat ?? land?.volume?.centerLat);
             const cLng = Number(land?.centerLng ?? land?.volume?.centerLng);
-            if (Number.isFinite(cLat) && Number.isFinite(cLng)) {
+            if (isRealGeoCoord(cLat, cLng)) {
               setMapFocusTarget({ lat: cLat, lng: cLng, zoom: 17.8, ts: Date.now() });
               setMapViewport((prev) => ({ ...(prev || {}), lat: cLat, lng: cLng, zoom: 17.8 }));
             }

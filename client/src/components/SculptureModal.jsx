@@ -2259,11 +2259,35 @@ export default function SculptureModal({
     try {
       const autoFitScale = Boolean(options?.autoFitScale);
       const res = await api.mobileSignRequest(reqObj.id, autoFitScale ? { autoFitScale: true } : {});
-      notifySettingsSaved(`Approved & minted "${sculpture.title || 'Sculpture'}"!`);
+      const targetParcelId = String(
+        res?.result?.sculpture?.parcelId ||
+          res?.result?.parcel?.parcelId ||
+          res?.request?.parcelId ||
+          reqObj.parcelId ||
+          sculpture.parcelId ||
+          ''
+      ).trim();
+      const landLabel = String(
+        res?.result?.parcel?.customName ||
+          res?.request?.landDisplayName ||
+          sculpture.landDisplayName ||
+          sculpture.parcelName ||
+          'your land'
+      ).trim();
+      notifySettingsSaved(
+        `Approved "${sculpture.title || 'Sculpture'}" — now live on "${landLabel}".`,
+        {
+          title: 'Model Approved & Live',
+          durationMs: 7000
+        }
+      );
       if (res?.result?.sculpture) {
         onSculptureUpdated?.(res.result.sculpture);
       }
       onClose?.();
+      if (targetParcelId && typeof onSelectParcel === 'function') {
+        onSelectParcel(res?.result?.parcel || { parcelId: targetParcelId });
+      }
     } catch (err) {
       const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
       setLocalPendingError({

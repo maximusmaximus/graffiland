@@ -22,6 +22,7 @@ import {
   parcelLocalOffsetToWorldLatLng
 } from '../../../shared/sculpturePlacement.mjs';
 import { api, resolveApiUrl } from '../utils/api.js';
+import { isRealGeoCoord } from '../utils/approvalNavigation.js';
 import { buildLandShareToXUrl, copyToClipboard } from '../utils/clipboard.js';
 import {
   registerDesktopZoomableMap,
@@ -817,11 +818,7 @@ export default function MapView3D({
     onCopyParcelShareLinkRef.current = onCopyParcelShareLink;
   }, [onCopyParcelShareLink]);
   useEffect(() => {
-    if (
-      !focusTarget ||
-      !Number.isFinite(Number(focusTarget.lat)) ||
-      !Number.isFinite(Number(focusTarget.lng))
-    ) {
+    if (!focusTarget || !isRealGeoCoord(focusTarget.lat, focusTarget.lng)) {
       return;
     }
     const targetLat = Number(focusTarget.lat);
