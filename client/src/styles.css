@@ -3367,11 +3367,11 @@ html.publish-modal-open .webgl-overlay {
   pointer-events: none;
 }
 
-/* Compact, clean name-only chip for unselected lands in multi-land 2D overview */
+/* Compact, clean chip for unselected lands in multi-land 2D overview (name + Show Details only) */
 .map-land-simple-label.is-compact-name-only {
   font-size: 11.5px;
   font-weight: 700;
-  max-width: min(172px, calc(100vw - 36px));
+  max-width: min(238px, calc(100vw - 24px));
   background: rgba(7, 12, 24, 0.92);
   border-color: rgba(0, 245, 212, 0.62);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.54);
@@ -3384,8 +3384,44 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .map-land-simple-label.is-compact-name-only .map-land-simple-label-text {
-  padding: 5px 10px 5px 8px;
-  max-width: 168px;
+  padding: 5px 9px 5px 8px;
+  max-width: 142px;
+}
+
+.map-land-label-details-btn {
+  appearance: none;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 245, 212, 0.16);
+  color: #9bfcf0;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  padding: 6px 10px;
+  min-height: 36px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.map-land-label-details-btn:hover,
+.map-land-label-details-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.34);
+  color: #ffffff;
+  outline: none;
+}
+
+.map-land-simple-label.is-compact-name-only .map-land-label-details-btn {
+  min-height: 26px;
+  padding: 4px 9px;
+  font-size: 10.5px;
+  border-radius: 0 999px 999px 0;
 }
 
 /* Lift 2D land labels cleanly OUTSIDE the parcel polygon (above northern edge, or below southern edge near HUD) */
@@ -3636,12 +3672,17 @@ html.publish-modal-open .webgl-overlay {
 
   .map-land-simple-label.is-compact-name-only {
     font-size: 11px;
-    max-width: 148px;
+    max-width: min(226px, calc(100vw - 24px));
   }
 
   .map-land-simple-label.is-compact-name-only .map-land-simple-label-text {
-    max-width: 144px;
-    padding: 4px 9px 4px 7px;
+    max-width: 128px;
+    padding: 4px 8px 4px 7px;
+  }
+
+  .map-land-simple-label.is-compact-name-only .map-land-label-details-btn {
+    padding: 4px 8px;
+    font-size: 10px;
   }
 }
 
@@ -7308,6 +7349,41 @@ html.publish-modal-open .webgl-overlay {
   outline: none;
 }
 
+.map3d-land-label-details-btn {
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 245, 212, 0.16);
+  color: #9bfcf0;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  padding: 6px 10px;
+  min-height: 36px;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.map3d-land-label-details-btn:hover,
+.map3d-land-label-details-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.34);
+  color: #ffffff;
+  outline: none;
+}
+
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-details-btn {
+  min-height: 26px;
+  padding: 4px 9px;
+  font-size: 10.5px;
+}
+
 .map3d-land-label-search-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
@@ -8957,6 +9033,35 @@ html.publish-modal-open .webgl-overlay {
   height: 8px;
 }
 
+.plot-iso-land-details-btn {
+  appearance: none;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 245, 212, 0.18);
+  color: #9bfcf0;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  padding: 6px 10px;
+  min-height: 32px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.plot-iso-land-details-btn:hover,
+.plot-iso-land-details-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.36);
+  color: #ffffff;
+  outline: none;
+}
+
 .plot-iso-land-search-btn {
   border: none;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
@@ -9861,6 +9966,12 @@ html.publish-modal-open .webgl-overlay {
   .plot-iso-land-label-pill.is-focused .plot-iso-land-name,
   .plot-iso-land-label-pill.is-selected .plot-iso-land-name {
     font-size: 13.5px;
+  }
+
+  .plot-iso-land-details-btn {
+    padding: 6px 8px;
+    font-size: 10.5px;
+    min-height: 32px;
   }
 
   .plot-iso-land-search-btn {
@@ -13156,6 +13267,35 @@ html.publish-modal-open .webgl-overlay {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.ar-floating-land-details-btn {
+  appearance: none;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 245, 212, 0.18);
+  color: #9bfcf0;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  padding: 6px 9px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.ar-floating-land-details-btn:hover,
+.ar-floating-land-details-btn:focus-visible,
+.ar-floating-land-details-btn:active {
+  background: rgba(0, 245, 212, 0.36);
+  color: #ffffff;
+  outline: none;
 }
 
 .ar-floating-land-chat-btn {

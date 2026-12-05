@@ -1218,6 +1218,47 @@ export default function MobileStudio({
     [ar, brush, markSeenLand]
   );
 
+  const openMobileLandFullPreview = useCallback(
+    (land) => {
+      if (!land?.parcelId) return;
+      const pid = String(land.parcelId).trim();
+      const initialSculptures = Array.isArray(land.sculptures)
+        ? land.sculptures
+        : [...(ar.mapSculptures || []), ...(ar.nearbySculptures || [])].filter(
+            (sc) => sc?.parcelId === pid
+          );
+      markSeenLand(pid, initialSculptures.length);
+      brush.stopBrushPainting();
+      setDockOpen(false);
+      setArSelectHint('');
+      setArInspectorExpanded(false);
+      setParcelVisit({
+        loading: false,
+        parcel: land,
+        sculptures: initialSculptures,
+        error: ''
+      });
+      api
+        .getLandDetail(pid)
+        .then((res) => {
+          if (!res?.parcel) return;
+          setParcelVisit((prev) =>
+            prev?.parcel?.parcelId === pid
+              ? {
+                  ...prev,
+                  loading: false,
+                  parcel: res.parcel,
+                  sculptures: Array.isArray(res.sculptures) ? res.sculptures : prev.sculptures,
+                  error: ''
+                }
+              : prev
+          );
+        })
+        .catch(() => {});
+    },
+    [ar.mapSculptures, ar.nearbySculptures, brush, markSeenLand]
+  );
+
   const handleExitArLand = useCallback(() => {
     const session = arViewSessionRef.current;
     setArViewSession(null);
@@ -4433,6 +4474,7 @@ export default function MobileStudio({
                 suppressedParcelIds={suppressedParcelIds}
                 labelRegistryRef={floatingLabelRegistryRef}
                 onInspectLand={(land) => handleInspectArLand(land, { expandDetails: true })}
+                onOpenLandPreview={openMobileLandFullPreview}
               />
             );
           })()}
@@ -5337,6 +5379,7 @@ export default function MobileStudio({
               });
               ar.selectArLand(visitedParcel, list);
             }
+            ar.setMapOpen(false);
             setParcelVisit(null);
             ensureArCameraLive({ reason: 'view_in_ar' }).catch(() => {});
             if (list.length > 0) {
@@ -5349,6 +5392,7 @@ export default function MobileStudio({
               parcel: visitedParcel,
               sculptures: parcelVisit?.sculptures || []
             };
+            ar.setMapOpen(false);
             setParcelVisit(null);
             setPreferredDrawLandId(visitedParcel?.parcelId || '');
             brush.setMode('draw');
@@ -5506,6 +5550,7 @@ export default function MobileStudio({
           onDismissFallbackBanner={() => ar.setMapFallbackReason('')}
           onRetryCalibration={handleRetryCalibrationFromFallback}
           onSelectParcel={ar.focusMapParcel}
+          onOpenLandPreview={openMobileLandFullPreview}
           onSelectSculpture={ar.setMapSelectedSculpture}
           onFocusedLandChange={setActiveMapLand}
           onMarkLandSeen={markSeenLand}

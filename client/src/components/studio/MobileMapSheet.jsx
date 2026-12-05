@@ -60,6 +60,7 @@ export default function MobileMapSheet({
   onDismissFallbackBanner = null,
   onRetryCalibration = null,
   onSelectParcel,
+  onOpenLandPreview = null,
   onSelectSculpture,
   onFocusedLandChange = null,
   onFindLandInAR = null,
@@ -1076,6 +1077,7 @@ export default function MobileMapSheet({
             onToggleFullMap={toggleFullMap}
             onSelectParcel={handleSelectParcelOnMap}
             onSelectLand={handleSelectParcelOnMap}
+            onOpenLandPreview={onOpenLandPreview}
             onCopyLandShareLink={handleCopyLandShare}
             onOpenAddLandItem={onOpenSearchAdd ? handleOpenSearchAddForParcel : null}
             canAddToPrimaryLand={focusedLandCanSearchAdd}
@@ -1113,6 +1115,7 @@ export default function MobileMapSheet({
             onToggleFullMap={toggleFullMap}
             onSelectSculpture={onSelectSculpture}
             onSelectParcel={handleSelectParcelOnMap}
+            onOpenLandPreview={onOpenLandPreview}
             onAdd3DItemForParcel={onOpenSearchAdd ? handleOpenSearchAddForParcel : null}
           />
         )}
@@ -1146,6 +1149,21 @@ export default function MobileMapSheet({
             </span>
           </div>
           <div className="mobile-map-fullscreen-dock-actions">
+            {typeof onOpenLandPreview === 'function' && (
+              <button
+                type="button"
+                className="btn btn-xs"
+                data-testid="mobile-map-dock-show-details-btn"
+                onClick={() => {
+                  markLandSeenById(focusedLand.parcelId);
+                  onOpenLandPreview(focusedLand);
+                }}
+                aria-label={`Show Details — open full preview for ${focusedLand.displayName}`}
+                title={`Open full preview & details for ${focusedLand.displayName}`}
+              >
+                Show Details
+              </button>
+            )}
             {focusedLandCanSearchAdd && (
               <button
                 type="button"

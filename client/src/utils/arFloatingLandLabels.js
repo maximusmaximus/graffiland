@@ -382,7 +382,7 @@ export function projectArLandCenterLabels({
   //    volume meter on the left) by nudging horizontally away from the rail.
   // 2) Stack downward first so closer lands stay above farther lands and NO label ever pushes
   //    upward into the top current-Land bar or downward into bottom cards/Done button.
-  const PILL_HALF_W = 86;
+  const PILL_HALF_W = 104;
   const PILL_HALF_H = 19;
   const PILL_H = 40;
   const OBS_GAP = 10;

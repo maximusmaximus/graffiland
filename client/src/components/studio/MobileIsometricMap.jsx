@@ -166,6 +166,7 @@ function MobileIsoSvgFallback({
   landLabelCopied = false,
   onSelectLand = null,
   onSelectParcel = null,
+  onOpenLandPreview = null,
   onCopyLandShareLink = null,
   onOpenAddLandItem = null,
   onOpenLandQr = null,
@@ -531,6 +532,21 @@ function MobileIsoSvgFallback({
                     <span className="plot-iso-land-name">{landName}</span>
                   </span>
                 </button>
+                {!showcaseMode && typeof onOpenLandPreview === 'function' && (
+                  <button
+                    type="button"
+                    className="plot-iso-land-details-btn"
+                    data-testid="plot-land-label-details-btn"
+                    aria-label={`Show Details — open full preview for ${landName}`}
+                    title={`Open full preview & details for ${landName}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenLandPreview(primaryEntry.parcel);
+                    }}
+                  >
+                    Show Details
+                  </button>
+                )}
                 {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
                   <button
                     type="button"
@@ -811,6 +827,7 @@ export default function MobileIsometricMap({
   onToggleFullMap = null,
   onSelectParcel = null,
   onSelectLand = null,
+  onOpenLandPreview = null,
   onCopyLandShareLink = null,
   onOpenAddLandItem = null,
   canAddToPrimaryLand = null,
@@ -2872,6 +2889,21 @@ export default function MobileIsometricMap({
                       <span className="plot-iso-land-name">{primaryLandLabel}</span>
                     </span>
                   </button>
+                  {!showcaseMode && typeof onOpenLandPreview === 'function' && (
+                    <button
+                      type="button"
+                      className="plot-iso-land-details-btn"
+                      data-testid="plot-land-label-details-btn"
+                      aria-label={`Show Details — open full preview for ${primaryLandLabel}`}
+                      title={`Open full preview & details for ${primaryLandLabel}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenLandPreview(primaryEntry.parcel);
+                      }}
+                    >
+                      Show Details
+                    </button>
+                  )}
                   {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
                     <button
                       type="button"
@@ -3160,6 +3192,7 @@ export default function MobileIsometricMap({
           landLabelCopied={landLabelCopied}
           onSelectLand={onSelectLand}
           onSelectParcel={onSelectParcel}
+          onOpenLandPreview={onOpenLandPreview}
           onCopyLandShareLink={handleCopyPrimaryLandLink}
           onOpenAddLandItem={onOpenAddLandItem}
           onOpenLandQr={(parcel) => setQrPopupParcel(parcel)}

@@ -67,6 +67,7 @@ export default function MapView({
   config = null,
   onSelectSculpture,
   onSelectParcel = null,
+  onOpenLandPreview = null,
   onAdd3DItemForParcel = null,
   onToggle3D = null,
   isFullExpanded = false,
@@ -82,6 +83,8 @@ export default function MapView({
   const initialUserLocationRef = useRef(userLocation);
   const onViewportChangeRef = useRef(onViewportChange);
   const onSelectParcelRef = useRef(onSelectParcel);
+  const onOpenLandPreviewRef = useRef(onOpenLandPreview);
+  onOpenLandPreviewRef.current = onOpenLandPreview;
   const onAdd3DItemForParcelRef = useRef(onAdd3DItemForParcel);
   onAdd3DItemForParcelRef.current = onAdd3DItemForParcel;
   const isFullExpandedRef = useRef(Boolean(isFullExpanded));
@@ -735,6 +738,15 @@ export default function MapView({
               landTitle
             )}" title="Open to public — Search &amp; add 3D items">${searchIconHtml}</button>`
           : '';
+        const detailsBtnHtml = onOpenLandPreviewRef.current
+          ? `<button type="button" class="map-land-label-details-btn" data-testid="map-land-details-btn" data-parcel-id="${escapeHtml(
+              p.parcelId
+            )}" aria-label="Show Details — open full preview for ${escapeHtml(
+              landTitle
+            )}" title="Open full preview &amp; details for ${escapeHtml(
+              landTitle
+            )}">Show Details</button>`
+          : '';
         const qrBtnHtml = `<button type="button" class="map-land-label-qr-btn" data-testid="map-land-qr-btn" data-parcel-id="${escapeHtml(
           p.parcelId
         )}" aria-label="Scan QR code for mobile directions to ${escapeHtml(
@@ -753,7 +765,7 @@ export default function MapView({
             p.parcelId
           )}" data-focused="${isSelectedParcel ? 'true' : 'false'}" data-public-add="${canPublicAdd ? 'true' : 'false'}" title="${escapeHtml(
             landLabelTitle
-          )}"><span class="map-land-simple-label-text">${statusDotHtml}${labelTextInnerHtml}</span>${searchBtnHtml}${qrBtnHtml}<button type="button" class="map-land-label-copy-btn" data-testid="map-land-copy-btn" data-parcel-id="${escapeHtml(
+          )}"><span class="map-land-simple-label-text">${statusDotHtml}${labelTextInnerHtml}</span>${detailsBtnHtml}${searchBtnHtml}${qrBtnHtml}<button type="button" class="map-land-label-copy-btn" data-testid="map-land-copy-btn" data-parcel-id="${escapeHtml(
             p.parcelId
           )}" aria-label="Copy share link for ${escapeHtml(
             landTitle
@@ -765,6 +777,12 @@ export default function MapView({
           zIndexOffset: isSelectedParcel ? 700 : 450
         });
         labelMarker.on('click', async (ev) => {
+          const detailsBtn = ev?.originalEvent?.target?.closest?.('.map-land-label-details-btn');
+          if (detailsBtn) {
+            ev.originalEvent?.stopPropagation?.();
+            onOpenLandPreviewRef.current?.(p);
+            return;
+          }
           const qrBtn = ev?.originalEvent?.target?.closest?.('.map-land-label-qr-btn');
           if (qrBtn) {
             ev.originalEvent?.stopPropagation?.();
