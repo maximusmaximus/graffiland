@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
+import {
+  BUILDING_WIREFRAME_OCCLUDED_ALPHA,
+  BUILDING_WIREFRAME_OCCLUDED_MIN_ALPHA,
+  segmentEdgeByBuildingOcclusion
+} from './buildingWireframeFade.js';
 
 export const DEFAULT_BOUNDARY_NEAR_ALPHA = 1.0;
 export const DEFAULT_BOUNDARY_FAR_ALPHA = 0.32; // ~68% fade at farthest corner (unmistakable even on light map tiles)
@@ -990,7 +995,9 @@ export function drawDepthFadedPrismEdges(
     fadeOccludedBottom = true,
     viewportWidth = 0,
     viewportHeight = 0,
-    fadeNearWhenUncontained = true
+    fadeNearWhenUncontained = true,
+    buildingOccluders = null,
+    buildingOccludedAlpha = BUILDING_WIREFRAME_OCCLUDED_ALPHA
   }
 ) {
   if (!ctx || !geom?.bottom || !geom?.top) return null;
@@ -1039,6 +1046,21 @@ export function drawDepthFadedPrismEdges(
     return e2.depthT - e1.depthT;
   });
 
+  const hasBuildingOccluders = Array.isArray(buildingOccluders) && buildingOccluders.length > 0;
+  const occludedFadeFactor = Math.max(
+    0.05,
+    Math.min(1, Number(buildingOccludedAlpha) || BUILDING_WIREFRAME_OCCLUDED_ALPHA)
+  );
+
+  // Pre-segment edges against 3D building walls once per edge (shared across halo/outer/inner passes)
+  const edgesWithSegments = styledEdges.map((edge) => {
+    if (!hasBuildingOccluders) {
+      return { ...edge, segments: [{ t0: 0, t1: 1, occluded: false }] };
+    }
+    const runs = segmentEdgeByBuildingOcclusion(edge.a, edge.b, buildingOccluders);
+    return { ...edge, segments: runs };
+  });
+
   const strokeTierPasses = (tierEdges) => {
     if (!tierEdges.length) return;
     const drawPass = ({
@@ -1047,7 +1069,8 @@ export function drawDepthFadedPrismEdges(
       blur,
       alphaScale = 1,
       alphaExponent = 1,
-      scaleWidthByDepth = false
+      scaleWidthByDepth = false,
+      skipWhenOccluded = false
     }) => {
       ctx.save();
       if (dashed) ctx.setLineDash([5, 4]);
@@ -1055,22 +1078,52 @@ export function drawDepthFadedPrismEdges(
       ctx.lineJoin = 'round';
 
       for (const edge of tierEdges) {
-        const aA = Math.pow(edge.effAlphaA, alphaExponent) * alphaScale;
-        const aB = Math.pow(edge.effAlphaB, alphaExponent) * alphaScale;
-        if (closeFadeStrength > 0.15 && Math.max(aA, aB) < 0.03) {
+        const aABase = Math.pow(edge.effAlphaA, alphaExponent) * alphaScale;
+        const aBBase = Math.pow(edge.effAlphaB, alphaExponent) * alphaScale;
+        if (closeFadeStrength > 0.15 && Math.max(aABase, aBBase) < 0.03) {
           continue;
         }
-        const avg = Math.pow(edge.effAvgAlpha, alphaExponent);
+        const avgBase = Math.pow(edge.effAvgAlpha, alphaExponent);
         const depthWeight = 0.72 + 0.28 * edge.effAvgAlpha;
         const blurDamp = closeFadeStrength > 0 ? 1 - closeFadeStrength * 0.55 * (1 - edge.depthT) : 1;
-        ctx.strokeStyle = makeEdgeStroke(ctx, edge.a, edge.b, color, aA, aB);
-        ctx.lineWidth = scaleWidthByDepth ? Math.max(0.8, width * depthWeight) : width;
-        ctx.shadowColor = blur > 0 ? colorWithAlpha(outerColor, avg * blurDamp) : 'transparent';
-        ctx.shadowBlur = blur > 0 ? blur * avg * blurDamp : 0;
-        ctx.beginPath();
-        ctx.moveTo(edge.a.x, edge.a.y);
-        ctx.lineTo(edge.b.x, edge.b.y);
-        ctx.stroke();
+        const baseLineWidth = scaleWidthByDepth ? Math.max(0.8, width * depthWeight) : width;
+
+        for (const seg of edge.segments) {
+          if (seg.occluded && skipWhenOccluded) continue;
+          const p0 =
+            seg.t0 <= 0.0001
+              ? edge.a
+              : {
+                  x: edge.a.x + (edge.b.x - edge.a.x) * seg.t0,
+                  y: edge.a.y + (edge.b.y - edge.a.y) * seg.t0
+                };
+          const p1 =
+            seg.t1 >= 0.9999
+              ? edge.b
+              : {
+                  x: edge.a.x + (edge.b.x - edge.a.x) * seg.t1,
+                  y: edge.a.y + (edge.b.y - edge.a.y) * seg.t1
+                };
+          let segAlphaA = aABase + (aBBase - aABase) * seg.t0;
+          let segAlphaB = aABase + (aBBase - aABase) * seg.t1;
+          let segBlur = blur > 0 ? blur * avgBase * blurDamp : 0;
+          let segShadowAlpha = avgBase * blurDamp;
+          if (seg.occluded) {
+            const minOccl = BUILDING_WIREFRAME_OCCLUDED_MIN_ALPHA * alphaScale;
+            segAlphaA = segAlphaA >= 0.25 ? Math.max(minOccl, segAlphaA * occludedFadeFactor) : segAlphaA * occludedFadeFactor;
+            segAlphaB = segAlphaB >= 0.25 ? Math.max(minOccl, segAlphaB * occludedFadeFactor) : segAlphaB * occludedFadeFactor;
+            segBlur = segBlur * 0.25;
+            segShadowAlpha = segShadowAlpha * occludedFadeFactor;
+          }
+          ctx.strokeStyle = makeEdgeStroke(ctx, p0, p1, color, segAlphaA, segAlphaB);
+          ctx.lineWidth = seg.occluded ? Math.max(0.8, baseLineWidth * 0.85) : baseLineWidth;
+          ctx.shadowColor = segBlur > 0 ? colorWithAlpha(outerColor, segShadowAlpha) : 'transparent';
+          ctx.shadowBlur = segBlur;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+        }
       }
       ctx.restore();
     };
@@ -1082,7 +1135,8 @@ export function drawDepthFadedPrismEdges(
         blur: 2,
         alphaScale: 1,
         alphaExponent: 2.1,
-        scaleWidthByDepth: true
+        scaleWidthByDepth: true,
+        skipWhenOccluded: true
       });
     }
     drawPass({
@@ -1104,9 +1158,9 @@ export function drawDepthFadedPrismEdges(
   };
 
   // Group into back/bottom, front/vertical, and top tiers so top rim cleanly masks occluded floor lines
-  const backTier = styledEdges.filter((e) => e.tier < 1);
-  const midTier = styledEdges.filter((e) => e.tier >= 1 && e.tier < 2);
-  const topTier = styledEdges.filter((e) => e.tier >= 2);
+  const backTier = edgesWithSegments.filter((e) => e.tier < 1);
+  const midTier = edgesWithSegments.filter((e) => e.tier >= 1 && e.tier < 2);
+  const topTier = edgesWithSegments.filter((e) => e.tier >= 2);
   strokeTierPasses(backTier);
   strokeTierPasses(midTier);
   strokeTierPasses(topTier);

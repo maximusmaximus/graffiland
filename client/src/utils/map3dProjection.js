@@ -178,12 +178,18 @@ export function computePrismScreenGeometry(map, maplibregl, volume) {
   const baseAlt = Number(volume.baseAltitudeM || 0);
   const topAlt = baseAlt + Number(volume.heightMeters || 18);
 
-  const bottom = volume.corners.slice(0, 4).map(([lng, lat]) =>
-    projectLngLatAltToScreen(map, maplibregl, lng, lat, baseAlt)
-  );
-  const top = volume.corners.slice(0, 4).map(([lng, lat]) =>
-    projectLngLatAltToScreen(map, maplibregl, lng, lat, topAlt)
-  );
+  const bottom = volume.corners.slice(0, 4).map(([lng, lat]) => ({
+    ...projectLngLatAltToScreen(map, maplibregl, lng, lat, baseAlt),
+    lng: Number(lng),
+    lat: Number(lat),
+    alt: baseAlt
+  }));
+  const top = volume.corners.slice(0, 4).map(([lng, lat]) => ({
+    ...projectLngLatAltToScreen(map, maplibregl, lng, lat, topAlt),
+    lng: Number(lng),
+    lat: Number(lat),
+    alt: topAlt
+  }));
   const topCenter = projectLngLatAltToScreen(
     map,
     maplibregl,

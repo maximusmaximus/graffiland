@@ -1387,9 +1387,12 @@ export default function DesktopHub({
     [pendingApprovals, allKnownParcels, sculptures]
   );
 
+  // Always pass ALL global sculptures to MapView3D (matching global `parcels`) so panning
+  // or opening a land link in another city still renders the closest 5 models even while the
+  // sidebar is filtered to "Near Me".
   const mapViewSculptures = useMemo(
-    () => [...displayedSculptures, ...pendingPreviewSculptures],
-    [displayedSculptures, pendingPreviewSculptures]
+    () => [...sculpturesSorted, ...pendingPreviewSculptures],
+    [sculpturesSorted, pendingPreviewSculptures]
   );
 
   function handleDesktopApprovalResolved({

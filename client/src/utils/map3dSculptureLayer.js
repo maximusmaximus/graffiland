@@ -35,6 +35,7 @@ export const DESKTOP_MAP_MAX_ACTIVE_LANDS = 3;
 export const DESKTOP_MAP_LAND_HYSTERESIS_METERS = 18;
 export const DESKTOP_MAP_IN_VIEW_MIN_ZOOM = 9.5;
 export const DESKTOP_MAP_MAX_IN_VIEW_ACTIVE_LANDS = 12;
+export const MAP_MIN_CLOSEST_RENDERED_MODELS = 5;
 
 function resolveParcelCenterLatLng(parcel) {
   if (!parcel) return null;
@@ -268,6 +269,96 @@ export function selectDesktopActive3DLands({
     orderedParcelIds,
     closestArtworkParcelId,
     zoomedOut: false
+  };
+}
+
+/**
+ * Pure selector guaranteeing at least the closest `minModels` (default 5) visible 3D sculptures
+ * around the active map viewport center are always eligible for rendering, even when spread
+ * across 5 separate nearby lands or while zoomed over a busy plaza.
+ */
+export function selectClosestRenderedSculptures({
+  sculptures = [],
+  parcels = [],
+  viewCenterLat,
+  viewCenterLng,
+  selectedParcelId = '',
+  selectedSculptureId = '',
+  minModels = MAP_MIN_CLOSEST_RENDERED_MODELS
+} = {}) {
+  const cap = Math.max(0, Math.floor(Number(minModels) || 0));
+  const vLat = Number(viewCenterLat);
+  const vLng = Number(viewCenterLng);
+  if (cap <= 0 || !Number.isFinite(vLat) || !Number.isFinite(vLng)) {
+    return {
+      closestSculptureIds: new Set(),
+      closestParcelIds: new Set(),
+      orderedSculptureIds: [],
+      orderedParcelIds: []
+    };
+  }
+
+  const parcelCoordsById = new Map();
+  for (const p of parcels || []) {
+    const pid = String(p?.parcelId || '').trim().toUpperCase();
+    if (!pid) continue;
+    const coords = resolveParcelCenterLatLng(p);
+    if (coords) parcelCoordsById.set(pid, coords);
+  }
+
+  const selPidUpper = String(selectedParcelId || '').trim().toUpperCase();
+  const selScId = String(selectedSculptureId || '').trim();
+  const candidates = [];
+
+  for (const sc of sculptures || []) {
+    if (!sc || sc.hidden || !sc.id || sc.isPendingPreview) continue;
+    const scId = String(sc.id);
+    const pid = String(sc.parcelId || '').trim().toUpperCase();
+    const rawLat = Number(sc.lat);
+    const rawLng = Number(sc.lng);
+    const fallback = pid ? parcelCoordsById.get(pid) : null;
+    const lat = Number.isFinite(rawLat) ? rawLat : fallback?.lat;
+    const lng = Number.isFinite(rawLng) ? rawLng : fallback?.lng;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+
+    candidates.push({
+      scId,
+      parcelId: pid,
+      distanceMeters: haversineMeters(vLat, vLng, lat, lng),
+      isSelected: Boolean(selScId && scId === selScId),
+      isOnSelectedParcel: Boolean(selPidUpper && pid && pid === selPidUpper)
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+    if (a.isOnSelectedParcel !== b.isOnSelectedParcel) return a.isOnSelectedParcel ? -1 : 1;
+    if (Math.abs(a.distanceMeters - b.distanceMeters) > 0.01) {
+      return a.distanceMeters - b.distanceMeters;
+    }
+    return a.scId.localeCompare(b.scId);
+  });
+
+  const picked = candidates.slice(0, cap);
+  const closestSculptureIds = new Set();
+  const closestParcelIds = new Set();
+  const orderedSculptureIds = [];
+  const orderedParcelIds = [];
+
+  for (const item of picked) {
+    closestSculptureIds.add(item.scId);
+    orderedSculptureIds.push(item.scId);
+    if (item.parcelId && !closestParcelIds.has(item.parcelId)) {
+      closestParcelIds.add(item.parcelId);
+      orderedParcelIds.push(item.parcelId);
+    }
+  }
+
+  return {
+    closestSculptureIds,
+    closestParcelIds,
+    orderedSculptureIds,
+    orderedParcelIds
   };
 }
 
@@ -568,6 +659,7 @@ export function createSculptureThreeLayer({
   clearDepthBeforeRender = true,
   overviewVisualBoost = false,
   proximityGating = false,
+  minClosestModels = 0,
   maxActiveLands = DESKTOP_MAP_MAX_ACTIVE_LANDS,
   maxInViewActiveLands = DESKTOP_MAP_MAX_IN_VIEW_ACTIVE_LANDS,
   inViewModelMinZoom = DESKTOP_MAP_IN_VIEW_MIN_ZOOM,
@@ -591,6 +683,7 @@ export function createSculptureThreeLayer({
   let visibleParcelIdsSig = '';
   let activeParcelIds = new Set();
   let activeOrderedParcelIds = [];
+  let closestRenderedSculptureIds = new Set();
   let lastActiveLandsSig = '';
   const loadQueue = [];
   const retryTimers = new Set();
@@ -713,11 +806,14 @@ export function createSculptureThreeLayer({
   function resolveEntryDistanceAlpha(entry) {
     if (!distanceFadeActive || !entry) return 1;
     if (entry.id === selectedId || entry.isPendingPreview) return 1;
+    const isProtectedClosest = closestRenderedSculptureIds.has(entry.id);
     if (distanceFadeBySculpture.has(entry.id)) {
-      return Math.max(0, Math.min(1, Number(distanceFadeBySculpture.get(entry.id)) || 0));
+      const a = Math.max(0, Math.min(1, Number(distanceFadeBySculpture.get(entry.id)) || 0));
+      return isProtectedClosest ? Math.max(0.95, a) : a;
     }
     if (entry.parcelId && distanceFadeByParcel.has(entry.parcelId)) {
-      return Math.max(0, Math.min(1, Number(distanceFadeByParcel.get(entry.parcelId)) || 0));
+      const a = Math.max(0, Math.min(1, Number(distanceFadeByParcel.get(entry.parcelId)) || 0));
+      return isProtectedClosest ? Math.max(0.95, a) : a;
     }
     return 1;
   }
@@ -989,6 +1085,23 @@ export function createSculptureThreeLayer({
     if (!scene || disposed) return;
 
     const activeViewport = proximityGating ? readActiveViewport() : null;
+    const minModelsFloor = Math.max(0, Math.floor(Number(minClosestModels) || 0));
+    const closestModelsResult =
+      proximityGating && minModelsFloor > 0 && activeViewport
+        ? selectClosestRenderedSculptures({
+            sculptures: pendingInput.sculptures,
+            parcels: pendingInput.parcels,
+            viewCenterLat: activeViewport.lat,
+            viewCenterLng: activeViewport.lng,
+            selectedParcelId: selectedParcelIdUpper,
+            selectedSculptureId: selectedId,
+            minModels: minModelsFloor
+          })
+        : null;
+    closestRenderedSculptureIds = closestModelsResult
+      ? closestModelsResult.closestSculptureIds
+      : new Set();
+
     let activeLandsResult = null;
     if (proximityGating && maxActiveLands > 0) {
       activeLandsResult = selectDesktopActive3DLands({
@@ -1009,8 +1122,18 @@ export function createSculptureThreeLayer({
         minZoom,
         evictZoom
       });
-      activeParcelIds = activeLandsResult.activeParcelIds;
-      activeOrderedParcelIds = activeLandsResult.orderedParcelIds;
+      const mergedActiveSet = new Set(activeLandsResult.activeParcelIds);
+      const mergedOrdered = activeLandsResult.orderedParcelIds.slice();
+      if (closestModelsResult && closestModelsResult.orderedParcelIds.length > 0) {
+        for (const cPid of closestModelsResult.orderedParcelIds) {
+          if (!mergedActiveSet.has(cPid)) {
+            mergedActiveSet.add(cPid);
+            mergedOrdered.push(cPid);
+          }
+        }
+      }
+      activeParcelIds = mergedActiveSet;
+      activeOrderedParcelIds = mergedOrdered;
       const nextSig = `${activeLandsResult.zoomedOut ? 'out' : 'in'}:${activeOrderedParcelIds.join(',')}`;
       if (nextSig !== lastActiveLandsSig) {
         lastActiveLandsSig = nextSig;
@@ -1046,7 +1169,7 @@ export function createSculptureThreeLayer({
       const parcelVolume = pid ? volumeByParcelId.get(pid) || null : null;
 
       if (proximityGating) {
-        if (!sc.isPendingPreview) {
+        if (!sc.isPendingPreview && !closestRenderedSculptureIds.has(scId)) {
           if (activeLandsResult) {
             if (pid) {
               // Strictly render every model inside active lands (top 3 when zoomed in, #1 closest artwork land when zoomed out)

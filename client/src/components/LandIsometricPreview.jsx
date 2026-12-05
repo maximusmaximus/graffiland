@@ -34,6 +34,7 @@ import {
   computeNeighborEdgeArrows
 } from '../utils/neighborEdgeArrows.js';
 import { drawDepthFadedPrismEdges } from '../utils/prismDepthFade.js';
+import { collectProjectedBuildingOccluders } from '../utils/buildingWireframeFade.js';
 import { buildSculptures3DGeoJson } from '../utils/sculpture3dGeoJson.js';
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
@@ -92,7 +93,8 @@ function drawPreviewPrism(
     includeBottomEdges = true,
     viewportWidth = 0,
     viewportHeight = 0,
-    fadeNearWhenUncontained = true
+    fadeNearWhenUncontained = true,
+    buildingOccluders = null
   }
 ) {
   if (!geom) return;
@@ -100,7 +102,7 @@ function drawPreviewPrism(
   // Never paint a translucent floor polygon on the foreground 2D canvas — the pink land base
   // renders on MapLibre's ground layers strictly BEHIND the 3D sculptures.
   // Depth-faded 3D boundary wireframe: lines closest to user fade out when zoomed close
-  // and the land prism isn't contained in viewport so artwork stays crystal-clear.
+  // and drop to 20% fade inside/behind 3D building walls.
   drawDepthFadedPrismEdges(ctx, geom, {
     outerColor,
     innerColor,
@@ -113,7 +115,8 @@ function drawPreviewPrism(
     includeBottomEdges,
     viewportWidth,
     viewportHeight,
-    fadeNearWhenUncontained
+    fadeNearWhenUncontained,
+    buildingOccluders
   });
 }
 
@@ -633,6 +636,14 @@ export default function LandIsometricPreview({
         const mapPitch = Number(map.getPitch?.() || 0);
         const isElevated = Number(curVol.baseAltitudeM || 0) > 0.25;
         if (mapPitch >= 2 || isElevated) {
+          const buildingOccluders =
+            mapPitch >= 2
+              ? collectProjectedBuildingOccluders(map, maplibregl, {
+                  showBuildings: true,
+                  viewportWidth: w,
+                  viewportHeight: h
+                })
+              : [];
           drawPreviewPrism(ctx, geom, {
             outerColor,
             innerColor,
@@ -642,7 +653,8 @@ export default function LandIsometricPreview({
             includeBottomEdges: isElevated,
             viewportWidth: w,
             viewportHeight: h,
-            fadeNearWhenUncontained: true
+            fadeNearWhenUncontained: true,
+            buildingOccluders
           });
         }
         primaryLabel = {

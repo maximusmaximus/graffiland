@@ -60,8 +60,11 @@ import { computeScreenEdgeBallRadius } from '../utils/gizmoHandleSizing.js';
 import {
   createSculptureThreeLayer,
   DESKTOP_MAP_MAX_ACTIVE_LANDS,
+  MAP_MIN_CLOSEST_RENDERED_MODELS,
+  selectClosestRenderedSculptures,
   selectDesktopActive3DLands
 } from '../utils/map3dSculptureLayer.js';
+import { collectProjectedBuildingOccluders } from '../utils/buildingWireframeFade.js';
 import {
   applyGraffilandMapLibreTheme,
   DEFAULT_BUILDING_3D_OPACITY,
@@ -245,14 +248,15 @@ function drawGlowingPrism(
     includeBottomEdges = true,
     viewportWidth = 0,
     viewportHeight = 0,
-    fadeNearWhenUncontained = false
+    fadeNearWhenUncontained = false,
+    buildingOccluders = null
   }
 ) {
   if (!geom) return;
   const { bottom, top, topCenter } = geom;
 
   // Depth-faded 3D boundary wireframe: lines closest to user stay crisp when contained,
-  // and fade smoothly out of the way when zoomed close so the land isn't contained in viewport.
+  // fade smoothly out of the way when zoomed close, and drop to 20% fade inside/behind buildings.
   drawDepthFadedPrismEdges(ctx, geom, {
     outerColor,
     innerColor,
@@ -264,7 +268,8 @@ function drawGlowingPrism(
     includeBottomEdges,
     viewportWidth,
     viewportHeight,
-    fadeNearWhenUncontained
+    fadeNearWhenUncontained,
+    buildingOccluders
   });
 
   if (showGizmo) {
@@ -1090,6 +1095,14 @@ export default function MapView3D({
       typeof map.setFeatureState === 'function' &&
       Boolean(map.getSource?.('owned-lands'));
     const projectedPidSet = new Set();
+    const buildingOccluders =
+      showBuildingsRef.current && mapPitch >= 2
+        ? collectProjectedBuildingOccluders(map, maplibregl, {
+            showBuildings: true,
+            viewportWidth: w,
+            viewportHeight: h
+          })
+        : [];
     ctx.save();
     ctx.globalAlpha = otherLandAlpha;
     for (const item of projectedParcels) {
@@ -1125,7 +1138,8 @@ export default function MapView3D({
           includeBottomEdges: isElevated || isOverviewBoosted,
           viewportWidth: w,
           viewportHeight: h,
-          fadeNearWhenUncontained: true
+          fadeNearWhenUncontained: true,
+          buildingOccluders
         });
       }
       if (item.pid) {
@@ -1192,7 +1206,8 @@ export default function MapView3D({
         lineWidth: showGizmo ? 2.5 : 1.9,
         glowBlur: showGizmo ? 18 : 11,
         showGizmo,
-        activeHandle: handleForThis
+        activeHandle: handleForThis,
+        buildingOccluders
       });
 
       pendingFloatingLabels.push({
@@ -2034,16 +2049,46 @@ export default function MapView3D({
           visibleParcelIds,
           maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS
         });
+        const closest5 = selectClosestRenderedSculptures({
+          sculptures: allSculptures,
+          parcels: allParcels,
+          viewCenterLat: Number(c.lat),
+          viewCenterLng: Number(c.lng),
+          selectedParcelId: selectedParcelIdRef.current || '',
+          selectedSculptureId: selectedSculptureIdRef.current || '',
+          minModels: MAP_MIN_CLOSEST_RENDERED_MODELS
+        });
+        const mergedActive = new Set(sel.activeParcelIds);
+        for (const cPid of closest5.closestParcelIds) mergedActive.add(cPid);
         hasActive3dLandGateRef.current = true;
-        active3dLandIdsRef.current = sel.activeParcelIds;
+        active3dLandIdsRef.current = mergedActive;
         active3dLandsZoomedOutRef.current = Boolean(sel.zoomedOut);
       }
     }
+
+    const closest5Geo =
+      typeof map.getCenter === 'function'
+        ? (() => {
+            const c = map.getCenter();
+            return c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))
+              ? selectClosestRenderedSculptures({
+                  sculptures: allSculptures,
+                  parcels: allParcels,
+                  viewCenterLat: Number(c.lat),
+                  viewCenterLng: Number(c.lng),
+                  selectedParcelId: selectedParcelIdRef.current || '',
+                  selectedSculptureId: selectedSculptureIdRef.current || '',
+                  minModels: MAP_MIN_CLOSEST_RENDERED_MODELS
+                }).closestSculptureIds
+              : null;
+          })()
+        : null;
 
     const sculpturesForGeoJson = hasActive3dLandGateRef.current
       ? allSculptures.filter((sc) => {
           if (!sc || sc.hidden) return false;
           if (sc.isPendingPreview) return true;
+          if (closest5Geo && closest5Geo.has(String(sc.id))) return true;
           const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
           if (pidUpper && active3dLandIdsRef.current.has(pidUpper)) return true;
           if (active3dLandsZoomedOutRef.current) return false;
@@ -2224,6 +2269,8 @@ export default function MapView3D({
             maplibregl,
             resolveUrlFn: resolveApiUrl,
             proximityGating: true,
+            minClosestModels: MAP_MIN_CLOSEST_RENDERED_MODELS,
+            clearDepthBeforeRender: true,
             overviewVisualBoost: true,
             maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS,
             maxConcurrentLoads: 6,
