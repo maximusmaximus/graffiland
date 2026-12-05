@@ -77,6 +77,7 @@ import {
   resolveZoomAware3DFadeBounds,
   scaleVolumeForOverview
 } from '../../utils/prismDepthFade.js';
+import { collectProjectedBuildingOccluders } from '../../utils/buildingWireframeFade.js';
 import { resolveZoomForSearchCategory } from '../../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../../utils/sculpture3dGeoJson.js';
 import {
@@ -134,7 +135,8 @@ function drawMobilePrismWireframe(
     includeBottomEdges = true,
     viewportWidth = 0,
     viewportHeight = 0,
-    fadeNearWhenUncontained = true
+    fadeNearWhenUncontained = true,
+    buildingOccluders = null
   }
 ) {
   if (!geom) return;
@@ -142,7 +144,7 @@ function drawMobilePrismWireframe(
   // Never paint a translucent floor polygon on the foreground 2D canvas — the pink land base
   // renders on MapLibre's ground layers strictly BEHIND the 3D sculptures.
   // Depth-faded 3D boundary wireframe: lines closest to user fade out when zoomed close so
-  // the land isn't contained in viewport, keeping all 3D art on the land unobstructed.
+  // the land isn't contained in viewport, and drop to 20% fade inside/behind 3D building walls.
   drawDepthFadedPrismEdges(ctx, geom, {
     outerColor,
     innerColor,
@@ -155,7 +157,8 @@ function drawMobilePrismWireframe(
     includeBottomEdges,
     viewportWidth,
     viewportHeight,
-    fadeNearWhenUncontained
+    fadeNearWhenUncontained,
+    buildingOccluders
   });
 }
 
@@ -1264,6 +1267,14 @@ export default function MobileIsometricMap({
     let primaryOuterColor = '#ff1f8f';
     let primaryInnerColor = '#ffd6ec';
 
+    const buildingOccluders =
+      mapPitch >= 2
+        ? collectProjectedBuildingOccluders(map, maplibregl, {
+            showBuildings: true,
+            viewportWidth: w,
+            viewportHeight: h
+          })
+        : [];
     if (showOtherLands) {
       const projectedOthers = [];
       for (const other of otherEntriesRef.current || []) {
@@ -1424,7 +1435,8 @@ export default function MobileIsometricMap({
             includeBottomEdges: isElevated || isOverviewBoosted,
             viewportWidth: w,
             viewportHeight: h,
-            fadeNearWhenUncontained: true
+            fadeNearWhenUncontained: true,
+            buildingOccluders
           });
           ctx.restore();
         }
@@ -1515,7 +1527,8 @@ export default function MobileIsometricMap({
             includeBottomEdges: isPrimaryElevated || isPrimaryOverviewBoosted,
             viewportWidth: w,
             viewportHeight: h,
-            fadeNearWhenUncontained: true
+            fadeNearWhenUncontained: true,
+            buildingOccluders
           });
         }
 

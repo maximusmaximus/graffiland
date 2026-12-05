@@ -220,9 +220,21 @@ export function applyGraffilandMapLibreTheme(
   }
 
   try {
+    const styleLayers = map.getStyle?.()?.layers || [];
+    const firstSymbolId = styleLayers.find((l) => l.type === 'symbol')?.id;
+    const hasThreeLayer = Boolean(map.getLayer?.('sculptures-three-3d'));
     if (!map.getLayer?.('building-3d') && map.getSource?.('openmaptiles')) {
-      const styleLayers = map.getStyle?.()?.layers || [];
-      const firstSymbolId = styleLayers.find((l) => l.type === 'symbol')?.id;
+      const symbolIdx = firstSymbolId
+        ? styleLayers.findIndex((l) => l.id === firstSymbolId)
+        : -1;
+      const threeIdx = hasThreeLayer
+        ? styleLayers.findIndex((l) => l.id === 'sculptures-three-3d')
+        : -1;
+      // Keep 3D buildings strictly below the Three.js sculpture layer so models always show through walls
+      const beforeId =
+        hasThreeLayer && (symbolIdx < 0 || (threeIdx >= 0 && symbolIdx > threeIdx))
+          ? 'sculptures-three-3d'
+          : firstSymbolId;
       map.addLayer(
         {
           id: 'building-3d',
@@ -238,7 +250,7 @@ export function applyGraffilandMapLibreTheme(
             'fill-extrusion-opacity': showBuildings ? buildingOpacity : 0
           }
         },
-        firstSymbolId
+        beforeId
       );
     } else if (map.getLayer?.('building-3d')) {
       map.setPaintProperty('building-3d', 'fill-extrusion-color', isDark ? '#273a61' : '#24324f');
@@ -247,6 +259,13 @@ export function applyGraffilandMapLibreTheme(
         'fill-extrusion-opacity',
         showBuildings ? buildingOpacity : 0
       );
+      if (hasThreeLayer && typeof map.moveLayer === 'function') {
+        const bIdx = styleLayers.findIndex((l) => l.id === 'building-3d');
+        const tIdx = styleLayers.findIndex((l) => l.id === 'sculptures-three-3d');
+        if (bIdx >= 0 && tIdx >= 0 && bIdx > tIdx) {
+          map.moveLayer('building-3d', 'sculptures-three-3d');
+        }
+      }
     }
   } catch {
     // ignore on fallback raster style without vector building source
