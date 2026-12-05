@@ -39,6 +39,7 @@ import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import {
   applyGraffilandMapLibreTheme,
+  DEFAULT_BUILDING_3D_OPACITY,
   getFallbackMapLibreStyleForTheme,
   getMapLibreStyleForTheme,
   useMapTheme
@@ -929,7 +930,7 @@ export default function LandIsometricPreview({
       applyGraffilandMapLibreTheme(map, {
         theme: mapThemeRef.current,
         showBuildings: true,
-        buildingOpacity: 0.78
+        buildingOpacity: DEFAULT_BUILDING_3D_OPACITY
       });
 
       try {

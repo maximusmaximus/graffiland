@@ -63,6 +63,7 @@ import {
 } from '../utils/map3dSculptureLayer.js';
 import {
   applyGraffilandMapLibreTheme,
+  DEFAULT_BUILDING_3D_OPACITY,
   getFallbackMapLibreStyleForTheme,
   getMapLibreStyleForTheme,
   useMapTheme
@@ -1936,7 +1937,7 @@ export default function MapView3D({
     applyGraffilandMapLibreTheme(map, {
       theme: mapThemeRef.current,
       showBuildings: showBuildingsRef.current,
-      buildingOpacity: 0.78
+      buildingOpacity: DEFAULT_BUILDING_3D_OPACITY
     });
 
     try {
@@ -2419,7 +2420,11 @@ export default function MapView3D({
     if (!map || !styleReadyRef.current) return;
     try {
       if (map.getLayer('building-3d')) {
-        map.setPaintProperty('building-3d', 'fill-extrusion-opacity', showBuildings ? 0.78 : 0);
+        map.setPaintProperty(
+          'building-3d',
+          'fill-extrusion-opacity',
+          showBuildings ? DEFAULT_BUILDING_3D_OPACITY : 0
+        );
       }
     } catch {
       // ignore on fallback style

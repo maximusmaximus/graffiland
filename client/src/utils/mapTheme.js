@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 export const MAP_THEME_STORAGE_KEY = 'graffiland_map_theme_v1';
 export const DEFAULT_MAP_THEME = 'dark';
+// Reduced from 0.78 by 20% transparency (0.78 -> 0.58) so users can see clearly through 3D buildings to inspect land models
+export const DEFAULT_BUILDING_3D_OPACITY = 0.58;
 
 export const OPENFREEMAP_DARK_STYLE = 'https://tiles.openfreemap.org/styles/dark';
 export const OPENFREEMAP_LIGHT_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
@@ -173,7 +175,7 @@ function safeSetPaint(map, layerId, prop, value) {
  */
 export function applyGraffilandMapLibreTheme(
   map,
-  { theme = DEFAULT_MAP_THEME, showBuildings = true, buildingOpacity = 0.78 } = {}
+  { theme = DEFAULT_MAP_THEME, showBuildings = true, buildingOpacity = DEFAULT_BUILDING_3D_OPACITY } = {}
 ) {
   if (!map) return;
   const isDark = normalizeMapTheme(theme) !== 'light';
