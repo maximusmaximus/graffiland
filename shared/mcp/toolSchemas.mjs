@@ -66,7 +66,7 @@ export const MCP_TOOLS = [
         catalogItemId: {
           type: 'string',
           description:
-            'Optional ready-made 3D catalog item ID from search_3d_catalog (kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, pixels:<id>, or xeroemoji:<id>). Auto-resolves modelUrl and .glb format.'
+            'Optional ready-made 3D catalog item ID from search_3d_catalog (kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, kaykit:<id>, babylon:<id>, pixels:<id>, xeroemoji:<id>, or user_model:<id>). Auto-resolves modelUrl and .glb format.'
         },
         modelBase64: { type: 'string' },
         modelData: { type: 'string' },
@@ -85,19 +85,31 @@ export const MCP_TOOLS = [
   {
     name: 'search_3d_catalog',
     description:
-      'Search 13,000+ ready-to-place CC0 & open 3D .glb props, animals, spacecraft, pixel-art models, and 3D extruded emojis across Kenney 3D (CC0), Quaternius (CC0), NASA 3D (Public Domain), Khronos PBR, Pixels Atlas, and XeroEmoji Pile so AI agents do not have to build every 3D item from scratch. Returns ready-to-use `catalogItemId` and `modelUrl` values you can pass directly into `validate_3d_model_url` or `load_3d_model_on_land`.',
+      'Search 13,700+ ready-to-place CC0 & open 3D .glb props, animals, fantasy items, spacecraft, pixel-art models, 3D extruded emojis, and your own previously created models across Kenney 3D (CC0), Quaternius (CC0), NASA 3D (Public Domain), Khronos PBR, KayKit 3D (CC0), BabylonJS 3D, Pixels Atlas, XeroEmoji Pile, and My Models. Includes partial-word matching, autocomplete suggestions, and per-model usage counts.',
     inputSchema: {
       type: 'object',
       properties: {
         query: {
           type: 'string',
           description:
-            'Search keywords (e.g. "tree", "alpaca", "apollo", "cactus", "guitar", "dragon", "fire"). Leave empty to list curated featured picks across all 6 libraries.'
+            'Search keywords or partial words (e.g. "drag", "tree", "alpaca", "apollo", "chest", "cannon", "guitar", "fire", or the name of a model you created). Leave empty to list curated featured picks across all 8 libraries.'
         },
         source: {
           type: 'string',
-          enum: ['all', 'kenney', 'quaternius', 'nasa', 'khronos', 'pixels', 'xeroemoji'],
-          description: 'Filter by asset library: all (default), kenney, quaternius, nasa, khronos, pixels, or xeroemoji.'
+          enum: [
+            'all',
+            'kenney',
+            'quaternius',
+            'nasa',
+            'khronos',
+            'kaykit',
+            'babylon',
+            'pixels',
+            'xeroemoji',
+            'my_models'
+          ],
+          description:
+            'Filter by asset library: all (default), kenney, quaternius, nasa, khronos, kaykit, babylon, pixels, xeroemoji, or my_models.'
         },
         limit: {
           type: 'number',
@@ -120,7 +132,7 @@ export const MCP_TOOLS = [
         catalogItemId: {
           type: 'string',
           description:
-            'Optional ready-made 3D catalog item ID returned by search_3d_catalog (kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, pixels:<id>, or xeroemoji:<id>).'
+            'Optional ready-made 3D catalog item ID returned by search_3d_catalog (kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, kaykit:<id>, babylon:<id>, pixels:<id>, xeroemoji:<id>, or user_model:<id>).'
         },
         modelFormat: { type: 'string', enum: ['glb', 'gltf', 'obj', 'stl', 'ply'] },
         modelBase64: { type: 'string' },
@@ -148,7 +160,7 @@ export const MCP_TOOLS = [
         modelUrl: { type: 'string' },
         catalogItemId: {
           type: 'string',
-          description: 'Optional catalog item ID from search_3d_catalog (kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, pixels:<id>, or xeroemoji:<id>).'
+          description: 'Optional catalog item ID from search_3d_catalog (kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, kaykit:<id>, babylon:<id>, pixels:<id>, xeroemoji:<id>, or user_model:<id>).'
         },
         modelFormat: { type: 'string', enum: ['glb', 'gltf', 'obj', 'stl', 'ply'] },
         parcelId: { type: 'string' },

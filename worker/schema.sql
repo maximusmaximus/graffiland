@@ -1462,6 +1462,22 @@ CREATE INDEX IF NOT EXISTS idx_land_activities_parcel_status
 CREATE INDEX IF NOT EXISTS idx_land_activities_category_status
   ON land_activities (category, status, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS catalog_model_usage (
+  catalog_item_id TEXT PRIMARY KEY,
+  model_url TEXT NOT NULL DEFAULT '',
+  use_count INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_model_usage_count
+  ON catalog_model_usage (use_count DESC);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_model_usage_url
+  ON catalog_model_usage (model_url);
+
+CREATE INDEX IF NOT EXISTS idx_sculpture_models_url
+  ON sculpture_models (model_url);
+
 UPDATE users
 SET custom_payout_address = ''
 WHERE custom_payout_address != ''

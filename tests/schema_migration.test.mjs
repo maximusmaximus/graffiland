@@ -18,18 +18,22 @@ describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guar
   test('worker/schema.sql and additive migration 0013_client_telemetry.sql apply cleanly and idempotently on fresh SQLite', () => {
     const schemaPath = path.join(ROOT, 'worker', 'schema.sql');
     const telemetryMigPath = path.join(ROOT, 'worker', 'migrations', '0013_client_telemetry.sql');
+    const usageMigPath = path.join(ROOT, 'worker', 'migrations', '0021_catalog_model_usage.sql');
     const schemaSql = fs.readFileSync(schemaPath, 'utf8');
     const telemetrySql = fs.readFileSync(telemetryMigPath, 'utf8');
+    const usageSql = fs.readFileSync(usageMigPath, 'utf8');
 
     const db = new DatabaseSync(':memory:');
     try {
       // First apply: fresh database
       db.exec(schemaSql);
       db.exec(telemetrySql);
+      db.exec(usageSql);
 
       // Second apply: verify complete idempotency (zero duplicate-table / duplicate-index crashes)
       db.exec(schemaSql);
       db.exec(telemetrySql);
+      db.exec(usageSql);
 
       const tables = db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -41,6 +45,7 @@ describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guar
       assert.ok(tables.includes('land_parcels'));
       assert.ok(tables.includes('client_telemetry_events'));
       assert.ok(tables.includes('telemetry_daily_rollups'));
+      assert.ok(tables.includes('catalog_model_usage'));
 
       // Verify all worker/migrations/*.sql files are strictly additive (no DROP TABLE / DROP COLUMN)
       const migDir = path.join(ROOT, 'worker', 'migrations');
@@ -122,7 +127,7 @@ describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guar
   test('Pinned CC0 / Public-Domain catalog manifest contains verified immutable 40-char SHAs and zero SimReady entries', () => {
     const srcs = CATALOG_MANIFEST?.sources || {};
     assert.equal(srcs.simready, undefined);
-    for (const key of ['kenney', 'quaternius', 'nasa', 'khronos']) {
+    for (const key of ['kenney', 'quaternius', 'nasa', 'khronos', 'kaykit', 'babylon']) {
       const s = srcs[key];
       assert.ok(s, `Missing manifest source ${key}`);
       assert.match(String(s.commit || ''), /^[a-f0-9]{40}$/i, `${key} must pin an immutable 40-char Git SHA`);
@@ -130,8 +135,13 @@ describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guar
       assert.equal(s.count, s.items.length);
     }
     const total =
-      srcs.kenney.count + srcs.quaternius.count + srcs.nasa.count + srcs.khronos.count;
-    assert.ok(total >= 6000, `Expected >= 6,000 pinned CC0/PD GLBs, got ${total}`);
+      srcs.kenney.count +
+      srcs.quaternius.count +
+      srcs.nasa.count +
+      srcs.khronos.count +
+      srcs.kaykit.count +
+      srcs.babylon.count;
+    assert.ok(total >= 6800, `Expected >= 6,800 pinned CC0/PD/open GLBs, got ${total}`);
 
     // Verify sync-catalog-manifest.mjs skips timestamp-only rewrites when sources are unchanged
     const syncSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'sync-catalog-manifest.mjs'), 'utf8');

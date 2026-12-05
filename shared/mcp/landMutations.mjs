@@ -61,6 +61,7 @@ import {
   validate3dModelUrl,
   validateAnchorOffset
 } from '../model3d.mjs';
+import { incrementCatalogModelUsage } from '../catalogSearchService.mjs';
 import {
   buildPlacementItemFromSculpture,
   checkStrictNonAffectingPlacement,
@@ -832,10 +833,10 @@ export async function validateOrAutoFitMobilePublishOnLand(
   };
 }
 
-async function resolveCustomModelBytes(customModel) {
+async function resolveCustomModelBytes(db, customModel) {
   if (!customModel || customModel.bytes) return customModel;
   const formatHint = customModel.format && customModel.format !== 'auto' ? customModel.format : '';
-  const checked = await validate3dModelUrl(customModel.externalUrl, { formatHint });
+  const checked = await validate3dModelUrl(customModel.externalUrl, { formatHint, db });
   if (!checked.valid || !checked.customModel) {
     throw new McpServiceError(
       checked.error || `Could not download or validate 3D model URL (${customModel.externalUrl}).`,
@@ -846,12 +847,21 @@ async function resolveCustomModelBytes(customModel) {
     ...checked.customModel,
     scale: customModel.scale ?? checked.customModel.scale,
     rotationY: customModel.rotationY ?? checked.customModel.rotationY,
-    externalUrl: customModel.externalUrl
+    externalUrl: checked.customModel.externalUrl || customModel.externalUrl,
+    ...(customModel.catalogItemId || checked.customModel.catalogItemId
+      ? { catalogItemId: customModel.catalogItemId || checked.customModel.catalogItemId }
+      : {})
   };
 }
 
-export async function upsertSculptureModelRow(db, { sculptureId, parcelId, customModel, ipfsResult }) {
+export async function upsertSculptureModelRow(
+  db,
+  { sculptureId, parcelId, customModel, ipfsResult, catalogItemId = '' }
+) {
   const now = new Date().toISOString();
+  const existing = await db
+    .get('SELECT sculpture_id FROM sculpture_models WHERE sculpture_id = ?', [sculptureId])
+    .catch(() => null);
   const inlineB64 =
     !ipfsResult?.modelCachedInR2 &&
     customModel.bytes &&
@@ -893,6 +903,12 @@ export async function upsertSculptureModelRow(db, { sculptureId, parcelId, custo
       now
     ]
   );
+  if (!existing) {
+    await incrementCatalogModelUsage(db, {
+      catalogItemId: catalogItemId || customModel.catalogItemId || '',
+      modelUrl: customModel.externalUrl || ''
+    }).catch(() => {});
+  }
 }
 
 export async function getLandSettingsInternal(db, parcelId) {
@@ -1802,7 +1818,7 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload, edit
   let shouldClearExistingModel = false;
 
   if (modelExtract.provided) {
-    activeCustomModel = await resolveCustomModelBytes(modelExtract.customModel);
+    activeCustomModel = await resolveCustomModelBytes(db, modelExtract.customModel);
     cleanVoxels = [];
   } else if (payload.voxels !== undefined) {
     const voxelCheck = sanitizeVoxels(payload.voxels);
@@ -2451,7 +2467,7 @@ export async function preflightCreateSculptureOnLand(db, { parcelCtx, payload })
     });
     title = checkedMeta.title;
     description = checkedMeta.description;
-    activeCustomModel = await resolveCustomModelBytes(modelExtract.customModel);
+    activeCustomModel = await resolveCustomModelBytes(db, modelExtract.customModel);
     if (!activeCustomModel?.stats?.bbox) {
       throw new McpServiceError(
         'Could not measure 3D model bounding box dimensions — ensure POSITION bounds or valid vertices are present so land-boundary fit can be verified.',

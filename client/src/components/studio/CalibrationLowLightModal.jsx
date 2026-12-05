@@ -2,13 +2,16 @@ import React, { useEffect, useRef } from 'react';
 import XeroIcon from '../XeroIcon.jsx';
 
 /**
- * Shown when the live camera is too dark during AR calibration.
- * Dismisses the mapping view, tells the user full AR placement items require brighter lighting,
- * and routes click-off / close / primary CTA straight into the Nearby Lands view.
+ * Shown when night view / low light is detected before AR calibration.
+ * Dismisses the mapping view, tells the user they can only place 3D objects on existing lands
+ * (and cannot make art as a new land until daytime), and offers the 2D Map showing available
+ * lands as the primary button (while click-off / close / Escape also route to the 2D Map).
  */
 export default function CalibrationLowLightModal({
   onGoToNearbyLands,
-  onRetryCalibration = null
+  onRetryCalibration = null,
+  activeLand = null,
+  onPlaceOnActiveLand = null
 }) {
   const startedInsideCardRef = useRef(false);
 
@@ -24,12 +27,15 @@ export default function CalibrationLowLightModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onGoToNearbyLands]);
 
+  const activeLandLabel =
+    activeLand?.displayName || activeLand?.customName || activeLand?.parcelId || '';
+
   return (
     <div
       className="modal-backdrop calibration-low-light-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Area too dark for AR calibration"
+      aria-label="Night view detected before calibration"
       data-testid="calibration-low-light-modal"
       onPointerDown={(e) => {
         startedInsideCardRef.current = e.target !== e.currentTarget;
@@ -52,14 +58,14 @@ export default function CalibrationLowLightModal({
               <XeroIcon emoji="🌙" size={20} />
             </span>
             <h2 className="modal-title" style={{ margin: 0, fontSize: 17 }}>
-              Area Too Dark to Calibrate
+              Night View Detected
             </h2>
           </div>
           <button
             type="button"
             className="btn btn-xs"
             data-testid="low-light-close-btn"
-            aria-label="Close and view nearby lands"
+            aria-label="Close and open 2D map of available lands"
             onClick={() => onGoToNearbyLands?.()}
           >
             <XeroIcon emoji="✕" size={13} />
@@ -67,23 +73,36 @@ export default function CalibrationLowLightModal({
         </div>
 
         <p className="calibration-low-light-body">
-          Your camera view is too dark to map your surroundings, so you can&apos;t use full AR
-          features or position items until the area is brighter.
+          Night view is detected — your camera is too dark to calibrate right now. You can only
+          place objects on existing lands, and cannot make art as a new land until daytime.
         </p>
 
         <p className="calibration-low-light-highlight" data-testid="low-light-well-lit-note">
           <XeroIcon emoji="💡" size={15} />
-          <span>Try again to use the placement items when the scene is well lit.</span>
+          <span>
+            Pick an existing land on the 2D map to place 3D objects now, or try again during daytime
+            when the scene is well lit to make art in a new land.
+          </span>
         </p>
 
         <div className="calibration-low-light-actions">
+          {activeLand && onPlaceOnActiveLand && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-testid="low-light-place-on-land-btn"
+              onClick={() => onPlaceOnActiveLand(activeLand)}
+            >
+              <XeroIcon emoji="🧊" size={14} /> Place Model on {activeLandLabel}
+            </button>
+          )}
           <button
             type="button"
-            className="btn btn-primary"
+            className={`btn ${activeLand && onPlaceOnActiveLand ? '' : 'btn-primary'}`.trim()}
             data-testid="low-light-nearby-lands-btn"
             onClick={() => onGoToNearbyLands?.()}
           >
-            <XeroIcon emoji="🗺️" size={14} /> View Nearby Lands
+            <XeroIcon emoji="🗺️" size={14} /> Open 2D Map (Available Lands)
           </button>
           {onRetryCalibration && (
             <button
@@ -92,7 +111,7 @@ export default function CalibrationLowLightModal({
               data-testid="low-light-retry-btn"
               onClick={() => onRetryCalibration()}
             >
-              <XeroIcon emoji="🔄" size={14} /> Try Again When Lit
+              <XeroIcon emoji="🔄" size={14} /> Try Again in Daytime
             </button>
           )}
         </div>

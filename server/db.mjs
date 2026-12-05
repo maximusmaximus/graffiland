@@ -1029,6 +1029,22 @@ export function getDb() {
     CREATE INDEX IF NOT EXISTS idx_publish_idempotency_expires
       ON publish_idempotency_keys (expires_at);
 
+    CREATE TABLE IF NOT EXISTS catalog_model_usage (
+      catalog_item_id TEXT PRIMARY KEY,
+      model_url TEXT NOT NULL DEFAULT '',
+      use_count INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_catalog_model_usage_count
+      ON catalog_model_usage (use_count DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_catalog_model_usage_url
+      ON catalog_model_usage (model_url);
+
+    CREATE INDEX IF NOT EXISTS idx_sculpture_models_url
+      ON sculpture_models (model_url);
+
     CREATE TABLE IF NOT EXISTS user_snapshot_prefs (
       user_sub TEXT PRIMARY KEY,
       opted_in INTEGER NOT NULL DEFAULT 0,

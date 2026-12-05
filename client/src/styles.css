@@ -20901,23 +20901,127 @@ html.mobile-portrait-locked .mobile-map-sheet {
   position: relative;
   display: flex;
   align-items: center;
+  border-radius: 10px;
+  background: rgba(9, 15, 28, 0.88);
+}
+
+.catalog-search-ghost-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 76px 0 12px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  white-space: pre;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.catalog-search-ghost-typed {
+  color: transparent;
+}
+
+.catalog-search-ghost-suffix {
+  color: rgba(155, 252, 240, 0.48);
 }
 
 .catalog-search-input {
+  position: relative;
+  z-index: 2;
   width: 100%;
   padding-right: 30px;
   font-size: 13px;
+  background: transparent;
+}
+
+.catalog-search-input.has-ghost-completion {
+  padding-right: 78px;
+}
+
+.catalog-search-complete-btn {
+  position: absolute;
+  right: 28px;
+  z-index: 3;
+  appearance: none;
+  border: 1px solid rgba(0, 245, 212, 0.42);
+  background: rgba(0, 245, 212, 0.14);
+  color: #9bfcf0;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1.3;
+}
+
+.catalog-search-complete-btn:hover {
+  background: rgba(0, 245, 212, 0.28);
+  color: #ffffff;
 }
 
 .catalog-search-clear-btn {
   position: absolute;
   right: 6px;
+  z-index: 3;
   background: transparent;
   border: none;
   color: var(--muted);
   cursor: pointer;
   padding: 4px 6px;
   font-size: 12px;
+}
+
+.catalog-autocomplete-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.catalog-autocomplete-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 245, 212, 0.32);
+  background: rgba(12, 24, 44, 0.92);
+  color: rgba(226, 232, 240, 0.92);
+  font-size: 11px;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.catalog-autocomplete-chip:hover {
+  background: rgba(0, 245, 212, 0.18);
+  border-color: rgba(0, 245, 212, 0.7);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.catalog-autocomplete-chip.is-my-model {
+  border-color: rgba(250, 204, 21, 0.55);
+  background: rgba(250, 204, 21, 0.12);
+}
+
+.catalog-autocomplete-star {
+  color: #facc15;
+  font-size: 10px;
+  margin-right: 4px;
+}
+
+.catalog-autocomplete-matched {
+  color: #00f5d4;
+  font-weight: 700;
+}
+
+.catalog-autocomplete-tail {
+  color: rgba(226, 232, 240, 0.85);
 }
 
 .catalog-source-pills {
@@ -20929,6 +21033,11 @@ html.mobile-portrait-locked .mobile-map-sheet {
 .catalog-source-pill {
   font-size: 11px;
   padding: 3px 9px;
+}
+
+.catalog-source-pill.is-my-models-tab:not(.btn-primary) {
+  border-color: rgba(250, 204, 21, 0.45);
+  color: #fde68a;
 }
 
 .catalog-search-head-actions {
@@ -21152,6 +21261,36 @@ html.mobile-portrait-locked .mobile-map-sheet {
   gap: 4px;
   color: var(--muted);
   font-size: 10px;
+}
+
+.catalog-usage-circle {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  min-width: 21px;
+  height: 21px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(6, 12, 24, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.48);
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.catalog-usage-circle.has-usage {
+  border-color: rgba(0, 245, 212, 0.78);
+  background: rgba(4, 26, 36, 0.92);
+  color: #9bfcf0;
+  box-shadow: 0 0 8px rgba(0, 245, 212, 0.25), 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
 .catalog-source-chip {
@@ -22856,6 +22995,29 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 .calibration-low-light-actions .btn {
   flex: 1 1 140px;
   justify-content: center;
+}
+
+.add-item-night-view-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 209, 102, 0.4);
+  background: linear-gradient(135deg, rgba(255, 209, 102, 0.14), rgba(124, 58, 237, 0.14));
+  color: #fef3c7;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.add-item-night-view-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 .calibration-stuck-objects-btn {

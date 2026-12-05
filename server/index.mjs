@@ -307,6 +307,9 @@ import {
 } from '../shared/model3d.mjs';
 import {
   buildCatalogEmojiGlb,
+  hydrateCatalogUsageCounts,
+  listUserCreatedCatalogModels,
+  loadUsageCountsMapForSearch,
   resolveCatalogItemReference,
   search3dAssetCatalog
 } from '../shared/catalogSearchService.mjs';
@@ -1315,6 +1318,11 @@ export function createAppServer(serverOptions = {}) {
 
   // Server-Blind Location-Locked E2EE Sculpture Chat Routes
   const chatDb = {
+    readModelBytesByCid: async (cid) => {
+      if (!cid) return null;
+      const local = readLocalIpfsCid(cid);
+      return local?.buffer ? new Uint8Array(local.buffer) : null;
+    },
     _pushCtx: {
       env: process.env,
       publicOrigin: String(CONFIG.publicUrl || process.env.PUBLIC_URL || 'https://spray.land').replace(
@@ -2698,15 +2706,23 @@ export function createAppServer(serverOptions = {}) {
       const apiOrigin = `${req.protocol}://${req.get('host')}`;
       const randomParam = String(req.query?.random || '').trim().toLowerCase();
       const isRandom = Boolean(randomParam && randomParam !== '0' && randomParam !== 'false');
+      const user = getAuthUserFromRequest(req);
+      const [userModels, usageCounts] = await Promise.all([
+        user?.id ? listUserCreatedCatalogModels(chatDb, user.id, { apiOrigin }) : [],
+        loadUsageCountsMapForSearch(chatDb)
+      ]);
       const result = await search3dAssetCatalog({
         query: String(req.query?.q ?? req.query?.query ?? ''),
         source: String(req.query?.source || 'all'),
         limit: Number(req.query?.limit || 12),
         random: isRandom,
         seed: String(req.query?.seed || ''),
-        apiOrigin
+        apiOrigin,
+        userModels,
+        usageCounts
       });
-      res.set('Cache-Control', isRandom ? 'no-store' : 'public, max-age=120');
+      result.items = await hydrateCatalogUsageCounts(chatDb, result.items);
+      res.set('Cache-Control', isRandom || user ? 'private, no-store' : 'public, max-age=120');
       return res.json(result);
     } catch (err) {
       return res.status(500).json({ error: err?.message || 'Catalog search failed.' });
@@ -2738,7 +2754,11 @@ export function createAppServer(serverOptions = {}) {
     const parcelId = String(req.body?.parcelId || '').trim();
     const modelScale = Number(req.body?.modelScale ?? req.body?.scale ?? 1);
     const anchorOffset = req.body?.anchorOffset && typeof req.body.anchorOffset === 'object' ? req.body.anchorOffset : {};
-    const checked = await validate3dModelUrl(modelUrl, { formatHint });
+    const checked = await validate3dModelUrl(modelUrl, {
+      formatHint,
+      db: chatDb,
+      gatewayBase: CONFIG.ipfsGateway
+    });
     let landFit = null;
     if (checked.valid && parcelId) {
       landFit = await inspectParcelFitForModel(chatDb, {
@@ -4061,7 +4081,9 @@ export function createAppServer(serverOptions = {}) {
               formatHint:
                 modelExtract.customModel.format && modelExtract.customModel.format !== 'auto'
                   ? modelExtract.customModel.format
-                  : ''
+                  : '',
+              db: chatDb,
+              gatewayBase: CONFIG.ipfsGateway
             });
             if (!urlCheck.valid || !urlCheck.customModel) {
               return res
@@ -4071,7 +4093,13 @@ export function createAppServer(serverOptions = {}) {
             resolvedCustomModel = {
               ...urlCheck.customModel,
               scale: modelExtract.customModel.scale,
-              rotationY: modelExtract.customModel.rotationY
+              rotationY: modelExtract.customModel.rotationY,
+              ...(modelExtract.customModel.catalogItemId || urlCheck.customModel.catalogItemId
+                ? {
+                    catalogItemId:
+                      modelExtract.customModel.catalogItemId || urlCheck.customModel.catalogItemId
+                  }
+                : {})
             };
           }
         }
@@ -4459,7 +4487,8 @@ export function createAppServer(serverOptions = {}) {
           sculptureId,
           parcelId: effectiveParcelId,
           customModel: resolvedCustomModel,
-          ipfsResult
+          ipfsResult,
+          catalogItemId: String(req.body?.catalogItemId || resolvedCustomModel.catalogItemId || '')
         });
       }
 

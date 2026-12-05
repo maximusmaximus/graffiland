@@ -120,6 +120,10 @@ export default function MobileMapSheet({
   }, [initialListTab]);
 
   useEffect(() => {
+    setMapDimensionMode(initialDimensionMode === '2d' ? '2d' : '3d');
+  }, [initialDimensionMode]);
+
+  useEffect(() => {
     setBannerDismissed(false);
   }, [fallbackReason]);
 
@@ -869,7 +873,7 @@ export default function MobileMapSheet({
                 <XeroIcon emoji={fallbackReason === 'too_dark' ? '🌙' : '📡'} size={14} />
                 <span>
                   {fallbackReason === 'too_dark'
-                    ? 'Area is too dark for AR placement — browse nearby lands here, and try again when the scene is well lit.'
+                    ? 'Night view detected (too dark) — tap any available existing land to place 3D objects now. Making art as a new land waits until daytime when well lit.'
                     : 'Calibration paused here — browse nearby objects below, or retry calibration anytime.'}
                 </span>
               </div>
@@ -882,7 +886,7 @@ export default function MobileMapSheet({
                     onClick={() => onRetryCalibration()}
                   >
                     <XeroIcon emoji="🔄" size={11} />{' '}
-                    {fallbackReason === 'too_dark' ? 'Try When Lit' : 'Retry Calibration'}
+                    {fallbackReason === 'too_dark' ? 'Try in Daytime' : 'Retry Calibration'}
                   </button>
                 )}
                 <button

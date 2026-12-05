@@ -28,6 +28,9 @@ import { sanitizeVoxels, validatePublishPayload } from '../server/services/moder
 import { serializeSculptureRow } from './sculpture.mjs';
 import { extractCustomModelInput, validate3dModelUrl } from './model3d.mjs';
 import {
+  hydrateCatalogUsageCounts,
+  listUserCreatedCatalogModels,
+  loadUsageCountsMapForSearch,
   resolveCatalogItemReference,
   search3dAssetCatalog
 } from './catalogSearchService.mjs';
@@ -574,25 +577,33 @@ export async function handleMcpJsonRpc(
         )
       };
     } else if (toolName === 'search_3d_catalog') {
+      const [userModels, usageCounts] = await Promise.all([
+        ownerUser?.id ? listUserCreatedCatalogModels(db, ownerUser.id, { apiOrigin }) : [],
+        loadUsageCountsMapForSearch(db)
+      ]);
       toolResult = await search3dAssetCatalog({
         query: args.query ?? args.q ?? '',
         source: args.source || 'all',
         limit: args.limit ?? 12,
-        apiOrigin
+        apiOrigin,
+        userModels,
+        usageCounts
       });
+      toolResult.items = await hydrateCatalogUsageCounts(db, toolResult.items);
     } else if (toolName === 'validate_3d_model_url') {
       const catItem = args.catalogItemId
         ? resolveCatalogItemReference({ catalogItemId: args.catalogItemId, apiOrigin })
         : null;
       if (args.catalogItemId && !catItem) {
         throw new McpServiceError(
-          `Invalid catalogItemId "${args.catalogItemId}". Expected kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, pixels:<id>, or xeroemoji:<id>.`,
+          `Invalid catalogItemId "${args.catalogItemId}". Expected kenney:<id>, quaternius:<id>, nasa:<id>, khronos:<id>, kaykit:<id>, babylon:<id>, pixels:<id>, xeroemoji:<id>, or user_model:<id>.`,
           400
         );
       }
       const targetModelUrl = String(args.modelUrl || catItem?.modelUrl || '').trim();
       const checked = await validate3dModelUrl(targetModelUrl, {
-        formatHint: args.modelFormat || catItem?.modelFormat || ''
+        formatHint: args.modelFormat || catItem?.modelFormat || '',
+        db
       });
       let landFit = null;
       if (checked.valid && args.parcelId) {
