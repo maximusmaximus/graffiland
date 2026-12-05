@@ -8744,6 +8744,84 @@ html.publish-modal-open .webgl-overlay {
   max-height: 520px;
 }
 
+.plot-visit-shell.is-desktop.is-resizing-split {
+  user-select: none;
+  cursor: row-resize;
+}
+
+.plot-visit-shell.is-desktop.is-resizing-split .plot-visit-stage,
+.plot-visit-shell.is-desktop.is-resizing-split .plot-visit-drawer-wrap {
+  transition: none !important;
+}
+
+.plot-visit-shell.is-desktop .plot-visit-stage.is-desktop-collapsed {
+  border-bottom: none;
+  pointer-events: none;
+}
+
+/* Desktop Draggable Middle Split Slider between 3D Land View & Details Drawer */
+.plot-visit-split-handle {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  background: linear-gradient(180deg, rgba(8, 13, 25, 0.94), rgba(11, 17, 32, 0.98));
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  transition: background 140ms ease, border-color 140ms ease, height 140ms ease;
+  z-index: 20;
+}
+
+.plot-visit-split-handle.is-collapsed {
+  height: 12px;
+  background: rgba(9, 14, 26, 0.92);
+}
+
+.plot-visit-split-handle.is-stage-collapsed {
+  height: 24px;
+  background: linear-gradient(180deg, rgba(0, 245, 212, 0.12), rgba(11, 17, 32, 0.98));
+  border-bottom-color: rgba(0, 245, 212, 0.34);
+}
+
+.plot-visit-split-handle:hover,
+.plot-visit-split-handle:focus-visible,
+.plot-visit-split-handle.is-dragging {
+  background: linear-gradient(180deg, rgba(0, 245, 212, 0.16), rgba(11, 17, 32, 0.98));
+  border-top-color: rgba(0, 245, 212, 0.55);
+  border-bottom-color: rgba(0, 245, 212, 0.45);
+  outline: none;
+}
+
+.plot-visit-split-grip {
+  width: 52px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(186, 214, 247, 0.38);
+  transition: background 140ms ease, width 140ms ease, box-shadow 140ms ease;
+}
+
+.plot-visit-split-handle:hover .plot-visit-split-grip,
+.plot-visit-split-handle:focus-visible .plot-visit-split-grip,
+.plot-visit-split-handle.is-dragging .plot-visit-split-grip {
+  width: 72px;
+  background: #00f5d4;
+  box-shadow: 0 0 10px rgba(0, 245, 212, 0.6);
+}
+
+.plot-visit-split-hint {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #8dfcf0;
+  white-space: nowrap;
+}
+
 .plot-visit-stage.is-fullscreen,
 .plot-visit-shell.is-desktop .plot-visit-stage.is-fullscreen {
   flex: 1 1 auto;
@@ -9635,7 +9713,7 @@ html.publish-modal-open .webgl-overlay {
   border-right: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.plot-visit-stage.is-expanded-view + .plot-visit-drawer-wrap {
+.plot-visit-stage.is-expanded-view ~ .plot-visit-drawer-wrap {
   flex: 0 0 auto;
 }
 

@@ -1022,6 +1022,9 @@ export default function LandIsometricPreview({
               id: 'preview-sculptures-three-3d',
               maplibregl: maplibreRef.current,
               resolveUrlFn: resolveApiUrl,
+              maxConcurrentLoads: 6,
+              maxAnisotropyCap: 32,
+              clearDepthBeforeRender: true,
               onStatsChange: (stats) => {
                 setLoadedThree3dCount(stats?.loadedCount || 0);
                 drawWireframes();
@@ -1077,6 +1080,10 @@ export default function LandIsometricPreview({
         });
 
         appliedMapThemeRef.current = mapThemeRef.current;
+        const previewDpr =
+          typeof window !== 'undefined' && Number.isFinite(Number(window.devicePixelRatio))
+            ? Math.max(1, Math.min(4, Number(window.devicePixelRatio)))
+            : 1;
         const map = new maplibregl.Map({
           container: mapHostRef.current,
           style: getMapLibreStyleForTheme(mapThemeRef.current),
@@ -1087,6 +1094,8 @@ export default function LandIsometricPreview({
           pitch: initFit ? initFit.pitch : 55,
           bearing: initFit ? initFit.bearing : -45,
           maxPitch: 70,
+          pixelRatio: previewDpr,
+          antialias: true,
           attributionControl: false,
           cooperativeGestures: false
         });
