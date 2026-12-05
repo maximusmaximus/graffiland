@@ -3436,6 +3436,7 @@ export default function DesktopHub({
               }}
               onCopySculptureLink={handleCopySculptureShareLink}
               onSelectParcel={handleLandNameActivate}
+              onOpenLandPreview={openLandShowcase}
               onNavigateParcel={focusLandOnMap}
               onNavigateSculpture={(sc) => {
                 if (!sc) return;

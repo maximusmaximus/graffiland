@@ -16,7 +16,8 @@ export default function ARFloatingLandLabels({
   suppressedParcelIds = null,
   labelRegistryRef = null,
   projectedLabels = null,
-  onInspectLand = null
+  onInspectLand = null,
+  onOpenLandPreview = null
 }) {
   const visibleLands = useMemo(() => {
     if (!Array.isArray(lands) || lands.length === 0) return [];
@@ -203,6 +204,22 @@ export default function ARFloatingLandLabels({
               />
               <span className="ar-floating-land-name">{displayName}</span>
             </button>
+            {typeof onOpenLandPreview === 'function' && (
+              <button
+                type="button"
+                className="ar-floating-land-details-btn"
+                data-testid="ar-floating-land-details-btn"
+                data-parcel-id={land.parcelId}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenLandPreview(land);
+                }}
+                aria-label={`Show Details — open full preview for ${displayName}`}
+                title={`Open full preview & details for ${displayName}`}
+              >
+                Show Details
+              </button>
+            )}
           </div>
         );
       })}

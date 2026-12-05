@@ -537,6 +537,7 @@ export default function MapView3D({
   onDeleteSculpture = null,
   onCopySculptureLink = null,
   onSelectParcel = null,
+  onOpenLandPreview = null,
   onAddDraftRectangle = null,
   onSelectDraft = null,
   onUpdateDraft = null,
@@ -651,6 +652,7 @@ export default function MapView3D({
   const onDeleteSculptureRef = useRef(onDeleteSculpture);
   const onCopySculptureLinkRef = useRef(onCopySculptureLink);
   const onSelectParcelRef = useRef(onSelectParcel);
+  const onOpenLandPreviewRef = useRef(onOpenLandPreview);
   const onNavigateParcelRef = useRef(onNavigateParcel);
   const onNavigateSculptureRef = useRef(onNavigateSculpture);
   const onSelectDraftRef = useRef(onSelectDraft);
@@ -733,6 +735,9 @@ export default function MapView3D({
   useEffect(() => {
     onSelectParcelRef.current = onSelectParcel;
   }, [onSelectParcel]);
+  useEffect(() => {
+    onOpenLandPreviewRef.current = onOpenLandPreview;
+  }, [onOpenLandPreview]);
   useEffect(() => {
     onNavigateParcelRef.current = onNavigateParcel;
   }, [onNavigateParcel]);
@@ -3176,7 +3181,25 @@ export default function MapView3D({
         setQrPopupParcel(p);
       });
 
+      let detailsBtn = null;
+      if (onOpenLandPreviewRef.current) {
+        detailsBtn = document.createElement('button');
+        detailsBtn.type = 'button';
+        detailsBtn.className = 'map3d-land-label-details-btn map3d-ui-stop';
+        detailsBtn.dataset.testid = 'map3d-land-details-btn';
+        detailsBtn.dataset.parcelId = pid;
+        detailsBtn.textContent = 'Show Details';
+        detailsBtn.setAttribute('aria-label', `Show Details — open full preview for ${landName}`);
+        detailsBtn.title = `Open full 3D preview & details for ${landName}`;
+        detailsBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        detailsBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          onOpenLandPreviewRef.current?.(p);
+        });
+      }
+
       const pillChildren = [badge];
+      if (detailsBtn) pillChildren.push(detailsBtn);
       if (searchAddBtn) pillChildren.push(searchAddBtn);
       if (navLink) pillChildren.push(navLink);
       pillChildren.push(qrBtn, shareBtn, xShareLink);
