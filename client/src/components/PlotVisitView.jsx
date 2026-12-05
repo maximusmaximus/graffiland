@@ -180,6 +180,11 @@ export default function PlotVisitView({
   const [selectedSculptureId, setSelectedSculptureId] = useState('');
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [detailsScrolled, setDetailsScrolled] = useState(false);
+  const [desktopStagePct, setDesktopStagePct] = useState(52);
+  const [desktopSplitDragging, setDesktopSplitDragging] = useState(false);
+  const desktopShellRef = useRef(null);
+  const stageWrapRef = useRef(null);
+  const desktopDragCleanupRef = useRef(null);
   const [focusParcelTick, setFocusParcelTick] = useState(0);
   const [focusSculptureTick, setFocusSculptureTick] = useState(0);
   const lastActiveParcelIdRef = useRef(parcel?.parcelId || '');
@@ -254,9 +259,173 @@ export default function PlotVisitView({
     setEditingArtworkId('');
     setConfirmRemoveId('');
     setDetailsExpanded(false);
+    setDesktopStagePct(52);
     setIsMapFull(false);
     setFocusParcelTick((t) => t + 1);
   }, [activeParcel?.parcelId]);
+
+  useEffect(() => {
+    return () => {
+      desktopDragCleanupRef.current?.();
+      desktopDragCleanupRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isDesktop || mapDimensionMode !== '2d') return undefined;
+    const raf =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(() => {
+            try {
+              mapRef.current?.invalidateSize?.({ animate: false });
+            } catch {
+              // ignore during unmount
+            }
+          })
+        : 0;
+    return () => {
+      if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+    };
+  }, [isDesktop, mapDimensionMode, desktopStagePct, detailsExpanded]);
+
+  const handleDesktopSplitPointerDown = useCallback(
+    (e) => {
+      if (!isDesktop || isMapFull) return;
+      if (typeof e.button === 'number' && e.button !== 0) return;
+      const shellEl = desktopShellRef.current;
+      const stageEl = stageWrapRef.current;
+      if (!shellEl || !stageEl) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const shellRect = shellEl.getBoundingClientRect();
+      const stageRect = stageEl.getBoundingClientRect();
+      const splitTop = stageRect.top;
+      const splitHeight = Math.max(240, shellRect.bottom - splitTop);
+      const startY = Number(e.clientY || 0);
+      const startedExpanded = detailsExpanded;
+      const startedStagePct = desktopStagePct;
+      let hasMoved = false;
+      let expandedDuringDrag = startedExpanded;
+      let latestRawPct = startedExpanded ? startedStagePct : 100;
+
+      desktopDragCleanupRef.current?.();
+      setDesktopSplitDragging(true);
+
+      const onMove = (ev) => {
+        const clientY = Number(ev?.clientY ?? startY);
+        if (Math.abs(clientY - startY) >= 5) {
+          hasMoved = true;
+        }
+        if (!hasMoved) return;
+
+        const relY = clientY - splitTop;
+        const rawPct = (relY / splitHeight) * 100;
+        latestRawPct = rawPct;
+
+        if (!expandedDuringDrag) {
+          if (startY - clientY > 12) {
+            expandedDuringDrag = true;
+            setDetailsExpanded(true);
+          } else {
+            return;
+          }
+        }
+
+        if (relY < 72 || rawPct < 10) {
+          setDesktopStagePct(0);
+        } else {
+          setDesktopStagePct(Math.round(Math.max(12, Math.min(86, rawPct))));
+        }
+      };
+
+      const cleanupListeners = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+        desktopDragCleanupRef.current = null;
+        setDesktopSplitDragging(false);
+      };
+
+      const onEnd = () => {
+        cleanupListeners();
+        if (!hasMoved) {
+          if (!startedExpanded) {
+            setDetailsExpanded(true);
+            setDesktopStagePct(52);
+          } else if (startedStagePct <= 0) {
+            setDesktopStagePct(52);
+          }
+          return;
+        }
+        if (expandedDuringDrag && latestRawPct > 86) {
+          setDetailsExpanded(false);
+          setDetailsScrolled(false);
+          setDesktopStagePct(52);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+      desktopDragCleanupRef.current = cleanupListeners;
+    },
+    [isDesktop, isMapFull, detailsExpanded, desktopStagePct]
+  );
+
+  const handleDesktopSplitDoubleClick = useCallback(() => {
+    if (!isDesktop || isMapFull) return;
+    if (!detailsExpanded) {
+      setDetailsExpanded(true);
+      setDesktopStagePct(52);
+      return;
+    }
+    setDesktopStagePct((prev) => (Math.abs(prev - 52) <= 8 ? 20 : 52));
+  }, [isDesktop, isMapFull, detailsExpanded]);
+
+  const handleDesktopSplitKeyDown = useCallback(
+    (e) => {
+      if (!isDesktop || isMapFull) return;
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!detailsExpanded) {
+          setDetailsExpanded(true);
+          setDesktopStagePct(52);
+        } else {
+          setDesktopStagePct((prev) => (prev <= 14 ? 0 : Math.max(0, prev - 10)));
+        }
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (!detailsExpanded) return;
+        if (desktopStagePct >= 82) {
+          setDetailsExpanded(false);
+          setDetailsScrolled(false);
+          setDesktopStagePct(52);
+        } else {
+          setDesktopStagePct((prev) => (prev === 0 ? 22 : Math.min(86, prev + 10)));
+        }
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        setDetailsExpanded(true);
+        setDesktopStagePct(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        setDetailsExpanded(false);
+        setDetailsScrolled(false);
+        setDesktopStagePct(52);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (!detailsExpanded) {
+          setDetailsExpanded(true);
+          setDesktopStagePct(52);
+        } else {
+          setDesktopStagePct(52);
+        }
+      }
+    },
+    [isDesktop, isMapFull, detailsExpanded, desktopStagePct]
+  );
 
   // Ensure neighboring lands are available for clickable directional edge arrows on direct plot visits
   useEffect(() => {
@@ -1864,13 +2033,38 @@ export default function PlotVisitView({
     !user && activeParcel && !loading && !error && !loginBannerDismissed
   );
 
+  const isDesktopSplitActive = Boolean(isDesktop && detailsExpanded && !isMapFull);
+  const desktopStageStyle = isDesktopSplitActive
+    ? desktopStagePct <= 0
+      ? {
+          flex: '0 0 0px',
+          height: '0px',
+          minHeight: '0px',
+          maxHeight: '0px',
+          borderBottomWidth: 0,
+          overflow: 'hidden'
+        }
+      : {
+          flex: `${desktopStagePct} 1 0%`,
+          height: 'auto',
+          minHeight: '0px',
+          maxHeight: 'none'
+        }
+    : undefined;
+  const desktopDrawerStyle = isDesktopSplitActive
+    ? desktopStagePct <= 0
+      ? { flex: '1 1 0%', minHeight: '0px' }
+      : { flex: `${100 - desktopStagePct} 1 0%`, minHeight: '0px' }
+    : undefined;
+
   return (
     <div
+      ref={desktopShellRef}
       className={`mobile-parcel-visit-overlay plot-visit-shell ${
         isDesktop ? 'is-desktop' : 'is-mobile'
       } ${isCleanFullscreenMobile ? 'is-clean-fullscreen' : ''} ${
         showLoginEditBanner ? 'has-login-banner' : ''
-      }`.trim()}
+      } ${desktopSplitDragging ? 'is-resizing-split' : ''}`.trim()}
       role="dialog"
       aria-modal={!isDesktop}
       aria-label={`Inspect ${landDisplayName}`}
@@ -2064,13 +2258,16 @@ export default function PlotVisitView({
         <>
           {/* Centerpiece Isometric Stage with Floating Land Label + Side Artwork Labels & Pointers */}
           <div
+            ref={stageWrapRef}
             className={`mobile-parcel-map-frame plot-visit-stage ${
               isMapFull ? 'is-fullscreen' : ''
             } ${!detailsExpanded ? 'is-expanded-view' : ''} ${
               !isDesktop && detailsExpanded && detailsScrolled ? 'is-details-scrolled' : ''
-            }`.trim()}
+            } ${isDesktopSplitActive && desktopStagePct <= 0 ? 'is-desktop-collapsed' : ''}`.trim()}
+            style={desktopStageStyle}
             data-map-mode={mapDimensionMode}
             data-stage-shrunk={!isDesktop && detailsExpanded && detailsScrolled ? 'true' : 'false'}
+            data-desktop-stage-pct={isDesktopSplitActive ? String(desktopStagePct) : undefined}
           >
             {mapDimensionMode === '3d' ? (
               <MobileIsometricMap
@@ -2692,9 +2889,45 @@ export default function PlotVisitView({
             )}
           </div>
 
+          {/* Desktop Draggable Middle Split Slider to resize between 3D Land View & Details */}
+          {isDesktop && !isMapFull && (
+            <div
+              className={`plot-visit-split-handle ${desktopSplitDragging ? 'is-dragging' : ''} ${
+                !detailsExpanded ? 'is-collapsed' : desktopStagePct <= 0 ? 'is-stage-collapsed' : ''
+              }`.trim()}
+              data-testid="plot-desktop-split-handle"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Slide to resize 3D land view and details panel"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={detailsExpanded ? desktopStagePct : 100}
+              tabIndex={0}
+              title={
+                !detailsExpanded
+                  ? 'Slide up to expand Details'
+                  : desktopStagePct <= 0
+                  ? 'Slide down or click to restore 3D land view'
+                  : 'Drag up or down to resize views · Double-click to toggle split'
+              }
+              onPointerDown={handleDesktopSplitPointerDown}
+              onDoubleClick={handleDesktopSplitDoubleClick}
+              onKeyDown={handleDesktopSplitKeyDown}
+            >
+              <span className="plot-visit-split-grip" aria-hidden="true" />
+              {detailsExpanded && desktopStagePct <= 0 && (
+                <span className="plot-visit-split-hint">▾ Slide down for 3D view</span>
+              )}
+            </div>
+          )}
+
           {/* Interactive Expandable Details & Management Drawer Below the Isometric Stage */}
           {!isMapFull && (
-            <div className="plot-visit-drawer-wrap" data-testid="plot-details-drawer">
+            <div
+              className="plot-visit-drawer-wrap"
+              data-testid="plot-details-drawer"
+              style={desktopDrawerStyle}
+            >
               {/* Selector Pill Bar (Land Label + Each Artwork + Expand/Collapse) */}
               <div className="plot-visit-selector-bar">
                 <div className="plot-visit-selector-pills" role="tablist" aria-label="Plot items">
@@ -2783,7 +3016,11 @@ export default function PlotVisitView({
                   onClick={() => {
                     setDetailsExpanded((v) => {
                       const next = !v;
-                      if (!next) setDetailsScrolled(false);
+                      if (!next) {
+                        setDetailsScrolled(false);
+                      } else if (isDesktop && desktopStagePct <= 0) {
+                        setDesktopStagePct(52);
+                      }
                       return next;
                     });
                   }}

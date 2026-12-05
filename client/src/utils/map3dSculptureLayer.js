@@ -13,7 +13,8 @@ import {
 import { buildVoxelGroup, disposeObject3D } from '../components/VoxelEngine3D.js';
 import {
   enforceCrispTexturesAndShading,
-  loadCustomModelObject
+  loadCustomModelObject,
+  registerKtx2Renderer
 } from './customModelLoader.js';
 import { MODEL_RENDER_CONTINUITY } from './modelRenderContinuity.js';
 import { resolveTerrainGroundMeters } from './map3dProjection.js';
@@ -508,7 +509,8 @@ export function createSculptureThreeLayer({
   onStatsChange = null,
   onActiveLandsChange = null,
   maxConcurrentLoads = 3,
-  maxAnisotropyCap = 16,
+  maxAnisotropyCap = 32,
+  clearDepthBeforeRender = true,
   proximityGating = false,
   maxActiveLands = DESKTOP_MAP_MAX_ACTIVE_LANDS,
   loadRadiusMeters = DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
@@ -523,7 +525,7 @@ export function createSculptureThreeLayer({
   let envRT = null;
   let pmremGenerator = null;
   let envAttempted = false;
-  let maxAnisotropy = Math.min(maxAnisotropyCap, 8);
+  let maxAnisotropy = Math.min(maxAnisotropyCap, 16);
   let disposed = false;
   let paused = false;
   let inFlightLoads = 0;
@@ -532,6 +534,7 @@ export function createSculptureThreeLayer({
   let activeOrderedParcelIds = [];
   let lastActiveLandsSig = '';
   const loadQueue = [];
+  const retryTimers = new Set();
   const loadConcurrency = Math.max(1, Math.floor(Number(maxConcurrentLoads) || 3));
 
   function drainLoadQueue() {
@@ -549,7 +552,17 @@ export function createSculptureThreeLayer({
           mountModelIntoEntry(task.entry, loaded.object3d, loaded.bounds, task.sc, task.parcelVolume);
         })
         .catch(() => {
-          // Leave cleanly unloaded if asset is unreachable
+          // Retry once on transient network/cache failure so direct land previews never stay blank
+          const attempt = Number(task.attempt || 0);
+          if (!disposed && !task.entry.cancelled && attempt < 1) {
+            const timer = setTimeout(() => {
+              retryTimers.delete(timer);
+              if (disposed || task.entry.cancelled) return;
+              loadQueue.push({ ...task, attempt: attempt + 1 });
+              drainLoadQueue();
+            }, 1200);
+            retryTimers.add(timer);
+          }
         })
         .finally(() => {
           inFlightLoads = Math.max(0, inFlightLoads - 1);
@@ -572,6 +585,8 @@ export function createSculptureThreeLayer({
         ? gl.getParameter(gl.VERTEX_ARRAY_BINDING)
         : null;
     try {
+      // Reset Three's GL state cache BEFORE PMREM offscreen passes so MapLibre's blend/scissor/VAO state never corrupts IBL generation
+      renderer.resetState();
       pmremGenerator = new THREE.PMREMGenerator(renderer);
       const roomEnv = new RoomEnvironment();
       envRT = pmremGenerator.fromScene(roomEnv, 0.04);
@@ -781,6 +796,14 @@ export function createSculptureThreeLayer({
 
     const container = new THREE.Group();
     const pivot = new THREE.Group();
+
+    // Mounted land sculptures are already proximity/land-gated; disable per-mesh frustum culling
+    // so Mercator-scale projection precision quirks can never falsely drop a visible model.
+    object3d.traverse?.((node) => {
+      if (node?.isMesh || node?.isPoints || node?.isLine) {
+        node.frustumCulled = false;
+      }
+    });
 
     if (transform.pitchRad !== 0 || transform.rollRad !== 0) {
       const rotator = new THREE.Group();
@@ -1212,8 +1235,9 @@ export function createSculptureThreeLayer({
       scene.add(rimLight);
 
       try {
+        const canvas = map.getCanvas();
         renderer = new THREE.WebGLRenderer({
-          canvas: map.getCanvas(),
+          canvas,
           context: gl,
           antialias: true
         });
@@ -1221,9 +1245,13 @@ export function createSculptureThreeLayer({
         renderer.outputColorSpace = MODEL_RENDER_CONTINUITY.colorSpace;
         renderer.toneMapping = MODEL_RENDER_CONTINUITY.toneMapping;
         renderer.toneMappingExposure = MODEL_RENDER_CONTINUITY.toneMappingExposure;
+        if (canvas?.width > 0 && canvas?.height > 0) {
+          renderer.setViewport(0, 0, canvas.width, canvas.height);
+        }
+        registerKtx2Renderer(renderer);
         maxAnisotropy = Math.min(
           maxAnisotropyCap,
-          Math.max(1, renderer.capabilities?.getMaxAnisotropy?.() || 4)
+          Math.max(1, renderer.capabilities?.getMaxAnisotropy?.() || 8)
         );
         // Defer PMREMGenerator initialization to the first render() frame so we never
         // mutate MapLibre's WebGL2 state outside MapLibre's custom-layer render guard.
@@ -1252,6 +1280,31 @@ export function createSculptureThreeLayer({
       mapMatrix.fromArray(rawMatrix);
       renderer.resetState();
 
+      // Always sync Three.js viewport with MapLibre's live backing buffer (critical after resize/split-drag)
+      if (gl?.canvas?.width > 0 && gl?.canvas?.height > 0) {
+        renderer.setViewport(0, 0, gl.canvas.width, gl.canvas.height);
+      }
+
+      // Clear depth buffer once before the 3D sculpture pass so basemap 3D buildings (e.g. Ferry Building)
+      // never swallow or occlude sculptures placed on a land, while sculptures still depth-sort with each other.
+      if (clearDepthBeforeRender && typeof gl?.clear === 'function') {
+        gl.depthMask(true);
+        gl.clearDepth(1);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+      }
+
+      const freeCam =
+        typeof mapInstance?.getFreeCameraOptions === 'function'
+          ? mapInstance.getFreeCameraOptions()
+          : null;
+      const freePos = freeCam?.position;
+      const hasValidEye = Boolean(
+        freePos &&
+          Number.isFinite(Number(freePos.x)) &&
+          Number.isFinite(Number(freePos.y)) &&
+          Number.isFinite(Number(freePos.z))
+      );
+
       for (const entry of entries.values()) {
         if (!entry.loaded || !entry.container || !entry.transform) continue;
         if (distanceFadeActive && (entry.distanceAlpha ?? 1) <= 0.02) continue;
@@ -1270,8 +1323,46 @@ export function createSculptureThreeLayer({
           .scale(scaleVec)
           .multiply(ROTATION_X_90);
 
-        camera.projectionMatrix.copy(mapMatrix).multiply(modelMatrix);
-        camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+        // Decompose true world-space camera pose so metallic PBR specular & RoomEnvironment IBL
+        // reflect from the actual isometric eye position while preserving exact MapLibre clip coordinates:
+        // (mapMatrix * modelMatrix * camera.matrixWorld) * camera.matrixWorldInverse === mapMatrix * modelMatrix
+        let decomposedCamera = false;
+        if (hasValidEye) {
+          const eyeX = (Number(freePos.x) - merc.x) / meterScale;
+          const eyeY = (Number(freePos.z) - merc.z) / meterScale;
+          const eyeZ = (Number(freePos.y) - merc.y) / meterScale;
+          const tgtX = Number(t.worldDx) || 0;
+          const tgtY = Math.max(0.25, (Number(t.renderedSize?.y) || 2) * 0.5);
+          const tgtZ = Number(t.worldDz) || 0;
+          const distSq = (eyeX - tgtX) ** 2 + (eyeY - tgtY) ** 2 + (eyeZ - tgtZ) ** 2;
+          if (Number.isFinite(distSq) && distSq > 1e-3 && distSq < 1e14) {
+            const horizSq = (eyeX - tgtX) ** 2 + (eyeZ - tgtZ) ** 2;
+            if (horizSq < 1e-4) {
+              camera.up.set(0, 0, -1);
+            } else {
+              camera.up.set(0, 1, 0);
+            }
+            camera.position.set(eyeX, eyeY, eyeZ);
+            camera.lookAt(tgtX, tgtY, tgtZ);
+            camera.updateMatrixWorld(true);
+            camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+            camera.projectionMatrix
+              .copy(mapMatrix)
+              .multiply(modelMatrix)
+              .multiply(camera.matrixWorld);
+            camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+            decomposedCamera = true;
+          }
+        }
+        if (!decomposedCamera) {
+          camera.position.set(0, 0, 0);
+          camera.quaternion.identity();
+          camera.scale.set(1, 1, 1);
+          camera.updateMatrixWorld(true);
+          camera.matrixWorldInverse.identity();
+          camera.projectionMatrix.copy(mapMatrix).multiply(modelMatrix);
+          camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+        }
 
         entry.container.visible = true;
         renderer.render(scene, camera);
@@ -1289,6 +1380,10 @@ export function createSculptureThreeLayer({
       disposed = true;
       envAttempted = false;
       loadQueue.length = 0;
+      for (const timer of retryTimers) {
+        clearTimeout(timer);
+      }
+      retryTimers.clear();
       for (const scId of Array.from(entries.keys())) {
         removeEntry(scId);
       }

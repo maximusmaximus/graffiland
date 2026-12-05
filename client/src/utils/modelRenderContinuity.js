@@ -154,7 +154,7 @@ export function attachUnifiedStudioLighting(
  */
 export function normalizeMaterialContinuity(root, { maxAnisotropy = 8 } = {}) {
   if (!root || typeof root.traverse !== 'function') return root;
-  const aniso = Math.max(1, Math.min(16, Number(maxAnisotropy) || 8));
+  const aniso = Math.max(1, Math.min(32, Number(maxAnisotropy) || 8));
 
   root.traverse((obj) => {
     if (!obj?.isMesh && !obj?.isPoints && !obj?.isLine) return;

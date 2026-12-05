@@ -1,25 +1,34 @@
 export const MOBILE_3D_MAP_MAX_PIXEL_RATIO = 1.5;
 export const DESKTOP_3D_MAP_MAX_PIXEL_RATIO = 2;
+export const SHOWCASE_3D_MAP_MAX_PIXEL_RATIO = 4;
 export const MOBILE_3D_MAP_MAX_MODELS_COMPACT = 4;
 export const MOBILE_3D_MAP_MAX_MODELS_FULLSCREEN = 6;
 export const MOBILE_3D_MAP_MAX_CONCURRENT_LOADS = 2;
 export const DESKTOP_3D_MAP_MAX_CONCURRENT_LOADS = 6;
 export const MOBILE_3D_MAP_MAX_ANISOTROPY = 4;
 export const DESKTOP_3D_MAP_MAX_ANISOTROPY = 16;
+export const SHOWCASE_3D_MAP_MAX_ANISOTROPY = 32;
 
 /**
- * Resolves a safe MapLibre WebGL pixelRatio that avoids mobile GPU framebuffer OOM
- * during compact <-> full-screen transitions while keeping visuals crisp.
+ * Resolves a MapLibre WebGL pixelRatio:
+ * - Direct land showcase previews (`highQuality: true`) use the full native browser DPR
+ *   (up to 4x, clamped only on explicit WebGL context-loss fallback) for maximum sharpness.
+ * - Multi-land mobile browse maps cap DPR to avoid mobile GPU framebuffer OOM.
  */
 export function resolveMapLibrePixelRatio({
   isDesktop = false,
   devicePixelRatio = 1,
-  lowPowerFallback = false
+  lowPowerFallback = false,
+  highQuality = false
 } = {}) {
   if (lowPowerFallback) return 1;
   const raw = Number(devicePixelRatio);
   const safeDpr = Number.isFinite(raw) && raw > 0 ? raw : 1;
-  const cap = isDesktop ? DESKTOP_3D_MAP_MAX_PIXEL_RATIO : MOBILE_3D_MAP_MAX_PIXEL_RATIO;
+  const cap = highQuality
+    ? SHOWCASE_3D_MAP_MAX_PIXEL_RATIO
+    : isDesktop
+      ? DESKTOP_3D_MAP_MAX_PIXEL_RATIO
+      : MOBILE_3D_MAP_MAX_PIXEL_RATIO;
   return Math.max(1, Math.min(safeDpr, cap));
 }
 
@@ -53,6 +62,7 @@ export function selectPrioritizedThreeLayerSculptures(
   {
     isDesktop = false,
     isFullExpanded = false,
+    showcaseMode = false,
     focusedParcelId = '',
     selectedSculptureId = '',
     focusCoords = null,
@@ -62,7 +72,7 @@ export function selectPrioritizedThreeLayerSculptures(
   const visible = (Array.isArray(sculptures) ? sculptures : []).filter(
     (sc) => sc && sc.id && !sc.hidden
   );
-  if (isDesktop) return visible;
+  if (isDesktop || showcaseMode) return visible;
 
   const cap =
     Number.isFinite(Number(maxMobileModels)) && Number(maxMobileModels) > 0

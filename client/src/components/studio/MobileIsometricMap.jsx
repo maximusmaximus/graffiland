@@ -51,6 +51,7 @@ import {
   DESKTOP_3D_MAP_MAX_CONCURRENT_LOADS,
   MOBILE_3D_MAP_MAX_ANISOTROPY,
   MOBILE_3D_MAP_MAX_CONCURRENT_LOADS,
+  SHOWCASE_3D_MAP_MAX_ANISOTROPY,
   resolveMapLibrePixelRatio,
   selectPrioritizedThreeLayerSculptures
 } from '../../utils/mobileMapPerformance.js';
@@ -1723,6 +1724,7 @@ export default function MobileIsometricMap({
     const threeSculptures = selectPrioritizedThreeLayerSculptures(focusedSculptures, {
       isDesktop: isDesktopRef.current,
       isFullExpanded: isFullExpandedRef.current,
+      showcaseMode: showcaseModeRef.current,
       focusedParcelId: primaryPid,
       selectedSculptureId: selectedSculptureIdRef.current || '',
       focusCoords: primary?.volume
@@ -2036,12 +2038,16 @@ export default function MobileIsometricMap({
               id: 'mobile-iso-sculptures-three-3d',
               maplibregl: maplibreRef.current,
               resolveUrlFn: resolveApiUrl,
-              maxConcurrentLoads: isDesktopRef.current
-                ? DESKTOP_3D_MAP_MAX_CONCURRENT_LOADS
-                : MOBILE_3D_MAP_MAX_CONCURRENT_LOADS,
-              maxAnisotropyCap: isDesktopRef.current
-                ? DESKTOP_3D_MAP_MAX_ANISOTROPY
-                : MOBILE_3D_MAP_MAX_ANISOTROPY,
+              maxConcurrentLoads:
+                showcaseModeRef.current || isDesktopRef.current
+                  ? DESKTOP_3D_MAP_MAX_CONCURRENT_LOADS
+                  : MOBILE_3D_MAP_MAX_CONCURRENT_LOADS,
+              maxAnisotropyCap: showcaseModeRef.current
+                ? SHOWCASE_3D_MAP_MAX_ANISOTROPY
+                : isDesktopRef.current
+                  ? DESKTOP_3D_MAP_MAX_ANISOTROPY
+                  : MOBILE_3D_MAP_MAX_ANISOTROPY,
+              clearDepthBeforeRender: true,
               onStatsChange: (stats) => {
                 setLoadedThree3dCount(stats?.loadedCount || 0);
                 drawWireframes();
@@ -2176,7 +2182,8 @@ export default function MobileIsometricMap({
         const safePixelRatio = resolveMapLibrePixelRatio({
           isDesktop: isDesktopRef.current,
           devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
-          lowPowerFallback: lowPowerModeRef.current
+          lowPowerFallback: lowPowerModeRef.current,
+          highQuality: showcaseModeRef.current
         });
 
         let map;
@@ -2193,7 +2200,7 @@ export default function MobileIsometricMap({
             maxZoom: 22.5,
             maxPitch: 72,
             pixelRatio: safePixelRatio,
-            antialias: isDesktopRef.current || !lowPowerModeRef.current,
+            antialias: showcaseModeRef.current || isDesktopRef.current || !lowPowerModeRef.current,
             attributionControl: false,
             dragRotate: true,
             pitchWithRotate: true,
