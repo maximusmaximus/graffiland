@@ -337,6 +337,13 @@ import {
   releaseAbuseGuardOnFailure
 } from '../shared/abuseGuard.mjs';
 import {
+  abortPublishIdempotency,
+  beginPublishIdempotency,
+  completePublishIdempotency,
+  extractPublishIdempotencyKey,
+  IDEMPOTENCY_REPLAY_HEADER
+} from '../shared/publishIdempotency.mjs';
+import {
   buildPropertyOwnerPrompt,
   normalizePairingCode
 } from '../shared/landSignatureMessage.mjs';
@@ -415,7 +422,14 @@ export function createAppServer(serverOptions = {}) {
   }
   app.use(
     cors({
-      exposedHeaders: ['Retry-After', 'Link', 'Content-Signal', 'WWW-Authenticate', 'Accept-Signature']
+      exposedHeaders: [
+        'Retry-After',
+        'Link',
+        'Content-Signal',
+        'WWW-Authenticate',
+        'Accept-Signature',
+        IDEMPOTENCY_REPLAY_HEADER
+      ]
     })
   );
   app.use(express.json({ limit: '12mb' }));
@@ -3890,8 +3904,33 @@ export function createAppServer(serverOptions = {}) {
   // Publish & Mint Sculpture (Mobile-created + PoL + IPFS + Robinhood Chain)
   app.post('/api/sculptures/publish', requireAuth, async (req, res) => {
     let publishGuardResult = null;
+    let idempHandle = null;
     let publishSucceeded = false;
     try {
+      const idempotencyKey = extractPublishIdempotencyKey(req, req.body);
+      if (idempotencyKey) {
+        const idemp = await beginPublishIdempotency(chatDb, {
+          userSub: req.user.id,
+          idempotencyKey
+        });
+        if (idemp.replay) {
+          res.setHeader(IDEMPOTENCY_REPLAY_HEADER, 'true');
+          return res.status(idemp.status || 201).json(idemp.payload);
+        }
+        if (idemp.inProgress) {
+          res.setHeader('Retry-After', String(idemp.retryAfterSec || 4));
+          return res.status(409).json({
+            error:
+              'Your publish is already in progress — please wait a few seconds and retry if it does not finish.',
+            code: 'PUBLISH_IN_PROGRESS',
+            retryAfterSec: idemp.retryAfterSec || 4
+          });
+        }
+        if (idemp.reserved) {
+          idempHandle = idemp;
+        }
+      }
+
       const ua = String(req.headers['user-agent'] || '');
       const deviceProfile = req.body?.deviceProfile || {};
       const looksMobile =
@@ -4432,7 +4471,7 @@ export function createAppServer(serverOptions = {}) {
                 (ownerRow.first_claimant_address &&
                   String(ownerRow.first_claimant_address).toLowerCase() === recipientAddress.toLowerCase()))
           );
-      res.status(201).json({
+      const responsePayload = {
         sculpture: serializedSculpture,
         mint: mintResult,
         ipfs: ipfsResult,
@@ -4462,16 +4501,29 @@ export function createAppServer(serverOptions = {}) {
         parcelSculptureCount,
         landDisplayName: resolvedTarget.displayName || serializedSculpture.landDisplayName || '',
         ...(autoFitApplied ? { autoFitApplied } : {})
-      });
+      };
+      if (idempHandle) {
+        await completePublishIdempotency(chatDb, idempHandle, {
+          sculptureId,
+          status: 201,
+          payload: responsePayload
+        });
+      }
       publishSucceeded = true;
+      res.status(201).json(responsePayload);
     } catch (err) {
       console.error('Publish failed:', err);
       res.status(err?.statusCode || 400);
       if (err?.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
       res.json({ error: err.message || 'Failed to publish sculpture', ...(err?.extra || {}) });
     } finally {
-      if (!publishSucceeded && publishGuardResult) {
-        await releaseAbuseGuardOnFailure(chatDb, publishGuardResult);
+      if (!publishSucceeded) {
+        if (publishGuardResult) {
+          await releaseAbuseGuardOnFailure(chatDb, publishGuardResult);
+        }
+        if (idempHandle) {
+          await abortPublishIdempotency(chatDb, idempHandle);
+        }
       }
     }
   });

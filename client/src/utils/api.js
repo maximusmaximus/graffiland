@@ -77,9 +77,16 @@ export function isTemporaryRetryableError(err) {
   const status = Number(err?.status || err?.statusCode || 0);
   const code = String(err?.data?.code || err?.code || '').trim().toLowerCase();
   const msg = String(err?.message || err || '');
+  if (code === 'publish_in_progress') return true;
   if (isBlockchainOrBusyTechnicalError(msg, status, code)) return true;
   if (status === 503 || status === 502 || status === 504) return true;
-  if (/try again shortly|about 30 seconds|temporarily unavailable/i.test(msg)) return true;
+  if (
+    /try again shortly|about 30 seconds|temporarily unavailable|already in progress|failed to fetch|load failed|networkerror|network request failed/i.test(
+      msg
+    )
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -241,8 +248,14 @@ export const api = {
   listParcels: () => request('/api/parcels'),
   listActivity: (limit = 25) =>
     request(`/api/activity?limit=${encodeURIComponent(Math.max(1, Math.min(40, Number(limit) || 25)))}`),
-  publishSculpture: (payload) =>
-    request('/api/sculptures/publish', { method: 'POST', body: JSON.stringify(payload) }),
+  publishSculpture: (payload, opts = {}) => {
+    const idempKey = String(opts?.idempotencyKey || payload?.idempotencyKey || '').trim();
+    return request('/api/sculptures/publish', {
+      method: 'POST',
+      ...(idempKey ? { headers: { 'X-Idempotency-Key': idempKey } } : {}),
+      body: JSON.stringify(payload)
+    });
+  },
   adminListSculptures: () => request('/api/admin/sculptures'),
   adminSetVisibility: (id, hidden, reason) =>
     request(`/api/admin/sculptures/${encodeURIComponent(id)}/visibility`, {

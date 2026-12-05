@@ -366,6 +366,7 @@ export default function MobileStudio({
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const publishInFlightRef = useRef(false);
+  const publishAttemptIdempRef = useRef({ signature: '', key: '' });
   const isPublishingRef = useRef(false);
   isPublishingRef.current = publishing || publishInFlightRef.current;
   const [publishError, setPublishError] = useState('');
@@ -2423,6 +2424,7 @@ export default function MobileStudio({
 
   const resetFormAfterPublish = useCallback(
     (resultPayload) => {
+      publishAttemptIdempRef.current = { signature: '', key: '' };
       drafts.markDraftPublished(drafts.activeDraftIdRef.current);
       setPublishFitIssue(null);
       setMintReceipt(resultPayload);
@@ -3186,36 +3188,63 @@ export default function MobileStudio({
         ...polSnap,
         sensorFusion: pol.sensorStatus || null
       };
-      const res = await api.publishSculpture({
-        title,
-        description,
-        termsAccepted,
-        voxels: placedCat ? [] : brush.voxels,
-        ...(placedCat
-          ? {
-              catalogItemId: placedCat.id,
-              modelFormat: placedCat.modelFormat || 'glb',
-              modelUrl: placedCat.modelUrl,
-              modelScale: Number(((placedCat.scale || 1) * (tr.scale || 1)).toFixed(3)),
-              modelRotationY: Number(THREE.MathUtils.degToRad(placedCat.rotYDeg || 0).toFixed(4))
-            }
-          : {}),
-        anchorOffset,
-        autoFit: Boolean(autoFit),
-        previewDataUrl,
-        targetParcelId: activeInsideLand?.parcelId || '',
-        questId: activeQuest?.id || '',
-        plinthSlotId: selectedPlinthSlot?.id || '',
-        draftId: drafts.activeDraftId || undefined,
-        location: refinedAnchor,
-        proofOfLocation: enrichedPolSnap,
-        deviceProfile: {
-          isMobile: true,
-          screenWidth: window.innerWidth,
-          screenHeight: window.innerHeight,
-          hasCamera: pol.cameraReady
-        }
-      });
+      // Reuse the same X-Idempotency-Key across dropped-connection retries of the exact same
+      // publish attempt so the server replays the minted receipt instead of double-minting or
+      // failing; rotate automatically whenever the user edits the artwork, title, description, or land.
+      const voxList = placedCat ? [] : brush.voxels;
+      const firstVox = voxList[0] ? `${voxList[0].x},${voxList[0].y},${voxList[0].z}` : '';
+      const lastVox = voxList.length
+        ? `${voxList[voxList.length - 1].x},${voxList[voxList.length - 1].y},${voxList[voxList.length - 1].z}`
+        : '';
+      const attemptSig = [
+        String(title || '').trim(),
+        String(description || '').trim(),
+        activeInsideLand?.parcelId || '',
+        placedCat ? `cat:${placedCat.id}:${placedCat.modelUrl || ''}` : `vox:${voxList.length}:${firstVox}:${lastVox}`,
+        autoFit ? 'af1' : 'af0'
+      ].join('|');
+      let idempotencyKey = publishAttemptIdempRef.current.key;
+      if (!idempotencyKey || publishAttemptIdempRef.current.signature !== attemptSig) {
+        const randId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+        idempotencyKey = `pub-${randId}`;
+        publishAttemptIdempRef.current = { signature: attemptSig, key: idempotencyKey };
+      }
+      const res = await api.publishSculpture(
+        {
+          title,
+          description,
+          termsAccepted,
+          voxels: voxList,
+          ...(placedCat
+            ? {
+                catalogItemId: placedCat.id,
+                modelFormat: placedCat.modelFormat || 'glb',
+                modelUrl: placedCat.modelUrl,
+                modelScale: Number(((placedCat.scale || 1) * (tr.scale || 1)).toFixed(3)),
+                modelRotationY: Number(THREE.MathUtils.degToRad(placedCat.rotYDeg || 0).toFixed(4))
+              }
+            : {}),
+          anchorOffset,
+          autoFit: Boolean(autoFit),
+          previewDataUrl,
+          targetParcelId: activeInsideLand?.parcelId || '',
+          questId: activeQuest?.id || '',
+          plinthSlotId: selectedPlinthSlot?.id || '',
+          draftId: drafts.activeDraftId || undefined,
+          location: refinedAnchor,
+          proofOfLocation: enrichedPolSnap,
+          deviceProfile: {
+            isMobile: true,
+            screenWidth: window.innerWidth,
+            screenHeight: window.innerHeight,
+            hasCamera: pol.cameraReady
+          }
+        },
+        { idempotencyKey }
+      );
 
       if (res?.sculpture?.parcelId && pol.orbKeyframesRef.current.size > 0) {
         const kfs = Array.from(pol.orbKeyframesRef.current.values());

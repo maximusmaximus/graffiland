@@ -330,6 +330,14 @@ import {
   releaseAbuseGuardOnFailure
 } from '../../shared/abuseGuard.mjs';
 import {
+  abortPublishIdempotency,
+  beginPublishIdempotency,
+  completePublishIdempotency,
+  extractPublishIdempotencyKey,
+  IDEMPOTENCY_REPLAY_HEADER,
+  pruneExpiredPublishIdempotencyKeys
+} from '../../shared/publishIdempotency.mjs';
+import {
   buildPropertyOwnerPrompt,
   normalizePairingCode
 } from '../../shared/landSignatureMessage.mjs';
@@ -477,9 +485,9 @@ function corsHeaders(request) {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers':
-      'Content-Type, Accept, Authorization, X-Graffiland-Pairing-Code, X-Abuse-Pow-Token, X-Abuse-Pow-Nonce, Signature, Signature-Input, Signature-Agent',
+      'Content-Type, Accept, Authorization, X-Graffiland-Pairing-Code, X-Abuse-Pow-Token, X-Abuse-Pow-Nonce, X-Idempotency-Key, Idempotency-Key, Signature, Signature-Input, Signature-Agent',
     'Access-Control-Expose-Headers':
-      'Retry-After, Link, Content-Signal, x-markdown-tokens, WWW-Authenticate, Accept-Signature',
+      'Retry-After, Link, Content-Signal, x-markdown-tokens, WWW-Authenticate, Accept-Signature, X-Idempotency-Replayed',
     'Access-Control-Max-Age': '86400'
   };
 }
@@ -5630,9 +5638,39 @@ export default {
 
       let quotaConsumed = false;
       let publishGuardResult = null;
+      let idempHandle = null;
       let publishSucceeded = false;
       try {
         const body = await request.json().catch(() => ({}));
+        const idempotencyKey = extractPublishIdempotencyKey(request, body);
+        if (idempotencyKey) {
+          const idemp = await beginPublishIdempotency(d1Adapter, {
+            userSub: user.id,
+            idempotencyKey
+          });
+          if (idemp.replay) {
+            return jsonResponse(idemp.payload, idemp.status || 201, request, {
+              [IDEMPOTENCY_REPLAY_HEADER]: 'true'
+            });
+          }
+          if (idemp.inProgress) {
+            return jsonResponse(
+              {
+                error:
+                  'Your publish is already in progress — please wait a few seconds and retry if it does not finish.',
+                code: 'PUBLISH_IN_PROGRESS',
+                retryAfterSec: idemp.retryAfterSec || 4
+              },
+              409,
+              request,
+              { 'Retry-After': String(idemp.retryAfterSec || 4) }
+            );
+          }
+          if (idemp.reserved) {
+            idempHandle = idemp;
+          }
+        }
+
         const ua = request.headers.get('User-Agent') || '';
         const looksMobile =
           Boolean(body?.deviceProfile?.isMobile) || /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
@@ -6224,42 +6262,46 @@ export default {
                   (ownerRow.first_claimant_address &&
                     String(ownerRow.first_claimant_address).toLowerCase() === recipientAddress.toLowerCase()))
             );
-        publishSucceeded = true;
-        return jsonResponse(
-          {
-            sculpture: serializedSculpture,
-            mint: mintResult,
-            ipfs: ipfsResult,
-            awakening,
-            landDeed,
-            ownership: {
-              sculptureNft: {
-                standard: 'ERC-721',
-                contractAddress: mintResult?.contractAddress || '',
-                tokenId: mintResult?.tokenId ?? null,
-                mintedTo: recipientAddress,
-                custody: 'artist_100_percent',
-                sellerNetPercent: 90,
-                gasSponsoredByPlatform: true,
-                parityWithApiPlacements: true
-              },
-              landDeed: {
-                tokenId: landDeed?.tokenId || '',
-                ownerAddress: landDeed?.ownerAddress || '',
-                ownedByArtist: isLandOwner
-              },
-              firstSparkStake: awakening?.firstSparkRights || null
+        const responsePayload = {
+          sculpture: serializedSculpture,
+          mint: mintResult,
+          ipfs: ipfsResult,
+          awakening,
+          landDeed,
+          ownership: {
+            sculptureNft: {
+              standard: 'ERC-721',
+              contractAddress: mintResult?.contractAddress || '',
+              tokenId: mintResult?.tokenId ?? null,
+              mintedTo: recipientAddress,
+              custody: 'artist_100_percent',
+              sellerNetPercent: 90,
+              gasSponsoredByPlatform: true,
+              parityWithApiPlacements: true
             },
-            addedToExistingLand: attachingToExistingLand,
-            mintedNewLand: !attachingToExistingLand,
-            isLandOwner,
-            parcelSculptureCount,
-            landDisplayName: resolvedTarget.displayName || serializedSculpture.landDisplayName || '',
-            ...(autoFitApplied ? { autoFitApplied } : {})
+            landDeed: {
+              tokenId: landDeed?.tokenId || '',
+              ownerAddress: landDeed?.ownerAddress || '',
+              ownedByArtist: isLandOwner
+            },
+            firstSparkStake: awakening?.firstSparkRights || null
           },
-          201,
-          request
-        );
+          addedToExistingLand: attachingToExistingLand,
+          mintedNewLand: !attachingToExistingLand,
+          isLandOwner,
+          parcelSculptureCount,
+          landDisplayName: resolvedTarget.displayName || serializedSculpture.landDisplayName || '',
+          ...(autoFitApplied ? { autoFitApplied } : {})
+        };
+        if (idempHandle) {
+          await completePublishIdempotency(d1Adapter, idempHandle, {
+            sculptureId,
+            status: 201,
+            payload: responsePayload
+          });
+        }
+        publishSucceeded = true;
+        return jsonResponse(responsePayload, 201, request);
       } catch (err) {
         if (err?.statusCode === 429 || err?.statusCode === 428) {
           return workerWriteError(err, 'Publish temporarily throttled', { user, scope: 'publish' });
@@ -6271,8 +6313,13 @@ export default {
           request
         );
       } finally {
-        if (!publishSucceeded && publishGuardResult) {
-          await releaseAbuseGuardOnFailure(d1Adapter, publishGuardResult);
+        if (!publishSucceeded) {
+          if (publishGuardResult) {
+            await releaseAbuseGuardOnFailure(d1Adapter, publishGuardResult);
+          }
+          if (idempHandle) {
+            await abortPublishIdempotency(d1Adapter, idempHandle);
+          }
         }
       }
     }
@@ -7025,6 +7072,7 @@ export default {
     await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
     await rollupAndPruneTelemetry(d1Adapter, { retentionDays: 14 }).catch(() => {});
     await pruneExpiredAbuseRecords(d1Adapter).catch(() => {});
+    await pruneExpiredPublishIdempotencyKeys(d1Adapter).catch(() => {});
     await compactSignatureRequestsMaintenance(d1Adapter, { stagedBlobStore }).catch(() => {});
     await pruneExpiredStagedBlobs(env, { maxDeletes: 100 }).catch(() => {});
     const workerOrigin = String(
