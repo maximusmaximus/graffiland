@@ -35,6 +35,118 @@ export function computeFloatingLabelSafeTopPx({
   return Math.max(96, Math.ceil(bottom + pillHalfHeightPx + gapPx));
 }
 
+function rectsOverlap(a, b, pad = 0) {
+  if (!a || !b) return false;
+  return !(
+    a.x + a.w + pad <= b.x ||
+    b.x + b.w + pad <= a.x ||
+    a.y + a.h + pad <= b.y ||
+    b.y + b.h + pad <= a.y
+  );
+}
+
+/**
+ * Measures live AR HUD controls relative to the viewport host so floating 3D land labels
+ * stay cleanly clear of top bars, bottom cards / Done buttons, and side rails (Stack/Review/Snap, Volume).
+ *
+ * @param {{
+ *   hudRoot?: Element | null,
+ *   hostRect?: { top: number, left: number, width: number, height: number } | null,
+ *   pillHalfHeightPx?: number,
+ *   gapPx?: number
+ * }} [opts]
+ */
+export function computeArFloatingHudExclusionZones({
+  hudRoot = null,
+  hostRect = null,
+  pillHalfHeightPx = 19,
+  gapPx = 12
+} = {}) {
+  const fallback = {
+    safeTopPx: 148,
+    safeBottomPx: 188,
+    reservedRects: []
+  };
+  if (!hudRoot || typeof hudRoot.querySelector !== 'function' || !hostRect) {
+    return fallback;
+  }
+
+  const hostTop = Number(hostRect.top) || 0;
+  const hostLeft = Number(hostRect.left) || 0;
+  const hostW = Number(hostRect.width) || 0;
+  const hostH = Number(hostRect.height) || 0;
+  if (hostW <= 0 || hostH <= 0) return fallback;
+
+  const measureVisibleRect = (selector) => {
+    const el = hudRoot.querySelector(selector);
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    const r = el.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0) return null;
+    return {
+      el,
+      x: r.left - hostLeft,
+      y: r.top - hostTop,
+      w: r.width,
+      h: r.height
+    };
+  };
+
+  // 1) Top HUD bars (account, notifications, Near/On Land banner)
+  let hudBottomPx = 0;
+  for (const sel of [
+    '[data-testid="ar-nearby-land-pill"]',
+    '.mobile-hud-stack',
+    '.mobile-hud-top-stack',
+    '.mobile-top-hud-left',
+    '.mobile-top-hud-right'
+  ]) {
+    const r = measureVisibleRect(sel);
+    if (!r) continue;
+    const bottom = r.y + r.h;
+    if (bottom > hudBottomPx) hudBottomPx = bottom;
+  }
+  const safeTopPx = computeFloatingLabelSafeTopPx({
+    hudBottomPx,
+    pillHalfHeightPx,
+    gapPx,
+    fallbackPx: 148
+  });
+
+  // 2) Bottom HUD stack (tool carousel, calibration chip, AR select card + overhanging chat FAB, Done dock)
+  let highestBottomTopY = hostH - 188 + pillHalfHeightPx + gapPx;
+  const bottomSelectors = [
+    '.key-carousel',
+    '.scene-scan-box:not(.is-centered)',
+    '.ar-select-card',
+    '.ar-select-chat-fab-wrap',
+    '.draw-done-center-dock'
+  ];
+  for (const sel of bottomSelectors) {
+    const r = measureVisibleRect(sel);
+    if (!r) continue;
+    if (r.y < highestBottomTopY) highestBottomTopY = r.y;
+  }
+  const computedSafeBottom = Math.ceil(hostH - highestBottomTopY + pillHalfHeightPx + gapPx);
+  const safeBottomPx = Math.max(188, Math.min(Math.round(hostH * 0.62), computedSafeBottom));
+
+  // 3) Side & floating interactive controls (right mode switch rail, left volume meter, AR card, Done button)
+  const reservedRects = [];
+  const obstacleSelectors = [
+    '.ar-mode-switch-toggle',
+    '.draw-volume-meter',
+    '.ar-select-card',
+    '.ar-select-chat-fab-wrap',
+    '.draw-done-center-dock'
+  ];
+  for (const sel of obstacleSelectors) {
+    const r = measureVisibleRect(sel);
+    if (!r) continue;
+    reservedRects.push({ x: r.x, y: r.y, w: r.w, h: r.h });
+  }
+
+  return { safeTopPx, safeBottomPx, reservedRects };
+}
+
 function toVec3Into(pt, out) {
   if (!pt) return false;
   const x = Number(pt.x);
@@ -133,7 +245,8 @@ export function projectArLandCenterLabels({
   selectedLandId = '',
   allowDockedInside = true,
   safeTopPx = 112,
-  safeBottomPx = 188
+  safeBottomPx = 188,
+  reservedRects = []
 } = {}) {
   const results = [];
   if (!camera || !Array.isArray(prismNodes) || prismNodes.length === 0) {
@@ -159,6 +272,11 @@ export function projectArLandCenterLabels({
   const minY = Math.max(64, Math.min(h * 0.55, effectiveSafeTop));
   const maxY = Math.max(minY + 32, h - (Number(safeBottomPx) || 188));
   const edgePadX = Math.min(88, Math.max(54, w * 0.17));
+  const obstacles = Array.isArray(reservedRects)
+    ? reservedRects.filter(
+        (r) => r && Number.isFinite(r.x) && Number.isFinite(r.y) && r.w > 0 && r.h > 0
+      )
+    : [];
 
   for (const node of prismNodes) {
     const ud = node?.userData;
@@ -259,34 +377,118 @@ export function projectArLandCenterLabels({
     return a.distanceMeters - b.distanceMeters;
   });
 
-  // Collision-free vertical separation: stack downward first so closer lands stay above farther
-  // lands and NO label ever pushes upward into the top current-Land bar.
+  // Collision-free vertical & side-rail separation:
+  // 1) Keep floating pills strictly clear of side HUD rails (e.g. Stack/Review/Snap on the right,
+  //    volume meter on the left) by nudging horizontally away from the rail.
+  // 2) Stack downward first so closer lands stay above farther lands and NO label ever pushes
+  //    upward into the top current-Land bar or downward into bottom cards/Done button.
   const PILL_HALF_W = 86;
+  const PILL_HALF_H = 19;
   const PILL_H = 40;
+  const OBS_GAP = 10;
+  const pillRectAt = (cx, cy) => ({
+    x: cx - PILL_HALF_W,
+    y: cy - PILL_HALF_H,
+    w: PILL_HALF_W * 2,
+    h: PILL_HALF_H * 2
+  });
+  const hitsObstacle = (cx, cy) => {
+    if (obstacles.length === 0) return null;
+    const r = pillRectAt(cx, cy);
+    return obstacles.find((obs) => rectsOverlap(r, obs, OBS_GAP)) || null;
+  };
+  const hitsPlaced = (cx, cy, placedList) =>
+    placedList.find(
+      (p) => Math.abs(p.pillX - cx) < PILL_HALF_W * 2 && Math.abs(p.pillY - cy) < PILL_H
+    ) || null;
+
   const placed = [];
+  const finalResults = [];
   for (const item of results) {
+    let x = item.pillX;
     let y = item.pillY;
-    for (let attempt = 0; attempt < 6; attempt += 1) {
-      const hit = placed.find(
-        (p) => Math.abs(p.pillX - item.pillX) < PILL_HALF_W * 2 && Math.abs(p.pillY - y) < PILL_H
-      );
-      if (!hit) break;
-      const candidateDown = hit.pillY + PILL_H;
-      const candidateUp = hit.pillY - PILL_H;
-      if (candidateDown <= maxY) {
-        y = candidateDown;
-      } else if (candidateUp >= minY) {
-        y = candidateUp;
+
+    // First clear side HUD obstacles horizontally (e.g. right-edge mode switch rail or left meter)
+    for (let hPass = 0; hPass < 3; hPass += 1) {
+      const obs = hitsObstacle(x, y);
+      if (!obs) break;
+      const obsCenterX = obs.x + obs.w * 0.5;
+      if (obsCenterX > w * 0.55) {
+        const shiftedLeft = obs.x - OBS_GAP - PILL_HALF_W;
+        if (shiftedLeft >= edgePadX) {
+          x = shiftedLeft;
+          continue;
+        }
+      } else if (obsCenterX < w * 0.45) {
+        const shiftedRight = obs.x + obs.w + OBS_GAP + PILL_HALF_W;
+        if (shiftedRight <= w - edgePadX) {
+          x = shiftedRight;
+          continue;
+        }
+      }
+      // Obstacle spans horizontally (e.g. bottom card or Done dock) -> try lifting above it
+      const aboveObsY = obs.y - OBS_GAP - PILL_HALF_H;
+      if (aboveObsY >= minY) {
+        y = aboveObsY;
       } else {
         break;
       }
     }
-    item.pillY = Math.round(clamp(y, minY, maxY));
+
+    // Resolve overlaps against previously placed pills and any remaining obstacles vertically
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const hitP = hitsPlaced(x, y, placed);
+      const hitO = hitsObstacle(x, y);
+      if (!hitP && !hitO) break;
+
+      if (hitP) {
+        const candidateDown = hitP.pillY + PILL_H;
+        const candidateUp = hitP.pillY - PILL_H;
+        if (candidateDown <= maxY && !hitsObstacle(x, candidateDown)) {
+          y = candidateDown;
+          continue;
+        }
+        if (candidateUp >= minY && !hitsObstacle(x, candidateUp)) {
+          y = candidateUp;
+          continue;
+        }
+        if (candidateDown <= maxY) {
+          y = candidateDown;
+        } else if (candidateUp >= minY) {
+          y = candidateUp;
+        } else {
+          break;
+        }
+      } else if (hitO) {
+        const aboveY = hitO.y - OBS_GAP - PILL_HALF_H;
+        const belowY = hitO.y + hitO.h + OBS_GAP + PILL_HALF_H;
+        if (aboveY >= minY && !hitsPlaced(x, aboveY, placed)) {
+          y = aboveY;
+        } else if (belowY <= maxY && !hitsPlaced(x, belowY, placed)) {
+          y = belowY;
+        } else {
+          break;
+        }
+      }
+    }
+
+    x = Math.round(clamp(x, edgePadX, w - edgePadX));
+    y = Math.round(clamp(y, minY, maxY));
+
+    // If a non-inside label STILL collides with an interactive HUD control after nudging,
+    // cleanly suppress it instead of rendering on top of buttons or cards.
+    if (obstacles.length > 0 && !item.isInside && hitsObstacle(x, y)) {
+      continue;
+    }
+
+    item.pillX = x;
+    item.pillY = y;
     item.showLeader =
       item.mode === 'tracking' &&
       Math.hypot(item.anchorX - item.pillX, item.anchorY - (item.pillY + 18)) >= 12;
     placed.push(item);
+    finalResults.push(item);
   }
 
-  return results;
+  return finalResults;
 }
