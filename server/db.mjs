@@ -828,8 +828,37 @@ export function getDb() {
       land_activity INTEGER NOT NULL DEFAULT 1,
       governance_proposals INTEGER NOT NULL DEFAULT 1,
       browser_push_enabled INTEGER NOT NULL DEFAULT 0,
+      responded_count INTEGER NOT NULL DEFAULT 0,
+      responded_ids_json TEXT NOT NULL DEFAULT '[]',
+      browser_push_prompt_status TEXT NOT NULL DEFAULT '',
+      browser_push_prompted_at TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS web_push_config (
+      id TEXT PRIMARY KEY,
+      public_key TEXT NOT NULL,
+      private_jwk TEXT NOT NULL,
+      subject TEXT NOT NULL DEFAULT 'mailto:notifications@spray.land',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS user_push_subscriptions (
+      id TEXT PRIMARY KEY,
+      user_sub TEXT NOT NULL,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_agent TEXT NOT NULL DEFAULT '',
+      platform TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      last_pushed_at TEXT NOT NULL DEFAULT '',
+      fail_count INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_user_push_subs_user_updated
+      ON user_push_subscriptions (user_sub, updated_at DESC);
 
     CREATE INDEX IF NOT EXISTS idx_parcel_curations_name_lower
       ON parcel_curations (LOWER(custom_name));
@@ -1474,6 +1503,10 @@ export function getDb() {
     'ALTER TABLE land_settings ADD COLUMN allow_public_triggers INTEGER NOT NULL DEFAULT 1',
     'ALTER TABLE land_settings ADD COLUMN allow_public_links INTEGER NOT NULL DEFAULT 1',
     'ALTER TABLE user_notification_prefs ADD COLUMN governance_proposals INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE user_notification_prefs ADD COLUMN responded_count INTEGER NOT NULL DEFAULT 0',
+    "ALTER TABLE user_notification_prefs ADD COLUMN responded_ids_json TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE user_notification_prefs ADD COLUMN browser_push_prompt_status TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE user_notification_prefs ADD COLUMN browser_push_prompted_at TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE parcel_curations ADD COLUMN previous_slugs_json TEXT NOT NULL DEFAULT '[]'"
   ]) {
     try {

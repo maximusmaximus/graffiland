@@ -545,6 +545,19 @@ export const api = {
     request('/api/notifications/read', { method: 'POST', body: JSON.stringify(payload) }),
   updateNotificationPreferences: (patch) =>
     request('/api/notifications/preferences', { method: 'PATCH', body: JSON.stringify(patch) }),
+  recordNotificationResponse: (payload) =>
+    request('/api/notifications/respond', { method: 'POST', body: JSON.stringify(payload || {}) }),
+  getWebPushConfig: () => request('/api/notifications/push/config'),
+  subscribeWebPush: (subscription, meta = {}) =>
+    request('/api/notifications/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({ subscription, ...meta })
+    }),
+  unsubscribeWebPush: (endpoint = '') =>
+    request('/api/notifications/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint })
+    }),
   deleteNotification: (id) =>
     request(`/api/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   clearNotifications: (scope = 'all') =>

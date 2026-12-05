@@ -1,6 +1,11 @@
 import { LAND_VOLUME_LIMITS, STEWARD_DEFAULTS } from './constants.mjs';
 import { resolveLandDisplayName } from './landVolume.mjs';
 import { normalizeParcelId } from './mcp/helpers.mjs';
+import { dispatchWebPushForNotification } from './webPushService.mjs';
+
+export const BROWSER_PUSH_PROMPT_MIN_RESPONSES = 3;
+const MAX_TRACKED_RESPONDED_IDS = 60;
+const ALLOWED_PROMPT_STATUSES = new Set(['', 'dismissed', 'accepted']);
 
 export const NOTIFICATION_CATEGORIES = [
   {
@@ -59,6 +64,58 @@ function parseJsonSafe(raw, fallback = {}) {
   }
 }
 
+function parseJsonArraySafe(raw) {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed)
+      ? parsed.map((v) => String(v || '').trim()).filter(Boolean)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+async function ensureNotificationPrefsColumns(db) {
+  for (const ddl of [
+    'ALTER TABLE user_notification_prefs ADD COLUMN governance_proposals INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE user_notification_prefs ADD COLUMN responded_count INTEGER NOT NULL DEFAULT 0',
+    "ALTER TABLE user_notification_prefs ADD COLUMN responded_ids_json TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE user_notification_prefs ADD COLUMN browser_push_prompt_status TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE user_notification_prefs ADD COLUMN browser_push_prompted_at TEXT NOT NULL DEFAULT ''"
+  ]) {
+    await db.run(ddl).catch(() => {});
+  }
+}
+
+function normalizePromptStatus(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  return ALLOWED_PROMPT_STATUSES.has(s) ? s : '';
+}
+
+export function buildPushPromptSummary({
+  respondedCount = 0,
+  promptStatus = '',
+  browserPushEnabled = false,
+  subscriptionCount = 0
+} = {}) {
+  const count = Math.max(0, Number(respondedCount) || 0);
+  const status = normalizePromptStatus(promptStatus);
+  const enabled = Boolean(browserPushEnabled);
+  const subs = Math.max(0, Number(subscriptionCount) || 0);
+  return {
+    respondedCount: count,
+    threshold: BROWSER_PUSH_PROMPT_MIN_RESPONSES,
+    promptStatus: status,
+    browserPushEnabled: enabled,
+    subscriptionCount: subs,
+    promptEligible:
+      count >= BROWSER_PUSH_PROMPT_MIN_RESPONSES &&
+      !enabled &&
+      status !== 'dismissed' &&
+      status !== 'accepted'
+  };
+}
+
 export function serializeNotificationRow(row) {
   if (!row) return null;
   return {
@@ -81,11 +138,27 @@ export function serializeNotificationRow(row) {
 
 export async function getNotificationPreferences(db, userSub) {
   const cleanSub = String(userSub || '').trim();
-  if (!cleanSub) return { ...DEFAULT_NOTIFICATION_PREFS };
+  if (!cleanSub) {
+    return {
+      ...DEFAULT_NOTIFICATION_PREFS,
+      responded_count: 0,
+      browser_push_prompt_status: '',
+      browser_push_prompted_at: ''
+    };
+  }
   const row = await db
     .get('SELECT * FROM user_notification_prefs WHERE user_sub = ?', [cleanSub])
     .catch(() => null);
-  if (!row) return { ...DEFAULT_NOTIFICATION_PREFS };
+  if (!row) {
+    return {
+      ...DEFAULT_NOTIFICATION_PREFS,
+      responded_count: 0,
+      browser_push_prompt_status: '',
+      browser_push_prompted_at: ''
+    };
+  }
+  const respondedIds = parseJsonArraySafe(row.responded_ids_json);
+  const respondedCount = Math.max(Number(row.responded_count || 0), respondedIds.length);
   return {
     sculpture_on_land: Number(row.sculpture_on_land ?? 1) !== 0,
     mint_slots_unlocked: Number(row.mint_slots_unlocked ?? 1) !== 0,
@@ -93,7 +166,10 @@ export async function getNotificationPreferences(db, userSub) {
     land_expiring: Number(row.land_expiring ?? 1) !== 0,
     land_activity: Number(row.land_activity ?? 1) !== 0,
     governance_proposals: Number(row.governance_proposals ?? 1) !== 0,
-    browser_push_enabled: Number(row.browser_push_enabled ?? 0) !== 0
+    browser_push_enabled: Number(row.browser_push_enabled ?? 0) !== 0,
+    responded_count: respondedCount,
+    browser_push_prompt_status: normalizePromptStatus(row.browser_push_prompt_status),
+    browser_push_prompted_at: String(row.browser_push_prompted_at || '')
   };
 }
 
@@ -108,12 +184,26 @@ export async function updateNotificationPreferences(db, userSub, patch = {}) {
     }
   }
   const now = new Date().toISOString();
-  try {
-    await db.run(
+  let nextPromptStatus = current.browser_push_prompt_status || '';
+  let nextPromptedAt = current.browser_push_prompted_at || '';
+
+  if (typeof patch?.browser_push_prompt_status === 'string') {
+    nextPromptStatus = normalizePromptStatus(patch.browser_push_prompt_status);
+    if (nextPromptStatus) nextPromptedAt = now;
+  } else if (patch?.browser_push_enabled === true && nextPromptStatus !== 'accepted') {
+    nextPromptStatus = 'accepted';
+    nextPromptedAt = now;
+  }
+  next.browser_push_prompt_status = nextPromptStatus;
+  next.browser_push_prompted_at = nextPromptedAt;
+
+  const runUpsert = async () =>
+    db.run(
       `INSERT INTO user_notification_prefs (
         user_sub, sculpture_on_land, mint_slots_unlocked, mint_limit_reached,
-        land_expiring, land_activity, governance_proposals, browser_push_enabled, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        land_expiring, land_activity, governance_proposals, browser_push_enabled,
+        browser_push_prompt_status, browser_push_prompted_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_sub) DO UPDATE SET
         sculpture_on_land = excluded.sculpture_on_land,
         mint_slots_unlocked = excluded.mint_slots_unlocked,
@@ -122,6 +212,8 @@ export async function updateNotificationPreferences(db, userSub, patch = {}) {
         land_activity = excluded.land_activity,
         governance_proposals = excluded.governance_proposals,
         browser_push_enabled = excluded.browser_push_enabled,
+        browser_push_prompt_status = excluded.browser_push_prompt_status,
+        browser_push_prompted_at = excluded.browser_push_prompted_at,
         updated_at = excluded.updated_at`,
       [
         cleanSub,
@@ -132,45 +224,113 @@ export async function updateNotificationPreferences(db, userSub, patch = {}) {
         next.land_activity ? 1 : 0,
         next.governance_proposals ? 1 : 0,
         next.browser_push_enabled ? 1 : 0,
+        nextPromptStatus,
+        nextPromptedAt,
         now
       ]
     );
+
+  try {
+    await runUpsert();
   } catch (err) {
-    if (/governance_proposals/i.test(String(err?.message || ''))) {
-      await db
-        .run(
-          'ALTER TABLE user_notification_prefs ADD COLUMN governance_proposals INTEGER NOT NULL DEFAULT 1'
-        )
-        .catch(() => {});
-      await db.run(
-        `INSERT INTO user_notification_prefs (
-          user_sub, sculpture_on_land, mint_slots_unlocked, mint_limit_reached,
-          land_expiring, land_activity, browser_push_enabled, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(user_sub) DO UPDATE SET
-          sculpture_on_land = excluded.sculpture_on_land,
-          mint_slots_unlocked = excluded.mint_slots_unlocked,
-          mint_limit_reached = excluded.mint_limit_reached,
-          land_expiring = excluded.land_expiring,
-          land_activity = excluded.land_activity,
-          browser_push_enabled = excluded.browser_push_enabled,
-          updated_at = excluded.updated_at`,
-        [
-          cleanSub,
-          next.sculpture_on_land ? 1 : 0,
-          next.mint_slots_unlocked ? 1 : 0,
-          next.mint_limit_reached ? 1 : 0,
-          next.land_expiring ? 1 : 0,
-          next.land_activity ? 1 : 0,
-          next.browser_push_enabled ? 1 : 0,
-          now
-        ]
-      );
+    if (
+      /governance_proposals|browser_push_prompt_status|browser_push_prompted_at|no such column/i.test(
+        String(err?.message || '')
+      )
+    ) {
+      await ensureNotificationPrefsColumns(db);
+      await runUpsert();
     } else {
       throw err;
     }
   }
   return next;
+}
+
+/**
+ * Records explicit user responses to one or more distinct bell notifications.
+ * Once a user has responded to `BROWSER_PUSH_PROMPT_MIN_RESPONSES` (3) distinct notifications,
+ * `pushPrompt.promptEligible` becomes true so the client offers to route bell alerts to browser notifications.
+ */
+export async function recordNotificationResponse(
+  db,
+  userSub,
+  { notificationId = '', ids = [] } = {}
+) {
+  const cleanSub = String(userSub || '').trim();
+  if (!cleanSub) throw new Error('Authenticated user required');
+
+  const incoming = [];
+  if (notificationId) incoming.push(String(notificationId).trim().slice(0, 128));
+  if (Array.isArray(ids)) {
+    for (const item of ids) {
+      const clean = String(item || '').trim().slice(0, 128);
+      if (clean) incoming.push(clean);
+    }
+  }
+  const uniqueIncoming = Array.from(new Set(incoming.filter(Boolean))).slice(0, 30);
+
+  const row = await db
+    .get('SELECT * FROM user_notification_prefs WHERE user_sub = ?', [cleanSub])
+    .catch(() => null);
+  const existingIds = parseJsonArraySafe(row?.responded_ids_json);
+  const idSet = new Set(existingIds);
+  let nextCount = Math.max(Number(row?.responded_count || 0), existingIds.length);
+  let changed = false;
+
+  for (const id of uniqueIncoming) {
+    if (!idSet.has(id)) {
+      idSet.add(id);
+      existingIds.push(id);
+      nextCount += 1;
+      changed = true;
+    }
+  }
+
+  const trimmedIds = existingIds.slice(-MAX_TRACKED_RESPONDED_IDS);
+  const now = new Date().toISOString();
+
+  if (changed || !row) {
+    const runUpsert = async () =>
+      db.run(
+        `INSERT INTO user_notification_prefs (
+          user_sub, responded_count, responded_ids_json, updated_at
+        ) VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_sub) DO UPDATE SET
+          responded_count = MAX(COALESCE(user_notification_prefs.responded_count, 0), excluded.responded_count),
+          responded_ids_json = excluded.responded_ids_json,
+          updated_at = excluded.updated_at`,
+        [cleanSub, nextCount, JSON.stringify(trimmedIds), now]
+      );
+    try {
+      await runUpsert();
+    } catch (err) {
+      if (/responded_count|responded_ids_json|no such column/i.test(String(err?.message || ''))) {
+        await ensureNotificationPrefsColumns(db);
+        await runUpsert();
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const preferences = await getNotificationPreferences(db, cleanSub);
+  const subCountRow = await db
+    .get('SELECT COUNT(*) AS cnt FROM user_push_subscriptions WHERE user_sub = ?', [cleanSub])
+    .catch(() => ({ cnt: 0 }));
+
+  const pushPrompt = buildPushPromptSummary({
+    respondedCount: Math.max(nextCount, preferences.responded_count || 0),
+    promptStatus: preferences.browser_push_prompt_status,
+    browserPushEnabled: preferences.browser_push_enabled,
+    subscriptionCount: Number(subCountRow?.cnt || 0)
+  });
+
+  return {
+    ...pushPrompt,
+    preferences,
+    pushPrompt
+  };
 }
 
 /**
@@ -281,9 +441,10 @@ export async function createNotification(
   const cleanMessage = String(message || '').trim().slice(0, 500);
   if (!cleanSub || !cleanTitle || !cleanMessage) return null;
 
+  let cachedPrefs = null;
   if (!ignorePrefs && ALLOWED_PREF_KEYS.has(category)) {
-    const prefs = await getNotificationPreferences(db, cleanSub);
-    if (!prefs[category]) return null;
+    cachedPrefs = await getNotificationPreferences(db, cleanSub);
+    if (!cachedPrefs[category]) return null;
   }
 
   const cleanDedupe = String(dedupeKey || '').trim().slice(0, 120);
@@ -340,7 +501,25 @@ export async function createNotification(
     .catch(() => {});
 
   const saved = await db.get('SELECT * FROM user_notifications WHERE id = ?', [id]).catch(() => null);
-  return serializeNotificationRow(saved);
+  const serialized = serializeNotificationRow(saved);
+  if (serialized) {
+    const pushPrefs = cachedPrefs || (await getNotificationPreferences(db, cleanSub));
+    if (pushPrefs?.browser_push_enabled) {
+      const pushCtx = db?._pushCtx && typeof db._pushCtx === 'object' ? db._pushCtx : {};
+      const pushPromise = dispatchWebPushForNotification(db, serialized, {
+        env: pushCtx.env || null,
+        fetchImpl: pushCtx.fetchImpl || null,
+        publicOrigin: pushCtx.publicOrigin || '',
+        allowInsecureForTests: Boolean(pushCtx.allowInsecureForTests)
+      }).catch(() => null);
+      if (pushCtx.awaitPush) {
+        await pushPromise;
+      } else if (typeof pushCtx.waitUntil === 'function') {
+        pushCtx.waitUntil(pushPromise);
+      }
+    }
+  }
+  return serialized;
 }
 
 function formatRemainingShort(diffMs) {
@@ -870,10 +1049,17 @@ export async function listUserNotifications(
 ) {
   const cleanSub = String(userSub || '').trim();
   if (!cleanSub) {
+    const defaultPrefs = {
+      ...DEFAULT_NOTIFICATION_PREFS,
+      responded_count: 0,
+      browser_push_prompt_status: '',
+      browser_push_prompted_at: ''
+    };
     return {
       notifications: [],
       unreadCount: 0,
-      preferences: { ...DEFAULT_NOTIFICATION_PREFS },
+      preferences: defaultPrefs,
+      pushPrompt: buildPushPromptSummary(),
       mintStatus: includeMintStatus ? await getUserMintCapacityStatus(db, '') : null
     };
   }
@@ -901,12 +1087,22 @@ export async function listUserNotifications(
     .catch(() => ({ cnt: 0 }));
 
   const preferences = await getNotificationPreferences(db, cleanSub);
+  const subCountRow = await db
+    .get('SELECT COUNT(*) AS cnt FROM user_push_subscriptions WHERE user_sub = ?', [cleanSub])
+    .catch(() => ({ cnt: 0 }));
+  const pushPrompt = buildPushPromptSummary({
+    respondedCount: preferences.responded_count,
+    promptStatus: preferences.browser_push_prompt_status,
+    browserPushEnabled: preferences.browser_push_enabled,
+    subscriptionCount: Number(subCountRow?.cnt || 0)
+  });
   const mintStatus = includeMintStatus ? await getUserMintCapacityStatus(db, cleanSub) : null;
 
   return {
     notifications: (rows || []).map(serializeNotificationRow),
     unreadCount: Number(unreadRow?.cnt || 0),
     preferences,
+    pushPrompt,
     mintStatus
   };
 }

@@ -16096,10 +16096,71 @@ html.publish-modal-open .webgl-overlay {
   line-height: 1.35;
 }
 
+.notif-push-toggle-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .notif-push-feedback {
   font-size: 11px;
   color: var(--accent);
   padding: 0 2px;
+}
+
+.notif-browser-optin-card {
+  margin: 8px 12px 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(0, 245, 212, 0.42);
+  background: linear-gradient(155deg, rgba(0, 245, 212, 0.14), rgba(14, 24, 48, 0.88));
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.notif-browser-optin-card.is-device-sync {
+  border-color: rgba(125, 211, 252, 0.42);
+  background: linear-gradient(155deg, rgba(56, 189, 248, 0.14), rgba(14, 24, 48, 0.88));
+}
+
+.notif-browser-optin-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.notif-browser-optin-icon {
+  font-size: 17px;
+  line-height: 1.2;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.notif-browser-optin-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.notif-browser-optin-copy strong {
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: #f4fffe;
+}
+
+.notif-browser-optin-copy span {
+  font-size: 11.2px;
+  line-height: 1.4;
+  color: rgba(226, 232, 240, 0.88);
+}
+
+.notif-browser-optin-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
 }
 
 .notif-pref-list {

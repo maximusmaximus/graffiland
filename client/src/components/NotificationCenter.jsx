@@ -15,6 +15,19 @@ import {
   isTemporaryRetryableError,
   sanitizeApiErrorMessage
 } from '../utils/api';
+import {
+  BROWSER_PUSH_PROMPT_MIN_RESPONSES,
+  disableBrowserNotificationRouting,
+  enableBrowserNotificationRouting,
+  forwardBellNotificationToBrowser,
+  getBrowserNotificationPermission,
+  readLocalNotifResponseState,
+  recordLocalNotifResponse,
+  setLocalBrowserPushPromptStatus,
+  shouldOfferBrowserPushPrompt,
+  subscribeServiceWorkerNotificationEvents,
+  syncExistingPushSubscription
+} from '../utils/browserNotifications.js';
 import { getSlowdownExplanation, useAnyActiveCooldown } from '../utils/abusePow.js';
 import {
   clearAllDriftWarningNotifications,
@@ -126,13 +139,6 @@ function formatRelativeTime(iso) {
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
   return `${Math.floor(diffSec / 86400)}d ago`;
-}
-
-function getBrowserNotificationPermission() {
-  if (typeof window === 'undefined' || typeof window.Notification === 'undefined') {
-    return 'unsupported';
-  }
-  return window.Notification.permission || 'default';
 }
 
 function iconForCategory(category) {
@@ -259,6 +265,13 @@ function useNotificationEngine({
   const [savingPrefKey, setSavingPrefKey] = useState('');
   const [browserPerm, setBrowserPerm] = useState(getBrowserNotificationPermission);
   const [pushFeedback, setPushFeedback] = useState('');
+  const [pushRoutingMode, setPushRoutingMode] = useState('');
+  const [respondedCount, setRespondedCount] = useState(
+    () => readLocalNotifResponseState(user?.id).respondedCount
+  );
+  const [pushPromptStatus, setPushPromptStatus] = useState(
+    () => readLocalNotifResponseState(user?.id).promptStatus
+  );
   const [settingsSavedNotice, setSettingsSavedNotice] = useState('');
   const [anchorStyle, setAnchorStyle] = useState(null);
   const settingsNoticeTimerRef = useRef(null);
@@ -289,18 +302,33 @@ function useNotificationEngine({
   const containerRef = useRef(null);
   const popoverRef = useRef(null);
   const seenIdsRef = useRef(new Set());
+  const swPushedIdsRef = useRef(new Set());
+  const syntheticSeenIdsRef = useRef(new Set());
+  const syntheticInitializedRef = useRef(false);
   const viewedWhileOpenIdsRef = useRef(new Set());
   const viewedLiveChatIdsRef = useRef(new Set());
   const requestedPendingSyncIdsRef = useRef(new Set());
   const openRef = useRef(false);
   const initializedRef = useRef(false);
   const lastFocusRefreshMsRef = useRef(0);
+  const toastOfferedForThresholdRef = useRef(false);
+  const pushSyncedUserRef = useRef('');
   const pendingApprovalsRef = useRef(pendingApprovals);
   pendingApprovalsRef.current = pendingApprovals;
   const pendingGovProposalsRef = useRef(pendingGovernanceProposals);
   pendingGovProposalsRef.current = pendingGovernanceProposals;
   const onRequestPendingRefreshRef = useRef(onRequestPendingRefresh);
   onRequestPendingRefreshRef.current = onRequestPendingRefresh;
+  const onActionRef = useRef(onAction);
+  onActionRef.current = onAction;
+  const preferencesRef = useRef(preferences);
+  preferencesRef.current = preferences;
+  const respondedCountRef = useRef(respondedCount);
+  respondedCountRef.current = respondedCount;
+  const pushPromptStatusRef = useRef(pushPromptStatus);
+  pushPromptStatusRef.current = pushPromptStatus;
+  const enableBrowserPushRef = useRef(null);
+  const trackNotificationResponseRef = useRef(null);
 
   const globalCooldown = useAnyActiveCooldown();
   const hasSlowdown = Boolean(globalCooldown?.active);
@@ -483,6 +511,7 @@ function useNotificationEngine({
   const handleDismissLiveChat = useCallback((e, parcelId) => {
     e?.stopPropagation?.();
     if (!parcelId) return;
+    trackNotificationResponseRef.current?.(`live-land-chat:${parcelId}`);
     viewedLiveChatIdsRef.current.delete(parcelId);
     setDismissedLiveChatIds((prev) => {
       if (prev.has(parcelId)) return prev;
@@ -524,19 +553,101 @@ function useNotificationEngine({
     }
   }, []);
 
-  const fireBrowserNotification = useCallback((title, body, tag = '') => {
-    try {
-      if (typeof window === 'undefined' || typeof window.Notification === 'undefined') return;
-      if (window.Notification.permission !== 'granted') return;
-      new window.Notification(title, {
-        body,
-        tag: tag || undefined,
-        silent: false
-      });
-    } catch {
-      // Ignore browser notification errors in restricted/mobile webviews
+  const forwardNotificationItemToBrowser = useCallback((item, { force = false } = {}) => {
+    if (!item) return Promise.resolve(false);
+    const id = String(item.id || item.tag || '').trim();
+    if (!force && id && swPushedIdsRef.current.has(id)) {
+      return Promise.resolve(false);
     }
+    return forwardBellNotificationToBrowser(item, {
+      force,
+      onClick: (clicked) => {
+        if (clicked?.id) {
+          trackNotificationResponseRef.current?.(clicked.id);
+        }
+        if (clicked?.id && !clicked.isSyntheticPending && typeof api.markNotificationsRead === 'function') {
+          api.markNotificationsRead({ ids: [clicked.id] }).catch(() => {});
+        }
+        if (onActionRef.current) {
+          onActionRef.current(clicked);
+        } else if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+          );
+        }
+      }
+    });
   }, []);
+
+  const trackNotificationResponse = useCallback(
+    (idOrIds, { popoverWillClose = false } = {}) => {
+      const uid = user?.id;
+      if (!uid) return;
+      const ids = (Array.isArray(idOrIds) ? idOrIds : [idOrIds])
+        .map((v) => String(v || '').trim().slice(0, 128))
+        .filter(Boolean);
+      if (ids.length === 0) return;
+
+      const localRes = recordLocalNotifResponse(uid, ids);
+      const prevCount = Math.max(respondedCountRef.current, localRes.prevCount);
+      const nextCount = Math.max(prevCount, localRes.respondedCount);
+      if (nextCount !== respondedCountRef.current) {
+        respondedCountRef.current = nextCount;
+        setRespondedCount(nextCount);
+      }
+
+      if (typeof api.recordNotificationResponse === 'function') {
+        api
+          .recordNotificationResponse({ ids })
+          .then((res) => {
+            if (!mountedRef.current || !res) return;
+            const serverCount = Number(res.respondedCount || res.pushPrompt?.respondedCount || 0);
+            if (serverCount > respondedCountRef.current) {
+              respondedCountRef.current = serverCount;
+              setRespondedCount(serverCount);
+            }
+            const serverStatus = String(res.promptStatus || res.pushPrompt?.promptStatus || '');
+            if (serverStatus && serverStatus !== pushPromptStatusRef.current) {
+              pushPromptStatusRef.current = serverStatus;
+              setPushPromptStatus(serverStatus);
+              setLocalBrowserPushPromptStatus(uid, serverStatus);
+            }
+          })
+          .catch(() => {});
+      }
+
+      const crossedThreshold =
+        prevCount < BROWSER_PUSH_PROMPT_MIN_RESPONSES &&
+        nextCount >= BROWSER_PUSH_PROMPT_MIN_RESPONSES;
+      if (
+        crossedThreshold &&
+        !toastOfferedForThresholdRef.current &&
+        (popoverWillClose || !openRef.current) &&
+        shouldOfferBrowserPushPrompt({
+          user,
+          respondedCount: nextCount,
+          promptStatus: pushPromptStatusRef.current,
+          browserPushEnabled: preferencesRef.current.browser_push_enabled,
+          browserPermission: getBrowserNotificationPermission()
+        })
+      ) {
+        toastOfferedForThresholdRef.current = true;
+        notifySettingsSaved(
+          "You've responded to 3 notifications! Forward future bell alerts directly to your browser?",
+          {
+            tone: 'info',
+            durationMs: 9000,
+            actionLabel: '🔔 Turn On',
+            onAction: () => {
+              enableBrowserPushRef.current?.();
+            }
+          }
+        );
+      }
+    },
+    [user]
+  );
+  trackNotificationResponseRef.current = trackNotificationResponse;
 
   const loadNotifications = useCallback(
     async ({ silent = false } = {}) => {
@@ -573,6 +684,33 @@ function useNotificationEngine({
         ]);
         const list = Array.isArray(res?.notifications) ? res.notifications : [];
         const prefs = res?.preferences ? { ...DEFAULT_PREFS, ...res.preferences } : DEFAULT_PREFS;
+        const localResp = readLocalNotifResponseState(user.id);
+        const serverRespondedCount = Math.max(
+          Number(res?.pushPrompt?.respondedCount || 0),
+          Number(res?.preferences?.responded_count || 0)
+        );
+        const mergedRespondedCount = Math.max(
+          respondedCountRef.current,
+          localResp.respondedCount,
+          serverRespondedCount
+        );
+        const serverPromptStatus = String(
+          res?.pushPrompt?.promptStatus || res?.preferences?.browser_push_prompt_status || ''
+        );
+        const mergedPromptStatus =
+          serverPromptStatus ||
+          localResp.promptStatus ||
+          (prefs.browser_push_enabled ? 'accepted' : '');
+        if (mergedRespondedCount !== respondedCountRef.current) {
+          respondedCountRef.current = mergedRespondedCount;
+          setRespondedCount(mergedRespondedCount);
+        }
+        if (mergedPromptStatus && mergedPromptStatus !== pushPromptStatusRef.current) {
+          pushPromptStatusRef.current = mergedPromptStatus;
+          setPushPromptStatus(mergedPromptStatus);
+          setLocalBrowserPushPromptStatus(user.id, mergedPromptStatus);
+        }
+
         if (sigRes && Array.isArray(sigRes.requests)) {
           const freshPending = sigRes.requests.filter((r) => r && r.id && r.status === 'pending');
           setFetchedPending(freshPending);
@@ -603,10 +741,31 @@ function useNotificationEngine({
         setPreferences(prefs);
         if (res?.mintStatus) setMintStatus(res.mintStatus);
 
-        if (initializedRef.current && prefs.browser_push_enabled) {
-          const freshUnread = list.filter((n) => !n.read && !seenIdsRef.current.has(n.id));
+        const currentPerm = getBrowserNotificationPermission();
+        setBrowserPerm(currentPerm);
+
+        // Self-healing W3C Web Push subscription sync when browser notifications are enabled on this device
+        if (
+          prefs.browser_push_enabled &&
+          currentPerm === 'granted' &&
+          pushSyncedUserRef.current !== user.id
+        ) {
+          pushSyncedUserRef.current = user.id;
+          syncExistingPushSubscription(api)
+            .then((syncRes) => {
+              if (mountedRef.current && syncRes?.synced) {
+                setPushRoutingMode('webpush');
+              }
+            })
+            .catch(() => {});
+        }
+
+        if (initializedRef.current && prefs.browser_push_enabled && currentPerm === 'granted') {
+          const freshUnread = list.filter(
+            (n) => !n.read && !seenIdsRef.current.has(n.id) && !swPushedIdsRef.current.has(n.id)
+          );
           for (const item of freshUnread.slice(0, 3)) {
-            fireBrowserNotification(item.title, item.message, item.id);
+            forwardNotificationItemToBrowser(item);
           }
         }
         for (const item of list) {
@@ -619,7 +778,7 @@ function useNotificationEngine({
         if (!silent) setLoading(false);
       }
     },
-    [user, fireBrowserNotification]
+    [user, forwardNotificationItemToBrowser]
   );
 
   // If /api/notifications discovers a brand-new unread approval before parent's next poll, request immediate sync
@@ -647,12 +806,22 @@ function useNotificationEngine({
   loadNotificationsRef.current = loadNotifications;
   useEffect(() => {
     seenIdsRef.current = new Set();
+    swPushedIdsRef.current = new Set();
+    syntheticSeenIdsRef.current = new Set();
+    syntheticInitializedRef.current = false;
     viewedWhileOpenIdsRef.current = new Set();
     requestedPendingSyncIdsRef.current = new Set();
     openRef.current = false;
     initializedRef.current = false;
+    toastOfferedForThresholdRef.current = false;
+    pushSyncedUserRef.current = '';
     setViewedWhileOpenIds(new Set());
     if (!userId) {
+      respondedCountRef.current = 0;
+      pushPromptStatusRef.current = '';
+      setRespondedCount(0);
+      setPushPromptStatus('');
+      setPushRoutingMode('');
       setOpen(false);
       setRawNotifications([]);
       setServerUnreadCount(0);
@@ -663,6 +832,11 @@ function useNotificationEngine({
       setMintStatus(null);
       return;
     }
+    const localResp = readLocalNotifResponseState(userId);
+    respondedCountRef.current = localResp.respondedCount;
+    pushPromptStatusRef.current = localResp.promptStatus;
+    setRespondedCount(localResp.respondedCount);
+    setPushPromptStatus(localResp.promptStatus);
     loadNotificationsRef.current({ silent: false });
     lastFocusRefreshMsRef.current = Date.now();
     const timer = window.setInterval(() => {
@@ -777,6 +951,60 @@ function useNotificationEngine({
     return () => window.removeEventListener('sprayland:open-notifications', onOpenEvent);
   }, [openNotifications]);
 
+  // Subscribe to Service Worker push delivery (zero-duplicate dedup) & OS notification click routing
+  useEffect(() => {
+    return subscribeServiceWorkerNotificationEvents({
+      onPushDelivered: (deliveredId) => {
+        swPushedIdsRef.current.add(deliveredId);
+        seenIdsRef.current.add(deliveredId);
+      },
+      onNotificationClick: (notifData) => {
+        if (!notifData) return;
+        const notifId = String(notifData.id || notifData.tag || '').trim();
+        if (notifId) {
+          trackNotificationResponseRef.current?.(notifId);
+          if (typeof api.markNotificationsRead === 'function') {
+            api.markNotificationsRead({ ids: [notifId] }).catch(() => {});
+          }
+        }
+        if (
+          onActionRef.current &&
+          (notifData.actionType || notifData.parcelId || notifData.sculptureId)
+        ) {
+          closePopover();
+          onActionRef.current(notifData);
+        } else {
+          const trigger =
+            typeof document !== 'undefined'
+              ? document.querySelector('[data-notif-trigger="1"]')
+              : null;
+          openNotifications('inbox', trigger);
+        }
+      }
+    });
+  }, [closePopover, openNotifications]);
+
+  // Honor `/?openNotifications=1` deep link when launched from a background OS notification
+  useEffect(() => {
+    if (!userId || typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search || '');
+      if (params.get('openNotifications') === '1') {
+        params.delete('openNotifications');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+        window.history?.replaceState?.({}, '', nextUrl);
+        const trigger =
+          typeof document !== 'undefined'
+            ? document.querySelector('[data-notif-trigger="1"]')
+            : null;
+        openNotifications('inbox', trigger);
+      }
+    } catch {
+      // Ignore malformed URL query
+    }
+  }, [userId, openNotifications]);
+
   const toggleNotifications = useCallback(
     (preferredTab = '', anchorEl = null) => {
       if (openRef.current && (!preferredTab || preferredTab === activeTab)) {
@@ -790,6 +1018,12 @@ function useNotificationEngine({
 
   const handleNotificationAction = async (item, overrideAction = null) => {
     const effective = overrideAction ? { ...item, ...overrideAction } : item;
+    const responseId = String(
+      item?.id || item?.meta?.requestId || item?.meta?.proposalId || item?.parcelId || ''
+    ).trim();
+    if (responseId) {
+      trackNotificationResponse(responseId, { popoverWillClose: Boolean(onAction) });
+    }
     const pendingReqId = item?.actionType === 'open_land_approval' ? item?.meta?.requestId : '';
     const isStillPendingApproval = Boolean(pendingReqId && pendingById.has(pendingReqId));
     const pendingPropId =
@@ -929,6 +1163,7 @@ function useNotificationEngine({
         : null;
 
       cancelRetryNotification(`approve:${requestId}`);
+      trackNotificationResponse(item?.id || `pending-notif:${requestId}`);
       scheduleItemExit({ item, requestId, outcome: 'approved' });
       setResolvedRequestIds((prev) => new Set([...prev, requestId]));
       setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
@@ -1218,6 +1453,7 @@ function useNotificationEngine({
     });
     try {
       await api.rejectSignatureRequest(requestId);
+      trackNotificationResponse(item?.id || `pending-notif:${requestId}`);
       scheduleItemExit({ item, requestId, outcome: 'rejected' });
       setResolvedRequestIds((prev) => new Set([...prev, requestId]));
       setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
@@ -1300,6 +1536,7 @@ function useNotificationEngine({
         extSig ? { signature: extSig, signerAddress: extSigner } : {}
       );
       const readyNotif = res?.notification?.id ? res.notification : null;
+      trackNotificationResponse(item.id);
       setRawNotifications((prev) => {
         const next = prev.map((n) =>
           n.actionType === 'sign_snapshot_terms' || n.id === item.id ? { ...n, read: true } : n
@@ -1339,6 +1576,7 @@ function useNotificationEngine({
     setSnapshotOptInError('');
     try {
       const res = await api.declinePendingSnapshots();
+      trackNotificationResponse(item.id);
       setRawNotifications((prev) =>
         prev.map((n) =>
           n.actionType === 'sign_snapshot_terms' || n.id === item.id ? { ...n, read: true } : n
@@ -1355,6 +1593,7 @@ function useNotificationEngine({
 
   const handleDelete = async (e, id) => {
     e.stopPropagation();
+    trackNotificationResponse(id);
     const retryTarget = retryReminderNotifs.find((n) => n.id === id);
     if (retryTarget) {
       scheduleItemExit({ item: retryTarget, outcome: 'dismissed' });
@@ -1383,6 +1622,10 @@ function useNotificationEngine({
     if (clearingAll || (allNotifications.length === 0 && !hasLocalOnly)) return;
     setClearingAll(true);
     try {
+      const clearedIds = allNotifications.map((n) => n?.id).filter(Boolean);
+      if (clearedIds.length > 0) {
+        trackNotificationResponse(clearedIds);
+      }
       if (allNotifications.length > 0 && typeof api.clearNotifications === 'function') {
         await api.clearNotifications('all');
       }
@@ -1419,6 +1662,82 @@ function useNotificationEngine({
     }
   };
 
+  const handleEnableBrowserPush = useCallback(async () => {
+    setPushFeedback('');
+    setSavingPrefKey('browser_push_enabled');
+    try {
+      const result = await enableBrowserNotificationRouting(api);
+      setBrowserPerm(result.permission || getBrowserNotificationPermission());
+      if (!result.ok) {
+        const msg =
+          result.reason || 'Permission was not granted — you will still get in-app alerts here.';
+        setPushFeedback(msg);
+        if (result.permission === 'denied') {
+          flashSettingsSaved(msg, 'error');
+        }
+        return false;
+      }
+      if (result.preferences) {
+        setPreferences({ ...DEFAULT_PREFS, ...result.preferences });
+      } else {
+        setPreferences((prev) => ({
+          ...prev,
+          browser_push_enabled: true,
+          browser_push_prompt_status: 'accepted'
+        }));
+      }
+      pushPromptStatusRef.current = 'accepted';
+      setPushPromptStatus('accepted');
+      if (user?.id) {
+        setLocalBrowserPushPromptStatus(user.id, 'accepted');
+        pushSyncedUserRef.current = user.id;
+      }
+      setPushRoutingMode(result.pushSubscribed ? 'webpush' : 'foreground');
+      const successMsg = result.pushSubscribed
+        ? 'Browser notifications active — bell alerts will reach this device even when the tab is closed!'
+        : 'Browser notifications enabled!';
+      setPushFeedback(successMsg);
+      flashSettingsSaved('Saved: Browser notifications enabled.');
+      await forwardNotificationItemToBrowser(
+        {
+          id: 'graffiland-push-enabled',
+          tag: 'graffiland-push-enabled',
+          title: 'SPRAY.LAND Notifications Active',
+          message:
+            'Bell notifications will now be forwarded directly to your browser so you never miss updates.'
+        },
+        { force: true }
+      );
+      return true;
+    } catch {
+      setPushFeedback('Could not save browser notification setting.');
+      flashSettingsSaved('Could not save browser notification setting.', 'error');
+      return false;
+    } finally {
+      setSavingPrefKey('');
+    }
+  }, [user?.id, flashSettingsSaved, forwardNotificationItemToBrowser]);
+  enableBrowserPushRef.current = handleEnableBrowserPush;
+
+  const handleDismissBrowserPushOptIn = useCallback(async () => {
+    pushPromptStatusRef.current = 'dismissed';
+    setPushPromptStatus('dismissed');
+    if (user?.id) {
+      setLocalBrowserPushPromptStatus(user.id, 'dismissed');
+    }
+    if (typeof api.updateNotificationPreferences === 'function') {
+      api
+        .updateNotificationPreferences({ browser_push_prompt_status: 'dismissed' })
+        .then((res) => {
+          if (mountedRef.current && res?.preferences) {
+            setPreferences({ ...DEFAULT_PREFS, ...res.preferences });
+          }
+        })
+        .catch(() => {});
+    }
+    flashSettingsSaved('Got it — you can turn on browser notifications anytime in Settings.', 'info');
+  }, [user?.id, flashSettingsSaved]);
+
   const handleToggleBrowserPush = async () => {
     setPushFeedback('');
     const currentPerm = getBrowserNotificationPermission();
@@ -1429,122 +1748,142 @@ function useNotificationEngine({
       return;
     }
 
-    if (preferences.browser_push_enabled) {
-      await handleTogglePref('browser_push_enabled');
-      setPushFeedback('Browser notifications paused.');
-      return;
-    }
-
-    if (currentPerm === 'denied') {
-      setPushFeedback('Blocked in browser settings — allow notifications for this site to turn them on.');
-      return;
-    }
-
-    let grantedPerm = currentPerm;
-    if (currentPerm !== 'granted' && typeof window.Notification?.requestPermission === 'function') {
+    if (preferences.browser_push_enabled && currentPerm === 'granted') {
+      setSavingPrefKey('browser_push_enabled');
       try {
-        grantedPerm = await window.Notification.requestPermission();
-        setBrowserPerm(grantedPerm);
+        const res = await disableBrowserNotificationRouting(api);
+        if (res?.preferences) {
+          setPreferences({ ...DEFAULT_PREFS, ...res.preferences });
+        } else {
+          setPreferences((prev) => ({ ...prev, browser_push_enabled: false }));
+        }
+        setPushRoutingMode('');
+        pushSyncedUserRef.current = '';
+        setPushFeedback('Browser notifications paused.');
+        flashSettingsSaved('Saved: Browser alerts disabled.');
       } catch {
-        grantedPerm = 'denied';
+        setPushFeedback('Could not pause browser notifications.');
+      } finally {
+        setSavingPrefKey('');
       }
-    }
-
-    if (grantedPerm !== 'granted') {
-      setPushFeedback('Permission was not granted — you will still get in-app alerts here.');
       return;
     }
 
-    setSavingPrefKey('browser_push_enabled');
-    try {
-      const res = await api.updateNotificationPreferences({ browser_push_enabled: true });
-      if (res?.preferences) setPreferences({ ...DEFAULT_PREFS, ...res.preferences });
-      else setPreferences((prev) => ({ ...prev, browser_push_enabled: true }));
-      setPushFeedback('Browser notifications enabled!');
-      flashSettingsSaved('Saved: Browser notifications enabled.');
-      fireBrowserNotification(
-        'SPRAY.LAND Notifications Active',
-        'You will be alerted when sculptures land on your parcels or new mint slots unlock.',
-        'graffiland-push-enabled'
-      );
-    } catch {
-      setPushFeedback('Could not save browser notification setting.');
-    } finally {
-      setSavingPrefKey('');
-    }
+    await handleEnableBrowserPush();
   };
 
   // Combine persisted notifications with any live pending approvals whose notification was already read/dismissed
-  const existingReqIdsInNotifs = new Set(
-    notifications
-      .filter((n) => n.actionType === 'open_land_approval' && n.meta?.requestId)
-      .map((n) => n.meta.requestId)
-  );
-  const syntheticPendingNotifs = livePendingList
-    .filter((req) => !existingReqIdsInNotifs.has(req.id))
-    .map((req) => {
-      const hasPreview = isPendingSculptureAction(req.action);
-      const landTitle = req.landDisplayName || req.parcelName || 'your land';
-      return {
-        id: `pending-notif:${req.id}`,
-        isSyntheticPending: true,
-        read: false,
-        category: 'land_activity',
-        severity: 'action',
-        title: `✍️ Approval needed: ${req.summaryTitle || 'Land Transaction'}`,
-        message: hasPreview
-          ? `${req.agentName || 'Your paired agent'} requested "${req.summaryTitle || req.action}" on "${landTitle}". Preview on the map or approve right here.`
-          : `${req.agentName || 'Your paired agent'} requested "${req.summaryTitle || req.action}" on "${landTitle}".`,
-        parcelId: req.parcelId || '',
-        sculptureId: req.sculptureId || '',
-        actionType: 'open_land_approval',
-        actionLabel: hasPreview ? 'Preview on Land' : 'Review on Land',
-        createdAt: req.createdAt,
-        meta: {
-          requestId: req.id,
-          action: req.action,
-          agentName: req.agentName || '',
-          landTitle,
-          hasSculpturePreview: hasPreview
-        }
-      };
-    });
+  const syntheticPendingNotifs = useMemo(() => {
+    const existingReqIdsInNotifs = new Set(
+      notifications
+        .filter((n) => n.actionType === 'open_land_approval' && n.meta?.requestId)
+        .map((n) => n.meta.requestId)
+    );
+    return livePendingList
+      .filter((req) => !existingReqIdsInNotifs.has(req.id))
+      .map((req) => {
+        const hasPreview = isPendingSculptureAction(req.action);
+        const landTitle = req.landDisplayName || req.parcelName || 'your land';
+        return {
+          id: `pending-notif:${req.id}`,
+          isSyntheticPending: true,
+          read: false,
+          category: 'land_activity',
+          severity: 'action',
+          title: `✍️ Approval needed: ${req.summaryTitle || 'Land Transaction'}`,
+          message: hasPreview
+            ? `${req.agentName || 'Your paired agent'} requested "${req.summaryTitle || req.action}" on "${landTitle}". Preview on the map or approve right here.`
+            : `${req.agentName || 'Your paired agent'} requested "${req.summaryTitle || req.action}" on "${landTitle}".`,
+          parcelId: req.parcelId || '',
+          sculptureId: req.sculptureId || '',
+          actionType: 'open_land_approval',
+          actionLabel: hasPreview ? 'Preview on Land' : 'Review on Land',
+          createdAt: req.createdAt,
+          meta: {
+            requestId: req.id,
+            action: req.action,
+            agentName: req.agentName || '',
+            landTitle,
+            hasSculpturePreview: hasPreview
+          }
+        };
+      });
+  }, [notifications, livePendingList]);
 
-  const existingGovPropIdsInNotifs = new Set(
-    notifications
-      .filter((n) => n.actionType === 'open_governance_proposal' && n.meta?.proposalId)
-      .map((n) => String(n.meta.proposalId))
+  const syntheticGovProposalNotifs = useMemo(() => {
+    const existingGovPropIdsInNotifs = new Set(
+      notifications
+        .filter((n) => n.actionType === 'open_governance_proposal' && n.meta?.proposalId)
+        .map((n) => String(n.meta.proposalId))
+    );
+    return livePendingGovProposals
+      .filter((prop) => !existingGovPropIdsInNotifs.has(String(prop.id)))
+      .map((prop) => {
+        const queueLabel = GOV_QUEUE_DISPLAY_LABELS[prop.queueType] || 'Governance';
+        const landTitle = prop.landDisplayName || prop.parcelId || 'your Land';
+        const byLabel = prop.proposerName ? ` by ${prop.proposerName}` : '';
+        return {
+          id: `gov-proposal:${prop.id}`,
+          isSyntheticPending: true,
+          isGovProposal: true,
+          read: false,
+          category: 'governance_proposals',
+          severity: prop.queueType === 'dao_treasury' ? 'warning' : 'action',
+          title: `🏛️ Proposal: ${prop.title || 'Governance Proposal'}`,
+          message: `${queueLabel} proposal on ${landTitle}${byLabel} — open Governance to review all pending proposals.`,
+          parcelId: prop.parcelId || '',
+          sculptureId: prop.sculptureId || '',
+          actionType: 'open_governance_proposal',
+          actionLabel: 'Review in Governance',
+          createdAt: prop.createdAt || '',
+          meta: {
+            proposalId: prop.id,
+            queueType: prop.queueType || '',
+            action: prop.action || '',
+            status: 'pending',
+            governanceMode: prop.governanceMode || 'landholder',
+            landTitle
+          }
+        };
+      });
+  }, [notifications, livePendingGovProposals]);
+
+  const syntheticAlertItems = useMemo(
+    () => [...syntheticPendingNotifs, ...syntheticGovProposalNotifs],
+    [syntheticPendingNotifs, syntheticGovProposalNotifs]
   );
-  const syntheticGovProposalNotifs = livePendingGovProposals
-    .filter((prop) => !existingGovPropIdsInNotifs.has(String(prop.id)))
-    .map((prop) => {
-      const queueLabel = GOV_QUEUE_DISPLAY_LABELS[prop.queueType] || 'Governance';
-      const landTitle = prop.landDisplayName || prop.parcelId || 'your Land';
-      const byLabel = prop.proposerName ? ` by ${prop.proposerName}` : '';
-      return {
-        id: `gov-proposal:${prop.id}`,
-        isSyntheticPending: true,
-        isGovProposal: true,
-        read: false,
-        category: 'governance_proposals',
-        severity: prop.queueType === 'dao_treasury' ? 'warning' : 'action',
-        title: `🏛️ Proposal: ${prop.title || 'Governance Proposal'}`,
-        message: `${queueLabel} proposal on ${landTitle}${byLabel} — open Governance to review all pending proposals.`,
-        parcelId: prop.parcelId || '',
-        sculptureId: prop.sculptureId || '',
-        actionType: 'open_governance_proposal',
-        actionLabel: 'Review in Governance',
-        createdAt: prop.createdAt || '',
-        meta: {
-          proposalId: prop.id,
-          queueType: prop.queueType || '',
-          action: prop.action || '',
-          status: 'pending',
-          governanceMode: prop.governanceMode || 'landholder',
-          landTitle
+
+  // Forward brand-new synthetic live pending approval / governance alerts to browser notifications when enabled
+  useEffect(() => {
+    if (!user?.id) return;
+    if (!syntheticInitializedRef.current) {
+      for (const item of syntheticAlertItems) {
+        syntheticSeenIdsRef.current.add(item.id);
+      }
+      syntheticInitializedRef.current = true;
+      return;
+    }
+    const fresh = syntheticAlertItems.filter((item) => !syntheticSeenIdsRef.current.has(item.id));
+    for (const item of syntheticAlertItems) {
+      syntheticSeenIdsRef.current.add(item.id);
+    }
+    if (
+      fresh.length > 0 &&
+      preferences.browser_push_enabled &&
+      getBrowserNotificationPermission() === 'granted'
+    ) {
+      for (const item of fresh.slice(0, 3)) {
+        const reqId = String(item.meta?.requestId || '');
+        const propId = String(item.meta?.proposalId || '');
+        const alreadyPushedViaPersisted =
+          (reqId && swPushedIdsRef.current.has(reqId)) ||
+          (propId && swPushedIdsRef.current.has(propId));
+        if (!alreadyPushedViaPersisted) {
+          forwardNotificationItemToBrowser(item);
         }
-      };
-    });
+      }
+    }
+  }, [user?.id, syntheticAlertItems, preferences.browser_push_enabled, forwardNotificationItemToBrowser]);
 
   const exitingKeySet = useMemo(() => {
     const set = new Set();
@@ -1819,6 +2158,7 @@ function useNotificationEngine({
             onClick={() => {
               if (isExiting || isSnapshotOptIn || isDriftWarning) return;
               if (isRetryReminder) {
+                trackNotificationResponse(item.id);
                 triggerRetryNotificationAction(item.id);
                 return;
               }
@@ -2006,6 +2346,7 @@ function useNotificationEngine({
                       data-testid="notif-retry-reminder-btn"
                       onClick={(e) => {
                         e.stopPropagation();
+                        trackNotificationResponse(item.id);
                         triggerRetryNotificationAction(item.id);
                       }}
                     >
@@ -2019,6 +2360,7 @@ function useNotificationEngine({
                         data-testid="notif-drift-navigate-btn"
                         onClick={(e) => {
                           e.stopPropagation();
+                          trackNotificationResponse(item.id, { popoverWillClose: true });
                           closePopover();
                           item.onNavigateToLand?.();
                         }}
@@ -2031,6 +2373,7 @@ function useNotificationEngine({
                         data-testid="notif-drift-own-land-btn"
                         onClick={(e) => {
                           e.stopPropagation();
+                          trackNotificationResponse(item.id, { popoverWillClose: true });
                           closePopover();
                           item.onMakeOwnLand?.();
                         }}
@@ -2320,6 +2663,7 @@ function useNotificationEngine({
                 className="notif-dismiss-btn"
                 aria-label="Dismiss notification"
                 title="Dismiss"
+                disabled={isExiting}
                 onClick={(e) => handleDelete(e, item.id)}
               >
                 ×
@@ -2331,6 +2675,17 @@ function useNotificationEngine({
         );
       })}
     </div>
+  );
+
+  const showBrowserPushOptInCard = shouldOfferBrowserPushPrompt({
+    user,
+    respondedCount,
+    promptStatus: pushPromptStatus,
+    browserPushEnabled: preferences.browser_push_enabled,
+    browserPermission: browserPerm
+  });
+  const showEnableOnThisDeviceCard = Boolean(
+    user && preferences.browser_push_enabled && browserPerm === 'default'
   );
 
   const popoverNode =
@@ -2464,7 +2819,11 @@ function useNotificationEngine({
                     ✅ Approve All ({actionablePendingApprovals.length})
                   </button>
                 )}
-                {user && !preferences.browser_push_enabled && browserPerm !== 'unsupported' && (
+                {user &&
+                  !preferences.browser_push_enabled &&
+                  !showBrowserPushOptInCard &&
+                  respondedCount >= BROWSER_PUSH_PROMPT_MIN_RESPONSES &&
+                  browserPerm !== 'unsupported' && (
                   <button
                     type="button"
                     className="notif-link-btn"
@@ -2475,6 +2834,97 @@ function useNotificationEngine({
                 )}
               </div>
             </div>
+
+            {showBrowserPushOptInCard && (
+              <div
+                className="notif-browser-optin-card"
+                data-testid="notif-browser-optin-card"
+                role="region"
+                aria-label="Enable browser notifications"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="notif-browser-optin-head">
+                  <span className="notif-browser-optin-icon" aria-hidden="true">
+                    🔔
+                  </span>
+                  <div className="notif-browser-optin-copy">
+                    <strong>Get bell notifications in your browser?</strong>
+                    <span>
+                      You’ve responded to your first {BROWSER_PUSH_PROMPT_MIN_RESPONSES}{' '}
+                      notifications. Turn on browser notifications to forward bell alerts right to
+                      this device — even when SPRAY.LAND is closed.
+                    </span>
+                  </div>
+                </div>
+                <div className="notif-browser-optin-actions">
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    data-testid="notif-browser-optin-accept"
+                    disabled={savingPrefKey === 'browser_push_enabled'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleEnableBrowserPush();
+                    }}
+                  >
+                    {savingPrefKey === 'browser_push_enabled'
+                      ? 'Enabling…'
+                      : '🔔 Turn On Browser Notifications'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    data-testid="notif-browser-optin-dismiss"
+                    disabled={savingPrefKey === 'browser_push_enabled'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDismissBrowserPushOptIn();
+                    }}
+                  >
+                    Not now
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showEnableOnThisDeviceCard && (
+              <div
+                className="notif-browser-optin-card is-device-sync"
+                data-testid="notif-browser-device-sync-card"
+                role="region"
+                aria-label="Enable browser notifications on this device"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="notif-browser-optin-head">
+                  <span className="notif-browser-optin-icon" aria-hidden="true">
+                    📲
+                  </span>
+                  <div className="notif-browser-optin-copy">
+                    <strong>Enable browser alerts on this device too?</strong>
+                    <span>
+                      Browser notifications are on for your account. Allow them here so bell alerts
+                      also forward to this browser.
+                    </span>
+                  </div>
+                </div>
+                <div className="notif-browser-optin-actions">
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    data-testid="notif-browser-device-sync-accept"
+                    disabled={savingPrefKey === 'browser_push_enabled'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleEnableBrowserPush();
+                    }}
+                  >
+                    {savingPrefKey === 'browser_push_enabled'
+                      ? 'Enabling…'
+                      : '🔔 Enable on This Device'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {approveAllConfirmOpen && hasMultiplePendingApprovals && !approveAllState.running && (
               <div
@@ -2656,13 +3106,15 @@ function useNotificationEngine({
                     : browserPerm === 'denied'
                     ? 'Blocked in browser permissions — enable in site settings.'
                     : preferences.browser_push_enabled && browserPerm === 'granted'
-                    ? 'Active — desktop/mobile browser popups will alert you in real time.'
-                    : 'Get instant browser popups for land sculptures and unlocked mint slots.'}
+                    ? pushRoutingMode === 'webpush'
+                      ? 'Active — bell notifications forward straight to this device even when the tab is closed.'
+                      : 'Active — bell notifications forward to your browser in real time.'
+                    : 'Forward bell notifications straight to your browser (even when the tab is closed).'}
                 </span>
               </div>
               <button
                 type="button"
-                className={`btn-xs ${
+                className={`btn btn-xs notif-push-toggle-btn ${
                   preferences.browser_push_enabled && browserPerm === 'granted' ? 'btn-primary' : ''
                 }`}
                 disabled={savingPrefKey === 'browser_push_enabled' || browserPerm === 'unsupported'}

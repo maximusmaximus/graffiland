@@ -68,8 +68,15 @@ import {
   listUserNotifications,
   markNotificationsRead,
   notifyLandMinted,
+  recordNotificationResponse,
   updateNotificationPreferences
 } from '../shared/notificationService.mjs';
+import {
+  getOrCreateVapidKeys,
+  listUserPushSubscriptions,
+  removePushSubscription,
+  upsertPushSubscription
+} from '../shared/webPushService.mjs';
 import {
   buildLandSharePageHtml,
   buildSculptureSharePageHtml,
@@ -1308,6 +1315,16 @@ export function createAppServer(serverOptions = {}) {
 
   // Server-Blind Location-Locked E2EE Sculpture Chat Routes
   const chatDb = {
+    _pushCtx: {
+      env: process.env,
+      publicOrigin: String(CONFIG.publicUrl || process.env.PUBLIC_URL || 'https://spray.land').replace(
+        /\/+$/,
+        ''
+      ),
+      fetchImpl: typeof serverOptions?.webPushFetchImpl === 'function' ? serverOptions.webPushFetchImpl : null,
+      allowInsecureForTests: Boolean(serverOptions?.allowInsecurePushEndpoints),
+      awaitPush: Boolean(serverOptions?.awaitWebPush)
+    },
     get: async (sql, params = []) => db.prepare(sql).get(...params),
     all: async (sql, params = []) => db.prepare(sql).all(...params),
     run: async (sql, params = []) => db.prepare(sql).run(...params)
@@ -1793,6 +1810,73 @@ export function createAppServer(serverOptions = {}) {
       res.json({ preferences });
     } catch (err) {
       res.status(err?.statusCode || 400).json({ error: err.message || 'Could not update notification preferences' });
+    }
+  });
+
+  app.post('/api/notifications/respond', requireAuth, async (req, res) => {
+    try {
+      const out = await recordNotificationResponse(chatDb, req.user.id, {
+        notificationId: req.body?.notificationId || req.body?.id || '',
+        ids: Array.isArray(req.body?.ids) ? req.body.ids : []
+      });
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Could not record notification response' });
+    }
+  });
+
+  app.get('/api/notifications/push/config', requireAuth, async (req, res) => {
+    try {
+      const [vapid, subs] = await Promise.all([
+        getOrCreateVapidKeys(chatDb, process.env),
+        listUserPushSubscriptions(chatDb, req.user.id)
+      ]);
+      res.json({
+        supported: true,
+        publicKey: vapid.publicKey,
+        subscriptionCount: subs.length
+      });
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Could not load Web Push configuration' });
+    }
+  });
+
+  app.post('/api/notifications/push/subscribe', requireAuth, async (req, res) => {
+    try {
+      const subResult = await upsertPushSubscription(
+        chatDb,
+        req.user.id,
+        req.body?.subscription || req.body || {},
+        {
+          userAgent: req.get('user-agent') || '',
+          platform: String(req.body?.platform || '').slice(0, 64),
+          allowInsecureForTests: Boolean(serverOptions?.allowInsecurePushEndpoints)
+        }
+      );
+      const preferences = await updateNotificationPreferences(chatDb, req.user.id, {
+        browser_push_enabled: true,
+        browser_push_prompt_status: 'accepted'
+      });
+      res.json({
+        ok: true,
+        subscriptionCount: subResult.subscriptionCount,
+        preferences
+      });
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Could not save browser push subscription' });
+    }
+  });
+
+  app.post('/api/notifications/push/unsubscribe', requireAuth, async (req, res) => {
+    try {
+      const out = await removePushSubscription(
+        chatDb,
+        req.user.id,
+        String(req.body?.endpoint || '').trim()
+      );
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Could not remove browser push subscription' });
     }
   });
 
@@ -4652,6 +4736,14 @@ export function createAppServer(serverOptions = {}) {
   const serveDist =
     process.env.NODE_ENV === 'production' || process.argv.includes('--prod');
   if (serveDist && fs.existsSync(distDir)) {
+    app.get('/sw.js', (_req, res, next) => {
+      const swPath = path.join(distDir, 'sw.js');
+      if (!fs.existsSync(swPath)) return next();
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.sendFile(swPath);
+    });
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
