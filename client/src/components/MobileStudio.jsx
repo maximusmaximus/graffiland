@@ -105,6 +105,7 @@ import ProfileModal from './ProfileModal.jsx';
 import SculptureChatDrawer from './SculptureChatDrawer.jsx';
 import SculptureModal from './SculptureModal.jsx';
 import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 import {
   AgentHandoffModal,
@@ -5140,6 +5141,18 @@ export default function MobileStudio({
             loadState={ar.selectedLandLoadState}
             hasBottomInspector={arInspectorExpanded}
           />
+        )}
+
+        {!hasFullscreenOverlay && ar.selectedLandLoadState?.status === 'loading' && (
+          <div
+            className="land-models-loading-center"
+            data-testid="land-models-loading-indicator"
+            role="status"
+            aria-live="polite"
+            aria-label="Loading 3D models on land"
+          >
+            <SprayCanPendingLoader size={34} testId="land-models-spray-loader" />
+          </div>
         )}
 
         {isInteractingWithLand && (

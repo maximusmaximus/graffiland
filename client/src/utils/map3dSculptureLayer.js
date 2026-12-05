@@ -597,10 +597,12 @@ export function createSculptureThreeLayer({
   const loadConcurrency = Math.max(1, Math.floor(Number(maxConcurrentLoads) || 3));
 
   function drainLoadQueue() {
+    let startedAny = false;
     while (!disposed && inFlightLoads < loadConcurrency && loadQueue.length > 0) {
       const task = loadQueue.shift();
       if (!task || task.entry.cancelled) continue;
       inFlightLoads += 1;
+      startedAny = true;
       loadCustomModelObject(task.sc, resolveUrlFn, { maxAnisotropy, applyCustomScale: false })
         .then((loaded) => {
           if (!loaded || disposed || task.entry.cancelled) {
@@ -626,7 +628,11 @@ export function createSculptureThreeLayer({
         .finally(() => {
           inFlightLoads = Math.max(0, inFlightLoads - 1);
           drainLoadQueue();
+          if (!disposed) emitStats();
         });
+    }
+    if (startedAny && !disposed) {
+      emitStats();
     }
   }
 
@@ -758,9 +764,18 @@ export function createSculptureThreeLayer({
         else voxelModelCount += 1;
       }
     }
+    let queuedActiveCount = 0;
+    for (let i = 0; i < loadQueue.length; i += 1) {
+      if (loadQueue[i] && !loadQueue[i].entry?.cancelled) {
+        queuedActiveCount += 1;
+      }
+    }
+    const loadingCount = disposed ? 0 : Math.max(0, inFlightLoads + queuedActiveCount);
     onStatsChange({
       total: entries.size,
       loadedCount,
+      loadingCount,
+      isLoading: loadingCount > 0,
       customModelCount,
       voxelModelCount
     });
@@ -1476,6 +1491,7 @@ export function createSculptureThreeLayer({
     onRemove() {
       disposed = true;
       envAttempted = false;
+      inFlightLoads = 0;
       loadQueue.length = 0;
       for (const timer of retryTimers) {
         clearTimeout(timer);
@@ -1484,6 +1500,7 @@ export function createSculptureThreeLayer({
       for (const scId of Array.from(entries.keys())) {
         removeEntry(scId);
       }
+      emitStats();
       if (envRT) {
         envRT.dispose();
         envRT = null;

@@ -47,6 +47,7 @@ import {
 import InfoTip from './InfoTip.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
@@ -402,6 +403,8 @@ export default function LandIsometricPreview({
   const [coordsCopied, setCoordsCopied] = useState(false);
   const [hydrationVersion, setHydrationVersion] = useState(0);
   const [loadedThree3dCount, setLoadedThree3dCount] = useState(0);
+  const [threeLoadingCount, setThreeLoadingCount] = useState(0);
+  const [hydratingModelsCount, setHydratingModelsCount] = useState(0);
   const threeLayerRef = useRef(null);
   const calloutBtnMapRef = useRef(new Map());
   const userMovedCameraRef = useRef(false);
@@ -506,6 +509,7 @@ export default function LandIsometricPreview({
       .slice(0, 8);
     if (targets.length === 0) return undefined;
     let cancelled = false;
+    setHydratingModelsCount((c) => c + targets.length);
     for (const sc of targets) {
       previewSculptureInFlight.add(sc.id);
       api
@@ -519,10 +523,14 @@ export default function LandIsometricPreview({
         .catch(() => {})
         .finally(() => {
           previewSculptureInFlight.delete(sc.id);
+          if (!cancelled) {
+            setHydratingModelsCount((c) => Math.max(0, c - 1));
+          }
         });
     }
     return () => {
       cancelled = true;
+      setHydratingModelsCount(0);
     };
   }, [hydratedPreviewSculptures, hydrationVersion]);
 
@@ -1028,6 +1036,7 @@ export default function LandIsometricPreview({
               clearDepthBeforeRender: true,
               onStatsChange: (stats) => {
                 setLoadedThree3dCount(stats?.loadedCount || 0);
+                setThreeLoadingCount(stats?.loadingCount || 0);
                 drawWireframes();
               }
             });
@@ -1252,6 +1261,7 @@ export default function LandIsometricPreview({
       cancelled = true;
       styleReadyRef.current = false;
       setMapReady(false);
+      setThreeLoadingCount(0);
       if (mapRef.current) {
         try {
           mapRef.current.__graffilandCleanup?.();
@@ -1521,7 +1531,7 @@ export default function LandIsometricPreview({
             )}
             {!mapReady && (
               <div className="land-preview-loading-pill" role="status">
-                <XeroIcon emoji="🗺️" size={12} /> Loading isometric map…
+                <SprayCanPendingLoader size={20} testId="land-preview-init-spray-loader" /> Loading isometric map…
               </div>
             )}
           </>
@@ -1535,6 +1545,19 @@ export default function LandIsometricPreview({
             viewMode={viewMode}
             bearingDeg={liveBearing}
           />
+        )}
+
+        {(!webglAvailable || mapReady) && (threeLoadingCount > 0 || hydratingModelsCount > 0) && (
+          <div
+            className="land-models-loading-center"
+            data-testid="land-models-loading-indicator"
+            data-loading-count={threeLoadingCount + hydratingModelsCount}
+            role="status"
+            aria-live="polite"
+            aria-label="Loading 3D models on land"
+          >
+            <SprayCanPendingLoader size={32} testId="land-models-spray-loader" />
+          </div>
         )}
 
         {/* Non-overlapping Top HUD Bar: View Mode Switcher + Rotating Compass & 90° Orbit */}

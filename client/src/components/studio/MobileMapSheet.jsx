@@ -1062,6 +1062,7 @@ export default function MobileMapSheet({
         data-testid="mobile-map-canvas"
         data-map-expanded={isFullMap ? 'fullscreen' : 'compact'}
         data-focused-parcel-id={effectiveSelectedParcelId || ''}
+        data-search-open={searchPopupOpen ? 'true' : 'false'}
       >
         {mapDimensionMode === '3d' ? (
           <MobileIsometricMap
@@ -1072,6 +1073,7 @@ export default function MobileMapSheet({
             selectedSculptureId={mapSelectedSculpture?.id || ''}
             focusParcelTick={focusParcelTick + localFocusTick}
             isFullExpanded={isFullMap}
+            hideFloatingButtons={searchPopupOpen}
             initialView={isFullMap ? sharedFullViewportRef.current : null}
             searchFocusLocation={searchFocusLocation}
             onViewportChange={(vp) => {
@@ -1115,6 +1117,7 @@ export default function MobileMapSheet({
             config={config}
             compact
             isFullExpanded={isFullMap}
+            hideFloatingButtons={searchPopupOpen}
             onToggle3D={() => setMapDimensionMode('3d')}
             onToggleFullMap={toggleFullMap}
             onSelectSculpture={onSelectSculpture}
