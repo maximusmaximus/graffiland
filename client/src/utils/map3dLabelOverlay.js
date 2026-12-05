@@ -1740,6 +1740,7 @@ export function drawArtworkCalloutLeader(ctx, callout) {
     targetY,
     isSelected,
     isPendingPreview,
+    isJustApproved = false,
     boxEntry = null,
     fadeInsideBox = false
   } = callout;
@@ -1752,9 +1753,22 @@ export function drawArtworkCalloutLeader(ctx, callout) {
     return;
   }
 
-  const color = isPendingPreview ? '#ffd166' : isSelected ? '#ffd166' : '#00f5d4';
+  const emphasized = Boolean(isSelected || isPendingPreview || isJustApproved);
+  const color = isPendingPreview
+    ? '#ffd166'
+    : isJustApproved
+      ? '#34f5a8'
+      : isSelected
+        ? '#ffd166'
+        : '#00f5d4';
   const rgb = hexToRgbTriplet(color);
-  const dotColor = isPendingPreview ? '#fff3c4' : isSelected ? '#ffffff' : '#eafffc';
+  const dotColor = isPendingPreview
+    ? '#fff3c4'
+    : isJustApproved
+      ? '#d8ffef'
+      : isSelected
+        ? '#ffffff'
+        : '#eafffc';
   const hasElbow =
     Number.isFinite(elbowX) &&
     Number.isFinite(elbowY) &&
@@ -1766,9 +1780,9 @@ export function drawArtworkCalloutLeader(ctx, callout) {
     if (!pts || pts.length < 2) return;
     const start = pts[0];
     const end = pts[pts.length - 1];
-    const startAlpha = isSelected || isPendingPreview ? 0.68 : 0.56;
-    const midAlpha = isSelected || isPendingPreview ? 0.38 : 0.28;
-    const endAlpha = isSelected || isPendingPreview ? 0.28 : 0.2;
+    const startAlpha = emphasized ? 0.74 : 0.56;
+    const midAlpha = emphasized ? 0.44 : 0.28;
+    const endAlpha = emphasized ? 0.34 : 0.2;
 
     ctx.save();
     ctx.lineJoin = 'round';
@@ -1786,9 +1800,9 @@ export function drawArtworkCalloutLeader(ctx, callout) {
       strokeStyle = grad;
     }
     ctx.strokeStyle = strokeStyle;
-    ctx.lineWidth = isSelected || isPendingPreview ? 1.45 : 1.05;
-    ctx.shadowColor = `rgba(${rgb}, 0.25)`;
-    ctx.shadowBlur = isSelected || isPendingPreview ? 4 : 2;
+    ctx.lineWidth = isJustApproved ? 1.65 : emphasized ? 1.45 : 1.05;
+    ctx.shadowColor = `rgba(${rgb}, ${isJustApproved ? 0.45 : 0.25})`;
+    ctx.shadowBlur = isJustApproved ? 6 : emphasized ? 4 : 2;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i += 1) {
@@ -1821,7 +1835,7 @@ export function drawArtworkCalloutLeader(ctx, callout) {
       haloStyle = hGrad;
     }
     ctx.strokeStyle = haloStyle;
-    ctx.lineWidth = isSelected || isPendingPreview ? 3.0 : 2.3;
+    ctx.lineWidth = isJustApproved ? 3.5 : emphasized ? 3.0 : 2.3;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i += 1) {
@@ -1833,15 +1847,15 @@ export function drawArtworkCalloutLeader(ctx, callout) {
     let stemStyle = color;
     if (fadeInsideBox && typeof ctx.createLinearGradient === 'function' && segLen >= 4) {
       const sGrad = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
-      sGrad.addColorStop(0, `rgba(${rgb}, 0.96)`);
-      sGrad.addColorStop(0.8, `rgba(${rgb}, 0.88)`);
-      sGrad.addColorStop(1, `rgba(${rgb}, ${isSelected || isPendingPreview ? 0.68 : 0.56})`);
+      sGrad.addColorStop(0, `rgba(${rgb}, 0.98)`);
+      sGrad.addColorStop(0.8, `rgba(${rgb}, 0.9)`);
+      sGrad.addColorStop(1, `rgba(${rgb}, ${emphasized ? 0.72 : 0.56})`);
       stemStyle = sGrad;
     }
     ctx.strokeStyle = stemStyle;
-    ctx.lineWidth = isSelected || isPendingPreview ? 1.7 : 1.2;
+    ctx.lineWidth = isJustApproved ? 2.0 : emphasized ? 1.7 : 1.2;
     ctx.shadowColor = color;
-    ctx.shadowBlur = isSelected || isPendingPreview ? 8 : 5;
+    ctx.shadowBlur = isJustApproved ? 11 : emphasized ? 8 : 5;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i += 1) {
@@ -1914,10 +1928,10 @@ export function drawArtworkCalloutLeader(ctx, callout) {
   const dy = targetY - (boxEntry && !boxEntry.fromInside ? boxEntry.y : effElbowY);
   if (Math.hypot(dx, dy) >= 6) {
     const angle = Math.atan2(dy, dx);
-    const headLen = isSelected ? 6.5 : 5;
+    const headLen = isSelected || isJustApproved ? 6.5 : 5;
     const spread = 0.48;
     ctx.fillStyle = fadeInsideBox
-      ? `rgba(${rgb}, ${isSelected || isPendingPreview ? 0.62 : 0.48})`
+      ? `rgba(${rgb}, ${emphasized ? 0.68 : 0.48})`
       : color;
     ctx.beginPath();
     ctx.moveTo(targetX, targetY);
@@ -1933,11 +1947,24 @@ export function drawArtworkCalloutLeader(ctx, callout) {
     ctx.fill();
   }
 
+  // Luminous emerald anchor ring when a model was just approved onto this land
+  if (isJustApproved) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(${rgb}, 0.72)`;
+    ctx.lineWidth = 1.6;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(targetX, targetY, 6.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Glowing anchor dot right on the 3D artwork
   ctx.fillStyle = dotColor;
-  ctx.globalAlpha = fadeInsideBox ? (isSelected || isPendingPreview ? 0.92 : 0.78) : 1;
+  ctx.globalAlpha = fadeInsideBox ? (emphasized ? 0.94 : 0.78) : 1;
   ctx.beginPath();
-  ctx.arc(targetX, targetY, isSelected ? 3.0 : 2.2, 0, Math.PI * 2);
+  ctx.arc(targetX, targetY, isSelected || isJustApproved ? 3.2 : 2.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }

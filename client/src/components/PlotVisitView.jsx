@@ -263,6 +263,8 @@ export default function PlotVisitView({
     showApprovalBanner(approvalNotice);
   }, [approvalNotice?.id, approvalNotice?.ts, approvalNotice?.message, approvalNotice, showApprovalBanner]);
 
+  const highlightedSculptureId = String(approvalBanner?.sculptureId || '').trim();
+
   useEffect(() => {
     if (!user?.id) {
       setLoginBannerDismissed(false);
@@ -1227,6 +1229,7 @@ export default function PlotVisitView({
   const stageParcelsRef = useRef(stageParcels);
   const visibleSculpturesRef = useRef(mapDisplaySculptures);
   const selectedSculptureIdRef = useRef(selectedSculptureId);
+  const highlightedSculptureIdRef = useRef(highlightedSculptureId);
   const landDisplayNameRef = useRef(landDisplayName);
   const unitSystemRef = useRef(unitSystem);
   const isDesktopVariantRef = useRef(variant === 'desktop');
@@ -1236,10 +1239,11 @@ export default function PlotVisitView({
     stageParcelsRef.current = stageParcels;
     visibleSculpturesRef.current = mapDisplaySculptures;
     selectedSculptureIdRef.current = selectedSculptureId;
+    highlightedSculptureIdRef.current = highlightedSculptureId;
     landDisplayNameRef.current = landDisplayName;
     unitSystemRef.current = unitSystem;
     isDesktopVariantRef.current = variant === 'desktop';
-  }, [activeParcel, landDisplayName, mapDisplaySculptures, selectedSculptureId, stageParcels, unitSystem, variant]);
+  }, [activeParcel, highlightedSculptureId, landDisplayName, mapDisplaySculptures, selectedSculptureId, stageParcels, unitSystem, variant]);
 
   const recompute2dOverlay = useCallback(() => {
     const map = mapRef.current;
@@ -1321,8 +1325,18 @@ export default function PlotVisitView({
       dockOutsideBox: true,
       boxGapPx: w < 520 ? 14 : 18,
       avoidRects: land2dAvoidRects,
-      getExtraChromePx: (sc) =>
-        canOwnerManageLabelArtworkRef.current?.(sc) ? 3 * (w < 520 ? 24 : 34) + 4 : 0,
+      getExtraChromePx: (sc) => {
+        const ownerChrome = canOwnerManageLabelArtworkRef.current?.(sc)
+          ? 3 * (w < 520 ? 24 : 34) + 4
+          : 0;
+        const liveBadgeChrome =
+          highlightedSculptureIdRef.current &&
+          sc?.id === highlightedSculptureIdRef.current &&
+          !sc?.isPendingPreview
+            ? 46
+            : 0;
+        return ownerChrome + liveBadgeChrome;
+      },
       projectScreenPt: (lng, lat) => {
         const pt = map.latLngToContainerPoint([Number(lat), Number(lng)]);
         return { x: pt.x, y: pt.y };
@@ -2406,6 +2420,7 @@ export default function PlotVisitView({
                 userLocation={userLocation}
                 selectedParcelId={activeParcel.parcelId}
                 selectedSculptureId={selectedTarget === 'artwork' ? selectedSculptureId : ''}
+                highlightedSculptureId={highlightedSculptureId}
                 focusParcelTick={focusParcelTick}
                 focusSculptureTick={focusSculptureTick}
                 isFullExpanded={isMapFull}
@@ -2472,7 +2487,18 @@ export default function PlotVisitView({
                       </g>
                     )}
                     {map2dOverlay.callouts.map((c, idx) => {
-                      const lineColor = c.isPendingPreview || c.isSelected ? '#ffd166' : '#00f5d4';
+                      const isJustApproved = Boolean(
+                        !c.isPendingPreview &&
+                          highlightedSculptureId &&
+                          c.sculptureId === highlightedSculptureId
+                      );
+                      const lineColor = c.isPendingPreview
+                        ? '#ffd166'
+                        : isJustApproved
+                          ? '#34f5a8'
+                          : c.isSelected
+                            ? '#ffd166'
+                            : '#00f5d4';
                       const gradId = `plot2dLeaderFade-${idx}`;
                       const hasBoxEntry =
                         c.boxEntry &&
@@ -2494,6 +2520,7 @@ export default function PlotVisitView({
                           key={c.sculptureId}
                           data-testid="plot-artwork-leader-line"
                           data-sculpture-id={c.sculptureId}
+                          data-just-approved={isJustApproved ? 'true' : undefined}
                         >
                           {hasBoxEntry ? (
                             <>
@@ -2764,14 +2791,23 @@ export default function PlotVisitView({
                       </div>
                     );
                   })()}
-                  {map2dOverlay.callouts.map((c) => (
+                  {map2dOverlay.callouts.map((c) => {
+                    const isJustApproved = Boolean(
+                      !c.isPendingPreview &&
+                        highlightedSculptureId &&
+                        c.sculptureId === highlightedSculptureId
+                    );
+                    return (
                     <div
                       key={c.sculptureId}
                       className={`plot-iso-artwork-callout is-${c.side} ${
                         c.isSelected ? 'is-selected' : ''
-                      } ${c.isPendingPreview ? 'is-pending-preview' : ''}`.trim()}
+                      } ${c.isPendingPreview ? 'is-pending-preview' : ''} ${
+                        isJustApproved ? 'is-just-approved' : ''
+                      }`.trim()}
                       data-callout-side={c.side}
                       data-pending-preview={c.isPendingPreview ? 'true' : undefined}
+                      data-just-approved={isJustApproved ? 'true' : undefined}
                       data-request-id={c.pendingRequestId || undefined}
                       style={{
                         left: `${c.x}px`,
@@ -2785,6 +2821,7 @@ export default function PlotVisitView({
                         data-testid={c.isPendingPreview ? 'plot-preview-label' : 'plot-artwork-label'}
                         data-sculpture-id={c.sculptureId}
                         data-callout-side={c.side}
+                        data-just-approved={isJustApproved ? 'true' : undefined}
                         onClick={() => {
                           if (c.isPendingPreview && typeof onSelectSculpture === 'function') {
                             onSelectSculpture(c.sculpture);
@@ -2802,6 +2839,11 @@ export default function PlotVisitView({
                           {c.isPendingPreview && (
                             <span className="map-preview-pill" data-testid="map-preview-badge">
                               Preview
+                            </span>
+                          )}
+                          {isJustApproved && (
+                            <span className="plot-callout-live-badge" data-testid="plot-callout-live-badge">
+                              ✓ Live
                             </span>
                           )}
                           <ScrollingCalloutTitle
@@ -2913,7 +2955,8 @@ export default function PlotVisitView({
                         </>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
                 {isDesktop && (
                   <NeighborEdgeArrowsOverlay
@@ -3084,6 +3127,9 @@ export default function PlotVisitView({
                   </button>
                   {activeSculptures.map((sc) => {
                     const active = selectedTarget === 'artwork' && selectedSculptureId === sc.id;
+                    const isJustApproved = Boolean(
+                      highlightedSculptureId && sc.id === highlightedSculptureId
+                    );
                     return (
                       <button
                         key={sc.id}
@@ -3092,9 +3138,10 @@ export default function PlotVisitView({
                         aria-selected={active}
                         className={`plot-selector-pill ${active ? 'is-active' : ''} ${
                           sc.hidden ? 'is-hidden-art' : ''
-                        }`}
+                        } ${isJustApproved ? 'is-just-approved' : ''}`.trim()}
                         data-testid="plot-tab-artwork"
                         data-sculpture-id={sc.id}
+                        data-just-approved={isJustApproved ? 'true' : undefined}
                         onClick={() => handleSelectArtworkTarget(sc)}
                       >
                         <SculptureThumbnail
@@ -3109,6 +3156,11 @@ export default function PlotVisitView({
                           {sc.hidden ? '🙈 ' : ''}
                           {sc.title || '3D Artwork'}
                         </span>
+                        {isJustApproved && (
+                          <span className="plot-callout-live-badge" data-testid="plot-tab-live-badge">
+                            Live
+                          </span>
+                        )}
                       </button>
                     );
                   })}
