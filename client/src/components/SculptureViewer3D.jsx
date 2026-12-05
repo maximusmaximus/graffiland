@@ -28,6 +28,7 @@ import {
   GIZMO_FACE_BALL_FACES,
   computeFaceAxisDragSpec,
   computeFaceAxisDragTransform,
+  computeFaceAxisGuideSpan,
   computeFaceDragPlaneSpec,
   computeFaceDragTransform,
   computeFaceWorldNormal,
@@ -212,6 +213,8 @@ export default function SculptureViewer3D({
   const siblingGhostEntriesRef = useRef(new Map());
   const siblingHitMeshesRef = useRef([]);
   const gizmoOverlayRef = useRef(null);
+  const axisGuideOverlayRef = useRef(null);
+  const axisGuideSigRef = useRef('');
   const gizmoHitMeshesRef = useRef([]);
   const gizmoFaceMeshesRef = useRef([]);
   const gizmoFaceBallVisualsRef = useRef([]);
@@ -250,6 +253,7 @@ export default function SculptureViewer3D({
   const isometricFocusRef = useRef(isometricFocus);
   isometricFocusRef.current = isometricFocus;
   const [gizmoStatusText, setGizmoStatusText] = useState('');
+  const [axisGuideState, setAxisGuideState] = useState({ faceId: '', mode: '' });
   const [modelBoundsVersion, setModelBoundsVersion] = useState(0);
   const [ghostMeshVersion, setGhostMeshVersion] = useState(0);
   const [hoveredSibling, setHoveredSibling] = useState(null);
@@ -461,6 +465,10 @@ export default function SculptureViewer3D({
     const gizmoOverlay = new THREE.Group();
     scene.add(gizmoOverlay);
 
+    const axisGuideOverlay = new THREE.Group();
+    axisGuideOverlay.renderOrder = 6;
+    scene.add(axisGuideOverlay);
+
     const cursorMesh = new THREE.Mesh(
       new THREE.BoxGeometry(VOXEL_STEP * 1.1, VOXEL_STEP * 1.1, VOXEL_STEP * 1.1),
       new THREE.MeshBasicMaterial({ color: 0xff3e7f, wireframe: true })
@@ -475,6 +483,7 @@ export default function SculptureViewer3D({
     siblingOverlayRef.current = siblingOverlay;
     siblingGhostGroupRef.current = siblingGhostGroup;
     gizmoOverlayRef.current = gizmoOverlay;
+    axisGuideOverlayRef.current = axisGuideOverlay;
     cursorRef.current = cursorMesh;
     cameraRef.current = camera;
     controlsRef.current = controls;
@@ -527,6 +536,169 @@ export default function SculptureViewer3D({
           const s = isAct ? 1.24 : isHov ? 1.15 : 1;
           entry.ball?.scale?.setScalar?.(s);
           entry.cone?.scale?.setScalar?.(s);
+        }
+      }
+    };
+
+    const resolveFaceBallWorldOrigin = (face, fallbackPt) => {
+      const entry = (gizmoFaceBallVisualsRef.current || []).find((e) => e.faceId === face?.id);
+      if (entry?.ball && typeof entry.ball.getWorldPosition === 'function') {
+        const v = new THREE.Vector3();
+        entry.ball.getWorldPosition(v);
+        return [v.x, v.y, v.z];
+      }
+      return [
+        Number(fallbackPt?.x ?? fallbackPt?.[0] ?? 0),
+        Number(fallbackPt?.y ?? fallbackPt?.[1] ?? 0),
+        Number(fallbackPt?.z ?? fallbackPt?.[2] ?? 0)
+      ];
+    };
+
+    const clearAxisGuide = () => {
+      if (!axisGuideSigRef.current && axisGuideOverlay.children.length === 0) return;
+      clearGroup(axisGuideOverlay);
+      axisGuideSigRef.current = '';
+      setAxisGuideState((prev) => (prev.faceId || prev.mode ? { faceId: '', mode: '' } : prev));
+    };
+
+    const showAxisGuide = ({
+      mode = 'hover',
+      face,
+      axisDir,
+      originPos,
+      startDx = 0,
+      startDy = 0,
+      startDz = 0
+    }) => {
+      const faceId = face?.id || '';
+      if (!faceId) {
+        clearAxisGuide();
+        return;
+      }
+      const sig = `${mode}:${faceId}:${originPos[0].toFixed(2)},${originPos[1].toFixed(2)},${originPos[2].toFixed(2)}`;
+      if (axisGuideSigRef.current === sig) return;
+
+      clearGroup(axisGuideOverlay);
+      axisGuideSigRef.current = sig;
+      setAxisGuideState((prev) =>
+        prev.faceId === faceId && prev.mode === mode ? prev : { faceId, mode }
+      );
+
+      const footSize = gizmoFootSizeRef.current || [1, 1, 1];
+      const maxSpan = Math.max(footSize[0], footSize[1], footSize[2], 0.35);
+      const refSpan = Math.max(0.35, Math.min(footSize[0], footSize[1], footSize[2]));
+      const isDrag = mode === 'drag';
+
+      const span = computeFaceAxisGuideSpan({
+        axisDir,
+        originPos,
+        startDx,
+        startDy,
+        startDz,
+        moveRanges: moveRangesRef.current,
+        fallbackHalfLen: Math.max(1.2, maxSpan * 1.4),
+        maxHalfLen: isDrag ? 28 : Math.max(1.1, maxSpan * 0.95)
+      });
+      if (span.length < 0.05) return;
+
+      const dirVec = new THREE.Vector3(
+        span.axisDir[0],
+        span.axisDir[1],
+        span.axisDir[2]
+      ).normalize();
+      const upVec = new THREE.Vector3(0, 1, 0);
+      const railQuat = new THREE.Quaternion().setFromUnitVectors(upVec, dirVec);
+      const coreR = Math.max(0.008, Math.min(0.052, refSpan * (isDrag ? 0.015 : 0.01)));
+      const haloR = coreR * (isDrag ? 3.2 : 2.3);
+
+      // 1) Subtle depth-independent through-model filament so the travel rail stays readable behind geometry
+      const ghostGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(span.startPoint[0], span.startPoint[1], span.startPoint[2]),
+        new THREE.Vector3(span.endPoint[0], span.endPoint[1], span.endPoint[2])
+      ]);
+      const ghostLine = new THREE.Line(
+        ghostGeo,
+        new THREE.LineBasicMaterial({
+          color: 0xff4d7d,
+          transparent: true,
+          opacity: isDrag ? 0.56 : 0.24,
+          depthTest: false,
+          depthWrite: false
+        })
+      );
+      ghostLine.renderOrder = 6;
+      axisGuideOverlay.add(ghostLine);
+
+      // 2) Soft glowing outer neon halo tube along the exact movement rail
+      const haloMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(haloR, haloR, span.length, 14, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xff3b6e,
+          transparent: true,
+          opacity: isDrag ? 0.3 : 0.14,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        })
+      );
+      haloMesh.position.set(span.midpoint[0], span.midpoint[1], span.midpoint[2]);
+      haloMesh.quaternion.copy(railQuat);
+      haloMesh.renderOrder = 7;
+      axisGuideOverlay.add(haloMesh);
+
+      // 3) Crisp bright inner laser core beam
+      const coreMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(coreR, coreR, span.length, 10),
+        new THREE.MeshBasicMaterial({
+          color: isDrag ? 0xfff0f5 : 0xff6b93,
+          transparent: true,
+          opacity: isDrag ? 0.96 : 0.6,
+          depthWrite: false
+        })
+      );
+      coreMesh.position.set(span.midpoint[0], span.midpoint[1], span.midpoint[2]);
+      coreMesh.quaternion.copy(railQuat);
+      coreMesh.renderOrder = 8;
+      axisGuideOverlay.add(coreMesh);
+
+      if (isDrag) {
+        // 4) Cyan start-origin ring at t = 0 so users see exact displacement from where the drag began
+        const ringR = Math.max(0.045, Math.min(0.24, refSpan * 0.08));
+        const originRing = new THREE.Mesh(
+          new THREE.TorusGeometry(ringR, coreR * 0.95, 10, 24),
+          new THREE.MeshBasicMaterial({
+            color: 0x00f5d4,
+            transparent: true,
+            opacity: 0.92,
+            depthWrite: false
+          })
+        );
+        originRing.position.set(span.origin[0], span.origin[1], span.origin[2]);
+        originRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dirVec);
+        originRing.renderOrder = 9;
+        axisGuideOverlay.add(originRing);
+
+        // 5) Directional end-cap cones marking forward (+) and backward (-) travel limits
+        const coneR = coreR * 3.8;
+        const coneH = coneR * 2.5;
+        const coneMat = new THREE.MeshBasicMaterial({
+          color: 0xff4d7d,
+          transparent: true,
+          opacity: 0.9,
+          depthWrite: false
+        });
+        if (span.maxT > 0.25) {
+          const fwdCone = new THREE.Mesh(new THREE.ConeGeometry(coneR, coneH, 10), coneMat);
+          fwdCone.position.set(span.endPoint[0], span.endPoint[1], span.endPoint[2]);
+          fwdCone.quaternion.copy(railQuat);
+          fwdCone.renderOrder = 8;
+          axisGuideOverlay.add(fwdCone);
+        }
+        if (span.minT < -0.25) {
+          const backCone = new THREE.Mesh(new THREE.ConeGeometry(coneR, coneH, 10), coneMat);
+          backCone.position.set(span.startPoint[0], span.startPoint[1], span.startPoint[2]);
+          backCone.quaternion.setFromUnitVectors(upVec, dirVec.clone().negate());
+          backCone.renderOrder = 8;
+          axisGuideOverlay.add(backCone);
         }
       }
     };
@@ -699,7 +871,18 @@ export default function SculptureViewer3D({
               startClientX: evt.clientX,
               startClientY: evt.clientY
             };
+            const guideOrigin = resolveFaceBallWorldOrigin(face, hit.point);
+            showAxisGuide({
+              mode: 'drag',
+              face,
+              axisDir: axisSpec.axisDir,
+              originPos: guideOrigin,
+              startDx,
+              startDy,
+              startDz
+            });
           } else if (role === 'tilt') {
+            clearAxisGuide();
             const yawRad = gizmoYawRadRef.current || 0;
             const tiltSel = selectPerpendicularTiltBars(
               camera.position,
@@ -730,6 +913,7 @@ export default function SculptureViewer3D({
               tiltRadiusMeters
             };
           } else if (role === 'height') {
+            clearAxisGuide();
             const camDir = new THREE.Vector3();
             camera.getWorldDirection(camDir);
             camDir.y = 0;
@@ -740,6 +924,7 @@ export default function SculptureViewer3D({
               new THREE.Vector3(pivotX, hit.point.y, pivotZ)
             );
           } else {
+            clearAxisGuide();
             dragPlane.setFromNormalAndCoplanarPoint(
               new THREE.Vector3(0, 1, 0),
               new THREE.Vector3(pivotX, role === 'move' ? hit.point.y : pivotY, pivotZ)
@@ -810,6 +995,7 @@ export default function SculptureViewer3D({
 
         // 1b) Direct dragging on any of the 6 box faces/planes moves the model itself (not the camera/scene)
         if (picked?.kind === 'face') {
+          clearAxisGuide();
           const faceHit = picked.faceHit;
           evt.preventDefault();
           evt.stopImmediatePropagation();
@@ -922,17 +1108,37 @@ export default function SculptureViewer3D({
         if (showEditGizmoRef.current) {
           const picked = pickGizmoInteraction();
           if (picked?.kind === 'handle') {
-            const nextHoverFace =
-              picked.role === 'face-axis' ? picked.hit?.object?.userData?.gizmoFace?.id || '' : '';
+            const hoverFaceObj =
+              picked.role === 'face-axis' ? picked.hit?.object?.userData?.gizmoFace || null : null;
+            const nextHoverFace = hoverFaceObj?.id || '';
             if (hoveredFaceIdRef.current !== nextHoverFace) {
               hoveredFaceIdRef.current = nextHoverFace;
               syncFaceHighlightOpacity();
+            }
+            if (hoverFaceObj) {
+              const ltHover = liveTransformRef.current || {};
+              const hoverAxisDir = computeFaceWorldNormal(
+                hoverFaceObj.localNormal,
+                gizmoYawRadRef.current || 0
+              );
+              showAxisGuide({
+                mode: 'hover',
+                face: hoverFaceObj,
+                axisDir: hoverAxisDir,
+                originPos: resolveFaceBallWorldOrigin(hoverFaceObj, picked.hit.point),
+                startDx: Number(ltHover.dx || 0),
+                startDy: Math.max(0, Number(ltHover.dy || 0)),
+                startDz: Number(ltHover.dz || 0)
+              });
+            } else {
+              clearAxisGuide();
             }
             updateHoveredSibling(null);
             renderer.domElement.style.cursor = getGizmoCursor(picked.role);
             return;
           }
           if (picked?.kind === 'face') {
+            clearAxisGuide();
             if (hoveredFaceIdRef.current !== picked.faceHit.face.id) {
               hoveredFaceIdRef.current = picked.faceHit.face.id;
               syncFaceHighlightOpacity();
@@ -942,6 +1148,7 @@ export default function SculptureViewer3D({
             return;
           }
         }
+        clearAxisGuide();
         if (hoveredFaceIdRef.current) {
           hoveredFaceIdRef.current = '';
           syncFaceHighlightOpacity();
@@ -1105,6 +1312,7 @@ export default function SculptureViewer3D({
       dragState = null;
       isDraggingGizmoRef.current = false;
       activeFaceIdRef.current = '';
+      clearAxisGuide();
       syncFaceHighlightOpacity();
       controls.enabled = true;
       renderer.domElement.style.cursor = '';
@@ -1114,6 +1322,7 @@ export default function SculptureViewer3D({
     const onPointerLeave = () => {
       pendingGhostClick = null;
       updateHoveredSibling(null);
+      if (!dragState) clearAxisGuide();
       if (hoveredFaceIdRef.current) {
         hoveredFaceIdRef.current = '';
         syncFaceHighlightOpacity();
@@ -1312,6 +1521,8 @@ export default function SculptureViewer3D({
       siblingGhostEntries.clear();
       siblingHitMeshesRef.current = [];
       clearGroup(gizmoOverlay);
+      clearGroup(axisGuideOverlay);
+      axisGuideSigRef.current = '';
       gizmoHitMeshesRef.current = [];
       gizmoFaceMeshesRef.current = [];
       gizmoFaceBallVisualsRef.current = [];
@@ -1339,6 +1550,7 @@ export default function SculptureViewer3D({
       siblingOverlayRef.current = null;
       siblingGhostGroupRef.current = null;
       gizmoOverlayRef.current = null;
+      axisGuideOverlayRef.current = null;
     };
   }, []);
 
@@ -1617,6 +1829,11 @@ export default function SculptureViewer3D({
     clearGroup(landOverlay);
     clearGroup(siblingOverlay);
     clearGroup(gizmoOverlay);
+    if (!showEditGizmo && axisGuideOverlayRef.current) {
+      clearGroup(axisGuideOverlayRef.current);
+      axisGuideSigRef.current = '';
+      setAxisGuideState((prev) => (prev.faceId || prev.mode ? { faceId: '', mode: '' } : prev));
+    }
     gizmoHitMeshesRef.current = [];
     gizmoFaceMeshesRef.current = [];
     gizmoFaceBallVisualsRef.current = [];
@@ -2549,6 +2766,8 @@ export default function SculptureViewer3D({
       data-land-bounds-preview={showLandBounds ? 'on' : 'off'}
       data-edit-gizmo={showEditGizmo ? 'on' : 'off'}
       data-face-balls={showEditGizmo ? String(GIZMO_FACE_BALL_FACES.length) : '0'}
+      data-axis-guide={showEditGizmo ? axisGuideState.faceId : ''}
+      data-axis-guide-mode={showEditGizmo ? axisGuideState.mode : ''}
       data-red-stem="removed"
       data-model-status={modelStatus}
       data-model-format={scFormat || 'voxel'}

@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import {
   GIZMO_FACE_BALL_FACES,
   computeFaceAxisDragSpec,
-  computeFaceAxisDragTransform
+  computeFaceAxisDragTransform,
+  computeFaceAxisGuideSpan
 } from '../client/src/utils/gizmoFaceDrag.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -288,6 +289,10 @@ describe('3D Gizmo Center Face Ball Pull / Push Axis Movement', () => {
 
     assert.match(viewerSrc, /computeFaceAxisDragSpec/);
     assert.match(viewerSrc, /computeFaceAxisDragTransform/);
+    assert.match(viewerSrc, /computeFaceAxisGuideSpan/);
+    assert.match(viewerSrc, /axisGuideOverlayRef/);
+    assert.match(viewerSrc, /data-axis-guide=/);
+    assert.match(viewerSrc, /data-axis-guide-mode=/);
     assert.match(viewerSrc, /gizmoRole:\s*'face-axis'/);
     assert.match(viewerSrc, /gizmoFaceBall:\s*true/);
     assert.match(viewerSrc, /gizmoFaceBallVisualsRef/);
@@ -295,5 +300,70 @@ describe('3D Gizmo Center Face Ball Pull / Push Axis Movement', () => {
     assert.match(viewerSrc, /Moving Left \/ Right/);
     assert.match(viewerSrc, /Moving Up \/ Down/);
     assert.match(modalSrc, /role === 'face-axis'/);
+  });
+
+  test('7. computeFaceAxisGuideSpan intersects land bounds cleanly for horizontal, rotated, and vertical rails', () => {
+    // Axis-aligned front ball (+Z) at dx=1, dz=-2 inside [-6, 6] x [-6, 6]
+    const zSpan = computeFaceAxisGuideSpan({
+      axisDir: [0, 0, 1],
+      originPos: [1, 0.9, -1.1],
+      startDx: 1,
+      startDz: -2,
+      moveRanges: { minDx: -6, maxDx: 6, minDz: -6, maxDz: 6, maxDy: 10 }
+    });
+    assert.equal(zSpan.minT, -4);
+    assert.equal(zSpan.maxT, 8);
+    assert.equal(zSpan.length, 12);
+    assert.deepEqual(zSpan.startPoint, [1, 0.9, -5.1]);
+    assert.deepEqual(zSpan.endPoint, [1, 0.9, 6.9]);
+
+    // Diagonal 45-degree yaw slab intersection hits exact corner of [-5, 5] x [-5, 5]
+    const invSqrt2 = Math.SQRT1_2;
+    const diagSpan = computeFaceAxisGuideSpan({
+      axisDir: [invSqrt2, 0, invSqrt2],
+      originPos: [0, 1, 0],
+      startDx: 0,
+      startDz: 0,
+      moveRanges: { minDx: -5, maxDx: 5, minDz: -5, maxDz: 5, maxDy: 8 }
+    });
+    const expectedDiag = Math.round(5 * Math.SQRT2 * 100) / 100;
+    assert.ok(Math.abs(diagSpan.maxT - expectedDiag) <= 0.02);
+    assert.ok(Math.abs(diagSpan.minT + expectedDiag) <= 0.02);
+
+    // Vertical Top ball starting on ground (startDy=0) starts at t=0 and extends up to maxDy
+    const ySpanFloor = computeFaceAxisGuideSpan({
+      axisDir: [0, 1, 0],
+      originPos: [0, 1.8, 0],
+      startDy: 0,
+      moveRanges: { maxDy: 9 }
+    });
+    assert.equal(ySpanFloor.isVertical, true);
+    assert.equal(ySpanFloor.minT, 0);
+    assert.equal(ySpanFloor.maxT, 9);
+    assert.equal(ySpanFloor.length, 9);
+
+    // Vertical Top ball elevated at startDy=2.5 extends -2.5 down to ground and +6.5 up to ceiling
+    const ySpanMid = computeFaceAxisGuideSpan({
+      axisDir: [0, 1, 0],
+      originPos: [0, 4.3, 0],
+      startDy: 2.5,
+      moveRanges: { maxDy: 9 }
+    });
+    assert.equal(ySpanMid.minT, -2.5);
+    assert.equal(ySpanMid.maxT, 6.5);
+    assert.equal(ySpanMid.length, 9);
+
+    // Hover preview cap restricts half-length cleanly even on huge lands
+    const hoverCap = computeFaceAxisGuideSpan({
+      axisDir: [0, 0, 1],
+      originPos: [0, 1, 0],
+      startDx: 0,
+      startDz: 0,
+      moveRanges: { minDx: -50, maxDx: 50, minDz: -50, maxDz: 50 },
+      maxHalfLen: 2.2
+    });
+    assert.equal(hoverCap.minT, -2.2);
+    assert.equal(hoverCap.maxT, 2.2);
+    assert.equal(hoverCap.length, 4.4);
   });
 });
