@@ -69,9 +69,13 @@ import {
 } from '../../utils/neighborEdgeArrows.js';
 import {
   compute3DLandDistanceFade,
+  computeOverviewVisualScale,
   DEFAULT_3D_DISTANCE_FADE,
   drawDepthFadedPrismEdges,
-  resolveMapFadeFocusOrigin
+  OVERVIEW_VISUAL_BOOST_MAX_ZOOM,
+  resolveMapFadeFocusOrigin,
+  resolveZoomAware3DFadeBounds,
+  scaleVolumeForOverview
 } from '../../utils/prismDepthFade.js';
 import { resolveZoomForSearchCategory } from '../../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../../utils/sculpture3dGeoJson.js';
@@ -906,11 +910,17 @@ export default function MobileIsometricMap({
   const [liveBearing, setLiveBearing] = useState(-45);
   const [liveZoom, setLiveZoom] = useState(19);
   const [hydrationVersion, setHydrationVersion] = useState(0);
+  const [visibleParcelIdsForHydration, setVisibleParcelIdsForHydration] = useState([]);
   const [loadedThree3dCount, setLoadedThree3dCount] = useState(0);
   const [neighborArrows, setNeighborArrows] = useState([]);
   const [stageDims, setStageDims] = useState({ width: 360, height: 240 });
   const neighborArrowsSigRef = useRef('');
   const threeLayerRef = useRef(null);
+  const visibleParcelIdsRef = useRef([]);
+  const visibleParcelSigRef = useRef('');
+  const overviewZoomActiveRef = useRef(false);
+  const syncMapSourcesRef = useRef(null);
+  const visibleSyncRafRef = useRef(0);
   const landLabelBtnRef = useRef(null);
   const calloutBtnMapRef = useRef(new Map());
   const latestCalloutsRef = useRef([]);
@@ -1007,15 +1017,21 @@ export default function MobileIsometricMap({
     });
   }, [sculptures, hydrationVersion]);
 
-  // Lazily hydrate voxels for the focused land and top nearby sculptures when entering 3D map
+  // Lazily hydrate voxels for the focused land and currently visible in-view lands when entering 3D map
   useEffect(() => {
-    const primaryPid = primaryEntry?.parcel?.parcelId || '';
+    const primaryPid = String(primaryEntry?.parcel?.parcelId || '').toUpperCase();
+    const visibleHydrateSet = new Set(
+      (visibleParcelIdsForHydration || []).map((id) => String(id || '').toUpperCase()).filter(Boolean)
+    );
     const prioritized = [...(sculptures || [])].sort((a, b) => {
-      const aMatch = a?.parcelId === primaryPid ? 1 : 0;
-      const bMatch = b?.parcelId === primaryPid ? 1 : 0;
-      return bMatch - aMatch;
+      const aPid = String(a?.parcelId || '').toUpperCase();
+      const bPid = String(b?.parcelId || '').toUpperCase();
+      const aPrimary = primaryPid && aPid === primaryPid ? 2 : visibleHydrateSet.has(aPid) ? 1 : 0;
+      const bPrimary = primaryPid && bPid === primaryPid ? 2 : visibleHydrateSet.has(bPid) ? 1 : 0;
+      return bPrimary - aPrimary;
     });
 
+    const maxHydrateTargets = visibleHydrateSet.size > 1 ? 10 : 6;
     const targets = prioritized
       .filter(
         (sc) =>
@@ -1028,7 +1044,7 @@ export default function MobileIsometricMap({
           !voxelHydrationCache.has(sc.id) &&
           !voxelHydrationInFlight.has(sc.id)
       )
-      .slice(0, 6);
+      .slice(0, maxHydrateTargets);
 
     if (targets.length === 0) return undefined;
     let cancelled = false;
@@ -1053,7 +1069,7 @@ export default function MobileIsometricMap({
     return () => {
       cancelled = true;
     };
-  }, [primaryEntry?.parcel?.parcelId, sculptures, hydrationVersion]);
+  }, [primaryEntry?.parcel?.parcelId, visibleParcelIdsForHydration, sculptures, hydrationVersion]);
 
   // Synchronous refs for MapLibre render callbacks
   const entriesRef = useRef(resolvedEntries);
@@ -1114,14 +1130,24 @@ export default function MobileIsometricMap({
 
     const primary = primaryEntryRef.current;
 
-    // Pass 1: In compact land focus, draw ONLY the focused land wireframe;
-    // in Full View free-navigation mode, draw neighboring lands too so users can explore freely.
+    // Pass 1: In compact street-level focus, draw ONLY the focused land wireframe;
+    // in Full View free-navigation mode OR when zoomed out to district/city overview,
+    // draw all neighboring lands in view too so users can see every land, model & label.
     const mapPitch = Number(map.getPitch?.() || 0);
+    const mapZoom = Number(map.getZoom?.() ?? 17);
     const mapCenter = typeof map.getCenter === 'function' ? map.getCenter() : null;
     const mapCenterCoords =
       mapCenter && Number.isFinite(Number(mapCenter.lat)) && Number.isFinite(Number(mapCenter.lng))
         ? { lat: Number(mapCenter.lat), lng: Number(mapCenter.lng) }
         : null;
+    const zoomFadeBounds = resolveZoomAware3DFadeBounds({
+      zoom: mapZoom,
+      viewportWidth: w,
+      viewportHeight: h,
+      centerLat: mapCenterCoords?.lat
+    });
+    const isOverviewZoom = !showcaseModeRef.current && mapZoom < OVERVIEW_VISUAL_BOOST_MAX_ZOOM;
+    const showOtherLands = Boolean(isFullExpandedRef.current || isOverviewZoom);
     let foregroundGroundPoint = null;
     if (mapPitch >= 2 && typeof map.unproject === 'function' && w > 0 && h > 0) {
       try {
@@ -1182,11 +1208,24 @@ export default function MobileIsometricMap({
 
     const pendingLabels = [];
     const parcelFadeMap = new Map();
+    const visibleOnScreenParcelIds = [];
+    const shownOnScreenParcelIds = new Set();
+    const allVisiblePrismAvoidRects = [];
+    const parcelIdsWithArt = new Set();
+    for (const sc of hydratedSculpturesRef.current || []) {
+      if (!sc || sc.hidden) continue;
+      const spid = String(sc.parcelId || '').trim().toUpperCase();
+      if (spid) parcelIdsWithArt.add(spid);
+    }
+    const screenMidX = w * 0.5;
+    const screenMidY = h * 0.5;
     let primaryGeom = null;
+    let primaryInViewport = false;
+    let primaryOverviewScale = 1;
     let primaryOuterColor = '#ff1f8f';
     let primaryInnerColor = '#ffd6ec';
 
-    if (isFullExpandedRef.current) {
+    if (showOtherLands) {
       const projectedOthers = [];
       for (const other of otherEntriesRef.current || []) {
         if (!other?.volume) continue;
@@ -1208,7 +1247,18 @@ export default function MobileIsometricMap({
             Math.min(Number(other.volume.widthMeters || 0), Number(other.volume.depthMeters || 0)) * 0.5;
           distanceMeters = Math.max(0, rawDist - (Number.isFinite(halfFootprint) ? halfFootprint : 0));
         }
-        const otherGeom = computePrismScreenGeometry(map, maplibregl, other.volume);
+        const otherOverviewScale = !showcaseModeRef.current
+          ? computeOverviewVisualScale({
+              zoom: mapZoom,
+              latitude: other.volume.centerLat,
+              footprintMeters: Math.max(
+                Number(other.volume.widthMeters || 14),
+                Number(other.volume.depthMeters || 14)
+              )
+            })
+          : 1;
+        const renderOtherVol = scaleVolumeForOverview(other.volume, otherOverviewScale);
+        const otherGeom = computePrismScreenGeometry(map, maplibregl, renderOtherVol);
         if (!otherGeom) {
           if (mapPitch >= 2 && otherPid) {
             const culledFade = compute3DLandDistanceFade({
@@ -1216,6 +1266,8 @@ export default function MobileIsometricMap({
               focusDepth,
               pitchDeg: mapPitch,
               distanceMeters,
+              blockFullMeters: zoomFadeBounds.blockFullMeters,
+              blockFadeEndMeters: zoomFadeBounds.blockFadeEndMeters,
               isSelected: false
             });
             const culledAlpha = distanceMeters !== null ? culledFade.landAlpha : 0;
@@ -1238,7 +1290,13 @@ export default function MobileIsometricMap({
         const otherOuter = otherTheme.outerColor;
         const otherInner = otherTheme.innerColor;
         const sb = otherGeom.screenBounds;
-        const distFade = compute3DLandDistanceFade({
+        const isInViewport = Boolean(
+          sb && sb.maxX >= 0 && sb.minX <= w && sb.maxY >= 0 && sb.minY <= h
+        );
+        if (isInViewport && otherPidUpper) {
+          visibleOnScreenParcelIds.push(otherPidUpper);
+        }
+        const rawDistFade = compute3DLandDistanceFade({
           avgDepth: otherGeom.avgDepth,
           focusDepth,
           pitchDeg: mapPitch,
@@ -1247,13 +1305,44 @@ export default function MobileIsometricMap({
           screenCenterY: sb ? (sb.minY + sb.maxY) * 0.5 : otherGeom.topCenter?.y,
           viewportWidth: w,
           viewportHeight: h,
+          blockFullMeters: zoomFadeBounds.blockFullMeters,
+          blockFadeEndMeters: zoomFadeBounds.blockFadeEndMeters,
           isSelected: false
         });
-        projectedOthers.push({ other, otherPid, otherPidUpper, otherGeom, otherOuter, otherInner, distFade });
+        const distFade =
+          isInViewport && !showcaseModeRef.current && mapZoom < 16.0
+            ? {
+                ...rawDistFade,
+                landAlpha: Math.max(rawDistFade.landAlpha, 0.95),
+                labelAlpha: Math.max(rawDistFade.labelAlpha, 0.95),
+                isFocused: true
+              }
+            : rawDistFade;
+        projectedOthers.push({
+          other,
+          otherPid,
+          otherPidUpper,
+          otherGeom,
+          otherOverviewScale,
+          otherOuter,
+          otherInner,
+          isInViewport,
+          distFade
+        });
       }
       // Draw farther lands first so closer boundaries stay crisp in front
       projectedOthers.sort((a, b) => (b.otherGeom.avgDepth || 0) - (a.otherGeom.avgDepth || 0));
-      for (const { other, otherPid, otherPidUpper, otherGeom, otherOuter, otherInner, distFade } of projectedOthers) {
+      for (const {
+        other,
+        otherPid,
+        otherPidUpper,
+        otherGeom,
+        otherOverviewScale,
+        otherOuter,
+        otherInner,
+        isInViewport,
+        distFade
+      } of projectedOthers) {
         const landAlpha = distFade?.landAlpha ?? 1;
         if (otherPidUpper) parcelFadeMap.set(otherPidUpper, landAlpha);
         if (canSetFeatureState && otherPid) {
@@ -1268,16 +1357,32 @@ export default function MobileIsometricMap({
           }
         }
         const isElevated = Number(other.volume?.baseAltitudeM || 0) > 0.25;
-        if ((mapPitch >= 2 || isElevated) && landAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha) {
+        const isOverviewBoosted = (otherOverviewScale || 1) > 1.05;
+        if (
+          (mapPitch >= 2 || isElevated || isOverviewBoosted) &&
+          landAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha
+        ) {
+          if (isInViewport && otherPidUpper) {
+            shownOnScreenParcelIds.add(otherPidUpper);
+            const sb = otherGeom.screenBounds;
+            if (sb && sb.maxX > sb.minX && sb.maxY > sb.minY) {
+              allVisiblePrismAvoidRects.push({
+                x: sb.minX,
+                y: sb.minY,
+                w: sb.maxX - sb.minX,
+                h: sb.maxY - sb.minY
+              });
+            }
+          }
           ctx.save();
           ctx.globalAlpha = landAlpha;
           drawMobilePrismWireframe(ctx, otherGeom, {
             outerColor: otherOuter,
             innerColor: otherInner,
-            lineWidth: 1.5,
-            glowBlur: 8 * landAlpha,
+            lineWidth: isOverviewBoosted ? 1.75 : 1.5,
+            glowBlur: (isOverviewBoosted ? 10 : 8) * landAlpha,
             dashed: false,
-            includeBottomEdges: isElevated,
+            includeBottomEdges: isElevated || isOverviewBoosted,
             viewportWidth: w,
             viewportHeight: h,
             fadeNearWhenUncontained: true
@@ -1286,6 +1391,11 @@ export default function MobileIsometricMap({
         }
         const labelAlpha = distFade?.labelAlpha ?? 1;
         if (!isDesktopRef.current && labelAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLabelAlpha) {
+          const tc = otherGeom.topCenter;
+          const screenDist =
+            tc && Number.isFinite(tc.x) && Number.isFinite(tc.y)
+              ? Math.hypot(tc.x - screenMidX, tc.y - screenMidY)
+              : 1e6;
           pendingLabels.push({
             parcel: other.parcel,
             geom: otherGeom,
@@ -1295,7 +1405,12 @@ export default function MobileIsometricMap({
             liftPx: 16,
             minY: 52,
             isPrimary: false,
-            opacity: labelAlpha
+            opacity: labelAlpha,
+            hasArtwork: Boolean(
+              (otherPidUpper && parcelIdsWithArt.has(otherPidUpper)) ||
+                (Array.isArray(other.parcel?.sculptures) && other.parcel.sculptures.length > 0)
+            ),
+            screenDist
           });
         }
       }
@@ -1303,7 +1418,8 @@ export default function MobileIsometricMap({
 
     if (primary?.volume) {
       const primaryPid = primary.parcel?.parcelId || primary.volume?.parcelId || '';
-      if (primaryPid) parcelFadeMap.set(String(primaryPid).toUpperCase(), 1);
+      const primaryPidUpper = String(primaryPid || '').toUpperCase();
+      if (primaryPidUpper) parcelFadeMap.set(primaryPidUpper, 1);
       if (canSetFeatureState && primaryPid && parcelFloorFadeRef.current.get(primaryPid) !== 1) {
         parcelFloorFadeRef.current.set(primaryPid, 1);
         try {
@@ -1312,8 +1428,35 @@ export default function MobileIsometricMap({
           // ignore while style reloads
         }
       }
-      const geom = computePrismScreenGeometry(map, maplibregl, primary.volume);
+      primaryOverviewScale = !showcaseModeRef.current
+        ? computeOverviewVisualScale({
+            zoom: mapZoom,
+            latitude: primary.volume.centerLat,
+            footprintMeters: Math.max(
+              Number(primary.volume.widthMeters || 14),
+              Number(primary.volume.depthMeters || 14)
+            )
+          })
+        : 1;
+      const primaryRenderVol = scaleVolumeForOverview(primary.volume, primaryOverviewScale);
+      const geom = computePrismScreenGeometry(map, maplibregl, primaryRenderVol);
       if (geom) {
+        const sb = geom.screenBounds;
+        primaryInViewport = Boolean(
+          sb && sb.maxX >= 0 && sb.minX <= w && sb.maxY >= 0 && sb.minY <= h
+        );
+        if (primaryInViewport && primaryPidUpper) {
+          visibleOnScreenParcelIds.push(primaryPidUpper);
+          shownOnScreenParcelIds.add(primaryPidUpper);
+          if (sb && sb.maxX > sb.minX && sb.maxY > sb.minY) {
+            allVisiblePrismAvoidRects.push({
+              x: sb.minX,
+              y: sb.minY,
+              w: sb.maxX - sb.minX,
+              h: sb.maxY - sb.minY
+            });
+          }
+        }
         const primaryTheme = resolveLandColorTheme(primary.parcel);
         const outerColor = primaryTheme.outerColor;
         const innerColor =
@@ -1322,14 +1465,15 @@ export default function MobileIsometricMap({
             : primaryTheme.innerColor;
 
         const isPrimaryElevated = Number(primary.volume?.baseAltitudeM || 0) > 0.25;
-        if (mapPitch >= 2 || isPrimaryElevated) {
+        const isPrimaryOverviewBoosted = primaryOverviewScale > 1.05;
+        if (mapPitch >= 2 || isPrimaryElevated || isPrimaryOverviewBoosted) {
           drawMobilePrismWireframe(ctx, geom, {
             outerColor,
             innerColor,
             lineWidth: 2.2,
             glowBlur: 13,
             dashed: false,
-            includeBottomEdges: isPrimaryElevated,
+            includeBottomEdges: isPrimaryElevated || isPrimaryOverviewBoosted,
             viewportWidth: w,
             viewportHeight: h,
             fadeNearWhenUncontained: true
@@ -1342,9 +1486,32 @@ export default function MobileIsometricMap({
       }
     }
 
+    const nextVisibleKey = `${isOverviewZoom ? 'ov' : 'st'}:${visibleOnScreenParcelIds
+      .slice()
+      .sort()
+      .join(',')}`;
+    if (nextVisibleKey !== visibleParcelSigRef.current) {
+      visibleParcelSigRef.current = nextVisibleKey;
+      visibleParcelIdsRef.current = visibleOnScreenParcelIds;
+      overviewZoomActiveRef.current = isOverviewZoom;
+      if (visibleOnScreenParcelIds.length > 0) {
+        setVisibleParcelIdsForHydration(visibleOnScreenParcelIds);
+      }
+      if (!visibleSyncRafRef.current) {
+        const schedule =
+          typeof requestAnimationFrame === 'function'
+            ? requestAnimationFrame
+            : (fn) => setTimeout(fn, 0);
+        visibleSyncRafRef.current = schedule(() => {
+          visibleSyncRafRef.current = 0;
+          syncMapSourcesRef.current?.();
+        });
+      }
+    }
+
     threeLayerRef.current?.setDistanceFadeMaps?.({
       byParcel: parcelFadeMap,
-      active: Boolean(isFullExpandedRef.current && mapPitch >= 2)
+      active: Boolean(showOtherLands && mapPitch >= 2)
     });
 
     // Measure HUD controls inside the mobile map viewport so floating labels & neighbor arrows never collide
@@ -1394,11 +1561,19 @@ export default function MobileIsometricMap({
 
     const activeVol = primaryEntryRef.current?.volume || null;
     const focusedPid = primaryEntryRef.current?.parcel?.parcelId || '';
-    const focusedCalloutSculptures = focusedPid
-      ? (hydratedSculpturesRef.current || []).filter(
-          (sc) => sc && !sc.hidden && sc.id && (!sc.parcelId || sc.parcelId === focusedPid)
-        )
-      : (hydratedSculpturesRef.current || []).filter((sc) => sc && !sc.hidden && sc.id);
+    const suppressOverviewSideCallouts = Boolean(
+      isOverviewZoom &&
+        !showcaseModeRef.current &&
+        !isDesktopRef.current &&
+        !selectedSculptureIdRef.current
+    );
+    const focusedCalloutSculptures = suppressOverviewSideCallouts
+      ? []
+      : focusedPid
+        ? (hydratedSculpturesRef.current || []).filter(
+            (sc) => sc && !sc.hidden && sc.id && (!sc.parcelId || sc.parcelId === focusedPid)
+          )
+        : (hydratedSculpturesRef.current || []).filter((sc) => sc && !sc.hidden && sc.id);
 
     const projectSculptureScreenBounds = (sc, info) => {
       if (!sc || !info || !Number.isFinite(info.lat) || !Number.isFinite(info.lng)) return null;
@@ -1621,16 +1796,24 @@ export default function MobileIsometricMap({
       w < 520 && primaryObjectScreenRects.length > 0
         ? [...reservedRects, ...primaryObjectScreenRects]
         : reservedRects;
+    pendingLabels.sort((a, b) => {
+      const aArt = a.hasArtwork ? 1 : 0;
+      const bArt = b.hasArtwork ? 1 : 0;
+      if (aArt !== bArt) return bArt - aArt;
+      return (a.screenDist || 0) - (b.screenDist || 0);
+    });
     const landHitTargets = [];
+    let drawnCanvasLabelCount = 0;
     for (const item of pendingLabels) {
       const beforeCount = placedRects.length;
-      drawFloatingLandLabel(ctx, item.geom, {
+      const drawn = drawFloatingLandLabel(ctx, item.geom, {
         ...item,
         stageWidth: w,
         stageHeight: h,
         reservedRects: secondaryReservedRects,
         placedRects
       });
+      if (drawn) drawnCanvasLabelCount += 1;
       const labelRect = placedRects.length > beforeCount ? placedRects[placedRects.length - 1] : null;
       if (item.parcel) {
         landHitTargets.push({ parcel: item.parcel, geom: item.geom, labelRect });
@@ -1640,10 +1823,22 @@ export default function MobileIsometricMap({
       landHitTargets.push({ parcel: primary.parcel, geom: primaryGeom, labelRect: null });
     }
     latestLandHitTargetsRef.current = landHitTargets;
+    if (rootRef.current) {
+      const primaryLabelShown = Boolean(
+        primaryInViewport &&
+          landLabelBtnRef.current &&
+          landLabelBtnRef.current.style.display !== 'none'
+      );
+      rootRef.current.setAttribute(
+        'data-visible-land-labels',
+        String(drawnCanvasLabelCount + (primaryLabelShown ? 1 : 0))
+      );
+      rootRef.current.setAttribute('data-visible-lands', String(visibleOnScreenParcelIds.length));
+    }
 
     // Pass 4: Compute directional edge-arrow labels pointing to selectable neighboring lands
-    const prismAvoidRects = [];
-    if (primaryGeom) {
+    const prismAvoidRects = allVisiblePrismAvoidRects.slice();
+    if (primaryGeom && prismAvoidRects.length === 0) {
       const pts = [...primaryGeom.bottom, ...primaryGeom.top];
       const minX = Math.min(...pts.map((p) => p.x));
       const maxX = Math.max(...pts.map((p) => p.x));
@@ -1659,11 +1854,19 @@ export default function MobileIsometricMap({
       showcaseMode: showcaseModeRef.current,
       viewportHeight: h
     });
+    const otherEntriesForArrows = showOtherLands
+      ? (otherEntriesRef.current || []).filter((entry) => {
+          const pidUpper = String(entry?.parcel?.parcelId || entry?.volume?.parcelId || '').toUpperCase();
+          return !pidUpper || !shownOnScreenParcelIds.has(pidUpper);
+        })
+      : otherEntriesRef.current || [];
+    const arrowOriginCoords = mapCenterCoords || primaryCoords;
     const nextArrows =
-      primary?.volume && !hideShortDesktopArrows
+      (primary?.volume || arrowOriginCoords) && !hideShortDesktopArrows
         ? computeNeighborEdgeArrows({
-          focusedEntry: primary,
-          otherEntries: otherEntriesRef.current || [],
+          focusedEntry: primaryInViewport ? primary : null,
+          originCoords: arrowOriginCoords,
+          otherEntries: otherEntriesForArrows,
           otherSculptures: offScreenSculptures,
           projectLngLat: desktopPointers
             ? (lng, lat, alt = 0) =>
@@ -1672,7 +1875,7 @@ export default function MobileIsometricMap({
                   maplibregl,
                   lng,
                   lat,
-                  isFullExpandedRef.current ? alt : 0
+                  showOtherLands ? alt : 0
                 )
             : (lng, lat) => map.project([lng, lat]),
           viewportWidth: w,
@@ -1684,6 +1887,7 @@ export default function MobileIsometricMap({
           topInsetY: desktopPointers ? 10 : 42,
           bottomInsetY: desktopPointers ? 10 : 38,
           onScreenPointers: desktopPointers,
+          edgeOnly: Boolean(showOtherLands && !desktopPointers),
           defaultLandColor: desktopPointers && isFullExpandedRef.current ? '#ff4da6' : '',
           unitSystem: unitSystemRef.current
         })
@@ -1705,9 +1909,15 @@ export default function MobileIsometricMap({
     if (!map || !styleReadyRef.current) return;
 
     const primary = primaryEntryRef.current;
-    // In compact focused mode, render ONLY the primary land prism;
-    // in Full View free-navigation mode, render all nearby lands so users can explore freely.
-    const focusedEntries = isFullExpandedRef.current
+    const liveMapZoom = typeof map.getZoom === 'function' ? Number(map.getZoom()) : NaN;
+    const isOverviewNow =
+      !showcaseModeRef.current &&
+      (overviewZoomActiveRef.current ||
+        (Number.isFinite(liveMapZoom) && liveMapZoom < OVERVIEW_VISUAL_BOOST_MAX_ZOOM));
+    const showAllEntries = Boolean(isFullExpandedRef.current || isOverviewNow);
+    // In compact street-level focused mode, render ONLY the primary land prism;
+    // in Full View free-navigation mode or city/district overview zoom, render all visible lands & models.
+    const focusedEntries = showAllEntries
       ? entriesRef.current || (primary ? [primary] : [])
       : primary
         ? [primary]
@@ -1722,22 +1932,32 @@ export default function MobileIsometricMap({
       .filter(Boolean);
 
     const parcelsWithVolumes = focusedEntries.map((e) => ({ ...e.parcel, volume: e.volume }));
-    const focusedSculptures = isFullExpandedRef.current
+    const focusedSculptures = showAllEntries
       ? hydratedSculpturesRef.current || []
       : primaryPid
         ? (hydratedSculpturesRef.current || []).filter(
             (s) => !s?.parcelId || s.parcelId === primaryPid
           )
         : hydratedSculpturesRef.current || [];
+    const liveCenter = typeof map.getCenter === 'function' ? map.getCenter() : null;
+    const liveFocusCoords =
+      showAllEntries &&
+      liveCenter &&
+      Number.isFinite(Number(liveCenter.lat)) &&
+      Number.isFinite(Number(liveCenter.lng))
+        ? { lat: Number(liveCenter.lat), lng: Number(liveCenter.lng) }
+        : primary?.volume
+          ? { lat: primary.volume.centerLat, lng: primary.volume.centerLng }
+          : userLocationRef.current || null;
     const threeSculptures = selectPrioritizedThreeLayerSculptures(focusedSculptures, {
       isDesktop: isDesktopRef.current,
       isFullExpanded: isFullExpandedRef.current,
       showcaseMode: showcaseModeRef.current,
+      overviewZoom: isOverviewNow,
+      visibleParcelIds: visibleParcelIdsRef.current,
       focusedParcelId: primaryPid,
       selectedSculptureId: selectedSculptureIdRef.current || '',
-      focusCoords: primary?.volume
-        ? { lat: primary.volume.centerLat, lng: primary.volume.centerLng }
-        : userLocationRef.current || null
+      focusCoords: liveFocusCoords
     });
     const threeIdSet = new Set(threeSculptures.map((s) => s.id));
     const sc3d = buildSculptures3DGeoJson(
@@ -1795,6 +2015,7 @@ export default function MobileIsometricMap({
 
     drawWireframes();
   }, [drawWireframes]);
+  syncMapSourcesRef.current = syncMapSources;
 
   const fitCameraToTarget = useCallback(
     ({ targetEntry = null, offsetDeg = null, animate = true, fitCluster = false } = {}) => {
@@ -2056,6 +2277,7 @@ export default function MobileIsometricMap({
                   ? DESKTOP_3D_MAP_MAX_ANISOTROPY
                   : MOBILE_3D_MAP_MAX_ANISOTROPY,
               clearDepthBeforeRender: true,
+              overviewVisualBoost: !showcaseModeRef.current,
               onStatsChange: (stats) => {
                 setLoadedThree3dCount(stats?.loadedCount || 0);
                 drawWireframes();
@@ -2381,6 +2603,9 @@ export default function MobileIsometricMap({
             onViewportChangeRef.current?.(vp);
           }
           drawWireframes();
+          if (isFullExpandedRef.current || overviewZoomActiveRef.current) {
+            syncMapSourcesRef.current?.();
+          }
         });
 
         map.on('render', drawWireframes);
@@ -2479,6 +2704,14 @@ export default function MobileIsometricMap({
       cancelled = true;
       styleReadyRef.current = false;
       fallbackAppliedRef.current = false;
+      if (visibleSyncRafRef.current) {
+        if (typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(visibleSyncRafRef.current);
+        } else {
+          clearTimeout(visibleSyncRafRef.current);
+        }
+        visibleSyncRafRef.current = 0;
+      }
       if (mapRef.current) {
         try {
           mapRef.current.__graffilandCleanup?.();

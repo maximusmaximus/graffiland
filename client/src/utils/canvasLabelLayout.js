@@ -103,14 +103,27 @@ export function placeFloatingLabelRect({
   const baseX = clampX(desiredX);
   const baseY = clampY(desiredY);
 
-  // Try desired position first, then clean vertical/horizontal nudge offsets
+  // Try desired position first, then clean vertical/horizontal/diagonal fan-out offsets
+  const stepY = h + 8;
+  const shiftHalf = Math.round(w * 0.55);
+  const shiftWide = Math.round(w * 0.78);
   const candidates = [
     { x: baseX, y: baseY, nudged: Math.abs(baseX - desiredX) > 1 || Math.abs(baseY - desiredY) > 1 },
-    { x: baseX, y: clampY(baseY + h + 8), nudged: true },
-    { x: baseX, y: clampY(baseY - h - 8), nudged: true },
+    { x: baseX, y: clampY(baseY + stepY), nudged: true },
+    { x: baseX, y: clampY(baseY - stepY), nudged: true },
     { x: clampX(baseX - 36), y: baseY, nudged: true },
     { x: clampX(baseX + 36), y: baseY, nudged: true },
-    { x: baseX, y: clampY(minY + 4), nudged: true }
+    { x: baseX, y: clampY(minY + 4), nudged: true },
+    { x: clampX(baseX - shiftHalf), y: clampY(baseY - stepY), nudged: true },
+    { x: clampX(baseX + shiftHalf), y: clampY(baseY - stepY), nudged: true },
+    { x: clampX(baseX - shiftHalf), y: clampY(baseY + stepY), nudged: true },
+    { x: clampX(baseX + shiftHalf), y: clampY(baseY + stepY), nudged: true },
+    { x: clampX(baseX - shiftWide), y: baseY, nudged: true },
+    { x: clampX(baseX + shiftWide), y: baseY, nudged: true },
+    { x: baseX, y: clampY(baseY + stepY * 2), nudged: true },
+    { x: baseX, y: clampY(baseY - stepY * 2), nudged: true },
+    { x: clampX(baseX - shiftHalf), y: clampY(baseY + stepY * 2), nudged: true },
+    { x: clampX(baseX + shiftHalf), y: clampY(baseY + stepY * 2), nudged: true }
   ];
 
   for (const cand of candidates) {
