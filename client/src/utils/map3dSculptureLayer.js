@@ -18,6 +18,7 @@ import {
 } from './customModelLoader.js';
 import { MODEL_RENDER_CONTINUITY } from './modelRenderContinuity.js';
 import { resolveTerrainGroundMeters } from './map3dProjection.js';
+import { computeOverviewVisualScale } from './prismDepthFade.js';
 
 /**
  * Neighborhood proximity & closest-3-lands gating for Desktop 3D Map model loading.
@@ -32,6 +33,8 @@ export const DESKTOP_MAP_MODEL_MIN_ZOOM = 14.5;
 export const DESKTOP_MAP_MODEL_EVICT_ZOOM = 13.5;
 export const DESKTOP_MAP_MAX_ACTIVE_LANDS = 3;
 export const DESKTOP_MAP_LAND_HYSTERESIS_METERS = 18;
+export const DESKTOP_MAP_IN_VIEW_MIN_ZOOM = 9.5;
+export const DESKTOP_MAP_MAX_IN_VIEW_ACTIVE_LANDS = 12;
 
 function resolveParcelCenterLatLng(parcel) {
   if (!parcel) return null;
@@ -74,7 +77,10 @@ export function selectDesktopActive3DLands({
   selectedParcelId = '',
   selectedSculptureId = '',
   currentActiveParcelIds = null,
+  visibleParcelIds = null,
   maxActiveLands = DESKTOP_MAP_MAX_ACTIVE_LANDS,
+  maxInViewActiveLands = DESKTOP_MAP_MAX_IN_VIEW_ACTIVE_LANDS,
+  inViewModelMinZoom = DESKTOP_MAP_IN_VIEW_MIN_ZOOM,
   loadRadiusMeters = DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
   evictRadiusMeters = DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS,
   minZoom = DESKTOP_MAP_MODEL_MIN_ZOOM,
@@ -83,6 +89,10 @@ export function selectDesktopActive3DLands({
   alwaysIncludeClosestArtworkLand = true
 } = {}) {
   const cap = Math.max(1, Math.floor(Number(maxActiveLands) || DESKTOP_MAP_MAX_ACTIVE_LANDS));
+  const inViewCap = Math.max(
+    cap,
+    Math.floor(Number(maxInViewActiveLands) || DESKTOP_MAP_MAX_IN_VIEW_ACTIVE_LANDS)
+  );
   const vLat = Number(viewCenterLat);
   const vLng = Number(viewCenterLng);
   const prevSet =
@@ -93,6 +103,12 @@ export function selectDesktopActive3DLands({
             ? currentActiveParcelIds.map((id) => String(id || '').toUpperCase()).filter(Boolean)
             : []
         );
+  const visibleSet =
+    visibleParcelIds instanceof Set
+      ? new Set(Array.from(visibleParcelIds, (id) => String(id || '').trim().toUpperCase()).filter(Boolean))
+      : Array.isArray(visibleParcelIds)
+        ? new Set(visibleParcelIds.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean))
+        : null;
 
   if (!Number.isFinite(vLat) || !Number.isFinite(vLng)) {
     return {
@@ -157,6 +173,45 @@ export function selectDesktopActive3DLands({
   const hasZoom = Number.isFinite(z);
   const hadActive = prevSet.size > 0;
   const isZoomedOut = hasZoom && (hadActive ? z < evictZoom : z < minZoom);
+
+  // When the caller supplies live viewport-visible parcel IDs (MapView3D), keep all visible
+  // artwork lands in the current view active down to city/district overview zoom (`>= 9.5`)
+  // so lands and their 3D models in view never vanish when zoomed out over a city.
+  if (visibleSet && visibleSet.size > 0 && (!hasZoom || z >= Number(inViewModelMinZoom))) {
+    const inViewCandidates = [];
+    for (const pid of visibleSet) {
+      const land = landCoordsById.get(pid);
+      if (!land) continue;
+      const dist = haversineMeters(vLat, vLng, land.lat, land.lng);
+      const isCurrent = prevSet.has(pid);
+      const isPriority = Boolean(priorityPid && pid === priorityPid);
+      const hasArtwork = parcelIdsWithArtwork.has(pid);
+      inViewCandidates.push({
+        parcelId: pid,
+        distanceMeters: dist,
+        rankDistance: dist - (isCurrent ? hysteresisMeters : 0),
+        isPriority,
+        hasArtwork
+      });
+    }
+    inViewCandidates.sort((a, b) => {
+      if (a.isPriority !== b.isPriority) return a.isPriority ? -1 : 1;
+      if (a.hasArtwork !== b.hasArtwork) return a.hasArtwork ? -1 : 1;
+      if (Math.abs(a.rankDistance - b.rankDistance) > 0.01) {
+        return a.rankDistance - b.rankDistance;
+      }
+      return a.distanceMeters - b.distanceMeters;
+    });
+    const orderedInView = inViewCandidates.slice(0, inViewCap).map((c) => c.parcelId);
+    if (orderedInView.length > 0) {
+      return {
+        activeParcelIds: new Set(orderedInView),
+        orderedParcelIds: orderedInView,
+        closestArtworkParcelId,
+        zoomedOut: false
+      };
+    }
+  }
 
   if (isZoomedOut) {
     if (alwaysIncludeClosestArtworkLand && closestArtworkParcelId) {
@@ -511,8 +566,11 @@ export function createSculptureThreeLayer({
   maxConcurrentLoads = 3,
   maxAnisotropyCap = 32,
   clearDepthBeforeRender = true,
+  overviewVisualBoost = false,
   proximityGating = false,
   maxActiveLands = DESKTOP_MAP_MAX_ACTIVE_LANDS,
+  maxInViewActiveLands = DESKTOP_MAP_MAX_IN_VIEW_ACTIVE_LANDS,
+  inViewModelMinZoom = DESKTOP_MAP_IN_VIEW_MIN_ZOOM,
   loadRadiusMeters = DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
   evictRadiusMeters = DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS,
   minZoom = DESKTOP_MAP_MODEL_MIN_ZOOM,
@@ -530,6 +588,7 @@ export function createSculptureThreeLayer({
   let paused = false;
   let inFlightLoads = 0;
   let currentViewport = null;
+  let visibleParcelIdsSig = '';
   let activeParcelIds = new Set();
   let activeOrderedParcelIds = [];
   let lastActiveLandsSig = '';
@@ -926,7 +985,10 @@ export function createSculptureThreeLayer({
         selectedParcelId: selectedParcelIdUpper,
         selectedSculptureId: selectedId,
         currentActiveParcelIds: activeParcelIds,
+        visibleParcelIds: activeViewport?.visibleParcelIds || null,
         maxActiveLands,
+        maxInViewActiveLands,
+        inViewModelMinZoom,
         loadRadiusMeters,
         evictRadiusMeters,
         minZoom,
@@ -1041,9 +1103,17 @@ export function createSculptureThreeLayer({
         removeEntry(scId);
       }
 
+      const parcelFootprintMeters = parcelVolume
+        ? Math.max(
+            8,
+            Number(parcelVolume.widthMeters || 14),
+            Number(parcelVolume.depthMeters || 14)
+          )
+        : 16;
       const entry = {
         id: scId,
         parcelId: String(sc?.parcelId || '').toUpperCase(),
+        parcelFootprintMeters,
         isPendingPreview: Boolean(sc?.isPendingPreview),
         sig,
         kind: isCustom3d ? 'custom-3d' : 'voxel',
@@ -1095,16 +1165,30 @@ export function createSculptureThreeLayer({
 
     setViewport(vp) {
       if (!vp || !Number.isFinite(Number(vp.lat)) || !Number.isFinite(Number(vp.lng))) return;
+      const rawVisible = vp.visibleParcelIds;
+      const nextVisible =
+        rawVisible instanceof Set
+          ? Array.from(rawVisible, (id) => String(id || '').trim().toUpperCase()).filter(Boolean)
+          : Array.isArray(rawVisible)
+            ? rawVisible.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean)
+            : null;
+      const nextVisibleSig = nextVisible ? nextVisible.slice().sort().join(',') : '';
       const next = {
         lat: Number(vp.lat),
         lng: Number(vp.lng),
-        zoom: Number.isFinite(Number(vp.zoom)) ? Number(vp.zoom) : NaN
+        zoom: Number.isFinite(Number(vp.zoom)) ? Number(vp.zoom) : NaN,
+        ...(nextVisible !== null ? { visibleParcelIds: nextVisible } : currentViewport?.visibleParcelIds ? { visibleParcelIds: currentViewport.visibleParcelIds } : {})
       };
       const prev = currentViewport;
+      const visibleChanged = nextVisible !== null && nextVisibleSig !== visibleParcelIdsSig;
+      if (nextVisible !== null) {
+        visibleParcelIdsSig = nextVisibleSig;
+      }
       currentViewport = next;
       if (!proximityGating || !scene || disposed) return;
       const movedEnough =
         !prev ||
+        visibleChanged ||
         haversineMeters(prev.lat, prev.lng, next.lat, next.lng) >= 20 ||
         Math.abs((prev.zoom || 0) - (next.zoom || 0)) >= 0.25;
       if (movedEnough) {
@@ -1305,17 +1389,30 @@ export function createSculptureThreeLayer({
           Number.isFinite(Number(freePos.z))
       );
 
+      const liveZoom =
+        typeof mapInstance?.getZoom === 'function' ? Number(mapInstance.getZoom()) : NaN;
+
       for (const entry of entries.values()) {
         if (!entry.loaded || !entry.container || !entry.transform) continue;
         if (distanceFadeActive && (entry.distanceAlpha ?? 1) <= 0.02) continue;
         const t = entry.transform;
+        const overviewScale = overviewVisualBoost
+          ? computeOverviewVisualScale({
+              zoom: liveZoom,
+              latitude: t.lat,
+              footprintMeters:
+                entry.parcelFootprintMeters ||
+                Math.max(Number(t.renderedSize?.x || 0), Number(t.renderedSize?.z || 0), 14)
+            })
+          : 1;
         const groundAlt = resolveTerrainGroundMeters(mapInstance, t.lng, t.lat);
         const merc = maplibregl.MercatorCoordinate.fromLngLat(
           [t.lng, t.lat],
-          t.altitudeMeters + groundAlt
+          t.altitudeMeters * overviewScale + groundAlt
         );
-        const meterScale = merc.meterInMercatorCoordinateUnits();
-        if (!Number.isFinite(meterScale) || meterScale <= 0) continue;
+        const rawMeterScale = merc.meterInMercatorCoordinateUnits();
+        if (!Number.isFinite(rawMeterScale) || rawMeterScale <= 0) continue;
+        const meterScale = rawMeterScale * overviewScale;
 
         scaleVec.set(meterScale, -meterScale, meterScale);
         modelMatrix

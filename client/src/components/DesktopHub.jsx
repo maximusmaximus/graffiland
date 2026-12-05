@@ -709,6 +709,10 @@ export default function DesktopHub({
       : { activeParcelIds: new Set(), closestArtworkParcelId: '', zoomedOut: true };
 
     const targetParcelIds = new Set(activeSelection.activeParcelIds);
+    for (const activeId of active3dLandIds || []) {
+      const up = String(activeId || '').trim().toUpperCase();
+      if (up) targetParcelIds.add(up);
+    }
     if (activeSelection.closestArtworkParcelId) {
       targetParcelIds.add(activeSelection.closestArtworkParcelId);
     } else if (targetParcelIds.size === 0) {
@@ -805,7 +809,16 @@ export default function DesktopHub({
     return () => {
       cancelled = true;
     };
-  }, [mapViewport, userLocation?.lat, userLocation?.lng, parcels, sculptures, selectedLandParcelId, selected?.id]);
+  }, [
+    mapViewport,
+    userLocation?.lat,
+    userLocation?.lng,
+    parcels,
+    sculptures,
+    selectedLandParcelId,
+    selected?.id,
+    active3dLandIds
+  ]);
 
   const refreshMyLands = useCallback(() => {
     if (!user?.id) {

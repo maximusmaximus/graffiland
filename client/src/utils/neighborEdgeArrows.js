@@ -677,6 +677,7 @@ export function computeNeighborEdgeArrows({
 
   const blockers = Array.isArray(reservedRects) ? [...reservedRects] : [];
   const results = [];
+  const seenEdgeLabels = new Set();
   const maxChars = compact ? 13 : 19;
 
   const placeCandidate = (cand) => {
@@ -688,6 +689,13 @@ export function computeNeighborEdgeArrows({
       cand.kind === 'sculpture' && cand.distanceMeters < 2
         ? ''
         : formatCompactNeighborDistance(cand.distanceMeters, unitSystem);
+    // Avoid repeating identical truncated edge pills (e.g. 5x "PREMIUM Fremon… 4.4mi") in the same direction
+    if (!cand.isOnScreen && !cand.isSelected) {
+      const dirBucket = Math.round(Math.atan2(cand.uy, cand.ux) / 0.35);
+      const dedupKey = `${label.toLowerCase()}|${distanceLabel}|${dirBucket}`;
+      if (seenEdgeLabels.has(dedupKey)) return false;
+      seenEdgeLabels.add(dedupKey);
+    }
     const { w: pillW, h: pillH } = estimateArrowPillSize(
       label,
       distanceLabel,
