@@ -4791,6 +4791,37 @@ html.publish-modal-open .webgl-overlay {
   padding-right: 78px;
 }
 
+.ar-select-dismiss-btn {
+  appearance: none;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.ar-select-dismiss-btn:hover,
+.ar-select-dismiss-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(0, 245, 212, 0.65);
+  color: #ffffff;
+  outline: none;
+}
+
+.ar-select-dismiss-btn:active {
+  transform: scale(0.92);
+}
+
 .ar-select-subtitle {
   display: flex;
   align-items: center;

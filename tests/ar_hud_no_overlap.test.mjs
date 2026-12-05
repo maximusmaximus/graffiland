@@ -316,4 +316,104 @@ describe('Mobile AR HUD Non-Overlapping Views (Done Pill, AR Card, Right Rail & 
     assert.match(canvasSrc, /computeArFloatingHudExclusionZones\(/);
     assert.match(canvasSrc, /reservedRects:\s*cachedReservedRects/);
   });
+
+  test('5. Bottom AR sighting card and On-Land card expose a quick ✕ dismiss button that hides the card without opening details/chat and auto-resets on target change', async () => {
+    const { default: StudioHudTopBar } = await loadJsxModule(
+      'client/src/components/studio/StudioHudTopBar.jsx'
+    );
+
+    const inspected = [];
+    const chats = [];
+    const sc1 = {
+      id: 'sc-colossal',
+      title: 'SEBUH — Colossal',
+      description: 'Colossal portrait',
+      parcelId: 'GLAND-2ND',
+      parcelName: '2nd & Main East'
+    };
+    const sc2 = {
+      id: 'sc-pumpkin',
+      title: 'Eyeball Pumpkin 1',
+      description: 'Floating pumpkin',
+      parcelId: 'GLAND-PUMP',
+      parcelName: 'Pumpkin Corner'
+    };
+
+    // 1) Object Sighting Card: tapping ✕ dismisses immediately without triggering onInspectSculpture
+    const baseProps = {
+      user: { id: 'u-1', username: 'bigdog' },
+      mode: 'preview',
+      dockOpen: false,
+      location: { lat: 39.7285, lng: -121.8375 },
+      cameraReady: true,
+      voxels: [],
+      originStatus: { originBlocked: false, reason: '' },
+      arTargetedSculpture: { sculpture: sc1, distanceM: 49 },
+      onInspectSculpture: (sc) => inspected.push(sc.id),
+      onOpenLandChat: (land) => chats.push(land?.parcelId)
+    };
+    const view = RTL.render(React.createElement(StudioHudTopBar, baseProps));
+    assert.ok(view.getByTestId('ar-select-card'));
+    RTL.fireEvent.click(view.getByTestId('ar-select-card-dismiss-btn'));
+    assert.equal(view.queryByTestId('ar-select-card'), null, 'Card must hide immediately on ✕ tap');
+    assert.deepEqual(inspected, [], 'Dismissing card must NOT open sculpture details');
+
+    // Aiming at a different sculpture automatically restores the sighting card
+    view.rerender(
+      React.createElement(StudioHudTopBar, {
+        ...baseProps,
+        arTargetedSculpture: { sculpture: sc2, distanceM: 18 }
+      })
+    );
+    assert.ok(
+      view.getByTestId('ar-select-card').textContent.includes('Eyeball Pumpkin 1'),
+      'Targeting a new sculpture must auto-reset dismissal and show the new sighting card'
+    );
+    RTL.cleanup();
+
+    // 2) Controlled On-Land Card: tapping ✕ calls onDismissArSelectCard without opening Land Chat
+    let dismissCalls = 0;
+    const landProps = {
+      user: { id: 'u-1', username: 'bigdog' },
+      mode: 'preview',
+      dockOpen: false,
+      location: { lat: 39.7285, lng: -121.8375 },
+      cameraReady: true,
+      voxels: [],
+      originStatus: { originBlocked: false, reason: '' },
+      nearbyCameraLand: {
+        parcelId: 'GLAND-SPATIAL',
+        displayName: 'SPATIAL',
+        isInside: true,
+        chatEnabled: true,
+        chatAccessMode: 'open',
+        sculptures: [sc1]
+      },
+      onOpenLandChat: (land) => chats.push(land?.parcelId),
+      onDismissArSelectCard: () => {
+        dismissCalls += 1;
+      }
+    };
+    const landView = RTL.render(React.createElement(StudioHudTopBar, landProps));
+    assert.ok(landView.getByTestId('ar-select-card'));
+    RTL.fireEvent.click(landView.getByTestId('ar-select-card-dismiss-btn'));
+    assert.equal(dismissCalls, 1);
+    assert.deepEqual(chats, [], 'Dismissing On-Land card must NOT open Land Chat');
+
+    // Controlled arSelectCardDismissed=true hides card cleanly
+    landView.rerender(
+      React.createElement(StudioHudTopBar, { ...landProps, arSelectCardDismissed: true })
+    );
+    assert.equal(landView.queryByTestId('ar-select-card'), null);
+    RTL.cleanup();
+
+    // 3) MobileStudio wires dismissal + auto-reset on Review toggle cleanly
+    const studioSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/MobileStudio.jsx'),
+      'utf8'
+    );
+    assert.match(studioSrc, /arSelectCardDismissed=\{isArSelectCardDismissed\}/);
+    assert.match(studioSrc, /onDismissArSelectCard=/);
+    assert.match(studioSrc, /handleRightToggleSelectReview[\s\S]*?setDismissedArCardKey\(''\)/);
+  });
 });
