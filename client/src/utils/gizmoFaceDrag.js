@@ -318,3 +318,152 @@ export function computeFaceDragTransform({
 
   return { dx: nextDx, dz: nextDz };
 }
+
+function crossVec3(a, b) {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0]
+  ];
+}
+
+/**
+ * Computes the optimal drag specification for pulling or pushing a face-center ball handle
+ * strictly along that face's outward normal axis (`axisDir`):
+ * - Front / Back center balls pull & push forward/backward along the model's +/-Z normal.
+ * - Left / Right center balls pull & push sideways along the model's +/-X normal.
+ * - Top center ball pulls & pushes straight up/down along world +Y.
+ *
+ * Uses a camera-facing plane containing `axisDir` (`sinAngle >= 0.22`) for exact 1:1 3D cursor
+ * tracking, and falls back smoothly to screen-depth drag when staring almost straight down the
+ * barrel of the arrow so pull/push works across all 360 deg camera angles with zero dead zones.
+ */
+export function computeFaceAxisDragSpec({
+  face,
+  yawRad = 0,
+  hitPoint,
+  cameraPos = null,
+  cameraDir = null
+}) {
+  const axisDir = computeFaceWorldNormal(face?.localNormal || [0, 0, 1], yawRad);
+  const pt = [
+    Number(hitPoint?.x ?? hitPoint?.[0] ?? 0),
+    Number(hitPoint?.y ?? hitPoint?.[1] ?? 0),
+    Number(hitPoint?.z ?? hitPoint?.[2] ?? 0)
+  ];
+
+  let viewDir = [0, 0, -1];
+  let cameraDist = 4;
+  if (cameraPos) {
+    const vx = pt[0] - Number(cameraPos.x ?? cameraPos[0] ?? 0);
+    const vy = pt[1] - Number(cameraPos.y ?? cameraPos[1] ?? 0);
+    const vz = pt[2] - Number(cameraPos.z ?? cameraPos[2] ?? 0);
+    const vLen = Math.hypot(vx, vy, vz);
+    if (vLen > 1e-5) {
+      cameraDist = vLen;
+      viewDir = [vx / vLen, vy / vLen, vz / vLen];
+    }
+  } else if (cameraDir) {
+    viewDir = normalizeVec3(
+      [
+        Number(cameraDir.x ?? cameraDir[0] ?? 0),
+        Number(cameraDir.y ?? cameraDir[1] ?? 0),
+        Number(cameraDir.z ?? cameraDir[2] ?? -1)
+      ],
+      [0, 0, -1]
+    );
+  }
+
+  const isVertical = Math.abs(axisDir[1]) > 0.7;
+  const side = crossVec3(axisDir, viewDir);
+  const sinAngle = Math.hypot(side[0], side[1], side[2]);
+
+  if (sinAngle >= 0.22) {
+    const planeNormal = normalizeVec3(crossVec3(side, axisDir), [0, 1, 0]);
+    return {
+      mode: 'plane',
+      faceId: face?.id || 'front',
+      faceLabel: face?.label || 'Face',
+      isVertical,
+      axisDir,
+      normal: planeNormal,
+      point: pt,
+      pullSign: 1,
+      metersPerPx: Math.max(0.004, cameraDist * 0.0045)
+    };
+  }
+
+  // Near-collinear view (staring almost head-on at the arrow):
+  // - Vertical top ball viewed from overhead: dragging up (-clientY) lifts up (+Y), down lowers (-Y).
+  // - Horizontal face ball facing the camera: pulling down (+clientY) pulls closer (+axisDir), pushing up (-clientY) pushes away.
+  const dotView = axisDir[0] * viewDir[0] + axisDir[1] * viewDir[1] + axisDir[2] * viewDir[2];
+  return {
+    mode: 'screen-depth',
+    faceId: face?.id || 'front',
+    faceLabel: face?.label || 'Face',
+    isVertical,
+    axisDir,
+    normal: [-viewDir[0], -viewDir[1], -viewDir[2]],
+    point: pt,
+    pullSign: isVertical ? -1 : dotView <= 0 ? 1 : -1,
+    metersPerPx: Math.max(0.004, cameraDist * 0.0045)
+  };
+}
+
+/**
+ * Computes the next clamped model transform patch when pulling or pushing a face-center ball
+ * along its outward normal axis (`axisDir`).
+ */
+export function computeFaceAxisDragTransform({
+  axisDir = [0, 0, 1],
+  mode = 'plane',
+  startDx = 0,
+  startDy = 0,
+  startDz = 0,
+  startPt = null,
+  hitPoint = null,
+  deltaClientY = 0,
+  pullSign = 1,
+  metersPerPx = 0.02,
+  moveRanges = null,
+  maxJumpMeters = 120
+}) {
+  const [ax, ay, az] = normalizeVec3(axisDir, [0, 0, 1]);
+  let signedDist = 0;
+
+  if (mode === 'screen-depth') {
+    signedDist = Number(deltaClientY || 0) * Number(pullSign || 1) * Number(metersPerPx || 0.02);
+  } else {
+    const sx = Number(startPt?.x ?? startPt?.[0] ?? 0);
+    const sy = Number(startPt?.y ?? startPt?.[1] ?? 0);
+    const sz = Number(startPt?.z ?? startPt?.[2] ?? 0);
+    const hx = Number(hitPoint?.x ?? hitPoint?.[0] ?? sx);
+    const hy = Number(hitPoint?.y ?? hitPoint?.[1] ?? sy);
+    const hz = Number(hitPoint?.z ?? hitPoint?.[2] ?? sz);
+    signedDist = (hx - sx) * ax + (hy - sy) * ay + (hz - sz) * az;
+  }
+
+  if (!Number.isFinite(signedDist)) signedDist = 0;
+  signedDist = Math.max(-maxJumpMeters, Math.min(maxJumpMeters, signedDist));
+
+  if (Math.abs(ay) > 0.7) {
+    const maxDy = moveRanges ? Math.max(0.5, Number(moveRanges.maxDy || 12)) : 24;
+    const nextDy = Math.max(
+      0,
+      Math.min(maxDy, round2(Math.max(0, Number(startDy || 0)) + ay * signedDist))
+    );
+    return { dy: nextDy };
+  }
+
+  let nextDx = round2(Number(startDx || 0) + ax * signedDist);
+  let nextDz = round2(Number(startDz || 0) + az * signedDist);
+  if (moveRanges) {
+    if (Number.isFinite(Number(moveRanges.minDx)) && Number.isFinite(Number(moveRanges.maxDx))) {
+      nextDx = Math.max(Number(moveRanges.minDx), Math.min(Number(moveRanges.maxDx), nextDx));
+    }
+    if (Number.isFinite(Number(moveRanges.minDz)) && Number.isFinite(Number(moveRanges.maxDz))) {
+      nextDz = Math.max(Number(moveRanges.minDz), Math.min(Number(moveRanges.maxDz), nextDz));
+    }
+  }
+  return { dx: nextDx, dz: nextDz };
+}
