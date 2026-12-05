@@ -129,6 +129,7 @@ export default function PlotVisitView({
   directionsMode = false,
   loading = false,
   error = '',
+  approvalNotice = null,
   onViewInAR = null,
   onMakeArt = null,
   onOpenLandChat = null,
@@ -226,7 +227,41 @@ export default function PlotVisitView({
 
   // Status feedback
   const [statusBanner, setStatusBanner] = useState({ text: '', isError: false });
+  const [approvalBanner, setApprovalBanner] = useState(() =>
+    approvalNotice && approvalNotice.message ? approvalNotice : null
+  );
+  const approvalBannerTimerRef = useRef(null);
   const [loginBannerDismissed, setLoginBannerDismissed] = useState(false);
+
+  const showApprovalBanner = useCallback((notice) => {
+    if (approvalBannerTimerRef.current) {
+      clearTimeout(approvalBannerTimerRef.current);
+      approvalBannerTimerRef.current = null;
+    }
+    if (!notice || !notice.message) {
+      setApprovalBanner(null);
+      return;
+    }
+    setApprovalBanner(notice);
+    approvalBannerTimerRef.current = setTimeout(() => {
+      setApprovalBanner((cur) => (cur && cur.id === notice.id ? null : cur));
+      approvalBannerTimerRef.current = null;
+    }, 20000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (approvalBannerTimerRef.current) {
+        clearTimeout(approvalBannerTimerRef.current);
+        approvalBannerTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!approvalNotice?.message) return;
+    showApprovalBanner(approvalNotice);
+  }, [approvalNotice?.id, approvalNotice?.ts, approvalNotice?.message, approvalNotice, showApprovalBanner]);
 
   useEffect(() => {
     if (!user?.id) {
@@ -264,6 +299,13 @@ export default function PlotVisitView({
     setDetailsExpanded(false);
     setDesktopStagePct(52);
     setIsMapFull(false);
+    setApprovalBanner((cur) => {
+      if (!cur) return null;
+      if (cur.parcelId && String(cur.parcelId).toUpperCase() !== nextPid.toUpperCase()) {
+        return null;
+      }
+      return cur;
+    });
     setFocusParcelTick((t) => t + 1);
   }, [activeParcel?.parcelId]);
 
@@ -680,18 +722,49 @@ export default function PlotVisitView({
         sculptureId: signRes?.result?.sculpture?.id || item.sculptureId || '',
         linkLabel: 'Land'
       });
-      const msg = `Approved & executed "${title}"${fitSuffix} on "${landDisplayName}"!`;
+      const msg = `Approved "${title}"${fitSuffix} — now live on "${landDisplayName}".`;
+      const approvedSculpture = signRes?.result?.sculpture || null;
+      const approvedSculptureId = String(approvedSculpture?.id || item.sculptureId || '').trim();
       flashStatus(msg);
-      notifySettingsSaved(msg);
-      let nextParcel = activeParcel;
-      let nextSculptures = activeSculptures;
+      showApprovalBanner({
+        id: `plot-approved:${item.id}:${Date.now()}`,
+        parcelId: activeParcel?.parcelId || item.parcelId || '',
+        title,
+        landTitle: landDisplayName,
+        sculptureId: approvedSculptureId,
+        fitSuffix,
+        message: msg,
+        ts: Date.now()
+      });
+      notifySettingsSaved(msg, {
+        title: 'Model Approved & Live',
+        durationMs: 7000
+      });
+      let nextParcel = signRes?.result?.parcel
+        ? { ...(activeParcel || {}), ...signRes.result.parcel }
+        : activeParcel;
+      let nextSculptures = approvedSculpture?.id
+        ? [
+            approvedSculpture,
+            ...(activeSculptures || []).filter((s) => s?.id !== approvedSculpture.id)
+          ]
+        : activeSculptures;
+      if (approvedSculpture?.id) {
+        setLocalSculptures(nextSculptures);
+        setFocusParcelTick((t) => t + 1);
+      }
       if (activeParcel?.parcelId) {
         const refreshed = await api.getLandDetail(activeParcel.parcelId).catch(() => null);
         if (refreshed?.parcel) {
           nextParcel = refreshed.parcel;
-          nextSculptures = refreshed.sculptures || [];
+          const serverList = Array.isArray(refreshed.sculptures) ? refreshed.sculptures : [];
+          nextSculptures =
+            approvedSculpture?.id && !serverList.some((s) => s?.id === approvedSculpture.id)
+              ? [approvedSculpture, ...serverList]
+              : serverList;
           setLocalParcel(nextParcel);
           setLocalSculptures(nextSculptures);
+          setFocusParcelTick((t) => t + 1);
         }
       }
       onPlotUpdated?.({ parcel: nextParcel, sculptures: nextSculptures });
@@ -2072,7 +2145,9 @@ export default function PlotVisitView({
         isDesktop ? 'is-desktop' : 'is-mobile'
       } ${isCleanFullscreenMobile ? 'is-clean-fullscreen' : ''} ${
         showLoginEditBanner ? 'has-login-banner' : ''
-      } ${desktopSplitDragging ? 'is-resizing-split' : ''}`.trim()}
+      } ${approvalBanner?.message ? 'has-approval-banner' : ''} ${
+        desktopSplitDragging ? 'is-resizing-split' : ''
+      }`.trim()}
       role="dialog"
       aria-modal={!isDesktop}
       aria-label={`Inspect ${landDisplayName}`}
@@ -2198,6 +2273,53 @@ export default function PlotVisitView({
           </button>
         </div>
       </header>
+
+      {approvalBanner?.message && (
+        <div
+          className="plot-approval-confirmed-banner"
+          data-testid="plot-approval-confirmed-banner"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="plot-approval-confirmed-main">
+            <span className="plot-approval-confirmed-icon" aria-hidden="true">
+              <XeroIcon emoji="✅" size={16} />
+            </span>
+            <div className="plot-approval-confirmed-copy">
+              <strong className="plot-approval-confirmed-title">Model Approved &amp; Live</strong>
+              <span className="plot-approval-confirmed-text">{approvalBanner.message}</span>
+            </div>
+          </div>
+          <div className="plot-approval-confirmed-actions">
+            {approvalBanner.sculptureId &&
+              (() => {
+                const matchedApproved = (activeSculptures || []).find(
+                  (sc) => sc?.id === approvalBanner.sculptureId
+                );
+                if (!matchedApproved || typeof onSelectSculpture !== 'function') return null;
+                return (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    data-testid="plot-approval-inspect-model-btn"
+                    onClick={() => onSelectSculpture(matchedApproved)}
+                  >
+                    <XeroIcon emoji="🔍" size={12} /> Inspect Model
+                  </button>
+                );
+              })()}
+            <button
+              type="button"
+              className="plot-login-edit-dismiss-btn"
+              data-testid="plot-approval-confirmed-dismiss-btn"
+              aria-label="Dismiss approval notice"
+              onClick={() => showApprovalBanner(null)}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       {showLoginEditBanner && (
         <div

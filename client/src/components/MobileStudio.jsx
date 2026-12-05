@@ -134,6 +134,10 @@ import StudioDockDrawer from './studio/StudioDockDrawer.jsx';
 import StudioHudTopBar from './studio/StudioHudTopBar.jsx';
 import ToolCarouselBar from './studio/ToolCarouselBar.jsx';
 import { evaluateMobileArToolAccess } from '../utils/arSensorPermissions.js';
+import {
+  extractApprovalLandOutcome,
+  mergeApprovedSculptureIntoList
+} from '../utils/approvalNavigation.js';
 import { trackTelemetryEvent } from '../utils/clientTelemetry.js';
 import { isPhoneUserAgent } from '../utils/device.js';
 import {
@@ -2618,40 +2622,61 @@ export default function MobileStudio({
   );
 
   const navigateToLandById = useCallback(
-    async (parcelId) => {
+    async (parcelId, options = {}) => {
       const cleanId = String(parcelId || '').trim();
       if (!cleanId) return;
+      const { approvalNotice = null, initialSculpture = null, initialParcel = null } = options || {};
+      const cleanUpper = cleanId.toUpperCase();
       const localMatch =
         (ar.mapParcels || []).find(
-          (p) => String(p?.parcelId || '').toUpperCase() === cleanId.toUpperCase()
+          (p) => String(p?.parcelId || '').toUpperCase() === cleanUpper
         ) ||
         (ar.nearbyParcels || []).find(
-          (p) => String(p?.parcelId || '').toUpperCase() === cleanId.toUpperCase()
+          (p) => String(p?.parcelId || '').toUpperCase() === cleanUpper
         ) ||
         (lands.myLands?.parcels || []).find(
-          (p) => String(p?.parcelId || '').toUpperCase() === cleanId.toUpperCase()
+          (p) => String(p?.parcelId || '').toUpperCase() === cleanUpper
         ) ||
         null;
+      const seedParcel = initialParcel
+        ? { ...(localMatch || {}), ...initialParcel }
+        : localMatch;
+      const seedSculptures = mergeApprovedSculptureIntoList(
+        Array.isArray(seedParcel?.sculptures) ? seedParcel.sculptures : [],
+        initialSculpture
+      );
       setParcelVisit({
-        loading: !localMatch,
-        parcel: localMatch,
-        sculptures: Array.isArray(localMatch?.sculptures) ? localMatch.sculptures : [],
+        loading: !seedParcel,
+        parcel: seedParcel,
+        sculptures: seedSculptures,
+        approvalNotice: approvalNotice || null,
         error: ''
       });
       try {
         const res = await api.getLandDetail(cleanId);
-        setParcelVisit({
+        const mergedSculptures = mergeApprovedSculptureIntoList(
+          res?.sculptures || [],
+          initialSculpture
+        );
+        setParcelVisit((prev) => ({
           loading: false,
-          parcel: res?.parcel || localMatch,
-          sculptures: res?.sculptures || [],
-          error: res?.parcel || localMatch ? '' : 'Land parcel not found.'
-        });
+          parcel: res?.parcel || seedParcel,
+          sculptures: mergedSculptures,
+          approvalNotice:
+            approvalNotice ||
+            (prev?.parcel?.parcelId &&
+            String(prev.parcel.parcelId).toUpperCase() === cleanUpper
+              ? prev.approvalNotice || null
+              : null),
+          error: res?.parcel || seedParcel ? '' : 'Land parcel not found.'
+        }));
       } catch (err) {
-        if (!localMatch) {
+        if (!seedParcel) {
           setParcelVisit({
             loading: false,
             parcel: null,
             sculptures: [],
+            approvalNotice: null,
             error: err?.message || 'Could not load Land parcel.'
           });
         }
@@ -2685,6 +2710,7 @@ export default function MobileStudio({
             .catch(() => {});
         }
         if (targetParcelId) {
+          const approvedSculpture = _res?.result?.sculpture || null;
           setParcelVisit((prev) => {
             if (!prev?.parcel?.parcelId || prev.parcel.parcelId.toUpperCase() !== targetParcelId) {
               return prev;
@@ -2695,7 +2721,14 @@ export default function MobileStudio({
                 if (fresh?.parcel) {
                   setParcelVisit((cur) =>
                     cur?.parcel?.parcelId?.toUpperCase() === targetParcelId
-                      ? { ...cur, parcel: fresh.parcel, sculptures: fresh.sculptures || [] }
+                      ? {
+                          ...cur,
+                          parcel: fresh.parcel,
+                          sculptures: mergeApprovedSculptureIntoList(
+                            fresh.sculptures || [],
+                            approvedSculpture
+                          )
+                        }
                       : cur
                   );
                 }
@@ -3687,7 +3720,19 @@ export default function MobileStudio({
     setArNearbyParcelsForViews
   ]);
 
-  const handleMobileApprovalResolved = ({ requestId = '' } = {}) => {
+  const handleMobileApprovalResolved = ({
+    type = '',
+    requestId = '',
+    parcelId = '',
+    result = null,
+    isBatch = false,
+    batchComplete = false,
+    batchCount = 0,
+    title = '',
+    landTitle = '',
+    sculptureId = '',
+    remainingPendingCount = null
+  } = {}) => {
     if (
       requestId &&
       ar.mapSelectedSculpture?.isPendingPreview &&
@@ -3695,21 +3740,59 @@ export default function MobileStudio({
     ) {
       ar.setMapSelectedSculpture(null);
     }
+    const shouldOpenApprovedLand =
+      type === 'approved' && (!isBatch || batchComplete);
+    if (shouldOpenApprovedLand) {
+      const outcome = extractApprovalLandOutcome({
+        signRes: result,
+        parcelId,
+        title,
+        landTitle,
+        sculptureId,
+        parcels: [...(ar.mapParcels || []), ...(ar.nearbyParcels || [])],
+        myParcels: lands.myLands?.parcels
+      });
+      if (outcome.parcelId) {
+        const approvalNotice =
+          batchComplete && batchCount > 1
+            ? {
+                ...(outcome.notice || {}),
+                id: `batch-approved:${outcome.parcelId}:${Date.now()}`,
+                message: `Approved & placed ${batchCount} items — now live on "${outcome.landTitle}".`,
+                ts: Date.now()
+              }
+            : outcome.notice;
+        dismissMobileOverlaysForNotification({ keepParcelVisit: true });
+        navigateToLandById(outcome.parcelId, {
+          approvalNotice,
+          initialSculpture: outcome.sculpture,
+          initialParcel: outcome.parcel
+        });
+        if (remainingPendingCount === 0 && typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(new window.CustomEvent('sprayland:close-notifications'));
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
     pairing.refreshPendingSignatures?.();
     ar.loadPublicMapData();
     lands.refreshMyLands();
     setNotifRefreshBump((n) => n + 1);
-    if (parcelVisit?.parcel?.parcelId) {
+    if (!shouldOpenApprovedLand && parcelVisit?.parcel?.parcelId) {
       api
         .getLandDetail(parcelVisit.parcel.parcelId)
         .then((res) => {
           if (res?.parcel) {
-            setParcelVisit({
+            setParcelVisit((prev) => ({
               loading: false,
               parcel: res.parcel,
               sculptures: res.sculptures || [],
+              approvalNotice: prev?.approvalNotice || null,
               error: ''
-            });
+            }));
           }
         })
         .catch(() => {});
@@ -5391,6 +5474,7 @@ export default function MobileStudio({
           directionsMode={Boolean(parcelVisit?.directionsMode)}
           loading={parcelVisit.loading}
           error={parcelVisit.error}
+          approvalNotice={parcelVisit.approvalNotice || null}
           onSelectNeighborParcel={async (neighborParcel) => {
             if (!neighborParcel?.parcelId) return;
             setParcelVisit({
@@ -5842,6 +5926,20 @@ export default function MobileStudio({
             if (res) {
               ar.setMapSelectedSculpture(null);
               setNotifRefreshBump((n) => n + 1);
+              const outcome = extractApprovalLandOutcome({
+                signRes: res,
+                reqItem,
+                parcels: [...(ar.mapParcels || []), ...(ar.nearbyParcels || [])],
+                myParcels: lands.myLands?.parcels
+              });
+              if (outcome.parcelId) {
+                dismissMobileOverlaysForNotification({ keepParcelVisit: true });
+                navigateToLandById(outcome.parcelId, {
+                  approvalNotice: outcome.notice,
+                  initialSculpture: outcome.sculpture,
+                  initialParcel: outcome.parcel
+                });
+              }
             }
           }}
           onRejectPending={async (reqItem) => {

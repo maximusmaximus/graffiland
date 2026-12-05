@@ -964,8 +964,12 @@ function useNotificationEngine({
       openNotifications(tab, trigger);
     };
     window.addEventListener('sprayland:open-notifications', onOpenEvent);
-    return () => window.removeEventListener('sprayland:open-notifications', onOpenEvent);
-  }, [openNotifications]);
+    window.addEventListener('sprayland:close-notifications', closePopover);
+    return () => {
+      window.removeEventListener('sprayland:open-notifications', onOpenEvent);
+      window.removeEventListener('sprayland:close-notifications', closePopover);
+    };
+  }, [openNotifications, closePopover]);
 
   // Subscribe to Service Worker push delivery (zero-duplicate dedup) & OS notification click routing
   useEffect(() => {
@@ -1103,7 +1107,14 @@ function useNotificationEngine({
   const approveSingleRequest = async (
     reqObj,
     item,
-    { autoFitScale = false, suppressNotice = false, isBatch = false, retryTransientOnce = false } = {}
+    {
+      autoFitScale = false,
+      suppressNotice = false,
+      isBatch = false,
+      batchComplete = false,
+      batchCount = 0,
+      retryTransientOnce = false
+    } = {}
   ) => {
     const requestId = reqObj?.id || item?.meta?.requestId || '';
     if (!requestId) return { ok: false, error: 'Missing request ID' };
@@ -1204,7 +1215,11 @@ function useNotificationEngine({
         String(item?.title || 'Land Transaction').replace(/^✍️\s*Approval needed:\s*/i, '');
       const quotedTitle = title.includes('"') ? title : `"${title}"`;
       const fitSuffix = signRes?.autoFittedScale ? ` (auto-fitted to ${signRes.autoFittedScale}×)` : '';
-      const msg = `Approved & minted ${quotedTitle}${fitSuffix}!`;
+      const landSuffix = targetLandTitle ? ` on "${targetLandTitle}"` : '';
+      const msg = `Approved & minted ${quotedTitle}${fitSuffix}${landSuffix}!`;
+      const remainingPendingCount = (actionablePendingApprovalsRef.current || []).filter(
+        (entry) => String(entry?.requestId || '') !== String(requestId)
+      ).length;
       if (!suppressNotice) {
         setApprovalNotice({
           text: msg,
@@ -1231,21 +1246,31 @@ function useNotificationEngine({
           : null;
         notifySettingsSaved(
           msg,
-          goLandItem && onAction
-            ? {
-                actionLabel: '📍 Go to Land →',
-                onAction: () => {
-                  closePopover();
-                  onAction(goLandItem);
+          {
+            title: 'Model Approved & Live',
+            durationMs: 7000,
+            ...(goLandItem && onAction
+              ? {
+                  actionLabel: '📍 Go to Land →',
+                  onAction: () => {
+                    closePopover();
+                    onAction(goLandItem);
+                  }
                 }
-              }
-            : undefined
+              : {})
+          }
         );
       }
       onApprovalResolved?.({
         type: 'approved',
         requestId,
         parcelId: targetParcelId,
+        landTitle: targetLandTitle,
+        sculptureId: targetSculptureId,
+        title,
+        remainingPendingCount: isBatch && batchComplete ? 0 : remainingPendingCount,
+        batchComplete: Boolean(isBatch && batchComplete),
+        batchCount: isBatch && batchComplete ? batchCount : 0,
         result: signRes,
         isBatch
       });
@@ -1356,6 +1381,8 @@ function useNotificationEngine({
         const res = await approveSingleRequest(entry.reqObj, entry.item, {
           suppressNotice: true,
           isBatch: true,
+          batchComplete: i === queue.length - 1,
+          batchCount: queue.length,
           retryTransientOnce: true
         });
         if (res.ok) {
@@ -1424,7 +1451,35 @@ function useNotificationEngine({
           sculptureId: lastTarget.sculptureId,
           isApproved: true
         });
-        notifySettingsSaved(msg);
+        const goLandItem = lastTarget.parcelId
+          ? {
+              id: '',
+              isSyntheticPending: true,
+              parcelId: lastTarget.parcelId,
+              sculptureId: lastTarget.sculptureId,
+              actionType: 'open_land',
+              actionLabel: 'Go to Land',
+              meta: {
+                parcelId: lastTarget.parcelId,
+                parcelUrl: `?parcel=${encodeURIComponent(lastTarget.parcelId)}`,
+                sculptureId: lastTarget.sculptureId,
+                landTitle: lastTarget.landTitle
+              }
+            }
+          : null;
+        notifySettingsSaved(msg, {
+          title: 'Models Approved & Live',
+          durationMs: 7000,
+          ...(goLandItem && onAction
+            ? {
+                actionLabel: '📍 Go to Land →',
+                onAction: () => {
+                  closePopover();
+                  onAction(goLandItem);
+                }
+              }
+            : {})
+        });
       } else {
         const msg =
           confirmedCount > 0
