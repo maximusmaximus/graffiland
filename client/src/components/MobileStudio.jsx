@@ -3229,7 +3229,10 @@ export default function MobileStudio({
         }
       }
 
-      if (user?.id && res?.sculpture?.id) {
+      // Only initialize a new Land's chat board (and optional Secret Spot Question) when
+      // claiming a brand-new Land; adding an object to an existing Land must never create or
+      // overwrite a chat board or save an unused object room key.
+      if (user?.id && res?.sculpture?.id && !res?.addedToExistingLand) {
         try {
           const idObj = await getOrCreateDeviceIdentity(user.id);
           const roomKeyB64 = generateRoomKeyB64();

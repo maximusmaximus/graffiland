@@ -420,4 +420,75 @@ describe('Land-Only Chat Enforcement (No Chat on Objects — Lands Only)', () =>
       }
     );
   });
+
+  test('6. PublishSculptureModal hides Secret Spot Question when adding an object to an existing Land and MobileStudio skips initSculptureChat on existing Lands', async () => {
+    const { default: PublishSculptureModal } = await loadJsxModule(
+      'client/src/components/studio/PublishSculptureModal.jsx'
+    );
+
+    const baseProps = {
+      config: { policy: { titleMax: 48, descriptionMax: 240, descriptionMaxWords: 45 } },
+      user: { id: 'u-pub-1', username: 'maker', walletAddress: '0x1111111111111111111111111111111111111111' },
+      voxels: [
+        { x: 0, y: 0, z: 0, color: '#00f5d4' },
+        { x: 0.2, y: 0, z: 0, color: '#ff006e' },
+        { x: 0.4, y: 0, z: 0, color: '#ffd166' }
+      ],
+      title: 'Art?',
+      description: 'Test art',
+      cluePrompt: 'What color is the sign?',
+      clueAnswer: 'blue',
+      termsAccepted: true,
+      mcpPairingsState: { mcpActive: false },
+      isMobile: true,
+      onSubmitPublish: (e) => e?.preventDefault?.(),
+      onClose: () => {}
+    };
+
+    // 6A) Claiming a brand-new Land (activeTargetLand = null): Secret Spot Question IS shown
+    const newLandView = RTL.render(
+      React.createElement(PublishSculptureModal, {
+        ...baseProps,
+        activeTargetLand: null
+      })
+    );
+    assert.ok(
+      newLandView.getByTestId('publish-secret-question-section'),
+      'Secret Spot Question must remain visible when claiming a brand-new Land'
+    );
+    assert.ok(newLandView.getByTestId('publish-secret-question-toggle'));
+    cleanup();
+
+    // 6B) Adding an object to an existing Land: Secret Spot Question MUST be hidden even with draft clue values
+    const existingLandView = RTL.render(
+      React.createElement(PublishSculptureModal, {
+        ...baseProps,
+        activeTargetLand: {
+          parcelId: 'GLAND-SPATIAL',
+          customName: 'SPATIAL 🔊',
+          displayName: 'SPATIAL 🔊',
+          isFrozen: false
+        }
+      })
+    );
+    assert.equal(
+      existingLandView.queryByTestId('publish-secret-question-section'),
+      null,
+      'Secret Spot Question section must be hidden when adding an object to an existing Land'
+    );
+    assert.equal(existingLandView.queryByTestId('publish-secret-question-toggle'), null);
+    assert.equal(existingLandView.queryByTestId('publish-secret-question-fields'), null);
+    cleanup();
+
+    // 6C) MobileStudio skips initSculptureChat when res.addedToExistingLand is true
+    const mobileStudioSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/MobileStudio.jsx'),
+      'utf8'
+    );
+    assert.match(
+      mobileStudioSrc,
+      /if\s*\(\s*user\?\.id\s*&&\s*res\?\.sculpture\?\.id\s*&&\s*!res\?\.addedToExistingLand\s*\)/,
+      'MobileStudio must skip initSculptureChat when adding an object to an existing Land'
+    );
+  });
 });

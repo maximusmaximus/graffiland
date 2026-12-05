@@ -656,18 +656,70 @@ describe('WebXR Camera Fix, Cross-Device E2EE Chat Fix, Stable AR + Right Mode T
     });
     assert.equal(copiedText, FULL_ETH, 'Copy icon must copy the full Ethereum address');
 
-    // 4D) Clicking "i" next to Chat Clue reveals the technical E2EE / PBKDF2 / 24/7 Solo Unlock explanation
-    const infoButtons = view.getByTestId('publish-sculpture-modal').querySelectorAll('button[aria-expanded]');
+    // 4D) Adding art to an existing Land hides Secret Spot Question (chat clues belong to Land setup, not extra objects)
+    assert.equal(view.queryByTestId('publish-secret-question-section'), null);
+    cleanup();
+
+    // 4E) Claiming a brand-new Land (activeTargetLand: null) shows Secret Spot Question and clicking "i" reveals PBKDF2 details
+    const newLandView = RTL.render(
+      React.createElement(PublishSculptureModal, {
+        config: { policy: { titleMax: 48, descriptionMax: 240, descriptionMaxWords: 45 } },
+        user: {
+          id: 'u-1',
+          email: 'publicaccessdrawing@gmail.com',
+          walletAddress: FULL_ETH,
+          activeMintRecipient: FULL_ETH
+        },
+        voxels: [{ x: 0, y: 0, z: 0, c: '#00f5d4' }],
+        polStats: { frames: 18, flow: 82 },
+        location: { lat: 33.83, lng: -116.54, altitude: 144 },
+        orbStatus: { keyframes: 3, features: 64 },
+        activeTargetLand: null,
+        passkeyCount: 0,
+        passkeyBusy: false,
+        onEnrollPasskey: async () => {},
+        title: '',
+        setTitle: () => {},
+        description: '',
+        setDescription: () => {},
+        cluePrompt: '',
+        setCluePrompt: () => {},
+        clueAnswer: '',
+        setClueAnswer: () => {},
+        termsAccepted: true,
+        setTermsAccepted: () => {},
+        publishing: false,
+        publishError: '',
+        setPublishError: () => {},
+        mintReceipt: null,
+        mcpPairingsState: { mcpActive: true, activePairing: { code: 'GLP-VZRZ-F8RB-HRKT-XKVQ' } },
+        agentPublishPrompt: null,
+        draftsBusy: false,
+        draftStatusText: '',
+        onSubmitPublish: (e) => e.preventDefault(),
+        onCopyAgentPublishPrompt: () => {},
+        onManualSaveDraft: () => {},
+        onOpenInfo: () => {},
+        onOpenPair: () => {},
+        onOpenManageLand: () => {},
+        onViewInARPreview: () => {},
+        onShowHint: () => {},
+        onClose: () => {}
+      })
+    );
+    const infoButtons = newLandView
+      .getByTestId('publish-sculpture-modal')
+      .querySelectorAll('button[aria-expanded]');
     assert.ok(infoButtons.length >= 6, `Expected InfoTip "i" buttons next to fields, got ${infoButtons.length}`);
     let revealedCryptoInfo = false;
     for (const btn of infoButtons) {
       RTL.fireEvent.click(btn);
-      if (view.getByTestId('publish-sculpture-modal').textContent.includes('PBKDF2')) {
+      if (newLandView.getByTestId('publish-sculpture-modal').textContent.includes('PBKDF2')) {
         revealedCryptoInfo = true;
         break;
       }
     }
-    assert.equal(revealedCryptoInfo, true, 'Clicking "i" next to Chat Clue must reveal PBKDF2 details');
+    assert.equal(revealedCryptoInfo, true, 'Clicking "i" next to Secret Spot Question must reveal PBKDF2 details');
     cleanup();
   });
 });
