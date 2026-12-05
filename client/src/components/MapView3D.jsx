@@ -79,9 +79,13 @@ import {
   colorWithAlpha,
   compute3DLandDistanceFade,
   computeGizmoDepthProfile,
+  computeOverviewVisualScale,
   DEFAULT_3D_DISTANCE_FADE,
   drawDepthFadedPrismEdges,
-  resolveMapFadeFocusOrigin
+  OVERVIEW_VISUAL_BOOST_MAX_ZOOM,
+  resolveMapFadeFocusOrigin,
+  resolveZoomAware3DFadeBounds,
+  scaleVolumeForOverview
 } from '../utils/prismDepthFade.js';
 import {
   matchVirtualLandsLocally,
@@ -129,6 +133,48 @@ function distPointToSegment(px, py, a, b) {
 
 function lerpPt(a, b, t) {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+}
+
+function collectVisibleParcelIdsFromBounds(map, parcels) {
+  if (!map || !Array.isArray(parcels) || parcels.length === 0) return [];
+  if (typeof map.getBounds !== 'function') return [];
+  let bounds;
+  try {
+    bounds = map.getBounds();
+  } catch {
+    return [];
+  }
+  if (!bounds) return [];
+  const south = Number(bounds.getSouth?.());
+  const north = Number(bounds.getNorth?.());
+  const west = Number(bounds.getWest?.());
+  const east = Number(bounds.getEast?.());
+  if (
+    !Number.isFinite(south) ||
+    !Number.isFinite(north) ||
+    !Number.isFinite(west) ||
+    !Number.isFinite(east)
+  ) {
+    return [];
+  }
+  const latPad = Math.max(0.0004, (north - south) * 0.08);
+  const lngPad = Math.max(0.0004, (east - west) * 0.08);
+  const minLat = south - latPad;
+  const maxLat = north + latPad;
+  const minLng = west - lngPad;
+  const maxLng = east + lngPad;
+  const out = [];
+  for (const p of parcels) {
+    const pid = String(p?.parcelId || '').trim().toUpperCase();
+    if (!pid) continue;
+    const lat = Number(p?.volume?.centerLat ?? p?.centerLat);
+    const lng = Number(p?.volume?.centerLng ?? p?.centerLng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    if (lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng) {
+      out.push(pid);
+    }
+  }
+  return out;
 }
 
 function parcelToFeature(p, fallbackHeight = LAND_VOLUME_LIMITS.defaultHeightMeters) {
@@ -611,6 +657,7 @@ export default function MapView3D({
   const edgeTagsSigRef = useRef('');
   const mapHudRectsCacheRef = useRef({ w: 0, h: 0, ts: 0, rects: [] });
   const threeLayerRef = useRef(null);
+  const lastVisibleParcelIdsSigRef = useRef('');
   const { unitSystem } = useMeasurementUnits(userLocation);
   const unitSystemRef = useRef(unitSystem);
   useEffect(() => {
@@ -847,11 +894,18 @@ export default function MapView3D({
 
     // 1) Existing owned parcels -> depth-sorted back-to-front so nearer lands draw cleanly ahead of farther ones
     const mapPitch = Number(map.getPitch?.() || 0);
+    const mapZoom = Number(map.getZoom?.() ?? 16);
     const mapCenter = typeof map.getCenter === 'function' ? map.getCenter() : null;
     const mapCenterCoords =
       mapCenter && Number.isFinite(Number(mapCenter.lat)) && Number.isFinite(Number(mapCenter.lng))
         ? { lat: Number(mapCenter.lat), lng: Number(mapCenter.lng) }
         : null;
+    const zoomFadeBounds = resolveZoomAware3DFadeBounds({
+      zoom: mapZoom,
+      viewportWidth: w,
+      viewportHeight: h,
+      centerLat: mapCenterCoords?.lat
+    });
     let foregroundGroundPoint = null;
     if (mapPitch >= 2 && typeof map.unproject === 'function' && w > 0 && h > 0) {
       try {
@@ -920,6 +974,8 @@ export default function MapView3D({
     const projectedParcels = [];
     const parcelFadeMap = new Map();
     const culledParcelsForFade = [];
+    const visibleOnScreenParcelIds = [];
+    const shownOnScreenParcelIds = new Set();
     for (const p of parcelsRef.current || []) {
       const vol =
         p?.volume ||
@@ -944,7 +1000,13 @@ export default function MapView3D({
           Math.min(Number(vol.widthMeters || 0), Number(vol.depthMeters || 0)) * 0.5;
         distanceMeters = Math.max(0, rawDist - (Number.isFinite(halfFootprint) ? halfFootprint : 0));
       }
-      const geom = computePrismScreenGeometry(map, maplibregl, vol);
+      const overviewScale = computeOverviewVisualScale({
+        zoom: mapZoom,
+        latitude: vol.centerLat,
+        footprintMeters: Math.max(Number(vol.widthMeters || 14), Number(vol.depthMeters || 14))
+      });
+      const renderVol = scaleVolumeForOverview(vol, overviewScale);
+      const geom = computePrismScreenGeometry(map, maplibregl, renderVol);
       if (!geom) {
         if (mapPitch >= 2 && pidRaw) {
           const culledFade = compute3DLandDistanceFade({
@@ -952,6 +1014,8 @@ export default function MapView3D({
             focusDepth,
             pitchDeg: mapPitch,
             distanceMeters,
+            blockFullMeters: zoomFadeBounds.blockFullMeters,
+            blockFadeEndMeters: zoomFadeBounds.blockFadeEndMeters,
             isSelected: isSelectedParcel
           });
           const culledAlpha = distanceMeters !== null ? culledFade.landAlpha : isSelectedParcel ? 1 : 0;
@@ -966,7 +1030,13 @@ export default function MapView3D({
       const sb = geom.screenBounds;
       const screenCenterX = sb ? (sb.minX + sb.maxX) * 0.5 : geom.topCenter?.x;
       const screenCenterY = sb ? (sb.minY + sb.maxY) * 0.5 : geom.topCenter?.y;
-      const distFade = compute3DLandDistanceFade({
+      const isInViewport = Boolean(
+        sb && sb.maxX >= 0 && sb.minX <= w && sb.maxY >= 0 && sb.minY <= h
+      );
+      if (isInViewport && pidUpper) {
+        visibleOnScreenParcelIds.push(pidUpper);
+      }
+      const rawDistFade = compute3DLandDistanceFade({
         avgDepth: geom.avgDepth,
         focusDepth,
         pitchDeg: mapPitch,
@@ -975,18 +1045,44 @@ export default function MapView3D({
         screenCenterY,
         viewportWidth: w,
         viewportHeight: h,
+        blockFullMeters: zoomFadeBounds.blockFullMeters,
+        blockFadeEndMeters: zoomFadeBounds.blockFadeEndMeters,
         isSelected: isSelectedParcel
       });
+      const distFade =
+        isInViewport && mapZoom < 16.0
+          ? {
+              ...rawDistFade,
+              landAlpha: Math.max(rawDistFade.landAlpha, 0.95),
+              labelAlpha: Math.max(rawDistFade.labelAlpha, 0.95),
+              isFocused: true
+            }
+          : rawDistFade;
       projectedParcels.push({
         pid: pidUpper,
         pidRaw,
         vol,
+        renderVol,
+        overviewScale,
         geom,
         outerColor,
         innerColor,
         isSelectedParcel,
+        isInViewport,
         distFade
       });
+    }
+    if (threeLayerRef.current && mapCenterCoords) {
+      const visibleSig = visibleOnScreenParcelIds.slice().sort().join(',');
+      if (visibleSig !== lastVisibleParcelIdsSigRef.current) {
+        lastVisibleParcelIdsSigRef.current = visibleSig;
+        threeLayerRef.current.setViewport?.({
+          lat: mapCenterCoords.lat,
+          lng: mapCenterCoords.lng,
+          zoom: mapZoom,
+          visibleParcelIds: visibleOnScreenParcelIds
+        });
+      }
     }
     const otherLandAlpha = isMintLandViewRef.current ? OTHER_LANDS_MINT_OPACITY : 1;
     projectedParcels.sort((a, b) => (b.geom.avgDepth || 0) - (a.geom.avgDepth || 0));
@@ -1013,14 +1109,21 @@ export default function MapView3D({
         }
       }
       const isElevated = Number(item.vol?.baseAltitudeM || 0) > 0.25;
-      if ((mapPitch >= 2 || isElevated) && landFadeAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha) {
+      const isOverviewBoosted = (item.overviewScale || 1) > 1.05;
+      if (
+        (mapPitch >= 2 || isElevated || isOverviewBoosted) &&
+        landFadeAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha
+      ) {
+        if (item.isInViewport && item.pid) {
+          shownOnScreenParcelIds.add(item.pid);
+        }
         ctx.globalAlpha = otherLandAlpha * landFadeAlpha;
         drawGlowingPrism(ctx, item.geom, {
           outerColor: item.outerColor,
           innerColor: item.innerColor,
           lineWidth: item.isSelectedParcel ? 2.5 : 1.8,
           glowBlur: (item.isSelectedParcel ? 16 : 10) * landFadeAlpha,
-          includeBottomEdges: isElevated,
+          includeBottomEdges: isElevated || isOverviewBoosted,
           viewportWidth: w,
           viewportHeight: h,
           fadeNearWhenUncontained: true
@@ -1029,6 +1132,8 @@ export default function MapView3D({
       if (item.pid) {
         parcelGeomMap.set(item.pid, {
           vol: item.vol,
+          renderVol: item.renderVol,
+          overviewScale: item.overviewScale,
           geom: item.geom,
           outerColor: item.outerColor,
           innerColor: item.innerColor,
@@ -1226,23 +1331,56 @@ export default function MapView3D({
       }
       landPinEntries.push({ pid, el, entry, anchor, isCloseUpInView });
     }
-    // Place foreground / selected parcels first so closest/targeted lands claim the cleanest spots
+    // Place foreground / selected / artwork parcels first so closest/targeted lands claim the cleanest spots
+    const parcelIdsWithArt = new Set();
+    for (const sc of sculpturesRef.current || []) {
+      if (!sc || sc.hidden) continue;
+      const spid = String(sc.parcelId || '').trim().toUpperCase();
+      if (spid) parcelIdsWithArt.add(spid);
+    }
+    const screenMidX = w * 0.5;
+    const screenMidY = h * 0.5;
     landPinEntries.sort((a, b) => {
       const aSel = a.pid === selectedPidUpper ? 1 : 0;
       const bSel = b.pid === selectedPidUpper ? 1 : 0;
       if (aSel !== bSel) return bSel - aSel;
+      const aArt = parcelIdsWithArt.has(a.pid) ? 1 : 0;
+      const bArt = parcelIdsWithArt.has(b.pid) ? 1 : 0;
+      if (aArt !== bArt) return bArt - aArt;
+      if (mapZoom < OVERVIEW_VISUAL_BOOST_MAX_ZOOM) {
+        const aDist = Math.hypot(
+          a.anchor.roofCenter.x - screenMidX,
+          a.anchor.roofCenter.y - screenMidY
+        );
+        const bDist = Math.hypot(
+          b.anchor.roofCenter.x - screenMidX,
+          b.anchor.roofCenter.y - screenMidY
+        );
+        if (Math.abs(aDist - bDist) > 1) return aDist - bDist;
+      }
       return (a.entry.geom.avgDepth || 0) - (b.entry.geom.avgDepth || 0);
     });
 
     // Compute live HUD reserved boxes (toolbar, search, zoom, legend) so land pills never collide with controls
-    const hudReservedRects = buildDefaultHudReservedRects(w, h);
+    const hudReservedRects = buildDefaultHudReservedRects({
+      stageWidth: w,
+      stageHeight: h,
+      topLeftWidth: 340,
+      topRightWidth: 96,
+      topHeight: 58,
+      bottomLeftWidth: 260,
+      bottomRightWidth: 120,
+      bottomHeight: 48
+    });
     const stageEl = mapHostRef.current?.closest?.('.map3d-stage') || null;
     if (stageEl && typeof stageEl.getBoundingClientRect === 'function') {
       const stageRect = stageEl.getBoundingClientRect();
       for (const sel of [
         '.map3d-overlay-toolbar',
+        '.map3d-floating-toolbar',
         '.map3d-search-box',
         '.map3d-bottom-left-dock',
+        '.map3d-legend',
         '.maplibregl-ctrl-top-right'
       ]) {
         const node = stageEl.querySelector(sel);
@@ -1275,6 +1413,7 @@ export default function MapView3D({
     }
 
     let focusedLandInView = false;
+    let placedLandLabelCount = 0;
 
     for (const { pid, el, entry, anchor, isCloseUpInView } of landPinEntries) {
       const isFocusedPin = Boolean(selectedPidUpper && selectedPidUpper === pid);
@@ -1361,6 +1500,16 @@ export default function MapView3D({
         marginPx: 12
       });
 
+      if (!isFocusedPin && placement?.hasOverlap && placedLandLabelCount >= 6) {
+        el.style.display = 'none';
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
+
+      placedLandLabelCount += 1;
+      shownOnScreenParcelIds.add(pid);
+
       const cx = placement ? placement.cx : anchor.roofCenter.x;
       const cy = placement ? placement.cy : Math.max(pinH / 2 + 14, anchor.highestTopY - pinH / 2 - 22);
       const angleDeg = placement ? placement.angleDeg : 0;
@@ -1421,7 +1570,9 @@ export default function MapView3D({
         el.style.pointerEvents = 'none';
         continue;
       }
-      const parentVol = scPid ? parcelGeomMap.get(scPid)?.vol || null : null;
+      const parentGeomEntry = scPid ? parcelGeomMap.get(scPid) || null : null;
+      const parentVol = parentGeomEntry?.vol || null;
+      const parentOverviewScale = Number(parentGeomEntry?.overviewScale || 1);
       const parcelRotDeg = Number(parentVol?.rotationDeg || 0);
 
       let artLat;
@@ -1433,6 +1584,7 @@ export default function MapView3D({
         Number.isFinite(Number(liveTransform.lng))
       ) {
         if (
+          parentOverviewScale <= 1.01 &&
           Number.isFinite(Number(liveTransform.worldLat)) &&
           Number.isFinite(Number(liveTransform.worldLng))
         ) {
@@ -1442,15 +1594,15 @@ export default function MapView3D({
           const wPos = parcelLocalOffsetToWorldLatLng(
             Number(liveTransform.lat),
             Number(liveTransform.lng),
-            Number(liveTransform.anchorDx || 0),
-            Number(liveTransform.anchorDz || 0),
+            Number(liveTransform.anchorDx || 0) * parentOverviewScale,
+            Number(liveTransform.anchorDz || 0) * parentOverviewScale,
             Number(liveTransform.parcelRotationDeg ?? parcelRotDeg)
           );
           artLat = wPos.lat;
           artLng = wPos.lng;
         }
         const renderedH = Math.max(0.2, Number(liveTransform.renderedSize?.y || 1));
-        artTopAlt = Number(liveTransform.altitudeMeters || 0) + renderedH;
+        artTopAlt = (Number(liveTransform.altitudeMeters || 0) + renderedH) * parentOverviewScale;
       } else {
         const rawLat = Number(sc.lat);
         const rawLng = Number(sc.lng);
@@ -1458,16 +1610,17 @@ export default function MapView3D({
           el.style.display = 'none';
           continue;
         }
-        const dxM = Number(sc.anchorOffset?.dx || 0);
+        const dxM = Number(sc.anchorOffset?.dx || 0) * parentOverviewScale;
         const dyM = Math.max(0, Number(sc.anchorOffset?.dy || 0));
-        const dzM = Number(sc.anchorOffset?.dz || 0);
+        const dzM = Number(sc.anchorOffset?.dz || 0) * parentOverviewScale;
         const wPos = parcelLocalOffsetToWorldLatLng(rawLat, rawLng, dxM, dzM, parcelRotDeg);
         artLat = wPos.lat;
         artLng = wPos.lng;
         const baseDims = extractSculptureBaseDimensions(sc);
         const userScale = extractSculptureScale(sc);
         const baseAlt = Number(parentVol?.baseAltitudeM || 0);
-        artTopAlt = baseAlt + dyM + Math.max(0.2, baseDims.height * userScale);
+        artTopAlt =
+          (baseAlt + dyM + Math.max(0.2, baseDims.height * userScale)) * parentOverviewScale;
       }
 
       const pt = projectLngLatAltToScreen(map, maplibregl, artLng, artLat, artTopAlt);
@@ -1530,6 +1683,8 @@ export default function MapView3D({
             screenCenterY: pt.y,
             viewportWidth: w,
             viewportHeight: h,
+            blockFullMeters: zoomFadeBounds.blockFullMeters,
+            blockFadeEndMeters: zoomFadeBounds.blockFadeEndMeters,
             isSelected: false
           });
       const artLabelAlpha = artFade.labelAlpha ?? 1;
@@ -1621,17 +1776,18 @@ export default function MapView3D({
         setEdgeTags([]);
       }
     } else {
-      const onScreenParcelIds = new Set(
-        landPinEntries
-          .filter(
-            (lp) =>
-              lp.anchor.roofCenter.x >= 14 &&
-              lp.anchor.roofCenter.x <= w - 14 &&
-              lp.anchor.roofCenter.y >= 14 &&
-              lp.anchor.roofCenter.y <= h - 14
-          )
-          .map((lp) => lp.pid)
-      );
+      const onScreenParcelIds = new Set(shownOnScreenParcelIds);
+      for (const lp of landPinEntries) {
+        if (
+          lp.anchor.roofCenter.x >= 14 &&
+          lp.anchor.roofCenter.x <= w - 14 &&
+          lp.anchor.roofCenter.y >= 14 &&
+          lp.anchor.roofCenter.y <= h - 14 &&
+          (lp.entry?.distFade?.landAlpha ?? 1) > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha
+        ) {
+          onScreenParcelIds.add(lp.pid);
+        }
+      }
       const onScreenSculptureIds = new Set(
         artworkEntries
           .filter(
@@ -1761,6 +1917,7 @@ export default function MapView3D({
               viewportHeight: h,
               bearingDeg: typeof map.getBearing === 'function' ? map.getBearing() : 0,
               reservedRects: [...mapEdgeReservedRects, ...placedOverlayRects],
+              avoidRects: allLandBoxEntries.map((entry) => entry.rect),
               maxArrows: 6,
               edgeInsetX: 10,
               topInsetY: 12,
@@ -1843,11 +2000,18 @@ export default function MapView3D({
     const allSculptures = sculpturesRef.current || [];
     const allParcels = parcelsRef.current || [];
 
+    const visibleParcelIds = collectVisibleParcelIdsFromBounds(map, allParcels);
+
     if (threeLayerRef.current && typeof threeLayerRef.current.setData === 'function') {
       const c = typeof map.getCenter === 'function' ? map.getCenter() : null;
       const z = typeof map.getZoom === 'function' ? Number(map.getZoom()) : NaN;
       if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
-        threeLayerRef.current.setViewport?.({ lat: Number(c.lat), lng: Number(c.lng), zoom: z });
+        threeLayerRef.current.setViewport?.({
+          lat: Number(c.lat),
+          lng: Number(c.lng),
+          zoom: z,
+          visibleParcelIds
+        });
       }
       threeLayerRef.current.setData({
         sculptures: allSculptures,
@@ -1868,6 +2032,7 @@ export default function MapView3D({
           selectedParcelId: selectedParcelIdRef.current || '',
           selectedSculptureId: selectedSculptureIdRef.current || '',
           currentActiveParcelIds: active3dLandIdsRef.current,
+          visibleParcelIds,
           maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS
         });
         hasActive3dLandGateRef.current = true;
@@ -1880,10 +2045,10 @@ export default function MapView3D({
       ? allSculptures.filter((sc) => {
           if (!sc || sc.hidden) return false;
           if (sc.isPendingPreview) return true;
-          if (active3dLandsZoomedOutRef.current) return false;
           const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
-          if (!pidUpper) return true;
-          return active3dLandIdsRef.current.has(pidUpper);
+          if (pidUpper && active3dLandIdsRef.current.has(pidUpper)) return true;
+          if (active3dLandsZoomedOutRef.current) return false;
+          return !pidUpper;
         })
       : allSculptures;
 
@@ -2060,8 +2225,9 @@ export default function MapView3D({
             maplibregl,
             resolveUrlFn: resolveApiUrl,
             proximityGating: true,
+            overviewVisualBoost: true,
             maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS,
-            maxConcurrentLoads: 3,
+            maxConcurrentLoads: 6,
             onActiveLandsChange: ({ parcelIds = [], zoomedOut = false } = {}) => {
               hasActive3dLandGateRef.current = true;
               active3dLandIdsRef.current = new Set(parcelIds);
@@ -2079,6 +2245,7 @@ export default function MapView3D({
             }
           });
           threeLayerRef.current = threeLayer;
+          lastVisibleParcelIdsSigRef.current = '';
           threeLayer.setPaused?.(Boolean(renderPausedRef.current));
           threeLayer.setGlobalOpacity?.(otherAlphaScale);
           map.addLayer(threeLayer);
@@ -2267,7 +2434,8 @@ export default function MapView3D({
       const lat = Number(c.lat.toFixed(6));
       const lng = Number(c.lng.toFixed(6));
       setLiveCamera({ lat, lng, zoom: z });
-      threeLayerRef.current?.setViewport?.({ lat, lng, zoom: z });
+      const visibleParcelIds = collectVisibleParcelIdsFromBounds(map, parcelsRef.current);
+      threeLayerRef.current?.setViewport?.({ lat, lng, zoom: z, visibleParcelIds });
       onViewportChangeRef.current?.({
         lat,
         lng,
@@ -3580,6 +3748,7 @@ export default function MapView3D({
   function hitTestMintedParcelAtScreenPt(px, py) {
     const map = mapRef.current;
     if (!map) return null;
+    const mapZoom = Number(map.getZoom?.() ?? 16);
     let bestParcel = null;
     let bestScore = Infinity;
 
@@ -3588,7 +3757,13 @@ export default function MapView3D({
         p?.volume ||
         (p?.bounds ? buildDefaultVolumeFromBounds(p.bounds, p.parcelId, p.geohash) : null);
       if (!vol) continue;
-      const geom = computePrismScreenGeometry(map, maplibregl, vol);
+      const overviewScale = computeOverviewVisualScale({
+        zoom: mapZoom,
+        latitude: vol.centerLat,
+        footprintMeters: Math.max(Number(vol.widthMeters || 14), Number(vol.depthMeters || 14))
+      });
+      const renderVol = scaleVolumeForOverview(vol, overviewScale);
+      const geom = computePrismScreenGeometry(map, maplibregl, renderVol);
       const res = hitTestMintedParcelPrism(px, py, geom, 10);
       if (res?.hit) {
         const score = (res.onBoundary ? 0 : 100) + res.centerDist;

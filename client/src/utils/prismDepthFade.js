@@ -23,6 +23,112 @@ export const DEFAULT_3D_DISTANCE_FADE = {
   minInteractiveLabelAlpha: 0.22
 };
 
+export const OVERVIEW_VISUAL_BOOST_MAX_ZOOM = 15.5;
+export const OVERVIEW_VISUAL_BOOST_TARGET_PX = 38;
+export const OVERVIEW_VISUAL_BOOST_MAX_SCALE = 14;
+
+/**
+ * Computes zoom-aware 3D fade radii so street-level 3D views (zoom >= 16.5) preserve the
+ * tight 1-city-block focus (85m..155m), while neighborhood/district/city zoom levels
+ * (zoom < 16.5) expand smoothly with the live viewport ground span so every land, model,
+ * and label currently in view stays clearly visible instead of fading to zero.
+ */
+export function resolveZoomAware3DFadeBounds({
+  zoom = 17,
+  viewportWidth = 1024,
+  viewportHeight = 768,
+  centerLat = 0
+} = {}) {
+  const z = Number(zoom);
+  if (!Number.isFinite(z) || z >= 16.5) {
+    return {
+      blockFullMeters: DEFAULT_3D_DISTANCE_FADE.blockFullMeters,
+      blockFadeEndMeters: DEFAULT_3D_DISTANCE_FADE.blockFadeEndMeters,
+      isOverviewZoom: false
+    };
+  }
+  const lat = Number.isFinite(Number(centerLat)) ? Number(centerLat) : 0;
+  const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
+  const metersPerPx = (78271.51696 * cosLat) / Math.pow(2, Math.max(1, z));
+  const vw = Math.max(320, Number(viewportWidth) || 1024);
+  const vh = Math.max(240, Number(viewportHeight) || 768);
+  const halfDiagMeters = Math.hypot(vw, vh) * 0.55 * metersPerPx;
+  const blend = Math.max(0, Math.min(1, (16.5 - z) / 1.5));
+  const blockFullMeters = Math.round(
+    DEFAULT_3D_DISTANCE_FADE.blockFullMeters +
+      (Math.max(DEFAULT_3D_DISTANCE_FADE.blockFullMeters, halfDiagMeters * 1.15) -
+        DEFAULT_3D_DISTANCE_FADE.blockFullMeters) *
+        blend
+  );
+  const blockFadeEndMeters = Math.round(
+    Math.max(
+      blockFullMeters + 70,
+      DEFAULT_3D_DISTANCE_FADE.blockFadeEndMeters +
+        (Math.max(DEFAULT_3D_DISTANCE_FADE.blockFadeEndMeters, halfDiagMeters * 1.6) -
+          DEFAULT_3D_DISTANCE_FADE.blockFadeEndMeters) *
+          blend
+    )
+  );
+  return {
+    blockFullMeters,
+    blockFadeEndMeters,
+    isOverviewZoom: z < OVERVIEW_VISUAL_BOOST_MAX_ZOOM
+  };
+}
+
+/**
+ * Computes a coordinated overview visual scale multiplier shared by BOTH glowing 3D land
+ * wireframes and their Three.js 3D models on the World Explorer map when zoomed out to
+ * district/city levels (zoom < 15.5). Smoothly converges to exact 1.0x real-world 1:1
+ * physical meters at street/neighborhood zoom (>= 15.5).
+ */
+export function computeOverviewVisualScale({
+  zoom = 17,
+  latitude = 0,
+  footprintMeters = 16
+} = {}) {
+  const z = Number(zoom);
+  if (!Number.isFinite(z) || z >= OVERVIEW_VISUAL_BOOST_MAX_ZOOM) return 1;
+  const lat = Number.isFinite(Number(latitude)) ? Number(latitude) : 0;
+  const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
+  const metersPerPx = (78271.51696 * cosLat) / Math.pow(2, Math.max(8, z));
+  const refSpanM = Math.max(8, Number(footprintMeters) || 16);
+  const naturalPx = refSpanM / Math.max(0.01, metersPerPx);
+  if (naturalPx >= OVERVIEW_VISUAL_BOOST_TARGET_PX) return 1;
+  const blend = Math.max(0, Math.min(1, (OVERVIEW_VISUAL_BOOST_MAX_ZOOM - z) / 1.5));
+  const desiredScale = Math.min(
+    OVERVIEW_VISUAL_BOOST_MAX_SCALE,
+    OVERVIEW_VISUAL_BOOST_TARGET_PX / Math.max(0.5, naturalPx)
+  );
+  return Number((1 + (desiredScale - 1) * blend).toFixed(3));
+}
+
+/**
+ * Visually scales a land volume's prism corners & height around its exact geographic center
+ * by `overviewScale` so zoomed-out city/district views display crisp, unmistakable 3D land
+ * prisms aligned 1:1 with overview-scaled 3D models inside them.
+ */
+export function scaleVolumeForOverview(volume, overviewScale = 1) {
+  const s = Number(overviewScale);
+  if (!volume || !Number.isFinite(s) || s <= 1.01) return volume;
+  const cLng = Number(volume.centerLng);
+  const cLat = Number(volume.centerLat);
+  if (!Number.isFinite(cLng) || !Number.isFinite(cLat)) return volume;
+  const corners = Array.isArray(volume.corners)
+    ? volume.corners.map(([lng, lat]) => [
+        cLng + (Number(lng) - cLng) * s,
+        cLat + (Number(lat) - cLat) * s
+      ])
+    : volume.corners;
+  return {
+    ...volume,
+    corners,
+    widthMeters: Number(volume.widthMeters || 14) * s,
+    depthMeters: Number(volume.depthMeters || 14) * s,
+    heightMeters: Number(volume.heightMeters || 18) * s
+  };
+}
+
 function isFiniteLatLng(pt) {
   return Boolean(
     pt &&
