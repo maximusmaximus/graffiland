@@ -57,6 +57,7 @@ import {
 } from '../../utils/mobileMapPerformance.js';
 import {
   applyGraffilandMapLibreTheme,
+  DEFAULT_BUILDING_3D_OPACITY,
   getFallbackMapLibreStyleForTheme,
   getMapLibreStyleForTheme,
   useMapTheme
@@ -1970,7 +1971,7 @@ export default function MobileIsometricMap({
       applyGraffilandMapLibreTheme(map, {
         theme: mapThemeRef.current,
         showBuildings: true,
-        buildingOpacity: 0.78
+        buildingOpacity: DEFAULT_BUILDING_3D_OPACITY
       });
 
       try {

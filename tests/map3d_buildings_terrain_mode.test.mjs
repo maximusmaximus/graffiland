@@ -253,4 +253,34 @@ describe('MapView3D Default Buildings & Terrain (3D ON, 2D Buildings OFF, No Tog
     const mercRoof = projectLngLatAltToScreen(mapMercatorOnly, { MercatorCoordinate: MC }, lng, lat, 20);
     assert.ok(Math.abs(mercRoof.y - 360) < 0.01, `Expected mercator fallback roof y=360, got ${mercRoof.y}`);
   });
+
+  test('5. 3D buildings use +20% transparency (0.58 opacity) consistently across all 3D maps so models remain clearly visible through buildings', async () => {
+    const { DEFAULT_BUILDING_3D_OPACITY, applyGraffilandMapLibreTheme } = await import(
+      '../client/src/utils/mapTheme.js'
+    );
+    assert.equal(DEFAULT_BUILDING_3D_OPACITY, 0.58);
+
+    const addedLayers = [];
+    const mockMap = {
+      getLayer: (id) => (id === 'building-3d' ? null : { id }),
+      getSource: (id) => (id === 'openmaptiles' ? { id } : null),
+      getStyle: () => ({ layers: [{ id: 'background', type: 'background' }, { id: 'water_name', type: 'symbol' }] }),
+      setPaintProperty: () => {},
+      addLayer: (layer, beforeId) => addedLayers.push({ layer, beforeId })
+    };
+    applyGraffilandMapLibreTheme(mockMap, { theme: 'dark', showBuildings: true });
+    assert.equal(addedLayers.length, 1);
+    assert.equal(addedLayers[0].layer.id, 'building-3d');
+    assert.equal(addedLayers[0].layer.paint['fill-extrusion-opacity'], 0.58);
+
+    for (const rel of [
+      'client/src/components/MapView3D.jsx',
+      'client/src/components/studio/MobileIsometricMap.jsx',
+      'client/src/components/LandIsometricPreview.jsx'
+    ]) {
+      const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      assert.match(src, /DEFAULT_BUILDING_3D_OPACITY/, `${rel} must use DEFAULT_BUILDING_3D_OPACITY`);
+      assert.doesNotMatch(src, /buildingOpacity:\s*0\.78/, `${rel} must not hardcode legacy 0.78 buildingOpacity`);
+    }
+  });
 });
