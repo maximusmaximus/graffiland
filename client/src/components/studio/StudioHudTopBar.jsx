@@ -104,10 +104,13 @@ export default function StudioHudTopBar({
   onOpenGovernance = null,
   arLandTriggers = [],
   arLandLinks = [],
-  onFireArTrigger = null
+  onFireArTrigger = null,
+  arSelectCardDismissed = false,
+  onDismissArSelectCard = null
 }) {
   const [pairHubOpen, setPairHubOpen] = useState(false);
   const [pairHubTab, setPairHubTab] = useState('pair');
+  const [localDismissedCardKey, setLocalDismissedCardKey] = useState('');
   const { unitSystem } = useMeasurementUnits(location);
 
   useEffect(() => {
@@ -156,10 +159,28 @@ export default function StudioHudTopBar({
   const openLoginAction = onOpenLogin || onOpenLoginFromHint;
   const isSnapshotMode = mode === 'snapshot';
   const arSelectCardRef = useRef(null);
+  const activeArCardKey = nearbyCameraLand?.isInside
+    ? `land:${nearbyCameraLand.parcelId || ''}`
+    : arTargetedSculpture?.sculpture?.id
+    ? `sc:${arTargetedSculpture.sculpture.id}`
+    : '';
+  useEffect(() => {
+    if (
+      localDismissedCardKey &&
+      (mode !== 'preview' || !activeArCardKey || localDismissedCardKey !== activeArCardKey)
+    ) {
+      setLocalDismissedCardKey('');
+    }
+  }, [localDismissedCardKey, mode, activeArCardKey]);
+  const isCardDismissed = Boolean(
+    arSelectCardDismissed ||
+      (localDismissedCardKey && activeArCardKey && localDismissedCardKey === activeArCardKey)
+  );
   const showArSelectCard = Boolean(
     !isInteractingWithLand &&
       mode === 'preview' &&
-      (arTargetedSculpture || nearbyCameraLand?.isInside)
+      (arTargetedSculpture || nearbyCameraLand?.isInside) &&
+      !isCardDismissed
   );
 
   // Measure the live AR bottom card height into a CSS custom property on the HUD layer
@@ -784,9 +805,7 @@ export default function StudioHudTopBar({
         </button>
       )}
 
-      {!isInteractingWithLand &&
-        mode === 'preview' &&
-        (arTargetedSculpture || nearbyCameraLand?.isInside) && (() => {
+      {showArSelectCard && (() => {
         // Chat is strictly Land-only: when standing inside a Land, ALWAYS keep the bottom card
         // anchored to the Land (never let aiming at a 3D object turn it into object chat).
         // When NOT inside a Land and aiming at a 3D object, render a read-only object sighting
@@ -1029,6 +1048,23 @@ export default function StudioHudTopBar({
                   )}
                 </div>
               </div>
+              <button
+                type="button"
+                className="ar-select-dismiss-btn"
+                data-testid="ar-select-card-dismiss-btn"
+                aria-label={isOnLandCard ? `Hide ${targetLandLabel} card` : `Dismiss ${cardTitle} card`}
+                title="Hide card"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (typeof onDismissArSelectCard === 'function') {
+                    onDismissArSelectCard();
+                  } else if (activeArCardKey) {
+                    setLocalDismissedCardKey(activeArCardKey);
+                  }
+                }}
+              >
+                ✕
+              </button>
             </div>
 
             {cardDescription && <div className="ar-select-desc">{cardDescription}</div>}

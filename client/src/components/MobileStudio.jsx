@@ -313,6 +313,7 @@ export default function MobileStudio({
   const { settings: arSettings } = useArSettings();
   const [webxrPromptDismissed, setWebxrPromptDismissed] = useState(false);
   const [webxrStarting, setWebxrStarting] = useState(false);
+  const [dismissedArCardKey, setDismissedArCardKey] = useState('');
   const [calibrationLowLightNotice, setCalibrationLowLightNotice] = useState(null);
   const lastHandledTooDarkTsRef = useRef(0);
   const lastHandledStuckTsRef = useRef(0);
@@ -1074,6 +1075,7 @@ export default function MobileStudio({
   );
 
   const handleRightToggleSelectReview = useCallback(() => {
+    setDismissedArCardKey('');
     brush.stopBrushPainting();
     recordToolUsage('preview');
     if (brush.modeRef.current === 'transform') {
@@ -3942,6 +3944,30 @@ export default function MobileStudio({
     (activeInsideLand || ar.primaryCameraLand)?.parcelId || ''
   ).trim();
   const arIsInsideActiveLand = Boolean(activeInsideLand?.isInside);
+  const activeArNearbyLand = activeInsideLand || ar.primaryCameraLand;
+  const activeArCardKey = activeArNearbyLand?.isInside
+    ? `land:${activeArNearbyLand.parcelId || ''}`
+    : ar.arTargetedSculpture?.sculpture?.id
+    ? `sc:${ar.arTargetedSculpture.sculpture.id}`
+    : '';
+  const isArSelectCardDismissed = Boolean(
+    dismissedArCardKey && activeArCardKey && dismissedArCardKey === activeArCardKey
+  );
+  const isArSelectCardVisible = Boolean(
+    !isInteractingWithLand &&
+      brush.mode === 'preview' &&
+      activeArCardKey &&
+      !isArSelectCardDismissed
+  );
+
+  useEffect(() => {
+    if (
+      dismissedArCardKey &&
+      (brush.mode !== 'preview' || !activeArCardKey || activeArCardKey !== dismissedArCardKey)
+    ) {
+      setDismissedArCardKey('');
+    }
+  }, [dismissedArCardKey, brush.mode, activeArCardKey]);
 
   useEffect(() => {
     if (!arActiveParcelId || typeof api.listTriggers !== 'function') {
@@ -4614,6 +4640,10 @@ export default function MobileStudio({
           arLandTriggers={arLandTriggers}
           arLandLinks={arLandLinks}
           onFireArTrigger={handleFireArTrigger}
+          arSelectCardDismissed={isArSelectCardDismissed}
+          onDismissArSelectCard={() => {
+            if (activeArCardKey) setDismissedArCardKey(activeArCardKey);
+          }}
         />
 
         {canShowDrawTools && !isInteractingWithLand && !isArViewOnly && brush.mode === 'draw' && (
@@ -4675,10 +4705,7 @@ export default function MobileStudio({
             painting={brush.painting}
             mode={brush.mode}
             dockOpen={dockOpen}
-            hasArSelectCard={Boolean(
-              brush.mode === 'preview' &&
-                (ar.arTargetedSculpture || (activeInsideLand || ar.primaryCameraLand)?.isInside)
-            )}
+            hasArSelectCard={isArSelectCardVisible}
             voxelsLength={brush.voxels.length}
             placedCatalogItem={placedCatalogItem}
             transformCollision={brush.transformCollision}
@@ -4717,11 +4744,7 @@ export default function MobileStudio({
             onToggleCollapse={() => pol.setScanBoxCollapsed((v) => !v)}
             dockOpen={dockOpen}
             mode={brush.mode}
-            hasArSelectCard={Boolean(
-              !isInteractingWithLand &&
-                brush.mode === 'preview' &&
-                (ar.arTargetedSculpture || (activeInsideLand || ar.primaryCameraLand)?.isInside)
-            )}
+            hasArSelectCard={isArSelectCardVisible}
             mappingRestartPrompt={pol.mappingRestartPrompt}
             calibrationState={pol.calibrationState}
             calibrationReadiness={pol.calibrationReadiness}
