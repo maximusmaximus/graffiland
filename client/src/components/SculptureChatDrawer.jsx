@@ -990,12 +990,21 @@ export default function SculptureChatDrawer({
 
   const creatorUserObj = useMemo(
     () => ({
-      id: sculpture.creatorSub,
-      username: sculpture.creatorUsername,
-      creatorName: sculpture.creatorName,
-      avatarImage: sculpture.creatorAvatar
+      id: sculpture.landOwnerSub || sculpture.creatorSub,
+      username: sculpture.landStewardUsername || sculpture.creatorUsername,
+      creatorName: sculpture.landStewardName || sculpture.creatorName,
+      avatarImage: sculpture.landStewardAvatar || sculpture.creatorAvatar
     }),
-    [sculpture.creatorAvatar, sculpture.creatorName, sculpture.creatorSub, sculpture.creatorUsername]
+    [
+      sculpture.creatorAvatar,
+      sculpture.creatorName,
+      sculpture.creatorSub,
+      sculpture.creatorUsername,
+      sculpture.landOwnerSub,
+      sculpture.landStewardAvatar,
+      sculpture.landStewardName,
+      sculpture.landStewardUsername
+    ]
   );
   const creatorHandle = resolveChatProfileHandle(creatorUserObj);
   const creatorProfileHref = buildChatProfileHref(creatorHandle);
@@ -1195,10 +1204,13 @@ export default function SculptureChatDrawer({
                 <div className="chat-board-chat-name" data-testid="chat-board-chat-name">
                   {chatDisplayName}
                 </div>
-                {(sculpture.creatorUsername || sculpture.creatorName) && (
+                {(sculpture.landStewardUsername ||
+                  sculpture.landStewardName ||
+                  sculpture.creatorUsername ||
+                  sculpture.creatorName) && (
                   <div className="chat-board-meta-row">
                     {renderProfileBadgeLink(creatorUserObj, {
-                      fallback: 'Creator',
+                      fallback: 'Land Holder',
                       size: 'xs',
                       testId: 'chat-header-profile-link',
                       className: 'is-header-link'

@@ -122,7 +122,7 @@ describe('Mobile Clean Copy (Pinned Message, No IPFS Links, No "Land Chat"), Des
           error: '',
           needsPasskey: false
         },
-        arCameraLand: {
+        nearbyCameraLand: {
           parcelId: 'GLAND-TP01',
           displayName: 'Twin Palms',
           isInside: true,
@@ -134,7 +134,6 @@ describe('Mobile Clean Copy (Pinned Message, No IPFS Links, No "Land Chat"), Des
         cameraReady: true,
         hasLocation: true,
         location: { lat: 34.05, lng: -118.24 },
-        onOpenCameraSelectedChat: () => {},
         onOpenLandChat: () => {}
       })
     );

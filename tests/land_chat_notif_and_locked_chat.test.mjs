@@ -412,7 +412,7 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
     cleanup();
   });
 
-  test('4. StudioHudTopBar hides top GPS/True North tag pill and locks Land Chat + "i" on targeted sculpture when unavailable', async () => {
+  test('4. StudioHudTopBar hides top GPS/True North tag pill, hides Chat on targeted objects, and locks Land Chat + "i" on-land when unavailable', async () => {
     const { default: StudioHudTopBar } = await loadJsxModule(
       'client/src/components/studio/StudioHudTopBar.jsx'
     );
@@ -445,7 +445,7 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
         },
         originStatus: { originBlocked: false, reason: '' },
         sceneScan: { optimal: true, coveragePct: 100, scannedCount: 9, targetCount: 9 },
-        onOpenCameraSelectedChat: () => {
+        onOpenLandChat: () => {
           opened += 1;
         }
       })
@@ -454,11 +454,40 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
     assert.equal(view.queryByTestId('ar-sensor-status-pill'), null);
     assert.equal(view.container.textContent.includes('GPS ±2m'), false);
 
-    // Signed-out user -> targeted sculpture Land Chat button is locked + greyed out with "i"
-    const chatBtn = view.getByTestId('ar-select-land-chat-btn');
+    // Aiming at an object alone (not on a Land) -> ZERO chat controls on objects!
+    assert.equal(view.queryByTestId('ar-select-land-chat-btn'), null);
+    cleanup();
+
+    // Standing inside the Land while signed out -> Land Chat button is locked + greyed out with "i"
+    const onLandView = RTL.render(
+      React.createElement(StudioHudTopBar, {
+        user: null,
+        mode: 'preview',
+        dockOpen: false,
+        location: { lat: 39.728, lng: -121.838 },
+        voxels: [],
+        cameraReady: true,
+        isInteractingWithLand: false,
+        nearbyCameraLand: {
+          parcelId: 'GLAND-STIBBLEZ',
+          customName: 'Stibblez Land',
+          displayName: 'Stibblez Land',
+          isInside: true,
+          edgeDistanceMeters: 0,
+          sculptures: [{ id: 'sc-1', title: 'Big cheese', parcelId: 'GLAND-STIBBLEZ' }]
+        },
+        originStatus: { originBlocked: false, reason: '' },
+        sceneScan: { optimal: true, coveragePct: 100, scannedCount: 9, targetCount: 9 },
+        onOpenLandChat: () => {
+          opened += 1;
+        }
+      })
+    );
+
+    const chatBtn = onLandView.getByTestId('ar-select-land-chat-btn');
     assert.equal(chatBtn.getAttribute('data-locked'), 'true');
     assert.ok(chatBtn.className.includes('is-action-locked'));
-    const infoWrap = view.getByTestId('ar-select-land-chat-lock-info');
+    const infoWrap = onLandView.getByTestId('ar-select-land-chat-lock-info');
     RTL.fireEvent.click(infoWrap.querySelector('.info-tip-btn'));
     assert.match(infoWrap.textContent, /Sign in/i);
     RTL.fireEvent.click(chatBtn);

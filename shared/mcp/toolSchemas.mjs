@@ -330,8 +330,8 @@ export const MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        parcelId: { type: 'string', description: 'Target Virtual Land parcelId (GLAND-...)' },
-        sculptureId: { type: 'string', description: 'Optional sculptureId on the target land (alternative to parcelId)' },
+        parcelId: { type: 'string', description: 'Target Virtual Land parcelId (GLAND-...) — chat lives strictly on Lands, never individual objects' },
+        sculptureId: { type: 'string', description: 'Legacy alias resolving to the parent Virtual Land parcelId (prefer parcelId)' },
         action: {
           type: 'string',
           enum: ['status', 'enter', 'init', 'request_grant', 'claim_grant', 'post_message']

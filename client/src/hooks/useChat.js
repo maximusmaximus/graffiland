@@ -341,6 +341,16 @@ export function useChat({
   const openCameraSelectedChat = useCallback(
     (sc, rayHitDistanceM = null, pinPreviewData = null) => {
       if (!sc) return false;
+      // Chat is strictly Land-only: block raw 3D object/sculpture targets that were not
+      // resolved as a canonical Land chat target (`resolveLandChatTarget` or `GLAND-...`).
+      const hasLandTargetIdentity = Boolean(
+        sc.isLandChatTarget ||
+          sc.isParcelChat ||
+          /^GLAND-/i.test(String(sc.id || '').trim())
+      );
+      if (!hasLandTargetIdentity || !String(sc.parcelId || '').trim()) {
+        return false;
+      }
       const notifyBlocked = (msg, opts = {}) => {
         showTemporaryHint?.(msg);
         notifySettingsSaved(msg, { tone: 'warning', durationMs: 6800, ...opts });

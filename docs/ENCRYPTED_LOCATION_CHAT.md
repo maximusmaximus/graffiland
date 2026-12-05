@@ -1,9 +1,9 @@
 # SPRAY.LAND Encrypted Location Chat Boards (Server-Blind E2EE Architecture)
 
-Each physical SPRAY.LAND 3D sculpture hosts a location-locked **Encrypted Chat Board**.  
-Only a person standing physically at the sculpture who views it through their smartphone's live AR camera and taps the 3D sculpture mesh can enter the board, read past chat history, and post messages.
+Each physical SPRAY.LAND **Virtual Land** hosts one location-locked **Encrypted Land Chat Board** — chat is strictly **Land-only** (never per-object or on individual 3D sculptures).  
+Only a person standing physically at the Land (within 75m) using their smartphone's live AR camera can enter the Land's chat board, read past chat history, and post messages.
 
-**Core Security Invariant:** **Even the SPRAY.LAND server (Cloudflare Worker, D1 database, Node/SQLite server, or IPFS storage) can NEVER decrypt or read the plaintext messages or past chat history of any sculpture chat board.**
+**Core Security Invariant:** **Even the SPRAY.LAND server (Cloudflare Worker, D1 database, Node/SQLite server, or IPFS storage) can NEVER decrypt or read the plaintext messages or past chat history of any Land chat board.**
 
 ---
 

@@ -44,7 +44,6 @@ import {
   buildSculptureShareUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
-import { getLandChatLiveSummary } from '../utils/landChatHelpers.js';
 import {
   computeMobileStageCollapse,
   shouldShowModelView3dMap
@@ -100,7 +99,6 @@ import PublishQrShareModal from './studio/PublishQrShareModal.jsx';
 import PublishSculptureModal from './studio/PublishSculptureModal.jsx';
 import InlineIdentityPanel from './sculpture/InlineIdentityPanel.jsx';
 import SculptureOverviewPanel from './sculpture/SculptureOverviewPanel.jsx';
-import SculptureIrlChatPanel from './sculpture/SculptureIrlChatPanel.jsx';
 import SculptureMetadataPanel from './sculpture/SculptureMetadataPanel.jsx';
 import SculptureTransferPanel from './sculpture/SculptureTransferPanel.jsx';
 import PrimitivesPanel from './PrimitivesPanel.jsx';
@@ -2415,13 +2413,6 @@ export default function SculptureModal({
         }
       ];
 
-  const irlChatSummary = getLandChatLiveSummary({
-    ...(parcelDetail || {}),
-    chatSummary: parcelDetail?.chatSummary || sculpture?.chatSummary,
-    pinSummary: pinBatchInfo || parcelDetail?.pinSummary || sculpture?.pinSummary,
-    sculptures: [sculpture, ...(mergedParcelSculptures || [])].filter(Boolean)
-  });
-
   const mobileStageCollapse =
     isCompactViewport && !isPendingPreview
       ? computeMobileStageCollapse(mobileScrollTop)
@@ -2432,7 +2423,6 @@ export default function SculptureModal({
     const rootEl = modalCardRef.current;
     if (!rootEl) return null;
     if (sectionKey === 'overview') return rootEl.querySelector('[data-testid="sculpture-overview-panel"]');
-    if (sectionKey === 'chat') return rootEl.querySelector('[data-testid="sculpture-irl-chat-panel"]');
     if (sectionKey === 'metadata') return rootEl.querySelector('[data-testid="sculpture-metadata-panel"]');
     if (sectionKey === 'transfer') return rootEl.querySelector('[data-testid="sculpture-transfer-panel"]');
     return null;
@@ -2455,7 +2445,7 @@ export default function SculptureModal({
       const containerRect = cardEl.getBoundingClientRect();
       const topbarHeight = mobileTopbarRef.current?.getBoundingClientRect?.().height || 80;
       const thresholdY = containerRect.top + topbarHeight + 28;
-      const orderedKeys = ['transfer', 'metadata', 'chat', 'modify', 'overview'];
+      const orderedKeys = ['transfer', 'metadata', 'modify', 'overview'];
       for (const key of orderedKeys) {
         const el = getModalSectionElement(key);
         if (!el || typeof el.getBoundingClientRect !== 'function') continue;
@@ -2712,14 +2702,6 @@ export default function SculptureModal({
                     🎛️ Modify
                   </button>
                 )}
-                <button
-                  type="button"
-                  className={`sculpture-section-nav-chip ${activeMobileSection === 'chat' ? 'is-active' : ''}`}
-                  data-testid="sculpture-nav-chat-btn"
-                  onClick={() => scrollToModalSection('chat')}
-                >
-                  💬 Chat
-                </button>
                 <button
                   type="button"
                   className={`sculpture-section-nav-chip ${activeMobileSection === 'metadata' ? 'is-active' : ''}`}
@@ -4026,16 +4008,7 @@ export default function SculptureModal({
           </div>
         ) : null}
 
-        {/* 3. IRL Chat (formerly "Land Chat Board") — clear in-person lock + live message count on this land */}
-        <SculptureIrlChatPanel
-          messageCount={irlChatSummary.messageCount}
-          pinCount={pinBatchInfo?.pinCount ?? irlChatSummary.pinCount ?? sculpture.pinSummary?.pinCount ?? 0}
-          landName={scLandDisplayName}
-          distanceLabel={distanceLabel}
-          googleMapsUrl={googleMapsUrl}
-        />
-
-        {/* 3b. Triggers, Surface Links & Transport on this Object */}
+        {/* 3. Triggers, Surface Links & Transport on this Object (Chat is Land-only, never on individual objects) */}
         {sculpture?.parcelId && (
           <PrimitivesPanel
             parcelId={sculpture.parcelId}

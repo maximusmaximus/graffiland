@@ -428,12 +428,12 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
         assert.ok(view.getByTestId('sculpture-overview-panel'));
       });
 
-      // (A) Panel Order: Overview is FIRST inside sculpture-scroll-body, followed by Save Artwork Changes (open by default), Modify, IRL Chat, Metadata (collapsed), Transfer (collapsed)
+      // (A) Panel Order: Overview is FIRST inside sculpture-scroll-body, followed by Save Artwork Changes (open by default), Modify, Metadata (collapsed), Transfer (collapsed) — NO Chat panel on objects (Land-only!)
       const scrollBody = view.getByTestId('sculpture-scroll-body');
       const overviewEl = view.getByTestId('sculpture-overview-panel');
       const savePanelEl = view.getByTestId('sculpture-save-panel');
       const modifyEl = view.getByTestId('sculpture-transform-studio');
-      const irlChatEl = view.getByTestId('sculpture-irl-chat-panel');
+      assert.equal(view.queryByTestId('sculpture-irl-chat-panel'), null, 'Chat is Land-only — SculptureModal must not render IRL Chat on objects');
       const metadataEl = view.getByTestId('sculpture-metadata-panel');
       const transferEl = view.getByTestId('sculpture-transfer-panel');
       assert.equal(scrollBody.firstElementChild, overviewEl, 'Overview must be the first panel');
@@ -442,8 +442,7 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
       assert.equal(savePanelEl.getAttribute('data-save-panel-open'), 'true');
       assert.ok(savePanelEl.contains(view.getByTestId('sculpture-save-transform-btn')));
       assert.ok(!modifyEl.contains(view.getByTestId('sculpture-save-transform-btn')));
-      assert.ok(modifyEl.compareDocumentPosition(irlChatEl) & 4);
-      assert.ok(irlChatEl.compareDocumentPosition(metadataEl) & 4);
+      assert.ok(modifyEl.compareDocumentPosition(metadataEl) & 4);
       assert.ok(metadataEl.compareDocumentPosition(transferEl) & 4);
 
       // (B) Overview heading, top-right map "(i)" hides name/GPS, no top Tx button, and "More" unfolds stats
@@ -508,11 +507,9 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
       assert.equal(landNameInput.value, 'Phoenix Plaza');
       assert.equal(apiCalls.length, callsBeforeDiscard);
 
-      // (E) IRL Chat shows new title, in-person requirement, and exact land message count
-      assert.ok(irlChatEl.textContent.includes('IRL Chat'));
-      assert.ok(!irlChatEl.textContent.includes('Land Chat Board'));
-      assert.ok(view.getByTestId('irl-chat-message-count').textContent.includes('7 messages on this land'));
-      assert.match(view.getByTestId('irl-chat-inperson-notice').textContent, /in person/i);
+      // (E) Chat is strictly Land-only — SculptureModal renders NO IRL Chat panel or Chat nav chip on objects
+      assert.equal(view.queryByTestId('sculpture-irl-chat-panel'), null);
+      assert.equal(view.queryByTestId('sculpture-nav-chat-btn'), null);
 
       // (F) Metadata panel starts minimized by default, expands on toggle, and contains "Proof of Location" nested inside it (not Transfer!)
       assert.ok(metadataEl.textContent.includes('Metadata'));
