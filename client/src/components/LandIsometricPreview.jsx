@@ -305,6 +305,20 @@ function IsometricFallbackBlueprint({
               </button>
               <button
                 type="button"
+                className="plot-iso-callout-details-btn"
+                data-testid="plot-artwork-details-btn"
+                data-sculpture-id={c.sculptureId}
+                aria-label={`Details for ${c.title}`}
+                title={`View details for "${c.title}"`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectSculpture?.(c.sculpture);
+                }}
+              >
+                <XeroIcon emoji="👀" size={c.sizeTier === 'large' ? 13 : 11} />
+              </button>
+              <button
+                type="button"
                 className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
                 data-testid="plot-artwork-label-copy-btn"
                 data-sculpture-id={c.sculptureId}
@@ -1576,6 +1590,20 @@ export default function LandIsometricPreview({
                             text={sc.title || '3D Artwork'}
                             className="plot-iso-callout-title"
                           />
+                        </button>
+                        <button
+                          type="button"
+                          className="plot-iso-callout-details-btn"
+                          data-testid="plot-artwork-details-btn"
+                          data-sculpture-id={sc.id}
+                          aria-label={`Details for ${sc.title || '3D Artwork'}`}
+                          title={`View details for "${sc.title || '3D Artwork'}"`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectSculpture?.(sc);
+                          }}
+                        >
+                          <XeroIcon emoji="👀" size={previewSizeTier === 'large' ? 13 : 11} />
                         </button>
                         <button
                           type="button"
