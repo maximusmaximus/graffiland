@@ -4328,36 +4328,98 @@ export async function updateLandOgSettings(
 
 /**
  * Stores a freshly rendered 1200×630 OG preview (with centered SPRAY.LAND logotype)
- * for an individual sculpture. Permitted for sculpture owner/creator or its land holder.
+ * for an individual sculpture.
+ * - Sculpture owners, creators, human land holders, and platform admins can always refresh/replace it.
+ * - Any signed-in viewer may perform a one-time first-time backfill (`backfillOnly: true`) ONLY when
+ *   the visible sculpture currently has no stored `og_preview_url`, using an atomic conditional UPDATE
+ *   so existing previews can never be overwritten by non-owners.
  */
 export async function updateSculptureOgPreview(
   db,
-  { sculptureId, user, previewDataUrl, offloadImageFn = null }
+  { sculptureId, user, previewDataUrl, backfillOnly = false, offloadImageFn = null }
 ) {
   if (!user) throw new McpServiceError('Google sign-in required.', 401);
-  const perm = await checkSculptureOrLandOwnership(db, {
-    sculptureId,
-    user,
-    allowHidden: true
-  });
+  const cleanId = String(sculptureId || '').trim();
+  if (!cleanId) throw new McpServiceError('Sculpture ID is required.', 400);
+
+  const row = await db.get('SELECT * FROM sculptures WHERE id = ?', [cleanId]);
+  if (!row) {
+    throw new McpServiceError('Sculpture not found.', 404);
+  }
+
+  const isPlatformAdmin = Boolean(user?.is_admin || user?.isAdmin);
+  const isCreatorMatch = Boolean(
+    user?.id && row.creator_sub && String(row.creator_sub) === String(user.id)
+  );
+  let isAuthorizedModerator = isPlatformAdmin || isCreatorMatch;
+  if (!isAuthorizedModerator) {
+    try {
+      await checkSculptureOrLandOwnership(db, {
+        sculptureId: cleanId,
+        user,
+        allowHidden: true
+      });
+      isAuthorizedModerator = true;
+    } catch (err) {
+      const errStatus = err?.statusCode ?? err?.status;
+      if (errStatus !== 403) throw err;
+      isAuthorizedModerator = false;
+    }
+  }
+
+  const existingOgUrl = String(row.og_preview_url || '').trim();
+  if (!isAuthorizedModerator) {
+    if (row.hidden) {
+      throw new McpServiceError('Sculpture not found.', 404);
+    }
+    if (!backfillOnly || existingOgUrl) {
+      throw new McpServiceError(
+        'Only the sculpture owner, land owner, or an admin can replace an existing 3D OG preview.',
+        403
+      );
+    }
+  }
+
   const validDataUrl = assertValidOgDataUrl(previewDataUrl, 'sculpture OG preview');
   let storedUrl = validDataUrl;
   if (typeof offloadImageFn === 'function') {
     const off = await offloadImageFn({
       dataUrl: validDataUrl,
       prefix: 'previews',
-      id: `sc-og-${perm.row.id}`
+      id: `sc-og-${row.id}`
     });
     if (off?.url) storedUrl = off.url;
   }
-  await db.run('UPDATE sculptures SET og_preview_url = ? WHERE id = ?', [
-    storedUrl,
-    perm.row.id
-  ]);
+
+  if (!isAuthorizedModerator) {
+    await db.run(
+      `UPDATE sculptures
+          SET og_preview_url = ?
+        WHERE id = ?
+          AND hidden = 0
+          AND (og_preview_url IS NULL OR og_preview_url = '')`,
+      [storedUrl, row.id]
+    );
+    const updatedRow = await db
+      .get('SELECT og_preview_url FROM sculptures WHERE id = ?', [row.id])
+      .catch(() => null);
+    const finalUrl = String(updatedRow?.og_preview_url || storedUrl).trim();
+    return {
+      ok: true,
+      sculptureId: row.id,
+      ogPreviewUrl: finalUrl,
+      backfilled: finalUrl === storedUrl,
+      alreadyPopulated: finalUrl !== storedUrl
+    };
+  }
+
+  await db.run('UPDATE sculptures SET og_preview_url = ? WHERE id = ?', [storedUrl, row.id]);
   return {
     ok: true,
-    sculptureId: perm.row.id,
-    ogPreviewUrl: storedUrl
+    sculptureId: row.id,
+    ogPreviewUrl: storedUrl,
+    backfilled: false,
+    alreadyPopulated: false
   };
 }
 

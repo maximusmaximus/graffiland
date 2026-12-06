@@ -4731,6 +4731,7 @@ export default {
           sculptureId,
           user,
           previewDataUrl: body?.previewDataUrl || '',
+          backfillOnly: Boolean(body?.backfillOnly),
           offloadImageFn: ({ dataUrl, prefix, id }) =>
             offloadDataUrlToR2(env, { dataUrl, prefix, id, origin: url.origin })
         });

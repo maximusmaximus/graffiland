@@ -515,4 +515,127 @@ describe('Signal Messenger OG Previews, Range/206 Delivery, Alt Tags & Object Sh
     assert.match(composerSrc, /drawContainImageWithBackdrop/);
     assert.match(composerSrc, /image\/jpeg/);
   });
+
+  test('7. First-time 3D OG backfill works once for signed-in viewers, blocks non-owner overwrites, and allows owner/admin Refresh', async () => {
+    const TINY_PNG_1 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const TINY_PNG_2 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const TINY_PNG_3 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+
+    const login = async (email, name, username) =>
+      fetch(`${baseUrl}/api/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ devProfile: { email, name, username } })
+      }).then((r) => r.json());
+
+    const ownerAuth = await login('og-backfill-owner@spray.test', 'Owner', 'og_owner_bf');
+    const viewerAuth = await login('og-backfill-viewer@spray.test', 'Viewer', 'og_viewer_bf');
+    const intruderAuth = await login('og-backfill-intruder@spray.test', 'Intruder', 'og_intruder_bf');
+
+    const claimRes = await fetch(`${baseUrl}/api/lands/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerAuth.token}` },
+      body: JSON.stringify({
+        lat: 37.8065,
+        lng: -122.4642,
+        customName: 'THE CHROME THINKER',
+        volume: { centerLat: 37.8065, centerLng: -122.4642, widthMeters: 20, depthMeters: 20, heightMeters: 16, rotationDeg: 0 }
+      })
+    }).then((r) => r.json());
+    const parcelId = claimRes.parcelId || claimRes.parcel?.parcelId;
+    assert.ok(parcelId);
+
+    const pubRes = await fetch(`${baseUrl}/api/lands/${encodeURIComponent(parcelId)}/sculptures`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerAuth.token}` },
+      body: JSON.stringify({
+        title: 'Chrome Thinker in a Top Hat',
+        description: 'Mirror chrome thinker on Crissy Field beach.',
+        voxels: [{ x: 0, y: 0, z: 0, color: '#cbd5e1' }]
+      })
+    }).then((r) => r.json());
+    const scId = pubRes.sculpture?.id || pubRes.id;
+    assert.ok(scId);
+
+    // 7a) Non-owner WITHOUT backfillOnly is rejected (403) even when og_preview_url is empty
+    const noFlagRes = await fetch(`${baseUrl}/api/sculptures/${encodeURIComponent(scId)}/og-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${viewerAuth.token}` },
+      body: JSON.stringify({ previewDataUrl: TINY_PNG_1 })
+    });
+    assert.equal(noFlagRes.status, 403);
+
+    // 7b) Signed-in viewer WITH backfillOnly: true succeeds once when og_preview_url is empty
+    const backfillRes = await fetch(`${baseUrl}/api/sculptures/${encodeURIComponent(scId)}/og-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${viewerAuth.token}` },
+      body: JSON.stringify({ previewDataUrl: TINY_PNG_1, backfillOnly: true })
+    });
+    assert.equal(backfillRes.status, 200);
+    const backfillJson = await backfillRes.json();
+    assert.equal(backfillJson.ok, true);
+    assert.equal(backfillJson.backfilled, true);
+    assert.equal(backfillJson.alreadyPopulated, false);
+
+    // Live OG endpoint now serves the backfilled 3D preview!
+    const ogAfterBackfill = await fetch(`${baseUrl}/api/og/sculpture/${encodeURIComponent(scId)}.png`);
+    assert.equal(ogAfterBackfill.status, 200);
+    assert.equal(ogAfterBackfill.headers.get('x-og-source'), 'sculpture-3d-og');
+    const sigAfterBackfill = ogAfterBackfill.headers.get('x-og-content-sig');
+
+    // 7c) Non-owner CANNOT overwrite the now-populated og_preview_url (even with backfillOnly: true)
+    const overwriteAttempt = await fetch(`${baseUrl}/api/sculptures/${encodeURIComponent(scId)}/og-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${intruderAuth.token}` },
+      body: JSON.stringify({ previewDataUrl: TINY_PNG_2, backfillOnly: true })
+    });
+    assert.equal(overwriteAttempt.status, 403);
+
+    // 7d) Owner CAN always refresh/replace the 3D OG preview at any time, rotating content signature
+    const ownerRefreshRes = await fetch(`${baseUrl}/api/sculptures/${encodeURIComponent(scId)}/og-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerAuth.token}` },
+      body: JSON.stringify({ previewDataUrl: TINY_PNG_3 })
+    });
+    assert.equal(ownerRefreshRes.status, 200);
+    const ownerRefreshJson = await ownerRefreshRes.json();
+    assert.equal(ownerRefreshJson.ok, true);
+    assert.equal(ownerRefreshJson.backfilled, false);
+
+    const ogAfterRefresh = await fetch(`${baseUrl}/api/og/sculpture/${encodeURIComponent(scId)}.png`);
+    assert.equal(ogAfterRefresh.status, 200);
+    assert.equal(ogAfterRefresh.headers.get('x-og-source'), 'sculpture-3d-og');
+    assert.notEqual(ogAfterRefresh.headers.get('x-og-content-sig'), sigAfterBackfill);
+  });
+
+  test('8. SculptureModal & SculptureViewer3D wire native 1200x630 auto-backfill, clean live capture, and Refresh 3D Preview button', () => {
+    const thumbSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/utils/sculptureThumbnailRenderer.js'),
+      'utf8'
+    );
+    assert.match(thumbSrc, /export function renderSculptureOgSnapshot/);
+    assert.match(thumbSrc, /width = 1200, height = 630/);
+
+    const viewerSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/SculptureViewer3D.jsx'),
+      'utf8'
+    );
+    assert.match(viewerSrc, /captureSnapshotRef = null/);
+    assert.match(viewerSrc, /const captureCleanSnapshot = \(\) =>/);
+    assert.match(viewerSrc, /hideTemp\(gizmoOverlay\)/);
+
+    const modalSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/SculptureModal.jsx'),
+      'utf8'
+    );
+    assert.match(modalSrc, /renderSculptureOgSnapshot/);
+    assert.match(modalSrc, /hasLive3dThumbnailGeometry/);
+    assert.match(modalSrc, /backfillOnly:\s*!canRefreshSculptureOg/);
+    assert.match(modalSrc, /data-testid="sculpture-refresh-og-preview-btn"/);
+    assert.match(modalSrc, /Refresh 3D Preview/);
+    assert.match(modalSrc, /captureSnapshotRef=\{viewerSnapshotRef\}/);
+  });
 });
