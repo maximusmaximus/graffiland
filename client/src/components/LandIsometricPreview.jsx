@@ -144,6 +144,7 @@ function IsometricFallbackBlueprint({
   displayName = '',
   sculptures = [],
   onSelectSculpture = null,
+  onReviewPendingPreview = null,
   onCopySculptureLink = null,
   copiedSculptureId = '',
   unitSystem = 'metric',
@@ -321,7 +322,11 @@ function IsometricFallbackBlueprint({
                     ? `Preview (Pending Approval) — "${c.title}"`
                     : `Open 3D view of "${c.title}"`
                 }
-                onClick={() => onSelectSculpture?.(c.sculpture)}
+                onClick={() =>
+                  c.isPendingPreview && typeof onReviewPendingPreview === 'function'
+                    ? onReviewPendingPreview(c.sculpture)
+                    : onSelectSculpture?.(c.sculpture)
+                }
               >
                 <span className="plot-iso-callout-title-row">
                   {c.isPendingPreview && (
@@ -346,7 +351,11 @@ function IsometricFallbackBlueprint({
                   title={`Open 3D preview & approve "${c.title}"`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onSelectSculpture?.(c.sculpture);
+                    if (typeof onReviewPendingPreview === 'function') {
+                      onReviewPendingPreview(c.sculpture);
+                    } else {
+                      onSelectSculpture?.(c.sculpture);
+                    }
                   }}
                 >
                   👁️
@@ -427,6 +436,8 @@ export default function LandIsometricPreview({
   userLocation = null,
   onSelectParcel = null,
   onSelectSculpture = null,
+  onReviewPendingPreview = null,
+  onOpenPendingInbox = null,
   onFocusParcel = null
 }) {
   const stageRef = useRef(null);
@@ -438,6 +449,7 @@ export default function LandIsometricPreview({
   const fallbackAppliedRef = useRef(false);
   const lastCenteredParcelRef = useRef({ parcelId: '', lat: null, lng: null });
 
+  const [pendingPickerState, setPendingPickerState] = useState({ parcelId: '', open: false });
   const [copiedSculptureId, setCopiedSculptureId] = useState('');
   const handleCopyPreviewSculptureLink = useCallback(async (sc) => {
     if (!sc?.id) return;
@@ -1639,9 +1651,45 @@ export default function LandIsometricPreview({
   const visibleApprovedCount = hydratedPreviewSculptures.filter(
     (sc) => sc && !sc.hidden && !sc.isPendingPreview
   ).length;
-  const pendingPreviewCount = hydratedPreviewSculptures.filter(
+  const visiblePendingPreviews = hydratedPreviewSculptures.filter(
     (sc) => sc && !sc.hidden && sc.isPendingPreview
-  ).length;
+  );
+  const pendingPreviewCount = visiblePendingPreviews.length;
+  const pendingReviewHandler =
+    typeof onReviewPendingPreview === 'function'
+      ? onReviewPendingPreview
+      : typeof onSelectSculpture === 'function'
+        ? onSelectSculpture
+        : null;
+  const canReviewPending = Boolean(pendingReviewHandler || typeof onOpenPendingInbox === 'function');
+  const showPendingPicker =
+    pendingPickerState.open &&
+    pendingPickerState.parcelId === parcel.parcelId &&
+    pendingPreviewCount > 1;
+  const pendingCountLabel =
+    pendingPreviewCount === 1 ? '1 preview' : `${pendingPreviewCount} previews`;
+
+  const handlePendingBadgeClick = (e) => {
+    e?.stopPropagation?.();
+    if (pendingPreviewCount <= 0) return;
+    if (pendingPreviewCount === 1) {
+      setPendingPickerState({ parcelId: parcel.parcelId, open: false });
+      if (pendingReviewHandler) {
+        pendingReviewHandler(visiblePendingPreviews[0]);
+      } else {
+        onOpenPendingInbox?.(e?.currentTarget || null);
+      }
+      return;
+    }
+    if (!pendingReviewHandler && typeof onOpenPendingInbox === 'function') {
+      onOpenPendingInbox(e?.currentTarget || null);
+      return;
+    }
+    setPendingPickerState((prev) => ({
+      parcelId: parcel.parcelId,
+      open: !(prev.open && prev.parcelId === parcel.parcelId)
+    }));
+  };
   const sculptureCount = Math.max(
     visibleApprovedCount,
     Number(parcel.sculptures?.filter((sc) => sc && !sc.hidden)?.length ?? parcel.sculptureCount ?? 0)
@@ -1709,15 +1757,42 @@ export default function LandIsometricPreview({
             <span className="badge teal" style={{ fontSize: 10 }}>
               🗿 {sculptureCount}
             </span>
-            {pendingPreviewCount > 0 && (
-              <span
-                className="badge is-needs-human-art"
-                data-testid="land-preview-pending-count"
-                style={{ fontSize: 10 }}
-              >
-                ⏳ {pendingPreviewCount} preview
-              </span>
-            )}
+            {pendingPreviewCount > 0 &&
+              (canReviewPending ? (
+                <button
+                  type="button"
+                  className={`badge is-needs-human-art land-preview-pending-btn ${
+                    showPendingPicker ? 'is-open' : ''
+                  }`.trim()}
+                  data-testid="land-preview-pending-count"
+                  aria-expanded={pendingPreviewCount > 1 ? showPendingPicker : undefined}
+                  aria-haspopup={pendingPreviewCount > 1 ? 'true' : 'dialog'}
+                  aria-label={
+                    pendingPreviewCount === 1
+                      ? `Review pending preview "${visiblePendingPreviews[0]?.title || 'Pending Artwork'}" to approve or reject`
+                      : `Review ${pendingPreviewCount} pending previews to approve or reject`
+                  }
+                  title={
+                    pendingPreviewCount === 1
+                      ? `Tap to review, approve, or reject "${visiblePendingPreviews[0]?.title || 'Pending Artwork'}"`
+                      : `Tap to pick one of ${pendingPreviewCount} pending previews to approve or reject`
+                  }
+                  onClick={handlePendingBadgeClick}
+                >
+                  <span>⏳ {pendingCountLabel}</span>
+                  <span className="land-preview-pending-cta" aria-hidden="true">
+                    {pendingPreviewCount > 1 ? (showPendingPicker ? '▴' : '· Review ▾') : '· Review ›'}
+                  </span>
+                </button>
+              ) : (
+                <span
+                  className="badge is-needs-human-art"
+                  data-testid="land-preview-pending-count"
+                  style={{ fontSize: 10 }}
+                >
+                  ⏳ {pendingCountLabel}
+                </span>
+              ))}
             {isFrozen && (
               <span className="badge" style={{ fontSize: 10 }}>
                 ❄️ Frozen
@@ -1747,6 +1822,81 @@ export default function LandIsometricPreview({
               </span>
             )}
           </div>
+          {showPendingPicker && (
+            <div
+              className="land-preview-pending-picker"
+              data-testid="land-preview-pending-picker"
+              role="region"
+              aria-label={`Pending approval previews for ${displayName}`}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setPendingPickerState({ parcelId: parcel.parcelId, open: false });
+                }
+              }}
+            >
+              <div className="land-preview-pending-picker-head">
+                <span>⏳ Pending Approval ({pendingPreviewCount})</span>
+                <div className="land-preview-pending-picker-head-actions">
+                  {typeof onOpenPendingInbox === 'function' && (
+                    <button
+                      type="button"
+                      className="land-preview-pending-inbox-btn"
+                      data-testid="land-preview-pending-inbox-btn"
+                      onClick={(e) => {
+                        setPendingPickerState({ parcelId: parcel.parcelId, open: false });
+                        onOpenPendingInbox(e.currentTarget);
+                      }}
+                    >
+                      All in Inbox
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="land-preview-pending-close-btn"
+                    aria-label="Close pending previews list"
+                    onClick={() =>
+                      setPendingPickerState({ parcelId: parcel.parcelId, open: false })
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+              <div className="land-preview-pending-picker-list">
+                {visiblePendingPreviews.map((sc) => {
+                  const modelFormatLabel =
+                    sc.modelType === 'custom-3d'
+                      ? String(sc.customModel?.format || '3D').toUpperCase()
+                      : `${sc.voxelCount || sc.voxels?.length || 0} blocks`;
+                  return (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      className="land-preview-pending-picker-item"
+                      data-testid="land-preview-pending-item"
+                      data-sculpture-id={sc.id}
+                      onClick={() => {
+                        setPendingPickerState({ parcelId: parcel.parcelId, open: false });
+                        pendingReviewHandler?.(sc);
+                      }}
+                    >
+                      <span className="land-preview-pending-item-info">
+                        <span className="land-preview-pending-item-title">
+                          {sc.title || 'Pending Artwork'}
+                        </span>
+                        <span className="land-preview-pending-item-meta mono">
+                          {sc.pendingAgentName ? `${sc.pendingAgentName} · ` : ''}
+                          {modelFormatLabel}
+                        </span>
+                      </span>
+                      <span className="land-preview-pending-item-cta">Approve / Reject ›</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="land-preview-place" data-testid="land-preview-place">
             <XeroIcon emoji="📍" size={12} />
             <span>
@@ -1821,7 +1971,11 @@ export default function LandIsometricPreview({
                               ? `Preview (Pending Approval) — "${sc.title || 'Pending Artwork'}"`
                               : `Open 3D view of "${sc.title || 'Artwork'}"`
                           }
-                          onClick={() => onSelectSculpture?.(sc)}
+                          onClick={() =>
+                            isPendingPreview && pendingReviewHandler
+                              ? pendingReviewHandler(sc)
+                              : onSelectSculpture?.(sc)
+                          }
                         >
                           <span className="plot-iso-callout-title-row">
                             {isPendingPreview && (
@@ -1845,7 +1999,11 @@ export default function LandIsometricPreview({
                             title={`Open 3D preview & approve "${sc.title || '3D Artwork'}"`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              onSelectSculpture?.(sc);
+                              if (pendingReviewHandler) {
+                                pendingReviewHandler(sc);
+                              } else {
+                                onSelectSculpture?.(sc);
+                              }
                             }}
                           >
                             👁️
@@ -1930,6 +2088,7 @@ export default function LandIsometricPreview({
             displayName={displayName}
             sculptures={hydratedPreviewSculptures.filter((sc) => sc && !sc.hidden && sc.id)}
             onSelectSculpture={onSelectSculpture}
+            onReviewPendingPreview={pendingReviewHandler}
             onCopySculptureLink={handleCopyPreviewSculptureLink}
             copiedSculptureId={copiedSculptureId}
             unitSystem={unitSystem}

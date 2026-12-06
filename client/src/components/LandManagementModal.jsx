@@ -36,7 +36,7 @@ import LandDeedPanel from './LandDeedPanel.jsx';
 import LandDaoSettingsCard from './LandDaoSettingsCard.jsx';
 import LandIsometricPreview from './LandIsometricPreview.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
-import { GlobalNotificationBell } from './NotificationCenter.jsx';
+import { GlobalNotificationBell, useNotificationCenter } from './NotificationCenter.jsx';
 import PrimitivesPanel from './PrimitivesPanel.jsx';
 import SculptureRevisionsPanel from './SculptureRevisionsPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
@@ -87,6 +87,9 @@ export default function LandManagementModal({
   onClose
 }) {
   const { unitSystem } = useMeasurementUnits(userLocation);
+  const notifCenter = useNotificationCenter();
+  const prevNotifPendingCountRef = useRef(notifCenter?.pendingCount);
+  const pendingHydrateBusyRef = useRef(false);
   const chatTitle = isMobile ? 'Chat' : 'Land Chat';
   const [workspace, setWorkspace] = useState(null);
   const [selectedParcelId, setSelectedParcelId] = useState(initialParcelId || '');
@@ -275,6 +278,51 @@ export default function LandManagementModal({
     ? orderedParcels.findIndex((p) => p.parcelId === activeParcel.parcelId)
     : -1;
 
+  useEffect(() => {
+    const nextCount = notifCenter?.pendingCount;
+    const prevCount = prevNotifPendingCountRef.current;
+    prevNotifPendingCountRef.current = nextCount;
+    if (
+      !user?.id ||
+      prevCount === undefined ||
+      nextCount === undefined ||
+      prevCount === nextCount ||
+      typeof api.listPendingSignatures !== 'function'
+    ) {
+      return undefined;
+    }
+    let cancelled = false;
+    api
+      .listPendingSignatures()
+      .then((pendingRes) => {
+        if (cancelled) return;
+        const pendingList = Array.isArray(pendingRes?.requests)
+          ? pendingRes.requests
+          : Array.isArray(pendingRes?.pending)
+            ? pendingRes.pending
+            : [];
+        setPendingApprovals(pendingList);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [notifCenter?.pendingCount, user?.id]);
+
+  const pendingCountByParcelKey = useMemo(() => {
+    const map = new Map();
+    if (!Array.isArray(pendingApprovals) || pendingApprovals.length === 0) return map;
+    const previews = buildPendingPreviewSculptures(pendingApprovals, {
+      parcels: orderedParcels
+    });
+    for (const sc of previews) {
+      const key = normalizeParcelKey(sc?.parcelId);
+      if (!key) continue;
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+    return map;
+  }, [orderedParcels, pendingApprovals]);
+
   const activeParcelPendingPreviews = useMemo(() => {
     if (!activeParcel?.parcelId || !Array.isArray(pendingApprovals) || pendingApprovals.length === 0) {
       return [];
@@ -289,6 +337,56 @@ export default function LandManagementModal({
       existingSculptures: activeParcel.sculptures || []
     });
   }, [activeParcel, pendingApprovals]);
+
+  const handleOpenPendingInbox = useCallback(
+    (anchorEl = null) => {
+      if (typeof notifCenter?.openNotifications === 'function') {
+        notifCenter.openNotifications('inbox', anchorEl);
+        return;
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+        );
+      }
+    },
+    [notifCenter]
+  );
+
+  const handleReviewPendingPreview = useCallback(
+    async (previewSc) => {
+      if (!previewSc) return;
+      if (typeof onSelectSculpture !== 'function') {
+        handleOpenPendingInbox();
+        return;
+      }
+      if (previewSc.pendingRequest?.id) {
+        onClose?.();
+        onSelectSculpture(previewSc);
+        return;
+      }
+      if (pendingHydrateBusyRef.current) return;
+      let targetPreview = previewSc;
+      const reqId = previewSc.pendingRequestId || '';
+      if (reqId && typeof api.getSignatureRequest === 'function') {
+        pendingHydrateBusyRef.current = true;
+        try {
+          const sigRes = await api.getSignatureRequest(reqId);
+          const fullReq = sigRes?.request || sigRes;
+          if (fullReq?.id) {
+            targetPreview = { ...previewSc, pendingRequest: fullReq };
+          }
+        } catch {
+          // Proceed with the existing preview object if hydration fails
+        } finally {
+          pendingHydrateBusyRef.current = false;
+        }
+      }
+      onClose?.();
+      onSelectSculpture(targetPreview);
+    },
+    [handleOpenPendingInbox, onClose, onSelectSculpture]
+  );
 
   function focusLandPreviewSection() {
     const move = () => {
@@ -914,6 +1012,8 @@ export default function LandManagementModal({
                       const isActive = activeParcel?.parcelId === p.parcelId;
                       const landLabel = resolveLandDisplayName(p, { defaultName: 'Land' });
                       const isFrozenParcel = Boolean(p.frozen || p.settings?.frozen);
+                      const rowPendingCount =
+                        pendingCountByParcelKey.get(normalizeParcelKey(p.parcelId)) || 0;
                       return (
                         <button
                           key={p.parcelId}
@@ -930,6 +1030,14 @@ export default function LandManagementModal({
                           <span className="land-mgmt-land-name">{landLabel}</span>
                           <span className="land-mgmt-land-meta mono">
                             <span>{p.sculptureCount || 0} art</span>
+                            {rowPendingCount > 0 && (
+                              <span
+                                className="land-mgmt-land-pending-pill"
+                                data-testid="land-mgmt-land-row-pending"
+                              >
+                                ⏳ {rowPendingCount}
+                              </span>
+                            )}
                             {isActive && <span className="land-mgmt-land-active-pill">Previewing</span>}
                           </span>
                         </button>
@@ -972,11 +1080,17 @@ export default function LandManagementModal({
                     onSelectSculpture={
                       onSelectSculpture
                         ? (sc) => {
+                            if (sc?.isPendingPreview) {
+                              handleReviewPendingPreview(sc);
+                              return;
+                            }
                             onClose?.();
                             onSelectSculpture(sc);
                           }
                         : null
                     }
+                    onReviewPendingPreview={handleReviewPendingPreview}
+                    onOpenPendingInbox={handleOpenPendingInbox}
                     onFocusParcel={
                       onFocusParcel
                         ? (p, vol) => {
