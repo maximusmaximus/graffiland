@@ -20,7 +20,7 @@ export async function verifyGoogleSignIn({ credential, devProfile }) {
     return {
       sub: `google:${payload.sub}`,
       email: payload.email.toLowerCase(),
-      name: payload.name || payload.email.split('@')[0],
+      name: String(payload.name || '').trim() || 'Creator',
       picture: payload.picture || ''
     };
   }
@@ -29,7 +29,7 @@ export async function verifyGoogleSignIn({ credential, devProfile }) {
     const email = String(devProfile.email || '')
       .trim()
       .toLowerCase();
-    const name = String(devProfile.name || '').trim() || email.split('@')[0] || 'Artist';
+    const name = String(devProfile.name || '').trim() || 'Creator';
     if (!email || !email.includes('@')) {
       throw new Error('Valid email is required for Google dev sign-in');
     }
@@ -124,6 +124,7 @@ export function sanitizeUser(userRow) {
       userRow.profile_public === undefined || userRow.profile_public === null
         ? true
         : Number(userRow.profile_public) !== 0,
+    showAgentNames: Number(userRow.show_agent_names || 0) === 1,
     userNumber,
     walletAddress: userRow.wallet_address,
     customPayoutAddress: userRow.custom_payout_address || '',

@@ -1542,7 +1542,9 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     // Land details show steward/quests/contributors without duplicating dimensions already shown in card header
     const card0Details = cards[0].querySelector('[data-testid="mobile-land-card-details"]');
     assert.equal(card0Details.textContent.includes('79×52×118 ft'), false);
-    assert.ok(cards[0].textContent.includes('PainterBot'));
+    assert.equal(cards[0].textContent.includes('PainterBot'), false);
+    assert.ok(cards[0].textContent.includes('AI Steward'));
+    assert.ok(cards[0].querySelector('[data-testid="user-handle-ai-pill"]'));
     assert.ok(cards[0].querySelector('[data-testid="user-handle-badge"]'));
     assert.ok(cards[0].textContent.includes('2 open quests'));
     assert.ok(cards[1].textContent.includes('3 contributors'));

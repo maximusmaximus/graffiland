@@ -1895,7 +1895,13 @@ export default function MobileMapSheet({
                                 username: land.stewardUsername,
                                 stewardName: land.stewardName,
                                 stewardType: land.stewardType,
-                                avatarImage: land.stewardAvatar
+                                avatarImage: land.stewardAvatar,
+                                isAiPlaced: Boolean(land.isAiPlaced),
+                                collaboratorUsername: land.collaboratorUsername,
+                                collaboratorHandle: land.collaboratorHandle,
+                                collaboratorNote: land.collaboratorNote,
+                                showAgentName: Boolean(land.showAgentName),
+                                agentName: land.agentName || ''
                               }}
                               fallback={land.stewardType === 'agent' ? 'AI Steward' : 'Land Holder'}
                               size="xs"
@@ -1909,7 +1915,13 @@ export default function MobileMapSheet({
                                 username: land.stewardUsername,
                                 stewardName: land.stewardName,
                                 stewardType: land.stewardType,
-                                avatarImage: land.stewardAvatar
+                                avatarImage: land.stewardAvatar,
+                                isAiPlaced: Boolean(land.isAiPlaced),
+                                collaboratorUsername: land.collaboratorUsername,
+                                collaboratorHandle: land.collaboratorHandle,
+                                collaboratorNote: land.collaboratorNote,
+                                showAgentName: Boolean(land.showAgentName),
+                                agentName: land.agentName || ''
                               }}
                               fallback={land.stewardType === 'agent' ? 'AI Steward' : 'Land Holder'}
                               size="xs"
@@ -2075,7 +2087,14 @@ export default function MobileMapSheet({
                                               id: sc.creatorSub,
                                               username: sc.creatorUsername,
                                               creatorName: sc.creatorName,
-                                              avatarImage: sc.creatorAvatar
+                                              avatarImage: sc.creatorAvatar,
+                                              isAiPlaced: Boolean(sc.isAiPlaced),
+                                              collaboratorUsername: sc.collaboratorUsername,
+                                              collaboratorHandle: sc.collaboratorHandle,
+                                              collaboratorNote: sc.collaboratorNote,
+                                              showAgentName: Boolean(sc.showAgentName),
+                                              agentName: sc.agentName || '',
+                                              layerRole: sc.layerRole
                                             }}
                                             fallback="Creator"
                                             size="xs"

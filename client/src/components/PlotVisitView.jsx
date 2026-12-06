@@ -3395,7 +3395,18 @@ export default function PlotVisitView({
                               </div>
                               <div className="plot-detail-meta-chips">
                                 <span className="mobile-sc-chip">
-                                  🤖 {selectedArtwork.pendingAgentName || 'Paired Agent'}
+                                  <UserHandleBadge
+                                    user={{
+                                      id: user?.id || activeParcel?.ownerSub,
+                                      username: user?.username || activeParcel?.collaboratorUsername || activeParcel?.stewardUsername,
+                                      isAiPlaced: true,
+                                      agentName: selectedArtwork.pendingAgentName || '',
+                                      showAgentNames: Boolean(user?.showAgentNames)
+                                    }}
+                                    isAiPlaced
+                                    fallback="AI Agent"
+                                    size="xs"
+                                  />
                                 </span>
                                 <span className="mobile-sc-chip">
                                   {selectedArtwork.modelType === 'custom-3d'
@@ -3538,7 +3549,14 @@ export default function PlotVisitView({
                                     id: selectedArtwork.creatorSub,
                                     username: selectedArtwork.creatorUsername,
                                     creatorName: selectedArtwork.creatorName,
-                                    avatarImage: selectedArtwork.creatorAvatar
+                                    avatarImage: selectedArtwork.creatorAvatar,
+                                    isAiPlaced: Boolean(selectedArtwork.isAiPlaced),
+                                    collaboratorUsername: selectedArtwork.collaboratorUsername,
+                                    collaboratorHandle: selectedArtwork.collaboratorHandle,
+                                    collaboratorNote: selectedArtwork.collaboratorNote,
+                                    showAgentName: Boolean(selectedArtwork.showAgentName),
+                                    agentName: selectedArtwork.agentName || '',
+                                    layerRole: selectedArtwork.layerRole
                                   }}
                                   fallback="Creator"
                                   size="xs"
@@ -3880,7 +3898,19 @@ export default function PlotVisitView({
                                     </span>
                                   </div>
                                   <div className="plot-pending-item-meta">
-                                    🤖 {item.agentName || 'Paired Agent'} · {String(item.action || '').replace(/_/g, ' ')}
+                                    <UserHandleBadge
+                                      user={{
+                                        id: user?.id || activeParcel?.ownerSub,
+                                        username: user?.username || activeParcel?.collaboratorUsername || activeParcel?.stewardUsername,
+                                        isAiPlaced: true,
+                                        agentName: item.agentName || '',
+                                        showAgentNames: Boolean(user?.showAgentNames)
+                                      }}
+                                      isAiPlaced
+                                      fallback="AI Agent"
+                                      size="xs"
+                                    />{' '}
+                                    · {String(item.action || '').replace(/_/g, ' ')}
                                   </div>
                                   <p className="plot-pending-item-desc">{desc}</p>
                                   {itemError?.message && (
@@ -4003,7 +4033,13 @@ export default function PlotVisitView({
                                 username: activeParcel.stewardUsername,
                                 stewardName: activeParcel.stewardName,
                                 stewardType: activeParcel.stewardType,
-                                avatarImage: activeParcel.stewardAvatar
+                                avatarImage: activeParcel.stewardAvatar,
+                                isAiPlaced: Boolean(activeParcel.isAiPlaced),
+                                collaboratorUsername: activeParcel.collaboratorUsername,
+                                collaboratorHandle: activeParcel.collaboratorHandle,
+                                collaboratorNote: activeParcel.collaboratorNote,
+                                showAgentName: Boolean(activeParcel.showAgentName),
+                                agentName: activeParcel.agentName || ''
                               }}
                               fallback={
                                 activeParcel.stewardType === 'agent' ? 'AI Steward' : 'Land Holder'
@@ -4019,7 +4055,13 @@ export default function PlotVisitView({
                                 username: activeParcel.stewardUsername,
                                 stewardName: activeParcel.stewardName,
                                 stewardType: activeParcel.stewardType,
-                                avatarImage: activeParcel.stewardAvatar
+                                avatarImage: activeParcel.stewardAvatar,
+                                isAiPlaced: Boolean(activeParcel.isAiPlaced),
+                                collaboratorUsername: activeParcel.collaboratorUsername,
+                                collaboratorHandle: activeParcel.collaboratorHandle,
+                                collaboratorNote: activeParcel.collaboratorNote,
+                                showAgentName: Boolean(activeParcel.showAgentName),
+                                agentName: activeParcel.agentName || ''
                               }}
                               fallback={
                                 activeParcel.stewardType === 'agent' ? 'AI Steward' : 'Land Holder'

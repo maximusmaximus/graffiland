@@ -3403,6 +3403,12 @@ function useNotificationEngine({
               </div>
             )}
             <MeasurementUnitSetting compact />
+            {user?.id && (
+              <AgentNamesActivitySetting
+                user={user}
+                onSaved={(msg) => flashSettingsSaved?.(msg)}
+              />
+            )}
             <div className="notif-push-card">
               <div className="notif-push-info">
                 <strong>🔔 Browser Notifications</strong>
@@ -3660,6 +3666,89 @@ function StandaloneNotificationCenter(props) {
         )}
       </button>
       {engine.popoverNode}
+    </div>
+  );
+}
+
+function AgentNamesActivitySetting({ user, onSaved = null }) {
+  const [enabled, setEnabled] = useState(() => Boolean(user?.showAgentNames));
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setEnabled(Boolean(user?.showAgentNames));
+  }, [user?.showAgentNames]);
+
+  useEffect(() => {
+    const sync = (ev) => {
+      if (typeof ev?.detail?.showAgentNames === 'boolean') {
+        setEnabled(ev.detail.showAgentNames);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('graffiland:profile-settings-updated', sync);
+      return () => window.removeEventListener('graffiland:profile-settings-updated', sync);
+    }
+    return undefined;
+  }, []);
+
+  const handleToggle = async () => {
+    if (busy || !user?.id) return;
+    const nextVal = !enabled;
+    setBusy(true);
+    try {
+      const res = await api.updateProfile({ showAgentNames: nextVal });
+      setEnabled(Boolean(res?.user?.showAgentNames ?? nextVal));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('graffiland:profile-settings-updated', {
+            detail: { showAgentNames: nextVal, user: res?.user || null }
+          })
+        );
+      }
+      const msg = nextVal
+        ? 'AI agent names shown in activities.'
+        : 'AI actions show your primary @username.';
+      if (onSaved) {
+        onSaved(msg);
+      } else {
+        notifySettingsSaved(msg);
+      }
+    } catch {
+      // keep previous value on error
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="notif-push-card" data-testid="notif-agent-names-setting">
+      <div className="notif-push-info">
+        <strong>
+          <span className="profile-ai-pill is-inline" aria-hidden="true">
+            AI
+          </span>{' '}
+          Show Agent Names in Activity
+        </strong>
+        <span>
+          {enabled
+            ? 'Showing your paired agent name with an AI badge linked to your primary account.'
+            : 'Hidden (default) — AI actions show your primary @username with an AI badge.'}
+        </span>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-label="Toggle Show Agent Names in Activity"
+        data-testid="notif-setting-toggle-show-agent-names"
+        disabled={busy}
+        className={`btn btn-xs notif-push-toggle-btn ${enabled ? 'btn-primary' : ''}${
+          busy ? ' is-spray-pending' : ''
+        }`}
+        onClick={handleToggle}
+      >
+        {busy ? <SprayCanPendingLoader size={12} /> : enabled ? 'On ✓' : 'Off'}
+      </button>
     </div>
   );
 }

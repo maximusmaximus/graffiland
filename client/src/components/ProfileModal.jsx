@@ -132,12 +132,33 @@ export default function ProfileModal({
   });
   const [saving, setSaving] = useState(false);
   const [privacyBusy, setPrivacyBusy] = useState(false);
+  const [agentNamePrefBusy, setAgentNamePrefBusy] = useState(false);
   const [telemetryEnabled, setTelemetryEnabled] = useState(() => !isTelemetryOptedOut());
 
   useEffect(() => {
     const syncPref = () => setTelemetryEnabled(!isTelemetryOptedOut());
+    const syncProfileSettings = (ev) => {
+      if (typeof ev?.detail?.showAgentNames === 'boolean') {
+        const nextVal = ev.detail.showAgentNames;
+        setData((prev) =>
+          prev?.profile
+            ? {
+                ...prev,
+                profile: {
+                  ...prev.profile,
+                  showAgentNames: nextVal
+                }
+              }
+            : prev
+        );
+      }
+    };
     window.addEventListener('sprayland-telemetry-pref', syncPref);
-    return () => window.removeEventListener('sprayland-telemetry-pref', syncPref);
+    window.addEventListener('graffiland:profile-settings-updated', syncProfileSettings);
+    return () => {
+      window.removeEventListener('sprayland-telemetry-pref', syncPref);
+      window.removeEventListener('graffiland:profile-settings-updated', syncProfileSettings);
+    };
   }, []);
 
   const handleToggleTelemetry = () => {
@@ -541,6 +562,11 @@ export default function ProfileModal({
   const isProfilePublic = profile
     ? profile.profilePublic !== false
     : user?.profilePublic !== false;
+  const showAgentNames = Boolean(
+    profile && profile.showAgentNames !== undefined
+      ? profile.showAgentNames
+      : user?.showAgentNames
+  );
   const isLockedPrivate = Boolean(
     !isOwner && (data?.isPrivate || profile?.isPrivate || profile?.profilePublic === false)
   );
@@ -611,6 +637,51 @@ export default function ProfileModal({
       setSaveError(err?.message || 'Could not update public profile setting.');
     } finally {
       setPrivacyBusy(false);
+    }
+  }
+
+  async function handleToggleShowAgentNames() {
+    if (!isOwner || agentNamePrefBusy) return;
+    const nextShow = !showAgentNames;
+    setAgentNamePrefBusy(true);
+    setSaveError('');
+    try {
+      const saver = saveProfileFn || ((payload) => api.updateProfile(payload));
+      const res = await saver({ showAgentNames: nextShow });
+      if (res?.user) {
+        onUserUpdate?.(res.user);
+      }
+      if (res?.profile) {
+        setData(res);
+      } else {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                profile: {
+                  ...(prev.profile || {}),
+                  showAgentNames: nextShow
+                }
+              }
+            : prev
+        );
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('graffiland:profile-settings-updated', {
+            detail: { showAgentNames: nextShow, user: res?.user || null }
+          })
+        );
+      }
+      const msg = nextShow
+        ? 'AI agent names turned ON — your paired agent names will appear alongside the AI label.'
+        : 'AI agent names turned OFF — AI actions will show your primary @username with the AI label.';
+      setSaveNotice(msg);
+      notifySettingsSaved(msg);
+    } catch (err) {
+      setSaveError(err?.message || 'Could not update AI agent name setting.');
+    } finally {
+      setAgentNamePrefBusy(false);
     }
   }
 
@@ -1318,6 +1389,63 @@ export default function ProfileModal({
                         </button>
                       </div>
                     </div>
+
+                    <div
+                      className="unit-setting-card profile-privacy-setting-card"
+                      data-testid="profile-agent-names-setting"
+                      data-show-agent-names={showAgentNames ? 'true' : 'false'}
+                    >
+                      <div className="ar-settings-toggle-row" style={{ borderTop: 'none', paddingTop: 0 }}>
+                        <div className="ar-settings-toggle-copy">
+                          <strong>
+                            <span className="profile-ai-pill is-inline" aria-hidden="true">AI</span>{' '}
+                            Show Agent Names in Activity
+                          </strong>
+                          <span>
+                            {showAgentNames
+                              ? 'Visible — AI-placed items and recent activities show your paired agent name with an AI badge linked to your primary account.'
+                              : 'Hidden (default) — AI-placed items show your primary @username with an AI badge and collaborator info.'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={showAgentNames}
+                          aria-label="Toggle Show Agent Names in Activity"
+                          data-testid="setting-toggle-show-agent-names"
+                          disabled={agentNamePrefBusy}
+                          className={`btn btn-xs ar-setting-switch-btn ${
+                            showAgentNames ? 'btn-primary is-on' : ''
+                          }${agentNamePrefBusy ? ' is-spray-pending' : ''}`}
+                          onClick={handleToggleShowAgentNames}
+                        >
+                          {agentNamePrefBusy ? (
+                            <SprayCanPendingLoader size={13} />
+                          ) : showAgentNames ? (
+                            'ON'
+                          ) : (
+                            'OFF'
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {(profile?.email || user?.email) && (
+                      <div
+                        className="unit-setting-card profile-owner-email-card"
+                        data-testid="profile-owner-email"
+                      >
+                        <div className="ar-settings-toggle-row" style={{ borderTop: 'none', paddingTop: 0 }}>
+                          <div className="ar-settings-toggle-copy">
+                            <strong>
+                              <XeroIcon emoji="🔒" size={12} /> Account Email (Private)
+                            </strong>
+                            <span className="mono">{profile?.email || user?.email}</span>
+                            <span>Only visible to you in your profile — never shown publicly.</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     <MeasurementUnitSetting />
 
@@ -2390,6 +2518,15 @@ export default function ProfileModal({
                                 className="profile-item-title artwork-title-link-btn"
                                 data-testid="profile-artwork-label"
                               >
+                                {sc.isAiPlaced && (
+                                  <span
+                                    className="profile-ai-pill"
+                                    data-testid="profile-sculpture-ai-pill"
+                                    title={sc.collaboratorNote || 'Placed by a paired AI agent'}
+                                  >
+                                    AI
+                                  </span>
+                                )}
                                 <span>{sc.title}</span>
                                 <span className="artwork-title-link-arrow" aria-hidden="true">↗</span>
                               </div>
@@ -2400,6 +2537,15 @@ export default function ProfileModal({
                                 href={scUrl}
                                 title={`View "${sc.title || 'Artwork'}" in 3D`}
                               >
+                                {sc.isAiPlaced && (
+                                  <span
+                                    className="profile-ai-pill"
+                                    data-testid="profile-sculpture-ai-pill"
+                                    title={sc.collaboratorNote || 'Placed by a paired AI agent'}
+                                  >
+                                    AI
+                                  </span>
+                                )}
                                 <span>{sc.title}</span>
                                 <span className="artwork-title-link-arrow" aria-hidden="true">↗</span>
                               </a>
@@ -2632,13 +2778,54 @@ export default function ProfileModal({
                 ) : (
                   combinedActions.map((act) => {
                     const actUrl = resolveActionUrl(act);
+                    const actIsAi = Boolean(act.isAiPlaced);
+                    const actCollabLabel =
+                      String(act.collaboratorHandle || '').trim() ||
+                      (act.collaboratorUsername ? `@${act.collaboratorUsername}` : '') ||
+                      (profile?.username ? `@${profile.username}` : profile?.displayName || '');
                     return (
-                      <div key={act.id} className="profile-action-row" data-testid="profile-action-item">
+                      <div
+                        key={act.id}
+                        className={`profile-action-row${actIsAi ? ' is-ai-placed' : ''}`}
+                        data-testid="profile-action-item"
+                        data-ai-placed={actIsAi ? 'true' : 'false'}
+                      >
                         <div className="profile-action-icon" aria-hidden="true">
                           <XeroIcon emoji={act.icon || '⚡'} size={15} />
                         </div>
                         <div style={{ minWidth: 0, flex: 1 }}>
-                          <div className="profile-action-title">{act.title}</div>
+                          <div className="profile-action-title profile-action-title-row">
+                            {actIsAi && (
+                              <span
+                                className="profile-ai-pill"
+                                data-testid="profile-action-ai-pill"
+                                title={act.collaboratorNote || 'Placed by a paired AI agent'}
+                              >
+                                AI
+                              </span>
+                            )}
+                            <span>{act.title}</span>
+                            {actIsAi && actCollabLabel && (
+                              <InfoTip
+                                title="AI Agent & Human Collaborator"
+                                mode="popover"
+                                className="user-handle-collab-tip"
+                              >
+                                {act.showAgentName && act.agentName ? (
+                                  <>
+                                    AI agent <strong>{act.agentName}</strong> is paired with human
+                                    collaborator <strong>{actCollabLabel}</strong> (primary account
+                                    holder).
+                                  </>
+                                ) : (
+                                  <>
+                                    This AI agent has a human collaborator with primary account name{' '}
+                                    <strong>{actCollabLabel}</strong>.
+                                  </>
+                                )}
+                              </InfoTip>
+                            )}
+                          </div>
                           <div className="profile-action-meta">
                             {act.detail}
                             {act.createdAt ? `${act.detail ? ' · ' : ''}${formatShortDate(act.createdAt)}` : ''}

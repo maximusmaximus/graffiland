@@ -22,7 +22,7 @@ export default function UsernameOnboardingModal({
   saveProfileFn = null
 }) {
   const [usernameInput, setUsernameInput] = useState(
-    () => user?.username || suggestUsernameFromName(user?.name || '', user?.email || '')
+    () => user?.username || suggestUsernameFromName(user?.name || '')
   );
   const [bioInput, setBioInput] = useState(() => user?.bio || '');
   const [availability, setAvailability] = useState({

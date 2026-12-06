@@ -2,9 +2,50 @@ import { decodeGeohashBounds } from '../server/services/pol.mjs';
 import { resolveLandDisplayName } from './landVolume.mjs';
 import {
   extractPublicUsername,
-  resolvePublicUserHandle,
-  resolveSafeUserAvatar
+  resolveActorAttribution,
+  resolveSafeUserAvatar,
+  sanitizeAgentDisplayName
 } from './userDisplay.mjs';
+
+const PAIRED_OWNER_SUB_EXPR = `
+  COALESCE(
+    CASE WHEN s.creator_sub LIKE 'agent:%' THEN (
+      SELECT mp.owner_sub
+      FROM mcp_pairings mp
+      WHERE mp.owner_sub != ''
+        AND mp.owner_sub NOT LIKE 'agent:%'
+        AND (
+          LOWER(mp.agent_address) = LOWER(SUBSTR(s.creator_sub, 7))
+          OR LOWER(mp.owner_address) = LOWER(SUBSTR(s.creator_sub, 7))
+        )
+      ORDER BY CASE WHEN mp.status = 'connected' THEN 0 ELSE 1 END, mp.last_active_at DESC
+      LIMIT 1
+    ) ELSE NULL END,
+    CASE WHEN s.creator_sub LIKE 'agent:%' THEN (
+      SELECT hu.id
+      FROM users hu
+      WHERE hu.id NOT LIKE 'agent:%'
+        AND (
+          LOWER(hu.wallet_address) = LOWER(SUBSTR(s.creator_sub, 7))
+          OR LOWER(hu.custom_payout_address) = LOWER(SUBSTR(s.creator_sub, 7))
+        )
+      LIMIT 1
+    ) ELSE NULL END,
+    CASE WHEN s.creator_sub LIKE 'agent:%' THEN (
+      SELECT sr.owner_sub
+      FROM land_signature_requests sr
+      WHERE sr.sculpture_id = s.id
+        AND sr.status IN ('signed', 'executed', 'completed')
+        AND sr.owner_sub != ''
+        AND sr.owner_sub NOT LIKE 'agent:%'
+      ORDER BY COALESCE(sr.updated_at, sr.created_at) DESC
+      LIMIT 1
+    ) ELSE NULL END,
+    CASE WHEN s.creator_sub LIKE 'agent:%' AND COALESCE(l.layer_role, '') = 'steward_stage' AND COALESCE(pc.owner_sub, '') != '' AND pc.owner_sub NOT LIKE 'agent:%' THEN pc.owner_sub ELSE NULL END,
+    CASE WHEN s.creator_sub LIKE 'agent:%' AND COALESCE(l.layer_role, '') = 'steward_stage' AND COALESCE(lss.steward_sub, '') != '' AND lss.steward_sub NOT LIKE 'agent:%' THEN lss.steward_sub ELSE NULL END,
+    ''
+  )
+`;
 
 /**
  * Shared SELECT column list omitting `voxels_json` on lightweight list/spatial queries
@@ -20,8 +61,57 @@ export const SCULPTURE_BASE_COLUMNS_NO_VOXELS = `
   s.terms_accepted_version, s.created_at
 `;
 
-export function buildSculptureSelectSql({ includeVoxels = true } = {}) {
+export function buildSculptureSelectSql({
+  includeVoxels = true,
+  includeExtendedAttribution = true
+} = {}) {
   const cols = includeVoxels ? 's.*' : SCULPTURE_BASE_COLUMNS_NO_VOXELS;
+  const extendedCols = includeExtendedAttribution
+    ? `,
+      COALESCE(l.agent_id, '') AS layer_agent_id,
+      COALESCE(l.agent_name, '') AS layer_agent_name,
+      COALESCE(cu.email, '') AS creator_account_email,
+      COALESCE(cu.show_agent_names, 0) AS creator_show_agent_names,
+      COALESCE(aa.name, '') AS registered_agent_name,
+      COALESCE(pu.id, '') AS paired_owner_sub,
+      COALESCE(pu.username, '') AS paired_owner_username,
+      COALESCE(pu.avatar_image, '') AS paired_owner_avatar,
+      COALESCE(pu.user_number, 0) AS paired_owner_user_number,
+      COALESCE(pu.email, '') AS paired_owner_email,
+      COALESCE(pu.show_agent_names, 0) AS paired_owner_show_agent_names,
+      COALESCE((
+        SELECT mp.agent_name
+        FROM mcp_pairings mp
+        WHERE s.creator_sub LIKE 'agent:%'
+          AND mp.agent_name != ''
+          AND (
+            LOWER(mp.agent_address) = LOWER(SUBSTR(s.creator_sub, 7))
+            OR LOWER(mp.owner_address) = LOWER(SUBSTR(s.creator_sub, 7))
+          )
+        ORDER BY CASE WHEN mp.status = 'connected' THEN 0 ELSE 1 END, mp.last_active_at DESC
+        LIMIT 1
+      ), '') AS paired_agent_name,
+      COALESCE((
+        SELECT sr.agent_name
+        FROM land_signature_requests sr
+        WHERE sr.sculpture_id = s.id
+          AND sr.action = 'create_sculpture'
+          AND sr.status IN ('signed', 'executed', 'completed')
+          AND sr.agent_name != ''
+          AND sr.agent_name != 'mobile-delegated-publish'
+          AND (sr.requested_by = 'agent' OR (sr.requested_by = 'guest_proposal' AND sr.agent_name LIKE '% via %'))
+        ORDER BY COALESCE(sr.updated_at, sr.created_at) DESC
+        LIMIT 1
+      ), '') AS sig_agent_name`
+    : `,
+      COALESCE(l.agent_id, '') AS layer_agent_id,
+      COALESCE(cu.email, '') AS creator_account_email,
+      COALESCE(aa.name, '') AS registered_agent_name,
+      COALESCE(pu.id, '') AS paired_owner_sub,
+      COALESCE(pu.username, '') AS paired_owner_username,
+      COALESCE(pu.avatar_image, '') AS paired_owner_avatar,
+      COALESCE(pu.user_number, 0) AS paired_owner_user_number,
+      COALESCE(pu.email, '') AS paired_owner_email`;
   return `
     SELECT ${cols},
       (SELECT COUNT(*) FROM sculpture_chat_boards b
@@ -62,13 +152,16 @@ export function buildSculptureSelectSql({ includeVoxels = true } = {}) {
       COALESCE(pc.custom_name, '') AS parcel_custom_name,
       COALESCE(cu.username, '') AS creator_username,
       COALESCE(cu.avatar_image, '') AS creator_avatar,
-      COALESCE(cu.user_number, 0) AS creator_user_number
+      COALESCE(cu.user_number, 0) AS creator_user_number${extendedCols}
      FROM sculptures s
      LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
      LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
      LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
      LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
+     LEFT JOIN land_steward_state lss ON lss.parcel_id = s.parcel_id
      LEFT JOIN users cu ON cu.id = s.creator_sub
+     LEFT JOIN agent_accounts aa ON aa.agent_id = s.creator_sub
+     LEFT JOIN users pu ON pu.id = ${PAIRED_OWNER_SUB_EXPR}
   `;
 }
 
@@ -156,20 +249,66 @@ export function serializeSculptureRow(
       ? Math.max(0.1, Math.min(60, Math.round(rawTransformScale * 10000) / 10000))
       : 1;
 
-  const creatorUsername = extractPublicUsername({
-    username: row.creator_username || '',
-    creatorName: row.creator_name || ''
-  });
-  const creatorAvatar = resolveSafeUserAvatar(row.creator_avatar || '');
-  const safeCreatorName = resolvePublicUserHandle(
+  const rawSigAgent = String(row.sig_agent_name || '').trim();
+  const parsedSigAgent = rawSigAgent.includes(' via ')
+    ? rawSigAgent.split(' via ').slice(1).join(' via ').trim()
+    : rawSigAgent;
+  const internalEmails = [
+    row.creator_email || '',
+    row.creator_account_email || '',
+    row.paired_owner_email || ''
+  ].filter(Boolean);
+  const rawAgentCandidate =
+    sanitizeAgentDisplayName(row.layer_agent_name || '', internalEmails) ||
+    sanitizeAgentDisplayName(parsedSigAgent, internalEmails) ||
+    sanitizeAgentDisplayName(row.paired_agent_name || '', internalEmails) ||
+    sanitizeAgentDisplayName(row.registered_agent_name || '', internalEmails);
+  const isAiPlaced = Boolean(
+    String(row.creator_sub || '').startsWith('agent:') ||
+      String(row.layer_role || '') === 'steward_stage' ||
+      String(row.layer_agent_id || '').trim() ||
+      String(row.layer_agent_name || '').trim() ||
+      Boolean(parsedSigAgent && parsedSigAgent.toLowerCase() !== 'mobile-delegated-publish') ||
+      row.is_ai_placed === true ||
+      Number(row.is_ai_placed || 0) === 1
+  );
+  const showAgentNamesPref = Boolean(
+    row.paired_owner_sub
+      ? Number(row.paired_owner_show_agent_names || 0) === 1
+      : Number(row.creator_show_agent_names || 0) === 1
+  );
+
+  const attribution = resolveActorAttribution(
     {
       id: row.creator_sub,
-      username: creatorUsername,
-      creatorName: row.creator_name,
-      userNumber: row.creator_user_number
+      username: row.creator_username || '',
+      creatorName: row.creator_name || '',
+      avatarImage: row.creator_avatar || '',
+      userNumber: row.creator_user_number || 0,
+      email: row.creator_email || row.creator_account_email || '',
+      pairedOwnerSub: row.paired_owner_sub || '',
+      pairedOwnerUsername: row.paired_owner_username || '',
+      pairedOwnerAvatar: row.paired_owner_avatar || '',
+      pairedOwnerUserNumber: row.paired_owner_user_number || 0,
+      pairedOwnerEmail: row.paired_owner_email || '',
+      isAiPlaced,
+      layerRole: row.layer_role || 'artist_work',
+      agentName: rawAgentCandidate,
+      showAgentNames: showAgentNamesPref
     },
     { fallback: 'Creator', includeAt: true }
   );
+
+  const creatorUsername =
+    attribution.primaryUsername ||
+    extractPublicUsername({
+      username: row.paired_owner_username || row.creator_username || '',
+      creatorName: row.creator_name || ''
+    });
+  const creatorAvatar =
+    attribution.avatar ||
+    resolveSafeUserAvatar(row.paired_owner_avatar || row.creator_avatar || '');
+  const safeCreatorName = attribution.displayHandle;
 
   const customModelCid = row.custom_model_cid || row.ipfs_model_cid || '';
   const modelCacheTag = customModelCid
@@ -194,6 +333,13 @@ export function serializeSculptureRow(
     creatorName: safeCreatorName,
     creatorUsername,
     creatorAvatar,
+    isAiPlaced: attribution.isAiPlaced,
+    collaboratorSub: attribution.primarySub,
+    collaboratorUsername: attribution.primaryUsername,
+    collaboratorHandle: attribution.primaryHandle,
+    collaboratorNote: attribution.collaboratorNote,
+    showAgentName: attribution.showAgentName,
+    agentName: attribution.agentName,
     ...(includeAdminFields ? { creatorEmail: row.creator_email } : {}),
     recipientAddress: row.recipient_address,
     ownerAddress: row.recipient_address,

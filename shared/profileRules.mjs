@@ -211,13 +211,24 @@ export function validateBio(raw) {
 }
 
 /**
- * Generate a clean, valid initial username suggestion from a Google display name or email.
+ * Generate a clean, valid initial username suggestion from a display name.
+ * NEVER derives or exposes the user's email address or email local-part prefix.
  * @param {string} [name]
  * @param {string} [email]
  * @returns {string}
  */
 export function suggestUsernameFromName(name = '', email = '') {
-  const source = String(name || '').trim() || String(email || '').split('@')[0] || 'artist';
+  const rawName = String(name || '').trim();
+  const emailStr = String(email || '').trim().toLowerCase();
+  const emailPrefix = emailStr.includes('@') ? emailStr.slice(0, emailStr.indexOf('@')).trim() : '';
+  const nameLower = rawName.toLowerCase();
+  const isUnsafeName =
+    !rawName ||
+    rawName.includes('@') ||
+    (emailPrefix && nameLower === emailPrefix) ||
+    nameLower === 'creator' ||
+    nameLower === 'artist';
+  const source = isUnsafeName ? 'creator' : rawName;
   let slug = source
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')

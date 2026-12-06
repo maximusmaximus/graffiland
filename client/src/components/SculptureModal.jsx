@@ -2700,17 +2700,37 @@ export default function SculptureModal({
         </h2>
         {isPendingPreview ? (
           <span className="preview-header-sub">
-            by <strong>{sculpture.pendingAgentName || 'Paired Agent'}</strong> · on{' '}
-            <strong>{scLandDisplayName}</strong>
+            <UserHandleBadge
+              user={{
+                id: user?.id || sculpture.creatorSub,
+                username: user?.username || sculpture.collaboratorUsername || sculpture.creatorUsername,
+                avatarImage: user?.avatarImage || sculpture.creatorAvatar,
+                isAiPlaced: true,
+                agentName: sculpture.pendingAgentName || '',
+                showAgentNames: Boolean(user?.showAgentNames)
+              }}
+              isAiPlaced
+              fallback="AI Agent"
+              size="xs"
+            />{' '}
+            · on <strong>{scLandDisplayName}</strong>
           </span>
         ) : (
-          (sculpture.creatorUsername || sculpture.creatorName) && (
+          (sculpture.creatorUsername || sculpture.creatorName || sculpture.isAiPlaced) && (
             <UserHandleBadge
               user={{
                 id: sculpture.creatorSub,
                 username: sculpture.creatorUsername,
                 creatorName: sculpture.creatorName,
-                avatarImage: sculpture.creatorAvatar
+                avatarImage: sculpture.creatorAvatar,
+                isAiPlaced: Boolean(sculpture.isAiPlaced),
+                collaboratorSub: sculpture.collaboratorSub,
+                collaboratorUsername: sculpture.collaboratorUsername,
+                collaboratorHandle: sculpture.collaboratorHandle,
+                collaboratorNote: sculpture.collaboratorNote,
+                showAgentName: Boolean(sculpture.showAgentName),
+                agentName: sculpture.agentName || '',
+                layerRole: sculpture.layerRole
               }}
               fallback="Creator"
               size="xs"

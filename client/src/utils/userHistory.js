@@ -144,6 +144,17 @@ export function recordUserAction(userId, action) {
     icon: String(action.icon || '⚡'),
     title,
     detail,
+    isAiPlaced: Boolean(action.isAiPlaced),
+    ...(action.collaboratorUsername
+      ? { collaboratorUsername: String(action.collaboratorUsername).slice(0, 32) }
+      : {}),
+    ...(action.collaboratorHandle
+      ? { collaboratorHandle: String(action.collaboratorHandle).slice(0, 34) }
+      : {}),
+    ...(action.showAgentName ? { showAgentName: true } : {}),
+    ...(action.showAgentName && action.agentName
+      ? { agentName: String(action.agentName).slice(0, 48) }
+      : {}),
     parcelId,
     sculptureId,
     linkLabel: String(action.linkLabel || ''),

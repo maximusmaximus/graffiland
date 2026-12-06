@@ -575,8 +575,19 @@ async function applyLandOwnershipChange(
   const resolvedFrom = ethers.getAddress(fromAddress);
   const recipient = toAccount || (await resolveAccountByWallet(db, resolvedTo));
   const nextOwnerSub = recipient?.sub || '';
-  const nextOwnerName = recipient?.name || `${resolvedTo.slice(0, 6)}…${resolvedTo.slice(-4)}`;
   const nextOwnerType = recipient?.type || 'human';
+  const nextOwnerName = resolvePublicUserHandle(
+    {
+      id: nextOwnerSub,
+      username: recipient?.username || '',
+      accountType: nextOwnerType,
+      name: recipient?.name || ''
+    },
+    {
+      fallback: `${resolvedTo.slice(0, 6)}…${resolvedTo.slice(-4)}`,
+      includeAt: true
+    }
+  );
 
   // 1. Update Land Deed NFT record
   await db.run(

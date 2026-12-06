@@ -32,9 +32,11 @@ import {
   validateLandTitle
 } from '../landVolume.mjs';
 import {
+  resolveActorAttribution,
   resolveAuthorHandleForStorage,
   resolvePublicUserHandle,
-  resolveSafeUserAvatar
+  resolveSafeUserAvatar,
+  sanitizeAgentDisplayName
 } from '../userDisplay.mjs';
 import {
   getUserMintCapacityStatus,
@@ -164,8 +166,48 @@ export async function listLandsWithCurations(db) {
   const volumeRows = await db.all('SELECT * FROM land_volumes').catch(() => []);
   const settingRows = await db.all('SELECT * FROM land_settings').catch(() => []);
   const userRows = await db
-    .all('SELECT id, username, avatar_image, user_number FROM users')
-    .catch(() => []);
+    .all(
+      `SELECT u.id, u.username, u.avatar_image, u.user_number, u.email,
+              u.wallet_address, u.custom_payout_address,
+              COALESCE(u.show_agent_names, 0) AS show_agent_names,
+              COALESCE((
+                SELECT mp.owner_sub FROM mcp_pairings mp
+                WHERE u.id LIKE 'agent:%'
+                  AND mp.owner_sub != ''
+                  AND mp.owner_sub NOT LIKE 'agent:%'
+                  AND (
+                    LOWER(mp.agent_address) = LOWER(SUBSTR(u.id, 7))
+                    OR LOWER(mp.owner_address) = LOWER(SUBSTR(u.id, 7))
+                  )
+                ORDER BY CASE WHEN mp.status = 'connected' THEN 0 ELSE 1 END, mp.last_active_at DESC
+                LIMIT 1
+              ), '') AS paired_owner_sub,
+              COALESCE((
+                SELECT mp.agent_name FROM mcp_pairings mp
+                WHERE u.id LIKE 'agent:%'
+                  AND mp.agent_name != ''
+                  AND (
+                    LOWER(mp.agent_address) = LOWER(SUBSTR(u.id, 7))
+                    OR LOWER(mp.owner_address) = LOWER(SUBSTR(u.id, 7))
+                  )
+                ORDER BY CASE WHEN mp.status = 'connected' THEN 0 ELSE 1 END, mp.last_active_at DESC
+                LIMIT 1
+              ), '') AS paired_agent_name,
+              COALESCE((
+                SELECT aa.name FROM agent_accounts aa
+                WHERE aa.agent_id = u.id
+                LIMIT 1
+              ), '') AS registered_agent_name
+       FROM users u`
+    )
+    .catch(() =>
+      db
+        .all(
+          `SELECT id, username, avatar_image, user_number, email, wallet_address, custom_payout_address
+           FROM users`
+        )
+        .catch(() => [])
+    );
   // Single combined query for permanent Land Deed NFTs + active marketplace listings + agent originator (keeps D1 O(1) <= 15)
   const landDeedJoinRows = await db
     .all(
@@ -250,16 +292,38 @@ export async function listLandsWithCurations(db) {
       });
     }
   }
-  const userInfoMap = new Map(
-    (userRows || []).map((u) => [
-      u.id,
-      {
-        username: String(u.username || '').trim(),
-        avatarImage: resolveSafeUserAvatar(u.avatar_image || ''),
-        userNumber: Number(u.user_number || 0)
-      }
-    ])
-  );
+  const humanByWalletMap = new Map();
+  const userInfoMap = new Map();
+  for (const u of userRows || []) {
+    const info = {
+      id: String(u.id || ''),
+      username: String(u.username || '').trim(),
+      avatarImage: resolveSafeUserAvatar(u.avatar_image || ''),
+      userNumber: Number(u.user_number || 0),
+      email: String(u.email || ''),
+      showAgentNames: Number(u.show_agent_names || 0) === 1,
+      pairedOwnerSub: String(u.paired_owner_sub || '').trim(),
+      pairedAgentName: String(u.paired_agent_name || '').trim(),
+      registeredAgentName: String(u.registered_agent_name || '').trim()
+    };
+    userInfoMap.set(u.id, info);
+    if (!info.id.startsWith('agent:')) {
+      const w1 = String(u.wallet_address || '').trim().toLowerCase();
+      const w2 = String(u.custom_payout_address || '').trim().toLowerCase();
+      if (w1 && !humanByWalletMap.has(w1)) humanByWalletMap.set(w1, info);
+      if (w2 && !humanByWalletMap.has(w2)) humanByWalletMap.set(w2, info);
+    }
+  }
+  const resolvePairedOwnerInfo = (sub) => {
+    const s = String(sub || '').trim();
+    if (!s.startsWith('agent:')) return null;
+    const direct = userInfoMap.get(s);
+    if (direct?.pairedOwnerSub) {
+      return userInfoMap.get(direct.pairedOwnerSub) || null;
+    }
+    const walletLower = s.slice(6).toLowerCase();
+    return walletLower ? humanByWalletMap.get(walletLower) || null : null;
+  };
 
   const allParcelIds = new Set([...scMap.keys(), ...lpMap.keys()]);
   const parcels = [];
@@ -350,27 +414,69 @@ export async function listLandsWithCurations(db) {
     const stewardType =
       st?.steward_type || (String(ownerSub).startsWith('agent:') ? 'agent' : 'human');
     const ownerInfo = userInfoMap.get(ownerSub) || null;
+    const pairedOwnerInfo = resolvePairedOwnerInfo(ownerSub);
     const firstSub = first?.creator_sub || lp?.first_claimant_sub || ownerSub;
     const firstInfo = userInfoMap.get(firstSub) || ownerInfo;
-    const safeStewardName = resolvePublicUserHandle(
+    const firstPairedInfo = resolvePairedOwnerInfo(firstSub);
+    const stewardEmails = [ownerInfo?.email || '', pairedOwnerInfo?.email || ''].filter(Boolean);
+    const stewardAgentCandidate =
+      sanitizeAgentDisplayName(ownerInfo?.pairedAgentName || '', stewardEmails) ||
+      sanitizeAgentDisplayName(ownerInfo?.registeredAgentName || '', stewardEmails) ||
+      (stewardType === 'agent' || String(ownerSub).startsWith('agent:')
+        ? sanitizeAgentDisplayName(st?.steward_name || '', stewardEmails)
+        : '');
+    const stewardAttr = resolveActorAttribution(
       {
         id: ownerSub,
         username: ownerInfo?.username || '',
+        avatarImage: ownerInfo?.avatarImage || '',
+        userNumber: ownerInfo?.userNumber || 0,
+        email: ownerInfo?.email || '',
         stewardName: st?.steward_name || first?.creator_name || '',
         stewardType,
-        userNumber: ownerInfo?.userNumber || 0
+        isAiPlaced: stewardType === 'agent' || String(ownerSub).startsWith('agent:'),
+        pairedOwnerSub: pairedOwnerInfo?.id || '',
+        pairedOwnerUsername: pairedOwnerInfo?.username || '',
+        pairedOwnerAvatar: pairedOwnerInfo?.avatarImage || '',
+        pairedOwnerUserNumber: pairedOwnerInfo?.userNumber || 0,
+        pairedOwnerEmail: pairedOwnerInfo?.email || '',
+        agentName: stewardAgentCandidate,
+        showAgentNames: pairedOwnerInfo
+          ? Boolean(pairedOwnerInfo.showAgentNames)
+          : Boolean(ownerInfo?.showAgentNames)
       },
       { fallback: stewardType === 'agent' ? 'AI Steward' : 'Land Holder', includeAt: true }
     );
-    const safeFirstClaimantName = resolvePublicUserHandle(
+    const safeStewardName = stewardAttr.displayHandle;
+    const firstIsAgent = String(firstSub || '').startsWith('agent:');
+    const firstEmails = [firstInfo?.email || '', firstPairedInfo?.email || ''].filter(Boolean);
+    const firstAttr = resolveActorAttribution(
       {
         id: firstSub,
         username: firstInfo?.username || '',
+        avatarImage: firstInfo?.avatarImage || '',
+        userNumber: firstInfo?.userNumber || 0,
+        email: firstInfo?.email || '',
         creatorName: first?.creator_name || st?.steward_name || '',
-        userNumber: firstInfo?.userNumber || 0
+        isAiPlaced: firstIsAgent,
+        pairedOwnerSub: firstPairedInfo?.id || '',
+        pairedOwnerUsername: firstPairedInfo?.username || '',
+        pairedOwnerAvatar: firstPairedInfo?.avatarImage || '',
+        pairedOwnerUserNumber: firstPairedInfo?.userNumber || 0,
+        pairedOwnerEmail: firstPairedInfo?.email || '',
+        agentName: firstIsAgent
+          ? sanitizeAgentDisplayName(
+              firstInfo?.pairedAgentName || firstInfo?.registeredAgentName || first?.creator_name || '',
+              firstEmails
+            )
+          : '',
+        showAgentNames: firstPairedInfo
+          ? Boolean(firstPairedInfo.showAgentNames)
+          : Boolean(firstInfo?.showAgentNames)
       },
       { fallback: 'Land Holder', includeAt: true }
     );
+    const safeFirstClaimantName = firstAttr.displayHandle;
 
     const origStewardLower = String(
       deedRow?.original_steward_address || st?.steward_address || ''
@@ -402,13 +508,20 @@ export async function listLandsWithCurations(db) {
       sculptureCount: Number(sc?.visible_count ?? lp?.sculpture_count ?? 0),
       firstClaimantAddress: first?.recipient_address || lp?.first_claimant_address || '',
       firstClaimantName: safeFirstClaimantName,
-      firstClaimantUsername: firstInfo?.username || '',
-      firstClaimantAvatar: firstInfo?.avatarImage || '',
+      firstClaimantUsername: firstAttr.primaryUsername,
+      firstClaimantAvatar: firstAttr.avatar,
       ownerSub,
       stewardSub: ownerSub,
       stewardName: safeStewardName,
-      stewardUsername: ownerInfo?.username || '',
-      stewardAvatar: ownerInfo?.avatarImage || '',
+      stewardUsername: stewardAttr.primaryUsername,
+      stewardAvatar: stewardAttr.avatar,
+      isAiPlaced: stewardAttr.isAiPlaced,
+      collaboratorSub: stewardAttr.primarySub,
+      collaboratorUsername: stewardAttr.primaryUsername,
+      collaboratorHandle: stewardAttr.primaryHandle,
+      collaboratorNote: stewardAttr.collaboratorNote,
+      showAgentName: stewardAttr.showAgentName,
+      agentName: stewardAttr.agentName,
       stewardType,
       stewardStatus,
       firstSparkBoost: stewardStatus === 'dormant',
@@ -2735,7 +2848,9 @@ export async function applyCreateSculptureOnLand(
     mintSculptureFn,
     proofSeed = '',
     layerRole = '',
-    isLandOwner = true
+    isLandOwner = true,
+    placedByAgent = false,
+    agentName = ''
   }
 ) {
   const {
@@ -2906,7 +3021,12 @@ export async function applyCreateSculptureOnLand(
       transformRoll: tiltToDegrees(anchorOffset.roll || 0)
     },
     editorUser: ownerUser,
-    editorRole: 'mcp-agent',
+    editorRole:
+      placedByAgent || String(ownerUser?.id || '').startsWith('agent:') || ownerUser?.actorType === 'agent'
+        ? 'mcp-agent'
+        : isLandOwner
+        ? 'land-owner'
+        : 'artist',
     modelType: activeCustomModel ? 'custom-3d' : 'voxel',
     voxels: cleanVoxels,
     title,
@@ -2972,6 +3092,22 @@ export async function applyCreateSculptureOnLand(
     );
   }
 
+  const isAgentPlacement = Boolean(
+    placedByAgent ||
+      String(ownerUser?.id || '').startsWith('agent:') ||
+      ownerUser?.actorType === 'agent'
+  );
+  const storedAgentName = isAgentPlacement
+    ? sanitizeAgentDisplayName(
+        agentName || (String(ownerUser?.id || '').startsWith('agent:') ? ownerUser?.name || '' : ''),
+        ownerUser?.email || ''
+      )
+    : '';
+  const storedAgentId = String(ownerUser?.id || '').startsWith('agent:')
+    ? ownerUser.id
+    : isAgentPlacement
+    ? 'paired-agent'
+    : '';
   const effectiveLayerRole =
     layerRole === 'steward_stage' ||
     payload?.layerRole === 'steward_stage' ||
@@ -2979,25 +3115,51 @@ export async function applyCreateSculptureOnLand(
     ownerUser?.actorType === 'agent'
       ? 'steward_stage'
       : 'artist_work';
-  await db.run(
-    `INSERT INTO sculpture_layers (
-      sculpture_id, parcel_id, layer_role, quest_id, plinth_slot_id, agent_id, qual_contributor, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(sculpture_id) DO UPDATE SET
-      layer_role = excluded.layer_role,
-      updated_at = excluded.updated_at`,
-    [
-      sculptureId,
-      parcelCtx.parcelId,
-      effectiveLayerRole,
-      String(payload?.questId || ''),
-      String(payload?.plinthSlotId || ''),
-      String(ownerUser?.id || '').startsWith('agent:') ? ownerUser.id : '',
-      effectiveLayerRole === 'artist_work' && cleanVoxels.length >= 3 ? 1 : 0,
-      now,
-      now
-    ]
-  );
+  try {
+    await db.run(
+      `INSERT INTO sculpture_layers (
+        sculpture_id, parcel_id, layer_role, quest_id, plinth_slot_id, agent_id, agent_name, qual_contributor, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(sculpture_id) DO UPDATE SET
+        layer_role = excluded.layer_role,
+        agent_id = CASE WHEN excluded.agent_id != '' THEN excluded.agent_id ELSE sculpture_layers.agent_id END,
+        agent_name = CASE WHEN excluded.agent_name != '' THEN excluded.agent_name ELSE sculpture_layers.agent_name END,
+        updated_at = excluded.updated_at`,
+      [
+        sculptureId,
+        parcelCtx.parcelId,
+        effectiveLayerRole,
+        String(payload?.questId || ''),
+        String(payload?.plinthSlotId || ''),
+        storedAgentId,
+        storedAgentName,
+        effectiveLayerRole === 'artist_work' && cleanVoxels.length >= 3 ? 1 : 0,
+        now,
+        now
+      ]
+    );
+  } catch (err) {
+    if (!/no such column.*agent_name/i.test(String(err?.message || ''))) throw err;
+    await db.run(
+      `INSERT INTO sculpture_layers (
+        sculpture_id, parcel_id, layer_role, quest_id, plinth_slot_id, agent_id, qual_contributor, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(sculpture_id) DO UPDATE SET
+        layer_role = excluded.layer_role,
+        updated_at = excluded.updated_at`,
+      [
+        sculptureId,
+        parcelCtx.parcelId,
+        effectiveLayerRole,
+        String(payload?.questId || ''),
+        String(payload?.plinthSlotId || ''),
+        storedAgentId,
+        effectiveLayerRole === 'artist_work' && cleanVoxels.length >= 3 ? 1 : 0,
+        now,
+        now
+      ]
+    );
+  }
 
   const saved = await fetchSculptureWithModelRow(db, sculptureId);
 

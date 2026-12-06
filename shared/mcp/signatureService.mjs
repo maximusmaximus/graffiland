@@ -596,6 +596,11 @@ export async function executeValidatedSignatureRow(
         );
       }
       guestProposerSub = artistUser.id;
+      const guestReqAgentRaw = String(reqRow.agent_name || '').trim();
+      const guestHasAgent = guestReqAgentRaw.includes(' via ');
+      const guestAgentName = guestHasAgent
+        ? guestReqAgentRaw.split(' via ').slice(1).join(' via ').trim()
+        : '';
       result = await applyCreateSculptureOnLand(db, {
         parcelCtx,
         ownerUser: artistUser,
@@ -604,7 +609,9 @@ export async function executeValidatedSignatureRow(
         pinSculptureFn,
         mintSculptureFn,
         proofSeed: reqRow.id,
-        isLandOwner: false
+        isLandOwner: false,
+        placedByAgent: guestHasAgent || String(artistUser.id || '').startsWith('agent:'),
+        agentName: guestAgentName
       });
     } else {
       const access = await resolveParcelPlacementAccess(db, {
@@ -618,6 +625,15 @@ export async function executeValidatedSignatureRow(
           403
         );
       }
+      const reqAgentName = String(reqRow.agent_name || '').trim();
+      const isMobileDelegated = reqAgentName.toLowerCase() === 'mobile-delegated-publish';
+      const isAgentRequest = Boolean(
+        !isMobileDelegated &&
+          (String(reqRow.requested_by || '').toLowerCase() === 'agent' ||
+            Boolean(reqRow.pairing_code) ||
+            Boolean(reqAgentName) ||
+            String(ownerUser?.id || '').startsWith('agent:'))
+      );
       result = await applyCreateSculptureOnLand(db, {
         parcelCtx: access.parcelCtx,
         ownerUser,
@@ -626,7 +642,9 @@ export async function executeValidatedSignatureRow(
         pinSculptureFn,
         mintSculptureFn,
         proofSeed: reqRow.id,
-        isLandOwner: access.isOwner
+        isLandOwner: access.isOwner,
+        placedByAgent: isAgentRequest,
+        agentName: isAgentRequest ? reqAgentName : ''
       });
     }
   } else if (reqRow.action === 'update_sculpture') {
@@ -759,9 +777,11 @@ export async function executeValidatedSignatureRow(
     compactSignaturePayload(rawPayload, { stripVoxels: true })
   );
   const compactedResultJson = JSON.stringify(compactSignatureResult(result));
+  const createdSculptureId = String(result?.sculpture?.id || reqRow.sculpture_id || '').trim();
   await db.run(
     `UPDATE land_signature_requests
      SET status = 'executed',
+         sculpture_id = COALESCE(NULLIF(sculpture_id, ''), ?),
          payload_json = ?,
          payload_hash = ?,
          canonical_message = ?,
@@ -773,6 +793,7 @@ export async function executeValidatedSignatureRow(
          updated_at = ?
      WHERE id = ? AND status = 'pending'`,
     [
+      createdSculptureId,
       compactedPayloadJson,
       reqRow.payload_hash,
       reqRow.canonical_message,

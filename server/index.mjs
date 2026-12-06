@@ -934,6 +934,8 @@ export function createAppServer(serverOptions = {}) {
         headerImage: req.body?.headerImage,
         profilePublic:
           typeof req.body?.profilePublic === 'boolean' ? req.body.profilePublic : undefined,
+        showAgentNames:
+          typeof req.body?.showAgentNames === 'boolean' ? req.body.showAgentNames : undefined,
         strictAbuseGuard: abuseStrictOverride
       });
       const origin = `${req.protocol}://${req.get('host')}`;
@@ -1086,48 +1088,7 @@ export function createAppServer(serverOptions = {}) {
   });
 
   // Public Sculptures (Map, Gallery, Mobile AR Preview Mode)
-  const SCULPTURE_SELECT_SQL = `
-    SELECT s.*,
-      (SELECT COUNT(*) FROM sculpture_chat_boards b
-        LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
-        WHERE b.sculpture_id = s.id OR b.sculpture_id = s.parcel_id OR (s.parcel_id != '' AND bs.parcel_id = s.parcel_id AND bs.hidden = 0)) AS chat_initialized,
-      (SELECT COUNT(*) FROM sculpture_chat_messages m
-        LEFT JOIN sculptures ms ON ms.id = m.sculpture_id
-        WHERE m.sculpture_id = s.id OR m.sculpture_id = s.parcel_id OR (s.parcel_id != '' AND ms.parcel_id = s.parcel_id AND ms.hidden = 0)) AS chat_message_count,
-      (SELECT COUNT(*) FROM sculpture_chat_boards b
-        LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
-        WHERE (b.sculpture_id = s.id OR b.sculpture_id = s.parcel_id OR (s.parcel_id != '' AND bs.parcel_id = s.parcel_id AND bs.hidden = 0))
-          AND b.clue_prompt != '' AND b.clue_wrapped_json != '') AS chat_has_clue,
-      (SELECT b.batch_seq FROM sculpture_pin_batches b WHERE b.sculpture_id = s.id) AS pin_batch_seq,
-      (SELECT b.pin_count FROM sculpture_pin_batches b WHERE b.sculpture_id = s.id) AS pin_count,
-      (SELECT b.ipfs_cid FROM sculpture_pin_batches b WHERE b.sculpture_id = s.id) AS pin_ipfs_cid,
-      (SELECT b.ipfs_uri FROM sculpture_pin_batches b WHERE b.sculpture_id = s.id) AS pin_ipfs_uri,
-      (SELECT b.updated_at FROM sculpture_pin_batches b WHERE b.sculpture_id = s.id) AS pin_updated_at,
-      m.model_format AS custom_model_format,
-      m.mime_type AS custom_model_mime,
-      m.source_type AS custom_model_source_type,
-      m.model_url AS custom_model_url,
-      m.model_cid AS custom_model_cid,
-      m.model_uri AS custom_model_uri,
-      m.scale AS custom_model_scale,
-      m.rotation_y AS custom_model_rotation_y,
-      m.byte_length AS custom_model_bytes,
-      a.dx AS anchor_dx,
-      a.dy AS anchor_dy,
-      a.dz AS anchor_dz,
-      a.yaw AS anchor_yaw,
-      a.current_rev AS current_rev,
-      a.last_erc4906_tx_hash AS last_erc4906_tx_hash,
-      a.mesh_stats_json AS mesh_stats_json,
-      COALESCE(l.layer_role, 'artist_work') AS layer_role,
-      COALESCE(l.quest_id, '') AS layer_quest_id,
-      COALESCE(l.plinth_slot_id, '') AS layer_plinth_slot_id,
-      COALESCE(l.qual_contributor, 1) AS qual_contributor
-     FROM sculptures s
-     LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
-     LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
-     LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
-  `;
+  const SCULPTURE_SELECT_SQL = buildSculptureSelectSql({ includeVoxels: true });
 
   app.get('/api/sculptures', (req, res) => {
     const latParam = req.query.lat !== undefined ? Number(req.query.lat) : null;
