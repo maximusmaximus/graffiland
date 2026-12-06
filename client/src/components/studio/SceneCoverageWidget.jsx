@@ -2,6 +2,7 @@ import React from 'react';
 import { formatShortLength, useMeasurementUnits } from '../../utils/measurementUnits.js';
 import BrandLogo from '../BrandLogo.jsx';
 import InfoTip from '../InfoTip.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 export default function SceneCoverageWidget({
@@ -243,12 +244,18 @@ export default function SceneCoverageWidget({
           <div className="webxr-precal-actions">
             <button
               type="button"
-              className="btn btn-primary calibration-inline-cta"
+              className={`btn btn-primary calibration-inline-cta${webxrStarting ? ' is-spray-pending' : ''}`}
               data-testid="webxr-precalibration-start-btn"
               disabled={webxrStarting}
               onClick={() => onStartWebXrPreCal?.()}
             >
-              <XeroIcon emoji="✨" size={14} /> {webxrStarting ? 'Opening…' : 'Go Fullscreen'}
+              {webxrStarting ? (
+                <SprayCanPendingLoader size={15} label="Opening…" />
+              ) : (
+                <>
+                  <XeroIcon emoji="✨" size={14} /> Go Fullscreen
+                </>
+              )}
             </button>
             <button
               type="button"
@@ -601,14 +608,19 @@ export default function SceneCoverageWidget({
           {!isCenteredOverlay && isCalibrated && webxrSupported && !webxrActive && onStartWebXrPreCal && (
             <button
               type="button"
-              className="btn btn-xs btn-primary"
+              className={`btn btn-xs btn-primary${webxrStarting ? ' is-spray-pending' : ''}`}
               data-testid="calibration-popover-fullscreen-ar-btn"
               disabled={webxrStarting}
               style={{ width: '100%', padding: '5px 8px', fontSize: 11, marginTop: 6 }}
               onClick={() => onStartWebXrPreCal()}
             >
-              <XeroIcon emoji="✨" size={11} />{' '}
-              {webxrStarting ? 'Opening…' : 'Go Fullscreen AR'}
+              {webxrStarting ? (
+                <SprayCanPendingLoader size={14} label="Opening…" />
+              ) : (
+                <>
+                  <XeroIcon emoji="✨" size={11} /> Go Fullscreen AR
+                </>
+              )}
             </button>
           )}
 

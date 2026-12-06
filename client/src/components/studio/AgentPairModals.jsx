@@ -18,6 +18,7 @@ import InfoTip from '../InfoTip.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import DesktopQrScanner from './DesktopQrScanner.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 
 export function PairDesktopMcpModal({
   user,
@@ -206,8 +207,13 @@ export function PairDesktopMcpModal({
                 disabled={mcpPairBusy}
                 onClick={onCreateMcpPairing}
               >
-                <XeroIcon emoji="🔑" size={14} />{' '}
-                {mcpPairBusy ? 'Generating...' : 'Generate & Copy Agent Connector'}
+                {mcpPairBusy ? (
+                  <SprayCanPendingLoader size={15} label="Generating…" testId="agent-pair-gen-spray-loader" />
+                ) : (
+                  <>
+                    <XeroIcon emoji="🔑" size={14} /> Generate &amp; Copy Agent Connector
+                  </>
+                )}
               </button>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
@@ -687,9 +693,11 @@ export function SavedDraftsModal({
 
             {cloudDrafts.length === 0 ? (
               <div className="card" style={{ padding: 14, fontSize: 12, color: 'var(--muted)' }}>
-                {draftsBusy
-                  ? 'Loading cloud drafts...'
-                  : 'No cloud drafts yet. Start sculpting or tap Save Draft to back up your work.'}
+                {draftsBusy ? (
+                  <SprayCanPendingLoader size={16} label="Loading cloud drafts…" />
+                ) : (
+                  'No cloud drafts yet. Start sculpting or tap Save Draft to back up your work.'
+                )}
               </div>
             ) : (
               cloudDrafts.map((d) => (

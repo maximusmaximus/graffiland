@@ -9,6 +9,7 @@ import { api, API_BASE } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import BrandLogo from './BrandLogo.jsx';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 export default function DesktopIntroBanner({
@@ -232,7 +233,13 @@ export default function DesktopIntroBanner({
               onClick={handleCopyPropertyOwnerPrompt}
               disabled={busy}
             >
-              <XeroIcon emoji="📋" size={12} /> {busy ? 'Generating...' : 'Copy Property-Agent Prompt'}
+              {busy ? (
+                <SprayCanPendingLoader size={14} label="Generating…" testId="intro-banner-prompt-spray-loader" />
+              ) : (
+                <>
+                  <XeroIcon emoji="📋" size={12} /> Copy Property-Agent Prompt
+                </>
+              )}
             </button>
             {!user && onRequestLogin && (
               <button type="button" className="btn btn-xs" onClick={onRequestLogin}>

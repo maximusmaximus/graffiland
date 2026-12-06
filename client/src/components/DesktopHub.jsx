@@ -110,6 +110,7 @@ import ProfileModal from './ProfileModal.jsx';
 import SculptureModal from './SculptureModal.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import TitleLandModal from './TitleLandModal.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -3952,12 +3953,16 @@ export default function DesktopHub({
                       <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
                         <button
                           type="button"
-                          className="btn btn-primary"
+                          className={`btn btn-primary${marketBusyId === lst.id ? ' is-spray-pending' : ''}`}
                           style={{ padding: '4px 10px', fontSize: 11 }}
                           disabled={marketBusyId === lst.id}
                           onClick={() => handleBuyListing(lst)}
                         >
-                          {marketBusyId === lst.id ? 'Settling...' : `Buy (${lst.priceEth} ETH)`}
+                          {marketBusyId === lst.id ? (
+                            <SprayCanPendingLoader size={14} label="Settling…" />
+                          ) : (
+                            `Buy (${lst.priceEth} ETH)`
+                          )}
                         </button>
                       </div>
                     </div>

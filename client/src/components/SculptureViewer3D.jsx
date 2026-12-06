@@ -51,6 +51,7 @@ import {
   VOXEL_STEP
 } from './VoxelEngine3D.js';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import InfoTip from './InfoTip.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -3209,7 +3210,11 @@ export default function SculptureViewer3D({
                   >
                     <span>{canEditSib ? '👻' : '🔒'}</span>
                     <span className="viewer-ghost-chip-title">
-                      {isSwitching ? 'Saving & switching…' : sib.title || 'Artwork'}
+                      {isSwitching ? (
+                        <SprayCanPendingLoader size={14} label="Saving & switching…" testId="viewer-switch-spray-loader" />
+                      ) : (
+                        sib.title || 'Artwork'
+                      )}
                     </span>
                   </button>
                 );
@@ -3300,7 +3305,11 @@ export default function SculptureViewer3D({
                 onSaveArtwork();
               }}
             >
-              <XeroIcon emoji="💾" size={28} />
+              {savingArtwork ? (
+                <SprayCanPendingLoader size={24} testId="viewer-save-spray-loader" />
+              ) : (
+                <XeroIcon emoji="💾" size={28} />
+              )}
             </button>
           )}
         </div>

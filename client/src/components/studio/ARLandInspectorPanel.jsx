@@ -31,6 +31,7 @@ import CopyLinkIcon from '../CopyLinkIcon.jsx';
 import InfoTip from '../InfoTip.jsx';
 import SculptureThumbnail from '../SculptureThumbnail.jsx';
 import UserHandleBadge from '../UserHandleBadge.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 export { evaluateArLandActionProximity, resolveLandChatTarget };
@@ -548,12 +549,12 @@ export default function ARLandInspectorPanel({
               <div className="mobile-land-rename-actions">
                 <button
                   type="submit"
-                  className="btn btn-xs btn-primary"
+                  className={`btn btn-xs btn-primary${renameSaving ? ' is-spray-pending' : ''}`}
                   disabled={renameSaving}
                   data-testid="ar-land-rename-save"
                   aria-label="Save land name"
                 >
-                  {renameSaving ? '…' : '✓'}
+                  {renameSaving ? <SprayCanPendingLoader size={13} /> : '✓'}
                 </button>
                 <button
                   type="button"
@@ -832,9 +833,9 @@ export default function ARLandInspectorPanel({
                 <span>
                   {!canCheckInAtLand
                     ? 'Check In IRL'
-                    : checkInBusy
-                    ? 'Verifying…'
-                    : checkedInDone
+                    : checkInBusy ? (
+                      <SprayCanPendingLoader size={14} label="Verifying…" testId="ar-checkin-spray-loader" />
+                    ) : checkedInDone
                     ? 'Visited IRL'
                     : 'Check In IRL'}
                 </span>

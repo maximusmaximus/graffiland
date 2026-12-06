@@ -25,6 +25,7 @@ import EthAddressBadge from '../EthAddressBadge.jsx';
 import InfoTip from '../InfoTip.jsx';
 import InstagramIcon from '../InstagramIcon.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import InstagramStoryShareModal from './InstagramStoryShareModal.jsx';
 import PublishCelebrationBurst from './PublishCelebrationBurst.jsx';
@@ -1416,12 +1417,20 @@ export default function PublishSculptureModal({
                           style={{ flex: '1 1 200px', fontSize: 12, padding: '8px 12px' }}
                           onClick={() => onAutoFitAndMove({ submitAfter: true })}
                         >
-                          <XeroIcon emoji="✨" size={14} />{' '}
-                          {publishing
-                            ? 'Auto-Fitting & Publishing...'
-                            : publishFitIssue.autoFitPlacement?.scaled
-                            ? `Auto-Fit (${publishFitIssue.autoFitPlacement.scale}×) & Move to Open Spot`
-                            : 'Auto-Fit & Move to Open Spot'}
+                          {publishing ? (
+                            <SprayCanPendingLoader
+                              size={16}
+                              label="Auto-Fitting & Publishing…"
+                              testId="publish-autofit-spray-loader"
+                            />
+                          ) : (
+                            <>
+                              <XeroIcon emoji="✨" size={14} />{' '}
+                              {publishFitIssue.autoFitPlacement?.scaled
+                                ? `Auto-Fit (${publishFitIssue.autoFitPlacement.scale}×) & Move to Open Spot`
+                                : 'Auto-Fit & Move to Open Spot'}
+                            </>
+                          )}
                         </button>
                       </div>
                     </div>
@@ -1498,19 +1507,23 @@ export default function PublishSculptureModal({
                     activePublishCooldown.active
                   }
                 >
-                  <XeroIcon
-                    emoji={activePublishCooldown.active ? '⏳' : activeTargetLand ? '🎨' : '🚀'}
-                    size={16}
-                  />
-                  {publishing
-                    ? 'Publishing...'
-                    : activePublishCooldown.active
-                    ? `Please wait ${activePublishCooldown.formatted}`
-                    : targetLandFrozen
-                    ? 'Land Frozen'
-                    : activeTargetLand
-                    ? `Add Art to ${targetLandName}`
-                    : 'Sign & Publish'}
+                  {publishing ? (
+                    <SprayCanPendingLoader size={16} label="Publishing…" testId="publish-submit-spray-loader" />
+                  ) : (
+                    <>
+                      <XeroIcon
+                        emoji={activePublishCooldown.active ? '⏳' : activeTargetLand ? '🎨' : '🚀'}
+                        size={16}
+                      />
+                      {activePublishCooldown.active
+                        ? `Please wait ${activePublishCooldown.formatted}`
+                        : targetLandFrozen
+                        ? 'Land Frozen'
+                        : activeTargetLand
+                        ? `Add Art to ${targetLandName}`
+                        : 'Sign & Publish'}
+                    </>
+                  )}
                 </button>
               )}
               {mcpPairingsState.mcpActive && (
@@ -1530,8 +1543,14 @@ export default function PublishSculptureModal({
                 disabled={publishing || draftsBusy || (!hasPublishableArt && !title.trim() && !description.trim())}
                 onClick={() => onManualSaveDraft({ closePublish: true })}
               >
-                <XeroIcon emoji="💾" size={15} />
-                <span>{draftsBusy ? 'Saving...' : 'Save Draft'}</span>
+                {draftsBusy ? (
+                  <SprayCanPendingLoader size={15} label="Saving…" testId="publish-save-draft-spray-loader" />
+                ) : (
+                  <>
+                    <XeroIcon emoji="💾" size={15} />
+                    <span>Save Draft</span>
+                  </>
+                )}
               </button>
               <button
                 type="button"

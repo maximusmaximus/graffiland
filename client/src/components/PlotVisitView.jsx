@@ -3284,9 +3284,11 @@ export default function PlotVisitView({
                                     handleApprovePendingTx(reqItem, { autoFitScale: true })
                                   }
                                 >
-                                  {busy
-                                    ? 'Fitting & Placing…'
-                                    : `📐 Auto-Fit (${itemError.maxSafeScale}×) & Approve`}
+                                  {busy ? (
+                                    <SprayCanPendingLoader size={14} label="Fitting & Placing…" testId="plot-autofit-spray-loader" />
+                                  ) : (
+                                    `📐 Auto-Fit (${itemError.maxSafeScale}×) & Approve`
+                                  )}
                                 </button>
                               )}
                             </div>
@@ -3301,7 +3303,11 @@ export default function PlotVisitView({
                                 disabled={Boolean(approvalBusyId)}
                                 onClick={() => handleApprovePendingTx(reqItem)}
                               >
-                                {busy ? 'Approving…' : '✅ Approve & Mint'}
+                                {busy ? (
+                                  <SprayCanPendingLoader size={15} label="Approving…" testId="plot-preview-approve-spray-loader" />
+                                ) : (
+                                  '✅ Approve & Mint'
+                                )}
                               </button>
                             )}
                             {reqItem && (
@@ -3312,7 +3318,11 @@ export default function PlotVisitView({
                                 disabled={Boolean(approvalBusyId)}
                                 onClick={() => handleRejectPendingTx(reqItem)}
                               >
-                                {busy ? 'Working…' : '✕ Reject'}
+                                {busy ? (
+                                  <SprayCanPendingLoader size={14} label="Working…" testId="plot-preview-reject-spray-loader" />
+                                ) : (
+                                  '✕ Reject'
+                                )}
                               </button>
                             )}
                             {onSelectSculpture && (
@@ -3554,7 +3564,11 @@ export default function PlotVisitView({
                                   disabled={artBusy !== ''}
                                   data-testid="plot-artwork-save-btn"
                                 >
-                                  {artBusy === 'save' ? 'Saving…' : '✓ Save Changes'}
+                                  {artBusy === 'save' ? (
+                                    <SprayCanPendingLoader size={14} label="Saving…" testId="plot-artwork-save-spray-loader" />
+                                  ) : (
+                                    '✓ Save Changes'
+                                  )}
                                 </button>
                                 <button
                                   type="button"
@@ -3586,11 +3600,13 @@ export default function PlotVisitView({
                                   disabled={artBusy !== ''}
                                   onClick={() => handleToggleArtworkVisibility(selectedArtwork)}
                                 >
-                                  {artBusy === 'visibility'
-                                    ? 'Updating…'
-                                    : selectedArtwork.hidden
-                                    ? '👁️ Unhide Artwork'
-                                    : '🙈 Hide Artwork'}
+                                  {artBusy === 'visibility' ? (
+                                    <SprayCanPendingLoader size={14} label="Updating…" testId="plot-artwork-vis-spray-loader" />
+                                  ) : selectedArtwork.hidden ? (
+                                    '👁️ Unhide Artwork'
+                                  ) : (
+                                    '🙈 Hide Artwork'
+                                  )}
                                 </button>
                               )}
 
@@ -3627,7 +3643,11 @@ export default function PlotVisitView({
                                       disabled={artBusy !== ''}
                                       onClick={() => handleRemoveArtwork(selectedArtwork)}
                                     >
-                                      {artBusy === 'delete' ? 'Removing…' : 'Confirm Remove'}
+                                      {artBusy === 'delete' ? (
+                                        <SprayCanPendingLoader size={14} label="Removing…" testId="plot-artwork-remove-spray-loader" />
+                                      ) : (
+                                        'Confirm Remove'
+                                      )}
                                     </button>
                                     <button
                                       type="button"
@@ -3731,9 +3751,11 @@ export default function PlotVisitView({
                                             handleApprovePendingTx(item, { autoFitScale: true })
                                           }
                                         >
-                                          {busy
-                                            ? 'Fitting & Placing…'
-                                            : `📐 Auto-Fit (${itemError.maxSafeScale}×) & Approve`}
+                                          {busy ? (
+                                            <SprayCanPendingLoader size={14} label="Fitting & Placing…" testId="plot-tx-autofit-spray-loader" />
+                                          ) : (
+                                            `📐 Auto-Fit (${itemError.maxSafeScale}×) & Approve`
+                                          )}
                                         </button>
                                       )}
                                     </div>
@@ -3754,7 +3776,11 @@ export default function PlotVisitView({
                                       disabled={Boolean(approvalBusyId)}
                                       onClick={() => handleApprovePendingTx(item)}
                                     >
-                                      {busy ? 'Approving…' : '✅ Approve & Execute'}
+                                      {busy ? (
+                                        <SprayCanPendingLoader size={14} label="Approving…" testId="plot-approve-tx-spray-loader" />
+                                      ) : (
+                                        '✅ Approve & Execute'
+                                      )}
                                     </button>
                                     {(() => {
                                       const previewSc = pendingPreviewSculptures.find(
@@ -3785,7 +3811,11 @@ export default function PlotVisitView({
                                       disabled={Boolean(approvalBusyId)}
                                       onClick={() => handleRejectPendingTx(item)}
                                     >
-                                      {busy ? 'Working…' : '✕ Reject'}
+                                      {busy ? (
+                                        <SprayCanPendingLoader size={14} label="Working…" testId="plot-reject-tx-spray-loader" />
+                                      ) : (
+                                        '✕ Reject'
+                                      )}
                                     </button>
                                     <button
                                       type="button"
@@ -3903,11 +3933,13 @@ export default function PlotVisitView({
                             disabled={buyLandBusy}
                             onClick={handleBuyLandDeed}
                           >
-                            {buyLandBusy
-                              ? 'Purchasing…'
-                              : user
-                                ? `Buy Land (${activeParcel.activeLandListing.priceEth} ETH)`
-                                : `Sign In to Buy (${activeParcel.activeLandListing.priceEth} ETH)`}
+                            {buyLandBusy ? (
+                              <SprayCanPendingLoader size={15} label="Purchasing…" testId="plot-buy-land-spray-loader" />
+                            ) : user ? (
+                              `Buy Land (${activeParcel.activeLandListing.priceEth} ETH)`
+                            ) : (
+                              `Sign In to Buy (${activeParcel.activeLandListing.priceEth} ETH)`
+                            )}
                           </button>
                         </div>
                       )}
@@ -4234,7 +4266,11 @@ export default function PlotVisitView({
                                   disabled={landBusy !== ''}
                                   data-testid="plot-land-save-btn"
                                 >
-                                  {landBusy === 'save' ? 'Saving…' : '✓ Save Land Info'}
+                                  {landBusy === 'save' ? (
+                                    <SprayCanPendingLoader size={14} label="Saving…" testId="plot-land-save-spray-loader" />
+                                  ) : (
+                                    '✓ Save Land Info'
+                                  )}
                                 </button>
                                 <button
                                   type="button"
@@ -4264,11 +4300,13 @@ export default function PlotVisitView({
                                 disabled={landBusy !== ''}
                                 onClick={handleToggleFreezeLand}
                               >
-                                {landBusy === 'freeze'
-                                  ? 'Saving…'
-                                  : isFrozen
-                                  ? '🔓 Unfreeze Land'
-                                  : '❄️ Freeze Land'}
+                                {landBusy === 'freeze' ? (
+                                  <SprayCanPendingLoader size={14} label="Saving…" testId="plot-land-freeze-spray-loader" />
+                                ) : isFrozen ? (
+                                  '🔓 Unfreeze Land'
+                                ) : (
+                                  '❄️ Freeze Land'
+                                )}
                               </button>
                               {onOpenAddLandItem && (
                                 <button

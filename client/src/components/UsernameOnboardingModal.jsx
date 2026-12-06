@@ -11,6 +11,7 @@ import { api } from '../utils/api.js';
 import BrandLogo from './BrandLogo.jsx';
 import { EmojiTextarea } from './EmojiField.jsx';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 export default function UsernameOnboardingModal({
@@ -242,13 +243,19 @@ export default function UsernameOnboardingModal({
           <div className="username-onboarding-actions">
             <button
               type="submit"
-              className="btn btn-primary"
+              className={`btn btn-primary${saving ? ' is-spray-pending' : ''}`}
               disabled={!canSubmit}
               data-testid="onboarding-save-username-btn"
               style={{ flex: 1, justifyContent: 'center' }}
             >
-              <XeroIcon emoji="🚀" size={15} />
-              {saving ? 'Saving username...' : `Save @${normalized || 'username'} & Continue`}
+              {saving ? (
+                <SprayCanPendingLoader size={16} label="Saving username…" />
+              ) : (
+                <>
+                  <XeroIcon emoji="🚀" size={15} />
+                  {`Save @${normalized || 'username'} & Continue`}
+                </>
+              )}
             </button>
             {onLogout && (
               <button

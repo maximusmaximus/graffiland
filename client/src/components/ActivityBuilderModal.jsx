@@ -4,6 +4,7 @@ import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const CATEGORY_OPTIONS = [
@@ -409,7 +410,11 @@ export default function ActivityBuilderModal({
                   disabled={busy === 'undo'}
                   onClick={handleUndoDeploy}
                 >
-                  {busy === 'undo' ? 'Undoing…' : '↩ Undo'}
+                  {busy === 'undo' ? (
+                    <SprayCanPendingLoader size={14} label="Undoing…" testId="activity-undo-spray-loader" />
+                  ) : (
+                    '↩ Undo'
+                  )}
                 </button>
               )}
             </div>
@@ -921,19 +926,25 @@ export default function ActivityBuilderModal({
               disabled={busy !== ''}
               onClick={handleValidate}
             >
-              {busy === 'validate' ? 'Validating…' : '✓ Validate Schema'}
+              {busy === 'validate' ? (
+                <SprayCanPendingLoader size={14} label="Validating…" testId="activity-validate-spray-loader" />
+              ) : (
+                '✓ Validate Schema'
+              )}
             </button>
             <button
               type="submit"
-              className="btn btn-primary"
+              className={`btn btn-primary${busy === 'publish' ? ' is-spray-pending' : ''}`}
               data-testid="builder-publish-btn"
               disabled={busy !== '' || !user}
             >
-              {busy === 'publish'
-                ? 'Publishing…'
-                : !user
-                  ? 'Sign in to Publish'
-                  : '🚀 Publish / Propose Activity'}
+              {busy === 'publish' ? (
+                <SprayCanPendingLoader size={15} label="Publishing…" testId="activity-publish-spray-loader" />
+              ) : !user ? (
+                'Sign in to Publish'
+              ) : (
+                '🚀 Publish / Propose Activity'
+              )}
             </button>
           </div>
         </form>

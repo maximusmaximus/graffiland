@@ -5,6 +5,7 @@ import { copyToClipboard } from '../utils/clipboard.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 
 const TREASURY_EXECUTE_ABI = [
   'function executeSpend(bytes32 parcelBytes32, bytes32 proposalIdBytes32, address token, address payable recipient, uint256 amount, uint256 nonce, uint256 deadline, bytes[] calldata signatures) external'
@@ -291,8 +292,16 @@ export default function DaoStatsPanel({
             value={depositTxHash}
             onChange={(e) => setDepositTxHash(e.target.value)}
           />
-          <button type="submit" className="btn btn-sm btn-primary" disabled={busy !== ''}>
-            {busy === 'deposit' ? 'Recording…' : 'Save Treasury Deposit'}
+          <button
+            type="submit"
+            className={`btn btn-sm btn-primary${busy === 'deposit' ? ' is-spray-pending' : ''}`}
+            disabled={busy !== ''}
+          >
+            {busy === 'deposit' ? (
+              <SprayCanPendingLoader size={15} label="Recording…" />
+            ) : (
+              'Save Treasury Deposit'
+            )}
           </button>
         </form>
       )}
@@ -421,11 +430,15 @@ export default function DaoStatsPanel({
                           {hasVaultContract && row.status === 'pending_onchain' && (
                             <button
                               type="button"
-                              className="btn btn-xs btn-primary"
+                              className={`btn btn-xs btn-primary${busy === `exec:${row.proposalId}` ? ' is-spray-pending' : ''}`}
                               disabled={busy !== ''}
                               onClick={() => handleExecuteOnChain(row.proposalId)}
                             >
-                              ⚡ Execute On-Chain
+                              {busy === `exec:${row.proposalId}` ? (
+                                <SprayCanPendingLoader size={13} label="Executing…" />
+                              ) : (
+                                '⚡ Execute On-Chain'
+                              )}
                             </button>
                           )}
                         </div>

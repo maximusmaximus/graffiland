@@ -622,13 +622,18 @@ export default function ProfileObjectAngleEditor({
       <div className="profile-3d-editor-footer">
         <button
           type="button"
-          className="btn btn-sm btn-primary"
+          className={`btn btn-sm btn-primary${renderingHq ? ' is-spray-pending' : ''}`}
           data-testid="profile-3d-render-apply-btn"
           disabled={renderingHq}
           onClick={handleRenderHighQuality}
         >
-          <XeroIcon emoji="✨" size={16} />{' '}
-          {renderingHq ? 'Rendering High-Quality Image…' : `Render HD & Use as ${targetLabel}`}
+          {renderingHq ? (
+            <SprayCanPendingLoader size={16} label="Rendering High-Quality Image…" />
+          ) : (
+            <>
+              <XeroIcon emoji="✨" size={16} /> {`Render HD & Use as ${targetLabel}`}
+            </>
+          )}
         </button>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 /**
@@ -95,8 +96,13 @@ export default function DeleteArtworkConfirmModal({
             disabled={busy}
             onClick={onConfirm}
           >
-            <XeroIcon emoji="🗑️" size={14} />{' '}
-            {busy ? 'Deleting…' : 'Delete Permanently'}
+            {busy ? (
+              <SprayCanPendingLoader size={15} label="Deleting…" testId="delete-artwork-spray-loader" />
+            ) : (
+              <>
+                <XeroIcon emoji="🗑️" size={14} /> Delete Permanently
+              </>
+            )}
           </button>
         </div>
       </div>

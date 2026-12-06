@@ -22,6 +22,7 @@ import {
   RECOMMENDED_OG_DIMENSIONS
 } from '../utils/ogShareComposer.js';
 import BrandLogo from './BrandLogo.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 /**
@@ -486,17 +487,19 @@ export default function LandOgPreviewCard({
             />
             <button
               type="button"
-              className="btn btn-xs"
+              className={`btn btn-xs${busy === 'upload' ? ' is-spray-pending' : ''}`}
               data-testid="land-og-upload-btn"
               disabled={Boolean(busy)}
               onClick={() => fileInputRef.current?.click()}
             >
-              <XeroIcon emoji="📤" size={12} />{' '}
-              {busy === 'upload'
-                ? 'Uploading…'
-                : customUrl
-                ? 'Replace Custom Image'
-                : 'Upload Custom Image'}
+              {busy === 'upload' ? (
+                <SprayCanPendingLoader size={14} label="Uploading…" testId="land-og-upload-spray-loader" />
+              ) : (
+                <>
+                  <XeroIcon emoji="📤" size={12} />{' '}
+                  {customUrl ? 'Replace Custom Image' : 'Upload Custom Image'}
+                </>
+              )}
             </button>
 
             {ogMode === 'custom' && (
@@ -507,7 +510,11 @@ export default function LandOgPreviewCard({
                 disabled={Boolean(busy)}
                 onClick={handleResetToAuto3D}
               >
-                {busy === 'reset' ? 'Resetting…' : 'Use Auto 3D Preview'}
+                {busy === 'reset' ? (
+                  <SprayCanPendingLoader size={13} label="Resetting…" testId="land-og-reset-spray-loader" />
+                ) : (
+                  'Use Auto 3D Preview'
+                )}
               </button>
             )}
 
@@ -520,7 +527,11 @@ export default function LandOgPreviewCard({
                 onClick={handleRefreshAutoSnapshot}
                 title="Re-capture a fresh low-angle 3D isometric preview now"
               >
-                {busy === 'refresh' ? 'Capturing…' : '↻ Refresh 3D'}
+                {busy === 'refresh' ? (
+                  <SprayCanPendingLoader size={13} label="Capturing…" testId="land-og-refresh-spray-loader" />
+                ) : (
+                  '↻ Refresh 3D'
+                )}
               </button>
             )}
 

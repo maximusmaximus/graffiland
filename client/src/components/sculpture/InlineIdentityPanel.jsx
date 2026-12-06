@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { EmojiInput } from '../EmojiField.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 /**
@@ -208,7 +209,11 @@ export default function InlineIdentityPanel({
           role={modelSaveError ? 'alert' : 'status'}
         >
           {modelBusy ? (
-            <span>⏳ Saving model name &amp; description…</span>
+            <SprayCanPendingLoader
+              size={14}
+              label="Saving model name & description…"
+              testId="inline-model-save-spray-loader"
+            />
           ) : modelSaveError ? (
             <span>⚠️ {modelSaveError}</span>
           ) : (
@@ -299,7 +304,11 @@ export default function InlineIdentityPanel({
               role={landSaveError ? 'alert' : 'status'}
             >
               {landBusy ? (
-                <span>⏳ Saving land name &amp; description…</span>
+                <SprayCanPendingLoader
+                  size={14}
+                  label="Saving land name & description…"
+                  testId="inline-land-save-spray-loader"
+                />
               ) : landSaveError ? (
                 <span>⚠️ {landSaveError}</span>
               ) : (

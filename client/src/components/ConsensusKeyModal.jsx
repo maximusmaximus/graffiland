@@ -4,6 +4,7 @@ import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const OUTCOME_LABELS = {
@@ -409,7 +410,11 @@ export default function ConsensusKeyModal({
                 data-testid="consensus-register-submit"
                 disabled={busyKeyId !== ''}
               >
-                {busyKeyId === 'register' ? 'Saving…' : 'Save Physical Key'}
+                {busyKeyId === 'register' ? (
+                  <SprayCanPendingLoader size={14} label="Saving…" testId="consensus-key-save-spray-loader" />
+                ) : (
+                  'Save Physical Key'
+                )}
               </button>
             </form>
           )}
@@ -482,16 +487,18 @@ export default function ConsensusKeyModal({
 
                     <button
                       type="button"
-                      className="btn btn-primary consensus-scan-btn"
+                      className={`btn btn-primary consensus-scan-btn${busyKeyId === k.id ? ' is-spray-pending' : ''}`}
                       data-testid={`consensus-attest-btn-${k.id}`}
                       disabled={!user || busyKeyId !== ''}
                       onClick={() => handleAttest(k)}
                     >
-                      {busyKeyId === k.id
-                        ? 'Verifying live camera…'
-                        : !user
-                          ? 'Sign in to verify with camera'
-                          : '📷 Verify Object with Live Camera'}
+                      {busyKeyId === k.id ? (
+                        <SprayCanPendingLoader size={16} label="Verifying live camera…" />
+                      ) : !user ? (
+                        'Sign in to verify with camera'
+                      ) : (
+                        '📷 Verify Object with Live Camera'
+                      )}
                     </button>
                   </article>
                 );

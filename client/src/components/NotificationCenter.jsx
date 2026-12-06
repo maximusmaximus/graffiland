@@ -2431,9 +2431,11 @@ function useNotificationEngine({
                         })
                       }
                     >
-                      {isBusyApproval
-                        ? 'Fitting…'
-                        : `📐 Auto-Fit (${itemApprovalErr.maxSafeScale}×) & Approve`}
+                      {isBusyApproval ? (
+                        <SprayCanPendingLoader size={14} label="Fitting…" testId="notif-autofit-spray-loader" />
+                      ) : (
+                        `📐 Auto-Fit (${itemApprovalErr.maxSafeScale}×) & Approve`
+                      )}
                     </button>
                   ) : effectiveReq ? (
                     <button
@@ -2443,7 +2445,11 @@ function useNotificationEngine({
                       disabled={Boolean(approvalBusyId)}
                       onClick={(e) => handleInlineApprove(e, effectiveReq, item)}
                     >
-                      {isBusyApproval ? 'Retrying…' : '🔄 Retry Approval'}
+                      {isBusyApproval ? (
+                        <SprayCanPendingLoader size={14} label="Retrying…" testId="notif-retry-spray-loader" />
+                      ) : (
+                        '🔄 Retry Approval'
+                      )}
                     </button>
                   ) : null}
                 </div>
@@ -2640,7 +2646,11 @@ function useNotificationEngine({
                         disabled={Boolean(snapshotOptInBusyId)}
                         onClick={(e) => handleSnapshotSignTerms(e, item)}
                       >
-                        {snapshotOptInBusyId === item.id ? 'Signing…' : '✍️ Sign Terms & Opt In'}
+                        {snapshotOptInBusyId === item.id ? (
+                          <SprayCanPendingLoader size={14} label="Signing…" testId="notif-snapshot-sign-spray-loader" />
+                        ) : (
+                          '✍️ Sign Terms & Opt In'
+                        )}
                       </button>
                       <button
                         type="button"
@@ -2975,11 +2985,13 @@ function useNotificationEngine({
           <div className="notif-inbox-body">
             <div className="notif-inbox-toolbar">
               <span className="notif-toolbar-meta">
-                {loading
-                  ? 'Refreshing...'
-                  : activeAlertCount > 0
-                  ? `${activeAlertCount} alert${activeAlertCount === 1 ? '' : 's'}`
-                  : 'No unread alerts'}
+                {loading ? (
+                  <SprayCanPendingLoader size={14} label="Refreshing…" testId="notif-inbox-refresh-spray-loader" />
+                ) : activeAlertCount > 0 ? (
+                  `${activeAlertCount} alert${activeAlertCount === 1 ? '' : 's'}`
+                ) : (
+                  'No unread alerts'
+                )}
               </span>
               <div className="notif-toolbar-btns">
                 {hasMultiplePendingApprovals && !approveAllConfirmOpen && !approveAllState.running && (
@@ -3051,13 +3063,17 @@ function useNotificationEngine({
                       handleEnableBrowserPush();
                     }}
                   >
-                    {savingPrefKey === 'browser_push_enabled'
-                      ? 'Enabling…'
-                      : iosPushCtx.needsHomeScreenInstall
-                      ? iosGuideOpen
-                        ? '📲 Hide Setup Steps'
-                        : '📲 Show Add to Home Screen Steps'
-                      : '🔔 Turn On Browser Notifications'}
+                    {savingPrefKey === 'browser_push_enabled' ? (
+                      <SprayCanPendingLoader size={14} label="Enabling…" testId="notif-push-optin-spray-loader" />
+                    ) : iosPushCtx.needsHomeScreenInstall ? (
+                      iosGuideOpen ? (
+                        '📲 Hide Setup Steps'
+                      ) : (
+                        '📲 Show Add to Home Screen Steps'
+                      )
+                    ) : (
+                      '🔔 Turn On Browser Notifications'
+                    )}
                   </button>
                   <button
                     type="button"
@@ -3112,11 +3128,13 @@ function useNotificationEngine({
                       handleEnableBrowserPush();
                     }}
                   >
-                    {savingPrefKey === 'browser_push_enabled'
-                      ? 'Enabling…'
-                      : iosPushCtx.needsHomeScreenInstall
-                      ? '📲 Show 3-Step Setup'
-                      : '🔔 Enable on This Device'}
+                    {savingPrefKey === 'browser_push_enabled' ? (
+                      <SprayCanPendingLoader size={14} label="Enabling…" testId="notif-push-device-spray-loader" />
+                    ) : iosPushCtx.needsHomeScreenInstall ? (
+                      '📲 Show 3-Step Setup'
+                    ) : (
+                      '🔔 Enable on This Device'
+                    )}
                   </button>
                 </div>
                 {renderIosHomeScreenGuide()}
@@ -3250,13 +3268,15 @@ function useNotificationEngine({
           <div className="notif-inbox-body" data-testid="notif-history-body">
             <div className="notif-inbox-toolbar">
               <span className="notif-toolbar-meta">
-                {loading
-                  ? 'Refreshing...'
-                  : historyDisplayNotifications.length > 0
-                  ? `${historyDisplayNotifications.length} saved alert${
-                      historyDisplayNotifications.length === 1 ? '' : 's'
-                    }`
-                  : 'No notification history'}
+                {loading ? (
+                  <SprayCanPendingLoader size={14} label="Refreshing…" testId="notif-history-refresh-spray-loader" />
+                ) : historyDisplayNotifications.length > 0 ? (
+                  `${historyDisplayNotifications.length} saved alert${
+                    historyDisplayNotifications.length === 1 ? '' : 's'
+                  }`
+                ) : (
+                  'No notification history'
+                )}
               </span>
               <div className="notif-toolbar-btns">
                 {historyDisplayNotifications.length > 0 && (
@@ -3267,7 +3287,11 @@ function useNotificationEngine({
                     disabled={clearingAll}
                     onClick={handleClearAllHistory}
                   >
-                    {clearingAll ? 'Clearing…' : '🗑️ Clear All'}
+                    {clearingAll ? (
+                      <SprayCanPendingLoader size={13} label="Clearing…" testId="notif-clear-all-spray-loader" />
+                    ) : (
+                      '🗑️ Clear All'
+                    )}
                   </button>
                 )}
               </div>

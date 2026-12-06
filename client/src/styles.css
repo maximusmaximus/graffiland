@@ -15966,10 +15966,38 @@ html.publish-modal-open .webgl-overlay {
 .spray-can-pending-loader {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   line-height: 1;
   vertical-align: middle;
   flex-shrink: 0;
+}
+
+.spray-can-pending-label {
+  display: inline-block;
+  line-height: 1.2;
+}
+
+.btn:has(.spray-can-pending-loader),
+.btn.is-spray-pending,
+button:has(.spray-can-pending-loader),
+button.is-spray-pending {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn:has(.spray-can-pending-loader):disabled,
+.btn.is-spray-pending:disabled,
+button:has(.spray-can-pending-loader):disabled,
+button.is-spray-pending:disabled {
+  opacity: 0.94;
+  cursor: progress;
+}
+
+.btn-primary .spray-can-pending-svg,
+.btn-magenta .spray-can-pending-svg {
+  filter: drop-shadow(0 1px 3px rgba(4, 10, 22, 0.78));
 }
 
 .spray-can-pending-svg {

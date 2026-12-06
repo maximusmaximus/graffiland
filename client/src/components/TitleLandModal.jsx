@@ -5,6 +5,7 @@ import {
 } from '../../../shared/landVolume.mjs';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 export default function TitleLandModal({
@@ -144,7 +145,13 @@ export default function TitleLandModal({
               className={`btn ${mode === 'owned' ? 'btn-primary' : 'btn-outline'}`}
               disabled={busy}
             >
-              {busy ? 'Saving…' : mode === 'draft' ? 'Save Title' : 'Save Name & Description'}
+              {busy ? (
+                <SprayCanPendingLoader size={15} label="Saving…" testId="title-land-save-spray-loader" />
+              ) : mode === 'draft' ? (
+                'Save Title'
+              ) : (
+                'Save Name & Description'
+              )}
             </button>
             {mode === 'draft' && onSaveAndMint && (
               <button
@@ -153,7 +160,11 @@ export default function TitleLandModal({
                 disabled={busy || parcel.valid === false || parcel.hasOverlap}
                 onClick={() => handleSubmit(null, true)}
               >
-                {busy ? 'Minting…' : 'Save & Mint Land'}
+                {busy ? (
+                  <SprayCanPendingLoader size={15} label="Minting…" testId="title-land-mint-spray-loader" />
+                ) : (
+                  'Save & Mint Land'
+                )}
               </button>
             )}
           </div>
