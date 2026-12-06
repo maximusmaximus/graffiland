@@ -2467,8 +2467,9 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.ok(view.getByTestId('mobile-iso-3d-map'));
     assert.ok(view.getByTestId('mobile-map-2d-toggle-btn'));
 
-    // 4) Expand Full Map -> full-screen state keeps ALL 3D & 2D toggle buttons working!
-    RTL.fireEvent.click(view.getByTestId('mobile-map-expand-header-btn'));
+    // 4) Expand Full Map via in-map icon button -> full-screen state keeps ALL 3D & 2D toggle buttons working!
+    assert.equal(view.queryByTestId('mobile-map-expand-header-btn'), null);
+    RTL.fireEvent.click(view.getByTestId('mobile-map-fullscreen-btn'));
     assert.equal(view.getByTestId('mobile-map-canvas').getAttribute('data-map-expanded'), 'fullscreen');
     assert.ok(view.getByTestId('mobile-map-fullscreen-dock'));
     assert.equal(view.queryByTestId('mobile-nearest-lands-list'), null);

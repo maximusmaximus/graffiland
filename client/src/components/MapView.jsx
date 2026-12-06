@@ -1317,13 +1317,14 @@ export default function MapView({
             {onToggleFullMap && (
               <button
                 type="button"
-                className="btn map-recenter-fab is-square-icon"
+                className={`btn map-recenter-fab is-square-icon ${isFullExpanded ? 'is-expanded' : ''}`.trim()}
                 data-testid="mobile-map-fullscreen-btn"
                 onClick={onToggleFullMap}
-                aria-label={isFullExpanded ? 'Exit full map' : 'Expand full map'}
+                aria-label={isFullExpanded ? 'Exit full map' : 'Expand map'}
+                aria-pressed={isFullExpanded}
                 title={isFullExpanded ? 'Exit full-screen map' : 'Expand map full-screen'}
               >
-                {isFullExpanded ? '⤡' : '⤢'}
+                <XeroIcon emoji={isFullExpanded ? '↙️' : '↕️'} size={15} />
               </button>
             )}
             <span className="land-preview-map-info" data-testid="mobile-2d-map-info">

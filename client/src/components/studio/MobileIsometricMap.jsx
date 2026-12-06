@@ -3816,21 +3816,23 @@ export default function MobileIsometricMap({
         {onToggleFullMap && (
           <button
             type="button"
-            className="btn map-recenter-fab is-square-icon"
+            className={`btn map-recenter-fab is-square-icon ${isFullExpanded ? 'is-expanded' : ''}`.trim()}
             data-testid="mobile-map-fullscreen-btn"
-            aria-label={isFullExpanded ? 'Exit full map' : 'Expand full map'}
+            aria-label={isFullExpanded ? 'Exit full map' : 'Expand map'}
+            aria-pressed={isFullExpanded}
             title={isFullExpanded ? 'Exit full-screen map' : 'Expand map full-screen'}
             onClick={onToggleFullMap}
           >
-            {isFullExpanded ? '⤡' : '⤢'}
+            <XeroIcon emoji={isFullExpanded ? '↙️' : '↕️'} size={17} />
           </button>
         )}
         <span className="land-preview-map-info" data-testid="mobile-iso-map-info">
           <InfoTip title="How to Navigate This Map" mode="popover" align="right">
             Drag to rotate or pan, scroll/pinch to zoom, tap <strong>🎯 Fit</strong> to re-center,{' '}
-            <strong>📍</strong> to jump to your location, or <strong>🗺️ 2D</strong> to switch to
-            top-down view. <strong>Neon Pink</strong> lands are permanent; <strong>Amber</strong>{' '}
-            lands need a human to place IRL AR artwork before their timer expires.
+            <strong>📍</strong> to jump to your location, <strong>↕️</strong> to expand the map, or{' '}
+            <strong>🗺️ 2D</strong> to switch to top-down view. <strong>Neon Pink</strong> lands are
+            permanent; <strong>Amber</strong> lands need a human to place IRL AR artwork before
+            their timer expires.
           </InfoTip>
         </span>
       </div>

@@ -425,14 +425,163 @@ export function formatShortDate(iso) {
   return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+const ONE_MINUTE_MS = 60 * 1000;
+const ONE_HOUR_MS = 60 * ONE_MINUTE_MS;
+const ONE_DAY_MS = 24 * ONE_HOUR_MS;
+const ONE_WEEK_MS = 7 * ONE_DAY_MS;
+const NEW_ART_GRACE_MS = 5 * ONE_MINUTE_MS;
+
+/**
+ * Safely parse ISO-8601, SQLite UTC (`YYYY-MM-DD HH:MM:SS`), or epoch timestamp into ms.
+ * @param {string | number | Date | null | undefined} value
+ * @returns {number | null}
+ */
+export function parseTimestampMs(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (value instanceof Date) {
+    const t = value.getTime();
+    return Number.isFinite(t) ? t : null;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    // Heuristic: treat 10-digit unix seconds as seconds -> ms
+    return value < 1e11 ? Math.round(value * 1000) : Math.round(value);
+  }
+  const raw = String(value).trim();
+  if (!raw) return null;
+  if (/^\d+(\.\d+)?$/.test(raw)) {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return n < 1e11 ? Math.round(n * 1000) : Math.round(n);
+  }
+  // Normalize SQLite "YYYY-MM-DD HH:MM:SS" to UTC ISO
+  const normalized =
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(raw)
+      ? `${raw.replace(' ', 'T')}Z`
+      : raw;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Format a compact human-readable relative age (`Just now`, `5m ago`, `3h ago`, `2d ago`, `3w ago`, or `Nov 18`).
+ * @param {number | string | null | undefined} timestamp
+ * @param {number} [nowMs]
+ * @returns {string}
+ */
+export function formatCompactRelativeTime(timestamp, nowMs = Date.now()) {
+  const ms = typeof timestamp === 'number' ? parseTimestampMs(timestamp) : parseTimestampMs(timestamp);
+  if (ms === null) return '';
+  const diffMs = Math.max(0, Number(nowMs || Date.now()) - ms);
+  if (diffMs < 45 * 1000) return 'Just now';
+  if (diffMs < ONE_HOUR_MS) {
+    return `${Math.max(1, Math.floor(diffMs / ONE_MINUTE_MS))}m ago`;
+  }
+  if (diffMs < ONE_DAY_MS) {
+    return `${Math.max(1, Math.floor(diffMs / ONE_HOUR_MS))}h ago`;
+  }
+  if (diffMs < 14 * ONE_DAY_MS) {
+    return `${Math.max(1, Math.floor(diffMs / ONE_DAY_MS))}d ago`;
+  }
+  if (diffMs < 60 * ONE_DAY_MS) {
+    return `${Math.max(2, Math.floor(diffMs / ONE_WEEK_MS))}w ago`;
+  }
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+/**
+ * Resolve the most recent activity timestamp (ms) for a sculpture.
+ * @param {any} sculpture
+ * @returns {number | null}
+ */
+export function resolveSculptureActivityMs(sculpture) {
+  if (!sculpture || typeof sculpture !== 'object') return null;
+  const candidates = [
+    parseTimestampMs(sculpture.updatedAt),
+    parseTimestampMs(sculpture.createdAt),
+    parseTimestampMs(sculpture.mintedAt),
+    parseTimestampMs(sculpture.placedAt)
+  ].filter((t) => t !== null);
+  return candidates.length > 0 ? Math.max(...candidates) : null;
+}
+
+/**
+ * Resolve recency metadata for a land parcel combining its creation/update timestamps
+ * with its newest nested artwork timestamp.
+ * @param {any} parcel
+ * @param {any[]} [sculptures]
+ * @param {number} [nowMs]
+ */
+export function resolveLandActivityMeta(parcel, sculptures = [], nowMs = Date.now()) {
+  const createdCandidates = [
+    parseTimestampMs(parcel?.mintedAt),
+    parseTimestampMs(parcel?.createdAt)
+  ].filter((t) => t !== null);
+  const createdMs = createdCandidates.length > 0 ? Math.min(...createdCandidates) : null;
+
+  const updatedCandidates = [
+    parseTimestampMs(parcel?.latestAt),
+    parseTimestampMs(parcel?.lastActivityAt),
+    parseTimestampMs(parcel?.updatedAt),
+    parseTimestampMs(parcel?.awakenedAt)
+  ].filter((t) => t !== null);
+  const updatedMs = updatedCandidates.length > 0 ? Math.max(...updatedCandidates) : null;
+
+  let latestSculpture = null;
+  let latestSculptureMs = null;
+  for (const sc of sculptures || []) {
+    const scMs = resolveSculptureActivityMs(sc);
+    if (scMs !== null && (latestSculptureMs === null || scMs > latestSculptureMs)) {
+      latestSculptureMs = scMs;
+      latestSculpture = sc;
+    }
+  }
+
+  const allMs = [createdMs, updatedMs, latestSculptureMs].filter((t) => t !== null);
+  const recentActivityMs = allMs.length > 0 ? Math.max(...allMs) : null;
+
+  let recentActivityKind = '';
+  let recentActivitySummary = '';
+  if (recentActivityMs !== null) {
+    if (
+      latestSculptureMs !== null &&
+      latestSculptureMs >= recentActivityMs - 1000 &&
+      (createdMs === null || latestSculptureMs > createdMs + NEW_ART_GRACE_MS)
+    ) {
+      recentActivityKind = 'new-art';
+      recentActivitySummary = 'New art';
+    } else if (createdMs !== null && recentActivityMs <= createdMs + NEW_ART_GRACE_MS) {
+      recentActivityKind = 'new-land';
+      recentActivitySummary = 'Minted';
+    } else {
+      recentActivityKind = 'updated';
+      recentActivitySummary = 'Updated';
+    }
+  }
+
+  const ageMs = recentActivityMs !== null ? Math.max(0, Number(nowMs || Date.now()) - recentActivityMs) : null;
+  return {
+    createdMs,
+    latestSculptureMs,
+    latestSculptureId: latestSculpture?.id || '',
+    latestSculptureTitle: String(latestSculpture?.title || '').trim(),
+    recentActivityMs,
+    recentActivityKind,
+    recentActivitySummary,
+    recentActivityLabel: formatCompactRelativeTime(recentActivityMs, nowMs),
+    isActiveToday: ageMs !== null && ageMs <= ONE_DAY_MS,
+    isActiveThisWeek: ageMs !== null && ageMs <= ONE_WEEK_MS
+  };
+}
+
 /**
  * Group sculptures under their respective lands, compute distances from user GPS,
- * attach expiration metadata and Google Maps links, and return nearest-sorted views.
+ * attach expiration & recency metadata and Google Maps links, and return nearest/all/recent views.
  * @param {{
  *   parcels?: any[],
  *   sculptures?: any[],
  *   location?: { lat: number, lng: number } | null,
- *   filterMode?: 'nearby' | 'all',
+ *   filterMode?: 'nearby' | 'all' | 'recent',
  *   radiusMeters?: number,
  *   nowMs?: number,
  *   unitSystem?: 'imperial' | 'metric'
@@ -465,7 +614,13 @@ export function groupNearestLandsWithSculptures({
       hasLocation && Number.isFinite(scLat) && Number.isFinite(scLng)
         ? Math.round(haversineMeters(userLat, userLng, scLat, scLng))
         : null;
-    const enriched = { ...sc, distanceMeters };
+    const recentActivityMs = resolveSculptureActivityMs(sc);
+    const enriched = {
+      ...sc,
+      distanceMeters,
+      recentActivityMs,
+      recentActivityLabel: formatCompactRelativeTime(recentActivityMs, nowMs)
+    };
     const bucket = sculpturesByParcel.get(pid);
     if (bucket) {
       bucket.push(enriched);
@@ -532,6 +687,7 @@ export function groupNearestLandsWithSculptures({
     });
     const description = String(rawParcel.description || rawParcel.curationNote || '').trim();
     const googleMapsUrl = coords ? buildGoogleMapsLandUrl(coords.lat, coords.lng) : '';
+    const activityMeta = resolveLandActivityMeta(rawParcel, sortedSculptures, nowMs);
 
     allLands.push({
       ...rawParcel,
@@ -547,6 +703,7 @@ export function groupNearestLandsWithSculptures({
       dimensionsLabel: formatLandDimensions(rawParcel, unitSystem),
       compactDimensionsLabel: formatCompactLandSize(rawParcel, unitSystem),
       isFrozen,
+      ...activityMeta,
       sculptures: sortedSculptures,
       sculptureCount: sortedSculptures.length > 0
         ? sortedSculptures.length
@@ -566,6 +723,35 @@ export function groupNearestLandsWithSculptures({
     return String(b.latestAt || '').localeCompare(String(a.latestAt || ''));
   });
 
+  const recentLands = [...allLands]
+    .map((land) => {
+      if (filterMode !== 'recent' || land.sculptures.length <= 1) return land;
+      const newestFirstSculptures = [...land.sculptures].sort((a, b) => {
+        const ta = a.recentActivityMs ?? Number.NEGATIVE_INFINITY;
+        const tb = b.recentActivityMs ?? Number.NEGATIVE_INFINITY;
+        if (tb !== ta) return tb - ta;
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
+      return { ...land, sculptures: newestFirstSculptures };
+    })
+    .sort((a, b) => {
+      const ta = a.recentActivityMs ?? Number.NEGATIVE_INFINITY;
+      const tb = b.recentActivityMs ?? Number.NEGATIVE_INFINITY;
+      if (tb !== ta) return tb - ta;
+      if (hasLocation) {
+        const da = a.distanceMeters ?? Number.POSITIVE_INFINITY;
+        const db = b.distanceMeters ?? Number.POSITIVE_INFINITY;
+        if (da !== db) return da - db;
+      }
+      if (b.sculptures.length !== a.sculptures.length) {
+        return b.sculptures.length - a.sculptures.length;
+      }
+      return String(a.parcelId || '').localeCompare(String(b.parcelId || ''));
+    });
+
+  const recentTodayCount = recentLands.filter((land) => land.isActiveToday).length;
+  const recentWeekCount = recentLands.filter((land) => land.isActiveThisWeek).length;
+
   const nearbyLands = hasLocation
     ? allLands.filter((land) => land.distanceMeters !== null && land.distanceMeters <= radiusMeters)
     : allLands;
@@ -574,9 +760,21 @@ export function groupNearestLandsWithSculptures({
     filterMode === 'nearby' && hasLocation && nearbyLands.length === 0 && allLands.length > 0;
 
   const displayedLands =
-    filterMode === 'nearby' && hasLocation && !autoFallbackToAll ? nearbyLands : allLands;
+    filterMode === 'recent'
+      ? recentLands
+      : filterMode === 'nearby' && hasLocation && !autoFallbackToAll
+      ? nearbyLands
+      : allLands;
 
   const displayedSculptures = displayedLands.flatMap((land) => land.sculptures);
+  if (filterMode === 'recent' && displayedSculptures.length > 1) {
+    displayedSculptures.sort((a, b) => {
+      const ta = a.recentActivityMs ?? Number.NEGATIVE_INFINITY;
+      const tb = b.recentActivityMs ?? Number.NEGATIVE_INFINITY;
+      if (tb !== ta) return tb - ta;
+      return (a.distanceMeters ?? Number.POSITIVE_INFINITY) - (b.distanceMeters ?? Number.POSITIVE_INFINITY);
+    });
+  }
   const expiringCount = displayedLands.filter((land) =>
     isLandExpiringOrNeedsHumanArt(land, nowMs)
   ).length;
@@ -584,6 +782,9 @@ export function groupNearestLandsWithSculptures({
   return {
     allLands,
     nearbyLands,
+    recentLands,
+    recentTodayCount,
+    recentWeekCount,
     displayedLands,
     displayedSculptures,
     autoFallbackToAll,

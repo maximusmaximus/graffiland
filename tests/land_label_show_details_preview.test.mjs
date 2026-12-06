@@ -226,8 +226,9 @@ describe('Land Label "Show Details" Button -> Full Land Preview Across All Views
     RTL.fireEvent.click(labelDetailsBtn);
     assert.deepEqual(openedFull, ['GLAND-SPACE1']);
 
-    // Expand full-screen map -> dock also exposes Show Details
-    RTL.fireEvent.click(view.getByTestId('mobile-map-expand-header-btn'));
+    // Expand full-screen map via in-map icon button -> dock also exposes Show Details
+    assert.equal(view.queryByTestId('mobile-map-expand-header-btn'), null);
+    RTL.fireEvent.click(view.getByTestId('mobile-map-fullscreen-btn'));
     const dockDetailsBtn = view.getByTestId('mobile-map-dock-show-details-btn');
     assert.equal(dockDetailsBtn.textContent, 'Show Details');
     RTL.fireEvent.click(dockDetailsBtn);

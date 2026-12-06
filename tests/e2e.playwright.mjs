@@ -1661,8 +1661,8 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     await hubPage.getByTestId('mobile-map-3d-toggle-btn').click();
     await hubPage.waitForSelector('[data-testid="mobile-iso-3d-map"]', { timeout: 10000 });
 
-    // Expand Full Map -> verify full-screen height & that 2D/3D/Orbit/Fit/Exit buttons ALL remain clickable
-    await hubPage.getByTestId('mobile-map-expand-header-btn').click();
+    // Expand Full Map via in-map icon button -> verify full-screen height & toolbar buttons stay clickable
+    await hubPage.getByTestId('mobile-map-fullscreen-btn').click();
     await hubPage.waitForSelector('[data-testid="mobile-map-canvas"][data-map-expanded="fullscreen"]', {
       timeout: 5000
     });
