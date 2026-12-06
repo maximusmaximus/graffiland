@@ -696,7 +696,9 @@ export default function FirstVisitWelcomeOverlay({
           data-swipeable="true"
         >
           <div className="welcome-step-top">
-            <span className="badge teal">{currentStep.badge}</span>
+            <span className="badge teal" data-testid="welcome-step-badge">
+              {currentStep.badge}
+            </span>
             <div className="welcome-step-dots" role="tablist" aria-label="Walkthrough steps">
               {WALKTHROUGH_STEPS.map((st, idx) => (
                 <button
@@ -760,8 +762,15 @@ export default function FirstVisitWelcomeOverlay({
                       }}
                     >
                       {!isActive && (
-                        <div className="welcome-slide-peek-badge" aria-hidden="true">
-                          <span>{st.badge}</span>
+                        <div
+                          className={`welcome-slide-peek-badge ${
+                            idx < stepIndex ? 'is-peek-left' : 'is-peek-right'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          <span>
+                            {st.stepNum}/{totalSteps}
+                          </span>
                         </div>
                       )}
                       <div className="welcome-illustration-frame">
@@ -826,7 +835,7 @@ export default function FirstVisitWelcomeOverlay({
                 <span className="welcome-swipe-chevrons is-left" aria-hidden="true">
                   ‹‹
                 </span>
-                <span>Swipe left for Step 2 of {totalSteps}</span>
+                <span>Swipe left · {currentStep.badge}</span>
               </>
             ) : !isLastStep ? (
               <>
@@ -836,9 +845,7 @@ export default function FirstVisitWelcomeOverlay({
                 <span className="welcome-swipe-hand is-glide-both" aria-hidden="true">
                   <XeroIcon emoji="👆" size={14} />
                 </span>
-                <span>
-                  Swipe left or right · {stepIndex + 1} of {totalSteps}
-                </span>
+                <span>Swipe left or right · {currentStep.badge}</span>
                 <span className="welcome-swipe-chevrons is-right" aria-hidden="true">
                   ›
                 </span>
@@ -848,7 +855,7 @@ export default function FirstVisitWelcomeOverlay({
                 <span className="welcome-swipe-chevrons is-right" aria-hidden="true">
                   ›
                 </span>
-                <span>Swipe right to review · All {totalSteps} steps viewed</span>
+                <span>Swipe right to review · {currentStep.badge}</span>
               </>
             )}
           </div>
