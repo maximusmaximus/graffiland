@@ -43,6 +43,7 @@ import {
 } from './landMutations.mjs';
 import { updateLandVolume } from '../agentQuestService.mjs';
 import {
+  markPendingApprovalNotificationRead,
   notifyLandApprovalExecuted,
   notifyPendingLandApproval
 } from '../notificationService.mjs';
@@ -1382,6 +1383,10 @@ export async function rejectSignatureRequest(db, { requestId, user, stagedBlobSt
      WHERE id = ?`,
     [compactedPayloadJson, new Date().toISOString(), requestId]
   );
+  await markPendingApprovalNotificationRead(db, {
+    userSub: row.owner_sub || user.id,
+    requestId
+  });
   if (stagedBlobKey && stagedBlobStore && typeof stagedBlobStore.delete === 'function') {
     await stagedBlobStore.delete(stagedBlobKey).catch(() => {});
   }
@@ -1406,6 +1411,20 @@ export async function compactSignatureRequestsMaintenance(
   } catch {
     expiredMarked = 0;
   }
+
+  await db
+    .run(
+      `UPDATE user_notifications
+       SET read_at = ?
+       WHERE action_type = 'open_land_approval'
+         AND (read_at IS NULL OR read_at = '')
+         AND dedupe_key LIKE 'sigreq:%'
+         AND SUBSTR(dedupe_key, 8) IN (
+           SELECT id FROM land_signature_requests WHERE status != 'pending'
+         )`,
+      [nowIso]
+    )
+    .catch(() => {});
 
   const bloatedRows = await db
     .all(

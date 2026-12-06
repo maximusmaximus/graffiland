@@ -539,8 +539,12 @@ export const api = {
     if (excludeParcelId) qs.set('excludeParcelId', String(excludeParcelId));
     return request(`/api/lands/check-name?${qs.toString()}`);
   },
-  getNotifications: (limit = 40) =>
-    request(`/api/notifications?limit=${encodeURIComponent(String(limit))}`),
+  getNotifications: (limit = 40, { unreadOnly = false } = {}) =>
+    request(
+      `/api/notifications?limit=${encodeURIComponent(String(limit))}${
+        unreadOnly ? '&unreadOnly=1' : ''
+      }`
+    ),
   markNotificationsRead: (payload = { markAll: true }) =>
     request('/api/notifications/read', { method: 'POST', body: JSON.stringify(payload) }),
   updateNotificationPreferences: (patch) =>

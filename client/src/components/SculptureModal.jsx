@@ -2379,6 +2379,9 @@ export default function SculptureModal({
     try {
       const autoFitScale = Boolean(options?.autoFitScale);
       const res = await api.mobileSignRequest(reqObj.id, autoFitScale ? { autoFitScale: true } : {});
+      if (res?.notification?.id && typeof api.markNotificationsRead === 'function') {
+        api.markNotificationsRead({ ids: [res.notification.id] }).catch(() => {});
+      }
       const targetParcelId = String(
         res?.result?.sculpture?.parcelId ||
           res?.result?.parcel?.parcelId ||

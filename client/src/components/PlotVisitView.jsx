@@ -710,6 +710,9 @@ export default function PlotVisitView({
         ...(autoFitScale ? { autoFitScale: true } : {})
       };
       const signRes = await api.mobileSignRequest(item.id, signPayload);
+      if (signRes?.notification?.id && typeof api.markNotificationsRead === 'function') {
+        api.markNotificationsRead({ ids: [signRes.notification.id] }).catch(() => {});
+      }
       setPendingApprovals((prev) => prev.filter((r) => r.id !== item.id));
       const title =
         item.summaryTitle ||

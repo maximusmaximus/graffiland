@@ -665,6 +665,9 @@ export function usePairing({
           ...(overrideScale ? { overrideScale } : {})
         };
         const res = await api.mobileSignRequest(reqItem.id, payload);
+        if (res?.notification?.id && typeof api.markNotificationsRead === 'function') {
+          api.markNotificationsRead({ ids: [res.notification.id] }).catch(() => {});
+        }
         await refreshPendingSignatures({ includeHistory: true });
         onSignatureExecutedRef.current?.(res, reqItem);
         const label =

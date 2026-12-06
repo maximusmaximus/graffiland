@@ -2969,8 +2969,10 @@ export default {
       try {
         await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
         const limitParam = url.searchParams.get('limit');
+        const unreadOnlyRaw = String(url.searchParams.get('unreadOnly') || '').trim().toLowerCase();
         const out = await listUserNotifications(d1Adapter, user.id, {
-          limit: limitParam ? Number(limitParam) : 40
+          limit: limitParam ? Number(limitParam) : 40,
+          unreadOnly: unreadOnlyRaw === '1' || unreadOnlyRaw === 'true'
         });
         return jsonResponse(out, 200, request);
       } catch (err) {

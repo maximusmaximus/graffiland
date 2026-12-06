@@ -1496,6 +1496,9 @@ export default function DesktopHub({
         ...(autoFitScale ? { autoFitScale: true } : {})
       };
       const signRes = await api.mobileSignRequest(reqItem.id, signPayload);
+      if (signRes?.notification?.id && typeof api.markNotificationsRead === 'function') {
+        api.markNotificationsRead({ ids: [signRes.notification.id] }).catch(() => {});
+      }
       const outcome = extractApprovalLandOutcome({
         signRes,
         reqItem,
