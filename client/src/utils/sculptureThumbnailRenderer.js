@@ -368,7 +368,9 @@ function getSharedOffscreenContext() {
   }
 }
 
-async function renderOneThumbnail(sc) {
+async function renderOneThumbnail(sc, { width = THUMB_WIDTH, height = THUMB_HEIGHT } = {}) {
+  const outW = Math.max(128, Math.min(1200, Math.round(Number(width) || THUMB_WIDTH)));
+  const outH = Math.max(128, Math.min(1200, Math.round(Number(height) || THUMB_HEIGHT)));
   activeThumbRenderCount += 1;
   cancelIdleDisposeTimer();
   const ctx = getSharedOffscreenContext();
@@ -388,7 +390,12 @@ async function renderOneThumbnail(sc) {
   }
 
   let root = null;
+  const needsResize = outW !== THUMB_WIDTH || outH !== THUMB_HEIGHT;
   try {
+    if (needsResize) {
+      ctx.renderer.setSize(outW, outH, false);
+      ctx.camera.aspect = outW / outH;
+    }
     if (isCustom3d) {
       const loaded = await loadCustomModelObject(sc, resolveApiUrl, {
         maxAnisotropy: ctx.maxAnisotropy,
@@ -423,11 +430,11 @@ async function renderOneThumbnail(sc) {
 
     const radius = Math.max(0.12, size.length() * 0.5);
     const fovRad = (ctx.camera.fov * Math.PI) / 180;
-    const aspect = THUMB_WIDTH / THUMB_HEIGHT;
+    const aspect = outW / outH;
     const vDist = radius / Math.sin(fovRad / 2);
     const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
     const hDist = radius / Math.sin(hFov / 2);
-    const dist = Math.max(vDist, hDist) * 1.14;
+    const dist = Math.max(vDist, hDist) * (needsResize ? 1.18 : 1.14);
 
     const dir = new THREE.Vector3(0.95, 0.58, 1.05).normalize();
     ctx.camera.position.copy(dir.multiplyScalar(dist));
@@ -437,7 +444,7 @@ async function renderOneThumbnail(sc) {
     ctx.camera.updateProjectionMatrix();
 
     ctx.renderer.setRenderTarget?.(null);
-    ctx.renderer.setViewport?.(0, 0, THUMB_WIDTH, THUMB_HEIGHT);
+    ctx.renderer.setViewport?.(0, 0, outW, outH);
     ctx.renderer.setScissorTest?.(false);
     ctx.renderer.render(ctx.scene, ctx.camera);
     const dataUrl = ctx.renderer.domElement.toDataURL('image/png');
@@ -445,6 +452,11 @@ async function renderOneThumbnail(sc) {
   } catch {
     return '';
   } finally {
+    if (needsResize) {
+      ctx.renderer.setSize(THUMB_WIDTH, THUMB_HEIGHT, false);
+      ctx.camera.aspect = THUMB_WIDTH / THUMB_HEIGHT;
+      ctx.camera.updateProjectionMatrix();
+    }
     if (root) {
       ctx.scene.remove(root);
       disposeObject3D(root);
@@ -454,6 +466,23 @@ async function renderOneThumbnail(sc) {
       scheduleIdleDispose();
     }
   }
+}
+
+/**
+ * Renders a native high-resolution widescreen (default 1200x630) 3D studio snapshot of a
+ * sculpture (GLB or voxel) for Open Graph social cards so Signal, X & iMessage previews stay
+ * razor-sharp with full-body framing and zero upscaling blur.
+ */
+export function renderSculptureOgSnapshot(sc, { width = 1200, height = 630 } = {}) {
+  if (!sc || !hasLive3dThumbnailGeometry(sc)) return Promise.resolve('');
+  const promise = renderChain
+    .then(() => renderOneThumbnail(sc, { width, height }))
+    .catch(() => '');
+  renderChain = promise.then(
+    () => {},
+    () => {}
+  );
+  return promise;
 }
 
 /**

@@ -3113,7 +3113,8 @@ export function createAppServer(serverOptions = {}) {
         return updateSculptureOgPreview(chatDb, {
           sculptureId: req.params.id,
           user: req.user,
-          previewDataUrl: req.body?.previewDataUrl || ''
+          previewDataUrl: req.body?.previewDataUrl || '',
+          backfillOnly: Boolean(req.body?.backfillOnly)
         });
       },
       { abuseScope: 'media_upload', resourceKey: (req) => req.params.id }

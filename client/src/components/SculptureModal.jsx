@@ -49,7 +49,11 @@ import {
   shouldShowModelView3dMap
 } from '../utils/sculpturePanelHelpers.js';
 import { composeCenteredLogoOgPng } from '../utils/ogShareComposer.js';
-import { renderSculptureThumbnail } from '../utils/sculptureThumbnailRenderer.js';
+import {
+  hasLive3dThumbnailGeometry,
+  renderSculptureOgSnapshot,
+  renderSculptureThumbnail
+} from '../utils/sculptureThumbnailRenderer.js';
 import { buildPropertyOwnerPrompt } from '../../../shared/landSignatureMessage.mjs';
 import {
   resolveAuthorHandleForStorage,
@@ -929,29 +933,124 @@ export default function SculptureModal({
       (user?.id && parcelDetail?.ownerSub && String(parcelDetail.ownerSub) === String(user.id))
   );
   const canModerateLand = Boolean(user && (isPropertyOwner || isLandOwner));
+  const isPlatformAdmin = Boolean(user?.isAdmin || user?.is_admin);
+  const canRefreshSculptureOg = Boolean(user && (canModerateLand || isPlatformAdmin));
   const isContributor = Boolean(user && !canModerateLand && sculpture?.viewerCanContribute);
   const canModifySculpture = Boolean(user && (canModerateLand || isContributor));
   const sculptureOgUploadedRef = useRef('');
+  const viewerSnapshotRef = useRef(null);
+  const [refreshingOgPreview, setRefreshingOgPreview] = useState(false);
 
+  const captureAndUploadSculptureOgPreview = useCallback(
+    async ({ backfillOnly = false, preferLiveViewport = false, showFeedback = false } = {}) => {
+      if (!sculpture?.id || isPendingPreview || !user?.id) return false;
+      if (showFeedback) {
+        setRefreshingOgPreview(true);
+        setPropError('');
+      }
+      try {
+        let rawShot = '';
+        if (preferLiveViewport) {
+          rawShot = viewerSnapshotRef.current?.() || '';
+        }
+        if (!rawShot) {
+          rawShot = await renderSculptureOgSnapshot(sculpture);
+        }
+        if (!rawShot) {
+          rawShot = await renderSculptureThumbnail(sculpture, { preferLive3d: true });
+        }
+        if (!rawShot && !preferLiveViewport) {
+          rawShot = viewerSnapshotRef.current?.() || '';
+        }
+        if (!rawShot) {
+          if (showFeedback) {
+            setPropError('3D preview is still loading — wait a moment and try Refresh 3D Preview again.');
+          }
+          return false;
+        }
+        const composed = await composeCenteredLogoOgPng({
+          backgroundDataUrl: rawShot,
+          mode: 'auto',
+          fitMode: 'contain'
+        });
+        if (!composed) {
+          if (showFeedback) {
+            setPropError('Could not compose 3D social preview image.');
+          }
+          return false;
+        }
+        const uploadPayload = {
+          previewDataUrl: composed,
+          ...(backfillOnly ? { backfillOnly: true } : {})
+        };
+        const res = await api.uploadSculptureOgPreview(sculpture.id, uploadPayload);
+        const nextOgUrl = String(res?.ogPreviewUrl || '').trim();
+        if (nextOgUrl) {
+          setSculpture((prev) =>
+            prev && prev.id === sculpture.id ? { ...prev, ogPreviewUrl: nextOgUrl } : prev
+          );
+          onSculptureUpdated?.({ ...sculpture, ogPreviewUrl: nextOgUrl }, { keepActiveSelection: true });
+        }
+        if (showFeedback) {
+          setPropNotice('3D social preview updated! Signal, X & iMessage links will now show this view.');
+        }
+        return true;
+      } catch (err) {
+        if (showFeedback) {
+          const msg = String(err?.message || '');
+          if (err?.status === 409 || /duplicate|already uploaded/i.test(msg)) {
+            setPropNotice('3D social preview is already up to date.');
+          } else {
+            setPropError(msg || 'Could not update 3D social preview.');
+          }
+        }
+        return false;
+      } finally {
+        if (showFeedback) {
+          setRefreshingOgPreview(false);
+        }
+      }
+    },
+    [isPendingPreview, onSculptureUpdated, sculpture, user?.id]
+  );
+
+  const handleRefreshSculptureOgPreview = useCallback(() => {
+    if (refreshingOgPreview || !canRefreshSculptureOg) return;
+    captureAndUploadSculptureOgPreview({
+      backfillOnly: false,
+      preferLiveViewport: true,
+      showFeedback: true
+    });
+  }, [canRefreshSculptureOg, captureAndUploadSculptureOgPreview, refreshingOgPreview]);
+
+  // Automatic first-time 3D OG preview backfill: whenever any signed-in user opens a visible
+  // GLB or voxel sculpture that has no stored OG preview yet (e.g., CLI/agent-published GLBs),
+  // render a crisp full-body 3D OG card once so Signal, X & iMessage always show the real model.
   useEffect(() => {
-    if (!canModerateLand || isPendingPreview || !sculpture?.id || sculpture?.ogPreviewUrl) {
+    if (
+      !user?.id ||
+      isPendingPreview ||
+      !sculpture?.id ||
+      sculpture?.hidden ||
+      sculpture?.ogPreviewUrl ||
+      !hasLive3dThumbnailGeometry(sculpture)
+    ) {
       return undefined;
     }
-    const syncKey = `${sculpture.id}:${sculpture.currentRev || 1}`;
+    const syncKey = `${sculpture.id}:${sculpture.currentRev || 1}:${sculpture.customModel?.format || ''}:${
+      Array.isArray(sculpture.voxels) ? sculpture.voxels.length : 0
+    }`;
     if (sculptureOgUploadedRef.current === syncKey) return undefined;
     sculptureOgUploadedRef.current = syncKey;
     let cancelled = false;
     (async () => {
       try {
-        const rawThumb = await renderSculptureThumbnail(sculpture);
-        if (cancelled || !rawThumb) return;
-        const composed = await composeCenteredLogoOgPng({
-          backgroundDataUrl: rawThumb,
-          mode: 'auto',
-          fitMode: 'contain'
+        if (cancelled) return;
+        await captureAndUploadSculptureOgPreview({
+          backfillOnly: !canRefreshSculptureOg,
+          preferLiveViewport: false,
+          showFeedback: false
         });
-        if (cancelled || !composed) return;
-        await api.uploadSculptureOgPreview(sculpture.id, { previewDataUrl: composed });
       } catch {
         // Non-fatal: server renders dynamic sculpture OG PNG on demand
       }
@@ -959,7 +1058,13 @@ export default function SculptureModal({
     return () => {
       cancelled = true;
     };
-  }, [canModerateLand, isPendingPreview, sculpture]);
+  }, [
+    canRefreshSculptureOg,
+    captureAndUploadSculptureOgPreview,
+    isPendingPreview,
+    sculpture,
+    user?.id
+  ]);
   const isEmbeddedOwner = Boolean(
     user?.walletAddress &&
       ownerAddr &&
@@ -3090,6 +3195,19 @@ export default function SculptureModal({
                         {showGizmoHandles ? '🎛️ Gizmo: ON' : '🎛️ Gizmo'}
                       </button>
                     )}
+                    {canRefreshSculptureOg && sculpture?.id && (
+                      <button
+                        type="button"
+                        className="viewer-corner-btn"
+                        data-testid="sculpture-refresh-og-preview-btn"
+                        disabled={refreshingOgPreview}
+                        onClick={handleRefreshSculptureOgPreview}
+                        title="Capture this 3D view as the social preview image for Signal, X & iMessage"
+                        aria-label="Refresh 3D social preview"
+                      >
+                        {refreshingOgPreview ? '📸 Updating…' : '📸 Refresh 3D Preview'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="viewer-corner-btn"
@@ -3102,6 +3220,7 @@ export default function SculptureModal({
                   </div>
                 ) : null
               }
+              captureSnapshotRef={viewerSnapshotRef}
               onModelBoundsMeasured={handleMeasuredBounds}
               onModelClick={!isPendingPreview && canModifySculpture ? handleModelStageClick : null}
               onTransformStart={!isPendingPreview && canModifySculpture ? handleGizmoTransformStart : null}

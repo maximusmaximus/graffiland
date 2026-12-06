@@ -201,7 +201,8 @@ export default function SculptureViewer3D({
   hasUnsavedChanges = false,
   onUndoEdit = null,
   onRedoEdit = null,
-  onSaveArtwork = null
+  onSaveArtwork = null,
+  captureSnapshotRef = null
 }) {
   const hostRef = useRef(null);
   const groupRef = useRef(null);
@@ -279,6 +280,10 @@ export default function SculptureViewer3D({
   showEditGizmoRef.current = showEditGizmo;
   const showLandBoundsRef = useRef(showLandBounds);
   showLandBoundsRef.current = showLandBounds;
+  const cameraFocusRef = useRef(cameraFocus);
+  cameraFocusRef.current = cameraFocus;
+  const captureSnapshotPropRef = useRef(captureSnapshotRef);
+  captureSnapshotPropRef.current = captureSnapshotRef;
   const maxSafeScaleRef = useRef(maxSafeScale);
   maxSafeScaleRef.current = maxSafeScale;
   const moveRangesRef = useRef(moveRanges);
@@ -490,6 +495,49 @@ export default function SculptureViewer3D({
     gridRef.current = grid;
     shadowGroundRef.current = shadowGround;
     keyLightRef.current = keyLight;
+
+    const captureCleanSnapshot = () => {
+      if (!hasWebglRendererRef.current || !modelContent || modelContent.children.length === 0) {
+        return '';
+      }
+      const hiddenRestore = [];
+      const hideTemp = (obj) => {
+        if (obj && obj.visible) {
+          hiddenRestore.push(obj);
+          obj.visible = false;
+        }
+      };
+      hideTemp(gizmoOverlay);
+      hideTemp(axisGuideOverlay);
+      hideTemp(cursorMesh);
+      if (cameraFocusRef.current !== 'land') {
+        hideTemp(landOverlay);
+        hideTemp(siblingOverlay);
+      }
+      let dataUrl = '';
+      try {
+        renderer.render(scene, camera);
+        const raw = renderer.domElement.toDataURL('image/png');
+        if (raw && raw.startsWith('data:image/')) {
+          dataUrl = raw;
+        }
+      } catch {
+        dataUrl = '';
+      } finally {
+        for (const obj of hiddenRestore) {
+          obj.visible = true;
+        }
+        try {
+          renderer.render(scene, camera);
+        } catch {
+          // ignore restore render errors on torn-down contexts
+        }
+      }
+      return dataUrl;
+    };
+    if (captureSnapshotPropRef.current) {
+      captureSnapshotPropRef.current.current = captureCleanSnapshot;
+    }
 
     // Interactive 3D Artwork Gizmo Pointer Dragging + Clickable Scene Ghost Selection
     const raycaster = new THREE.Raycaster();
@@ -1551,6 +1599,9 @@ export default function SculptureViewer3D({
       siblingGhostGroupRef.current = null;
       gizmoOverlayRef.current = null;
       axisGuideOverlayRef.current = null;
+      if (captureSnapshotPropRef.current) {
+        captureSnapshotPropRef.current.current = null;
+      }
     };
   }, []);
 
