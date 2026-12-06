@@ -119,13 +119,352 @@ export function getPrismLabelAnchor(geom) {
   };
 }
 
+function normalizeObstacleRect(r) {
+  if (!r || typeof r !== 'object') return null;
+  const x = Number(r.x);
+  const y = Number(r.y);
+  const w = Number(r.w ?? r.width);
+  const h = Number(r.h ?? r.height);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) {
+    return null;
+  }
+  if (w <= 0 || h <= 0) return null;
+  return { x, y, w, h };
+}
+
+export function pointInsideRect(x, y, rect, pad = 0) {
+  const r = normalizeObstacleRect(rect);
+  if (!r || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+  return (
+    x >= r.x - pad &&
+    x <= r.x + r.w + pad &&
+    y >= r.y - pad &&
+    y <= r.y + r.h + pad
+  );
+}
+
 /**
- * Draws only the thin glowing vertical arrow connecting a land's exact center
- * up to a target point (e.g. the bottom edge of a floating HTML label pin).
+ * Liang-Barsky exact clipped length of segment (ax,ay)->(bx,by) inside `rect` padded by `pad`.
+ */
+export function computeSegmentRectOverlapLen(ax, ay, bx, by, rect, pad = 2) {
+  const r = normalizeObstacleRect(rect);
+  if (!r) return 0;
+  const minX = r.x - pad;
+  const maxX = r.x + r.w + pad;
+  const minY = r.y - pad;
+  const maxY = r.y + r.h + pad;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const segLen = Math.hypot(dx, dy);
+  if (segLen < 1e-4) {
+    return ax > minX && ax < maxX && ay > minY && ay < maxY ? 1 : 0;
+  }
+
+  let t0 = 0;
+  let t1 = 1;
+  const clip = (p, q) => {
+    if (Math.abs(p) < 1e-9) return q >= 0;
+    const t = q / p;
+    if (p < 0) {
+      if (t > t1) return false;
+      if (t > t0) t0 = t;
+    } else {
+      if (t < t0) return false;
+      if (t < t1) t1 = t;
+    }
+    return true;
+  };
+
+  if (
+    clip(-dx, ax - minX) &&
+    clip(dx, maxX - ax) &&
+    clip(-dy, ay - minY) &&
+    clip(dy, maxY - ay)
+  ) {
+    if (t1 <= t0) return 0;
+    return (t1 - t0) * segLen;
+  }
+  return 0;
+}
+
+/**
+ * Returns true when segment (ax,ay)->(bx,by) meaningfully crosses `rect` (padded by `pad`).
+ * Grazing touches of <= 0.5px at a border exit point do not count as overlap.
+ */
+export function segmentIntersectsRect(ax, ay, bx, by, rect, pad = 2) {
+  return computeSegmentRectOverlapLen(ax, ay, bx, by, rect, pad) > 0.5;
+}
+
+function dedupePolylinePoints(rawPts) {
+  const out = [];
+  for (const pt of rawPts || []) {
+    if (!pt) continue;
+    const x = Number(pt.x);
+    const y = Number(pt.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if (out.length === 0 || Math.hypot(x - out[out.length - 1].x, y - out[out.length - 1].y) >= 0.6) {
+      out.push({ x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 });
+    }
+  }
+  if (out.length <= 2) return out;
+  const pruned = [out[0]];
+  for (let i = 1; i < out.length - 1; i += 1) {
+    const prev = pruned[pruned.length - 1];
+    const cur = out[i];
+    const next = out[i + 1];
+    const cross = Math.abs((cur.x - prev.x) * (next.y - prev.y) - (cur.y - prev.y) * (next.x - prev.x));
+    const baseLen = Math.hypot(next.x - prev.x, next.y - prev.y);
+    if (baseLen > 1e-3 && cross / baseLen < 0.25) {
+      const dot = (cur.x - prev.x) * (next.x - cur.x) + (cur.y - prev.y) * (next.y - cur.y);
+      if (dot >= 0) continue;
+    }
+    pruned.push(cur);
+  }
+  pruned.push(out[out.length - 1]);
+  return pruned;
+}
+
+/**
+ * Routes a leader polyline `[from, (elbow), target]` strictly around label obstacle rectangles
+ * so label lines never cross over floating land labels, sibling callout pills, or neighbor tags.
+ * Keeps the original path untouched whenever zero segments intersect any obstacle.
+ */
+export function routeLeaderPolyline(
+  points,
+  obstacleRects = [],
+  { pad = 3, clearance = 6, viewportWidth = 0, viewportHeight = 0 } = {}
+) {
+  const base = dedupePolylinePoints(points);
+  if (base.length < 2 || !Array.isArray(obstacleRects) || obstacleRects.length === 0) {
+    return base;
+  }
+
+  const startPt = base[0];
+  const endPt = base[base.length - 1];
+  const validObstacles = [];
+  for (const raw of obstacleRects) {
+    const r = normalizeObstacleRect(raw);
+    if (!r) continue;
+    // Ignore rects strictly containing an endpoint (e.g. degenerate extreme overlap on target dot)
+    if (pointInsideRect(startPt.x, startPt.y, r, -0.5) || pointInsideRect(endPt.x, endPt.y, r, -0.5)) {
+      continue;
+    }
+    validObstacles.push(r);
+  }
+  if (validObstacles.length === 0) return base;
+
+  const vw = Number(viewportWidth) || 0;
+  const vh = Number(viewportHeight) || 0;
+  const effClear = Math.max(pad + 2, clearance);
+
+  const evalPath = (rawPts) => {
+    const pts = dedupePolylinePoints(rawPts);
+    if (pts.length < 2) return null;
+    const hitIndices = new Set();
+    let overlapLen = 0;
+    let totalLen = 0;
+    let oobPenalty = 0;
+    for (let i = 0; i < pts.length; i += 1) {
+      const p = pts[i];
+      if (vw > 0) {
+        if (p.x < 2) oobPenalty += 2 - p.x;
+        else if (p.x > vw - 2) oobPenalty += p.x - (vw - 2);
+      }
+      if (vh > 0) {
+        if (p.y < 2) oobPenalty += 2 - p.y;
+        else if (p.y > vh - 2) oobPenalty += p.y - (vh - 2);
+      }
+      if (i === 0) continue;
+      const a = pts[i - 1];
+      totalLen += Math.hypot(p.x - a.x, p.y - a.y);
+      for (let j = 0; j < validObstacles.length; j += 1) {
+        const ov = computeSegmentRectOverlapLen(a.x, a.y, p.x, p.y, validObstacles[j], pad);
+        if (ov > 0.5) {
+          hitIndices.add(j);
+          overlapLen += ov;
+        }
+      }
+    }
+    return {
+      pts,
+      hitIndices,
+      hitCount: hitIndices.size,
+      overlapLen,
+      oobPenalty,
+      totalLen,
+      bends: Math.max(0, pts.length - 2)
+    };
+  };
+
+  const baseEval = evalPath(base);
+  if (!baseEval || baseEval.hitCount === 0) {
+    return base;
+  }
+
+  const isBetter = (a, b) => {
+    if (!b) return true;
+    if (a.hitCount !== b.hitCount) return a.hitCount < b.hitCount;
+    if (Math.abs(a.overlapLen - b.overlapLen) > 0.5) return a.overlapLen < b.overlapLen;
+    if (Math.abs(a.oobPenalty - b.oobPenalty) > 0.5) return a.oobPenalty < b.oobPenalty;
+    const costA = a.totalLen + a.bends * 6;
+    const costB = b.totalLen + b.bends * 6;
+    return costA < costB;
+  };
+
+  const clampX = (x) => (vw > 12 ? Math.max(2, Math.min(vw - 2, x)) : x);
+  const clampY = (y) => (vh > 12 ? Math.max(2, Math.min(vh - 2, y)) : y);
+
+  const hasClearStub =
+    base.length >= 3 &&
+    !validObstacles.some((r) => segmentIntersectsRect(base[0].x, base[0].y, base[1].x, base[1].y, r, pad));
+  const origins = hasClearStub
+    ? [
+        { prefix: [base[0], base[1]], anchor: base[1] },
+        { prefix: [base[0]], anchor: base[0] }
+      ]
+    : [{ prefix: [base[0]], anchor: base[0] }];
+
+  const buildDetoursForBox = (box) => {
+    const leftX = box.minX - effClear;
+    const rightX = box.maxX + effClear;
+    const topY = box.minY - effClear;
+    const botY = box.maxY + effClear;
+    const cands = [];
+    for (const { prefix, anchor } of origins) {
+      const xs = [leftX, rightX];
+      const ys = [topY, botY];
+      for (const rawX of xs) {
+        const bx = clampX(rawX);
+        cands.push([...prefix, { x: bx, y: anchor.y }, { x: bx, y: endPt.y }, endPt]);
+        cands.push([...prefix, { x: bx, y: anchor.y }, endPt]);
+        cands.push([...prefix, { x: bx, y: endPt.y }, endPt]);
+        cands.push([...prefix, { x: bx, y: clampY(topY) }, endPt]);
+        cands.push([...prefix, { x: bx, y: clampY(botY) }, endPt]);
+      }
+      for (const rawY of ys) {
+        const by = clampY(rawY);
+        cands.push([...prefix, { x: anchor.x, y: by }, { x: endPt.x, y: by }, endPt]);
+        cands.push([...prefix, { x: anchor.x, y: by }, endPt]);
+        cands.push([...prefix, { x: endPt.x, y: by }, endPt]);
+      }
+    }
+    return cands;
+  };
+
+  const unionRects = (indices) => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const idx of indices) {
+      const r = validObstacles[idx];
+      if (!r) continue;
+      if (r.x < minX) minX = r.x;
+      if (r.x + r.w > maxX) maxX = r.x + r.w;
+      if (r.y < minY) minY = r.y;
+      if (r.y + r.h > maxY) maxY = r.y + r.h;
+    }
+    return { minX, maxX, minY, maxY };
+  };
+
+  let best = baseEval;
+  const activeHitSet = new Set(baseEval.hitIndices);
+
+  for (let round = 0; round < 3; round += 1) {
+    const boxesToTry = [unionRects(activeHitSet)];
+    if (round === 0 && activeHitSet.size > 1) {
+      for (const idx of activeHitSet) {
+        boxesToTry.push(unionRects([idx]));
+      }
+    }
+    let roundBest = best;
+    for (const box of boxesToTry) {
+      for (const cand of buildDetoursForBox(box)) {
+        const ev = evalPath(cand);
+        if (ev && isBetter(ev, roundBest)) {
+          roundBest = ev;
+        }
+      }
+    }
+    best = roundBest;
+    if (best.hitCount === 0) break;
+    const prevSize = activeHitSet.size;
+    for (const idx of best.hitIndices) activeHitSet.add(idx);
+    if (activeHitSet.size === prevSize) break;
+  }
+
+  return best.pts;
+}
+
+/**
+ * Formats an array of `{ x, y }` leader waypoints into an SVG `<polyline points="...">` string.
+ */
+export function formatLeaderPolylinePoints(points) {
+  if (!Array.isArray(points) || points.length === 0) return '';
+  return points
+    .filter((p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
+    .map((p) => `${Math.round(Number(p.x) * 10) / 10},${Math.round(Number(p.y) * 10) / 10}`)
+    .join(' ');
+}
+
+/**
+ * Applies an `evenodd` canvas clip path subtracting all rounded label rectangles in `excludeRects`
+ * so no leader line stroke, dark halo, glow shadow, or arrowhead can ever paint inside any label.
+ */
+export function applyLabelCutoutClip(
+  ctx,
+  excludeRects = [],
+  { pad = 2, radius = 7, canvasWidth = 0, canvasHeight = 0 } = {}
+) {
+  if (!ctx || typeof ctx.clip !== 'function' || !Array.isArray(excludeRects) || excludeRects.length === 0) {
+    return false;
+  }
+  const rects = [];
+  for (const raw of excludeRects) {
+    const r = normalizeObstacleRect(raw);
+    if (r) rects.push(r);
+  }
+  if (rects.length === 0) return false;
+
+  const w = Math.max(Number(canvasWidth) || 0, Number(ctx.canvas?.clientWidth) || 0, Number(ctx.canvas?.width) || 0, 2400);
+  const h = Math.max(Number(canvasHeight) || 0, Number(ctx.canvas?.clientHeight) || 0, Number(ctx.canvas?.height) || 0, 2400);
+  ctx.beginPath();
+  ctx.rect(-1000, -1000, w + 2000, h + 2000);
+  for (const r of rects) {
+    const rx = r.x - pad;
+    const ry = r.y - pad;
+    const rw = r.w + pad * 2;
+    const rh = r.h + pad * 2;
+    const rad = Math.max(0, Math.min(radius, rw * 0.5, rh * 0.5));
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(rx, ry, rw, rh, rad);
+    } else {
+      ctx.rect(rx, ry, rw, rh);
+    }
+  }
+  ctx.clip('evenodd');
+  return true;
+}
+
+/**
+ * Draws only the thin glowing arrow connecting a land's exact center
+ * up to a target point (e.g. the edge of a floating label pill).
+ * When `excludeRects` is supplied, routes around and clips strictly outside those label boxes.
  */
 export function drawFloatingCenterArrow(
   ctx,
-  { fromX, fromY, toX, toY, color = '#00f5d4', dotColor = '#ffffff' }
+  {
+    fromX,
+    fromY,
+    toX,
+    toY,
+    color = '#00f5d4',
+    dotColor = '#ffffff',
+    excludeRects = null,
+    leaderPoints = null,
+    viewportWidth = 0,
+    viewportHeight = 0
+  }
 ) {
   if (!ctx) return;
   if (
@@ -137,19 +476,49 @@ export function drawFloatingCenterArrow(
     return;
   }
 
-  const dx = toX - fromX;
-  const dy = toY - fromY;
-  const len = Math.hypot(dx, dy);
-  if (len < 4) return;
+  const basePts =
+    Array.isArray(leaderPoints) && leaderPoints.length >= 2
+      ? dedupePolylinePoints(leaderPoints)
+      : [{ x: fromX, y: fromY }, { x: toX, y: toY }];
+  const hasExcludes = Array.isArray(excludeRects) && excludeRects.length > 0;
+  const pts = hasExcludes
+    ? routeLeaderPolyline(basePts, excludeRects, {
+        pad: 3,
+        clearance: 6,
+        viewportWidth,
+        viewportHeight
+      })
+    : basePts;
+
+  const endPt = pts[pts.length - 1];
+  const prevPt = pts[Math.max(0, pts.length - 2)];
+  const dx = endPt.x - prevPt.x;
+  const dy = endPt.y - prevPt.y;
+  const totalDist = Math.hypot(toX - fromX, toY - fromY);
+  if (totalDist < 4) return;
+
+  const tracePath = () => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i += 1) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+  };
 
   ctx.save();
+  if (hasExcludes) {
+    applyLabelCutoutClip(ctx, excludeRects, {
+      pad: 2,
+      canvasWidth: viewportWidth,
+      canvasHeight: viewportHeight
+    });
+  }
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
   // Dark halo stroke for crisp contrast over bright map tiles or wireframes
   ctx.strokeStyle = 'rgba(4, 10, 20, 0.78)';
   ctx.lineWidth = 2.8;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(fromX, fromY);
-  ctx.lineTo(toX, toY);
+  tracePath();
   ctx.stroke();
 
   // Thin glowing leader stem
@@ -157,34 +526,34 @@ export function drawFloatingCenterArrow(
   ctx.lineWidth = 1.25;
   ctx.shadowColor = color;
   ctx.shadowBlur = 6;
-  ctx.beginPath();
-  ctx.moveTo(fromX, fromY);
-  ctx.lineTo(toX, toY);
+  tracePath();
   ctx.stroke();
 
   // Crisp small arrowhead pointing toward the land center (toX, toY)
-  const angle = Math.atan2(dy, dx);
-  const headLen = 5.5;
-  const spread = 0.5;
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(toX, toY);
-  ctx.lineTo(
-    toX - headLen * Math.cos(angle - spread),
-    toY - headLen * Math.sin(angle - spread)
-  );
-  ctx.lineTo(
-    toX - headLen * Math.cos(angle + spread),
-    toY - headLen * Math.sin(angle + spread)
-  );
-  ctx.closePath();
-  ctx.fill();
+  if (Math.hypot(dx, dy) >= 2) {
+    const angle = Math.atan2(dy, dx);
+    const headLen = 5.5;
+    const spread = 0.5;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(endPt.x, endPt.y);
+    ctx.lineTo(
+      endPt.x - headLen * Math.cos(angle - spread),
+      endPt.y - headLen * Math.sin(angle - spread)
+    );
+    ctx.lineTo(
+      endPt.x - headLen * Math.cos(angle + spread),
+      endPt.y - headLen * Math.sin(angle + spread)
+    );
+    ctx.closePath();
+    ctx.fill();
+  }
 
   // Subtle center anchor dot
   ctx.shadowBlur = 4;
   ctx.fillStyle = dotColor;
   ctx.beginPath();
-  ctx.arc(toX, toY, 2.2, 0, Math.PI * 2);
+  ctx.arc(endPt.x, endPt.y, 2.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -222,10 +591,10 @@ function buildGeomScreenBounds(geom) {
 }
 
 /**
- * Draws a floating pill label cleanly clear of its own 3D wireframe prism and objects,
- * with a thin arrow pointing to the top center (when above) or base center (when below).
+ * Computes non-overlapping placement & leader anchor coordinates for a floating canvas land label
+ * without painting yet, so callers can route & draw all leader lines underneath all label pills.
  */
-export function drawFloatingLandLabel(
+export function planFloatingLandLabel(
   ctx,
   geom,
   {
@@ -256,9 +625,10 @@ export function drawFloatingLandLabel(
     `${isPrimary ? 800 : 700} ${fontSizePx}px "JetBrains Mono", ui-monospace, monospace`;
 
   ctx.save();
-  ctx.globalAlpha *= clampedOpacity;
   ctx.font = resolvedFont;
   const textW = ctx.measureText(label).width;
+  ctx.restore();
+
   const padX = isPrimary ? 11 : 8;
   const boxW = textW + padX * 2;
   const boxH = isPrimary ? 25 : 20;
@@ -291,10 +661,7 @@ export function drawFloatingLandLabel(
       isPrimary,
       topMinY: minY
     });
-    if (!placed) {
-      ctx.restore();
-      return null;
-    }
+    if (!placed) return null;
     bx = placed.x;
     by = placed.y;
     if (Array.isArray(placedRects)) {
@@ -324,47 +691,115 @@ export function drawFloatingLandLabel(
     arrowTargetY
   );
 
-  // Leader arrow from nearest pill border cleanly to the land's top center (or base center if below)
-  drawFloatingCenterArrow(ctx, {
-    fromX: edgeExit.fromX,
-    fromY: edgeExit.fromY,
-    toX: arrowTargetX,
-    toY: arrowTargetY,
-    color: outerColor,
-    dotColor: innerColor
-  });
-
-  // Floating pill container (drawn strictly on top of stem and all wireframes)
-  ctx.fillStyle = isPrimary ? 'rgba(6, 10, 22, 0.96)' : 'rgba(6, 10, 20, 0.92)';
-  ctx.strokeStyle = outerColor;
-  ctx.lineWidth = isPrimary ? 1.75 : 1.15;
-  ctx.shadowColor = isPrimary ? outerColor : 'rgba(0, 0, 0, 0.55)';
-  ctx.shadowBlur = isPrimary ? 12 : 8;
-  ctx.beginPath();
-  if (typeof ctx.roundRect === 'function') {
-    ctx.roundRect(bx, by, boxW, boxH, isPrimary ? 8 : 6);
-  } else {
-    ctx.rect(bx, by, boxW, boxH);
-  }
-  ctx.fill();
-  ctx.shadowBlur = 0;
-  ctx.stroke();
-
-  ctx.fillStyle = innerColor;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, pillCenterX, by + boxH / 2 + 0.5);
-  ctx.restore();
-
   return {
     x: bx,
     y: by,
     width: boxW,
     height: boxH,
+    rect: { x: bx, y: by, w: boxW, h: boxH },
+    pillCenterX,
+    pillCenterY,
+    fromX: edgeExit.fromX,
+    fromY: edgeExit.fromY,
+    toX: arrowTargetX,
+    toY: arrowTargetY,
+    label,
+    outerColor,
+    innerColor,
+    font: resolvedFont,
     fontSizePx,
     isPrimary,
+    opacity: clampedOpacity,
+    stageWidth,
+    stageHeight,
     placement: placedBelowPrism ? 'south' : 'north',
     anchor
+  };
+}
+
+/**
+ * Draws only the leader arrow stem for a planned floating canvas land label,
+ * routed around and clipped strictly outside `excludeRects`.
+ */
+export function drawFloatingLandLabelArrow(ctx, planned, { excludeRects = null } = {}) {
+  if (!ctx || !planned) return;
+  ctx.save();
+  ctx.globalAlpha *= planned.opacity;
+  drawFloatingCenterArrow(ctx, {
+    fromX: planned.fromX,
+    fromY: planned.fromY,
+    toX: planned.toX,
+    toY: planned.toY,
+    color: planned.outerColor,
+    dotColor: planned.innerColor,
+    excludeRects,
+    viewportWidth: planned.stageWidth,
+    viewportHeight: planned.stageHeight
+  });
+  ctx.restore();
+}
+
+/**
+ * Draws only the opaque glowing rounded pill + text for a planned floating canvas land label.
+ * Call after all leader lines are drawn so no line ever renders over a label pill.
+ */
+export function drawFloatingLandLabelPill(ctx, planned) {
+  if (!ctx || !planned) return;
+  ctx.save();
+  ctx.globalAlpha *= planned.opacity;
+  ctx.font = planned.font;
+  ctx.fillStyle = planned.isPrimary ? 'rgba(6, 10, 22, 0.96)' : 'rgba(6, 10, 20, 0.92)';
+  ctx.strokeStyle = planned.outerColor;
+  ctx.lineWidth = planned.isPrimary ? 1.75 : 1.15;
+  ctx.shadowColor = planned.isPrimary ? planned.outerColor : 'rgba(0, 0, 0, 0.55)';
+  ctx.shadowBlur = planned.isPrimary ? 12 : 8;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(planned.x, planned.y, planned.width, planned.height, planned.isPrimary ? 8 : 6);
+  } else {
+    ctx.rect(planned.x, planned.y, planned.width, planned.height);
+  }
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.stroke();
+
+  ctx.fillStyle = planned.innerColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(planned.label, planned.pillCenterX, planned.y + planned.height / 2 + 0.5);
+  ctx.restore();
+}
+
+/**
+ * Draws a floating pill label cleanly clear of its own 3D wireframe prism and objects,
+ * with a thin arrow pointing to the top center (when above) or base center (when below).
+ */
+export function drawFloatingLandLabel(ctx, geom, options = {}) {
+  const planned = planFloatingLandLabel(ctx, geom, options);
+  if (!planned) return null;
+  const stemExcludes = Array.isArray(options.excludeRects)
+    ? options.excludeRects
+    : Array.isArray(options.placedRects) && options.placedRects.length > 1
+      ? options.placedRects.filter(
+          (r) =>
+            r &&
+            (Math.abs(r.x - planned.x) > 0.5 ||
+              Math.abs(r.y - planned.y) > 0.5 ||
+              Math.abs((r.w ?? r.width) - planned.width) > 0.5)
+        )
+      : null;
+  drawFloatingLandLabelArrow(ctx, planned, { excludeRects: stemExcludes });
+  drawFloatingLandLabelPill(ctx, planned);
+
+  return {
+    x: planned.x,
+    y: planned.y,
+    width: planned.width,
+    height: planned.height,
+    fontSizePx: planned.fontSizePx,
+    isPrimary: planned.isPrimary,
+    placement: planned.placement,
+    anchor: planned.anchor
   };
 }
 
@@ -881,6 +1316,57 @@ export function findBoxEntryPoint(landBox, fromPt, elbowPt, targetPt) {
         segment: 'main',
         t: directHit.t,
         fromInside: false
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Generalizes `findBoxEntryPoint` across an arbitrary routed multi-point polyline,
+ * splitting it cleanly into `outsidePoints` (crisp exterior) and `insidePoints` (faded interior).
+ */
+export function findPolylineBoxEntry(landBox, points) {
+  if (!landBox || !Array.isArray(landBox.hull) || landBox.hull.length < 3) return null;
+  if (!Array.isArray(points) || points.length < 2) return null;
+  const hull = landBox.hull;
+  const firstPt = points[0];
+  if (pointInConvexPolygon(firstPt, hull)) {
+    return {
+      x: firstPt.x,
+      y: firstPt.y,
+      segment: 'inside',
+      segIndex: 0,
+      t: 0,
+      fromInside: true,
+      outsidePoints: [],
+      insidePoints: points
+    };
+  }
+  for (let s = 0; s < points.length - 1; s += 1) {
+    const a = points[s];
+    const b = points[s + 1];
+    if (!a || !b || Math.hypot(b.x - a.x, b.y - a.y) < 1e-3) continue;
+    let best = null;
+    for (let i = 0; i < hull.length; i += 1) {
+      const hit = intersectSegments2D(a, b, hull[i], hull[(i + 1) % hull.length]);
+      if (!hit || hit.t <= 0.002 || hit.t >= 0.998) continue;
+      if (!best || hit.t < best.t) best = hit;
+    }
+    if (best) {
+      const entry = {
+        x: Math.round(best.x * 10) / 10,
+        y: Math.round(best.y * 10) / 10
+      };
+      return {
+        x: entry.x,
+        y: entry.y,
+        segment: s === 0 && points.length >= 3 ? 'stub' : 'main',
+        segIndex: s,
+        t: best.t,
+        fromInside: false,
+        outsidePoints: dedupePolylinePoints([...points.slice(0, s + 1), entry]),
+        insidePoints: dedupePolylinePoints([entry, ...points.slice(s + 1)])
       };
     }
   }
@@ -1872,7 +2358,46 @@ export function computeSideArtworkCallouts({
     });
   };
 
-  return [...placeColumn(leftItems, 'left'), ...placeColumn(rightItems, 'right')];
+  const combinedCallouts = [...placeColumn(leftItems, 'left'), ...placeColumn(rightItems, 'right')];
+  if (combinedCallouts.length === 0) return combinedCallouts;
+
+  // Post-placement pass: route every leader polyline strictly clear of ALL floating land labels,
+  // HUD reserved rects, and sibling artwork callout pills (never self).
+  const pillRects = combinedCallouts.map((c) => ({
+    x: c.x,
+    y: c.y,
+    w: c.width,
+    h: c.height || labelHeight
+  }));
+  return combinedCallouts.map((c, idx) => {
+    const obstacles = [...normalizedAvoidRects];
+    for (let j = 0; j < pillRects.length; j += 1) {
+      if (j !== idx) obstacles.push(pillRects[j]);
+    }
+    const hasElbow = Math.hypot(c.elbowX - c.fromX, c.elbowY - c.fromY) >= 1;
+    const basePts = hasElbow
+      ? [
+          { x: c.fromX, y: c.fromY },
+          { x: c.elbowX, y: c.elbowY },
+          { x: c.targetX, y: c.targetY }
+        ]
+      : [
+          { x: c.fromX, y: c.fromY },
+          { x: c.targetX, y: c.targetY }
+        ];
+    const leaderPoints = routeLeaderPolyline(basePts, obstacles, {
+      pad: 3,
+      clearance: 6,
+      viewportWidth,
+      viewportHeight
+    });
+    const nextBoxEntry = landBox ? findPolylineBoxEntry(landBox, leaderPoints) : c.boxEntry;
+    return {
+      ...c,
+      leaderPoints,
+      boxEntry: nextBoxEntry
+    };
+  });
 }
 
 function hexToRgbTriplet(hex) {
@@ -1903,6 +2428,10 @@ export function drawArtworkCalloutLeader(ctx, callout) {
     elbowY,
     targetX,
     targetY,
+    leaderPoints = null,
+    excludeRects = null,
+    viewportWidth = 0,
+    viewportHeight = 0,
     isSelected,
     isPendingPreview,
     isJustApproved = false,
@@ -2031,9 +2560,66 @@ export function drawArtworkCalloutLeader(ctx, callout) {
     ctx.restore();
   };
 
+  const rawBasePts =
+    Array.isArray(leaderPoints) && leaderPoints.length >= 2
+      ? dedupePolylinePoints(leaderPoints)
+      : hasElbow
+        ? [
+            { x: fromX, y: fromY },
+            { x: effElbowX, y: effElbowY },
+            { x: targetX, y: targetY }
+          ]
+        : [
+            { x: fromX, y: fromY },
+            { x: targetX, y: targetY }
+          ];
+  const hasExcludes = Array.isArray(excludeRects) && excludeRects.length > 0;
+  const resolvedPts = hasExcludes
+    ? routeLeaderPolyline(rawBasePts, excludeRects, {
+        pad: 3,
+        clearance: 6,
+        viewportWidth,
+        viewportHeight
+      })
+    : rawBasePts;
+  const wasReRouted =
+    resolvedPts.length !== rawBasePts.length ||
+    resolvedPts.some(
+      (p, i) =>
+        Math.abs(p.x - rawBasePts[i].x) > 0.6 || Math.abs(p.y - rawBasePts[i].y) > 0.6
+    );
+  const prevArrowPt =
+    resolvedPts.length >= 2
+      ? resolvedPts[resolvedPts.length - 2]
+      : { x: effElbowX, y: effElbowY };
+
   ctx.save();
+  if (hasExcludes) {
+    applyLabelCutoutClip(ctx, excludeRects, {
+      pad: 2,
+      canvasWidth: viewportWidth,
+      canvasHeight: viewportHeight
+    });
+  }
   if (fadeInsideBox) {
-    if (boxEntry && !boxEntry.fromInside && Number.isFinite(boxEntry.x) && Number.isFinite(boxEntry.y)) {
+    if (
+      !wasReRouted &&
+      boxEntry &&
+      !boxEntry.fromInside &&
+      Array.isArray(boxEntry.outsidePoints) &&
+      boxEntry.outsidePoints.length >= 2 &&
+      Array.isArray(boxEntry.insidePoints) &&
+      boxEntry.insidePoints.length >= 2
+    ) {
+      drawCrispOutsideSegment(boxEntry.outsidePoints);
+      drawFadedInteriorSegment(boxEntry.insidePoints);
+    } else if (
+      !wasReRouted &&
+      boxEntry &&
+      !boxEntry.fromInside &&
+      Number.isFinite(boxEntry.x) &&
+      Number.isFinite(boxEntry.y)
+    ) {
       const entryPt = { x: boxEntry.x, y: boxEntry.y };
       if (boxEntry.segment === 'stub' && hasElbow) {
         drawCrispOutsideSegment([
@@ -2061,36 +2647,30 @@ export function drawArtworkCalloutLeader(ctx, callout) {
       }
     } else {
       // Tag clamped inside or directly on box boundary -> smoothly fade entire stem without harsh halo
-      const allPts = hasElbow
-        ? [
-            { x: fromX, y: fromY },
-            { x: effElbowX, y: effElbowY },
-            { x: targetX, y: targetY }
-          ]
-        : [
-            { x: fromX, y: fromY },
-            { x: targetX, y: targetY }
-          ];
-      drawFadedInteriorSegment(allPts);
+      drawFadedInteriorSegment(resolvedPts);
     }
   } else {
     // Legacy solid glowing leader when no land box context is provided
-    const fullPts = hasElbow
-      ? [
-          { x: fromX, y: fromY },
-          { x: effElbowX, y: effElbowY },
-          { x: targetX, y: targetY }
-        ]
-      : [
-          { x: fromX, y: fromY },
-          { x: targetX, y: targetY }
-        ];
-    drawCrispOutsideSegment(fullPts);
+    drawCrispOutsideSegment(resolvedPts);
   }
 
   // Subtle arrowhead pointing at the artwork center (softened when fading inside box)
-  const dx = targetX - (boxEntry && !boxEntry.fromInside ? boxEntry.x : effElbowX);
-  const dy = targetY - (boxEntry && !boxEntry.fromInside ? boxEntry.y : effElbowY);
+  const arrowFromX =
+    !wasReRouted &&
+    boxEntry &&
+    !boxEntry.fromInside &&
+    (!Array.isArray(boxEntry.insidePoints) || boxEntry.insidePoints.length <= 2)
+      ? boxEntry.x
+      : prevArrowPt.x;
+  const arrowFromY =
+    !wasReRouted &&
+    boxEntry &&
+    !boxEntry.fromInside &&
+    (!Array.isArray(boxEntry.insidePoints) || boxEntry.insidePoints.length <= 2)
+      ? boxEntry.y
+      : prevArrowPt.y;
+  const dx = targetX - arrowFromX;
+  const dy = targetY - arrowFromY;
   if (Math.hypot(dx, dy) >= 6) {
     const angle = Math.atan2(dy, dx);
     const headLen = isSelected || isJustApproved ? 6.5 : 5;

@@ -60,9 +60,11 @@ import {
   buildProjectedLandBox,
   drawArtworkCalloutLeader,
   drawFloatingCenterArrow,
-  drawFloatingLandLabel,
+  drawFloatingLandLabelArrow,
+  drawFloatingLandLabelPill,
   getPrismLabelAnchor,
   planAngledLandLabelPlacement,
+  planFloatingLandLabel,
   planOutsideBoxArtworkTag
 } from '../utils/map3dLabelOverlay.js';
 import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
@@ -1708,7 +1710,10 @@ export default function MapView3D({
           toX: anchor.roofCenter.x,
           toY: anchor.roofCenter.y,
           color: entry.outerColor,
-          dotColor: entry.innerColor
+          dotColor: entry.innerColor,
+          excludeRects: placedOverlayRects.length > 1 ? placedOverlayRects.slice(0, -1) : null,
+          viewportWidth: w,
+          viewportHeight: h
         });
         ctx.restore();
       }
@@ -1905,6 +1910,7 @@ export default function MapView3D({
             )}px, 0) translate(-50%, -100%)`;
 
       const artMintAlpha = isMintLandViewRef.current ? (isArtMintLit ? 1 : OTHER_LANDS_MINT_OPACITY) : 1;
+      const artExcludeRects = placedOverlayRects.filter((r) => r && r !== plan.rect);
       ctx.save();
       ctx.globalAlpha = artMintAlpha * artLabelAlpha;
       if (parentBox) {
@@ -1918,7 +1924,10 @@ export default function MapView3D({
           boxEntry: plan.boxEntry,
           fadeInsideBox: true,
           isSelected,
-          isPendingPreview
+          isPendingPreview,
+          excludeRects: artExcludeRects,
+          viewportWidth: w,
+          viewportHeight: h
         });
       } else {
         const artLineColor = isSelected || isPendingPreview ? '#ffd166' : '#00f5d4';
@@ -1929,7 +1938,10 @@ export default function MapView3D({
           toX: plan.targetX,
           toY: plan.targetY,
           color: artLineColor,
-          dotColor: artDotColor
+          dotColor: artDotColor,
+          excludeRects: artExcludeRects,
+          viewportWidth: w,
+          viewportHeight: h
         });
       }
       ctx.restore();
@@ -2259,8 +2271,9 @@ export default function MapView3D({
       bottomHeight: 46
     });
     const desktopPlacedLabels = [];
+    const plannedDesktopLabels = [];
     for (const item of pendingFloatingLabels) {
-      drawFloatingLandLabel(ctx, item.geom, {
+      const planned = planFloatingLandLabel(ctx, item.geom, {
         ...item,
         minY: Math.max(52, Number(item.minY || 52)),
         stageWidth: w,
@@ -2268,6 +2281,19 @@ export default function MapView3D({
         reservedRects: desktopReservedRects,
         placedRects: desktopPlacedLabels
       });
+      if (planned) plannedDesktopLabels.push(planned);
+    }
+    // Paint all floating land leader stems first (routed & clipped outside sibling pills), then all pills on top
+    for (let i = 0; i < plannedDesktopLabels.length; i += 1) {
+      const planned = plannedDesktopLabels[i];
+      const excludeRects = [...desktopReservedRects, ...placedOverlayRects];
+      for (let j = 0; j < plannedDesktopLabels.length; j += 1) {
+        if (j !== i) excludeRects.push(plannedDesktopLabels[j].rect);
+      }
+      drawFloatingLandLabelArrow(ctx, planned, { excludeRects });
+    }
+    for (const planned of plannedDesktopLabels) {
+      drawFloatingLandLabelPill(ctx, planned);
     }
     // 4) Hold-to-draw charge progress ring (when user holds down on 1 map location)
     const hold = holdDrawRef.current;

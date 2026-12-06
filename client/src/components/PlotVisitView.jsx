@@ -42,7 +42,8 @@ import {
 } from '../utils/landPreviewHelpers.js';
 import {
   buildProjectedLandBox,
-  computeSideArtworkCallouts
+  computeSideArtworkCallouts,
+  formatLeaderPolylinePoints
 } from '../utils/map3dLabelOverlay.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
@@ -2590,15 +2591,23 @@ export default function PlotVisitView({
                         Number.isFinite(c.boxEntry.x) &&
                         Number.isFinite(c.boxEntry.y);
                       const outsidePts = hasBoxEntry
-                        ? c.boxEntry.segment === 'stub'
-                          ? `${c.fromX},${c.fromY} ${c.boxEntry.x},${c.boxEntry.y}`
-                          : `${c.fromX},${c.fromY} ${c.elbowX},${c.elbowY} ${c.boxEntry.x},${c.boxEntry.y}`
+                        ? Array.isArray(c.boxEntry.outsidePoints) && c.boxEntry.outsidePoints.length >= 2
+                          ? formatLeaderPolylinePoints(c.boxEntry.outsidePoints)
+                          : c.boxEntry.segment === 'stub'
+                            ? `${c.fromX},${c.fromY} ${c.boxEntry.x},${c.boxEntry.y}`
+                            : `${c.fromX},${c.fromY} ${c.elbowX},${c.elbowY} ${c.boxEntry.x},${c.boxEntry.y}`
                         : null;
                       const insidePts = hasBoxEntry
-                        ? c.boxEntry.segment === 'stub'
-                          ? `${c.boxEntry.x},${c.boxEntry.y} ${c.elbowX},${c.elbowY} ${c.targetX},${c.targetY}`
-                          : `${c.boxEntry.x},${c.boxEntry.y} ${c.targetX},${c.targetY}`
+                        ? Array.isArray(c.boxEntry.insidePoints) && c.boxEntry.insidePoints.length >= 2
+                          ? formatLeaderPolylinePoints(c.boxEntry.insidePoints)
+                          : c.boxEntry.segment === 'stub'
+                            ? `${c.boxEntry.x},${c.boxEntry.y} ${c.elbowX},${c.elbowY} ${c.targetX},${c.targetY}`
+                            : `${c.boxEntry.x},${c.boxEntry.y} ${c.targetX},${c.targetY}`
                         : null;
+                      const fullRoutedPts =
+                        Array.isArray(c.leaderPoints) && c.leaderPoints.length >= 2
+                          ? formatLeaderPolylinePoints(c.leaderPoints)
+                          : `${c.fromX},${c.fromY} ${c.elbowX},${c.elbowY} ${c.targetX},${c.targetY}`;
                       return (
                         <g
                           key={c.sculptureId}
@@ -2664,7 +2673,7 @@ export default function PlotVisitView({
                             </>
                           ) : (
                             <polyline
-                              points={`${c.fromX},${c.fromY} ${c.elbowX},${c.elbowY} ${c.targetX},${c.targetY}`}
+                              points={fullRoutedPts}
                               fill="none"
                               stroke={lineColor}
                               strokeOpacity={c.fadeInsideBox ? '0.45' : '0.92'}

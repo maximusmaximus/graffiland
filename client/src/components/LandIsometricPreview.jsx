@@ -33,7 +33,12 @@ import {
   buildProjectedLandBox,
   computeSideArtworkCallouts,
   drawArtworkCalloutLeader,
-  drawFloatingLandLabel
+  drawFloatingLandLabelArrow,
+  drawFloatingLandLabelPill,
+  findPolylineBoxEntry,
+  formatLeaderPolylinePoints,
+  planFloatingLandLabel,
+  routeLeaderPolyline
 } from '../utils/map3dLabelOverlay.js';
 import {
   extractSculptureBaseDimensions,
@@ -195,6 +200,16 @@ function IsometricFallbackBlueprint({
     { x: t2[0], y: t2[1] },
     { x: t3[0], y: t3[1] }
   ]);
+  const fallbackLabelText =
+    displayName ||
+    `${formatDimensionTriple(volume.widthMeters, volume.depthMeters, volume.heightMeters, unitSystem, { compact: true })} · ${Math.round(bearingDeg)}°`;
+  const fallbackLabelW = Math.min(240, Math.max(76, Math.ceil(fallbackLabelText.length * 7.2) + 20));
+  const fallbackLabelRect = {
+    x: Math.max(4, topCenterX - fallbackLabelW / 2),
+    y: Math.max(2, labelY - 13),
+    w: fallbackLabelW,
+    h: 20
+  };
   const fallbackCallouts = computeSideArtworkCallouts({
     sculptures,
     volume,
@@ -206,7 +221,7 @@ function IsometricFallbackBlueprint({
     bottomInsetPx: 34,
     marginPx: 8,
     gapPx: 6,
-    avoidRects: [{ x: Math.max(0, topCenterX - 96), y: Math.max(0, labelY - 14), w: 192, h: 24 }],
+    avoidRects: [fallbackLabelRect],
     projectScreenPt: (_lng, _lat, _alt, _sc, idx, total) => {
       const frac = total <= 1 ? 0 : idx / (total - 1) - 0.5;
       return {
@@ -215,6 +230,7 @@ function IsometricFallbackBlueprint({
       };
     }
   });
+  const fallbackMaskId = `landIsoLeaderMask-${String(parcel?.parcelId || 'fallback').replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   return (
     <div className="land-preview-fallback" data-testid="land-preview-svg-fallback">
@@ -223,6 +239,30 @@ function IsometricFallbackBlueprint({
           <pattern id="landIsoGrid" width="24" height="24" patternUnits="userSpaceOnUse">
             <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth="1" />
           </pattern>
+          <mask id={fallbackMaskId}>
+            <rect x="-100" y="-100" width="560" height="420" fill="#ffffff" />
+            <rect
+              x={fallbackLabelRect.x - 2}
+              y={fallbackLabelRect.y - 2}
+              width={fallbackLabelRect.w + 4}
+              height={fallbackLabelRect.h + 4}
+              rx="6"
+              ry="6"
+              fill="#000000"
+            />
+            {fallbackCallouts.map((c) => (
+              <rect
+                key={`mask-${c.sculptureId}`}
+                x={c.x - 2}
+                y={c.y - 2}
+                width={c.width + 4}
+                height={(c.height || 26) + 4}
+                rx="8"
+                ry="8"
+                fill="#000000"
+              />
+            ))}
+          </mask>
         </defs>
         <rect width="360" height="220" fill="url(#landIsoGrid)" />
         {/* Surrounding context block lines */}
@@ -248,6 +288,30 @@ function IsometricFallbackBlueprint({
         )}
         <line x1={b1[0]} y1={b1[1]} x2={b2[0]} y2={b2[1]} stroke={stroke} strokeWidth="2.0" opacity="1" />
         <line x1={b2[0]} y1={b2[1]} x2={b3[0]} y2={b3[1]} stroke={stroke} strokeWidth="2.0" opacity="1" />
+        {/* Artwork leader lines drawn underneath land label and masked clear of every label rect */}
+        {fallbackCallouts.map((c) => (
+          <g
+            key={c.sculptureId}
+            data-testid="plot-artwork-leader-line"
+            data-sculpture-id={c.sculptureId}
+            mask={`url(#${fallbackMaskId})`}
+          >
+            <polyline
+              points={
+                Array.isArray(c.leaderPoints) && c.leaderPoints.length >= 2
+                  ? formatLeaderPolylinePoints(c.leaderPoints)
+                  : `${c.fromX},${c.fromY} ${c.elbowX},${c.elbowY} ${c.targetX},${c.targetY}`
+              }
+              fill="none"
+              stroke={c.isPendingPreview ? '#ffd166' : '#00f5d4'}
+              strokeWidth="1.25"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              strokeDasharray={c.isPendingPreview ? '5 3' : undefined}
+            />
+            <circle cx={c.targetX} cy={c.targetY} r="2.4" fill="#eafffc" />
+          </g>
+        ))}
         {/* Land tag leader line strictly to top center of land boundary */}
         <line
           data-testid="plot-land-leader-line"
@@ -258,8 +322,20 @@ function IsometricFallbackBlueprint({
           y2={topCenterY}
           stroke={stroke}
           strokeWidth="1.3"
+          mask={`url(#${fallbackMaskId})`}
         />
         <circle cx={topCenterX} cy={topCenterY} r="2.4" fill="#ffffff" />
+        <rect
+          x={fallbackLabelRect.x}
+          y={fallbackLabelRect.y}
+          width={fallbackLabelRect.w}
+          height={fallbackLabelRect.h}
+          rx="6"
+          ry="6"
+          fill="rgba(6, 10, 22, 0.92)"
+          stroke={stroke}
+          strokeWidth="1.15"
+        />
         <text
           x={topCenterX}
           y={labelY}
@@ -269,19 +345,8 @@ function IsometricFallbackBlueprint({
           fontFamily="monospace"
           fontWeight="600"
         >
-          {displayName || `${formatDimensionTriple(volume.widthMeters, volume.depthMeters, volume.heightMeters, unitSystem, { compact: true })} · ${Math.round(bearingDeg)}°`}
+          {fallbackLabelText}
         </text>
-        {fallbackCallouts.map((c) => (
-          <g key={c.sculptureId} data-testid="plot-artwork-leader-line" data-sculpture-id={c.sculptureId}>
-            <polyline
-              points={`${c.fromX},${c.fromY} ${c.elbowX},${c.elbowY} ${c.targetX},${c.targetY}`}
-              fill="none"
-              stroke="#00f5d4"
-              strokeWidth="1.25"
-            />
-            <circle cx={c.targetX} cy={c.targetY} r="2.4" fill="#eafffc" />
-          </g>
-        ))}
       </svg>
 
       {fallbackCallouts.length > 0 && (
@@ -897,6 +962,16 @@ export default function LandIsometricPreview({
       const liveTransform = threeLayerRef.current?.getTransform?.(sc.id) || null;
       let worldLat = Number(liveTransform?.worldLat);
       let worldLng = Number(liveTransform?.worldLng);
+      const baseDims = extractSculptureBaseDimensions(sc);
+      const userScale = extractSculptureScale(sc);
+      const renderedH = Math.max(
+        0.5,
+        Number(liveTransform?.renderedSize?.y || 0) || baseDims.height * userScale
+      );
+      const renderedW = Math.max(
+        0.5,
+        Number(liveTransform?.renderedSize?.x || 0) || baseDims.width * userScale
+      );
       let baseAltM = Number(liveTransform?.altitudeMeters ?? curVol.baseAltitudeM ?? 0);
       if (!Number.isFinite(worldLat) || !Number.isFinite(worldLng)) {
         const wPos = parcelLocalOffsetToWorldLatLng(
@@ -908,19 +983,18 @@ export default function LandIsometricPreview({
         );
         worldLat = wPos.lat;
         worldLng = wPos.lng;
-        baseAltM = Number(curVol.baseAltitudeM || 0) + Math.max(0, Number(sc.anchorOffset?.dy || 0));
+        const dyM = Math.max(0, Number(sc.anchorOffset?.dy || 0));
+        const volH = Number(curVol.heightMeters || 0);
+        const isObjectFitted =
+          volH > renderedH &&
+          volH <= renderedH * 1.45 &&
+          Math.abs(userScale - 1) <= 1e-4 &&
+          dyM === 0;
+        baseAltM = isObjectFitted
+          ? Number(curVol.baseAltitudeM || 0) + (volH - renderedH) / 2
+          : Number(curVol.baseAltitudeM || 0) + dyM;
       }
       if (!Number.isFinite(worldLat) || !Number.isFinite(worldLng)) return null;
-      const baseDims = extractSculptureBaseDimensions(sc);
-      const userScale = extractSculptureScale(sc);
-      const renderedH = Math.max(
-        0.5,
-        Number(liveTransform?.renderedSize?.y || 0) || baseDims.height * userScale
-      );
-      const renderedW = Math.max(
-        0.5,
-        Number(liveTransform?.renderedSize?.x || 0) || baseDims.width * userScale
-      );
       const basePt = projectLngLatAltToScreen(map, maplibregl, worldLng, worldLat, baseAltM);
       const topPt = projectLngLatAltToScreen(map, maplibregl, worldLng, worldLat, baseAltM + renderedH);
       if (!basePt || !topPt) return null;
@@ -938,18 +1012,20 @@ export default function LandIsometricPreview({
       ? buildProjectedLandBox([...primaryLabel.geom.bottom, ...primaryLabel.geom.top])
       : null;
 
-    if (primaryLabel) {
-      drawFloatingLandLabel(ctx, primaryLabel.geom, {
-        ...primaryLabel,
-        stageWidth: w,
-        stageHeight: h,
-        reservedRects,
-        placedRects,
-        objectRects: previewObjectRects
-      });
-    }
+    // Plan the floating land label first (reserving its rect in `placedRects`) but defer painting
+    // its pill until AFTER all leader lines are drawn so no line can ever paint over the label.
+    const plannedPrimaryLabel = primaryLabel
+      ? planFloatingLandLabel(ctx, primaryLabel.geom, {
+          ...primaryLabel,
+          stageWidth: w,
+          stageHeight: h,
+          reservedRects,
+          placedRects,
+          objectRects: previewObjectRects
+        })
+      : null;
 
-    // Pass 2b: Left/Right side sculpture callouts docked outside the land wireframe with glowing elbow leaders
+    // Pass 2b: Left/Right side sculpture callouts docked outside the land wireframe with obstacle-free leaders
     const desktopPointers = w >= 460;
     const measureCalloutText = (txt, fontStr) => {
       ctx.save();
@@ -984,10 +1060,12 @@ export default function LandIsometricPreview({
       ? allSideCallouts.filter((c) => c.isOffScreen)
       : [];
     const positionedCalloutIds = new Set();
+    const calloutPillRects = [];
     for (const c of sideCallouts) {
-      drawArtworkCalloutLeader(ctx, c);
       positionedCalloutIds.add(c.sculptureId);
-      placedRects.push({ x: c.x, y: c.y, w: c.width, h: c.height || 28 });
+      const pillRect = { x: c.x, y: c.y, w: c.width, h: c.height || 28 };
+      calloutPillRects.push(pillRect);
+      placedRects.push(pillRect);
       const el = calloutBtnMapRef.current.get(c.sculptureId);
       if (el) {
         el.style.left = `${c.x}px`;
@@ -1039,6 +1117,64 @@ export default function LandIsometricPreview({
           unitSystem: unitSystemRef.current
         })
       : [];
+
+    const neighborArrowRects = [];
+    for (const a of nextArrows) {
+      const aw = Number(a?.width || 0);
+      const ah = Number(a?.height || 0);
+      const ay = Number(a?.y);
+      if (aw <= 0 || ah <= 0 || !Number.isFinite(ay)) continue;
+      const inset = Number.isFinite(Number(a?.edgeInsetX)) ? Number(a.edgeInsetX) : 6;
+      if (a?.placement === 'on-screen') {
+        if (Number.isFinite(Number(a?.x))) {
+          neighborArrowRects.push({ x: a.x - aw / 2, y: ay - ah / 2, w: aw, h: ah });
+        }
+      } else if (a?.side === 'left') {
+        neighborArrowRects.push({ x: inset, y: ay - ah / 2, w: aw, h: ah });
+      } else if (a?.side === 'right') {
+        neighborArrowRects.push({ x: w - inset - aw, y: ay - ah / 2, w: aw, h: ah });
+      } else if (Number.isFinite(Number(a?.x))) {
+        neighborArrowRects.push({ x: a.x - aw / 2, y: ay - ah / 2, w: aw, h: ah });
+      }
+    }
+
+    // Pass 4: Paint ALL leader lines strictly underneath labels, routed & clipped outside every label rect
+    if (plannedPrimaryLabel) {
+      drawFloatingLandLabelArrow(ctx, plannedPrimaryLabel, {
+        excludeRects: [...reservedRects, ...calloutPillRects, ...neighborArrowRects]
+      });
+    }
+    for (let i = 0; i < sideCallouts.length; i += 1) {
+      const c = sideCallouts[i];
+      const excludeRects = [...reservedRects, ...neighborArrowRects];
+      if (plannedPrimaryLabel?.rect) excludeRects.push(plannedPrimaryLabel.rect);
+      for (let j = 0; j < calloutPillRects.length; j += 1) {
+        if (j !== i) excludeRects.push(calloutPillRects[j]);
+      }
+      const routedPts = routeLeaderPolyline(
+        c.leaderPoints || [
+          { x: c.fromX, y: c.fromY },
+          { x: c.elbowX, y: c.elbowY },
+          { x: c.targetX, y: c.targetY }
+        ],
+        excludeRects,
+        { pad: 3, clearance: 6, viewportWidth: w, viewportHeight: h }
+      );
+      const routedBoxEntry = primaryLandBox
+        ? findPolylineBoxEntry(primaryLandBox, routedPts)
+        : c.boxEntry;
+      drawArtworkCalloutLeader(ctx, {
+        ...c,
+        leaderPoints: routedPts,
+        boxEntry: routedBoxEntry,
+        excludeRects,
+        viewportWidth: w,
+        viewportHeight: h
+      });
+    }
+    if (plannedPrimaryLabel) {
+      drawFloatingLandLabelPill(ctx, plannedPrimaryLabel);
+    }
     const nextSig = buildNeighborArrowsSignature(nextArrows);
     if (nextSig !== neighborArrowsSigRef.current) {
       neighborArrowsSigRef.current = nextSig;

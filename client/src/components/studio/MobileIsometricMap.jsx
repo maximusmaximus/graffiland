@@ -51,7 +51,8 @@ import {
   computeSideArtworkCallouts,
   drawArtworkCalloutLeader,
   drawFloatingCenterArrow,
-  drawFloatingLandLabel
+  drawFloatingLandLabel,
+  formatLeaderPolylinePoints
 } from '../../utils/map3dLabelOverlay.js';
 import { buildDefaultHudReservedRects } from '../../utils/canvasLabelLayout.js';
 import { createSculptureThreeLayer } from '../../utils/map3dSculptureLayer.js';
@@ -462,9 +463,11 @@ function MobileIsoSvgFallback({
                   </defs>
                   <polyline
                     points={
-                      c.boxEntry.segment === 'stub'
-                        ? `${c.fromX},${c.fromY} ${c.boxEntry.x},${c.boxEntry.y}`
-                        : `${c.fromX},${c.fromY} ${c.elbowX},${c.elbowY} ${c.boxEntry.x},${c.boxEntry.y}`
+                      Array.isArray(c.boxEntry.outsidePoints) && c.boxEntry.outsidePoints.length >= 2
+                        ? formatLeaderPolylinePoints(c.boxEntry.outsidePoints)
+                        : c.boxEntry.segment === 'stub'
+                          ? `${c.fromX},${c.fromY} ${c.boxEntry.x},${c.boxEntry.y}`
+                          : `${c.fromX},${c.fromY} ${c.elbowX},${c.elbowY} ${c.boxEntry.x},${c.boxEntry.y}`
                     }
                     fill="none"
                     stroke={lineColor}
@@ -474,9 +477,11 @@ function MobileIsoSvgFallback({
                   />
                   <polyline
                     points={
-                      c.boxEntry.segment === 'stub'
-                        ? `${c.boxEntry.x},${c.boxEntry.y} ${c.elbowX},${c.elbowY} ${c.targetX},${c.targetY}`
-                        : `${c.boxEntry.x},${c.boxEntry.y} ${c.targetX},${c.targetY}`
+                      Array.isArray(c.boxEntry.insidePoints) && c.boxEntry.insidePoints.length >= 2
+                        ? formatLeaderPolylinePoints(c.boxEntry.insidePoints)
+                        : c.boxEntry.segment === 'stub'
+                          ? `${c.boxEntry.x},${c.boxEntry.y} ${c.elbowX},${c.elbowY} ${c.targetX},${c.targetY}`
+                          : `${c.boxEntry.x},${c.boxEntry.y} ${c.targetX},${c.targetY}`
                     }
                     fill="none"
                     stroke={`url(#${gradId})`}
@@ -486,7 +491,11 @@ function MobileIsoSvgFallback({
                 </>
               ) : (
                 <polyline
-                  points={`${c.fromX},${c.fromY} ${c.elbowX},${c.elbowY} ${c.targetX},${c.targetY}`}
+                  points={
+                    Array.isArray(c.leaderPoints) && c.leaderPoints.length >= 2
+                      ? formatLeaderPolylinePoints(c.leaderPoints)
+                      : `${c.fromX},${c.fromY} ${c.elbowX},${c.elbowY} ${c.targetX},${c.targetY}`
+                  }
                   fill="none"
                   stroke={lineColor}
                   strokeOpacity={c.fadeInsideBox ? '0.5' : '0.92'}
@@ -1830,7 +1839,10 @@ export default function MobileIsometricMap({
             toX: landBox.toX,
             toY: landBox.toY,
             color: primaryOuterColor,
-            dotColor: primaryInnerColor
+            dotColor: primaryInnerColor,
+            excludeRects: [...reservedRects, ...placedRects],
+            viewportWidth: w,
+            viewportHeight: h
           });
           if (landBtn) {
             landBtn.style.left = `${Math.round(landBox.centerX)}px`;
@@ -1905,8 +1917,23 @@ export default function MobileIsometricMap({
 
     const positionedIds = new Set();
     const activeHighlightId = String(highlightedSculptureIdRef.current || '').trim();
-    for (const c of callouts) {
+    const calloutPillRects = callouts.map((item) => ({
+      x: item.x,
+      y: item.y,
+      w: item.width,
+      h: item.height || 28
+    }));
+    const sharedLeaderExcludes = [...reservedRects, ...placedRects];
+    for (let i = 0; i < callouts.length; i += 1) {
+      const c = callouts[i];
       c.isJustApproved = Boolean(activeHighlightId && c.sculptureId === activeHighlightId);
+      const excludeRects = [...sharedLeaderExcludes];
+      for (let j = 0; j < calloutPillRects.length; j += 1) {
+        if (j !== i) excludeRects.push(calloutPillRects[j]);
+      }
+      c.excludeRects = excludeRects;
+      c.viewportWidth = w;
+      c.viewportHeight = h;
       drawArtworkCalloutLeader(ctx, c);
       positionedIds.add(c.sculptureId);
       const btn = calloutBtnMapRef.current.get(c.sculptureId);

@@ -872,15 +872,31 @@ export default function LandManagementModal({
         aria-label={singleLandOnly ? 'Manage Land and Permissions' : 'Land Management'}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal-header">
-          <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <XeroIcon emoji={singleLandOnly ? '⚙️' : '🗺️'} size={21} />
-            <span>{singleLandOnly ? 'Manage Land and Permissions' : 'Land Management'}</span>
-            <InfoTip title={singleLandOnly ? 'Manage Land and Permissions' : 'How Land Management Works'}>
-              {singleLandOnly
-                ? 'Update your Land name, description, Chat name, permissions, contributors, and 3D items for this specific Land.'
-                : 'Manage your minted Land parcels in one place: edit land name & description, share visit links, freeze placements, add verified IRL contributors, upload or curate 3D artworks, and configure unlock security.'}
-            </InfoTip>
+        <div className="modal-header land-mgmt-modal-header">
+          <h2
+            className="modal-title land-mgmt-modal-title"
+            data-testid="land-mgmt-modal-title"
+          >
+            <span className="land-mgmt-title-heading">
+              <XeroIcon
+                emoji={singleLandOnly ? '⚙️' : '🗺️'}
+                size={isMobile ? 17 : 21}
+                className="land-mgmt-title-icon"
+              />
+              <span className="land-mgmt-title-prefix">
+                {singleLandOnly ? 'Manage Land and ' : 'Land '}
+              </span>
+              <span className="land-mgmt-title-tail" data-testid="land-mgmt-title-tail">
+                <span>{singleLandOnly ? 'Permissions' : 'Management'}</span>
+                <InfoTip
+                  title={singleLandOnly ? 'Manage Land and Permissions' : 'How Land Management Works'}
+                >
+                  {singleLandOnly
+                    ? 'Update your Land name, description, Chat name, permissions, contributors, and 3D items for this specific Land.'
+                    : 'Manage your minted Land parcels in one place: edit land name & description, share visit links, freeze placements, add verified IRL contributors, upload or curate 3D artworks, and configure unlock security.'}
+                </InfoTip>
+              </span>
+            </span>
           </h2>
           <div className="modal-header-actions">
             <GlobalNotificationBell compact testId="land-mgmt-notif-bell-btn" />
