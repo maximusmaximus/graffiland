@@ -256,7 +256,9 @@ function ARViewportCanvasInner({
       });
       syncThreeCheckpointMeshes(THREE, meshGroup, initialLod, {
         passedIds: new Set(initialPassed),
-        parcelRotationDeg: parcelRot
+        parcelRotationDeg: parcelRot,
+        completionMode: group.completionMode || 'all_any_order',
+        showParabolicArc: activeCheckpointCourse?.showParabolicArc !== false
       });
     }
 
@@ -335,7 +337,9 @@ function ARViewportCanvasInner({
         syncThreeCheckpointMeshes(THREE, meshGroup, out.lod, {
           passedIds: tracker.getState().passedIds,
           parcelRotationDeg: parcelRot,
-          dwellProgressMap: out.dwellMap || {}
+          dwellProgressMap: out.dwellMap || {},
+          completionMode: group.completionMode || 'all_any_order',
+          showParabolicArc: activeCheckpointCourse?.showParabolicArc !== false
         });
       }
     };

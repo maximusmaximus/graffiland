@@ -111,21 +111,111 @@ export function selectSpatialLodCheckpoints(
 }
 
 /**
+ * Computes smooth 3D parabolic ghost-arc hops between consecutive ordered checkpoints
+ * (ideal for Demo 07's `Pedestal Dock -> Mid-Arc Ring -> Elevated Apex Orb (2.2m) -> Catch Pad`
+ * and multi-gate circuits). Returns one hop entry per consecutive gate pair.
+ *
+ * @param {Array<any>} checkpoints
+ * @param {{
+ *   parcelRotationDeg?: number,
+ *   passedIds?: Set<string>,
+ *   segmentsPerHop?: number,
+ *   gravityLiftM?: number
+ * }} [opts]
+ */
+export function computeOrderedGateArcPoints(
+  checkpoints,
+  { parcelRotationDeg = 0, passedIds = new Set(), segmentsPerHop = 14, gravityLiftM = 0.7 } = {}
+) {
+  if (!Array.isArray(checkpoints) || checkpoints.length < 2) return [];
+  const ordered = checkpoints
+    .filter((c) => c && c.enabled !== false && c.enabled !== 0)
+    .sort((a, b) => Number(a.sortOrder ?? a.sort_order ?? 0) - Number(b.sortOrder ?? b.sort_order ?? 0));
+  if (ordered.length < 2) return [];
+
+  const segs = Math.max(4, Math.min(32, Math.floor(Number(segmentsPerHop || 14))));
+  const toAnchor = (cp) => {
+    const { east, south } = parcelLocalMetersToWorldMeters(
+      Number(cp.dx || 0),
+      Number(cp.dz || 0),
+      parcelRotationDeg
+    );
+    const shape = String(cp.shape || 'cylinder');
+    const dy = Number(cp.dy || 0);
+    const h = Math.max(0.5, Number(cp.heightM ?? cp.height_m ?? 2.8));
+    const y = shape === 'sphere' ? dy : dy + Math.min(1.25, h * 0.42);
+    return { x: east, y, z: south };
+  };
+
+  const firstUnpassedIdx = ordered.findIndex((c) => !passedIds.has(c.id) && !c.passed);
+  const hops = [];
+  for (let i = 0; i < ordered.length - 1; i += 1) {
+    const fromCp = ordered[i];
+    const toCp = ordered[i + 1];
+    const a = toAnchor(fromCp);
+    const b = toAnchor(toCp);
+    const horizDist = Math.hypot(b.x - a.x, b.z - a.z);
+    const lift = Math.min(1.8, Math.max(0.25, Math.min(horizDist * 0.16, Number(gravityLiftM || 0.7))));
+    const ctrl = {
+      x: (a.x + b.x) * 0.5,
+      y: Math.max(a.y, b.y) + lift,
+      z: (a.z + b.z) * 0.5
+    };
+    const points = [];
+    for (let s = 0; s <= segs; s += 1) {
+      const t = s / segs;
+      const omt = 1 - t;
+      points.push({
+        x: omt * omt * a.x + 2 * omt * t * ctrl.x + t * t * b.x,
+        y: omt * omt * a.y + 2 * omt * t * ctrl.y + t * t * b.y,
+        z: omt * omt * a.z + 2 * omt * t * ctrl.z + t * t * b.z
+      });
+    }
+    const fromPassed = passedIds.has(fromCp.id) || Boolean(fromCp.passed);
+    const toPassed = passedIds.has(toCp.id) || Boolean(toCp.passed);
+    const isActiveHop = firstUnpassedIdx === i + 1 || (firstUnpassedIdx === 0 && i === 0);
+    hops.push({
+      hopIndex: i,
+      fromId: fromCp.id,
+      toId: toCp.id,
+      passed: fromPassed && toPassed,
+      isActiveHop,
+      color: fromPassed && toPassed ? '#22c55e' : toCp.color || '#a78bfa',
+      points
+    });
+  }
+  return hops;
+}
+
+/**
  * Populates a Three.js `THREE.Group` with lightweight spatial LOD meshes for `checkpoints`
  * (glowing ground ring for `cylinder`, arch frame + optional one-way chevron for `gate_plane`,
- * translucent volume + wireframe for `box`, elevated orb halo for `sphere`).
+ * translucent volume + wireframe for `box`, elevated orb halo for `sphere`), plus optional
+ * 3D parabolic ghost arcs connecting consecutive gates on `all_ordered` courses.
  * Disposes prior children safely so repeated updates never leak GPU memory.
  *
  * @param {any} THREE
  * @param {any} containerGroup
  * @param {Array<any>} lodCheckpoints
- * @param {{ passedIds?: Set<string>, parcelRotationDeg?: number, dwellProgressMap?: Record<string, number> }} [opts]
+ * @param {{
+ *   passedIds?: Set<string>,
+ *   parcelRotationDeg?: number,
+ *   dwellProgressMap?: Record<string, number>,
+ *   completionMode?: string,
+ *   showParabolicArc?: boolean
+ * }} [opts]
  */
 export function syncThreeCheckpointMeshes(
   THREE,
   containerGroup,
   lodCheckpoints,
-  { passedIds = new Set(), parcelRotationDeg = 0, dwellProgressMap = {} } = {}
+  {
+    passedIds = new Set(),
+    parcelRotationDeg = 0,
+    dwellProgressMap = {},
+    completionMode = 'all_any_order',
+    showParabolicArc = true
+  } = {}
 ) {
   if (!THREE || !containerGroup) return;
   while (containerGroup.children.length > 0) {
@@ -266,6 +356,58 @@ export function syncThreeCheckpointMeshes(
     }
 
     containerGroup.add(holder);
+  }
+
+  // Render smooth 3D parabolic ghost arcs between consecutive ordered gates (e.g. Demo 07 & Circuit Run)
+  if (showParabolicArc && completionMode === 'all_ordered' && (lodCheckpoints || []).length >= 2) {
+    const hops = computeOrderedGateArcPoints(lodCheckpoints, {
+      parcelRotationDeg,
+      passedIds,
+      segmentsPerHop: 14,
+      gravityLiftM: 0.72
+    });
+    for (const hop of hops) {
+      const vecs = hop.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+      const arcGeo = new THREE.BufferGeometry().setFromPoints(vecs);
+      const lineMat =
+        typeof THREE.LineDashedMaterial === 'function'
+          ? new THREE.LineDashedMaterial({
+              color: new THREE.Color(hop.color),
+              dashSize: 0.28,
+              gapSize: 0.16,
+              transparent: true,
+              opacity: hop.passed ? 0.35 : hop.isActiveHop ? 0.92 : 0.55
+            })
+          : new THREE.LineBasicMaterial({
+              color: new THREE.Color(hop.color),
+              transparent: true,
+              opacity: hop.passed ? 0.35 : hop.isActiveHop ? 0.92 : 0.55
+            });
+      const arcLine = new THREE.Line(arcGeo, lineMat);
+      arcLine.computeLineDistances?.();
+      arcLine.userData = { checkpointArcHop: hop.hopIndex, isActiveHop: hop.isActiveHop };
+      containerGroup.add(arcLine);
+
+      // Add subtle floating trajectory bead dots along the active next hop for instant AR readability
+      if (hop.isActiveHop && !hop.passed) {
+        const beadGeo = new THREE.SphereGeometry(0.06, 8, 6);
+        const beadMat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(hop.color),
+          transparent: true,
+          opacity: 0.88
+        });
+        for (const fracIdx of [3, 7, 11]) {
+          const bp = hop.points[fracIdx];
+          if (!bp) continue;
+          const bead = new THREE.Mesh(beadGeo.clone(), beadMat.clone());
+          bead.position.set(bp.x, bp.y, bp.z);
+          bead.userData = { checkpointArcBead: true, hopIndex: hop.hopIndex };
+          containerGroup.add(bead);
+        }
+        beadGeo.dispose?.();
+        beadMat.dispose?.();
+      }
+    }
   }
 }
 

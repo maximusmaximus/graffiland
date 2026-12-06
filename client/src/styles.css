@@ -28975,6 +28975,18 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   cursor: pointer;
 }
 
+.checkpoint-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.checkpoint-preset-row select.input {
+  flex: 1 1 108px;
+  min-width: 96px;
+}
+
 .checkpoint-workspace {
   display: flex;
   flex-direction: column;

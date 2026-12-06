@@ -3,6 +3,12 @@ import { api } from '../utils/api.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
+import {
+  MAX_BULK_GENERATE_COUNT,
+  exportCheckpointsToGeoJson,
+  generatePresetCheckpoints,
+  parseBulkCheckpointsText
+} from '../utils/checkpointPresets.js';
 import InfoTip from './InfoTip.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -117,7 +123,11 @@ export default function CheckpointsModal({
   const [draftReqAlt, setDraftReqAlt] = useState(false);
   const [draftColor, setDraftColor] = useState('#00f0ff');
   const [pendingDrafts, setPendingDrafts] = useState([]);
+  const [bulkPreset, setBulkPreset] = useState('ring');
   const [bulkCount, setBulkCount] = useState(8);
+  const [showImportDrawer, setShowImportDrawer] = useState(false);
+  const [importText, setImportText] = useState('');
+  const importFileRef = useRef(null);
 
   // Test Walk Simulator state
   const [simDy, setSimDy] = useState(0);
@@ -308,38 +318,102 @@ export default function CheckpointsModal({
     }
   };
 
-  const handleGeneratePerimeterRing = () => {
-    const count = Math.max(2, Math.min(500, Math.floor(Number(bulkCount || 8))));
-    const rx = Math.max(1, halfW * 0.68);
-    const rz = Math.max(1, halfD * 0.68);
+  const handleGeneratePreset = () => {
     const startIdx = cpTotal + pendingDrafts.length;
-    const generated = [];
-    for (let i = 0; i < count; i += 1) {
-      const ang = (i / count) * Math.PI * 2 - Math.PI / 2;
-      const dx = Number((Math.cos(ang) * rx).toFixed(2));
-      const dz = Number((Math.sin(ang) * rz).toFixed(2));
-      const yawDeg = Math.round(((-ang * 180) / Math.PI) % 360);
-      generated.push({
-        sortOrder: startIdx + i,
-        label: `Ring Gate ${startIdx + i + 1}`,
-        shape: draftShape,
-        dx,
-        dy: draftShape === 'sphere' ? Math.max(0.8, Number(draftDy || 1.8)) : Number(draftDy || 0),
-        dz,
-        radiusM: Math.max(0.6, Math.min(Number(draftRadiusM || 1.4), Math.min(halfW, halfD) * 0.4)),
-        widthM: Number(draftWidthM || 2.2),
-        depthM: draftShape === 'gate_plane' ? 0.5 : Number(draftDepthM || 1.8),
-        heightM: Number(draftHeightM || 3.0),
-        yawDeg,
-        oneWay: draftShape === 'gate_plane' ? Boolean(draftOneWay) : false,
-        dwellMs: Number(draftDwellMs || 0),
-        requireAltitudeMatch: Boolean(draftReqAlt),
-        color: DEFAULT_COLORS[(startIdx + i) % DEFAULT_COLORS.length]
-      });
-    }
+    const generated = generatePresetCheckpoints(bulkPreset, {
+      count: Number(bulkCount || 8),
+      parcelVolume,
+      startIndex: startIdx,
+      shape: draftShape,
+      radiusM: Number(draftRadiusM || 1.4),
+      widthM: Number(draftWidthM || 2.2),
+      depthM: Number(draftDepthM || 1.8),
+      heightM: Number(draftHeightM || 3.0),
+      dy: Number(draftDy || 0),
+      oneWay: Boolean(draftOneWay),
+      dwellMs: Number(draftDwellMs || 0),
+      requireAltitudeMatch: Boolean(draftReqAlt)
+    });
     triggerHaptic('tap');
     setPendingDrafts((prev) => [...prev, ...generated]);
-    setNotice(`Queued ${count} ring checkpoints (auto-chunked in ${BATCH_CHUNK_SIZE}-item batches on Save).`);
+    setErrorMsg('');
+    setNotice(
+      `Queued ${generated.length} ${bulkPreset} checkpoints (auto-chunked in ${BATCH_CHUNK_SIZE}-item batches on Save).`
+    );
+  };
+
+  const handleStageBulkImport = (rawSource = null) => {
+    const text = typeof rawSource === 'string' ? rawSource : importText;
+    const parsed = parseBulkCheckpointsText(text, {
+      parcelVolume,
+      startIndex: cpTotal + pendingDrafts.length,
+      defaults: {
+        shape: draftShape,
+        radiusM: Number(draftRadiusM || 1.6),
+        widthM: Number(draftWidthM || 2.5),
+        depthM: Number(draftDepthM || 2.2),
+        heightM: Number(draftHeightM || 3.0),
+        dy: Number(draftDy || 0),
+        yawDeg: Number(draftYawDeg || 0),
+        oneWay: Boolean(draftOneWay),
+        dwellMs: Number(draftDwellMs || 0),
+        requireAltitudeMatch: Boolean(draftReqAlt)
+      }
+    });
+    if (!parsed.ok) {
+      setErrorMsg(parsed.error || 'Could not parse checkpoint import.');
+      return;
+    }
+    triggerHaptic('success');
+    setPendingDrafts((prev) => [...prev, ...parsed.checkpoints]);
+    setImportText('');
+    setShowImportDrawer(false);
+    setErrorMsg('');
+    const warnNote = parsed.warnings.length > 0 ? ` (${parsed.warnings[0]})` : '';
+    setNotice(
+      `Staged ${parsed.checkpoints.length} ${parsed.format.toUpperCase()} checkpoint(s)${warnNote} — click Save to upload in ${BATCH_CHUNK_SIZE}-item batches.`
+    );
+  };
+
+  const handleImportFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMsg('Import file exceeds 5 MB limit.');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || '');
+      setImportText(content);
+      handleStageBulkImport(content);
+    };
+    reader.onerror = () => setErrorMsg('Could not read import file.');
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleExportGeoJson = () => {
+    const list = [...checkpoints, ...pendingDrafts];
+    if (list.length === 0) return;
+    const fc = exportCheckpointsToGeoJson(list, {
+      groupName: selectedGroup?.name || 'Checkpoints',
+      parcelId,
+      parcelVolume
+    });
+    const blob = new Blob([JSON.stringify(fc, null, 2)], { type: 'application/geo+json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const slug = String(selectedGroup?.name || parcelId || 'checkpoints')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    a.download = `${slug || 'checkpoints'}.geojson`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setNotice(`Exported ${list.length} checkpoint(s) as GeoJSON.`);
   };
 
   const handleSavePendingDrafts = async () => {
@@ -1003,20 +1077,42 @@ export default function CheckpointsModal({
                           N (−dz)
                         </text>
 
-                        {/* Ordered path guide line */}
-                        {selectedGroup.completionMode === 'all_ordered' && allPreviewPoints.length > 1 && (
-                          <polyline
-                            fill="none"
-                            stroke="rgba(167,139,250,0.55)"
-                            strokeWidth="1.5"
-                            strokeDasharray="4 3"
-                            points={allPreviewPoints
-                              .slice()
-                              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
-                              .map((cp) => `${toSvgX(cp.dx)},${toSvgY(cp.dz)}`)
-                              .join(' ')}
-                          />
-                        )}
+                        {/* Ordered parabolic ghost-arc preview */}
+                        {selectedGroup.completionMode === 'all_ordered' && allPreviewPoints.length > 1 && (() => {
+                          const sorted = allPreviewPoints
+                            .slice()
+                            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+                          const hasElevation = sorted.some((c) => Number(c.dy || 0) >= 0.8);
+                          return (
+                            <g data-testid="checkpoint-floorplan-arcs">
+                              {sorted.slice(0, -1).map((fromCp, hi) => {
+                                const toCp = sorted[hi + 1];
+                                const x1 = toSvgX(fromCp.dx);
+                                const y1 = toSvgY(fromCp.dz);
+                                const x2 = toSvgX(toCp.dx);
+                                const y2 = toSvgY(toCp.dz);
+                                const mx = (x1 + x2) * 0.5;
+                                const my = (y1 + y2) * 0.5;
+                                const arcLift = hasElevation
+                                  ? Math.min(18, 6 + Math.max(Number(fromCp.dy || 0), Number(toCp.dy || 0)) * 4)
+                                  : 0;
+                                const hopPassed = Boolean(
+                                  fromCp.id && toCp.id && passedIdSet.has(fromCp.id) && passedIdSet.has(toCp.id)
+                                );
+                                return (
+                                  <path
+                                    key={`arc-${hi}`}
+                                    d={`M ${x1} ${y1} Q ${mx} ${my - arcLift} ${x2} ${y2}`}
+                                    fill="none"
+                                    stroke={hopPassed ? 'rgba(34,197,94,0.65)' : 'rgba(167,139,250,0.75)'}
+                                    strokeWidth={hasElevation ? '1.8' : '1.5'}
+                                    strokeDasharray="4 3"
+                                  />
+                                );
+                              })}
+                            </g>
+                          );
+                        })()}
 
                         {/* Rendered saved + pending checkpoints */}
                         {allPreviewPoints.map((cp, idx) => {
@@ -1255,27 +1351,103 @@ export default function CheckpointsModal({
                           </label>
                         </div>
 
-                        {/* Quick bulk perimeter ring generator for unlimited scale */}
-                        <div className="prim-unlock-row" style={{ marginTop: 6 }}>
+                        {/* Bulk preset generator (Ring / Spiral / Serpentine Grid) for unlimited scale */}
+                        <div className="checkpoint-preset-row" style={{ marginTop: 6 }}>
+                          <select
+                            className="input"
+                            data-testid="checkpoint-bulk-preset-select"
+                            value={bulkPreset}
+                            onChange={(e) => setBulkPreset(e.target.value)}
+                            aria-label="Bulk generator preset shape"
+                          >
+                            <option value="ring">⭕ Ring</option>
+                            <option value="spiral">🌀 Spiral</option>
+                            <option value="grid">⊞ Grid</option>
+                          </select>
                           <input
                             type="number"
                             min={2}
-                            max={500}
+                            max={MAX_BULK_GENERATE_COUNT}
                             className="input mono"
-                            style={{ maxWidth: 82 }}
+                            style={{ maxWidth: 74 }}
                             value={bulkCount}
                             onChange={(e) => setBulkCount(e.target.value)}
-                            aria-label="Bulk ring checkpoint count"
+                            aria-label="Bulk preset checkpoint count"
                           />
                           <button
                             type="button"
                             className="btn btn-xs btn-outline"
                             data-testid="checkpoint-bulk-ring-btn"
-                            onClick={handleGeneratePerimeterRing}
+                            onClick={handleGeneratePreset}
                           >
-                            + Generate Ring ({bulkCount})
+                            + Generate ({bulkCount})
                           </button>
                         </div>
+
+                        {/* Bulk CSV / GeoJSON / JSON Import & Export toolbar */}
+                        <div className="act-card-actions" style={{ marginTop: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-outline"
+                            data-testid="checkpoint-toggle-import-btn"
+                            onClick={() => setShowImportDrawer((v) => !v)}
+                          >
+                            {showImportDrawer ? 'Close Import' : '📥 Import CSV / GeoJSON'}
+                          </button>
+                          {(checkpoints.length > 0 || pendingDrafts.length > 0) && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-outline"
+                              data-testid="checkpoint-export-geojson-btn"
+                              onClick={handleExportGeoJson}
+                            >
+                              📤 Export GeoJSON
+                            </button>
+                          )}
+                        </div>
+
+                        {showImportDrawer && (
+                          <div className="act-row-box" data-testid="checkpoint-import-drawer" style={{ marginTop: 4 }}>
+                            <div className="prim-form-head">
+                              <strong style={{ fontSize: 11 }}>Bulk CSV / TSV / GeoJSON / JSON</strong>
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-outline"
+                                onClick={() => importFileRef.current?.click()}
+                              >
+                                📂 Upload File
+                              </button>
+                              <input
+                                ref={importFileRef}
+                                type="file"
+                                accept=".csv,.tsv,.geojson,.json,text/csv,application/geo+json,application/json"
+                                style={{ display: 'none' }}
+                                onChange={handleImportFileChange}
+                              />
+                            </div>
+                            <textarea
+                              className="input mono"
+                              rows={3}
+                              style={{ fontSize: 11, marginTop: 4, resize: 'vertical' }}
+                              data-testid="checkpoint-import-textarea"
+                              placeholder={'label,shape,dx,dy,dz,radiusM\nGate 1,cylinder,-3,0,2,1.5\nApex,sphere,1.2,2.2,-1,1.3\n(or paste GeoJSON FeatureCollection / LineString)'}
+                              value={importText}
+                              onChange={(e) => setImportText(e.target.value)}
+                            />
+                            <div className="act-card-actions" style={{ marginTop: 4 }}>
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-primary"
+                                data-testid="checkpoint-import-stage-btn"
+                                disabled={!importText.trim()}
+                                onClick={() => handleStageBulkImport()}
+                              >
+                                Stage Imported Zones
+                              </button>
+                              <span className="prim-item-meta">Auto-chunks at 200/batch</span>
+                            </div>
+                          </div>
+                        )}
 
                         {pendingDrafts.length > 0 && (
                           <div className="act-card-actions" style={{ marginTop: 8 }}>

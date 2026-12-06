@@ -35,9 +35,15 @@ import { connectMcpPairing, createMcpPairing } from '../shared/mcp/pairingServic
 import { MCP_TOOLS, handleMcpJsonRpc } from '../shared/mcpService.mjs';
 import { buildPrimitivesSpecMarkdown } from '../shared/primitivesSpec.mjs';
 import {
+  computeOrderedGateArcPoints,
   createCheckpointTracker,
   selectSpatialLodCheckpoints
 } from '../client/src/utils/arCheckpointTracker.js';
+import {
+  exportCheckpointsToGeoJson,
+  generatePresetCheckpoints,
+  parseBulkCheckpointsText
+} from '../client/src/utils/checkpointPresets.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -803,4 +809,99 @@ test('CP-6: Typed checkpoint proposal queue + 5 MCP tools + /primitives.md + Wor
     assert.ok(re.test(serverSrc), `Express missing route needle: ${label}`);
     assert.ok(re.test(apiSrc), `api.js missing route needle: ${label}`);
   }
+});
+
+test('CP-7: Ring/Spiral/Grid presets, CSV & GeoJSON bulk import/export, parabolic 3D arc & MobileStudio auto-load wiring', () => {
+  const volume = {
+    centerLat: 37.3382,
+    centerLng: -121.8863,
+    widthMeters: 20,
+    depthMeters: 20,
+    heightMeters: 16,
+    rotationDeg: 20
+  };
+
+  // Ring, Spiral (3D elevated sphere arc!), and serpentine Grid presets
+  const ring = generatePresetCheckpoints('ring', { count: 12, parcelVolume: volume, shape: 'gate_plane', oneWay: true });
+  assert.equal(ring.length, 12);
+  assert.ok(ring.every((c) => validateCheckpointInsideParcel(c, volume).ok && c.oneWay === true));
+
+  const spiral = generatePresetCheckpoints('spiral', { count: 15, parcelVolume: volume, shape: 'sphere' });
+  assert.equal(spiral.length, 15);
+  assert.ok(spiral.some((c) => c.dy > 2.0), 'Sphere spiral should gently arc upward in 3D');
+  assert.ok(spiral.every((c) => validateCheckpointInsideParcel(c, volume).ok));
+
+  const grid = generatePresetCheckpoints('grid', { count: 9, parcelVolume: volume, shape: 'box' });
+  assert.equal(grid.length, 9);
+  // Row 1 goes left->right, Row 2 reverses right->left (serpentine)
+  assert.ok(grid[2].dx > grid[0].dx);
+  assert.ok(grid[3].dx === grid[2].dx && grid[5].dx < grid[3].dx);
+
+  // CSV local + clamping test
+  const csv = [
+    '# Sample comment line',
+    'label,shape,dx,dy,dz,radiusM,dwellMs,oneWay,color',
+    '"Start Dock",cylinder,-4,0,3,1.5,0,false,#a78bfa',
+    'Apex Orb,sphere,1.3,2.2,-1.1,1.35,0,false,#f472b6',
+    'Far Gate,gate_plane,999,0,-3,2,500,true,#00f0ff'
+  ].join('\n');
+  const csvRes = parseBulkCheckpointsText(csv, { parcelVolume: volume });
+  assert.equal(csvRes.ok, true);
+  assert.equal(csvRes.format, 'csv');
+  assert.equal(csvRes.checkpoints.length, 3);
+  assert.equal(csvRes.clampedCount, 1);
+  assert.equal(csvRes.checkpoints[2].dx, 10);
+  assert.equal(csvRes.checkpoints[2].oneWay, true);
+  assert.equal(csvRes.checkpoints[1].requireAltitudeMatch, true);
+
+  // GeoJSON Export -> Re-Import round-trip + LineString parsing
+  const exported = exportCheckpointsToGeoJson(csvRes.checkpoints, {
+    groupName: 'Roundtrip Test',
+    parcelId: 'GLAND-TEST',
+    parcelVolume: volume
+  });
+  assert.equal(exported.type, 'FeatureCollection');
+  assert.equal(exported.features.length, 3);
+  const reimported = parseBulkCheckpointsText(JSON.stringify(exported), { parcelVolume: volume });
+  assert.equal(reimported.ok, true);
+  assert.equal(reimported.format, 'geojson');
+  assert.equal(reimported.checkpoints.length, 3);
+  assert.ok(Math.abs(reimported.checkpoints[0].dx - -4) < 0.05);
+
+  const lineGeo = {
+    type: 'Feature',
+    properties: { name: 'Tour', shape: 'cylinder' },
+    geometry: {
+      type: 'LineString',
+      coordinates: [
+        [volume.centerLng, volume.centerLat, 0],
+        [volume.centerLng + 0.00003, volume.centerLat + 0.00002, 1.4]
+      ]
+    }
+  };
+  const lineRes = parseBulkCheckpointsText(JSON.stringify(lineGeo), { parcelVolume: volume });
+  assert.equal(lineRes.ok, true);
+  assert.equal(lineRes.checkpoints.length, 2);
+  assert.equal(lineRes.checkpoints[1].dy, 1.4);
+
+  // 3D Parabolic ghost arc between ordered Demo 07 gates rises cleanly above midpoint
+  const demo07Cps = ACTIVITY_TEMPLATES.find((t) => t.templateId === 'tactile-gravity-pedestal')
+    .checkpointGroups[0].checkpoints.map((c, i) => ({ ...c, id: `g${i + 1}` }));
+  const hops = computeOrderedGateArcPoints(demo07Cps, {
+    parcelRotationDeg: 0,
+    passedIds: new Set(['g1']),
+    segmentsPerHop: 12,
+    gravityLiftM: 0.72
+  });
+  assert.equal(hops.length, 3);
+  assert.equal(hops[0].isActiveHop, true);
+  const apexHop = hops[1]; // Gate 2 -> Gate 3 elevated sphere (2.2m)
+  const midPt = apexHop.points[6];
+  assert.ok(midPt.y > apexHop.points[0].y && midPt.y > 2.2, `Expected parabolic lift > 2.2m, got ${midPt.y}`);
+
+  // MobileStudio.jsx auto-loads active Land checkpoint course into ARViewportCanvas
+  const mobSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'MobileStudio.jsx'), 'utf8');
+  assert.ok(mobSrc.includes('api.listCheckpointGroups(arActiveParcelId'));
+  assert.ok(mobSrc.includes('activeCheckpointCourse={arCheckpointCourse}'));
+  assert.ok(mobSrc.includes('onCheckpointCourseEvent={handleArCheckpointCourseEvent}'));
 });
