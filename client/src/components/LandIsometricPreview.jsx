@@ -26,8 +26,16 @@ import { isWithinDirectionsRange } from '../utils/landDirectionsQr.js';
 import { hasWebGLSupport, loadMapLibre } from '../utils/loadMapLibre.js';
 import {
   computePrismScreenGeometry,
+  hitTestMintedParcelPrism,
   projectLngLatAltToScreen
 } from '../utils/map3dProjection.js';
+import {
+  createMapObjectWheelHandler,
+  hitTestSculptureWorldAnchorAtScreenPt,
+  interpolateTargetAltitude,
+  resolveSculptureWorldSpan,
+  resolveVolumeWorldAnchor
+} from '../utils/mapObjectWheelZoom.js';
 import {
   ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE,
   buildProjectedLandBox,
@@ -1542,6 +1550,122 @@ export default function LandIsometricPreview({
               setUserMovedCamera(true);
             })
         });
+        const wheelStageEl = stageRef.current || mapHostRef.current;
+        const onPreviewObjectWheel = createMapObjectWheelHandler({
+          getMap: () => mapRef.current,
+          getMapLibre: () => maplibreRef.current || maplibregl,
+          getStageEl: () => wheelStageEl,
+          getMapHostEl: () => mapHostRef.current,
+          ignoreSelector:
+            '.land-preview-mode-group, .land-preview-compass-group, .land-preview-map-info, .land-preview-scale, .land-preview-refit, .land-preview-artwork-dock',
+          resolveTarget: ({ targetEl, px, py }) => {
+            const ml = maplibreRef.current || maplibregl;
+            const curVol = volumeRef.current || null;
+            const scList = hydratedPreviewSculpturesRef.current || [];
+
+            // 1) Floating artwork / pending preview label pill
+            const artEl =
+              targetEl && typeof targetEl.closest === 'function'
+                ? targetEl.closest('[data-sculpture-id]')
+                : null;
+            if (artEl) {
+              const scId = String(artEl.dataset?.sculptureId || '').trim();
+              const sc = scList.find((item) => String(item?.id || '') === scId) || null;
+              if (sc) {
+                const span = resolveSculptureWorldSpan(sc, {
+                  liveTransform: threeLayerRef.current?.getTransform?.(scId) || null,
+                  parentVol: curVol,
+                  overviewScale: 1
+                });
+                if (span) {
+                  return {
+                    kind: 'sculpture-label',
+                    id: scId,
+                    lng: span.lng,
+                    lat: span.lat,
+                    altitudeMeters: interpolateTargetAltitude({
+                      baseAlt: span.baseAlt,
+                      topAlt: span.topAlt
+                    })
+                  };
+                }
+              }
+            }
+
+            // 2) Direct canvas hit on a 3D sculpture / pending preview inside this land
+            const scHit = hitTestSculptureWorldAnchorAtScreenPt(map, ml, scList, px, py, {
+              getTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
+              getParentContext: () => ({ vol: curVol, overviewScale: 1 })
+            });
+            if (scHit) return scHit;
+
+            if (styleReadyRef.current && map.getLayer?.('preview-sculptures-3d-extrusion')) {
+              try {
+                const hits = map.queryRenderedFeatures([px, py], {
+                  layers: ['preview-sculptures-3d-extrusion']
+                });
+                const scId = String(hits?.[0]?.properties?.sculptureId || '').trim();
+                const sc = scId ? scList.find((item) => String(item?.id || '') === scId) : null;
+                if (sc) {
+                  const span = resolveSculptureWorldSpan(sc, {
+                    liveTransform: threeLayerRef.current?.getTransform?.(scId) || null,
+                    parentVol: curVol,
+                    overviewScale: 1
+                  });
+                  if (span) {
+                    return {
+                      kind: 'sculpture',
+                      id: scId,
+                      lng: span.lng,
+                      lat: span.lat,
+                      altitudeMeters: interpolateTargetAltitude({
+                        baseAlt: span.baseAlt,
+                        topAlt: span.topAlt
+                      })
+                    };
+                  }
+                }
+              } catch {
+                // ignore style query race
+              }
+            }
+
+            // 3) Primary 3D land prism or neighboring owned land prisms under cursor
+            if (curVol) {
+              const primaryGeom = computePrismScreenGeometry(map, ml, curVol);
+              if (hitTestMintedParcelPrism(px, py, primaryGeom, 10)?.hit) {
+                return resolveVolumeWorldAnchor(map, ml, curVol, {
+                  cursorY: py,
+                  kind: 'parcel',
+                  id: curVol.parcelId || parcelRef.current?.parcelId || ''
+                });
+              }
+            }
+            for (const entry of otherEntriesRef.current || []) {
+              const oVol = entry?.volume || null;
+              if (!oVol) continue;
+              const oGeom = computePrismScreenGeometry(map, ml, oVol);
+              if (hitTestMintedParcelPrism(px, py, oGeom, 10)?.hit) {
+                return resolveVolumeWorldAnchor(map, ml, oVol, {
+                  cursorY: py,
+                  kind: 'parcel',
+                  id: entry?.parcel?.parcelId || oVol.parcelId || ''
+                });
+              }
+            }
+            return null;
+          },
+          onUserZoom: () => {
+            setUserMovedCamera(true);
+          },
+          onAfterZoom: () => {
+            drawWireframes();
+          }
+        });
+        wheelStageEl?.addEventListener?.('wheel', onPreviewObjectWheel, {
+          passive: false,
+          capture: true
+        });
         lastCenteredParcelRef.current = {
           parcelId: initVol.parcelId,
           lat: initVol.centerLat,
@@ -1601,6 +1725,7 @@ export default function LandIsometricPreview({
         glCanvas?.addEventListener?.('webglcontextlost', onContextLost, false);
         glCanvas?.addEventListener?.('webglcontextrestored', onContextRestored, false);
         map.__graffilandCleanup = () => {
+          wheelStageEl?.removeEventListener?.('wheel', onPreviewObjectWheel, { capture: true });
           unregisterPinchZoom();
           clearTimeout(styleTimeout);
           clearTimeout(contextLostTimer);
@@ -2094,6 +2219,7 @@ export default function LandIsometricPreview({
                           previewSizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm'
                         } ${isPendingPreview ? 'is-pending-preview' : ''}`.trim()}
                         data-callout-size={previewSizeTier}
+                        data-sculpture-id={sc.id}
                         data-pending-preview={isPendingPreview ? 'true' : undefined}
                         style={{ display: 'none' }}
                       >
