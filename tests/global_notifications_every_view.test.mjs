@@ -220,7 +220,7 @@ describe('Global Notifications Access & Management Across Views (React + jsdom)'
     if (outTmpDir) fs.rmSync(outTmpDir, { recursive: true, force: true });
   });
 
-  test('NotificationProvider shares a single poll across all view bells, exposes History & Clear All, manages Settings, and isolates Escape/backdrop from underlying modals', async () => {
+  test('NotificationProvider shares a single poll across all view bells, shows only new notifications & Inbox Clear All, manages Settings, and isolates Escape/backdrop from underlying modals', async () => {
     const notifMod = await loadJsxModule('client/src/components/NotificationCenter.jsx');
     const { NotificationProvider, GlobalNotificationBell } = notifMod;
     const { default: InfoTermsModal } = await loadJsxModule(
@@ -370,14 +370,15 @@ describe('Global Notifications Access & Management Across Views (React + jsdom)'
       assert.ok(RTL.screen.getByText(/New art on "Alone in the Woods"/i));
     });
 
-    // Switch to History tab -> see past read notification & trigger Clear All
-    RTL.fireEvent.click(RTL.screen.getByTestId('notif-tab-history'));
-    await RTL.waitFor(() => {
-      assert.ok(RTL.screen.getByText(/Land minted: VOYAGE/i));
-    });
+    // Historical read notifications and History tab are NOT shown (new notifications only)
+    assert.equal(RTL.screen.queryByTestId('notif-tab-history'), null);
+    assert.equal(RTL.screen.queryByTestId('notif-open-history-from-empty'), null);
+    assert.equal(RTL.screen.queryByText(/Land minted: VOYAGE/i), null);
 
     // Switch to Settings tab -> toggle preference directly from inside the modal
     RTL.fireEvent.click(RTL.screen.getByTestId('notif-tab-settings'));
+    // Switching away from Inbox after viewing must NOT show a phantom unread badge
+    assert.equal(view.queryAllByTestId('notif-unread-badge').length, 0);
     const checkboxes = RTL.screen.getAllByRole('checkbox');
     assert.ok(checkboxes.length >= 5);
     RTL.fireEvent.click(checkboxes[0]);
@@ -385,12 +386,13 @@ describe('Global Notifications Access & Management Across Views (React + jsdom)'
       assert.deepEqual(prefPatchBody, { sculpture_on_land: false });
     });
 
-    // Switch back to History -> click Clear All
-    RTL.fireEvent.click(RTL.screen.getByTestId('notif-tab-history'));
+    // Switch back to Inbox -> click Clear All directly from Inbox toolbar
+    RTL.fireEvent.click(RTL.screen.getByTestId('notif-tab-inbox'));
     RTL.fireEvent.click(RTL.screen.getByTestId('notif-clear-all-btn'));
     await RTL.waitFor(() => {
       assert.equal(clearAllCalls, 1);
-      assert.ok(RTL.screen.getByText(/No past notifications/i));
+      assert.ok(RTL.screen.getByText(/You’re all caught up!/i));
+      assert.equal(RTL.screen.queryByTestId('notif-open-history-from-empty'), null);
     });
 
     // Pressing Escape closes ONLY the notification popover, NOT InfoTermsModal!
