@@ -35,8 +35,10 @@ import {
   formatSimpleLandLabel,
   isLandPubliclyAddable,
   isSculptureOwnedByUser,
+  resolveEffectiveSelectedParcelId,
   resolveLandColorTheme,
-  resolveLandCoords
+  resolveLandCoords,
+  resolveMintViewLandHighlight
 } from '../utils/landMapHelpers.js';
 import { computeDraft3DAutoFit } from '../utils/landPreviewHelpers.js';
 import {
@@ -246,6 +248,7 @@ function drawGlowingPrism(
     showGizmo = false,
     activeHandle = '',
     includeBottomEdges = true,
+    litHighlight = false,
     viewportWidth = 0,
     viewportHeight = 0,
     fadeNearWhenUncontained = false,
@@ -254,6 +257,45 @@ function drawGlowingPrism(
 ) {
   if (!geom) return;
   const { bottom, top, topCenter } = geom;
+
+  // When a minted land is selected or viewed solo, give its 3D volume a crisp luminous glow
+  // so it clearly stands out above dark city buildings and roads.
+  if (litHighlight && bottom?.length === 4 && top?.length === 4) {
+    ctx.save();
+    // Subtle luminous floor fill
+    ctx.fillStyle = colorWithAlpha(outerColor, 0.14);
+    ctx.beginPath();
+    ctx.moveTo(bottom[0].x, bottom[0].y);
+    for (let i = 1; i < 4; i += 1) ctx.lineTo(bottom[i].x, bottom[i].y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft rising light veil on the prism walls (brighter at base, airy toward top)
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < 4; i += 1) {
+      if (top[i].y < minY) minY = top[i].y;
+      if (bottom[i].y > maxY) maxY = bottom[i].y;
+    }
+    if (Number.isFinite(minY) && Number.isFinite(maxY) && maxY > minY + 4) {
+      const wallGrad = ctx.createLinearGradient(0, maxY, 0, minY);
+      wallGrad.addColorStop(0, colorWithAlpha(outerColor, 0.15));
+      wallGrad.addColorStop(0.55, colorWithAlpha(outerColor, 0.06));
+      wallGrad.addColorStop(1, colorWithAlpha(innerColor, 0.03));
+      ctx.fillStyle = wallGrad;
+      for (let i = 0; i < 4; i += 1) {
+        const next = (i + 1) % 4;
+        ctx.beginPath();
+        ctx.moveTo(bottom[i].x, bottom[i].y);
+        ctx.lineTo(bottom[next].x, bottom[next].y);
+        ctx.lineTo(top[next].x, top[next].y);
+        ctx.lineTo(top[i].x, top[i].y);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
 
   // Depth-faded 3D boundary wireframe: lines closest to user stay crisp when contained,
   // fade smoothly out of the way when zoomed close, and drop to 20% fade inside/behind buildings.
@@ -264,7 +306,7 @@ function drawGlowingPrism(
     glowBlur,
     darkHalo: true,
     nearAlpha: 1.0,
-    farAlpha: 0.32,
+    farAlpha: litHighlight ? 0.62 : 0.32,
     includeBottomEdges,
     viewportWidth,
     viewportHeight,
@@ -612,6 +654,7 @@ export default function MapView3D({
   onActive3DLandsChange = null
 }) {
   const stageRef = useRef(null);
+  const mapContainerRef = useRef(null);
   const mapHostRef = useRef(null);
   const wireCanvasRef = useRef(null);
   const floatingPinsLayerRef = useRef(null);
@@ -685,10 +728,13 @@ export default function MapView3D({
   const [activeSearchIdx, setActiveSearchIdx] = useState(-1);
   const [liveCamera, setLiveCamera] = useState({ lat: null, lng: null, zoom: null });
   const [isGizmoDragging, setIsGizmoDragging] = useState(false);
+  const isGizmoDraggingRef = useRef(false);
+  isGizmoDraggingRef.current = isGizmoDragging;
   const searchSeqRef = useRef(0);
   const skipNextAutoSearchRef = useRef(false);
   const pendingFocusTargetRef = useRef(null);
   const parcelFloorFadeRef = useRef(new Map());
+  const parcelFloorMintLitRef = useRef(new Map());
   const lastDraftAutoFitRef = useRef({ id: '', width: 0, depth: 0, height: 0, baseAlt: 0 });
   const appliedDraftPaddingRef = useRef(false);
 
@@ -705,6 +751,13 @@ export default function MapView3D({
   const isMintLandView = Boolean(mintLandMode || drawMode);
   const isMintLandViewRef = useRef(isMintLandView);
   isMintLandViewRef.current = isMintLandView;
+  const effectiveSelectedParcelId = resolveEffectiveSelectedParcelId({
+    selectedParcelId,
+    selectedDraftId
+  });
+  const hasSelectedMintLitLand = Boolean(
+    isMintLandView && !drawMode && !isGizmoDragging && effectiveSelectedParcelId
+  );
   const showBuildingsRef = useRef(showBuildings);
   const showTerrainRef = useRef(showTerrain);
   const onSelectSculptureRef = useRef(onSelectSculpture);
@@ -934,7 +987,10 @@ export default function MapView3D({
       mapPitch >= 2 && userCoords
         ? projectLngLatAltToScreen(map, maplibregl, userCoords.lng, userCoords.lat, 0)
         : null;
-    const selectedPidUpper = String(selectedParcelIdRef.current || '').toUpperCase();
+    const selectedPidUpper = resolveEffectiveSelectedParcelId({
+      selectedParcelId: selectedParcelIdRef.current,
+      selectedDraftId: selectedDraftIdRef.current
+    });
     let selectedParcelCoords = null;
     let selectedParcelScreenPt = null;
     if (selectedPidUpper) {
@@ -1093,6 +1149,9 @@ export default function MapView3D({
       }
     }
     const otherLandAlpha = isMintLandViewRef.current ? OTHER_LANDS_MINT_OPACITY : 1;
+    const isSoloInView = visibleOnScreenParcelIds.length === 1;
+    const hasActiveDrafts = (draftsRef.current || []).length > 0;
+    const litMintParcelIds = new Set();
     projectedParcels.sort((a, b) => (b.geom.avgDepth || 0) - (a.geom.avgDepth || 0));
     const canSetFeatureState =
       Boolean(styleReadyRef.current) &&
@@ -1110,15 +1169,42 @@ export default function MapView3D({
     ctx.save();
     ctx.globalAlpha = otherLandAlpha;
     for (const item of projectedParcels) {
-      const landFadeAlpha = item.distFade?.landAlpha ?? 1;
+      const isSoloLitParcel = Boolean(
+        isSoloInView &&
+          item.isInViewport &&
+          !drawModeRef.current &&
+          !isGizmoDraggingRef.current &&
+          !hasActiveDrafts
+      );
+      const isLitHeroParcel = Boolean(item.isSelectedParcel || isSoloLitParcel);
+      const mintHighlight = resolveMintViewLandHighlight({
+        isMintLandView: isMintLandViewRef.current,
+        drawMode: drawModeRef.current,
+        isDraftInteracting: isGizmoDraggingRef.current,
+        hasActiveDrafts,
+        isSelectedParcel: item.isSelectedParcel,
+        isSoloInView: isSoloInView && item.isInViewport,
+        dimOpacity: OTHER_LANDS_MINT_OPACITY
+      });
+      if (isMintLandViewRef.current && mintHighlight.isLit && item.pid) {
+        litMintParcelIds.add(item.pid);
+      }
+      const landFadeAlpha = isLitHeroParcel ? 1 : item.distFade?.landAlpha ?? 1;
+      const isMintLitFlag = isLitHeroParcel || (isMintLandViewRef.current && mintHighlight.isLit) ? 1 : 0;
       if (item.pid) parcelFadeMap.set(item.pid, landFadeAlpha);
       if (item.pidRaw) projectedPidSet.add(item.pidRaw);
       if (canSetFeatureState && item.pidRaw) {
         const prevFade = parcelFloorFadeRef.current.get(item.pidRaw);
-        if (prevFade === undefined || Math.abs(prevFade - landFadeAlpha) >= 0.015) {
+        const prevMintLit = parcelFloorMintLitRef.current.get(item.pidRaw);
+        if (
+          prevFade === undefined ||
+          Math.abs(prevFade - landFadeAlpha) >= 0.015 ||
+          prevMintLit !== isMintLitFlag
+        ) {
           parcelFloorFadeRef.current.set(item.pidRaw, landFadeAlpha);
+          parcelFloorMintLitRef.current.set(item.pidRaw, isMintLitFlag);
           try {
-            map.setFeatureState({ source: 'owned-lands', id: item.pidRaw }, { fadeAlpha: landFadeAlpha });
+            map.setFeatureState({ source: 'owned-lands', id: item.pidRaw }, { fadeAlpha: landFadeAlpha, isMintLit: isMintLitFlag });
           } catch {
             // ignore while style/source reloads
           }
@@ -1133,13 +1219,14 @@ export default function MapView3D({
         if (item.isInViewport && item.pid) {
           shownOnScreenParcelIds.add(item.pid);
         }
-        ctx.globalAlpha = otherLandAlpha * landFadeAlpha;
+        ctx.globalAlpha = mintHighlight.opacity * landFadeAlpha;
         drawGlowingPrism(ctx, item.geom, {
-          outerColor: item.outerColor,
-          innerColor: item.innerColor,
-          lineWidth: item.isSelectedParcel ? 2.5 : 1.8,
-          glowBlur: (item.isSelectedParcel ? 16 : 10) * landFadeAlpha,
-          includeBottomEdges: isElevated || isOverviewBoosted,
+          outerColor: isLitHeroParcel ? '#ffd166' : item.outerColor,
+          innerColor: isLitHeroParcel ? '#fff7d6' : item.innerColor,
+          lineWidth: isLitHeroParcel ? 2.8 : 1.8,
+          glowBlur: (isLitHeroParcel ? 22 : 10) * landFadeAlpha,
+          includeBottomEdges: isLitHeroParcel || isElevated || isOverviewBoosted,
+          litHighlight: isLitHeroParcel,
           viewportWidth: w,
           viewportHeight: h,
           fadeNearWhenUncontained: true,
@@ -1152,9 +1239,13 @@ export default function MapView3D({
           renderVol: item.renderVol,
           overviewScale: item.overviewScale,
           geom: item.geom,
-          outerColor: item.outerColor,
-          innerColor: item.innerColor,
-          distFade: item.distFade
+          outerColor: isLitHeroParcel ? '#ffd166' : item.outerColor,
+          innerColor: isLitHeroParcel ? '#fff7d6' : item.innerColor,
+          distFade: isLitHeroParcel
+            ? { ...(item.distFade || {}), landAlpha: 1, labelAlpha: 1, labelScale: 1, isFocused: true }
+            : item.distFade,
+          isLitHeroParcel,
+          isMintLit: Boolean(isMintLandViewRef.current && mintHighlight.isLit)
         });
       }
     }
@@ -1162,10 +1253,15 @@ export default function MapView3D({
       for (const culled of culledParcelsForFade) {
         if (culled.pidUpper) parcelFadeMap.set(culled.pidUpper, culled.alpha);
         const prevFade = parcelFloorFadeRef.current.get(culled.pidRaw);
-        if (prevFade === undefined || Math.abs(prevFade - culled.alpha) >= 0.015) {
+        const prevMintLit = parcelFloorMintLitRef.current.get(culled.pidRaw);
+        if (prevFade === undefined || Math.abs(prevFade - culled.alpha) >= 0.015 || prevMintLit !== 0) {
           parcelFloorFadeRef.current.set(culled.pidRaw, culled.alpha);
+          parcelFloorMintLitRef.current.set(culled.pidRaw, 0);
           try {
-            map.setFeatureState({ source: 'owned-lands', id: culled.pidRaw }, { fadeAlpha: culled.alpha });
+            map.setFeatureState(
+              { source: 'owned-lands', id: culled.pidRaw },
+              { fadeAlpha: culled.alpha, isMintLit: 0 }
+            );
           } catch {
             // ignore while style/source reloads
           }
@@ -1174,16 +1270,30 @@ export default function MapView3D({
     }
     if (canSetFeatureState && mapPitch < 2) {
       for (const [fid, prevFade] of parcelFloorFadeRef.current.entries()) {
-        if (!projectedPidSet.has(fid) && prevFade !== 1) {
+        const isLit2d = selectedPidUpper && String(fid).toUpperCase() === selectedPidUpper ? 1 : 0;
+        const prevMintLit = parcelFloorMintLitRef.current.get(fid);
+        if (!projectedPidSet.has(fid) && (prevFade !== 1 || prevMintLit !== isLit2d)) {
           parcelFloorFadeRef.current.set(fid, 1);
+          parcelFloorMintLitRef.current.set(fid, isLit2d);
           try {
-            map.setFeatureState({ source: 'owned-lands', id: fid }, { fadeAlpha: 1 });
+            map.setFeatureState(
+              { source: 'owned-lands', id: fid },
+              { fadeAlpha: 1, isMintLit: isLit2d }
+            );
           } catch {
             // ignore while style/source reloads
           }
         }
       }
     }
+    if (isMintLandViewRef.current && selectedPidUpper && !drawModeRef.current && !isGizmoDraggingRef.current) {
+      litMintParcelIds.add(selectedPidUpper);
+    }
+    const hasAnyMintLitLand = Boolean(isMintLandViewRef.current && litMintParcelIds.size > 0);
+    if (mapContainerRef.current) {
+      mapContainerRef.current.classList.toggle('has-mint-lit-land', hasAnyMintLitLand);
+    }
+    threeLayerRef.current?.setGlobalOpacity?.(otherLandAlpha, { litParcelIds: litMintParcelIds });
     ctx.restore();
 
     // 2) Considered draft parcels -> electric Cyber Cyan with interactive corner balls, edge bars & vertical rotate bars
@@ -1434,7 +1544,19 @@ export default function MapView3D({
     let placedLandLabelCount = 0;
 
     for (const { pid, el, entry, anchor, isCloseUpInView } of landPinEntries) {
-      const isFocusedPin = Boolean(selectedPidUpper && selectedPidUpper === pid);
+      const isSoloLandPin = Boolean(
+        (isSoloInView || landPinEntries.length === 1) &&
+          !drawModeRef.current &&
+          !isGizmoDraggingRef.current &&
+          !hasActiveDrafts
+      );
+      const isFocusedPin = Boolean(
+        (selectedPidUpper && selectedPidUpper === pid) || entry.isLitHeroParcel || isSoloLandPin
+      );
+      const isMintLitPin = Boolean(
+        isMintLandViewRef.current &&
+          (litMintParcelIds.has(pid) || (isFocusedPin && !drawModeRef.current && !isGizmoDraggingRef.current))
+      );
       if (isFocusedPin) focusedLandInView = true;
       const distFade = entry.distFade || {
         landAlpha: 1,
@@ -1453,7 +1575,7 @@ export default function MapView3D({
       }
 
       // Unselected desktop lands show ONLY a sleek clickable land-name pill + angled leader line;
-      // the targeted/selected land expands its full action buttons only when selected & in view.
+      // the targeted/selected or solo land expands its full clear label & action buttons in view.
       const isCompactNameOnly = !isFocusedPin;
       // Keep distant visible land names crisp & legible so angled labels stay easy to read & click
       const labelFadeAlpha = isFocusedPin ? 1 : Math.max(0.84, rawFadeAlpha);
@@ -1462,9 +1584,11 @@ export default function MapView3D({
 
       el.style.display = 'flex';
       el.classList.toggle('is-focused', isFocusedPin);
+      el.classList.toggle('is-mint-lit', isMintLitPin);
       el.classList.toggle('is-compact-name-only', isCompactNameOnly);
       el.classList.toggle('is-distance-faded', !(isFocusedPin || isCloseUpInView || distFade.isFocused));
       el.dataset.focused = isFocusedPin ? 'true' : 'false';
+      el.dataset.mintLit = isMintLitPin ? 'true' : 'false';
       el.dataset.compactNameOnly = isCompactNameOnly ? 'true' : 'false';
       el.style.opacity = String(Number(labelFadeAlpha.toFixed(3)));
       el.style.filter = labelBlurPx > 0.05 ? `blur(${labelBlurPx}px)` : '';
@@ -1472,7 +1596,7 @@ export default function MapView3D({
       el.dataset.focusAlpha = String(Number(labelFadeAlpha.toFixed(3)));
       el.dataset.distanceFocus =
         isFocusedPin || isCloseUpInView || distFade.isFocused ? 'focused' : 'faded';
-      el.style.zIndex = isFocusedPin ? '26' : labelFadeAlpha >= 0.85 ? '18' : '14';
+      el.style.zIndex = isMintLitPin ? '32' : isFocusedPin ? '26' : labelFadeAlpha >= 0.85 ? '18' : '14';
       const pillEl = el.querySelector('.map3d-land-label-pill');
       if (pillEl) {
         pillEl.classList.toggle('is-focused', isFocusedPin);
@@ -1554,8 +1678,9 @@ export default function MapView3D({
         anchor.roofCenter.x >= -40 &&
         anchor.roofCenter.x <= w + 40
       ) {
+        const pinMintAlpha = isMintLandViewRef.current ? (isMintLitPin ? 1 : OTHER_LANDS_MINT_OPACITY) : 1;
         ctx.save();
-        ctx.globalAlpha = otherLandAlpha * labelFadeAlpha;
+        ctx.globalAlpha = pinMintAlpha * labelFadeAlpha;
         drawFloatingCenterArrow(ctx, {
           fromX: placement ? placement.fromX : cx,
           fromY: placement ? placement.fromY : cy + pinH / 2,
@@ -1716,6 +1841,11 @@ export default function MapView3D({
       }
       visibleArtLabelIds.add(scId);
 
+      const isArtMintLit = Boolean(
+        isMintLandViewRef.current && (isSelected || (scPid && litMintParcelIds.has(scPid)))
+      );
+      el.classList.toggle('is-mint-lit', isArtMintLit);
+      el.dataset.mintLit = isArtMintLit ? 'true' : 'false';
       el.style.display = 'inline-flex';
       el.style.opacity = String(Number(artLabelAlpha.toFixed(3)));
       el.style.filter = (artFade.labelBlurPx || 0) > 0.05 ? `blur(${artFade.labelBlurPx}px)` : '';
@@ -1753,8 +1883,9 @@ export default function MapView3D({
               plan.by
             )}px, 0) translate(-50%, -100%)`;
 
+      const artMintAlpha = isMintLandViewRef.current ? (isArtMintLit ? 1 : OTHER_LANDS_MINT_OPACITY) : 1;
       ctx.save();
-      ctx.globalAlpha = otherLandAlpha * artLabelAlpha;
+      ctx.globalAlpha = artMintAlpha * artLabelAlpha;
       if (parentBox) {
         drawArtworkCalloutLeader(ctx, {
           fromX: plan.fromX,
@@ -2255,6 +2386,7 @@ export default function MapView3D({
     if (ownedSrc && typeof ownedSrc.setData === 'function') {
       ownedSrc.setData({ type: 'FeatureCollection', features: ownedFeatures });
       parcelFloorFadeRef.current.clear();
+      parcelFloorMintLitRef.current.clear();
     }
     const draftSrc = map.getSource('draft-lands');
     if (draftSrc && typeof draftSrc.setData === 'function') {
@@ -2303,6 +2435,7 @@ export default function MapView3D({
 
     try {
       parcelFloorFadeRef.current.clear();
+      parcelFloorMintLitRef.current.clear();
       const otherAlphaScale = isMintLandViewRef.current ? OTHER_LANDS_MINT_OPACITY : 1;
       if (!map.getSource('owned-lands')) {
         map.addSource('owned-lands', { type: 'geojson', data: EMPTY_FC, promoteId: 'parcelId' });
@@ -2318,7 +2451,12 @@ export default function MapView3D({
             'fill-color': ['get', 'color'],
             'fill-opacity': [
               '*',
-              Number((0.2 * otherAlphaScale).toFixed(4)),
+              [
+                'case',
+                ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+                0.34,
+                Number((0.2 * otherAlphaScale).toFixed(4))
+              ],
               ['coalesce', ['feature-state', 'fadeAlpha'], 1]
             ]
           }
@@ -2331,11 +2469,21 @@ export default function MapView3D({
           source: 'owned-lands',
           paint: {
             'line-color': ['get', 'color'],
-            'line-width': 7,
+            'line-width': [
+              'case',
+              ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+              10,
+              7
+            ],
             'line-blur': 5,
             'line-opacity': [
               '*',
-              Number((0.34 * otherAlphaScale).toFixed(4)),
+              [
+                'case',
+                ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+                0.56,
+                Number((0.34 * otherAlphaScale).toFixed(4))
+              ],
               ['coalesce', ['feature-state', 'fadeAlpha'], 1]
             ]
           }
@@ -2348,10 +2496,20 @@ export default function MapView3D({
           source: 'owned-lands',
           paint: {
             'line-color': ['get', 'color'],
-            'line-width': 2.4,
+            'line-width': [
+              'case',
+              ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+              3.2,
+              2.4
+            ],
             'line-opacity': [
               '*',
-              Number((0.92 * otherAlphaScale).toFixed(4)),
+              [
+                'case',
+                ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+                1,
+                Number((0.92 * otherAlphaScale).toFixed(4))
+              ],
               ['coalesce', ['feature-state', 'fadeAlpha'], 1]
             ]
           }
@@ -2364,10 +2522,15 @@ export default function MapView3D({
           source: 'owned-lands',
           paint: {
             'line-color': ['get', 'innerColor'],
-            'line-width': 1,
+            'line-width': 1.2,
             'line-opacity': [
               '*',
-              Number((0.68 * otherAlphaScale).toFixed(4)),
+              [
+                'case',
+                ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+                0.92,
+                Number((0.68 * otherAlphaScale).toFixed(4))
+              ],
               ['coalesce', ['feature-state', 'fadeAlpha'], 1]
             ]
           }
@@ -2730,38 +2893,60 @@ export default function MapView3D({
     syncGeoJsonSources
   ]);
 
-  // Dim existing ("other") lands, sculptures, and labels to 75% transparent (0.25 opacity) in Mint Land view
+  // Dim existing ("other") lands, sculptures, and labels to 75% transparent (0.25 opacity) in Mint Land view,
+  // while keeping the selected / just-minted / solo land (isMintLit == 1) 100% lit up and crystal clear.
   useEffect(() => {
     const otherAlphaScale = isMintLandView ? OTHER_LANDS_MINT_OPACITY : 1;
-    threeLayerRef.current?.setGlobalOpacity?.(otherAlphaScale);
+    const litIds = hasSelectedMintLitLand ? [effectiveSelectedParcelId] : [];
+    threeLayerRef.current?.setGlobalOpacity?.(otherAlphaScale, { litParcelIds: litIds });
     const map = mapRef.current;
     if (map && styleReadyRef.current) {
       try {
         if (map.getLayer('owned-lands-floor-fill')) {
           map.setPaintProperty('owned-lands-floor-fill', 'fill-opacity', [
             '*',
-            Number((0.2 * otherAlphaScale).toFixed(4)),
+            [
+              'case',
+              ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+              0.34,
+              Number((0.2 * otherAlphaScale).toFixed(4))
+            ],
             ['coalesce', ['feature-state', 'fadeAlpha'], 1]
           ]);
         }
         if (map.getLayer('owned-lands-floor-glow')) {
           map.setPaintProperty('owned-lands-floor-glow', 'line-opacity', [
             '*',
-            Number((0.34 * otherAlphaScale).toFixed(4)),
+            [
+              'case',
+              ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+              0.56,
+              Number((0.34 * otherAlphaScale).toFixed(4))
+            ],
             ['coalesce', ['feature-state', 'fadeAlpha'], 1]
           ]);
         }
         if (map.getLayer('owned-lands-floor-outline')) {
           map.setPaintProperty('owned-lands-floor-outline', 'line-opacity', [
             '*',
-            Number((0.92 * otherAlphaScale).toFixed(4)),
+            [
+              'case',
+              ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+              1,
+              Number((0.92 * otherAlphaScale).toFixed(4))
+            ],
             ['coalesce', ['feature-state', 'fadeAlpha'], 1]
           ]);
         }
         if (map.getLayer('owned-lands-floor-core')) {
           map.setPaintProperty('owned-lands-floor-core', 'line-opacity', [
             '*',
-            Number((0.68 * otherAlphaScale).toFixed(4)),
+            [
+              'case',
+              ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+              0.92,
+              Number((0.68 * otherAlphaScale).toFixed(4))
+            ],
             ['coalesce', ['feature-state', 'fadeAlpha'], 1]
           ]);
         }
@@ -2772,8 +2957,34 @@ export default function MapView3D({
         // ignore if style is reloading
       }
     }
+    // Keep floating pin DOM classes in immediate sync so selected / just-minted lands light up
+    // on the very first render without waiting for the next WebGL frame.
+    const pinMap = floatingPinMapRef.current;
+    if (pinMap && pinMap.size > 0) {
+      for (const [pid, info] of pinMap.entries()) {
+        const el = info?.el;
+        if (!el) continue;
+        const isLit = Boolean(hasSelectedMintLitLand && pid === effectiveSelectedParcelId);
+        el.classList.toggle('is-mint-lit', isLit);
+        el.dataset.mintLit = isLit ? 'true' : 'false';
+        if (isLit) {
+          el.classList.add('is-focused');
+          el.classList.remove('is-compact-name-only');
+          el.dataset.focused = 'true';
+          el.dataset.compactNameOnly = 'false';
+          el.style.opacity = '1';
+          el.style.zIndex = '32';
+          const pillEl = el.querySelector('.map3d-land-label-pill');
+          if (pillEl) {
+            pillEl.classList.add('is-focused');
+            pillEl.classList.remove('is-compact-name-only');
+            pillEl.dataset.focused = 'true';
+          }
+        }
+      }
+    }
     drawWireframes();
-  }, [isMintLandView, drawWireframes]);
+  }, [isMintLandView, hasSelectedMintLitLand, effectiveSelectedParcelId, drawWireframes]);
 
   // Apply building extrusion toggle
   useEffect(() => {
@@ -3316,16 +3527,24 @@ export default function MapView3D({
       );
       const isEmptyLand = itemCount === 0;
       const landName = resolveLandDisplayName(p, { defaultName: 'Land' });
-      const isFocusedLand = Boolean(
-        selectedParcelIdRef.current && String(selectedParcelIdRef.current).toUpperCase() === pid
+      const effSelPinId = resolveEffectiveSelectedParcelId({
+        selectedParcelId: selectedParcelIdRef.current,
+        selectedDraftId: selectedDraftIdRef.current
+      });
+      const isFocusedLand = Boolean(effSelPinId && effSelPinId === pid);
+      const isInitMintLit = Boolean(
+        isMintLandViewRef.current && isFocusedLand && !drawModeRef.current && !isGizmoDraggingRef.current
       );
       const wrap = document.createElement('div');
       wrap.className = `map3d-owned-action-pin map3d-ui-stop ${
         isFocusedLand ? 'is-focused' : 'is-compact-name-only'
-      }`.trim();
+      } ${isInitMintLit ? 'is-mint-lit' : ''}`.trim();
       wrap.dataset.focused = isFocusedLand ? 'true' : 'false';
+      wrap.dataset.mintLit = isInitMintLit ? 'true' : 'false';
       wrap.dataset.compactNameOnly = isFocusedLand ? 'false' : 'true';
-      if (isFocusedLand) {
+      if (isInitMintLit) {
+        wrap.style.zIndex = '32';
+      } else if (isFocusedLand) {
         wrap.style.zIndex = '26';
       }
 
@@ -4901,6 +5120,7 @@ export default function MapView3D({
       data-draw-mode={drawMode ? 'on' : 'off'}
       data-mint-land-mode={isMintLandView ? 'on' : 'off'}
       data-other-lands-opacity={isMintLandView ? String(OTHER_LANDS_MINT_OPACITY) : '1'}
+      data-mint-lit-parcel-id={hasSelectedMintLitLand ? effectiveSelectedParcelId : ''}
       data-canvas-drag={drawMode ? 'draw' : draftParcels.length > 0 ? draftCanvasDragMode : 'pan'}
       data-hold-draw={holdDrawActive ? 'active' : 'idle'}
       data-draft-count={draftParcels.length}
@@ -4929,9 +5149,12 @@ export default function MapView3D({
     >
       {/* Main 3D WebGL Map + Synchronized Wireframe & Gizmo Overlay */}
       <div
+        ref={mapContainerRef}
         className={`map-container ${drawMode && !hoveredDraftId ? 'is-draw-mode' : ''} ${
           isGizmoDragging || drawMode ? 'is-draft-interacting' : ''
-        } ${isMintLandView ? 'is-mint-land-view' : ''}`.trim()}
+        } ${isMintLandView ? 'is-mint-land-view' : ''} ${
+          hasSelectedMintLitLand ? 'has-mint-lit-land' : ''
+        }`.trim()}
         style={gizmoCursor ? { cursor: gizmoCursor } : undefined}
         onPointerDown={handleOverlayPointerDown}
         onPointerMove={handleOverlayPointerMove}
@@ -4951,13 +5174,13 @@ export default function MapView3D({
           ref={floatingPinsLayerRef}
           className="map3d-floating-pins-layer"
           data-testid="map3d-floating-pins-layer"
-          data-mint-dimmed={isMintLandView ? 'true' : 'false'}
+          data-mint-dimmed={isMintLandView ? (hasSelectedMintLitLand ? 'partial' : 'true') : 'false'}
         />
         <div
           ref={floatingArtworkLayerRef}
           className="map3d-floating-artwork-layer"
           data-testid="map3d-floating-artwork-layer"
-          data-mint-dimmed={isMintLandView ? 'true' : 'false'}
+          data-mint-dimmed={isMintLandView ? (hasSelectedMintLitLand ? 'partial' : 'true') : 'false'}
         />
         {!isSearchPopupVisible && !drawMode && hoveredModelTooltip && (
           <div

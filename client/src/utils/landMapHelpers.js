@@ -299,6 +299,56 @@ export function resolveLandColorTheme(parcel, { nowMs = Date.now(), isSelected =
 }
 
 /**
+ * Resolves the effective selected minted parcel ID (uppercase) from both `selectedParcelId`
+ * and `selectedDraftId` (when selecting an owned land via `owned:<parcelId>`).
+ * Returns `''` while an active unminted draft plot is selected so the draft keeps priority.
+ */
+export function resolveEffectiveSelectedParcelId({
+  selectedParcelId = '',
+  selectedDraftId = ''
+} = {}) {
+  const draftStr = String(selectedDraftId || '').trim();
+  if (draftStr) {
+    if (draftStr.startsWith('owned:')) {
+      return draftStr.slice(6).trim().toUpperCase();
+    }
+    // User explicitly selected an unminted draft plot -> do not steal highlight with an old parcel
+    return '';
+  }
+  return String(selectedParcelId || '').trim().toUpperCase();
+}
+
+/**
+ * Determines whether a minted land should remain fully lit up (100% opacity, luminous glow,
+ * crisp readable label) even while the Mint Land sidebar tab is open:
+ * - Always lit when NOT in Mint Land view.
+ * - While actively drawing (`drawMode`) or dragging a draft gizmo (`isDraftInteracting`),
+ *   existing lands dim to `dimOpacity` (0.25) so the draft plot stands out clearly.
+ * - Otherwise, a selected / just-minted land (`isSelectedParcel`) OR a single land viewed
+ *   solo on screen with no active drafts (`isSoloInView && !hasActiveDrafts`) stays 100% lit.
+ */
+export function resolveMintViewLandHighlight({
+  isMintLandView = false,
+  drawMode = false,
+  isDraftInteracting = false,
+  hasActiveDrafts = false,
+  isSelectedParcel = false,
+  isSoloInView = false,
+  dimOpacity = 0.25
+} = {}) {
+  if (!isMintLandView) {
+    return { isLit: true, opacity: 1 };
+  }
+  if (drawMode || isDraftInteracting) {
+    return { isLit: false, opacity: dimOpacity };
+  }
+  if (isSelectedParcel || (isSoloInView && !hasActiveDrafts)) {
+    return { isLit: true, opacity: 1 };
+  }
+  return { isLit: false, opacity: dimOpacity };
+}
+
+/**
  * Resolve a soft, much lighter 2D outline style for neighboring lands so users can
  * clearly see nearby parcel footprints without competing visually with the focused land.
  * @param {any} parcel
