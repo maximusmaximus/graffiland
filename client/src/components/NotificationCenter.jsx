@@ -119,6 +119,9 @@ const DEFAULT_PREFS = {
   browser_push_enabled: false
 };
 
+const NOTIF_FETCH_LIMIT = 40;
+const normalizeNotifTab = (tab) => (tab === 'settings' ? 'settings' : 'inbox');
+
 const NOTIF_CONTEXT_KEY = Symbol.for('sprayland.NotificationContext.v1');
 const NotificationContext =
   (typeof globalThis !== 'undefined' && globalThis[NOTIF_CONTEXT_KEY]) ||
@@ -191,6 +194,7 @@ function useNotificationEngine({
   const [activeTab, setActiveTab] = useState('inbox');
   const [rawNotifications, setRawNotifications] = useState([]);
   const [serverUnreadCount, setServerUnreadCount] = useState(0);
+  const [hasFullUnreadPage, setHasFullUnreadPage] = useState(false);
   const [fetchedPending, setFetchedPending] = useState([]);
   const [fetchedPendingLoaded, setFetchedPendingLoaded] = useState(false);
   const [fetchedGovProposals, setFetchedGovProposals] = useState([]);
@@ -318,6 +322,7 @@ function useNotificationEngine({
   const syntheticSeenIdsRef = useRef(new Set());
   const syntheticInitializedRef = useRef(false);
   const viewedWhileOpenIdsRef = useRef(new Set());
+  const syncedReadIdsRef = useRef(new Set());
   const viewedLiveChatIdsRef = useRef(new Set());
   const requestedPendingSyncIdsRef = useRef(new Set());
   const openRef = useRef(false);
@@ -388,7 +393,7 @@ function useNotificationEngine({
     return map;
   }, [livePendingGovProposals]);
 
-  // Reactively derive history & inbox lists so async pendingApprovals updates NEVER drop alerts
+  // Reactively derive inbox lists so async pendingApprovals updates NEVER drop alerts
   const allNotifications = useMemo(
     () =>
       rawNotifications.filter((n) => {
@@ -557,11 +562,19 @@ function useNotificationEngine({
     if (viewedWhileOpenIdsRef.current.size > 0) {
       const dismissedIds = new Set(viewedWhileOpenIdsRef.current);
       viewedWhileOpenIdsRef.current.clear();
+      let unsyncedCount = 0;
+      for (const id of dismissedIds) {
+        if (syncedReadIdsRef.current.has(id)) {
+          syncedReadIdsRef.current.delete(id);
+        } else {
+          unsyncedCount += 1;
+        }
+      }
       setViewedWhileOpenIds(new Set());
-      setRawNotifications((prev) =>
-        prev.map((n) => (dismissedIds.has(n.id) ? { ...n, read: true } : n))
-      );
-      setServerUnreadCount((c) => Math.max(0, c - dismissedIds.size));
+      setRawNotifications((prev) => prev.filter((n) => !dismissedIds.has(n.id)));
+      if (unsyncedCount > 0) {
+        setServerUnreadCount((c) => Math.max(0, c - unsyncedCount));
+      }
     }
   }, []);
 
@@ -670,11 +683,14 @@ function useNotificationEngine({
       if (!user) {
         setRawNotifications([]);
         setServerUnreadCount(0);
+        setHasFullUnreadPage(false);
         setFetchedPending([]);
         setFetchedPendingLoaded(false);
         setFetchedGovProposals([]);
         setFetchedGovProposalsLoaded(false);
         setResolvedRequestIds(new Set());
+        viewedWhileOpenIdsRef.current.clear();
+        syncedReadIdsRef.current.clear();
         setViewedWhileOpenIds(new Set());
         setMintStatus(null);
         return;
@@ -688,7 +704,7 @@ function useNotificationEngine({
           !Array.isArray(pendingGovProposalsRef.current) &&
           typeof api.listProposals === 'function';
         const [res, sigRes, govRes] = await Promise.all([
-          api.getNotifications(40),
+          api.getNotifications(NOTIF_FETCH_LIMIT, { unreadOnly: true }),
           shouldFetchPending
             ? api.listPendingSignatures().catch(() => null)
             : Promise.resolve(null),
@@ -748,11 +764,26 @@ function useNotificationEngine({
           setFetchedGovProposals(freshGovPending);
           setFetchedGovProposalsLoaded(true);
         }
-        const computedPageUnread = list.filter((n) => n && !n.read).length;
+        const unreadList = list.filter((n) => n && !n.read);
         const reportedUnread = Number.isFinite(Number(res?.unreadCount))
           ? Number(res.unreadCount)
-          : computedPageUnread;
-        setRawNotifications(list);
+          : unreadList.length;
+        setHasFullUnreadPage(
+          list.length >= NOTIF_FETCH_LIMIT && unreadList.length >= NOTIF_FETCH_LIMIT
+        );
+        setRawNotifications((prev) => {
+          if (!openRef.current || viewedWhileOpenIdsRef.current.size === 0) {
+            return unreadList;
+          }
+          const freshIds = new Set(unreadList.map((n) => n.id));
+          const stillViewing = prev.filter(
+            (n) => n && viewedWhileOpenIdsRef.current.has(n.id) && !freshIds.has(n.id)
+          );
+          if (stillViewing.length === 0) return unreadList;
+          return [...unreadList, ...stillViewing].sort((a, b) =>
+            String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
+          );
+        });
         setServerUnreadCount(Math.max(0, reportedUnread));
         setPreferences(prefs);
         if (res?.mintStatus) setMintStatus(res.mintStatus);
@@ -914,7 +945,18 @@ function useNotificationEngine({
       viewedWhileOpenIdsRef.current.add(id);
     }
     setViewedWhileOpenIds(new Set(viewedWhileOpenIdsRef.current));
-    api.markNotificationsRead({ ids: newlyViewedIds }).catch(() => {});
+    api
+      .markNotificationsRead({ ids: newlyViewedIds })
+      .then((res) => {
+        if (!mountedRef.current) return;
+        if (Number.isFinite(Number(res?.unreadCount))) {
+          for (const id of newlyViewedIds) {
+            syncedReadIdsRef.current.add(id);
+          }
+          setServerUnreadCount(Math.max(0, Number(res.unreadCount)));
+        }
+      })
+      .catch(() => {});
   }, [open, activeTab, notifications, pendingById, pendingGovById, user]);
 
   useEffect(() => {
@@ -942,7 +984,7 @@ function useNotificationEngine({
 
   const openNotifications = useCallback(
     (preferredTab = '', anchorEl = null) => {
-      if (preferredTab) setActiveTab(preferredTab);
+      if (preferredTab) setActiveTab(normalizeNotifTab(preferredTab));
       if (usePortal) {
         setAnchorStyle(computePortalAnchorStyle(anchorEl, isMobile));
       }
@@ -958,7 +1000,7 @@ function useNotificationEngine({
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const onOpenEvent = (ev) => {
-      const tab = ev?.detail?.tab || 'inbox';
+      const tab = normalizeNotifTab(ev?.detail?.tab || 'inbox');
       const trigger =
         typeof document !== 'undefined' ? document.querySelector('[data-notif-trigger="1"]') : null;
       openNotifications(tab, trigger);
@@ -1027,11 +1069,12 @@ function useNotificationEngine({
 
   const toggleNotifications = useCallback(
     (preferredTab = '', anchorEl = null) => {
-      if (openRef.current && (!preferredTab || preferredTab === activeTab)) {
+      const normalized = preferredTab ? normalizeNotifTab(preferredTab) : '';
+      if (openRef.current && (!normalized || normalized === activeTab)) {
         closePopover();
         return;
       }
-      openNotifications(preferredTab, anchorEl);
+      openNotifications(normalized, anchorEl);
     },
     [activeTab, closePopover, openNotifications]
   );
@@ -1060,7 +1103,16 @@ function useNotificationEngine({
     ) {
       viewedWhileOpenIdsRef.current.add(item.id);
       setViewedWhileOpenIds(new Set(viewedWhileOpenIdsRef.current));
-      api.markNotificationsRead({ ids: [item.id] }).catch(() => {});
+      api
+        .markNotificationsRead({ ids: [item.id] })
+        .then((res) => {
+          if (!mountedRef.current) return;
+          if (Number.isFinite(Number(res?.unreadCount))) {
+            syncedReadIdsRef.current.add(item.id);
+            setServerUnreadCount(Math.max(0, Number(res.unreadCount)));
+          }
+        })
+        .catch(() => {});
     }
     if (onAction) {
       closePopover();
@@ -1185,29 +1237,47 @@ function useNotificationEngine({
           item?.meta?.landTitle ||
           ''
       ).trim();
-      const executedNotif = signRes?.notification?.id
-        ? { ...signRes.notification, read: true }
-        : null;
+      const executedNotifId = String(signRes?.notification?.id || '').trim();
 
       cancelRetryNotification(`approve:${requestId}`);
       trackNotificationResponse(item?.id || `pending-notif:${requestId}`);
       scheduleItemExit({ item, requestId, outcome: 'approved' });
       setResolvedRequestIds((prev) => new Set([...prev, requestId]));
       setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
-      setRawNotifications((prev) => {
-        const filtered = prev.filter(
+      const hadUnsyncedPersistedUnread = Boolean(
+        item?.id &&
+          !item.isSyntheticPending &&
+          !item.read &&
+          !syncedReadIdsRef.current.has(item.id)
+      );
+      if (item?.id) {
+        viewedWhileOpenIdsRef.current.delete(item.id);
+        syncedReadIdsRef.current.delete(item.id);
+      }
+      setRawNotifications((prev) =>
+        prev.filter(
           (n) =>
             n.id !== item?.id &&
             n.meta?.requestId !== requestId &&
-            (!executedNotif || n.id !== executedNotif.id)
-        );
-        return executedNotif ? [executedNotif, ...filtered] : filtered;
-      });
+            (!executedNotifId || n.id !== executedNotifId)
+        )
+      );
+      if (hadUnsyncedPersistedUnread) {
+        setServerUnreadCount((c) => Math.max(0, c - 1));
+      }
       const readIdsToMark = [];
       if (item?.id && !item.isSyntheticPending) readIdsToMark.push(item.id);
-      if (executedNotif?.id) readIdsToMark.push(executedNotif.id);
+      if (executedNotifId) readIdsToMark.push(executedNotifId);
       if (readIdsToMark.length > 0) {
-        api.markNotificationsRead({ ids: readIdsToMark }).catch(() => {});
+        api
+          .markNotificationsRead({ ids: readIdsToMark })
+          .then((res) => {
+            if (!mountedRef.current) return;
+            if (Number.isFinite(Number(res?.unreadCount))) {
+              setServerUnreadCount(Math.max(0, Number(res.unreadCount)));
+            }
+          })
+          .catch(() => {});
       }
 
       const title =
@@ -1230,8 +1300,8 @@ function useNotificationEngine({
         });
         const goLandItem = targetParcelId
           ? {
-              id: executedNotif?.id || '',
-              isSyntheticPending: !executedNotif?.id,
+              id: executedNotifId || '',
+              isSyntheticPending: !executedNotifId,
               parcelId: targetParcelId,
               sculptureId: targetSculptureId,
               actionType: 'open_land',
@@ -1528,11 +1598,32 @@ function useNotificationEngine({
       scheduleItemExit({ item, requestId, outcome: 'rejected' });
       setResolvedRequestIds((prev) => new Set([...prev, requestId]));
       setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
+      const hadUnsyncedPersistedUnread = Boolean(
+        item?.id &&
+          !item.isSyntheticPending &&
+          !item.read &&
+          !syncedReadIdsRef.current.has(item.id)
+      );
+      if (item?.id) {
+        viewedWhileOpenIdsRef.current.delete(item.id);
+        syncedReadIdsRef.current.delete(item.id);
+      }
       setRawNotifications((prev) =>
         prev.filter((n) => n.id !== item?.id && n.meta?.requestId !== requestId)
       );
+      if (hadUnsyncedPersistedUnread) {
+        setServerUnreadCount((c) => Math.max(0, c - 1));
+      }
       if (item?.id && !item.isSyntheticPending) {
-        api.markNotificationsRead({ ids: [item.id] }).catch(() => {});
+        api
+          .markNotificationsRead({ ids: [item.id] })
+          .then((res) => {
+            if (!mountedRef.current) return;
+            if (Number.isFinite(Number(res?.unreadCount))) {
+              setServerUnreadCount(Math.max(0, Number(res.unreadCount)));
+            }
+          })
+          .catch(() => {});
       }
       const title =
         reqObj?.summaryTitle ||
@@ -1608,14 +1699,24 @@ function useNotificationEngine({
       );
       const readyNotif = res?.notification?.id ? res.notification : null;
       trackNotificationResponse(item.id);
+      const removedUnread = rawNotifications.filter(
+        (n) =>
+          (n.actionType === 'sign_snapshot_terms' || n.id === item.id) &&
+          !n.read &&
+          !syncedReadIdsRef.current.has(n.id)
+      ).length;
       setRawNotifications((prev) => {
-        const next = prev.map((n) =>
-          n.actionType === 'sign_snapshot_terms' || n.id === item.id ? { ...n, read: true } : n
+        const next = prev.filter(
+          (n) => n.actionType !== 'sign_snapshot_terms' && n.id !== item.id
         );
-        if (!readyNotif) return next;
+        if (!readyNotif || readyNotif.read) return next;
         return [readyNotif, ...next.filter((n) => n.id !== readyNotif.id)];
       });
-      if (readyNotif) {
+      const addedUnread = readyNotif && !readyNotif.read ? 1 : 0;
+      const unreadDelta = addedUnread - removedUnread;
+      if (unreadDelta !== 0) {
+        setServerUnreadCount((c) => Math.max(addedUnread, c + unreadDelta));
+      } else if (addedUnread > 0) {
         setServerUnreadCount((c) => Math.max(1, c));
       }
       onSnapshotOptInResolved?.(res);
@@ -1648,11 +1749,18 @@ function useNotificationEngine({
     try {
       const res = await api.declinePendingSnapshots();
       trackNotificationResponse(item.id);
+      const removedUnread = rawNotifications.filter(
+        (n) =>
+          (n.actionType === 'sign_snapshot_terms' || n.id === item.id) &&
+          !n.read &&
+          !syncedReadIdsRef.current.has(n.id)
+      ).length;
       setRawNotifications((prev) =>
-        prev.map((n) =>
-          n.actionType === 'sign_snapshot_terms' || n.id === item.id ? { ...n, read: true } : n
-        )
+        prev.filter((n) => n.actionType !== 'sign_snapshot_terms' && n.id !== item.id)
       );
+      if (removedUnread > 0) {
+        setServerUnreadCount((c) => Math.max(0, c - removedUnread));
+      }
       onSnapshotOptInResolved?.(res);
       notifySettingsSaved('Declined Camera Snapshot opt-in — pending photo discarded.');
     } catch (err) {
@@ -1682,12 +1790,23 @@ function useNotificationEngine({
     if (target) {
       scheduleItemExit({ item: target, outcome: 'dismissed' });
     }
+    const wasViewedSynced = syncedReadIdsRef.current.has(id);
+    viewedWhileOpenIdsRef.current.delete(id);
+    syncedReadIdsRef.current.delete(id);
+    setViewedWhileOpenIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
     setRawNotifications((prev) => prev.filter((n) => n.id !== id));
-    if (target && !target.read) setServerUnreadCount((c) => Math.max(0, c - 1));
+    if (target && !target.read && !wasViewedSynced) {
+      setServerUnreadCount((c) => Math.max(0, c - 1));
+    }
     api.deleteNotification(id).catch(() => {});
   };
 
-  const handleClearAllHistory = async (e) => {
+  const handleClearAllInbox = async (e) => {
     e?.stopPropagation?.();
     const hasLocalOnly = retryReminderNotifs.length > 0 || driftWarningNotifs.length > 0;
     if (clearingAll || (allNotifications.length === 0 && !hasLocalOnly)) return;
@@ -1702,14 +1821,16 @@ function useNotificationEngine({
       }
       setRawNotifications([]);
       setServerUnreadCount(0);
+      setHasFullUnreadPage(false);
       viewedWhileOpenIdsRef.current.clear();
+      syncedReadIdsRef.current.clear();
       setViewedWhileOpenIds(new Set());
       // Clearing notifications clears ONLY alert items — never disrupts active drawing
       clearAllActiveRetryNotifications();
       clearAllDriftWarningNotifications();
-      notifySettingsSaved('Cleared notification history.');
+      notifySettingsSaved('Cleared notifications.');
     } catch {
-      notifySettingsSaved('Could not clear notification history.', { tone: 'error' });
+      notifySettingsSaved('Could not clear notifications.', { tone: 'error' });
     } finally {
       setClearingAll(false);
     }
@@ -2064,34 +2185,48 @@ function useNotificationEngine({
   const activeAlertCount = baseDisplayNotifications.length;
   const hasMultiplePendingApprovals = actionablePendingApprovals.length > 1;
 
-  const historyDisplayNotifications = allNotifications.filter((item) => {
-    const reqId = item.actionType === 'open_land_approval' ? item.meta?.requestId : '';
-    return !(reqId && resolvedRequestIds.has(reqId));
-  });
+  const hasClearableInboxAlerts = useMemo(() => {
+    if (retryReminderNotifs.length > 0 || driftWarningNotifs.length > 0) return true;
+    return allNotifications.some((n) => {
+      if (!n) return false;
+      const reqId = n.actionType === 'open_land_approval' ? n.meta?.requestId : '';
+      if (reqId && pendingById.has(reqId)) return false;
+      const propId =
+        n.actionType === 'open_governance_proposal' ? String(n.meta?.proposalId || '') : '';
+      if (propId && pendingGovById.has(propId)) return false;
+      return true;
+    });
+  }, [allNotifications, pendingById, pendingGovById, retryReminderNotifs.length, driftWarningNotifs.length]);
 
   const unreadRegularCount = useMemo(() => {
     const visibleUnreadRegular = notifications.filter((n) => {
-      if (n.read || viewedWhileOpenIds.has(n.id)) return false;
+      if (n.read || viewedWhileOpenIds.has(n.id) || exitingKeySet.has(n.id)) return false;
       const pendingReqId = n.actionType === 'open_land_approval' ? n.meta?.requestId : '';
-      if (pendingReqId && pendingById.has(pendingReqId)) return false; // counted via livePendingList
+      if (pendingReqId && (pendingById.has(pendingReqId) || exitingKeySet.has(pendingReqId))) {
+        return false; // counted via livePendingList or exiting
+      }
       const pendingPropId =
         n.actionType === 'open_governance_proposal' ? String(n.meta?.proposalId || '') : '';
       if (pendingPropId && pendingGovById.has(pendingPropId)) return false; // counted via livePendingGovProposals
       return true;
     }).length;
     if (open && activeTab === 'inbox') return 0;
-    const rawUnreadInPage = rawNotifications.filter((n) => !n.read).length;
+    const rawUnreadInPage = rawNotifications.filter((n) => n && !n.read).length;
     const extraBeyondPage =
-      viewedWhileOpenIds.size === 0 ? Math.max(0, serverUnreadCount - rawUnreadInPage) : 0;
+      hasFullUnreadPage && viewedWhileOpenIds.size === 0
+        ? Math.max(0, serverUnreadCount - rawUnreadInPage)
+        : 0;
     return visibleUnreadRegular + extraBeyondPage;
   }, [
     notifications,
     viewedWhileOpenIds,
+    exitingKeySet,
     pendingById,
     pendingGovById,
     open,
     activeTab,
     rawNotifications,
+    hasFullUnreadPage,
     serverUnreadCount
   ]);
 
@@ -2927,18 +3062,6 @@ function useNotificationEngine({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={activeTab === 'history'}
-                  data-testid="notif-tab-history"
-                  className={`notif-tab ${activeTab === 'history' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('history')}
-                >
-                  History
-                </button>
-              )}
-              {user && (
-                <button
-                  type="button"
-                  role="tab"
                   aria-selected={activeTab === 'settings'}
                   data-testid="notif-tab-settings"
                   className={`notif-tab ${activeTab === 'settings' ? 'active' : ''}`}
@@ -3022,6 +3145,21 @@ function useNotificationEngine({
                     }}
                   >
                     🔔 Enable Browser Alerts
+                  </button>
+                )}
+                {hasClearableInboxAlerts && (
+                  <button
+                    type="button"
+                    className="notif-link-btn notif-clear-btn"
+                    data-testid="notif-clear-all-btn"
+                    disabled={clearingAll}
+                    onClick={handleClearAllInbox}
+                  >
+                    {clearingAll ? (
+                      <SprayCanPendingLoader size={13} label="Clearing…" testId="notif-clear-all-spray-loader" />
+                    ) : (
+                      '🗑️ Clear All'
+                    )}
                   </button>
                 )}
               </div>
@@ -3248,62 +3386,9 @@ function useNotificationEngine({
                   You’ll see alerts with direct links here whenever new art is minted on a land you
                   own or contributed to, or when mint slots change.
                 </p>
-                {historyDisplayNotifications.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    data-testid="notif-open-history-from-empty"
-                    style={{ marginTop: 10 }}
-                    onClick={() => setActiveTab('history')}
-                  >
-                    📜 View recent history ({historyDisplayNotifications.length})
-                  </button>
-                )}
               </div>
             ) : (
               renderNotificationList(displayNotifications)
-            )}
-          </div>
-        ) : activeTab === 'history' ? (
-          <div className="notif-inbox-body" data-testid="notif-history-body">
-            <div className="notif-inbox-toolbar">
-              <span className="notif-toolbar-meta">
-                {loading ? (
-                  <SprayCanPendingLoader size={14} label="Refreshing…" testId="notif-history-refresh-spray-loader" />
-                ) : historyDisplayNotifications.length > 0 ? (
-                  `${historyDisplayNotifications.length} saved alert${
-                    historyDisplayNotifications.length === 1 ? '' : 's'
-                  }`
-                ) : (
-                  'No notification history'
-                )}
-              </span>
-              <div className="notif-toolbar-btns">
-                {historyDisplayNotifications.length > 0 && (
-                  <button
-                    type="button"
-                    className="notif-link-btn notif-clear-btn"
-                    data-testid="notif-clear-all-btn"
-                    disabled={clearingAll}
-                    onClick={handleClearAllHistory}
-                  >
-                    {clearingAll ? (
-                      <SprayCanPendingLoader size={13} label="Clearing…" testId="notif-clear-all-spray-loader" />
-                    ) : (
-                      '🗑️ Clear All'
-                    )}
-                  </button>
-                )}
-              </div>
-            </div>
-            {historyDisplayNotifications.length === 0 ? (
-              <div className="notif-empty">
-                <div className="notif-empty-icon">📜</div>
-                <strong>No past notifications</strong>
-                <p>Recent alerts you’ve read stay listed here so you can reopen lands or clear them anytime.</p>
-              </div>
-            ) : (
-              renderNotificationList(historyDisplayNotifications)
             )}
           </div>
         ) : (
@@ -3418,7 +3503,7 @@ function useNotificationEngine({
       pendingCount: livePendingList.length,
       pendingGovCount: livePendingGovProposals.length,
       liveLandChatCount: activeLiveLandChatNotifs.length,
-      historyCount: historyDisplayNotifications.length,
+      historyCount: 0,
       mintStatus,
       openNotifications,
       closeNotifications: closePopover,
@@ -3437,7 +3522,6 @@ function useNotificationEngine({
       livePendingList.length,
       livePendingGovProposals.length,
       activeLiveLandChatNotifs.length,
-      historyDisplayNotifications.length,
       mintStatus,
       openNotifications,
       closePopover,

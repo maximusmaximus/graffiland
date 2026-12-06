@@ -1810,8 +1810,10 @@ export function createAppServer(serverOptions = {}) {
   app.get('/api/notifications', requireAuth, async (req, res) => {
     try {
       await reapAndArchiveExpiredLands(chatDb).catch(() => {});
+      const unreadOnlyRaw = String(req.query?.unreadOnly || '').trim().toLowerCase();
       const out = await listUserNotifications(chatDb, req.user.id, {
-        limit: req.query?.limit ? Number(req.query.limit) : 40
+        limit: req.query?.limit ? Number(req.query.limit) : 40,
+        unreadOnly: unreadOnlyRaw === '1' || unreadOnlyRaw === 'true'
       });
       res.json(out);
     } catch (err) {

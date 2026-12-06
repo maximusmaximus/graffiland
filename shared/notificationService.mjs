@@ -1042,10 +1042,187 @@ export async function syncPairingHealthNotifications(
   return { sentCount };
 }
 
+/**
+ * Marks a pending land-approval notification (`sigreq:<requestId>`) as read when the
+ * underlying request is rejected, expired, or otherwise resolved so it never lingers in unread counts.
+ */
+export async function markPendingApprovalNotificationRead(db, { userSub = '', requestId = '' } = {}) {
+  const cleanReqId = String(requestId || '').trim();
+  if (!cleanReqId) return;
+  const now = new Date().toISOString();
+  const dedupeKey = `sigreq:${cleanReqId}`;
+  const cleanSub = String(userSub || '').trim();
+  if (cleanSub) {
+    await db
+      .run(
+        `UPDATE user_notifications
+         SET read_at = ?
+         WHERE user_sub = ? AND dedupe_key = ? AND (read_at IS NULL OR read_at = '')`,
+        [now, cleanSub, dedupeKey]
+      )
+      .catch(() => {});
+  } else {
+    await db
+      .run(
+        `UPDATE user_notifications
+         SET read_at = ?
+         WHERE dedupe_key = ? AND (read_at IS NULL OR read_at = '')`,
+        [now, dedupeKey]
+      )
+      .catch(() => {});
+  }
+}
+
+/**
+ * Auto-marks stale unread actionable notifications whose underlying pending request or
+ * governance proposal is already approved, rejected, expired, or removed so `unreadCount`
+ * and inbox queries strictly reflect truly live/new alerts.
+ */
+export async function reconcileStaleUnreadNotifications(db, userSub, nowMs = Date.now()) {
+  const cleanSub = String(userSub || '').trim();
+  if (!cleanSub) return 0;
+  const nowIso = new Date(nowMs).toISOString();
+  const staleIds = [];
+
+  // 1) Stale pending land signature approval alerts
+  const unreadApprovalRows = await db
+    .all(
+      `SELECT id, dedupe_key, meta_json
+       FROM user_notifications
+       WHERE user_sub = ?
+         AND action_type = 'open_land_approval'
+         AND (read_at IS NULL OR read_at = '')`,
+      [cleanSub]
+    )
+    .catch(() => []);
+  if (Array.isArray(unreadApprovalRows) && unreadApprovalRows.length > 0) {
+    const reqPairs = [];
+    const reqIdSet = new Set();
+    for (const row of unreadApprovalRows) {
+      const meta = parseJsonSafe(row.meta_json, {});
+      const dk = String(row.dedupe_key || '').trim();
+      const fromDedupe = dk.startsWith('sigreq:') ? dk.slice('sigreq:'.length).trim() : '';
+      const reqId = String(meta?.requestId || fromDedupe || '').trim();
+      if (reqId) {
+        reqPairs.push({ notifId: row.id, reqId });
+        reqIdSet.add(reqId);
+      }
+    }
+    if (reqIdSet.size > 0) {
+      const idsArr = Array.from(reqIdSet);
+      const reqById = new Map();
+      let queryFailed = false;
+      for (let i = 0; i < idsArr.length; i += 40) {
+        const chunk = idsArr.slice(i, i + 40);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const liveRows = await db
+          .all(
+            `SELECT id, status, expires_at FROM land_signature_requests WHERE id IN (${placeholders})`,
+            chunk
+          )
+          .catch(() => null);
+        if (!Array.isArray(liveRows)) {
+          queryFailed = true;
+          break;
+        }
+        for (const r of liveRows) {
+          reqById.set(String(r.id), r);
+        }
+      }
+      if (!queryFailed) {
+        for (const pair of reqPairs) {
+          const req = reqById.get(pair.reqId);
+          const expMs = req?.expires_at ? Date.parse(String(req.expires_at)) : NaN;
+          const isExpired = Number.isFinite(expMs) && expMs < nowMs;
+          if (!req || req.status !== 'pending' || isExpired) {
+            staleIds.push(pair.notifId);
+          }
+        }
+      }
+    }
+  }
+
+  // 2) Stale pending governance proposal alerts (leave non-pending outcome alerts intact)
+  const unreadGovRows = await db
+    .all(
+      `SELECT id, meta_json
+       FROM user_notifications
+       WHERE user_sub = ?
+         AND action_type = 'open_governance_proposal'
+         AND (read_at IS NULL OR read_at = '')`,
+      [cleanSub]
+    )
+    .catch(() => []);
+  if (Array.isArray(unreadGovRows) && unreadGovRows.length > 0) {
+    const propPairs = [];
+    const propIdSet = new Set();
+    for (const row of unreadGovRows) {
+      const meta = parseJsonSafe(row.meta_json, {});
+      const status = String(meta?.status || '').trim().toLowerCase();
+      if (status && status !== 'pending') continue;
+      const propId = String(meta?.proposalId || '').trim();
+      if (propId) {
+        propPairs.push({ notifId: row.id, propId });
+        propIdSet.add(propId);
+      }
+    }
+    if (propIdSet.size > 0) {
+      const idsArr = Array.from(propIdSet);
+      const propById = new Map();
+      let queryFailed = false;
+      for (let i = 0; i < idsArr.length; i += 40) {
+        const chunk = idsArr.slice(i, i + 40);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const liveProps = await db
+          .all(
+            `SELECT id, status, expires_at FROM proposal_queues WHERE id IN (${placeholders})`,
+            chunk
+          )
+          .catch(() => null);
+        if (!Array.isArray(liveProps)) {
+          queryFailed = true;
+          break;
+        }
+        for (const r of liveProps) {
+          propById.set(String(r.id), r);
+        }
+      }
+      if (!queryFailed) {
+        for (const pair of propPairs) {
+          const prop = propById.get(pair.propId);
+          const expMs = prop?.expires_at ? Date.parse(String(prop.expires_at)) : NaN;
+          const isExpired = Number.isFinite(expMs) && expMs < nowMs;
+          if (!prop || prop.status !== 'pending' || isExpired) {
+            staleIds.push(pair.notifId);
+          }
+        }
+      }
+    }
+  }
+
+  if (staleIds.length > 0) {
+    const uniqueStale = Array.from(new Set(staleIds));
+    for (let i = 0; i < uniqueStale.length; i += 40) {
+      const chunk = uniqueStale.slice(i, i + 40);
+      const placeholders = chunk.map(() => '?').join(', ');
+      await db
+        .run(
+          `UPDATE user_notifications
+           SET read_at = ?
+           WHERE user_sub = ? AND id IN (${placeholders}) AND (read_at IS NULL OR read_at = '')`,
+          [nowIso, cleanSub, ...chunk]
+        )
+        .catch(() => {});
+    }
+    return uniqueStale.length;
+  }
+  return 0;
+}
+
 export async function listUserNotifications(
   db,
   userSub,
-  { limit = 40, includeMintStatus = true } = {}
+  { limit = 40, includeMintStatus = true, unreadOnly = false } = {}
 ) {
   const cleanSub = String(userSub || '').trim();
   if (!cleanSub) {
@@ -1066,12 +1243,14 @@ export async function listUserNotifications(
 
   await syncExpiringLandNotifications(db, cleanSub);
   await syncPairingHealthNotifications(db, cleanSub);
+  await reconcileStaleUnreadNotifications(db, cleanSub);
 
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || 40));
+  const whereReadClause = unreadOnly ? "AND (read_at IS NULL OR read_at = '')" : '';
   const rows = await db
     .all(
       `SELECT * FROM user_notifications
-       WHERE user_sub = ?
+       WHERE user_sub = ? ${whereReadClause}
        ORDER BY created_at DESC
        LIMIT ?`,
       [cleanSub, safeLimit]
