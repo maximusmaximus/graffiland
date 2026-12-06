@@ -21,6 +21,13 @@ import {
   requestPasskeyAssertion
 } from '../utils/passkeyClient.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import {
+  formatArea,
+  formatDistance,
+  formatShortLength,
+  formatVolume,
+  useMeasurementUnits
+} from '../utils/measurementUnits.js';
 import ArTrackingSettings from './ArTrackingSettings.jsx';
 import BrandLogo from './BrandLogo.jsx';
 import EthAddressBadge from './EthAddressBadge.jsx';
@@ -61,6 +68,7 @@ export default function InfoTermsModal({
   onDisableWebxr = null,
   onClose
 }) {
+  const { unitSystem } = useMeasurementUnits();
   const [tab, setTab] = useState(initialTab);
   useEffect(() => {
     setTab(initialTab || 'guide');
@@ -489,15 +497,36 @@ export default function InfoTermsModal({
                       <InfoTip title="3D Box Controls, Shortcuts & Limits">
                         Open <strong>Mint Land</strong> (or hold down on the map) and drag to place
                         a 3D box. Drag <strong>top rim bars</strong> or the <strong>↕ orb</strong>{' '}
-                        up/down to set height (auto-zooms up to 250m), <strong>corner balls</strong>{' '}
+                        up/down to set height (auto-zooms up to{' '}
+                        {formatShortLength(LAND_VOLUME_LIMITS.maxHeightMeters, unitSystem, {
+                          decimals: 0
+                        })}
+                        ), <strong>corner balls</strong>{' '}
                         to scale, <strong>bottom side bars</strong> to stretch edges,{' '}
                         <strong>gold vertical bars</strong> to rotate, or the center to move.
                         Shortcuts: <strong>Esc</strong> removes a drawn draft,{' '}
                         <strong>Ctrl+Z / Cmd+Z</strong> undoes, <strong>Delete / Backspace</strong>{' '}
                         removes an unminted draft, and <strong>Ctrl+C / Ctrl+V</strong> duplicates.
                         <strong>Neon Pink</strong> lands are permanent; <strong>Amber</strong> lands
-                        need IRL Mobile AR art before their timer expires. Limits: 4–120m sides, max
-                        5,000 m² area, 4–250m height, max 500,000 m³ volume,{' '}
+                        need IRL Mobile AR art before their timer expires. Limits:{' '}
+                        {formatShortLength(LAND_VOLUME_LIMITS.minWidthMeters, unitSystem, {
+                          decimals: 0
+                        })}
+                        –
+                        {formatShortLength(LAND_VOLUME_LIMITS.maxWidthMeters, unitSystem, {
+                          decimals: 0
+                        })}{' '}
+                        sides, max {formatArea(LAND_VOLUME_LIMITS.maxFootprintAreaSqM, unitSystem)}{' '}
+                        area,{' '}
+                        {formatShortLength(LAND_VOLUME_LIMITS.minHeightMeters, unitSystem, {
+                          decimals: 0
+                        })}
+                        –
+                        {formatShortLength(LAND_VOLUME_LIMITS.maxHeightMeters, unitSystem, {
+                          decimals: 0
+                        })}{' '}
+                        height, max {formatVolume(LAND_VOLUME_LIMITS.maxVolumeCubicM, unitSystem)}{' '}
+                        volume,{' '}
                         {LAND_VOLUME_LIMITS.starterFreeHumanClaims} free human starter claims
                         (28-day timer until in-person AR art makes it permanent).
                       </InfoTip>
@@ -798,7 +827,7 @@ export default function InfoTermsModal({
                       <strong>2. Paint Freely &amp; Lock/Scale With 3D Bars</strong>
                       <InfoTip title="Spray Brush, 3D Manipulator Bars & Mobile Gestures">
                         <strong>Spray Brush (🖌️):</strong> Hold and sweep your phone freely like a
-                        real spray can (no 10 ft origin lockout!).{' '}
+                        real spray can (no {formatDistance(3.048, unitSystem)} origin lockout!).{' '}
                         <strong>Single-Plane Pencil (✏️):</strong> Select a plane (floor, wall,
                         ledge, or sculpture face) and all Pencil pixels stay strictly locked on that
                         single plane; tap <strong>Switch Plane</strong> (or tap the locked center
@@ -853,7 +882,8 @@ export default function InfoTermsModal({
                         <strong>{config?.chain?.network?.name || 'Robinhood Chain'}</strong> as an
                         ERC-721 NFT + <code>.glb</code> file with permanent land ownership (no
                         expiry timer) and a 5% ERC-2981 royalty. By default,{' '}
-                        <strong>Everyone On Site (Google Login)</strong> within 75m — plus{' '}
+                        <strong>Everyone On Site (Google Login)</strong> within{' '}
+                        {formatDistance(75, unitSystem)} — plus{' '}
                         <strong>Paired Agentic Users</strong> via MCP — can join encrypted
                         AES-256-GCM Land Chat to unlock pinned notes (and get a Bell 🔔
                         notification when on a land with live chat). Land holders can switch chat

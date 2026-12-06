@@ -16,6 +16,11 @@ import {
   evaluateDesktopLandModelPlacementGate,
   formatModelPlacementError
 } from '../utils/modelPlacementGate.js';
+import {
+  formatSculptureDimensionTriple,
+  formatSmallStepLength,
+  useMeasurementUnits
+} from '../utils/measurementUnits.js';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import Catalog3DSearchBox from './Catalog3DSearchBox.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -173,6 +178,7 @@ export default function AddLandItemModal({
   onOpen2DMap = null,
   onClose
 }) {
+  const { unitSystem } = useMeasurementUnits();
   const [itemFormat, setItemFormat] = useState('glb');
   const [itemTitle, setItemTitle] = useState('');
   const [itemDescription, setItemDescription] = useState('');
@@ -1072,7 +1078,11 @@ export default function AddLandItemModal({
                         setItemFormat(t.id);
                         if (validationState?.status === 'invalid') setValidationState(null);
                       }}
-                      title={t.note}
+                      title={
+                        t.id === 'voxel'
+                          ? `4x grid (${formatSmallStepLength(0.05, unitSystem)}), up to 4,096 blocks, matte / neon / glass`
+                          : t.note
+                      }
                     >
                       <div className="add-item-format-preview-row">
                         <ModelFormatMiniIllustration formatId={t.id} />
@@ -1088,7 +1098,11 @@ export default function AddLandItemModal({
                   <ModelFormatMiniIllustration formatId={activeTypeInfo.id} />
                   <div>
                     <strong>{activeTypeInfo.label}</strong>
-                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{activeTypeInfo.note}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                      {activeTypeInfo.id === 'voxel'
+                        ? `4x grid (${formatSmallStepLength(0.05, unitSystem)}), up to 4,096 blocks, matte / neon / glass`
+                        : activeTypeInfo.note}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1153,9 +1167,13 @@ export default function AddLandItemModal({
                       ? ` · ${Number(validationState.data.stats.triangleCount).toLocaleString()} tris`
                       : ''}
                     {validationState.data.stats?.bbox
-                      ? ` · ${Number(validationState.data.stats.bbox.width).toFixed(2)}×${Number(
-                          validationState.data.stats.bbox.depth
-                        ).toFixed(2)}×${Number(validationState.data.stats.bbox.height).toFixed(2)}m`
+                      ? ` · ${formatSculptureDimensionTriple(
+                          validationState.data.stats.bbox.width,
+                          validationState.data.stats.bbox.height,
+                          validationState.data.stats.bbox.depth,
+                          unitSystem,
+                          { decimals: 2 }
+                        )}`
                       : ''}{' '}
                     {liveLandFit && (!liveLandFit.fits || liveLandFit.strictFits === false)
                       ? '— Needs auto-fit to stay inside land & clear existing art'

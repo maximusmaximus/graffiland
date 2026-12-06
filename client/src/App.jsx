@@ -40,6 +40,7 @@ import {
   syncPortraitLockClass
 } from './utils/mobilePortraitLock.js';
 import { installWebMcpTools } from './utils/webMcpBridge.js';
+import { setDetectedRegionCountry } from './utils/measurementUnits.js';
 
 const DesktopHub = lazy(() => import('./components/DesktopHub.jsx'));
 const MobileStudio = lazy(() => import('./components/MobileStudio.jsx'));
@@ -194,6 +195,9 @@ export default function App() {
       try {
         const cfg = await api.getConfig();
         if (!active) return;
+        if (cfg?.visitorCountry) {
+          setDetectedRegionCountry(cfg.visitorCountry);
+        }
         setConfig(cfg);
 
         if (getStoredToken()) {

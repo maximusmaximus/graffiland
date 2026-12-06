@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
+  clearDetectedRegionCountry,
   clearLastKnownUnitLocation,
   detectUnitSystemForLocation,
   detectUnitSystemFromLocale,
@@ -9,9 +10,12 @@ import {
   formatDistance,
   formatLandDimensionsWithUnits,
   formatRadiusLabel,
+  formatSmallStepLength,
   formatVolume,
   isImperialCoords,
-  resolveUnitSystem
+  isImperialCountryCode,
+  resolveUnitSystem,
+  setDetectedRegionCountry
 } from '../client/src/utils/measurementUnits.js';
 import {
   buildParcelGeoSummary,
@@ -45,8 +49,9 @@ describe('Location-Aware Measurement Units (US Imperial Default + Metric + Setti
     assert.equal(isImperialCoords(51.5074, -0.1278), false, 'London, UK');
   });
 
-  test('detectUnitSystemForLocation prioritizes GPS coords, falls back to parcel coords, then locale/timezone', () => {
+  test('detectUnitSystemForLocation prioritizes user GPS, then edge country / user locale & timezone over foreign parcel coords', () => {
     clearLastKnownUnitLocation();
+    clearDetectedRegionCountry();
     assert.deepEqual(detectUnitSystemForLocation({ lat: 39.7302, lng: -121.8407 }), {
       system: 'imperial',
       source: 'gps'
@@ -55,15 +60,73 @@ describe('Location-Aware Measurement Units (US Imperial Default + Metric + Setti
       system: 'metric',
       source: 'gps'
     });
+
+    // Edge-detected user country code beats foreign parcel fallbackCoords
+    clearLastKnownUnitLocation();
+    assert.deepEqual(
+      detectUnitSystemForLocation(null, {
+        countryCode: 'DE',
+        fallbackCoords: { lat: 37.7749, lng: -122.4194 }
+      }),
+      { system: 'metric', source: 'region' }
+    );
+    assert.deepEqual(
+      detectUnitSystemForLocation(null, {
+        countryCode: 'US',
+        fallbackCoords: { lat: 48.8566, lng: 2.3522 }
+      }),
+      { system: 'imperial', source: 'region' }
+    );
+    assert.equal(isImperialCountryCode('US'), true);
+    assert.equal(isImperialCountryCode('LR'), true);
+    assert.equal(isImperialCountryCode('MM'), true);
+    assert.equal(isImperialCountryCode('DE'), false);
+    assert.equal(isImperialCountryCode('JP'), false);
+    assert.equal(isImperialCountryCode('GB'), false);
+
+    // Module-level detected region (populated from /api/config visitorCountry) applies globally
+    setDetectedRegionCountry('JP');
     assert.deepEqual(
       detectUnitSystemForLocation(null, { fallbackCoords: { lat: 37.7749, lng: -122.4194 } }),
+      { system: 'metric', source: 'region' }
+    );
+    clearDetectedRegionCountry();
+
+    // User locale / timezone beats foreign parcel fallbackCoords
+    assert.deepEqual(
+      detectUnitSystemForLocation(null, {
+        locale: 'de-DE',
+        timeZone: 'Europe/Berlin',
+        fallbackCoords: { lat: 37.7749, lng: -122.4194 }
+      }),
+      { system: 'metric', source: 'locale' }
+    );
+    assert.deepEqual(
+      detectUnitSystemForLocation(null, {
+        locale: 'en-US',
+        timeZone: 'America/Los_Angeles',
+        fallbackCoords: { lat: 48.8566, lng: 2.3522 }
+      }),
+      { system: 'imperial', source: 'locale' }
+    );
+
+    // Parcel fallbackCoords is used only when user region cannot be determined at all
+    assert.deepEqual(
+      detectUnitSystemForLocation(null, {
+        locale: 'en',
+        timeZone: 'UTC',
+        fallbackCoords: { lat: 37.7749, lng: -122.4194 }
+      }),
       { system: 'imperial', source: 'parcel' }
     );
+
     assert.equal(detectUnitSystemFromLocale('en-US'), 'imperial');
     assert.equal(detectUnitSystemFromLocale('fr-FR'), 'metric');
     assert.equal(detectUnitSystemFromLocale('en-GB'), 'metric');
     assert.equal(detectUnitSystemFromLocale('en', 'America/Los_Angeles'), 'imperial');
     assert.equal(detectUnitSystemFromLocale('en', 'Europe/Paris'), 'metric');
+    assert.equal(formatSmallStepLength(0.1, 'imperial'), '4 in');
+    assert.equal(formatSmallStepLength(0.1, 'metric'), '10 cm');
   });
 
   test('resolveUnitSystem honors user settings override (imperial / metric) over auto-detected location', () => {

@@ -13,9 +13,11 @@ import { api, resolveApiUrl } from '../../utils/api.js';
 import {
   buildLandOgShareUrl,
   buildLandShareToXUrl,
+  buildSculptureOgShareUrl,
   buildSculptureShareUrl,
   copyToClipboard
 } from '../../utils/clipboard.js';
+import { notifySettingsSaved } from '../../utils/toastNotice.js';
 import {
   registerDesktopZoomableMap,
   zoomMapLibreByDelta
@@ -27,6 +29,7 @@ import {
   isLandPubliclyAddable,
   resolveLandColorTheme
 } from '../../utils/landMapHelpers.js';
+import { evaluateMobileLandDirectionsAccess } from '../../utils/landDirectionsQr.js';
 import {
   computeExpandedMobileMapFit,
   computeIsometricCameraFit,
@@ -42,6 +45,7 @@ import {
   projectLngLatAltToScreen
 } from '../../utils/map3dProjection.js';
 import {
+  ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE,
   buildProjectedLandBox,
   computeFloatingLandLabelBox,
   computeSideArtworkCallouts,
@@ -199,6 +203,7 @@ function MobileIsoSvgFallback({
   onDeleteSculpture = null,
   onCopySculptureLink = null,
   copiedSculptureId = '',
+  userLocation = null,
   unitSystem = 'metric',
   hideCallouts = false
 }) {
@@ -276,10 +281,32 @@ function MobileIsoSvgFallback({
   const topCenterX = (t[0][0] + t[1][0] + t[2][0] + t[3][0]) / 4;
   const topCenterY = (t[0][1] + t[1][1] + t[2][1] + t[3][1]) / 4;
 
+  const [localCopiedSculptureId, setLocalCopiedSculptureId] = useState('');
+  const activeCopiedSculptureId = copiedSculptureId || localCopiedSculptureId;
+  const handleShareSculpture = useCallback(
+    async (sc) => {
+      if (!sc?.id) return;
+      if (typeof onCopySculptureLink === 'function') {
+        await onCopySculptureLink(sc);
+        return;
+      }
+      const shareUrl =
+        buildSculptureOgShareUrl({ sculptureId: sc.id }) || buildSculptureShareUrl(sc.id);
+      if (!shareUrl) return;
+      await copyToClipboard(shareUrl);
+      setLocalCopiedSculptureId(sc.id);
+      notifySettingsSaved(`Copied share link for "${sc.title || '3D Artwork'}"`);
+      setTimeout(() => {
+        setLocalCopiedSculptureId((cur) => (cur === sc.id ? '' : cur));
+      }, 1800);
+    },
+    [onCopySculptureLink]
+  );
+
   const fallbackLandBox = buildProjectedLandBox([...b, ...t]);
   const fallbackAvoidRects = primaryEntry ? [{ x: 64, y: 8, w: 232, h: 36 }] : [];
   const fallbackOwnerBtnCount =
-    (onEditSculpture ? 1 : 0) + (onDeleteSculpture ? 1 : 0) + (onCopySculptureLink ? 1 : 0);
+    (onEditSculpture ? 1 : 0) + (onDeleteSculpture ? 1 : 0);
   const fallbackCallouts =
     !hideCallouts && (showcaseMode || sculptures.length > 0)
       ? computeSideArtworkCallouts({
@@ -291,7 +318,6 @@ function MobileIsoSvgFallback({
           topInsetPx: 48,
           bottomInsetPx: 34,
           marginPx: 8,
-          labelHeight: 24,
           gapPx: 6,
           landBox: fallbackLandBox,
           dockOutsideBox: Boolean(isDesktop),
@@ -483,12 +509,20 @@ function MobileIsoSvgFallback({
         <div className="plot-iso-callout-layer" data-testid="plot-iso-callout-layer">
           {primaryEntry && (() => {
             const isEmptyLand = Number(sculptureCount || 0) === 0;
-            const navUrl = showcaseMode
-              ? buildGoogleMapsLandUrl(
-                  primaryEntry.volume?.centerLat ?? primaryEntry.parcel?.centerLat,
-                  primaryEntry.volume?.centerLng ?? primaryEntry.parcel?.centerLng
-                )
-              : '';
+            const navAccess = showcaseMode
+              ? evaluateMobileLandDirectionsAccess({
+                  parcel: primaryEntry.parcel,
+                  userLocation
+                })
+              : null;
+            const navUrl =
+              showcaseMode && navAccess?.withinDirectionsRange
+                ? navAccess.googleMapsUrl ||
+                  buildGoogleMapsLandUrl(
+                    primaryEntry.volume?.centerLat ?? primaryEntry.parcel?.centerLat,
+                    primaryEntry.volume?.centerLng ?? primaryEntry.parcel?.centerLng
+                  )
+                : '';
             const showEmptyCopyText = isEmptyLand && showcaseMode;
             const showOwnerRow = Boolean(
               showcaseMode &&
@@ -686,13 +720,16 @@ function MobileIsoSvgFallback({
             const isJustApproved = Boolean(
               highlightedSculptureId && c.sculptureId === highlightedSculptureId
             );
+            const sizeClass = c.sizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm';
+            const isCopied = activeCopiedSculptureId === c.sculptureId;
             return (
             <div
               key={c.sculptureId}
-              className={`plot-iso-artwork-callout is-${c.side} ${c.isSelected ? 'is-selected' : ''} ${
+              className={`plot-iso-artwork-callout is-${c.side} ${sizeClass} ${c.isSelected ? 'is-selected' : ''} ${
                 c.isPendingPreview ? 'is-pending-preview' : ''
               } ${isJustApproved ? 'is-just-approved' : ''}`.trim()}
               data-callout-side={c.side}
+              data-callout-size={c.sizeTier || 'compact'}
               data-pending-preview={c.isPendingPreview ? 'true' : undefined}
               data-just-approved={isJustApproved ? 'true' : undefined}
               data-request-id={c.pendingRequestId || undefined}
@@ -754,7 +791,9 @@ function MobileIsoSvgFallback({
                 </button>
               ) : (
                 <>
-                  {isDesktop && canOwnerManageSculpture?.(c.sculpture) && (
+                  {isDesktop &&
+                    (onEditSculpture || onDeleteSculpture) &&
+                    canOwnerManageSculpture?.(c.sculpture) && (
                     <span
                       className="plot-iso-owner-actions"
                       data-testid="plot-artwork-owner-actions"
@@ -792,30 +831,23 @@ function MobileIsoSvgFallback({
                           🗑️
                         </button>
                       )}
-                      {onCopySculptureLink && (
-                        <button
-                          type="button"
-                          className={`plot-iso-owner-action-btn ${
-                            copiedSculptureId === c.sculptureId ? 'is-copied' : ''
-                          }`.trim()}
-                          data-testid="plot-artwork-label-copy-btn"
-                          data-sculpture-id={c.sculptureId}
-                          aria-label={`Copy link to ${c.title}`}
-                          title={
-                            copiedSculptureId === c.sculptureId
-                              ? 'Copied link!'
-                              : `Copy direct link to "${c.title}"`
-                          }
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onCopySculptureLink(c.sculpture);
-                          }}
-                        >
-                          {copiedSculptureId === c.sculptureId ? '✓' : '🔗'}
-                        </button>
-                      )}
                     </span>
                   )}
+                  <button
+                    type="button"
+                    className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                    data-testid="plot-artwork-label-copy-btn"
+                    data-sculpture-id={c.sculptureId}
+                    data-share-url={c.shareUrl || c.sculptureUrl}
+                    aria-label={`Copy share link for ${c.title}`}
+                    title={isCopied ? 'Copied share link!' : `Share link for "${c.title}"`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleShareSculpture(c.sculpture);
+                    }}
+                  >
+                    {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
+                  </button>
                   <a
                     href={c.sculptureUrl}
                     className="plot-iso-callout-open-btn"
@@ -968,10 +1000,31 @@ export default function MobileIsometricMap({
   const hideControlsRef = useRef(hideControls);
   const landSelectedRef = useRef(landSelected);
   const onSelectLandRef = useRef(onSelectLand);
+  const [localCopiedSculptureId, setLocalCopiedSculptureId] = useState('');
+  const activeCopiedSculptureId = copiedSculptureId || localCopiedSculptureId;
+  const handleShareSculpture = useCallback(
+    async (sc) => {
+      if (!sc?.id) return;
+      if (typeof onCopySculptureLink === 'function') {
+        await onCopySculptureLink(sc);
+        return;
+      }
+      const shareUrl =
+        buildSculptureOgShareUrl({ sculptureId: sc.id }) || buildSculptureShareUrl(sc.id);
+      if (!shareUrl) return;
+      await copyToClipboard(shareUrl);
+      setLocalCopiedSculptureId(sc.id);
+      notifySettingsSaved(`Copied share link for "${sc.title || '3D Artwork'}"`);
+      setTimeout(() => {
+        setLocalCopiedSculptureId((cur) => (cur === sc.id ? '' : cur));
+      }, 1800);
+    },
+    [onCopySculptureLink]
+  );
+
   const ownerActionMetaRef = useRef({
     canManage: canOwnerManageSculpture,
-    btnCount:
-      (onEditSculpture ? 1 : 0) + (onDeleteSculpture ? 1 : 0) + (onCopySculptureLink ? 1 : 0)
+    btnCount: (onEditSculpture ? 1 : 0) + (onDeleteSculpture ? 1 : 0)
   });
 
   useEffect(() => {
@@ -981,14 +1034,12 @@ export default function MobileIsometricMap({
     onSelectLandRef.current = onSelectLand;
     ownerActionMetaRef.current = {
       canManage: canOwnerManageSculpture,
-      btnCount:
-        (onEditSculpture ? 1 : 0) + (onDeleteSculpture ? 1 : 0) + (onCopySculptureLink ? 1 : 0)
+      btnCount: (onEditSculpture ? 1 : 0) + (onDeleteSculpture ? 1 : 0)
     };
   }, [
     canOwnerManageSculpture,
     hideControls,
     landSelected,
-    onCopySculptureLink,
     onDeleteSculpture,
     onEditSculpture,
     onSelectLand,
@@ -1783,9 +1834,15 @@ export default function MobileIsometricMap({
     }
 
     const primaryLandBox = primaryGeom ? buildProjectedLandBox(primaryGeom) : null;
-    const compactCalloutH = w < 520 ? 26 : 30;
     const ownerMeta = ownerActionMetaRef.current;
     const ownerBtnWidthPx = w < 520 ? 24 : 34;
+    const measureCalloutText = (txt, fontStr) => {
+      ctx.save();
+      ctx.font = fontStr;
+      const measured = ctx.measureText(txt).width;
+      ctx.restore();
+      return measured;
+    };
     const allCallouts = computeSideArtworkCallouts({
       sculptures: focusedCalloutSculptures,
       volume: activeVol,
@@ -1795,13 +1852,13 @@ export default function MobileIsometricMap({
       topInsetPx: landMinY,
       bottomInsetPx: landBottomInset,
       marginPx: w < 520 ? 8 : 14,
-      labelHeight: compactCalloutH,
       gapPx: 6,
       landBox: primaryLandBox,
       dockOutsideBox: Boolean(isDesktopRef.current || w >= 520),
       boxGapPx: 18,
       avoidRects: [...reservedRects, ...placedRects],
       avoidObjects: true,
+      measureText: measureCalloutText,
       getExtraChromePx: (sc) => {
         const ownerChrome =
           isDesktopRef.current && ownerMeta.btnCount > 0 && ownerMeta.canManage?.(sc)
@@ -1841,16 +1898,19 @@ export default function MobileIsometricMap({
         btn.style.width = `${c.width}px`;
         btn.style.display = 'flex';
         btn.dataset.calloutSide = c.side;
+        btn.dataset.calloutSize = c.sizeTier || 'compact';
         btn.dataset.titleOverflow = c.titleOverflowPx > 0 ? 'true' : 'false';
         btn.classList.toggle('is-left', c.side === 'left');
         btn.classList.toggle('is-right', c.side === 'right');
+        btn.classList.toggle('is-callout-lg', c.sizeTier === 'large');
+        btn.classList.toggle('is-callout-sm', c.sizeTier !== 'large');
       }
-      const renderedH = btn?.offsetHeight || c.height || compactCalloutH;
+      const renderedH = btn?.offsetHeight || c.height || 28;
       placedRects.push({
         x: c.x,
         y: c.y,
         w: c.width,
-        h: Math.max(c.height || compactCalloutH, renderedH)
+        h: Math.max(c.height || 28, renderedH)
       });
     }
     for (const [id, btn] of calloutBtnMapRef.current.entries()) {
@@ -3098,12 +3158,25 @@ export default function MobileIsometricMap({
         : showcaseMode || isLandPubliclyAddable(primaryEntry.parcel))
   );
 
-  const primaryLandNavUrl = primaryEntry
-    ? buildGoogleMapsLandUrl(
-        primaryEntry.volume?.centerLat ?? primaryEntry.parcel?.centerLat,
-        primaryEntry.volume?.centerLng ?? primaryEntry.parcel?.centerLng
-      )
-    : '';
+  const primaryLandDirectionsAccess = useMemo(
+    () =>
+      primaryEntry
+        ? evaluateMobileLandDirectionsAccess({
+            parcel: primaryEntry.parcel,
+            userLocation
+          })
+        : null,
+    [primaryEntry, userLocation]
+  );
+
+  const primaryLandNavUrl =
+    primaryEntry && primaryLandDirectionsAccess?.withinDirectionsRange
+      ? primaryLandDirectionsAccess.googleMapsUrl ||
+        buildGoogleMapsLandUrl(
+          primaryEntry.volume?.centerLat ?? primaryEntry.parcel?.centerLat,
+          primaryEntry.volume?.centerLng ?? primaryEntry.parcel?.centerLng
+        )
+      : '';
 
   return (
     <div
@@ -3347,6 +3420,14 @@ export default function MobileIsometricMap({
                 const sculptureUrl = isPendingPreview
                   ? ''
                   : buildSculptureShareUrl(sc.id) || `?sculpture=${encodeURIComponent(String(sc.id))}`;
+                const shareUrl = isPendingPreview
+                  ? ''
+                  : buildSculptureOgShareUrl({ sculptureId: sc.id }) || sculptureUrl;
+                const calloutSizeTier =
+                  visibleShowcaseSculptures.length < ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE
+                    ? 'large'
+                    : 'compact';
+                const isCopied = activeCopiedSculptureId === sc.id;
                 return (
                   <div
                     key={sc.id}
@@ -3354,9 +3435,12 @@ export default function MobileIsometricMap({
                       if (el) calloutBtnMapRef.current.set(sc.id, el);
                       else calloutBtnMapRef.current.delete(sc.id);
                     }}
-                    className={`plot-iso-artwork-callout ${isSel ? 'is-selected' : ''} ${
+                    className={`plot-iso-artwork-callout ${
+                      calloutSizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm'
+                    } ${isSel ? 'is-selected' : ''} ${
                       isPendingPreview ? 'is-pending-preview' : ''
                     } ${isJustApproved ? 'is-just-approved' : ''}`.trim()}
+                    data-callout-size={calloutSizeTier}
                     data-pending-preview={isPendingPreview ? 'true' : undefined}
                     data-just-approved={isJustApproved ? 'true' : undefined}
                     data-request-id={sc.pendingRequestId || undefined}
@@ -3411,7 +3495,9 @@ export default function MobileIsometricMap({
                       </button>
                     ) : (
                       <>
-                        {isDesktop && canOwnerManageSculpture?.(sc) && (
+                        {isDesktop &&
+                          (onEditSculpture || onDeleteSculpture) &&
+                          canOwnerManageSculpture?.(sc) && (
                           <span
                             className="plot-iso-owner-actions"
                             data-testid="plot-artwork-owner-actions"
@@ -3449,30 +3535,27 @@ export default function MobileIsometricMap({
                                 🗑️
                               </button>
                             )}
-                            {onCopySculptureLink && (
-                              <button
-                                type="button"
-                                className={`plot-iso-owner-action-btn ${
-                                  copiedSculptureId === sc.id ? 'is-copied' : ''
-                                }`.trim()}
-                                data-testid="plot-artwork-label-copy-btn"
-                                data-sculpture-id={sc.id}
-                                aria-label={`Copy link to ${sc.title || '3D Artwork'}`}
-                                title={
-                                  copiedSculptureId === sc.id
-                                    ? 'Copied link!'
-                                    : `Copy direct link to "${sc.title || '3D Artwork'}"`
-                                }
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onCopySculptureLink(sc);
-                                }}
-                              >
-                                {copiedSculptureId === sc.id ? '✓' : <CopyLinkIcon size={16} />}
-                              </button>
-                            )}
                           </span>
                         )}
+                        <button
+                          type="button"
+                          className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                          data-testid="plot-artwork-label-copy-btn"
+                          data-sculpture-id={sc.id}
+                          data-share-url={shareUrl}
+                          aria-label={`Copy share link for ${sc.title || '3D Artwork'}`}
+                          title={
+                            isCopied
+                              ? 'Copied share link!'
+                              : `Share link for "${sc.title || '3D Artwork'}"`
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleShareSculpture(sc);
+                          }}
+                        >
+                          {isCopied ? '✓' : <CopyLinkIcon size={calloutSizeTier === 'large' ? 15 : 13} />}
+                        </button>
                         <a
                           href={sculptureUrl}
                           className="plot-iso-callout-open-btn"
@@ -3553,6 +3636,7 @@ export default function MobileIsometricMap({
           onDeleteSculpture={onDeleteSculpture}
           onCopySculptureLink={onCopySculptureLink}
           copiedSculptureId={copiedSculptureId}
+          userLocation={userLocation}
           unitSystem={unitSystem}
           hideCallouts={hideControls}
         />

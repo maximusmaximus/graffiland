@@ -44,9 +44,13 @@ export default function MeasurementUnitSetting({
     detectedSystem === 'imperial'
       ? detectedSource === 'gps'
         ? 'feet & miles (US location)'
+        : detectedSource === 'region'
+        ? 'feet & miles (US region)'
         : 'feet & miles (locale)'
       : detectedSource === 'gps'
       ? 'meters & km (location)'
+      : detectedSource === 'region'
+      ? 'meters & km (your region)'
       : 'meters & km (locale)';
 
   return (

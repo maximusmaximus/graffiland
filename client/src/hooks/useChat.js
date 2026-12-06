@@ -12,6 +12,8 @@ import {
   unwrapOrbPackCacheEntry
 } from '../utils/orbMatcher.js';
 import { buildGoogleMapsLandUrl } from '../utils/landMapHelpers.js';
+import { isWithinDirectionsRange } from '../utils/landDirectionsQr.js';
+import { formatDistance, resolveUnitSystem } from '../utils/measurementUnits.js';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
@@ -422,15 +424,23 @@ export function useChat({
             : centerDistM;
         if (effectiveDistM > CHAT_SIGHT_MAX_DISTANCE_M) {
           const mapsUrl = buildGoogleMapsLandUrl(targetLat, targetLng);
+          const uSys = resolveUnitSystem({ location: loc }).unitSystem;
+          const distLabel = formatDistance(effectiveDistM, uSys);
+          const withinLabel = formatDistance(CHAT_SIGHT_MAX_DISTANCE_M, uSys);
+          const allowDir = Boolean(mapsUrl && isWithinDirectionsRange(effectiveDistM));
           return notifyBlocked(
-            `You're ${Math.round(effectiveDistM)}m from "${landLabel}" — walk within ${CHAT_SIGHT_MAX_DISTANCE_M}m in person to unlock Chat.`,
+            `You're ${distLabel} from "${landLabel}" — walk within ${withinLabel} in person to unlock Chat.`,
             {
               title: 'Move Closer to Chat',
               code: 'out_of_range',
-              actionType: 'get_directions',
-              actionLabel: '🧭 Get Directions',
-              actionHref: mapsUrl,
-              directionsUrl: mapsUrl
+              ...(allowDir
+                ? {
+                    actionType: 'get_directions',
+                    actionLabel: '🧭 Get Directions',
+                    actionHref: mapsUrl,
+                    directionsUrl: mapsUrl
+                  }
+                : {})
             }
           );
         }

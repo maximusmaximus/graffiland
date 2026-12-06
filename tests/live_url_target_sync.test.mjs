@@ -403,7 +403,10 @@ describe('Live Browser URL Sync for Targeted Lands & 3D Objects', () => {
       });
 
       // Clicking "Christmas Tree" object chip in PlotVisitView updates the URL to the object link!
-      const treeBtn = view.getByRole('button', { name: /Christmas Tree/i });
+      const treeBtn = view
+        .getAllByTestId('plot-artwork-label')
+        .find((el) => /Christmas Tree/i.test(el.textContent || ''));
+      assert.ok(treeBtn, 'Expected Christmas Tree artwork label button');
       RTL.fireEvent.click(treeBtn);
       await RTL.waitFor(() => {
         assert.equal(
@@ -413,7 +416,10 @@ describe('Live Browser URL Sync for Targeted Lands & 3D Objects', () => {
       });
 
       // Clicking "Santa Bunny" switches the URL to Santa Bunny's link!
-      const bunnyBtn = view.getByRole('button', { name: /Santa Bunny/i });
+      const bunnyBtn = view
+        .getAllByTestId('plot-artwork-label')
+        .find((el) => /Santa Bunny/i.test(el.textContent || ''));
+      assert.ok(bunnyBtn, 'Expected Santa Bunny artwork label button');
       RTL.fireEvent.click(bunnyBtn);
       await RTL.waitFor(() => {
         assert.equal(

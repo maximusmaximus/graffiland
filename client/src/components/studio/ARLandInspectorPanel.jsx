@@ -25,6 +25,7 @@ import {
   resolveLandCoords
 } from '../../utils/landMapHelpers.js';
 import { useMeasurementUnits } from '../../utils/measurementUnits.js';
+import { isWithinDirectionsRange } from '../../utils/landDirectionsQr.js';
 import { notifySettingsSaved } from '../../utils/toastNotice.js';
 import { EmojiInput } from '../EmojiField.jsx';
 import CopyLinkIcon from '../CopyLinkIcon.jsx';
@@ -385,7 +386,9 @@ export default function ARLandInspectorPanel({
                 <XeroIcon emoji="💬" size={13} />
                 <span>Chat</span>
               </button>
-            ) : !land.isInside && land.googleMapsUrl ? (
+            ) : !land.isInside &&
+              land.googleMapsUrl &&
+              isWithinDirectionsRange(land.edgeDistanceMeters ?? land.distanceMeters) ? (
               <a
                 className="btn btn-xs ar-land-compact-cta"
                 href={land.googleMapsUrl}
@@ -868,7 +871,8 @@ export default function ARLandInspectorPanel({
               <span>Manage</span>
             </button>
           )}
-          {land.googleMapsUrl && (
+          {land.googleMapsUrl &&
+            isWithinDirectionsRange(land.edgeDistanceMeters ?? land.distanceMeters) && (
             <a
               className={`ar-land-tool-btn ${!canDrawAtLand ? 'is-recommended' : ''}`}
               href={land.googleMapsUrl}

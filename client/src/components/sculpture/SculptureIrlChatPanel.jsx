@@ -1,4 +1,5 @@
 import React from 'react';
+import { isWithinDirectionsRange } from '../../utils/landDirectionsQr.js';
 import { formatIrlChatMessageCount } from '../../utils/sculpturePanelHelpers.js';
 import XeroIcon from '../XeroIcon.jsx';
 
@@ -12,11 +13,18 @@ export default function SculptureIrlChatPanel({
   pinCount = 0,
   landName = 'this land',
   distanceLabel = '',
+  distanceMeters = null,
   googleMapsUrl = '',
   onOpenArCamera = null
 }) {
   const msgLabel = formatIrlChatMessageCount(messageCount);
   const safePins = Math.max(0, Math.floor(Number(pinCount) || 0));
+  const showDirectionsLink = Boolean(
+    googleMapsUrl &&
+      (distanceMeters === null ||
+        distanceMeters === undefined ||
+        isWithinDirectionsRange(distanceMeters))
+  );
 
   return (
     <section
@@ -48,7 +56,7 @@ export default function SculptureIrlChatPanel({
           Visit <strong>{landName}</strong> in person on Mobile AR with your live camera to unlock,
           read, and post in this land&apos;s encrypted chat.
         </span>
-        {(typeof onOpenArCamera === 'function' || googleMapsUrl) && (
+        {(typeof onOpenArCamera === 'function' || showDirectionsLink) && (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
             {typeof onOpenArCamera === 'function' && (
               <button
@@ -60,7 +68,7 @@ export default function SculptureIrlChatPanel({
                 <XeroIcon emoji="📷" size={12} /> Enable AR Camera
               </button>
             )}
-            {googleMapsUrl && (
+            {showDirectionsLink && (
               <a
                 href={googleMapsUrl}
                 target="_blank"

@@ -762,8 +762,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
 
     // 1) Limits, no pre-mint Copy Parcel Link, and no Title button next to Mint This Land
     const limitsCard = view.getByTestId('land-limits-card');
-    assert.ok(limitsCard.textContent.includes('5,000 m²'));
-    assert.ok(limitsCard.textContent.includes('500,000 m³'));
+    assert.match(limitsCard.textContent, /5,000 m²|53,820 ft²/);
+    assert.match(limitsCard.textContent, /500,000 m³|17,657,333 ft³/);
     assert.ok(limitsCard.textContent.includes('21 free human claims'));
     assert.equal(view.queryByRole('button', { name: /Copy Parcel Link/i }), null);
     assert.equal(view.queryByRole('button', { name: /🏷️ Title/i }), null);
@@ -782,8 +782,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     RTL.fireEvent.click(view.getByTestId('land-sliders-toggle'));
     assert.ok(view.getByTestId('land-sliders-body'));
 
-    RTL.fireEvent.change(view.getByLabelText('Width (m)'), { target: { value: '32' } });
-    RTL.fireEvent.change(view.getByLabelText('Depth (m)'), { target: { value: '24' } });
+    RTL.fireEvent.change(view.getByLabelText(/^Width \((?:m|ft)\)$/), { target: { value: '32' } });
+    RTL.fireEvent.change(view.getByLabelText(/^Depth \((?:m|ft)\)$/), { target: { value: '24' } });
     RTL.fireEvent.change(view.getByLabelText('Rotate (°)'), { target: { value: '45' } });
     RTL.fireEvent.change(view.getByLabelText('Z-Axis Scale'), { target: { value: '2' } });
     RTL.fireEvent.click(view.getByRole('button', { name: '+15°' }));
@@ -2974,7 +2974,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     RTL.fireEvent.click(view.getByTestId('block-size-xl'));
     RTL.fireEvent.click(view.getByRole('button', { name: 'Color Red' }));
     RTL.fireEvent.click(view.getByRole('button', { name: /Neon/i }));
-    RTL.fireEvent.click(view.getByRole('button', { name: '2.4m' }));
+    RTL.fireEvent.click(view.getByRole('button', { name: /^(?:2\.4m|7\.9ft)$/ }));
 
     assert.equal(picked.size, 2);
     assert.equal(picked.color, '#ef4444');
@@ -3190,9 +3190,16 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.ok(guestView.getByTestId('mobile-iso-3d-map'));
     assert.equal(guestView.getByTestId('mobile-iso-3d-map').getAttribute('data-map-mode'), '3d');
     assert.ok(guestView.getByTestId('plot-land-label'));
-    assert.ok(guestView.getByTestId('plot-land-label-nav-btn'));
+    // Without user GPS within 10 miles, Directions / Navigate button stays hidden
+    assert.equal(guestView.queryByTestId('plot-land-label-nav-btn'), null);
     const artworkCallouts = guestView.getAllByTestId('plot-artwork-label');
     assert.equal(artworkCallouts.length, 2);
+    // Every non-pending model label includes a Share Link button for all users, and <3 objects scales one size up
+    assert.equal(guestView.getAllByTestId('plot-artwork-label-copy-btn').length, 2);
+    assert.equal(
+      artworkCallouts[0].closest('.plot-iso-artwork-callout')?.getAttribute('data-callout-size'),
+      'large'
+    );
     assert.equal(guestView.queryByText(/GLAND-9R1652RD/i), null);
     // Details are hidden by default until user clicks Show Details
     assert.equal(guestView.queryByTestId('plot-land-details'), null);

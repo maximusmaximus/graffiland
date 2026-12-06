@@ -71,6 +71,7 @@ import {
   useMeasurementUnits
 } from '../utils/measurementUnits.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import { isWithinDirectionsRange } from '../utils/landDirectionsQr.js';
 import { isMobileDevice } from '../utils/device.js';
 import { GHOST_SELECT_VIEWPORT_AREA_FRACTION } from '../utils/isometricCameraFraming.js';
 import {
@@ -3511,7 +3512,7 @@ export default function SculptureModal({
           elevation={elevation}
           solar={solar}
           unitSystem={unitSystem}
-          googleMapsUrl={googleMapsUrl}
+          googleMapsUrl={isWithinDirectionsRange(distanceMeters) ? googleMapsUrl : ''}
           distanceLabel={distanceLabel}
           showResetOriginButton={Boolean(isMobileViewer || isCompactViewport)}
           onResetOverviewMap={handleResetOverviewMapOrigin}

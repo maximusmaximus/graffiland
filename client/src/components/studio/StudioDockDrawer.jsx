@@ -4,6 +4,7 @@ import {
   STANDARD_COLOR_PRESETS,
   normalizeBlockScale
 } from '../../../../shared/voxelStroke.mjs';
+import { formatShortLength, useMeasurementUnits } from '../../utils/measurementUnits.js';
 import InfoTip from '../InfoTip.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
@@ -31,6 +32,7 @@ export default function StudioDockDrawer({
   reachMeters,
   setReachMeters
 }) {
+  const { unitSystem } = useMeasurementUnits();
   const toggleBtnRef = useRef(null);
   const popoverRef = useRef(null);
 
@@ -252,7 +254,9 @@ export default function StudioDockDrawer({
             </div>
 
             <div className="brush-opt-mini-group">
-              <span className="brush-opt-mini-label">Reach ({reachMeters}m)</span>
+              <span className="brush-opt-mini-label">
+                Reach ({formatShortLength(reachMeters, unitSystem, { decimals: 1, compact: true })})
+              </span>
               <div className="brush-opt-pill-row">
                 {REACH_PRESETS.map((r) => (
                   <button
@@ -262,7 +266,7 @@ export default function StudioDockDrawer({
                     aria-pressed={Math.abs(Number(reachMeters) - r) < 0.15}
                     onClick={() => setReachMeters?.(r)}
                   >
-                    {r}m
+                    {formatShortLength(r, unitSystem, { decimals: 1, compact: true })}
                   </button>
                 ))}
               </div>

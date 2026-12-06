@@ -11,6 +11,14 @@ import {
 import { buildLandAcquisitionAgentPrompt } from '../../../shared/landSignatureMessage.mjs';
 import { api } from '../utils/api.js';
 import { formatRetryCountdown } from '../utils/landClaimErrors.js';
+import {
+  formatArea,
+  formatDimensionTriple,
+  formatShortLength,
+  formatVolume,
+  getLengthUnitSuffix,
+  useMeasurementUnits
+} from '../utils/measurementUnits.js';
 import { EmojiInput } from './EmojiField.jsx';
 import InfoTip from './InfoTip.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
@@ -58,7 +66,7 @@ function normalizeDeg(value) {
   return ((n % 360) + 360) % 360;
 }
 
-function formatLocationCopyLine(parcel, origin, pathname) {
+function formatLocationCopyLine(parcel, origin, pathname, unitSystem = 'metric') {
   const title = resolveLandDisplayName(parcel, { defaultName: 'Land' });
   const vol = parcel.volume || parcel;
   const lat = Number(vol?.centerLat ?? parcel.centerLat ?? parcel.lat);
@@ -67,9 +75,13 @@ function formatLocationCopyLine(parcel, origin, pathname) {
     Number.isFinite(lat) && Number.isFinite(lng) ? `${lat.toFixed(6)}, ${lng.toFixed(6)}` : '';
   const dims =
     Number.isFinite(Number(vol?.widthMeters)) && Number.isFinite(Number(vol?.depthMeters))
-      ? `${Math.round(vol.widthMeters)}×${Math.round(vol.depthMeters)}×${Math.round(
-          vol.heightMeters || LAND_VOLUME_LIMITS.defaultHeightMeters
-        )}m`
+      ? formatDimensionTriple(
+          vol.widthMeters,
+          vol.depthMeters,
+          vol.heightMeters || LAND_VOLUME_LIMITS.defaultHeightMeters,
+          unitSystem,
+          { compact: true }
+        )
       : '';
   const shareUrl = buildParcelShareUrl({
     origin,
@@ -124,6 +136,9 @@ export function DesktopLandBuilderPanel({
   config = null,
   onSignIn
 }) {
+  const { unitSystem } = useMeasurementUnits();
+  const unitSuffix = getLengthUnitSuffix(unitSystem);
+
   const limits = useMemo(
     () => ({
       ...LAND_VOLUME_LIMITS,
@@ -448,9 +463,9 @@ export function DesktopLandBuilderPanel({
 
   const mintedAllLocationsText = useMemo(() => {
     return copyableMintedParcels
-      .map((parcel) => formatLocationCopyLine(parcel, origin, pathname))
+      .map((parcel) => formatLocationCopyLine(parcel, origin, pathname, unitSystem))
       .join('\n');
-  }, [copyableMintedParcels, origin, pathname]);
+  }, [copyableMintedParcels, origin, pathname, unitSystem]);
 
   const flashCopy = (msg) => setCopyBanner(msg);
 
@@ -474,7 +489,7 @@ export function DesktopLandBuilderPanel({
 
   const handleCopyMintedParcelLocation = async (parcel) => {
     if (!parcel?.parcelId) return;
-    const text = formatLocationCopyLine(parcel, origin, pathname);
+    const text = formatLocationCopyLine(parcel, origin, pathname, unitSystem);
     const ok = await copyTextSafe(text);
     const label = resolveLandDisplayName(parcel, { defaultName: 'Land' });
     flashCopy(ok ? `Copied location for "${label}"` : text);
@@ -628,8 +643,8 @@ export function DesktopLandBuilderPanel({
 
       <div className="land-limits-compact" data-testid="land-limits-card">
         <span className="mono">
-          Limits: <b>{limits.maxFootprintAreaSqM.toLocaleString()} m²</b> ·{' '}
-          <b>{limits.maxVolumeCubicM.toLocaleString()} m³</b> ·{' '}
+          Limits: <b>{formatArea(limits.maxFootprintAreaSqM, unitSystem)}</b> ·{' '}
+          <b>{formatVolume(limits.maxVolumeCubicM, unitSystem)}</b> ·{' '}
           <b>{limits.starterFreeHumanClaims} free human claims</b>
         </span>
         {user &&
@@ -647,12 +662,14 @@ export function DesktopLandBuilderPanel({
           )}
         <InfoTip title="3D Land Limits & Rules" align="right">
           <div>
-            Width / Depth: {limits.minWidthMeters}–{limits.maxWidthMeters}m (max{' '}
-            {limits.maxFootprintAreaSqM.toLocaleString()} m²)
+            Width / Depth: {formatShortLength(limits.minWidthMeters, unitSystem, { decimals: 0 })}–
+            {formatShortLength(limits.maxWidthMeters, unitSystem, { decimals: 0 })} (max{' '}
+            {formatArea(limits.maxFootprintAreaSqM, unitSystem)})
           </div>
           <div>
-            Height (Z): {limits.minHeightMeters}–{limits.maxHeightMeters}m (max{' '}
-            {limits.maxVolumeCubicM.toLocaleString()} m³)
+            Height (Z): {formatShortLength(limits.minHeightMeters, unitSystem, { decimals: 0 })}–
+            {formatShortLength(limits.maxHeightMeters, unitSystem, { decimals: 0 })} (max{' '}
+            {formatVolume(limits.maxVolumeCubicM, unitSystem)})
           </div>
           <div>
             Rotation: {limits.rotationMinDeg}°–{limits.rotationMaxDeg}° · Batch: up to{' '}
@@ -935,9 +952,15 @@ export function DesktopLandBuilderPanel({
                     />
                   </div>
                   <div className="land-draft-meta">
-                    {Math.round(draft.widthMeters)}×{Math.round(draft.depthMeters)}×
-                    {Math.round(draft.heightMeters)}m · {Math.round(draft.rotationDeg || 0)}° ·{' '}
-                    {Math.round(draft.footprintAreaSqM || 0)} m²
+                    {formatDimensionTriple(
+                      draft.widthMeters,
+                      draft.depthMeters,
+                      draft.heightMeters,
+                      unitSystem,
+                      { compact: true }
+                    )}{' '}
+                    · {Math.round(draft.rotationDeg || 0)}° ·{' '}
+                    {formatArea(draft.footprintAreaSqM || 0, unitSystem)}
                   </div>
                 </div>
                 <div className="land-draft-badges">
@@ -993,7 +1016,7 @@ export function DesktopLandBuilderPanel({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <div className="land-editor-id">
-                {activeArea.toLocaleString()} m² · {activeCubic.toLocaleString()} m³
+                {formatArea(activeArea, unitSystem)} · {formatVolume(activeCubic, unitSystem)}
               </div>
               {activeMode === 'owned' && activeOwned && (
                 <button
@@ -1082,8 +1105,11 @@ export function DesktopLandBuilderPanel({
               onClick={() => setShowManualDims((prev) => !prev)}
             >
               <span className="land-dims-summary mono">
-                📐 {Math.round(activeWidth)}×{Math.round(activeDepth)}×{Math.round(activeHeight)}m ·{' '}
-                {activeRotation}° ({areaLimitPct}% max)
+                📐{' '}
+                {formatDimensionTriple(activeWidth, activeDepth, activeHeight, unitSystem, {
+                  compact: true
+                })}{' '}
+                · {activeRotation}° ({areaLimitPct}% max)
               </span>
               <span className="land-dims-caret">
                 {showManualDims ? 'Hide Sliders ▴' : 'Manual Sliders ▾'}
@@ -1098,12 +1124,12 @@ export function DesktopLandBuilderPanel({
                       Scale ({areaLimitPct}% max)
                       <InfoTip title="Proportional Scale">
                         Scales width &amp; depth together up to the{' '}
-                        {limits.maxFootprintAreaSqM.toLocaleString()} m² limit while keeping your
+                        {formatArea(limits.maxFootprintAreaSqM, unitSystem)} limit while keeping your
                         orientation and aspect ratio.
                       </InfoTip>
                     </span>
                     <strong>
-                      {activeWidth}×{activeDepth} m
+                      {formatDimensionTriple(activeWidth, activeDepth, null, unitSystem)}
                     </strong>
                   </div>
                   <input
@@ -1152,7 +1178,15 @@ export function DesktopLandBuilderPanel({
                         )
                       }
                     >
-                      Max Limit Size ({maxFootprintFit.widthMeters}×{maxFootprintFit.depthMeters}m)
+                      Max Limit Size (
+                      {formatDimensionTriple(
+                        maxFootprintFit.widthMeters,
+                        maxFootprintFit.depthMeters,
+                        null,
+                        unitSystem,
+                        { compact: true }
+                      )}
+                      )
                     </button>
                     <button
                       type="button"
@@ -1173,12 +1207,14 @@ export function DesktopLandBuilderPanel({
 
                 <div className="land-slider-row">
                   <div className="land-slider-label">
-                    <span>Width (m)</span>
-                    <strong>{Number(activeWidth.toFixed(1))} m</strong>
+                    <span>Width ({unitSuffix})</span>
+                    <strong>
+                      {formatShortLength(activeWidth, unitSystem, { decimals: 1, compact: false })}
+                    </strong>
                   </div>
                   <input
                     type="range"
-                    aria-label="Width (m)"
+                    aria-label={`Width (${unitSuffix})`}
                     min={limits.minWidthMeters}
                     max={limits.maxWidthMeters}
                     step={1}
@@ -1196,12 +1232,14 @@ export function DesktopLandBuilderPanel({
 
                 <div className="land-slider-row">
                   <div className="land-slider-label">
-                    <span>Depth (m)</span>
-                    <strong>{Number(activeDepth.toFixed(1))} m</strong>
+                    <span>Depth ({unitSuffix})</span>
+                    <strong>
+                      {formatShortLength(activeDepth, unitSystem, { decimals: 1, compact: false })}
+                    </strong>
                   </div>
                   <input
                     type="range"
-                    aria-label="Depth (m)"
+                    aria-label={`Depth (${unitSuffix})`}
                     min={limits.minDepthMeters}
                     max={limits.maxDepthMeters}
                     step={1}
@@ -1270,13 +1308,15 @@ export function DesktopLandBuilderPanel({
                     <span>
                       Z-Axis Scale ({volLimitPct}% vol)
                       <InfoTip title="3D Height & Volume">
-                        Adjusts vertical height from {limits.minHeightMeters}m up to{' '}
-                        {maxHeightInfo.heightMeters}m within the{' '}
-                        {limits.maxVolumeCubicM.toLocaleString()} m³ volume cap.
+                        Adjusts vertical height from{' '}
+                        {formatShortLength(limits.minHeightMeters, unitSystem, { decimals: 0 })} up to{' '}
+                        {formatShortLength(maxHeightInfo.heightMeters, unitSystem, { decimals: 0 })}{' '}
+                        within the {formatVolume(limits.maxVolumeCubicM, unitSystem)} volume cap.
                       </InfoTip>
                     </span>
                     <strong>
-                      {activeZScale.toFixed(2)}× ({Math.round(activeHeight)} m)
+                      {activeZScale.toFixed(2)}× (
+                      {formatShortLength(activeHeight, unitSystem, { decimals: 0, compact: false })})
                     </strong>
                   </div>
                   <input

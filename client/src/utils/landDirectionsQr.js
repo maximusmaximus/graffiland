@@ -10,8 +10,31 @@ import {
 } from './arLandHelpers.js';
 import { buildGoogleMapsLandUrl, resolveLandCoords } from './landMapHelpers.js';
 import { resolveParcelVolume } from './landPreviewHelpers.js';
+import { METERS_PER_MILE } from './measurementUnits.js';
 
 export { AR_MAX_VISIBLE_DISTANCE_FEET, AR_MAX_VISIBLE_DISTANCE_METERS };
+
+export const DIRECTIONS_MAX_DISTANCE_MILES = 10;
+export const DIRECTIONS_MAX_DISTANCE_METERS = DIRECTIONS_MAX_DISTANCE_MILES * METERS_PER_MILE;
+
+/**
+ * Returns true only when the user's known distance to a land/object is within
+ * the 10-mile (16,093.44 m) directions radius.
+ * @param {number | null | undefined} distanceMeters
+ * @param {number} [maxMeters]
+ * @returns {boolean}
+ */
+export function isWithinDirectionsRange(
+  distanceMeters,
+  maxMeters = DIRECTIONS_MAX_DISTANCE_METERS
+) {
+  if (distanceMeters === null || distanceMeters === undefined || distanceMeters === '') {
+    return false;
+  }
+  const d = Number(distanceMeters);
+  const limit = Number(maxMeters);
+  return Number.isFinite(d) && d >= 0 && Number.isFinite(limit) && d <= limit;
+}
 
 /**
  * Builds the scannable QR code URL for opening a Land directly in
@@ -67,7 +90,8 @@ export function buildLandDirectionsQrUrl(parcel, { origin, pathname } = {}) {
 export function evaluateMobileLandDirectionsAccess({
   parcel = null,
   userLocation = null,
-  maxViewingDistanceMeters = AR_MAX_VISIBLE_DISTANCE_METERS
+  maxViewingDistanceMeters = AR_MAX_VISIBLE_DISTANCE_METERS,
+  maxDirectionsDistanceMeters = DIRECTIONS_MAX_DISTANCE_METERS
 } = {}) {
   const coords = parcel ? resolveLandCoords(parcel) : null;
   const googleMapsUrl = coords ? buildGoogleMapsLandUrl(coords.lat, coords.lng) : '';
@@ -81,6 +105,7 @@ export function evaluateMobileLandDirectionsAccess({
     return {
       status: 'unknown',
       withinViewingDistance: false,
+      withinDirectionsRange: false,
       isFar: false,
       edgeDistanceMeters: null,
       googleMapsUrl
@@ -103,6 +128,7 @@ export function evaluateMobileLandDirectionsAccess({
     return {
       status: 'unknown',
       withinViewingDistance: false,
+      withinDirectionsRange: false,
       isFar: false,
       edgeDistanceMeters: null,
       googleMapsUrl
@@ -113,10 +139,15 @@ export function evaluateMobileLandDirectionsAccess({
     edgeDistanceMeters,
     maxViewingDistanceMeters
   );
+  const withinDirectionsRange = isWithinDirectionsRange(
+    edgeDistanceMeters,
+    maxDirectionsDistanceMeters
+  );
 
   return {
     status: withinViewingDistance ? 'within_viewing_distance' : 'far',
     withinViewingDistance,
+    withinDirectionsRange,
     isFar: !withinViewingDistance,
     edgeDistanceMeters: Number(edgeDistanceMeters.toFixed(2)),
     googleMapsUrl
