@@ -9170,21 +9170,76 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .plot-visit-shell.is-mobile.is-clean-fullscreen .map-compact-fab-row {
-  top: calc(74px + env(safe-area-inset-top));
+  top: var(--plot-header-offset, calc(104px + env(safe-area-inset-top)));
   right: 10px;
 }
 
 .plot-visit-shell.is-mobile.is-clean-fullscreen.has-login-banner .map-compact-fab-row,
 .plot-visit-shell.is-mobile.is-clean-fullscreen.has-approval-banner .map-compact-fab-row {
-  top: calc(136px + env(safe-area-inset-top));
+  top: var(--plot-header-offset, calc(154px + env(safe-area-inset-top)));
 }
 
 .plot-visit-shell.is-mobile.is-clean-fullscreen .plot-directions-bottom-bar {
   bottom: calc(82px + env(safe-area-inset-bottom));
 }
 
+.plot-visit-shell.is-mobile.is-clean-fullscreen .plot-directions-bottom-bar.is-bottom-right-icon {
+  left: auto;
+  right: 12px;
+  bottom: calc(74px + env(safe-area-inset-bottom));
+  transform: none;
+}
+
 .plot-visit-shell.is-mobile.is-clean-fullscreen .mobile-iso-bottom-bar {
   bottom: calc(68px + env(safe-area-inset-bottom));
+}
+
+.plot-visit-shell.is-mobile.is-clean-fullscreen .mobile-iso-hud-bottom {
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  max-width: calc(100% - 76px);
+}
+
+/* Mobile Show Details: expand details full-screen directly beneath the header */
+.plot-visit-shell.is-mobile.is-details-fullscreen {
+  display: flex;
+  flex-direction: column;
+}
+
+.plot-visit-shell.is-mobile.is-details-fullscreen .plot-visit-stage,
+.plot-visit-shell.is-mobile.is-details-fullscreen .plot-visit-stage.is-details-scrolled:not(.is-fullscreen) {
+  flex: 0 0 0px;
+  height: 0;
+  min-height: 0;
+  max-height: 0;
+  border-bottom: none;
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.plot-visit-shell.is-mobile.is-details-fullscreen .plot-visit-drawer-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.plot-visit-shell.is-mobile.is-details-fullscreen .plot-visit-selector-bar {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  border-top: none;
+}
+
+.plot-visit-shell.is-mobile .plot-visit-header {
+  align-items: flex-start;
+}
+
+.plot-visit-shell.is-mobile .plot-visit-header-main {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
 }
 
 .plot-iso-land-label-pill {
@@ -9440,7 +9495,7 @@ html.publish-modal-open .webgl-overlay {
   outline: none;
 }
 
-/* Central lower Get Directions / Follow AR Arrows CTA on mobile land view */
+/* Mobile Get Directions (compact bottom-right emoji icon) / Follow AR Arrows CTA */
 .plot-directions-bottom-bar {
   position: absolute;
   left: 50%;
@@ -9452,6 +9507,14 @@ html.publish-modal-open .webgl-overlay {
   align-items: center;
   justify-content: center;
   max-width: calc(100% - 24px);
+}
+
+.plot-directions-bottom-bar.is-bottom-right-icon {
+  left: auto;
+  right: 12px;
+  bottom: 12px;
+  transform: none;
+  justify-content: flex-end;
 }
 
 .plot-get-directions-btn {
@@ -9468,6 +9531,60 @@ html.publish-modal-open .webgl-overlay {
   white-space: nowrap;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.56), 0 0 18px rgba(0, 245, 212, 0.36);
   border: 1.5px solid rgba(0, 245, 212, 0.72);
+}
+
+.plot-get-directions-btn.is-emoji-icon {
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  min-height: 46px;
+  padding: 0;
+  gap: 0;
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(10, 24, 44, 0.94), rgba(6, 16, 32, 0.96));
+  border: 1.5px solid rgba(0, 245, 212, 0.78);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.58), 0 0 16px rgba(0, 245, 212, 0.32);
+  backdrop-filter: blur(10px);
+}
+
+.plot-get-directions-btn.is-emoji-icon:hover,
+.plot-get-directions-btn.is-emoji-icon:focus-visible {
+  background: linear-gradient(145deg, rgba(12, 36, 56, 0.98), rgba(6, 22, 42, 0.98));
+  border-color: #00f5d4;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), 0 0 22px rgba(0, 245, 212, 0.5);
+  transform: translateY(-1px);
+}
+
+.plot-directions-emoji-stack {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  line-height: 1;
+}
+
+.plot-directions-map-emoji {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: translate(-2px, -2px);
+}
+
+.plot-directions-target-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  background: rgba(6, 12, 24, 0.94);
+  border: 1px solid rgba(0, 245, 212, 0.6);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
 }
 
 .plot-get-directions-dist {
@@ -9671,6 +9788,20 @@ html.publish-modal-open .webgl-overlay {
 .plot-share-x-btn {
   text-decoration: none;
   color: var(--text);
+}
+
+.plot-close-btn {
+  border-color: rgba(255, 77, 109, 0.52);
+  background: rgba(255, 59, 92, 0.14);
+  color: #ff4d6d;
+}
+
+.plot-close-btn:hover,
+.plot-close-btn:focus-visible {
+  border-color: rgba(255, 77, 109, 0.88);
+  background: rgba(255, 59, 92, 0.28);
+  color: #ff6b86;
+  box-shadow: 0 0 12px rgba(255, 59, 92, 0.32);
 }
 
 .plot-iso-land-dot {
@@ -16732,6 +16863,14 @@ button.is-spray-pending:disabled {
   min-height: 0;
 }
 
+.notif-item-slot:has(.info-tip-unfold) .notif-item-slot-inner {
+  overflow: visible;
+}
+
+.notif-item:has(.info-tip-unfold) .notif-item-actions {
+  width: 100%;
+}
+
 .notif-item-slot.is-exiting {
   grid-template-rows: 0fr;
   opacity: 0;
@@ -23199,7 +23338,8 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 
 .ar-land-chat-lock-row > .btn,
 .plot-land-chat-lock-row > .btn {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  width: auto;
   min-width: 0;
 }
 
@@ -23212,7 +23352,30 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 .chat-locked-inline-group {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.chat-lock-info-slot {
+  display: contents;
+}
+
+.chat-locked-inline-group:has(.info-tip-unfold),
+.plot-land-chat-lock-row:has(.info-tip-unfold),
+.ar-land-chat-lock-row:has(.info-tip-unfold) {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  flex: 1 1 100%;
+}
+
+.plot-land-chat-lock-row:has(.info-tip-unfold) > .btn,
+.ar-land-chat-lock-row:has(.info-tip-unfold) > .btn {
+  flex: 1 1 calc(100% - 32px);
+  width: auto;
+  max-width: calc(100% - 26px);
 }
 
 .btn.is-action-locked,

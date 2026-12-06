@@ -1669,6 +1669,25 @@ export default function MobileIsometricMap({
             });
           }
         });
+      const parentShell =
+        typeof stageEl.closest === 'function' ? stageEl.closest('.plot-visit-shell') : null;
+      if (parentShell) {
+        parentShell
+          .querySelectorAll(
+            '.plot-visit-header, .plot-directions-bottom-bar, .plot-login-edit-banner, .plot-approval-confirmed-banner'
+          )
+          .forEach((node) => {
+            const r = node.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && r.bottom > stageRect.top && r.top < stageRect.bottom) {
+              measuredHudRects.push({
+                x: r.left - stageRect.left,
+                y: r.top - stageRect.top,
+                w: r.width,
+                h: r.height
+              });
+            }
+          });
+      }
     }
     const reservedRects = buildDefaultHudReservedRects({
       stageWidth: w,

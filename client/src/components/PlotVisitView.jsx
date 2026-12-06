@@ -189,6 +189,7 @@ export default function PlotVisitView({
   const [desktopStagePct, setDesktopStagePct] = useState(52);
   const [desktopSplitDragging, setDesktopSplitDragging] = useState(false);
   const desktopShellRef = useRef(null);
+  const headerRef = useRef(null);
   const stageWrapRef = useRef(null);
   const desktopDragCleanupRef = useRef(null);
   const [focusParcelTick, setFocusParcelTick] = useState(0);
@@ -2206,9 +2207,52 @@ export default function PlotVisitView({
   const isCleanFullscreenMobile = Boolean(
     !isDesktop && !detailsExpanded && !error && !loading && activeParcel
   );
+  const isMobileDetailsFull = Boolean(
+    !isDesktop && detailsExpanded && !isMapFull && !error && !loading && activeParcel
+  );
   const showLoginEditBanner = Boolean(
     !user && activeParcel && !loading && !error && !loginBannerDismissed
   );
+
+  // Measure actual rendered header + top banner bottom so floating map controls & labels
+  // always sit directly below the header regardless of title/badge line wrapping.
+  useEffect(() => {
+    const shell = desktopShellRef.current;
+    if (!shell) return undefined;
+    if (!isCleanFullscreenMobile) {
+      shell.style.removeProperty('--plot-header-offset');
+      return undefined;
+    }
+    const syncHeaderOffset = () => {
+      const shellRect = shell.getBoundingClientRect?.();
+      if (!shellRect) return;
+      let maxBottom = 0;
+      const topEls = shell.querySelectorAll(
+        '.plot-visit-header, .plot-approval-confirmed-banner, .plot-login-edit-banner'
+      );
+      topEls.forEach((node) => {
+        const r = node.getBoundingClientRect?.();
+        if (r && r.height > 0) {
+          const relBottom = r.bottom - shellRect.top;
+          if (relBottom > maxBottom) maxBottom = relBottom;
+        }
+      });
+      if (maxBottom > 0) {
+        shell.style.setProperty('--plot-header-offset', `${Math.ceil(maxBottom + 8)}px`);
+      }
+    };
+    syncHeaderOffset();
+    let ro = null;
+    if (typeof ResizeObserver === 'function' && headerRef.current) {
+      ro = new ResizeObserver(syncHeaderOffset);
+      ro.observe(headerRef.current);
+    }
+    window.addEventListener('resize', syncHeaderOffset, { passive: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', syncHeaderOffset);
+    };
+  }, [isCleanFullscreenMobile, showLoginEditBanner, approvalBanner?.message, landDisplayName]);
 
   const isDesktopSplitActive = Boolean(isDesktop && detailsExpanded && !isMapFull);
   const desktopStageStyle = isDesktopSplitActive
@@ -2240,6 +2284,8 @@ export default function PlotVisitView({
       className={`mobile-parcel-visit-overlay plot-visit-shell ${
         isDesktop ? 'is-desktop' : 'is-mobile'
       } ${isCleanFullscreenMobile ? 'is-clean-fullscreen' : ''} ${
+        isMobileDetailsFull ? 'is-details-fullscreen' : ''
+      } ${
         showLoginEditBanner ? 'has-login-banner' : ''
       } ${approvalBanner?.message ? 'has-approval-banner' : ''} ${
         desktopSplitDragging ? 'is-resizing-split' : ''
@@ -2251,9 +2297,14 @@ export default function PlotVisitView({
       data-plot-parcel-id={activeParcel?.parcelId || ''}
       data-selected-target={selectedTarget}
       data-fullscreen-map={isCleanFullscreenMobile || isMapFull ? 'true' : 'false'}
+      data-details-fullscreen={isMobileDetailsFull ? 'true' : 'false'}
     >
       {/* Top Bar: Land Name, Status Tag, In-Person & Page Views Counter, Share, and Close */}
-      <header className="mobile-parcel-header plot-visit-header" data-testid="plot-visit-header">
+      <header
+        ref={headerRef}
+        className="mobile-parcel-header plot-visit-header"
+        data-testid="plot-visit-header"
+      >
         <div className="plot-visit-header-main">
           <h1 className="mobile-parcel-title">
             {loading ? 'Loading Land…' : landDisplayName}
@@ -2359,13 +2410,13 @@ export default function PlotVisitView({
           )}
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm plot-close-btn"
             data-testid="plot-close-btn"
             aria-label={isDesktop ? 'Close land view' : 'Close parcel visit view'}
             title="Close"
             onClick={onClose}
           >
-            <XeroIcon emoji="✕" size={14} />
+            <XeroIcon emoji="❌" size={14} />
           </button>
         </div>
       </header>
@@ -2490,6 +2541,8 @@ export default function PlotVisitView({
             className={`mobile-parcel-map-frame plot-visit-stage ${
               isMapFull ? 'is-fullscreen' : ''
             } ${!detailsExpanded ? 'is-expanded-view' : ''} ${
+              isMobileDetailsFull ? 'is-mobile-details-collapsed' : ''
+            } ${
               !isDesktop && detailsExpanded && detailsScrolled ? 'is-details-scrolled' : ''
             } ${isDesktopSplitActive && desktopStagePct <= 0 ? 'is-desktop-collapsed' : ''}`.trim()}
             style={desktopStageStyle}
@@ -3128,9 +3181,11 @@ export default function PlotVisitView({
               </>
             )}
 
-            {(showCentralGoogleDirectionsBtn || showCentralArArrowsBtn) && (
+            {(showCentralGoogleDirectionsBtn || showCentralArArrowsBtn) && !isMobileDetailsFull && (
               <div
-                className="plot-directions-bottom-bar"
+                className={`plot-directions-bottom-bar ${
+                  showCentralGoogleDirectionsBtn ? 'is-bottom-right-icon' : ''
+                }`.trim()}
                 data-testid="plot-directions-bottom-bar"
                 onPointerDown={(e) => e.stopPropagation()}
                 onTouchStart={(e) => e.stopPropagation()}
@@ -3141,17 +3196,32 @@ export default function PlotVisitView({
                     href={directionsUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="btn btn-primary plot-get-directions-btn"
+                    className="btn btn-primary plot-get-directions-btn is-emoji-icon"
                     data-testid="plot-get-directions-btn"
-                    aria-label={`Get directions to ${landDisplayName} in Google Maps`}
+                    data-directions-style="emoji-icon"
+                    aria-label={
+                      centralDirectionsDistanceLabel
+                        ? `Get directions to ${landDisplayName} (${centralDirectionsDistanceLabel}) in Google Maps`
+                        : `Get directions to ${landDisplayName} in Google Maps`
+                    }
+                    title={
+                      centralDirectionsDistanceLabel
+                        ? `Get Directions · ${centralDirectionsDistanceLabel}`
+                        : 'Get Directions'
+                    }
                   >
-                    <XeroIcon emoji="🧭" size={16} />
-                    <span>Get Directions</span>
-                    {centralDirectionsDistanceLabel && (
-                      <span className="plot-get-directions-dist mono">
-                        · {centralDirectionsDistanceLabel}
+                    <span className="plot-directions-emoji-stack" aria-hidden="true">
+                      <span className="plot-directions-map-emoji" data-emoji="🗺️">
+                        <XeroIcon emoji="🗺️" size={22} />
                       </span>
-                    )}
+                      <span className="plot-directions-target-badge" data-emoji="🎯">
+                        <XeroIcon emoji="🎯" size={13} />
+                      </span>
+                    </span>
+                    <span className="sr-only">
+                      Get Directions
+                      {centralDirectionsDistanceLabel ? ` · ${centralDirectionsDistanceLabel}` : ''}
+                    </span>
                   </a>
                 ) : (
                   <button
@@ -4175,13 +4245,15 @@ export default function PlotVisitView({
                                       ? ` (${plotChatSummary.messageCount})`
                                       : ''}
                                   </button>
-                                  <span data-testid="plot-land-chat-lock-info">
+                                  <span
+                                    className="chat-lock-info-slot"
+                                    data-testid="plot-land-chat-lock-info"
+                                  >
                                     <InfoTip
                                       title={
                                         plotChatAvailability.title || 'Why Chat is locked'
                                       }
-                                      mode="popover"
-                                      align="right"
+                                      mode="inline"
                                     >
                                       <div className="chat-lock-infotip-body">
                                         <span>{plotChatAvailability.reason}</span>
@@ -4247,11 +4319,13 @@ export default function PlotVisitView({
                                   ? ` (${plotChatSummary.messageCount})`
                                   : ''}
                               </button>
-                              <span data-testid="plot-land-chat-lock-info">
+                              <span
+                                className="chat-lock-info-slot"
+                                data-testid="plot-land-chat-lock-info"
+                              >
                                 <InfoTip
                                   title={plotChatAvailability.title || 'Why Land Chat is locked'}
-                                  mode="popover"
-                                  align="right"
+                                  mode="inline"
                                 >
                                   <div className="chat-lock-infotip-body">
                                     <span>{plotChatAvailability.reason}</span>

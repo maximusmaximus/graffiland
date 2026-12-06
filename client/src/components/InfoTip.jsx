@@ -129,7 +129,30 @@ export default function InfoTip({
     };
 
     const scrollParent = findScrollParent(panelRef.current || btnRef.current);
-    const openScrollTop = scrollParent ? scrollParent.scrollTop : window.scrollY || 0;
+    let openScrollTop = scrollParent ? scrollParent.scrollTop : window.scrollY || 0;
+    let ignoreScrollUntil = 0;
+    let revealRaf = 0;
+
+    if (isInline && panelRef.current && typeof panelRef.current.scrollIntoView === 'function') {
+      ignoreScrollUntil = Date.now() + 450;
+      const runReveal = () => {
+        try {
+          panelRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+        } catch {
+          try {
+            panelRef.current?.scrollIntoView?.({ block: 'nearest' });
+          } catch {
+            // ignore in restricted environments
+          }
+        }
+        openScrollTop = scrollParent ? scrollParent.scrollTop : window.scrollY || 0;
+      };
+      if (typeof window.requestAnimationFrame === 'function') {
+        revealRaf = window.requestAnimationFrame(runReveal);
+      } else {
+        runReveal();
+      }
+    }
 
     let observer = null;
     if (typeof IntersectionObserver === 'function' && panelRef.current) {
@@ -151,6 +174,10 @@ export default function InfoTip({
     const onScroll = (e) => {
       const el = panelRef.current;
       if (!el) return;
+      if (ignoreScrollUntil && Date.now() < ignoreScrollUntil) {
+        openScrollTop = scrollParent ? scrollParent.scrollTop : window.scrollY || 0;
+        return;
+      }
       if (e?.target && typeof e.target.nodeType === 'number' && el.contains(e.target)) return;
       const scTarget =
         e?.target && e.target !== document && e.target !== window && e.target.getBoundingClientRect
@@ -180,6 +207,9 @@ export default function InfoTip({
     window.addEventListener('keydown', onKeyDown, true);
 
     return () => {
+      if (revealRaf && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(revealRaf);
+      }
       tipCloseHandlers.delete(tipId);
       observer?.disconnect();
       document.removeEventListener('click', onOutsideClick);
@@ -187,7 +217,7 @@ export default function InfoTip({
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open, tipId]);
+  }, [open, tipId, isInline]);
 
   const toggleOpen = (e) => {
     e.stopPropagation();

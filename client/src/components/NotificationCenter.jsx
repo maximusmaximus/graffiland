@@ -2517,14 +2517,16 @@ function useNotificationEngine({
                         >
                           <XeroIcon emoji="🔒" size={12} /> {isMobileVariant ? 'Chat' : 'Land Chat'}
                         </button>
-                        <span data-testid="notif-land-chat-lock-info">
+                        <span
+                          className="chat-lock-info-slot"
+                          data-testid="notif-land-chat-lock-info"
+                        >
                           <InfoTip
                             title={
                               liveChatAvail.title ||
                               (isMobileVariant ? 'Why Chat is locked' : 'Why Land Chat is locked')
                             }
-                            mode="popover"
-                            align="right"
+                            mode="inline"
                           >
                             <div className="chat-lock-infotip-body">
                               <span>{liveChatAvail.reason}</span>
