@@ -767,13 +767,12 @@ export default function ARLandInspectorPanel({
                     </span>
                   </button>
                   <span
-                    className="ar-land-chat-lock-info"
+                    className="ar-land-chat-lock-info chat-lock-info-slot"
                     data-testid="ar-land-chat-lock-info"
                   >
                     <InfoTip
                       title={chatAvailability.title || 'Why Chat is locked'}
-                      mode="popover"
-                      align="right"
+                      mode="inline"
                     >
                       <div className="chat-lock-infotip-body">
                         <span>{chatAvailability.reason}</span>
