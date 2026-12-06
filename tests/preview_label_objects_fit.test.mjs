@@ -468,7 +468,213 @@ describe('Land Preview Label Clearance, Visible Land Objects (Approved + Pending
         assert.ok(view.getByTestId('plot-preview-label'));
       });
       assert.ok(view.getByTestId('plot-preview-label').textContent.includes('Black Chess Pawn'));
-      assert.ok(view.getByTestId('land-preview-pending-count').textContent.includes('1 preview'));
+      const badgeBtn = view.getByTestId('land-preview-pending-count');
+      assert.equal(badgeBtn.tagName, 'BUTTON');
+      assert.ok(badgeBtn.textContent.includes('1 preview'));
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test('5) Tapping pending preview badge opens approve/reject directly for 1 item, picker tray for 2+, and renders read-only span when unactionable', async () => {
+    const { default: LandIsometricPreview } = await loadJsxModule(
+      'client/src/components/LandIsometricPreview.jsx'
+    );
+    const { default: LandManagementModal } = await loadJsxModule(
+      'client/src/components/LandManagementModal.jsx'
+    );
+
+    const chessVol = validateAndNormalizeLandVolume({
+      lat: 37.80041,
+      lng: -122.43917,
+      widthMeters: 4,
+      depthMeters: 4,
+      heightMeters: 4,
+      rotationDeg: 0
+    }).volume;
+    const chessParcel = {
+      parcelId: 'GLAND-9Q8ZJC6E',
+      customName: 'CHESTNUT CHESS: KNIGHT',
+      centerLat: 37.80041,
+      centerLng: -122.43917,
+      volume: chessVol,
+      sculptureCount: 0,
+      sculptures: []
+    };
+    const pendingOne = {
+      id: 'pending-preview:req-1',
+      parcelId: 'GLAND-9Q8ZJC6E',
+      title: 'Black Chess Knight',
+      isPendingPreview: true,
+      pendingRequestId: 'req-1',
+      pendingRequest: { id: 'req-1', status: 'pending', action: 'create_sculpture' },
+      pendingAgentName: 'ChessBot',
+      modelType: 'custom-3d',
+      customModel: { format: 'glb', proxyUrl: '/api/signatures/requests/req-1/preview-model', scale: 1 },
+      lat: 37.80041,
+      lng: -122.43917
+    };
+    const pendingTwo = {
+      id: 'pending-preview:req-2',
+      parcelId: 'GLAND-9Q8ZJC6E',
+      title: 'White Chess Rook',
+      isPendingPreview: true,
+      pendingRequestId: 'req-2',
+      pendingRequest: { id: 'req-2', status: 'pending', action: 'create_sculpture' },
+      pendingAgentName: 'ChessBot',
+      modelType: 'custom-3d',
+      customModel: { format: 'glb', proxyUrl: '/api/signatures/requests/req-2/preview-model', scale: 1 },
+      lat: 37.80041,
+      lng: -122.43917
+    };
+
+    // Case A: Read-only preview without handlers renders plain non-interactive <span>
+    const roView = RTL.render(
+      React.createElement(LandIsometricPreview, {
+        parcel: chessParcel,
+        pendingSculptures: [pendingOne]
+      })
+    );
+    assert.equal(roView.getByTestId('land-preview-pending-count').tagName, 'SPAN');
+    roView.unmount();
+
+    // Case B: Multiple pending previews open inline chooser tray, support Escape + item pick + All in Inbox
+    const reviewed = [];
+    let inboxOpens = 0;
+    const multiView = RTL.render(
+      React.createElement(LandIsometricPreview, {
+        parcel: chessParcel,
+        pendingSculptures: [pendingOne, pendingTwo],
+        onReviewPendingPreview: (sc) => reviewed.push(sc.id),
+        onOpenPendingInbox: () => {
+          inboxOpens += 1;
+        }
+      })
+    );
+    const multiBtn = multiView.getByTestId('land-preview-pending-count');
+    assert.equal(multiBtn.tagName, 'BUTTON');
+    assert.ok(multiBtn.textContent.includes('2 previews'));
+    assert.equal(multiBtn.getAttribute('aria-expanded'), 'false');
+
+    RTL.fireEvent.click(multiBtn);
+    assert.equal(multiBtn.getAttribute('aria-expanded'), 'true');
+    const picker = multiView.getByTestId('land-preview-pending-picker');
+    const items = multiView.getAllByTestId('land-preview-pending-item');
+    assert.equal(items.length, 2);
+    assert.ok(items[1].textContent.includes('White Chess Rook'));
+
+    // Escape closes picker
+    RTL.fireEvent.keyDown(picker, { key: 'Escape' });
+    assert.equal(multiView.queryByTestId('land-preview-pending-picker'), null);
+
+    // Re-open and tap second pending item
+    RTL.fireEvent.click(multiBtn);
+    RTL.fireEvent.click(multiView.getAllByTestId('land-preview-pending-item')[1]);
+    assert.deepEqual(reviewed, ['pending-preview:req-2']);
+    assert.equal(multiView.queryByTestId('land-preview-pending-picker'), null);
+
+    // Re-open and tap All in Inbox
+    RTL.fireEvent.click(multiBtn);
+    RTL.fireEvent.click(multiView.getByTestId('land-preview-pending-inbox-btn'));
+    assert.equal(inboxOpens, 1);
+    assert.equal(multiView.queryByTestId('land-preview-pending-picker'), null);
+    multiView.unmount();
+
+    // Case C: Single pending preview in LandManagementModal closes modal & opens Approve/Reject modal directly,
+    // and multi-land dropdown displays the parcel's pending count pill
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/api/lands/mine')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            parcels: [
+              {
+                ...chessParcel,
+                settings: { requireApproval: true, frozen: false }
+              },
+              {
+                parcelId: 'GLAND-9Q8ZJC34',
+                customName: 'CHESTNUT CHESS: PAWN',
+                centerLat: 37.80023,
+                centerLng: -122.44095,
+                volume: chessVol,
+                sculptureCount: 0,
+                sculptures: [],
+                settings: { requireApproval: false, frozen: false }
+              }
+            ]
+          })
+        };
+      }
+      if (u.includes('/api/signatures/pending')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            requests: [
+              {
+                id: 'req-knight-77',
+                status: 'pending',
+                action: 'create_sculpture',
+                parcelId: 'GLAND-9Q8ZJC6E',
+                agentName: 'ChessBot',
+                payload: {
+                  title: 'Black Chess Knight',
+                  parcelId: 'GLAND-9Q8ZJC6E',
+                  modelFormat: 'glb',
+                  hasAttachedModel: true,
+                  lat: 37.80041,
+                  lng: -122.43917
+                }
+              }
+            ]
+          })
+        };
+      }
+      if (u.includes('/api/passkeys')) {
+        return { ok: true, status: 200, json: async () => ({ passkeys: [] }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    try {
+      const openedSculptures = [];
+      let modalClosed = 0;
+      const modalView = RTL.render(
+        React.createElement(LandManagementModal, {
+          user: { id: 'google:owner-1', name: 'Owner' },
+          initialParcelId: 'GLAND-9Q8ZJC6E',
+          singleLandOnly: false,
+          isMobile: true,
+          onSelectSculpture: (sc) => openedSculptures.push(sc),
+          onClose: () => {
+            modalClosed += 1;
+          }
+        })
+      );
+
+      await RTL.waitFor(() => {
+        assert.ok(modalView.getByTestId('land-preview-pending-count'));
+      });
+
+      // Open land selector dropdown and confirm pending pill shows on KNIGHT row
+      const unfoldBtn = modalView.getByTestId('land-mgmt-lands-unfold-btn');
+      RTL.fireEvent.click(unfoldBtn);
+      const pendingPills = modalView.getAllByTestId('land-mgmt-land-row-pending');
+      assert.equal(pendingPills.length, 1);
+      assert.ok(pendingPills[0].textContent.includes('1'));
+
+      // Tap ⏳ 1 preview badge -> closes Manage Land & opens SculptureModal approve/reject preview directly
+      RTL.fireEvent.click(modalView.getByTestId('land-preview-pending-count'));
+      assert.equal(modalClosed, 1);
+      assert.equal(openedSculptures.length, 1);
+      assert.equal(openedSculptures[0].isPendingPreview, true);
+      assert.equal(openedSculptures[0].pendingRequestId, 'req-knight-77');
+      assert.equal(openedSculptures[0].pendingRequest?.id, 'req-knight-77');
+      assert.equal(openedSculptures[0].title, 'Black Chess Knight');
     } finally {
       globalThis.fetch = origFetch;
     }
