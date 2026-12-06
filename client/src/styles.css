@@ -8162,17 +8162,23 @@ html.publish-modal-open .webgl-overlay {
 .welcome-slide-peek-badge {
   position: absolute;
   top: 8px;
-  left: 8px;
+  left: 6px;
   z-index: 2;
-  padding: 2px 7px;
+  padding: 2px 5px;
   border-radius: 999px;
   background: rgba(0, 245, 212, 0.18);
   border: 1px solid rgba(0, 245, 212, 0.48);
   color: #a7f3d0;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
+  font-family: var(--font-mono);
   white-space: nowrap;
   pointer-events: none;
+}
+
+.welcome-slide-peek-badge.is-peek-left {
+  left: auto;
+  right: 6px;
 }
 
 .welcome-swipe-edge-cue {
