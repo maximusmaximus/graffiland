@@ -50,6 +50,10 @@ import {
   triggerRetryNotificationAction
 } from '../utils/retryReminder.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import {
+  formatPrivateAgentLabel,
+  maskNotificationTextAgentName
+} from '../../../shared/userDisplay.mjs';
 import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
 import NotificationModelPreview3D from './NotificationModelPreview3D.jsx';
@@ -289,8 +293,27 @@ function useNotificationEngine({
     [iosPushCtx]
   );
   const [settingsSavedNotice, setSettingsSavedNotice] = useState('');
+  const [liveShowAgentNames, setLiveShowAgentNames] = useState(() =>
+    Boolean(user?.showAgentNames)
+  );
   const [anchorStyle, setAnchorStyle] = useState(null);
   const settingsNoticeTimerRef = useRef(null);
+
+  useEffect(() => {
+    setLiveShowAgentNames(Boolean(user?.showAgentNames));
+  }, [user?.showAgentNames]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onSettingsUpdated = (ev) => {
+      if (typeof ev?.detail?.showAgentNames === 'boolean') {
+        setLiveShowAgentNames(ev.detail.showAgentNames);
+      }
+    };
+    window.addEventListener('graffiland:profile-settings-updated', onSettingsUpdated);
+    return () =>
+      window.removeEventListener('graffiland:profile-settings-updated', onSettingsUpdated);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -2016,6 +2039,25 @@ function useNotificationEngine({
       .map((req) => {
         const hasPreview = isPendingSculptureAction(req.action);
         const landTitle = req.landDisplayName || req.parcelName || 'your land';
+        const rawReqAgent = String(req.agentName || '').trim();
+        const isMobileDelegated = rawReqAgent.toLowerCase() === 'mobile-delegated-publish';
+        const isAiReq = Boolean(
+          !isMobileDelegated &&
+            (String(req.requestedBy || '').toLowerCase() === 'agent' ||
+              rawReqAgent.includes(' via ') ||
+              Boolean(req.pairingCode) ||
+              Boolean(rawReqAgent))
+        );
+        const actorLabel = isAiReq
+          ? formatPrivateAgentLabel({
+              agentName: rawReqAgent,
+              username: user?.username || '',
+              userNumber: user?.userNumber || 0,
+              email: user?.email || '',
+              showAgentNames: liveShowAgentNames,
+              fallback: 'Your paired AI agent'
+            })
+          : rawReqAgent || 'Your paired AI agent';
         return {
           id: `pending-notif:${req.id}`,
           isSyntheticPending: true,
@@ -2024,8 +2066,8 @@ function useNotificationEngine({
           severity: 'action',
           title: `✍️ Approval needed: ${req.summaryTitle || 'Land Transaction'}`,
           message: hasPreview
-            ? `${req.agentName || 'Your paired agent'} requested "${req.summaryTitle || req.action}" on "${landTitle}". Preview on the map or approve right here.`
-            : `${req.agentName || 'Your paired agent'} requested "${req.summaryTitle || req.action}" on "${landTitle}".`,
+            ? `${actorLabel} requested "${req.summaryTitle || req.action}" on "${landTitle}". Preview on the map or approve right here.`
+            : `${actorLabel} requested "${req.summaryTitle || req.action}" on "${landTitle}".`,
           parcelId: req.parcelId || '',
           sculptureId: req.sculptureId || '',
           actionType: 'open_land_approval',
@@ -2034,13 +2076,21 @@ function useNotificationEngine({
           meta: {
             requestId: req.id,
             action: req.action,
-            agentName: req.agentName || '',
+            isAiPlaced: isAiReq,
+            agentName: rawReqAgent,
             landTitle,
             hasSculpturePreview: hasPreview
           }
         };
       });
-  }, [notifications, livePendingList]);
+  }, [
+    notifications,
+    livePendingList,
+    liveShowAgentNames,
+    user?.email,
+    user?.userNumber,
+    user?.username
+  ]);
 
   const syntheticGovProposalNotifs = useMemo(() => {
     const existingGovPropIdsInNotifs = new Set(
@@ -2479,13 +2529,44 @@ function useNotificationEngine({
                       Preview
                     </span>
                   )}
-                  {item.title}
+                  {(item.meta?.isAiPlaced ||
+                    item.actionType === 'open_land_approval' ||
+                    item.meta?.needsRepair) && (
+                    <span
+                      className="profile-ai-pill is-inline"
+                      data-testid="notif-item-ai-pill"
+                      style={{ marginRight: 5, verticalAlign: 'middle' }}
+                    >
+                      AI
+                    </span>
+                  )}
+                  {item.meta?.agentName
+                    ? maskNotificationTextAgentName(item.title, {
+                        rawAgentName: item.meta.agentName,
+                        username: user?.username || '',
+                        userNumber: user?.userNumber || 0,
+                        email: user?.email || '',
+                        showAgentNames: liveShowAgentNames,
+                        fallback: item.meta?.needsRepair ? 'your paired AI agent' : 'Your paired AI agent'
+                      })
+                    : item.title}
                 </strong>
                 <span className="notif-item-time">
                   {isLiveLandChat ? 'On site' : formatRelativeTime(item.createdAt)}
                 </span>
               </div>
-              <p className="notif-item-msg">{item.message}</p>
+              <p className="notif-item-msg" data-testid="notif-item-msg">
+                {item.meta?.agentName
+                  ? maskNotificationTextAgentName(item.message, {
+                      rawAgentName: item.meta.agentName,
+                      username: user?.username || '',
+                      userNumber: user?.userNumber || 0,
+                      email: user?.email || '',
+                      showAgentNames: liveShowAgentNames,
+                      fallback: item.meta?.needsRepair ? 'your paired AI agent' : 'Your paired AI agent'
+                    })
+                  : item.message}
+              </p>
               {isApprovalLink && hasSculpturePreview && (liveReq || effectiveReq) && !isExiting && (
                 <NotificationModelPreview3D
                   request={liveReq || effectiveReq}

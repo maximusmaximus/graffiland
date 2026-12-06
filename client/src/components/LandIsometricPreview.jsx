@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
+import { formatPrivateAgentLabel } from '../../../shared/userDisplay.mjs';
 import { api, resolveApiUrl } from '../utils/api.js';
 import {
   buildSculptureOgShareUrl,
@@ -511,8 +512,24 @@ export default function LandIsometricPreview({
   onSelectSculpture = null,
   onReviewPendingPreview = null,
   onOpenPendingInbox = null,
-  onFocusParcel = null
+  onFocusParcel = null,
+  showAgentNames = false,
+  ownerUsername = ''
 }) {
+  const [liveShowAgentNames, setLiveShowAgentNames] = useState(() => Boolean(showAgentNames));
+  useEffect(() => {
+    setLiveShowAgentNames(Boolean(showAgentNames));
+  }, [showAgentNames]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const sync = (ev) => {
+      if (typeof ev?.detail?.showAgentNames === 'boolean') {
+        setLiveShowAgentNames(ev.detail.showAgentNames);
+      }
+    };
+    window.addEventListener('graffiland:profile-settings-updated', sync);
+    return () => window.removeEventListener('graffiland:profile-settings-updated', sync);
+  }, []);
   const stageRef = useRef(null);
   const mapHostRef = useRef(null);
   const wireCanvasRef = useRef(null);
@@ -2147,7 +2164,18 @@ export default function LandIsometricPreview({
                           {sc.title || 'Pending Artwork'}
                         </span>
                         <span className="land-preview-pending-item-meta mono">
-                          {sc.pendingAgentName ? `${sc.pendingAgentName} · ` : ''}
+                          {sc.pendingAgentName
+                            ? `${formatPrivateAgentLabel({
+                                agentName: sc.pendingAgentName,
+                                username:
+                                  ownerUsername ||
+                                  parcel?.collaboratorUsername ||
+                                  parcel?.stewardUsername ||
+                                  '',
+                                showAgentNames: liveShowAgentNames,
+                                fallback: 'AI Agent'
+                              })} · `
+                            : ''}
                           {modelFormatLabel}
                         </span>
                       </span>
