@@ -289,7 +289,17 @@ import {
   listActivities,
   getActivityById,
   recordActivityProgress,
-  listActivityTemplates
+  listActivityTemplates,
+  createCheckpointGroupOrPropose,
+  updateCheckpointGroupOrPropose,
+  deleteCheckpointGroupOrPropose,
+  addCheckpointsBatchOrPropose,
+  deleteSingleCheckpoint,
+  listCheckpointGroups,
+  listCheckpoints,
+  getCheckpointProgress,
+  recordCheckpointCrossing,
+  resetCheckpointProgress
 } from '../../shared/mcpService.mjs';
 import { buildViewerDedupKey, recordLandView } from '../../shared/landViewService.mjs';
 import {
@@ -5282,9 +5292,11 @@ export default {
     if (landConsensusKeysMatch && request.method === 'GET') {
       try {
         const parcelId = decodeURIComponent(landConsensusKeysMatch[1]);
+        const user = await getAuthUser(request, env, cfg).catch(() => null);
         const out = await listPhysicalKeyObjects(d1Adapter, {
           parcelId,
-          includeDisabled: url.searchParams.get('includeDisabled') === '1'
+          includeDisabled: url.searchParams.get('includeDisabled') === '1',
+          user
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
@@ -5357,6 +5369,251 @@ export default {
         return jsonResponse(out, 200, request);
       } catch (err) {
         return jsonResponse({ error: err.message || 'Consensus status lookup failed' }, err?.statusCode || 400, request);
+      }
+    }
+
+    // ─── Primitive 2.7: Spatial Checkpoints & Gate Courses (Unlimited Scale) ───
+    const landCheckpointGroupsMatch = pathname.match(/^\/api\/lands\/([^/]+)\/checkpoint-groups$/);
+    if (landCheckpointGroupsMatch && request.method === 'GET') {
+      try {
+        const parcelId = decodeURIComponent(landCheckpointGroupsMatch[1]);
+        const user = await getAuthUser(request, env, cfg).catch(() => null);
+        const out = await listCheckpointGroups(d1Adapter, {
+          parcelId,
+          activityId: url.searchParams.get('activityId') || '',
+          user,
+          includeHidden: url.searchParams.get('includeHidden') === '1',
+          offset: Number(url.searchParams.get('offset') || 0),
+          limit: Number(url.searchParams.get('limit') || 50)
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Failed to list checkpoint groups' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (landCheckpointGroupsMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const parcelId = decodeURIComponent(landCheckpointGroupsMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('checkpoint_create', { user, resourceKey: parcelId });
+        const out = await createCheckpointGroupOrPropose(d1Adapter, {
+          parcelId,
+          input: body,
+          user,
+          signerAddress: body?.signerAddress || '',
+          proposerSignature: body?.signature || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          polProof: body?.polProof || null,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Checkpoint group creation failed', {
+          user,
+          scope: 'checkpoint_create'
+        });
+      }
+    }
+
+    const cpGroupItemMatch = pathname.match(/^\/api\/checkpoint-groups\/([^/]+)$/);
+    if (cpGroupItemMatch && (request.method === 'PATCH' || request.method === 'PUT')) {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const groupId = decodeURIComponent(cpGroupItemMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('checkpoint_create', { user, resourceKey: groupId });
+        const out = await updateCheckpointGroupOrPropose(d1Adapter, {
+          groupId,
+          patch: body,
+          user,
+          signerAddress: body?.signerAddress || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Checkpoint group update failed', {
+          user,
+          scope: 'checkpoint_create'
+        });
+      }
+    }
+
+    if (cpGroupItemMatch && request.method === 'DELETE') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const groupId = decodeURIComponent(cpGroupItemMatch[1]);
+        await guardWorkerWrite('checkpoint_create', { user, resourceKey: groupId });
+        const out = await deleteCheckpointGroupOrPropose(d1Adapter, {
+          groupId,
+          user,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Checkpoint group deletion failed', {
+          user,
+          scope: 'checkpoint_create'
+        });
+      }
+    }
+
+    const cpGroupListMatch = pathname.match(/^\/api\/checkpoint-groups\/([^/]+)\/checkpoints$/);
+    if (cpGroupListMatch && request.method === 'GET') {
+      try {
+        const groupId = decodeURIComponent(cpGroupListMatch[1]);
+        const user = await getAuthUser(request, env, cfg).catch(() => null);
+        const out = await listCheckpoints(d1Adapter, {
+          groupId,
+          user,
+          includeHidden: url.searchParams.get('includeHidden') === '1',
+          offset: Number(url.searchParams.get('offset') || 0),
+          limit: Number(url.searchParams.get('limit') || 100),
+          nearLat: url.searchParams.get('nearLat'),
+          nearLng: url.searchParams.get('nearLng'),
+          radiusM: url.searchParams.get('radiusM')
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Failed to list checkpoints' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    const cpGroupBatchMatch = pathname.match(/^\/api\/checkpoint-groups\/([^/]+)\/checkpoints\/batch$/);
+    if (cpGroupBatchMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const groupId = decodeURIComponent(cpGroupBatchMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('checkpoint_create', { user, resourceKey: groupId });
+        const out = await addCheckpointsBatchOrPropose(d1Adapter, {
+          groupId,
+          checkpoints: Array.isArray(body?.checkpoints) ? body.checkpoints : Array.isArray(body) ? body : [],
+          user,
+          signerAddress: body?.signerAddress || '',
+          proposerSignature: body?.signature || '',
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          polProof: body?.polProof || null,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Checkpoint batch insert failed', {
+          user,
+          scope: 'checkpoint_create'
+        });
+      }
+    }
+
+    const singleCpDeleteMatch = pathname.match(/^\/api\/checkpoints\/([^/]+)$/);
+    if (singleCpDeleteMatch && request.method === 'DELETE') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const checkpointId = decodeURIComponent(singleCpDeleteMatch[1]);
+        await guardWorkerWrite('checkpoint_create', { user, resourceKey: checkpointId });
+        const out = await deleteSingleCheckpoint(d1Adapter, { checkpointId, user });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Checkpoint delete failed', {
+          user,
+          scope: 'checkpoint_create'
+        });
+      }
+    }
+
+    const cpGroupCrossMatch = pathname.match(/^\/api\/checkpoint-groups\/([^/]+)\/cross$/);
+    if (cpGroupCrossMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const groupId = decodeURIComponent(cpGroupCrossMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('checkpoint_cross', { user, resourceKey: groupId });
+        const out = await recordCheckpointCrossing(d1Adapter, {
+          groupId,
+          user,
+          samples: body?.samples,
+          lat: body?.lat,
+          lng: body?.lng,
+          dx: body?.dx,
+          dy: body?.dy,
+          dz: body?.dz,
+          prevLat: body?.prevLat,
+          prevLng: body?.prevLng,
+          prevDx: body?.prevDx,
+          prevDy: body?.prevDy,
+          prevDz: body?.prevDz,
+          accuracyM: body?.accuracyM ?? body?.accuracy,
+          dwellMs: body?.dwellMs,
+          detectionSource: body?.detectionSource,
+          passNonce: body?.passNonce || '',
+          sampledAt: body?.sampledAt || '',
+          signerAddress: body?.signerAddress || ''
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Checkpoint crossing failed', {
+          user,
+          scope: 'checkpoint_cross'
+        });
+      }
+    }
+
+    const cpGroupResetMatch = pathname.match(/^\/api\/checkpoint-groups\/([^/]+)\/reset$/);
+    if (cpGroupResetMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const groupId = decodeURIComponent(cpGroupResetMatch[1]);
+        await guardWorkerWrite('checkpoint_cross', { user, resourceKey: groupId });
+        const out = await resetCheckpointProgress(d1Adapter, { groupId, user });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Checkpoint progress reset failed', {
+          user,
+          scope: 'checkpoint_cross'
+        });
+      }
+    }
+
+    const cpGroupProgressMatch = pathname.match(/^\/api\/checkpoint-groups\/([^/]+)\/progress$/);
+    if (cpGroupProgressMatch && request.method === 'GET') {
+      try {
+        const groupId = decodeURIComponent(cpGroupProgressMatch[1]);
+        const user = await getAuthUser(request, env, cfg).catch(() => null);
+        const out = await getCheckpointProgress(d1Adapter, {
+          groupId,
+          user,
+          actorSub: url.searchParams.get('actorSub') || ''
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Checkpoint progress lookup failed' },
+          err?.statusCode || 400,
+          request
+        );
       }
     }
 

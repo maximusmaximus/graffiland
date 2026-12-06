@@ -25,7 +25,13 @@ export const TRIGGER_TYPES = Object.freeze([
   'chat_command'
 ]);
 
-export const TRIGGER_UNLOCK_MODES = Object.freeze(['none', 'chat_command', 'key', 'physical_key']);
+export const TRIGGER_UNLOCK_MODES = Object.freeze([
+  'none',
+  'chat_command',
+  'key',
+  'physical_key',
+  'checkpoint_group'
+]);
 
 export const TRIGGER_ACTION_TYPES = Object.freeze([
   'notify',
@@ -70,6 +76,7 @@ export function normalizeChatCommand(raw) {
 
 export function serializeTriggerRow(row, { includeSecretMeta = false } = {}) {
   if (!row) return null;
+  const actionPayload = parseJsonSafe(row.action_payload_json, {});
   return {
     id: row.id,
     parcelId: row.parcel_id,
@@ -81,10 +88,11 @@ export function serializeTriggerRow(row, { includeSecretMeta = false } = {}) {
     isHidden: Boolean(row.is_hidden),
     unlockMode: row.unlock_mode || 'none',
     unlockHint: row.unlock_hint || '',
+    requiredCheckpointGroupId: String(actionPayload.requiredCheckpointGroupId || ''),
     chatCommand: row.is_hidden && !includeSecretMeta ? '' : row.chat_command || '',
     proximityRadiusM: Number(row.proximity_radius_m || 4),
     actionType: row.action_type || 'notify',
-    actionPayload: parseJsonSafe(row.action_payload_json, {}),
+    actionPayload,
     physicsMeta: parseJsonSafe(row.physics_meta_json, {}),
     cooldownSec: Number(row.cooldown_sec || 0),
     enabled: Boolean(row.enabled),
@@ -210,12 +218,24 @@ export async function validateTriggerInput(db, { parcelId, input = /** @type {Re
     );
   }
 
-  const actionPayload =
+  const baseActionPayload =
     input.actionPayload && typeof input.actionPayload === 'object'
-      ? input.actionPayload
+      ? { ...input.actionPayload }
       : input.action_payload && typeof input.action_payload === 'object'
-        ? input.action_payload
+        ? { ...input.action_payload }
         : {};
+  const requiredCheckpointGroupId = String(
+    input.requiredCheckpointGroupId ??
+      input.required_checkpoint_group_id ??
+      baseActionPayload.requiredCheckpointGroupId ??
+      ''
+  )
+    .trim()
+    .slice(0, 80);
+  if (requiredCheckpointGroupId) {
+    baseActionPayload.requiredCheckpointGroupId = requiredCheckpointGroupId;
+  }
+  const actionPayload = baseActionPayload;
   const actionPayloadJson = JSON.stringify(actionPayload);
   if (actionPayloadJson.length > 8192) {
     throw new McpServiceError('actionPayload exceeds maximum size (8 KB).', 400);
@@ -437,6 +457,30 @@ export async function listTriggers(
     ? await sha256Hex(String(unlockSecret).trim().toLowerCase())
     : '';
 
+  const hasHiddenRows = (rows || []).some((r) => Boolean(r.is_hidden));
+  const completedGroupIds = new Set();
+  const checkpointUnlockedTriggerIds = new Set();
+  if (hasHiddenRows && !canSeeHidden && roleCtx.actorSub) {
+    const cpDone = await db
+      .all(
+        `SELECT DISTINCT g.id AS group_id, g.on_complete_action_type AS action_type, g.on_complete_target_id AS target_id
+         FROM checkpoint_user_progress p
+         JOIN land_checkpoint_groups g ON g.id = p.group_id
+         WHERE p.parcel_id = ? AND p.actor_sub = ? AND p.status = 'completed' AND g.enabled = 1`,
+        [roleCtx.parcel.parcelId, roleCtx.actorSub]
+      )
+      .catch(() => []);
+    for (const r of cpDone || []) {
+      if (r.group_id) completedGroupIds.add(String(r.group_id));
+      if (
+        (r.action_type === 'reveal_hidden_trigger' || r.action_type === 'fire_trigger') &&
+        r.target_id
+      ) {
+        checkpointUnlockedTriggerIds.add(String(r.target_id));
+      }
+    }
+  }
+
   const triggers = [];
   let hiddenCount = 0;
 
@@ -447,13 +491,20 @@ export async function listTriggers(
         Boolean(providedHash) &&
         Boolean(row.unlock_secret_hash) &&
         providedHash === row.unlock_secret_hash;
-      if (!canSeeHidden && !unlockedBySecret) {
+      const ap = parseJsonSafe(row.action_payload_json, {});
+      const reqGroupId = String(ap.requiredCheckpointGroupId || '').trim();
+      const unlockedByCheckpoint =
+        checkpointUnlockedTriggerIds.has(row.id) ||
+        Boolean(reqGroupId && completedGroupIds.has(reqGroupId));
+      if (!canSeeHidden && !unlockedBySecret && !unlockedByCheckpoint) {
         hiddenCount += 1;
         continue;
       }
       triggers.push({
-        ...serializeTriggerRow(row, { includeSecretMeta: canSeeHidden || unlockedBySecret }),
-        unlocked: unlockedBySecret || canSeeHidden
+        ...serializeTriggerRow(row, {
+          includeSecretMeta: canSeeHidden || unlockedBySecret || unlockedByCheckpoint
+        }),
+        unlocked: unlockedBySecret || unlockedByCheckpoint || canSeeHidden
       });
     } else {
       triggers.push(serializeTriggerRow(row, { includeSecretMeta: canSeeHidden }));
@@ -523,7 +574,37 @@ export async function fireTrigger(
     }
   }
 
-  // Hidden Trigger unlock check
+  // Hidden Trigger & Checkpoint Group unlock check
+  const rowActionPayload = parseJsonSafe(row.action_payload_json, {});
+  const requiredCheckpointGroupId = String(rowActionPayload.requiredCheckpointGroupId || '').trim();
+  const isManager = roleCtx.isLandholderPreDao || roleCtx.isDaoMember;
+
+  const checkActorCheckpointUnlock = async () => {
+    if (!roleCtx.actorSub) return false;
+    if (requiredCheckpointGroupId) {
+      const hit = await db
+        .get(
+          `SELECT id FROM checkpoint_user_progress
+           WHERE group_id = ? AND actor_sub = ? AND status = 'completed' LIMIT 1`,
+          [requiredCheckpointGroupId, roleCtx.actorSub]
+        )
+        .catch(() => null);
+      if (hit?.id) return true;
+    }
+    const targetHit = await db
+      .get(
+        `SELECT p.id FROM checkpoint_user_progress p
+         JOIN land_checkpoint_groups g ON g.id = p.group_id
+         WHERE p.parcel_id = ? AND p.actor_sub = ? AND p.status = 'completed'
+           AND g.enabled = 1 AND g.on_complete_target_id = ?
+           AND g.on_complete_action_type IN ('reveal_hidden_trigger', 'fire_trigger')
+         LIMIT 1`,
+        [row.parcel_id, roleCtx.actorSub, row.id]
+      )
+      .catch(() => null);
+    return Boolean(targetHit?.id);
+  };
+
   let unlocked = !row.is_hidden;
   if (row.is_hidden) {
     const candidate =
@@ -531,8 +612,9 @@ export async function fireTrigger(
         ? normalizeChatCommand(chatCommand || unlockSecret)
         : String(unlockSecret || chatCommand || '').trim();
     const candidateHash = candidate ? await sha256Hex(candidate.toLowerCase()) : '';
-    const isManager = roleCtx.isLandholderPreDao || roleCtx.isDaoMember;
-    if (!isManager && (!row.unlock_secret_hash || candidateHash !== row.unlock_secret_hash)) {
+    const secretOk = Boolean(row.unlock_secret_hash && candidateHash === row.unlock_secret_hash);
+    const checkpointOk = !isManager && !secretOk ? await checkActorCheckpointUnlock() : false;
+    if (!isManager && !secretOk && !checkpointOk) {
       await recordTriggerAudit(db, {
         triggerId: row.id,
         parcelId: row.parcel_id,
@@ -540,15 +622,35 @@ export async function fireTrigger(
         actorSub: roleCtx.actorSub,
         actorRole: roleCtx.role,
         actorAddress: roleCtx.actorAddress,
-        detail: { reason: 'hidden_locked', unlockMode: row.unlock_mode }
+        detail: { reason: 'hidden_locked', unlockMode: row.unlock_mode, requiredCheckpointGroupId }
       });
-      throw new McpServiceError('Hidden Trigger requires the matching chat command or key.', 403, {
-        code: 'TRIGGER_LOCKED',
-        unlockMode: row.unlock_mode,
-        unlockHint: row.unlock_hint || ''
-      });
+      throw new McpServiceError(
+        row.unlock_mode === 'checkpoint_group'
+          ? 'Hidden Trigger requires completing its spatial checkpoint course first.'
+          : 'Hidden Trigger requires the matching chat command or key.',
+        403,
+        {
+          code: 'TRIGGER_LOCKED',
+          unlockMode: row.unlock_mode,
+          unlockHint: row.unlock_hint || '',
+          requiredCheckpointGroupId
+        }
+      );
     }
     unlocked = true;
+  } else if (row.unlock_mode === 'checkpoint_group' && requiredCheckpointGroupId && !isManager) {
+    const checkpointOk = await checkActorCheckpointUnlock();
+    if (!checkpointOk) {
+      throw new McpServiceError(
+        'Trigger requires completing its spatial checkpoint course first.',
+        403,
+        {
+          code: 'TRIGGER_CHECKPOINT_LOCKED',
+          requiredCheckpointGroupId,
+          unlockHint: row.unlock_hint || ''
+        }
+      );
+    }
   }
 
   // Chat command match check (for non-hidden chat_command triggers too)

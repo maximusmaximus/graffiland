@@ -295,7 +295,17 @@ import {
   listActivities,
   getActivityById,
   recordActivityProgress,
-  listActivityTemplates
+  listActivityTemplates,
+  createCheckpointGroupOrPropose,
+  updateCheckpointGroupOrPropose,
+  deleteCheckpointGroupOrPropose,
+  addCheckpointsBatchOrPropose,
+  deleteSingleCheckpoint,
+  listCheckpointGroups,
+  listCheckpoints,
+  getCheckpointProgress,
+  recordCheckpointCrossing,
+  resetCheckpointProgress
 } from '../shared/mcpService.mjs';
 import {
   b64ToModelBytes,
@@ -3542,7 +3552,8 @@ export function createAppServer(serverOptions = {}) {
     handleChatRoute((req) =>
       listPhysicalKeyObjects(chatDb, {
         parcelId: req.params.parcelId,
-        includeDisabled: req.query?.includeDisabled === '1'
+        includeDisabled: req.query?.includeDisabled === '1',
+        user: getAuthUserFromRequest(req)
       })
     )
   );
@@ -3600,6 +3611,183 @@ export function createAppServer(serverOptions = {}) {
         keyObjectId: String(req.query?.keyObjectId || ''),
         sessionId: String(req.query?.sessionId || ''),
         parcelId: String(req.query?.parcelId || '')
+      })
+    )
+  );
+
+  // ─── Primitive 2.7: Spatial Checkpoints & Gate Courses (Unlimited Scale) ───
+  app.get(
+    '/api/lands/:parcelId/checkpoint-groups',
+    handleChatRoute((req) =>
+      listCheckpointGroups(chatDb, {
+        parcelId: req.params.parcelId,
+        activityId: String(req.query?.activityId || ''),
+        user: getAuthUserFromRequest(req),
+        includeHidden: String(req.query?.includeHidden || '') === '1',
+        offset: Number(req.query?.offset || 0),
+        limit: Number(req.query?.limit || 50)
+      })
+    )
+  );
+
+  app.post(
+    '/api/lands/:parcelId/checkpoint-groups',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        createCheckpointGroupOrPropose(chatDb, {
+          parcelId: req.params.parcelId,
+          input: req.body || {},
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          proposerSignature: req.body?.signature || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          polProof: req.body?.polProof || null,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'checkpoint_create', resourceKey: (req) => req.params.parcelId }
+    )
+  );
+
+  app.patch(
+    '/api/checkpoint-groups/:groupId',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        updateCheckpointGroupOrPropose(chatDb, {
+          groupId: req.params.groupId,
+          patch: req.body || {},
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'checkpoint_create', resourceKey: (req) => req.params.groupId }
+    )
+  );
+
+  app.delete(
+    '/api/checkpoint-groups/:groupId',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        deleteCheckpointGroupOrPropose(chatDb, {
+          groupId: req.params.groupId,
+          user: req.user,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'checkpoint_create', resourceKey: (req) => req.params.groupId }
+    )
+  );
+
+  app.get(
+    '/api/checkpoint-groups/:groupId/checkpoints',
+    handleChatRoute((req) =>
+      listCheckpoints(chatDb, {
+        groupId: req.params.groupId,
+        user: getAuthUserFromRequest(req),
+        includeHidden: String(req.query?.includeHidden || '') === '1',
+        offset: Number(req.query?.offset || 0),
+        limit: Number(req.query?.limit || 100),
+        nearLat: req.query?.nearLat ?? null,
+        nearLng: req.query?.nearLng ?? null,
+        radiusM: req.query?.radiusM ?? null
+      })
+    )
+  );
+
+  app.post(
+    '/api/checkpoint-groups/:groupId/checkpoints/batch',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        addCheckpointsBatchOrPropose(chatDb, {
+          groupId: req.params.groupId,
+          checkpoints: Array.isArray(req.body?.checkpoints)
+            ? req.body.checkpoints
+            : Array.isArray(req.body)
+              ? req.body
+              : [],
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          proposerSignature: req.body?.signature || '',
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          polProof: req.body?.polProof || null,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'checkpoint_create', resourceKey: (req) => req.params.groupId }
+    )
+  );
+
+  app.delete(
+    '/api/checkpoints/:checkpointId',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        deleteSingleCheckpoint(chatDb, {
+          checkpointId: req.params.checkpointId,
+          user: req.user
+        }),
+      { abuseScope: 'checkpoint_create', resourceKey: (req) => req.params.checkpointId }
+    )
+  );
+
+  app.post(
+    '/api/checkpoint-groups/:groupId/cross',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        recordCheckpointCrossing(chatDb, {
+          groupId: req.params.groupId,
+          user: req.user,
+          samples: req.body?.samples,
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          dx: req.body?.dx,
+          dy: req.body?.dy,
+          dz: req.body?.dz,
+          prevLat: req.body?.prevLat,
+          prevLng: req.body?.prevLng,
+          prevDx: req.body?.prevDx,
+          prevDy: req.body?.prevDy,
+          prevDz: req.body?.prevDz,
+          accuracyM: req.body?.accuracyM ?? req.body?.accuracy,
+          dwellMs: req.body?.dwellMs,
+          detectionSource: req.body?.detectionSource,
+          passNonce: req.body?.passNonce || '',
+          sampledAt: req.body?.sampledAt || '',
+          signerAddress: req.body?.signerAddress || ''
+        }),
+      { abuseScope: 'checkpoint_cross', resourceKey: (req) => req.params.groupId }
+    )
+  );
+
+  app.post(
+    '/api/checkpoint-groups/:groupId/reset',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        resetCheckpointProgress(chatDb, {
+          groupId: req.params.groupId,
+          user: req.user
+        }),
+      { abuseScope: 'checkpoint_cross', resourceKey: (req) => req.params.groupId }
+    )
+  );
+
+  app.get(
+    '/api/checkpoint-groups/:groupId/progress',
+    handleChatRoute((req) =>
+      getCheckpointProgress(chatDb, {
+        groupId: req.params.groupId,
+        user: getAuthUserFromRequest(req),
+        actorSub: String(req.query?.actorSub || '')
       })
     )
   );

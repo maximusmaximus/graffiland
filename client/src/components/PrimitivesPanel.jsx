@@ -9,6 +9,7 @@ import TransportModal from './TransportModal.jsx';
 import ConsensusKeyModal from './ConsensusKeyModal.jsx';
 import ActivityGalleryModal from './ActivityGalleryModal.jsx';
 import ActivityBuilderModal from './ActivityBuilderModal.jsx';
+import CheckpointsModal from './CheckpointsModal.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 
 const TRIGGER_LABELS = {
@@ -96,6 +97,8 @@ export default function PrimitivesPanel({
   const [consensusOpen, setConsensusOpen] = useState(false);
   const [activitiesOpen, setActivitiesOpen] = useState(false);
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [checkpointsOpen, setCheckpointsOpen] = useState(false);
+  const [checkpointGroupCount, setCheckpointGroupCount] = useState(0);
   const [builderTemplate, setBuilderTemplate] = useState(null);
 
   // Add Trigger form
@@ -127,7 +130,7 @@ export default function PrimitivesPanel({
       setLoading(true);
       try {
         const idsToUse = extraUnlockedIds || unlockedTriggerIds;
-        const [trgRes, lnkRes] = await Promise.all([
+        const [trgRes, lnkRes, cpRes] = await Promise.all([
           api.listTriggers(parcelId, {
             sculptureId,
             includeHidden: true,
@@ -137,12 +140,16 @@ export default function PrimitivesPanel({
             sculptureId,
             includeHidden: true,
             unlockedTriggerIds: idsToUse
-          })
+          }),
+          !sculptureId
+            ? api.listCheckpointGroups(parcelId, { limit: 20 }).catch(() => ({ total: 0 }))
+            : Promise.resolve({ total: 0 })
         ]);
         setTriggers(Array.isArray(trgRes?.triggers) ? trgRes.triggers : []);
         setHiddenTriggerCount(Number(trgRes?.hiddenCount || 0));
         setLinks(Array.isArray(lnkRes?.links) ? lnkRes.links : []);
         setHiddenLinkCount(Number(lnkRes?.hiddenCount || 0));
+        setCheckpointGroupCount(Number(cpRes?.total || 0));
         if (trgRes?.role) setRole(trgRes.role);
       } catch (err) {
         setErrorMsg(err?.message || 'Could not load Triggers & Links.');
@@ -371,6 +378,17 @@ export default function PrimitivesPanel({
                 }}
               >
                 🎮 Activities
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                data-testid="prim-open-checkpoints-btn"
+                onClick={() => {
+                  triggerHaptic('tap');
+                  setCheckpointsOpen(true);
+                }}
+              >
+                🚩 Checkpoints{checkpointGroupCount > 0 ? ` (${checkpointGroupCount})` : ''}
               </button>
               <button
                 type="button"
@@ -929,6 +947,21 @@ export default function PrimitivesPanel({
           onFocusParcel?.(pid);
         }}
         onClose={() => setActivitiesOpen(false)}
+      />
+
+      <CheckpointsModal
+        open={checkpointsOpen}
+        parcelId={parcelId}
+        parcelName={parcelName}
+        triggers={triggers}
+        links={links}
+        user={user}
+        isMobile={compact}
+        onChanged={() => {
+          loadPrimitives();
+          onChanged?.();
+        }}
+        onClose={() => setCheckpointsOpen(false)}
       />
 
       <ActivityBuilderModal

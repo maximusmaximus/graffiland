@@ -339,6 +339,34 @@ export const ABUSE_BUDGETS = Object.freeze({
     requirePowAtLevel2: true,
     level3MinSpacingSec: 30,
     duplicateWindowSec: 20
+  },
+  checkpoint_create: {
+    label: 'Spatial Checkpoint group or batch write',
+    burstMax: 80,
+    burstWindowSec: 600,
+    newAccountBurstMax: 40,
+    sustainedMax: 600,
+    sustainedWindowSec: 86400,
+    newAccountSustainedMax: 200,
+    minSpacingSec: 0,
+    dualKeyIp: true,
+    requirePowAtLevel2: true,
+    level3MinSpacingSec: 10,
+    duplicateWindowSec: 0
+  },
+  checkpoint_cross: {
+    label: 'Spatial Checkpoint crossing sync',
+    burstMax: 180,
+    burstWindowSec: 300,
+    newAccountBurstMax: 120,
+    sustainedMax: 3600,
+    sustainedWindowSec: 86400,
+    newAccountSustainedMax: 1200,
+    minSpacingSec: 0,
+    dualKeyIp: false,
+    requirePowAtLevel2: false,
+    level3MinSpacingSec: 2,
+    duplicateWindowSec: 0
   }
 });
 

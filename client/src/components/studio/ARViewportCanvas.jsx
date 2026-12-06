@@ -31,6 +31,13 @@ import {
 import { estimateCameraVerticalFovDeg } from '../../utils/arSensorFusion.js';
 import { resolveRelativeOrbBucket } from '../../utils/arCalibrationManager.js';
 import {
+  createCheckpointTracker,
+  selectSpatialLodCheckpoints,
+  syncThreeCheckpointMeshes
+} from '../../utils/arCheckpointTracker.js';
+import { api } from '../../utils/api.js';
+import { triggerHaptic } from '../../utils/haptics.js';
+import {
   computeApproachedLandOpacityProfile,
   computeLiveLandEdgeDistanceMeters,
   createWalkingApproachTracker,
@@ -156,6 +163,8 @@ function ARViewportCanvasInner({
   onVideoMounted = null,
   onCameraRefreshNeeded = null,
   onArLandGuidance = null,
+  activeCheckpointCourse = null,
+  onCheckpointCourseEvent = null,
   fadeOtherItemsRef = null,
   isolatePublishArt = false,
   isolatePublishArtRef = null,
@@ -184,6 +193,10 @@ function ARViewportCanvasInner({
   snapshotCaptureBridgeRef = null
 }) {
   const [contextLost, setContextLost] = useState(false);
+  const [activeCheckpointHud, setActiveCheckpointHud] = useState(null);
+  const checkpointMeshGroupRef = useRef(null);
+  const onCheckpointCourseEventRef = useRef(onCheckpointCourseEvent);
+  onCheckpointCourseEventRef.current = onCheckpointCourseEvent;
   const contextLostRef = useRef(false);
   const needsRemountOnResumeRef = useRef(false);
   const contextRecoverTimerRef = useRef(null);
@@ -196,6 +209,149 @@ function ARViewportCanvasInner({
   onAutoSnapshotCaptureRef.current = onAutoSnapshotCapture;
   const webxrActivePropRef = useRef(Boolean(webxrActive));
   webxrActivePropRef.current = Boolean(webxrActive);
+
+  // Primitive 2.7: Mount spatial LOD checkpoint rings/arches/boxes/orbs (closest 16 + next 3 ordered)
+  // and run live AR-pose / GPS line-segment pass-through tracking when an active course is supplied.
+  useEffect(() => {
+    const group = activeCheckpointCourse?.group || null;
+    const checkpoints = Array.isArray(activeCheckpointCourse?.checkpoints)
+      ? activeCheckpointCourse.checkpoints
+      : [];
+    const parcelVolume = activeCheckpointCourse?.parcelVolume || null;
+    const scene = sceneRef?.current;
+
+    if (!group || checkpoints.length === 0) {
+      setActiveCheckpointHud(null);
+      if (checkpointMeshGroupRef.current && checkpointMeshGroupRef.current.parent) {
+        syncThreeCheckpointMeshes(THREE, checkpointMeshGroupRef.current, []);
+        checkpointMeshGroupRef.current.parent.remove(checkpointMeshGroupRef.current);
+        checkpointMeshGroupRef.current = null;
+      }
+      return undefined;
+    }
+
+    const initialPassed = Array.isArray(activeCheckpointCourse?.progress?.passedCheckpointIds)
+      ? activeCheckpointCourse.progress.passedCheckpointIds
+      : [];
+    const reqTotal = Number(
+      activeCheckpointCourse?.progress?.requiredCount ||
+        group.effectiveRequiredCount ||
+        group.checkpointCount ||
+        checkpoints.length
+    );
+    const parcelRot = Number(parcelVolume?.rotationDeg || 0);
+
+    let meshGroup = checkpointMeshGroupRef.current;
+    if (scene) {
+      if (!meshGroup) {
+        meshGroup = new THREE.Group();
+        meshGroup.name = 'sprayland-spatial-checkpoints-lod';
+        checkpointMeshGroupRef.current = meshGroup;
+      }
+      if (meshGroup.parent !== scene) scene.add(meshGroup);
+      const initialLod = selectSpatialLodCheckpoints(checkpoints, { dx: 0, dy: 0, dz: 0 }, {
+        passedIds: new Set(initialPassed),
+        visibility: group.visibility || 'visible',
+        completionMode: group.completionMode || 'all_any_order'
+      });
+      syncThreeCheckpointMeshes(THREE, meshGroup, initialLod, {
+        passedIds: new Set(initialPassed),
+        parcelRotationDeg: parcelRot
+      });
+    }
+
+    let wrongDirTimer = null;
+    const setHud = (patch) =>
+      setActiveCheckpointHud((prev) => ({
+        passed: initialPassed.length,
+        required: reqTotal,
+        remainingSec: activeCheckpointCourse?.progress?.remainingSec ?? null,
+        dwellPct: 0,
+        wrongDir: false,
+        completed: activeCheckpointCourse?.progress?.status === 'completed',
+        ...(prev || {}),
+        ...patch
+      }));
+    setHud({});
+
+    const tracker = createCheckpointTracker({
+      group,
+      checkpoints,
+      parcelVolume,
+      initialPassedIds: initialPassed,
+      syncFn: (gId, payload) => api.crossCheckpointGroup(gId, payload),
+      onLocalPass: (cp, info) => {
+        triggerHaptic('tap');
+        setHud({ passed: info.passedCount, required: reqTotal, dwellPct: 0, wrongDir: false });
+        onCheckpointCourseEventRef.current?.({ type: 'local_pass', checkpoint: cp, info });
+      },
+      onDwellUpdate: (dwellMap) => {
+        const vals = Object.values(dwellMap || {});
+        const maxPct = vals.length ? Math.round(Math.max(...vals) * 100) : 0;
+        setHud({ dwellPct: maxPct });
+      },
+      onWrongDirection: (cp) => {
+        setHud({ wrongDir: true });
+        if (wrongDirTimer) clearTimeout(wrongDirTimer);
+        wrongDirTimer = setTimeout(() => setHud({ wrongDir: false }), 1600);
+        onCheckpointCourseEventRef.current?.({ type: 'wrong_direction', checkpoint: cp });
+      },
+      onSyncResult: (res) => {
+        if (res?.completedNow) triggerHaptic('success');
+        setHud({
+          passed: Number(res?.progress?.passedCount ?? res?.passedCount ?? initialPassed.length),
+          required: Number(res?.progress?.requiredCount ?? reqTotal),
+          remainingSec: res?.progress?.remainingSec ?? null,
+          completed: res?.progress?.status === 'completed' || Boolean(res?.completedNow)
+        });
+        onCheckpointCourseEventRef.current?.({ type: 'sync_result', result: res });
+      }
+    });
+
+    const tick = () => {
+      const loc = locationRef?.current;
+      const camPos = cameraRef?.current?.position;
+      let sample = null;
+      if (webxrActivePropRef.current && camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z)) {
+        sample = {
+          dx: camPos.x,
+          dy: Math.max(0, camPos.y),
+          dz: camPos.z,
+          detectionSource: 'webxr',
+          accuracyM: 0.1
+        };
+      } else if (loc && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lng))) {
+        sample = {
+          lat: Number(loc.lat),
+          lng: Number(loc.lng),
+          dy: camPos && Number.isFinite(camPos.y) ? Math.max(0, camPos.y) : 0,
+          accuracyM: Number(loc.accuracy || 5),
+          detectionSource: calibrationReady && camPos ? 'ar_pose' : 'gps'
+        };
+      }
+      if (!sample) return;
+      const out = tracker.pushSample(sample);
+      if (meshGroup && out?.lod) {
+        syncThreeCheckpointMeshes(THREE, meshGroup, out.lod, {
+          passedIds: tracker.getState().passedIds,
+          parcelRotationDeg: parcelRot,
+          dwellProgressMap: out.dwellMap || {}
+        });
+      }
+    };
+
+    const intervalId = setInterval(tick, 250);
+    return () => {
+      clearInterval(intervalId);
+      if (wrongDirTimer) clearTimeout(wrongDirTimer);
+      tracker.destroy();
+      if (meshGroup && meshGroup.parent) {
+        syncThreeCheckpointMeshes(THREE, meshGroup, []);
+        meshGroup.parent.remove(meshGroup);
+        if (checkpointMeshGroupRef.current === meshGroup) checkpointMeshGroupRef.current = null;
+      }
+    };
+  }, [activeCheckpointCourse, calibrationReady, cameraRef, locationRef, sceneRef]);
 
   // Keep html/body transparent while WebXR immersive-ar DOM overlay is active so the
   // hardware ARCore camera passthrough and Three.js WebXR 3D layer are never covered!
@@ -2400,6 +2556,25 @@ function ARViewportCanvasInner({
       />
       {!cameraHidden && (
         <>
+          {activeCheckpointHud && (
+            <div
+              className={`ar-checkpoint-hud-pill mono${activeCheckpointHud.completed ? ' is-cleared' : ''}${activeCheckpointHud.wrongDir ? ' is-warn' : ''}`}
+              data-testid="ar-checkpoint-hud-pill"
+              role="status"
+            >
+              <span>
+                🚩 {activeCheckpointHud.passed}/{activeCheckpointHud.required} Checkpoints
+              </span>
+              {activeCheckpointHud.remainingSec != null && !activeCheckpointHud.completed && (
+                <span>· ⏱️ {activeCheckpointHud.remainingSec}s</span>
+              )}
+              {activeCheckpointHud.dwellPct > 0 && activeCheckpointHud.dwellPct < 100 && (
+                <span>· Hold {activeCheckpointHud.dwellPct}%</span>
+              )}
+              {activeCheckpointHud.wrongDir && <span>· ↩ Wrong way</span>}
+              {activeCheckpointHud.completed && <span>· ⚡ Activated</span>}
+            </div>
+          )}
           {!isArViewOnly && sidePeekActive && (
             <div
               className="draw-side-peek-badge mono"

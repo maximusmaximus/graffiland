@@ -15,6 +15,7 @@ const CATEGORY_OPTIONS = [
   { value: 'collaborative_build', label: '🤝 Collaborative Build' },
   { value: 'consensus_key', label: '🔑 Physical Key' },
   { value: 'physics_blueprint', label: '🧪 Hand & Physics Blueprint' },
+  { value: 'checkpoint_course', label: '🚩 Checkpoint Course (Advanced)' },
   { value: 'custom', label: '✨ Custom' }
 ];
 
@@ -155,8 +156,12 @@ export default function ActivityBuilderModal({
       setValidation(res);
       if (res.valid) {
         triggerHaptic('success');
+        const cpStat =
+          res.stats?.checkpointGroupsCount > 0
+            ? `, ${res.stats.checkpointGroupsCount} checkpoint course(s) / ${res.stats.checkpointsCount || 0} zones`
+            : '';
         setNotice(
-          `Valid spray-activity-v1 schema (${res.stats?.triggersCount || 0} triggers, ${res.stats?.linksCount || 0} links, ${res.stats?.transportsCount || 0} transports, ${res.stats?.consensusKeysCount || 0} physical keys).`
+          `Valid spray-activity-v1 schema (${res.stats?.triggersCount || 0} triggers, ${res.stats?.linksCount || 0} links, ${res.stats?.transportsCount || 0} transports, ${res.stats?.consensusKeysCount || 0} physical keys${cpStat}).`
         );
       } else {
         setErrorMsg((res.errors || ['Schema validation failed.']).join(' '));
@@ -292,6 +297,29 @@ export default function ActivityBuilderModal({
           sessionWindowSec: 120,
           outcomeType: 'faucet_reward',
           outcomePayload: { rewardLabel: 'Explorer Drop', rewardAmountEth: 0.001 }
+        }
+      ]
+    }));
+
+  const addCheckpointGroup = () =>
+    updateDef((prev) => ({
+      ...prev,
+      difficulty: 'advanced',
+      checkpointGroups: [
+        ...(prev.checkpointGroups || []),
+        {
+          name: `Checkpoint Course ${(prev.checkpointGroups || []).length + 1}`,
+          completionMode: 'all_ordered',
+          visibility: 'visible',
+          presenceMode: 'gps_or_ar',
+          resetWindowSec: 90,
+          repeatable: false,
+          onCompleteActionType: 'notify',
+          onCompletePayload: { message: 'All checkpoints cleared!' },
+          checkpoints: [
+            { sortOrder: 0, label: 'Start Gate', shape: 'cylinder', dx: -3, dy: 0, dz: 0, radiusM: 1.6, color: '#00f0ff' },
+            { sortOrder: 1, label: 'Finish Gate', shape: 'gate_plane', dx: 3, dy: 0, dz: 0, widthM: 2.6, yawDeg: 90, color: '#22c55e' }
+          ]
         }
       ]
     }));
@@ -618,6 +646,14 @@ export default function ActivityBuilderModal({
                     <button type="button" className="btn btn-xs btn-outline" onClick={addConsensusKey}>
                       + Physical Key
                     </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline"
+                      data-testid="builder-add-checkpoint-group-btn"
+                      onClick={addCheckpointGroup}
+                    >
+                      + Checkpoints
+                    </button>
                   </div>
                 </div>
                 {(def.links || []).map((l, idx) => (
@@ -785,6 +821,114 @@ export default function ActivityBuilderModal({
                       >
                         Remove
                       </button>
+                    </div>
+                  </div>
+                ))}
+
+                {(def.checkpointGroups || []).map((cg, idx) => (
+                  <div key={`cg-${idx}`} className="act-row-box" data-testid={`builder-checkpoint-group-${idx}`}>
+                    <div className="prim-form-grid">
+                      <input
+                        className="input"
+                        placeholder="Checkpoint course name"
+                        value={cg.name || ''}
+                        onChange={(e) =>
+                          updateDef((p) => ({
+                            ...p,
+                            checkpointGroups: (p.checkpointGroups || []).map((item, i) =>
+                              i === idx ? { ...item, name: e.target.value } : item
+                            )
+                          }))
+                        }
+                      />
+                      <select
+                        className="input"
+                        value={cg.completionMode || 'all_any_order'}
+                        onChange={(e) =>
+                          updateDef((p) => ({
+                            ...p,
+                            checkpointGroups: (p.checkpointGroups || []).map((item, i) =>
+                              i === idx ? { ...item, completionMode: e.target.value } : item
+                            )
+                          }))
+                        }
+                      >
+                        <option value="all_any_order">Any Order</option>
+                        <option value="all_ordered">Strict Order (1→N)</option>
+                        <option value="k_of_n">K of N</option>
+                      </select>
+                      <select
+                        className="input"
+                        value={cg.onCompleteActionType || 'notify'}
+                        onChange={(e) =>
+                          updateDef((p) => ({
+                            ...p,
+                            checkpointGroups: (p.checkpointGroups || []).map((item, i) =>
+                              i === idx ? { ...item, onCompleteActionType: e.target.value } : item
+                            )
+                          }))
+                        }
+                      >
+                        <option value="notify">📣 Notify</option>
+                        <option value="fire_trigger">⚡ Fire Trigger</option>
+                        <option value="reveal_hidden_link">🔗 Reveal Hidden Link</option>
+                        <option value="reveal_hidden_trigger">🕵️ Reveal Hidden Trigger</option>
+                        <option value="unlock_consensus_key">🔑 Arm Physical Key</option>
+                        <option value="transport_viewport">🌀 Teleport Viewport</option>
+                        <option value="unlock_checkpoint_group">⛓️ Unlock Next Course</option>
+                        <option value="reward">🏆 Award Badge / Faucet</option>
+                      </select>
+                    </div>
+                    <div className="act-row-foot">
+                      <span className="prim-chip mono">
+                        🚩 {(cg.checkpoints || []).length} zone(s)
+                        {cg.resetWindowSec ? ` · ⏱️ ${cg.resetWindowSec}s` : ''} · unlimited via batch API
+                      </span>
+                      <div className="prim-header-actions">
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          onClick={() =>
+                            updateDef((p) => ({
+                              ...p,
+                              checkpointGroups: (p.checkpointGroups || []).map((item, i) => {
+                                if (i !== idx) return item;
+                                const list = item.checkpoints || [];
+                                return {
+                                  ...item,
+                                  checkpoints: [
+                                    ...list,
+                                    {
+                                      sortOrder: list.length,
+                                      label: `Checkpoint ${list.length + 1}`,
+                                      shape: 'cylinder',
+                                      dx: Number((((list.length % 5) - 2) * 1.6).toFixed(1)),
+                                      dy: 0,
+                                      dz: Number((Math.floor(list.length / 5) * 1.6).toFixed(1)),
+                                      radiusM: 1.5,
+                                      color: '#00f0ff'
+                                    }
+                                  ]
+                                };
+                              })
+                            }))
+                          }
+                        >
+                          + Zone
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-danger"
+                          onClick={() =>
+                            updateDef((p) => ({
+                              ...p,
+                              checkpointGroups: (p.checkpointGroups || []).filter((_, i) => i !== idx)
+                            }))
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}

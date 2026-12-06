@@ -28963,6 +28963,82 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   position: relative;
 }
 
+/* ─── Primitive 2.7: Spatial Checkpoints Floor-Plan & AR HUD ─── */
+.gov-tabs.checkpoint-tabs-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.input.checkpoint-color-input {
+  height: 38px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+.checkpoint-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.checkpoint-floorplan-row {
+  display: grid;
+  grid-template-columns: minmax(210px, 280px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.checkpoint-svg-wrap {
+  min-width: 0;
+}
+
+.checkpoint-controls-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+@media (max-width: 680px) {
+  .checkpoint-floorplan-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ar-checkpoint-hud-pill {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 56px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(9, 17, 29, 0.84);
+  border: 1px solid rgba(0, 240, 255, 0.55);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.ar-checkpoint-hud-pill.is-cleared {
+  border-color: rgba(34, 197, 94, 0.8);
+  color: #bbf7d0;
+}
+
+.ar-checkpoint-hud-pill.is-warn {
+  border-color: rgba(250, 204, 21, 0.85);
+  color: #fef08a;
+}
+
 /* Respect the OS "reduce motion" setting. */
 @media (prefers-reduced-motion: reduce) {
   .snapshot-scrub-item.is-managing {

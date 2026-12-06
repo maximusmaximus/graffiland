@@ -902,5 +902,62 @@ export const api = {
   deleteActivity: (activityId) =>
     request(`/api/activities/${encodeURIComponent(activityId)}`, {
       method: 'DELETE'
-    })
+    }),
+  // --- Primitive 2.7: Spatial Checkpoints & Gate Courses (Unlimited Scale) ---
+  listCheckpointGroups: (parcelId, params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.activityId) qs.set('activityId', String(params.activityId));
+    if (params.includeHidden) qs.set('includeHidden', '1');
+    if (params.offset) qs.set('offset', String(params.offset));
+    if (params.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/lands/${encodeURIComponent(parcelId)}/checkpoint-groups${suffix}`);
+  },
+  createCheckpointGroup: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/checkpoint-groups`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  updateCheckpointGroup: (groupId, patch = {}) =>
+    request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch)
+    }),
+  deleteCheckpointGroup: (groupId) =>
+    request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}`, {
+      method: 'DELETE'
+    }),
+  listCheckpoints: (groupId, params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.includeHidden) qs.set('includeHidden', '1');
+    if (params.offset) qs.set('offset', String(params.offset));
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.nearLat !== undefined && params.nearLat !== null) qs.set('nearLat', String(params.nearLat));
+    if (params.nearLng !== undefined && params.nearLng !== null) qs.set('nearLng', String(params.nearLng));
+    if (params.radiusM !== undefined && params.radiusM !== null) qs.set('radiusM', String(params.radiusM));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}/checkpoints${suffix}`);
+  },
+  addCheckpointsBatch: (groupId, checkpoints = [], extra = {}) =>
+    request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}/checkpoints/batch`, {
+      method: 'POST',
+      body: JSON.stringify({ checkpoints, ...extra })
+    }),
+  deleteCheckpoint: (checkpointId) =>
+    request(`/api/checkpoints/${encodeURIComponent(checkpointId)}`, {
+      method: 'DELETE'
+    }),
+  crossCheckpointGroup: (groupId, payload = {}) =>
+    request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}/cross`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  resetCheckpointProgress: (groupId) =>
+    request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}/reset`, {
+      method: 'POST'
+    }),
+  getCheckpointProgress: (groupId, actorSub = '') => {
+    const suffix = actorSub ? `?actorSub=${encodeURIComponent(actorSub)}` : '';
+    return request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}/progress${suffix}`);
+  }
 };

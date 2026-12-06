@@ -990,13 +990,120 @@ export const MCP_TOOLS = [
   {
     name: 'list_activity_templates',
     description:
-      'List the starter gallery of 7 playable spray-activity-v1 templates (discovery, collection, transport, chat_unlock, collaborative_build, consensus_key, physics_blueprint) ready to remix or propose onto any Land.',
+      'List the starter gallery of playable spray-activity-v1 templates (discovery, collection, transport, chat_unlock, collaborative_build, consensus_key, physics_blueprint, checkpoint_course) ready to remix or propose onto any Land. Only advanced templates use Spatial Checkpoints.',
     inputSchema: {
       type: 'object',
       properties: {
         category: { type: 'string' },
         difficulty: { type: 'string', enum: ['simple', 'medium', 'advanced'] }
       }
+    }
+  },
+  {
+    name: 'create_checkpoint_group',
+    description:
+      'Propose a new Spatial Checkpoint course / gate group on a Land (supports cylinder, gate_plane, box, and sphere zones, optional inline checkpoints up to 200, and atomic feature activation when all checkpoints are met). Queued into the typed "checkpoint" proposal queue for human approval.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        completionMode: { type: 'string', enum: ['all_any_order', 'all_ordered', 'k_of_n'] },
+        requiredCount: { type: 'integer' },
+        resetWindowSec: { type: 'integer' },
+        repeatable: { type: 'boolean' },
+        cooldownSec: { type: 'integer' },
+        visibility: { type: 'string', enum: ['visible', 'next_only', 'hidden'] },
+        presenceMode: {
+          type: 'string',
+          enum: ['gps_or_ar', 'ar_calibrated_strict', 'allow_remote_preview']
+        },
+        maxSpeedMps: { type: 'number' },
+        requiredPrerequisiteGroupId: { type: 'string' },
+        onCompleteActionType: {
+          type: 'string',
+          enum: [
+            'fire_trigger',
+            'reveal_hidden_link',
+            'reveal_hidden_trigger',
+            'open_link',
+            'unlock_consensus_key',
+            'transport_viewport',
+            'unlock_checkpoint_group',
+            'reward',
+            'notify',
+            'webhook_event',
+            'custom'
+          ]
+        },
+        onCompleteTargetId: { type: 'string' },
+        onCompletePayload: { type: 'object' },
+        checkpoints: { type: 'array', items: { type: 'object' } },
+        lat: { type: 'number' },
+        lng: { type: 'number' }
+      },
+      required: ['parcelId', 'name']
+    }
+  },
+  {
+    name: 'add_checkpoints_batch',
+    description:
+      'Propose appending up to 200 spatial checkpoints in one batch to an existing checkpoint group (call repeatedly for unlimited total checkpoints per course).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string' },
+        checkpoints: { type: 'array', items: { type: 'object' } },
+        lat: { type: 'number' },
+        lng: { type: 'number' }
+      },
+      required: ['groupId', 'checkpoints']
+    }
+  },
+  {
+    name: 'list_checkpoint_groups',
+    description:
+      'List enabled Spatial Checkpoint courses/gate groups on a Land with cached checkpoint counts, completion counts, activation target metadata, and caller progress.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        activityId: { type: 'string' },
+        offset: { type: 'integer' },
+        limit: { type: 'integer' }
+      },
+      required: ['parcelId']
+    }
+  },
+  {
+    name: 'list_checkpoints',
+    description:
+      'Paginated read of Spatial Checkpoints inside a group (up to 200 per page) with optional spatial filter (nearLat, nearLng, radiusM).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string' },
+        offset: { type: 'integer' },
+        limit: { type: 'integer' },
+        nearLat: { type: 'number' },
+        nearLng: { type: 'number' },
+        radiusM: { type: 'number' }
+      },
+      required: ['groupId']
+    }
+  },
+  {
+    name: 'get_checkpoint_progress',
+    description:
+      'Inspect per-user checkpoint run progress (passedCount, requiredCount, status, remainingSec, passedCheckpointIds, activationResult) for a checkpoint group.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string' },
+        actorSub: { type: 'string' }
+      },
+      required: ['groupId']
     }
   }
 ];

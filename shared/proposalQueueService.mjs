@@ -23,6 +23,7 @@ import {
   USER_ROLES,
   generateFrameworkId,
   normalizePublicEditMode,
+  requireExistingParcel,
   resolveActorLandRole,
   verifyLandPresence
 } from './frameworkPermissions.mjs';
@@ -42,6 +43,15 @@ import {
   validatePhysicalKeyInput
 } from './consensusKeyService.mjs';
 import { insertAndMaterializeActivity } from './activityBuilderService.mjs';
+import {
+  disableCheckpointGroupRecord,
+  extractParcelVolumeMetrics,
+  insertCheckpointGroupRecord,
+  insertCheckpointsBatchRecords,
+  updateCheckpointGroupRecord,
+  validateCheckpointGroupInput,
+  validateSingleCheckpointInput
+} from './checkpointService.mjs';
 
 export const PROPOSAL_QUEUE_TYPES = Object.freeze([
   'edit',
@@ -50,7 +60,8 @@ export const PROPOSAL_QUEUE_TYPES = Object.freeze([
   'transport',
   'dao_config',
   'dao_treasury',
-  'activity'
+  'activity',
+  'checkpoint'
 ]);
 
 export const MAJOR_DECISION_QUEUES = new Set(['dao_config', 'dao_treasury']);
@@ -1151,6 +1162,56 @@ async function executeAcceptedProposal(
       createdByRole: row.proposer_role,
       proposalId: row.id,
       materializePrimitives: payload.materializePrimitives !== false
+    });
+    return { executed: true, action, ...res };
+  }
+
+  if (action === 'create_checkpoint_group') {
+    const groupInput = payload.groupInput || payload;
+    const validated = await validateCheckpointGroupInput(db, {
+      parcelId: row.parcel_id,
+      input: groupInput
+    });
+    const res = await insertCheckpointGroupRecord(db, {
+      validated,
+      createdBySub: row.proposer_sub,
+      createdByRole: row.proposer_role
+    });
+    return { executed: true, action, group: res.group, checkpoints: res.checkpoints };
+  }
+
+  if (action === 'add_checkpoints_batch') {
+    const cleanGroupId = String(payload.groupId || '').trim();
+    const parcel = await requireExistingParcel(db, row.parcel_id);
+    const volume = extractParcelVolumeMetrics(parcel);
+    const maxOrderRow = await db.get(
+      'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM land_checkpoints WHERE group_id = ? AND enabled = 1',
+      [cleanGroupId]
+    );
+    const startOrder = Number(maxOrderRow?.max_order ?? -1) + 1;
+    const rawCps = Array.isArray(payload.checkpoints) ? payload.checkpoints : [];
+    const validatedCheckpoints = rawCps.map((cp, idx) =>
+      validateSingleCheckpointInput(cp, { parcelVolume: volume, defaultOrder: startOrder + idx })
+    );
+    const added = await insertCheckpointsBatchRecords(db, {
+      groupId: cleanGroupId,
+      parcelId: row.parcel_id,
+      validatedCheckpoints
+    });
+    return { executed: true, action, groupId: cleanGroupId, addedCount: added.length, checkpoints: added };
+  }
+
+  if (action === 'update_checkpoint_group') {
+    const group = await updateCheckpointGroupRecord(db, {
+      groupId: String(payload.groupId || ''),
+      patch: payload.patch || {}
+    });
+    return { executed: true, action, group };
+  }
+
+  if (action === 'delete_checkpoint_group') {
+    const res = await disableCheckpointGroupRecord(db, {
+      groupId: String(payload.groupId || '')
     });
     return { executed: true, action, ...res };
   }

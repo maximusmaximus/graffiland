@@ -19,9 +19,11 @@ describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guar
     const schemaPath = path.join(ROOT, 'worker', 'schema.sql');
     const telemetryMigPath = path.join(ROOT, 'worker', 'migrations', '0013_client_telemetry.sql');
     const usageMigPath = path.join(ROOT, 'worker', 'migrations', '0021_catalog_model_usage.sql');
+    const cpMigPath = path.join(ROOT, 'worker', 'migrations', '0022_spatial_checkpoints.sql');
     const schemaSql = fs.readFileSync(schemaPath, 'utf8');
     const telemetrySql = fs.readFileSync(telemetryMigPath, 'utf8');
     const usageSql = fs.readFileSync(usageMigPath, 'utf8');
+    const cpSql = fs.readFileSync(cpMigPath, 'utf8');
 
     const db = new DatabaseSync(':memory:');
     try {
@@ -29,11 +31,13 @@ describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guar
       db.exec(schemaSql);
       db.exec(telemetrySql);
       db.exec(usageSql);
+      db.exec(cpSql);
 
       // Second apply: verify complete idempotency (zero duplicate-table / duplicate-index crashes)
       db.exec(schemaSql);
       db.exec(telemetrySql);
       db.exec(usageSql);
+      db.exec(cpSql);
 
       const tables = db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -46,6 +50,10 @@ describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guar
       assert.ok(tables.includes('client_telemetry_events'));
       assert.ok(tables.includes('telemetry_daily_rollups'));
       assert.ok(tables.includes('catalog_model_usage'));
+      assert.ok(tables.includes('land_checkpoint_groups'));
+      assert.ok(tables.includes('land_checkpoints'));
+      assert.ok(tables.includes('checkpoint_user_progress'));
+      assert.ok(tables.includes('checkpoint_passes'));
 
       // Verify all worker/migrations/*.sql files are strictly additive (no DROP TABLE / DROP COLUMN)
       const migDir = path.join(ROOT, 'worker', 'migrations');

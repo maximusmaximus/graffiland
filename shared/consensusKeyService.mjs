@@ -96,6 +96,7 @@ export function computeHexHammingSimilarity(hexA, hexB) {
  */
 export function serializePhysicalKeyRow(row) {
   if (!row) return null;
+  const outcomePayload = parseJsonSafe(row.outcome_payload_json, {});
   return {
     id: row.id,
     parcelId: row.parcel_id,
@@ -110,7 +111,8 @@ export function serializePhysicalKeyRow(row) {
     sessionWindowSec: Number(row.session_window_sec || DEFAULT_SESSION_WINDOW_SEC),
     maxDistanceM: Number(row.max_distance_m || DEFAULT_MAX_DISTANCE_M),
     outcomeType: row.outcome_type || 'trigger',
-    outcomePayload: parseJsonSafe(row.outcome_payload_json, {}),
+    outcomePayload,
+    requiredCheckpointGroupId: String(outcomePayload.requiredCheckpointGroupId || ''),
     enabled: Boolean(row.enabled),
     createdByRole: row.created_by_role || 'landholder',
     consensusCount: Number(row.consensus_count || 0),
@@ -243,8 +245,19 @@ export async function validatePhysicalKeyInput(db, { parcelId, input = {} }) {
 
   const outcomePayload =
     input.outcomePayload && typeof input.outcomePayload === 'object' && !Array.isArray(input.outcomePayload)
-      ? input.outcomePayload
+      ? { ...input.outcomePayload }
       : {};
+  const requiredCheckpointGroupId = String(
+    input.requiredCheckpointGroupId ??
+      input.required_checkpoint_group_id ??
+      outcomePayload.requiredCheckpointGroupId ??
+      ''
+  )
+    .trim()
+    .slice(0, 80);
+  if (requiredCheckpointGroupId) {
+    outcomePayload.requiredCheckpointGroupId = requiredCheckpointGroupId;
+  }
 
   return {
     parcelId: parcel.parcelId,
@@ -371,13 +384,14 @@ export async function registerPhysicalKeyObject(
 /**
  * Lists Physical Key Objects on a Land along with any active open consensus session.
  */
-export async function listPhysicalKeyObjects(db, { parcelId, includeDisabled = false }) {
+export async function listPhysicalKeyObjects(db, { parcelId, includeDisabled = false, user = null }) {
   const parcel = await requireExistingParcel(db, parcelId);
   const sql = includeDisabled
     ? 'SELECT * FROM physical_key_objects WHERE parcel_id = ? ORDER BY created_at DESC'
     : 'SELECT * FROM physical_key_objects WHERE parcel_id = ? AND enabled = 1 ORDER BY created_at DESC';
   const rows = await db.all(sql, [parcel.parcelId]);
   const nowIso = new Date().toISOString();
+  const actorSub = String(user?.id || user?.sub || '').trim();
 
   const keys = [];
   for (const row of rows || []) {
@@ -399,7 +413,38 @@ export async function listPhysicalKeyObjects(db, { parcelId, includeDisabled = f
         .catch(() => []);
       sessionSummary = serializeConsensusSessionRow(activeSession, atts);
     }
-    keys.push({ ...serialized, activeSession: sessionSummary });
+    let checkpointGate = null;
+    if (serialized.requiredCheckpointGroupId) {
+      const gRow = await db
+        .get(
+          'SELECT id, name, checkpoint_count, completion_mode, required_count FROM land_checkpoint_groups WHERE id = ? AND enabled = 1',
+          [serialized.requiredCheckpointGroupId]
+        )
+        .catch(() => null);
+      const pRow = actorSub
+        ? await db
+            .get(
+              `SELECT passed_count, required_count, status FROM checkpoint_user_progress
+               WHERE group_id = ? AND actor_sub = ? ORDER BY run_number DESC LIMIT 1`,
+              [serialized.requiredCheckpointGroupId, actorSub]
+            )
+            .catch(() => null)
+        : null;
+      const reqCount = Number(
+        pRow?.required_count ||
+          (gRow?.completion_mode === 'k_of_n' && gRow?.required_count > 0
+            ? gRow.required_count
+            : gRow?.checkpoint_count || 0)
+      );
+      checkpointGate = {
+        requiredCheckpointGroupId: serialized.requiredCheckpointGroupId,
+        groupName: gRow?.name || '',
+        armed: pRow?.status === 'completed',
+        passedCount: Number(pRow?.passed_count || 0),
+        requiredCount: reqCount
+      };
+    }
+    keys.push({ ...serialized, activeSession: sessionSummary, checkpointGate });
   }
   return { parcelId: parcel.parcelId, keys, total: keys.length };
 }
@@ -555,6 +600,49 @@ export async function submitConsensusAttestation(
     throw new McpServiceError('Physical Key Object not found or disabled.', 404, {
       code: 'PHYSICAL_KEY_NOT_FOUND'
     });
+  }
+
+  // 0. Optional Spatial Checkpoint perimeter gate check before arming the camera scanner
+  const keyOutcomePayload = parseJsonSafe(keyRow.outcome_payload_json, {});
+  const requiredCheckpointGroupId = String(keyOutcomePayload.requiredCheckpointGroupId || '').trim();
+  if (requiredCheckpointGroupId) {
+    const gateGroup = await db
+      .get(
+        'SELECT id, name, checkpoint_count FROM land_checkpoint_groups WHERE id = ? AND enabled = 1',
+        [requiredCheckpointGroupId]
+      )
+      .catch(() => null);
+    if (gateGroup) {
+      const actorSubPre = String(user.id || user.sub || '').trim();
+      const completedRow = await db
+        .get(
+          `SELECT id FROM checkpoint_user_progress
+           WHERE group_id = ? AND actor_sub = ? AND status = 'completed' LIMIT 1`,
+          [requiredCheckpointGroupId, actorSubPre]
+        )
+        .catch(() => null);
+      if (!completedRow) {
+        const latestRow = await db
+          .get(
+            `SELECT passed_count, required_count FROM checkpoint_user_progress
+             WHERE group_id = ? AND actor_sub = ? ORDER BY run_number DESC LIMIT 1`,
+            [requiredCheckpointGroupId, actorSubPre]
+          )
+          .catch(() => null);
+        const passed = Number(latestRow?.passed_count || 0);
+        const req = Number(latestRow?.required_count || gateGroup.checkpoint_count || 0);
+        throw new McpServiceError(
+          `Complete checkpoint perimeter "${gateGroup.name}" (${passed}/${req} cleared) to arm this Physical Key scanner.`,
+          403,
+          {
+            code: 'CONSENSUS_CHECKPOINT_GATE_LOCKED',
+            requiredCheckpointGroupId,
+            passedCount: passed,
+            requiredCount: req
+          }
+        );
+      }
+    }
   }
 
   // 1. Validate GPS + On-Land correlation
