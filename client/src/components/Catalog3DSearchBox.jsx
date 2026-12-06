@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, API_BASE } from '../utils/api.js';
 import { requestGlbThumbnail } from '../utils/catalogThumbnailRenderer.js';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const SOURCE_TABS = [
@@ -570,7 +571,11 @@ export default function Catalog3DSearchBox({
 
       {loading && items.length === 0 ? (
         <div className="catalog-search-empty" role="status">
-          ⏳ Loading {limit} fresh 3D items across 8 open 3D repositories &amp; My Models…
+          <SprayCanPendingLoader
+            size={18}
+            label={`Loading ${limit} fresh 3D items across 8 open 3D repositories & My Models…`}
+            testId="catalog-search-spray-loader"
+          />
         </div>
       ) : items.length === 0 ? (
         <div className="catalog-search-empty" role="status">
@@ -728,7 +733,11 @@ export default function Catalog3DSearchBox({
             title={disabled && disabledReason ? disabledReason : `Place ${selectedItem.title}`}
             onClick={() => handlePlaceSelected(selectedItem)}
           >
-            {placingId === selectedItem.id ? '⏳ Loading 3D…' : actionLabel}
+            {placingId === selectedItem.id ? (
+              <SprayCanPendingLoader size={15} label="Loading 3D…" testId="catalog-place-spray-loader" />
+            ) : (
+              actionLabel
+            )}
           </button>
         </div>
       )}

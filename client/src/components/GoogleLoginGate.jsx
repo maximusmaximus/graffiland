@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, setStoredToken } from '../utils/api.js';
 import BrandLogo from './BrandLogo.jsx';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 export default function GoogleLoginGate({
@@ -158,12 +159,18 @@ export default function GoogleLoginGate({
             />
           </div>
           <button
-            className="btn btn-primary"
+            className={`btn btn-primary${loading ? ' is-spray-pending' : ''}`}
             disabled={loading}
             onClick={() => handleDevGoogleLogin()}
           >
-            <XeroIcon emoji="🌐" size={18} />
-            {loading ? 'Signing in...' : 'Continue with Google'}
+            {loading ? (
+              <SprayCanPendingLoader size={16} label="Signing in…" />
+            ) : (
+              <>
+                <XeroIcon emoji="🌐" size={18} />
+                Continue with Google
+              </>
+            )}
           </button>
           <button
             className="btn"

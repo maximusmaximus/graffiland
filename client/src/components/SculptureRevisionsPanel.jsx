@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../utils/api.js';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -145,12 +146,16 @@ export default function SculptureRevisionsPanel({
                 {canRollback && !isCurrent && (
                   <button
                     type="button"
-                    className="btn"
+                    className={`btn${rollingRev === rev.revNum ? ' is-spray-pending' : ''}`}
                     style={{ fontSize: 10.5, padding: '3px 8px', flexShrink: 0 }}
                     disabled={rollingRev !== null}
                     onClick={() => handleRollback(rev.revNum)}
                   >
-                    {rollingRev === rev.revNum ? 'Rolling back...' : `Rollback v${rev.revNum}`}
+                    {rollingRev === rev.revNum ? (
+                      <SprayCanPendingLoader size={13} label="Rolling back…" />
+                    ) : (
+                      `Rollback v${rev.revNum}`
+                    )}
                   </button>
                 )}
               </div>

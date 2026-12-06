@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, setStoredToken } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import BrandLogo from './BrandLogo.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 export const DIRECT_LINK_INTRO_COPY =
@@ -205,13 +206,19 @@ export default function DirectLinkIntroOverlay({
           {!gsiReady && typeof onSignIn === 'function' && (
             <button
               type="button"
-              className="direct-link-intro-google-btn"
+              className={`direct-link-intro-google-btn${authBusy ? ' is-spray-pending' : ''}`}
               data-testid="direct-link-intro-signin-btn"
               disabled={authBusy}
               onClick={() => onSignIn()}
             >
-              <GoogleMarkIcon />
-              <span>{authBusy ? 'Signing in…' : 'Sign in with Google'}</span>
+              {authBusy ? (
+                <SprayCanPendingLoader size={16} label="Signing in…" />
+              ) : (
+                <>
+                  <GoogleMarkIcon />
+                  <span>Sign in with Google</span>
+                </>
+              )}
             </button>
           )}
         </div>

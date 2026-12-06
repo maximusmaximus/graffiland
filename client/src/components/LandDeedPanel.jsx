@@ -8,6 +8,7 @@ import { api } from '../utils/api.js';
 import { getAddressExplorerUrl, getTxExplorerUrl } from '../utils/chainLinks.js';
 import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 export default function LandDeedPanel({
@@ -422,8 +423,13 @@ export default function LandDeedPanel({
                 data-testid="land-deed-transfer-submit-btn"
                 disabled={busy !== '' || !toAddress.trim()}
               >
-                <XeroIcon emoji="📤" size={12} />{' '}
-                {busy === 'transfer' ? 'Transferring…' : 'Transfer Land Deed'}
+                {busy === 'transfer' ? (
+                  <SprayCanPendingLoader size={14} label="Transferring…" testId="land-deed-transfer-spray-loader" />
+                ) : (
+                  <>
+                    <XeroIcon emoji="📤" size={12} /> Transfer Land Deed
+                  </>
+                )}
               </button>
               <button
                 type="button"
@@ -463,7 +469,11 @@ export default function LandDeedPanel({
                   disabled={busy !== ''}
                   onClick={handleCancelListing}
                 >
-                  {busy === 'cancel-list' ? 'Cancelling…' : 'Cancel Listing'}
+                  {busy === 'cancel-list' ? (
+                    <SprayCanPendingLoader size={14} label="Cancelling…" testId="land-deed-cancel-spray-loader" />
+                  ) : (
+                    'Cancel Listing'
+                  )}
                 </button>
               </div>
             ) : (
@@ -486,7 +496,11 @@ export default function LandDeedPanel({
                     data-testid="land-deed-list-submit-btn"
                     disabled={busy !== '' || !listPriceEth}
                   >
-                    {busy === 'list' ? 'Listing…' : 'List Land for Sale'}
+                    {busy === 'list' ? (
+                      <SprayCanPendingLoader size={14} label="Listing…" testId="land-deed-list-spray-loader" />
+                    ) : (
+                      'List Land for Sale'
+                    )}
                   </button>
                 </div>
                 {ownerOwnedCount > 0 && (

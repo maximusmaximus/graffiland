@@ -12,6 +12,7 @@ import { buildPublishedStoryLandPayload } from '../../utils/publishedShareHelper
 import BrandLogo from '../BrandLogo.jsx';
 import CopyLinkIcon from '../CopyLinkIcon.jsx';
 import InstagramIcon from '../InstagramIcon.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 function loadHtmlImage(src) {
@@ -499,12 +500,18 @@ export default function InstagramStoryShareModal({
         <div className="insta-story-actions">
           <button
             type="button"
-            className="btn btn-primary"
+            className={`btn btn-primary${exportBusy ? ' is-spray-pending' : ''}`}
             data-testid="insta-story-share-btn"
             disabled={exportBusy}
             onClick={() => handleSaveOrShare({ preferNativeShare: true })}
           >
-            <InstagramIcon size={15} /> {exportBusy ? 'Preparing…' : 'Share Story'}
+            {exportBusy ? (
+              <SprayCanPendingLoader size={15} label="Preparing…" />
+            ) : (
+              <>
+                <InstagramIcon size={15} /> Share Story
+              </>
+            )}
           </button>
           <button
             type="button"

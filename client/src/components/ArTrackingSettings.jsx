@@ -3,6 +3,7 @@ import { useArSettings } from '../utils/arSettings.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { isWebXrArSupported } from '../utils/webxrArSession.js';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 /**
@@ -163,10 +164,16 @@ export default function ArTrackingSettings({
             disabled={xrBusy}
             className={`btn btn-xs ar-setting-switch-btn ${
               settings.useWebXr6Dof ? 'btn-primary is-on' : ''
-            }`}
+            }${xrBusy ? ' is-spray-pending' : ''}`}
             onClick={handleToggleWebXr}
           >
-            {xrBusy ? '…' : settings.useWebXr6Dof ? 'ON' : 'OFF'}
+            {xrBusy ? (
+              <SprayCanPendingLoader size={13} />
+            ) : settings.useWebXr6Dof ? (
+              'ON'
+            ) : (
+              'OFF'
+            )}
           </button>
         </div>
 

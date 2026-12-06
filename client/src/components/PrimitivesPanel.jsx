@@ -9,6 +9,7 @@ import TransportModal from './TransportModal.jsx';
 import ConsensusKeyModal from './ConsensusKeyModal.jsx';
 import ActivityGalleryModal from './ActivityGalleryModal.jsx';
 import ActivityBuilderModal from './ActivityBuilderModal.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 
 const TRIGGER_LABELS = {
   press_tap: '👆 Press / Tap',
@@ -560,15 +561,17 @@ export default function PrimitivesPanel({
           )}
           <button
             type="submit"
-            className="btn btn-primary btn-sm"
+            className={`btn btn-primary btn-sm${busy === 'create_trigger' ? ' is-spray-pending' : ''}`}
             data-testid="prim-trigger-submit-btn"
             disabled={busy !== ''}
           >
-            {busy === 'create_trigger'
-              ? 'Saving…'
-              : isProposalRole
-                ? 'Submit Trigger Proposal'
-                : 'Save Trigger'}
+            {busy === 'create_trigger' ? (
+              <SprayCanPendingLoader size={14} label="Saving…" testId="primitives-save-spray-loader" />
+            ) : isProposalRole ? (
+              'Submit Trigger Proposal'
+            ) : (
+              'Save Trigger'
+            )}
           </button>
         </form>
       )}
@@ -696,15 +699,17 @@ export default function PrimitivesPanel({
           )}
           <button
             type="submit"
-            className="btn btn-primary btn-sm"
+            className={`btn btn-primary btn-sm${busy === 'create_link' ? ' is-spray-pending' : ''}`}
             data-testid="prim-link-submit-btn"
             disabled={busy !== ''}
           >
-            {busy === 'create_link'
-              ? 'Attaching…'
-              : isProposalRole
-                ? 'Submit Link Proposal'
-                : 'Attach Link'}
+            {busy === 'create_link' ? (
+              <SprayCanPendingLoader size={15} label="Attaching…" />
+            ) : isProposalRole ? (
+              'Submit Link Proposal'
+            ) : (
+              'Attach Link'
+            )}
           </button>
         </form>
       )}
@@ -735,12 +740,16 @@ export default function PrimitivesPanel({
                   </div>
                   <button
                     type="button"
-                    className="btn btn-xs btn-primary"
+                    className={`btn btn-xs btn-primary${busy === `fire:${t.id}` ? ' is-spray-pending' : ''}`}
                     data-testid={`prim-fire-trigger-${t.id}`}
                     disabled={busy !== ''}
                     onClick={() => handleFireTrigger(t)}
                   >
-                    {busy === `fire:${t.id}` ? '…' : '⚡ Fire'}
+                    {busy === `fire:${t.id}` ? (
+                      <SprayCanPendingLoader size={13} />
+                    ) : (
+                      '⚡ Fire'
+                    )}
                   </button>
                 </div>
               ))}

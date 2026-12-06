@@ -22,6 +22,7 @@ import InfoTip from './InfoTip.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const SUPPORTED_ITEM_TYPES = [
@@ -777,7 +778,13 @@ export default function AddLandItemModal({
                 disabled={freezeBusy}
                 onClick={handleFreezeClick}
               >
-                {freezeBusy ? 'Saving…' : isFrozen ? '🔓 Unfreeze Land' : '❄️ Freeze Land'}
+                {freezeBusy ? (
+                  <SprayCanPendingLoader size={14} label="Saving…" testId="add-item-freeze-spray-loader" />
+                ) : isFrozen ? (
+                  '🔓 Unfreeze Land'
+                ) : (
+                  '❄️ Freeze Land'
+                )}
               </button>
             )}
           </div>
@@ -846,7 +853,11 @@ export default function AddLandItemModal({
                   disabled={freezeBusy}
                   onClick={handleFreezeClick}
                 >
-                  {freezeBusy ? 'Saving…' : '🔓 Unfreeze Land'}
+                  {freezeBusy ? (
+                    <SprayCanPendingLoader size={14} label="Saving…" testId="add-item-unfreeze-spray-loader" />
+                  ) : (
+                    '🔓 Unfreeze Land'
+                  )}
                 </button>
               )}
           </div>
@@ -896,7 +907,7 @@ export default function AddLandItemModal({
               onClick={handleCopyPrompt}
             >
               {busy ? (
-                <>⏳ Preparing Prompt…</>
+                <SprayCanPendingLoader size={15} label="Preparing Prompt…" testId="add-item-prompt-spray-loader" />
               ) : promptCopyState?.status === 'copied' ? (
                 <>✓ Copied to Clipboard!</>
               ) : (
@@ -1115,14 +1126,22 @@ export default function AddLandItemModal({
                     disabled={uploadBusy || validationState?.status === 'checking' || !modelUrl.trim()}
                     onClick={handleValidateModelLink}
                   >
-                    {validationState?.status === 'checking' ? 'Checking…' : 'Validate Link'}
+                    {validationState?.status === 'checking' ? (
+                      <SprayCanPendingLoader size={14} label="Checking…" testId="add-item-validate-spray-loader" />
+                    ) : (
+                      'Validate Link'
+                    )}
                   </button>
                   <button
                     type="submit"
                     className="btn btn-sm btn-primary"
                     disabled={uploadBusy || isFrozen || !modelUrl.trim()}
                   >
-                    {uploadBusy ? 'Uploading…' : 'Validate & Upload'}
+                    {uploadBusy ? (
+                      <SprayCanPendingLoader size={15} label="Uploading…" testId="add-item-upload-spray-loader" />
+                    ) : (
+                      'Validate & Upload'
+                    )}
                   </button>
                 </div>
 

@@ -4,6 +4,7 @@ import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const PERSISTENCE_OPTIONS = [
@@ -341,15 +342,17 @@ export default function TransportModal({
 
             <button
               type="submit"
-              className="btn btn-primary"
+              className={`btn btn-primary${busy ? ' is-spray-pending' : ''}`}
               data-testid="transport-submit-btn"
               disabled={busy || !targetParcelId.trim()}
             >
-              {busy
-                ? 'Processing…'
-                : transportKind === 'viewport'
-                  ? '🚀 Teleport Viewport'
-                  : '🌀 Propose / Move Object'}
+              {busy ? (
+                <SprayCanPendingLoader size={16} label="Processing…" />
+              ) : transportKind === 'viewport' ? (
+                '🚀 Teleport Viewport'
+              ) : (
+                '🌀 Propose / Move Object'
+              )}
             </button>
           </form>
 

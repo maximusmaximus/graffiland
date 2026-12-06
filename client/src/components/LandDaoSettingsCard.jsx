@@ -3,6 +3,7 @@ import { api } from '../utils/api.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const DAO_PRESET_INFO = [
@@ -274,7 +275,11 @@ export default function LandDaoSettingsCard({
                 disabled={busy !== ''}
                 onClick={handleSavePublicEditSettings}
               >
-                {busy === 'save_perms' ? 'Saving…' : 'Save Permissions'}
+                {busy === 'save_perms' ? (
+                  <SprayCanPendingLoader size={14} label="Saving…" testId="land-dao-perms-spray-loader" />
+                ) : (
+                  'Save Permissions'
+                )}
               </button>
               <button
                 type="button"
@@ -382,7 +387,11 @@ export default function LandDaoSettingsCard({
                 disabled={busy !== '' || !confirmDelegation}
                 onClick={handleActivateDao}
               >
-                {busy === 'activate' ? 'Activating Land DAO…' : `🏛️ Activate ${preset} Land DAO`}
+                {busy === 'activate' ? (
+                  <SprayCanPendingLoader size={15} label="Activating Land DAO…" testId="land-dao-activate-spray-loader" />
+                ) : (
+                  `🏛️ Activate ${preset} Land DAO`
+                )}
               </button>
             </div>
           )}

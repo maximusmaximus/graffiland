@@ -14,6 +14,7 @@ import { formatRetryCountdown } from '../utils/landClaimErrors.js';
 import { EmojiInput } from './EmojiField.jsx';
 import InfoTip from './InfoTip.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 async function copyTextSafe(text) {
@@ -951,9 +952,9 @@ export function DesktopLandBuilderPanel({
                       ? 'Limit'
                       : titleState.state === 'taken'
                       ? 'Taken'
-                      : titleState.state === 'checking'
-                      ? 'Checking…'
-                      : hasTitleIssue
+                      : titleState.state === 'checking' ? (
+                        <SprayCanPendingLoader size={12} label="Checking…" testId="draft-title-check-spray-loader" />
+                      ) : hasTitleIssue
                       ? 'Name Req.'
                       : 'Ready'}
                   </span>
@@ -1042,11 +1043,17 @@ export function DesktopLandBuilderPanel({
                     className={`land-title-validation is-${activeDraftTitleState.state}`}
                     data-testid="land-title-validation"
                   >
-                    {activeDraftTitleState.state === 'available'
-                      ? '✓ Title is available'
-                      : activeDraftTitleState.state === 'checking'
-                      ? '⏳ Checking title availability…'
-                      : activeDraftTitleState.message}
+                    {activeDraftTitleState.state === 'available' ? (
+                      '✓ Title is available'
+                    ) : activeDraftTitleState.state === 'checking' ? (
+                      <SprayCanPendingLoader
+                        size={13}
+                        label="Checking title availability…"
+                        testId="land-title-checking-spray-loader"
+                      />
+                    ) : (
+                      activeDraftTitleState.message
+                    )}
                   </span>
                 )}
               </label>
@@ -1328,7 +1335,11 @@ export function DesktopLandBuilderPanel({
                 disabled={!canMintActiveDraft}
                 onClick={() => onMintDraft?.(activeDraft)}
               >
-                {mintBusy ? 'Minting…' : 'Mint This Land'}
+                {mintBusy ? (
+                  <SprayCanPendingLoader size={16} label="Minting…" testId="land-mint-spray-loader" />
+                ) : (
+                  'Mint This Land'
+                )}
               </button>
             ) : (
               <>
@@ -1389,7 +1400,11 @@ export function DesktopLandBuilderPanel({
               disabled={readyDrafts.length === 0 || Boolean(mintBusy)}
               onClick={onMintAll}
             >
-              {mintBusy ? 'Minting…' : `Mint All (${readyDrafts.length})`}
+              {mintBusy ? (
+                <SprayCanPendingLoader size={15} label="Minting…" testId="land-mint-all-spray-loader" />
+              ) : (
+                `Mint All (${readyDrafts.length})`
+              )}
             </button>
           </div>
           {untitledOrInvalidDrafts.length > 0 && (

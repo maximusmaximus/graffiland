@@ -28,6 +28,7 @@ import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 function detectInitialViewportTab() {
@@ -604,8 +605,13 @@ export default function InfoTermsModal({
                         onClick={handleCopyPropertyOwnerPrompt}
                         disabled={agentBusy}
                       >
-                        <XeroIcon emoji="📋" size={13} />{' '}
-                        {agentBusy ? 'Generating...' : 'Copy Property-Agent Prompt'}
+                        {agentBusy ? (
+                          <SprayCanPendingLoader size={14} label="Generating…" testId="info-terms-prompt-spray-loader" />
+                        ) : (
+                          <>
+                            <XeroIcon emoji="📋" size={13} /> Copy Property-Agent Prompt
+                          </>
+                        )}
                       </button>
                       <button
                         type="button"

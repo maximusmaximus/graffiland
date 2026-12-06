@@ -4,6 +4,7 @@ import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const GALLERY_FILTERS = [
@@ -286,12 +287,16 @@ export default function ActivityGalleryModal({
               {lastDeployed && (
                 <button
                   type="button"
-                  className="btn btn-xs status-banner-undo-btn"
+                  className={`btn btn-xs status-banner-undo-btn${busyId === `undo:${lastDeployed.activityId}` ? ' is-spray-pending' : ''}`}
                   data-testid="activity-deploy-undo-btn"
                   disabled={busyId === `undo:${lastDeployed.activityId}`}
                   onClick={handleUndoDeploy}
                 >
-                  {busyId === `undo:${lastDeployed.activityId}` ? 'Undoing…' : '↩ Undo'}
+                  {busyId === `undo:${lastDeployed.activityId}` ? (
+                    <SprayCanPendingLoader size={13} label="Undoing…" />
+                  ) : (
+                    '↩ Undo'
+                  )}
                 </button>
               )}
             </div>
@@ -447,11 +452,15 @@ export default function ActivityGalleryModal({
                           )}
                           <button
                             type="button"
-                            className="btn btn-sm btn-outline"
+                            className={`btn btn-sm btn-outline${busyId === `deploy:${tpl.templateId}` ? ' is-spray-pending' : ''}`}
                             disabled={busyId !== ''}
                             onClick={() => handleQuickDeploy(tpl)}
                           >
-                            {busyId === `deploy:${tpl.templateId}` ? '…' : '🚀 Launch'}
+                            {busyId === `deploy:${tpl.templateId}` ? (
+                              <SprayCanPendingLoader size={14} label="Launching…" />
+                            ) : (
+                              '🚀 Launch'
+                            )}
                           </button>
                         </div>
                       </article>

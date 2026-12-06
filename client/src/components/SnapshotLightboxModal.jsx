@@ -19,6 +19,7 @@ import {
   SnapshotShareIcon
 } from './SnapshotActionIcons.jsx';
 import SnapshotInfoTipContent from './SnapshotInfoTipContent.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 /**
@@ -426,8 +427,13 @@ export default function SnapshotLightboxModal({
                 disabled={busyAction === 'delete'}
                 onClick={handleConfirmDelete}
               >
-                <XeroIcon emoji="❌" size={11} />{' '}
-                {busyAction === 'delete' ? 'Deleting…' : 'Delete'}
+                {busyAction === 'delete' ? (
+                  <SprayCanPendingLoader size={14} label="Deleting…" testId="snapshot-delete-spray-loader" />
+                ) : (
+                  <>
+                    <XeroIcon emoji="❌" size={11} /> Delete
+                  </>
+                )}
               </button>
             </div>
           </div>

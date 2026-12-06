@@ -35,6 +35,7 @@ import PrimitivesPanel from './PrimitivesPanel.jsx';
 import SculptureRevisionsPanel from './SculptureRevisionsPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const ENV_TIER_LABELS = {
@@ -1429,8 +1430,13 @@ export default function LandManagementModal({
                       data-testid="land-mgmt-save-settings-btn"
                       disabled={busy !== ''}
                     >
-                      <XeroIcon emoji="✅" size={13} />{' '}
-                      {busy === 'save' ? 'Saving…' : 'Save Land Settings'}
+                      {busy === 'save' ? (
+                        <SprayCanPendingLoader size={15} label="Saving…" testId="land-mgmt-save-spray-loader" />
+                      ) : (
+                        <>
+                          <XeroIcon emoji="✅" size={13} /> Save Land Settings
+                        </>
+                      )}
                     </button>
                     {notice && (
                       <span
@@ -1999,8 +2005,13 @@ export default function LandManagementModal({
                         className="btn btn-sm btn-primary"
                         disabled={busy !== '' || !uploadBase64}
                       >
-                        <XeroIcon emoji="📤" size={12} />{' '}
-                        {busy === 'upload' ? 'Uploading…' : 'Place 3D Model on Land'}
+                        {busy === 'upload' ? (
+                          <SprayCanPendingLoader size={15} label="Uploading…" testId="land-mgmt-upload-spray-loader" />
+                        ) : (
+                          <>
+                            <XeroIcon emoji="📤" size={12} /> Place 3D Model on Land
+                          </>
+                        )}
                       </button>
                     </form>
                   )}

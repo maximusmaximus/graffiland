@@ -36,6 +36,7 @@ import LandCardBackground from '../LandCardBackground.jsx';
 import MapView from '../MapView.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
 import SculptureThumbnail from '../SculptureThumbnail.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import UserHandleBadge from '../UserHandleBadge.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import MobileIsometricMap from './MobileIsometricMap.jsx';
@@ -1567,12 +1568,12 @@ export default function MobileMapSheet({
                             <div className="mobile-land-rename-actions">
                               <button
                                 type="submit"
-                                className="btn btn-xs btn-primary"
+                                className={`btn btn-xs btn-primary${renameSaving ? ' is-spray-pending' : ''}`}
                                 disabled={renameSaving}
                                 data-testid="land-inline-rename-save"
                                 aria-label="Save land name"
                               >
-                                {renameSaving ? '…' : '✓'}
+                                {renameSaving ? <SprayCanPendingLoader size={13} /> : '✓'}
                               </button>
                               <button
                                 type="button"

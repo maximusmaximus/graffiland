@@ -108,6 +108,7 @@ import SculptureTransferPanel from './sculpture/SculptureTransferPanel.jsx';
 import PrimitivesPanel from './PrimitivesPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 async function switchOrAddRobinhoodNetwork(eth, chainInfo) {
@@ -178,6 +179,7 @@ export default function SculptureModal({
   const [sculpture, setSculpture] = useState(initialSculpture);
   const isPendingPreview = Boolean(sculpture?.isPendingPreview);
   const [localPendingBusy, setLocalPendingBusy] = useState(false);
+  const [localPendingAction, setLocalPendingAction] = useState(''); // 'approve' | 'autofit' | 'reject' | ''
   const [localPendingError, setLocalPendingError] = useState(null);
   const [previewViewMode, setPreviewViewMode] = useState('isometric'); // 'isometric' | 'land'
   const [previewSpin, setPreviewSpin] = useState(false);
@@ -454,6 +456,7 @@ export default function SculptureModal({
     setEditModalPinId('');
     setPinBatchInfo(nextSc.pinSummary || null);
     setLocalPendingBusy(false);
+    setLocalPendingAction('');
     setLocalPendingError(null);
   }, []);
 
@@ -2354,16 +2357,24 @@ export default function SculptureModal({
 
   const effectivePendingBusy = Boolean(pendingApprovalBusy || localPendingBusy);
   const effectivePendingError = pendingApprovalError || localPendingError;
+  const activePendingAction = effectivePendingBusy ? localPendingAction || 'approve' : '';
 
   async function handlePreviewApprove(options = {}) {
     const reqObj = sculpture?.pendingRequest;
     if (!reqObj?.id || effectivePendingBusy) return;
+    const actionKind = options?.autoFitScale ? 'autofit' : 'approve';
     setLocalPendingError(null);
+    setLocalPendingAction(actionKind);
+    setLocalPendingBusy(true);
     if (typeof onApprovePending === 'function') {
-      await onApprovePending(reqObj, options);
+      try {
+        await onApprovePending(reqObj, options);
+      } finally {
+        setLocalPendingBusy(false);
+        setLocalPendingAction('');
+      }
       return;
     }
-    setLocalPendingBusy(true);
     try {
       const autoFitScale = Boolean(options?.autoFitScale);
       const res = await api.mobileSignRequest(reqObj.id, autoFitScale ? { autoFitScale: true } : {});
@@ -2405,6 +2416,7 @@ export default function SculptureModal({
       });
     } finally {
       setLocalPendingBusy(false);
+      setLocalPendingAction('');
     }
   }
 
@@ -2412,11 +2424,17 @@ export default function SculptureModal({
     const reqObj = sculpture?.pendingRequest;
     if (!reqObj?.id || effectivePendingBusy) return;
     setLocalPendingError(null);
+    setLocalPendingAction('reject');
+    setLocalPendingBusy(true);
     if (typeof onRejectPending === 'function') {
-      await onRejectPending(reqObj);
+      try {
+        await onRejectPending(reqObj);
+      } finally {
+        setLocalPendingBusy(false);
+        setLocalPendingAction('');
+      }
       return;
     }
-    setLocalPendingBusy(true);
     try {
       await api.rejectSignatureRequest(reqObj.id);
       notifySettingsSaved(`Rejected "${sculpture.title || 'Sculpture'}".`);
@@ -2429,6 +2447,7 @@ export default function SculptureModal({
       });
     } finally {
       setLocalPendingBusy(false);
+      setLocalPendingAction('');
     }
   }
 
@@ -3198,14 +3217,18 @@ export default function SculptureModal({
                     {canRefreshSculptureOg && sculpture?.id && (
                       <button
                         type="button"
-                        className="viewer-corner-btn"
+                        className={`viewer-corner-btn${refreshingOgPreview ? ' is-spray-pending' : ''}`}
                         data-testid="sculpture-refresh-og-preview-btn"
                         disabled={refreshingOgPreview}
                         onClick={handleRefreshSculptureOgPreview}
                         title="Capture this 3D view as the social preview image for Signal, X & iMessage"
                         aria-label="Refresh 3D social preview"
                       >
-                        {refreshingOgPreview ? '📸 Updating…' : '📸 Refresh 3D Preview'}
+                        {refreshingOgPreview ? (
+                          <SprayCanPendingLoader size={14} label="Updating…" testId="refresh-og-spray-loader" />
+                        ) : (
+                          '📸 Refresh 3D Preview'
+                        )}
                       </button>
                     )}
                     <button
@@ -3395,14 +3418,20 @@ export default function SculptureModal({
                   Number(effectivePendingError.maxSafeScale) >= 0.001 && (
                     <button
                       type="button"
-                      className="btn btn-xs btn-primary"
+                      className={`btn btn-xs btn-primary ${activePendingAction === 'autofit' ? 'is-spray-pending' : ''}`.trim()}
                       data-testid="preview-modal-autofit-btn"
                       disabled={effectivePendingBusy}
                       onClick={() => handlePreviewApprove({ autoFitScale: true })}
                     >
-                      {effectivePendingBusy
-                        ? 'Fitting & Minting…'
-                        : `📐 Auto-Fit (${effectivePendingError.maxSafeScale}×) & Approve`}
+                      {activePendingAction === 'autofit' ? (
+                        <SprayCanPendingLoader
+                          size={15}
+                          label="Fitting & Minting…"
+                          testId="preview-autofit-spray-loader"
+                        />
+                      ) : (
+                        `📐 Auto-Fit (${effectivePendingError.maxSafeScale}×) & Approve`
+                      )}
                     </button>
                   )}
               </div>
@@ -3411,21 +3440,41 @@ export default function SculptureModal({
             <div className="preview-approval-modal-actions">
               <button
                 type="button"
-                className="btn btn-primary preview-approve-primary-btn"
+                className={`btn btn-primary preview-approve-primary-btn ${
+                  activePendingAction === 'approve' ? 'is-spray-pending' : ''
+                }`.trim()}
                 data-testid="preview-modal-approve-btn"
                 disabled={effectivePendingBusy}
                 onClick={() => handlePreviewApprove()}
               >
-                {effectivePendingBusy ? 'Approving & Minting…' : '✅ Approve & Mint'}
+                {activePendingAction === 'approve' ? (
+                  <SprayCanPendingLoader
+                    size={17}
+                    label="Approving & Minting…"
+                    testId="preview-approve-spray-loader"
+                  />
+                ) : (
+                  '✅ Approve & Mint'
+                )}
               </button>
               <button
                 type="button"
-                className="btn btn-danger"
+                className={`btn btn-danger ${
+                  activePendingAction === 'reject' ? 'is-spray-pending' : ''
+                }`.trim()}
                 data-testid="preview-modal-reject-btn"
                 disabled={effectivePendingBusy}
                 onClick={handlePreviewReject}
               >
-                {effectivePendingBusy ? 'Working…' : '✕ Reject'}
+                {activePendingAction === 'reject' ? (
+                  <SprayCanPendingLoader
+                    size={16}
+                    label="Rejecting…"
+                    testId="preview-reject-spray-loader"
+                  />
+                ) : (
+                  '✕ Reject'
+                )}
               </button>
               {onSelectParcel && sculpture.parcelId && (
                 <button
@@ -3500,7 +3549,7 @@ export default function SculptureModal({
               </div>
               <button
                 type="button"
-                className="btn btn-primary"
+                className={`btn btn-primary${propBusy === 'save' ? ' is-spray-pending' : ''}`}
                 data-testid="sculpture-save-transform-btn"
                 disabled={
                   propBusy !== '' ||
@@ -3508,12 +3557,16 @@ export default function SculptureModal({
                 }
                 onClick={handleSaveSculptureEdit}
               >
-                <XeroIcon emoji="💾" size={14} />{' '}
-                {propBusy === 'save'
-                  ? 'Saving…'
-                  : pendingAutoResolveMove
-                  ? `Move to ${pendingAutoResolveMove.landName} & Save`
-                  : 'Save Artwork Changes'}
+                {propBusy === 'save' ? (
+                  <SprayCanPendingLoader size={16} label="Saving…" testId="sculpture-save-spray-loader" />
+                ) : (
+                  <>
+                    <XeroIcon emoji="💾" size={14} />{' '}
+                    {pendingAutoResolveMove
+                      ? `Move to ${pendingAutoResolveMove.landName} & Save`
+                      : 'Save Artwork Changes'}
+                  </>
+                )}
               </button>
             </div>
 
@@ -3557,12 +3610,16 @@ export default function SculptureModal({
                   </button>
                   <button
                     type="button"
-                    className="btn btn-xs btn-primary"
+                    className={`btn btn-xs btn-primary${propBusy === 'save' ? ' is-spray-pending' : ''}`}
                     data-testid="sculpture-auto-resolve-save-btn"
                     disabled={propBusy !== ''}
                     onClick={() => handleAutoResolvePlacement({ andSave: true })}
                   >
-                    {propBusy === 'save' ? 'Resolving & Saving…' : '💾 Auto Resolve & Save'}
+                    {propBusy === 'save' ? (
+                      <SprayCanPendingLoader size={15} label="Resolving & Saving…" testId="sculpture-autoresolve-spray-loader" />
+                    ) : (
+                      '💾 Auto Resolve & Save'
+                    )}
                   </button>
                 </div>
               </div>
@@ -4109,12 +4166,16 @@ export default function SculptureModal({
                       <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                         <button
                           type="button"
-                          className="btn btn-danger"
+                          className={`btn btn-danger${propBusy === 'delete' ? ' is-spray-pending' : ''}`}
                           data-testid="sculpture-confirm-remove-btn"
                           disabled={propBusy !== ''}
                           onClick={handleDeleteOwnedSculpture}
                         >
-                          {propBusy === 'delete' ? 'Removing…' : 'Confirm Remove'}
+                          {propBusy === 'delete' ? (
+                            <SprayCanPendingLoader size={15} label="Removing…" testId="sculpture-remove-spray-loader" />
+                          ) : (
+                            'Confirm Remove'
+                          )}
                         </button>
                         <button
                           type="button"

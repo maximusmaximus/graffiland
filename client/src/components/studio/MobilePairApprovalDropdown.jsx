@@ -597,9 +597,11 @@ export default function MobilePairApprovalDropdown({
                             disabled={busy}
                             onClick={() => handleApproveAndTrack(item, { autoFitScale: true })}
                           >
-                            {busy
-                              ? 'Fitting & Placing…'
-                              : `📐 Auto-Fit (${itemError.maxSafeScale}×) & Approve`}
+                            {busy ? (
+                              <SprayCanPendingLoader size={14} label="Fitting & Placing…" testId="mobile-autofit-spray-loader" />
+                            ) : (
+                              `📐 Auto-Fit (${itemError.maxSafeScale}×) & Approve`
+                            )}
                           </button>
                         )}
                       </div>
@@ -707,7 +709,11 @@ export default function MobilePairApprovalDropdown({
                       disabled={mcpPairBusy}
                       onClick={() => onCreateMcpPairing?.()}
                     >
-                      {mcpPairBusy ? 'Generating…' : '🔑 Generate Fresh Code'}
+                      {mcpPairBusy ? (
+                        <SprayCanPendingLoader size={14} label="Generating…" testId="pair-gen-code-spray-loader" />
+                      ) : (
+                        '🔑 Generate Fresh Code'
+                      )}
                     </button>
                   )}
                   {onDismissRepairNotice && repairNotice && (
@@ -873,17 +879,21 @@ export default function MobilePairApprovalDropdown({
 
               <button
                 type="button"
-                className="btn btn-sm btn-primary"
+                className={`btn btn-sm btn-primary${mcpPairBusy ? ' is-spray-pending' : ''}`}
                 style={{ width: '100%' }}
                 disabled={mcpPairBusy}
                 onClick={handleCopyAgentConnector}
               >
-                <XeroIcon emoji="📋" size={14} />{' '}
-                {mcpPairBusy
-                  ? 'Generating…'
-                  : activeMcpCode
-                  ? 'Copy Agent Connector Prompt'
-                  : 'Generate & Copy Agent Connector'}
+                {mcpPairBusy ? (
+                  <SprayCanPendingLoader size={14} label="Generating…" testId="pair-copy-connector-spray-loader" />
+                ) : (
+                  <>
+                    <XeroIcon emoji="📋" size={14} />{' '}
+                    {activeMcpCode
+                      ? 'Copy Agent Connector Prompt'
+                      : 'Generate & Copy Agent Connector'}
+                  </>
+                )}
               </button>
 
               <div className="mobile-pair-secondary-grid">

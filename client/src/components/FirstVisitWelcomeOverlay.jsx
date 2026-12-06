@@ -12,6 +12,7 @@ import {
 } from '../utils/welcomeSwipe.js';
 import BrandLogo from './BrandLogo.jsx';
 import InfoTip, { closeAllInfoTips } from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 function WalkthroughIllustration({ step }) {
@@ -868,14 +869,19 @@ export default function FirstVisitWelcomeOverlay({
           {isLastStep && isMobile && (
             <button
               type="button"
-              className="btn btn-magenta"
+              className={`btn btn-magenta${activatingSensors ? ' is-spray-pending' : ''}`}
               data-testid="welcome-get-started-btn"
               data-activate-sensors="true"
               disabled={activatingSensors}
               onClick={handleActivateSensorsClick}
             >
-              <XeroIcon emoji="✨" size={15} />{' '}
-              {activatingSensors ? 'Activating Sensors…' : 'Activate Sensors & Start'}
+              {activatingSensors ? (
+                <SprayCanPendingLoader size={16} label="Activating Sensors…" />
+              ) : (
+                <>
+                  <XeroIcon emoji="✨" size={15} /> Activate Sensors &amp; Start
+                </>
+              )}
             </button>
           )}
 

@@ -8,6 +8,7 @@ import { notifySettingsSaved } from '../utils/toastNotice.js';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
 import DaoStatsPanel from './DaoStatsPanel.jsx';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const INITIAL_LANDS_VISIBLE = 24;
@@ -1416,7 +1417,11 @@ export default function GovernancePanel({
                                     disabled={busyId !== ''}
                                     onClick={() => handleDecision(p, 'accept')}
                                   >
-                                    {busyId === `${p.id}:accept` ? 'Accepting…' : '✓ Accept'}
+                                    {busyId === `${p.id}:accept` ? (
+                                      <SprayCanPendingLoader size={14} label="Accepting…" testId="gov-accept-spray-loader" />
+                                    ) : (
+                                      '✓ Accept'
+                                    )}
                                   </button>
                                   <button
                                     type="button"
@@ -1425,7 +1430,11 @@ export default function GovernancePanel({
                                     disabled={busyId !== ''}
                                     onClick={() => handleDecision(p, 'reject')}
                                   >
-                                    {busyId === `${p.id}:reject` ? 'Rejecting…' : '✕ Reject'}
+                                    {busyId === `${p.id}:reject` ? (
+                                      <SprayCanPendingLoader size={14} label="Rejecting…" testId="gov-reject-spray-loader" />
+                                    ) : (
+                                      '✕ Reject'
+                                    )}
                                   </button>
                                 </div>
                               </div>
@@ -1749,7 +1758,11 @@ export default function GovernancePanel({
                       data-testid="gov-create-submit-btn"
                       disabled={busyId !== ''}
                     >
-                      {busyId === 'create' ? 'Submitting Proposal…' : 'Submit Proposal'}
+                      {busyId === 'create' ? (
+                        <SprayCanPendingLoader size={14} label="Submitting Proposal…" testId="gov-create-spray-loader" />
+                      ) : (
+                        'Submit Proposal'
+                      )}
                     </button>
                     <InfoTip title="Submitting a Proposal">
                       Your proposal is queued right away and alerts reviewers in their Notification

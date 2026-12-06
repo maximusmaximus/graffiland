@@ -50,6 +50,7 @@ import {
 import { EmojiInput } from './EmojiField.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 export const CHAT_BOARD_POLL_INTERVAL_MS = 28000;
@@ -1427,8 +1428,18 @@ export default function SculptureChatDrawer({
                         placeholder="Answer visible here…"
                         required
                       />
-                      <button className="btn btn-primary" type="submit" disabled={clueBusy}>
-                        <XeroIcon emoji="🔑" size={13} /> {clueBusy ? '…' : 'Unlock'}
+                      <button
+                        className={`btn btn-primary${clueBusy ? ' is-spray-pending' : ''}`}
+                        type="submit"
+                        disabled={clueBusy}
+                      >
+                        {clueBusy ? (
+                          <SprayCanPendingLoader size={14} label="Unlocking…" />
+                        ) : (
+                          <>
+                            <XeroIcon emoji="🔑" size={13} /> Unlock
+                          </>
+                        )}
                       </button>
                     </div>
                     {clueError && <div className="chat-board-inline-err">{clueError}</div>}
@@ -1978,8 +1989,18 @@ export default function SculptureChatDrawer({
                     placeholder="Answer visible here…"
                     required
                   />
-                  <button className="btn btn-primary" type="submit" disabled={clueBusy}>
-                    <XeroIcon emoji="🔑" size={13} /> {clueBusy ? '…' : 'Unlock'}
+                  <button
+                    className={`btn btn-primary${clueBusy ? ' is-spray-pending' : ''}`}
+                    type="submit"
+                    disabled={clueBusy}
+                  >
+                    {clueBusy ? (
+                      <SprayCanPendingLoader size={14} label="Unlocking…" />
+                    ) : (
+                      <>
+                        <XeroIcon emoji="🔑" size={13} /> Unlock
+                      </>
+                    )}
                   </button>
                 </div>
                 {clueError && <div className="chat-board-inline-err">{clueError}</div>}
@@ -2032,7 +2053,13 @@ export default function SculptureChatDrawer({
                       />
                     )}
                     <button className="btn btn-primary btn-sm" type="submit" disabled={savingClue}>
-                      {savingClue ? 'Saving…' : newCluePrompt.trim() ? 'Save Clue Envelope' : 'Disable Clue'}
+                      {savingClue ? (
+                        <SprayCanPendingLoader size={14} label="Saving…" testId="chat-clue-save-spray-loader" />
+                      ) : newCluePrompt.trim() ? (
+                        'Save Clue Envelope'
+                      ) : (
+                        'Disable Clue'
+                      )}
                     </button>
                   </form>
                 )}

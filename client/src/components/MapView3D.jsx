@@ -5263,11 +5263,11 @@ export default function MapView3D({
               )}
               <button
                 type="submit"
-                className="btn btn-primary"
+                className={`btn btn-primary${searchBusy ? ' is-spray-pending' : ''}`}
                 style={{ padding: '4px 9px', fontSize: 11.5 }}
                 disabled={searchBusy}
               >
-                {searchBusy ? '…' : 'Find'}
+                {searchBusy ? <SprayCanPendingLoader size={14} /> : 'Find'}
               </button>
               <button
                 type="button"

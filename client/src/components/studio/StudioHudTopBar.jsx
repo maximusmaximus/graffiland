@@ -17,6 +17,7 @@ import InfoTip from '../InfoTip.jsx';
 import UserHandleBadge from '../UserHandleBadge.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import MobilePairApprovalDropdown from './MobilePairApprovalDropdown.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 
 export default function StudioHudTopBar({
   user,
@@ -543,7 +544,11 @@ export default function StudioHudTopBar({
                 disabled={savingCanvasEdit}
                 onClick={onSaveCanvasModification}
               >
-                {savingCanvasEdit ? 'Saving...' : 'Save Edit'}
+                {savingCanvasEdit ? (
+                  <SprayCanPendingLoader size={14} label="Saving…" testId="studio-save-edit-spray-loader" />
+                ) : (
+                  'Save Edit'
+                )}
               </button>
               <button
                 type="button"
@@ -1142,7 +1147,11 @@ export default function StudioHudTopBar({
                     }}
                   >
                     <XeroIcon emoji="🛡️" size={12} />{' '}
-                    {passkeyBusy ? 'Enrolling...' : 'Enroll Passkey & Retry Unlock'}
+                    {passkeyBusy ? (
+                      <SprayCanPendingLoader size={14} label="Enrolling…" testId="studio-passkey-enroll-spray-loader" />
+                    ) : (
+                      'Enroll Passkey & Retry Unlock'
+                    )}
                   </button>
                 )}
               </div>

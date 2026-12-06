@@ -53,6 +53,7 @@ import SculptureThumbnail from './SculptureThumbnail.jsx';
 import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
 import SnapshotScrubBar from './SnapshotScrubBar.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 function formatMonthYear(iso) {
@@ -1055,26 +1056,37 @@ export default function ProfileModal({
                     {isOwner && !editing && !hasCustomHeader && (
                       <button
                         type="button"
-                        className="profile-banner-add-plus-btn"
+                        className={`profile-banner-add-plus-btn${mediaBusy === 'header' ? ' is-spray-pending' : ''}`}
                         data-testid="profile-add-header-btn"
                         disabled={Boolean(mediaBusy)}
                         onClick={() => openEditMode('header')}
                         title="Add a custom header banner image"
                       >
-                        <span className="profile-plus-glyph" aria-hidden="true">+</span>
-                        <span>{mediaBusy === 'header' ? 'Optimizing…' : 'Add Banner'}</span>
+                        {mediaBusy === 'header' ? (
+                          <SprayCanPendingLoader size={14} label="Optimizing…" />
+                        ) : (
+                          <>
+                            <span className="profile-plus-glyph" aria-hidden="true">+</span>
+                            <span>Add Banner</span>
+                          </>
+                        )}
                       </button>
                     )}
                     {isOwner && editing && (
                       <button
                         type="button"
-                        className="profile-banner-edit-chip"
+                        className={`profile-banner-edit-chip${mediaBusy === 'header' ? ' is-spray-pending' : ''}`}
                         disabled={Boolean(mediaBusy)}
                         onClick={() => headerFileInputRef.current?.click()}
                         title="Upload a custom profile header background"
                       >
-                        <XeroIcon emoji="🖼️" size={11} />{' '}
-                        {mediaBusy === 'header' ? 'Optimizing…' : 'Header'}
+                        {mediaBusy === 'header' ? (
+                          <SprayCanPendingLoader size={13} label="Optimizing…" />
+                        ) : (
+                          <>
+                            <XeroIcon emoji="🖼️" size={11} /> Header
+                          </>
+                        )}
                       </button>
                     )}
                   </div>
@@ -1293,10 +1305,16 @@ export default function ProfileModal({
                           disabled={privacyBusy}
                           className={`btn btn-xs ar-setting-switch-btn ${
                             isProfilePublic ? 'btn-primary is-on' : ''
-                          }`}
+                          }${privacyBusy ? ' is-spray-pending' : ''}`}
                           onClick={handleTogglePublicProfile}
                         >
-                          {privacyBusy ? '…' : isProfilePublic ? 'ON' : 'OFF'}
+                          {privacyBusy ? (
+                            <SprayCanPendingLoader size={13} />
+                          ) : isProfilePublic ? (
+                            'ON'
+                          ) : (
+                            'OFF'
+                          )}
                         </button>
                       </div>
                     </div>
@@ -1416,12 +1434,17 @@ export default function ProfileModal({
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className="btn btn-xs btn-primary"
+                        className={`btn btn-xs btn-primary${mediaBusy === 'avatar' ? ' is-spray-pending' : ''}`}
                         disabled={Boolean(mediaBusy)}
                         onClick={() => avatarFileInputRef.current?.click()}
                       >
-                        <XeroIcon emoji="📷" size={11} />{' '}
-                        {mediaBusy === 'avatar' ? 'Optimizing…' : 'Upload Photo'}
+                        {mediaBusy === 'avatar' ? (
+                          <SprayCanPendingLoader size={13} label="Optimizing…" />
+                        ) : (
+                          <>
+                            <XeroIcon emoji="📷" size={11} /> Upload Photo
+                          </>
+                        )}
                       </button>
                       {(avatarInput || profile.avatarImage) && (
                         <button
@@ -1589,12 +1612,17 @@ export default function ProfileModal({
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className="btn btn-xs btn-primary"
+                        className={`btn btn-xs btn-primary${mediaBusy === 'header' ? ' is-spray-pending' : ''}`}
                         disabled={Boolean(mediaBusy)}
                         onClick={() => headerFileInputRef.current?.click()}
                       >
-                        <XeroIcon emoji="🖼️" size={11} />{' '}
-                        {mediaBusy === 'header' ? 'Optimizing…' : 'Upload Header'}
+                        {mediaBusy === 'header' ? (
+                          <SprayCanPendingLoader size={13} label="Optimizing…" />
+                        ) : (
+                          <>
+                            <XeroIcon emoji="🖼️" size={11} /> Upload Header
+                          </>
+                        )}
                       </button>
                       {headerInput && (
                         <button
@@ -1896,7 +1924,13 @@ export default function ProfileModal({
                     disabled={!canSaveEdit}
                     data-testid="profile-save-btn"
                   >
-                    <XeroIcon emoji="💾" size={13} /> {saving ? 'Saving...' : 'Save Profile'}
+                    {saving ? (
+                      <SprayCanPendingLoader size={15} label="Saving…" testId="profile-save-spray-loader" />
+                    ) : (
+                      <>
+                        <XeroIcon emoji="💾" size={13} /> Save Profile
+                      </>
+                    )}
                   </button>
                 </div>
               </form>

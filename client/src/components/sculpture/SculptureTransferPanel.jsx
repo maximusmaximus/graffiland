@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../../utils/api.js';
 import { validateTransferDestination } from '../../utils/transferValidation.js';
 import EthAddressBadge from '../EthAddressBadge.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 /**
@@ -285,7 +286,11 @@ export default function SculptureTransferPanel({
                   disabled={!confirmChecked || isTransferBusy}
                   onClick={handleConfirmSend}
                 >
-                  {isTransferBusy ? 'Sending…' : '✅ Yes, Send Now'}
+                  {isTransferBusy ? (
+                    <SprayCanPendingLoader size={14} label="Sending…" testId="transfer-send-spray-loader" />
+                  ) : (
+                    '✅ Yes, Send Now'
+                  )}
                 </button>
                 <button
                   type="button"
@@ -368,7 +373,11 @@ export default function SculptureTransferPanel({
                 }
               }}
             >
-              {listingBusy ? 'Listing…' : 'List for Sale (ETH)'}
+              {listingBusy ? (
+                <SprayCanPendingLoader size={14} label="Listing…" testId="transfer-list-spray-loader" />
+              ) : (
+                'List for Sale (ETH)'
+              )}
             </button>
           </div>
           {listingNotice && (
