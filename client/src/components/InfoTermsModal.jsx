@@ -1157,8 +1157,8 @@ export default function InfoTermsModal({
                         <div style={{ fontWeight: 700, marginBottom: 4 }}>
                           <UserHandleBadge user={user} fallback="Creator" size="md" />
                         </div>
-                        <div className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>
-                          {user.email}
+                        <div className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                          Signed in · Manage email &amp; privacy in Profile
                         </div>
                       </div>
                       {onOpenProfile && (

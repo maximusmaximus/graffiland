@@ -701,6 +701,7 @@ function sanitizeUser(row) {
       row.profile_public === undefined || row.profile_public === null
         ? true
         : Number(row.profile_public) !== 0,
+    showAgentNames: Number(row.show_agent_names || 0) === 1,
     userNumber,
     walletAddress: row.wallet_address,
     customPayoutAddress: row.custom_payout_address || '',
@@ -771,14 +772,14 @@ async function verifyGooglePayload(body, cfg) {
     return {
       sub: `google:${info.sub}`,
       email: String(info.email).toLowerCase(),
-      name: info.name || String(info.email).split('@')[0],
+      name: String(info.name || '').trim() || 'Creator',
       picture: info.picture || ''
     };
   }
 
   if (cfg.allowDevGoogleAuth && body?.devProfile) {
     const email = String(body.devProfile.email || '').trim().toLowerCase();
-    const name = String(body.devProfile.name || '').trim() || email.split('@')[0] || 'Artist';
+    const name = String(body.devProfile.name || '').trim() || 'Creator';
     if (!email || !email.includes('@')) throw new Error('Valid email is required');
     return {
       sub: `dev-google:${email}`,
@@ -2451,6 +2452,8 @@ export default {
           headerImage: nextHeader,
           profilePublic:
             typeof body?.profilePublic === 'boolean' ? body.profilePublic : undefined,
+          showAgentNames:
+            typeof body?.showAgentNames === 'boolean' ? body.showAgentNames : undefined,
           env
         });
         const [pub, mintStatus] = await Promise.all([
@@ -2688,54 +2691,23 @@ export default {
       }
     }
 
-    const WORKER_SCULPTURE_SELECT_SQL = `
-      SELECT s.*,
-        (SELECT COUNT(*) FROM sculpture_chat_boards b
-          LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
-          WHERE b.sculpture_id = s.id OR b.sculpture_id = s.parcel_id OR (s.parcel_id != '' AND bs.parcel_id = s.parcel_id AND bs.hidden = 0)) AS chat_initialized,
-        (SELECT COUNT(*) FROM sculpture_chat_messages m
-          LEFT JOIN sculptures ms ON ms.id = m.sculpture_id
-          WHERE m.sculpture_id = s.id OR m.sculpture_id = s.parcel_id OR (s.parcel_id != '' AND ms.parcel_id = s.parcel_id AND ms.hidden = 0)) AS chat_message_count,
-        (SELECT COUNT(*) FROM sculpture_chat_boards b
-          LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
-          WHERE (b.sculpture_id = s.id OR b.sculpture_id = s.parcel_id OR (s.parcel_id != '' AND bs.parcel_id = s.parcel_id AND bs.hidden = 0))
-            AND b.clue_prompt != '' AND b.clue_wrapped_json != '') AS chat_has_clue,
-        (SELECT b.batch_seq FROM sculpture_pin_batches b WHERE b.sculpture_id = s.id) AS pin_batch_seq,
-        (SELECT b.pin_count FROM sculpture_pin_batches b WHERE b.sculpture_id = s.id) AS pin_count,
-        (SELECT b.ipfs_cid FROM sculpture_pin_batches b WHERE b.sculpture_id = s.id) AS pin_ipfs_cid,
-        (SELECT b.ipfs_uri FROM sculpture_pin_batches b WHERE b.sculpture_id = s.id) AS pin_ipfs_uri,
-        (SELECT b.updated_at FROM sculpture_pin_batches b WHERE b.sculpture_id = s.id) AS pin_updated_at,
-        m.model_format AS custom_model_format,
-        m.mime_type AS custom_model_mime,
-        m.source_type AS custom_model_source_type,
-        m.model_url AS custom_model_url,
-        m.model_cid AS custom_model_cid,
-        m.model_uri AS custom_model_uri,
-        m.scale AS custom_model_scale,
-        m.rotation_y AS custom_model_rotation_y,
-        m.byte_length AS custom_model_bytes,
-        a.dx AS anchor_dx,
-        a.dy AS anchor_dy,
-        a.dz AS anchor_dz,
-        a.yaw AS anchor_yaw,
-        a.current_rev AS current_rev,
-        a.last_erc4906_tx_hash AS last_erc4906_tx_hash,
-        a.mesh_stats_json AS mesh_stats_json,
-        COALESCE(l.layer_role, 'artist_work') AS layer_role,
-        COALESCE(l.quest_id, '') AS layer_quest_id,
-        COALESCE(l.plinth_slot_id, '') AS layer_plinth_slot_id,
-        COALESCE(l.qual_contributor, 1) AS qual_contributor,
-        COALESCE(pc.custom_name, '') AS parcel_custom_name,
-        COALESCE(cu.username, '') AS creator_username,
-        COALESCE(cu.avatar_image, '') AS creator_avatar,
-        COALESCE(cu.user_number, 0) AS creator_user_number
-       FROM sculptures s
-       LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
-       LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
-       LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
-       LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
-       LEFT JOIN users cu ON cu.id = s.creator_sub
-    `;
+    const WORKER_SCULPTURE_SELECT_SQL = buildSculptureSelectSql({ includeVoxels: true });
+    const WORKER_SCULPTURE_SELECT_FALLBACK_SQL = buildSculptureSelectSql({
+      includeVoxels: true,
+      includeExtendedAttribution: false
+    });
+    const getWorkerSculptureRow = async (whereSql, ...bindParams) => {
+      try {
+        return await env.DB.prepare(`${WORKER_SCULPTURE_SELECT_SQL} WHERE ${whereSql}`)
+          .bind(...bindParams)
+          .first();
+      } catch (err) {
+        if (!/no such column/i.test(String(err?.message || ''))) throw err;
+        return await env.DB.prepare(`${WORKER_SCULPTURE_SELECT_FALLBACK_SQL} WHERE ${whereSql}`)
+          .bind(...bindParams)
+          .first();
+      }
+    };
 
     // List public sculptures
     if (pathname === '/api/sculptures' && request.method === 'GET') {
@@ -2755,11 +2727,27 @@ export default {
         radiusMeters,
         parcel: parcelFilter
       });
-      const { results } = await env.DB.prepare(
-        `${selectSql} WHERE ${whereSql} ORDER BY s.created_at DESC`
-      )
-        .bind(...params)
-        .all();
+      let results = [];
+      try {
+        const resAll = await env.DB.prepare(
+          `${selectSql} WHERE ${whereSql} ORDER BY s.created_at DESC`
+        )
+          .bind(...params)
+          .all();
+        results = resAll.results || [];
+      } catch (err) {
+        if (!/no such column/i.test(String(err?.message || ''))) throw err;
+        const fallbackSql = buildSculptureSelectSql({
+          includeVoxels,
+          includeExtendedAttribution: false
+        });
+        const resAll = await env.DB.prepare(
+          `${fallbackSql} WHERE ${whereSql} ORDER BY s.created_at DESC`
+        )
+          .bind(...params)
+          .all();
+        results = resAll.results || [];
+      }
       let items = (results || []).map((r) => serializeSculptureRow(r, { includeVoxels }));
 
       if (Number.isFinite(latParam) && Number.isFinite(lngParam)) {
@@ -6653,9 +6641,7 @@ export default {
           }).catch(() => null);
         }
 
-        const saved = await env.DB.prepare(`${WORKER_SCULPTURE_SELECT_SQL} WHERE s.id = ?`)
-          .bind(sculptureId)
-          .first();
+        const saved = await getWorkerSculptureRow('s.id = ?', sculptureId);
         const parcelCountRow = await env.DB.prepare(
           'SELECT COUNT(*) AS cnt FROM sculptures WHERE parcel_id = ? AND hidden = 0'
         )
@@ -7224,9 +7210,7 @@ export default {
     const metaMatch = pathname.match(/^\/api\/sculptures\/([^/]+)\/metadata\.json$/);
     if (metaMatch && request.method === 'GET') {
       const id = decodeURIComponent(metaMatch[1]);
-      const row = await env.DB.prepare(`${WORKER_SCULPTURE_SELECT_SQL} WHERE s.id = ?`)
-        .bind(id)
-        .first();
+      const row = await getWorkerSculptureRow('s.id = ?', id);
       if (!row) return jsonResponse({ error: 'Sculpture not found' }, 404, request);
       const caller = await getAuthUser(request, env, cfg);
       if (row.hidden && !caller?.is_admin) {
@@ -7322,9 +7306,7 @@ export default {
 
     if (scMatch && request.method === 'GET') {
       const id = decodeURIComponent(scMatch[1]);
-      const row = await env.DB.prepare(`${WORKER_SCULPTURE_SELECT_SQL} WHERE s.id = ?`)
-        .bind(id)
-        .first();
+      const row = await getWorkerSculptureRow('s.id = ?', id);
       if (!row) return jsonResponse({ error: 'Sculpture not found' }, 404, request);
       const caller = await getAuthUser(request, env, cfg);
       const viewerIsLandOwner = caller

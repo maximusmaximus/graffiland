@@ -2,6 +2,7 @@ import { decodeGeohashBounds, haversineMeters } from '../server/services/pol.mjs
 import { STEWARD_DEFAULTS } from './constants.mjs';
 import { looksMobileRequest } from './chatPolicy.mjs';
 import { resolveLandDisplayName } from './landVolume.mjs';
+import { resolveAuthorHandleForStorage } from './userDisplay.mjs';
 import { McpServiceError, normalizeParcelId } from './mcp/helpers.mjs';
 import { buildViewerDedupKey, recordLandView } from './landViewService.mjs';
 import {
@@ -151,7 +152,7 @@ export async function recordInPersonHumanInteraction(
         cleanParcel,
         ownerSub,
         parcelRow.first_claimant_address || user.wallet_address || '',
-        user.name || 'Land Holder',
+        resolveAuthorHandleForStorage(user, 'Land Holder'),
         ownerType,
         parcelRow.updated_at || nowIso,
         nowIso,

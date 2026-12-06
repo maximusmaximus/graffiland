@@ -685,12 +685,24 @@ export default function DesktopHub({
         // non-fatal; keep existing ticker feed
       }
     };
+    const onProfileSettingsUpdated = (ev) => {
+      if (ev?.detail?.user && typeof onUserUpdate === 'function') {
+        onUserUpdate(ev.detail.user);
+      }
+      refreshData();
+    };
     const timer = setInterval(pollActivity, 250000);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('graffiland:profile-settings-updated', onProfileSettingsUpdated);
+    }
     return () => {
       cancelled = true;
       clearInterval(timer);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('graffiland:profile-settings-updated', onProfileSettingsUpdated);
+      }
     };
-  }, []);
+  }, [onUserUpdate, refreshData]);
 
   const liveActivityActions = useMemo(() => {
     if (Array.isArray(activityFeed) && activityFeed.length > 0) return activityFeed;
@@ -1512,11 +1524,21 @@ export default function DesktopHub({
         myParcels: myLands?.parcels,
         getLiveLandName
       });
+      const approvedIsAi =
+        String(reqItem?.agentName || '').trim().toLowerCase() !== 'mobile-delegated-publish' &&
+        (String(reqItem?.requestedBy || '').toLowerCase() === 'agent' ||
+          Boolean(reqItem?.pairingCode) ||
+          Boolean(reqItem?.agentName));
       recordUserAction(user?.id, {
         type: 'approve_land_tx',
         icon: '✅',
         title: `Approved "${outcome.modelTitle}"${outcome.fitSuffix}`,
         detail: outcome.landTitle,
+        isAiPlaced: approvedIsAi,
+        collaboratorUsername: user?.username || '',
+        collaboratorHandle: user?.username ? `@${user.username}` : '',
+        showAgentName: Boolean(user?.showAgentNames && reqItem?.agentName),
+        agentName: user?.showAgentNames ? String(reqItem?.agentName || '').trim() : '',
         parcelId: outcome.parcelId || reqItem.parcelId || '',
         sculptureId: outcome.sculptureId,
         linkLabel: 'Land'
@@ -4177,7 +4199,14 @@ export default function DesktopHub({
                                   id: sc.creatorSub,
                                   username: sc.creatorUsername,
                                   creatorName: sc.creatorName,
-                                  avatarImage: sc.creatorAvatar
+                                  avatarImage: sc.creatorAvatar,
+                                  isAiPlaced: Boolean(sc.isAiPlaced),
+                                  collaboratorUsername: sc.collaboratorUsername,
+                                  collaboratorHandle: sc.collaboratorHandle,
+                                  collaboratorNote: sc.collaboratorNote,
+                                  showAgentName: Boolean(sc.showAgentName),
+                                  agentName: sc.agentName || '',
+                                  layerRole: sc.layerRole
                                 }}
                                 fallback="Creator"
                                 size="xs"

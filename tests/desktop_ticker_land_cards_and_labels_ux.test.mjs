@@ -92,7 +92,27 @@ describe('Desktop Land Cards Fit, Live Topbar Game Activity Ticker, Mobile 2D Ou
     );
     assert.equal(
       sanitizePublicActorHandle({ username: '', fallbackName: 'NovaBot', isAgent: true }),
-      '🤖 NovaBot'
+      'AI Agent',
+      'Raw AI agent names must stay hidden by default'
+    );
+    assert.equal(
+      sanitizePublicActorHandle({
+        username: 'bigdog',
+        fallbackName: 'NovaBot',
+        isAgent: true
+      }),
+      '@bigdog',
+      'Paired AI agent defaults to primary human @username'
+    );
+    assert.equal(
+      sanitizePublicActorHandle({
+        username: 'bigdog',
+        fallbackName: 'NovaBot',
+        isAgent: true,
+        showAgentNames: true
+      }),
+      'NovaBot',
+      'Opted-in showAgentNames exposes clean agent name (UI renders dedicated AI pill)'
     );
 
     const feed = buildPublicActivityFeed({
