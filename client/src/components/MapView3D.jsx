@@ -5806,9 +5806,29 @@ export default function MapView3D({
             data-loading-count={threeLoadingCount}
             role="status"
             aria-live="polite"
-            aria-label="Loading 3D models on land"
+            aria-label={
+              threeLoadingCount > 1
+                ? `Loading ${threeLoadingCount} 3D models on land`
+                : 'Loading 3D model on land'
+            }
           >
-            <SprayCanPendingLoader size={34} testId="land-models-spray-loader" />
+            <div className="land-models-loading-orbit" aria-hidden="true">
+              <span className="land-models-loading-pulse" />
+              <SprayCanPendingLoader size={52} testId="land-models-spray-loader" />
+            </div>
+            <div className="land-models-loading-meta" data-testid="land-models-loading-meta">
+              <span className="land-models-loading-text">
+                {threeLoadingCount > 1
+                  ? `Loading ${threeLoadingCount} 3D models`
+                  : 'Loading 3D art'}
+                <span className="land-models-loading-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              </span>
+              <span className="land-models-loading-bar" aria-hidden="true" />
+            </div>
           </div>
         )}
 

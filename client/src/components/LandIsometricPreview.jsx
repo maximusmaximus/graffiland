@@ -2368,7 +2368,23 @@ export default function LandIsometricPreview({
             aria-live="polite"
             aria-label="Loading 3D models on land"
           >
-            <SprayCanPendingLoader size={32} testId="land-models-spray-loader" />
+            <div className="land-models-loading-orbit" aria-hidden="true">
+              <span className="land-models-loading-pulse" />
+              <SprayCanPendingLoader size={44} testId="land-models-spray-loader" />
+            </div>
+            <div className="land-models-loading-meta" data-testid="land-models-loading-meta">
+              <span className="land-models-loading-text">
+                {threeLoadingCount + hydratingModelsCount > 1
+                  ? `Loading ${threeLoadingCount + hydratingModelsCount} models`
+                  : 'Loading 3D preview'}
+                <span className="land-models-loading-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              </span>
+              <span className="land-models-loading-bar" aria-hidden="true" />
+            </div>
           </div>
         )}
 

@@ -6,6 +6,7 @@ import LaunchSplashOverlay from './components/LaunchSplashOverlay.jsx';
 import MobilePortraitLockOverlay from './components/MobilePortraitLockOverlay.jsx';
 import SecurityNoticeBar from './components/SecurityNoticeBar.jsx';
 import SettingsSavedToast from './components/SettingsSavedToast.jsx';
+import SprayCanPendingLoader from './components/SprayCanPendingLoader.jsx';
 import UsernameOnboardingModal from './components/UsernameOnboardingModal.jsx';
 import { api, getStoredToken, setStoredToken } from './utils/api.js';
 import {
@@ -227,12 +228,25 @@ export default function App() {
   }
 
   const lazyFallback = (
-    <div
-      style={{
-        height: '100dvh',
-        background: '#060a14'
-      }}
-    />
+    <div className="app-boot-loading-fallback" role="status" aria-live="polite">
+      <div className="land-models-loading-card">
+        <div className="land-models-loading-orbit" aria-hidden="true">
+          <span className="land-models-loading-pulse" />
+          <SprayCanPendingLoader size={56} testId="app-boot-spray-loader" />
+        </div>
+        <div className="land-models-loading-meta is-always-visible">
+          <span className="land-models-loading-text">
+            Loading SPRAY.LAND
+            <span className="land-models-loading-dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+          </span>
+          <span className="land-models-loading-bar" aria-hidden="true" />
+        </div>
+      </div>
+    </div>
   );
 
   function dismissWelcome(dontShowAgain = true) {
