@@ -1393,17 +1393,19 @@ export async function listOwnerLandsAndSculptures(db, ownerUser) {
   const sculpturesByParcel = new Map();
   for (const s of allRows || []) {
     if (!s?.parcel_id) continue;
-    let bucket = sculpturesByParcel.get(s.parcel_id);
+    const normPid = normalizeParcelId(s.parcel_id);
+    if (!normPid) continue;
+    let bucket = sculpturesByParcel.get(normPid);
     if (!bucket) {
       bucket = [];
-      sculpturesByParcel.set(s.parcel_id, bucket);
+      sculpturesByParcel.set(normPid, bucket);
     }
     bucket.push(s);
   }
 
   const parcels = [];
   for (const pid of ownedParcelIds) {
-    const onLand = sculpturesByParcel.get(pid) || [];
+    const onLand = sculpturesByParcel.get(normalizeParcelId(pid)) || [];
     const lp = lpMap.get(pid);
     const st = stewardMap.get(pid);
     const cur = curationMap.get(pid);

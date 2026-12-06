@@ -83,7 +83,8 @@ describe('2D Map Views: Much Lighter Neighboring Land Outlines', () => {
 
     // LandIsometricPreview populates preview-other-lands in 2D mode while keeping 3D isometric mode clean
     assert.ok(
-      previewSrc.includes("if (viewModeRef.current === '2d')") &&
+      (previewSrc.includes("viewModeRef.current === '2d'") ||
+        previewSrc.includes("viewModeRef.current === 'topdown'")) &&
         previewSrc.includes('resolveNeighborLand2dStyle(otherP'),
       'LandIsometricPreview must render lighter neighbor outlines in 2D mode'
     );

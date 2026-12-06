@@ -203,7 +203,9 @@ export function computeIsometricCameraFit(
     viewportHeight = 270,
     viewMode = 'isometric',
     bearingOffsetDeg = 0,
-    maxZoom = null
+    maxZoom = null,
+    topInsetPx = null,
+    bottomInsetPx = null
   } = {}
 ) {
   if (!volume || !Number.isFinite(volume.centerLat) || !Number.isFinite(volume.centerLng)) {
@@ -254,11 +256,28 @@ export function computeIsometricCameraFit(
   const cosLat = Math.max(0.1, Math.cos((volume.centerLat * Math.PI) / 180));
   const metersPerPxAtZ0 = (EARTH_CIRCUMFERENCE_M * cosLat) / 512;
 
+  const hasCustomInsets =
+    (topInsetPx !== null && topInsetPx !== undefined && Number.isFinite(Number(topInsetPx))) ||
+    (bottomInsetPx !== null && bottomInsetPx !== undefined && Number.isFinite(Number(bottomInsetPx)));
+  const effTopReserve = hasCustomInsets
+    ? Math.max(18, Math.min(Math.floor(vh * 0.42), Number(topInsetPx ?? 22)))
+    : isTopDown
+      ? 18
+      : 22;
+  const effBottomReserve = hasCustomInsets
+    ? Math.max(18, Math.min(Math.floor(vh * 0.28), Number(bottomInsetPx ?? 22)))
+    : isTopDown
+      ? 18
+      : 22;
+
   // Target comfortable architectural framing so the entire 3D prism + surrounding streets fit cleanly
-  const fillX = isTopDown ? 0.52 : 0.56;
-  const fillY = isTopDown ? 0.54 : 0.56;
+  const fillX = isTopDown ? 0.54 : hasCustomInsets ? 0.62 : 0.56;
+  const fillY = isTopDown ? 0.58 : hasCustomInsets ? 0.68 : 0.56;
   const usableW = Math.max(120, vw - 36);
-  const usableH = Math.max(100, vh - 44);
+  const usableH = Math.max(
+    90,
+    hasCustomInsets ? vh - effTopReserve - effBottomReserve : vh - 44
+  );
 
   const targetMetersPerPx = Math.max(
     spanU / (usableW * fillX),
@@ -281,16 +300,18 @@ export function computeIsometricCameraFit(
     : clampedIsoZoom;
 
   // Shift ground anchor slightly downward by half the extruded prism screen height so the 3D cube
-  // centers optically inside the preview frame (never clipping the roof under top HUD controls)
+  // centers optically inside the open preview frame (strictly below the top HUD & floating land label)
   const actualMetersPerPx = metersPerPxAtZ0 / Math.pow(2, zoom);
   const halfHeightLiftPx =
     isTopDown || isContext
       ? 0
       : Math.round(((heightM * Math.sin(pitchRad)) / Math.max(0.05, actualMetersPerPx)) * 0.5);
 
-  const maxTopPad = Math.floor(vh * 0.36);
-  const padTop = isTopDown ? 18 : Math.min(maxTopPad, 22 + Math.max(0, halfHeightLiftPx));
-  const padBottom = isTopDown ? 18 : 22;
+  const maxTopPad = Math.floor(vh * (hasCustomInsets ? 0.48 : 0.36));
+  const padTop = isTopDown
+    ? effTopReserve
+    : Math.min(maxTopPad, effTopReserve + Math.max(0, halfHeightLiftPx));
+  const padBottom = effBottomReserve;
 
   return {
     center: [volume.centerLng, volume.centerLat],

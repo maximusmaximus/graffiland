@@ -189,9 +189,41 @@ export function drawFloatingCenterArrow(
   ctx.restore();
 }
 
+function buildGeomScreenBounds(geom) {
+  if (!geom) return null;
+  const pts = [
+    ...(Array.isArray(geom.top) ? geom.top : []),
+    ...(Array.isArray(geom.bottom) ? geom.bottom : [])
+  ].filter((p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)));
+  if (pts.length === 0) return null;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) {
+    const x = Number(p.x);
+    const y = Number(p.y);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+  return {
+    x: minX,
+    y: minY,
+    w: Math.max(4, maxX - minX),
+    h: Math.max(4, maxY - minY),
+    minX,
+    maxX,
+    minY,
+    maxY
+  };
+}
+
 /**
- * Draws a floating pill label strictly above a 3D wireframe prism,
- * with a thin vertical arrow descending to the exact center of the land.
+ * Draws a floating pill label cleanly clear of its own 3D wireframe prism and objects,
+ * with a thin arrow pointing to the top center (when above) or base center (when below).
  */
 export function drawFloatingLandLabel(
   ctx,
@@ -207,6 +239,8 @@ export function drawFloatingLandLabel(
     stageHeight = 0,
     reservedRects = null,
     placedRects = null,
+    avoidRects = null,
+    objectRects = null,
     isPrimary = false,
     opacity = 1
   }
@@ -228,23 +262,32 @@ export function drawFloatingLandLabel(
   const padX = isPrimary ? 11 : 8;
   const boxW = textW + padX * 2;
   const boxH = isPrimary ? 25 : 20;
+  const ownPrismRect = buildGeomScreenBounds(geom);
+  const combinedAvoidRects = [
+    ...(ownPrismRect ? [ownPrismRect] : []),
+    ...(Array.isArray(avoidRects) ? avoidRects : []),
+    ...(Array.isArray(objectRects) ? objectRects : [])
+  ];
+
+  const desiredTopY = anchor.highestTopY - boxH - liftPx;
   let bx = anchor.roofCenter.x - boxW / 2;
-  let by = Math.max(minY, anchor.highestTopY - boxH - liftPx);
+  let by = Math.max(minY, desiredTopY);
 
   if (
     stageWidth > 0 &&
     stageHeight > 0 &&
-    (Array.isArray(reservedRects) || Array.isArray(placedRects))
+    (Array.isArray(reservedRects) || Array.isArray(placedRects) || combinedAvoidRects.length > 0)
   ) {
     const placed = placeFloatingLabelRect({
       desiredX: bx,
-      desiredY: by,
+      desiredY: desiredTopY,
       width: boxW,
       height: boxH,
       stageWidth,
       stageHeight,
       reservedRects: reservedRects || [],
       placedRects: placedRects || [],
+      avoidRects: combinedAvoidRects,
       isPrimary,
       topMinY: minY
     });
@@ -257,25 +300,36 @@ export function drawFloatingLandLabel(
     if (Array.isArray(placedRects)) {
       placedRects.push({ x: bx, y: by, w: boxW, h: boxH });
     }
+  } else if (ownPrismRect && by + boxH + 4 > ownPrismRect.minY) {
+    // Even without stage bounds, never let the clamped label sit on top of its own land prism
+    const belowY = ownPrismRect.maxY + 10;
+    if (stageHeight <= 0 || belowY + boxH <= stageHeight - 8) {
+      by = belowY;
+    }
   }
 
   const pillCenterX = bx + boxW / 2;
   const pillCenterY = by + boxH / 2;
+  const placedBelowPrism = Boolean(
+    ownPrismRect && by >= ownPrismRect.minY + ownPrismRect.h * 0.5
+  );
+  const arrowTargetX = placedBelowPrism ? anchor.baseCenter.x : anchor.roofCenter.x;
+  const arrowTargetY = placedBelowPrism ? anchor.baseCenter.y : anchor.roofCenter.y;
   const edgeExit = computeRectEdgeExitPoint(
     pillCenterX,
     pillCenterY,
     boxW / 2,
     boxH / 2,
-    anchor.roofCenter.x,
-    anchor.roofCenter.y
+    arrowTargetX,
+    arrowTargetY
   );
 
-  // Leader arrow from nearest pill border cleanly to the top center of the land boundary
+  // Leader arrow from nearest pill border cleanly to the land's top center (or base center if below)
   drawFloatingCenterArrow(ctx, {
     fromX: edgeExit.fromX,
     fromY: edgeExit.fromY,
-    toX: anchor.roofCenter.x,
-    toY: anchor.roofCenter.y,
+    toX: arrowTargetX,
+    toY: arrowTargetY,
     color: outerColor,
     dotColor: innerColor
   });
@@ -302,13 +356,22 @@ export function drawFloatingLandLabel(
   ctx.fillText(label, pillCenterX, by + boxH / 2 + 0.5);
   ctx.restore();
 
-  return { x: bx, y: by, width: boxW, height: boxH, fontSizePx, isPrimary, anchor };
+  return {
+    x: bx,
+    y: by,
+    width: boxW,
+    height: boxH,
+    fontSizePx,
+    isPrimary,
+    placement: placedBelowPrism ? 'south' : 'north',
+    anchor
+  };
 }
 
 /**
- * Computes screen placement for a clickable HTML land label floating strictly above
- * a 3D prism wireframe, clamped cleanly inside viewport bounds. When `objectRects`
- * are supplied and top placement would cover projected 3D objects while clear space
+ * Computes screen placement for a clickable HTML land label floating strictly clear of
+ * its own 3D prism wireframe and projected 3D objects, clamped cleanly inside viewport bounds.
+ * When top placement would overlap the land prism or projected 3D objects while clear space
  * exists below the land prism, shifts the label cleanly below instead.
  */
 export function computeFloatingLandLabelBox(
@@ -332,6 +395,7 @@ export function computeFloatingLandLabelBox(
   const centerX = Math.max(minCenterX, Math.min(maxCenterX, anchor.roofCenter.x));
   const topY = Math.max(minY, anchor.highestTopY - pillHeight - liftPx);
 
+  const ownPrismRect = buildGeomScreenBounds(geom);
   const validObjRects = Array.isArray(objectRects)
     ? objectRects.filter(
         (r) =>
@@ -342,26 +406,28 @@ export function computeFloatingLandLabelBox(
           Number(r.h) > 0
       )
     : [];
+  const checkRects = [...(ownPrismRect ? [ownPrismRect] : []), ...validObjRects];
 
-  if (validObjRects.length > 0 && viewportHeight > minY + pillHeight + bottomInsetPx + 12) {
+  if (checkRects.length > 0 && viewportHeight > minY + pillHeight + bottomInsetPx + 12) {
     const topRect = { x: centerX - halfW, y: topY, w: approxWidth, h: pillHeight };
-    const topObjOverlap = validObjRects.reduce(
+    const topOverlap = checkRects.reduce(
       (sum, r) => sum + computeRectIntersectionArea(topRect, r, 4),
       0
     );
-    if (topObjOverlap > 0) {
+    if (topOverlap > 0) {
       const lowestBottomY = Math.max(
         anchor.baseCenter.y,
+        ownPrismRect ? ownPrismRect.maxY : anchor.baseCenter.y,
         ...(geom.bottom || []).map((pt) => (Number.isFinite(pt?.y) ? pt.y : anchor.baseCenter.y))
       );
       const maxBottomY = viewportHeight - bottomInsetPx - pillHeight;
       const belowY = Math.min(maxBottomY, Math.max(minY, lowestBottomY + 10));
       const belowRect = { x: centerX - halfW, y: belowY, w: approxWidth, h: pillHeight };
-      const belowObjOverlap = validObjRects.reduce(
+      const belowOverlap = checkRects.reduce(
         (sum, r) => sum + computeRectIntersectionArea(belowRect, r, 4),
         0
       );
-      if (belowY >= minY && belowObjOverlap < topObjOverlap) {
+      if (belowY >= minY && belowOverlap < topOverlap) {
         return {
           centerX,
           y: belowY,

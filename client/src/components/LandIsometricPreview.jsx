@@ -30,10 +30,16 @@ import {
 } from '../utils/map3dProjection.js';
 import {
   ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE,
+  buildProjectedLandBox,
   computeSideArtworkCallouts,
   drawArtworkCalloutLeader,
   drawFloatingLandLabel
 } from '../utils/map3dLabelOverlay.js';
+import {
+  extractSculptureBaseDimensions,
+  extractSculptureScale,
+  parcelLocalOffsetToWorldLatLng
+} from '../../../shared/sculpturePlacement.mjs';
 import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
 import { createSculptureThreeLayer } from '../utils/map3dSculptureLayer.js';
 import {
@@ -60,6 +66,7 @@ import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
+const EMPTY_ARRAY = [];
 
 // Cache reverse-geocoded place summaries & hydrated sculpture voxels across parcel switches
 const reverseGeoCache = new Map();
@@ -177,9 +184,21 @@ function IsometricFallbackBlueprint({
   const fill = landTheme.fillRgba;
   const pts = (list) => list.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
 
+  const fallbackLandBox = buildProjectedLandBox([
+    { x: b0[0], y: b0[1] },
+    { x: b1[0], y: b1[1] },
+    { x: b2[0], y: b2[1] },
+    { x: b3[0], y: b3[1] },
+    { x: t0[0], y: t0[1] },
+    { x: t1[0], y: t1[1] },
+    { x: t2[0], y: t2[1] },
+    { x: t3[0], y: t3[1] }
+  ]);
   const fallbackCallouts = computeSideArtworkCallouts({
     sculptures,
     volume,
+    landBox: fallbackLandBox,
+    dockOutsideBox: true,
     viewportWidth: 360,
     viewportHeight: 220,
     topInsetPx: 44,
@@ -278,9 +297,12 @@ function IsometricFallbackBlueprint({
             return (
             <div
               key={c.sculptureId}
-              className={`plot-iso-artwork-callout is-${c.side} ${sizeClass}`}
+              className={`plot-iso-artwork-callout is-${c.side} ${sizeClass} ${
+                c.isPendingPreview ? 'is-pending-preview' : ''
+              }`.trim()}
               data-callout-side={c.side}
               data-callout-size={c.sizeTier || 'compact'}
+              data-pending-preview={c.isPendingPreview ? 'true' : undefined}
               style={{
                 left: c.side === 'left' ? 8 : undefined,
                 right: c.side === 'right' ? 8 : undefined,
@@ -291,71 +313,101 @@ function IsometricFallbackBlueprint({
               <button
                 type="button"
                 className="plot-iso-callout-main"
-                data-testid="preview-artwork-label"
+                data-testid={c.isPendingPreview ? 'plot-preview-label' : 'preview-artwork-label'}
                 data-sculpture-id={c.sculptureId}
                 data-callout-side={c.side}
-                title={`Open 3D view of "${c.title}"`}
+                title={
+                  c.isPendingPreview
+                    ? `Preview (Pending Approval) — "${c.title}"`
+                    : `Open 3D view of "${c.title}"`
+                }
                 onClick={() => onSelectSculpture?.(c.sculpture)}
               >
-                <ScrollingCalloutTitle
-                  text={c.title}
-                  estimatedOverflowPx={c.titleOverflowPx}
-                  className="plot-iso-callout-title"
-                />
+                <span className="plot-iso-callout-title-row">
+                  {c.isPendingPreview && (
+                    <span className="map-preview-pill" data-testid="map-preview-badge">
+                      Preview
+                    </span>
+                  )}
+                  <ScrollingCalloutTitle
+                    text={c.title}
+                    estimatedOverflowPx={c.titleOverflowPx}
+                    className="plot-iso-callout-title"
+                  />
+                </span>
               </button>
-              <button
-                type="button"
-                className="plot-iso-callout-details-btn"
-                data-testid="plot-artwork-details-btn"
-                data-sculpture-id={c.sculptureId}
-                aria-label={`Details for ${c.title}`}
-                title={`View details for "${c.title}"`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectSculpture?.(c.sculpture);
-                }}
-              >
-                <XeroIcon emoji="👀" size={c.sizeTier === 'large' ? 13 : 11} />
-              </button>
-              <button
-                type="button"
-                className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                data-testid="plot-artwork-label-copy-btn"
-                data-sculpture-id={c.sculptureId}
-                data-share-url={c.shareUrl || c.sculptureUrl}
-                aria-label={`Copy share link for ${c.title}`}
-                title={isCopied ? 'Copied share link!' : `Share link for "${c.title}"`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCopySculptureLink?.(c.sculpture);
-                }}
-              >
-                {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
-              </button>
-              <a
-                href={c.sculptureUrl}
-                className="plot-iso-callout-open-btn"
-                data-testid="plot-artwork-view-btn"
-                data-sculpture-id={c.sculptureId}
-                aria-label={`Open 3D art link for ${c.title}`}
-                title={`Open link for "${c.title}" (${c.sculptureUrl})`}
-                onClick={(e) => {
-                  if (
-                    onSelectSculpture &&
-                    !e.metaKey &&
-                    !e.ctrlKey &&
-                    !e.shiftKey &&
-                    !e.altKey &&
-                    e.button === 0
-                  ) {
-                    e.preventDefault();
+              {c.isPendingPreview ? (
+                <button
+                  type="button"
+                  className="plot-iso-callout-open-btn"
+                  data-testid="plot-preview-open-btn"
+                  data-sculpture-id={c.sculptureId}
+                  aria-label={`Open 3D preview for ${c.title}`}
+                  title={`Open 3D preview & approve "${c.title}"`}
+                  onClick={(e) => {
                     e.stopPropagation();
-                    onSelectSculpture(c.sculpture);
-                  }
-                }}
-              >
-                ↗
-              </a>
+                    onSelectSculpture?.(c.sculpture);
+                  }}
+                >
+                  👁️
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="plot-iso-callout-details-btn"
+                    data-testid="plot-artwork-details-btn"
+                    data-sculpture-id={c.sculptureId}
+                    aria-label={`Details for ${c.title}`}
+                    title={`View details for "${c.title}"`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectSculpture?.(c.sculpture);
+                    }}
+                  >
+                    <XeroIcon emoji="👀" size={c.sizeTier === 'large' ? 13 : 11} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                    data-testid="plot-artwork-label-copy-btn"
+                    data-sculpture-id={c.sculptureId}
+                    data-share-url={c.shareUrl || c.sculptureUrl}
+                    aria-label={`Copy share link for ${c.title}`}
+                    title={isCopied ? 'Copied share link!' : `Share link for "${c.title}"`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCopySculptureLink?.(c.sculpture);
+                    }}
+                  >
+                    {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
+                  </button>
+                  <a
+                    href={c.sculptureUrl}
+                    className="plot-iso-callout-open-btn"
+                    data-testid="plot-artwork-view-btn"
+                    data-sculpture-id={c.sculptureId}
+                    aria-label={`Open 3D art link for ${c.title}`}
+                    title={`Open link for "${c.title}" (${c.sculptureUrl})`}
+                    onClick={(e) => {
+                      if (
+                        onSelectSculpture &&
+                        !e.metaKey &&
+                        !e.ctrlKey &&
+                        !e.shiftKey &&
+                        !e.altKey &&
+                        e.button === 0
+                      ) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onSelectSculpture(c.sculpture);
+                      }
+                    }}
+                  >
+                    ↗
+                  </a>
+                </>
+              )}
             </div>
             );
           })}
@@ -367,9 +419,11 @@ function IsometricFallbackBlueprint({
 
 export default function LandIsometricPreview({
   parcel,
+  sculptures = null,
+  pendingSculptures = EMPTY_ARRAY,
   displayNameOverride = '',
   frozenOverride = null,
-  allParcels = [],
+  allParcels = EMPTY_ARRAY,
   userLocation = null,
   onSelectParcel = null,
   onSelectSculpture = null,
@@ -462,6 +516,12 @@ export default function LandIsometricPreview({
   const [placeContext, setPlaceContext] = useState(null);
   const [placeLoading, setPlaceLoading] = useState(false);
   const [coordsCopied, setCoordsCopied] = useState(false);
+  const [justFitted, setJustFitted] = useState(false);
+  const justFittedTimerRef = useRef(null);
+  const [fetchedParcelSculptures, setFetchedParcelSculptures] = useState({
+    parcelId: '',
+    items: []
+  });
   const [hydrationVersion, setHydrationVersion] = useState(0);
   const [loadedThree3dCount, setLoadedThree3dCount] = useState(0);
   const [threeLoadingCount, setThreeLoadingCount] = useState(0);
@@ -530,43 +590,105 @@ export default function LandIsometricPreview({
   const effectiveFrozen =
     frozenOverride !== null ? Boolean(frozenOverride) : Boolean(parcel?.frozen || parcel?.settings?.frozen);
 
+  // If the passed parcel summary omits sculptures while reporting sculptureCount > 0 (or omits
+  // the sculptures array altogether), fetch live land detail so objects ALWAYS render on the land.
+  useEffect(() => {
+    const pid = String(parcel?.parcelId || '').trim();
+    if (!pid) return undefined;
+    const hasExplicitProp = Array.isArray(sculptures);
+    const parcelArr = Array.isArray(parcel?.sculptures) ? parcel.sculptures : null;
+    const reportedCount = Number(parcel?.sculptureCount || 0);
+    const needsDetailFetch =
+      !hasExplicitProp && (!parcelArr || (reportedCount > 0 && parcelArr.length === 0));
+    if (!needsDetailFetch || typeof api?.getLandDetail !== 'function') {
+      return undefined;
+    }
+    let cancelled = false;
+    api
+      .getLandDetail(pid)
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res?.sculptures)
+          ? res.sculptures
+          : Array.isArray(res?.parcel?.sculptures)
+            ? res.parcel.sculptures
+            : [];
+        setFetchedParcelSculptures({ parcelId: pid, items: list });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [parcel?.parcelId, parcel?.sculptureCount, parcel?.sculptures, sculptures]);
+
   const hydratedPreviewSculptures = useMemo(() => {
     const raw = [];
     const seen = new Set();
-    for (const sc of parcel?.sculptures || []) {
+    const baseList = Array.isArray(sculptures)
+      ? sculptures
+      : Array.isArray(parcel?.sculptures) && parcel.sculptures.length > 0
+        ? parcel.sculptures
+        : fetchedParcelSculptures.parcelId === String(parcel?.parcelId || '').trim()
+          ? fetchedParcelSculptures.items
+          : parcel?.sculptures || [];
+    for (const sc of baseList) {
+      if (sc?.id && !seen.has(sc.id)) {
+        seen.add(sc.id);
+        raw.push(sc);
+      }
+    }
+    for (const sc of Array.isArray(pendingSculptures) ? pendingSculptures : []) {
       if (sc?.id && !seen.has(sc.id)) {
         seen.add(sc.id);
         raw.push(sc);
       }
     }
     return raw.map((sc) => {
-      if (sc.modelType === 'custom-3d' || (Array.isArray(sc.voxels) && sc.voxels.length > 0)) {
+      const hasCustom3dSource = Boolean(
+        sc.customModel &&
+          (sc.customModel.downloadUrl ||
+            sc.customModel.proxyUrl ||
+            sc.customModel.modelUrl ||
+            sc.customModel.inlineBase64 ||
+            sc.customModel.inlineText)
+      );
+      if (
+        sc.isPendingPreview ||
+        (sc.modelType === 'custom-3d' && hasCustom3dSource) ||
+        (Array.isArray(sc.voxels) && sc.voxels.length > 0)
+      ) {
         return sc;
       }
       const cached = previewSculptureCache.get(sc.id);
       return cached ? { ...sc, ...cached } : sc;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parcel?.sculptures, hydrationVersion]);
+  }, [
+    parcel?.parcelId,
+    parcel?.sculptures,
+    sculptures,
+    pendingSculptures,
+    fetchedParcelSculptures,
+    hydrationVersion
+  ]);
 
   const hydratedPreviewSculpturesRef = useRef(hydratedPreviewSculptures);
   useEffect(() => {
     hydratedPreviewSculpturesRef.current = hydratedPreviewSculptures;
   }, [hydratedPreviewSculptures]);
 
-  // Hydrate full voxel / custom-3D payloads for any sculptures lacking full geometry
+  // Hydrate full voxel / custom-3D payloads for any sculptures lacking full geometry or model URLs
   useEffect(() => {
     const targets = hydratedPreviewSculptures
-      .filter(
-        (sc) =>
-          sc &&
-          sc.id &&
-          !sc.hidden &&
-          sc.modelType !== 'custom-3d' &&
-          (!Array.isArray(sc.voxels) || sc.voxels.length === 0) &&
-          !previewSculptureCache.has(sc.id) &&
-          !previewSculptureInFlight.has(sc.id)
-      )
+      .filter((sc) => {
+        if (!sc || !sc.id || sc.hidden || sc.isPendingPreview) return false;
+        if (previewSculptureCache.has(sc.id) || previewSculptureInFlight.has(sc.id)) return false;
+        if (sc.modelType === 'custom-3d') {
+          const cm = sc.customModel || {};
+          return !(cm.downloadUrl || cm.proxyUrl || cm.modelUrl || cm.inlineBase64 || cm.inlineText);
+        }
+        return !Array.isArray(sc.voxels) || sc.voxels.length === 0;
+      })
       .slice(0, 8);
     if (targets.length === 0) return undefined;
     let cancelled = false;
@@ -754,21 +876,68 @@ export default function LandIsometricPreview({
     });
     const placedRects = [];
 
-    // Pass 2: Focused land floating label on top of its wireframe (leader strictly to top center)
+    // Pass 2: Focused land floating label — strictly clear of top HUD, its own land prism, and visible 3D objects
+    const previewSculptures = (hydratedPreviewSculpturesRef.current || []).filter(
+      (sc) => sc && !sc.hidden && sc.id
+    );
+    const projectPreviewObjectBounds = (sc) => {
+      if (!sc || !curVol) return null;
+      const liveTransform = threeLayerRef.current?.getTransform?.(sc.id) || null;
+      let worldLat = Number(liveTransform?.worldLat);
+      let worldLng = Number(liveTransform?.worldLng);
+      let baseAltM = Number(liveTransform?.altitudeMeters ?? curVol.baseAltitudeM ?? 0);
+      if (!Number.isFinite(worldLat) || !Number.isFinite(worldLng)) {
+        const wPos = parcelLocalOffsetToWorldLatLng(
+          Number.isFinite(Number(sc.lat)) ? Number(sc.lat) : curVol.centerLat,
+          Number.isFinite(Number(sc.lng)) ? Number(sc.lng) : curVol.centerLng,
+          Number(sc.anchorOffset?.dx || 0),
+          Number(sc.anchorOffset?.dz || 0),
+          Number(curVol.rotationDeg || 0)
+        );
+        worldLat = wPos.lat;
+        worldLng = wPos.lng;
+        baseAltM = Number(curVol.baseAltitudeM || 0) + Math.max(0, Number(sc.anchorOffset?.dy || 0));
+      }
+      if (!Number.isFinite(worldLat) || !Number.isFinite(worldLng)) return null;
+      const baseDims = extractSculptureBaseDimensions(sc);
+      const userScale = extractSculptureScale(sc);
+      const renderedH = Math.max(
+        0.5,
+        Number(liveTransform?.renderedSize?.y || 0) || baseDims.height * userScale
+      );
+      const renderedW = Math.max(
+        0.5,
+        Number(liveTransform?.renderedSize?.x || 0) || baseDims.width * userScale
+      );
+      const basePt = projectLngLatAltToScreen(map, maplibregl, worldLng, worldLat, baseAltM);
+      const topPt = projectLngLatAltToScreen(map, maplibregl, worldLng, worldLat, baseAltM + renderedH);
+      if (!basePt || !topPt) return null;
+      const minYObj = Math.min(basePt.y, topPt.y);
+      const maxYObj = Math.max(basePt.y, topPt.y);
+      const hObj = Math.max(24, maxYObj - minYObj);
+      const wObj = Math.max(24, Math.min(w * 0.48, hObj * Math.max(0.65, renderedW / Math.max(0.5, renderedH))));
+      const cxObj = (basePt.x + topPt.x) * 0.5;
+      return { x: cxObj - wObj * 0.5, y: minYObj, w: wObj, h: hObj };
+    };
+    const previewObjectRects = previewSculptures
+      .map((sc) => projectPreviewObjectBounds(sc))
+      .filter(Boolean);
+    const primaryLandBox = primaryLabel?.geom
+      ? buildProjectedLandBox([...primaryLabel.geom.bottom, ...primaryLabel.geom.top])
+      : null;
+
     if (primaryLabel) {
       drawFloatingLandLabel(ctx, primaryLabel.geom, {
         ...primaryLabel,
         stageWidth: w,
         stageHeight: h,
         reservedRects,
-        placedRects
+        placedRects,
+        objectRects: previewObjectRects
       });
     }
 
-    // Pass 2b: Left/Right side sculpture callouts with glowing elbow leader lines & direct links
-    const previewSculptures = (hydratedPreviewSculpturesRef.current || []).filter(
-      (sc) => sc && !sc.hidden && sc.id
-    );
+    // Pass 2b: Left/Right side sculpture callouts docked outside the land wireframe with glowing elbow leaders
     const desktopPointers = w >= 460;
     const measureCalloutText = (txt, fontStr) => {
       ctx.save();
@@ -780,6 +949,9 @@ export default function LandIsometricPreview({
     const allSideCallouts = computeSideArtworkCallouts({
       sculptures: previewSculptures,
       volume: curVol,
+      landBox: primaryLandBox,
+      dockOutsideBox: Boolean(primaryLandBox),
+      avoidObjects: true,
       viewportWidth: w,
       viewportHeight: h,
       topInsetPx: 46,
@@ -788,6 +960,7 @@ export default function LandIsometricPreview({
       gapPx: 6,
       avoidRects: [...reservedRects, ...placedRects],
       measureText: measureCalloutText,
+      projectObjectBounds: (sc) => projectPreviewObjectBounds(sc),
       getSculptureTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
       projectScreenPt: (lng, lat, alt) =>
         projectLngLatAltToScreen(map, maplibregl, lng, lat, alt)
@@ -896,7 +1069,7 @@ export default function LandIsometricPreview({
     // spot nearby footprints; in 3D isometric mode keep other lands' wireframes hidden.
     const othSrc = map.getSource('preview-other-lands');
     if (othSrc && typeof othSrc.setData === 'function') {
-      if (viewModeRef.current === '2d') {
+      if (viewModeRef.current === '2d' || viewModeRef.current === 'topdown') {
         const isLight2dMap = mapThemeRef.current === 'light';
         const otherFeatures = (otherEntriesRef.current || [])
           .map(({ parcel: otherP, volume: otherVol }) => {
@@ -935,18 +1108,26 @@ export default function LandIsometricPreview({
   }, [drawWireframes]);
 
   const applyCameraFit = useCallback(
-    (vol, { mode = 'isometric', offsetDeg = 0, animate = true } = {}) => {
+    (vol, { mode = 'isometric', offsetDeg = 0, animate = true, tight = false } = {}) => {
       const map = mapRef.current;
       if (!vol) return;
 
       const canvas = map?.getCanvas?.();
       const vw = canvas?.clientWidth || stageRef.current?.clientWidth || stageSize.width || 600;
       const vh = canvas?.clientHeight || stageRef.current?.clientHeight || stageSize.height || 260;
+      // Reserve clear top headroom for the top HUD bar + floating land label pill so the label
+      // sits cleanly ABOVE its land prism with zero overlap, and scale compact plots crisply.
+      const topInsetPx = mode === 'topdown' ? 68 : 76;
+      const bottomInsetPx = 40;
+      const maxZoom = mode === 'context' ? null : tight ? 20.8 : 20.5;
       const fit = computeIsometricCameraFit(vol, {
         viewportWidth: vw,
         viewportHeight: vh,
         viewMode: mode,
-        bearingOffsetDeg: offsetDeg
+        bearingOffsetDeg: offsetDeg,
+        topInsetPx,
+        bottomInsetPx,
+        maxZoom
       });
       if (!fit) return;
 
@@ -954,6 +1135,13 @@ export default function LandIsometricPreview({
       setLiveZoom(fit.zoom);
 
       if (!map) return;
+
+      // Cancel any ongoing drag/pinch momentum before snapping back so Fit never gets swallowed
+      try {
+        map.stop?.();
+      } catch {
+        // ignore
+      }
 
       const cameraOpts = {
         center: fit.center,
@@ -981,7 +1169,7 @@ export default function LandIsometricPreview({
       } else {
         map.easeTo({
           ...cameraOpts,
-          duration: switchedParcel ? 720 : 480,
+          duration: switchedParcel ? 720 : 460,
           essential: true
         });
       }
@@ -1161,11 +1349,15 @@ export default function LandIsometricPreview({
 
         const vw = stageRef.current?.clientWidth || 600;
         const vh = stageRef.current?.clientHeight || 260;
+        const initMode = viewModeRef.current;
         const initFit = computeIsometricCameraFit(initVol, {
           viewportWidth: vw,
           viewportHeight: vh,
-          viewMode: viewModeRef.current,
-          bearingOffsetDeg: bearingOffsetRef.current
+          viewMode: initMode,
+          bearingOffsetDeg: bearingOffsetRef.current,
+          topInsetPx: initMode === 'topdown' ? 68 : 76,
+          bottomInsetPx: 40,
+          maxZoom: initMode === 'context' ? null : 20.5
         });
 
         appliedMapThemeRef.current = mapThemeRef.current;
@@ -1289,6 +1481,7 @@ export default function LandIsometricPreview({
           setLiveZoom(Number(map.getZoom().toFixed(2)));
         });
 
+        map.on('moveend', drawWireframes);
         map.on('render', drawWireframes);
 
         map.on('dragstart', () => setUserMovedCamera(true));
@@ -1341,6 +1534,10 @@ export default function LandIsometricPreview({
       styleReadyRef.current = false;
       setMapReady(false);
       setThreeLoadingCount(0);
+      if (justFittedTimerRef.current) {
+        clearTimeout(justFittedTimerRef.current);
+        justFittedTimerRef.current = null;
+      }
       if (mapRef.current) {
         try {
           mapRef.current.__graffilandCleanup?.();
@@ -1439,7 +1636,20 @@ export default function LandIsometricPreview({
   const scaleBar = computeScaleBarForZoom(volume.centerLat, liveZoom, 92, unitSystem);
   const displayName = effectiveDisplayName;
   const isFrozen = effectiveFrozen;
-  const sculptureCount = Number(parcel.sculptures?.length ?? parcel.sculptureCount ?? 0);
+  const visibleApprovedCount = hydratedPreviewSculptures.filter(
+    (sc) => sc && !sc.hidden && !sc.isPendingPreview
+  ).length;
+  const pendingPreviewCount = hydratedPreviewSculptures.filter(
+    (sc) => sc && !sc.hidden && sc.isPendingPreview
+  ).length;
+  const sculptureCount = Math.max(
+    visibleApprovedCount,
+    Number(parcel.sculptures?.filter((sc) => sc && !sc.hidden)?.length ?? parcel.sculptureCount ?? 0)
+  );
+
+  const stopStageGestureLeak = (e) => {
+    e.stopPropagation();
+  };
 
   const handleModeChange = (nextMode) => {
     setViewMode(nextMode);
@@ -1447,12 +1657,22 @@ export default function LandIsometricPreview({
   };
 
   const handleRefit = () => {
+    const targetMode = viewMode === 'context' ? 'isometric' : viewMode;
+    if (targetMode !== viewMode) {
+      setViewMode(targetMode);
+    }
+    bearingOffsetRef.current = 0;
+    setBearingOffset(0);
     setUserMovedCamera(false);
     applyCameraFit(volume, {
-      mode: viewMode,
-      offsetDeg: bearingOffset,
-      animate: true
+      mode: targetMode,
+      offsetDeg: 0,
+      animate: true,
+      tight: true
     });
+    setJustFitted(true);
+    if (justFittedTimerRef.current) clearTimeout(justFittedTimerRef.current);
+    justFittedTimerRef.current = setTimeout(() => setJustFitted(false), 650);
   };
 
   const handleResetCompass = () => {
@@ -1489,6 +1709,15 @@ export default function LandIsometricPreview({
             <span className="badge teal" style={{ fontSize: 10 }}>
               🗿 {sculptureCount}
             </span>
+            {pendingPreviewCount > 0 && (
+              <span
+                className="badge is-needs-human-art"
+                data-testid="land-preview-pending-count"
+                style={{ fontSize: 10 }}
+              >
+                ⏳ {pendingPreviewCount} preview
+              </span>
+            )}
             {isFrozen && (
               <span className="badge" style={{ fontSize: 10 }}>
                 ❄️ Frozen
@@ -1560,10 +1789,13 @@ export default function LandIsometricPreview({
                       ? 'large'
                       : 'compact';
                   return visiblePreviewScs.map((sc) => {
-                    const sculptureUrl =
-                      buildSculptureShareUrl(sc.id) || `?sculpture=${encodeURIComponent(String(sc.id))}`;
-                    const shareUrl =
-                      buildSculptureOgShareUrl({ sculptureId: sc.id }) || sculptureUrl;
+                    const isPendingPreview = Boolean(sc.isPendingPreview);
+                    const sculptureUrl = isPendingPreview
+                      ? ''
+                      : buildSculptureShareUrl(sc.id) || `?sculpture=${encodeURIComponent(String(sc.id))}`;
+                    const shareUrl = isPendingPreview
+                      ? ''
+                      : buildSculptureOgShareUrl({ sculptureId: sc.id }) || sculptureUrl;
                     const isCopied = copiedSculptureId === sc.id;
                     return (
                       <div
@@ -1574,80 +1806,111 @@ export default function LandIsometricPreview({
                         }}
                         className={`plot-iso-artwork-callout ${
                           previewSizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm'
-                        }`}
+                        } ${isPendingPreview ? 'is-pending-preview' : ''}`.trim()}
                         data-callout-size={previewSizeTier}
+                        data-pending-preview={isPendingPreview ? 'true' : undefined}
                         style={{ display: 'none' }}
                       >
                         <button
                           type="button"
                           className="plot-iso-callout-main"
-                          data-testid="preview-artwork-label"
+                          data-testid={isPendingPreview ? 'plot-preview-label' : 'preview-artwork-label'}
                           data-sculpture-id={sc.id}
-                          title={`Open 3D view of "${sc.title || 'Artwork'}"`}
+                          title={
+                            isPendingPreview
+                              ? `Preview (Pending Approval) — "${sc.title || 'Pending Artwork'}"`
+                              : `Open 3D view of "${sc.title || 'Artwork'}"`
+                          }
                           onClick={() => onSelectSculpture?.(sc)}
                         >
-                          <ScrollingCalloutTitle
-                            text={sc.title || '3D Artwork'}
-                            className="plot-iso-callout-title"
-                          />
+                          <span className="plot-iso-callout-title-row">
+                            {isPendingPreview && (
+                              <span className="map-preview-pill" data-testid="map-preview-badge">
+                                Preview
+                              </span>
+                            )}
+                            <ScrollingCalloutTitle
+                              text={sc.title || '3D Artwork'}
+                              className="plot-iso-callout-title"
+                            />
+                          </span>
                         </button>
-                        <button
-                          type="button"
-                          className="plot-iso-callout-details-btn"
-                          data-testid="plot-artwork-details-btn"
-                          data-sculpture-id={sc.id}
-                          aria-label={`Details for ${sc.title || '3D Artwork'}`}
-                          title={`View details for "${sc.title || '3D Artwork'}"`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectSculpture?.(sc);
-                          }}
-                        >
-                          <XeroIcon emoji="👀" size={previewSizeTier === 'large' ? 13 : 11} />
-                        </button>
-                        <button
-                          type="button"
-                          className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                          data-testid="plot-artwork-label-copy-btn"
-                          data-sculpture-id={sc.id}
-                          data-share-url={shareUrl}
-                          aria-label={`Copy share link for ${sc.title || '3D Artwork'}`}
-                          title={
-                            isCopied
-                              ? 'Copied share link!'
-                              : `Share link for "${sc.title || '3D Artwork'}"`
-                          }
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCopyPreviewSculptureLink(sc);
-                          }}
-                        >
-                          {isCopied ? '✓' : <CopyLinkIcon size={previewSizeTier === 'large' ? 15 : 13} />}
-                        </button>
-                        <a
-                          href={sculptureUrl}
-                          className="plot-iso-callout-open-btn"
-                          data-testid="plot-artwork-view-btn"
-                          data-sculpture-id={sc.id}
-                          aria-label={`Open 3D art link for ${sc.title || '3D Artwork'}`}
-                          title={`Open link for "${sc.title || '3D Artwork'}" (${sculptureUrl})`}
-                          onClick={(e) => {
-                            if (
-                              onSelectSculpture &&
-                              !e.metaKey &&
-                              !e.ctrlKey &&
-                              !e.shiftKey &&
-                              !e.altKey &&
-                              e.button === 0
-                            ) {
-                              e.preventDefault();
+                        {isPendingPreview ? (
+                          <button
+                            type="button"
+                            className="plot-iso-callout-open-btn"
+                            data-testid="plot-preview-open-btn"
+                            data-sculpture-id={sc.id}
+                            aria-label={`Open 3D preview for ${sc.title || '3D Artwork'}`}
+                            title={`Open 3D preview & approve "${sc.title || '3D Artwork'}"`}
+                            onClick={(e) => {
                               e.stopPropagation();
-                              onSelectSculpture(sc);
-                            }
-                          }}
-                        >
-                          ↗
-                        </a>
+                              onSelectSculpture?.(sc);
+                            }}
+                          >
+                            👁️
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="plot-iso-callout-details-btn"
+                              data-testid="plot-artwork-details-btn"
+                              data-sculpture-id={sc.id}
+                              aria-label={`Details for ${sc.title || '3D Artwork'}`}
+                              title={`View details for "${sc.title || '3D Artwork'}"`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectSculpture?.(sc);
+                              }}
+                            >
+                              <XeroIcon emoji="👀" size={previewSizeTier === 'large' ? 13 : 11} />
+                            </button>
+                            <button
+                              type="button"
+                              className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                              data-testid="plot-artwork-label-copy-btn"
+                              data-sculpture-id={sc.id}
+                              data-share-url={shareUrl}
+                              aria-label={`Copy share link for ${sc.title || '3D Artwork'}`}
+                              title={
+                                isCopied
+                                  ? 'Copied share link!'
+                                  : `Share link for "${sc.title || '3D Artwork'}"`
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCopyPreviewSculptureLink(sc);
+                              }}
+                            >
+                              {isCopied ? '✓' : <CopyLinkIcon size={previewSizeTier === 'large' ? 15 : 13} />}
+                            </button>
+                            <a
+                              href={sculptureUrl}
+                              className="plot-iso-callout-open-btn"
+                              data-testid="plot-artwork-view-btn"
+                              data-sculpture-id={sc.id}
+                              aria-label={`Open 3D art link for ${sc.title || '3D Artwork'}`}
+                              title={`Open link for "${sc.title || '3D Artwork'}" (${sculptureUrl})`}
+                              onClick={(e) => {
+                                if (
+                                  onSelectSculpture &&
+                                  !e.metaKey &&
+                                  !e.ctrlKey &&
+                                  !e.shiftKey &&
+                                  !e.altKey &&
+                                  e.button === 0
+                                ) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  onSelectSculpture(sc);
+                                }
+                              }}
+                            >
+                              ↗
+                            </a>
+                          </>
+                        )}
                       </div>
                     );
                   });
@@ -1689,7 +1952,13 @@ export default function LandIsometricPreview({
         )}
 
         {/* Non-overlapping Top HUD Bar: View Mode Switcher + Rotating Compass & 90° Orbit */}
-        <div className="land-preview-top-hud" data-testid="land-preview-top-hud">
+        <div
+          className="land-preview-top-hud"
+          data-testid="land-preview-top-hud"
+          onPointerDown={stopStageGestureLeak}
+          onTouchStart={stopStageGestureLeak}
+          onMouseDown={stopStageGestureLeak}
+        >
           <div className="land-preview-mode-group" role="group" aria-label="Preview map angle">
             <button
               type="button"
@@ -1769,12 +2038,22 @@ export default function LandIsometricPreview({
         {/* Bottom-Right: Refit Button */}
         <button
           type="button"
-          className={`land-preview-chip land-preview-refit ${userMovedCamera ? 'is-highlight' : ''}`}
+          className={`land-preview-chip land-preview-refit ${userMovedCamera ? 'is-highlight' : ''} ${
+            justFitted ? 'is-just-fitted' : ''
+          }`.trim()}
+          data-testid="land-preview-fit-btn"
           aria-label="Refit isometric land view"
           title="Snap back to perfectly fitted isometric view"
-          onClick={handleRefit}
+          onPointerDown={stopStageGestureLeak}
+          onTouchStart={stopStageGestureLeak}
+          onMouseDown={stopStageGestureLeak}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleRefit();
+          }}
         >
-          🎯 Fit
+          <XeroIcon emoji="🎯" size={14} />
+          <span>Fit</span>
         </button>
 
         {/* On-Screen Pointer Tags & Viewport-Edge Directional Arrows */}
