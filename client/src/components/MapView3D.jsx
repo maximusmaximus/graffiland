@@ -115,6 +115,7 @@ import {
   resolveZoomForSearchCategory
 } from '../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../utils/sculpture3dGeoJson.js';
+import { SUPPORTED_MODEL_LABELS } from '../utils/desktopModelDrop.js';
 import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
 import { buildCopyLinkIconSvgHtml } from './CopyLinkIcon.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -665,7 +666,9 @@ export default function MapView3D({
   cameraSnapshotCount = 0,
   onOpenCameraSnapshots = null,
   renderPaused = false,
-  onActive3DLandsChange = null
+  onActive3DLandsChange = null,
+  onDropModelFiles = null,
+  dropModelLoading = null
 }) {
   const stageRef = useRef(null);
   const mapContainerRef = useRef(null);
@@ -708,6 +711,129 @@ export default function MapView3D({
   const visibleArtworkLabelIdsRef = useRef(new Set());
   const [gizmoCursor, setGizmoCursor] = useState('');
   const [gizmoHint, setGizmoHint] = useState('');
+  const [isModelFileDragOver, setIsModelFileDragOver] = useState(false);
+  const [dropHoverCoords, setDropHoverCoords] = useState(null);
+  const fileDragDepthRef = useRef(0);
+  const onDropModelFilesRef = useRef(onDropModelFiles);
+  useEffect(() => {
+    onDropModelFilesRef.current = onDropModelFiles;
+  }, [onDropModelFiles]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !onDropModelFiles) return undefined;
+    const resetDrag = () => {
+      fileDragDepthRef.current = 0;
+      setIsModelFileDragOver(false);
+      setDropHoverCoords(null);
+    };
+    window.addEventListener('dragend', resetDrag);
+    window.addEventListener('blur', resetDrag);
+    return () => {
+      window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('blur', resetDrag);
+    };
+  }, [onDropModelFiles]);
+
+  const isFileDragEvent = useCallback((ev) => {
+    const dt = ev?.dataTransfer;
+    if (!dt) return false;
+    if (dt.files && dt.files.length > 0) return true;
+    const types = Array.from(dt.types || []);
+    return types.includes('Files') || types.includes('application/x-moz-file');
+  }, []);
+
+  const resolveDropLatLng = useCallback((clientX, clientY) => {
+    const map = mapRef.current;
+    const container = mapContainerRef.current;
+    if (map && container && typeof map.unproject === 'function') {
+      const rect = container.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      if (Number.isFinite(x) && Number.isFinite(y) && rect.width > 0 && rect.height > 0) {
+        try {
+          const ll = map.unproject([x, y]);
+          if (ll && Number.isFinite(Number(ll.lat)) && Number.isFinite(Number(ll.lng))) {
+            return { lat: Number(ll.lat), lng: Number(ll.lng) };
+          }
+        } catch {
+          // Fall back to map center below
+        }
+      }
+    }
+    if (map && typeof map.getCenter === 'function') {
+      try {
+        const c = map.getCenter();
+        if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
+          return { lat: Number(c.lat), lng: Number(c.lng) };
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return null;
+  }, []);
+
+  const handleMapDragEnter = useCallback(
+    (ev) => {
+      if (!onDropModelFilesRef.current || !isFileDragEvent(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      fileDragDepthRef.current += 1;
+      setIsModelFileDragOver(true);
+      const ll = resolveDropLatLng(ev.clientX, ev.clientY);
+      if (ll) setDropHoverCoords(ll);
+    },
+    [isFileDragEvent, resolveDropLatLng]
+  );
+
+  const handleMapDragOver = useCallback(
+    (ev) => {
+      if (!onDropModelFilesRef.current || !isFileDragEvent(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.dataTransfer) {
+        ev.dataTransfer.dropEffect = 'copy';
+      }
+      if (!isModelFileDragOver) setIsModelFileDragOver(true);
+      const ll = resolveDropLatLng(ev.clientX, ev.clientY);
+      if (ll) setDropHoverCoords(ll);
+    },
+    [isFileDragEvent, isModelFileDragOver, resolveDropLatLng]
+  );
+
+  const handleMapDragLeave = useCallback(
+    (ev) => {
+      if (!onDropModelFilesRef.current) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      fileDragDepthRef.current = Math.max(0, fileDragDepthRef.current - 1);
+      if (fileDragDepthRef.current === 0) {
+        setIsModelFileDragOver(false);
+        setDropHoverCoords(null);
+      }
+    },
+    []
+  );
+
+  const handleMapDrop = useCallback(
+    (ev) => {
+      if (!onDropModelFilesRef.current || !isFileDragEvent(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      fileDragDepthRef.current = 0;
+      setIsModelFileDragOver(false);
+      setDropHoverCoords(null);
+      const files = Array.from(ev.dataTransfer?.files || []);
+      const coords = resolveDropLatLng(ev.clientX, ev.clientY);
+      onDropModelFilesRef.current(files, {
+        lat: coords?.lat ?? null,
+        lng: coords?.lng ?? null,
+        clientX: ev.clientX,
+        clientY: ev.clientY
+      });
+    },
+    [isFileDragEvent, resolveDropLatLng]
+  );
   const [holdDrawActive, setHoldDrawActive] = useState(false);
   const draftCanvasDragMode = 'orbit';
   const [rendered3dSculptureCount, setRendered3dSculptureCount] = useState(0);
@@ -1740,7 +1866,7 @@ export default function MapView3D({
         continue;
       }
       const parentGeomEntry = scPid ? parcelGeomMap.get(scPid) || null : null;
-      const parentVol = parentGeomEntry?.vol || null;
+      const parentVol = parentGeomEntry?.vol || sc.draftParcelVolume || null;
       const parentOverviewScale = Number(parentGeomEntry?.overviewScale || 1);
       const parcelRotDeg = Number(parentVol?.rotationDeg || 0);
 
@@ -3347,6 +3473,7 @@ export default function MapView3D({
 
         const isSelected = sc.id === selectedSculptureId;
         const isPendingPreview = Boolean(sc.isPendingPreview);
+        const isDraftModelPreview = Boolean(sc.isDraftModelPreview);
         const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
         if (hasActive3dLandGateRef.current && !isPendingPreview) {
           if (active3dLandsZoomedOut) continue;
@@ -3357,7 +3484,7 @@ export default function MapView3D({
         const isOwnedArtwork =
           !isPendingPreview && isSculptureOwnedByUser(sc, { user, ownedParcelIds });
         const hasActionBtns = !isPendingPreview;
-        const iconEmoji = isPendingPreview ? '⏳' : isSelected ? '📍' : '🧊';
+        const iconEmoji = isDraftModelPreview ? '🧊' : isPendingPreview ? '⏳' : isSelected ? '📍' : '🧊';
         const iconSize = isLargeCallout ? (isSelected ? 22 : 19) : isSelected ? 19 : 16;
         const emojiEntry = xeroemoji.get(iconEmoji);
         const el = document.createElement(hasActionBtns ? 'div' : 'button');
@@ -3429,9 +3556,13 @@ export default function MapView3D({
         el.appendChild(iconWrap);
         if (isPendingPreview) {
           const previewPill = document.createElement('span');
-          previewPill.className = 'map-preview-pill';
-          previewPill.dataset.testid = 'map-preview-badge';
-          previewPill.textContent = 'Preview';
+          previewPill.className = `map-preview-pill ${isDraftModelPreview ? 'is-draft-model' : ''}`.trim();
+          previewPill.dataset.testid = isDraftModelPreview ? 'map-draft-model-badge' : 'map-preview-badge';
+          previewPill.textContent = isDraftModelPreview
+            ? sc.fitsBoundary === false
+              ? 'Outside'
+              : 'Draft 3D'
+            : 'Preview';
           el.appendChild(previewPill);
         }
         if (sc.title) {
@@ -3546,6 +3677,10 @@ export default function MapView3D({
         el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
         el.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          if (sc.isDraftModelPreview && sc.draftId) {
+            onSelectDraftRef.current?.(sc.draftId);
+            return;
+          }
           onSelectSculptureRef.current?.(sc);
         });
 
@@ -5263,12 +5398,17 @@ export default function MapView3D({
           isGizmoDragging || drawMode ? 'is-draft-interacting' : ''
         } ${isMintLandView ? 'is-mint-land-view' : ''} ${
           hasSelectedMintLitLand ? 'has-mint-lit-land' : ''
-        }`.trim()}
+        } ${isModelFileDragOver ? 'is-model-file-drag-over' : ''}`.trim()}
+        data-model-drag-over={isModelFileDragOver ? 'true' : 'false'}
         style={gizmoCursor ? { cursor: gizmoCursor } : undefined}
         onPointerDown={handleOverlayPointerDown}
         onPointerMove={handleOverlayPointerMove}
         onPointerUp={handleOverlayPointerUp}
         onPointerCancel={handleOverlayPointerUp}
+        onDragEnter={handleMapDragEnter}
+        onDragOver={handleMapDragOver}
+        onDragLeave={handleMapDragLeave}
+        onDrop={handleMapDrop}
         onPointerLeave={() => {
           clearHoveredModelTooltip();
           if (hoverDrawPreviewRef.current) {
@@ -5279,6 +5419,84 @@ export default function MapView3D({
       >
         <div ref={mapHostRef} style={{ width: '100%', height: '100%' }} />
         <canvas ref={wireCanvasRef} className="map3d-wireframe-canvas" aria-hidden="true" />
+        {isModelFileDragOver && (
+          <div
+            className="map3d-model-drop-overlay"
+            data-testid="map3d-model-drop-overlay"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="map3d-model-drop-card">
+              <div className="map3d-model-drop-icon" aria-hidden="true">
+                <XeroIcon emoji="🧊" size={34} />
+              </div>
+              <div className="map3d-model-drop-title">Drop 3D Model to Start Minting Land</div>
+              <div className="map3d-model-drop-subtitle">
+                Auto-fits to <strong>50% of max land size</strong> at this spot — adjust both land
+                &amp; model right on the map.
+              </div>
+              <div className="map3d-model-drop-formats">
+                {SUPPORTED_MODEL_LABELS.map((lbl) => (
+                  <span key={lbl} className="map3d-model-drop-format-chip">
+                    {lbl}
+                  </span>
+                ))}
+                <span className="map3d-model-drop-format-chip is-limit">≤ 4 MB</span>
+              </div>
+              {dropHoverCoords && (
+                <div className="map3d-model-drop-coords mono">
+                  📍 {dropHoverCoords.lat.toFixed(5)}, {dropHoverCoords.lng.toFixed(5)}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        {dropModelLoading && (
+          <div
+            className="map3d-model-loading-overlay"
+            data-testid="map3d-model-loading-overlay"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="map3d-model-loading-card">
+              <SprayCanPendingLoader
+                size={26}
+                label={dropModelLoading.stage || 'Loading 3D model into view…'}
+                testId="map3d-drop-spray-loader"
+              />
+              {dropModelLoading.fileName && (
+                <div className="map3d-model-loading-file mono">{dropModelLoading.fileName}</div>
+              )}
+              {dropModelLoading.detail && (
+                <div className="map3d-model-loading-detail">{dropModelLoading.detail}</div>
+              )}
+              <div className="map3d-model-loading-steps" aria-hidden="true">
+                {['validate', 'parse', 'fit'].map((stepKey, idx) => {
+                  const activeIdx =
+                    dropModelLoading.stepKey === 'fit'
+                      ? 2
+                      : dropModelLoading.stepKey === 'parse'
+                        ? 1
+                        : 0;
+                  const stateCls =
+                    idx < activeIdx ? 'is-done' : idx === activeIdx ? 'is-active' : '';
+                  const text =
+                    stepKey === 'validate'
+                      ? 'Validate'
+                      : stepKey === 'parse'
+                        ? 'Load 3D'
+                        : 'Fit 50% Land';
+                  return (
+                    <span key={stepKey} className={`map3d-model-loading-step ${stateCls}`}>
+                      {idx < activeIdx ? '✓ ' : ''}
+                      {text}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
         <div
           ref={floatingPinsLayerRef}
           className="map3d-floating-pins-layer"

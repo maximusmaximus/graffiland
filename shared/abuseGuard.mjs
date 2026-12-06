@@ -975,13 +975,14 @@ async function incrementBucket(db, { bucketKey, windowSec, nowMs }) {
  * Lightweight deterministic fingerprint of a 3D artwork's geometry or catalog model
  * so two distinct artworks on the same Land with similar titles/descriptions are
  * never falsely flagged as duplicate publishes.
- * @param {{ voxels?: any[], customModel?: any, catalogItemId?: string, modelUrl?: string }} [art]
+ * @param {{ voxels?: any[], customModel?: any, catalogItemId?: string, modelUrl?: string, modelBase64?: string }} [art]
  */
 export function buildPublishArtFingerprint({
   voxels = [],
   customModel = null,
   catalogItemId = '',
-  modelUrl = ''
+  modelUrl = '',
+  modelBase64 = ''
 } = {}) {
   const modelKey = String(
     catalogItemId ||
@@ -994,6 +995,14 @@ export function buildPublishArtFingerprint({
     const scaleNum = Number(customModel?.scale ?? 1);
     const scaleTag = Number.isFinite(scaleNum) ? scaleNum.toFixed(2) : '1.00';
     return `model:${modelKey.slice(0, 120)}:${scaleTag}`;
+  }
+  const rawB64 = String(modelBase64 || customModel?.dataBase64 || customModel?.base64 || '').trim();
+  if (rawB64) {
+    const len = rawB64.length;
+    const head = rawB64.slice(0, 32);
+    const mid = rawB64.slice(Math.floor(len / 2), Math.floor(len / 2) + 24);
+    const tail = rawB64.slice(Math.max(0, len - 32));
+    return `b64:${len}:${head}|${mid}|${tail}`;
   }
   if (Array.isArray(voxels) && voxels.length > 0) {
     const n = voxels.length;

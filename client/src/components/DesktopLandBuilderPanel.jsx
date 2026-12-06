@@ -11,6 +11,7 @@ import {
 import { buildLandAcquisitionAgentPrompt } from '../../../shared/landSignatureMessage.mjs';
 import { api } from '../utils/api.js';
 import { formatRetryCountdown } from '../utils/landClaimErrors.js';
+import { MODEL_FILE_ACCEPT_ATTR } from '../utils/desktopModelDrop.js';
 import {
   formatArea,
   formatDimensionTriple,
@@ -134,7 +135,10 @@ export function DesktopLandBuilderPanel({
   publicUrl = '',
   apiOrigin = '',
   config = null,
-  onSignIn
+  onSignIn,
+  onPickModelFile = null,
+  stagedDropDraftId = '',
+  stagedDropPanel = null
 }) {
   const { unitSystem } = useMeasurementUnits();
   const unitSuffix = getLengthUnitSuffix(unitSystem);
@@ -557,6 +561,27 @@ export function DesktopLandBuilderPanel({
         >
           + Add Square
         </button>
+        {onPickModelFile && (
+          <label
+            className="btn btn-sm btn-outline land-upload-model-btn"
+            data-testid="land-pick-model-file-btn"
+            title="Pick or drag & drop a .GLB, .GLTF, .OBJ, .STL, or .PLY file onto the map to mint a land with it"
+          >
+            🧊 Drop / Upload 3D
+            <input
+              type="file"
+              accept={MODEL_FILE_ACCEPT_ATTR}
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const files = Array.from(e.target.files || []);
+                if (files.length > 0) {
+                  onPickModelFile(files);
+                }
+                e.target.value = '';
+              }}
+            />
+          </label>
+        )}
         {draftParcels.length > 0 && (
           <button type="button" className="btn btn-sm btn-ghost" onClick={onClearDrafts}>
             Clear ({draftParcels.length})
@@ -914,8 +939,10 @@ export function DesktopLandBuilderPanel({
             </>
           ) : (
             <>
-              Click <strong>✏️ Draw Land</strong> and drag on the map, or press{' '}
-              <strong>+ Add Square</strong>.
+              Click <strong>✏️ Draw Land</strong> and drag on the map, press{' '}
+              <strong>+ Add Square</strong>, or <strong>drag &amp; drop a 3D model</strong> (
+              <code>.glb</code>, <code>.gltf</code>, <code>.obj</code>, <code>.stl</code>,{' '}
+              <code>.ply</code>) right onto the map.
             </>
           )}
         </div>
@@ -999,8 +1026,10 @@ export function DesktopLandBuilderPanel({
         </div>
       )}
 
-      {/* Selected Draft or Owned Land Editor */}
-      {activeItem && (
+      {/* Selected Draft or Owned Land Editor (unified Land + Model view when a dropped 3D model is active) */}
+      {stagedDropPanel && activeMode === 'draft' && activeDraft?.id === stagedDropDraftId ? (
+        stagedDropPanel
+      ) : activeItem && (
         <div className="land-selected-editor" data-testid="land-selected-editor">
           <div className="land-editor-header">
             <div className="land-editor-title-row">

@@ -3829,7 +3829,9 @@ export function createAppServer(serverOptions = {}) {
             buildPublishArtFingerprint({
               voxels: req.body?.voxels,
               catalogItemId: req.body?.catalogItemId,
-              modelUrl: req.body?.modelUrl || req.body?.customModel?.modelUrl
+              modelUrl: req.body?.modelUrl || req.body?.customModel?.modelUrl,
+              modelBase64:
+                req.body?.modelBase64 || req.body?.model?.dataBase64 || req.body?.model?.base64
             })
           ]
         });
