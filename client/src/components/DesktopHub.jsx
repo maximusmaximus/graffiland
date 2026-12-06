@@ -10,6 +10,11 @@ import {
   validateAndNormalizeLandVolume
 } from '../../../shared/landVolume.mjs';
 import { buildPropertyOwnerPrompt } from '../../../shared/landSignatureMessage.mjs';
+import { modelBytesToB64 } from '../../../shared/model3d.mjs';
+import {
+  evaluateModelFitInParcel,
+  MIN_ARTWORK_SCALE
+} from '../../../shared/sculpturePlacement.mjs';
 import { deriveActivityFromClientState } from '../../../shared/activityFeed.mjs';
 import { parseProfileParamFromLocation } from '../../../shared/profileRules.mjs';
 import {
@@ -81,7 +86,26 @@ import {
 } from '../utils/approvalNavigation.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
-import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
+import {
+  evaluateDesktopLandModelPlacementGate,
+  formatModelPlacementError
+} from '../utils/modelPlacementGate.js';
+import { parseCustomModelBytes } from '../utils/customModelLoader.js';
+import { renderSculptureThumbnail } from '../utils/sculptureThumbnailRenderer.js';
+import {
+  buildDefaultDropDescription,
+  buildDraftModelPreviewSculpture,
+  computeAutoScaleToLandFraction,
+  computeInitialDropLandAndModel,
+  computeShrunkLandToClearOverlaps,
+  findNearestOpenLandSpot,
+  formatModelBytes,
+  MODEL_FILE_ACCEPT_ATTR,
+  pickDroppedModelFile,
+  validateDropArtworkTitle,
+  validateDropDescription,
+  validateDroppedModelFileBytes
+} from '../utils/desktopModelDrop.js';
 import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js';
 import AddLandItemModal from './AddLandItemModal.jsx';
 import AdminPanel from './AdminPanel.jsx';
@@ -91,6 +115,9 @@ import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import DesktopCameraSnapshotModal from './DesktopCameraSnapshotModal.jsx';
 import DesktopLiveActivityTicker from './DesktopLiveActivityTicker.jsx';
 import DesktopLandBuilderPanel from './DesktopLandBuilderPanel.jsx';
+import DesktopModelDropPanel from './DesktopModelDropPanel.jsx';
+import DesktopPlacementCelebrationModal from './DesktopPlacementCelebrationModal.jsx';
+import { disposeObject3D } from './VoxelEngine3D.js';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
 import InfoTermsModal from './InfoTermsModal.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -263,6 +290,17 @@ export default function DesktopHub({
   const [landStatus, setLandStatus] = useState('');
   const [recentlyMintedParcels, setRecentlyMintedParcels] = useState([]);
   const [mintLimitError, setMintLimitError] = useState(null);
+  const [stagedDroppedModel, setStagedDroppedModel] = useState(null);
+  const stagedDroppedModelRef = useRef(stagedDroppedModel);
+  stagedDroppedModelRef.current = stagedDroppedModel;
+  const [keepDroppedModelFitted, setKeepDroppedModelFitted] = useState(true);
+  const [dropModelLoading, setDropModelLoading] = useState(null);
+  const [dropModelError, setDropModelError] = useState(null);
+  const [dropMintStepLabel, setDropMintStepLabel] = useState('');
+  const [dropMintError, setDropMintError] = useState('');
+  const [desktopCelebrationReceipt, setDesktopCelebrationReceipt] = useState(null);
+  const dropLoadSeqRef = useRef(0);
+  const focusLandOnMapRef = useRef(null);
   const [notifRefreshSignal, setNotifRefreshSignal] = useState(0);
   const [snapshotStatus, setSnapshotStatus] = useState(null);
   const [activeNotifSnapshot, setActiveNotifSnapshot] = useState(null);
@@ -455,7 +493,8 @@ export default function DesktopHub({
       archiveOpen ||
       snapshotHubOpen ||
       addItemParcelId ||
-      adminOpen
+      adminOpen ||
+      desktopCelebrationReceipt
   );
 
   const activeView = selected
@@ -1642,6 +1681,8 @@ export default function DesktopHub({
     setDrawMode(false);
   }
 
+  focusLandOnMapRef.current = focusLandOnMap;
+
   function focusLandOnMap(land) {
     if (!land?.parcelId) return;
     updateSelectedLandParcelId(land.parcelId);
@@ -2400,6 +2441,10 @@ export default function DesktopHub({
       const nextDrafts = currentDrafts.filter((item) => item.id !== id);
       const nextSelected = selectedDraftIdRef.current === id ? '' : selectedDraftIdRef.current;
       applyDraftState(nextDrafts, nextSelected);
+      if (stagedDroppedModelRef.current?.draftId === id) {
+        setStagedDroppedModel(null);
+        setDropMintError('');
+      }
       setLandStatus({ text: '🗑️ Deleted unminted land — press Ctrl+Z / Cmd+Z to undo.' });
       return true;
     },
@@ -2414,6 +2459,10 @@ export default function DesktopHub({
     pendingDraftGestureRef.current = null;
     lastDraftCoalesceRef.current = { draftId: '', fieldGroup: '', ts: 0 };
     applyDraftState([], '');
+    if (stagedDroppedModelRef.current) {
+      setStagedDroppedModel(null);
+      setDropMintError('');
+    }
     setLandStatus(
       currentDrafts.length > 0
         ? { text: 'Cleared draft lands — press Ctrl+Z / Cmd+Z to undo.' }
@@ -2584,6 +2633,9 @@ export default function DesktopHub({
 
       // Escape -> Remove drawn/selected unminted draft land (or exit Draw Land mode)
       if (!mod && !e.altKey && e.key === 'Escape') {
+        if (stagedDroppedModelRef.current?.phase === 'name') {
+          return;
+        }
         if (typeof document !== 'undefined' && document.querySelector('[data-info-tip-mode]')) {
           return;
         }
@@ -2857,6 +2909,783 @@ export default function DesktopHub({
     pruneMintedDraftsFromHistory,
     updateSelectedLandParcelId,
     copyMintedLandAgentPrompt
+  ]);
+
+  const effectiveLandLimits = useMemo(
+    () => ({
+      ...LAND_VOLUME_LIMITS,
+      ...(config?.landVolumeLimits || config?.policy?.landVolumeLimits || {})
+    }),
+    [config]
+  );
+
+  const stagedDropDraft = useMemo(() => {
+    if (!stagedDroppedModel?.draftId) return null;
+    return draftParcels.find((d) => d.id === stagedDroppedModel.draftId) || null;
+  }, [draftParcels, stagedDroppedModel?.draftId]);
+
+  const stagedDropFit = useMemo(() => {
+    if (!stagedDroppedModel?.bbox || !stagedDropDraft) return null;
+    const t = stagedDroppedModel.transform || {};
+    return evaluateModelFitInParcel({
+      parcelVolume: {
+        centerLat: stagedDropDraft.centerLat,
+        centerLng: stagedDropDraft.centerLng,
+        widthMeters: stagedDropDraft.widthMeters,
+        depthMeters: stagedDropDraft.depthMeters,
+        heightMeters: stagedDropDraft.heightMeters,
+        rotationDeg: stagedDropDraft.rotationDeg || 0
+      },
+      bbox: stagedDroppedModel.bbox,
+      modelScale: Number(t.scale || 1),
+      anchorOffset: {
+        dx: Number(t.dx || 0),
+        dy: Math.max(0, Number(t.dy || 0)),
+        dz: Number(t.dz || 0),
+        yaw: Number(t.yaw || 0),
+        pitch: Number(t.pitch || 0),
+        roll: Number(t.roll || 0)
+      }
+    });
+  }, [stagedDroppedModel?.bbox, stagedDroppedModel?.transform, stagedDropDraft]);
+
+  const prevDropLandDimsRef = useRef('');
+  useEffect(() => {
+    if (!keepDroppedModelFitted || !stagedDroppedModel || !stagedDropDraft) {
+      prevDropLandDimsRef.current = '';
+      return;
+    }
+    const dimKey = `${stagedDropDraft.id}:${stagedDropDraft.widthMeters}:${stagedDropDraft.depthMeters}:${stagedDropDraft.heightMeters}`;
+    const prevKey = prevDropLandDimsRef.current;
+    prevDropLandDimsRef.current = dimKey;
+    if (!prevKey || prevKey === dimKey) return;
+    if (stagedDropFit && !stagedDropFit.fits && stagedDropFit.maxSafeScale >= MIN_ARTWORK_SCALE) {
+      const nextScale = Math.round(Math.max(MIN_ARTWORK_SCALE, stagedDropFit.maxSafeScale * 0.96) * 10000) / 10000;
+      const halfW = Math.max(0, stagedDropDraft.widthMeters / 2 - 0.15);
+      const halfD = Math.max(0, stagedDropDraft.depthMeters / 2 - 0.15);
+      setStagedDroppedModel((prev) => {
+        if (!prev || prev.draftId !== stagedDropDraft.id) return prev;
+        const curT = prev.transform || {};
+        const clampedDx = Math.min(halfW, Math.max(-halfW, Number(curT.dx || 0)));
+        const clampedDz = Math.min(halfD, Math.max(-halfD, Number(curT.dz || 0)));
+        const centeredCheck = evaluateModelFitInParcel({
+          parcelVolume: stagedDropDraft,
+          bbox: prev.bbox,
+          modelScale: Math.min(Number(curT.scale || 1), nextScale),
+          anchorOffset: {
+            ...curT,
+            dx: clampedDx,
+            dz: clampedDz,
+            dy: 0
+          }
+        });
+        const useScale = centeredCheck.fits
+          ? Math.min(Number(curT.scale || 1), nextScale)
+          : centeredCheck.maxSafeScale >= MIN_ARTWORK_SCALE
+            ? Math.round(Math.max(MIN_ARTWORK_SCALE, centeredCheck.maxSafeScale * 0.95) * 10000) / 10000
+            : nextScale;
+        return {
+          ...prev,
+          transform: {
+            ...curT,
+            scale: useScale,
+            dx: centeredCheck.fits ? clampedDx : 0,
+            dz: centeredCheck.fits ? clampedDz : 0,
+            dy: Math.min(Math.max(0, Number(curT.dy || 0)), Math.max(0, stagedDropDraft.heightMeters - 0.5))
+          }
+        };
+      });
+    }
+  }, [keepDroppedModelFitted, stagedDroppedModel, stagedDropDraft, stagedDropFit]);
+
+  const draftDropPreviewSculpture = useMemo(() => {
+    if (!stagedDroppedModel || !stagedDropDraft) return null;
+    return buildDraftModelPreviewSculpture({
+      draft: stagedDropDraft,
+      stagedModel: stagedDroppedModel,
+      fitsBoundary: Boolean(stagedDropFit?.fits)
+    });
+  }, [stagedDroppedModel, stagedDropDraft, stagedDropFit?.fits]);
+
+  const mapViewSculpturesWithDrop = useMemo(
+    () =>
+      draftDropPreviewSculpture
+        ? [...mapViewSculptures, draftDropPreviewSculpture]
+        : mapViewSculptures,
+    [mapViewSculptures, draftDropPreviewSculpture]
+  );
+
+  const handleDropModelFiles = useCallback(
+    async (files, dropInfo = {}) => {
+      const seq = dropLoadSeqRef.current + 1;
+      dropLoadSeqRef.current = seq;
+      setDropModelError(null);
+      setDropMintError('');
+
+      const pick = pickDroppedModelFile(files);
+      if (pick.error || !pick.file) {
+        setDropModelError({
+          fileName: pick.file?.name || '',
+          message: pick.error || 'Drop a valid 3D model (.GLB, .GLTF, .OBJ, .STL, or .PLY).'
+        });
+        return;
+      }
+
+      const file = pick.file;
+      const replaceDraftId = String(dropInfo.replaceDraftId || '').trim();
+      setDropModelLoading({
+        fileName: file.name,
+        stepKey: 'validate',
+        stage: 'Validating 3D model file…',
+        detail: formatModelBytes(file.size)
+      });
+
+      try {
+        const buffer = await file.arrayBuffer();
+        if (dropLoadSeqRef.current !== seq) return;
+        const bytes = new Uint8Array(buffer);
+
+        const validated = validateDroppedModelFileBytes({
+          fileName: file.name,
+          mimeType: file.type,
+          bytes,
+          limits: effectiveLandLimits
+        });
+        if (!validated.ok) {
+          setDropModelLoading(null);
+          setDropModelError({
+            fileName: file.name,
+            code: validated.code,
+            message: validated.error
+          });
+          return;
+        }
+
+        const triTag = validated.stats?.triangleCount
+          ? ` · ${Number(validated.stats.triangleCount).toLocaleString()} tris`
+          : '';
+        setDropModelLoading({
+          fileName: file.name,
+          stepKey: 'parse',
+          stage: 'Loading 3D geometry into view…',
+          detail: `.${validated.format.toUpperCase()} · ${formatModelBytes(validated.byteLength)}${triTag}`
+        });
+
+        // Yield briefly so the in-map loading overlay visibly paints before synchronous Three.js parsing
+        await new Promise((resolve) => window.setTimeout(resolve, 45));
+        if (dropLoadSeqRef.current !== seq) return;
+
+        // Verify Three.js runtime parser can decode actual meshes/points with finite non-empty bounds
+        let parsedProbe = null;
+        try {
+          parsedProbe = await parseCustomModelBytes(
+            bytes,
+            validated.format,
+            { scale: 1 },
+            { applyCustomScale: false, meshStats: validated.stats }
+          );
+          let hasRenderableNode = false;
+          parsedProbe?.object3d?.traverse?.((node) => {
+            if (node?.isMesh || node?.isPoints || node?.isLine) {
+              hasRenderableNode = true;
+            }
+          });
+          if (!hasRenderableNode || !parsedProbe?.bounds || parsedProbe.bounds.isEmpty()) {
+            throw new Error(
+              `Could not find any visible 3D mesh or point geometry inside "${file.name}".`
+            );
+          }
+        } catch (parseErr) {
+          if (dropLoadSeqRef.current !== seq) return;
+          setDropModelLoading(null);
+          setDropModelError({
+            fileName: file.name,
+            code: 'parse_failed',
+            message: formatModelPlacementError(parseErr, { itemTitle: file.name })
+          });
+          return;
+        } finally {
+          if (parsedProbe?.object3d) {
+            disposeObject3D(parsedProbe.object3d);
+          }
+        }
+
+        if (dropLoadSeqRef.current !== seq) return;
+        setDropModelLoading({
+          fileName: file.name,
+          stepKey: 'fit',
+          stage: 'Auto-scaling to 50% of max land size…',
+          detail: 'Fitting inside map boundary'
+        });
+
+        const inlineBase64 = modelBytesToB64(bytes);
+        const currentDrafts = draftParcelsRawRef.current || [];
+        const replacingDraft = replaceDraftId
+          ? currentDrafts.find((d) => d.id === replaceDraftId) || null
+          : null;
+
+        if (!replacingDraft && currentDrafts.length >= effectiveLandLimits.maxSelectionBatch) {
+          setDropModelLoading(null);
+          setDropModelError({
+            fileName: file.name,
+            code: 'batch_limit',
+            message: `Draft limit reached (max ${effectiveLandLimits.maxSelectionBatch} unminted plots). Clear or mint a draft before dropping another model.`
+          });
+          return;
+        }
+
+        const anchorLat = Number.isFinite(Number(dropInfo.lat))
+          ? Number(dropInfo.lat)
+          : replacingDraft
+            ? Number(replacingDraft.centerLat ?? replacingDraft.lat)
+            : Number(mapViewport?.lat) ||
+              Number(userLocation?.lat) ||
+              Number(sculptures?.[0]?.lat) ||
+              37.7749;
+        const anchorLng = Number.isFinite(Number(dropInfo.lng))
+          ? Number(dropInfo.lng)
+          : replacingDraft
+            ? Number(replacingDraft.centerLng ?? replacingDraft.lng)
+            : Number(mapViewport?.lng) ||
+              Number(userLocation?.lng) ||
+              Number(sculptures?.[0]?.lng) ||
+              -122.4194;
+
+        const targetRotation = replacingDraft
+          ? normalizeRotationDeg(replacingDraft.rotationDeg || 0)
+          : Number.isFinite(Number(mapViewport?.bearing))
+            ? normalizeRotationDeg(mapViewport.bearing)
+            : viewModeRef.current === 'isometric'
+              ? 315
+              : viewModeRef.current === '3d'
+                ? 325
+                : 0;
+
+        const existingVolumes = [
+          ...(parcels || []).map((p) => p?.volume || null).filter(Boolean),
+          ...(draftParcels || []).filter((d) => d.id !== replaceDraftId)
+        ];
+
+        const initial = computeInitialDropLandAndModel({
+          bbox: validated.bbox,
+          centerLat: anchorLat,
+          centerLng: anchorLng,
+          rotationDeg: targetRotation,
+          limits: effectiveLandLimits,
+          existingVolumes
+        });
+
+        const targetDraftId =
+          replacingDraft?.id || `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const nextDraft = {
+          id: targetDraftId,
+          centerLat: initial.draftLand.centerLat,
+          centerLng: initial.draftLand.centerLng,
+          widthMeters: initial.draftLand.widthMeters,
+          depthMeters: initial.draftLand.depthMeters,
+          heightMeters: initial.draftLand.heightMeters,
+          zScale: initial.draftLand.zScale,
+          rotationDeg: initial.draftLand.rotationDeg,
+          customName: replacingDraft?.customName || '',
+          description: replacingDraft?.description || ''
+        };
+
+        recordDraftUndoSnapshot(replacingDraft ? 'Swap dropped 3D model' : 'Drop 3D model & land');
+        const nextDrafts = replacingDraft
+          ? currentDrafts.map((d) => (d.id === targetDraftId ? nextDraft : d))
+          : [...currentDrafts, nextDraft];
+        applyDraftState(nextDrafts, targetDraftId);
+        setSidebarTab('land');
+        setDrawMode(false);
+        setLandStatus('');
+        if (viewModeRef.current === '2d') {
+          setViewMode('isometric');
+          setAutoSwitchedHint(true);
+        }
+
+        const stagedId = `drop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        prevDropLandDimsRef.current = `${targetDraftId}:${nextDraft.widthMeters}:${nextDraft.depthMeters}:${nextDraft.heightMeters}`;
+        setStagedDroppedModel({
+          id: stagedId,
+          draftId: targetDraftId,
+          assetKey: `${stagedId}:${validated.byteLength}`,
+          fileName: file.name,
+          format: validated.format,
+          byteLength: validated.byteLength,
+          inlineBase64,
+          stats: validated.stats,
+          bbox: validated.bbox,
+          suggestedTitle: validated.suggestedTitle,
+          modelTitle: validated.suggestedTitle,
+          description: '',
+          warnings: validated.warnings || [],
+          notice: pick.notice || '',
+          initialScaleClampedToMax: Boolean(initial.scaleInfo?.clampedToMax),
+          transform: initial.modelTransform,
+          phase: 'adjust',
+          alreadyMintedParcel: null
+        });
+
+        // Frame the isometric map neatly around the new draft land + 50% scaled model
+        const isoFit = computeIsometricCameraFit(initial.draftLand, {
+          viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1200,
+          viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 760,
+          viewMode: 'isometric'
+        });
+        setMapFocusTarget({
+          lat: isoFit?.center?.[1] ?? initial.draftLand.centerLat,
+          lng: isoFit?.center?.[0] ?? initial.draftLand.centerLng,
+          zoom: Math.min(18.2, isoFit?.zoom ?? computeLandFocusZoom({ volume: initial.draftLand })),
+          pitch: isoFit?.pitch ?? 54,
+          bearing: isoFit?.bearing ?? -45,
+          token: `drop:${stagedId}`
+        });
+
+        // Keep brief polish frame so user visually sees the completed fit step before reveal
+        await new Promise((resolve) => window.setTimeout(resolve, 140));
+        if (dropLoadSeqRef.current === seq) {
+          setDropModelLoading(null);
+        }
+      } catch (err) {
+        if (dropLoadSeqRef.current !== seq) return;
+        setDropModelLoading(null);
+        setDropModelError({
+          fileName: file?.name || '',
+          message: formatModelPlacementError(err, { itemTitle: file?.name || '3D model' })
+        });
+      }
+    },
+    [
+      effectiveLandLimits,
+      mapViewport?.lat,
+      mapViewport?.lng,
+      mapViewport?.bearing,
+      userLocation?.lat,
+      userLocation?.lng,
+      sculptures,
+      parcels,
+      draftParcels,
+      recordDraftUndoSnapshot,
+      applyDraftState
+    ]
+  );
+
+  const handleUpdateDroppedModelTransform = useCallback((patch) => {
+    setStagedDroppedModel((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        transform: {
+          ...(prev.transform || {}),
+          ...patch
+        }
+      };
+    });
+  }, []);
+
+  const handleMoveDroppedLandToOpenSpot = useCallback(() => {
+    if (!stagedDropDraft) return;
+    const existingVolumes = [
+      ...(parcels || []).map((p) => p?.volume || null).filter(Boolean),
+      ...(draftParcels || []).filter((d) => d.id !== stagedDropDraft.id)
+    ];
+    const open = findNearestOpenLandSpot({
+      centerLat: stagedDropDraft.centerLat,
+      centerLng: stagedDropDraft.centerLng,
+      widthMeters: stagedDropDraft.widthMeters,
+      depthMeters: stagedDropDraft.depthMeters,
+      heightMeters: stagedDropDraft.heightMeters,
+      rotationDeg: stagedDropDraft.rotationDeg || 0,
+      existingVolumes,
+      limits: effectiveLandLimits
+    });
+    if (!open) {
+      setLandStatus({
+        text: 'No open spot found nearby at this size — try shrinking the land or dragging to an open area.',
+        isError: true
+      });
+      return;
+    }
+    handleUpdateDraft(
+      stagedDropDraft.id,
+      { centerLat: open.centerLat, centerLng: open.centerLng },
+      { discrete: true, label: 'Move to open spot' }
+    );
+    setMapFocusTarget({
+      lat: open.centerLat,
+      lng: open.centerLng,
+      zoom: computeLandFocusZoom({ volume: stagedDropDraft }),
+      token: `drop-open:${Date.now()}`
+    });
+  }, [stagedDropDraft, parcels, draftParcels, effectiveLandLimits, handleUpdateDraft]);
+
+  const handleShrinkDroppedLandToClear = useCallback(() => {
+    if (!stagedDropDraft || !stagedDroppedModel) return;
+    const existingVolumes = [
+      ...(parcels || []).map((p) => p?.volume || null).filter(Boolean),
+      ...(draftParcels || []).filter((d) => d.id !== stagedDropDraft.id)
+    ];
+    const shrunk = computeShrunkLandToClearOverlaps({
+      centerLat: stagedDropDraft.centerLat,
+      centerLng: stagedDropDraft.centerLng,
+      widthMeters: stagedDropDraft.widthMeters,
+      depthMeters: stagedDropDraft.depthMeters,
+      heightMeters: stagedDropDraft.heightMeters,
+      rotationDeg: stagedDropDraft.rotationDeg || 0,
+      existingVolumes,
+      limits: effectiveLandLimits
+    });
+    if (!shrunk) {
+      setLandStatus({
+        text: 'Your drop center sits directly inside an existing land — click "Move to Open Spot" or drag the center handle.',
+        isError: true
+      });
+      return;
+    }
+    handleUpdateDraft(stagedDropDraft.id, shrunk, { discrete: true, label: 'Shrink land to clear' });
+    const refit = computeAutoScaleToLandFraction({
+      bbox: stagedDroppedModel.bbox,
+      parcelVolume: shrunk,
+      yaw: stagedDroppedModel.transform?.yaw || 0,
+      pitch: stagedDroppedModel.transform?.pitch || 0,
+      roll: stagedDroppedModel.transform?.roll || 0,
+      fraction: 0.5
+    });
+    handleUpdateDroppedModelTransform({ scale: refit.scale, dx: 0, dy: 0, dz: 0 });
+  }, [
+    stagedDropDraft,
+    stagedDroppedModel,
+    parcels,
+    draftParcels,
+    effectiveLandLimits,
+    handleUpdateDraft,
+    handleUpdateDroppedModelTransform
+  ]);
+
+  const handleCancelDroppedModel = useCallback(() => {
+    const active = stagedDroppedModelRef.current;
+    setStagedDroppedModel(null);
+    setDropMintError('');
+    setDropMintStepLabel('');
+    if (active?.draftId) {
+      handleRemoveDraft(active.draftId);
+    }
+  }, [handleRemoveDraft]);
+
+  const handleSubmitDroppedModelMint = useCallback(async () => {
+    const staged = stagedDroppedModelRef.current;
+    const draft = staged?.draftId
+      ? draftParcels.find((d) => d.id === staged.draftId) || null
+      : null;
+    if (!staged || !draft) return;
+
+    if (!user?.id) {
+      setLoginOpen(true);
+      setDropMintError('Sign in with Google to mint this land and place your 3D model.');
+      return;
+    }
+
+    const titleCheck = validateDropArtworkTitle(staged.modelTitle ?? staged.suggestedTitle ?? '');
+    if (!titleCheck.ok) {
+      setDropMintError(titleCheck.error);
+      return;
+    }
+    const descCheck = validateDropDescription(staged.description ?? '');
+    if (!descCheck.ok) {
+      setDropMintError(descCheck.error);
+      return;
+    }
+
+    const t = staged.transform || {};
+    const liveFit = evaluateModelFitInParcel({
+      parcelVolume: draft,
+      bbox: staged.bbox,
+      modelScale: Number(t.scale || 1),
+      anchorOffset: {
+        dx: Number(t.dx || 0),
+        dy: Math.max(0, Number(t.dy || 0)),
+        dz: Number(t.dz || 0),
+        yaw: Number(t.yaw || 0),
+        pitch: Number(t.pitch || 0),
+        roll: Number(t.roll || 0)
+      }
+    });
+    if (!liveFit.fits) {
+      setDropMintError(
+        liveFit.message || 'Model extends outside the land boundary. Go back and auto-fit first.'
+      );
+      return;
+    }
+
+    setMintBusy(true);
+    setDropMintError('');
+    setMintLimitError(null);
+
+    let mintedParcel = staged.alreadyMintedParcel || null;
+    const landNameClean = String(draft.customName || mintedParcel?.customName || '').trim();
+    const finalDescription =
+      descCheck.value || buildDefaultDropDescription(staged.format, landNameClean || 'Land');
+
+    try {
+      // Step 1/2: Mint the new Land parcel (skipped on retry if Step 1 already succeeded!)
+      if (!mintedParcel?.parcelId) {
+        setDropMintStepLabel(`Step 1/2 · Minting land "${landNameClean}"…`);
+        const claimRes = await api.claimLand({
+          parcelId: draft.parcelId,
+          lat: draft.centerLat,
+          lng: draft.centerLng,
+          customName: landNameClean,
+          description: descCheck.value || undefined,
+          curationNote: descCheck.value || undefined,
+          volume: {
+            centerLat: draft.centerLat,
+            centerLng: draft.centerLng,
+            widthMeters: draft.widthMeters,
+            depthMeters: draft.depthMeters,
+            heightMeters: draft.heightMeters,
+            zScale: draft.zScale,
+            rotationDeg: draft.rotationDeg
+          }
+        });
+        const rawMintedVol = claimRes.volume || {
+          centerLat: draft.centerLat,
+          centerLng: draft.centerLng,
+          widthMeters: draft.widthMeters,
+          depthMeters: draft.depthMeters,
+          heightMeters: draft.heightMeters,
+          zScale: draft.zScale,
+          rotationDeg: draft.rotationDeg
+        };
+        const normalizedMintedVol =
+          Array.isArray(rawMintedVol?.corners) && rawMintedVol.corners.length >= 4
+            ? rawMintedVol
+            : validateAndNormalizeLandVolume({
+                parcelId: claimRes.parcelId,
+                lat: Number(rawMintedVol.centerLat ?? draft.centerLat),
+                lng: Number(rawMintedVol.centerLng ?? draft.centerLng),
+                widthMeters: rawMintedVol.widthMeters,
+                depthMeters: rawMintedVol.depthMeters,
+                heightMeters: rawMintedVol.heightMeters,
+                zScale: rawMintedVol.zScale,
+                rotationDeg: rawMintedVol.rotationDeg
+              }).volume || rawMintedVol;
+        const mintedVol = normalizedMintedVol;
+        mintedParcel = {
+          parcelId: claimRes.parcelId,
+          customName: claimRes.customName || landNameClean || 'Land',
+          displayName: claimRes.customName || landNameClean || 'Land',
+          description: descCheck.value || '',
+          lat: Number(mintedVol.centerLat ?? draft.centerLat),
+          lng: Number(mintedVol.centerLng ?? draft.centerLng),
+          ownerSub: user.id,
+          stewardSub: user.id,
+          ownerAddress: user.activeMintRecipient || user.walletAddress || '',
+          volume: mintedVol,
+          sculptureCount: 0,
+          gasPaidBy: claimRes.gasPaidBy
+        };
+        setStagedDroppedModel((prev) =>
+          prev && prev.id === staged.id ? { ...prev, alreadyMintedParcel: mintedParcel } : prev
+        );
+        setRecentlyMintedParcels((prev) => [
+          mintedParcel,
+          ...prev.filter((p) => p.parcelId !== mintedParcel.parcelId)
+        ]);
+        setParcels((prev) => [
+          mintedParcel,
+          ...prev.filter(
+            (p) => String(p?.parcelId || '').toUpperCase() !== String(mintedParcel.parcelId).toUpperCase()
+          )
+        ]);
+      }
+
+      // Optional crisp PNG thumbnail snapshot (non-blocking with safe timeout)
+      let previewDataUrl = '';
+      try {
+        const previewTarget = buildDraftModelPreviewSculpture({
+          draft,
+          stagedModel: staged,
+          fitsBoundary: true
+        });
+        if (previewTarget && typeof renderSculptureThumbnail === 'function') {
+          const thumb = await Promise.race([
+            renderSculptureThumbnail(previewTarget, { preferLive3d: true }),
+            new Promise((resolve) => window.setTimeout(() => resolve(''), 2200))
+          ]);
+          if (typeof thumb === 'string' && thumb.startsWith('data:image/')) {
+            previewDataUrl = thumb;
+          }
+        }
+      } catch {
+        // Non-fatal if headless/software WebGL skips offscreen thumbnail
+      }
+
+      // Step 2/2: Upload & mint the dropped 3D model directly onto the newly minted Land
+      setDropMintStepLabel(`Step 2/2 · Placing "${titleCheck.value}"…`);
+      const scaleVal = Number(t.scale || 1);
+      const createRes = await api.createSculptureOnLand(mintedParcel.parcelId, {
+        title: titleCheck.value,
+        description: finalDescription,
+        modelFormat: staged.format,
+        modelBase64: staged.inlineBase64,
+        modelScale: scaleVal,
+        anchorOffset: {
+          dx: Number(t.dx || 0),
+          dy: Math.max(0, Number(t.dy || 0)),
+          dz: Number(t.dz || 0),
+          yaw: Number(t.yaw || 0),
+          pitch: Number(t.pitch || 0),
+          roll: Number(t.roll || 0),
+          scale: scaleVal
+        },
+        ...(previewDataUrl ? { previewDataUrl } : {})
+      });
+
+      const returnedSculpture = createRes?.sculpture || null;
+      const baseSculpture = returnedSculpture || {
+        id: createRes?.sculptureId || `sc-${Date.now()}`,
+        title: titleCheck.value,
+        description: finalDescription,
+        parcelId: mintedParcel.parcelId,
+        parcelName: mintedParcel.customName,
+        landDisplayName: mintedParcel.customName,
+        lat: Number(mintedParcel.volume?.centerLat ?? draft.centerLat),
+        lng: Number(mintedParcel.volume?.centerLng ?? draft.centerLng),
+        modelType: 'custom-3d',
+        anchorOffset: {
+          dx: Number(t.dx || 0),
+          dy: Math.max(0, Number(t.dy || 0)),
+          dz: Number(t.dz || 0),
+          yaw: Number(t.yaw || 0),
+          pitch: Number(t.pitch || 0),
+          roll: Number(t.roll || 0),
+          scale: scaleVal
+        },
+        meshStats: {
+          ...(staged.stats || {}),
+          bbox: staged.bbox,
+          transformScale: scaleVal,
+          transformPitch: Number(t.pitch || 0),
+          transformRoll: Number(t.roll || 0)
+        },
+        customModel: {
+          format: staged.format,
+          scale: scaleVal,
+          rotationY: 0
+        },
+        previewDataUrl
+      };
+
+      // Attach inlineBase64 for instant zero-latency rendering on the celebration isometric preview & map
+      const celebrationSculpture = {
+        ...baseSculpture,
+        parcelId: mintedParcel.parcelId,
+        parcelName: mintedParcel.customName,
+        landDisplayName: mintedParcel.customName,
+        customModel: {
+          ...(baseSculpture.customModel || {}),
+          format: baseSculpture.customModel?.format || staged.format,
+          scale: scaleVal,
+          inlineBase64: staged.inlineBase64
+        }
+      };
+
+      const completedParcel = {
+        ...mintedParcel,
+        sculptureCount: 1,
+        firstSculptureTitle: baseSculpture.title
+      };
+
+      // Clean up draft state and merge minted land + placed sculpture right onto the live map
+      const remainingDrafts = (draftParcelsRawRef.current || []).filter(
+        (item) => item.id !== draft.id
+      );
+      if (remainingDrafts.length === 0) setDrawMode(false);
+      applyDraftState(remainingDrafts, `owned:${completedParcel.parcelId}`);
+      pruneMintedDraftsFromHistory([draft.id]);
+      setStagedDroppedModel(null);
+      setDropMintStepLabel('');
+      setDropMintError('');
+
+      setParcels((prev) => [
+        completedParcel,
+        ...prev.filter(
+          (p) =>
+            String(p?.parcelId || '').toUpperCase() !==
+            String(completedParcel.parcelId).toUpperCase()
+        )
+      ]);
+      setSculptures((prev) => [
+        celebrationSculpture,
+        ...prev.filter((s) => s?.id !== celebrationSculpture.id)
+      ]);
+      setLastSculpture(celebrationSculpture);
+      updateSelectedLandParcelId(completedParcel.parcelId);
+      focusLandOnMapRef.current?.(completedParcel);
+
+      setLandStatus({
+        text: `🎊 Created "${completedParcel.customName}" & placed "${baseSculpture.title}"!`
+      });
+      recordUserAction(user?.id, {
+        type: 'mint_land',
+        icon: '🧊',
+        title: `Minted "${completedParcel.customName}" + "${baseSculpture.title}"`,
+        detail: `${Math.round(draft.widthMeters)}×${Math.round(draft.depthMeters)}×${Math.round(draft.heightMeters)}m · .${staged.format.toUpperCase()}`,
+        parcelId: completedParcel.parcelId,
+        sculptureId: baseSculpture.id,
+        linkLabel: 'Land'
+      });
+      setNotifRefreshSignal((n) => n + 1);
+
+      setDesktopCelebrationReceipt({
+        parcel: completedParcel,
+        sculpture: celebrationSculpture,
+        mint: createRes?.mint || baseSculpture.chain || null,
+        ipfs: createRes?.ipfs || baseSculpture.ipfs || null,
+        scaledDimensions: liveFit.scaledDimensions,
+        addedToExistingLand: false,
+        createdAt: new Date().toISOString()
+      });
+
+      // Refresh authoritative server lists (non-blocking if mock/offline)
+      Promise.all([refreshData(), refreshMyLands()]).catch(() => {});
+    } catch (err) {
+      if (!mintedParcel?.parcelId) {
+        const classified = classifyLandClaimError(err, {
+          mintedCount: 0,
+          totalCount: 1,
+          mintStatus: myLands?.mintStatus || null
+        });
+        const safeMsg = sanitizeApiErrorMessage(
+          classified.message || err?.message,
+          err?.status || 0,
+          err?.data?.code || ''
+        );
+        if (classified.kind === 'starter_limit' || classified.kind === 'rate_limit') {
+          setMintLimitError({ ...classified, message: safeMsg });
+        }
+        setDropMintError(safeMsg);
+      } else {
+        setDropMintError(
+          formatModelPlacementError(err, {
+            itemTitle: titleCheck.value,
+            landName: mintedParcel.customName
+          })
+        );
+      }
+    } finally {
+      setMintBusy(false);
+      setDropMintStepLabel('');
+    }
+  }, [
+    draftParcels,
+    user,
+    myLands?.mintStatus,
+    applyDraftState,
+    pruneMintedDraftsFromHistory,
+    updateSelectedLandParcelId,
+    refreshData,
+    refreshMyLands
   ]);
 
   const handleMintAll = useCallback(async () => {
@@ -3545,7 +4374,7 @@ export default function DesktopHub({
         <div className="desktop-map-layout">
           <div className="desktop-map-stage">
             <MapView3D
-              sculptures={mapViewSculptures}
+              sculptures={mapViewSculpturesWithDrop}
               parcels={parcels}
               draftParcels={draftParcels}
               user={user}
@@ -3605,7 +4434,46 @@ export default function DesktopHub({
               onOpenCameraSnapshots={() => setSnapshotHubOpen(true)}
               renderPaused={desktopMapRenderPaused}
               onActive3DLandsChange={handleActive3DLandsChange}
+              onDropModelFiles={handleDropModelFiles}
+              dropModelLoading={dropModelLoading}
             />
+            {dropModelError && (
+              <div
+                className="desktop-model-drop-error-banner"
+                data-testid="desktop-model-drop-error"
+                role="alert"
+              >
+                <div className="desktop-model-drop-error-copy">
+                  <strong>
+                    ⚠️ Could not load{dropModelError.fileName ? ` "${dropModelError.fileName}"` : ' 3D model'}
+                  </strong>
+                  <span>{dropModelError.message}</span>
+                </div>
+                <div className="desktop-model-drop-error-actions">
+                  <label className="btn btn-xs btn-outline" style={{ cursor: 'pointer' }}>
+                    Choose Another
+                    <input
+                      type="file"
+                      accept={MODEL_FILE_ACCEPT_ATTR}
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        const files = Array.from(e.target.files || []);
+                        if (files.length > 0) handleDropModelFiles(files, {});
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    aria-label="Dismiss model upload error"
+                    onClick={() => setDropModelError(null)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <aside
@@ -3912,6 +4780,59 @@ export default function DesktopHub({
                 apiOrigin={API_BASE || window.location.origin}
                 config={config}
                 onSignIn={() => setLoginOpen(true)}
+                onPickModelFile={(files) => handleDropModelFiles(files, {})}
+                stagedDropDraftId={stagedDroppedModel?.draftId || ''}
+                stagedDropPanel={
+                  stagedDroppedModel && stagedDropDraft ? (
+                    <DesktopModelDropPanel
+                      stagedModel={stagedDroppedModel}
+                      draft={stagedDropDraft}
+                      fit={stagedDropFit}
+                      limits={effectiveLandLimits}
+                      cameraBearingDeg={
+                        Number.isFinite(Number(mapViewport?.bearing))
+                          ? Number(mapViewport.bearing)
+                          : viewMode === 'isometric'
+                            ? 315
+                            : viewMode === '3d'
+                              ? 325
+                              : 0
+                      }
+                      user={user}
+                      mintBusy={mintBusy}
+                      mintStepLabel={dropMintStepLabel}
+                      mintError={dropMintError}
+                      alreadyMintedParcel={stagedDroppedModel.alreadyMintedParcel || null}
+                      keepFittedOnLandResize={keepDroppedModelFitted}
+                      onToggleKeepFitted={(val) => setKeepDroppedModelFitted(Boolean(val))}
+                      onUpdateModelTransform={handleUpdateDroppedModelTransform}
+                      onUpdateStagedMeta={(patch) =>
+                        setStagedDroppedModel((prev) => (prev ? { ...prev, ...patch } : prev))
+                      }
+                      onUpdateDraft={handleUpdateDraft}
+                      onMoveToOpenSpot={handleMoveDroppedLandToOpenSpot}
+                      onShrinkLandToClear={handleShrinkDroppedLandToClear}
+                      onReplaceFile={(files) =>
+                        handleDropModelFiles(files, { replaceDraftId: stagedDropDraft.id })
+                      }
+                      onDoneToNaming={() => {
+                        setDropMintError('');
+                        setStagedDroppedModel((prev) =>
+                          prev ? { ...prev, phase: 'name' } : prev
+                        );
+                      }}
+                      onBackToAdjust={() => {
+                        setDropMintError('');
+                        setStagedDroppedModel((prev) =>
+                          prev ? { ...prev, phase: 'adjust' } : prev
+                        );
+                      }}
+                      onSubmitMint={handleSubmitDroppedModelMint}
+                      onRequestSignIn={() => setLoginOpen(true)}
+                      onCancel={handleCancelDroppedModel}
+                    />
+                  ) : null
+                }
               />
             ) : sidebarTab === 'market' ? (
               <div className="desktop-nearby-list" aria-label="SPRAY.LAND Marketplace">
@@ -4942,6 +5863,43 @@ export default function DesktopHub({
           }}
           onRequestLogin={() => setLoginOpen(true)}
           onClose={() => setAddItemParcelId('')}
+        />
+      )}
+
+      {desktopCelebrationReceipt && (
+        <DesktopPlacementCelebrationModal
+          receipt={desktopCelebrationReceipt}
+          allParcels={parcels}
+          onViewOnMap={() => {
+            const targetParcel = desktopCelebrationReceipt.parcel;
+            setDesktopCelebrationReceipt(null);
+            if (targetParcel?.parcelId) {
+              setSidebarTab('list');
+              updateSelectedLandParcelId(targetParcel.parcelId);
+              focusLandOnMap(targetParcel);
+            }
+          }}
+          onOpenLandDetails={(targetParcel) => {
+            setDesktopCelebrationReceipt(null);
+            if (targetParcel) {
+              openLandShowcase(targetParcel);
+            }
+          }}
+          onOpenManageLand={(pid) => {
+            setDesktopCelebrationReceipt(null);
+            setLandManageParcelId(pid || '');
+            setLandManageSingleOnly(Boolean(pid));
+            setLandManageHideWallet(true);
+            setLandManageOpen(true);
+          }}
+          onClose={() => {
+            const targetParcel = desktopCelebrationReceipt.parcel;
+            setDesktopCelebrationReceipt(null);
+            if (targetParcel?.parcelId) {
+              updateSelectedLandParcelId(targetParcel.parcelId);
+              focusLandOnMap(targetParcel);
+            }
+          }}
         />
       )}
 

@@ -580,10 +580,8 @@ export function computeSculptureMapTransform(sc, parcelVolume = null, modelBound
   };
 }
 
-function buildSculptureSignature(sc, parcelVolume) {
+function buildSculptureAssetSignature(sc) {
   const cm = sc?.customModel || {};
-  const off = sc?.anchorOffset || {};
-  const rot = extractSculptureRotation(sc);
   const voxels = Array.isArray(sc?.voxels) ? sc.voxels : [];
   const firstV = voxels[0];
   const lastV = voxels[voxels.length - 1];
@@ -591,19 +589,31 @@ function buildSculptureSignature(sc, parcelVolume) {
     voxels.length > 0
       ? `${voxels.length}:${firstV?.x ?? 0},${firstV?.y ?? 0},${firstV?.color ?? ''}:${lastV?.x ?? 0},${lastV?.y ?? 0},${lastV?.color ?? ''}`
       : '0';
-  const volSig = parcelVolume
-    ? `${parcelVolume.widthMeters}:${parcelVolume.depthMeters}:${parcelVolume.heightMeters}:${parcelVolume.baseAltitudeM || 0}:${parcelVolume.rotationDeg || 0}`
-    : 'none';
   return [
     sc?.id || '',
-    sc?.isPendingPreview ? 'preview' : 'live',
     sc?.currentRev || 1,
     sc?.modelType || 'voxel',
     cm.format || '',
     cm.downloadUrl || cm.proxyUrl || sc?.modelGlbUrl || '',
-    cm.inlineBase64 ? `b64:${cm.inlineBase64.length}` : '',
+    cm.assetKey || '',
+    cm.inlineBase64 ? `b64:${cm.inlineBase64.length}:${cm.inlineBase64.slice(0, 24)}` : '',
     cm.inlineText ? `txt:${cm.inlineText.length}` : '',
     cm.ipfsCid || '',
+    voxelSig
+  ].join('|');
+}
+
+function buildSculptureSignature(sc, parcelVolume) {
+  const cm = sc?.customModel || {};
+  const off = sc?.anchorOffset || {};
+  const rot = extractSculptureRotation(sc);
+  const volSig = parcelVolume
+    ? `${parcelVolume.centerLat ?? ''}:${parcelVolume.centerLng ?? ''}:${parcelVolume.widthMeters}:${parcelVolume.depthMeters}:${parcelVolume.heightMeters}:${parcelVolume.baseAltitudeM || 0}:${parcelVolume.rotationDeg || 0}`
+    : 'none';
+  return [
+    buildSculptureAssetSignature(sc),
+    sc?.isPendingPreview ? 'preview' : 'live',
+    sc?.isDraftModelPreview ? (sc.fitsBoundary === false ? 'draft-bad' : 'draft-ok') : '',
     extractSculptureScale(sc),
     cm.rotationY ?? 0,
     sc?.lat ?? '',
@@ -614,7 +624,6 @@ function buildSculptureSignature(sc, parcelVolume) {
     off.yaw ?? 0,
     rot.pitch,
     rot.roll,
-    voxelSig,
     volSig
   ].join('|');
 }
@@ -703,7 +712,15 @@ export function createSculptureThreeLayer({
             return;
           }
           enforceCrispTexturesAndShading(loaded.object3d, maxAnisotropy);
-          mountModelIntoEntry(task.entry, loaded.object3d, loaded.bounds, task.sc, task.parcelVolume);
+          mountModelIntoEntry(
+            task.entry,
+            loaded.object3d,
+            loaded.bounds,
+            task.entry.latestSc || task.sc,
+            task.entry.latestParcelVolume !== undefined
+              ? task.entry.latestParcelVolume
+              : task.parcelVolume
+          );
         })
         .catch(() => {
           // Retry once on transient network/cache failure so direct land previews never stay blank
@@ -895,6 +912,8 @@ export function createSculptureThreeLayer({
     if (existing.container) {
       disposeObject3D(existing.container);
     }
+    existing.rawObject3d = null;
+    existing.rawBounds = null;
     entries.delete(scId);
   }
 
@@ -1021,7 +1040,11 @@ export function createSculptureThreeLayer({
       transform.renderedSize.z
     );
     if (sc?.isPendingPreview && selectionRing.material) {
-      selectionRing.material.color.setHex(0xff9f1c);
+      if (sc?.isDraftModelPreview) {
+        selectionRing.material.color.setHex(sc.fitsBoundary === false ? 0xff3e7f : 0x00f5d4);
+      } else {
+        selectionRing.material.color.setHex(0xff9f1c);
+      }
       selectionRing.material.opacity = 0.95;
     }
     selectionRing.position.set(transform.worldDx, 0.04, transform.worldDz);
@@ -1035,7 +1058,10 @@ export function createSculptureThreeLayer({
     const initDistAlpha = resolveEntryDistanceAlpha(entry);
     entry.distanceAlpha = initDistAlpha;
     const initBaseOpacity =
-      entry.parcelIdUpper && litOpacityParcelIds.has(entry.parcelIdUpper) ? 1 : globalOpacity;
+      entry.isPendingPreview ||
+      (entry.parcelIdUpper && litOpacityParcelIds.has(entry.parcelIdUpper))
+        ? 1
+        : globalOpacity;
     const initEffOpacity = initBaseOpacity * initDistAlpha;
     entry.appliedOpacity = initEffOpacity;
     if (initEffOpacity < 0.999 && initDistAlpha > 0.02) {
@@ -1046,6 +1072,8 @@ export function createSculptureThreeLayer({
     entry.container = container;
     entry.selectionRing = selectionRing;
     entry.transform = transform;
+    entry.rawObject3d = object3d;
+    entry.rawBounds = bounds;
     entry.loaded = true;
 
     emitStats();
@@ -1170,7 +1198,7 @@ export function createSculptureThreeLayer({
       }
 
       const pid = String(sc.parcelId || '').toUpperCase();
-      const parcelVolume = pid ? volumeByParcelId.get(pid) || null : null;
+      const parcelVolume = (pid ? volumeByParcelId.get(pid) || null : null) || sc.draftParcelVolume || null;
 
       if (proximityGating) {
         if (!sc.isPendingPreview && !closestRenderedSculptureIds.has(scId)) {
@@ -1230,6 +1258,7 @@ export function createSculptureThreeLayer({
         }
       }
 
+      const assetSig = buildSculptureAssetSignature(sc);
       const sig = buildSculptureSignature(sc, parcelVolume);
 
       nextIds.add(scId);
@@ -1241,10 +1270,6 @@ export function createSculptureThreeLayer({
         continue;
       }
 
-      if (existing) {
-        removeEntry(scId);
-      }
-
       const parcelFootprintMeters = parcelVolume
         ? Math.max(
             8,
@@ -1252,16 +1277,53 @@ export function createSculptureThreeLayer({
             Number(parcelVolume.depthMeters || 14)
           )
         : 16;
+
+      // In-place transform update when only placement/scale/land-volume changed (zero GLB re-parse flicker!)
+      if (existing && existing.assetSig === assetSig) {
+        existing.sig = sig;
+        existing.latestSc = sc;
+        existing.latestParcelVolume = parcelVolume;
+        existing.parcelId = String(sc?.parcelId || '').toUpperCase();
+        existing.parcelIdUpper = existing.parcelId;
+        existing.parcelFootprintMeters = parcelFootprintMeters;
+        existing.isPendingPreview = Boolean(sc?.isPendingPreview);
+        if (existing.loaded && existing.rawObject3d && existing.rawBounds) {
+          const reusedObj = existing.rawObject3d;
+          const reusedBounds = existing.rawBounds;
+          if (reusedObj.parent) {
+            reusedObj.parent.remove(reusedObj);
+          }
+          if (existing.container) {
+            if (scene) scene.remove(existing.container);
+            disposeObject3D(existing.container);
+            existing.container = null;
+            existing.selectionRing = null;
+          }
+          mountModelIntoEntry(existing, reusedObj, reusedBounds, sc, parcelVolume);
+        }
+        continue;
+      }
+
+      if (existing) {
+        removeEntry(scId);
+      }
+
       const entry = {
         id: scId,
         parcelId: String(sc?.parcelId || '').toUpperCase(),
+        parcelIdUpper: String(sc?.parcelId || '').toUpperCase(),
         parcelFootprintMeters,
         isPendingPreview: Boolean(sc?.isPendingPreview),
+        assetSig,
         sig,
+        latestSc: sc,
+        latestParcelVolume: parcelVolume,
         kind: isCustom3d ? 'custom-3d' : 'voxel',
         container: null,
         selectionRing: null,
         transform: null,
+        rawObject3d: null,
+        rawBounds: null,
         distanceAlpha: 1,
         appliedOpacity: 1,
         loaded: false,
@@ -1358,7 +1420,10 @@ export function createSculptureThreeLayer({
           const distAlpha = resolveEntryDistanceAlpha(entry);
           entry.distanceAlpha = distAlpha;
           const baseAlpha =
-            entry.parcelIdUpper && litOpacityParcelIds.has(entry.parcelIdUpper) ? 1 : globalOpacity;
+            entry.isPendingPreview ||
+            (entry.parcelIdUpper && litOpacityParcelIds.has(entry.parcelIdUpper))
+              ? 1
+              : globalOpacity;
           const eff = baseAlpha * distAlpha;
           entry.appliedOpacity = eff;
           if (distAlpha > 0.02) {
@@ -1388,7 +1453,10 @@ export function createSculptureThreeLayer({
         }
         if (!nextHidden) {
           const baseAlpha =
-            entry.parcelIdUpper && litOpacityParcelIds.has(entry.parcelIdUpper) ? 1 : globalOpacity;
+            entry.isPendingPreview ||
+            (entry.parcelIdUpper && litOpacityParcelIds.has(entry.parcelIdUpper))
+              ? 1
+              : globalOpacity;
           const eff = baseAlpha * nextDist;
           if (Math.abs((entry.appliedOpacity ?? 1) - eff) >= 0.03) {
             applyGlobalOpacityToRoot(entry.container, eff);

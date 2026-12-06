@@ -5651,7 +5651,8 @@ export default {
             buildPublishArtFingerprint({
               voxels: body?.voxels,
               catalogItemId: body?.catalogItemId,
-              modelUrl: body?.modelUrl || body?.customModel?.modelUrl
+              modelUrl: body?.modelUrl || body?.customModel?.modelUrl,
+              modelBase64: body?.modelBase64 || body?.model?.dataBase64 || body?.model?.base64
             })
           ]
         });
