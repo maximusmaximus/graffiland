@@ -51,6 +51,7 @@ import {
   extractLandCopyTemplate,
   getDraftUpdateFieldGroup,
   hasActiveTextSelection,
+  isDeleteKeyEvent,
   isEditableKeyboardTarget,
   pruneDraftIdsFromHistory,
   pushDraftHistoryEntry
@@ -58,6 +59,7 @@ import {
 import {
   groupNearestLandsWithSculptures,
   isLandOwnedByUser,
+  isSculptureOwnedByUser,
   resolveLandCoords
 } from '../utils/landMapHelpers.js';
 import { classifyLandClaimError } from '../utils/landClaimErrors.js';
@@ -2614,6 +2616,7 @@ export default function DesktopHub({
 
   const hasBlockingDesktopModal = Boolean(
     selected ||
+      deleteConfirmSculpture ||
       pairOpen ||
       infoOpen ||
       landManageOpen ||
@@ -2625,6 +2628,14 @@ export default function DesktopHub({
       archiveOpen ||
       adminOpen
   );
+
+  const selectedMapSculptureForDeleteRef = useRef(null);
+  selectedMapSculptureForDeleteRef.current = (() => {
+    if (!lastSculpture?.id || !user?.id) return null;
+    const live = (sculptures || []).find((s) => s && s.id === lastSculpture.id);
+    if (!live?.id || live.hidden || live.isPendingPreview) return null;
+    return isSculptureOwnedByUser(live, { user, ownedParcelIds }) ? live : null;
+  })();
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -2688,12 +2699,19 @@ export default function DesktopHub({
         return;
       }
 
-      // Delete / Backspace -> Delete selected unminted land (never deletes minted land)
+      // Delete / Backspace -> Delete selected unminted land (never deletes minted land),
+      // or open "Are you sure?" confirmation modal for a selected owned object on the map
       if (!mod && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace')) {
         const selId = selectedDraftIdRef.current;
         if (selId && draftParcelsRawRef.current.some((d) => d.id === selId)) {
           e.preventDefault();
           handleRemoveDraft(selId);
+          return;
+        }
+        if (!drawMode && isDeleteKeyEvent(e) && selectedMapSculptureForDeleteRef.current) {
+          e.preventDefault();
+          setDeleteConfirmError('');
+          setDeleteConfirmSculpture(selectedMapSculptureForDeleteRef.current);
         }
         return;
       }
@@ -4964,6 +4982,7 @@ export default function DesktopHub({
           }}
           onSculptureDeleted={(deletedId) => {
             setSculptures((prev) => prev.filter((s) => s.id !== deletedId));
+            setLastSculpture((prev) => (prev?.id === deletedId ? null : prev));
             setVisitedParcel((prev) =>
               prev
                 ? {

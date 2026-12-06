@@ -37,6 +37,10 @@ import {
 } from '../utils/landMapHelpers.js';
 import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
 import {
+  isDeleteKeyEvent,
+  isTextEditingKeyboardTarget
+} from '../utils/draftLandHistory.js';
+import {
   resolveParcelVolume,
   resolveSculptureWorldTarget
 } from '../utils/landPreviewHelpers.js';
@@ -912,6 +916,55 @@ export default function PlotVisitView({
   );
   const canOwnerManageLabelArtworkRef = useRef(canOwnerManageLabelArtwork);
   canOwnerManageLabelArtworkRef.current = canOwnerManageLabelArtwork;
+
+  // Delete / Backspace -> Open "Are you sure?" confirmation dialog when an owned artwork is selected
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    if (
+      selectedTarget !== 'artwork' ||
+      !selectedArtwork?.id ||
+      selectedArtwork.isPendingPreview ||
+      labelDeleteTarget ||
+      labelDeleteBusy ||
+      editingArtworkId ||
+      artBusy
+    ) {
+      return undefined;
+    }
+    const canDeleteSelected = isSculptureOwnedByUser(selectedArtwork, {
+      user,
+      ownedParcelIds: isLandOwner && activeParcel?.parcelId ? [activeParcel.parcelId] : []
+    });
+    if (!canDeleteSelected) return undefined;
+    const onKeyDown = (e) => {
+      if (!isDeleteKeyEvent(e)) return;
+      if (isTextEditingKeyboardTarget(e.target)) return;
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector(
+          '[data-testid="sculpture-modal-header"], [data-testid="delete-sculpture-confirm-modal"], [role="alertdialog"]'
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      setLabelDeleteError('');
+      setLabelDeleteTarget(selectedArtwork);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    selectedTarget,
+    selectedArtwork,
+    labelDeleteTarget,
+    labelDeleteBusy,
+    editingArtworkId,
+    artBusy,
+    user,
+    isLandOwner,
+    activeParcel?.parcelId
+  ]);
 
   const handleCopyLabelArtworkLink = useCallback(async (sc) => {
     if (!sc?.id) return;
