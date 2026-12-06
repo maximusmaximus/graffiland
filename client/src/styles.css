@@ -7412,20 +7412,25 @@ html.publish-modal-open .webgl-overlay {
     0 0 14px color-mix(in srgb, var(--land-tag-accent, #ffd166) 55%, transparent);
 }
 
-.map3d-land-label-pill.is-focused {
+.map3d-land-label-pill.is-focused,
+.map3d-owned-action-pin.is-mint-lit .map3d-land-label-pill {
   border-width: 2px;
   border-radius: 9px;
   border-color: var(--land-tag-accent, #ffd166);
-  background: rgba(6, 10, 22, 0.97);
+  background: rgba(4, 8, 18, 0.98);
   box-shadow:
-    0 5px 18px rgba(0, 0, 0, 0.66),
-    0 0 18px color-mix(in srgb, var(--land-tag-accent, #ffd166) 52%, transparent);
+    0 6px 22px rgba(0, 0, 0, 0.78),
+    0 0 22px color-mix(in srgb, var(--land-tag-accent, #ffd166) 66%, transparent),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 
-.map3d-land-label-pill.is-focused .map3d-owned-plus-tag {
+.map3d-land-label-pill.is-focused .map3d-owned-plus-tag,
+.map3d-owned-action-pin.is-mint-lit .map3d-owned-plus-tag {
   font-size: 13.5px;
   font-weight: 800;
   padding: 7px 13px;
+  color: #fffaf0;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85), 0 0 10px color-mix(in srgb, var(--land-tag-accent, #ffd166) 45%, transparent);
 }
 
 .map3d-owned-plus-tag {
@@ -15266,9 +15271,22 @@ html.publish-modal-open .webgl-overlay {
   filter: brightness(1.08);
 }
 
-.map-container.is-mint-land-view .map3d-floating-pins-layer,
-.map-container.is-mint-land-view .map3d-floating-artwork-layer {
+.map-container.is-mint-land-view:not(.has-mint-lit-land) .map3d-floating-pins-layer,
+.map-container.is-mint-land-view:not(.has-mint-lit-land) .map3d-floating-artwork-layer {
   opacity: 0.25;
+  transition: opacity 0.16s ease;
+}
+
+.map-container.is-mint-land-view.has-mint-lit-land .map3d-floating-pins-layer .map3d-owned-action-pin:not(.is-mint-lit),
+.map-container.is-mint-land-view.has-mint-lit-land .map3d-floating-artwork-layer .map3d-sculpture-marker:not(.is-mint-lit) {
+  opacity: 0.25 !important;
+  transition: opacity 0.16s ease;
+}
+
+.map-container.is-mint-land-view.has-mint-lit-land .map3d-floating-pins-layer .map3d-owned-action-pin.is-mint-lit,
+.map-container.is-mint-land-view.has-mint-lit-land .map3d-floating-artwork-layer .map3d-sculpture-marker.is-mint-lit {
+  opacity: 1 !important;
+  z-index: 32 !important;
   transition: opacity 0.16s ease;
 }
 

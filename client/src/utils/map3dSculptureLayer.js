@@ -797,6 +797,8 @@ export function createSculptureThreeLayer({
   let selectedId = '';
   let selectedParcelIdUpper = '';
   let globalOpacity = 1;
+  /** @type {Set<string>} */
+  let litOpacityParcelIds = new Set();
   let distanceFadeActive = false;
   /** @type {Map<string, number>} */
   let distanceFadeByParcel = new Map();
@@ -1032,7 +1034,9 @@ export function createSculptureThreeLayer({
     container.visible = false;
     const initDistAlpha = resolveEntryDistanceAlpha(entry);
     entry.distanceAlpha = initDistAlpha;
-    const initEffOpacity = globalOpacity * initDistAlpha;
+    const initBaseOpacity =
+      entry.parcelIdUpper && litOpacityParcelIds.has(entry.parcelIdUpper) ? 1 : globalOpacity;
+    const initEffOpacity = initBaseOpacity * initDistAlpha;
     entry.appliedOpacity = initEffOpacity;
     if (initEffOpacity < 0.999 && initDistAlpha > 0.02) {
       applyGlobalOpacityToRoot(container, initEffOpacity);
@@ -1334,15 +1338,28 @@ export function createSculptureThreeLayer({
       }
     },
 
-    setGlobalOpacity(alpha = 1) {
+    setGlobalOpacity(alpha = 1, { litParcelIds = null } = {}) {
       const next = Math.max(0.02, Math.min(1, Number(alpha) || 1));
-      if (Math.abs(next - globalOpacity) < 0.001) return;
+      const nextLitSet = new Set();
+      if (litParcelIds) {
+        for (const id of litParcelIds) {
+          const clean = String(id || '').trim().toUpperCase();
+          if (clean) nextLitSet.add(clean);
+        }
+      }
+      const sameLitSet =
+        nextLitSet.size === litOpacityParcelIds.size &&
+        Array.from(nextLitSet).every((id) => litOpacityParcelIds.has(id));
+      if (Math.abs(next - globalOpacity) < 0.001 && sameLitSet) return;
       globalOpacity = next;
+      litOpacityParcelIds = nextLitSet;
       for (const entry of entries.values()) {
         if (entry?.container) {
           const distAlpha = resolveEntryDistanceAlpha(entry);
           entry.distanceAlpha = distAlpha;
-          const eff = globalOpacity * distAlpha;
+          const baseAlpha =
+            entry.parcelIdUpper && litOpacityParcelIds.has(entry.parcelIdUpper) ? 1 : globalOpacity;
+          const eff = baseAlpha * distAlpha;
           entry.appliedOpacity = eff;
           if (distAlpha > 0.02) {
             applyGlobalOpacityToRoot(entry.container, eff);
@@ -1370,7 +1387,9 @@ export function createSculptureThreeLayer({
           changed = true;
         }
         if (!nextHidden) {
-          const eff = globalOpacity * nextDist;
+          const baseAlpha =
+            entry.parcelIdUpper && litOpacityParcelIds.has(entry.parcelIdUpper) ? 1 : globalOpacity;
+          const eff = baseAlpha * nextDist;
           if (Math.abs((entry.appliedOpacity ?? 1) - eff) >= 0.03) {
             applyGlobalOpacityToRoot(entry.container, eff);
             entry.appliedOpacity = eff;

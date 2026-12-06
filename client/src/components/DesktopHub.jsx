@@ -2752,6 +2752,9 @@ export default function DesktopHub({
         ...prev.filter((p) => p.parcelId !== res.parcelId)
       ]);
       const remainingDrafts = draftParcelsRawRef.current.filter((item) => item.id !== draft.id);
+      if (remainingDrafts.length === 0) {
+        setDrawMode(false);
+      }
       applyDraftState(remainingDrafts, `owned:${res.parcelId}`);
       updateSelectedLandParcelId(res.parcelId);
       pruneMintedDraftsFromHistory([draft.id]);
@@ -2926,6 +2929,9 @@ export default function DesktopHub({
         return [...mintedRecords, ...prev.filter((p) => !addedIds.has(p.parcelId))];
       });
       const remainingDrafts = draftParcelsRawRef.current.filter((item) => !mintedSet.has(item.id));
+      if (remainingDrafts.length === 0) {
+        setDrawMode(false);
+      }
       applyDraftState(remainingDrafts, `owned:${mintedIds[mintedIds.length - 1]}`);
       pruneMintedDraftsFromHistory(mintedSet);
       for (const rec of mintedRecords) {
@@ -3829,6 +3835,26 @@ export default function DesktopHub({
                 onSelectDraft={(id) => {
                   selectedDraftIdRef.current = id;
                   setSelectedDraftId(id);
+                  const idStr = String(id || '').trim();
+                  if (idStr.startsWith('owned:')) {
+                    const pid = idStr.slice(6).trim();
+                    setDrawMode(false);
+                    if (pid) {
+                      updateSelectedLandParcelId(pid);
+                      const pidUpper = pid.toUpperCase();
+                      const ownedTarget =
+                        (ownedUserParcels || []).find(
+                          (p) => String(p?.parcelId || '').trim().toUpperCase() === pidUpper
+                        ) ||
+                        (parcels || []).find(
+                          (p) => String(p?.parcelId || '').trim().toUpperCase() === pidUpper
+                        ) ||
+                        null;
+                      if (ownedTarget) {
+                        focusLandOnMap(ownedTarget);
+                      }
+                    }
+                  }
                 }}
                 onUpdateDraft={handleUpdateDraft}
                 onRemoveDraft={handleRemoveDraft}

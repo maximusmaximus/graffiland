@@ -328,6 +328,45 @@ describe('Model Details Artwork Leader-Line Callouts & Mint Land 75% Transparenc
       assert.equal(view.getByTestId('map3d-floating-pins-layer').getAttribute('data-mint-dimmed'), 'true');
       assert.equal(view.getByTestId('map3d-floating-artwork-layer').getAttribute('data-mint-dimmed'), 'true');
 
+      // Selecting a just-minted land (`owned:...` or `selectedParcelId`) while NOT drawing
+      // lights that land & its label up at 100% while keeping other lands dimmed to 0.25
+      view.rerender(
+        React.createElement(MapView3D, {
+          parcels: [sampleParcel],
+          sculptures: [],
+          draftParcels: [],
+          drawMode: false,
+          mintLandMode: true,
+          selectedDraftId: 'owned:GLAND-OTHER1',
+          selectedParcelId: 'GLAND-OTHER1'
+        })
+      );
+
+      assert.equal(stage.getAttribute('data-mint-land-mode'), 'on');
+      assert.equal(stage.getAttribute('data-mint-lit-parcel-id'), 'GLAND-OTHER1');
+      assert.equal(mapContainer.classList.contains('is-mint-land-view'), true);
+      assert.equal(mapContainer.classList.contains('has-mint-lit-land'), true);
+      assert.equal(view.getByTestId('map3d-floating-pins-layer').getAttribute('data-mint-dimmed'), 'partial');
+      const litPin = view.container.querySelector('.map3d-owned-action-pin.is-mint-lit');
+      assert.ok(litPin, 'Selected minted land label must carry .is-mint-lit for 100% visibility');
+      assert.equal(litPin.dataset.focused, 'true');
+
+      // Toggling drawMode ON while drafting dims background lands again so the draft stands out
+      view.rerender(
+        React.createElement(MapView3D, {
+          parcels: [sampleParcel],
+          sculptures: [],
+          draftParcels: [],
+          drawMode: true,
+          mintLandMode: true,
+          selectedDraftId: 'owned:GLAND-OTHER1',
+          selectedParcelId: 'GLAND-OTHER1'
+        })
+      );
+
+      assert.equal(mapContainer.classList.contains('has-mint-lit-land'), false);
+      assert.equal(view.getByTestId('map3d-floating-pins-layer').getAttribute('data-mint-dimmed'), 'true');
+
       // Exit Mint Land view -> restores full 100% opacity
       view.rerender(
         React.createElement(MapView3D, {
@@ -342,6 +381,7 @@ describe('Model Details Artwork Leader-Line Callouts & Mint Land 75% Transparenc
       assert.equal(stage.getAttribute('data-mint-land-mode'), 'off');
       assert.equal(stage.getAttribute('data-other-lands-opacity'), '1');
       assert.equal(mapContainer.classList.contains('is-mint-land-view'), false);
+      assert.equal(mapContainer.classList.contains('has-mint-lit-land'), false);
       assert.equal(view.getByTestId('map3d-floating-pins-layer').getAttribute('data-mint-dimmed'), 'false');
       assert.equal(view.getByTestId('map3d-floating-artwork-layer').getAttribute('data-mint-dimmed'), 'false');
     } finally {
@@ -349,18 +389,75 @@ describe('Model Details Artwork Leader-Line Callouts & Mint Land 75% Transparenc
     }
   });
 
-  test('4. CSS & MapView3D source enforce 75% transparency (0.25 opacity) across other lands, labels, wireframes, and 3D models during Mint Land view', () => {
+  test('4. CSS, helpers & MapView3D dim other lands to 0.25 during drafting while keeping selected / just-minted / solo lands 100% lit with crisp labels', async () => {
     const css = fs.readFileSync(path.join(ROOT, 'client', 'src', 'styles.css'), 'utf8');
     const mapSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'MapView3D.jsx'), 'utf8');
     const hubSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'DesktopHub.jsx'), 'utf8');
     const threeSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'utils', 'map3dSculptureLayer.js'), 'utf8');
+    const {
+      resolveEffectiveSelectedParcelId,
+      resolveMintViewLandHighlight
+    } = await import('../client/src/utils/landMapHelpers.js');
 
-    assert.match(css, /\.map-container\.is-mint-land-view \.map3d-floating-pins-layer,\s*\.map-container\.is-mint-land-view \.map3d-floating-artwork-layer\s*\{[\s\S]*opacity:\s*0\.25;/);
+    // Pure highlight logic checks
+    assert.equal(
+      resolveEffectiveSelectedParcelId({ selectedParcelId: '', selectedDraftId: 'owned:gland-minilake' }),
+      'GLAND-MINILAKE'
+    );
+    assert.equal(
+      resolveEffectiveSelectedParcelId({ selectedParcelId: 'GLAND-OLD', selectedDraftId: 'draft-123' }),
+      ''
+    );
+    // Just minted / selected land in Mint Land tab (not drawing) -> 100% lit
+    assert.deepEqual(
+      resolveMintViewLandHighlight({
+        isMintLandView: true,
+        drawMode: false,
+        isSelectedParcel: true
+      }),
+      { isLit: true, opacity: 1 }
+    );
+    // Solo land in viewport with no drafts & not drawing -> 100% lit
+    assert.deepEqual(
+      resolveMintViewLandHighlight({
+        isMintLandView: true,
+        drawMode: false,
+        hasActiveDrafts: false,
+        isSelectedParcel: false,
+        isSoloInView: true
+      }),
+      { isLit: true, opacity: 1 }
+    );
+    // Actively drawing -> existing lands dim to 0.25
+    assert.deepEqual(
+      resolveMintViewLandHighlight({
+        isMintLandView: true,
+        drawMode: true,
+        isSelectedParcel: true,
+        isSoloInView: true
+      }),
+      { isLit: false, opacity: 0.25 }
+    );
+    // Other unselected land when multiple lands are visible -> 0.25
+    assert.deepEqual(
+      resolveMintViewLandHighlight({
+        isMintLandView: true,
+        drawMode: false,
+        hasActiveDrafts: false,
+        isSelectedParcel: false,
+        isSoloInView: false
+      }),
+      { isLit: false, opacity: 0.25 }
+    );
+
+    assert.match(css, /\.map-container\.is-mint-land-view:not\(\.has-mint-lit-land\) \.map3d-floating-pins-layer,[\s\S]*opacity:\s*0\.25;/);
+    assert.match(css, /\.map-container\.is-mint-land-view\.has-mint-lit-land \.map3d-floating-pins-layer \.map3d-owned-action-pin\.is-mint-lit[\s\S]*opacity:\s*1 !important;/);
     assert.match(mapSrc, /const OTHER_LANDS_MINT_OPACITY = 0\.25;/);
     assert.match(mapSrc, /owned-lands-floor-fill[\s\S]*0\.2 \* otherAlphaScale/);
     assert.match(mapSrc, /owned-lands-floor-outline[\s\S]*0\.92 \* otherAlphaScale/);
     assert.match(mapSrc, /ctx\.globalAlpha = otherLandAlpha;/);
+    assert.match(mapSrc, /litHighlight:\s*isLitHeroParcel/);
     assert.match(hubSrc, /mintLandMode=\{sidebarTab === 'land' \|\| drawMode\}/);
-    assert.match(threeSrc, /setGlobalOpacity\(alpha = 1\)/);
+    assert.match(threeSrc, /setGlobalOpacity\(alpha = 1/);
   });
 });
