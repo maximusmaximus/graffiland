@@ -137,7 +137,7 @@ export default function SceneCoverageWidget({
             </span>
             <span className={`cal-chip ${hasGps ? 'ok' : 'muted'}`}>
               {hasGps && gpsAccuracyM !== null
-                ? `GPS ±${Math.round(gpsAccuracyM)}m`
+                ? `GPS ±${formatShortLength(gpsAccuracyM, unitSystem, { decimals: 0, compact: true })}`
                 : hasGps
                 ? '✓ GPS'
                 : 'GPS…'}

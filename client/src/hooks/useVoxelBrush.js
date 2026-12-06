@@ -4,12 +4,16 @@ import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import {
   AREA_HALF_SPAN_METERS,
   AREA_LIMIT_BLOCKS,
-  HUMAN_MAX_DRAW_SPAN_FEET,
   HUMAN_MAX_DRAW_SPAN_METERS,
-  STALE_DRAW_ERASE_DISTANCE_FEET,
+  STALE_DRAW_ERASE_DISTANCE_METERS,
   STALE_DRAW_ERASE_IDLE_MINUTES,
   STALE_DRAW_ERASE_IDLE_MS
 } from '../../../shared/constants.mjs';
+import {
+  formatDistance,
+  formatShortLength,
+  resolveUnitSystem
+} from '../utils/measurementUnits.js';
 import {
   buildLockedPlaneFrame,
   computeLockedPlaneNeighborSlots,
@@ -1138,7 +1142,7 @@ export function useVoxelBrush({
 
       if (clampedForFootprint) {
         showTemporaryHint(
-          `Max drawing size is ${HUMAN_MAX_DRAW_SPAN_FEET}ft × ${HUMAN_MAX_DRAW_SPAN_FEET}ft`
+          `Max drawing size is ${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })} × ${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })}`
         );
       }
     },
@@ -1231,7 +1235,7 @@ export function useVoxelBrush({
 
       if (hadOutOfBounds && uniqueAdds.length === 0) {
         setSensorBanner(
-          `Drawing size limit reached (${HUMAN_MAX_DRAW_SPAN_FEET}ft × ${HUMAN_MAX_DRAW_SPAN_FEET}ft max)`
+          `Drawing size limit reached (${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })} × ${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })} max)`
         );
         return;
       }
@@ -1302,7 +1306,7 @@ export function useVoxelBrush({
               repMaxX - repMinX > maxHumanSpan + 1e-4 ||
               repMaxZ - repMinZ > maxHumanSpan + 1e-4
             ) {
-              limitNotice = `Drawing size limit reached (${HUMAN_MAX_DRAW_SPAN_FEET}ft × ${HUMAN_MAX_DRAW_SPAN_FEET}ft max)`;
+              limitNotice = `Drawing size limit reached (${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })} × ${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })} max)`;
               continue;
             }
             outerMinX = repMinX;
@@ -1341,7 +1345,7 @@ export function useVoxelBrush({
             nOuterMaxX - nOuterMinX > maxHumanSpan + 1e-4 ||
             nOuterMaxZ - nOuterMinZ > maxHumanSpan + 1e-4
           ) {
-            limitNotice = `Drawing size limit reached (${HUMAN_MAX_DRAW_SPAN_FEET}ft × ${HUMAN_MAX_DRAW_SPAN_FEET}ft max)`;
+            limitNotice = `Drawing size limit reached (${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })} × ${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })} max)`;
             continue;
           }
 
@@ -1414,7 +1418,7 @@ export function useVoxelBrush({
         queueMicrotask(() => {
           setSensorBanner(
             limitNotice ||
-              `Drawing size limit reached (${HUMAN_MAX_DRAW_SPAN_FEET}ft × ${HUMAN_MAX_DRAW_SPAN_FEET}ft max)`
+              `Drawing size limit reached (${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })} × ${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })} max)`
           );
         });
       }
@@ -1845,7 +1849,7 @@ export function useVoxelBrush({
           markDrawActivity({ forceState: true });
         } else {
           showTemporaryHint(
-            `Max drawing size is ${HUMAN_MAX_DRAW_SPAN_FEET}ft × ${HUMAN_MAX_DRAW_SPAN_FEET}ft`
+            `Max drawing size is ${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })} × ${formatDistance(HUMAN_MAX_DRAW_SPAN_METERS, resolveUnitSystem().unitSystem, { compact: true })}`
           );
         }
       } else {
@@ -2075,7 +2079,7 @@ export function useVoxelBrush({
       onAutoEraseStaleDrawingRef.current?.(check);
       if (hadVisibleContent) {
         showTemporaryHint(
-          `Moved over ${STALE_DRAW_ERASE_DISTANCE_FEET}ft with no drawing for ${STALE_DRAW_ERASE_IDLE_MINUTES} min — view cleared.`
+          `Moved over ${formatDistance(STALE_DRAW_ERASE_DISTANCE_METERS, resolveUnitSystem().unitSystem, { compact: true })} with no drawing for ${STALE_DRAW_ERASE_IDLE_MINUTES} min — view cleared.`
         );
       }
     },
@@ -2768,10 +2772,14 @@ export function useVoxelBrush({
           markDrawActivity({ preserveTimestamp: true, forceState: true });
         }
         if (!silent) {
+          const depthLabel = formatShortLength(depthM, resolveUnitSystem().unitSystem, {
+            decimals: 1,
+            compact: true
+          });
           showTemporaryHint(
             toolRef.current === 'pencil'
-              ? `Pencil locked to Sculpture Face plane (${depthM.toFixed(1)}m) — pixels stay on this plane`
-              : `Locked to sculpture face (${depthM.toFixed(1)}m)`
+              ? `Pencil locked to Sculpture Face plane (${depthLabel}) — pixels stay on this plane`
+              : `Locked to sculpture face (${depthLabel})`
           );
         }
         return nextAnchor;
@@ -2839,10 +2847,14 @@ export function useVoxelBrush({
         markDrawActivity({ preserveTimestamp: true, forceState: true });
       }
       if (!silent) {
+        const depthLabel = formatShortLength(depthM, resolveUnitSystem().unitSystem, {
+          decimals: 1,
+          compact: true
+        });
         showTemporaryHint(
           toolRef.current === 'pencil'
-            ? `Pencil locked to ${label} plane (${depthM.toFixed(1)}m) — pixels stay on this plane`
-            : `Locked at ${label} (${depthM.toFixed(1)}m)`
+            ? `Pencil locked to ${label} plane (${depthLabel}) — pixels stay on this plane`
+            : `Locked at ${label} (${depthLabel})`
         );
       }
       return nextAnchor;

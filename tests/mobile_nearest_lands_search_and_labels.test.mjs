@@ -404,10 +404,12 @@ describe('Nearest Lands Header Search Popup & Non-Overlapping Compact Map Labels
         }
       }
 
-      // Narrow short label stays genuinely compact on mobile
+      // Narrow short label stays genuinely compact on mobile even with built-in Share Link + Open buttons
       if (vp.w === 360) {
         const lShape = callouts.find((c) => c.sculptureId === 'sc-l-shape');
-        assert.ok(lShape.width <= 90, `Expected compact narrow width for "L shape", got ${lShape.width}`);
+        assert.equal(lShape.sizeTier, 'compact');
+        assert.ok(lShape.shareUrl && lShape.shareUrl.includes('sc-l-shape'));
+        assert.ok(lShape.width <= 104, `Expected compact narrow width for "L shape", got ${lShape.width}`);
         assert.equal(lShape.height, 26);
       }
     }

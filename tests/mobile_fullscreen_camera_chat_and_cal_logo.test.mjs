@@ -389,7 +389,7 @@ describe('Mobile Fullscreen Camera Recovery, On-Land Chat Fix, Plain Calibration
     const techBody = calView.getByTestId('calibration-tech-info-body');
     assert.match(techBody.textContent, /ORB/i);
     assert.match(techBody.textContent, /Gyro\+ORB/i);
-    assert.match(techBody.textContent, /GPS ±6m/i);
+    assert.match(techBody.textContent, /GPS ±(?:6m|20ft)/i);
     assert.ok(calView.getByTestId('cal-chip-webxr').textContent.includes('6-DoF'));
 
     // 3C) Reaching calibrated (100%) uncovers all 12 tiles to show the complete SPRAY.LAND logo

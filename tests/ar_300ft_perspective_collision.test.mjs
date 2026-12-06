@@ -601,7 +601,7 @@ describe('AR Auto-Fade Art on Drawing/Painting Tools & Out-of-Range 300 ft Guida
 
     const badge = view.getByTestId('ar-land-out-of-range-badge');
     assert.ok(badge.textContent.includes('Far Ridge Land'));
-    assert.ok(badge.textContent.includes('Walk within 300 ft to view in AR camera'));
+    assert.match(badge.textContent, /Walk within (?:300 ft|91 m) to view in AR camera/);
     view.unmount();
   });
 });

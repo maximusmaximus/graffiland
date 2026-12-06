@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { isMobileDevice } from '../utils/device.js';
+import { formatDimensionTriple, useMeasurementUnits } from '../utils/measurementUnits.js';
 import BrandLogo from './BrandLogo.jsx';
 import InfoTip from './InfoTip.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
@@ -42,6 +43,7 @@ export default function LandArchiveModal({
   onClose
 }) {
   const isMobileView = Boolean(isMobile || isMobileDevice());
+  const { unitSystem } = useMeasurementUnits();
   const [archives, setArchives] = useState([]);
   const [counts, setCounts] = useState({ total: 0, agent72h: 0, inactivity28d: 0 });
   const [reasonFilter, setReasonFilter] = useState('all');
@@ -220,8 +222,13 @@ export default function LandArchiveModal({
               const vol = item.volume || {};
               const dimsText =
                 Number(vol.widthMeters) > 0 && Number(vol.depthMeters) > 0
-                  ? `${Math.round(vol.widthMeters)}m × ${Math.round(vol.depthMeters)}m × ${Math.round(vol.heightMeters || 18)}m`
-                  : '14m × 14m × 18m';
+                  ? formatDimensionTriple(
+                      vol.widthMeters,
+                      vol.depthMeters,
+                      vol.heightMeters || 18,
+                      unitSystem
+                    )
+                  : formatDimensionTriple(14, 14, 18, unitSystem);
               const sculptures = Array.isArray(item.sculpturesSnapshot)
                 ? item.sculpturesSnapshot
                 : [];

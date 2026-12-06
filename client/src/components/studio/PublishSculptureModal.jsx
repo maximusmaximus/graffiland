@@ -17,6 +17,7 @@ import { projectVoxelsToIsoCubes } from '../../utils/sculptureThumbnailRenderer.
 import { dispatchErrorResolveAction, resolveErrorNextAction } from '../../utils/errorResolution.js';
 import { useActionCooldown } from '../../utils/abusePow.js';
 import { isLandOwnedByUser } from '../../utils/landMapHelpers.js';
+import { formatShortLength, useMeasurementUnits } from '../../utils/measurementUnits.js';
 import { resolvePublishedShareTarget } from '../../utils/publishedShareHelpers.js';
 import { EmojiInput, EmojiTextarea } from '../EmojiField.jsx';
 import BarcodeIcon from '../BarcodeIcon.jsx';
@@ -84,6 +85,7 @@ export default function PublishSculptureModal({
   isMobile = false,
   onClose
 }) {
+  const { unitSystem } = useMeasurementUnits(location);
   const policy = config?.policy;
   const safeVoxels = useMemo(() => (Array.isArray(voxels) ? voxels : []), [voxels]);
   const hasPublishableArt = safeVoxels.length > 0 || Boolean(placedCatalogItem);
@@ -703,7 +705,9 @@ export default function PublishSculptureModal({
                   </div>
                   <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
                     {polStats?.frames ?? 0} frames / {polStats?.flow ?? 0}% flow
-                    {location?.altitude != null ? ` · ${Math.round(location.altitude)}m alt` : ''}
+                    {location?.altitude != null
+                      ? ` · ${formatShortLength(location.altitude, unitSystem, { decimals: 0 })} alt`
+                      : ''}
                     {orbStatus?.features >= 12
                       ? ` · ${orbStatus.keyframes}/3 ORB angles (${orbStatus.features} pts)`
                       : ''}

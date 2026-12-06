@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { api, resolveApiUrl } from '../utils/api.js';
-import { buildSculptureShareUrl, copyToClipboard } from '../utils/clipboard.js';
+import {
+  buildSculptureOgShareUrl,
+  buildSculptureShareUrl,
+  copyToClipboard
+} from '../utils/clipboard.js';
+import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
   registerDesktopZoomableMap,
   zoomMapLibreByDelta
@@ -17,12 +22,14 @@ import {
   resolveLandColorTheme,
   resolveNeighborLand2dStyle
 } from '../utils/landMapHelpers.js';
+import { isWithinDirectionsRange } from '../utils/landDirectionsQr.js';
 import { hasWebGLSupport, loadMapLibre } from '../utils/loadMapLibre.js';
 import {
   computePrismScreenGeometry,
   projectLngLatAltToScreen
 } from '../utils/map3dProjection.js';
 import {
+  ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE,
   computeSideArtworkCallouts,
   drawArtworkCalloutLeader,
   drawFloatingLandLabel
@@ -37,7 +44,7 @@ import { drawDepthFadedPrismEdges } from '../utils/prismDepthFade.js';
 import { collectProjectedBuildingOccluders } from '../utils/buildingWireframeFade.js';
 import { buildSculptures3DGeoJson } from '../utils/sculpture3dGeoJson.js';
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
-import { useMeasurementUnits } from '../utils/measurementUnits.js';
+import { formatDimensionTriple, useMeasurementUnits } from '../utils/measurementUnits.js';
 import {
   applyGraffilandMapLibreTheme,
   DEFAULT_BUILDING_3D_OPACITY,
@@ -45,6 +52,7 @@ import {
   getMapLibreStyleForTheme,
   useMapTheme
 } from '../utils/mapTheme.js';
+import CopyLinkIcon from './CopyLinkIcon.jsx';
 import InfoTip from './InfoTip.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
@@ -129,6 +137,9 @@ function IsometricFallbackBlueprint({
   displayName = '',
   sculptures = [],
   onSelectSculpture = null,
+  onCopySculptureLink = null,
+  copiedSculptureId = '',
+  unitSystem = 'metric',
   viewMode,
   bearingDeg
 }) {
@@ -174,7 +185,6 @@ function IsometricFallbackBlueprint({
     topInsetPx: 44,
     bottomInsetPx: 34,
     marginPx: 8,
-    labelHeight: 24,
     gapPx: 6,
     avoidRects: [{ x: Math.max(0, topCenterX - 96), y: Math.max(0, labelY - 14), w: 192, h: 24 }],
     projectScreenPt: (_lng, _lat, _alt, _sc, idx, total) => {
@@ -239,7 +249,7 @@ function IsometricFallbackBlueprint({
           fontFamily="monospace"
           fontWeight="600"
         >
-          {displayName || `${Math.round(volume.widthMeters)}×${Math.round(volume.depthMeters)}×${Math.round(volume.heightMeters)}m · ${Math.round(bearingDeg)}°`}
+          {displayName || `${formatDimensionTriple(volume.widthMeters, volume.depthMeters, volume.heightMeters, unitSystem, { compact: true })} · ${Math.round(bearingDeg)}°`}
         </text>
         {fallbackCallouts.map((c) => (
           <g key={c.sculptureId} data-testid="plot-artwork-leader-line" data-sculpture-id={c.sculptureId}>
@@ -262,11 +272,15 @@ function IsometricFallbackBlueprint({
           onTouchStart={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
         >
-          {fallbackCallouts.map((c) => (
+          {fallbackCallouts.map((c) => {
+            const sizeClass = c.sizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm';
+            const isCopied = copiedSculptureId === c.sculptureId;
+            return (
             <div
               key={c.sculptureId}
-              className={`plot-iso-artwork-callout is-${c.side}`}
+              className={`plot-iso-artwork-callout is-${c.side} ${sizeClass}`}
               data-callout-side={c.side}
+              data-callout-size={c.sizeTier || 'compact'}
               style={{
                 left: c.side === 'left' ? 8 : undefined,
                 right: c.side === 'right' ? 8 : undefined,
@@ -288,6 +302,21 @@ function IsometricFallbackBlueprint({
                   estimatedOverflowPx={c.titleOverflowPx}
                   className="plot-iso-callout-title"
                 />
+              </button>
+              <button
+                type="button"
+                className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                data-testid="plot-artwork-label-copy-btn"
+                data-sculpture-id={c.sculptureId}
+                data-share-url={c.shareUrl || c.sculptureUrl}
+                aria-label={`Copy share link for ${c.title}`}
+                title={isCopied ? 'Copied share link!' : `Share link for "${c.title}"`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCopySculptureLink?.(c.sculpture);
+                }}
+              >
+                {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
               </button>
               <a
                 href={c.sculptureUrl}
@@ -314,7 +343,8 @@ function IsometricFallbackBlueprint({
                 ↗
               </a>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -339,6 +369,20 @@ export default function LandIsometricPreview({
   const styleReadyRef = useRef(false);
   const fallbackAppliedRef = useRef(false);
   const lastCenteredParcelRef = useRef({ parcelId: '', lat: null, lng: null });
+
+  const [copiedSculptureId, setCopiedSculptureId] = useState('');
+  const handleCopyPreviewSculptureLink = useCallback(async (sc) => {
+    if (!sc?.id) return;
+    const shareUrl =
+      buildSculptureOgShareUrl({ sculptureId: sc.id }) || buildSculptureShareUrl(sc.id);
+    if (!shareUrl) return;
+    await copyToClipboard(shareUrl);
+    setCopiedSculptureId(sc.id);
+    notifySettingsSaved(`Copied share link for "${sc.title || '3D Artwork'}"`);
+    setTimeout(() => {
+      setCopiedSculptureId((cur) => (cur === sc.id ? '' : cur));
+    }, 1800);
+  }, []);
 
   const [cameraUi, setCameraUi] = useState({
     parcelId: parcel?.parcelId || '',
@@ -712,7 +756,13 @@ export default function LandIsometricPreview({
       (sc) => sc && !sc.hidden && sc.id
     );
     const desktopPointers = w >= 460;
-    const compactCalloutH = w < 520 ? 26 : 30;
+    const measureCalloutText = (txt, fontStr) => {
+      ctx.save();
+      ctx.font = fontStr;
+      const measured = ctx.measureText(txt).width;
+      ctx.restore();
+      return measured;
+    };
     const allSideCallouts = computeSideArtworkCallouts({
       sculptures: previewSculptures,
       volume: curVol,
@@ -721,9 +771,9 @@ export default function LandIsometricPreview({
       topInsetPx: 46,
       bottomInsetPx: 40,
       marginPx: w < 520 ? 8 : 12,
-      labelHeight: compactCalloutH,
       gapPx: 6,
       avoidRects: [...reservedRects, ...placedRects],
+      measureText: measureCalloutText,
       getSculptureTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
       projectScreenPt: (lng, lat, alt) =>
         projectLngLatAltToScreen(map, maplibregl, lng, lat, alt)
@@ -738,7 +788,7 @@ export default function LandIsometricPreview({
     for (const c of sideCallouts) {
       drawArtworkCalloutLeader(ctx, c);
       positionedCalloutIds.add(c.sculptureId);
-      placedRects.push({ x: c.x, y: c.y, w: c.width, h: c.height || 36 });
+      placedRects.push({ x: c.x, y: c.y, w: c.width, h: c.height || 28 });
       const el = calloutBtnMapRef.current.get(c.sculptureId);
       if (el) {
         el.style.left = `${c.x}px`;
@@ -746,8 +796,11 @@ export default function LandIsometricPreview({
         el.style.width = `${c.width}px`;
         el.style.display = 'flex';
         el.dataset.calloutSide = c.side;
+        el.dataset.calloutSize = c.sizeTier || 'compact';
         el.classList.toggle('is-left', c.side === 'left');
         el.classList.toggle('is-right', c.side === 'right');
+        el.classList.toggle('is-callout-lg', c.sizeTier === 'large');
+        el.classList.toggle('is-callout-sm', c.sizeTier !== 'large');
       }
     }
     for (const [id, el] of calloutBtnMapRef.current.entries()) {
@@ -1484,11 +1537,20 @@ export default function LandIsometricPreview({
                 onTouchStart={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
               >
-                {hydratedPreviewSculptures
-                  .filter((sc) => sc && !sc.hidden && sc.id)
-                  .map((sc) => {
+                {(() => {
+                  const visiblePreviewScs = hydratedPreviewSculptures.filter(
+                    (sc) => sc && !sc.hidden && sc.id
+                  );
+                  const previewSizeTier =
+                    visiblePreviewScs.length < ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE
+                      ? 'large'
+                      : 'compact';
+                  return visiblePreviewScs.map((sc) => {
                     const sculptureUrl =
                       buildSculptureShareUrl(sc.id) || `?sculpture=${encodeURIComponent(String(sc.id))}`;
+                    const shareUrl =
+                      buildSculptureOgShareUrl({ sculptureId: sc.id }) || sculptureUrl;
+                    const isCopied = copiedSculptureId === sc.id;
                     return (
                       <div
                         key={sc.id}
@@ -1496,7 +1558,10 @@ export default function LandIsometricPreview({
                           if (el) calloutBtnMapRef.current.set(sc.id, el);
                           else calloutBtnMapRef.current.delete(sc.id);
                         }}
-                        className="plot-iso-artwork-callout"
+                        className={`plot-iso-artwork-callout ${
+                          previewSizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm'
+                        }`}
+                        data-callout-size={previewSizeTier}
                         style={{ display: 'none' }}
                       >
                         <button
@@ -1511,6 +1576,25 @@ export default function LandIsometricPreview({
                             text={sc.title || '3D Artwork'}
                             className="plot-iso-callout-title"
                           />
+                        </button>
+                        <button
+                          type="button"
+                          className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                          data-testid="plot-artwork-label-copy-btn"
+                          data-sculpture-id={sc.id}
+                          data-share-url={shareUrl}
+                          aria-label={`Copy share link for ${sc.title || '3D Artwork'}`}
+                          title={
+                            isCopied
+                              ? 'Copied share link!'
+                              : `Share link for "${sc.title || '3D Artwork'}"`
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCopyPreviewSculptureLink(sc);
+                          }}
+                        >
+                          {isCopied ? '✓' : <CopyLinkIcon size={previewSizeTier === 'large' ? 15 : 13} />}
                         </button>
                         <a
                           href={sculptureUrl}
@@ -1538,7 +1622,8 @@ export default function LandIsometricPreview({
                         </a>
                       </div>
                     );
-                  })}
+                  });
+                })()}
               </div>
             )}
             {!mapReady && (
@@ -1554,6 +1639,9 @@ export default function LandIsometricPreview({
             displayName={displayName}
             sculptures={hydratedPreviewSculptures.filter((sc) => sc && !sc.hidden && sc.id)}
             onSelectSculpture={onSelectSculpture}
+            onCopySculptureLink={handleCopyPreviewSculptureLink}
+            copiedSculptureId={copiedSculptureId}
+            unitSystem={unitSystem}
             viewMode={viewMode}
             bearingDeg={liveBearing}
           />
@@ -1696,7 +1784,7 @@ export default function LandIsometricPreview({
 
       {/* 4) Geographic Quick Actions */}
       <div className="land-preview-actions">
-        {geoSummary.googleMapsUrl && (
+        {geoSummary.googleMapsUrl && isWithinDirectionsRange(geoSummary.distanceMeters) && (
           <a
             href={geoSummary.googleMapsUrl}
             target="_blank"

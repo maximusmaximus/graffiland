@@ -744,7 +744,14 @@ export function createAppServer(serverOptions = {}) {
     }
   });
 
-  app.get('/api/config', (_req, res) => {
+  app.get('/api/config', (req, res) => {
+    const rawCountry = String(req.headers['cf-ipcountry'] || '')
+      .trim()
+      .toUpperCase();
+    const visitorCountry =
+      /^[A-Z]{2}$/.test(rawCountry) && rawCountry !== 'XX' && rawCountry !== 'T1'
+        ? rawCountry
+        : null;
     res.json({
       googleClientId: CONFIG.googleClientId || null,
       allowDevGoogleAuth: CONFIG.allowDevGoogleAuth,
@@ -757,7 +764,8 @@ export function createAppServer(serverOptions = {}) {
         : CONFIG.ipfsApiUrl
         ? 'kubo'
         : 'local-cid',
-      googleMapsSearchEnabled: Boolean(String(CONFIG.googleMapsApiKey || '').trim())
+      googleMapsSearchEnabled: Boolean(String(CONFIG.googleMapsApiKey || '').trim()),
+      visitorCountry
     });
   });
 

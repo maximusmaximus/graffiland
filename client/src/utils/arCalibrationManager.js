@@ -1,4 +1,5 @@
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
+import { formatDistance, resolveUnitSystem } from './measurementUnits.js';
 
 export const CALIBRATION_MIN_SECTORS = 7;
 export const CALIBRATION_WEBXR_MIN_SECTORS = 4;
@@ -88,7 +89,7 @@ export function buildCalibrationLossDetails(code, meta = {}) {
         title: 'Location Changed',
         summary:
           distM !== null
-            ? `You moved ~${Math.round(distM)}m — look around slowly to line up this new spot.`
+            ? `You moved ~${formatDistance(distM, meta.unitSystem || resolveUnitSystem().unitSystem)} — look around slowly to line up this new spot.`
             : 'You moved to a new spot — look around slowly to line things up.',
         actionHint: 'Move your phone slowly around this spot to recalibrate.'
       };

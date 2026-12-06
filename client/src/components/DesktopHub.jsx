@@ -38,6 +38,7 @@ import {
   selectDesktopActive3DLands
 } from '../utils/map3dSculptureLayer.js';
 import {
+  formatDimensionTriple,
   formatDistance,
   formatRadiusLabel,
   useMeasurementUnits
@@ -2530,10 +2531,16 @@ export default function DesktopHub({
     setSidebarTab('land');
     setDrawMode(false);
     setLandStatus({
-      text: `📌 Pasted duplicate land (${Math.round(pasted.widthMeters)}×${Math.round(pasted.depthMeters)}×${Math.round(pasted.heightMeters)}m) — press Ctrl+Z / Cmd+Z to undo.`
+      text: `📌 Pasted duplicate land (${formatDimensionTriple(
+        pasted.widthMeters,
+        pasted.depthMeters,
+        pasted.heightMeters,
+        unitSystem,
+        { compact: true }
+      )}) — press Ctrl+Z / Cmd+Z to undo.`
     });
     return true;
-  }, [applyDraftState, parcels, recordDraftUndoSnapshot]);
+  }, [applyDraftState, parcels, recordDraftUndoSnapshot, unitSystem]);
 
   const hasBlockingDesktopModal = Boolean(
     selected ||

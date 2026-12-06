@@ -10,6 +10,7 @@ import {
 import { AR_MAX_VISIBLE_DISTANCE_METERS } from '../../../shared/constants.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { buildGoogleMapsLandUrl, formatDistanceMeters, resolveLandCoords } from './landMapHelpers.js';
+import { isWithinDirectionsRange } from './landDirectionsQr.js';
 
 export {
   DEFAULT_LAND_CHAT_ACCESS_MODE,
@@ -275,9 +276,10 @@ export function evaluateLandChatAvailability({
         chatAllowAgents,
         title: 'Move Closer to Chat',
         reason: `You're ${distLabel} away — walk within ${withinLabel} of ${label} in person with your AR camera to unlock Chat.`,
-        resolution: directionsUrl
-          ? { actionType: 'get_directions', label: '🧭 Get Directions', href: directionsUrl }
-          : { actionType: 'open_map', label: '🗺️ View on Map', href: '' }
+        resolution:
+          directionsUrl && isWithinDirectionsRange(gate.edgeDistM)
+            ? { actionType: 'get_directions', label: '🧭 Get Directions', href: directionsUrl }
+            : { actionType: 'open_map', label: '🗺️ View on Map', href: '' }
       };
     }
     return {

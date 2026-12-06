@@ -8,7 +8,9 @@ export const METERS_PER_MILE = 1609.344;
 export const SQ_FEET_PER_SQ_METER = 10.7639104167;
 export const CU_FEET_PER_CU_METER = 35.3146667215;
 
-const US_TIMEZONES = new Set([
+export const IMPERIAL_COUNTRY_CODES = new Set(['US', 'LR', 'MM']);
+
+const IMPERIAL_TIMEZONES = new Set([
   'America/New_York',
   'America/Chicago',
   'America/Denver',
@@ -26,12 +28,70 @@ const US_TIMEZONES = new Set([
   'America/Yakutat',
   'Pacific/Honolulu',
   'America/Puerto_Rico',
+  'America/St_Thomas',
   'Pacific/Guam',
-  'Pacific/Pago_Pago'
+  'Pacific/Saipan',
+  'Pacific/Pago_Pago',
+  'Africa/Monrovia',
+  'Asia/Yangon',
+  'Asia/Rangoon'
 ]);
 
 /** @type {{ lat: number, lng: number } | null} */
 let lastKnownUnitLocation = null;
+
+/** @type {string | null} */
+let detectedRegionCountry = null;
+
+/**
+ * Normalize a 2-letter ISO 3166-1 alpha-2 country code (e.g. 'US', 'DE', 'JP').
+ * @param {any} raw
+ * @returns {string | null}
+ */
+export function normalizeCountryCode(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(s) && s !== 'XX' && s !== 'T1') return s;
+  return null;
+}
+
+/**
+ * Returns true if the ISO 3166-1 alpha-2 country code uses Imperial units by default (US, LR, MM).
+ * @param {any} countryCode
+ * @returns {boolean}
+ */
+export function isImperialCountryCode(countryCode) {
+  const norm = normalizeCountryCode(countryCode);
+  return Boolean(norm && IMPERIAL_COUNTRY_CODES.has(norm));
+}
+
+/**
+ * Store the user's edge/IP-detected country code (e.g. from Cloudflare `cf.country`)
+ * so measurements match the user's home region immediately even before GPS lock.
+ * @param {string | null | undefined} countryCode
+ */
+export function setDetectedRegionCountry(countryCode) {
+  const norm = normalizeCountryCode(countryCode);
+  if (!norm || detectedRegionCountry === norm) return;
+  detectedRegionCountry = norm;
+  dispatchUnitChangeEvent({
+    preference: getStoredUnitPreference(),
+    countryCode: detectedRegionCountry
+  });
+}
+
+/**
+ * @returns {string | null}
+ */
+export function getDetectedRegionCountry() {
+  return detectedRegionCountry;
+}
+
+/**
+ * Reset cached edge-detected country code (primarily for isolated tests).
+ */
+export function clearDetectedRegionCountry() {
+  detectedRegionCountry = null;
+}
 
 /**
  * Normalize a preference value into `'auto' | 'imperial' | 'metric'`.
@@ -173,24 +233,70 @@ export function isImperialCoords(lat, lng) {
   return false;
 }
 
+function isImperialTimeZone(tz) {
+  const clean = String(tz || '').trim();
+  if (!clean) return false;
+  return (
+    IMPERIAL_TIMEZONES.has(clean) ||
+    clean.startsWith('America/Indiana/') ||
+    clean.startsWith('America/Kentucky/') ||
+    clean.startsWith('America/North_Dakota/') ||
+    clean.startsWith('US/')
+  );
+}
+
+function isDefinitiveRegionTimeZone(tz) {
+  const clean = String(tz || '').trim();
+  if (!clean) return false;
+  if (clean === 'UTC' || clean === 'GMT' || clean === 'Etc/UTC' || clean === 'Etc/GMT') {
+    return false;
+  }
+  return clean.includes('/') || clean.startsWith('US/');
+}
+
+function extractRegionFromLocaleTag(tag) {
+  const loc = String(tag || '').trim();
+  if (!loc) return null;
+  const match = loc.match(/[-_]([A-Za-z]{2})(?:$|[-_])/);
+  return match ? normalizeCountryCode(match[1]) : null;
+}
+
 /**
- * Fallback detection from browser locale & timezone when GPS coordinates aren't available yet.
+ * Inspect browser locales & IANA timezone to determine the user's home region unit system,
+ * reporting whether a definitive region signal was found.
  * @param {string} [localeOverride]
  * @param {string} [timeZoneOverride]
- * @returns {'imperial' | 'metric'}
+ * @returns {{ system: 'imperial' | 'metric', definitive: boolean }}
  */
-export function detectUnitSystemFromLocale(localeOverride = '', timeZoneOverride = '') {
-  const rawLocale =
-    localeOverride ||
-    (typeof navigator !== 'undefined'
-      ? (Array.isArray(navigator.languages) && navigator.languages[0]) || navigator.language || ''
-      : '');
-  const loc = String(rawLocale || '').trim();
-  const regionMatch = loc.match(/[-_]([A-Za-z]{2})(?:$|[-_])/);
-  if (regionMatch) {
-    const region = regionMatch[1].toUpperCase();
-    if (region === 'US' || region === 'LR' || region === 'MM') return 'imperial';
-    return 'metric';
+export function detectUnitSystemFromUserRegion(localeOverride = '', timeZoneOverride = '') {
+  const candidates = [];
+  if (localeOverride) {
+    candidates.push(localeOverride);
+  } else if (typeof navigator !== 'undefined') {
+    if (Array.isArray(navigator.languages)) {
+      for (const l of navigator.languages) {
+        if (l) candidates.push(l);
+      }
+    }
+    if (navigator.language) candidates.push(navigator.language);
+  }
+  if (!localeOverride) {
+    try {
+      const intlLocale = Intl.DateTimeFormat().resolvedOptions().locale;
+      if (intlLocale) candidates.push(intlLocale);
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const tag of candidates) {
+    const region = extractRegionFromLocaleTag(tag);
+    if (region) {
+      return {
+        system: isImperialCountryCode(region) ? 'imperial' : 'metric',
+        definitive: true
+      };
+    }
   }
 
   let tz = String(timeZoneOverride || '').trim();
@@ -201,28 +307,41 @@ export function detectUnitSystemFromLocale(localeOverride = '', timeZoneOverride
       tz = '';
     }
   }
-  if (
-    tz &&
-    (US_TIMEZONES.has(tz) ||
-      tz.startsWith('America/Indiana/') ||
-      tz.startsWith('America/Kentucky/') ||
-      tz.startsWith('America/North_Dakota/') ||
-      tz.startsWith('US/'))
-  ) {
-    return 'imperial';
+  if (isImperialTimeZone(tz)) {
+    return { system: 'imperial', definitive: true };
   }
-  return 'metric';
+  if (isDefinitiveRegionTimeZone(tz)) {
+    return { system: 'metric', definitive: true };
+  }
+  return { system: 'metric', definitive: false };
 }
 
 /**
- * Auto-detect the most suitable unit system for a given location.
+ * Fallback detection from browser locale & timezone when GPS coordinates aren't available yet.
+ * @param {string} [localeOverride]
+ * @param {string} [timeZoneOverride]
+ * @returns {'imperial' | 'metric'}
+ */
+export function detectUnitSystemFromLocale(localeOverride = '', timeZoneOverride = '') {
+  return detectUnitSystemFromUserRegion(localeOverride, timeZoneOverride).system;
+}
+
+/**
+ * Auto-detect the measurement unit system based on the region the USER is from:
+ *   1. User's live GPS coordinates (`location`)
+ *   2. User's cached GPS coordinates (`lastKnownUnitLocation`)
+ *   3. User's edge/IP-detected country (`options.countryCode` or `detectedRegionCountry`)
+ *   4. User's browser locale / IANA timezone region (when definitive)
+ *   5. Parcel fallback coordinates (`options.fallbackCoords`, only when user region is unavailable)
+ *
  * @param {{ lat?: number, lng?: number } | null | undefined} location
  * @param {{
  *   fallbackCoords?: { lat?: number, lng?: number } | null,
+ *   countryCode?: string | null,
  *   locale?: string,
  *   timeZone?: string
  * }} [options]
- * @returns {{ system: 'imperial' | 'metric', source: 'gps' | 'parcel' | 'locale' }}
+ * @returns {{ system: 'imperial' | 'metric', source: 'gps' | 'region' | 'locale' | 'parcel' }}
  */
 export function detectUnitSystemForLocation(location = null, options = {}) {
   if (isValidCoordPair(location)) {
@@ -232,16 +351,53 @@ export function detectUnitSystemForLocation(location = null, options = {}) {
     };
   }
 
-  const fb = options.fallbackCoords || lastKnownUnitLocation;
-  if (isValidCoordPair(fb)) {
+  if (isValidCoordPair(lastKnownUnitLocation)) {
     return {
-      system: isImperialCoords(Number(fb.lat), Number(fb.lng)) ? 'imperial' : 'metric',
-      source: options.fallbackCoords ? 'parcel' : 'gps'
+      system: isImperialCoords(Number(lastKnownUnitLocation.lat), Number(lastKnownUnitLocation.lng))
+        ? 'imperial'
+        : 'metric',
+      source: 'gps'
+    };
+  }
+
+  const country = normalizeCountryCode(options.countryCode || detectedRegionCountry);
+  if (country) {
+    return {
+      system: isImperialCountryCode(country) ? 'imperial' : 'metric',
+      source: 'region'
+    };
+  }
+
+  const hasExplicitLocaleOrTz = Boolean(options.locale || options.timeZone);
+  const regionProbe = detectUnitSystemFromUserRegion(options.locale, options.timeZone);
+  if (hasExplicitLocaleOrTz && regionProbe.definitive) {
+    return {
+      system: regionProbe.system,
+      source: 'locale'
+    };
+  }
+
+  if (regionProbe.definitive) {
+    return {
+      system: regionProbe.system,
+      source: 'locale'
+    };
+  }
+
+  if (isValidCoordPair(options.fallbackCoords)) {
+    return {
+      system: isImperialCoords(
+        Number(options.fallbackCoords.lat),
+        Number(options.fallbackCoords.lng)
+      )
+        ? 'imperial'
+        : 'metric',
+      source: 'parcel'
     };
   }
 
   return {
-    system: detectUnitSystemFromLocale(options.locale, options.timeZone),
+    system: regionProbe.system,
     source: 'locale'
   };
 }
@@ -320,12 +476,14 @@ export function resolveUnitSystem({
   preference = getStoredUnitPreference(),
   location = null,
   fallbackCoords = null,
+  countryCode = null,
   locale = '',
   timeZone = ''
 } = {}) {
   const pref = normalizeUnitPreference(preference);
   const detected = detectUnitSystemForLocation(location, {
     fallbackCoords,
+    countryCode,
     locale,
     timeZone
   });
@@ -399,6 +557,35 @@ export function formatShortLength(
     return `${feet.toFixed(d)}${sep}ft`;
   }
   return `${val.toFixed(decimals)}${sep}m`;
+}
+
+/**
+ * Format small sub-meter steps (e.g. 0.10 m nudge or 0.05 m grid spacing) into
+ * region-native inches (`in`) or centimeters (`cm`).
+ * @param {number | null | undefined} meters
+ * @param {'imperial' | 'metric'} [unitSystem='metric']
+ * @param {{ compact?: boolean }} [options]
+ * @returns {string}
+ */
+export function formatSmallStepLength(
+  meters,
+  unitSystem = 'metric',
+  { compact = false } = {}
+) {
+  if (meters === null || meters === undefined) return '';
+  const val = Number(meters);
+  if (!Number.isFinite(val)) return '';
+  const sep = compact ? '' : ' ';
+  if (normalizeUnitSystem(unitSystem) === 'imperial') {
+    const inches = val * 39.37007874;
+    const absIn = Math.abs(inches);
+    const numStr = absIn >= 1 ? String(Math.round(inches)) : inches.toFixed(1);
+    return `${numStr}${sep}in`;
+  }
+  const cm = val * 100;
+  const absCm = Math.abs(cm);
+  const numStr = absCm >= 1 ? String(Math.round(cm)) : cm.toFixed(1);
+  return `${numStr}${sep}cm`;
 }
 
 /**

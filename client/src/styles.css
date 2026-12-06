@@ -6364,6 +6364,28 @@ html.publish-modal-open .webgl-overlay {
   box-shadow: 0 0 16px rgba(255, 209, 102, 0.75);
 }
 
+.map3d-sculpture-marker.is-has-actions {
+  max-width: 270px;
+}
+
+.map3d-sculpture-marker.is-callout-lg {
+  font-size: 13px;
+  padding: 5px 10px 5px 8px;
+  gap: 6px;
+  max-width: 320px;
+  border-width: 1.75px;
+}
+
+.map3d-sculpture-marker.is-callout-lg .map3d-sculpture-label {
+  max-width: 240px;
+}
+
+.map3d-sculpture-marker.is-callout-sm {
+  font-size: 10.5px;
+  padding: 2px 6px 2px 5px;
+  gap: 4px;
+}
+
 .map3d-user-dot {
   width: 14px;
   height: 14px;
@@ -9717,17 +9739,18 @@ html.publish-modal-open .webgl-overlay {
   text-align: right;
 }
 
+.plot-iso-callout-share-btn,
 .plot-iso-callout-open-btn {
   flex: 0 0 auto;
-  width: 24px;
-  min-width: 24px;
-  min-height: 24px;
+  width: 26px;
+  min-width: 26px;
+  min-height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 245, 212, 0.16);
+  background: rgba(0, 245, 212, 0.14);
   border: none;
-  border-left: 1px solid rgba(0, 245, 212, 0.32);
+  border-left: 1px solid rgba(0, 245, 212, 0.3);
   color: #00f5d4;
   text-decoration: none;
   font-size: 12px;
@@ -9737,6 +9760,18 @@ html.publish-modal-open .webgl-overlay {
   transition: background 140ms ease, color 140ms ease;
 }
 
+.plot-iso-callout-share-btn {
+  background: rgba(0, 245, 212, 0.08);
+  color: #7df9e8;
+}
+
+.plot-iso-callout-share-btn.is-copied {
+  background: rgba(52, 245, 168, 0.28);
+  color: #b7ffe2;
+}
+
+.plot-iso-callout-share-btn:hover,
+.plot-iso-callout-share-btn:focus-visible,
 .plot-iso-callout-open-btn:hover,
 .plot-iso-callout-open-btn:focus-visible {
   background: rgba(0, 245, 212, 0.34);
@@ -9744,10 +9779,56 @@ html.publish-modal-open .webgl-overlay {
   outline: none;
 }
 
+.plot-iso-artwork-callout.is-selected .plot-iso-callout-share-btn,
 .plot-iso-artwork-callout.is-selected .plot-iso-callout-open-btn {
   background: rgba(255, 209, 102, 0.22);
   border-left-color: rgba(255, 209, 102, 0.42);
   color: #ffd166;
+}
+
+/* Under 3 objects on a land: scale model labels one size up while fitting tightly to text */
+.plot-iso-artwork-callout.is-callout-lg {
+  min-height: 34px;
+  border-radius: 9px;
+  border-width: 1.5px;
+}
+
+.plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-main {
+  padding: 4px 10px;
+}
+
+.plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-title {
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-share-btn,
+.plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-open-btn {
+  width: 30px;
+  min-width: 30px;
+  min-height: 32px;
+  font-size: 13.5px;
+}
+
+/* 3+ objects on a land: keep labels compact and snugly fitted to text width */
+.plot-iso-artwork-callout.is-callout-sm {
+  min-height: 28px;
+}
+
+.plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-main {
+  padding: 2px 7px;
+}
+
+.plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-title {
+  font-size: 10.5px;
+}
+
+.plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-share-btn,
+.plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-open-btn {
+  width: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  font-size: 12px;
 }
 
 .plot-iso-artwork-callout.is-left {
@@ -10346,6 +10427,7 @@ html.publish-modal-open .webgl-overlay {
     padding: 3px 6px;
   }
 
+  .plot-iso-callout-share-btn,
   .plot-iso-callout-open-btn {
     width: 24px;
     min-width: 24px;
@@ -10362,6 +10444,46 @@ html.publish-modal-open .webgl-overlay {
 
   .plot-iso-callout-title {
     font-size: 9.5px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-lg {
+    min-height: 32px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-main {
+    padding: 4px 9px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-title {
+    font-size: 12.5px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-share-btn,
+  .plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-open-btn {
+    width: 28px;
+    min-width: 28px;
+    min-height: 30px;
+    font-size: 13px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-sm {
+    min-height: 26px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-main {
+    padding: 2px 5px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-title {
+    font-size: 9.5px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-share-btn,
+  .plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-open-btn {
+    width: 22px;
+    min-width: 22px;
+    min-height: 24px;
+    font-size: 11px;
   }
 }
 

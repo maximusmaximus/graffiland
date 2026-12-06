@@ -2096,6 +2096,15 @@ export default {
     }
 
     if (pathname === '/api/config') {
+      const rawCountry = String(
+        request.cf?.country || request.headers.get('cf-ipcountry') || ''
+      )
+        .trim()
+        .toUpperCase();
+      const visitorCountry =
+        /^[A-Z]{2}$/.test(rawCountry) && rawCountry !== 'XX' && rawCountry !== 'T1'
+          ? rawCountry
+          : null;
       return jsonResponse(
         {
           googleClientId: cfg.googleClientId || null,
@@ -2113,7 +2122,8 @@ export default {
             resaleFeePercent: cfg.resaleFeePercent
           },
           ipfsProvider: env.PINATA_JWT ? 'pinata' : 'cloudflare-cid',
-          googleMapsSearchEnabled: Boolean(String(env.GOOGLE_MAPS_API_KEY || '').trim())
+          googleMapsSearchEnabled: Boolean(String(env.GOOGLE_MAPS_API_KEY || '').trim()),
+          visitorCountry
         },
         200,
         request

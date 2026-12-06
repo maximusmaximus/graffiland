@@ -7,6 +7,7 @@ import {
   orderToolsByFrequentPairing,
   subscribeToolUsage
 } from '../../utils/toolUsageOrder.js';
+import { formatSmallStepLength, useMeasurementUnits } from '../../utils/measurementUnits.js';
 import XeroIcon from '../XeroIcon.jsx';
 
 export default function ToolCarouselBar({
@@ -37,6 +38,7 @@ export default function ToolCarouselBar({
   onKeyPointerUp,
   onKeyPointerCancel
 }) {
+  const { unitSystem } = useMeasurementUnits();
   const [storedUsageCounts, setStoredUsageCounts] = useState(() => loadToolUsageCounts());
   useEffect(() => {
     if (toolUsageCounts) return undefined;
@@ -323,7 +325,7 @@ export default function ToolCarouselBar({
               onClick={() =>
                 onSetArtTransform((p) => ({ ...p, offsetY: Number((p.offsetY - 0.1).toFixed(2)) }))
               }
-              title="Lower art (-10cm)"
+              title={`Lower art (-${formatSmallStepLength(0.1, unitSystem, { compact: true })})`}
             >
               -Y
             </button>
@@ -333,7 +335,7 @@ export default function ToolCarouselBar({
               onClick={() =>
                 onSetArtTransform((p) => ({ ...p, offsetY: Number((p.offsetY + 0.1).toFixed(2)) }))
               }
-              title="Raise art (+10cm)"
+              title={`Raise art (+${formatSmallStepLength(0.1, unitSystem, { compact: true })})`}
             >
               +Y
             </button>

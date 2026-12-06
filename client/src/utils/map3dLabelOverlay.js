@@ -4,7 +4,80 @@ import {
   parcelLocalOffsetToWorldLatLng
 } from '../../../shared/sculpturePlacement.mjs';
 import { placeFloatingLabelRect, rectsOverlap } from './canvasLabelLayout.js';
-import { buildSculptureShareUrl } from './clipboard.js';
+import { buildSculptureOgShareUrl, buildSculptureShareUrl } from './clipboard.js';
+
+export const ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE = 3;
+
+const CALLOUT_FONT_FAMILY = '"Inter", "Segoe UI", system-ui, -apple-system, sans-serif';
+
+/**
+ * Estimates rendered pixel width of a bold proportional callout label title.
+ * Uses a real 2D canvas `measureText` callback when provided for tight pixel-accurate
+ * sizing; otherwise uses a proportional character-width model so narrow letters and
+ * spaces never inflate pill widths into empty boxes.
+ */
+export function estimateCalloutTextWidthPx(title, fontSizePx = 10.5, measureTextFn = null) {
+  const str = String(title || '').trim();
+  if (!str) return 20;
+  const size = Math.max(8, Number(fontSizePx) || 10.5);
+  if (typeof measureTextFn === 'function') {
+    try {
+      const measured = Number(measureTextFn(str, `800 ${size}px ${CALLOUT_FONT_FAMILY}`));
+      if (Number.isFinite(measured) && measured > 0) {
+        return Math.max(16, Math.ceil(measured) + 2);
+      }
+    } catch {
+      // fall through to proportional heuristic
+    }
+  }
+  let units = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    const code = ch.charCodeAt(0);
+    if (ch === ' ') units += 0.3;
+    else if ('iIljtf1.,:;!|\'`'.includes(ch)) units += 0.34;
+    else if ('r()[]{}-/'.includes(ch)) units += 0.42;
+    else if ('MWmw@#%&'.includes(ch)) units += 0.86;
+    else if (code >= 65 && code <= 90) units += 0.67; // A-Z
+    else if (code > 255) units += 0.96; // emoji / CJK / em-dash
+    else units += 0.56; // lowercase / digits
+  }
+  return Math.max(16, Math.ceil(units * size * 1.04) + 2);
+}
+
+/**
+ * Resolves typography, height, padding, and action button dimensions for artwork callouts.
+ * Fewer than 3 objects on a land scale one size up (`large`); 3 or more stay compact (`compact`)
+ * while tightly fitting each title's exact width.
+ */
+export function resolveArtworkCalloutSizing({
+  objectCount = 1,
+  viewportWidth = 400
+} = {}) {
+  const count = Math.max(0, Number(objectCount) || 0);
+  const isNarrow = Number(viewportWidth) < 520;
+  const isLarge = count > 0 && count < ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE;
+  if (isLarge) {
+    return {
+      sizeTier: 'large',
+      isLarge: true,
+      fontSizePx: isNarrow ? 12.5 : 13,
+      labelHeight: isNarrow ? 32 : 34,
+      actionBtnPx: isNarrow ? 28 : 30,
+      textPadX: isNarrow ? 18 : 20,
+      borderChromePx: 6
+    };
+  }
+  return {
+    sizeTier: 'compact',
+    isLarge: false,
+    fontSizePx: isNarrow ? 9.5 : 10.5,
+    labelHeight: isNarrow ? 26 : 28,
+    actionBtnPx: isNarrow ? 22 : 26,
+    textPadX: isNarrow ? 10 : 14,
+    borderChromePx: 4
+  };
+}
 
 /**
  * Shared 2D canvas overlay helper for 3D map wireframes.
@@ -1070,11 +1143,12 @@ export function computeSideArtworkCallouts({
   projectObjectBounds = null,
   getSculptureTransform = null,
   getExtraChromePx = null,
+  measureText = null,
   selectedSculptureId = '',
   topInsetPx = 62,
   bottomInsetPx = 46,
   marginPx = 10,
-  labelHeight = 28,
+  labelHeight: callerLabelHeight = null,
   gapPx = 6,
   landBox = null,
   dockOutsideBox = false,
@@ -1086,14 +1160,33 @@ export function computeSideArtworkCallouts({
   if (visible.length === 0 || viewportWidth <= 0 || viewportHeight <= 0) return [];
 
   const isNarrow = viewportWidth < 520;
-  const charPx = isNarrow ? 6.2 : 7.4;
-  const minTextFloorPx = isNarrow ? 54 : 74;
-  const minLabelWidth = isNarrow ? 78 : 112;
+  const sizing = resolveArtworkCalloutSizing({
+    objectCount: visible.length,
+    viewportWidth
+  });
+  const labelHeight =
+    callerLabelHeight !== null &&
+    callerLabelHeight !== undefined &&
+    Number.isFinite(Number(callerLabelHeight)) &&
+    Number(callerLabelHeight) > 0
+      ? sizing.isLarge
+        ? Math.max(Number(callerLabelHeight), sizing.labelHeight)
+        : Math.min(Number(callerLabelHeight), sizing.labelHeight)
+      : sizing.labelHeight;
+  const minTextFloorPx = sizing.isLarge
+    ? isNarrow
+      ? 48
+      : 64
+    : isNarrow
+      ? 36
+      : 48;
   const elbowStub = isNarrow ? 8 : dockOutsideBox && landBox ? Math.max(8, Math.round(boxGapPx * 0.45)) : 16;
   const getItemChromePx = (item) => {
     const previewPad = item?.isPendingPreview ? 48 : 0;
-    // Base padding + borders + 24px ↗ open button
-    const baseChromePx = isNarrow ? 38 : 48;
+    // Non-pending models always include Share Link (🔗) + Open (↗) buttons; pending previews include Open Preview (👁️)
+    const builtInActionCount = item?.isPendingPreview ? 1 : 2;
+    const baseChromePx =
+      sizing.textPadX + sizing.borderChromePx + builtInActionCount * sizing.actionBtnPx;
     const extraChrome =
       !item?.isPendingPreview && typeof getExtraChromePx === 'function'
         ? Math.max(0, Number(getExtraChromePx(item?.sculpture, item)) || 0)
@@ -1103,13 +1196,13 @@ export function computeSideArtworkCallouts({
   const computeCalloutMetrics = (item, maxAllowed, hardCap) => {
     const titleStr = String(item?.title || '');
     const chromePx = getItemChromePx(item);
-    const fullTitlePx = Math.max(24, Math.ceil(titleStr.length * charPx));
-    // Guarantee at least 1/2 of the title text is visible (and never squished to 1-2 letters)
+    const fullTitlePx = estimateCalloutTextWidthPx(titleStr, sizing.fontSizePx, measureText);
+    // Fit snugly to actual title text; if clamping is required, preserve >= 50% of title text
     const minVisibleTitlePx = Math.min(
       fullTitlePx,
       Math.max(Math.ceil(fullTitlePx * 0.5), Math.min(fullTitlePx, minTextFloorPx))
     );
-    const minNeededWidth = Math.max(minLabelWidth, minVisibleTitlePx + chromePx);
+    const minNeededWidth = minVisibleTitlePx + chromePx;
     const desiredWidth = fullTitlePx + chromePx;
     const effectiveMax = Math.min(hardCap, Math.max(maxAllowed, minNeededWidth));
     const width = Math.max(
@@ -1213,6 +1306,9 @@ export function computeSideArtworkCallouts({
     const sculptureUrl = isPendingPreview
       ? ''
       : buildSculptureShareUrl(sc.id) || `?sculpture=${encodeURIComponent(String(sc.id))}`;
+    const shareUrl = isPendingPreview
+      ? ''
+      : buildSculptureOgShareUrl({ sculptureId: sc.id }) || sculptureUrl;
 
     const baseItem = {
       sculpture: sc,
@@ -1222,6 +1318,9 @@ export function computeSideArtworkCallouts({
       title: String(sc.title || '3D Artwork'),
       subtitle,
       sculptureUrl,
+      shareUrl,
+      sizeTier: sizing.sizeTier,
+      fontSizePx: sizing.fontSizePx,
       lat,
       lng,
       alt: targetAlt,
@@ -1345,8 +1444,8 @@ export function computeSideArtworkCallouts({
     ? Math.max(64, Math.floor((viewportWidth - marginPx * 2 - 12) / 2))
     : Math.max(88, viewportWidth - marginPx * 2);
   const maxLabelWidth = isNarrow
-    ? Math.min(hardHalfCap, hasBothSides ? 168 : 230)
-    : Math.min(hardHalfCap, hasBothSides ? 340 : 390);
+    ? Math.min(hardHalfCap, hasBothSides ? (sizing.isLarge ? 190 : 168) : sizing.isLarge ? 290 : 236)
+    : Math.min(hardHalfCap, hasBothSides ? 350 : 410);
 
   const normalizedAvoidRects = Array.isArray(avoidRects)
     ? avoidRects.filter(
@@ -1419,7 +1518,7 @@ export function computeSideArtworkCallouts({
       computeCalloutMetrics(item, maxLabelWidth, hardHalfCap)
     );
     const itemWidths = itemMetrics.map((m) => m.width);
-    const colMaxWidth = itemWidths.length > 0 ? Math.max(...itemWidths) : minLabelWidth;
+    const colMaxWidth = itemWidths.length > 0 ? Math.max(...itemWidths) : sizing.actionBtnPx * 2 + 40;
     const probeY =
       sorted.length > 0
         ? Math.max(minTop, Math.min(maxTop, sorted[Math.floor(sorted.length / 2)].targetY - labelHeight / 2))

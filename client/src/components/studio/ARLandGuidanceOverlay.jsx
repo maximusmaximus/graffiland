@@ -1,5 +1,5 @@
 import React from 'react';
-import { AR_MAX_VISIBLE_DISTANCE_FEET } from '../../../../shared/constants.mjs';
+import { AR_MAX_VISIBLE_DISTANCE_METERS } from '../../../../shared/constants.mjs';
 import { formatDistanceMeters, resolveLandCoords } from '../../utils/landMapHelpers.js';
 import { useMeasurementUnits } from '../../utils/measurementUnits.js';
 
@@ -116,7 +116,8 @@ export default function ARLandGuidanceOverlay({
             {outDist && <span className="ar-in-view-dist mono">{outDist}</span>}
           </div>
           <div className="ar-sharpness-label mono" style={{ marginTop: 4 }}>
-            Walk within {AR_MAX_VISIBLE_DISTANCE_FEET} ft to view in AR camera
+            Walk within {formatDistanceMeters(AR_MAX_VISIBLE_DISTANCE_METERS, unitSystem)} to view in
+            AR camera
           </div>
         </div>
       </div>

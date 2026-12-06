@@ -1131,10 +1131,9 @@ export default function PlotVisitView({
     visibleSculptures
   ]);
 
+  const canShowDirections = Boolean(directionsUrl && directionsAccess.withinDirectionsRange);
   const showCentralGoogleDirectionsBtn = Boolean(
-    !isDesktop &&
-      directionsUrl &&
-      (directionsAccess.isFar || (directionsMode && !userLocation))
+    !isDesktop && canShowDirections && directionsAccess.isFar
   );
   const showCentralArArrowsBtn = Boolean(
     !isDesktop &&
@@ -1320,7 +1319,6 @@ export default function PlotVisitView({
       topInsetPx: w < 520 ? 52 : 48,
       bottomInsetPx: w < 520 ? 48 : 44,
       marginPx: w < 520 ? 8 : 14,
-      labelHeight: w < 520 ? 26 : 30,
       gapPx: 6,
       landBox: landBox2d,
       dockOutsideBox: true,
@@ -1328,7 +1326,7 @@ export default function PlotVisitView({
       avoidRects: land2dAvoidRects,
       getExtraChromePx: (sc) => {
         const ownerChrome = canOwnerManageLabelArtworkRef.current?.(sc)
-          ? 3 * (w < 520 ? 24 : 34) + 4
+          ? 2 * (w < 520 ? 24 : 34) + 4
           : 0;
         const liveBadgeChrome =
           highlightedSculptureIdRef.current &&
@@ -2722,7 +2720,7 @@ export default function PlotVisitView({
                               <XeroIcon emoji="🔍" size={19} />
                             </button>
                           )}
-                          {directionsUrl && (
+                          {canShowDirections && (
                             <a
                               href={directionsUrl}
                               target="_blank"
@@ -2800,15 +2798,18 @@ export default function PlotVisitView({
                         highlightedSculptureId &&
                         c.sculptureId === highlightedSculptureId
                     );
+                    const sizeClass = c.sizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm';
+                    const isCopied = copiedLabelArtworkId === c.sculptureId;
                     return (
                     <div
                       key={c.sculptureId}
-                      className={`plot-iso-artwork-callout is-${c.side} ${
+                      className={`plot-iso-artwork-callout is-${c.side} ${sizeClass} ${
                         c.isSelected ? 'is-selected' : ''
                       } ${c.isPendingPreview ? 'is-pending-preview' : ''} ${
                         isJustApproved ? 'is-just-approved' : ''
                       }`.trim()}
                       data-callout-side={c.side}
+                      data-callout-size={c.sizeTier || 'compact'}
                       data-pending-preview={c.isPendingPreview ? 'true' : undefined}
                       data-just-approved={isJustApproved ? 'true' : undefined}
                       data-request-id={c.pendingRequestId || undefined}
@@ -2908,28 +2909,25 @@ export default function PlotVisitView({
                               >
                                 🗑️
                               </button>
-                              <button
-                                type="button"
-                                className={`plot-iso-owner-action-btn ${
-                                  copiedLabelArtworkId === c.sculptureId ? 'is-copied' : ''
-                                }`.trim()}
-                                data-testid="plot-artwork-label-copy-btn"
-                                data-sculpture-id={c.sculptureId}
-                                aria-label={`Copy link to ${c.title}`}
-                                title={
-                                  copiedLabelArtworkId === c.sculptureId
-                                    ? 'Copied link!'
-                                    : `Copy direct link to "${c.title}"`
-                                }
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleCopyLabelArtworkLink(c.sculpture);
-                                }}
-                              >
-                                {copiedLabelArtworkId === c.sculptureId ? '✓' : <CopyLinkIcon size={16} />}
-                              </button>
                             </span>
                           )}
+                          <button
+                            type="button"
+                            className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                            data-testid="plot-artwork-label-copy-btn"
+                            data-sculpture-id={c.sculptureId}
+                            data-share-url={c.shareUrl || c.sculptureUrl}
+                            aria-label={`Copy share link for ${c.title}`}
+                            title={
+                              isCopied ? 'Copied share link!' : `Share link for "${c.title}"`
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCopyLabelArtworkLink(c.sculpture);
+                            }}
+                          >
+                            {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
+                          </button>
                           <a
                             href={c.sculptureUrl}
                             className="plot-iso-callout-open-btn"
@@ -4000,7 +3998,7 @@ export default function PlotVisitView({
                                     📡 Locating…
                                   </span>
                                 )}
-                                {directionsUrl && (
+                                {canShowDirections && (
                                   <a
                                     href={directionsUrl}
                                     target="_blank"
@@ -4088,7 +4086,7 @@ export default function PlotVisitView({
                               📍 {formatDistance(distanceMeters, unitSystem)} away
                             </span>
                           )}
-                          {directionsUrl && (
+                          {canShowDirections && (
                             <a
                               href={directionsUrl}
                               target="_blank"

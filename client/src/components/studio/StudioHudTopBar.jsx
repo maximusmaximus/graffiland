@@ -8,6 +8,7 @@ import {
 } from '../../utils/landChatHelpers.js';
 import {
   formatDistance,
+  formatShortLength,
   useMeasurementUnits
 } from '../../utils/measurementUnits.js';
 import { describeCameraNeededAction } from '../../utils/permissionMessages.js';
@@ -268,7 +269,7 @@ export default function StudioHudTopBar({
               <>
                 <span>|</span>
                 <XeroIcon emoji="⛰️" size={13} />
-                <span>{Math.round(location.altitude)}m</span>
+                <span>{formatShortLength(location.altitude, unitSystem, { decimals: 0 })}</span>
               </>
             )}
             <span>|</span>

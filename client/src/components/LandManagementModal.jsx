@@ -22,6 +22,11 @@ import {
 import { api, API_BASE } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { isWebAuthnSupported, registerHardwarePasskey } from '../utils/passkeyClient.js';
+import {
+  formatDistance,
+  formatSculptureDimensionTriple,
+  useMeasurementUnits
+} from '../utils/measurementUnits.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import EthAddressBadge from './EthAddressBadge.jsx';
@@ -80,6 +85,7 @@ export default function LandManagementModal({
   onWorkspaceChanged,
   onClose
 }) {
+  const { unitSystem } = useMeasurementUnits(userLocation);
   const chatTitle = isMobile ? 'Chat' : 'Land Chat';
   const [workspace, setWorkspace] = useState(null);
   const [selectedParcelId, setSelectedParcelId] = useState(initialParcelId || '');
@@ -1139,7 +1145,8 @@ export default function LandManagementModal({
                         <strong style={{ fontSize: 12.5 }}>{chatTitle} Access</strong>
                         <InfoTip title="Who Can Chat on This Land">
                           <strong>Everyone On Site (Google Login · Default):</strong> Any signed-in
-                          Google visitor on site (within 75m) can join encrypted {chatTitle}.
+                          Google visitor on site (within {formatDistance(75, unitSystem)}) can join
+                          encrypted {chatTitle}.
                           <br />
                           <strong>Contributors Only:</strong> You (land holder) + any user who
                           contributed art to this land (or is in Contributors / Chat Whitelist).
@@ -1865,9 +1872,13 @@ export default function LandManagementModal({
                         <div className="mono" style={{ fontSize: 11, color: 'var(--accent)' }}>
                           Loaded {uploadFileName} ({uploadFormat.toUpperCase()})
                           {uploadStats?.bbox
-                            ? ` · ${Number(uploadStats.bbox.width).toFixed(2)}×${Number(
-                                uploadStats.bbox.depth
-                              ).toFixed(2)}×${Number(uploadStats.bbox.height).toFixed(2)}m`
+                            ? ` · ${formatSculptureDimensionTriple(
+                                uploadStats.bbox.width,
+                                uploadStats.bbox.height,
+                                uploadStats.bbox.depth,
+                                unitSystem,
+                                { decimals: 2 }
+                              )}`
                             : ''}
                         </div>
                       )}

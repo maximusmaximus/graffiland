@@ -7,6 +7,7 @@ import {
 } from '../../../shared/landSignatureMessage.mjs';
 import { api, API_BASE } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
+import { formatArea, useMeasurementUnits } from '../utils/measurementUnits.js';
 import BrandLogo from './BrandLogo.jsx';
 import InfoTip from './InfoTip.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
@@ -26,6 +27,7 @@ export default function DesktopIntroBanner({
   onRequestLogin,
   onDismiss
 }) {
+  const { unitSystem } = useMeasurementUnits();
   const [showPreview, setShowPreview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState('');
@@ -206,7 +208,8 @@ export default function DesktopIntroBanner({
               Draw 3D Land
               <InfoTip title="Desktop 3D Land Builder" mode="popover">
                 Click <strong>Draw Land</strong> on the map to place a 3D parcel, drag corners to
-                scale up to 5,000 m², hold vertical bars to rotate, and mint{' '}
+                scale up to {formatArea(LAND_VOLUME_LIMITS.maxFootprintAreaSqM, unitSystem)}, hold
+                vertical bars to rotate, and mint{' '}
                 {LAND_VOLUME_LIMITS.starterFreeHumanClaims} free starter plots.
               </InfoTip>
             </span>

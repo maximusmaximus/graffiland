@@ -23,7 +23,13 @@ import {
 } from '../../../shared/sculpturePlacement.mjs';
 import { api, resolveApiUrl } from '../utils/api.js';
 import { isRealGeoCoord } from '../utils/approvalNavigation.js';
-import { buildLandShareToXUrl, copyToClipboard } from '../utils/clipboard.js';
+import {
+  buildLandShareToXUrl,
+  buildSculptureOgShareUrl,
+  buildSculptureShareUrl,
+  copyToClipboard
+} from '../utils/clipboard.js';
+import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
   registerDesktopZoomableMap,
   zoomMapLibreByDelta
@@ -40,6 +46,7 @@ import {
   resolveLandCoords,
   resolveMintViewLandHighlight
 } from '../utils/landMapHelpers.js';
+import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js';
 import { computeDraft3DAutoFit } from '../utils/landPreviewHelpers.js';
 import {
   computePrismScreenGeometry,
@@ -49,6 +56,7 @@ import {
 } from '../utils/map3dProjection.js';
 export { hitTestMintedParcelPrism };
 import {
+  ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE,
   buildProjectedLandBox,
   drawArtworkCalloutLeader,
   drawFloatingCenterArrow,
@@ -74,7 +82,13 @@ import {
   getMapLibreStyleForTheme,
   useMapTheme
 } from '../utils/mapTheme.js';
-import { useMeasurementUnits } from '../utils/measurementUnits.js';
+import {
+  formatArea,
+  formatDimensionTriple,
+  formatDistance,
+  formatShortLength,
+  useMeasurementUnits
+} from '../utils/measurementUnits.js';
 import {
   buildNeighborArrowsSignature,
   computeNeighborEdgeArrows
@@ -118,11 +132,9 @@ const TERRARIUM_DEM_TILES = ['https://s3.amazonaws.com/elevation-tiles-prod/terr
 
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
 
-function formatSearchDistance(meters) {
-  if (!Number.isFinite(meters)) return '';
-  if (meters < 1000) return `${Math.round(meters)}m`;
-  if (meters < 50000) return `${(meters / 1000).toFixed(1)}km`;
-  return '';
+function formatSearchDistance(meters, unitSystem = 'metric') {
+  if (!Number.isFinite(meters) || meters >= 50000) return '';
+  return formatDistance(meters, unitSystem, { compact: true });
 }
 
 function distPointToSegment(px, py, a, b) {
@@ -1308,11 +1320,13 @@ export default function MapView3D({
       const outerColor = hasError ? '#ff4d6d' : showGizmo ? '#00f5d4' : '#00bbf9';
       const innerColor = hasError ? '#ffd6de' : showGizmo ? '#eafffc' : '#cbeeff';
       const handleForThis = showGizmo ? activeHandleRef.current : '';
-      const dimLabel = `${d.customName ? `${d.customName} · ` : ''}${Math.round(
-        d.widthMeters
-      )}×${Math.round(d.depthMeters)}×${Math.round(d.heightMeters)}m · ${Math.round(
-        d.rotationDeg || 0
-      )}°`;
+      const dimLabel = `${d.customName ? `${d.customName} · ` : ''}${formatDimensionTriple(
+        d.widthMeters,
+        d.depthMeters,
+        d.heightMeters,
+        unitSystemRef.current,
+        { compact: true }
+      )} · ${Math.round(d.rotationDeg || 0)}°`;
 
       drawGlowingPrism(ctx, geom, {
         outerColor,
@@ -1377,9 +1391,16 @@ export default function MapView3D({
     if (preview) {
       const geom = computePrismScreenGeometry(map, maplibregl, preview);
       if (geom) {
+        const previewDims = formatDimensionTriple(
+          preview.widthMeters,
+          preview.depthMeters,
+          null,
+          unitSystemRef.current,
+          { compact: true }
+        );
         const previewLabel = preview.hitLimit
-          ? `${preview.widthMeters}×${preview.depthMeters}m · MAX ${LAND_VOLUME_LIMITS.maxFootprintAreaSqM.toLocaleString()} m²`
-          : `${preview.widthMeters}×${preview.depthMeters}m · ${Math.round(preview.rotationDeg || 0)}°`;
+          ? `${previewDims} · MAX ${formatArea(LAND_VOLUME_LIMITS.maxFootprintAreaSqM, unitSystemRef.current)}`
+          : `${previewDims} · ${Math.round(preview.rotationDeg || 0)}°`;
         const outerColor = preview.hitLimit ? '#ffd166' : '#00f5d4';
         drawGlowingPrism(ctx, geom, {
           outerColor,
@@ -3284,6 +3305,14 @@ export default function MapView3D({
     artMap.clear();
 
     if (artLayer) {
+      const parcelArtworkCounts = new Map();
+      for (const sc of sculptures || []) {
+        if (!sc?.id || sc.hidden) continue;
+        const pidKey = String(sc.parcelId || '').trim().toUpperCase();
+        if (pidKey) {
+          parcelArtworkCounts.set(pidKey, (parcelArtworkCounts.get(pidKey) || 0) + 1);
+        }
+      }
       for (const sc of sculptures || []) {
         if (!sc?.id || sc.hidden) continue;
         const lat = Number(sc.lat);
@@ -3292,27 +3321,33 @@ export default function MapView3D({
 
         const isSelected = sc.id === selectedSculptureId;
         const isPendingPreview = Boolean(sc.isPendingPreview);
+        const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
         if (hasActive3dLandGateRef.current && !isPendingPreview) {
           if (active3dLandsZoomedOut) continue;
-          const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
           if (pidUpper && !active3dLandIdsRef.current.has(pidUpper)) continue;
         }
+        const parcelObjCount = pidUpper ? parcelArtworkCounts.get(pidUpper) || 1 : 1;
+        const isLargeCallout = parcelObjCount < ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE;
         const isOwnedArtwork =
           !isPendingPreview && isSculptureOwnedByUser(sc, { user, ownedParcelIds });
+        const hasActionBtns = !isPendingPreview;
         const iconEmoji = isPendingPreview ? '⏳' : isSelected ? '📍' : '🧊';
-        const iconSize = isSelected ? 20 : 17;
+        const iconSize = isLargeCallout ? (isSelected ? 22 : 19) : isSelected ? 19 : 16;
         const emojiEntry = xeroemoji.get(iconEmoji);
-        const el = document.createElement(isOwnedArtwork ? 'div' : 'button');
-        if (!isOwnedArtwork) {
+        const el = document.createElement(hasActionBtns ? 'div' : 'button');
+        if (!hasActionBtns) {
           el.type = 'button';
         } else {
           el.setAttribute('role', 'group');
-          el.dataset.owner = 'true';
+          if (isOwnedArtwork) el.dataset.owner = 'true';
         }
-        el.className = `map3d-sculpture-marker map3d-ui-stop ${isSelected ? 'is-selected' : ''} ${
+        el.className = `map3d-sculpture-marker map3d-ui-stop ${
+          isLargeCallout ? 'is-callout-lg' : 'is-callout-sm'
+        } ${hasActionBtns ? 'is-has-actions' : ''} ${isSelected ? 'is-selected' : ''} ${
           isPendingPreview ? 'is-pending-preview' : ''
         } ${isOwnedArtwork ? 'is-owned' : ''}`.trim();
         el.dataset.sculptureId = sc.id;
+        el.dataset.calloutSize = isLargeCallout ? 'large' : 'compact';
         el.dataset.testid = isPendingPreview ? 'map3d-preview-label' : 'map3d-artwork-label';
         if (isPendingPreview) {
           el.dataset.pendingPreview = 'true';
@@ -3382,57 +3417,68 @@ export default function MapView3D({
           el.appendChild(labelSpan);
         }
 
-        if (isOwnedArtwork) {
+        if (hasActionBtns) {
           const actionsWrap = document.createElement('span');
           actionsWrap.className = 'map3d-artwork-owner-actions';
-          actionsWrap.dataset.testid = 'map3d-artwork-owner-actions';
+          if (isOwnedArtwork) {
+            actionsWrap.dataset.testid = 'map3d-artwork-owner-actions';
 
-          const editBtn = document.createElement('button');
-          editBtn.type = 'button';
-          editBtn.className = 'map3d-artwork-action-btn';
-          editBtn.dataset.testid = 'map3d-artwork-edit-btn';
-          editBtn.dataset.sculptureId = sc.id;
-          editBtn.setAttribute('aria-label', `Edit ${sc.title || 'artwork'}`);
-          editBtn.title = `Edit "${sc.title || '3D Artwork'}"`;
-          editBtn.textContent = '✏️';
-          editBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-          editBtn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            (onEditSculptureRef.current || onSelectSculptureRef.current)?.(sc);
-          });
-          actionsWrap.appendChild(editBtn);
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'map3d-artwork-action-btn';
+            editBtn.dataset.testid = 'map3d-artwork-edit-btn';
+            editBtn.dataset.sculptureId = sc.id;
+            editBtn.setAttribute('aria-label', `Edit ${sc.title || 'artwork'}`);
+            editBtn.title = `Edit "${sc.title || '3D Artwork'}"`;
+            editBtn.textContent = '✏️';
+            editBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+            editBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              (onEditSculptureRef.current || onSelectSculptureRef.current)?.(sc);
+            });
+            actionsWrap.appendChild(editBtn);
 
-          const deleteBtn = document.createElement('button');
-          deleteBtn.type = 'button';
-          deleteBtn.className = 'map3d-artwork-action-btn is-danger';
-          deleteBtn.dataset.testid = 'map3d-artwork-delete-btn';
-          deleteBtn.dataset.sculptureId = sc.id;
-          deleteBtn.setAttribute('aria-label', `Delete ${sc.title || 'artwork'}`);
-          deleteBtn.title = `Delete "${sc.title || '3D Artwork'}"`;
-          deleteBtn.textContent = '🗑️';
-          deleteBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-          deleteBtn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            onDeleteSculptureRef.current?.(sc);
-          });
-          actionsWrap.appendChild(deleteBtn);
+            const deleteBtn = document.createElement('button');
+            deleteBtn.type = 'button';
+            deleteBtn.className = 'map3d-artwork-action-btn is-danger';
+            deleteBtn.dataset.testid = 'map3d-artwork-delete-btn';
+            deleteBtn.dataset.sculptureId = sc.id;
+            deleteBtn.setAttribute('aria-label', `Delete ${sc.title || 'artwork'}`);
+            deleteBtn.title = `Delete "${sc.title || '3D Artwork'}"`;
+            deleteBtn.textContent = '🗑️';
+            deleteBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+            deleteBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              onDeleteSculptureRef.current?.(sc);
+            });
+            actionsWrap.appendChild(deleteBtn);
+          }
 
+          const shareUrl =
+            buildSculptureOgShareUrl({ sculptureId: sc.id }) || buildSculptureShareUrl(sc.id);
           const copyBtn = document.createElement('button');
           copyBtn.type = 'button';
           copyBtn.className = 'map3d-artwork-action-btn';
           copyBtn.dataset.testid = 'map3d-artwork-copy-btn';
           copyBtn.dataset.sculptureId = sc.id;
-          copyBtn.setAttribute('aria-label', `Copy link to ${sc.title || 'artwork'}`);
-          copyBtn.title = `Copy direct link to "${sc.title || '3D Artwork'}"`;
-          copyBtn.innerHTML = buildCopyLinkIconSvgHtml(16);
+          if (shareUrl) copyBtn.dataset.shareUrl = shareUrl;
+          copyBtn.setAttribute('aria-label', `Copy share link for ${sc.title || 'artwork'}`);
+          copyBtn.title = `Share link for "${sc.title || '3D Artwork'}"`;
+          const linkIconSize = isLargeCallout ? 16 : 14;
+          copyBtn.innerHTML = buildCopyLinkIconSvgHtml(linkIconSize);
           copyBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-          copyBtn.addEventListener('click', (ev) => {
+          copyBtn.addEventListener('click', async (ev) => {
             ev.stopPropagation();
-            onCopySculptureLinkRef.current?.(sc);
+            if (typeof onCopySculptureLinkRef.current === 'function') {
+              onCopySculptureLinkRef.current(sc);
+            } else if (shareUrl) {
+              await copyToClipboard(shareUrl);
+              notifySettingsSaved(`Copied share link for "${sc.title || '3D Artwork'}"`);
+            }
             copyBtn.textContent = '✓';
             copyBtn.classList.add('is-copied');
             setTimeout(() => {
-              copyBtn.innerHTML = buildCopyLinkIconSvgHtml(16);
+              copyBtn.innerHTML = buildCopyLinkIconSvgHtml(linkIconSize);
               copyBtn.classList.remove('is-copied');
             }, 1600);
           });
@@ -3719,8 +3765,15 @@ export default function MapView3D({
       xShareLink.addEventListener('pointerdown', (ev) => ev.stopPropagation());
       xShareLink.addEventListener('click', (ev) => ev.stopPropagation());
 
+      const navAccess = evaluateMobileLandDirectionsAccess({
+        parcel: p,
+        userLocation: userLocationRef.current
+      });
       const navCoords = resolveLandCoords(p);
-      const navUrl = navCoords ? buildGoogleMapsLandUrl(navCoords.lat, navCoords.lng) : '';
+      const navUrl =
+        navAccess.withinDirectionsRange && navCoords
+          ? navAccess.googleMapsUrl || buildGoogleMapsLandUrl(navCoords.lat, navCoords.lng)
+          : '';
       let navLink = null;
       if (navUrl) {
         navLink = document.createElement('a');
@@ -4050,7 +4103,7 @@ export default function MapView3D({
             draft: d,
             handleKey: 'height',
             cursor: 'ns-resize',
-            hint: `Pull up / down to adjust height (${Math.round(d.heightMeters)}m)`
+            hint: `Pull up / down to adjust height (${formatShortLength(d.heightMeters, unitSystemRef.current, { decimals: 0 })})`
           };
         }
       }
@@ -4070,7 +4123,7 @@ export default function MapView3D({
             draft: d,
             handleKey: `top-bar-${i}`,
             cursor: 'ns-resize',
-            hint: `Pull top bar up / down to raise or lower height (${Math.round(d.heightMeters)}m)`
+            hint: `Pull top bar up / down to raise or lower height (${formatShortLength(d.heightMeters, unitSystemRef.current, { decimals: 0 })})`
           };
         }
       }
@@ -5285,7 +5338,7 @@ export default function MapView3D({
             {searchOpen && searchResults.length > 0 && (
               <div className="map3d-search-results" role="listbox" aria-label="Location search results">
                 {searchResults.map((item, idx) => {
-                  const distLabel = formatSearchDistance(item.distanceMeters);
+                  const distLabel = formatSearchDistance(item.distanceMeters, unitSystem);
                   const isLand = Boolean(item.isVirtualLand || item.category === 'land');
                   return (
                     <button

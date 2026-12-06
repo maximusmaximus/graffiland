@@ -29,6 +29,7 @@ import {
   formatRadiusLabel,
   useMeasurementUnits
 } from '../../utils/measurementUnits.js';
+import { isWithinDirectionsRange } from '../../utils/landDirectionsQr.js';
 import { buildPendingPreviewSculptures } from '../../utils/pendingApprovalPreview.js';
 import { EmojiInput } from '../EmojiField.jsx';
 import CopyLinkIcon from '../CopyLinkIcon.jsx';
@@ -1199,7 +1200,8 @@ export default function MobileMapSheet({
                 <XeroIcon emoji="👁️" size={12} /> Find in AR
               </button>
             )}
-            {focusedLand.googleMapsUrl && (
+            {focusedLand.googleMapsUrl &&
+              isWithinDirectionsRange(focusedLand.distanceMeters) && (
               <a
                 className="btn btn-xs mobile-land-gmaps-btn"
                 href={focusedLand.googleMapsUrl}
@@ -1794,8 +1796,9 @@ export default function MobileMapSheet({
                         )}
                       </div>
 
-                      {/* Land Action Row (Find in AR + Navigate) */}
-                      {((onFindLandInAR && location) || land.googleMapsUrl) && (
+                      {/* Land Action Row (Find in AR + Navigate within 10 mi) */}
+                      {((onFindLandInAR && location) ||
+                        (land.googleMapsUrl && isWithinDirectionsRange(land.distanceMeters))) && (
                         <div className="mobile-land-actions">
                           {onFindLandInAR && location && (
                             <button
@@ -1811,7 +1814,7 @@ export default function MobileMapSheet({
                               <XeroIcon emoji="👁️" size={12} /> Find in AR
                             </button>
                           )}
-                          {land.googleMapsUrl && (
+                          {land.googleMapsUrl && isWithinDirectionsRange(land.distanceMeters) && (
                             <a
                               className="btn btn-xs mobile-land-gmaps-btn"
                               href={land.googleMapsUrl}
