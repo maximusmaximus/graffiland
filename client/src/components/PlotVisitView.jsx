@@ -2476,14 +2476,32 @@ export default function PlotVisitView({
         </div>
       ) : loading || !activeParcel ? (
         <div
-          className="mobile-parcel-body"
-          style={{ alignItems: 'center', justifyContent: 'center', gap: 10 }}
+          className="mobile-parcel-body plot-loading-stage"
+          style={{ alignItems: 'center', justifyContent: 'center', gap: 12 }}
           data-testid="plot-loading-center"
+          role="status"
+          aria-live="polite"
         >
-          <SprayCanPendingLoader size={36} testId="land-models-spray-loader" />
-          <span className="mono" style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Loading isometric plot showcase…
-          </span>
+          <div className="land-models-loading-card">
+            <div className="land-models-loading-orbit" aria-hidden="true">
+              <span className="land-models-loading-pulse" />
+              <SprayCanPendingLoader
+                size={isDesktop ? 56 : 38}
+                testId="land-models-spray-loader"
+              />
+            </div>
+            <div className="land-models-loading-meta is-always-visible">
+              <span className="land-models-loading-text">
+                Loading isometric plot showcase
+                <span className="land-models-loading-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              </span>
+              <span className="land-models-loading-bar" aria-hidden="true" />
+            </div>
+          </div>
         </div>
       ) : (
         <>

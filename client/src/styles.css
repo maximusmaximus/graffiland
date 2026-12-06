@@ -4041,23 +4041,414 @@ html.publish-modal-open .webgl-overlay {
   pointer-events: none;
 }
 
+.app-boot-loading-fallback {
+  height: 100dvh;
+  background: radial-gradient(circle at 50% 48%, rgba(14, 24, 46, 0.98) 0%, #060a14 72%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
 .land-models-loading-center {
   position: absolute;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
   z-index: 640;
-  width: 56px;
-  height: 56px;
+  width: 62px;
+  height: 62px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 45%, rgba(8, 22, 38, 0.88), rgba(5, 10, 20, 0.84));
-  border: 1px solid rgba(0, 245, 212, 0.56);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55), 0 0 18px rgba(0, 245, 212, 0.24);
-  backdrop-filter: blur(8px);
+  background: radial-gradient(circle at 50% 45%, rgba(8, 22, 40, 0.92), rgba(5, 10, 20, 0.88));
+  border: 1.5px solid rgba(0, 245, 212, 0.62);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58), 0 0 24px rgba(0, 245, 212, 0.28);
+  backdrop-filter: blur(10px);
   pointer-events: none;
+}
+
+.land-models-loading-card {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  min-width: 210px;
+  padding: 18px 26px 16px;
+  border-radius: 22px;
+  background: radial-gradient(circle at 50% 24%, rgba(12, 32, 54, 0.94), rgba(6, 11, 22, 0.92));
+  border: 1.5px solid rgba(0, 245, 212, 0.56);
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.62),
+    0 0 34px rgba(0, 245, 212, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+}
+
+.land-models-loading-orbit {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.land-models-loading-orbit.is-compact {
+  width: 54px;
+  height: 54px;
+}
+
+/* Outer rotating neon conic sweep arc */
+.land-models-loading-orbit::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: conic-gradient(
+    from 0deg,
+    rgba(0, 245, 212, 0) 0deg,
+    rgba(0, 245, 212, 0.22) 70deg,
+    #00f5d4 170deg,
+    #00bbf9 240deg,
+    #ff3e9d 318deg,
+    rgba(255, 62, 157, 0) 360deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 2.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 2.5px));
+  animation: landLoaderOrbitSpin 1.02s linear infinite;
+  will-change: transform;
+}
+
+/* Inner counter-rotating dashed radar ring */
+.land-models-loading-orbit::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border-radius: 999px;
+  border: 1.5px dashed rgba(0, 245, 212, 0.45);
+  border-top-color: rgba(255, 77, 166, 0.85);
+  border-bottom-color: rgba(255, 209, 102, 0.72);
+  animation: landLoaderOrbitSpinReverse 2.15s linear infinite;
+  will-change: transform;
+}
+
+/* Expanding neon spray aura wave */
+.land-models-loading-pulse {
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(0, 245, 212, 0.55);
+  box-shadow: 0 0 18px rgba(0, 245, 212, 0.35);
+  opacity: 0;
+  animation: landLoaderPulseWave 1.5s cubic-bezier(0.18, 0.72, 0.3, 1) infinite;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.land-models-loading-meta {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 128px;
+}
+
+.land-models-loading-meta.is-always-visible {
+  display: flex;
+}
+
+.land-models-loading-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #e9fffb;
+  text-shadow: 0 1px 8px rgba(0, 229, 255, 0.35);
+  white-space: nowrap;
+}
+
+.land-models-loading-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  margin-left: 3px;
+}
+
+.land-models-loading-dots span {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: #00f5d4;
+  box-shadow: 0 0 6px rgba(0, 245, 212, 0.8);
+  animation: landLoaderDotBounce 0.9s ease-in-out infinite;
+}
+
+.land-models-loading-dots span:nth-child(2) {
+  background: #4be3fa;
+  animation-delay: 0.16s;
+}
+
+.land-models-loading-dots span:nth-child(3) {
+  background: #ff4da6;
+  box-shadow: 0 0 6px rgba(255, 77, 166, 0.8);
+  animation-delay: 0.32s;
+}
+
+.land-models-loading-bar {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 118px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.land-models-loading-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 48%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #00f5d4 28%, #ffffff 52%, #ff3e9d 80%, transparent);
+  box-shadow: 0 0 12px rgba(0, 245, 212, 0.65);
+  animation: landLoaderBarSweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+/* Substantial, unmistakably live loading stage on Desktop viewports (and always on Desktop MapView3D) */
+.map3d-stage .land-models-loading-center {
+  width: auto;
+  height: auto;
+  min-width: 204px;
+  padding: 17px 26px 15px;
+  border-radius: 22px;
+  flex-direction: column;
+  gap: 11px;
+  background: radial-gradient(circle at 50% 24%, rgba(12, 34, 58, 0.94), rgba(5, 10, 22, 0.92));
+  border: 1.5px solid rgba(0, 245, 212, 0.64);
+  box-shadow:
+    0 20px 52px rgba(0, 0, 0, 0.66),
+    0 0 38px rgba(0, 245, 212, 0.3),
+    0 0 18px rgba(255, 62, 157, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  animation: landLoaderStageBreath 2.1s ease-in-out infinite;
+}
+
+.map3d-stage .land-models-loading-center .land-models-loading-orbit {
+  width: 86px;
+  height: 86px;
+}
+
+.map3d-stage .land-models-loading-center .land-models-loading-orbit::before {
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4.5px), #000 calc(100% - 3.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4.5px), #000 calc(100% - 3.5px));
+}
+
+.map3d-stage .land-models-loading-center .land-models-loading-orbit::after {
+  inset: 8px;
+  border-width: 2px;
+}
+
+.map3d-stage .land-models-loading-center .spray-can-pending-svg {
+  width: 54px;
+  height: 54px;
+}
+
+.map3d-stage .land-models-loading-center .land-models-loading-meta {
+  display: flex;
+}
+
+.map3d-stage .land-models-loading-center .land-models-loading-text {
+  font-size: 13.5px;
+}
+
+@media (min-width: 700px) {
+  .land-models-loading-center {
+    width: auto;
+    height: auto;
+    min-width: 184px;
+    padding: 15px 22px 14px;
+    border-radius: 21px;
+    flex-direction: column;
+    gap: 10px;
+    background: radial-gradient(circle at 50% 24%, rgba(12, 34, 58, 0.94), rgba(5, 10, 22, 0.92));
+    border: 1.5px solid rgba(0, 245, 212, 0.62);
+    box-shadow:
+      0 18px 46px rgba(0, 0, 0, 0.64),
+      0 0 34px rgba(0, 245, 212, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.13);
+    animation: landLoaderStageBreath 2.1s ease-in-out infinite;
+  }
+
+  .land-models-loading-orbit {
+    width: 78px;
+    height: 78px;
+  }
+
+  .land-models-loading-orbit::before {
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  }
+
+  .land-models-loading-orbit::after {
+    inset: 7px;
+    border-width: 1.75px;
+  }
+
+  .land-models-loading-meta {
+    display: flex;
+  }
+
+  .land-models-loading-card {
+    min-width: 244px;
+    padding: 22px 32px 20px;
+    gap: 13px;
+  }
+
+  .land-models-loading-card .land-models-loading-orbit {
+    width: 90px;
+    height: 90px;
+  }
+
+  .land-models-loading-card .land-models-loading-text {
+    font-size: 14px;
+  }
+
+  .land-preview-stage .land-models-loading-center {
+    min-width: 162px;
+    padding: 12px 18px 11px;
+    border-radius: 18px;
+    gap: 8px;
+  }
+
+  .land-preview-stage .land-models-loading-orbit {
+    width: 66px;
+    height: 66px;
+  }
+
+  .mobile-iso-loading-pill,
+  .land-preview-loading-pill {
+    gap: 11px;
+    padding: 11px 20px;
+    font-size: 13px;
+    font-weight: 700;
+    border-width: 1.5px;
+    border-color: rgba(0, 245, 212, 0.6);
+    background: radial-gradient(circle at 20% 50%, rgba(12, 34, 58, 0.94), rgba(6, 10, 22, 0.92));
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56), 0 0 24px rgba(0, 245, 212, 0.24);
+    overflow: hidden;
+  }
+
+  .mobile-iso-loading-pill .spray-can-pending-svg,
+  .land-preview-loading-pill .spray-can-pending-svg {
+    width: 30px;
+    height: 30px;
+  }
+
+  .mobile-iso-loading-pill::after,
+  .land-preview-loading-pill::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      110deg,
+      transparent 28%,
+      rgba(0, 245, 212, 0.2) 48%,
+      rgba(255, 255, 255, 0.16) 52%,
+      rgba(255, 62, 157, 0.16) 58%,
+      transparent 76%
+    );
+    transform: translateX(-120%);
+    animation: sprayPendingShimmer 1.6s linear infinite;
+    pointer-events: none;
+  }
+}
+
+@keyframes landLoaderOrbitSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes landLoaderOrbitSpinReverse {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes landLoaderPulseWave {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.92);
+  }
+  70% {
+    opacity: 0.18;
+    transform: scale(1.22);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.3);
+  }
+}
+
+@keyframes landLoaderBarSweep {
+  0% {
+    transform: translateX(-115%);
+  }
+  100% {
+    transform: translateX(225%);
+  }
+}
+
+@keyframes landLoaderDotBounce {
+  0%,
+  65%,
+  100% {
+    transform: translateY(0) scale(0.85);
+    opacity: 0.48;
+  }
+  32% {
+    transform: translateY(-4px) scale(1.2);
+    opacity: 1;
+  }
+}
+
+@keyframes landLoaderStageBreath {
+  0%,
+  100% {
+    box-shadow:
+      0 18px 46px rgba(0, 0, 0, 0.64),
+      0 0 28px rgba(0, 245, 212, 0.24),
+      0 0 14px rgba(255, 62, 157, 0.12),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+  50% {
+    box-shadow:
+      0 22px 54px rgba(0, 0, 0, 0.68),
+      0 0 42px rgba(0, 245, 212, 0.42),
+      0 0 22px rgba(255, 62, 157, 0.24),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+}
+
+@keyframes sprayPendingShimmer {
+  0% {
+    transform: translateX(-130%);
+  }
+  100% {
+    transform: translateX(130%);
+  }
 }
 
 .mobile-map-canvas[data-search-open="true"] .leaflet-control-zoom,
@@ -16531,11 +16922,11 @@ html.publish-modal-open .webgl-overlay {
   gap: 5px;
 }
 
-/* Brand Spray-Can Pending Loader (Can Only + Animated Nozzle Spray) */
+/* Brand Spray-Can Pending Loader (Can Only + Lively Animated Shake & Nozzle Spray) */
 .spray-can-pending-loader {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   line-height: 1;
   vertical-align: middle;
   flex-shrink: 0;
@@ -16550,10 +16941,12 @@ html.publish-modal-open .webgl-overlay {
 .btn.is-spray-pending,
 button:has(.spray-can-pending-loader),
 button.is-spray-pending {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 7px;
+  overflow: hidden;
 }
 
 .btn:has(.spray-can-pending-loader):disabled,
@@ -16564,33 +16957,86 @@ button.is-spray-pending:disabled {
   cursor: progress;
 }
 
+.btn:has(.spray-can-pending-loader):disabled::after,
+.btn.is-spray-pending:disabled::after,
+button:has(.spray-can-pending-loader):disabled::after,
+button.is-spray-pending:disabled::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    112deg,
+    transparent 24%,
+    rgba(255, 255, 255, 0.22) 48%,
+    rgba(0, 245, 212, 0.22) 54%,
+    transparent 76%
+  );
+  transform: translateX(-130%);
+  animation: sprayPendingShimmer 1.35s linear infinite;
+  pointer-events: none;
+}
+
 .btn-primary .spray-can-pending-svg,
 .btn-magenta .spray-can-pending-svg {
-  filter: drop-shadow(0 1px 3px rgba(4, 10, 22, 0.78));
+  filter: drop-shadow(0 1px 4px rgba(4, 10, 22, 0.85));
 }
 
 .spray-can-pending-svg {
   display: block;
   overflow: visible;
-  filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.42));
+  filter: drop-shadow(0 0 6px rgba(0, 229, 255, 0.58));
+  will-change: transform;
+}
+
+@media (min-width: 769px) {
+  .spray-can-pending-loader {
+    gap: 8px;
+  }
+
+  .spray-can-pending-loader.is-tier-inline .spray-can-pending-svg {
+    width: clamp(16px, calc(var(--spray-px, 15px) * 1.28), 22px);
+    height: clamp(16px, calc(var(--spray-px, 15px) * 1.28), 22px);
+    filter: drop-shadow(0 0 7px rgba(0, 245, 212, 0.65));
+  }
+
+  .spray-can-pending-loader.is-tier-medium .spray-can-pending-svg {
+    width: clamp(24px, calc(var(--spray-px, 24px) * 1.18), 32px);
+    height: clamp(24px, calc(var(--spray-px, 24px) * 1.18), 32px);
+  }
 }
 
 .spray-can-pending-svg .spray-loader-can {
   transform-box: fill-box;
-  transform-origin: 50% 80%;
-  animation: sprayCanBob 0.95s ease-in-out infinite;
+  transform-origin: 48% 82%;
+  animation: sprayCanBob 0.74s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite;
+}
+
+.spray-can-pending-svg .spray-loader-motion-lines {
+  transform-box: fill-box;
+  transform-origin: 85% 50%;
+  animation: sprayMotionLinesFlash 0.74s ease-in-out infinite;
+}
+
+.spray-can-pending-svg .spray-loader-glint {
+  animation: sprayCanGlint 0.74s ease-in-out infinite;
 }
 
 .spray-can-pending-svg .spray-loader-nozzle {
   transform-box: fill-box;
   transform-origin: 50% 50%;
-  animation: sprayNozzlePress 0.95s ease-in-out infinite;
+  animation: sprayNozzlePress 0.74s ease-in-out infinite;
+}
+
+.spray-can-pending-svg .spray-loader-spark {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: sprayNozzleSpark 0.74s ease-out infinite;
 }
 
 .spray-can-pending-svg .spray-loader-mist {
   transform-box: fill-box;
-  transform-origin: 0% 85%;
-  animation: sprayMistPulse 0.95s ease-out infinite;
+  transform-origin: 0% 78%;
+  animation: sprayMistPulse 0.74s ease-out infinite;
 }
 
 .spray-can-pending-svg .spray-loader-puff {
@@ -16599,116 +17045,227 @@ button.is-spray-pending:disabled {
 }
 
 .spray-can-pending-svg .spray-loader-puff-1 {
-  animation: sprayPuffStream1 0.95s ease-out infinite;
+  animation: sprayPuffStream1 0.74s ease-out infinite;
 }
 
 .spray-can-pending-svg .spray-loader-puff-2 {
-  animation: sprayPuffStream2 0.95s ease-out infinite;
+  animation: sprayPuffStream2 0.74s ease-out infinite;
 }
 
 .spray-can-pending-svg .spray-loader-puff-3 {
-  animation: sprayPuffStream3 0.95s ease-out infinite;
+  animation: sprayPuffStream3 0.74s ease-out infinite;
+}
+
+.spray-can-pending-svg .spray-loader-puff-4 {
+  animation: sprayPuffStream4 0.74s ease-out infinite;
+}
+
+.spray-can-pending-svg .spray-loader-puff-5 {
+  animation: sprayPuffStream5 0.74s ease-out infinite;
 }
 
 @keyframes sprayCanBob {
   0%,
   100% {
-    transform: translateY(0) rotate(0deg);
+    transform: translate(0, 0) rotate(-3deg);
   }
-  28% {
-    transform: translateY(0.18px) rotate(-2.5deg);
+  18% {
+    transform: translate(-0.26px, -0.44px) rotate(-13deg);
   }
-  60% {
-    transform: translateY(-0.08px) rotate(1.5deg);
+  34% {
+    transform: translate(0.12px, 0.36px) rotate(5deg);
+  }
+  52% {
+    transform: translate(-0.22px, -0.34px) rotate(-10deg);
+  }
+  72% {
+    transform: translate(0.16px, 0.24px) rotate(7deg);
+  }
+}
+
+@keyframes sprayMotionLinesFlash {
+  0%,
+  100% {
+    opacity: 0.1;
+    transform: translateX(0.32px) scaleY(0.75);
+  }
+  18%,
+  52% {
+    opacity: 0.98;
+    transform: translateX(-0.24px) scaleY(1.12);
+  }
+  36%,
+  74% {
+    opacity: 0.22;
+    transform: translateX(0.18px) scaleY(0.84);
+  }
+}
+
+@keyframes sprayCanGlint {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  28%,
+  64% {
+    opacity: 0.46;
   }
 }
 
 @keyframes sprayNozzlePress {
   0%,
   100% {
-    transform: translateY(0);
+    transform: translateY(0) scaleY(1);
   }
-  25%,
-  48% {
-    transform: translateY(0.28px);
+  22%,
+  58% {
+    transform: translateY(0.56px) scaleY(0.84);
+  }
+}
+
+@keyframes sprayNozzleSpark {
+  0%,
+  100% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  24% {
+    opacity: 1;
+    transform: scale(1.45);
+  }
+  44% {
+    opacity: 0.35;
+    transform: scale(0.7);
+  }
+  60% {
+    opacity: 0.95;
+    transform: scale(1.25);
+  }
+  80% {
+    opacity: 0;
+    transform: scale(0.3);
   }
 }
 
 @keyframes sprayMistPulse {
   0% {
-    opacity: 0.15;
-    transform: scale(0.55);
+    opacity: 0.08;
+    transform: scale(0.28, 0.42) rotate(5deg);
   }
-  30% {
-    opacity: 0.95;
-    transform: scale(1.06);
+  28% {
+    opacity: 0.98;
+    transform: scale(1.18, 1.15) rotate(-3deg);
   }
-  75% {
-    opacity: 0.45;
-    transform: scale(1.16);
+  58% {
+    opacity: 0.85;
+    transform: scale(1.32, 1.05) rotate(2deg);
+  }
+  84% {
+    opacity: 0.35;
+    transform: scale(1.42, 0.86) rotate(-2deg);
   }
   100% {
-    opacity: 0.15;
-    transform: scale(0.6);
+    opacity: 0.08;
+    transform: scale(0.32, 0.46) rotate(4deg);
   }
 }
 
 @keyframes sprayPuffStream1 {
   0% {
     opacity: 0;
-    transform: translate(-0.55px, 0.22px) scale(0.55);
+    transform: translate(-0.85px, 0.38px) scale(0.32);
   }
   22% {
     opacity: 1;
-    transform: translate(0, 0) scale(1);
+    transform: translate(0.08px, -0.06px) scale(1.15);
   }
   68% {
-    opacity: 0.92;
-    transform: translate(0.45px, -0.18px) scale(1.08);
+    opacity: 0.94;
+    transform: translate(0.95px, -0.44px) scale(1.22);
   }
   100% {
     opacity: 0;
-    transform: translate(0.85px, -0.34px) scale(0.82);
+    transform: translate(1.65px, -0.78px) scale(0.68);
   }
 }
 
 @keyframes sprayPuffStream2 {
   0%,
-  14% {
+  12% {
     opacity: 0;
-    transform: translate(-0.75px, 0.28px) scale(0.55);
+    transform: translate(-1.15px, 0.48px) scale(0.34);
   }
-  42% {
+  38% {
     opacity: 1;
-    transform: translate(0, 0) scale(1.02);
+    transform: translate(0.12px, -0.08px) scale(1.18);
   }
-  82% {
-    opacity: 0.78;
-    transform: translate(0.55px, -0.22px) scale(1.14);
+  78% {
+    opacity: 0.84;
+    transform: translate(1.15px, -0.52px) scale(1.28);
   }
   100% {
     opacity: 0;
-    transform: translate(0.95px, -0.36px) scale(0.85);
+    transform: translate(1.92px, -0.84px) scale(0.7);
   }
 }
 
 @keyframes sprayPuffStream3 {
   0%,
-  28% {
+  24% {
     opacity: 0;
-    transform: translate(-0.9px, 0.34px) scale(0.55);
+    transform: translate(-1.35px, 0.56px) scale(0.36);
   }
-  58% {
-    opacity: 0.96;
-    transform: translate(0, 0) scale(1.04);
+  52% {
+    opacity: 0.98;
+    transform: translate(0.18px, -0.1px) scale(1.2);
   }
-  92% {
-    opacity: 0.48;
-    transform: translate(0.62px, -0.25px) scale(1.18);
+  86% {
+    opacity: 0.58;
+    transform: translate(1.32px, -0.62px) scale(1.32);
   }
   100% {
     opacity: 0;
-    transform: translate(1.05px, -0.4px) scale(0.85);
+    transform: translate(2.15px, -0.96px) scale(0.66);
+  }
+}
+
+@keyframes sprayPuffStream4 {
+  0%,
+  16% {
+    opacity: 0;
+    transform: translate(-1.05px, -0.18px) scale(0.3);
+  }
+  44% {
+    opacity: 0.96;
+    transform: translate(0.28px, 0.14px) scale(1.16);
+  }
+  84% {
+    opacity: 0.52;
+    transform: translate(1.42px, 0.42px) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(1.95px, 0.62px) scale(0.5);
+  }
+}
+
+@keyframes sprayPuffStream5 {
+  0%,
+  20% {
+    opacity: 0;
+    transform: translate(-1.25px, 0.82px) scale(0.28);
+  }
+  48% {
+    opacity: 0.95;
+    transform: translate(0.22px, -0.12px) scale(1.14);
+  }
+  86% {
+    opacity: 0.45;
+    transform: translate(1.28px, -0.88px) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(1.85px, -1.24px) scale(0.48);
   }
 }
 
@@ -16725,11 +17282,28 @@ button.is-spray-pending:disabled {
 
 @media (prefers-reduced-motion: reduce) {
   .spray-can-pending-svg .spray-loader-can,
+  .spray-can-pending-svg .spray-loader-motion-lines,
+  .spray-can-pending-svg .spray-loader-glint,
   .spray-can-pending-svg .spray-loader-nozzle,
+  .spray-can-pending-svg .spray-loader-spark,
   .spray-can-pending-svg .spray-loader-mist,
   .spray-can-pending-svg .spray-loader-puff-1,
   .spray-can-pending-svg .spray-loader-puff-2,
-  .spray-can-pending-svg .spray-loader-puff-3 {
+  .spray-can-pending-svg .spray-loader-puff-3,
+  .spray-can-pending-svg .spray-loader-puff-4,
+  .spray-can-pending-svg .spray-loader-puff-5,
+  .land-models-loading-center,
+  .land-models-loading-orbit::before,
+  .land-models-loading-orbit::after,
+  .land-models-loading-pulse,
+  .land-models-loading-dots span,
+  .land-models-loading-bar::after,
+  .mobile-iso-loading-pill::after,
+  .land-preview-loading-pill::after,
+  .btn:has(.spray-can-pending-loader):disabled::after,
+  .btn.is-spray-pending:disabled::after,
+  button:has(.spray-can-pending-loader):disabled::after,
+  button.is-spray-pending:disabled::after {
     animation: none;
   }
 }
@@ -19008,6 +19582,41 @@ button.user-handle-badge:hover .user-handle-text {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
   max-width: calc(100% - 28px);
   text-align: center;
+}
+
+.sculpture-viewer-status-pill.is-loading {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-width: 192px;
+  padding: 15px 22px 14px;
+  border-radius: 20px;
+  border-width: 1.5px;
+  border-color: rgba(0, 245, 212, 0.62);
+  background: radial-gradient(circle at 50% 24%, rgba(12, 34, 58, 0.94), rgba(6, 11, 22, 0.92));
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.62),
+    0 0 30px rgba(0, 245, 212, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.13);
+}
+
+@media (min-width: 700px) {
+  .sculpture-viewer-status-pill.is-loading {
+    min-width: 224px;
+    padding: 18px 26px 16px;
+    gap: 12px;
+  }
+
+  .sculpture-viewer-status-pill.is-loading .land-models-loading-orbit.is-compact {
+    width: 72px;
+    height: 72px;
+  }
+
+  .sculpture-viewer-status-pill.is-loading .spray-can-pending-svg {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 .sculpture-viewer-status-pill.is-error {
