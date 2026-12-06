@@ -73,6 +73,10 @@ import {
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { isWithinDirectionsRange } from '../utils/landDirectionsQr.js';
 import { isMobileDevice } from '../utils/device.js';
+import {
+  isDeleteKeyEvent,
+  isTextEditingKeyboardTarget
+} from '../utils/draftLandHistory.js';
 import { GHOST_SELECT_VIEWPORT_AREA_FRACTION } from '../utils/isometricCameraFraming.js';
 import {
   applySculptureRedo,
@@ -1351,8 +1355,20 @@ export default function SculptureModal({
   onCloseRef.current = onClose;
   const canModifyRef = useRef(canModifySculpture);
   canModifyRef.current = canModifySculpture;
+  const canModerateLandRef = useRef(canModerateLand);
+  canModerateLandRef.current = canModerateLand;
   const isPendingPreviewRef = useRef(isPendingPreview);
   isPendingPreviewRef.current = isPendingPreview;
+  const deleteConfirmModalOpenRef = useRef(deleteConfirmModalOpen);
+  deleteConfirmModalOpenRef.current = deleteConfirmModalOpen;
+  const hasBlockingSubModalRef = useRef(false);
+  hasBlockingSubModalRef.current = Boolean(
+    deleteConfirmModalOpen || shareQrOpen || shareInstaOpen || publishedArtShowcaseOpen
+  );
+  const propBusyRef = useRef(propBusy);
+  propBusyRef.current = propBusy;
+  const switchingSiblingIdRef = useRef(switchingSiblingId);
+  switchingSiblingIdRef.current = switchingSiblingId;
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -1362,7 +1378,9 @@ export default function SculptureModal({
       const mod = Boolean(e.metaKey || e.ctrlKey);
 
       // Escape -> Exit modal immediately WITHOUT saving unsaved edits on the active view
+      // (unless DeleteArtworkConfirmModal or an InfoTip is open — let those dismiss first)
       if (!mod && !e.altKey && e.key === 'Escape') {
+        if (deleteConfirmModalOpenRef.current) return;
         if (typeof document !== 'undefined' && document.querySelector('[data-info-tip-mode]')) {
           return;
         }
@@ -1372,15 +1390,30 @@ export default function SculptureModal({
         return;
       }
 
-      if (isPendingPreviewRef.current || !canModifyRef.current) return;
+      if (isPendingPreviewRef.current) return;
 
-      const targetTag = String(e.target?.tagName || '').toLowerCase();
-      const targetType = String(e.target?.type || '').toLowerCase();
-      const isTextEntry =
-        targetTag === 'textarea' ||
-        e.target?.isContentEditable ||
-        (targetTag === 'input' &&
-          ['text', 'search', 'url', 'email', 'password'].includes(targetType));
+      const isTextEntry = isTextEditingKeyboardTarget(e.target);
+
+      // Delete / Backspace -> Open "Are you sure?" confirmation dialog for the selected owned object
+      if (isDeleteKeyEvent(e)) {
+        if (isTextEntry) return;
+        if (!canModerateLandRef.current) return;
+        if (hasBlockingSubModalRef.current) return;
+        if (propBusyRef.current !== '' || switchingSiblingIdRef.current) return;
+        if (
+          typeof document !== 'undefined' &&
+          document.querySelector('[data-testid="delete-sculpture-confirm-modal"], [role="alertdialog"]')
+        ) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        setPropError('');
+        setDeleteConfirmModalOpen(true);
+        return;
+      }
+
+      if (!canModifyRef.current) return;
 
       // Ctrl+Z / Cmd+Z -> Undo sculpture transform/edit
       if (mod && !e.altKey && !e.shiftKey && key === 'z') {
