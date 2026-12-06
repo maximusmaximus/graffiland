@@ -1,7 +1,38 @@
 import { LAND_VOLUME_LIMITS, STEWARD_DEFAULTS } from './constants.mjs';
 import { resolveLandDisplayName } from './landVolume.mjs';
 import { normalizeParcelId } from './mcp/helpers.mjs';
+import { formatPrivateAgentLabel, sanitizeAgentDisplayName } from './userDisplay.mjs';
 import { dispatchWebPushForNotification } from './webPushService.mjs';
+
+async function loadOwnerAttributionPref(db, userSub) {
+  const cleanSub = String(userSub || '').trim();
+  if (!cleanSub || !db?.get) {
+    return { username: '', userNumber: 0, email: '', showAgentNames: false };
+  }
+  try {
+    const row = await db.get(
+      `SELECT username, user_number, email, COALESCE(show_agent_names, 0) AS show_agent_names
+       FROM users WHERE id = ? LIMIT 1`,
+      [cleanSub]
+    );
+    return {
+      username: String(row?.username || '').trim(),
+      userNumber: Number(row?.user_number || 0),
+      email: String(row?.email || '').trim(),
+      showAgentNames: Number(row?.show_agent_names || 0) === 1
+    };
+  } catch {
+    const row = await db
+      .get('SELECT username, user_number, email FROM users WHERE id = ? LIMIT 1', [cleanSub])
+      .catch(() => null);
+    return {
+      username: String(row?.username || '').trim(),
+      userNumber: Number(row?.user_number || 0),
+      email: String(row?.email || '').trim(),
+      showAgentNames: false
+    };
+  }
+}
 
 export const BROWSER_PUSH_PROMPT_MIN_RESPONSES = 3;
 const MAX_TRACKED_RESPONDED_IDS = 60;
@@ -665,7 +696,17 @@ export async function notifyMcpRepairNeeded(
   const cleanSub = String(userSub || '').trim();
   const cleanCode = String(code || '').trim().toUpperCase();
   if (!cleanSub) return null;
-  const label = String(agentName || '').trim() || cleanCode || 'your AI agent';
+  const ownerPref = await loadOwnerAttributionPref(db, cleanSub);
+  const rawAgent = String(agentName || '').trim();
+  const safeRawAgent = sanitizeAgentDisplayName(rawAgent, ownerPref.email);
+  const label = formatPrivateAgentLabel({
+    agentName: safeRawAgent,
+    username: ownerPref.username,
+    userNumber: ownerPref.userNumber,
+    email: ownerPref.email,
+    showAgentNames: ownerPref.showAgentNames,
+    fallback: cleanCode || 'your paired AI agent'
+  });
 
   let title = `🔗 Re-pair needed: ${label} pairing expired`;
   let message = `Your pairing (${cleanCode || label}) has expired. Open Pair to generate a fresh code and reconnect your agent.`;
@@ -694,7 +735,8 @@ export async function notifyMcpRepairNeeded(
       needsRepair: true,
       repairReason: reason,
       pairingCode: cleanCode,
-      agentName: String(agentName || '').trim(),
+      isAiPlaced: true,
+      agentName: safeRawAgent,
       expiresAt: String(expiresAt || '')
     },
     dedupeKey: `repair:${dedupeSuffix}`,
@@ -713,7 +755,29 @@ export async function notifyPendingLandApproval(db, { userSub, request }) {
     { customName: request.parcelName || request.landDisplayName || '' },
     { defaultName: 'your land' }
   );
-  const agentLabel = String(request.agentName || 'Your paired agent').trim();
+  const ownerPref = await loadOwnerAttributionPref(db, cleanSub);
+  const rawReqAgent = String(request.agentName || '').trim();
+  const isMobileDelegated = rawReqAgent.toLowerCase() === 'mobile-delegated-publish';
+  const isAiReq = Boolean(
+    !isMobileDelegated &&
+      (String(request.requestedBy || '').toLowerCase() === 'agent' ||
+        rawReqAgent.includes(' via ') ||
+        Boolean(request.pairingCode) ||
+        Boolean(rawReqAgent))
+  );
+  const agentLabel = isAiReq
+    ? formatPrivateAgentLabel({
+        agentName: rawReqAgent,
+        username: ownerPref.username,
+        userNumber: ownerPref.userNumber,
+        email: ownerPref.email,
+        showAgentNames: ownerPref.showAgentNames,
+        fallback: 'Your paired AI agent'
+      })
+    : rawReqAgent || 'Your paired AI agent';
+  const storedRawAgent = rawReqAgent.includes(' via ')
+    ? rawReqAgent
+    : sanitizeAgentDisplayName(rawReqAgent, ownerPref.email);
   const parcelUrl = request.parcelId ? `?parcel=${encodeURIComponent(request.parcelId)}` : '';
   const hasSculpturePreview =
     request.action === 'create_sculpture' ||
@@ -735,7 +799,8 @@ export async function notifyPendingLandApproval(db, { userSub, request }) {
       requestId: request.id,
       pairingCode: request.pairingCode || '',
       action: request.action || '',
-      agentName: agentLabel,
+      isAiPlaced: isAiReq,
+      agentName: storedRawAgent,
       landTitle,
       parcelUrl,
       hasSculpturePreview,

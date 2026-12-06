@@ -52,6 +52,7 @@ import {
   shouldHideCrowdedDesktopEdgeArrows
 } from '../utils/neighborEdgeArrows.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
+import { formatPrivateAgentLabel } from '../../../shared/userDisplay.mjs';
 import { buildPendingPreviewSculptures } from '../utils/pendingApprovalPreview.js';
 import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
@@ -4403,8 +4404,22 @@ export default function PlotVisitView({
                               <span>
                                 🔗{' '}
                                 {mcpRepairAlert.reason === 'expiring_soon'
-                                  ? `Your agent pairing (${mcpRepairAlert.agentName || mcpRepairAlert.code || 'MCP'}) expires soon — re-pair to stay connected.`
-                                  : `Your agent pairing (${mcpRepairAlert.agentName || mcpRepairAlert.code || 'MCP'}) ${
+                                  ? `Your agent pairing (${formatPrivateAgentLabel({
+                                      agentName: mcpRepairAlert.agentName || '',
+                                      username: user?.username || '',
+                                      userNumber: user?.userNumber || 0,
+                                      email: user?.email || '',
+                                      showAgentNames: Boolean(user?.showAgentNames),
+                                      fallback: mcpRepairAlert.code || 'AI'
+                                    })}) expires soon — re-pair to stay connected.`
+                                  : `Your agent pairing (${formatPrivateAgentLabel({
+                                      agentName: mcpRepairAlert.agentName || '',
+                                      username: user?.username || '',
+                                      userNumber: user?.userNumber || 0,
+                                      email: user?.email || '',
+                                      showAgentNames: Boolean(user?.showAgentNames),
+                                      fallback: mcpRepairAlert.code || 'AI'
+                                    })}) ${
                                       mcpRepairAlert.reason === 'disconnected' ? 'was disconnected' : 'expired'
                                     } — re-pair to let your agent submit actions.`}
                               </span>

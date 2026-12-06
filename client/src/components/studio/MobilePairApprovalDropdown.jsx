@@ -12,6 +12,7 @@ import { isPendingSculptureAction } from '../../utils/pendingApprovalPreview.js'
 import InfoTip from '../InfoTip.jsx';
 import NotificationModelPreview3D from '../NotificationModelPreview3D.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
+import UserHandleBadge from '../UserHandleBadge.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import DesktopQrScanner from './DesktopQrScanner.jsx';
 
@@ -110,6 +111,24 @@ export default function MobilePairApprovalDropdown({
     currentTitle: ''
   });
   const [localBusyActionById, setLocalBusyActionById] = useState({});
+  const [liveShowAgentNames, setLiveShowAgentNames] = useState(() =>
+    Boolean(user?.showAgentNames)
+  );
+
+  useEffect(() => {
+    setLiveShowAgentNames(Boolean(user?.showAgentNames));
+  }, [user?.showAgentNames]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const sync = (ev) => {
+      if (typeof ev?.detail?.showAgentNames === 'boolean') {
+        setLiveShowAgentNames(ev.detail.showAgentNames);
+      }
+    };
+    window.addEventListener('graffiland:profile-settings-updated', sync);
+    return () => window.removeEventListener('graffiland:profile-settings-updated', sync);
+  }, []);
 
   useEffect(() => {
     if (!open) {
@@ -555,7 +574,20 @@ export default function MobilePairApprovalDropdown({
                     </div>
 
                     <div className="mobile-approval-meta">
-                      <span>🤖 {item.agentName || 'MCP Agent'}</span>
+                      <UserHandleBadge
+                        user={{
+                          id: user?.id,
+                          username: user?.username,
+                          userNumber: user?.userNumber,
+                          email: user?.email,
+                          isAiPlaced: true,
+                          agentName: item.agentName || '',
+                          showAgentNames: liveShowAgentNames
+                        }}
+                        isAiPlaced
+                        fallback="AI Agent"
+                        size="xs"
+                      />
                       <span>·</span>
                       <span>
                         {resolveLandDisplayName(
@@ -988,7 +1020,23 @@ export default function MobilePairApprovalDropdown({
                     </div>
                     <p className="mobile-approval-desc">{desc}</p>
                     <div className="mobile-approval-meta">
-                      <span>🤖 {item.agentName || item.requestedBy || 'Agent'}</span>
+                      <UserHandleBadge
+                        user={{
+                          id: user?.id,
+                          username: user?.username,
+                          userNumber: user?.userNumber,
+                          email: user?.email,
+                          isAiPlaced:
+                            String(item.agentName || '').toLowerCase() !== 'mobile-delegated-publish',
+                          agentName: item.agentName || '',
+                          showAgentNames: liveShowAgentNames
+                        }}
+                        isAiPlaced={
+                          String(item.agentName || '').toLowerCase() !== 'mobile-delegated-publish'
+                        }
+                        fallback="AI Agent"
+                        size="xs"
+                      />
                       <span>·</span>
                       <span>
                         {resolveLandDisplayName(

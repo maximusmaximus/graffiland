@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { formatPrivateAgentLabel } from '../../../shared/userDisplay.mjs';
 import { getActionCooldown } from '../utils/abusePow.js';
 import { api } from '../utils/api.js';
 import {
@@ -276,11 +277,29 @@ export function useDrafts({
       if (sess.draftDescription) {
         setDescription((prev) => (prev.trim() ? prev : sess.draftDescription));
       }
+      const stagedAgentLabel = formatPrivateAgentLabel({
+        agentName: sess.agentName || '',
+        username: user?.username || '',
+        userNumber: user?.userNumber || 0,
+        email: user?.email || '',
+        showAgentNames: Boolean(user?.showAgentNames),
+        fallback: 'AI Agent'
+      });
       setSensorBanner(
-        `Agent staged ${sess.draftVoxels.length} voxels (${sess.agentName || 'AI Agent'}) — inspect in AR & publish on your phone.`
+        `Agent staged ${sess.draftVoxels.length} voxels (${stagedAgentLabel}) — inspect in AR & publish on your phone.`
       );
     },
-    [markDrawActivity, setDescription, setSensorBanner, setTitle, setVoxels]
+    [
+      markDrawActivity,
+      setDescription,
+      setSensorBanner,
+      setTitle,
+      setVoxels,
+      user?.email,
+      user?.showAgentNames,
+      user?.userNumber,
+      user?.username
+    ]
   );
 
   const openAgentHandoff = useCallback(async () => {

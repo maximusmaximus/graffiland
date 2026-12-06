@@ -103,6 +103,8 @@ jobs:
           retry_d1 run_d1_alter_cmd "ALTER TABLE user_notification_prefs ADD COLUMN browser_push_prompt_status TEXT NOT NULL DEFAULT '';"
           retry_d1 run_d1_alter_cmd "ALTER TABLE user_notification_prefs ADD COLUMN browser_push_prompted_at TEXT NOT NULL DEFAULT '';"
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0021_catalog_model_usage.sql --yes
+          retry_d1 run_d1_alter_cmd "ALTER TABLE users ADD COLUMN show_agent_names INTEGER NOT NULL DEFAULT 0;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE sculpture_layers ADD COLUMN agent_name TEXT NOT NULL DEFAULT '';"
 
       - name: Upload immutable Worker + Static Assets version
         id: upload
