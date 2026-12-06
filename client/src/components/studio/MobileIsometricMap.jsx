@@ -2224,6 +2224,12 @@ export default function MobileIsometricMap({
         setLiveZoom(fit.zoom);
         if (!map) return;
 
+        try {
+          map.stop?.();
+        } catch {
+          // ignore
+        }
+
         suppressMoveFlagRef.current = true;
         const opts = {
           center: fit.center,
@@ -2231,8 +2237,8 @@ export default function MobileIsometricMap({
           pitch: fit.pitch,
           bearing: fit.bearing,
           padding: {
-            top: Math.max(fit.padding.top, showcaseModeRef.current && vw < 520 ? 86 : 60),
-            bottom: Math.max(fit.padding.bottom, 28),
+            top: Math.max(fit.padding.top, showcaseModeRef.current && vw < 520 ? 92 : 66),
+            bottom: Math.max(fit.padding.bottom, 30),
             left: 16,
             right: 16
           }
@@ -3061,10 +3067,17 @@ export default function MobileIsometricMap({
   }, [isFullExpanded, drawWireframes, fitCameraToTarget]);
 
   function handleFitLand() {
-    // Explicit user recenter: fit the targeted land (or nearby group on expanded mobile) cleanly
+    // Explicit user recenter: stop any drag inertia, reset angle, and fit the targeted land cleanly
+    try {
+      mapRef.current?.stop?.();
+    } catch {
+      // ignore
+    }
+    bearingOffsetRef.current = 0;
     userMovedRef.current = Boolean(isFullExpandedRef.current);
     fitCameraToTarget({
       targetEntry: primaryEntry,
+      offsetDeg: 0,
       fitCluster: Boolean(isFullExpandedRef.current && !isDesktopRef.current && !showcaseModeRef.current),
       animate: true
     });

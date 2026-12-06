@@ -28,6 +28,7 @@ import {
   useMeasurementUnits
 } from '../utils/measurementUnits.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import { buildPendingPreviewSculptures } from '../utils/pendingApprovalPreview.js';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -112,6 +113,7 @@ export default function LandManagementModal({
   const [minOrbInliers, setMinOrbInliers] = useState(6);
   const [maxReprojErrPx, setMaxReprojErrPx] = useState(8.0);
   const [passkeys, setPasskeys] = useState([]);
+  const [pendingApprovals, setPendingApprovals] = useState([]);
   const [expandedRevIds, setExpandedRevIds] = useState({});
   const [manualContribInput, setManualContribInput] = useState('');
   const [whitelistInput, setWhitelistInput] = useState('');
@@ -137,10 +139,19 @@ export default function LandManagementModal({
     setLoading(true);
     setErrorMsg('');
     try {
-      const [res, pkRes] = await Promise.all([
+      const [res, pkRes, pendingRes] = await Promise.all([
         api.getMyLands(),
-        api.getPasskeyStatus().catch(() => ({ passkeys: [] }))
+        api.getPasskeyStatus().catch(() => ({ passkeys: [] })),
+        typeof api.listPendingSignatures === 'function'
+          ? api.listPendingSignatures().catch(() => ({ requests: [] }))
+          : Promise.resolve({ requests: [] })
       ]);
+      const pendingList = Array.isArray(pendingRes?.requests)
+        ? pendingRes.requests
+        : Array.isArray(pendingRes?.pending)
+          ? pendingRes.pending
+          : [];
+      setPendingApprovals(pendingList);
       let rawParcels = Array.isArray(res?.parcels) ? [...res.parcels] : [];
       const targetInitialKey = normalizeParcelKey(initialParcelId);
       if (
@@ -263,6 +274,21 @@ export default function LandManagementModal({
   const activeParcelIdx = activeParcel
     ? orderedParcels.findIndex((p) => p.parcelId === activeParcel.parcelId)
     : -1;
+
+  const activeParcelPendingPreviews = useMemo(() => {
+    if (!activeParcel?.parcelId || !Array.isArray(pendingApprovals) || pendingApprovals.length === 0) {
+      return [];
+    }
+    const targetKey = normalizeParcelKey(activeParcel.parcelId);
+    const matchingReqs = pendingApprovals.filter(
+      (req) => normalizeParcelKey(req?.parcelId || req?.payload?.parcelId) === targetKey
+    );
+    if (matchingReqs.length === 0) return [];
+    return buildPendingPreviewSculptures(matchingReqs, {
+      parcels: [activeParcel],
+      existingSculptures: activeParcel.sculptures || []
+    });
+  }, [activeParcel, pendingApprovals]);
 
   function focusLandPreviewSection() {
     const move = () => {
@@ -937,6 +963,7 @@ export default function LandManagementModal({
                 >
                   <LandIsometricPreview
                     parcel={activeParcel}
+                    pendingSculptures={activeParcelPendingPreviews}
                     displayNameOverride={customName}
                     frozenOverride={frozen}
                     allParcels={singleLandOnly ? [activeParcel] : orderedParcels}
