@@ -197,6 +197,7 @@ function MobileIsoSvgFallback({
   canChatOnPrimaryLand = false,
   onOpenLandChat = null,
   onSelectSculpture = null,
+  onShowSculptureDetails = null,
   onOpenSculptureView = null,
   canOwnerManageSculpture = null,
   onEditSculpture = null,
@@ -835,6 +836,22 @@ function MobileIsoSvgFallback({
                   )}
                   <button
                     type="button"
+                    className="plot-iso-callout-details-btn"
+                    data-testid="plot-artwork-details-btn"
+                    data-sculpture-id={c.sculptureId}
+                    aria-label={`Details for ${c.title}`}
+                    title={`View details for "${c.title}"`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      (onShowSculptureDetails || onOpenSculptureView || onSelectSculpture)?.(
+                        c.sculpture
+                      );
+                    }}
+                  >
+                    <XeroIcon emoji="👀" size={c.sizeTier === 'large' ? 13 : 11} />
+                  </button>
+                  <button
+                    type="button"
                     className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
                     data-testid="plot-artwork-label-copy-btn"
                     data-sculpture-id={c.sculptureId}
@@ -912,6 +929,7 @@ export default function MobileIsometricMap({
   canChatOnPrimaryLand = false,
   onOpenLandChat = null,
   onSelectSculpture = null,
+  onShowSculptureDetails = null,
   onOpenSculptureView = null,
   canOwnerManageSculpture = null,
   onEditSculpture = null,
@@ -3539,6 +3557,20 @@ export default function MobileIsometricMap({
                         )}
                         <button
                           type="button"
+                          className="plot-iso-callout-details-btn"
+                          data-testid="plot-artwork-details-btn"
+                          data-sculpture-id={sc.id}
+                          aria-label={`Details for ${sc.title || '3D Artwork'}`}
+                          title={`View details for "${sc.title || '3D Artwork'}"`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            (onShowSculptureDetails || onOpenSculptureView || onSelectSculpture)?.(sc);
+                          }}
+                        >
+                          <XeroIcon emoji="👀" size={calloutSizeTier === 'large' ? 13 : 11} />
+                        </button>
+                        <button
+                          type="button"
                           className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
                           data-testid="plot-artwork-label-copy-btn"
                           data-sculpture-id={sc.id}
@@ -3630,6 +3662,7 @@ export default function MobileIsometricMap({
           canChatOnPrimaryLand={canChatOnPrimaryLand}
           onOpenLandChat={onOpenLandChat}
           onSelectSculpture={onSelectSculpture}
+          onShowSculptureDetails={onShowSculptureDetails}
           onOpenSculptureView={onOpenSculptureView}
           canOwnerManageSculpture={canOwnerManageSculpture}
           onEditSculpture={onEditSculpture}

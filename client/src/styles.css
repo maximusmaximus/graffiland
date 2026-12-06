@@ -9739,6 +9739,7 @@ html.publish-modal-open .webgl-overlay {
   text-align: right;
 }
 
+.plot-iso-callout-details-btn,
 .plot-iso-callout-share-btn,
 .plot-iso-callout-open-btn {
   flex: 0 0 auto;
@@ -9760,6 +9761,11 @@ html.publish-modal-open .webgl-overlay {
   transition: background 140ms ease, color 140ms ease;
 }
 
+.plot-iso-callout-details-btn {
+  background: rgba(0, 245, 212, 0.06);
+  color: #d8fbff;
+}
+
 .plot-iso-callout-share-btn {
   background: rgba(0, 245, 212, 0.08);
   color: #7df9e8;
@@ -9770,6 +9776,8 @@ html.publish-modal-open .webgl-overlay {
   color: #b7ffe2;
 }
 
+.plot-iso-callout-details-btn:hover,
+.plot-iso-callout-details-btn:focus-visible,
 .plot-iso-callout-share-btn:hover,
 .plot-iso-callout-share-btn:focus-visible,
 .plot-iso-callout-open-btn:hover,
@@ -9779,6 +9787,7 @@ html.publish-modal-open .webgl-overlay {
   outline: none;
 }
 
+.plot-iso-artwork-callout.is-selected .plot-iso-callout-details-btn,
 .plot-iso-artwork-callout.is-selected .plot-iso-callout-share-btn,
 .plot-iso-artwork-callout.is-selected .plot-iso-callout-open-btn {
   background: rgba(255, 209, 102, 0.22);
@@ -9802,6 +9811,7 @@ html.publish-modal-open .webgl-overlay {
   line-height: 1.2;
 }
 
+.plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-details-btn,
 .plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-share-btn,
 .plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-open-btn {
   width: 30px;
@@ -9823,6 +9833,7 @@ html.publish-modal-open .webgl-overlay {
   font-size: 10.5px;
 }
 
+.plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-details-btn,
 .plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-share-btn,
 .plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-open-btn {
   width: 26px;
@@ -10058,6 +10069,73 @@ html.publish-modal-open .webgl-overlay {
   flex-shrink: 0;
 }
 
+.plot-visit-selector-pills-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 999px 0 0 999px;
+}
+
+.plot-visit-selector-pills-wrap::before,
+.plot-visit-selector-pills-wrap::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.plot-visit-selector-pills-wrap::before {
+  left: 0;
+  width: 26px;
+  background: linear-gradient(
+    90deg,
+    rgba(11, 17, 32, 0.96) 0%,
+    rgba(11, 17, 32, 0.72) 52%,
+    rgba(11, 17, 32, 0) 100%
+  );
+}
+
+.plot-visit-selector-pills-wrap::after {
+  right: 0;
+  width: 34px;
+  background: linear-gradient(
+    270deg,
+    rgba(11, 17, 32, 0.98) 6%,
+    rgba(11, 17, 32, 0.76) 52%,
+    rgba(11, 17, 32, 0) 100%
+  );
+}
+
+.plot-visit-shell.is-mobile.is-clean-fullscreen .plot-visit-selector-pills-wrap::before {
+  background: linear-gradient(
+    90deg,
+    rgba(8, 14, 28, 0.96) 0%,
+    rgba(8, 14, 28, 0.72) 52%,
+    rgba(8, 14, 28, 0) 100%
+  );
+}
+
+.plot-visit-shell.is-mobile.is-clean-fullscreen .plot-visit-selector-pills-wrap::after {
+  background: linear-gradient(
+    270deg,
+    rgba(8, 14, 28, 0.98) 6%,
+    rgba(8, 14, 28, 0.78) 52%,
+    rgba(8, 14, 28, 0) 100%
+  );
+}
+
+.plot-visit-selector-pills-wrap.has-scroll-left::before,
+.plot-visit-selector-pills-wrap.has-scroll-right::after {
+  opacity: 1;
+}
+
 .plot-visit-selector-pills {
   display: flex;
   align-items: center;
@@ -10066,6 +10144,40 @@ html.publish-modal-open .webgl-overlay {
   flex: 1 1 auto;
   min-width: 0;
   padding-bottom: 1px;
+  padding-right: 4px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.plot-visit-selector-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.plot-visit-selector-pills-wrap.has-scroll-right:not(.has-scroll-left) .plot-visit-selector-pills {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 30px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 30px), transparent 100%);
+}
+
+.plot-visit-selector-pills-wrap.has-scroll-left:not(.has-scroll-right) .plot-visit-selector-pills {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 24px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 24px, #000 100%);
+}
+
+.plot-visit-selector-pills-wrap.has-scroll-left.has-scroll-right .plot-visit-selector-pills {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 24px,
+    #000 calc(100% - 30px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 24px,
+    #000 calc(100% - 30px),
+    transparent 100%
+  );
 }
 
 .plot-selector-pill {
@@ -10111,6 +10223,17 @@ html.publish-modal-open .webgl-overlay {
 
 .plot-details-toggle-btn {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.plot-details-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .plot-visit-body {
@@ -10427,6 +10550,7 @@ html.publish-modal-open .webgl-overlay {
     padding: 3px 6px;
   }
 
+  .plot-iso-callout-details-btn,
   .plot-iso-callout-share-btn,
   .plot-iso-callout-open-btn {
     width: 24px;
@@ -10458,6 +10582,7 @@ html.publish-modal-open .webgl-overlay {
     font-size: 12.5px;
   }
 
+  .plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-details-btn,
   .plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-share-btn,
   .plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-open-btn {
     width: 28px;
@@ -10478,6 +10603,7 @@ html.publish-modal-open .webgl-overlay {
     font-size: 9.5px;
   }
 
+  .plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-details-btn,
   .plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-share-btn,
   .plot-iso-artwork-callout.is-callout-sm .plot-iso-callout-open-btn {
     width: 22px;

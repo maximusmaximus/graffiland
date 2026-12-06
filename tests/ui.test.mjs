@@ -8923,7 +8923,12 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
 
       // 2) Details are hidden by default & stage gets expanded isometric view
       assert.equal(view.queryByTestId('plot-land-details'), null);
-      assert.match(view.getByTestId('plot-details-toggle').textContent || '', /Show Details/i);
+      const toggleBtn = view.getByTestId('plot-details-toggle');
+      assert.match(toggleBtn.textContent || '', /Details/i);
+      assert.ok(
+        toggleBtn.innerHTML.includes('1f440') || (toggleBtn.textContent || '').includes('👀'),
+        'Expected 👀 emoji on Details toggle button'
+      );
       const mapEl = view.getByTestId('mobile-iso-3d-map');
       const initLandTick = Number(mapEl.getAttribute('data-focus-tick') || 0);
       const initObjTick = Number(mapEl.getAttribute('data-focus-sculpture-tick') || 0);

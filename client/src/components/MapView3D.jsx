@@ -3454,6 +3454,36 @@ export default function MapView3D({
             actionsWrap.appendChild(deleteBtn);
           }
 
+          const detailsBtn = document.createElement('button');
+          detailsBtn.type = 'button';
+          detailsBtn.className = 'map3d-artwork-action-btn map3d-artwork-details-btn';
+          detailsBtn.dataset.testid = 'map3d-artwork-details-btn';
+          detailsBtn.dataset.sculptureId = sc.id;
+          detailsBtn.setAttribute('aria-label', `Details for ${sc.title || 'artwork'}`);
+          detailsBtn.title = `View details for "${sc.title || '3D Artwork'}"`;
+          const eyesIconUrl = xeroemoji.get('👀')?.svgUrl || '';
+          const eyesIconSize = isLargeCallout ? 15 : 13;
+          if (eyesIconUrl) {
+            const img = document.createElement('img');
+            img.src = eyesIconUrl;
+            img.alt = '';
+            img.width = eyesIconSize;
+            img.height = eyesIconSize;
+            img.style.width = `${eyesIconSize}px`;
+            img.style.height = `${eyesIconSize}px`;
+            img.style.objectFit = 'contain';
+            img.setAttribute('aria-hidden', 'true');
+            detailsBtn.appendChild(img);
+          } else {
+            detailsBtn.textContent = '👀';
+          }
+          detailsBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+          detailsBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            onSelectSculptureRef.current?.(sc);
+          });
+          actionsWrap.appendChild(detailsBtn);
+
           const shareUrl =
             buildSculptureOgShareUrl({ sculptureId: sc.id }) || buildSculptureShareUrl(sc.id);
           const copyBtn = document.createElement('button');

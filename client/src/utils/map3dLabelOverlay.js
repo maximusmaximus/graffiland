@@ -1183,8 +1183,8 @@ export function computeSideArtworkCallouts({
   const elbowStub = isNarrow ? 8 : dockOutsideBox && landBox ? Math.max(8, Math.round(boxGapPx * 0.45)) : 16;
   const getItemChromePx = (item) => {
     const previewPad = item?.isPendingPreview ? 48 : 0;
-    // Non-pending models always include Share Link (🔗) + Open (↗) buttons; pending previews include Open Preview (👁️)
-    const builtInActionCount = item?.isPendingPreview ? 1 : 2;
+    // Non-pending models include Details (👀) + Share Link (🔗) + Open (↗); pending previews include Open Preview (👁️)
+    const builtInActionCount = item?.isPendingPreview ? 1 : 3;
     const baseChromePx =
       sizing.textPadX + sizing.borderChromePx + builtInActionCount * sizing.actionBtnPx;
     const extraChrome =

@@ -670,4 +670,94 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
       clearDetectedRegionCountry();
     }
   });
+
+  test('5) Bottom bar shows horizontal scroll-fade edge gradients into "👀 Details" button, and every object label puts 👀 immediately left of its Share Link button', async () => {
+    const { default: PlotVisitView } = await loadJsxModule('client/src/components/PlotVisitView.jsx');
+    const view = RTL.render(
+      React.createElement(PlotVisitView, {
+        variant: 'mobile',
+        parcel: sfParcel,
+        sculptures: [
+          makeSculpture('sc-pawn', 'Black Chess Pawn', 0),
+          makeSculpture('sc-rook', 'Obsidian Rook', 1)
+        ],
+        user: null,
+        userLocation: { lat: 37.81, lng: -122.475 },
+        onSelectSculpture: () => {},
+        onClose: () => {}
+      })
+    );
+
+    // 5A) Bottom toggle button is labeled "Details" with the 👀 emoji
+    const detailsToggle = view.getByTestId('plot-details-toggle');
+    assert.equal(detailsToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal((detailsToggle.textContent || '').trim(), 'Details');
+    assert.ok(
+      detailsToggle.innerHTML.includes('1f440') || (detailsToggle.textContent || '').includes('👀'),
+      'Expected 👀 icon inside bottom Details button'
+    );
+
+    // 5B) Horizontal scroll fade wrapper dynamically enables right / both / left edge gradients
+    const scrollWrap = view.getByTestId('plot-selector-scroll-wrap');
+    const tablist = scrollWrap.querySelector('[role="tablist"]');
+    assert.ok(tablist);
+
+    // Simulate horizontal overflow (scrollWidth 420 > clientWidth 220)
+    let mockScrollLeft = 0;
+    Object.defineProperty(tablist, 'clientWidth', { configurable: true, get: () => 220 });
+    Object.defineProperty(tablist, 'scrollWidth', { configurable: true, get: () => 420 });
+    Object.defineProperty(tablist, 'scrollLeft', {
+      configurable: true,
+      get: () => mockScrollLeft,
+      set: (v) => {
+        mockScrollLeft = v;
+      }
+    });
+
+    // At far left -> right edge gradient leading into Details button ONLY
+    RTL.fireEvent.scroll(tablist);
+    assert.equal(scrollWrap.getAttribute('data-can-scroll-left'), 'false');
+    assert.equal(scrollWrap.getAttribute('data-can-scroll-right'), 'true');
+    assert.equal(scrollWrap.classList.contains('has-scroll-left'), false);
+    assert.equal(scrollWrap.classList.contains('has-scroll-right'), true);
+
+    // Mid-scroll -> BOTH left and right edge gradients visible
+    mockScrollLeft = 80;
+    RTL.fireEvent.scroll(tablist);
+    assert.equal(scrollWrap.getAttribute('data-can-scroll-left'), 'true');
+    assert.equal(scrollWrap.getAttribute('data-can-scroll-right'), 'true');
+    assert.equal(scrollWrap.classList.contains('has-scroll-left'), true);
+    assert.equal(scrollWrap.classList.contains('has-scroll-right'), true);
+
+    // Scrolled all the way right -> left edge gradient ONLY
+    mockScrollLeft = 200;
+    RTL.fireEvent.scroll(tablist);
+    assert.equal(scrollWrap.getAttribute('data-can-scroll-left'), 'true');
+    assert.equal(scrollWrap.getAttribute('data-can-scroll-right'), 'false');
+    assert.equal(scrollWrap.classList.contains('has-scroll-left'), true);
+    assert.equal(scrollWrap.classList.contains('has-scroll-right'), false);
+
+    // 5C) Every non-pending object label includes 👀 button IMMEDIATELY to the left of the Share Link (🔗) button
+    const detailsBtns = view.getAllByTestId('plot-artwork-details-btn');
+    const copyBtns = view.getAllByTestId('plot-artwork-label-copy-btn');
+    assert.equal(detailsBtns.length, 2);
+    assert.equal(copyBtns.length, 2);
+    for (let i = 0; i < detailsBtns.length; i += 1) {
+      assert.ok(
+        detailsBtns[i].innerHTML.includes('1f440') || (detailsBtns[i].textContent || '').includes('👀'),
+        'Expected 👀 icon on object details button'
+      );
+      assert.equal(
+        detailsBtns[i].nextElementSibling,
+        copyBtns[i],
+        'Expected 👀 details button to sit immediately to the left of the Share Link button on each object label'
+      );
+    }
+
+    // 5D) Clicking 👀 on an object label selects that object and opens the Details drawer directly to its details
+    assert.equal(view.queryByTestId('plot-artwork-details'), null);
+    RTL.fireEvent.click(detailsBtns[0]);
+    assert.ok(view.getByTestId('plot-artwork-details'));
+    assert.equal(detailsToggle.getAttribute('aria-expanded'), 'true');
+  });
 });

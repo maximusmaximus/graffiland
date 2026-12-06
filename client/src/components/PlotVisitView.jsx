@@ -1225,6 +1225,88 @@ export default function PlotVisitView({
     [onSelectSculpture, selectedSculptureId, selectedTarget]
   );
 
+  const handleOpenArtworkDetails = useCallback(
+    (sc) => {
+      if (!sc?.id) return;
+      if (sc.isPendingPreview && typeof onSelectSculpture === 'function') {
+        onSelectSculpture(sc);
+        return;
+      }
+      setSelectedTarget('artwork');
+      setSelectedSculptureId(sc.id);
+      setEditingLand(false);
+      setEditingArtworkId('');
+      setConfirmRemoveId('');
+      setIsMapFull(false);
+      setDetailsExpanded(true);
+      setDetailsScrolled(false);
+      if (isDesktop && desktopStagePct <= 0) {
+        setDesktopStagePct(52);
+      }
+      setFocusSculptureTick((t) => t + 1);
+      const map = mapRef.current;
+      if (map) {
+        const vol = activeParcelRef.current ? resolveParcelVolume(activeParcelRef.current) : null;
+        const target = resolveSculptureWorldTarget(sc, vol);
+        if (target && Number.isFinite(target.lat) && Number.isFinite(target.lng)) {
+          map.setView([target.lat, target.lng], Math.max(20, map.getZoom?.() || 20), {
+            animate: true
+          });
+          map2dUserMovedRef.current = false;
+        }
+      }
+    },
+    [desktopStagePct, isDesktop, onSelectSculpture]
+  );
+
+  const selectorPillsRef = useRef(null);
+  const [selectorScrollEdge, setSelectorScrollEdge] = useState({ left: false, right: false });
+  const syncSelectorScrollEdge = useCallback(() => {
+    const el = selectorPillsRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    const left = el.scrollLeft > 2;
+    const right = maxScroll > 2 && el.scrollLeft < maxScroll - 2;
+    setSelectorScrollEdge((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right }
+    );
+  }, []);
+
+  useEffect(() => {
+    if (isMapFull) return undefined;
+    syncSelectorScrollEdge();
+    const rafId =
+      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(syncSelectorScrollEdge)
+        : 0;
+    const el = selectorPillsRef.current;
+    let ro = null;
+    if (el && typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(syncSelectorScrollEdge);
+      ro.observe(el);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', syncSelectorScrollEdge);
+    }
+    return () => {
+      if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (ro) ro.disconnect();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', syncSelectorScrollEdge);
+      }
+    };
+  }, [
+    isMapFull,
+    detailsExpanded,
+    landDisplayName,
+    activeSculptures.length,
+    pendingPreviewSculptures.length,
+    selectedTarget,
+    syncSelectorScrollEdge
+  ]);
+
   const activeParcelRef = useRef(activeParcel);
   const stageParcelsRef = useRef(stageParcels);
   const visibleSculpturesRef = useRef(mapDisplaySculptures);
@@ -2446,6 +2528,7 @@ export default function PlotVisitView({
                 }
                 onSelectParcel={handleSelectNeighborOnMap}
                 onSelectSculpture={handleSelectArtworkTarget}
+                onShowSculptureDetails={handleOpenArtworkDetails}
                 onOpenSculptureView={onSelectSculpture}
                 canOwnerManageSculpture={canOwnerManageLabelArtwork}
                 onEditSculpture={handleEditLabelArtwork}
@@ -2913,6 +2996,20 @@ export default function PlotVisitView({
                           )}
                           <button
                             type="button"
+                            className="plot-iso-callout-details-btn"
+                            data-testid="plot-artwork-details-btn"
+                            data-sculpture-id={c.sculptureId}
+                            aria-label={`Details for ${c.title}`}
+                            title={`View details for "${c.title}"`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenArtworkDetails(c.sculpture);
+                            }}
+                          >
+                            <XeroIcon emoji="👀" size={c.sizeTier === 'large' ? 13 : 11} />
+                          </button>
+                          <button
+                            type="button"
                             className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
                             data-testid="plot-artwork-label-copy-btn"
                             data-sculpture-id={c.sculptureId}
@@ -3104,7 +3201,21 @@ export default function PlotVisitView({
             >
               {/* Selector Pill Bar (Land Label + Each Artwork + Expand/Collapse) */}
               <div className="plot-visit-selector-bar">
-                <div className="plot-visit-selector-pills" role="tablist" aria-label="Plot items">
+                <div
+                  className={`plot-visit-selector-pills-wrap ${
+                    selectorScrollEdge.left ? 'has-scroll-left' : ''
+                  } ${selectorScrollEdge.right ? 'has-scroll-right' : ''}`.trim()}
+                  data-testid="plot-selector-scroll-wrap"
+                  data-can-scroll-left={selectorScrollEdge.left ? 'true' : 'false'}
+                  data-can-scroll-right={selectorScrollEdge.right ? 'true' : 'false'}
+                >
+                  <div
+                    ref={selectorPillsRef}
+                    className="plot-visit-selector-pills"
+                    role="tablist"
+                    aria-label="Plot items"
+                    onScroll={syncSelectorScrollEdge}
+                  >
                   <button
                     type="button"
                     role="tab"
@@ -3190,12 +3301,14 @@ export default function PlotVisitView({
                       </button>
                     );
                   })}
+                  </div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-xs plot-details-toggle-btn"
                   data-testid="plot-details-toggle"
                   aria-expanded={detailsExpanded}
+                  aria-label={detailsExpanded ? 'Hide Details' : 'Show Details'}
                   onClick={() => {
                     setDetailsExpanded((v) => {
                       const next = !v;
@@ -3208,7 +3321,17 @@ export default function PlotVisitView({
                     });
                   }}
                 >
-                  {detailsExpanded ? '▾ Hide Details' : '▴ Show Details'}
+                  {detailsExpanded ? (
+                    <span className="plot-details-toggle-label">
+                      <span aria-hidden="true">▾</span>
+                      <span>Hide Details</span>
+                    </span>
+                  ) : (
+                    <span className="plot-details-toggle-label">
+                      <XeroIcon emoji="👀" size={14} />
+                      <span>Details</span>
+                    </span>
+                  )}
                 </button>
               </div>
 
