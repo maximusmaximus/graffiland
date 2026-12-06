@@ -10618,6 +10618,72 @@ html.publish-modal-open .webgl-overlay {
   max-width: 740px;
 }
 
+.land-mgmt-modal-header {
+  align-items: center;
+  gap: 8px;
+}
+
+.land-mgmt-modal-header:has(.info-tip-unfold) {
+  align-items: flex-start;
+}
+
+.land-mgmt-modal-title {
+  display: block;
+  flex: 1 1 0%;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.land-mgmt-title-heading {
+  display: inline;
+}
+
+.land-mgmt-title-icon {
+  display: inline-block;
+  vertical-align: -0.18em;
+  margin-right: 6px;
+}
+
+.land-mgmt-title-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  vertical-align: baseline;
+  max-width: 100%;
+}
+
+.land-mgmt-title-tail:has(.info-tip-unfold) {
+  display: flex;
+  flex-wrap: wrap;
+  white-space: normal;
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .land-mgmt-modal-title {
+    font-size: 15.5px;
+    line-height: 1.22;
+  }
+
+  .land-mgmt-title-icon {
+    margin-right: 5px;
+  }
+
+  .land-mgmt-title-tail {
+    gap: 5px;
+  }
+
+  .land-mgmt-modal-header .modal-header-actions {
+    gap: 5px;
+  }
+
+  .land-mgmt-modal-header .modal-header-actions .btn {
+    padding: 7px 9px;
+  }
+}
+
 .land-mgmt-selector-wrap {
   display: flex;
   flex-direction: column;

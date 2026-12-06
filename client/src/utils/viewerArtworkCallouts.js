@@ -7,6 +7,8 @@
  * sleek elbow leader lines + arrowhead polygons pointing directly to each artwork.
  */
 
+import { formatLeaderPolylinePoints, routeLeaderPolyline } from './map3dLabelOverlay.js';
+
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
@@ -261,6 +263,42 @@ export function computeViewerArtworkCallouts({
       polylinePoints: `${Math.round(fromX)},${Math.round(fromY)} ${Math.round(elbowX)},${Math.round(elbowY)} ${Math.round(tx)},${Math.round(ty)}`,
       arrowPoints
     });
+  }
+
+  if (results.length > 1 || (Array.isArray(reservedRects) && reservedRects.length > 0)) {
+    const hudObstacles = Array.isArray(reservedRects) ? reservedRects : [];
+    for (let i = 0; i < results.length; i += 1) {
+      const cur = results[i];
+      const obstacles = [...hudObstacles];
+      for (let j = 0; j < results.length; j += 1) {
+        if (j === i) continue;
+        const peer = results[j];
+        obstacles.push({ x: peer.pillX, y: peer.pillY, w: peer.pillW, h: peer.pillH });
+      }
+      const routed = routeLeaderPolyline(
+        [
+          { x: cur.fromX, y: cur.fromY },
+          { x: cur.elbowX, y: cur.elbowY },
+          { x: cur.targetX, y: cur.targetY }
+        ],
+        obstacles,
+        { pad: 3, clearance: 6, viewportWidth: w, viewportHeight: h }
+      );
+      if (routed.length >= 2) {
+        const prevPt = routed[routed.length - 2];
+        const endPt = routed[routed.length - 1];
+        cur.leaderPoints = routed;
+        cur.polylinePoints = formatLeaderPolylinePoints(routed);
+        cur.arrowPoints = buildArrowheadPoints(
+          prevPt.x,
+          prevPt.y,
+          endPt.x,
+          endPt.y,
+          cur.isPrimary ? 7.5 : 6,
+          0.44
+        );
+      }
+    }
   }
 
   return results;
