@@ -3790,7 +3790,7 @@ html.publish-modal-open .webgl-overlay {
 .mobile-map-controls {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   flex-shrink: 0;
 }
@@ -3803,6 +3803,63 @@ html.publish-modal-open .webgl-overlay {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.09);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mobile-map-controls .mobile-map-segmented {
+  display: flex;
+  width: 100%;
+}
+
+.mobile-map-controls .mobile-map-segmented .btn {
+  flex: 1 1 0%;
+  min-width: 0;
+  white-space: nowrap;
+  padding-inline: 8px;
+}
+
+.mobile-map-fullscreen-topbar .mobile-map-segmented {
+  flex: 0 1 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mobile-map-fullscreen-topbar .mobile-map-segmented::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-map-fullscreen-topbar .mobile-map-segmented .btn {
+  white-space: nowrap;
+  padding-inline: 7px;
+  flex-shrink: 0;
+}
+
+.map-recenter-fab.is-square-icon.is-expanded {
+  border-color: rgba(0, 245, 212, 0.72);
+  background: rgba(0, 245, 212, 0.16);
+  box-shadow: 0 0 12px rgba(0, 245, 212, 0.28);
+}
+
+.mobile-land-compact-stat.is-recent,
+.mobile-sc-chip.is-recent {
+  color: #a5f3fc;
+  font-weight: 600;
+}
+
+.mobile-land-compact-stat.is-recent.is-fresh,
+.mobile-sc-chip.is-recent.is-fresh {
+  color: #fde68a;
+}
+
+.mobile-land-latest-art-note {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.25;
+  color: rgba(214, 244, 255, 0.86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mobile-map-canvas {

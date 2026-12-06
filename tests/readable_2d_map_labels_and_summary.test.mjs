@@ -474,15 +474,16 @@ describe('Readable 2D Map Labels, Pin Decluttering, Toolbar Fit & Organized Near
       'Stale selection of a permanent land must clear when expiring-only filter hides it'
     );
 
-    // Expand full-screen map -> expiring toggle stays visible & interactive in topbar
-    RTL.fireEvent.click(view.getByTestId('mobile-map-expand-header-btn'));
+    // Expand full-screen map via in-map icon -> expiring toggle stays visible & interactive in topbar
+    assert.equal(view.queryByTestId('mobile-map-expand-header-btn'), null);
+    RTL.fireEvent.click(view.getByTestId('mobile-map-fullscreen-btn'));
     const fullFilterBtn = view.getByTestId('mobile-map-fullscreen-expiring-filter-btn');
     assert.equal(fullFilterBtn.getAttribute('aria-pressed'), 'true');
 
     // Toggle filter OFF from full-screen and collapse back -> both lands restored
     RTL.fireEvent.click(fullFilterBtn);
     assert.equal(fullFilterBtn.getAttribute('aria-pressed'), 'false');
-    RTL.fireEvent.click(view.getByTestId('mobile-map-expand-header-btn'));
+    RTL.fireEvent.click(view.getByTestId('mobile-map-fullscreen-btn'));
     assert.equal(view.getAllByTestId('mobile-land-card').length, 2);
     assert.ok(view.getByTestId('mobile-map-tab-objects').textContent.includes('Objects (3)'));
   });

@@ -10,6 +10,7 @@ import {
 } from '../../utils/clipboard.js';
 import { evaluateArFloatingLandChatAccess } from '../../utils/arFloatingLandLabels.js';
 import {
+  formatCompactRelativeTime,
   formatSculptureAssetMeta,
   formatShortDate,
   groupNearestLandsWithSculptures,
@@ -17,7 +18,8 @@ import {
   isLandOwnedByUser,
   isLandPubliclyAddable,
   resolveLandColorTheme,
-  resolveLandCoords
+  resolveLandCoords,
+  resolveSculptureActivityMs
 } from '../../utils/landMapHelpers.js';
 import {
   matchesLandFilterQuery,
@@ -78,6 +80,7 @@ export default function MobileMapSheet({
   onClose,
   nowMsOverride = null
 }) {
+  const [localFilterMode, setLocalFilterMode] = useState(areaFilterMode || 'nearby');
   const [mapHeightMode, setMapHeightMode] = useState('compact'); // 'compact' | 'fullscreen'
   const [mapDimensionMode, setMapDimensionMode] = useState(() =>
     initialDimensionMode === '2d' ? '2d' : '3d'
@@ -130,6 +133,25 @@ export default function MobileMapSheet({
     setBannerDismissed(false);
   }, [fallbackReason]);
 
+  useEffect(() => {
+    setLocalFilterMode(areaFilterMode || 'nearby');
+  }, [areaFilterMode]);
+
+  const effectiveFilterMode =
+    typeof setAreaFilterMode === 'function' ? areaFilterMode || 'nearby' : localFilterMode;
+  const isRecentMode = effectiveFilterMode === 'recent';
+
+  const handleChangeFilterMode = (nextMode) => {
+    const normalized =
+      nextMode === 'all' || nextMode === 'recent' ? nextMode : 'nearby';
+    if (normalized !== effectiveFilterMode) {
+      setLocalSelectedParcelId('');
+      setLocalFocusTick((t) => t + 1);
+    }
+    setLocalFilterMode(normalized);
+    setAreaFilterMode?.(normalized);
+  };
+
   const effectiveSelectedParcelId = localSelectedParcelId;
 
   const fallbackParcelCoords = useMemo(() => {
@@ -172,12 +194,12 @@ export default function MobileMapSheet({
         parcels: effectiveParcels,
         sculptures: effectiveSculptures,
         location,
-        filterMode: areaFilterMode,
+        filterMode: effectiveFilterMode,
         radiusMeters: 5000,
         nowMs,
         unitSystem
       }),
-    [effectiveParcels, effectiveSculptures, location, areaFilterMode, nowMs, unitSystem]
+    [effectiveParcels, effectiveSculptures, location, effectiveFilterMode, nowMs, unitSystem]
   );
 
   const filteredMapLands = useMemo(() => {
@@ -187,14 +209,23 @@ export default function MobileMapSheet({
 
   const displayedLands = useMemo(() => {
     const q = mobileSearchQuery.trim();
+    const searchPool = isRecentMode ? grouped.recentLands || grouped.allLands : grouped.allLands;
     const base = !q
       ? grouped.displayedLands
-      : grouped.allLands.filter((land) =>
+      : searchPool.filter((land) =>
           matchesLandFilterQuery(land, q, land.displayName || '')
         );
     if (!expiringOnly) return base;
     return base.filter((land) => isLandExpiringOrNeedsHumanArt(land, nowMs));
-  }, [mobileSearchQuery, expiringOnly, grouped.displayedLands, grouped.allLands, nowMs]);
+  }, [
+    mobileSearchQuery,
+    expiringOnly,
+    isRecentMode,
+    grouped.displayedLands,
+    grouped.recentLands,
+    grouped.allLands,
+    nowMs
+  ]);
 
   useEffect(() => {
     if (expiringOnly && grouped.expiringCount === 0 && !mobileSearchQuery.trim()) {
@@ -223,6 +254,20 @@ export default function MobileMapSheet({
     const items = [];
     const seenIds = new Set();
     const landById = new Map();
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const buildActivityFields = (sc, parentLand) => {
+      const scMs = Number.isFinite(Number(sc?.recentActivityMs))
+        ? Number(sc.recentActivityMs)
+        : resolveSculptureActivityMs(sc);
+      const effectiveMs = scMs ?? parentLand?.recentActivityMs ?? null;
+      const label =
+        (scMs !== null ? sc?.recentActivityLabel || formatCompactRelativeTime(scMs, nowMs) : '') ||
+        parentLand?.recentActivityLabel ||
+        '';
+      const isFreshToday =
+        effectiveMs !== null && Math.max(0, Number(nowMs || Date.now()) - effectiveMs) <= DAY_MS;
+      return { recentActivityMs: effectiveMs, recentActivityLabel: label, isFreshToday };
+    };
     for (const land of displayedLands) {
       if (land?.parcelId) landById.set(land.parcelId, land);
       for (const sc of land?.sculptures || []) {
@@ -238,7 +283,8 @@ export default function MobileMapSheet({
           land,
           distanceMeters: distM,
           distanceLabel:
-            distM !== null ? formatDistance(distM, unitSystem) : land.distanceLabel || ''
+            distM !== null ? formatDistance(distM, unitSystem) : land.distanceLabel || '',
+          ...buildActivityFields(sc, land)
         });
       }
     }
@@ -261,17 +307,29 @@ export default function MobileMapSheet({
         land: parentLand,
         distanceMeters: distM,
         distanceLabel:
-          distM !== null ? formatDistance(distM, unitSystem) : parentLand?.distanceLabel || ''
+          distM !== null ? formatDistance(distM, unitSystem) : parentLand?.distanceLabel || '',
+        ...buildActivityFields(sc, parentLand)
       });
     }
-    items.sort((a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity));
+    if (isRecentMode) {
+      items.sort((a, b) => {
+        const ta = a.recentActivityMs ?? -Infinity;
+        const tb = b.recentActivityMs ?? -Infinity;
+        if (tb !== ta) return tb - ta;
+        return (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity);
+      });
+    } else {
+      items.sort((a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity));
+    }
     return items;
   }, [
     displayedLands,
     expiringOnly,
+    isRecentMode,
     filteredMapSculptures,
     effectiveSculptures,
     grouped.displayedSculptures,
+    nowMs,
     unitSystem
   ]);
   const showFallbackBanner = Boolean(
@@ -449,6 +507,7 @@ export default function MobileMapSheet({
       category: 'land',
       label: land.displayName || 'Land',
       subtitle: [
+        isRecentMode && land.recentActivityLabel ? land.recentActivityLabel : '',
         land.distanceLabel ? `${land.distanceLabel} away` : '',
         `${(land.sculptures || []).length} art`,
         land.stewardUsername ? `@${land.stewardUsername}` : ''
@@ -456,7 +515,7 @@ export default function MobileMapSheet({
         .filter(Boolean)
         .join(' · ')
     }));
-  }, [grouped.displayedLands]);
+  }, [grouped.displayedLands, isRecentMode]);
 
   useEffect(() => {
     if (skipNextMobileAutoSearchRef.current) {
@@ -710,7 +769,6 @@ export default function MobileMapSheet({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isFullMap]);
 
-  const mapToggleLabel = isFullMap ? 'Exit Full' : 'Expand Map';
   const focusedLandOwned = focusedLand
     ? isLandOwnedByUser(focusedLand, { user, ownedParcelIds })
     : false;
@@ -732,31 +790,56 @@ export default function MobileMapSheet({
     onOpenSearchAdd(target);
   };
 
+  const recentSubtitleNote = useMemo(() => {
+    if (!isRecentMode) return '';
+    if (grouped.recentTodayCount > 0) {
+      return `Newest first · ${grouped.recentTodayCount} today`;
+    }
+    if (grouped.recentWeekCount > 0) {
+      return `Newest first · ${grouped.recentWeekCount} this week`;
+    }
+    return 'Newest first';
+  }, [isRecentMode, grouped.recentTodayCount, grouped.recentWeekCount]);
+
   return (
     <div
       className={`mobile-map-overlay ${isFullMap ? 'is-fullscreen-mode' : ''}`.trim()}
       data-testid="mobile-map-overlay"
       data-map-fullscreen={isFullMap ? 'true' : 'false'}
+      data-filter-mode={effectiveFilterMode}
       data-expiring-filter={expiringOnly ? 'true' : 'false'}
       role="dialog"
       aria-label="Nearest Lands and Sculptures Map"
     >
       {isFullMap ? (
         <div className="mobile-map-fullscreen-topbar" data-testid="mobile-map-fullscreen-topbar">
-          <div className="mobile-map-segmented" role="group" aria-label="Distance filter">
+          <div className="mobile-map-segmented" role="group" aria-label="Land filter">
             <button
               type="button"
-              className={`btn btn-xs ${areaFilterMode === 'nearby' ? 'btn-primary' : ''}`}
-              onClick={() => setAreaFilterMode?.('nearby')}
+              className={`btn btn-xs ${effectiveFilterMode === 'nearby' ? 'btn-primary' : ''}`}
+              data-testid="mobile-map-filter-nearby-btn"
+              aria-pressed={effectiveFilterMode === 'nearby'}
+              onClick={() => handleChangeFilterMode('nearby')}
             >
               Nearest{grouped.nearbyLands.length > 0 ? ` (${grouped.nearbyLands.length})` : ` (${nearbyRadiusLabel})`}
             </button>
             <button
               type="button"
-              className={`btn btn-xs ${areaFilterMode === 'all' ? 'btn-primary' : ''}`}
-              onClick={() => setAreaFilterMode?.('all')}
+              className={`btn btn-xs ${effectiveFilterMode === 'all' ? 'btn-primary' : ''}`}
+              data-testid="mobile-map-filter-all-btn"
+              aria-pressed={effectiveFilterMode === 'all'}
+              onClick={() => handleChangeFilterMode('all')}
             >
               All ({grouped.allLands.length})
+            </button>
+            <button
+              type="button"
+              className={`btn btn-xs ${effectiveFilterMode === 'recent' ? 'btn-primary' : ''}`}
+              data-testid="mobile-map-filter-recent-btn"
+              aria-pressed={effectiveFilterMode === 'recent'}
+              onClick={() => handleChangeFilterMode('recent')}
+            >
+              Recent
             </button>
           </div>
           <div className="mobile-map-header-actions">
@@ -777,15 +860,6 @@ export default function MobileMapSheet({
                 {expiringOnly && <span className="mobile-expiring-filter-clear" aria-hidden="true">✕</span>}
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-xs btn-primary"
-              data-testid="mobile-map-expand-header-btn"
-              onClick={toggleFullMap}
-              aria-label={mapToggleLabel}
-            >
-              <XeroIcon emoji="↙️" size={12} /> {mapToggleLabel}
-            </button>
             <button
               ref={mobileSearchTriggerRef}
               type="button"
@@ -824,9 +898,18 @@ export default function MobileMapSheet({
         <>
           <div className="mobile-map-header">
             <div className="mobile-map-title-group">
-              <XeroIcon emoji={listTab === 'objects' ? '🧊' : '🗺️'} size={20} />
+              <XeroIcon
+                emoji={listTab === 'objects' ? '🧊' : isRecentMode ? '🕒' : '🗺️'}
+                size={20}
+              />
               <div className="mobile-map-title">
-                {listTab === 'objects' ? 'Nearby Objects' : 'Nearest Lands'}
+                {isRecentMode
+                  ? listTab === 'objects'
+                    ? 'Recent Objects'
+                    : 'Recent Lands'
+                  : listTab === 'objects'
+                  ? 'Nearby Objects'
+                  : 'Nearest Lands'}
               </div>
             </div>
             <div className="mobile-map-header-actions">
@@ -908,32 +991,35 @@ export default function MobileMapSheet({
           )}
 
           <div className="mobile-map-controls">
-            <div className="mobile-map-segmented" role="group" aria-label="Distance filter">
+            <div className="mobile-map-segmented" role="group" aria-label="Land filter">
               <button
                 type="button"
-                className={`btn btn-xs ${areaFilterMode === 'nearby' ? 'btn-primary' : ''}`}
-                onClick={() => setAreaFilterMode?.('nearby')}
+                className={`btn btn-xs ${effectiveFilterMode === 'nearby' ? 'btn-primary' : ''}`}
+                data-testid="mobile-map-filter-nearby-btn"
+                aria-pressed={effectiveFilterMode === 'nearby'}
+                onClick={() => handleChangeFilterMode('nearby')}
               >
                 Nearest{grouped.nearbyLands.length > 0 ? ` (${grouped.nearbyLands.length})` : ` (${nearbyRadiusLabel})`}
               </button>
               <button
                 type="button"
-                className={`btn btn-xs ${areaFilterMode === 'all' ? 'btn-primary' : ''}`}
-                onClick={() => setAreaFilterMode?.('all')}
+                className={`btn btn-xs ${effectiveFilterMode === 'all' ? 'btn-primary' : ''}`}
+                data-testid="mobile-map-filter-all-btn"
+                aria-pressed={effectiveFilterMode === 'all'}
+                onClick={() => handleChangeFilterMode('all')}
               >
-                All Lands ({grouped.allLands.length})
+                All ({grouped.allLands.length})
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs ${effectiveFilterMode === 'recent' ? 'btn-primary' : ''}`}
+                data-testid="mobile-map-filter-recent-btn"
+                aria-pressed={effectiveFilterMode === 'recent'}
+                onClick={() => handleChangeFilterMode('recent')}
+              >
+                Recent
               </button>
             </div>
-
-            <button
-              type="button"
-              className="btn btn-xs"
-              data-testid="mobile-map-expand-header-btn"
-              onClick={toggleFullMap}
-              aria-label={mapToggleLabel}
-            >
-              <XeroIcon emoji="↕️" size={12} /> {mapToggleLabel}
-            </button>
           </div>
         </>
       )}
@@ -1016,7 +1102,9 @@ export default function MobileMapSheet({
                 aria-label="Mobile land and place search results"
               >
                 {!mobileSearchQuery.trim() && (
-                  <div className="mobile-map-search-section-label">Closest Lands</div>
+                  <div className="mobile-map-search-section-label">
+                    {isRecentMode ? 'Recent Lands' : 'Closest Lands'}
+                  </div>
                 )}
                 {displayedSearchSuggestions.map((item, idx) => {
                   const isLand = Boolean(item.isVirtualLand || item.category === 'land');
@@ -1104,7 +1192,7 @@ export default function MobileMapSheet({
             sculptures={mapDisplaySculptures}
             parcels={filteredMapLands}
             userLocation={location}
-            focusArea={areaFilterMode === 'nearby' && !grouped.autoFallbackToAll}
+            focusArea={effectiveFilterMode === 'nearby' && !grouped.autoFallbackToAll}
             areaRadiusMeters={5000}
             selectedSculptureId={mapSelectedSculpture?.id || ''}
             selectedParcelId={effectiveSelectedParcelId}
@@ -1146,6 +1234,9 @@ export default function MobileMapSheet({
               <strong className="mobile-map-fullscreen-dock-title">{focusedLand.displayName}</strong>
             </div>
             <span className="mobile-map-fullscreen-dock-meta mono">
+              {isRecentMode && focusedLand.recentActivityLabel
+                ? `🕒 ${focusedLand.recentActivityLabel} · `
+                : ''}
               {focusedLand.distanceLabel ? `${focusedLand.distanceLabel} · ` : ''}
               {focusedLand.compactDimensionsLabel
                 ? `${focusedLand.compactDimensionsLabel} · `
@@ -1251,6 +1342,7 @@ export default function MobileMapSheet({
         className="mobile-map-list"
         data-testid="mobile-nearest-lands-list"
         data-list-tab={listTab}
+        data-filter-mode={effectiveFilterMode}
         data-expiring-filter={expiringOnly ? 'true' : 'false'}
       >
         <div className="mobile-map-summary">
@@ -1258,14 +1350,22 @@ export default function MobileMapSheet({
             <div className="mobile-map-summary-left">
               <strong>
                 {listTab === 'objects'
-                  ? expiringOnly
+                  ? isRecentMode
+                    ? expiringOnly
+                      ? `Expiring Recent Objects (${nearbyObjectsList.length})`
+                      : `Recent Objects (${nearbyObjectsList.length})`
+                    : expiringOnly
                     ? `Expiring Objects (${nearbyObjectsList.length})`
                     : `Nearby Objects (${nearbyObjectsList.length})`
+                  : isRecentMode
+                  ? expiringOnly
+                    ? `Expiring Recent Lands (${displayedLands.length})`
+                    : `Recent Lands (${displayedLands.length})`
                   : expiringOnly
                   ? `Expiring Lands (${displayedLands.length})`
                   : grouped.autoFallbackToAll
                   ? `Closest Lands (${displayedLands.length})`
-                  : areaFilterMode === 'nearby' && location
+                  : effectiveFilterMode === 'nearby' && location
                   ? `Nearest Lands (${displayedLands.length})`
                   : `All Lands (${displayedLands.length})`}
               </strong>
@@ -1274,7 +1374,12 @@ export default function MobileMapSheet({
                   Needs human art
                 </span>
               )}
-              {!expiringOnly && grouped.autoFallbackToAll && (
+              {!expiringOnly && isRecentMode && (
+                <span className="mobile-map-fallback-note" data-testid="mobile-map-recent-note">
+                  {recentSubtitleNote}
+                </span>
+              )}
+              {!expiringOnly && !isRecentMode && grouped.autoFallbackToAll && (
                 <span className="mobile-map-fallback-note">
                   None within {nearbyRadiusLabel} · sorted closest
                 </span>
@@ -1349,7 +1454,7 @@ export default function MobileMapSheet({
             </div>
           ) : (
             <div className="mobile-land-sculpture-list" data-testid="mobile-nearby-objects-list">
-              {nearbyObjectsList.map(({ sculpture: sc, land, distanceLabel }) => {
+              {nearbyObjectsList.map(({ sculpture: sc, land, distanceLabel, recentActivityLabel, isFreshToday }) => {
                 const assetMeta = formatSculptureAssetMeta(sc);
                 const isFeatured =
                   Boolean(land?.featuredSculptureId) && sc.id === land.featuredSculptureId;
@@ -1363,6 +1468,7 @@ export default function MobileMapSheet({
                     key={sc.id}
                     className="mobile-land-sculpture-item mobile-nearby-object-card"
                     data-testid="nearby-object-item"
+                    data-sculpture-id={sc.id}
                     role="button"
                     tabIndex={0}
                     onClick={() => {
@@ -1396,6 +1502,14 @@ export default function MobileMapSheet({
                         <div className="mobile-land-sculpture-desc">{sc.description}</div>
                       )}
                       <div className="mobile-land-sculpture-meta">
+                        {isRecentMode && recentActivityLabel && (
+                          <span
+                            className={`mobile-sc-chip is-recent ${isFreshToday ? 'is-fresh' : ''}`.trim()}
+                            data-testid="object-recent-time-badge"
+                          >
+                            <XeroIcon emoji="🕒" size={10} /> {recentActivityLabel}
+                          </span>
+                        )}
                         {distanceLabel && (
                           <span className="mobile-sc-chip is-accent">
                             <XeroIcon emoji="📍" size={10} /> {distanceLabel}
@@ -1661,6 +1775,25 @@ export default function MobileMapSheet({
                   {/* Compact single-line summary strip + one-tap Show Details button */}
                   <div className="mobile-land-compact-row">
                     <div className="mobile-land-compact-meta" data-testid="land-compact-meta">
+                      {isRecentMode && land.recentActivityLabel && (
+                        <>
+                          <span
+                            className={`mobile-land-compact-stat is-recent ${
+                              land.isActiveToday ? 'is-fresh' : ''
+                            }`.trim()}
+                            data-testid="land-recent-time-badge"
+                            title={
+                              land.recentActivitySummary
+                                ? `${land.recentActivitySummary} ${land.recentActivityLabel}`
+                                : land.recentActivityLabel
+                            }
+                          >
+                            <XeroIcon emoji="🕒" size={10} /> {land.recentActivityLabel}
+                            {land.recentActivitySummary ? ` · ${land.recentActivitySummary}` : ''}
+                          </span>
+                          <span className="mobile-land-meta-sep" aria-hidden="true">·</span>
+                        </>
+                      )}
                       {land.distanceLabel && (
                         <>
                           <span className="mobile-land-compact-stat is-accent" data-testid="land-distance-badge">
@@ -1711,6 +1844,17 @@ export default function MobileMapSheet({
                       </button>
                     )}
                   </div>
+                  {isRecentMode &&
+                    land.recentActivityKind === 'new-art' &&
+                    land.latestSculptureTitle && (
+                      <div
+                        className="mobile-land-latest-art-note"
+                        data-testid="land-latest-art-note"
+                        title={`Latest art: ${land.latestSculptureTitle}`}
+                      >
+                        ✨ Latest: {land.latestSculptureTitle}
+                      </div>
+                    )}
 
                   {/* Expanded Land Details & Sculptures Drawer */}
                   {isExpanded && (

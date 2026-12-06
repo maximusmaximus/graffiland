@@ -286,8 +286,9 @@ describe('Mobile Full-Screen Map Refactor & WebGL Context-Loss / Delay Preventio
     assert.equal(document.querySelector('[data-testid="mobile-map-fullscreen-topbar"]'), null);
     assert.ok(document.querySelector('[data-testid="mobile-nearest-lands-list"]'));
 
-    // Expand to Full Screen
-    RTL.fireEvent.click(document.querySelector('[data-testid="mobile-map-expand-header-btn"]'));
+    // Expand to Full Screen via the in-map icon button (header Expand Map button removed)
+    assert.equal(document.querySelector('[data-testid="mobile-map-expand-header-btn"]'), null);
+    RTL.fireEvent.click(document.querySelector('[data-testid="mobile-map-fullscreen-btn"]'));
     assert.equal(overlay.getAttribute('data-map-fullscreen'), 'true');
     assert.ok(
       document.querySelector('[data-testid="mobile-map-fullscreen-topbar"]'),
