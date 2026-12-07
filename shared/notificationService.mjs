@@ -936,6 +936,18 @@ export async function notifyLandMinted(
       landTitle: safeTitle,
       parcelId: cleanParcel,
       parcelUrl,
+      ...(volume &&
+      Number.isFinite(Number(volume.widthMeters)) &&
+      Number.isFinite(Number(volume.depthMeters)) &&
+      Number.isFinite(Number(volume.heightMeters))
+        ? {
+            volume: {
+              widthMeters: Number(volume.widthMeters),
+              depthMeters: Number(volume.depthMeters),
+              heightMeters: Number(volume.heightMeters)
+            }
+          }
+        : {}),
       txHash: String(txHash || '').trim()
     },
     dedupeKey: `land_minted:${cleanParcel}:${cleanSub}`,

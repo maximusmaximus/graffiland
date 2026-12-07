@@ -742,11 +742,11 @@ export default function MapView({
         const detailsBtnHtml = onOpenLandPreviewRef.current
           ? `<button type="button" class="map-land-label-details-btn" data-testid="map-land-details-btn" data-parcel-id="${escapeHtml(
               p.parcelId
-            )}" aria-label="Show Details — open full preview for ${escapeHtml(
+            )}" aria-label="Details — open full preview for ${escapeHtml(
               landTitle
             )}" title="Open full preview &amp; details for ${escapeHtml(
               landTitle
-            )}">Show Details</button>`
+            )}">Details</button>`
           : '';
         const qrBtnHtml = `<button type="button" class="map-land-label-qr-btn" data-testid="map-land-qr-btn" data-parcel-id="${escapeHtml(
           p.parcelId

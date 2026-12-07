@@ -1259,10 +1259,10 @@ export default function MobileMapSheet({
                   markLandSeenById(focusedLand.parcelId);
                   onOpenLandPreview(focusedLand);
                 }}
-                aria-label={`Show Details — open full preview for ${focusedLand.displayName}`}
+                aria-label={`Details — open full preview for ${focusedLand.displayName}`}
                 title={`Open full preview & details for ${focusedLand.displayName}`}
               >
-                Show Details
+                Details
               </button>
             )}
             {focusedLandCanSearchAdd && (
@@ -1832,7 +1832,7 @@ export default function MobileMapSheet({
                         type="button"
                         className="btn btn-xs mobile-land-show-details-btn"
                         data-testid="land-card-show-details-btn"
-                        aria-label={`Show full details for ${land.displayName}`}
+                        aria-label={`Details — open full preview for ${land.displayName}`}
                         title={`Open full preview for ${land.displayName}`}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -1840,7 +1840,7 @@ export default function MobileMapSheet({
                           onOpenLandPreview(land);
                         }}
                       >
-                        Show Details
+                        Details
                       </button>
                     )}
                   </div>

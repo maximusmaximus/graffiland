@@ -2129,8 +2129,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
         );
       });
 
-      // 4) Open on Map triggers onFocusParcel with active parcel
-      RTL.fireEvent.click(view.getByRole('button', { name: /Open on Map/i }));
+      // 4) Map triggers onFocusParcel with active parcel
+      RTL.fireEvent.click(view.getByRole('button', { name: /^🗺️\s*Map$/i }));
       assert.deepEqual(focusedParcels, ['GLAND-9Q8YYK8Y']);
     } finally {
       globalThis.fetch = origFetch;

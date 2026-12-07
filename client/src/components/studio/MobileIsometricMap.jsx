@@ -619,14 +619,14 @@ function MobileIsoSvgFallback({
                     type="button"
                     className="plot-iso-land-details-btn"
                     data-testid="plot-land-label-details-btn"
-                    aria-label={`Show Details — open full preview for ${landName}`}
+                    aria-label={`Details — open full preview for ${landName}`}
                     title={`Open full preview & details for ${landName}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       onOpenLandPreview(primaryEntry.parcel);
                     }}
                   >
-                    Show Details
+                    Details
                   </button>
                 )}
                 {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
@@ -3499,14 +3499,14 @@ export default function MobileIsometricMap({
                       type="button"
                       className="plot-iso-land-details-btn"
                       data-testid="plot-land-label-details-btn"
-                      aria-label={`Show Details — open full preview for ${primaryLandLabel}`}
+                      aria-label={`Details — open full preview for ${primaryLandLabel}`}
                       title={`Open full preview & details for ${primaryLandLabel}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         onOpenLandPreview(primaryEntry.parcel);
                       }}
                     >
-                      Show Details
+                      Details
                     </button>
                   )}
                   {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (

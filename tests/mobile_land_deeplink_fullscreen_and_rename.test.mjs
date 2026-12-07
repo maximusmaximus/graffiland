@@ -490,12 +490,12 @@ describe('Mobile ?land= Deep Link, Full-Screen Map, Guest vs Owner Labels, Login
 
       await RTL.waitFor(() => {
         assert.ok((view.getByTestId('plot-land-label').textContent || '').includes('Renamed Oasis'));
+        assert.ok(
+          dom.window.location.href.includes('land=GLAND-9Q8ZNB7Z') &&
+            dom.window.location.href.includes('slug=renamed-oasis'),
+          `Expected browser URL to sync immutable land ID + new slug, got: ${dom.window.location.href}`
+        );
       });
-      assert.ok(
-        dom.window.location.href.includes('land=GLAND-9Q8ZNB7Z') &&
-          dom.window.location.href.includes('slug=renamed-oasis'),
-        `Expected browser URL to sync immutable land ID + new slug, got: ${dom.window.location.href}`
-      );
       assert.equal(getUserMediaCalls, 0);
     } finally {
       globalThis.fetch = origFetch;

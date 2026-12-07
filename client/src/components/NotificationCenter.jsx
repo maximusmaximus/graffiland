@@ -45,6 +45,10 @@ import {
 } from '../utils/driftWarningNotif.js';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import { buildLandChatLockNoticeOptions } from '../utils/landChatHelpers.js';
+import {
+  localizeMetricDimensionsInText,
+  useMeasurementUnits
+} from '../utils/measurementUnits.js';
 import { isPendingSculptureAction } from '../utils/pendingApprovalPreview.js';
 import {
   cancelRetryNotification,
@@ -585,6 +589,7 @@ function useNotificationEngine({
   };
 
   const globalCooldown = useAnyActiveCooldown();
+  const { unitSystem } = useMeasurementUnits();
   const hasSlowdown = Boolean(globalCooldown?.active);
   const slowdownExplanation = useMemo(
     () => (hasSlowdown ? getSlowdownExplanation(globalCooldown) : null),
@@ -2769,8 +2774,29 @@ function useNotificationEngine({
                       AI
                     </span>
                   )}
-                  {item.meta?.agentName
-                    ? maskNotificationTextAgentName(item.title, {
+                  {localizeMetricDimensionsInText(
+                    item.meta?.agentName
+                      ? maskNotificationTextAgentName(item.title, {
+                          rawAgentName: item.meta.agentName,
+                          username: user?.username || '',
+                          userNumber: user?.userNumber || 0,
+                          email: user?.email || '',
+                          showAgentNames: liveShowAgentNames,
+                          fallback: item.meta?.needsRepair ? 'your paired AI agent' : 'Your paired AI agent'
+                        })
+                      : item.title,
+                    unitSystem,
+                    { volume: item.meta?.volume || null, compact: true }
+                  )}
+                </strong>
+                <span className="notif-item-time">
+                  {isLiveLandChat ? 'On site' : formatRelativeTime(item.createdAt)}
+                </span>
+              </div>
+              <p className="notif-item-msg" data-testid="notif-item-msg">
+                {localizeMetricDimensionsInText(
+                  item.meta?.agentName
+                    ? maskNotificationTextAgentName(item.message, {
                         rawAgentName: item.meta.agentName,
                         username: user?.username || '',
                         userNumber: user?.userNumber || 0,
@@ -2778,23 +2804,10 @@ function useNotificationEngine({
                         showAgentNames: liveShowAgentNames,
                         fallback: item.meta?.needsRepair ? 'your paired AI agent' : 'Your paired AI agent'
                       })
-                    : item.title}
-                </strong>
-                <span className="notif-item-time">
-                  {isLiveLandChat ? 'On site' : formatRelativeTime(item.createdAt)}
-                </span>
-              </div>
-              <p className="notif-item-msg" data-testid="notif-item-msg">
-                {item.meta?.agentName
-                  ? maskNotificationTextAgentName(item.message, {
-                      rawAgentName: item.meta.agentName,
-                      username: user?.username || '',
-                      userNumber: user?.userNumber || 0,
-                      email: user?.email || '',
-                      showAgentNames: liveShowAgentNames,
-                      fallback: item.meta?.needsRepair ? 'your paired AI agent' : 'Your paired AI agent'
-                    })
-                  : item.message}
+                    : item.message,
+                  unitSystem,
+                  { volume: item.meta?.volume || null, compact: true }
+                )}
               </p>
               {isApprovalLink && hasSculpturePreview && (liveReq || effectiveReq) && !isExiting && (
                 <NotificationModelPreview3D

@@ -2570,13 +2570,19 @@ export default function LandIsometricPreview({
           <button
             type="button"
             className="btn btn-xs btn-primary"
+            title="Open on Map"
             onClick={() => onFocusParcel(parcel, volume)}
           >
-            🗺️ Open on Map
+            🗺️ Map
           </button>
         )}
-        <button type="button" className="btn btn-xs btn-outline" onClick={handleCopyCoords}>
-          {coordsCopied ? '✓ Coords Copied' : '📋 Copy Coords'}
+        <button
+          type="button"
+          className="btn btn-xs btn-outline"
+          title={coordsCopied ? 'Coordinates copied!' : 'Copy coordinates'}
+          onClick={handleCopyCoords}
+        >
+          {coordsCopied ? '✓ Copied' : '📋 Coords'}
         </button>
       </div>
     </section>
