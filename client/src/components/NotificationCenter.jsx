@@ -32,6 +32,7 @@ import {
 } from '../utils/browserNotifications.js';
 import { getSlowdownExplanation, useAnyActiveCooldown } from '../utils/abusePow.js';
 import {
+  buildApprovalToastCopyActions,
   buildBatchApprovalSharePayload,
   buildLandOgShareUrl,
   buildSculptureOgShareUrl,
@@ -1585,6 +1586,15 @@ function useNotificationEngine({
               }
             }
           : null;
+        const singleCopyActions = buildApprovalToastCopyActions([
+          {
+            action: reqObj?.action || item?.meta?.action || '',
+            parcelId: targetParcelId,
+            landTitle: targetLandTitle,
+            sculptureId: targetSculptureId,
+            title
+          }
+        ]);
         notifySettingsSaved(
           msg,
           {
@@ -1601,7 +1611,8 @@ function useNotificationEngine({
                     onAction(goLandItem);
                   }
                 }
-              : {})
+              : {}),
+            ...(singleCopyActions.length > 0 ? { extraActions: singleCopyActions } : {})
           }
         );
       }

@@ -13,6 +13,7 @@ import {
   buildLandOgShareUrl,
   buildLandShareToXUrl,
   buildSculptureOgShareUrl,
+  buildApprovalToastCopyActions,
   buildSculptureShareUrl,
   buildShareToXUrl,
   copyToClipboard
@@ -748,9 +749,19 @@ export default function PlotVisitView({
         message: msg,
         ts: Date.now()
       });
+      const plotCopyActions = buildApprovalToastCopyActions([
+        {
+          action: item?.action || signRes?.request?.action || '',
+          parcelId: activeParcel?.parcelId || item.parcelId || '',
+          landTitle: landDisplayName,
+          sculptureId: approvedSculptureId,
+          title
+        }
+      ]);
       notifySettingsSaved(msg, {
         title: 'Model Approved & Live',
-        durationMs: 7000
+        durationMs: 7000,
+        ...(plotCopyActions.length > 0 ? { extraActions: plotCopyActions } : {})
       });
       let nextParcel = signRes?.result?.parcel
         ? { ...(activeParcel || {}), ...signRes.result.parcel }

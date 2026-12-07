@@ -36,6 +36,23 @@ export const GENERATED_CHANGELOG = Object.freeze({
   ]),
   autoEntries: Object.freeze([
     {
+      "id": "drop_pr_314",
+      "date": "2026-12-06",
+      "emoji": "🔔",
+      "badge": "Improved",
+      "category": "social",
+      "isNew": true,
+      "title": "Compact Notification Header, Full-Width Approve-All Confirm",
+      "summary": "We polished your experience: Compact notification header, full-width approve-all confirm, and batch copy links.",
+      "highlights": [
+        "Smoother experience",
+        "Live now"
+      ],
+      "visual": "alerts",
+      "ctaLabel": "Alerts",
+      "ctaPath": "/?open=notifications"
+    },
+    {
       "id": "drop_pr_313",
       "date": "2026-12-06",
       "emoji": "🤖",

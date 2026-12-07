@@ -499,13 +499,61 @@ describe('Notifications & Approvals "Go to Land" Navigation UI (React + jsdom)',
     cleanup();
 
     // Floating SettingsSavedToast renders Go to Land action as an icon-only 🗺️ button with accessible label
+    // plus an icon-only 🔗 copy button when extraActions is provided via buildApprovalToastCopyActions
+    const { buildApprovalToastCopyActions } = await import('../client/src/utils/clipboard.js');
+    const toastCopied = [];
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      value: { writeText: async (text) => toastCopied.push(text) },
+      configurable: true
+    });
+    const singleToastCopy = buildApprovalToastCopyActions(
+      [
+        {
+          action: 'create_sculpture',
+          parcelId: targetParcelId,
+          landTitle: 'Skyline Terrace',
+          sculptureId: 'sc-spire-1',
+          title: 'Place "Glass Spire"'
+        }
+      ],
+      { apiBase: 'https://spray.land' }
+    );
+    assert.equal(singleToastCopy.length, 1);
+    assert.equal(singleToastCopy[0].iconOnly, true);
+
     const toastView = RTL.render(React.createElement(SettingsSavedToast));
     await RTL.act(async () => {
       notifySettingsSaved('Approved & minted "Glass Spire"!', {
         actionLabel: '📍 Go to Land →',
-        onAction: () => navigatedTo.push(`toast:${targetParcelId}`)
+        onAction: () => navigatedTo.push(`toast:${targetParcelId}`),
+        extraActions: singleToastCopy
       });
     });
+    const toastCopyBtn = await RTL.waitFor(() => toastView.getByTestId('settings-toast-copy-links-btn'));
+    assert.equal(toastCopyBtn.textContent.trim(), '', 'Toast copy-link button should be icon-only');
+    assert.match(toastCopyBtn.querySelector('img')?.getAttribute('src') || '', /1f517/);
+    await RTL.act(async () => {
+      RTL.fireEvent.click(toastCopyBtn);
+    });
+    assert.equal(toastCopied[0], 'https://spray.land/share/sculpture/sc-spire-1');
+    assert.equal(toastCopyBtn.textContent.trim(), '✓');
+
+    // Deleted artwork single approval toast falls back to the Land share link (never the deleted sculpture)
+    const deletedToastCopy = buildApprovalToastCopyActions(
+      [
+        {
+          action: 'delete_sculpture',
+          parcelId: targetParcelId,
+          landTitle: 'Skyline Terrace',
+          sculptureId: 'sc-deleted-99',
+          title: 'Delete Artwork'
+        }
+      ],
+      { apiBase: 'https://spray.land' }
+    );
+    await deletedToastCopy[0].onAction();
+    assert.match(toastCopied[1], /\/share\/land\/GLAND-MOBILE77\?slug=skyline-terrace$/);
+
     const toastActionBtn = await RTL.waitFor(() => toastView.getByTestId('settings-toast-action-btn'));
     assert.equal(toastActionBtn.textContent.trim(), '', 'Go to Land toast button should be icon-only');
     assert.match(toastActionBtn.getAttribute('aria-label') || '', /Go to Land/i);
