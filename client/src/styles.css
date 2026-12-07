@@ -16827,9 +16827,10 @@ html.publish-modal-open .webgl-overlay {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 8px;
+  flex-wrap: nowrap;
+  gap: 8px;
   padding: 10px 12px;
+  min-width: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
@@ -16838,16 +16839,31 @@ html.publish-modal-open .webgl-overlay {
   align-items: center;
   gap: 6px;
   font-size: 13px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.notif-header-bell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
 .notif-pill-unread {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  font-size: 10px;
+  min-width: 24px;
+  font-size: 11px;
   font-weight: 800;
-  padding: 2px 7px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  padding: 3px 8px;
   border-radius: 999px;
+  white-space: nowrap;
   background: rgba(255, 62, 127, 0.22);
   color: #fda4af;
   border: 1px solid rgba(255, 62, 127, 0.45);
@@ -16856,6 +16872,8 @@ html.publish-modal-open .webgl-overlay {
 .notif-header-actions {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   gap: 5px;
   margin-left: auto;
 }
@@ -16997,16 +17015,28 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .notif-approve-all-confirm {
-  margin: 8px 12px 6px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  border: 1px solid rgba(0, 245, 212, 0.5);
-  background: linear-gradient(135deg, rgba(0, 245, 212, 0.14), rgba(10, 18, 34, 0.94));
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42), 0 0 14px rgba(0, 245, 212, 0.16);
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 6px;
+  padding: 12px;
+  border-radius: 0;
+  border-top: 1px solid rgba(0, 245, 212, 0.52);
+  border-bottom: 1px solid rgba(0, 245, 212, 0.52);
+  border-left: none;
+  border-right: none;
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.16), rgba(10, 18, 34, 0.96));
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42), inset 0 0 18px rgba(0, 245, 212, 0.08);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  container-type: inline-size;
+  container-name: notif-approve-confirm;
   animation: notifConfirmSlideIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mobile-approval-list .notif-approve-all-confirm {
+  border-radius: 11px;
+  border: 1px solid rgba(0, 245, 212, 0.52);
 }
 
 .notif-approve-all-confirm-copy {
@@ -17023,10 +17053,47 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .notif-approve-all-confirm-actions {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 8px;
-  flex-wrap: wrap;
+  width: 100%;
+}
+
+.notif-approve-all-confirm-btn,
+.notif-approve-all-cancel-btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  white-space: nowrap;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+@container notif-approve-confirm (max-width: 319px) {
+  .notif-approve-all-confirm-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .notif-approve-all-confirm-btn,
+  .notif-approve-all-cancel-btn {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 340px) {
+  .notif-approve-all-confirm-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .notif-approve-all-confirm-btn,
+  .notif-approve-all-cancel-btn {
+    white-space: normal;
+  }
 }
 
 .notif-approve-all-progress {

@@ -36,6 +36,23 @@ export const GENERATED_CHANGELOG = Object.freeze({
   ]),
   autoEntries: Object.freeze([
     {
+      "id": "drop_pr_313",
+      "date": "2026-12-06",
+      "emoji": "🤖",
+      "badge": "Improved",
+      "category": "ai",
+      "isNew": true,
+      "title": "Hide Deleted Art Links, Pair Notification Copy Icons",
+      "summary": "We polished your experience: Hide deleted art links, pair notification copy icons, and use land icon on approval toasts.",
+      "highlights": [
+        "Smoother experience",
+        "Live now"
+      ],
+      "visual": "ai_badge",
+      "ctaLabel": "Pair",
+      "ctaPath": "/?open=pair"
+    },
+    {
       "id": "drop_pr_312",
       "date": "2026-12-06",
       "emoji": "🗺️",

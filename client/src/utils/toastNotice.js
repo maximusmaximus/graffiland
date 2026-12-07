@@ -37,6 +37,7 @@ function nextToastId() {
  *     label: string,
  *     copiedLabel?: string,
  *     emoji?: string,
+ *     iconOnly?: boolean,
  *     actionType?: string,
  *     testId?: string,
  *     variant?: 'primary' | 'secondary',
