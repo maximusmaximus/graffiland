@@ -82,6 +82,9 @@ export function getDb() {
     CREATE INDEX IF NOT EXISTS idx_sculptures_parcel ON sculptures(parcel_id);
     CREATE INDEX IF NOT EXISTS idx_sculptures_hidden ON sculptures(hidden);
     CREATE INDEX IF NOT EXISTS idx_sculptures_lat_lng ON sculptures(lat, lng);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_sculptures_unique_active_tx_hash
+      ON sculptures(LOWER(tx_hash))
+      WHERE hidden = 0 AND tx_hash != '';
 
     CREATE TABLE IF NOT EXISTS land_parcels (
       parcel_id TEXT PRIMARY KEY,
