@@ -143,9 +143,20 @@ export default function MobilePairApprovalDropdown({
     };
   }, []);
 
+  const isDeletedExecutedItem = (item) => {
+    const action = String(item?.action || '').trim().toLowerCase();
+    const status = String(item?.status || '').trim().toLowerCase();
+    return (
+      (status === 'executed' || status === 'approved') &&
+      (action === 'delete_sculpture' || action === 'remove_sculpture' || action === 'erase_land')
+    );
+  };
+
   const resolveCardShareUrl = (item) => {
     if (!item) return '';
-    const scId = String(item.sculptureId || item.result?.sculpture?.id || '').trim();
+    const scId = isDeletedExecutedItem(item)
+      ? ''
+      : String(item.sculptureId || item.result?.sculpture?.id || '').trim();
     if (scId) {
       return buildSculptureOgShareUrl({ sculptureId: scId }) || buildSculptureShareUrl(scId);
     }
@@ -1176,7 +1187,11 @@ export default function MobilePairApprovalDropdown({
                                 isCopied ? 'is-copy-confirmed' : ''
                               }`.trim()}
                               data-testid="mobile-history-copy-link-btn"
-                              aria-label={item.sculptureId ? 'Copy artwork share link' : 'Copy land share link'}
+                              aria-label={
+                                item.sculptureId && !isDeletedExecutedItem(item)
+                                  ? 'Copy artwork share link'
+                                  : 'Copy land share link'
+                              }
                               title={isCopied ? 'Copied!' : 'Copy link'}
                               onClick={(e) => handleCopyCardLink(e, copyKey, historyShareUrl)}
                             >

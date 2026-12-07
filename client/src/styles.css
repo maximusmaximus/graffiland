@@ -17688,6 +17688,40 @@ button.is-spray-pending:disabled::after {
   color: #ffffff;
 }
 
+.notif-action-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.06);
+  border: 1px solid rgba(0, 245, 212, 0.24);
+  flex-shrink: 0;
+}
+
+.notif-action-pair > .notif-icon-only-btn,
+.notif-action-pair > .notif-copy-link-btn {
+  height: 24px;
+  min-width: 28px;
+  padding: 0 7px;
+}
+
+.notif-action-pair > .notif-copy-link-btn {
+  border-color: transparent;
+  background: transparent;
+}
+
+.notif-action-pair > .notif-copy-link-btn:hover,
+.notif-action-pair > .notif-copy-link-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.18);
+  border-color: rgba(0, 245, 212, 0.45);
+}
+
+.notif-action-pair > .notif-copy-link-btn.is-copy-confirmed {
+  background: rgba(0, 245, 212, 0.28);
+  border-color: rgba(0, 245, 212, 0.78);
+}
+
 .notif-copy-link-btn:hover {
   background: rgba(0, 245, 212, 0.2);
   border-color: rgba(0, 245, 212, 0.62);

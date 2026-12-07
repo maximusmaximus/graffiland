@@ -104,9 +104,8 @@ describe('Copy-link emoji buttons, one-word labels, and red ❌ close icons', ()
   });
 
   test('compactNotifActionLabel and resolveNotificationShareLinks normalize legacy labels & URLs', async () => {
-    const { compactNotifActionLabel, resolveNotificationShareLinks } = await loadJsxModule(
-      'client/src/components/NotificationCenter.jsx'
-    );
+    const { compactNotifActionLabel, isDeletedArtworkNotification, resolveNotificationShareLinks } =
+      await loadJsxModule('client/src/components/NotificationCenter.jsx');
 
     assert.equal(compactNotifActionLabel('Rename Land'), 'Rename');
     assert.equal(compactNotifActionLabel('✏️ Rename Land →'), 'Rename');
@@ -147,6 +146,35 @@ describe('Copy-link emoji buttons, one-word labels, and red ❌ close icons', ()
     });
     assert.equal(repairLinks.primary, null);
     assert.equal(repairLinks.secondary, null);
+
+    // Approved "Delete Artwork" suppresses stale sculpture share link while preserving Land share link
+    const deletedApproved = {
+      title: '✅ Approved: Delete Artwork',
+      message: '"Delete Artwork" was approved on "Quartz".',
+      parcelId: 'GLAND-QUARTZ1',
+      sculptureId: 'sc-deleted-1',
+      actionType: 'open_land',
+      meta: { landTitle: 'Quartz', parcelUrl: '?parcel=GLAND-QUARTZ1', sculptureUrl: '?sculpture=sc-deleted-1' }
+    };
+    assert.equal(isDeletedArtworkNotification(deletedApproved), true);
+    const deletedLinks = resolveNotificationShareLinks(deletedApproved, {
+      artHref: '?sculpture=sc-deleted-1',
+      parcelHref: '?parcel=GLAND-QUARTZ1'
+    });
+    assert.equal(deletedLinks.primary?.kind, 'land');
+    assert.equal(deletedLinks.secondary, null, 'Deleted artwork must not expose a dead art share link');
+
+    // Pending delete approval keeps preview & sculpture links untouched until actually approved
+    assert.equal(
+      isDeletedArtworkNotification({
+        title: '✍️ Approval needed: Delete Artwork',
+        actionType: 'open_land_approval',
+        parcelId: 'GLAND-QUARTZ1',
+        sculptureId: 'sc-still-alive',
+        meta: { action: 'delete_sculpture', requestStatus: 'pending' }
+      }),
+      false
+    );
   });
 
   test('NotificationCenter renders 🔗 copy-link buttons, one-word labels, and red ❌ close/dismiss icons', async () => {
@@ -270,6 +298,20 @@ describe('Copy-link emoji buttons, one-word labels, and red ❌ close icons', ()
     assert.ok(artLink.classList.contains('btn'), 'View Art should be styled as a button');
     assert.match(artLink.querySelector('img')?.getAttribute('src') || '', /1f440/);
     assert.match(artLink.getAttribute('aria-label') || '', /View Art/i);
+
+    // Dual-link alert groups each 🔗 copy icon directly beside its matching 🗺️ Land or 👀 Art button
+    const landPair = goLandBtn.closest('[data-testid="notif-land-action-pair"]');
+    assert.ok(landPair, 'Go to Land button should be wrapped in notif-land-action-pair with its copy icon');
+    assert.ok(
+      landPair.querySelector('[data-testid="notif-copy-link-btn"][data-share-kind="land"]'),
+      'Land copy icon should sit inside the Land action pair capsule'
+    );
+    const artPair = artLink.closest('[data-testid="notif-art-action-pair"]');
+    assert.ok(artPair, 'View Art button should be wrapped in notif-art-action-pair with its copy icon');
+    assert.ok(
+      artPair.querySelector('[data-testid="notif-copy-secondary-link-btn"][data-share-kind="art"]'),
+      'Art copy icon should sit inside the Art action pair capsule'
+    );
 
     const repairBtn = view.getByTestId('notif-repair-btn');
     assert.equal(countWords(repairBtn.textContent), 1, `Expected 1 word, got "${repairBtn.textContent}"`);
@@ -415,6 +457,153 @@ describe('Copy-link emoji buttons, one-word labels, and red ❌ close icons', ()
       RTL.fireEvent.click(histCopyBtn);
     });
     assert.match(copiedTexts[1], /\/share\/sculpture\/sc-pillar-7$/);
+    RTL.cleanup();
+
+    // Executed delete_sculpture history item copies the Land link (never the deleted sculpture link)
+    const deletedHistView = RTL.render(
+      React.createElement(MobilePairApprovalDropdown, {
+        open: true,
+        activeTab: 'history',
+        onSelectTab: () => {},
+        onClose: () => {},
+        user: { id: 'u-1', name: 'Owner', username: 'owner' },
+        pendingSignatures: [],
+        signatureHistory: [
+          {
+            ...historyItem,
+            id: 'sig-del-1',
+            action: 'delete_sculpture',
+            summaryTitle: 'Delete Artwork',
+            sculptureId: 'sc-gone-99'
+          }
+        ],
+        onMobileSignPending: async () => ({ ok: true }),
+        onMobileRejectPending: () => {},
+        onNavigateToLand: () => {},
+        onRefreshSignatures: () => {}
+      })
+    );
+    const delCopyBtn = deletedHistView.getByTestId('mobile-history-copy-link-btn');
+    assert.equal(delCopyBtn.getAttribute('aria-label'), 'Copy land share link');
+    await RTL.act(async () => {
+      RTL.fireEvent.click(delCopyBtn);
+    });
+    assert.match(copiedTexts[2], /\/share\/land\/GLAND-PAIR42\?slug=skyline$/);
+    RTL.cleanup();
+  });
+
+  test('NotificationCenter hides dead 👀 View Art and art 🔗 copy buttons on Approved: Delete Artwork alerts', async () => {
+    const { default: NotificationCenter } = await loadJsxModule(
+      'client/src/components/NotificationCenter.jsx'
+    );
+    const { notifyLandApprovalExecuted } = await import('../shared/notificationService.mjs');
+
+    // Backend notifyLandApprovalExecuted drops sculptureId/sculptureUrl for delete_sculpture
+    let savedRow = null;
+    const fakeDb = {
+      async get(sql) {
+        if (/SELECT \* FROM user_notifications WHERE id = \?/i.test(sql)) return savedRow;
+        return null;
+      },
+      async all() {
+        return [];
+      },
+      async run(sql, params) {
+        if (/INSERT\s+INTO\s+user_notifications/i.test(sql)) {
+          savedRow = {
+            id: params[0],
+            user_sub: params[1],
+            category: params[2],
+            severity: params[3],
+            title: params[4],
+            message: params[5],
+            parcel_id: params[6],
+            sculpture_id: params[7],
+            action_type: params[8],
+            action_label: params[9],
+            meta_json: params[10],
+            read_at: '',
+            dedupe_key: params[11],
+            created_at: params[12]
+          };
+        }
+        return { changes: 1 };
+      }
+    };
+    const emitted = await notifyLandApprovalExecuted(fakeDb, {
+      userSub: 'u-del-test',
+      request: {
+        id: 'req-del-42',
+        action: 'delete_sculpture',
+        parcelId: 'GLAND-QUARTZ1',
+        parcelName: 'Quartz',
+        sculptureId: 'sc-deleted-42',
+        summaryTitle: 'Delete Artwork'
+      }
+    });
+    assert.ok(savedRow, 'Expected notification row to be inserted');
+    assert.equal(savedRow.sculpture_id, '');
+    assert.equal(emitted?.sculptureId, '');
+    assert.equal(emitted?.meta?.sculptureUrl, '');
+    assert.equal(emitted?.parcelId, 'GLAND-QUARTZ1');
+
+    // Frontend also hides 👀 + secondary art 🔗 on legacy saved D1 rows that still carry a stale sculptureId
+    const nowIso = new Date().toISOString();
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.includes('/api/notifications')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            notifications: [
+              {
+                id: 'n-del-legacy',
+                read: false,
+                category: 'land_activity',
+                severity: 'success',
+                title: '✅ Approved: Delete Artwork',
+                message: '"Delete Artwork" was approved on "Quartz".',
+                parcelId: 'GLAND-QUARTZ1',
+                sculptureId: 'sc-deleted-legacy',
+                actionType: 'open_land',
+                actionLabel: 'Go to Land',
+                createdAt: nowIso,
+                meta: {
+                  landTitle: 'Quartz',
+                  parcelUrl: '?parcel=GLAND-QUARTZ1',
+                  sculptureUrl: '?sculpture=sc-deleted-legacy'
+                }
+              }
+            ],
+            unreadCount: 1,
+            preferences: {}
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ requests: [], proposals: [] }) };
+    };
+
+    const view = RTL.render(
+      React.createElement(NotificationCenter, {
+        user: { id: 'u-del-test', name: 'Tester', username: 'tester' },
+        variant: 'desktop',
+        usePortal: false,
+        onAction: () => {}
+      })
+    );
+    await RTL.act(async () => {
+      RTL.fireEvent.click(view.getByRole('button', { name: /Notifications/i }));
+    });
+    await RTL.waitFor(() => assert.ok(view.getByTestId('notif-go-to-land-btn')));
+    assert.equal(view.queryByTestId('notif-art-link'), null, 'Deleted artwork row must hide 👀 button');
+    assert.equal(
+      view.queryByTestId('notif-copy-secondary-link-btn'),
+      null,
+      'Deleted artwork row must hide dead art 🔗 copy button'
+    );
+    assert.ok(view.getByTestId('notif-land-action-pair'), 'Valid Land [🗺️ 🔗] pair stays visible');
+    assert.equal(view.getAllByTestId('notif-copy-link-btn').length, 1);
     RTL.cleanup();
   });
 

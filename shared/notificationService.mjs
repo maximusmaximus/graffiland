@@ -830,12 +830,19 @@ export async function notifyLandApprovalExecuted(db, { userSub, request, result 
     )
     .catch(() => {});
 
+  const action = String(request?.action || '').trim();
+  const actionLower = action.toLowerCase();
+  const isDeletedArtworkAction =
+    actionLower === 'delete_sculpture' ||
+    actionLower === 'remove_sculpture' ||
+    actionLower === 'erase_land';
+
   const rawParcelId =
     result?.sculpture?.parcelId || result?.parcel?.parcelId || request?.parcelId || '';
   const resolvedParcelId = rawParcelId ? normalizeParcelId(rawParcelId) : '';
-  const resolvedSculptureId = String(
-    result?.sculpture?.id || request?.sculptureId || ''
-  ).trim();
+  const resolvedSculptureId = isDeletedArtworkAction
+    ? ''
+    : String(result?.sculpture?.id || request?.sculptureId || '').trim();
 
   let landTitle = resolveLandDisplayName(
     { customName: request.parcelName || request.landDisplayName || '' },
@@ -847,7 +854,6 @@ export async function notifyLandApprovalExecuted(db, { userSub, request, result 
   }
   if (!landTitle) landTitle = 'Land';
 
-  const action = String(request?.action || '').trim();
   const isMint = action === 'create_sculpture' || action === 'publish_sculpture';
   const summaryTitle = String(
     request?.summaryTitle ||

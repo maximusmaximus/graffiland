@@ -143,14 +143,41 @@ function toAbsoluteShareUrl(rawUrl) {
   }
 }
 
+export function isDeletedArtworkNotification(item) {
+  if (!item || typeof item !== 'object') return false;
+  const meta = item.meta && typeof item.meta === 'object' ? item.meta : {};
+  const title = String(item.title || '').trim();
+  const reqStatus = String(meta.requestStatus || item.status || '').trim().toLowerCase();
+  if (
+    item.isSyntheticPending ||
+    item.actionType === 'open_land_approval' ||
+    reqStatus === 'pending' ||
+    /^✍️\s*approval\s+needed:/i.test(title)
+  ) {
+    return false;
+  }
+  const action = String(meta.action || '').trim().toLowerCase();
+  if (action === 'delete_sculpture' || action === 'remove_sculpture' || action === 'erase_land') {
+    return true;
+  }
+  if (/^(?:✅\s*)?approved(?:\s*&\s*executed)?:\s*(?:delete|remove)\s+(?:artwork|sculpture|model|item)\b/i.test(title)) {
+    return true;
+  }
+  const message = String(item.message || '').trim();
+  return /"?(?:delete|remove)\s+(?:artwork|sculpture|model|item)"?\s+was\s+approved\b/i.test(message);
+}
+
 export function resolveNotificationShareLinks(item, { artHref = '', parcelHref = '' } = {}) {
   if (!item || typeof item !== 'object') return { primary: null, secondary: null };
   const meta = item.meta && typeof item.meta === 'object' ? item.meta : {};
   const cleanLandTitle = String(meta.landTitle || meta.parcelName || meta.landName || '').trim();
   const cleanScTitle = String(meta.sculptureTitle || meta.modelName || '').trim();
+  const hideDeletedArt = isDeletedArtworkNotification(item);
 
-  const scId = String(item.sculptureId || meta.sculptureId || '').trim();
-  const sculptureUrl = scId
+  const scId = hideDeletedArt ? '' : String(item.sculptureId || meta.sculptureId || '').trim();
+  const sculptureUrl = hideDeletedArt
+    ? ''
+    : scId
     ? buildSculptureOgShareUrl({ sculptureId: scId }) ||
       buildSculptureShareUrl(scId) ||
       toAbsoluteShareUrl(artHref)
@@ -1563,7 +1590,10 @@ function useNotificationEngine({
             durationMs: 7000,
             ...(goLandItem && onAction
               ? {
-                  actionLabel: '📍 Land',
+                  actionLabel: 'Go to Land',
+                  actionEmoji: '🗺️',
+                  actionIconOnly: true,
+                  actionAriaLabel: targetLandTitle ? `Go to Land: ${targetLandTitle}` : 'Go to Land',
                   onAction: () => {
                     closePopover();
                     onAction(goLandItem);
@@ -1784,7 +1814,12 @@ function useNotificationEngine({
           durationMs: 7000,
           ...(goLandItem && onAction
             ? {
-                actionLabel: '📍 Land',
+                actionLabel: 'Go to Land',
+                actionEmoji: '🗺️',
+                actionIconOnly: true,
+                actionAriaLabel: lastTarget?.landTitle
+                  ? `Go to Land: ${lastTarget.landTitle}`
+                  : 'Go to Land',
                 onAction: () => {
                   closePopover();
                   onAction(goLandItem);
@@ -2525,9 +2560,11 @@ function useNotificationEngine({
   const renderNotificationList = (items) => (
     <div className="notif-list">
       {items.map((item) => {
-        const artHref =
-          item.meta?.sculptureUrl ||
-          (item.sculptureId ? `?sculpture=${encodeURIComponent(item.sculptureId)}` : '');
+        const isDeletedArt = isDeletedArtworkNotification(item);
+        const artHref = isDeletedArt
+          ? ''
+          : item.meta?.sculptureUrl ||
+            (item.sculptureId ? `?sculpture=${encodeURIComponent(item.sculptureId)}` : '');
         const parcelHref =
           item.meta?.parcelUrl ||
           (item.parcelId ? `?parcel=${encodeURIComponent(item.parcelId)}` : '');
@@ -2649,6 +2686,20 @@ function useNotificationEngine({
             ((isLandLink && Boolean(artHref)) ||
               (hasStandaloneLandPill && shareLinks.primary?.kind !== 'land'))
         );
+        const pairPrimaryWithPrimaryLand = Boolean(isLandLink && shareLinks.primary?.kind === 'land');
+        const pairPrimaryWithStandaloneLand = Boolean(
+          !pairPrimaryWithPrimaryLand && hasStandaloneLandPill && shareLinks.primary?.kind === 'land'
+        );
+        const pairPrimaryWithArt = Boolean(isArtLink && shareLinks.primary?.kind === 'art');
+        const pairSecondaryWithArt = Boolean(
+          isLandLink && Boolean(artHref) && showSecondaryCopyBtn && shareLinks.secondary?.kind === 'art'
+        );
+        const pairSecondaryWithStandaloneLand = Boolean(
+          hasStandaloneLandPill && showSecondaryCopyBtn && shareLinks.secondary?.kind === 'land'
+        );
+        const primaryCopyAlreadyPaired =
+          pairPrimaryWithPrimaryLand || pairPrimaryWithStandaloneLand || pairPrimaryWithArt;
+        const secondaryCopyAlreadyPaired = pairSecondaryWithArt || pairSecondaryWithStandaloneLand;
         const itemKey = String(item._exitKey || item.id || item.parcelId || item.sculptureId || 'notif');
         return (
           <div
@@ -3146,77 +3197,110 @@ function useNotificationEngine({
                     </button>
                   ) : isLandLink ? (
                     <>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-primary notif-action-btn notif-go-land-btn notif-icon-only-btn"
-                        data-testid="notif-go-to-land-btn"
-                        aria-label={
-                          item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
-                        }
-                        title={
-                          item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
-                        }
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleNotificationAction(item, { actionType: 'open_land' });
-                        }}
+                      <span
+                        className={pairPrimaryWithPrimaryLand ? 'notif-action-pair' : undefined}
+                        data-testid={pairPrimaryWithPrimaryLand ? 'notif-land-action-pair' : undefined}
                       >
-                        <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
-                      </button>
-                      {artHref && (
-                        <a
-                          href={artHref}
-                          className="btn btn-xs notif-action-btn notif-art-icon-btn notif-icon-only-btn"
-                          data-testid="notif-art-link"
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-primary notif-action-btn notif-go-land-btn notif-icon-only-btn"
+                          data-testid="notif-go-to-land-btn"
                           aria-label={
-                            item.meta?.sculptureTitle
-                              ? `View Art: ${item.meta.sculptureTitle}`
-                              : 'View Art'
+                            item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
                           }
                           title={
-                            item.meta?.sculptureTitle
-                              ? `View Art: ${item.meta.sculptureTitle}`
-                              : 'View Art'
+                            item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
                           }
                           onClick={(e) => {
-                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              handleNotificationAction(item, {
-                                actionType: 'open_sculpture'
-                              });
-                            }
+                            e.stopPropagation();
+                            handleNotificationAction(item, { actionType: 'open_land' });
                           }}
                         >
-                          <XeroIcon emoji="👀" size={16} alt="View Art" />
-                        </a>
+                          <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
+                        </button>
+                        {pairPrimaryWithPrimaryLand &&
+                          renderNotifCopyLinkBtn(
+                            shareLinks.primary,
+                            `${itemKey}:primary`,
+                            'notif-copy-link-btn'
+                          )}
+                      </span>
+                      {artHref && (
+                        <span
+                          className={pairSecondaryWithArt ? 'notif-action-pair' : undefined}
+                          data-testid={pairSecondaryWithArt ? 'notif-art-action-pair' : undefined}
+                        >
+                          <a
+                            href={artHref}
+                            className="btn btn-xs notif-action-btn notif-art-icon-btn notif-icon-only-btn"
+                            data-testid="notif-art-link"
+                            aria-label={
+                              item.meta?.sculptureTitle
+                                ? `View Art: ${item.meta.sculptureTitle}`
+                                : 'View Art'
+                            }
+                            title={
+                              item.meta?.sculptureTitle
+                                ? `View Art: ${item.meta.sculptureTitle}`
+                                : 'View Art'
+                            }
+                            onClick={(e) => {
+                              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleNotificationAction(item, {
+                                  actionType: 'open_sculpture'
+                                });
+                              }
+                            }}
+                          >
+                            <XeroIcon emoji="👀" size={16} alt="View Art" />
+                          </a>
+                          {pairSecondaryWithArt &&
+                            renderNotifCopyLinkBtn(
+                              shareLinks.secondary,
+                              `${itemKey}:secondary`,
+                              'notif-copy-secondary-link-btn'
+                            )}
+                        </span>
                       )}
                     </>
                   ) : isArtLink ? (
-                    <a
-                      href={artHref}
-                      className="btn btn-xs notif-action-btn notif-art-icon-btn notif-icon-only-btn"
-                      data-testid="notif-art-link"
-                      aria-label={
-                        item.meta?.sculptureTitle
-                          ? `View Art: ${item.meta.sculptureTitle}`
-                          : 'View Art'
-                      }
-                      title={
-                        item.meta?.sculptureTitle
-                          ? `View Art: ${item.meta.sculptureTitle}`
-                          : 'View Art'
-                      }
-                      onClick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          handleNotificationAction(item, { actionType: 'open_sculpture' });
-                        }
-                      }}
+                    <span
+                      className={pairPrimaryWithArt ? 'notif-action-pair' : undefined}
+                      data-testid={pairPrimaryWithArt ? 'notif-art-action-pair' : undefined}
                     >
-                      <XeroIcon emoji="👀" size={16} alt="View Art" />
-                    </a>
+                      <a
+                        href={artHref}
+                        className="btn btn-xs notif-action-btn notif-art-icon-btn notif-icon-only-btn"
+                        data-testid="notif-art-link"
+                        aria-label={
+                          item.meta?.sculptureTitle
+                            ? `View Art: ${item.meta.sculptureTitle}`
+                            : 'View Art'
+                        }
+                        title={
+                          item.meta?.sculptureTitle
+                            ? `View Art: ${item.meta.sculptureTitle}`
+                            : 'View Art'
+                        }
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleNotificationAction(item, { actionType: 'open_sculpture' });
+                          }
+                        }}
+                      >
+                        <XeroIcon emoji="👀" size={16} alt="View Art" />
+                      </a>
+                      {pairPrimaryWithArt &&
+                        renderNotifCopyLinkBtn(
+                          shareLinks.primary,
+                          `${itemKey}:primary`,
+                          'notif-copy-link-btn'
+                        )}
+                    </span>
                   ) : item.actionLabel ? (
                     <button
                       type="button"
@@ -3246,29 +3330,56 @@ function useNotificationEngine({
                     </button>
                   ) : null}
                   {hasStandaloneLandPill && (
-                    <a
-                      href={parcelHref}
-                      className="btn btn-xs notif-action-btn notif-land-pill-link notif-icon-only-btn"
-                      data-testid="notif-land-link"
-                      aria-label={
-                        item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
+                    <span
+                      className={
+                        pairPrimaryWithStandaloneLand || pairSecondaryWithStandaloneLand
+                          ? 'notif-action-pair'
+                          : undefined
                       }
-                      title={
-                        item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
+                      data-testid={
+                        pairPrimaryWithStandaloneLand || pairSecondaryWithStandaloneLand
+                          ? 'notif-land-action-pair'
+                          : undefined
                       }
-                      onClick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          handleNotificationAction(item, { actionType: 'open_land' });
-                        }
-                      }}
                     >
-                      <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
-                    </a>
+                      <a
+                        href={parcelHref}
+                        className="btn btn-xs notif-action-btn notif-land-pill-link notif-icon-only-btn"
+                        data-testid="notif-land-link"
+                        aria-label={
+                          item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
+                        }
+                        title={
+                          item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
+                        }
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleNotificationAction(item, { actionType: 'open_land' });
+                          }
+                        }}
+                      >
+                        <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
+                      </a>
+                      {pairPrimaryWithStandaloneLand &&
+                        renderNotifCopyLinkBtn(
+                          shareLinks.primary,
+                          `${itemKey}:primary`,
+                          'notif-copy-link-btn'
+                        )}
+                      {pairSecondaryWithStandaloneLand &&
+                        renderNotifCopyLinkBtn(
+                          shareLinks.secondary,
+                          `${itemKey}:secondary`,
+                          'notif-copy-secondary-link-btn'
+                        )}
+                    </span>
                   )}
-                  {renderNotifCopyLinkBtn(shareLinks.primary, `${itemKey}:primary`, 'notif-copy-link-btn')}
-                  {showSecondaryCopyBtn &&
+                  {!primaryCopyAlreadyPaired &&
+                    renderNotifCopyLinkBtn(shareLinks.primary, `${itemKey}:primary`, 'notif-copy-link-btn')}
+                  {!secondaryCopyAlreadyPaired &&
+                    showSecondaryCopyBtn &&
                     renderNotifCopyLinkBtn(
                       shareLinks.secondary,
                       `${itemKey}:secondary`,
@@ -3726,7 +3837,7 @@ function useNotificationEngine({
               >
                 <span className="notif-approval-status-text">✅ {approvalNotice.text}</span>
                 {approvalNotice.isApproved && approvalNotice.parcelId && (
-                  <>
+                  <span className="notif-action-pair" data-testid="notif-approved-land-action-pair">
                     <button
                       type="button"
                       className="btn btn-xs btn-primary notif-approved-go-land-btn notif-icon-only-btn"
@@ -3779,7 +3890,7 @@ function useNotificationEngine({
                       `approved-notice:${approvalNotice.parcelId}`,
                       'notif-approved-copy-link-btn'
                     )}
-                  </>
+                  </span>
                 )}
               </div>
             )}
