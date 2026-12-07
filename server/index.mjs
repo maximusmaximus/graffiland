@@ -114,6 +114,7 @@ import {
 import {
   checkUsernameAvailability,
   getPublicProfile,
+  recordUserTriedFeatures,
   updateUserProfile
 } from '../shared/profileService.mjs';
 import {
@@ -973,6 +974,21 @@ export function createAppServer(serverOptions = {}) {
   };
   app.patch('/api/profile', requireAuth, handleProfileSave);
   app.post('/api/profile', requireAuth, handleProfileSave);
+
+  app.post('/api/profile/tried-features', requireAuth, async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const result = await recordUserTriedFeatures(chatDb, {
+        userSub: req.user.id,
+        featureId: typeof body.featureId === 'string' ? body.featureId : '',
+        featureIds: Array.isArray(body.featureIds) ? body.featureIds : [],
+        source: typeof body.source === 'string' ? body.source : 'whats_new'
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to save tried features' });
+    }
+  });
 
   app.get('/api/profiles/:handle', async (req, res) => {
     try {

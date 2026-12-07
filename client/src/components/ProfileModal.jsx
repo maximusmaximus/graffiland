@@ -584,6 +584,7 @@ export default function ProfileModal({
         snapshots: data?.snapshots || [],
         actions,
         localActions: isOwner ? localActions : [],
+        triedFeatureIds: data?.triedFeatureIds || stats?.triedFeatureIds || [],
         lastViewed: isOwner ? lastViewedItems : []
       }),
     [
@@ -594,6 +595,7 @@ export default function ProfileModal({
       listings,
       data?.quests,
       data?.snapshots,
+      data?.triedFeatureIds,
       actions,
       isOwner,
       localActions,

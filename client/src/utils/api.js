@@ -208,6 +208,14 @@ export const api = {
   getMyProfile: () => request('/api/profile/me'),
   updateProfile: (payload) =>
     request('/api/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
+  recordTriedFeatures: (featureIds, source = 'whats_new') =>
+    request('/api/profile/tried-features', {
+      method: 'POST',
+      body: JSON.stringify({
+        featureIds: Array.isArray(featureIds) ? featureIds : featureIds ? [featureIds] : [],
+        source
+      })
+    }),
   getPublicProfile: (handle) =>
     request(`/api/profiles/${encodeURIComponent(String(handle || ''))}`),
   setPayoutAddress: (address, proof = {}) =>

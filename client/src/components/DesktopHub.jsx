@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
+import { buildWhatsNewUrl } from '../../../shared/featureCatalog.mjs';
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import {
   buildParcelShareUrl,
@@ -3626,6 +3627,18 @@ export default function DesktopHub({
           <button type="button" className="btn" onClick={openInfoModal} title="Info & Guide">
             <XeroIcon emoji="ℹ️" size={16} /> Info
           </button>
+          <a
+            href={buildWhatsNewUrl()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn desktop-whats-new-btn"
+            data-testid="desktop-whats-new-btn"
+            aria-label="What's New — view latest features and changelog (opens in a new tab)"
+            title="What's New on SPRAY.LAND"
+          >
+            <XeroIcon emoji="✨" size={14} alt="What's New" />
+            <span>New</span>
+          </a>
           {user?.isAdmin && (
             <button
               type="button"

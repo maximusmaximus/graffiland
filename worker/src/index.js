@@ -105,6 +105,7 @@ import {
 import {
   checkUsernameAvailability,
   getPublicProfile,
+  recordUserTriedFeatures,
   updateUserProfile
 } from '../../shared/profileService.mjs';
 import {
@@ -2388,6 +2389,27 @@ export default {
         return jsonResponse({ user: sanitizeUser(user), ...pub, mintStatus }, 200, request);
       } catch (err) {
         return jsonResponse({ error: err.message || 'Failed to load profile' }, err?.statusCode || 400, request);
+      }
+    }
+
+    if (pathname === '/api/profile/tried-features' && request.method === 'POST') {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        const body = await request.json().catch(() => ({}));
+        const result = await recordUserTriedFeatures(d1Adapter, {
+          userSub: user.id,
+          featureId: typeof body?.featureId === 'string' ? body.featureId : '',
+          featureIds: Array.isArray(body?.featureIds) ? body.featureIds : [],
+          source: typeof body?.source === 'string' ? body.source : 'whats_new'
+        });
+        return jsonResponse(result, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Failed to save tried features' },
+          err?.statusCode || 400,
+          request
+        );
       }
     }
 
@@ -7460,12 +7482,12 @@ export default {
             const rawHtml = await fullHtmlRes.text();
             const milestonesCount = getAllProfileFeatureMilestones().length;
             const rewritten = injectOgMetaIntoSpaHtml(rawHtml, {
-              title: "What's New on SPRAY.LAND ✨",
-              description: `Explore all ${milestonesCount} interactive features, Land DAOs, voting, games, camera snapshots, and recent updates — explained simply with visual previews.`,
-              imageUrl: `${String(cfg.publicUrl || 'https://spray.land').replace(/\/+$/, '')}/og-image.png`,
-              imageAlt: "What's New on SPRAY.LAND — visual guide to latest 3D AR, governance, and interactive features",
-              canonicalUrl: 'https://new.spray.land/',
-              siteName: 'SPRAY.LAND'
+              ogTitle: "What's New on SPRAY.LAND ✨",
+              ogDescription: `Explore all ${milestonesCount} interactive features, Land DAOs, voting, games, camera snapshots, and recent updates — explained simply with visual previews.`,
+              ogImageUrl: `${String(cfg.publicUrl || 'https://spray.land').replace(/\/+$/, '')}/og-image.png`,
+              ogImageAlt: "What's New on SPRAY.LAND — visual guide to latest 3D AR, governance, and interactive features",
+              targetAppUrl: 'https://new.spray.land/',
+              sharePageUrl: 'https://new.spray.land/'
             });
             headers.delete('Content-Encoding');
             headers.delete('Content-Length');

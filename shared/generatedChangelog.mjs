@@ -4,6 +4,41 @@ export const GENERATED_CHANGELOG = Object.freeze({
   generatedAt: "2026-12-06T23:55:00.000Z",
   baselinePr: 308,
   latestCommitDate: "2026-12-06",
-  autoMilestones: Object.freeze([]),
-  autoEntries: Object.freeze([])
+  autoMilestones: Object.freeze([
+    {
+      "id": "feat_pr_309",
+      "emoji": "⭐",
+      "label": "Dynamic 19-Feature Rating",
+      "category": "social",
+      "weight": 1,
+      "isNew": true,
+      "isAutoRelease": true,
+      "addedDate": "2026-12-06",
+      "tip": "New feature: Dynamic 19-feature rating, new.spray.land visual hub, auto-sync, and icon-only link buttons. Click through from What's New to try it!",
+      "ctaLabel": "Profile",
+      "ctaPath": "/?open=profile&tried=feat_pr_309",
+      "visual": "profile"
+    }
+  ]),
+  autoEntries: Object.freeze([
+    {
+      "id": "drop_pr_309",
+      "date": "2026-12-06",
+      "emoji": "⭐",
+      "badge": "New",
+      "category": "social",
+      "isNew": true,
+      "milestoneId": "feat_pr_309",
+      "title": "Dynamic 19-Feature Rating, new.spray.land Visual Hub, Auto-Sync",
+      "summary": "Now live: Dynamic 19-feature rating, new.spray.land visual hub, auto-sync, and icon-only link buttons. Open SPRAY.LAND to try it out and earn points toward your Feature Rating!",
+      "highlights": [
+        "Fresh release",
+        "Ready to try now",
+        "Counts toward Feature Score"
+      ],
+      "visual": "profile",
+      "ctaLabel": "Profile",
+      "ctaPath": "/?open=profile&tried=feat_pr_309"
+    }
+  ])
 });
