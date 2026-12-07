@@ -1,6 +1,6 @@
 import { LAND_VOLUME_LIMITS, STEWARD_DEFAULTS } from './constants.mjs';
 import { resolveLandDisplayName } from './landVolume.mjs';
-import { normalizeParcelId } from './mcp/helpers.mjs';
+import { isMissingColumnError, normalizeParcelId } from './mcp/helpers.mjs';
 import { formatPrivateAgentLabel, sanitizeAgentDisplayName } from './userDisplay.mjs';
 import { dispatchWebPushForNotification } from './webPushService.mjs';
 
@@ -265,7 +265,8 @@ export async function updateNotificationPreferences(db, userSub, patch = {}) {
     await runUpsert();
   } catch (err) {
     if (
-      /governance_proposals|browser_push_prompt_status|browser_push_prompted_at|no such column/i.test(
+      isMissingColumnError(err) ||
+      /governance_proposals|browser_push_prompt_status|browser_push_prompted_at/i.test(
         String(err?.message || '')
       )
     ) {
@@ -336,7 +337,10 @@ export async function recordNotificationResponse(
     try {
       await runUpsert();
     } catch (err) {
-      if (/responded_count|responded_ids_json|no such column/i.test(String(err?.message || ''))) {
+      if (
+        isMissingColumnError(err) ||
+        /responded_count|responded_ids_json/i.test(String(err?.message || ''))
+      ) {
         await ensureNotificationPrefsColumns(db);
         await runUpsert();
       } else {

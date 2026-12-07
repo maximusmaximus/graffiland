@@ -1375,21 +1375,49 @@ function useNotificationEngine({
         sculptureId: targetSculptureId
       };
     } catch (err) {
+      const errCode = String(err?.data?.code || '').trim();
+      const isTerminalDuplicate =
+        errCode === 'DUPLICATE_SCULPTURE_ON_LAND' ||
+        errCode === 'APPROVAL_ALREADY_EXECUTED' ||
+        errCode === 'DUPLICATE_TX_HASH';
       const errMsg = sanitizeApiErrorMessage(
         err?.message || 'Could not approve transaction.',
         err?.status || 0,
-        err?.data?.code || ''
+        errCode
       );
+      if (isTerminalDuplicate && (err?.data?.requestSuperseded || errCode === 'APPROVAL_ALREADY_EXECUTED')) {
+        const targetParcelId = reqObj?.parcelId || item?.parcelId || '';
+        const existingSculptureId = String(err?.data?.existingSculptureId || '').trim();
+        setResolvedRequestIds((prev) => new Set([...prev, requestId]));
+        setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
+        setRawNotifications((prev) =>
+          prev.filter((n) => n.id !== item?.id && n.meta?.requestId !== requestId)
+        );
+        if (item?.id && !item.isSyntheticPending) {
+          api.markNotificationsRead({ ids: [item.id] }).catch(() => {});
+        }
+        onApprovalResolved?.({
+          type: 'superseded',
+          requestId,
+          parcelId: targetParcelId,
+          sculptureId: existingSculptureId,
+          isBatch
+        });
+        if (!suppressNotice) {
+          notifySettingsSaved(`ℹ️ ${errMsg}`, { tone: 'info', durationMs: 6500 });
+        }
+        return { ok: false, requestId, error: errMsg, code: errCode, superseded: true };
+      }
       const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
       setApprovalErrors((prev) => ({
         ...prev,
         [requestId]: {
           message: errMsg,
-          code: String(err?.data?.code || ''),
+          code: errCode,
           maxSafeScale: Number.isFinite(maxSafe) && maxSafe > 0 ? maxSafe : null
         }
       }));
-      if (isTemporaryRetryableError(err)) {
+      if (!isTerminalDuplicate && isTemporaryRetryableError(err)) {
         const cleanTitle =
           reqObj?.summaryTitle ||
           String(item?.title || 'Approval').replace(/^✍️\s*Approval needed:\s*/i, '');
@@ -2653,7 +2681,10 @@ function useNotificationEngine({
                         `📐 Auto-Fit (${itemApprovalErr.maxSafeScale}×) & Approve`
                       )}
                     </button>
-                  ) : effectiveReq ? (
+                  ) : effectiveReq &&
+                    itemApprovalErr.code !== 'DUPLICATE_SCULPTURE_ON_LAND' &&
+                    itemApprovalErr.code !== 'APPROVAL_ALREADY_EXECUTED' &&
+                    itemApprovalErr.code !== 'DUPLICATE_TX_HASH' ? (
                     <button
                       type="button"
                       className="btn btn-xs btn-primary"

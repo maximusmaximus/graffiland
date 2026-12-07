@@ -7,6 +7,7 @@ import {
   listUserSnapshots
 } from './cameraSnapshotService.mjs';
 import { buildParcelShareUrl, resolveLandDisplayName } from './landVolume.mjs';
+import { isMissingColumnError } from './mcp/helpers.mjs';
 import { listLandsWithCurations } from './mcp/landMutations.mjs';
 import {
   buildPublicProfileUrl,
@@ -255,7 +256,7 @@ export async function updateUserProfile(
     );
   } catch (err) {
     const msg = String(err?.message || '');
-    if (/no such column.*show_agent_names/i.test(msg)) {
+    if (isMissingColumnError(err, 'show_agent_names')) {
       await db.run(
         `UPDATE users
          SET username = ?, bio = ?, avatar_image = ?, header_image = ?, profile_public = ?, user_number = ?, username_updated_at = ?
@@ -271,7 +272,7 @@ export async function updateUserProfile(
           user.id
         ]
       );
-    } else if (/no such column.*profile_public/i.test(msg)) {
+    } else if (isMissingColumnError(err, 'profile_public')) {
       await db.run(
         `UPDATE users
          SET username = ?, bio = ?, avatar_image = ?, header_image = ?, user_number = ?, username_updated_at = ?
@@ -321,17 +322,16 @@ export async function getPublicProfile(
         [param]
       );
     } catch (err) {
-      const msg = String(err?.message || '');
-      if (/no such column.*show_agent_names/i.test(msg)) {
+      if (isMissingColumnError(err, 'show_agent_names')) {
         try {
           return await db.get(
             `SELECT id, email, name, username, bio, picture, avatar_image, header_image, profile_public, user_number, wallet_address, custom_payout_address, created_at FROM users WHERE ${whereSql} LIMIT 1`,
             [param]
           );
         } catch (err2) {
-          if (!/no such column.*profile_public/i.test(String(err2?.message || ''))) throw err2;
+          if (!isMissingColumnError(err2, 'profile_public')) throw err2;
         }
-      } else if (!/no such column.*profile_public/i.test(msg)) {
+      } else if (!isMissingColumnError(err, 'profile_public')) {
         throw err;
       }
       return await db.get(

@@ -350,6 +350,16 @@ describe('In-Person Auto-Fit Placement, Strict Separation of 3D Models vs Drawin
           res.end(smallObj);
           return;
         }
+        if (req.url === '/models/small-cube-auto.obj') {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end(`# variant auto-placed\n${smallObj}`);
+          return;
+        }
+        if (req.url === '/models/small-cube-collide.obj') {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end(`# variant explicit-collide\n${smallObj}`);
+          return;
+        }
         if (req.url === '/models/giant-monument.obj') {
           res.writeHead(200, { 'Content-Type': 'text/plain' });
           res.end(giantObj);
@@ -639,7 +649,7 @@ describe('In-Person Auto-Fit Placement, Strict Separation of 3D Models vs Drawin
         body: JSON.stringify({
           title: 'Auto Placed Cube',
           description: 'Must find an open spot without pushing any existing artwork.',
-          modelUrl: `${assetBase}/models/small-cube.obj`,
+          modelUrl: `${assetBase}/models/small-cube-auto.obj`,
           modelScale: 1
         })
       });
@@ -657,7 +667,7 @@ describe('In-Person Auto-Fit Placement, Strict Separation of 3D Models vs Drawin
         body: JSON.stringify({
           title: 'Explicit Collide Cube',
           description: 'Explicitly aimed at center sculpture.',
-          modelUrl: `${assetBase}/models/small-cube.obj`,
+          modelUrl: `${assetBase}/models/small-cube-collide.obj`,
           modelScale: 1,
           anchorOffset: { dx: 0, dy: 0, dz: 0, yaw: 0 }
         })
@@ -676,7 +686,7 @@ describe('In-Person Auto-Fit Placement, Strict Separation of 3D Models vs Drawin
         body: JSON.stringify({
           title: 'Explicit Collide Cube',
           description: 'Retried with autoFit: true to move to an open spot.',
-          modelUrl: `${assetBase}/models/small-cube.obj`,
+          modelUrl: `${assetBase}/models/small-cube-collide.obj`,
           modelScale: 1,
           anchorOffset: { dx: 0, dy: 0, dz: 0, yaw: 0 },
           autoFit: true

@@ -150,4 +150,81 @@ describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guar
       'sync-catalog-manifest.mjs must skip rewriting shared/catalogManifest.mjs on timestamp-only runs'
     );
   });
+
+  test('Every additive D1 migration (0014+) ALTER TABLE column and new table is wired into cd-canary.yml / schema.sql', () => {
+    const cdSrc = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'cd-canary.yml'), 'utf8');
+    const schemaSrc = fs.readFileSync(path.join(ROOT, 'worker', 'schema.sql'), 'utf8');
+    const migDir = path.join(ROOT, 'worker', 'migrations');
+    const migFiles = fs
+      .readdirSync(migDir)
+      .filter((f) => /^\d{4}_.*\.sql$/.test(f))
+      .sort();
+
+    for (const file of migFiles) {
+      const num = Number(file.slice(0, 4));
+      if (num < 14) continue;
+      const rawSql = fs.readFileSync(path.join(migDir, file), 'utf8');
+      const strippedSql = rawSql.replace(/--[^\n]*/g, '');
+      const invokesFileDirectly = cdSrc.includes(`worker/migrations/${file}`);
+
+      const alterRe = /ALTER\s+TABLE\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+ADD\s+COLUMN\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi;
+      let m;
+      while ((m = alterRe.exec(strippedSql)) !== null) {
+        const [, tableName, colName] = m;
+        const inlineRe = new RegExp(
+          `ALTER\\s+TABLE\\s+${tableName}\\s+ADD\\s+COLUMN\\s+${colName}\\b`,
+          'i'
+        );
+        assert.ok(
+          invokesFileDirectly || inlineRe.test(cdSrc),
+          `Migration ${file} adds column ${tableName}.${colName}, which MUST be wired into .github/workflows/cd-canary.yml (CREATE TABLE IF NOT EXISTS does not add columns to existing D1 tables).`
+        );
+      }
+
+      const createRe = /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-zA-Z_][a-zA-Z0-9_]*)/gi;
+      let cm;
+      while ((cm = createRe.exec(strippedSql)) !== null) {
+        const [, tableName] = cm;
+        const schemaTableRe = new RegExp(
+          `CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+${tableName}\\b`,
+          'i'
+        );
+        assert.ok(
+          invokesFileDirectly || schemaTableRe.test(schemaSrc),
+          `Migration ${file} creates table ${tableName}, which must exist in worker/schema.sql or be executed in .github/workflows/cd-canary.yml.`
+        );
+      }
+    }
+
+    // Verify no runtime code uses bare `no such column` regex without also matching SQLite INSERT `has no column named`
+    const checkDirs = [
+      path.join(ROOT, 'shared'),
+      path.join(ROOT, 'worker', 'src'),
+      path.join(ROOT, 'server')
+    ];
+    const walkJs = (dir) => {
+      const out = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walkJs(full));
+        else if (/\.(?:m?js|cjs)$/.test(entry.name)) out.push(full);
+      }
+      return out;
+    };
+    for (const dir of checkDirs) {
+      for (const filePath of walkJs(dir)) {
+        const rel = path.relative(ROOT, filePath).replace(/\\/g, '/');
+        if (rel === 'shared/mcp/helpers.mjs') continue;
+        const content = fs.readFileSync(filePath, 'utf8');
+        const lines = content.split(/\r?\n/);
+        lines.forEach((line, idx) => {
+          if (/\/[^/\n]*no such column[^/\n]*\//i.test(line) && !/has no column named/i.test(line)) {
+            assert.fail(
+              `${rel}:${idx + 1} uses bare /no such column/ regex without SQLite INSERT "has no column named" — use isMissingColumnError() from shared/mcp/helpers.mjs.`
+            );
+          }
+        });
+      }
+    }
+  });
 });

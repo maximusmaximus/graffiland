@@ -7,7 +7,7 @@ import {
   resolveMobilePublishParcel
 } from '../landVolume.mjs';
 import { extractCustomModelInput, validate3dModelUrl } from '../model3d.mjs';
-import { computeVerticalBounds } from '../sculpture.mjs';
+import { computeVerticalBounds, serializeSculptureRow } from '../sculpture.mjs';
 import {
   buildAgentSignPublishPrompt,
   buildLandActivityMessage,
@@ -19,6 +19,8 @@ import {
   McpServiceError,
   checkParcelOwnership,
   checkSculptureOrLandOwnership,
+  fetchSculptureWithModelRow,
+  getDbRunChanges,
   hashPayloadCanonical,
   normalizeParcelId,
   resolveParcelPlacementAccess,
@@ -37,6 +39,7 @@ import {
   applySetSculptureVisibility,
   applyUpdateParcel,
   applyUpdateSculpture,
+  computeCanonicalVoxelsHash,
   preflightCreateSculptureOnLand,
   preflightUpdateSculpture,
   updateLandSettings
@@ -49,8 +52,202 @@ import {
 } from '../notificationService.mjs';
 
 export const STAGED_BLOB_TTL_SECONDS = 7200; // 2 hours (1h signature request expiry + 1h safety buffer)
+export const SIGNATURE_EXECUTION_STALE_MS = 90 * 1000; // 90 seconds before an empty executing lock can be reclaimed
 const COMPACT_PAYLOAD_THRESHOLD_BYTES = 8192;
 const COMPACT_RESULT_THRESHOLD_BYTES = 16384;
+
+function isCreateSculptureAction(action) {
+  return action === 'create_sculpture' || action === 'publish_sculpture';
+}
+
+/**
+ * Computes a deterministic content fingerprint for `create_sculpture` / `publish_sculpture`
+ * requests BEFORE heavy base64 model blobs are moved to staged KV/R2 storage, so repeated
+ * retries collapse onto the single pending request instead of piling up duplicate approvals.
+ */
+export function buildCreateSculptureContentFingerprint(action, payload) {
+  if (!isCreateSculptureAction(action) || !payload || typeof payload !== 'object') return '';
+  const modelCid = String(
+    payload.modelCid || payload.model?.cid || payload.customModel?.modelCid || ''
+  ).trim();
+  if (modelCid) return `cid:${modelCid}`;
+
+  const rawInline =
+    (typeof payload.modelBase64 === 'string' && payload.modelBase64.trim()) ||
+    (typeof payload.modelData === 'string' && payload.modelData.trim()) ||
+    (typeof payload.model?.dataBase64 === 'string' && payload.model.dataBase64.trim()) ||
+    (typeof payload.model?.data === 'string' && payload.model.data.trim()) ||
+    (typeof payload.model?.dataText === 'string' && payload.model.dataText.trim()) ||
+    '';
+  if (rawInline) {
+    return `bytes:${ethers.keccak256(ethers.toUtf8Bytes(rawInline))}`;
+  }
+
+  const stored = String(payload._contentFingerprint || '').trim();
+  if (stored) return stored;
+
+  const catalogItemId = String(
+    payload.catalogItemId ||
+      payload.model?.catalogItemId ||
+      payload.customModel?.catalogItemId ||
+      ''
+  ).trim();
+  if (catalogItemId) return `cat:${catalogItemId}`;
+
+  const modelUrl = String(
+    payload.modelUrl ||
+      payload.model?.url ||
+      payload.customModel?.modelUrl ||
+      payload.customModel?.externalUrl ||
+      ''
+  )
+    .trim()
+    .replace(/#.*$/, '');
+  if (modelUrl) return `url:${modelUrl}`;
+
+  const voxels =
+    Array.isArray(payload.cleanVoxels) && payload.cleanVoxels.length > 0
+      ? payload.cleanVoxels
+      : Array.isArray(payload.voxels) && payload.voxels.length > 0
+      ? payload.voxels
+      : null;
+  if (voxels) {
+    const vHash = computeCanonicalVoxelsHash(voxels);
+    if (vHash) {
+      const titleKey = String(payload.title || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+      return `vox:${titleKey}:${vHash}`;
+    }
+  }
+  return '';
+}
+
+function isStaleExecutingRow(row, nowMs = Date.now()) {
+  if (!row || row.status !== 'executing') return false;
+  if (String(row.sculpture_id || '').trim()) return false;
+  const updatedMs = Date.parse(String(row.updated_at || row.created_at || ''));
+  if (!Number.isFinite(updatedMs)) return true;
+  return nowMs - updatedMs >= SIGNATURE_EXECUTION_STALE_MS;
+}
+
+function assertSignatureRowSignable(row, nowMs = Date.now()) {
+  if (row.status === 'pending') return;
+  if (row.status === 'executing') {
+    if (String(row.sculpture_id || '').trim()) {
+      throw new McpServiceError('Signature request is already executed.', 409, {
+        code: 'APPROVAL_ALREADY_EXECUTED',
+        existingSculptureId: String(row.sculpture_id).trim()
+      });
+    }
+    if (isStaleExecutingRow(row, nowMs)) return;
+    throw new McpServiceError(
+      'This approval is already being executed. Please wait a moment.',
+      409,
+      { code: 'APPROVAL_IN_PROGRESS' }
+    );
+  }
+  if (row.status === 'executed') {
+    throw new McpServiceError('Signature request is already executed.', 409, {
+      code: 'APPROVAL_ALREADY_EXECUTED',
+      existingSculptureId: String(row.sculpture_id || '').trim()
+    });
+  }
+  if (row.status === 'superseded') {
+    throw new McpServiceError(
+      'This approval was superseded because the object is already placed on this land.',
+      409,
+      {
+        code: 'DUPLICATE_SCULPTURE_ON_LAND',
+        existingSculptureId: String(row.sculpture_id || '').trim(),
+        requestSuperseded: true
+      }
+    );
+  }
+  throw new McpServiceError(`Signature request is already ${row.status}.`, 409);
+}
+
+async function supersedePendingSignatureRow(
+  db,
+  { row, existingSculptureId = '', stagedBlobStore = null, nowIso = new Date().toISOString() }
+) {
+  if (!row?.id) return;
+  let parsedRaw = {};
+  try {
+    parsedRaw = JSON.parse(row.payload_json || '{}');
+  } catch {
+    parsedRaw = {};
+  }
+  const blobKey = String(parsedRaw?._stagedBlobKey || row._cleanupStagedBlobKey || '').trim();
+  const compacted = JSON.stringify(compactSignaturePayload(parsedRaw, { stripVoxels: true }));
+  await db
+    .run(
+      `UPDATE land_signature_requests
+       SET status = 'superseded',
+           sculpture_id = COALESCE(NULLIF(sculpture_id, ''), ?),
+           payload_json = ?,
+           updated_at = ?
+       WHERE id = ? AND status IN ('pending', 'executing')`,
+      [String(existingSculptureId || '').trim(), compacted, nowIso, row.id]
+    )
+    .catch(() => {});
+  await markPendingApprovalNotificationRead(db, {
+    userSub: row.owner_sub || '',
+    requestId: row.id
+  }).catch(() => {});
+  if (blobKey && stagedBlobStore && typeof stagedBlobStore.delete === 'function') {
+    await stagedBlobStore.delete(blobKey).catch(() => {});
+  }
+}
+
+async function supersedeDuplicatePendingRequests(
+  db,
+  {
+    executedRow,
+    createdSculptureId = '',
+    contentFingerprint = '',
+    stagedBlobStore = null,
+    nowIso = new Date().toISOString()
+  }
+) {
+  if (!executedRow?.id || !isCreateSculptureAction(executedRow.action)) return 0;
+  const cleanParcelId = normalizeParcelId(executedRow.parcel_id);
+  if (!cleanParcelId) return 0;
+  const candidates = await db
+    .all(
+      `SELECT id, owner_sub, payload_json, payload_hash, sculpture_id
+       FROM land_signature_requests
+       WHERE parcel_id = ? AND action = ? AND status = 'pending' AND id != ?
+       LIMIT 50`,
+      [cleanParcelId, executedRow.action, executedRow.id]
+    )
+    .catch(() => []);
+  let superseded = 0;
+  for (const sib of candidates || []) {
+    let matches = Boolean(executedRow.payload_hash && sib.payload_hash === executedRow.payload_hash);
+    if (!matches && contentFingerprint) {
+      try {
+        const sibPayload = JSON.parse(sib.payload_json || '{}');
+        const sibFp = buildCreateSculptureContentFingerprint(executedRow.action, sibPayload);
+        if (sibFp && sibFp === contentFingerprint) {
+          matches = true;
+        }
+      } catch {
+        matches = false;
+      }
+    }
+    if (!matches) continue;
+    await supersedePendingSignatureRow(db, {
+      row: sib,
+      existingSculptureId: createdSculptureId,
+      stagedBlobStore,
+      nowIso
+    });
+    superseded += 1;
+  }
+  return superseded;
+}
 
 function extractHeavyBlobFields(payload) {
   const p = payload && typeof payload === 'object' ? { ...payload } : {};
@@ -159,11 +356,13 @@ export function compactSignatureResult(result) {
 function sanitizePayloadForResponse(payload) {
   const { lightPayload } = extractHeavyBlobFields(payload);
   delete lightPayload._stagedBlobKey;
+  delete lightPayload._contentFingerprint;
   return lightPayload;
 }
 
 async function hydrateSignaturePayload(rawPayload, stagedBlobStore = null) {
   const payload = rawPayload && typeof rawPayload === 'object' ? { ...rawPayload } : {};
+  delete payload._contentFingerprint;
   const blobKey = String(payload._stagedBlobKey || '').trim();
   if (!blobKey) return payload;
   if (!stagedBlobStore || typeof stagedBlobStore.get !== 'function') {
@@ -457,6 +656,50 @@ export async function enqueueSignatureRequest(
   const createdAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + 60 * 60 * 1000).toISOString();
   const payloadHash = hashPayloadCanonical(payload);
+  const cleanParcelId = normalizeParcelId(parcelId);
+  const contentFingerprint = buildCreateSculptureContentFingerprint(action, payload);
+
+  // Deduplicate repeated pending/executing placement requests for the exact same object on the
+  // same Land so agent or client retries collapse onto one approval card instead of piling up.
+  if (!customRequestId && isCreateSculptureAction(action) && payload?.allowDuplicate !== true) {
+    const incomingProposerId = String(payload?._proposer?.id || '').trim();
+    const activeRows = await db
+      .all(
+        `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name
+         FROM land_signature_requests sr
+         LEFT JOIN parcel_curations pc ON pc.parcel_id = sr.parcel_id
+         WHERE sr.owner_sub = ?
+           AND sr.parcel_id = ?
+           AND sr.action = ?
+           AND sr.status IN ('pending', 'executing')
+           AND sr.expires_at > ?
+         ORDER BY sr.created_at DESC
+         LIMIT 30`,
+        [ownerUser.id, cleanParcelId, action, createdAt]
+      )
+      .catch(() => []);
+    for (const candidate of activeRows || []) {
+      let candPayload = {};
+      try {
+        candPayload = JSON.parse(candidate.payload_json || '{}');
+      } catch {
+        candPayload = {};
+      }
+      const candProposerId = String(candPayload?._proposer?.id || '').trim();
+      if (candProposerId !== incomingProposerId) continue;
+      const hashMatch = candidate.payload_hash === payloadHash;
+      const fpMatch =
+        Boolean(contentFingerprint) &&
+        buildCreateSculptureContentFingerprint(action, candPayload) === contentFingerprint;
+      if (hashMatch || fpMatch) {
+        return {
+          ...formatSignatureRequestRow(candidate),
+          deduplicated: true
+        };
+      }
+    }
+  }
+
   const canonicalMessage =
     action === 'publish_sculpture'
       ? buildPublishOnBehalfMessage({
@@ -496,6 +739,12 @@ export async function enqueueSignatureRequest(
       };
     }
   }
+  if (contentFingerprint && payloadForDb && typeof payloadForDb === 'object') {
+    payloadForDb = {
+      ...payloadForDb,
+      _contentFingerprint: contentFingerprint
+    };
+  }
 
   await db.run(
     `INSERT INTO land_signature_requests (
@@ -510,7 +759,7 @@ export async function enqueueSignatureRequest(
       ownerUser.id,
       ownerAddress,
       action,
-      normalizeParcelId(parcelId),
+      cleanParcelId,
       sculptureId || '',
       JSON.stringify(payloadForDb),
       payloadHash,
@@ -543,227 +792,425 @@ export async function executeValidatedSignatureRow(
     stagedBlobStore = null
   }
 ) {
+  const claimNowMs = Date.now();
+  const claimNowIso = new Date(claimNowMs).toISOString();
+  const staleBeforeIso = new Date(claimNowMs - SIGNATURE_EXECUTION_STALE_MS).toISOString();
+
+  // Atomically claim the approval row (`pending` -> `executing`) so concurrent taps,
+  // double-clicks, or parallel agent retries can NEVER mint two sculptures from one request.
+  const claimRes = await db.run(
+    `UPDATE land_signature_requests
+     SET status = 'executing', updated_at = ?
+     WHERE id = ?
+       AND (
+         status = 'pending'
+         OR (
+           status = 'executing'
+           AND (sculpture_id IS NULL OR sculpture_id = '')
+           AND updated_at < ?
+         )
+       )`,
+    [claimNowIso, reqRow.id, staleBeforeIso]
+  );
+  const claimChanges = getDbRunChanges(claimRes);
+  if (claimChanges === 0) {
+    const latestRow = await db
+      .get('SELECT status, sculpture_id, updated_at, created_at FROM land_signature_requests WHERE id = ?', [
+        reqRow.id
+      ])
+      .catch(() => null);
+    if (latestRow) {
+      assertSignatureRowSignable(latestRow, claimNowMs);
+    }
+    throw new McpServiceError(
+      'This approval is already being executed. Please wait a moment.',
+      409,
+      { code: 'APPROVAL_IN_PROGRESS' }
+    );
+  }
+
   const rawPayload = JSON.parse(reqRow.payload_json || '{}');
   const stagedBlobKey = String(
     rawPayload?._stagedBlobKey || reqRow._cleanupStagedBlobKey || ''
   ).trim();
-  const payload = await hydrateSignaturePayload(rawPayload, stagedBlobStore);
-  const suppliedTxHash = String(txHash || payload?.txHash || '').trim();
-  const isAgentOwner =
-    String(ownerUser?.id || '').startsWith('agent:') || ownerUser?.actorType === 'agent';
-  const safeEmitMetadataUpdateFn = isAgentOwner
-    ? async () => ({
-        simulated: true,
-        erc4906Emitted: Boolean(suppliedTxHash),
-        txHash: suppliedTxHash,
-        gasSponsored: false,
-        gasPaidBy: 'agent'
-      })
-    : emitMetadataUpdateFn;
-  let result;
+  const preHydrateFingerprint = buildCreateSculptureContentFingerprint(reqRow.action, rawPayload);
+  let contentFingerprint = preHydrateFingerprint;
+  let persistedSculptureId = isCreateSculptureAction(reqRow.action)
+    ? String(reqRow.sculpture_id || '').trim()
+    : '';
+  let persistedTxHash = String(reqRow.tx_hash || '').trim();
   let guestProposerSub = '';
+  let result;
 
-  if (reqRow.action === 'create_sculpture') {
-    const proposerInfo =
-      reqRow.requested_by === 'guest_proposal' || payload?._proposer?.id
-        ? payload._proposer || null
-        : null;
-    if (proposerInfo && proposerInfo.id) {
-      // Land owner is approving a guest artist's proposal: verify owner owns the parcel,
-      // then mint the NFT directly to the proposing artist!
+  const recordPersistedSculpture = async ({ sculptureId: sid, txHash: mintedTxHash = '' }) => {
+    const cleanSid = String(sid || '').trim();
+    if (!cleanSid) return;
+    persistedSculptureId = cleanSid;
+    if (mintedTxHash) persistedTxHash = String(mintedTxHash).trim();
+    await db
+      .run(
+        `UPDATE land_signature_requests
+         SET sculpture_id = COALESCE(NULLIF(sculpture_id, ''), ?),
+             tx_hash = COALESCE(NULLIF(tx_hash, ''), ?),
+             updated_at = ?
+         WHERE id = ?`,
+        [cleanSid, persistedTxHash, new Date().toISOString(), reqRow.id]
+      )
+      .catch(() => {});
+  };
+
+  try {
+    const payload = await hydrateSignaturePayload(rawPayload, stagedBlobStore);
+    if (!contentFingerprint) {
+      contentFingerprint = buildCreateSculptureContentFingerprint(reqRow.action, payload);
+    }
+    const suppliedTxHash = String(txHash || payload?.txHash || '').trim();
+    const isAgentOwner =
+      String(ownerUser?.id || '').startsWith('agent:') || ownerUser?.actorType === 'agent';
+    const safeEmitMetadataUpdateFn = isAgentOwner
+      ? async () => ({
+          simulated: true,
+          erc4906Emitted: Boolean(suppliedTxHash),
+          txHash: suppliedTxHash,
+          gasSponsored: false,
+          gasPaidBy: 'agent'
+        })
+      : emitMetadataUpdateFn;
+
+    if (reqRow.action === 'create_sculpture') {
+      const proposerInfo =
+        reqRow.requested_by === 'guest_proposal' || payload?._proposer?.id
+          ? payload._proposer || null
+          : null;
+      if (proposerInfo && proposerInfo.id) {
+        // Land owner is approving a guest artist's proposal: verify owner owns the parcel,
+        // then mint the NFT directly to the proposing artist!
+        const parcelCtx = await checkParcelOwnership(db, {
+          parcelId: reqRow.parcel_id,
+          user: ownerUser,
+          signerAddress
+        });
+        const proposerDbRow = await db
+          .get('SELECT * FROM users WHERE id = ?', [String(proposerInfo.id)])
+          .catch(() => null);
+        const artistUser = proposerDbRow || {
+          id: String(proposerInfo.id),
+          email: String(proposerInfo.email || ''),
+          name: String(proposerInfo.name || proposerInfo.handle || 'Artist'),
+          username: String(proposerInfo.username || ''),
+          wallet_address: String(proposerInfo.walletAddress || ''),
+          custom_payout_address: ''
+        };
+        const artistAddress =
+          resolvePreferredOwnerWallet(artistUser) || String(proposerInfo.walletAddress || '');
+        if (!artistAddress) {
+          throw new McpServiceError(
+            'Proposing artist wallet address is unavailable for NFT minting.',
+            400
+          );
+        }
+        guestProposerSub = artistUser.id;
+        const guestReqAgentRaw = String(reqRow.agent_name || '').trim();
+        const guestHasAgent = guestReqAgentRaw.includes(' via ');
+        const guestAgentName = guestHasAgent
+          ? guestReqAgentRaw.split(' via ').slice(1).join(' via ').trim()
+          : '';
+        result = await applyCreateSculptureOnLand(db, {
+          parcelCtx,
+          ownerUser: artistUser,
+          ownerAddress: artistAddress,
+          payload: suppliedTxHash ? { ...payload, txHash: suppliedTxHash } : payload,
+          pinSculptureFn,
+          mintSculptureFn,
+          proofSeed: reqRow.id,
+          isLandOwner: false,
+          placedByAgent: guestHasAgent || String(artistUser.id || '').startsWith('agent:'),
+          agentName: guestAgentName,
+          onSculpturePersisted: recordPersistedSculpture
+        });
+      } else {
+        const access = await resolveParcelPlacementAccess(db, {
+          parcelId: reqRow.parcel_id,
+          user: ownerUser,
+          signerAddress
+        });
+        if (access.mode === 'guest_requires_owner_approval') {
+          throw new McpServiceError(
+            'The land holder has enabled "Require Approval" on this land. Re-submit to request owner approval.',
+            403
+          );
+        }
+        const reqAgentName = String(reqRow.agent_name || '').trim();
+        const isMobileDelegated = reqAgentName.toLowerCase() === 'mobile-delegated-publish';
+        const isAgentRequest = Boolean(
+          !isMobileDelegated &&
+            (String(reqRow.requested_by || '').toLowerCase() === 'agent' ||
+              Boolean(reqRow.pairing_code) ||
+              Boolean(reqAgentName) ||
+              String(ownerUser?.id || '').startsWith('agent:'))
+        );
+        result = await applyCreateSculptureOnLand(db, {
+          parcelCtx: access.parcelCtx,
+          ownerUser,
+          ownerAddress: reqRow.owner_address,
+          payload: suppliedTxHash ? { ...payload, txHash: suppliedTxHash } : payload,
+          pinSculptureFn,
+          mintSculptureFn,
+          proofSeed: reqRow.id,
+          isLandOwner: access.isOwner,
+          placedByAgent: isAgentRequest,
+          agentName: isAgentRequest ? reqAgentName : '',
+          onSculpturePersisted: recordPersistedSculpture
+        });
+      }
+    } else if (reqRow.action === 'update_sculpture') {
+      const perm = await checkSculptureOrLandOwnership(db, {
+        sculptureId: reqRow.sculpture_id,
+        user: ownerUser,
+        signerAddress,
+        allowHidden: true
+      });
+      result = await applyUpdateSculpture(db, {
+        sculptureRow: perm.row,
+        payload: suppliedTxHash ? { ...payload, txHash: suppliedTxHash } : payload,
+        pinSculptureFn,
+        emitMetadataUpdateFn: safeEmitMetadataUpdateFn,
+        editorUser: ownerUser,
+        editorRole: perm.role === 'land-owner' ? 'land-owner-agent' : 'mcp-agent'
+      });
+    } else if (reqRow.action === 'rollback_sculpture') {
+      const perm = await checkSculptureOrLandOwnership(db, {
+        sculptureId: reqRow.sculpture_id,
+        user: ownerUser,
+        signerAddress,
+        allowHidden: true
+      });
+      result = await applyRollbackSculptureRevision(db, {
+        sculptureRow: perm.row,
+        revNum: payload.revNum,
+        ownerUser,
+        emitMetadataUpdateFn: safeEmitMetadataUpdateFn
+      });
+    } else if (reqRow.action === 'delete_sculpture') {
+      const perm = await checkSculptureOrLandOwnership(db, {
+        sculptureId: reqRow.sculpture_id,
+        user: ownerUser,
+        signerAddress
+      });
+      result = await applyDeleteSculpture(db, {
+        sculptureRow: perm.row,
+        actorSub: ownerUser?.id || '',
+        ownerAddress: reqRow.owner_address,
+        isAdmin: Boolean(ownerUser?.is_admin)
+      });
+    } else if (reqRow.action === 'set_sculpture_visibility') {
+      const perm = await checkSculptureOrLandOwnership(db, {
+        sculptureId: reqRow.sculpture_id,
+        user: ownerUser,
+        signerAddress,
+        allowHidden: true
+      });
+      result = await applySetSculptureVisibility(db, {
+        sculptureRow: perm.row,
+        actorSub: ownerUser?.id || '',
+        actorAddress: reqRow.owner_address,
+        isAdmin: Boolean(ownerUser?.is_admin),
+        hidden: Boolean(payload.hidden),
+        reason: payload.reason || ''
+      });
+    } else if (reqRow.action === 'update_land_settings') {
+      result = await updateLandSettings(db, {
+        parcelId: reqRow.parcel_id,
+        user: ownerUser,
+        body: payload
+      });
+    } else if (reqRow.action === 'update_land_volume') {
+      result = await updateLandVolume(db, {
+        parcelId: reqRow.parcel_id,
+        user: ownerUser,
+        volume: payload.volume || payload
+      });
+    } else if (reqRow.action === 'update_parcel') {
       const parcelCtx = await checkParcelOwnership(db, {
         parcelId: reqRow.parcel_id,
         user: ownerUser,
         signerAddress
       });
-      const proposerDbRow = await db
-        .get('SELECT * FROM users WHERE id = ?', [String(proposerInfo.id)])
-        .catch(() => null);
-      const artistUser = proposerDbRow || {
-        id: String(proposerInfo.id),
-        email: String(proposerInfo.email || ''),
-        name: String(proposerInfo.name || proposerInfo.handle || 'Artist'),
-        username: String(proposerInfo.username || ''),
-        wallet_address: String(proposerInfo.walletAddress || ''),
-        custom_payout_address: ''
-      };
-      const artistAddress =
-        resolvePreferredOwnerWallet(artistUser) || String(proposerInfo.walletAddress || '');
-      if (!artistAddress) {
-        throw new McpServiceError(
-          'Proposing artist wallet address is unavailable for NFT minting.',
-          400
-        );
-      }
-      guestProposerSub = artistUser.id;
-      const guestReqAgentRaw = String(reqRow.agent_name || '').trim();
-      const guestHasAgent = guestReqAgentRaw.includes(' via ');
-      const guestAgentName = guestHasAgent
-        ? guestReqAgentRaw.split(' via ').slice(1).join(' via ').trim()
-        : '';
-      result = await applyCreateSculptureOnLand(db, {
+      result = await applyUpdateParcel(db, {
         parcelCtx,
-        ownerUser: artistUser,
-        ownerAddress: artistAddress,
-        payload: suppliedTxHash ? { ...payload, txHash: suppliedTxHash } : payload,
-        pinSculptureFn,
-        mintSculptureFn,
-        proofSeed: reqRow.id,
-        isLandOwner: false,
-        placedByAgent: guestHasAgent || String(artistUser.id || '').startsWith('agent:'),
-        agentName: guestAgentName
+        ownerUser,
+        ownerAddress: reqRow.owner_address,
+        payload,
+        txHash: txHash || ethers.keccak256(ethers.toUtf8Bytes(`${reqRow.id}:${signature || signerAddress}`))
       });
-    } else {
-      const access = await resolveParcelPlacementAccess(db, {
+    } else if (reqRow.action === 'erase_land') {
+      const parcelCtx = await checkParcelOwnership(db, {
         parcelId: reqRow.parcel_id,
         user: ownerUser,
         signerAddress
       });
-      if (access.mode === 'guest_requires_owner_approval') {
-        throw new McpServiceError(
-          'The land holder has enabled "Require Approval" on this land. Re-submit to request owner approval.',
-          403
-        );
-      }
-      const reqAgentName = String(reqRow.agent_name || '').trim();
-      const isMobileDelegated = reqAgentName.toLowerCase() === 'mobile-delegated-publish';
-      const isAgentRequest = Boolean(
-        !isMobileDelegated &&
-          (String(reqRow.requested_by || '').toLowerCase() === 'agent' ||
-            Boolean(reqRow.pairing_code) ||
-            Boolean(reqAgentName) ||
-            String(ownerUser?.id || '').startsWith('agent:'))
-      );
-      result = await applyCreateSculptureOnLand(db, {
-        parcelCtx: access.parcelCtx,
+      result = await applyEraseLand(db, {
+        parcelCtx,
+        ownerAddress: reqRow.owner_address,
+        reason: payload.reason || '',
+        viaAgent: true
+      });
+    } else if (reqRow.action === 'publish_sculpture') {
+      result = await applyPublishOnBehalf(db, {
         ownerUser,
         ownerAddress: reqRow.owner_address,
-        payload: suppliedTxHash ? { ...payload, txHash: suppliedTxHash } : payload,
+        payload,
         pinSculptureFn,
         mintSculptureFn,
-        proofSeed: reqRow.id,
-        isLandOwner: access.isOwner,
-        placedByAgent: isAgentRequest,
-        agentName: isAgentRequest ? reqAgentName : ''
+        proofSignature: signature,
+        onSculpturePersisted: recordPersistedSculpture
       });
+    } else if (reqRow.action === 'transfer_land_deed') {
+      result = await transferLandDeed(db, {
+        parcelId: reqRow.parcel_id,
+        callerUser: ownerUser,
+        toAddress: payload.toAddress,
+        includeOwnedArtworks: Boolean(payload.includeOwnedArtworks)
+      });
+    } else if (reqRow.action === 'list_land_for_sale') {
+      result = await listLandDeedForSale(db, {
+        parcelId: reqRow.parcel_id,
+        sellerUser: ownerUser,
+        priceEth: Number(payload.priceEth),
+        includeSellerArtworks: Boolean(payload.includeSellerArtworks)
+      });
+    } else {
+      throw new McpServiceError(`Unsupported signed action: ${reqRow.action}`, 400);
     }
-  } else if (reqRow.action === 'update_sculpture') {
-    const perm = await checkSculptureOrLandOwnership(db, {
-      sculptureId: reqRow.sculpture_id,
-      user: ownerUser,
-      signerAddress,
-      allowHidden: true
-    });
-    result = await applyUpdateSculpture(db, {
-      sculptureRow: perm.row,
-      payload: suppliedTxHash ? { ...payload, txHash: suppliedTxHash } : payload,
-      pinSculptureFn,
-      emitMetadataUpdateFn: safeEmitMetadataUpdateFn,
-      editorUser: ownerUser,
-      editorRole: perm.role === 'land-owner' ? 'land-owner-agent' : 'mcp-agent'
-    });
-  } else if (reqRow.action === 'rollback_sculpture') {
-    const perm = await checkSculptureOrLandOwnership(db, {
-      sculptureId: reqRow.sculpture_id,
-      user: ownerUser,
-      signerAddress,
-      allowHidden: true
-    });
-    result = await applyRollbackSculptureRevision(db, {
-      sculptureRow: perm.row,
-      revNum: payload.revNum,
-      ownerUser,
-      emitMetadataUpdateFn: safeEmitMetadataUpdateFn
-    });
-  } else if (reqRow.action === 'delete_sculpture') {
-    const perm = await checkSculptureOrLandOwnership(db, {
-      sculptureId: reqRow.sculpture_id,
-      user: ownerUser,
-      signerAddress
-    });
-    result = await applyDeleteSculpture(db, {
-      sculptureRow: perm.row,
-      actorSub: ownerUser?.id || '',
-      ownerAddress: reqRow.owner_address,
-      isAdmin: Boolean(ownerUser?.is_admin)
-    });
-  } else if (reqRow.action === 'set_sculpture_visibility') {
-    const perm = await checkSculptureOrLandOwnership(db, {
-      sculptureId: reqRow.sculpture_id,
-      user: ownerUser,
-      signerAddress,
-      allowHidden: true
-    });
-    result = await applySetSculptureVisibility(db, {
-      sculptureRow: perm.row,
-      actorSub: ownerUser?.id || '',
-      actorAddress: reqRow.owner_address,
-      isAdmin: Boolean(ownerUser?.is_admin),
-      hidden: Boolean(payload.hidden),
-      reason: payload.reason || ''
-    });
-  } else if (reqRow.action === 'update_land_settings') {
-    result = await updateLandSettings(db, {
-      parcelId: reqRow.parcel_id,
-      user: ownerUser,
-      body: payload
-    });
-  } else if (reqRow.action === 'update_land_volume') {
-    result = await updateLandVolume(db, {
-      parcelId: reqRow.parcel_id,
-      user: ownerUser,
-      volume: payload.volume || payload
-    });
-  } else if (reqRow.action === 'update_parcel') {
-    const parcelCtx = await checkParcelOwnership(db, {
-      parcelId: reqRow.parcel_id,
-      user: ownerUser,
-      signerAddress
-    });
-    result = await applyUpdateParcel(db, {
-      parcelCtx,
-      ownerUser,
-      ownerAddress: reqRow.owner_address,
-      payload,
-      txHash: txHash || ethers.keccak256(ethers.toUtf8Bytes(`${reqRow.id}:${signature || signerAddress}`))
-    });
-  } else if (reqRow.action === 'erase_land') {
-    const parcelCtx = await checkParcelOwnership(db, {
-      parcelId: reqRow.parcel_id,
-      user: ownerUser,
-      signerAddress
-    });
-    result = await applyEraseLand(db, {
-      parcelCtx,
-      ownerAddress: reqRow.owner_address,
-      reason: payload.reason || '',
-      viaAgent: true
-    });
-  } else if (reqRow.action === 'publish_sculpture') {
-    result = await applyPublishOnBehalf(db, {
-      ownerUser,
-      ownerAddress: reqRow.owner_address,
-      payload,
-      pinSculptureFn,
-      mintSculptureFn,
-      proofSignature: signature
-    });
-  } else if (reqRow.action === 'transfer_land_deed') {
-    result = await transferLandDeed(db, {
-      parcelId: reqRow.parcel_id,
-      callerUser: ownerUser,
-      toAddress: payload.toAddress,
-      includeOwnedArtworks: Boolean(payload.includeOwnedArtworks)
-    });
-  } else if (reqRow.action === 'list_land_for_sale') {
-    result = await listLandDeedForSale(db, {
-      parcelId: reqRow.parcel_id,
-      sellerUser: ownerUser,
-      priceEth: Number(payload.priceEth),
-      includeSellerArtworks: Boolean(payload.includeSellerArtworks)
-    });
-  } else {
-    throw new McpServiceError(`Unsupported signed action: ${reqRow.action}`, 400);
+  } catch (err) {
+    const errNow = new Date().toISOString();
+    // If the sculpture row was ALREADY persisted before a late secondary metadata error,
+    // NEVER revert back to `pending` (which invites duplicate retries and double-minting).
+    if (isCreateSculptureAction(reqRow.action)) {
+      let confirmedId = persistedSculptureId;
+      let confirmedTx = persistedTxHash;
+      if (!confirmedId) {
+        const dbCheck = await db
+          .get('SELECT sculpture_id, tx_hash FROM land_signature_requests WHERE id = ?', [reqRow.id])
+          .catch(() => null);
+        confirmedId = String(dbCheck?.sculpture_id || '').trim();
+        if (!confirmedTx) confirmedTx = String(dbCheck?.tx_hash || '').trim();
+      }
+      if (confirmedId) {
+        console.warn(
+          '[signatureService] Finalizing approval as executed after post-insert error:',
+          reqRow.id,
+          confirmedId,
+          String(err?.message || err)
+        );
+        const savedRow = await fetchSculptureWithModelRow(db, confirmedId).catch(() => null);
+        const recoveredSculpture = savedRow
+          ? serializeSculptureRow(savedRow, { includeVoxels: true })
+          : { id: confirmedId, parcelId: reqRow.parcel_id };
+        const recoveredResult = {
+          sculpture: recoveredSculpture,
+          mint: { txHash: confirmedTx || txHash || '' },
+          recoveredAfterPostInsertError: true,
+          postInsertWarning: String(err?.message || '')
+        };
+        const finalTx =
+          confirmedTx ||
+          txHash ||
+          ethers.keccak256(ethers.toUtf8Bytes(`signed:${reqRow.id}:${signerAddress}:${Date.now()}`));
+        const compactedPayloadJson = JSON.stringify(
+          compactSignaturePayload(rawPayload, { stripVoxels: true })
+        );
+        const compactedResultJson = JSON.stringify(compactSignatureResult(recoveredResult));
+        await db.run(
+          `UPDATE land_signature_requests
+           SET status = 'executed',
+               sculpture_id = COALESCE(NULLIF(sculpture_id, ''), ?),
+               payload_json = ?,
+               payload_hash = ?,
+               canonical_message = ?,
+               signed_by = ?,
+               signer_address = ?,
+               signature = ?,
+               tx_hash = ?,
+               result_json = ?,
+               updated_at = ?
+           WHERE id = ? AND status IN ('executing', 'pending')`,
+          [
+            confirmedId,
+            compactedPayloadJson,
+            reqRow.payload_hash,
+            reqRow.canonical_message,
+            signedBy,
+            signerAddress,
+            signature,
+            finalTx,
+            compactedResultJson,
+            errNow,
+            reqRow.id
+          ]
+        );
+        if (stagedBlobKey && stagedBlobStore && typeof stagedBlobStore.delete === 'function') {
+          await stagedBlobStore.delete(stagedBlobKey).catch(() => {});
+        }
+        await supersedeDuplicatePendingRequests(db, {
+          executedRow: reqRow,
+          createdSculptureId: confirmedId,
+          contentFingerprint,
+          stagedBlobStore,
+          nowIso: errNow
+        }).catch(() => {});
+        const updatedRow = await db.get(
+          `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name
+           FROM land_signature_requests sr
+           LEFT JOIN parcel_curations pc ON pc.parcel_id = sr.parcel_id
+           WHERE sr.id = ?`,
+          [reqRow.id]
+        );
+        const formattedRequest = formatSignatureRequestRow(updatedRow);
+        const executedNotification = await notifyLandApprovalExecuted(db, {
+          userSub: ownerUser?.id || reqRow.owner_sub,
+          request: formattedRequest,
+          result: recoveredResult
+        }).catch(() => null);
+        return {
+          ok: true,
+          request: formattedRequest,
+          result: recoveredResult,
+          recoveredAfterPostInsertError: true,
+          ...(executedNotification ? { notification: executedNotification } : {})
+        };
+      }
+
+      // If preflight or post-pin caught that this exact object is ALREADY placed on the land,
+      // close the stale pending approval as `superseded` so its preview pill and Retry CTA clear.
+      if (
+        err?.extra?.code === 'DUPLICATE_SCULPTURE_ON_LAND' &&
+        String(err?.extra?.existingSculptureId || '').trim()
+      ) {
+        await supersedePendingSignatureRow(db, {
+          row: reqRow,
+          existingSculptureId: err.extra.existingSculptureId,
+          stagedBlobStore,
+          nowIso: errNow
+        });
+        throw new McpServiceError(err.message, 409, {
+          ...err.extra,
+          requestSuperseded: true
+        });
+      }
+    }
+
+    // Safe pre-mint failure (validation, collision/Auto-Fit, PoL, upstream RPC before DB insert):
+    // release the `executing` lock back to `pending` so legitimate retries can proceed.
+    await db
+      .run(
+        `UPDATE land_signature_requests
+         SET status = 'pending', updated_at = ?
+         WHERE id = ? AND status = 'executing' AND (sculpture_id IS NULL OR sculpture_id = '')`,
+        [errNow, reqRow.id]
+      )
+      .catch(() => {});
+    throw err;
   }
 
   const finalTxHash =
@@ -777,7 +1224,9 @@ export async function executeValidatedSignatureRow(
     compactSignaturePayload(rawPayload, { stripVoxels: true })
   );
   const compactedResultJson = JSON.stringify(compactSignatureResult(result));
-  const createdSculptureId = String(result?.sculpture?.id || reqRow.sculpture_id || '').trim();
+  const createdSculptureId = String(
+    result?.sculpture?.id || persistedSculptureId || reqRow.sculpture_id || ''
+  ).trim();
   await db.run(
     `UPDATE land_signature_requests
      SET status = 'executed',
@@ -791,7 +1240,7 @@ export async function executeValidatedSignatureRow(
          tx_hash = ?,
          result_json = ?,
          updated_at = ?
-     WHERE id = ? AND status = 'pending'`,
+     WHERE id = ? AND status IN ('executing', 'pending')`,
     [
       createdSculptureId,
       compactedPayloadJson,
@@ -809,6 +1258,16 @@ export async function executeValidatedSignatureRow(
 
   if (stagedBlobKey && stagedBlobStore && typeof stagedBlobStore.delete === 'function') {
     await stagedBlobStore.delete(stagedBlobKey).catch(() => {});
+  }
+
+  if (createdSculptureId && isCreateSculptureAction(reqRow.action)) {
+    await supersedeDuplicatePendingRequests(db, {
+      executedRow: reqRow,
+      createdSculptureId,
+      contentFingerprint,
+      stagedBlobStore,
+      nowIso: now
+    }).catch(() => {});
   }
 
   const updatedRow = await db.get(
@@ -1156,9 +1615,7 @@ export async function signRequestByMobile(
   if (!ownsRequest) {
     throw new McpServiceError('Only the property owner can sign this request.', 403);
   }
-  if (row.status !== 'pending') {
-    throw new McpServiceError(`Signature request is already ${row.status}.`, 409);
-  }
+  assertSignatureRowSignable(row);
   if (new Date(row.expires_at).getTime() < Date.now()) {
     throw new McpServiceError('Signature request has expired.', 410);
   }
@@ -1324,9 +1781,7 @@ export async function signRequestByAgent(
   if (row.owner_sub !== ownerUser.id) {
     throw new McpServiceError('Signature request does not belong to paired owner.', 403);
   }
-  if (row.status !== 'pending') {
-    throw new McpServiceError(`Signature request is already ${row.status}.`, 409);
-  }
+  assertSignatureRowSignable(row);
   if (new Date(row.expires_at).getTime() < Date.now()) {
     throw new McpServiceError('Signature request has expired.', 410);
   }
@@ -1433,6 +1888,16 @@ export async function compactSignatureRequestsMaintenance(
     expiredMarked = 0;
   }
 
+  // Promote any stuck `executing` rows that already persisted a sculpture to `executed`
+  await db
+    .run(
+      `UPDATE land_signature_requests
+       SET status = 'executed', updated_at = ?
+       WHERE status = 'executing' AND sculpture_id IS NOT NULL AND sculpture_id != ''`,
+      [nowIso]
+    )
+    .catch(() => {});
+
   await db
     .run(
       `UPDATE user_notifications
@@ -1441,7 +1906,7 @@ export async function compactSignatureRequestsMaintenance(
          AND (read_at IS NULL OR read_at = '')
          AND dedupe_key LIKE 'sigreq:%'
          AND SUBSTR(dedupe_key, 8) IN (
-           SELECT id FROM land_signature_requests WHERE status != 'pending'
+           SELECT id FROM land_signature_requests WHERE status NOT IN ('pending', 'executing')
          )`,
       [nowIso]
     )
@@ -1451,7 +1916,7 @@ export async function compactSignatureRequestsMaintenance(
     .all(
       `SELECT id, payload_json, result_json
        FROM land_signature_requests
-       WHERE status != 'pending'
+       WHERE status NOT IN ('pending', 'executing')
          AND (LENGTH(payload_json) > ? OR LENGTH(result_json) > ?)
        ORDER BY updated_at ASC
        LIMIT ?`,
@@ -1571,20 +2036,22 @@ export async function enqueueGuestProposalForLandOwner(
     stagedBlobStore
   });
 
-  await notifyPendingLandApproval(db, {
-    userSub: landOwnerUser.id,
-    request: reqObj
-  }).catch(() => {});
+  if (!reqObj.deduplicated) {
+    await notifyPendingLandApproval(db, {
+      userSub: landOwnerUser.id,
+      request: reqObj
+    }).catch(() => {});
 
-  if (typeof notifyMobileFn === 'function' && ownerPairingCode) {
-    try {
-      await notifyMobileFn({
-        type: 'signature_request',
-        pairingCode: ownerPairingCode,
-        request: reqObj
-      });
-    } catch {
-      // non-blocking push notification
+    if (typeof notifyMobileFn === 'function' && ownerPairingCode) {
+      try {
+        await notifyMobileFn({
+          type: 'signature_request',
+          pairingCode: ownerPairingCode,
+          request: reqObj
+        });
+      } catch {
+        // non-blocking push notification
+      }
     }
   }
 
@@ -1595,7 +2062,10 @@ export async function enqueueGuestProposalForLandOwner(
   return {
     status: 'pending_owner_approval',
     requiresOwnerApproval: true,
-    message: `Submitted "${payload?.title || 'Artwork'}" to ${ownerHandle} for approval on "${reqObj.landDisplayName || parcelCtx.parcelId}". Once approved, the artwork NFT will be minted to your wallet (${proposerWallet}).`,
+    ...(reqObj.deduplicated ? { deduplicated: true } : {}),
+    message: reqObj.deduplicated
+      ? `"${payload?.title || 'Artwork'}" is already awaiting approval from ${ownerHandle} on "${reqObj.landDisplayName || parcelCtx.parcelId}" (duplicate request skipped).`
+      : `Submitted "${payload?.title || 'Artwork'}" to ${ownerHandle} for approval on "${reqObj.landDisplayName || parcelCtx.parcelId}". Once approved, the artwork NFT will be minted to your wallet (${proposerWallet}).`,
     request: reqObj
   };
 }
@@ -1712,26 +2182,30 @@ export async function handlePairedLandMutationViaMcp(
     };
   }
 
-  await notifyPendingLandApproval(db, {
-    userSub: ownerUser.id,
-    request: reqObj
-  }).catch(() => {});
+  if (!reqObj.deduplicated) {
+    await notifyPendingLandApproval(db, {
+      userSub: ownerUser.id,
+      request: reqObj
+    }).catch(() => {});
 
-  if (typeof notifyMobileFn === 'function') {
-    try {
-      await notifyMobileFn({
-        type: 'signature_request',
-        pairingCode: pairing.code,
-        request: reqObj
-      });
-    } catch {}
+    if (typeof notifyMobileFn === 'function') {
+      try {
+        await notifyMobileFn({
+          type: 'signature_request',
+          pairingCode: pairing.code,
+          request: reqObj
+        });
+      } catch {}
+    }
   }
 
   return {
     status: 'pending_mobile_signature',
     requiresMobileSignature: true,
-    message:
-      'Approval request queued for the land holder (approve directly on the land page, Mobile HUD, or supply owner EIP-191 signature).',
+    ...(reqObj.deduplicated ? { deduplicated: true } : {}),
+    message: reqObj.deduplicated
+      ? 'An identical approval request is already pending for this land (duplicate request skipped).'
+      : 'Approval request queued for the land holder (approve directly on the land page, Mobile HUD, or supply owner EIP-191 signature).',
     request: reqObj
   };
 }
