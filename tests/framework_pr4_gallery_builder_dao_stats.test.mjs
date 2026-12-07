@@ -225,12 +225,20 @@ test('PR4-3: New PR4 UI components contain zero "Virtual Land" text & render Gal
 
     const doc = dom.window.document;
     const root = createRoot(doc.getElementById('root'));
+    const waitForSelector = async (selector, timeoutMs = 4000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const el = doc.querySelector(selector);
+        if (el) return el;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      return doc.querySelector(selector);
+    };
 
     // 1. ActivityGalleryModal renders all 7 starter cards
     root.render(React.createElement(ActivityGalleryModal, { open: true, parcelId: 'GLAND-9Q9P1', user: { id: 'u1' } }));
-    await new Promise((r) => setTimeout(r, 80));
-    assert.ok(doc.querySelector('[data-testid="activity-template-card-hidden-signal-hunt"]'));
-    assert.ok(doc.querySelector('[data-testid="activity-template-card-tactile-gravity-pedestal"]'));
+    assert.ok(await waitForSelector('[data-testid="activity-template-card-hidden-signal-hunt"]'));
+    assert.ok(await waitForSelector('[data-testid="activity-template-card-tactile-gravity-pedestal"]'));
 
     // 2. ActivityBuilderModal renders visual editor & handInteraction selector
     root.render(
@@ -241,8 +249,7 @@ test('PR4-3: New PR4 UI components contain zero "Virtual Land" text & render Gal
         user: { id: 'u1' }
       })
     );
-    await new Promise((r) => setTimeout(r, 60));
-    const handSel = doc.querySelector('[data-testid="builder-hand-mode-select"]');
+    const handSel = await waitForSelector('[data-testid="builder-hand-mode-select"]');
     assert.equal(handSel?.value, 'grab');
 
     // 3. DaoStatsPanel gracefully shows "Awaiting Vault Deploy" when contract address is empty
@@ -261,9 +268,8 @@ test('PR4-3: New PR4 UI components contain zero "Virtual Land" text & render Gal
         }
       })
     );
-    await new Promise((r) => setTimeout(r, 50));
-    assert.ok(doc.querySelector('[data-testid="dao-vault-awaiting-badge"]'));
-    assert.ok(doc.querySelector('[data-testid="dao-members-table"]'));
+    assert.ok(await waitForSelector('[data-testid="dao-vault-awaiting-badge"]'));
+    assert.ok(await waitForSelector('[data-testid="dao-members-table"]'));
     root.unmount();
   } finally {
     fs.rmSync(outTmpDir, { recursive: true, force: true });

@@ -112,15 +112,17 @@ async function auditAllInfoTipsInScope(page, scopeSelector, contextLabel) {
     const label = (await btn.getAttribute('aria-label')) || `tip-${i}`;
     await btn.scrollIntoViewIfNeeded().catch(() => {});
     await btn.click({ force: true });
-    await page.waitForTimeout(60);
-    await auditViewportContainment(page, `${contextLabel} -> ${label}`);
-    // Close the opened tip before moving on
     const closeBtn = page.locator('.info-tip-close').first();
+    await closeBtn.waitFor({ state: 'visible', timeout: 800 }).catch(() => {});
+    await auditViewportContainment(page, `${contextLabel} -> ${label}`);
+    // Close the opened tip safely without sending an unguarded Escape that could dismiss the modal
     if (await closeBtn.isVisible().catch(() => false)) {
-      await closeBtn.click({ force: true });
+      await closeBtn.click({ force: true, timeout: 2000 }).catch(() => {});
+      await closeBtn.waitFor({ state: 'hidden', timeout: 500 }).catch(() => {});
+    }
+    if ((await btn.getAttribute('aria-expanded').catch(() => null)) === 'true') {
+      await btn.click({ force: true, timeout: 2000 }).catch(() => {});
       await page.waitForTimeout(30);
-    } else {
-      await page.keyboard.press('Escape');
     }
   }
 }

@@ -723,6 +723,58 @@ export function formatDimensionTriple(
   return `${wStr}×${dStr}${sep}${unit}`;
 }
 
+const EMBEDDED_METRIC_DIM_RE =
+  /(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)(?:\s*[×x]\s*(\d+(?:\.\d+)?))?\s*m(?![A-Za-z²³\d])/g;
+
+/**
+ * Convert embedded metric land dimensions inside notification copy (e.g. `"PREMIUM" (77×38×159m)`)
+ * into the user's active unit system (`ft` for Imperial, `m` for Metric) at render time.
+ * Uses exact `volume` meters when provided (avoiding double-rounding), and falls back to
+ * converting the parsed meter numbers for legacy already-stored notifications.
+ *
+ * @param {string} text
+ * @param {'imperial' | 'metric'} [unitSystem='metric']
+ * @param {{ volume?: { widthMeters?: number, depthMeters?: number, heightMeters?: number } | null, compact?: boolean }} [options]
+ * @returns {string}
+ */
+export function localizeMetricDimensionsInText(
+  text,
+  unitSystem = 'metric',
+  { volume = null, compact = true } = {}
+) {
+  const raw = String(text ?? '');
+  if (!raw || !/[×x]/i.test(raw)) return raw;
+  const sys = normalizeUnitSystem(unitSystem);
+  const volW = Number(volume?.widthMeters);
+  const volD = Number(volume?.depthMeters);
+  const volH = Number(volume?.heightMeters);
+  const hasExactVol = Number.isFinite(volW) && Number.isFinite(volD) && volW > 0 && volD > 0;
+  let usedExactVol = false;
+
+  return raw.replace(EMBEDDED_METRIC_DIM_RE, (fullMatch, wRaw, dRaw, hRaw) => {
+    const hasHeight = hRaw !== undefined && hRaw !== '';
+    if (hasExactVol && !usedExactVol) {
+      usedExactVol = true;
+      const formatted = formatDimensionTriple(
+        volW,
+        volD,
+        hasHeight && Number.isFinite(volH) && volH > 0 ? volH : null,
+        sys,
+        { compact }
+      );
+      if (formatted) return formatted;
+    }
+    const wM = Number(wRaw);
+    const dM = Number(dRaw);
+    const hM = hasHeight ? Number(hRaw) : null;
+    if (!Number.isFinite(wM) || !Number.isFinite(dM)) return fullMatch;
+    if (sys === 'metric') {
+      return formatDimensionTriple(wM, dM, Number.isFinite(hM) ? hM : null, 'metric', { compact }) || fullMatch;
+    }
+    return formatDimensionTriple(wM, dM, Number.isFinite(hM) ? hM : null, 'imperial', { compact }) || fullMatch;
+  });
+}
+
 /**
  * Format an area (in m²) into `ft²` or `m²`.
  * @param {number | null | undefined} sqMeters

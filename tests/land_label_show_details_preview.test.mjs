@@ -123,9 +123,9 @@ describe('Land Label "Show Details" Button -> Full Land Preview Across All Views
     );
 
     const detailsBtns = view.getAllByTestId('ar-floating-land-details-btn');
-    assert.equal(detailsBtns.length, 2, 'Every visible floating AR land label must include a Show Details button');
-    assert.equal(detailsBtns[0].textContent, 'Show Details');
-    assert.equal(detailsBtns[1].textContent, 'Show Details');
+    assert.equal(detailsBtns.length, 2, 'Every visible floating AR land label must include a Details button');
+    assert.equal(detailsBtns[0].textContent, 'Details');
+    assert.equal(detailsBtns[1].textContent, 'Details');
 
     RTL.fireEvent.click(detailsBtns[1]);
     assert.deepEqual(openedFull, ['GLAND-B']);
@@ -165,7 +165,7 @@ describe('Land Label "Show Details" Button -> Full Land Preview Across All Views
     );
 
     const detailsBtn = view.getByTestId('plot-land-label-details-btn');
-    assert.equal(detailsBtn.textContent, 'Show Details');
+    assert.equal(detailsBtn.textContent, 'Details');
     RTL.fireEvent.click(detailsBtn);
     assert.deepEqual(openedFull, ['GLAND-SPACE1']);
     assert.deepEqual(selected, []);
@@ -230,7 +230,7 @@ describe('Land Label "Show Details" Button -> Full Land Preview Across All Views
     assert.equal(view.queryByTestId('mobile-map-expand-header-btn'), null);
     RTL.fireEvent.click(view.getByTestId('mobile-map-fullscreen-btn'));
     const dockDetailsBtn = view.getByTestId('mobile-map-dock-show-details-btn');
-    assert.equal(dockDetailsBtn.textContent, 'Show Details');
+    assert.equal(dockDetailsBtn.textContent, 'Details');
     RTL.fireEvent.click(dockDetailsBtn);
     assert.deepEqual(openedFull, ['GLAND-SPACE1', 'GLAND-SPACE1']);
   });
@@ -243,11 +243,11 @@ describe('Land Label "Show Details" Button -> Full Land Preview Across All Views
     const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
 
     assert.match(map3dSrc, /map3d-land-details-btn/);
-    assert.match(map3dSrc, /detailsBtn\.textContent\s*=\s*'Show Details'/);
+    assert.match(map3dSrc, /detailsBtn\.textContent\s*=\s*'Details'/);
     assert.match(map3dSrc, /onOpenLandPreviewRef\.current\?\.\(p\)/);
 
     assert.match(map2dSrc, /data-testid="map-land-details-btn"/);
-    assert.match(map2dSrc, />Show Details<\/button>/);
+    assert.match(map2dSrc, />Details<\/button>/);
     assert.match(map2dSrc, /onOpenLandPreviewRef\.current\?\.\(p\)/);
 
     assert.match(desktopSrc, /onOpenLandPreview=\{openLandShowcase\}/);
@@ -325,9 +325,9 @@ describe('Land Label "Show Details" Button -> Full Land Preview Across All Views
     assert.equal(cards.length, 2);
 
     const rowButtons = view.getAllByTestId('land-card-show-details-btn');
-    assert.equal(rowButtons.length, 2, 'Every Nearest Lands row must render a Show Details button');
-    assert.equal(rowButtons[0].textContent, 'Show Details');
-    assert.equal(rowButtons[1].textContent, 'Show Details');
+    assert.equal(rowButtons.length, 2, 'Every Nearest Lands row must render a Details button');
+    assert.equal(rowButtons[0].textContent, 'Details');
+    assert.equal(rowButtons[1].textContent, 'Details');
 
     // Click Show Details on the second (non-owned) land row -> goes straight to full preview
     RTL.fireEvent.click(rowButtons[1]);

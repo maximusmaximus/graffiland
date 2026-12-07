@@ -214,10 +214,10 @@ export default function ARFloatingLandLabels({
                   e.stopPropagation();
                   onOpenLandPreview(land);
                 }}
-                aria-label={`Show Details — open full preview for ${displayName}`}
+                aria-label={`Details — open full preview for ${displayName}`}
                 title={`Open full preview & details for ${displayName}`}
               >
-                Show Details
+                Details
               </button>
             )}
           </div>

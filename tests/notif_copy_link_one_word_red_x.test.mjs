@@ -449,5 +449,106 @@ describe('Copy-link emoji buttons, one-word labels, and red ❌ close icons', ()
     assert.match(css, /\.notif-dismiss-btn\s*\{[\s\S]*?#ff4d6d/);
     assert.match(css, /\.notif-copy-link-btn\s*\{/);
     assert.match(css, /\.notif-copy-link-btn\.is-copy-confirmed\s*\{/);
+
+    const isoSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/LandIsometricPreview.jsx'),
+      'utf8'
+    );
+    assert.match(isoSrc, /🗺️ Map/);
+    assert.match(isoSrc, /📋 Coords/);
+  });
+
+  test('Notification dimensions convert dynamically between ft (imperial) and m (metric) on render', async () => {
+    const unitsMod = await loadJsxModule('client/src/utils/measurementUnits.js');
+    const { default: NotificationCenter } = await loadJsxModule(
+      'client/src/components/NotificationCenter.jsx'
+    );
+    const { localizeMetricDimensionsInText, setStoredUnitPreference } = unitsMod;
+
+    // Pure helper checks: legacy saved metric strings + exact volume + false-positive guards
+    assert.equal(
+      localizeMetricDimensionsInText(
+        '"PREMIUM" (77×38×159m) is now minted and live on the map.',
+        'imperial'
+      ),
+      '"PREMIUM" (253×125×522ft) is now minted and live on the map.'
+    );
+    assert.equal(
+      localizeMetricDimensionsInText(
+        '"PREMIUM" (77×38×159m) is now minted and live on the map.',
+        'metric'
+      ),
+      '"PREMIUM" (77×38×159m) is now minted and live on the map.'
+    );
+    assert.equal(
+      localizeMetricDimensionsInText('"Exact" (10×5×3m) minted.', 'imperial', {
+        volume: { widthMeters: 10.4, depthMeters: 5.2, heightMeters: 3.1 }
+      }),
+      '"Exact" (34×17×10ft) minted.'
+    );
+    assert.equal(
+      localizeMetricDimensionsInText('Plot (10×5m) updated 1m ago, 15m left, 10x10 max, 5mi away', 'imperial'),
+      'Plot (33×16ft) updated 1m ago, 15m left, 10x10 max, 5mi away'
+    );
+
+    // Verify NotificationCenter renders in ft for imperial and live-switches to m when toggled
+    setStoredUnitPreference('imperial');
+    const nowIso = new Date().toISOString();
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.includes('/api/notifications')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            notifications: [
+              {
+                id: 'n-units-1',
+                read: false,
+                category: 'land_activity',
+                severity: 'success',
+                title: '🏗️ Land minted: "PREMIUM"',
+                message: '"PREMIUM" (77×38×159m) is now minted and live on the map.',
+                parcelId: 'GLAND-PREMIUM1',
+                actionType: 'open_land_manage',
+                actionLabel: 'Rename',
+                createdAt: nowIso,
+                meta: { landMinted: true, landTitle: 'PREMIUM' }
+              }
+            ],
+            unreadCount: 1,
+            preferences: {}
+          })
+        };
+      }
+      if (s.includes('/api/signatures/requests')) {
+        return { ok: true, status: 200, json: async () => ({ requests: [] }) };
+      }
+      if (s.includes('/api/governance/proposals')) {
+        return { ok: true, status: 200, json: async () => ({ proposals: [] }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    };
+
+    const view = RTL.render(
+      React.createElement(NotificationCenter, {
+        user: { id: 'u-units', name: 'Tester', username: 'tester' },
+        variant: 'desktop',
+        usePortal: false
+      })
+    );
+    await RTL.act(async () => {
+      RTL.fireEvent.click(view.getByRole('button', { name: /Notifications/i }));
+    });
+    const msgEl = await RTL.waitFor(() => view.getByTestId('notif-item-msg'));
+    assert.match(msgEl.textContent, /\(253×125×522ft\)/);
+
+    await RTL.act(async () => {
+      setStoredUnitPreference('metric');
+    });
+    assert.match(view.getByTestId('notif-item-msg').textContent, /\(77×38×159m\)/);
+
+    setStoredUnitPreference('auto');
+    RTL.cleanup();
   });
 });

@@ -3960,8 +3960,8 @@ export default function MapView3D({
         detailsBtn.className = 'map3d-land-label-details-btn map3d-ui-stop';
         detailsBtn.dataset.testid = 'map3d-land-details-btn';
         detailsBtn.dataset.parcelId = pid;
-        detailsBtn.textContent = 'Show Details';
-        detailsBtn.setAttribute('aria-label', `Show Details — open full preview for ${landName}`);
+        detailsBtn.textContent = 'Details';
+        detailsBtn.setAttribute('aria-label', `Details — open full preview for ${landName}`);
         detailsBtn.title = `Open full 3D preview & details for ${landName}`;
         detailsBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
         detailsBtn.addEventListener('click', (ev) => {
