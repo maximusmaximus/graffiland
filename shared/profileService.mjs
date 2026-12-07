@@ -16,6 +16,10 @@ import {
   validateProfileImage,
   validateUsername
 } from './profileRules.mjs';
+import {
+  resolveActorAttribution,
+  sanitizeAgentDisplayName
+} from './userDisplay.mjs';
 
 function makeError(message, statusCode = 400, extra = {}) {
   const err = new Error(message);
@@ -109,11 +113,21 @@ export async function checkUsernameAvailability(db, { username = '', excludeUser
  * Update an authenticated user's unique username, bio, custom bio image (avatar), and/or profile header.
  * Enforces format rules + case-insensitive uniqueness across all accounts + strict raster image validation.
  * @param {any} db
- * @param {{ user?: any, username?: string, bio?: string, avatarImage?: string, headerImage?: string, profilePublic?: boolean, strictAbuseGuard?: boolean, env?: any }} [params]
+ * @param {{ user?: any, username?: string, bio?: string, avatarImage?: string, headerImage?: string, profilePublic?: boolean, showAgentNames?: boolean, strictAbuseGuard?: boolean, env?: any }} [params]
  */
 export async function updateUserProfile(
   db,
-  { user = null, username, bio, avatarImage, headerImage, profilePublic, strictAbuseGuard, env } = {}
+  {
+    user = null,
+    username,
+    bio,
+    avatarImage,
+    headerImage,
+    profilePublic,
+    showAgentNames,
+    strictAbuseGuard,
+    env
+  } = {}
 ) {
   if (!user?.id) {
     throw makeError('Authentication required.', 401);
@@ -171,7 +185,7 @@ export async function updateUserProfile(
       }
     }
     nextUsername = check.username;
-  } else if (!nextUsername && profilePublic === undefined) {
+  } else if (!nextUsername && profilePublic === undefined && showAgentNames === undefined) {
     throw makeError('Username is required to complete onboarding.', 400);
   }
 
@@ -211,6 +225,10 @@ export async function updateUserProfile(
   const nextProfilePublic =
     typeof profilePublic === 'boolean' ? (profilePublic ? 1 : 0) : currentProfilePublic;
 
+  const currentShowAgentNames = Number(currentRow.show_agent_names || 0) === 1 ? 1 : 0;
+  const nextShowAgentNames =
+    typeof showAgentNames === 'boolean' ? (showAgentNames ? 1 : 0) : currentShowAgentNames;
+
   const ensuredUserNumber = await ensureUserNumber(db, currentRow);
 
   const now = new Date().toISOString();
@@ -221,7 +239,7 @@ export async function updateUserProfile(
   try {
     await db.run(
       `UPDATE users
-       SET username = ?, bio = ?, avatar_image = ?, header_image = ?, profile_public = ?, user_number = ?, username_updated_at = ?
+       SET username = ?, bio = ?, avatar_image = ?, header_image = ?, profile_public = ?, show_agent_names = ?, user_number = ?, username_updated_at = ?
        WHERE id = ?`,
       [
         nextUsername,
@@ -229,6 +247,7 @@ export async function updateUserProfile(
         nextAvatarImage,
         nextHeaderImage,
         nextProfilePublic,
+        nextShowAgentNames,
         ensuredUserNumber,
         nextUpdatedAt,
         user.id
@@ -236,7 +255,23 @@ export async function updateUserProfile(
     );
   } catch (err) {
     const msg = String(err?.message || '');
-    if (/no such column.*profile_public/i.test(msg)) {
+    if (/no such column.*show_agent_names/i.test(msg)) {
+      await db.run(
+        `UPDATE users
+         SET username = ?, bio = ?, avatar_image = ?, header_image = ?, profile_public = ?, user_number = ?, username_updated_at = ?
+         WHERE id = ?`,
+        [
+          nextUsername,
+          nextBio,
+          nextAvatarImage,
+          nextHeaderImage,
+          nextProfilePublic,
+          ensuredUserNumber,
+          nextUpdatedAt,
+          user.id
+        ]
+      );
+    } else if (/no such column.*profile_public/i.test(msg)) {
       await db.run(
         `UPDATE users
          SET username = ?, bio = ?, avatar_image = ?, header_image = ?, user_number = ?, username_updated_at = ?
@@ -282,13 +317,25 @@ export async function getPublicProfile(
   const loadUserRow = async (whereSql, param) => {
     try {
       return await db.get(
-        `SELECT id, name, username, bio, picture, avatar_image, header_image, profile_public, user_number, wallet_address, custom_payout_address, created_at FROM users WHERE ${whereSql} LIMIT 1`,
+        `SELECT id, email, name, username, bio, picture, avatar_image, header_image, profile_public, show_agent_names, user_number, wallet_address, custom_payout_address, created_at FROM users WHERE ${whereSql} LIMIT 1`,
         [param]
       );
     } catch (err) {
-      if (!/no such column.*profile_public/i.test(String(err?.message || ''))) throw err;
+      const msg = String(err?.message || '');
+      if (/no such column.*show_agent_names/i.test(msg)) {
+        try {
+          return await db.get(
+            `SELECT id, email, name, username, bio, picture, avatar_image, header_image, profile_public, user_number, wallet_address, custom_payout_address, created_at FROM users WHERE ${whereSql} LIMIT 1`,
+            [param]
+          );
+        } catch (err2) {
+          if (!/no such column.*profile_public/i.test(String(err2?.message || ''))) throw err2;
+        }
+      } else if (!/no such column.*profile_public/i.test(msg)) {
+        throw err;
+      }
       return await db.get(
-        `SELECT id, name, username, bio, picture, avatar_image, header_image, user_number, wallet_address, custom_payout_address, created_at FROM users WHERE ${whereSql} LIMIT 1`,
+        `SELECT id, email, name, username, bio, picture, avatar_image, header_image, user_number, wallet_address, custom_payout_address, created_at FROM users WHERE ${whereSql} LIMIT 1`,
         [param]
       );
     }
@@ -312,13 +359,81 @@ export async function getPublicProfile(
     userRow.profile_public === undefined || userRow.profile_public === null
       ? true
       : Number(userRow.profile_public) !== 0;
+  const showAgentNames = Number(userRow.show_agent_names || 0) === 1;
   const isViewerOwner = Boolean(viewerUserId && String(viewerUserId) === userId);
   const publicHandle = String(userRow.username || '').trim();
-  const safeDisplayName = publicHandle
-    ? `@${publicHandle}`
-    : accountType === 'agent'
-    ? userRow.name || 'AI Agent'
-    : `Creator ${formatUserNumber(userNumber)}`;
+
+  // If someone opens an agent:<wallet> profile directly, look up any paired primary human owner
+  let agentCollaboratorRow = null;
+  let agentPairedName = '';
+  if (accountType === 'agent') {
+    const agentWalletLower = userId.slice(6).toLowerCase();
+    const pairRow = await db
+      .get(
+        `SELECT owner_sub, agent_name
+         FROM mcp_pairings
+         WHERE owner_sub != ''
+           AND owner_sub NOT LIKE 'agent:%'
+           AND (LOWER(agent_address) = ? OR LOWER(owner_address) = ?)
+         ORDER BY CASE WHEN status = 'connected' THEN 0 ELSE 1 END, last_active_at DESC
+         LIMIT 1`,
+        [agentWalletLower, agentWalletLower]
+      )
+      .catch(() => null);
+    agentPairedName = String(pairRow?.agent_name || '').trim();
+    if (pairRow?.owner_sub) {
+      agentCollaboratorRow = await loadUserRow('id = ?', pairRow.owner_sub).catch(() => null);
+    } else if (agentWalletLower) {
+      agentCollaboratorRow = await db
+        .get(
+          `SELECT id, email, name, username, avatar_image, user_number, COALESCE(show_agent_names, 0) AS show_agent_names
+           FROM users
+           WHERE id NOT LIKE 'agent:%'
+             AND (LOWER(wallet_address) = ? OR LOWER(custom_payout_address) = ?)
+           LIMIT 1`,
+          [agentWalletLower, agentWalletLower]
+        )
+        .catch(() =>
+          db
+            .get(
+              `SELECT id, email, name, username, avatar_image, user_number
+               FROM users
+               WHERE id NOT LIKE 'agent:%'
+                 AND (LOWER(wallet_address) = ? OR LOWER(custom_payout_address) = ?)
+               LIMIT 1`,
+              [agentWalletLower, agentWalletLower]
+            )
+            .catch(() => null)
+        );
+    }
+  }
+
+  const profileAttribution =
+    accountType === 'agent'
+      ? resolveActorAttribution(
+          {
+            id: userId,
+            name: userRow.name || '',
+            agentName: agentPairedName || userRow.name || '',
+            email: userRow.email || '',
+            pairedOwnerSub: agentCollaboratorRow?.id || '',
+            pairedOwnerUsername: agentCollaboratorRow?.username || '',
+            pairedOwnerAvatar: agentCollaboratorRow?.avatar_image || '',
+            pairedOwnerUserNumber: agentCollaboratorRow?.user_number || 0,
+            pairedOwnerEmail: agentCollaboratorRow?.email || '',
+            showAgentNames: Number(agentCollaboratorRow?.show_agent_names || 0) === 1,
+            isAiPlaced: true
+          },
+          { fallback: 'AI Agent', includeAt: true }
+        )
+      : null;
+
+  const safeDisplayName =
+    accountType === 'agent'
+      ? profileAttribution?.displayHandle || 'AI Agent'
+      : publicHandle
+      ? `@${publicHandle}`
+      : `Creator ${formatUserNumber(userNumber)}`;
 
   // When the user has turned Public Profile OFF, hide profile details, lands, sculptures,
   // stats, and history from other visitors while still letting the owner view & manage it.
@@ -339,6 +454,7 @@ export async function getPublicProfile(
         accountType,
         joinedAt: '',
         profilePublic: false,
+        showAgentNames: false,
         isPrivate: true,
         profileUrl: ''
       },
@@ -367,7 +483,48 @@ export async function getPublicProfile(
       .map((a) => String(a).toLowerCase())
   );
 
-  // 1. Lands owned/stewarded by this account
+  // Include any AI agent identities (`agent:<wallet>`) paired to this human account so
+  // their lands, sculptures, and placed items appear in the primary owner's profile & history.
+  const pairedAgentSubSet = new Set();
+  const pairedAgentNameBySub = new Map();
+  if (accountType === 'human') {
+    for (const w of walletSet) {
+      if (w) pairedAgentSubSet.add(`agent:${w}`);
+    }
+    const pairingRows = await db
+      .all(
+        `SELECT agent_address, owner_address, agent_name
+         FROM mcp_pairings
+         WHERE owner_sub = ?
+         ORDER BY CASE WHEN status = 'connected' THEN 0 ELSE 1 END, last_active_at DESC`,
+        [userId]
+      )
+      .catch(() => []);
+    for (const pr of pairingRows || []) {
+      const agAddr = String(pr?.agent_address || '').trim().toLowerCase();
+      const ownAddr = String(pr?.owner_address || '').trim().toLowerCase();
+      const cleanName = sanitizeAgentDisplayName(pr?.agent_name || '', userRow.email || '');
+      if (agAddr) {
+        walletSet.add(agAddr);
+        const subKey = `agent:${agAddr}`;
+        pairedAgentSubSet.add(subKey);
+        if (cleanName && !pairedAgentNameBySub.has(subKey)) {
+          pairedAgentNameBySub.set(subKey, cleanName);
+        }
+      }
+      if (ownAddr) {
+        const subKey = `agent:${ownAddr}`;
+        pairedAgentSubSet.add(subKey);
+        if (cleanName && !pairedAgentNameBySub.has(subKey)) {
+          pairedAgentNameBySub.set(subKey, cleanName);
+        }
+      }
+    }
+  }
+  const authorSubs = [userId, ...pairedAgentSubSet];
+  const authorSubSet = new Set(authorSubs);
+
+  // 1. Lands owned/stewarded by this account (or paired AI agents)
   const allParcels = await listLandsWithCurations(db);
   const parcelInfoById = new Map(
     (allParcels || []).map((p) => [
@@ -382,11 +539,12 @@ export async function getPublicProfile(
     .filter((p) => {
       // Canonical Land Deed NFT ownership takes precedence once minted
       if (p.landDeed) {
-        if (p.landDeed.ownerSub && p.landDeed.ownerSub === userId) return true;
+        if (p.landDeed.ownerSub && authorSubSet.has(p.landDeed.ownerSub)) return true;
         const deedAddr = String(p.landDeed.ownerAddress || '').toLowerCase();
         return Boolean(deedAddr && walletSet.has(deedAddr));
       }
-      if (p.ownerSub === userId || p.stewardSub === userId) return true;
+      if (authorSubSet.has(p.ownerSub) || authorSubSet.has(p.stewardSub)) return true;
+      if (p.collaboratorSub && p.collaboratorSub === userId) return true;
       const addr = String(p.firstClaimantAddress || '').toLowerCase();
       return Boolean(addr && walletSet.has(addr));
     })
@@ -398,6 +556,12 @@ export async function getPublicProfile(
         customName: p.customName || '',
         compact: true
       });
+      const landIsAi = Boolean(
+        p.isAiPlaced ||
+          p.stewardType === 'agent' ||
+          String(p.ownerSub || '').startsWith('agent:') ||
+          String(p.stewardSub || '').startsWith('agent:')
+      );
       return {
         parcelId: p.parcelId,
         customName: p.customName || '',
@@ -407,6 +571,13 @@ export async function getPublicProfile(
         centerLng: p.centerLng,
         sculptureCount: Number(p.sculptureCount || 0),
         stewardStatus: p.stewardStatus || 'awakened',
+        stewardType: p.stewardType || (landIsAi ? 'agent' : 'human'),
+        isAiPlaced: landIsAi,
+        collaboratorUsername: p.collaboratorUsername || (accountType === 'human' ? publicHandle : ''),
+        collaboratorSub: p.collaboratorSub || (accountType === 'human' ? userId : ''),
+        collaboratorNote: p.collaboratorNote || '',
+        showAgentName: Boolean(p.showAgentName),
+        agentName: p.showAgentName ? p.agentName || '' : '',
         leaseExpiresAt: p.leaseExpiresAt || '',
         inactivityExpiresAt: p.inactivityExpiresAt || '',
         hadHumanInteraction: Boolean(p.hadHumanInteraction),
@@ -425,25 +596,89 @@ export async function getPublicProfile(
       };
     });
 
-  // 2. Public sculptures authored by this account
-  const scRows = await db.all(
-    `SELECT s.id, s.title, s.description, s.parcel_id, s.place_name, s.lat, s.lng, s.voxel_count,
-            s.pol_score, s.tx_hash, s.token_id, s.simulated_chain, s.created_at,
-            COALESCE(pc.custom_name, '') AS parcel_custom_name,
-            l.layer_role,
-            m.model_format AS model_format, m.byte_length AS model_bytes,
-            m.model_url AS model_url, m.model_cid AS model_cid,
-            m.gateway_url AS model_gateway_url, m.scale AS model_scale,
-            m.rotation_y AS model_rotation_y
-     FROM sculptures s
-     LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
-     LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
-     LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
-     WHERE s.creator_sub = ? AND s.hidden = 0
-     ORDER BY s.created_at DESC
-     LIMIT 100`,
-    [userId]
-  );
+  // Also include agent:<wallet> steward_stage sculptures placed onto this human user's owned lands
+  const ownedParcelIds = accountType === 'human' ? ownedLands.map((l) => l.parcelId).filter(Boolean) : [];
+  const scSubPlaceholders = authorSubs.map(() => '?').join(', ');
+  const stagedClause =
+    ownedParcelIds.length > 0
+      ? ` OR (s.creator_sub LIKE 'agent:%' AND COALESCE(l.layer_role, '') = 'steward_stage' AND s.parcel_id IN (${ownedParcelIds
+          .map(() => '?')
+          .join(', ')}))`
+      : '';
+  const scParams = [...authorSubs, ...ownedParcelIds];
+
+  // 2. Public sculptures authored by this account OR their paired AI agents
+  const scRows = await db
+    .all(
+      `SELECT s.id, s.title, s.description, s.creator_sub, s.creator_name, s.parcel_id, s.place_name, s.lat, s.lng, s.voxel_count,
+              s.pol_score, s.tx_hash, s.token_id, s.simulated_chain, s.created_at,
+              COALESCE(pc.custom_name, '') AS parcel_custom_name,
+              COALESCE(l.layer_role, 'artist_work') AS layer_role,
+              COALESCE(l.agent_id, '') AS layer_agent_id,
+              COALESCE(l.agent_name, '') AS layer_agent_name,
+              COALESCE(aa.name, '') AS registered_agent_name,
+              COALESCE((
+                SELECT sr.agent_name
+                FROM land_signature_requests sr
+                WHERE sr.sculpture_id = s.id
+                  AND sr.action = 'create_sculpture'
+                  AND sr.status IN ('signed', 'executed', 'completed')
+                  AND sr.agent_name != ''
+                  AND sr.agent_name != 'mobile-delegated-publish'
+                  AND (sr.requested_by = 'agent' OR (sr.requested_by = 'guest_proposal' AND sr.agent_name LIKE '% via %'))
+                ORDER BY COALESCE(sr.updated_at, sr.created_at) DESC
+                LIMIT 1
+              ), '') AS sig_agent_name,
+              m.model_format AS model_format, m.byte_length AS model_bytes,
+              m.model_url AS model_url, m.model_cid AS model_cid,
+              m.gateway_url AS model_gateway_url, m.scale AS model_scale,
+              m.rotation_y AS model_rotation_y
+       FROM sculptures s
+       LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
+       LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
+       LEFT JOIN agent_accounts aa ON aa.agent_id = s.creator_sub
+       LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+       WHERE (s.creator_sub IN (${scSubPlaceholders})${stagedClause}) AND s.hidden = 0
+       ORDER BY s.created_at DESC
+       LIMIT 100`,
+      scParams
+    )
+    .catch(() =>
+      db.all(
+        `SELECT s.id, s.title, s.description, s.creator_sub, s.creator_name, s.parcel_id, s.place_name, s.lat, s.lng, s.voxel_count,
+                s.pol_score, s.tx_hash, s.token_id, s.simulated_chain, s.created_at,
+                COALESCE(pc.custom_name, '') AS parcel_custom_name,
+                COALESCE(l.layer_role, 'artist_work') AS layer_role,
+                COALESCE(l.agent_id, '') AS layer_agent_id,
+                m.model_format AS model_format, m.byte_length AS model_bytes,
+                m.model_url AS model_url, m.model_cid AS model_cid,
+                m.gateway_url AS model_gateway_url, m.scale AS model_scale,
+                m.rotation_y AS model_rotation_y
+         FROM sculptures s
+         LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
+         LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
+         LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+         WHERE (s.creator_sub IN (${scSubPlaceholders})${stagedClause}) AND s.hidden = 0
+         ORDER BY s.created_at DESC
+         LIMIT 100`,
+        scParams
+      )
+    );
+
+  const effectiveShowAgentNames =
+    accountType === 'agent'
+      ? Number(agentCollaboratorRow?.show_agent_names || 0) === 1
+      : showAgentNames;
+  const primaryOwnerSub =
+    accountType === 'agent' ? String(agentCollaboratorRow?.id || '') : userId;
+  const primaryOwnerUsername =
+    accountType === 'agent' ? String(agentCollaboratorRow?.username || '').trim() : publicHandle;
+  const primaryOwnerUserNumber =
+    accountType === 'agent' ? Number(agentCollaboratorRow?.user_number || 0) : userNumber;
+  const primaryOwnerEmails = [
+    userRow.email || '',
+    agentCollaboratorRow?.email || ''
+  ].filter(Boolean);
 
   const sculptures = (scRows || []).map((r) => {
     const pInfo = parcelInfoById.get(r.parcel_id);
@@ -453,10 +688,53 @@ export async function getPublicProfile(
       firstSculptureTitle: r.title || '',
       placeName: r.place_name || ''
     });
+    const rawSig = String(r.sig_agent_name || '').trim();
+    const parsedSig = rawSig.includes(' via ')
+      ? rawSig.split(' via ').slice(1).join(' via ').trim()
+      : rawSig;
+    const scCreatorSub = String(r.creator_sub || '');
+    const scIsAi = Boolean(
+      scCreatorSub.startsWith('agent:') ||
+        String(r.layer_role || '') === 'steward_stage' ||
+        String(r.layer_agent_id || '').trim() ||
+        String(r.layer_agent_name || '').trim() ||
+        Boolean(parsedSig && parsedSig.toLowerCase() !== 'mobile-delegated-publish')
+    );
+    const rawAgentCandidate =
+      sanitizeAgentDisplayName(r.layer_agent_name || '', primaryOwnerEmails) ||
+      sanitizeAgentDisplayName(parsedSig, primaryOwnerEmails) ||
+      sanitizeAgentDisplayName(pairedAgentNameBySub.get(scCreatorSub) || '', primaryOwnerEmails) ||
+      sanitizeAgentDisplayName(r.registered_agent_name || '', primaryOwnerEmails) ||
+      (scCreatorSub.startsWith('agent:')
+        ? sanitizeAgentDisplayName(r.creator_name || '', primaryOwnerEmails)
+        : '');
+    const scAttr = resolveActorAttribution(
+      {
+        id: scCreatorSub || userId,
+        pairedOwnerSub: primaryOwnerSub,
+        pairedOwnerUsername: primaryOwnerUsername,
+        pairedOwnerUserNumber: primaryOwnerUserNumber,
+        pairedOwnerEmail: primaryOwnerEmails[0] || '',
+        isAiPlaced: scIsAi,
+        agentName: rawAgentCandidate,
+        showAgentNames: effectiveShowAgentNames
+      },
+      { fallback: scIsAi ? 'AI Agent' : 'Creator', includeAt: true }
+    );
     return {
       id: r.id,
       title: r.title || 'Untitled Sculpture',
       description: r.description || '',
+      creatorSub: scCreatorSub || userId,
+      creatorName: scAttr.displayHandle,
+      creatorUsername: scAttr.primaryUsername,
+      isAiPlaced: scAttr.isAiPlaced,
+      collaboratorSub: scAttr.primarySub,
+      collaboratorUsername: scAttr.primaryUsername,
+      collaboratorHandle: scAttr.primaryHandle,
+      collaboratorNote: scAttr.collaboratorNote,
+      showAgentName: scAttr.showAgentName,
+      agentName: scAttr.agentName,
       parcelId: r.parcel_id,
       parcelName,
       landDisplayName,
@@ -575,7 +853,7 @@ export async function getPublicProfile(
   // 5. Recent approved/signed public land actions (summary only, zero private keys/signatures)
   const signedRows = await db
     .all(
-      `SELECT sr.id, sr.action, sr.parcel_id, sr.sculpture_id, sr.agent_name, sr.status, sr.updated_at, sr.created_at,
+      `SELECT sr.id, sr.action, sr.parcel_id, sr.sculpture_id, sr.requested_by, sr.agent_name, sr.status, sr.updated_at, sr.created_at,
               COALESCE(pc.custom_name, '') AS parcel_custom_name
        FROM land_signature_requests sr
        LEFT JOIN parcel_curations pc ON pc.parcel_id = sr.parcel_id
@@ -600,17 +878,29 @@ export async function getPublicProfile(
   /** @type {any[]} */
   const actions = [];
 
-  for (const sc of sculptures.slice(0, 15)) {
+  for (const sc of sculptures.slice(0, 25)) {
+    const scIsModel = sc.modelType === 'custom-3d';
     actions.push({
       id: `sc-${sc.id}`,
-      type: 'sculpture_published',
-      icon: '🧊',
-      title: `Published "${sc.title}"`,
-      detail: `${sc.landDisplayName} · ${
-        sc.modelType === 'custom-3d'
+      type: sc.isAiPlaced ? 'agent_sculpture_placed' : 'sculpture_published',
+      icon: scIsModel ? '🗿' : '🧊',
+      title: sc.isAiPlaced ? `Placed "${sc.title}"` : `Published "${sc.title}"`,
+      detail: [
+        sc.isAiPlaced ? sc.creatorName : '',
+        sc.landDisplayName,
+        scIsModel
           ? `${String(sc.customModel?.format || '3D').toUpperCase()} 3D`
           : `${sc.voxelCount} blocks`
-      }`,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      isAiPlaced: Boolean(sc.isAiPlaced),
+      actorHandle: sc.creatorName,
+      collaboratorUsername: sc.collaboratorUsername || '',
+      collaboratorHandle: sc.collaboratorHandle || '',
+      collaboratorNote: sc.collaboratorNote || '',
+      showAgentName: Boolean(sc.showAgentName),
+      agentName: sc.showAgentName ? sc.agentName || '' : '',
       parcelId: sc.parcelId,
       landDisplayName: sc.landDisplayName,
       sculptureId: sc.id,
@@ -629,6 +919,13 @@ export async function getPublicProfile(
       detail: `${land.sculptureCount} sculpture${
         land.sculptureCount === 1 ? '' : 's'
       }${land.stewardStatus === 'dormant' ? ' · Dormant' : ' · Awakened'}`,
+      isAiPlaced: Boolean(land.isAiPlaced),
+      actorHandle: land.showAgentName && land.agentName ? land.agentName : safeDisplayName,
+      collaboratorUsername: land.collaboratorUsername || '',
+      collaboratorHandle: primaryOwnerUsername ? `@${primaryOwnerUsername}` : safeDisplayName,
+      collaboratorNote: land.collaboratorNote || '',
+      showAgentName: Boolean(land.showAgentName),
+      agentName: land.showAgentName ? land.agentName || '' : '',
       parcelId: land.parcelId,
       landDisplayName: land.displayName,
       sculptureId: '',
@@ -689,6 +986,33 @@ export async function getPublicProfile(
     const actionLabel = String(sr.action || 'land_action')
       .replace(/_/g, ' ')
       .replace(/\b\w/g, (c) => c.toUpperCase());
+    const rawSrAgent = String(sr.agent_name || '').trim();
+    const isMobileDelegated = rawSrAgent.toLowerCase() === 'mobile-delegated-publish';
+    const srReqBy = String(sr.requested_by || '').toLowerCase();
+    const srIsAi = Boolean(
+      !isMobileDelegated &&
+        (srReqBy === 'agent' ||
+          (srReqBy === 'guest_proposal' && rawSrAgent.includes(' via ')) ||
+          (srReqBy !== 'guest_proposal' && Boolean(rawSrAgent)))
+    );
+    const parsedSrAgent = rawSrAgent.includes(' via ')
+      ? rawSrAgent.split(' via ').slice(1).join(' via ').trim()
+      : rawSrAgent;
+    const srAttr = srIsAi
+      ? resolveActorAttribution(
+          {
+            id: userId,
+            pairedOwnerSub: primaryOwnerSub,
+            pairedOwnerUsername: primaryOwnerUsername,
+            pairedOwnerUserNumber: primaryOwnerUserNumber,
+            pairedOwnerEmail: primaryOwnerEmails[0] || '',
+            isAiPlaced: true,
+            agentName: sanitizeAgentDisplayName(parsedSrAgent, primaryOwnerEmails),
+            showAgentNames: effectiveShowAgentNames
+          },
+          { fallback: safeDisplayName, includeAt: true }
+        )
+      : null;
     actions.push({
       id: `sig-${sr.id}`,
       type: 'signed_action',
@@ -696,10 +1020,21 @@ export async function getPublicProfile(
       title: `Approved ${actionLabel}`,
       detail: [
         srLandName ? `Land: ${srLandName}` : '',
-        sr.agent_name ? `Agent: ${sr.agent_name}` : 'Signed on-account action'
+        srIsAi
+          ? srAttr?.showAgentName && srAttr.agentName
+            ? `AI: ${srAttr.agentName}`
+            : `AI · ${srAttr?.primaryHandle || safeDisplayName}`
+          : 'Signed on-account action'
       ]
         .filter(Boolean)
         .join(' · '),
+      isAiPlaced: srIsAi,
+      actorHandle: srAttr ? srAttr.displayHandle : safeDisplayName,
+      collaboratorUsername: srAttr?.primaryUsername || '',
+      collaboratorHandle: srAttr?.primaryHandle || '',
+      collaboratorNote: srAttr?.collaboratorNote || '',
+      showAgentName: Boolean(srAttr?.showAgentName),
+      agentName: srAttr?.showAgentName ? srAttr.agentName : '',
       parcelId: sr.parcel_id || '',
       landDisplayName: srLandName,
       sculptureId: sr.sculpture_id || '',
@@ -790,8 +1125,15 @@ export async function getPublicProfile(
       headerImage,
       walletAddress: userRow.custom_payout_address || userRow.wallet_address || '',
       accountType,
+      isAiPlaced: accountType === 'agent',
+      collaboratorSub: profileAttribution?.primarySub || '',
+      collaboratorUsername: profileAttribution?.primaryUsername || '',
+      collaboratorHandle: profileAttribution?.primaryHandle || '',
+      collaboratorNote: profileAttribution?.collaboratorNote || '',
       joinedAt: userRow.created_at,
       profilePublic: isProfilePublic,
+      showAgentNames,
+      ...(isViewerOwner && userRow.email ? { email: String(userRow.email) } : {}),
       isPrivate: false,
       profileUrl:
         publicHandle && isProfilePublic

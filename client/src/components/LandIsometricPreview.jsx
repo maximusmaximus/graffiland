@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
+import { formatPrivateAgentLabel } from '../../../shared/userDisplay.mjs';
 import { api, resolveApiUrl } from '../utils/api.js';
 import {
   buildSculptureOgShareUrl,
@@ -26,8 +27,16 @@ import { isWithinDirectionsRange } from '../utils/landDirectionsQr.js';
 import { hasWebGLSupport, loadMapLibre } from '../utils/loadMapLibre.js';
 import {
   computePrismScreenGeometry,
+  hitTestMintedParcelPrism,
   projectLngLatAltToScreen
 } from '../utils/map3dProjection.js';
+import {
+  createMapObjectWheelHandler,
+  hitTestSculptureWorldAnchorAtScreenPt,
+  interpolateTargetAltitude,
+  resolveSculptureWorldSpan,
+  resolveVolumeWorldAnchor
+} from '../utils/mapObjectWheelZoom.js';
 import {
   ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE,
   buildProjectedLandBox,
@@ -503,8 +512,24 @@ export default function LandIsometricPreview({
   onSelectSculpture = null,
   onReviewPendingPreview = null,
   onOpenPendingInbox = null,
-  onFocusParcel = null
+  onFocusParcel = null,
+  showAgentNames = false,
+  ownerUsername = ''
 }) {
+  const [liveShowAgentNames, setLiveShowAgentNames] = useState(() => Boolean(showAgentNames));
+  useEffect(() => {
+    setLiveShowAgentNames(Boolean(showAgentNames));
+  }, [showAgentNames]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const sync = (ev) => {
+      if (typeof ev?.detail?.showAgentNames === 'boolean') {
+        setLiveShowAgentNames(ev.detail.showAgentNames);
+      }
+    };
+    window.addEventListener('graffiland:profile-settings-updated', sync);
+    return () => window.removeEventListener('graffiland:profile-settings-updated', sync);
+  }, []);
   const stageRef = useRef(null);
   const mapHostRef = useRef(null);
   const wireCanvasRef = useRef(null);
@@ -1542,6 +1567,122 @@ export default function LandIsometricPreview({
               setUserMovedCamera(true);
             })
         });
+        const wheelStageEl = stageRef.current || mapHostRef.current;
+        const onPreviewObjectWheel = createMapObjectWheelHandler({
+          getMap: () => mapRef.current,
+          getMapLibre: () => maplibreRef.current || maplibregl,
+          getStageEl: () => wheelStageEl,
+          getMapHostEl: () => mapHostRef.current,
+          ignoreSelector:
+            '.land-preview-mode-group, .land-preview-compass-group, .land-preview-map-info, .land-preview-scale, .land-preview-refit, .land-preview-artwork-dock',
+          resolveTarget: ({ targetEl, px, py }) => {
+            const ml = maplibreRef.current || maplibregl;
+            const curVol = volumeRef.current || null;
+            const scList = hydratedPreviewSculpturesRef.current || [];
+
+            // 1) Floating artwork / pending preview label pill
+            const artEl =
+              targetEl && typeof targetEl.closest === 'function'
+                ? targetEl.closest('[data-sculpture-id]')
+                : null;
+            if (artEl) {
+              const scId = String(artEl.dataset?.sculptureId || '').trim();
+              const sc = scList.find((item) => String(item?.id || '') === scId) || null;
+              if (sc) {
+                const span = resolveSculptureWorldSpan(sc, {
+                  liveTransform: threeLayerRef.current?.getTransform?.(scId) || null,
+                  parentVol: curVol,
+                  overviewScale: 1
+                });
+                if (span) {
+                  return {
+                    kind: 'sculpture-label',
+                    id: scId,
+                    lng: span.lng,
+                    lat: span.lat,
+                    altitudeMeters: interpolateTargetAltitude({
+                      baseAlt: span.baseAlt,
+                      topAlt: span.topAlt
+                    })
+                  };
+                }
+              }
+            }
+
+            // 2) Direct canvas hit on a 3D sculpture / pending preview inside this land
+            const scHit = hitTestSculptureWorldAnchorAtScreenPt(map, ml, scList, px, py, {
+              getTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
+              getParentContext: () => ({ vol: curVol, overviewScale: 1 })
+            });
+            if (scHit) return scHit;
+
+            if (styleReadyRef.current && map.getLayer?.('preview-sculptures-3d-extrusion')) {
+              try {
+                const hits = map.queryRenderedFeatures([px, py], {
+                  layers: ['preview-sculptures-3d-extrusion']
+                });
+                const scId = String(hits?.[0]?.properties?.sculptureId || '').trim();
+                const sc = scId ? scList.find((item) => String(item?.id || '') === scId) : null;
+                if (sc) {
+                  const span = resolveSculptureWorldSpan(sc, {
+                    liveTransform: threeLayerRef.current?.getTransform?.(scId) || null,
+                    parentVol: curVol,
+                    overviewScale: 1
+                  });
+                  if (span) {
+                    return {
+                      kind: 'sculpture',
+                      id: scId,
+                      lng: span.lng,
+                      lat: span.lat,
+                      altitudeMeters: interpolateTargetAltitude({
+                        baseAlt: span.baseAlt,
+                        topAlt: span.topAlt
+                      })
+                    };
+                  }
+                }
+              } catch {
+                // ignore style query race
+              }
+            }
+
+            // 3) Primary 3D land prism or neighboring owned land prisms under cursor
+            if (curVol) {
+              const primaryGeom = computePrismScreenGeometry(map, ml, curVol);
+              if (hitTestMintedParcelPrism(px, py, primaryGeom, 10)?.hit) {
+                return resolveVolumeWorldAnchor(map, ml, curVol, {
+                  cursorY: py,
+                  kind: 'parcel',
+                  id: curVol.parcelId || parcelRef.current?.parcelId || ''
+                });
+              }
+            }
+            for (const entry of otherEntriesRef.current || []) {
+              const oVol = entry?.volume || null;
+              if (!oVol) continue;
+              const oGeom = computePrismScreenGeometry(map, ml, oVol);
+              if (hitTestMintedParcelPrism(px, py, oGeom, 10)?.hit) {
+                return resolveVolumeWorldAnchor(map, ml, oVol, {
+                  cursorY: py,
+                  kind: 'parcel',
+                  id: entry?.parcel?.parcelId || oVol.parcelId || ''
+                });
+              }
+            }
+            return null;
+          },
+          onUserZoom: () => {
+            setUserMovedCamera(true);
+          },
+          onAfterZoom: () => {
+            drawWireframes();
+          }
+        });
+        wheelStageEl?.addEventListener?.('wheel', onPreviewObjectWheel, {
+          passive: false,
+          capture: true
+        });
         lastCenteredParcelRef.current = {
           parcelId: initVol.parcelId,
           lat: initVol.centerLat,
@@ -1601,6 +1742,7 @@ export default function LandIsometricPreview({
         glCanvas?.addEventListener?.('webglcontextlost', onContextLost, false);
         glCanvas?.addEventListener?.('webglcontextrestored', onContextRestored, false);
         map.__graffilandCleanup = () => {
+          wheelStageEl?.removeEventListener?.('wheel', onPreviewObjectWheel, { capture: true });
           unregisterPinchZoom();
           clearTimeout(styleTimeout);
           clearTimeout(contextLostTimer);
@@ -2022,7 +2164,18 @@ export default function LandIsometricPreview({
                           {sc.title || 'Pending Artwork'}
                         </span>
                         <span className="land-preview-pending-item-meta mono">
-                          {sc.pendingAgentName ? `${sc.pendingAgentName} · ` : ''}
+                          {sc.pendingAgentName
+                            ? `${formatPrivateAgentLabel({
+                                agentName: sc.pendingAgentName,
+                                username:
+                                  ownerUsername ||
+                                  parcel?.collaboratorUsername ||
+                                  parcel?.stewardUsername ||
+                                  '',
+                                showAgentNames: liveShowAgentNames,
+                                fallback: 'AI Agent'
+                              })} · `
+                            : ''}
                           {modelFormatLabel}
                         </span>
                       </span>
@@ -2094,6 +2247,7 @@ export default function LandIsometricPreview({
                           previewSizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm'
                         } ${isPendingPreview ? 'is-pending-preview' : ''}`.trim()}
                         data-callout-size={previewSizeTier}
+                        data-sculpture-id={sc.id}
                         data-pending-preview={isPendingPreview ? 'true' : undefined}
                         style={{ display: 'none' }}
                       >
@@ -2242,7 +2396,23 @@ export default function LandIsometricPreview({
             aria-live="polite"
             aria-label="Loading 3D models on land"
           >
-            <SprayCanPendingLoader size={32} testId="land-models-spray-loader" />
+            <div className="land-models-loading-orbit" aria-hidden="true">
+              <span className="land-models-loading-pulse" />
+              <SprayCanPendingLoader size={44} testId="land-models-spray-loader" />
+            </div>
+            <div className="land-models-loading-meta" data-testid="land-models-loading-meta">
+              <span className="land-models-loading-text">
+                {threeLoadingCount + hydratingModelsCount > 1
+                  ? `Loading ${threeLoadingCount + hydratingModelsCount} models`
+                  : 'Loading 3D preview'}
+                <span className="land-models-loading-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              </span>
+              <span className="land-models-loading-bar" aria-hidden="true" />
+            </div>
           </div>
         )}
 

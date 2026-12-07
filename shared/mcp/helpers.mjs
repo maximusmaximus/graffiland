@@ -3,6 +3,7 @@ import { POLICY } from '../constants.mjs';
 import { resolveLandDisplayName } from '../landVolume.mjs';
 import { sanitizeAndValidateText } from '../textGuard.mjs';
 import { resolveAuthorHandleForStorage } from '../userDisplay.mjs';
+import { buildSculptureSelectSql } from '../sculpture.mjs';
 import { decodeGeohashBounds } from '../../server/services/pol.mjs';
 
 export class McpServiceError extends Error {
@@ -462,41 +463,17 @@ export async function getLatestParcelDisplayName(db, parcelId) {
 }
 
 export async function fetchSculptureWithModelRow(db, sculptureId) {
-  return db.get(
-    `SELECT s.*,
-      COALESCE(pc.custom_name, '') AS parcel_custom_name,
-      m.model_format AS custom_model_format,
-      m.mime_type AS custom_model_mime,
-      m.source_type AS custom_model_source_type,
-      m.model_url AS custom_model_url,
-      m.model_cid AS custom_model_cid,
-      m.model_uri AS custom_model_uri,
-      m.scale AS custom_model_scale,
-      m.rotation_y AS custom_model_rotation_y,
-      m.byte_length AS custom_model_bytes,
-      a.dx AS anchor_dx,
-      a.dy AS anchor_dy,
-      a.dz AS anchor_dz,
-      a.yaw AS anchor_yaw,
-      a.current_rev AS current_rev,
-      a.last_erc4906_tx_hash AS last_erc4906_tx_hash,
-      a.mesh_stats_json AS mesh_stats_json,
-      COALESCE(l.layer_role, 'artist_work') AS layer_role,
-      COALESCE(l.quest_id, '') AS layer_quest_id,
-      COALESCE(l.plinth_slot_id, '') AS layer_plinth_slot_id,
-      COALESCE(l.qual_contributor, 1) AS qual_contributor,
-      COALESCE(cu.username, '') AS creator_username,
-      COALESCE(cu.avatar_image, '') AS creator_avatar,
-      COALESCE(cu.user_number, 0) AS creator_user_number
-     FROM sculptures s
-     LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
-     LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
-     LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
-     LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
-     LEFT JOIN users cu ON cu.id = s.creator_sub
-     WHERE s.id = ?`,
-    [sculptureId]
-  );
+  try {
+    return await db.get(`${buildSculptureSelectSql({ includeVoxels: true })} WHERE s.id = ?`, [
+      sculptureId
+    ]);
+  } catch (err) {
+    if (!/no such column/i.test(String(err?.message || ''))) throw err;
+    return db.get(
+      `${buildSculptureSelectSql({ includeVoxels: true, includeExtendedAttribution: false })} WHERE s.id = ?`,
+      [sculptureId]
+    );
+  }
 }
 
 export async function upsertAnchorAndRevision(

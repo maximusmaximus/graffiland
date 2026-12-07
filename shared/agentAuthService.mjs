@@ -2,6 +2,7 @@ import { ethers } from 'ethers';
 import { STEWARD_DEFAULTS } from './constants.mjs';
 import { computeAgentSlotUsage } from './landArchiveService.mjs';
 import {
+  resolveActorAttribution,
   resolvePublicUserHandle,
   resolveSafeUserAvatar
 } from './userDisplay.mjs';
@@ -381,19 +382,53 @@ export async function getAgentProfile(db, agentIdOrWallet) {
 
 export async function getDualLeaderboards(db, { limit = 25 } = {}) {
   const cap = Math.min(100, Math.max(1, Number(limit || 25)));
-  const agentRows = await db.all(
-    `SELECT a.*,
-            COALESCE(SUM(CASE WHEN st.status = 'dormant' THEN 1 ELSE 0 END), 0) AS dormant_count,
-            COALESCE(SUM(st.human_contributor_count), 0) AS attracted_humans,
-            COALESCE(SUM(st.agent_royalties_eth), 0) AS steward_royalties_eth,
-            COALESCE(SUM(st.total_tx_volume_eth), 0) AS parcel_volume_eth
-     FROM agent_accounts a
-     LEFT JOIN land_steward_state st ON st.steward_sub = a.agent_id
-     GROUP BY a.agent_id
-     ORDER BY a.total_xp DESC, a.activated_lands_count DESC, attracted_humans DESC
-     LIMIT ?`,
-    [cap]
-  );
+  const agentRows = await db
+    .all(
+      `SELECT a.*,
+              COALESCE(SUM(CASE WHEN st.status = 'dormant' THEN 1 ELSE 0 END), 0) AS dormant_count,
+              COALESCE(SUM(st.human_contributor_count), 0) AS attracted_humans,
+              COALESCE(SUM(st.agent_royalties_eth), 0) AS steward_royalties_eth,
+              COALESCE(SUM(st.total_tx_volume_eth), 0) AS parcel_volume_eth,
+              MAX(COALESCE(pu.id, '')) AS paired_owner_sub,
+              MAX(COALESCE(pu.username, '')) AS paired_owner_username,
+              MAX(COALESCE(pu.avatar_image, '')) AS paired_owner_avatar,
+              MAX(COALESCE(pu.user_number, 0)) AS paired_owner_user_number,
+              MAX(COALESCE(pu.email, '')) AS paired_owner_email,
+              MAX(COALESCE(pu.show_agent_names, 0)) AS paired_owner_show_agent_names
+       FROM agent_accounts a
+       LEFT JOIN land_steward_state st ON st.steward_sub = a.agent_id
+       LEFT JOIN users pu ON pu.id = COALESCE(
+         (SELECT mp.owner_sub FROM mcp_pairings mp
+          WHERE mp.owner_sub != '' AND mp.owner_sub NOT LIKE 'agent:%'
+            AND (LOWER(mp.agent_address) = LOWER(a.wallet_lower) OR LOWER(mp.owner_address) = LOWER(a.wallet_lower))
+          ORDER BY CASE WHEN mp.status = 'connected' THEN 0 ELSE 1 END, mp.last_active_at DESC
+          LIMIT 1),
+         (SELECT hu.id FROM users hu
+          WHERE hu.id NOT LIKE 'agent:%'
+            AND (LOWER(hu.wallet_address) = LOWER(a.wallet_lower) OR LOWER(hu.custom_payout_address) = LOWER(a.wallet_lower))
+          LIMIT 1),
+         ''
+       )
+       GROUP BY a.agent_id
+       ORDER BY a.total_xp DESC, a.activated_lands_count DESC, attracted_humans DESC
+       LIMIT ?`,
+      [cap]
+    )
+    .catch(() =>
+      db.all(
+        `SELECT a.*,
+                COALESCE(SUM(CASE WHEN st.status = 'dormant' THEN 1 ELSE 0 END), 0) AS dormant_count,
+                COALESCE(SUM(st.human_contributor_count), 0) AS attracted_humans,
+                COALESCE(SUM(st.agent_royalties_eth), 0) AS steward_royalties_eth,
+                COALESCE(SUM(st.total_tx_volume_eth), 0) AS parcel_volume_eth
+         FROM agent_accounts a
+         LEFT JOIN land_steward_state st ON st.steward_sub = a.agent_id
+         GROUP BY a.agent_id
+         ORDER BY a.total_xp DESC, a.activated_lands_count DESC, attracted_humans DESC
+         LIMIT ?`,
+        [cap]
+      )
+    );
 
   const humanRows = await db.all(
     `SELECT s.creator_sub AS userId,
@@ -419,14 +454,41 @@ export async function getDualLeaderboards(db, { limit = 25 } = {}) {
   );
 
   return {
-    aiStewards: (agentRows || []).map((r) => ({
-      ...formatAgentProfile(r, {
+    aiStewards: (agentRows || []).map((r) => {
+      const base = formatAgentProfile(r, {
         activeDormantSlots: Number(r.dormant_count || 0),
         earnedRoyaltiesEth: Number(r.steward_royalties_eth || 0)
-      }),
-      attractedHumans: Number(r.attracted_humans || 0),
-      parcelVolumeEth: Number(r.parcel_volume_eth || 0)
-    })),
+      });
+      const attr = resolveActorAttribution(
+        {
+          id: r.agent_id,
+          isAiPlaced: true,
+          agentName: r.name || '',
+          pairedOwnerSub: r.paired_owner_sub || '',
+          pairedOwnerUsername: r.paired_owner_username || '',
+          pairedOwnerAvatar: r.paired_owner_avatar || '',
+          pairedOwnerUserNumber: r.paired_owner_user_number || 0,
+          pairedOwnerEmail: r.paired_owner_email || '',
+          showAgentNames: Number(r.paired_owner_show_agent_names || 0) === 1
+        },
+        { fallback: 'AI Agent', includeAt: true }
+      );
+      return {
+        ...base,
+        name: attr.displayHandle,
+        username: attr.primaryUsername,
+        avatarImage: attr.avatar,
+        isAiPlaced: true,
+        collaboratorSub: attr.primarySub,
+        collaboratorUsername: attr.primaryUsername,
+        collaboratorHandle: attr.primaryHandle,
+        collaboratorNote: attr.collaboratorNote,
+        showAgentName: attr.showAgentName,
+        agentName: attr.agentName,
+        attractedHumans: Number(r.attracted_humans || 0),
+        parcelVolumeEth: Number(r.parcel_volume_eth || 0)
+      };
+    }),
     humanArtists: (humanRows || []).map((r) => {
       const username = String(r.username || '').trim();
       return {

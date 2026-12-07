@@ -37,6 +37,10 @@ import {
 } from '../utils/landMapHelpers.js';
 import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
 import {
+  isDeleteKeyEvent,
+  isTextEditingKeyboardTarget
+} from '../utils/draftLandHistory.js';
+import {
   resolveParcelVolume,
   resolveSculptureWorldTarget
 } from '../utils/landPreviewHelpers.js';
@@ -52,6 +56,7 @@ import {
   shouldHideCrowdedDesktopEdgeArrows
 } from '../utils/neighborEdgeArrows.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
+import { formatPrivateAgentLabel } from '../../../shared/userDisplay.mjs';
 import { buildPendingPreviewSculptures } from '../utils/pendingApprovalPreview.js';
 import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
@@ -911,6 +916,55 @@ export default function PlotVisitView({
   );
   const canOwnerManageLabelArtworkRef = useRef(canOwnerManageLabelArtwork);
   canOwnerManageLabelArtworkRef.current = canOwnerManageLabelArtwork;
+
+  // Delete / Backspace -> Open "Are you sure?" confirmation dialog when an owned artwork is selected
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    if (
+      selectedTarget !== 'artwork' ||
+      !selectedArtwork?.id ||
+      selectedArtwork.isPendingPreview ||
+      labelDeleteTarget ||
+      labelDeleteBusy ||
+      editingArtworkId ||
+      artBusy
+    ) {
+      return undefined;
+    }
+    const canDeleteSelected = isSculptureOwnedByUser(selectedArtwork, {
+      user,
+      ownedParcelIds: isLandOwner && activeParcel?.parcelId ? [activeParcel.parcelId] : []
+    });
+    if (!canDeleteSelected) return undefined;
+    const onKeyDown = (e) => {
+      if (!isDeleteKeyEvent(e)) return;
+      if (isTextEditingKeyboardTarget(e.target)) return;
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector(
+          '[data-testid="sculpture-modal-header"], [data-testid="delete-sculpture-confirm-modal"], [role="alertdialog"]'
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      setLabelDeleteError('');
+      setLabelDeleteTarget(selectedArtwork);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    selectedTarget,
+    selectedArtwork,
+    labelDeleteTarget,
+    labelDeleteBusy,
+    editingArtworkId,
+    artBusy,
+    user,
+    isLandOwner,
+    activeParcel?.parcelId
+  ]);
 
   const handleCopyLabelArtworkLink = useCallback(async (sc) => {
     if (!sc?.id) return;
@@ -2476,14 +2530,32 @@ export default function PlotVisitView({
         </div>
       ) : loading || !activeParcel ? (
         <div
-          className="mobile-parcel-body"
-          style={{ alignItems: 'center', justifyContent: 'center', gap: 10 }}
+          className="mobile-parcel-body plot-loading-stage"
+          style={{ alignItems: 'center', justifyContent: 'center', gap: 12 }}
           data-testid="plot-loading-center"
+          role="status"
+          aria-live="polite"
         >
-          <SprayCanPendingLoader size={36} testId="land-models-spray-loader" />
-          <span className="mono" style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Loading isometric plot showcase…
-          </span>
+          <div className="land-models-loading-card">
+            <div className="land-models-loading-orbit" aria-hidden="true">
+              <span className="land-models-loading-pulse" />
+              <SprayCanPendingLoader
+                size={isDesktop ? 56 : 38}
+                testId="land-models-spray-loader"
+              />
+            </div>
+            <div className="land-models-loading-meta is-always-visible">
+              <span className="land-models-loading-text">
+                Loading isometric plot showcase
+                <span className="land-models-loading-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              </span>
+              <span className="land-models-loading-bar" aria-hidden="true" />
+            </div>
+          </div>
         </div>
       ) : (
         <>
@@ -3377,7 +3449,18 @@ export default function PlotVisitView({
                               </div>
                               <div className="plot-detail-meta-chips">
                                 <span className="mobile-sc-chip">
-                                  🤖 {selectedArtwork.pendingAgentName || 'Paired Agent'}
+                                  <UserHandleBadge
+                                    user={{
+                                      id: user?.id || activeParcel?.ownerSub,
+                                      username: user?.username || activeParcel?.collaboratorUsername || activeParcel?.stewardUsername,
+                                      isAiPlaced: true,
+                                      agentName: selectedArtwork.pendingAgentName || '',
+                                      showAgentNames: Boolean(user?.showAgentNames)
+                                    }}
+                                    isAiPlaced
+                                    fallback="AI Agent"
+                                    size="xs"
+                                  />
                                 </span>
                                 <span className="mobile-sc-chip">
                                   {selectedArtwork.modelType === 'custom-3d'
@@ -3520,7 +3603,14 @@ export default function PlotVisitView({
                                     id: selectedArtwork.creatorSub,
                                     username: selectedArtwork.creatorUsername,
                                     creatorName: selectedArtwork.creatorName,
-                                    avatarImage: selectedArtwork.creatorAvatar
+                                    avatarImage: selectedArtwork.creatorAvatar,
+                                    isAiPlaced: Boolean(selectedArtwork.isAiPlaced),
+                                    collaboratorUsername: selectedArtwork.collaboratorUsername,
+                                    collaboratorHandle: selectedArtwork.collaboratorHandle,
+                                    collaboratorNote: selectedArtwork.collaboratorNote,
+                                    showAgentName: Boolean(selectedArtwork.showAgentName),
+                                    agentName: selectedArtwork.agentName || '',
+                                    layerRole: selectedArtwork.layerRole
                                   }}
                                   fallback="Creator"
                                   size="xs"
@@ -3862,7 +3952,19 @@ export default function PlotVisitView({
                                     </span>
                                   </div>
                                   <div className="plot-pending-item-meta">
-                                    🤖 {item.agentName || 'Paired Agent'} · {String(item.action || '').replace(/_/g, ' ')}
+                                    <UserHandleBadge
+                                      user={{
+                                        id: user?.id || activeParcel?.ownerSub,
+                                        username: user?.username || activeParcel?.collaboratorUsername || activeParcel?.stewardUsername,
+                                        isAiPlaced: true,
+                                        agentName: item.agentName || '',
+                                        showAgentNames: Boolean(user?.showAgentNames)
+                                      }}
+                                      isAiPlaced
+                                      fallback="AI Agent"
+                                      size="xs"
+                                    />{' '}
+                                    · {String(item.action || '').replace(/_/g, ' ')}
                                   </div>
                                   <p className="plot-pending-item-desc">{desc}</p>
                                   {itemError?.message && (
@@ -3985,7 +4087,13 @@ export default function PlotVisitView({
                                 username: activeParcel.stewardUsername,
                                 stewardName: activeParcel.stewardName,
                                 stewardType: activeParcel.stewardType,
-                                avatarImage: activeParcel.stewardAvatar
+                                avatarImage: activeParcel.stewardAvatar,
+                                isAiPlaced: Boolean(activeParcel.isAiPlaced),
+                                collaboratorUsername: activeParcel.collaboratorUsername,
+                                collaboratorHandle: activeParcel.collaboratorHandle,
+                                collaboratorNote: activeParcel.collaboratorNote,
+                                showAgentName: Boolean(activeParcel.showAgentName),
+                                agentName: activeParcel.agentName || ''
                               }}
                               fallback={
                                 activeParcel.stewardType === 'agent' ? 'AI Steward' : 'Land Holder'
@@ -4001,7 +4109,13 @@ export default function PlotVisitView({
                                 username: activeParcel.stewardUsername,
                                 stewardName: activeParcel.stewardName,
                                 stewardType: activeParcel.stewardType,
-                                avatarImage: activeParcel.stewardAvatar
+                                avatarImage: activeParcel.stewardAvatar,
+                                isAiPlaced: Boolean(activeParcel.isAiPlaced),
+                                collaboratorUsername: activeParcel.collaboratorUsername,
+                                collaboratorHandle: activeParcel.collaboratorHandle,
+                                collaboratorNote: activeParcel.collaboratorNote,
+                                showAgentName: Boolean(activeParcel.showAgentName),
+                                agentName: activeParcel.agentName || ''
                               }}
                               fallback={
                                 activeParcel.stewardType === 'agent' ? 'AI Steward' : 'Land Holder'
@@ -4343,8 +4457,22 @@ export default function PlotVisitView({
                               <span>
                                 🔗{' '}
                                 {mcpRepairAlert.reason === 'expiring_soon'
-                                  ? `Your agent pairing (${mcpRepairAlert.agentName || mcpRepairAlert.code || 'MCP'}) expires soon — re-pair to stay connected.`
-                                  : `Your agent pairing (${mcpRepairAlert.agentName || mcpRepairAlert.code || 'MCP'}) ${
+                                  ? `Your agent pairing (${formatPrivateAgentLabel({
+                                      agentName: mcpRepairAlert.agentName || '',
+                                      username: user?.username || '',
+                                      userNumber: user?.userNumber || 0,
+                                      email: user?.email || '',
+                                      showAgentNames: Boolean(user?.showAgentNames),
+                                      fallback: mcpRepairAlert.code || 'AI'
+                                    })}) expires soon — re-pair to stay connected.`
+                                  : `Your agent pairing (${formatPrivateAgentLabel({
+                                      agentName: mcpRepairAlert.agentName || '',
+                                      username: user?.username || '',
+                                      userNumber: user?.userNumber || 0,
+                                      email: user?.email || '',
+                                      showAgentNames: Boolean(user?.showAgentNames),
+                                      fallback: mcpRepairAlert.code || 'AI'
+                                    })}) ${
                                       mcpRepairAlert.reason === 'disconnected' ? 'was disconnected' : 'expired'
                                     } — re-pair to let your agent submit actions.`}
                               </span>

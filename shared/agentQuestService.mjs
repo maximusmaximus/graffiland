@@ -23,7 +23,10 @@ import {
   notifyFreeLimitReached,
   notifyLandMinted
 } from './notificationService.mjs';
-import { resolveAuthorHandleForStorage } from './userDisplay.mjs';
+import {
+  resolveActorAttribution,
+  resolveAuthorHandleForStorage
+} from './userDisplay.mjs';
 import { sanitizeAndValidateText } from './textGuard.mjs';
 import { ensureLandDeedMinted } from './landDeedService.mjs';
 import {
@@ -641,7 +644,7 @@ export async function claimDormantLand(
       cleanParcelId,
       agentUser.id,
       stewardAddress,
-      agentUser.name || (isAgent ? 'Autonomous Steward' : 'Land Creator'),
+      resolveAuthorHandleForStorage(agentUser, isAgent ? 'AI Steward' : 'Land Holder'),
       isAgent ? 'agent' : 'human',
       initialStatus,
       now,
@@ -1027,7 +1030,13 @@ export async function batchBuildLand(
       proofSeed: `batch-${i}-${Date.now()}`,
       pinSculptureFn,
       mintSculptureFn,
-      layerRole: item.layerRole === 'artist_work' ? 'artist_work' : 'steward_stage'
+      layerRole: item.layerRole === 'artist_work' ? 'artist_work' : 'steward_stage',
+      placedByAgent: Boolean(
+        agentUser?.actorType === 'agent' ||
+          String(agentUser?.id || '').startsWith('agent:') ||
+          item.layerRole !== 'artist_work'
+      ),
+      agentName: String(agentUser?.agent?.name || agentUser?.name || '').trim()
     });
     built.push(res.sculpture);
     if (res.mint?.chainTxRequest) {
@@ -1232,7 +1241,7 @@ export async function awakenParcelByHumanVisit(
         cleanParcel,
         artistUser.id,
         artistAddress,
-        artistUser.name || 'Human Pioneer',
+        resolveAuthorHandleForStorage(artistUser, 'Creator'),
         now,
         now,
         now,
@@ -1588,6 +1597,71 @@ export async function getLandTelemetry(db, parcelId) {
     resolveParcelFirstSparkContext(db, cleanParcel)
   ]);
 
+  let stewardAttr = null;
+  if (steward) {
+    const sSub = String(steward.steward_sub || '');
+    const sUser = sSub
+      ? await db
+          .get(
+            `SELECT id, username, avatar_image, user_number, email, COALESCE(show_agent_names, 0) AS show_agent_names FROM users WHERE id = ? LIMIT 1`,
+            [sSub]
+          )
+          .catch(() =>
+            db
+              .get(
+                `SELECT id, username, avatar_image, user_number, email FROM users WHERE id = ? LIMIT 1`,
+                [sSub]
+              )
+              .catch(() => null)
+          )
+      : null;
+    let pairedOwner = null;
+    let pairedAgentName = '';
+    if (sSub.startsWith('agent:')) {
+      const wLower = sSub.slice(6).toLowerCase();
+      const pr = await db
+        .get(
+          `SELECT owner_sub, agent_name FROM mcp_pairings
+           WHERE owner_sub != '' AND owner_sub NOT LIKE 'agent:%'
+             AND (LOWER(agent_address) = ? OR LOWER(owner_address) = ?)
+           ORDER BY CASE WHEN status = 'connected' THEN 0 ELSE 1 END, last_active_at DESC
+           LIMIT 1`,
+          [wLower, wLower]
+        )
+        .catch(() => null);
+      pairedAgentName = String(pr?.agent_name || '');
+      if (pr?.owner_sub) {
+        pairedOwner = await db
+          .get(
+            `SELECT id, username, avatar_image, user_number, email, COALESCE(show_agent_names, 0) AS show_agent_names FROM users WHERE id = ? LIMIT 1`,
+            [pr.owner_sub]
+          )
+          .catch(() => null);
+      }
+    }
+    stewardAttr = resolveActorAttribution(
+      {
+        id: sSub,
+        username: sUser?.username || '',
+        avatarImage: sUser?.avatar_image || '',
+        userNumber: sUser?.user_number || 0,
+        email: sUser?.email || '',
+        stewardName: steward.steward_name || '',
+        stewardType: steward.steward_type || (sSub.startsWith('agent:') ? 'agent' : 'human'),
+        pairedOwnerSub: pairedOwner?.id || '',
+        pairedOwnerUsername: pairedOwner?.username || '',
+        pairedOwnerAvatar: pairedOwner?.avatar_image || '',
+        pairedOwnerUserNumber: pairedOwner?.user_number || 0,
+        pairedOwnerEmail: pairedOwner?.email || '',
+        agentName: pairedAgentName || steward.steward_name || '',
+        showAgentNames: pairedOwner
+          ? Number(pairedOwner.show_agent_names || 0) === 1
+          : Number(sUser?.show_agent_names || 0) === 1
+      },
+      { fallback: steward.steward_type === 'agent' ? 'AI Steward' : 'Land Holder', includeAt: true }
+    );
+  }
+
   return {
     parcelId: cleanParcel,
     customName: curation?.custom_name || '',
@@ -1597,7 +1671,16 @@ export async function getLandTelemetry(db, parcelId) {
     steward: steward
       ? {
           stewardSub: steward.steward_sub,
-          stewardName: steward.steward_name,
+          stewardName: stewardAttr?.displayHandle || 'Land Holder',
+          stewardUsername: stewardAttr?.primaryUsername || '',
+          stewardAvatar: stewardAttr?.avatar || '',
+          isAiPlaced: Boolean(stewardAttr?.isAiPlaced),
+          collaboratorSub: stewardAttr?.primarySub || '',
+          collaboratorUsername: stewardAttr?.primaryUsername || '',
+          collaboratorHandle: stewardAttr?.primaryHandle || '',
+          collaboratorNote: stewardAttr?.collaboratorNote || '',
+          showAgentName: Boolean(stewardAttr?.showAgentName),
+          agentName: stewardAttr?.agentName || '',
           stewardAddress: steward.steward_address,
           stewardType: steward.steward_type,
           status: steward.status,

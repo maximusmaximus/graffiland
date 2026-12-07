@@ -3142,11 +3142,21 @@ export default function SculptureViewer3D({
 
       {scFormat && modelStatus === 'loading' && (
         <div
-          className="sculpture-viewer-status-pill"
+          className="sculpture-viewer-status-pill is-loading"
           data-testid="sculpture-viewer-loading"
           role="status"
+          aria-live="polite"
         >
-          Loading {scFormat.toUpperCase()} 3D model…
+          <div className="land-models-loading-orbit is-compact" aria-hidden="true">
+            <span className="land-models-loading-pulse" />
+            <SprayCanPendingLoader size={34} testId="viewer-model-spray-loader" />
+          </div>
+          <div className="land-models-loading-meta is-always-visible">
+            <span className="land-models-loading-text">
+              Loading {scFormat.toUpperCase()} 3D model…
+            </span>
+            <span className="land-models-loading-bar" aria-hidden="true" />
+          </div>
         </div>
       )}
       {scFormat && modelStatus === 'error' && (

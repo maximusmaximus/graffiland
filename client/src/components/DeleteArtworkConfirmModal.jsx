@@ -1,10 +1,11 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 /**
  * Shared confirmation warning modal required before permanently deleting an owned artwork
- * from a Desktop artwork label (3D Viewer callout, 3D Map label, or Plot Visit label).
+ * from a Desktop artwork label (3D Viewer callout, 3D Map label, or Plot Visit label)
+ * or via the Delete / Backspace keyboard shortcut.
  */
 export default function DeleteArtworkConfirmModal({
   sculpture = null,
@@ -14,10 +15,15 @@ export default function DeleteArtworkConfirmModal({
   onConfirm,
   onCancel
 }) {
+  const cancelBtnRef = useRef(null);
+
   useEffect(() => {
     if (!sculpture) return undefined;
+    // Focus Cancel safely on open so repeated Delete/Enter never causes accidental deletion
+    cancelBtnRef.current?.focus?.();
     const onKeyDown = (e) => {
       if (e.key === 'Escape' && !busy) {
+        e.preventDefault();
         e.stopPropagation();
         onCancel?.();
       }
@@ -81,6 +87,7 @@ export default function DeleteArtworkConfirmModal({
 
         <div className="delete-artwork-confirm-actions">
           <button
+            ref={cancelBtnRef}
             type="button"
             className="btn"
             data-testid="delete-sculpture-cancel-btn"
@@ -91,7 +98,7 @@ export default function DeleteArtworkConfirmModal({
           </button>
           <button
             type="button"
-            className="btn btn-danger"
+            className={`btn btn-danger${busy ? ' is-spray-pending' : ''}`}
             data-testid="delete-sculpture-confirm-btn"
             disabled={busy}
             onClick={onConfirm}

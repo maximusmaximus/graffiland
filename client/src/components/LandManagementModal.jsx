@@ -1106,6 +1106,13 @@ export default function LandManagementModal({
                         : null
                     }
                     onReviewPendingPreview={handleReviewPendingPreview}
+                    showAgentNames={Boolean(user?.showAgentNames)}
+                    ownerUsername={
+                      user?.username ||
+                      activeParcel?.collaboratorUsername ||
+                      activeParcel?.stewardUsername ||
+                      ''
+                    }
                     onOpenPendingInbox={handleOpenPendingInbox}
                     onFocusParcel={
                       onFocusParcel
@@ -2234,7 +2241,14 @@ export default function LandManagementModal({
                                     id: sc.creatorSub,
                                     username: sc.creatorUsername,
                                     creatorName: sc.creatorName,
-                                    avatarImage: sc.creatorAvatar
+                                    avatarImage: sc.creatorAvatar,
+                                    isAiPlaced: Boolean(sc.isAiPlaced),
+                                    collaboratorUsername: sc.collaboratorUsername,
+                                    collaboratorHandle: sc.collaboratorHandle,
+                                    collaboratorNote: sc.collaboratorNote,
+                                    showAgentName: Boolean(sc.showAgentName),
+                                    agentName: sc.agentName || '',
+                                    layerRole: sc.layerRole
                                   }}
                                   fallback="Creator"
                                   size="xs"

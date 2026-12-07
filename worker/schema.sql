@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   avatar_image TEXT NOT NULL DEFAULT '',
   header_image TEXT NOT NULL DEFAULT '',
   profile_public INTEGER NOT NULL DEFAULT 1,
+  show_agent_names INTEGER NOT NULL DEFAULT 0,
   user_number INTEGER NOT NULL DEFAULT 0,
   wallet_address TEXT NOT NULL,
   encrypted_wallet_json TEXT NOT NULL,
@@ -659,6 +660,7 @@ CREATE TABLE IF NOT EXISTS sculpture_layers (
   quest_id TEXT NOT NULL DEFAULT '',
   plinth_slot_id TEXT NOT NULL DEFAULT '',
   agent_id TEXT NOT NULL DEFAULT '',
+  agent_name TEXT NOT NULL DEFAULT '',
   qual_contributor INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

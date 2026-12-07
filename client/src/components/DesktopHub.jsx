@@ -51,6 +51,7 @@ import {
   extractLandCopyTemplate,
   getDraftUpdateFieldGroup,
   hasActiveTextSelection,
+  isDeleteKeyEvent,
   isEditableKeyboardTarget,
   pruneDraftIdsFromHistory,
   pushDraftHistoryEntry
@@ -58,6 +59,7 @@ import {
 import {
   groupNearestLandsWithSculptures,
   isLandOwnedByUser,
+  isSculptureOwnedByUser,
   resolveLandCoords
 } from '../utils/landMapHelpers.js';
 import { classifyLandClaimError } from '../utils/landClaimErrors.js';
@@ -235,7 +237,12 @@ export default function DesktopHub({
     setSelectedLandParcelId(normalized);
   }, []);
   const [sidebarTab, setSidebarTab] = useState('list'); // 'list' | 'land' | 'gallery' | 'market' | 'leaders'
+  const sidebarTabRef = useRef(sidebarTab);
+  sidebarTabRef.current = sidebarTab;
   const [drawMode, setDrawMode] = useState(false);
+  const drawModeRef = useRef(drawMode);
+  drawModeRef.current = drawMode;
+  const resumeDrawAfterDeleteRef = useRef(false);
   const [viewMode, setViewMode] = useState('isometric'); // 'isometric' | '3d' | '2d'
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
@@ -583,6 +590,7 @@ export default function DesktopHub({
         return true;
       }
       if (drawMode) {
+        resumeDrawAfterDeleteRef.current = false;
         setDrawMode(false);
         return true;
       }
@@ -679,12 +687,24 @@ export default function DesktopHub({
         // non-fatal; keep existing ticker feed
       }
     };
+    const onProfileSettingsUpdated = (ev) => {
+      if (ev?.detail?.user && typeof onUserUpdate === 'function') {
+        onUserUpdate(ev.detail.user);
+      }
+      refreshData();
+    };
     const timer = setInterval(pollActivity, 250000);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('graffiland:profile-settings-updated', onProfileSettingsUpdated);
+    }
     return () => {
       cancelled = true;
       clearInterval(timer);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('graffiland:profile-settings-updated', onProfileSettingsUpdated);
+      }
     };
-  }, []);
+  }, [onUserUpdate, refreshData]);
 
   const liveActivityActions = useMemo(() => {
     if (Array.isArray(activityFeed) && activityFeed.length > 0) return activityFeed;
@@ -1506,11 +1526,21 @@ export default function DesktopHub({
         myParcels: myLands?.parcels,
         getLiveLandName
       });
+      const approvedIsAi =
+        String(reqItem?.agentName || '').trim().toLowerCase() !== 'mobile-delegated-publish' &&
+        (String(reqItem?.requestedBy || '').toLowerCase() === 'agent' ||
+          Boolean(reqItem?.pairingCode) ||
+          Boolean(reqItem?.agentName));
       recordUserAction(user?.id, {
         type: 'approve_land_tx',
         icon: '✅',
         title: `Approved "${outcome.modelTitle}"${outcome.fitSuffix}`,
         detail: outcome.landTitle,
+        isAiPlaced: approvedIsAi,
+        collaboratorUsername: user?.username || '',
+        collaboratorHandle: user?.username ? `@${user.username}` : '',
+        showAgentName: Boolean(user?.showAgentNames && reqItem?.agentName),
+        agentName: user?.showAgentNames ? String(reqItem?.agentName || '').trim() : '',
         parcelId: outcome.parcelId || reqItem.parcelId || '',
         sculptureId: outcome.sculptureId,
         linkLabel: 'Land'
@@ -1627,14 +1657,17 @@ export default function DesktopHub({
 
   function openMintLandMode() {
     setSidebarTab('land');
+    resumeDrawAfterDeleteRef.current = true;
     setDrawMode(true);
   }
 
   function switchSidebarTab(nextTab) {
     setSidebarTab(nextTab);
     if (nextTab === 'land') {
+      resumeDrawAfterDeleteRef.current = true;
       setDrawMode(true);
     } else {
+      resumeDrawAfterDeleteRef.current = false;
       setDrawMode(false);
     }
   }
@@ -1642,6 +1675,7 @@ export default function DesktopHub({
   function selectNearbyCategory(nextCategory) {
     setNearbyCategory(nextCategory === 'land' ? 'land' : 'sculptures');
     setSidebarTab('list');
+    resumeDrawAfterDeleteRef.current = false;
     setDrawMode(false);
   }
 
@@ -2238,6 +2272,7 @@ export default function DesktopHub({
       };
       applyDraftState([...currentDrafts, newDraft], nextId);
       setSidebarTab('land');
+      resumeDrawAfterDeleteRef.current = true;
       setDrawMode(false);
       setLandStatus('');
       if (currentCount === 0 && viewModeRef.current === '2d') {
@@ -2403,7 +2438,20 @@ export default function DesktopHub({
       const nextDrafts = currentDrafts.filter((item) => item.id !== id);
       const nextSelected = selectedDraftIdRef.current === id ? '' : selectedDraftIdRef.current;
       applyDraftState(nextDrafts, nextSelected);
-      setLandStatus({ text: '🗑️ Deleted unminted land — press Ctrl+Z / Cmd+Z to undo.' });
+      const shouldResumeDraw = Boolean(
+        sidebarTabRef.current === 'land' ||
+          drawModeRef.current ||
+          resumeDrawAfterDeleteRef.current
+      );
+      if (shouldResumeDraw) {
+        resumeDrawAfterDeleteRef.current = true;
+        setDrawMode(true);
+      }
+      setLandStatus({
+        text: shouldResumeDraw
+          ? '🗑️ Deleted unminted land — Draw Land tool ready (Ctrl+Z / Cmd+Z to undo).'
+          : '🗑️ Deleted unminted land — press Ctrl+Z / Cmd+Z to undo.'
+      });
       return true;
     },
     [applyDraftState, recordDraftUndoSnapshot]
@@ -2417,9 +2465,23 @@ export default function DesktopHub({
     pendingDraftGestureRef.current = null;
     lastDraftCoalesceRef.current = { draftId: '', fieldGroup: '', ts: 0 };
     applyDraftState([], '');
+    const shouldResumeDraw = Boolean(
+      currentDrafts.length > 0 &&
+        (sidebarTabRef.current === 'land' ||
+          drawModeRef.current ||
+          resumeDrawAfterDeleteRef.current)
+    );
+    if (shouldResumeDraw) {
+      resumeDrawAfterDeleteRef.current = true;
+      setDrawMode(true);
+    }
     setLandStatus(
       currentDrafts.length > 0
-        ? { text: 'Cleared draft lands — press Ctrl+Z / Cmd+Z to undo.' }
+        ? {
+            text: shouldResumeDraw
+              ? 'Cleared draft lands — Draw Land tool ready (Ctrl+Z / Cmd+Z to undo).'
+              : 'Cleared draft lands — press Ctrl+Z / Cmd+Z to undo.'
+          }
         : ''
     );
   }, [applyDraftState, recordDraftUndoSnapshot]);
@@ -2444,6 +2506,9 @@ export default function DesktopHub({
     applyDraftState(restoredDrafts, entry.selectedDraftId || '');
     if (restoredDrafts.length > 0) {
       setSidebarTab('land');
+      setDrawMode(false);
+    } else if (sidebarTabRef.current === 'land' && resumeDrawAfterDeleteRef.current) {
+      setDrawMode(true);
     }
     setLandStatus({ text: `↩ Undid: ${entry.label}` });
     return true;
@@ -2469,6 +2534,9 @@ export default function DesktopHub({
     applyDraftState(restoredDrafts, entry.selectedDraftId || '');
     if (restoredDrafts.length > 0) {
       setSidebarTab('land');
+      setDrawMode(false);
+    } else if (sidebarTabRef.current === 'land' && resumeDrawAfterDeleteRef.current) {
+      setDrawMode(true);
     }
     setLandStatus({ text: `↪ Redid: ${entry.label}` });
     return true;
@@ -2532,6 +2600,7 @@ export default function DesktopHub({
     lastDraftCoalesceRef.current = { draftId: '', fieldGroup: '', ts: 0 };
     applyDraftState([...currentDrafts, pasted], pasted.id);
     setSidebarTab('land');
+    resumeDrawAfterDeleteRef.current = true;
     setDrawMode(false);
     setLandStatus({
       text: `📌 Pasted duplicate land (${formatDimensionTriple(
@@ -2547,6 +2616,7 @@ export default function DesktopHub({
 
   const hasBlockingDesktopModal = Boolean(
     selected ||
+      deleteConfirmSculpture ||
       pairOpen ||
       infoOpen ||
       landManageOpen ||
@@ -2558,6 +2628,14 @@ export default function DesktopHub({
       archiveOpen ||
       adminOpen
   );
+
+  const selectedMapSculptureForDeleteRef = useRef(null);
+  selectedMapSculptureForDeleteRef.current = (() => {
+    if (!lastSculpture?.id || !user?.id) return null;
+    const live = (sculptures || []).find((s) => s && s.id === lastSculpture.id);
+    if (!live?.id || live.hidden || live.isPendingPreview) return null;
+    return isSculptureOwnedByUser(live, { user, ownedParcelIds }) ? live : null;
+  })();
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -2585,8 +2663,9 @@ export default function DesktopHub({
         return;
       }
 
-      // Escape -> Remove drawn/selected unminted draft land (or exit Draw Land mode)
+      // Escape -> Remove drawn/selected unminted draft land (resuming Draw Land) or exit Draw Land mode
       if (!mod && !e.altKey && e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         if (typeof document !== 'undefined' && document.querySelector('[data-info-tip-mode]')) {
           return;
         }
@@ -2598,27 +2677,41 @@ export default function DesktopHub({
             : draftsNow[draftsNow.length - 1]?.id;
           if (targetId) {
             e.preventDefault();
+            const resumedDraw = Boolean(
+              sidebarTabRef.current === 'land' ||
+                drawModeRef.current ||
+                resumeDrawAfterDeleteRef.current
+            );
             handleRemoveDraft(targetId);
-            setDrawMode(false);
             setLandStatus({
-              text: '🗑️ Removed drawn land (Esc) — press Ctrl+Z / Cmd+Z to undo.'
+              text: resumedDraw
+                ? '🗑️ Removed drawn land (Esc) — Draw Land tool ready (Esc again to exit, Ctrl+Z / Cmd+Z to undo).'
+                : '🗑️ Removed drawn land (Esc) — press Ctrl+Z / Cmd+Z to undo.'
             });
             return;
           }
         }
         if (drawMode) {
           e.preventDefault();
+          resumeDrawAfterDeleteRef.current = false;
           setDrawMode(false);
         }
         return;
       }
 
-      // Delete / Backspace -> Delete selected unminted land (never deletes minted land)
+      // Delete / Backspace -> Delete selected unminted land (never deletes minted land),
+      // or open "Are you sure?" confirmation modal for a selected owned object on the map
       if (!mod && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace')) {
         const selId = selectedDraftIdRef.current;
         if (selId && draftParcelsRawRef.current.some((d) => d.id === selId)) {
           e.preventDefault();
           handleRemoveDraft(selId);
+          return;
+        }
+        if (!drawMode && isDeleteKeyEvent(e) && selectedMapSculptureForDeleteRef.current) {
+          e.preventDefault();
+          setDeleteConfirmError('');
+          setDeleteConfirmSculpture(selectedMapSculptureForDeleteRef.current);
         }
         return;
       }
@@ -2764,6 +2857,7 @@ export default function DesktopHub({
       ]);
       const remainingDrafts = draftParcelsRawRef.current.filter((item) => item.id !== draft.id);
       if (remainingDrafts.length === 0) {
+        resumeDrawAfterDeleteRef.current = false;
         setDrawMode(false);
       }
       applyDraftState(remainingDrafts, `owned:${res.parcelId}`);
@@ -2941,6 +3035,7 @@ export default function DesktopHub({
       });
       const remainingDrafts = draftParcelsRawRef.current.filter((item) => !mintedSet.has(item.id));
       if (remainingDrafts.length === 0) {
+        resumeDrawAfterDeleteRef.current = false;
         setDrawMode(false);
       }
       applyDraftState(remainingDrafts, `owned:${mintedIds[mintedIds.length - 1]}`);
@@ -3841,7 +3936,13 @@ export default function DesktopHub({
                 recentlyMintedParcels={recentlyMintedParcels}
                 selectedDraftId={selectedDraftId}
                 drawMode={drawMode}
-                onToggleDrawMode={() => setDrawMode((cur) => !cur)}
+                onToggleDrawMode={() =>
+                  setDrawMode((cur) => {
+                    const next = !cur;
+                    resumeDrawAfterDeleteRef.current = next;
+                    return next;
+                  })
+                }
                 onAddDraftAtCenter={handleAddDraftAtCenter}
                 onSelectDraft={(id) => {
                   selectedDraftIdRef.current = id;
@@ -3849,6 +3950,7 @@ export default function DesktopHub({
                   const idStr = String(id || '').trim();
                   if (idStr.startsWith('owned:')) {
                     const pid = idStr.slice(6).trim();
+                    resumeDrawAfterDeleteRef.current = false;
                     setDrawMode(false);
                     if (pid) {
                       updateSelectedLandParcelId(pid);
@@ -4115,7 +4217,14 @@ export default function DesktopHub({
                                   id: sc.creatorSub,
                                   username: sc.creatorUsername,
                                   creatorName: sc.creatorName,
-                                  avatarImage: sc.creatorAvatar
+                                  avatarImage: sc.creatorAvatar,
+                                  isAiPlaced: Boolean(sc.isAiPlaced),
+                                  collaboratorUsername: sc.collaboratorUsername,
+                                  collaboratorHandle: sc.collaboratorHandle,
+                                  collaboratorNote: sc.collaboratorNote,
+                                  showAgentName: Boolean(sc.showAgentName),
+                                  agentName: sc.agentName || '',
+                                  layerRole: sc.layerRole
                                 }}
                                 fallback="Creator"
                                 size="xs"
@@ -4873,6 +4982,7 @@ export default function DesktopHub({
           }}
           onSculptureDeleted={(deletedId) => {
             setSculptures((prev) => prev.filter((s) => s.id !== deletedId));
+            setLastSculpture((prev) => (prev?.id === deletedId ? null : prev));
             setVisitedParcel((prev) =>
               prev
                 ? {

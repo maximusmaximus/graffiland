@@ -685,11 +685,21 @@ export function usePairing({
         const fitSuffix = res?.autoFittedScale ? ` (auto-fitted to ${res.autoFittedScale}×)` : '';
         const msg = `Approved & minted ${label}${fitSuffix} on ${landLabel}!`;
         if (user?.id) {
+          const reqIsAi =
+            String(reqItem?.agentName || '').trim().toLowerCase() !== 'mobile-delegated-publish' &&
+            (String(reqItem?.requestedBy || '').toLowerCase() === 'agent' ||
+              Boolean(reqItem?.pairingCode) ||
+              Boolean(reqItem?.agentName));
           recordUserAction(user.id, {
             type: 'approve_land_tx',
             icon: '✅',
             title: `Approved ${label}${fitSuffix}`,
             detail: landLabel,
+            isAiPlaced: reqIsAi,
+            collaboratorUsername: user?.username || '',
+            collaboratorHandle: user?.username ? `@${user.username}` : '',
+            showAgentName: Boolean(user?.showAgentNames && reqItem?.agentName),
+            agentName: user?.showAgentNames ? String(reqItem?.agentName || '').trim() : '',
             parcelId: targetParcelId,
             sculptureId: res?.result?.sculpture?.id || reqItem.sculptureId || '',
             linkLabel: 'Land'
@@ -725,7 +735,7 @@ export function usePairing({
         setPendingSigBusyId('');
       }
     },
-    [user?.id, user?.walletAddress, refreshPendingSignatures]
+    [user?.id, user?.username, user?.showAgentNames, user?.walletAddress, refreshPendingSignatures]
   );
 
   const handleMobileRejectPending = useCallback(

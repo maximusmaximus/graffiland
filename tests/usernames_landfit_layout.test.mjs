@@ -52,13 +52,22 @@ describe('Public Usernames, Off-Origin Land Fit & Non-Overlapping HUD Layout', (
     assert.ok(!fallbackHandle.includes('Infeld'));
     assert.equal(fallbackHandle, 'Creator #7');
 
-    // Autonomous AI agents may display their registered agent name
+    // AI agents hide raw agent names by default (using paired human @username or generic AI Agent)
+    // and ONLY show the registered agent name when `showAgentNames` is explicitly opted in.
     const aiAgent = {
       id: 'agent:sculptbot',
       stewardType: 'agent',
       stewardName: 'SculptBot Prime'
     };
-    assert.equal(resolvePublicUserHandle(aiAgent), 'SculptBot Prime');
+    assert.equal(resolvePublicUserHandle(aiAgent), 'AI Agent');
+    assert.equal(
+      resolvePublicUserHandle({ ...aiAgent, collaboratorUsername: 'bigdog' }),
+      '@bigdog'
+    );
+    assert.equal(
+      resolvePublicUserHandle({ ...aiAgent, collaboratorUsername: 'bigdog', showAgentNames: true }),
+      'SculptBot Prime'
+    );
   });
 
   test('Squiggle Bro live off-origin voxel coordinates center cleanly on publish and fit strictly INSIDE its 10%-padded land volume and AR prism', () => {

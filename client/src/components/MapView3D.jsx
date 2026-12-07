@@ -34,6 +34,13 @@ import {
   registerDesktopZoomableMap,
   zoomMapLibreByDelta
 } from '../utils/desktopMapPinchZoom.js';
+import {
+  createMapObjectWheelHandler,
+  hitTestSculptureWorldAnchorAtScreenPt,
+  interpolateTargetAltitude,
+  resolveSculptureWorldSpan,
+  resolveVolumeWorldAnchor
+} from '../utils/mapObjectWheelZoom.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import {
   buildGoogleMapsLandUrl,
@@ -805,6 +812,8 @@ export default function MapView3D({
   const dragStartRef = useRef(null);
   const dragPreviewRef = useRef(null);
   const hoverDrawPreviewRef = useRef(null);
+  const lastPointerPosRef = useRef(null);
+  const resolveWheelTargetRef = useRef(null);
   const holdDrawRef = useRef(null);
   const pendingSculptureClickRef = useRef(null);
   const pendingParcelClickRef = useRef(null);
@@ -2058,6 +2067,12 @@ export default function MapView3D({
           scId,
           title: String(sc.title || '3D Artwork').trim() || '3D Artwork',
           landName,
+          lng: artLng,
+          lat: artLat,
+          baseAlt,
+          topAlt,
+          topY: pTop.y,
+          botY,
           x: Math.max(88, Math.min(w - 88, pTop.x)),
           y: Math.max(54, Math.min(h - 32, Math.min(pTop.y, botY))),
           minX: Math.min(pTop.x, botX) - halfW,
@@ -2748,6 +2763,23 @@ export default function MapView3D({
           userAdjustedRef.current = true;
         })
     });
+    const wheelStageEl = mapContainerRef.current || stageRef.current;
+    const onMapObjectWheel = createMapObjectWheelHandler({
+      getMap: () => mapRef.current,
+      getMapLibre: () => maplibregl,
+      getStageEl: () => wheelStageEl,
+      getMapHostEl: () => mapHostRef.current,
+      ignoreSelector:
+        '.map3d-top-overlay, .map3d-bottom-left-dock, .map3d-gizmo-pill, .map3d-auto3d-pill, .maplibregl-ctrl-group, .maplibregl-ctrl-attrib',
+      resolveTarget: (ctx) => resolveWheelTargetRef.current?.(ctx) || null,
+      onUserZoom: () => {
+        userAdjustedRef.current = true;
+      },
+      onAfterZoom: () => {
+        drawWireframes();
+      }
+    });
+    wheelStageEl?.addEventListener?.('wheel', onMapObjectWheel, { passive: false, capture: true });
 
     if (pendingFocusTargetRef.current) {
       const pending = pendingFocusTargetRef.current;
@@ -2904,6 +2936,7 @@ export default function MapView3D({
       }
       searchPinMarkerRef.current?.remove();
       searchPinMarkerRef.current = null;
+      wheelStageEl?.removeEventListener?.('wheel', onMapObjectWheel, { capture: true });
       unregisterPinchZoom();
       map.remove();
       mapRef.current = null;
@@ -3100,6 +3133,50 @@ export default function MapView3D({
       drawWireframes();
     }
   }, [drawMode, draftParcels.length, draftCanvasDragMode, drawWireframes]);
+
+  // Clear stale hovered/dragged draft state when a draft is deleted, and immediately restore
+  // the hover draw preview under the pointer when Draw Land mode auto-resumes.
+  useEffect(() => {
+    const validIds = new Set((draftParcels || []).map((d) => d?.id).filter(Boolean));
+    let clearedHover = false;
+    if (hoveredDraftIdRef.current && !validIds.has(hoveredDraftIdRef.current)) {
+      hoveredDraftIdRef.current = '';
+      setHoveredDraftId('');
+      setActiveHandle('');
+      setGizmoCursor('');
+      setGizmoHint('');
+      clearedHover = true;
+    }
+    if (gizmoDragRef.current?.draft?.id && !validIds.has(gizmoDragRef.current.draft.id)) {
+      gizmoDragRef.current = null;
+      setIsGizmoDragging(false);
+    }
+    if (drawMode && !hoveredDraftIdRef.current && lastPointerPosRef.current && mapRef.current) {
+      try {
+        const llHover = mapRef.current.unproject([
+          lastPointerPosRef.current.px,
+          lastPointerPosRef.current.py
+        ]);
+        if (llHover) {
+          hoverDrawPreviewRef.current = {
+            centerLat: Number(llHover.lat.toFixed(7)),
+            centerLng: Number(llHover.lng.toFixed(7)),
+            widthMeters: LAND_VOLUME_LIMITS.defaultWidthMeters,
+            depthMeters: LAND_VOLUME_LIMITS.defaultDepthMeters,
+            heightMeters: LAND_VOLUME_LIMITS.defaultHeightMeters,
+            rotationDeg: normalizeRotationDeg(mapRef.current.getBearing())
+          };
+          drawWireframes();
+          return;
+        }
+      } catch {
+        // ignore unproject errors during map teardown
+      }
+    }
+    if (clearedHover) {
+      drawWireframes();
+    }
+  }, [draftParcels, drawMode, drawWireframes]);
 
   useEffect(() => {
     const selectedUpper = String(selectedParcelId || '').toUpperCase();
@@ -3641,6 +3718,7 @@ export default function MapView3D({
       wrap.className = `map3d-owned-action-pin map3d-ui-stop ${
         isFocusedLand ? 'is-focused' : 'is-compact-name-only'
       } ${isInitMintLit ? 'is-mint-lit' : ''}`.trim();
+      wrap.dataset.parcelId = pid;
       wrap.dataset.focused = isFocusedLand ? 'true' : 'false';
       wrap.dataset.mintLit = isInitMintLit ? 'true' : 'false';
       wrap.dataset.compactNameOnly = isFocusedLand ? 'false' : 'true';
@@ -4347,6 +4425,178 @@ export default function MapView3D({
     return null;
   }
 
+  function resolveParcelWheelContext(parcel, mapZoom) {
+    if (!parcel) return null;
+    const vol =
+      parcel?.volume ||
+      (parcel?.bounds
+        ? buildDefaultVolumeFromBounds(parcel.bounds, parcel.parcelId, parcel.geohash)
+        : null);
+    if (!vol) return null;
+    const overviewScale = computeOverviewVisualScale({
+      zoom: mapZoom,
+      latitude: vol.centerLat,
+      footprintMeters: Math.max(Number(vol.widthMeters || 14), Number(vol.depthMeters || 14))
+    });
+    return {
+      vol,
+      renderVol: scaleVolumeForOverview(vol, overviewScale),
+      overviewScale
+    };
+  }
+
+  resolveWheelTargetRef.current = ({ targetEl, px, py, map }) => {
+    if (!map) return null;
+    const mapZoom = Number(map.getZoom?.() ?? 16);
+    const parcelByUpper = new Map();
+    for (const p of parcelsRef.current || []) {
+      const up = String(p?.parcelId || '').trim().toUpperCase();
+      if (up) parcelByUpper.set(up, p);
+    }
+    const getParentContextForSculpture = (sc) => {
+      const pid = String(sc?.parcelId || '').trim().toUpperCase();
+      if (!pid) return null;
+      return resolveParcelWheelContext(parcelByUpper.get(pid) || null, mapZoom);
+    };
+
+    // 1) Floating artwork/object label pill (sibling overlay above mapHostRef)
+    const artEl =
+      targetEl && typeof targetEl.closest === 'function'
+        ? targetEl.closest('.map3d-sculpture-marker, [data-sculpture-id]')
+        : null;
+    if (
+      artEl &&
+      floatingArtworkLayerRef.current &&
+      floatingArtworkLayerRef.current.contains(artEl)
+    ) {
+      const scId = String(artEl.dataset?.sculptureId || '').trim();
+      const sc =
+        floatingArtworkMapRef.current.get(scId)?.sculpture ||
+        (sculpturesRef.current || []).find((s) => String(s?.id || '') === scId) ||
+        null;
+      if (sc) {
+        const ctx = getParentContextForSculpture(sc);
+        const span = resolveSculptureWorldSpan(sc, {
+          liveTransform: threeLayerRef.current?.getTransform?.(scId) || null,
+          parentVol: ctx?.vol || null,
+          overviewScale: ctx?.overviewScale ?? 1
+        });
+        if (span) {
+          return {
+            kind: 'sculpture-label',
+            id: scId,
+            lng: span.lng,
+            lat: span.lat,
+            altitudeMeters: interpolateTargetAltitude({
+              baseAlt: span.baseAlt,
+              topAlt: span.topAlt
+            })
+          };
+        }
+      }
+    }
+
+    // 2) Floating land label pill (sibling overlay above mapHostRef)
+    const pinEl =
+      targetEl && typeof targetEl.closest === 'function'
+        ? targetEl.closest('.map3d-owned-action-pin, [data-parcel-id]')
+        : null;
+    if (pinEl && floatingPinsLayerRef.current && floatingPinsLayerRef.current.contains(pinEl)) {
+      const pid = String(pinEl.dataset?.parcelId || '').trim().toUpperCase();
+      const pCtx = pid ? resolveParcelWheelContext(parcelByUpper.get(pid) || null, mapZoom) : null;
+      if (pCtx?.renderVol) {
+        return resolveVolumeWorldAnchor(map, maplibregl, pCtx.renderVol, {
+          kind: 'parcel-label',
+          id: pid
+        });
+      }
+    }
+
+    // 3) Unminted 3D draft land box / gizmo handle under cursor
+    const gizmoHit = hitTestGizmoAtScreenPt(px, py);
+    if (gizmoHit?.draft) {
+      return resolveVolumeWorldAnchor(map, maplibregl, gizmoHit.draft, {
+        cursorY: py,
+        kind: 'draft',
+        id: gizmoHit.draft.id
+      });
+    }
+
+    // 4) Closest rendered 3D model hit-box under cursor (fast path with cached coordinates)
+    const closestBox = hitTestClosestModelHitBox(px, py);
+    if (
+      closestBox &&
+      Number.isFinite(Number(closestBox.lng)) &&
+      Number.isFinite(Number(closestBox.lat))
+    ) {
+      return {
+        kind: 'sculpture',
+        id: closestBox.scId,
+        lng: Number(closestBox.lng),
+        lat: Number(closestBox.lat),
+        altitudeMeters: interpolateTargetAltitude({
+          cursorY: py,
+          topY: closestBox.topY,
+          botY: closestBox.botY,
+          baseAlt: closestBox.baseAlt,
+          topAlt: closestBox.topAlt
+        })
+      };
+    }
+
+    // 5) Any other visible 3D sculpture / object (beyond closest 5) or extrusion under cursor
+    const scAnchor = hitTestSculptureWorldAnchorAtScreenPt(
+      map,
+      maplibregl,
+      sculpturesRef.current || [],
+      px,
+      py,
+      {
+        getTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
+        getParentContext: getParentContextForSculpture
+      }
+    );
+    if (scAnchor) return scAnchor;
+
+    const extrusionSc = querySculpture3DAtScreenPt(px, py);
+    if (extrusionSc) {
+      const scId = String(extrusionSc.id || '');
+      const ctx = getParentContextForSculpture(extrusionSc);
+      const span = resolveSculptureWorldSpan(extrusionSc, {
+        liveTransform: threeLayerRef.current?.getTransform?.(scId) || null,
+        parentVol: ctx?.vol || null,
+        overviewScale: ctx?.overviewScale ?? 1
+      });
+      if (span) {
+        return {
+          kind: 'sculpture',
+          id: scId,
+          lng: span.lng,
+          lat: span.lat,
+          altitudeMeters: interpolateTargetAltitude({
+            baseAlt: span.baseAlt,
+            topAlt: span.topAlt
+          })
+        };
+      }
+    }
+
+    // 6) Minted 3D land prism under cursor
+    const parcelHit = hitTestMintedParcelAtScreenPt(px, py);
+    if (parcelHit) {
+      const pCtx = resolveParcelWheelContext(parcelHit, mapZoom);
+      if (pCtx?.renderVol) {
+        return resolveVolumeWorldAnchor(map, maplibregl, pCtx.renderVol, {
+          cursorY: py,
+          kind: 'parcel',
+          id: parcelHit.parcelId
+        });
+      }
+    }
+
+    return null;
+  };
+
   function cancelPendingHoldDraw() {
     const h = holdDrawRef.current;
     if (!h) return;
@@ -4405,6 +4655,7 @@ export default function MapView3D({
     const rect = mapHostRef.current.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+    lastPointerPosRef.current = { px, py };
 
     // Priority 1: Grab any existing unminted land or its gizmo handles (prevents drawing duplicate boxes on top!)
     const hit = hitTestGizmoAtScreenPt(px, py);
@@ -4597,6 +4848,7 @@ export default function MapView3D({
     const rect = mapHostRef.current.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+    lastPointerPosRef.current = { px, py };
 
     // Active click-and-drag canvas orbit around the drawn land
     if (orbitDragRef.current) {
@@ -5043,6 +5295,7 @@ export default function MapView3D({
     const rect = mapHostRef.current.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+    lastPointerPosRef.current = { px, py };
     const dist = Math.hypot(px - start.x, py - start.y);
     const camBearing = normalizeRotationDeg(mapRef.current.getBearing());
 
@@ -5172,6 +5425,7 @@ export default function MapView3D({
         dragStartRef.current || dragPreviewRef.current || holdDrawRef.current
       );
       if (!hadActiveDrag) return;
+      e.preventDefault();
       if (holdDrawRef.current) {
         clearTimeout(holdDrawRef.current.timerId);
         if (holdDrawRef.current.rafId) cancelAnimationFrame(holdDrawRef.current.rafId);
@@ -5270,6 +5524,7 @@ export default function MapView3D({
         onPointerUp={handleOverlayPointerUp}
         onPointerCancel={handleOverlayPointerUp}
         onPointerLeave={() => {
+          lastPointerPosRef.current = null;
           clearHoveredModelTooltip();
           if (hoverDrawPreviewRef.current) {
             hoverDrawPreviewRef.current = null;
@@ -5551,9 +5806,29 @@ export default function MapView3D({
             data-loading-count={threeLoadingCount}
             role="status"
             aria-live="polite"
-            aria-label="Loading 3D models on land"
+            aria-label={
+              threeLoadingCount > 1
+                ? `Loading ${threeLoadingCount} 3D models on land`
+                : 'Loading 3D model on land'
+            }
           >
-            <SprayCanPendingLoader size={34} testId="land-models-spray-loader" />
+            <div className="land-models-loading-orbit" aria-hidden="true">
+              <span className="land-models-loading-pulse" />
+              <SprayCanPendingLoader size={52} testId="land-models-spray-loader" />
+            </div>
+            <div className="land-models-loading-meta" data-testid="land-models-loading-meta">
+              <span className="land-models-loading-text">
+                {threeLoadingCount > 1
+                  ? `Loading ${threeLoadingCount} 3D models`
+                  : 'Loading 3D art'}
+                <span className="land-models-loading-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              </span>
+              <span className="land-models-loading-bar" aria-hidden="true" />
+            </div>
           </div>
         )}
 

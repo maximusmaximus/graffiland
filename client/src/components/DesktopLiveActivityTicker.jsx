@@ -8,6 +8,10 @@ import XeroIcon from './XeroIcon.jsx';
  * left and right edge gradients. Auto-scrolls smoothly while allowing users to
  * scroll freely (wheel, scrollbar, or drag) and click directly into any actor's
  * profile or the corresponding Land / artwork.
+ *
+ * AI-placed items display a crisp `AI` label alongside the paired human primary
+ * account's `@username` (or the opted-in agent name if allowed in profile settings)
+ * plus a non-clipped `i` collaborator popover anchored outside the horizontal scroller.
  */
 export default function DesktopLiveActivityTicker({
   actions = [],
@@ -15,13 +19,16 @@ export default function DesktopLiveActivityTicker({
   onOpenLand = null,
   onOpenSculpture = null
 }) {
+  const tickerRef = useRef(null);
   const scrollerRef = useRef(null);
+  const popoverRef = useRef(null);
   const pausedUntilRef = useRef(0);
   const isHoveredRef = useRef(false);
   const isFocusedRef = useRef(false);
   const dragStateRef = useRef({ active: false, startX: 0, startScrollLeft: 0, moved: false });
   const [isDragging, setIsDragging] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [openCollabTip, setOpenCollabTip] = useState(null);
 
   const safeActions = useMemo(
     () => (Array.isArray(actions) ? actions.filter((item) => item && item.id) : []),
@@ -34,7 +41,26 @@ export default function DesktopLiveActivityTicker({
     return () => clearInterval(timer);
   }, []);
 
-  // Gentle auto-scroll loop that pauses on hover/focus/drag/wheel and respects reduced-motion
+  // Close open collaborator popover on outside click or Escape
+  useEffect(() => {
+    if (!openCollabTip) return undefined;
+    const onDocClick = (e) => {
+      if (popoverRef.current && popoverRef.current.contains(e.target)) return;
+      if (e.target?.closest?.('[data-testid="desktop-activity-collab-info-btn"]')) return;
+      setOpenCollabTip(null);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setOpenCollabTip(null);
+    };
+    document.addEventListener('click', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('click', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openCollabTip]);
+
+  // Gentle auto-scroll loop that pauses on hover/focus/drag/wheel/popover and respects reduced-motion
   useEffect(() => {
     if (safeActions.length < 2) return undefined;
     if (
@@ -70,6 +96,7 @@ export default function DesktopLiveActivityTicker({
         isHoveredRef.current ||
         isFocusedRef.current ||
         dragStateRef.current.active ||
+        Boolean(openCollabTip) ||
         Date.now() < pausedUntilRef.current
       ) {
         return;
@@ -91,7 +118,7 @@ export default function DesktopLiveActivityTicker({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [safeActions.length]);
+  }, [safeActions.length, openCollabTip]);
 
   const pauseAutoScroll = (ms = 2600) => {
     pausedUntilRef.current = Math.max(pausedUntilRef.current, Date.now() + ms);
@@ -107,12 +134,12 @@ export default function DesktopLiveActivityTicker({
       e.preventDefault();
       el.scrollLeft += delta;
       pauseAutoScroll(3200);
+      if (openCollabTip) setOpenCollabTip(null);
     }
   };
 
   const handlePointerDown = (e) => {
     if (e.button !== 0) return;
-    // Allow direct clicks on links/buttons without starting drag immediately
     const el = scrollerRef.current;
     if (!el) return;
     dragStateRef.current = {
@@ -132,6 +159,7 @@ export default function DesktopLiveActivityTicker({
     if (!st.moved && Math.abs(dx) > 6) {
       st.moved = true;
       setIsDragging(true);
+      if (openCollabTip) setOpenCollabTip(null);
     }
     if (st.moved) {
       el.scrollLeft = st.startScrollLeft - dx;
@@ -145,7 +173,6 @@ export default function DesktopLiveActivityTicker({
     dragStateRef.current.active = false;
     if (wasMoved) {
       setIsDragging(false);
-      // Clear moved flag right after click phase so dragged releases don't trigger accidental clicks
       setTimeout(() => {
         dragStateRef.current.moved = false;
       }, 40);
@@ -165,7 +192,6 @@ export default function DesktopLiveActivityTicker({
   const handleTargetClick = (e, item) => {
     e.stopPropagation();
     if (dragStateRef.current.moved) return;
-    // Prefer opening the linked land or sculpture depending on action type
     if (item.sculptureId && typeof onOpenSculpture === 'function') {
       onOpenSculpture(item);
       return;
@@ -187,8 +213,28 @@ export default function DesktopLiveActivityTicker({
     }
   };
 
+  const handleToggleCollabTip = (e, item) => {
+    e.stopPropagation();
+    if (dragStateRef.current.moved) return;
+    pauseAutoScroll(5000);
+    if (openCollabTip?.id === item.id) {
+      setOpenCollabTip(null);
+      return;
+    }
+    const hostRect = tickerRef.current?.getBoundingClientRect?.();
+    const btnRect = e.currentTarget?.getBoundingClientRect?.();
+    let leftPx = 16;
+    if (hostRect && btnRect && hostRect.width > 0) {
+      const centerRel = btnRect.left - hostRect.left + btnRect.width / 2;
+      const clamped = Math.max(12, Math.min(Math.max(12, hostRect.width - 252), centerRel - 120));
+      leftPx = Math.round(clamped);
+    }
+    setOpenCollabTip({ id: item.id, item, leftPx });
+  };
+
   return (
     <div
+      ref={tickerRef}
       className="desktop-activity-ticker"
       data-testid="desktop-live-activity-ticker"
       aria-label="Live game activity feed"
@@ -226,7 +272,10 @@ export default function DesktopLiveActivityTicker({
         onPointerMove={handlePointerMove}
         onPointerUp={endPointerDrag}
         onPointerCancel={endPointerDrag}
-        onScroll={() => pauseAutoScroll(2200)}
+        onScroll={() => {
+          pauseAutoScroll(2200);
+          if (openCollabTip) setOpenCollabTip(null);
+        }}
       >
         <div className="desktop-activity-track">
           <span className="desktop-activity-live-pill" title="Live SPRAY.LAND game actions">
@@ -244,17 +293,34 @@ export default function DesktopLiveActivityTicker({
               const showSeparateLandLink =
                 Boolean(item.parcelId && item.parcelName && item.sculptureId) &&
                 item.parcelName.toLowerCase() !== String(item.targetName || '').toLowerCase();
+              const isAi = Boolean(item.isAiPlaced);
+              const collabLabel =
+                String(item.collaboratorHandle || '').trim() ||
+                (item.collaboratorUsername ? `@${item.collaboratorUsername}` : '');
+              const hasCollabInfo = Boolean(isAi && (collabLabel || item.collaboratorNote));
+              const tipOpen = openCollabTip?.id === item.id;
 
               return (
                 <div
                   key={item.id}
-                  className={`desktop-activity-item is-type-${item.type}`}
+                  className={`desktop-activity-item is-type-${item.type}${isAi ? ' is-ai-placed' : ''}`}
                   data-testid="desktop-activity-item"
                   data-activity-type={item.type}
+                  data-ai-placed={isAi ? 'true' : 'false'}
                 >
                   <span className="desktop-activity-icon" aria-hidden="true">
                     <XeroIcon emoji={item.icon || '✨'} size={13} />
                   </span>
+
+                  {isAi && (
+                    <span
+                      className="desktop-activity-ai-pill"
+                      data-testid="desktop-activity-ai-pill"
+                      title={item.collaboratorNote || 'Placed by an AI agent'}
+                    >
+                      AI
+                    </span>
+                  )}
 
                   {item.actorProfileId ? (
                     <button
@@ -262,12 +328,26 @@ export default function DesktopLiveActivityTicker({
                       className="desktop-activity-link is-actor"
                       data-testid="desktop-activity-actor-btn"
                       onClick={(e) => handleActorClick(e, item)}
-                      title={`View ${item.actorHandle}'s profile`}
+                      title={`View ${collabLabel || item.actorHandle}'s profile`}
                     >
                       {item.actorHandle}
                     </button>
                   ) : (
                     <span className="desktop-activity-actor-text">{item.actorHandle}</span>
+                  )}
+
+                  {hasCollabInfo && (
+                    <button
+                      type="button"
+                      className={`desktop-activity-collab-info-btn${tipOpen ? ' is-open' : ''}`}
+                      data-testid="desktop-activity-collab-info-btn"
+                      aria-label={`About AI agent collaborating with ${collabLabel || item.actorHandle}`}
+                      aria-expanded={tipOpen}
+                      title="AI agent & human collaborator info"
+                      onClick={(e) => handleToggleCollabTip(e, item)}
+                    >
+                      i
+                    </button>
                   )}
 
                   <span className="desktop-activity-verb">{item.verb}</span>
@@ -314,6 +394,46 @@ export default function DesktopLiveActivityTicker({
           )}
         </div>
       </div>
+
+      {openCollabTip?.item && (
+        <div
+          ref={popoverRef}
+          className="desktop-activity-collab-popover"
+          data-testid="desktop-activity-collab-popover"
+          role="dialog"
+          aria-label="AI Agent & Human Collaborator"
+          style={{ left: `${openCollabTip.leftPx}px` }}
+        >
+          <strong className="desktop-activity-collab-popover-title">
+            AI Agent &amp; Human Collaborator
+          </strong>
+          <p className="desktop-activity-collab-popover-body">
+            {openCollabTip.item.showAgentName &&
+            (openCollabTip.item.collaboratorHandle || openCollabTip.item.collaboratorUsername) ? (
+              <>
+                AI agent <strong>{openCollabTip.item.actorHandle}</strong> is paired with human
+                collaborator{' '}
+                <strong>
+                  {openCollabTip.item.collaboratorHandle ||
+                    `@${openCollabTip.item.collaboratorUsername}`}
+                </strong>{' '}
+                (primary account holder).
+              </>
+            ) : openCollabTip.item.collaboratorHandle || openCollabTip.item.collaboratorUsername ? (
+              <>
+                This AI agent has a human collaborator with primary account name{' '}
+                <strong>
+                  {openCollabTip.item.collaboratorHandle ||
+                    `@${openCollabTip.item.collaboratorUsername}`}
+                </strong>
+                .
+              </>
+            ) : (
+              openCollabTip.item.collaboratorNote || 'Placed by an autonomous AI agent.'
+            )}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
