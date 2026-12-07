@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { buildWhatsNewUrl } from '../../../shared/featureCatalog.mjs';
+import { markWhatsNewReleaseSeen } from '../utils/whatsNewSeen.js';
 import {
   buildParcelShareUrl,
   resolveLandDisplayName
@@ -2119,6 +2120,10 @@ export default function ProfileModal({
                   rel="noopener noreferrer"
                   className="info-tip-btn profile-feature-info-link"
                   data-testid="profile-feature-info-link"
+                  onClick={() => markWhatsNewReleaseSeen()}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) markWhatsNewReleaseSeen();
+                  }}
                   aria-label="Open What's New feature changelog & checklist in a new tab"
                   title="See all new features & what to try next (opens new.spray.land in a new tab)"
                 >
@@ -2131,6 +2136,10 @@ export default function ProfileModal({
                     rel="noopener noreferrer"
                     className="profile-feature-new-pill"
                     data-testid="profile-feature-new-pill"
+                    onClick={() => markWhatsNewReleaseSeen()}
+                    onAuxClick={(e) => {
+                      if (e.button === 1) markWhatsNewReleaseSeen();
+                    }}
                     title="New features available to try — click to view changelog"
                   >
                     ✨ {featureRating.newUncompletedCount} new

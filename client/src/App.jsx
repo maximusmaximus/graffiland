@@ -43,6 +43,7 @@ import {
 import { installWebMcpTools } from './utils/webMcpBridge.js';
 import { setDetectedRegionCountry } from './utils/measurementUnits.js';
 import { loadUserActionHistory, recordUserAction } from './utils/userHistory.js';
+import { markWhatsNewReleaseSeen } from './utils/whatsNewSeen.js';
 
 const DesktopHub = lazy(() => import('./components/DesktopHub.jsx'));
 const MobileStudio = lazy(() => import('./components/MobileStudio.jsx'));
@@ -148,6 +149,7 @@ export default function App() {
       const rawTried = String(sp.get('tried') || '').trim().toLowerCase();
       if (rawTried && validIdRe.test(rawTried)) {
         urlTried = rawTried;
+        markWhatsNewReleaseSeen();
         recordUserAction(user?.id || 'guest', {
           type: 'tried_feature',
           featureId: rawTried,

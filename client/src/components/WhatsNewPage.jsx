@@ -7,6 +7,7 @@ import {
   WHATS_NEW_CATEGORIES
 } from '../../../shared/featureCatalog.mjs';
 import { copyToClipboard } from '../utils/clipboard.js';
+import { markWhatsNewReleaseSeen } from '../utils/whatsNewSeen.js';
 import BrandLogo from './BrandLogo.jsx';
 import WhatsNewVisual from './WhatsNewVisuals.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -75,13 +76,14 @@ export default function WhatsNewPage() {
   const progress = useMemo(() => parseProgressFromHash(), []);
 
   useEffect(() => {
+    markWhatsNewReleaseSeen(entries[0]?.id || '');
     if (typeof document !== 'undefined') {
       document.title = "What's New on SPRAY.LAND ✨";
       document.body.classList.add('is-whats-new-page');
       return () => document.body.classList.remove('is-whats-new-page');
     }
     return undefined;
-  }, []);
+  }, [entries]);
 
   useEffect(() => {
     return () => {
