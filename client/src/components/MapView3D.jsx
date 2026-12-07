@@ -3843,11 +3843,11 @@ export default function MapView3D({
       shareBtn.dataset.parcelId = pid;
       shareBtn.setAttribute('aria-label', `Copy share link for ${landName}`);
       shareBtn.title = `Copy shareable visit link for ${landName}`;
-      const idleCopyHtml = `${buildCopyLinkIconSvgHtml(18)}${isEmptyLand ? ' Copy' : ''}`;
+      const idleCopyHtml = buildCopyLinkIconSvgHtml(18);
       const renderIdleCopyContent = () => {
         shareBtn.innerHTML = idleCopyHtml;
       };
-      const copiedText = isEmptyLand ? '✓ Copied' : '✓';
+      const copiedText = '✓';
       renderIdleCopyContent();
       shareBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
       shareBtn.addEventListener('click', async (ev) => {

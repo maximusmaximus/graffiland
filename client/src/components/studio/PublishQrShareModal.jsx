@@ -5,7 +5,6 @@ import { copyToClipboard } from '../../utils/clipboard.js';
 import { getOverlayPortalRoot } from '../../utils/portalRoot.js';
 import BarcodeIcon from '../BarcodeIcon.jsx';
 import BrandLogo from '../BrandLogo.jsx';
-import CopyLinkIcon from '../CopyLinkIcon.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 /**
@@ -173,11 +172,21 @@ export default function PublishQrShareModal({
         <div className="publish-qr-share-actions">
           <button
             type="button"
-            className="btn btn-primary"
+            className={`btn btn-primary ${copied ? 'is-copy-confirmed' : ''}`.trim()}
             data-testid="publish-qr-copy-btn"
+            aria-label={isLandLink ? 'Copy land share link' : 'Copy model share link'}
+            title={copied ? 'Copied!' : isLandLink ? 'Copy land share link' : 'Copy model share link'}
             onClick={handleCopy}
           >
-            {copied ? '✓ Copied Link' : <><CopyLinkIcon size={15} /> Copy Link</>}
+            {copied ? (
+              '✓'
+            ) : (
+              <XeroIcon
+                emoji="🔗"
+                size={15}
+                alt={isLandLink ? 'Copy land share link' : 'Copy model share link'}
+              />
+            )}
           </button>
         </div>
       </div>

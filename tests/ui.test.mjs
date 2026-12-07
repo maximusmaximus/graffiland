@@ -3250,9 +3250,14 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       })
     );
     const labelCopyBtn = emptyLandView.getByTestId('plot-land-label-copy-btn');
+    assert.equal(
+      labelCopyBtn.textContent.trim(),
+      '',
+      `Expected empty minted land top label copy button to be icon-only, got: "${labelCopyBtn.textContent}"`
+    );
     assert.ok(
-      labelCopyBtn.textContent.includes('Copy Link'),
-      `Expected empty minted land top label to show Copy Link button, got: ${labelCopyBtn.textContent}`
+      labelCopyBtn.querySelector('svg'),
+      'Expected link icon SVG inside empty land label copy button'
     );
     await RTL.act(async () => {
       RTL.fireEvent.click(labelCopyBtn);
@@ -3262,9 +3267,10 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       copiedEmptyLinks[0].includes('voyage') || copiedEmptyLinks[0].includes('GLAND-9R1652RD'),
       `Expected copied share URL to point to the parcel, got: ${copiedEmptyLinks[0]}`
     );
-    assert.ok(
-      labelCopyBtn.textContent.includes('Copied'),
-      `Expected label copy button to show Copied confirmation, got: ${labelCopyBtn.textContent}`
+    assert.equal(
+      labelCopyBtn.textContent.trim(),
+      '✓',
+      `Expected label copy button to show ✓ confirmation, got: "${labelCopyBtn.textContent}"`
     );
     cleanup();
 

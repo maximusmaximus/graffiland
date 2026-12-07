@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
+import { buildWhatsNewUrl } from '../../../shared/featureCatalog.mjs';
 import {
   buildParcelShareUrl,
   resolveLandDisplayName
@@ -580,11 +581,33 @@ export default function ProfileModal({
         sculptures,
         listings,
         quests: data?.quests || [],
+        snapshots: data?.snapshots || [],
         actions,
         localActions: isOwner ? localActions : [],
         lastViewed: isOwner ? lastViewedItems : []
       }),
-    [profile, stats, lands, sculptures, listings, data?.quests, actions, isOwner, localActions, lastViewedItems]
+    [
+      profile,
+      stats,
+      lands,
+      sculptures,
+      listings,
+      data?.quests,
+      data?.snapshots,
+      actions,
+      isOwner,
+      localActions,
+      lastViewedItems
+    ]
+  );
+
+  const whatsNewUrl = useMemo(
+    () =>
+      buildWhatsNewUrl({
+        completedIds: featureRating.completed.map((m) => m.id),
+        score: featureRating.score
+      }),
+    [featureRating.completed, featureRating.score]
   );
 
   const publicProfileUrl = useMemo(() => {
@@ -1284,18 +1307,21 @@ export default function ProfileModal({
                   {publicProfileUrl && (
                     <button
                       type="button"
-                      className={`btn btn-xs profile-public-link-btn ${
+                      className={`btn btn-xs profile-public-link-btn is-icon-only-link ${
                         copiedKey === 'profile-share' ? 'is-copy-confirmed' : ''
                       }`}
                       data-testid="profile-share-copy-btn"
                       aria-label="Copy profile link"
-                      title={publicProfileUrl}
+                      title={copiedKey === 'profile-share' ? 'Copied!' : `Copy profile link: ${publicProfileUrl}`}
                       onClick={() =>
                         handleCopyUrl('profile-share', publicProfileUrl, 'profile link')
                       }
                     >
-                      <XeroIcon emoji="🔗" size={12} />{' '}
-                      {copiedKey === 'profile-share' ? 'Copied!' : 'Copy Link'}
+                      {copiedKey === 'profile-share' ? (
+                        '✓'
+                      ) : (
+                        <XeroIcon emoji="🔗" size={13} alt="Copy profile link" />
+                      )}
                     </button>
                   )}
                   {publicProfileUrl && (
@@ -2071,11 +2097,13 @@ export default function ProfileModal({
               </form>
             )}
 
-            {/* Simple Feature Rating (X / 100) with "i" guide on what else to try */}
+            {/* Dynamic Feature Rating (X / 100) — "i" opens https://new.spray.land visual changelog in a new tab */}
             <div
               className="profile-feature-rating-bar"
               data-testid="profile-feature-rating"
               data-feature-score={featureRating.score}
+              data-feature-completed={featureRating.completedCount}
+              data-feature-total={featureRating.totalFeatures}
             >
               <div className="profile-feature-rating-left">
                 <XeroIcon emoji="⭐" size={14} />
@@ -2083,50 +2111,29 @@ export default function ProfileModal({
                 <strong className="profile-feature-rating-score mono" data-testid="profile-feature-score-value">
                   {featureRating.score}/100
                 </strong>
-                <InfoTip
-                  title={`Feature Rating (${featureRating.score} / 100)`}
-                  mode="inline"
+                <a
+                  href={whatsNewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="info-tip-btn profile-feature-info-link"
+                  data-testid="profile-feature-info-link"
+                  aria-label="Open What's New feature changelog & checklist in a new tab"
+                  title="See all new features & what to try next (opens new.spray.land in a new tab)"
                 >
-                  <div className="profile-feature-tip-body" data-testid="profile-feature-rating-tips">
-                    <div className="profile-feature-tip-summary">
-                      You&apos;ve used{' '}
-                      <strong>
-                        {featureRating.completedCount} of {featureRating.totalFeatures}
-                      </strong>{' '}
-                      SPRAY.LAND features ({featureRating.score}/100).
-                    </div>
-                    {featureRating.nextToTry.length > 0 ? (
-                      <div className="profile-feature-tip-section">
-                        <div className="profile-feature-tip-heading">
-                          Try next to raise your score:
-                        </div>
-                        <ul className="profile-feature-tip-list">
-                          {featureRating.nextToTry.map((item) => (
-                            <li key={item.id}>
-                              <strong>
-                                +{item.points} {item.label}:
-                              </strong>{' '}
-                              {item.tip}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : (
-                      <div className="profile-feature-tip-maxed">
-                        🎉 Maxed out! You&apos;ve explored every SPRAY.LAND feature (100/100).
-                      </div>
-                    )}
-                    {featureRating.completed.length > 0 && (
-                      <div className="profile-feature-tip-done">
-                        {featureRating.completed.map((item) => (
-                          <span key={item.id} className="profile-feature-done-chip">
-                            ✓ {item.label}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </InfoTip>
+                  i
+                </a>
+                {featureRating.newUncompletedCount > 0 && (
+                  <a
+                    href={whatsNewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="profile-feature-new-pill"
+                    data-testid="profile-feature-new-pill"
+                    title="New features available to try — click to view changelog"
+                  >
+                    ✨ {featureRating.newUncompletedCount} new
+                  </a>
+                )}
               </div>
               <div className="profile-feature-rating-track" aria-hidden="true">
                 <div
@@ -2436,14 +2443,15 @@ export default function ProfileModal({
                         </div>
                         <div className="profile-item-actions">
                           <a
-                            className="btn btn-xs profile-public-link-btn"
+                            className="btn btn-xs profile-public-link-btn is-icon-only-link"
                             href={landUrl}
                             target="_blank"
                             rel="noreferrer"
                             data-testid="profile-land-public-link"
+                            aria-label="Open public land link"
                             title="Open public land link"
                           >
-                            ↗ Link
+                            ↗
                           </a>
                           <button
                             type="button"
@@ -2458,7 +2466,7 @@ export default function ProfileModal({
                             {copiedKey === `land-${land.parcelId}` ? (
                               '✓'
                             ) : (
-                              <XeroIcon emoji="🔗" size={12} />
+                              <XeroIcon emoji="🔗" size={12} alt="Copy land link" />
                             )}
                           </button>
                           {land.googleMapsUrl && (
@@ -2605,15 +2613,16 @@ export default function ProfileModal({
                         </div>
                         <div className="profile-item-actions">
                           <a
-                            className="btn btn-xs profile-public-link-btn"
+                            className="btn btn-xs profile-public-link-btn is-icon-only-link"
                             href={scUrl}
                             target="_blank"
                             rel="noreferrer"
                             data-testid="profile-sculpture-public-link"
+                            aria-label="Open public artwork link"
                             title="Open public artwork link"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            ↗ Link
+                            ↗
                           </a>
                           <button
                             type="button"
@@ -2631,7 +2640,7 @@ export default function ProfileModal({
                             {copiedKey === `sc-${sc.id}` ? (
                               '✓'
                             ) : (
-                              <XeroIcon emoji="🔗" size={12} />
+                              <XeroIcon emoji="🔗" size={12} alt="Copy artwork link" />
                             )}
                           </button>
                         </div>
@@ -2791,13 +2800,14 @@ export default function ProfileModal({
                       </div>
                       <div className="profile-item-actions">
                         <a
-                          className="btn btn-xs profile-public-link-btn"
+                          className="btn btn-xs profile-public-link-btn is-icon-only-link"
                           href={lstUrl}
                           target="_blank"
                           rel="noreferrer"
+                          aria-label="Open public listing link"
                           title="Open public listing link"
                         >
-                          ↗ Listing
+                          ↗
                         </a>
                         <button
                           type="button"
@@ -2812,7 +2822,7 @@ export default function ProfileModal({
                           {copiedKey === `lst-${lst.id}` ? (
                             '✓'
                           ) : (
-                            <XeroIcon emoji="🔗" size={11} />
+                            <XeroIcon emoji="🔗" size={11} alt="Copy listing link" />
                           )}
                         </button>
                       </div>
@@ -2902,32 +2912,21 @@ export default function ProfileModal({
                           </div>
                         </div>
                         {actUrl && (() => {
-                          const rawActLabel = String(act.linkLabel || 'Link').trim();
-                          const compactActLabel =
-                            /^(view|open)\s+(sculpture|art)$/i.test(rawActLabel)
-                              ? 'Art'
-                              : /^(view|open|go to)\s+land$/i.test(rawActLabel)
-                              ? 'Land'
-                              : /^view\s+listing$/i.test(rawActLabel)
-                              ? 'Listing'
-                              : /^public(\s+\w+)?\s+link$/i.test(rawActLabel)
-                              ? 'Link'
-                              : rawActLabel.split(/\s+/).length > 1
-                              ? rawActLabel.split(/\s+/).pop() || 'Link'
-                              : rawActLabel || 'Link';
+                          const rawActLabel = String(act.linkLabel || 'Open link').trim();
                           const actCopyKey = `act-${act.id || actUrl}`;
                           const isActCopied = copiedKey === actCopyKey;
                           return (
                             <div className="profile-action-link-group">
                               <a
-                                className="btn btn-xs profile-public-link-btn"
+                                className="btn btn-xs profile-public-link-btn is-icon-only-link"
                                 href={actUrl}
                                 target="_blank"
                                 rel="noreferrer"
                                 data-testid="profile-action-link"
+                                aria-label={rawActLabel}
                                 title={rawActLabel}
                               >
-                                ↗ {compactActLabel}
+                                ↗
                               </a>
                               <button
                                 type="button"
@@ -2935,11 +2934,15 @@ export default function ProfileModal({
                                   isActCopied ? 'is-copy-confirmed' : ''
                                 }`.trim()}
                                 data-testid="profile-action-copy-link-btn"
-                                aria-label="Copy link"
-                                title={isActCopied ? 'Copied!' : 'Copy link'}
+                                aria-label={`Copy link: ${rawActLabel}`}
+                                title={isActCopied ? 'Copied!' : `Copy link: ${rawActLabel}`}
                                 onClick={() => handleCopyUrl(actCopyKey, actUrl, 'link')}
                               >
-                                {isActCopied ? '✓' : <XeroIcon emoji="🔗" size={11} />}
+                                {isActCopied ? (
+                                  '✓'
+                                ) : (
+                                  <XeroIcon emoji="🔗" size={11} alt={`Copy link: ${rawActLabel}`} />
+                                )}
                               </button>
                             </div>
                           );

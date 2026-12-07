@@ -27,12 +27,14 @@ export default function XeroIcon({
   emoji,
   size = 20,
   label,
+  alt = '',
   className = '',
   style = {}
 }) {
   const entry = resolveXeroEmoji(emoji);
   const [mode, setMode] = useState('svg');
   const effectiveSize = resolvePlatformIconSize(size);
+  const resolvedAlt = alt || label || '';
 
   if (!entry || mode === 'text') {
     return (
@@ -55,7 +57,7 @@ export default function XeroIcon({
   return (
     <img
       src={src}
-      alt={label || ''}
+      alt={resolvedAlt}
       aria-hidden={label ? undefined : true}
       width={effectiveSize}
       height={effectiveSize}

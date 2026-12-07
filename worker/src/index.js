@@ -3,6 +3,12 @@ import { CID } from 'multiformats/cid';
 import * as raw from 'multiformats/codecs/raw';
 import { sha256 } from 'multiformats/hashes/sha2';
 import { POLICY, ROBINHOOD_NETWORKS, STEWARD_DEFAULTS, TRANSACTION_FEES } from '../../shared/constants.mjs';
+import {
+  getAllProfileFeatureMilestones,
+  getCatalogMetadata,
+  getWhatsNewChangelogEntries,
+  WHATS_NEW_CATEGORIES
+} from '../../shared/featureCatalog.mjs';
 import { queryPublicActivityFeed } from '../../shared/activityFeed.mjs';
 import {
   createLowNoiseJsonRpcProvider,
@@ -442,7 +448,8 @@ const NFT_ABI = [
 const PRODUCTION_WEB_ORIGINS = [
   'https://maximusmaximus.github.io',
   'https://spray.land',
-  'https://www.spray.land'
+  'https://www.spray.land',
+  'https://new.spray.land'
 ];
 
 function resolveTrustedWebAuthnOrigins(request, cfg) {
@@ -2062,6 +2069,20 @@ export default {
       const id = env.PAIR_COORDINATOR.idFromName('global-hub');
       const stub = env.PAIR_COORDINATOR.get(id);
       return stub.fetch(request);
+    }
+
+    if (pathname === '/api/changelog' && (request.method === 'GET' || request.method === 'HEAD')) {
+      const payload = {
+        ok: true,
+        url: 'https://new.spray.land',
+        meta: getCatalogMetadata(),
+        categories: WHATS_NEW_CATEGORIES,
+        milestones: getAllProfileFeatureMilestones(),
+        entries: getWhatsNewChangelogEntries()
+      };
+      return jsonResponse(payload, 200, request, {
+        'Cache-Control': 'public, max-age=120'
+      });
     }
 
     if (pathname === '/api/health') {
@@ -7419,6 +7440,42 @@ export default {
           }
           for (const [k, v] of Object.entries(buildWebBotAuthHeaders(request, webBotAuthVerdict))) {
             headers.set(k, v);
+          }
+          const isWhatsNewReq =
+            url.hostname.toLowerCase().startsWith('new.') ||
+            pathname === '/new' ||
+            pathname === '/new/' ||
+            pathname === '/whats-new' ||
+            pathname === '/whats-new/';
+          if (isHtml && isWhatsNewReq) {
+            let fullHtmlRes = assetRes;
+            if (request.method === 'HEAD' || request.headers.has('Range') || assetRes.status === 206) {
+              fullHtmlRes = await env.ASSETS.fetch(
+                new Request(new URL('/', url.origin).toString(), {
+                  method: 'GET',
+                  headers: { Accept: 'text/html,application/xhtml+xml' }
+                })
+              );
+            }
+            const rawHtml = await fullHtmlRes.text();
+            const milestonesCount = getAllProfileFeatureMilestones().length;
+            const rewritten = injectOgMetaIntoSpaHtml(rawHtml, {
+              title: "What's New on SPRAY.LAND ✨",
+              description: `Explore all ${milestonesCount} interactive features, Land DAOs, voting, games, camera snapshots, and recent updates — explained simply with visual previews.`,
+              imageUrl: `${String(cfg.publicUrl || 'https://spray.land').replace(/\/+$/, '')}/og-image.png`,
+              imageAlt: "What's New on SPRAY.LAND — visual guide to latest 3D AR, governance, and interactive features",
+              canonicalUrl: 'https://new.spray.land/',
+              siteName: 'SPRAY.LAND'
+            });
+            headers.delete('Content-Encoding');
+            headers.delete('Content-Length');
+            headers.delete('Content-Range');
+            headers.delete('ETag');
+            headers.set('Content-Type', 'text/html; charset=utf-8');
+            return new Response(request.method === 'HEAD' ? null : rewritten, {
+              status: 200,
+              headers
+            });
           }
           // Inject dynamic object/land OG meta tags directly into spray.land/?sculpture=... and
           // spray.land/?parcel=... responses so Signal, X, iMessage & crawlers always get rich

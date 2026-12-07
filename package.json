@@ -19,6 +19,8 @@
     "build": "vite build",
     "build:pages": "node scripts/build-pages.mjs",
     "catalog:sync": "node scripts/sync-catalog-manifest.mjs",
+    "changelog:sync": "node scripts/sync-feature-changelog.mjs --write",
+    "changelog:check": "node scripts/sync-feature-changelog.mjs --check",
     "smoke:prod": "node scripts/smoke-check-prod.mjs --url https://spray.land --api https://api.spray.land",
     "deploy:pages": "node scripts/deploy-pages.mjs",
     "start": "node server/index.mjs --prod",

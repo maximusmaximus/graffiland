@@ -540,7 +540,6 @@ function MobileIsoSvgFallback({
                     primaryEntry.volume?.centerLng ?? primaryEntry.parcel?.centerLng
                   )
                 : '';
-            const showEmptyCopyText = isEmptyLand && showcaseMode;
             const showOwnerRow = Boolean(
               showcaseMode &&
                 isPrimaryLandOwner &&
@@ -697,18 +696,7 @@ function MobileIsoSvgFallback({
                     onCopyLandShareLink?.(primaryEntry.parcel);
                   }}
                 >
-                  {landLabelCopied ? (
-                    showEmptyCopyText ? (
-                      '✓ Copied'
-                    ) : (
-                      '✓'
-                    )
-                  ) : (
-                    <>
-                      <CopyLinkIcon size={19} />
-                      {showEmptyCopyText ? ' Copy Link' : ''}
-                    </>
-                  )}
+                  {landLabelCopied ? '✓' : <CopyLinkIcon size={19} />}
                 </button>
                 {showcaseMode && (
                   <a
@@ -3418,7 +3406,6 @@ export default function MobileIsometricMap({
             >
               {primaryEntry && (() => {
                 const primaryTheme = resolveLandColorTheme(primaryEntry.parcel);
-                const showEmptyCopyText = isEmptyPrimaryLand && showcaseMode;
                 const showOwnerRow = Boolean(
                   showcaseMode &&
                     isPrimaryLandOwner &&
@@ -3577,18 +3564,7 @@ export default function MobileIsometricMap({
                       handleCopyPrimaryLandLink(primaryEntry.parcel);
                     }}
                   >
-                    {landLabelCopied ? (
-                      showEmptyCopyText ? (
-                        '✓ Copied'
-                      ) : (
-                        '✓'
-                      )
-                    ) : (
-                      <>
-                        <CopyLinkIcon size={15} />
-                        {showEmptyCopyText ? ' Copy Link' : ''}
-                      </>
-                    )}
+                    {landLabelCopied ? '✓' : <CopyLinkIcon size={15} />}
                   </button>
                   {showcaseMode && (
                     <a

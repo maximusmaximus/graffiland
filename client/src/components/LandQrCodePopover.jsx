@@ -167,11 +167,13 @@ export default function LandQrCodePopover({ parcel = null, onClose = null }) {
         <div className="land-qr-popover-actions">
           <button
             type="button"
-            className="btn btn-xs land-qr-popover-action-btn"
+            className={`btn btn-xs land-qr-popover-action-btn ${copied ? 'is-copy-confirmed' : ''}`.trim()}
             data-testid="land-qr-popup-copy-btn"
+            aria-label="Copy land share link"
+            title={copied ? 'Copied!' : 'Copy land share link'}
             onClick={handleCopyUrl}
           >
-            {copied ? '✓ Copied' : <><XeroIcon emoji="📋" size={13} /> Copy Link</>}
+            {copied ? '✓' : <XeroIcon emoji="🔗" size={14} alt="Copy land share link" />}
           </button>
           {googleMapsUrl && (
             <a

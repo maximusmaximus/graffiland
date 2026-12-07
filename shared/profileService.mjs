@@ -1054,7 +1054,21 @@ export async function getPublicProfile(
   const effectivePicture = avatarImage || '';
 
   const publicOrigin = origin || 'https://spray.land';
-  const [snapshotStatus, snapshots, irlViewRows, irlQuestRows, irlSnapPrefRow] = await Promise.all([
+  const [
+    snapshotStatus,
+    snapshots,
+    irlViewRows,
+    irlQuestRows,
+    irlSnapPrefRow,
+    daoRow,
+    govVotePropRow,
+    activityRow,
+    triggerLinkRow,
+    physicalKeyRow,
+    transportRow,
+    chatMsgRow,
+    pushPrefRow
+  ] = await Promise.all([
     isViewerOwner
       ? getSnapshotEligibilityStatus(db, {
           id: userId,
@@ -1085,7 +1099,72 @@ export async function getPublicProfile(
         `SELECT visited_parcel_id FROM user_snapshot_prefs WHERE user_sub = ?`,
         [userId]
       )
-      .catch(() => null)
+      .catch(() => null),
+    db
+      .get(
+        `SELECT (
+           (SELECT COUNT(*) FROM land_daos WHERE activated_by_sub = ? OR original_landholder_sub = ?) +
+           (SELECT COUNT(*) FROM land_dao_members WHERE user_sub = ? AND status = 'active')
+         ) AS cnt`,
+        [userId, userId, userId]
+      )
+      .catch(() => ({ cnt: 0 })),
+    db
+      .get(
+        `SELECT (
+           (SELECT COUNT(*) FROM proposal_queues WHERE proposer_sub = ? OR decision_by_sub = ?) +
+           (SELECT COUNT(*) FROM land_dao_votes WHERE voter_sub = ?)
+         ) AS cnt`,
+        [userId, userId, userId]
+      )
+      .catch(() => ({ cnt: 0 })),
+    db
+      .get(
+        `SELECT COUNT(*) AS cnt FROM land_activities WHERE created_by_sub = ?`,
+        [userId]
+      )
+      .catch(() => ({ cnt: 0 })),
+    db
+      .get(
+        `SELECT (
+           (SELECT COUNT(*) FROM land_triggers WHERE created_by_sub = ?) +
+           (SELECT COUNT(*) FROM entity_links WHERE created_by_sub = ?)
+         ) AS cnt`,
+        [userId, userId]
+      )
+      .catch(() => ({ cnt: 0 })),
+    db
+      .get(
+        `SELECT (
+           (SELECT COUNT(*) FROM physical_key_objects WHERE created_by_sub = ?) +
+           (SELECT COUNT(*) FROM consensus_attestations WHERE observer_sub = ?)
+         ) AS cnt`,
+        [userId, userId]
+      )
+      .catch(() => ({ cnt: 0 })),
+    db
+      .get(
+        `SELECT COUNT(*) AS cnt FROM transport_requests WHERE requested_by_sub = ?`,
+        [userId]
+      )
+      .catch(() => ({ cnt: 0 })),
+    db
+      .get(
+        `SELECT COUNT(*) AS cnt FROM sculpture_chat_messages WHERE sender_sub = ?`,
+        [userId]
+      )
+      .catch(() => ({ cnt: 0 })),
+    isViewerOwner
+      ? db
+          .get(
+            `SELECT (
+               COALESCE((SELECT browser_push_enabled FROM user_notification_prefs WHERE user_sub = ?), 0) +
+               (SELECT COUNT(*) FROM user_push_subscriptions WHERE user_sub = ?)
+             ) AS cnt`,
+            [userId, userId]
+          )
+          .catch(() => ({ cnt: 0 }))
+      : Promise.resolve({ cnt: 0 })
   ]);
 
   const irlVisitedParcelSet = new Set();
@@ -1148,6 +1227,14 @@ export async function getPublicProfile(
       landsVisitedIrl,
       actionCount: actions.length,
       snapshotCount: snapshots.length,
+      daoCount: Number(daoRow?.cnt || 0),
+      govProposalCount: Number(govVotePropRow?.cnt || 0),
+      activityCount: Number(activityRow?.cnt || 0),
+      triggerOrLinkCount: Number(triggerLinkRow?.cnt || 0),
+      physicalKeyCount: Number(physicalKeyRow?.cnt || 0),
+      transportCount: Number(transportRow?.cnt || 0),
+      chatMessageCount: Number(chatMsgRow?.cnt || 0),
+      ...(isViewerOwner ? { browserPushEnabled: Number(pushPrefRow?.cnt || 0) > 0 } : {}),
       totalBlocks,
       awakenedLands: ownedLands.filter((l) => l.stewardStatus === 'awakened').length,
       totalXp

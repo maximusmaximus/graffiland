@@ -2925,18 +2925,7 @@ export default function PlotVisitView({
                               handleCopyShareLink();
                             }}
                           >
-                            {labelLinkCopied ? (
-                              isEmptyLand ? (
-                                '✓ Copied'
-                              ) : (
-                                '✓'
-                              )
-                            ) : (
-                              <>
-                                <CopyLinkIcon size={19} />
-                                {isEmptyLand ? ' Copy Link' : ''}
-                              </>
-                            )}
+                            {labelLinkCopied ? '✓' : <CopyLinkIcon size={19} />}
                           </button>
                           <a
                             href={buildLandShareToXUrl({
@@ -3699,7 +3688,11 @@ export default function PlotVisitView({
                             flashStatus(ok ? `Copied social share link for "${selectedArtwork.title}"!` : url);
                           }}
                         >
-                          <XeroIcon emoji="🔗" size={16} /> Copy
+                          <XeroIcon
+                            emoji="🔗"
+                            size={16}
+                            alt={`Copy share link for "${selectedArtwork.title}"`}
+                          />
                         </button>
                         <a
                           className="btn btn-sm plot-share-x-btn"

@@ -382,12 +382,14 @@ export default function SnapshotLightboxModal({
               ))}
               <button
                 type="button"
-                className="snapshot-share-dest-btn"
+                className={`snapshot-share-dest-btn ${copiedLink ? 'is-copy-confirmed' : ''}`.trim()}
                 data-testid="snapshot-share-copy-link-btn"
                 role="menuitem"
+                aria-label="Copy snapshot share link"
+                title={copiedLink ? 'Copied!' : 'Copy snapshot share link'}
                 onClick={handleCopyShareLink}
               >
-                {copiedLink ? '✓ Copied Link' : 'Copy Link'}
+                {copiedLink ? '✓' : <XeroIcon emoji="🔗" size={15} alt="Copy snapshot share link" />}
               </button>
               <button
                 type="button"

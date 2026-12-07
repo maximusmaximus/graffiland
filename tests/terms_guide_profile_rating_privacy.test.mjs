@@ -203,20 +203,25 @@ describe('Terms Disclaimer, Guide Calibration Tip, Profile Feature Rating & Publ
     assert.equal(empty.completedCount, 0);
     assert.equal(empty.nextToTry.length, PROFILE_FEATURE_MILESTONES.length);
 
-    // Partial history -> profile_setup (10) + own_land (10) + publish_art (15) = 35/100
+    // Partial history -> 3 of N active features completed (scales dynamically out of 100)
     const partial = computeProfileFeatureScore({
       profile: { username: 'neon_painter', bio: 'Painting rooftop voxels' },
       stats: { landCount: 1, sculptureCount: 1, totalBlocks: 12, awakenedLands: 0 },
       lands: [{ parcelId: 'u4pruydq' }],
       sculptures: [{ id: 'sc-1', modelType: 'voxel' }]
     });
-    assert.equal(partial.score, 35);
     assert.equal(partial.completedCount, 3);
-    assert.equal(partial.nextToTry.length, 7);
+    assert.equal(partial.score, Math.round((3 / PROFILE_FEATURE_MILESTONES.length) * 100));
+    assert.equal(partial.nextToTry.length, PROFILE_FEATURE_MILESTONES.length - 3);
     assert.ok(partial.nextToTry.some((m) => m.id === 'place_3d_model'));
-    assert.ok(partial.nextToTry.some((m) => m.id === 'agent_collab'));
+    assert.ok(partial.nextToTry.some((m) => m.id === 'gov_dao'));
+    assert.ok(partial.nextToTry.some((m) => m.id === 'interactive_activity'));
 
-    // Full history across all 10 features -> 100/100
+    // Full history across all active features (core + governance + interactive + auto releases) -> 100/100
+    const autoTriedActions = PROFILE_FEATURE_MILESTONES.filter((m) => m.isAutoRelease).map((m) => ({
+      type: 'tried_feature',
+      featureId: m.id
+    }));
     const full = computeProfileFeatureScore({
       profile: {
         username: 'legend_creator',
@@ -230,15 +235,25 @@ describe('Terms Disclaimer, Guide Calibration Tip, Profile Feature Rating & Publ
         totalBlocks: 120,
         awakenedLands: 1,
         activeListingCount: 1,
-        questCount: 1
+        questCount: 1,
+        snapshotCount: 1,
+        daoCount: 1,
+        govProposalCount: 1,
+        activityCount: 1,
+        triggerOrLinkCount: 1,
+        physicalKeyCount: 1,
+        transportCount: 1,
+        chatMessageCount: 1,
+        browserPushEnabled: true
       },
       lands: [{ parcelId: 'u4pruydq', customName: 'Sky Gallery', stewardStatus: 'awakened' }],
       sculptures: [{ id: 'sc-glb', modelType: 'custom-3d' }],
       actions: [{ type: 'signed_action', title: 'Approved agent action' }],
+      localActions: autoTriedActions,
       lastViewed: [{ id: 'sc-1', kind: 'sculpture' }]
     });
     assert.equal(full.score, 100);
-    assert.equal(full.completedCount, 10);
+    assert.equal(full.completedCount, PROFILE_FEATURE_MILESTONES.length);
     assert.equal(full.nextToTry.length, 0);
   });
 
@@ -308,15 +323,19 @@ describe('Terms Disclaimer, Guide Calibration Tip, Profile Feature Rating & Publ
     const ratingEl = await ownerView.findByTestId('profile-feature-rating');
     assert.ok(ratingEl, 'Feature Rating bar must render');
     const scoreVal = ownerView.getByTestId('profile-feature-score-value');
-    assert.equal(scoreVal.textContent.trim(), '35/100');
+    const parsedScore = Number(String(scoreVal.textContent || '').split('/')[0]);
+    assert.ok(
+      Number.isFinite(parsedScore) && parsedScore > 0 && parsedScore < 100,
+      `Expected dynamic scaled Feature Rating between 1 and 99, got "${scoreVal.textContent}"`
+    );
 
-    // Click the adjacent "i" InfoTip button inside the Feature Rating row
-    const ratingInfoBtn = ratingEl.querySelector('button.info-tip-btn');
-    assert.ok(ratingInfoBtn, 'Feature Rating must include an "i" InfoTip button');
-    RTL.fireEvent.click(ratingInfoBtn);
-    const tipsEl = ownerView.getByTestId('profile-feature-rating-tips');
-    assert.match(tipsEl.textContent, /Try next to raise your score/i);
-    assert.match(tipsEl.textContent, /Place a 3D Model/i);
+    // Clickable "i" link inside Feature Rating row opens What's New changelog in a new tab
+    const ratingInfoLink = ownerView.getByTestId('profile-feature-info-link');
+    assert.equal(ratingInfoLink.tagName, 'A');
+    assert.equal(ratingInfoLink.getAttribute('target'), '_blank');
+    assert.match(ratingInfoLink.getAttribute('rel') || '', /noopener/);
+    assert.match(ratingInfoLink.getAttribute('href') || '', /(new\.spray\.land|\/new)/);
+    assert.ok(ownerView.getByTestId('profile-feature-new-pill'), 'Expected new-features count pill');
 
     // Public profile link is visible when profilePublic === true
     assert.ok(ownerView.getByTestId('profile-share-copy-btn'));

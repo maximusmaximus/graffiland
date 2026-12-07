@@ -11,6 +11,7 @@ workers_dev = true
 # GitHub Pages A/AAAA/CNAME records stay underneath as the origin fallback.
 routes = [
   { pattern = "api.spray.land", custom_domain = true },
+  { pattern = "new.spray.land", custom_domain = true },
   { pattern = "spray.land/*", zone_name = "spray.land" },
   { pattern = "www.spray.land/*", zone_name = "spray.land" }
 ]

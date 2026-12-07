@@ -1,3 +1,7 @@
+import {
+  getAllProfileFeatureMilestones,
+  getCatalogMetadata
+} from './featureCatalog.mjs';
 import { detectProhibitedContent, sanitizeAndValidateText } from './textGuard.mjs';
 
 export const USERNAME_MIN_LEN = 3;
@@ -418,74 +422,16 @@ export function validateProfileImage(raw, { kind = 'avatar' } = {}) {
 }
 
 /**
- * 10 core SPRAY.LAND features summing to exactly 100 points for the User Profile Feature Rating.
+ * Dynamic SPRAY.LAND feature milestones (core + governance + interactive + auto-discovered
+ * merged releases), always normalized to sum to exactly 100 points.
  */
-export const PROFILE_FEATURE_MILESTONES = Object.freeze([
-  {
-    id: 'profile_setup',
-    label: 'Customize Profile',
-    points: 10,
-    tip: 'Add a bio, custom avatar, or banner in Edit Profile.'
-  },
-  {
-    id: 'own_land',
-    label: 'Claim a Land',
-    points: 10,
-    tip: 'Claim or mint your first Land plot.'
-  },
-  {
-    id: 'publish_art',
-    label: 'Sculpt & Publish 3D Art',
-    points: 15,
-    tip: 'Paint or sculpt a 3D piece in Mobile AR and publish it.'
-  },
-  {
-    id: 'place_3d_model',
-    label: 'Place a 3D Model',
-    points: 10,
-    tip: 'Search & place a 3D catalog model or upload a .GLB/.OBJ.'
-  },
-  {
-    id: 'irl_permanent',
-    label: 'Awaken / IRL Land Lock',
-    points: 10,
-    tip: 'Visit a land in person on Mobile AR (check in or add 3+ blocks).'
-  },
-  {
-    id: 'explore_lands',
-    label: 'Explore Lands & Art',
-    points: 10,
-    tip: 'Explore lands on the 2D/3D Map and inspect artworks.'
-  },
-  {
-    id: 'agent_collab',
-    label: 'AI Agent Collaboration',
-    points: 10,
-    tip: 'Pair an AI agent (GLP-...) or let your agent add models to a land.'
-  },
-  {
-    id: 'manage_land',
-    label: 'Customize a Land',
-    points: 10,
-    tip: 'Name or configure a land inside Land Management.'
-  },
-  {
-    id: 'quests_or_builder',
-    label: 'Multi-Piece Builder or Quest',
-    points: 10,
-    tip: 'Publish 3+ artworks (or 50+ blocks) or launch a Land Quest.'
-  },
-  {
-    id: 'market_or_share',
-    label: 'Share or Trade',
-    points: 5,
-    tip: 'Copy/share a link or list a Land Deed on the Marketplace.'
-  }
-]);
+export const PROFILE_FEATURE_MILESTONES = Object.freeze(getAllProfileFeatureMilestones());
 
 /**
- * Computes a transparent 0–100 Feature Rating based on the user's real history,
- * plus exact remaining tips so they know what else to try to raise their score.
+ * Computes a transparent 0–100 Feature Rating across EVERY active SPRAY.LAND feature
+ * (core + governance + interactive + newly merged releases from generatedChangelog.mjs).
+ * Whenever a new feature ships and is added to the catalog, total features grow and prior
+ * 100/100 scores automatically scale down until the user tries the new feature.
  *
  * @param {{
  *   profile?: any,
@@ -494,9 +440,11 @@ export const PROFILE_FEATURE_MILESTONES = Object.freeze([
  *   sculptures?: any[],
  *   listings?: any[],
  *   quests?: any[],
+ *   snapshots?: any[],
  *   actions?: any[],
  *   localActions?: any[],
- *   lastViewed?: any[]
+ *   lastViewed?: any[],
+ *   extraMilestones?: any[] | null
  * }} [params]
  */
 export function computeProfileFeatureScore({
@@ -506,14 +454,20 @@ export function computeProfileFeatureScore({
   sculptures = [],
   listings = [],
   quests = [],
+  snapshots = [],
   actions = [],
   localActions = [],
-  lastViewed = []
+  lastViewed = [],
+  extraMilestones = null
 } = {}) {
+  const milestones = Array.isArray(extraMilestones)
+    ? getAllProfileFeatureMilestones(extraMilestones)
+    : PROFILE_FEATURE_MILESTONES;
   const safeLands = Array.isArray(lands) ? lands : [];
   const safeSculptures = Array.isArray(sculptures) ? sculptures : [];
   const safeListings = Array.isArray(listings) ? listings : [];
   const safeQuests = Array.isArray(quests) ? quests : [];
+  const safeSnapshots = Array.isArray(snapshots) ? snapshots : [];
   const allActions = [
     ...(Array.isArray(actions) ? actions : []),
     ...(Array.isArray(localActions) ? localActions : [])
@@ -521,8 +475,13 @@ export function computeProfileFeatureScore({
   const safeViewed = Array.isArray(lastViewed) ? lastViewed : [];
 
   const actionText = (act) =>
-    `${act?.type || ''} ${act?.title || ''} ${act?.detail || ''}`.toLowerCase();
+    `${act?.type || ''} ${act?.title || ''} ${act?.detail || ''} ${act?.featureId || ''}`.toLowerCase();
   const hasActionMatching = (re) => allActions.some((a) => re.test(actionText(a)));
+  const triedFeatureIds = new Set(
+    allActions
+      .map((a) => String(a?.featureId || (a?.type === 'tried_feature' ? a?.detail || '' : '')).trim().toLowerCase())
+      .filter(Boolean)
+  );
 
   const landCount = Math.max(Number(stats?.landCount || 0), safeLands.length);
   const sculptureCount = Math.max(Number(stats?.sculptureCount || 0), safeSculptures.length);
@@ -530,6 +489,15 @@ export function computeProfileFeatureScore({
   const awakenedLands = Number(stats?.awakenedLands || 0);
   const activeListingCount = Math.max(Number(stats?.activeListingCount || 0), safeListings.length);
   const questCount = Math.max(Number(stats?.questCount || 0), safeQuests.length);
+  const snapshotCount = Math.max(Number(stats?.snapshotCount || 0), safeSnapshots.length);
+  const daoCount = Number(stats?.daoCount || 0);
+  const govProposalCount = Number(stats?.govProposalCount || 0);
+  const activityCount = Number(stats?.activityCount || 0);
+  const triggerOrLinkCount = Number(stats?.triggerOrLinkCount || 0);
+  const physicalKeyCount = Number(stats?.physicalKeyCount || 0);
+  const transportCount = Number(stats?.transportCount || 0);
+  const chatMessageCount = Number(stats?.chatMessageCount || 0);
+  const browserPushEnabled = Boolean(stats?.browserPushEnabled);
 
   const checks = {
     profile_setup: Boolean(
@@ -566,7 +534,7 @@ export function computeProfileFeatureScore({
     explore_lands: Boolean(
       safeViewed.length >= 1 ||
         landCount >= 2 ||
-        hasActionMatching(/\b(view|visit|inspect|explore|map|navigate)\b/)
+        hasActionMatching(/\b(view|visit|inspect|explore|map|navigate|recent)\b/)
     ),
     agent_collab: Boolean(
       profile?.accountType === 'agent' ||
@@ -589,27 +557,89 @@ export function computeProfileFeatureScore({
     market_or_share: Boolean(
       activeListingCount >= 1 ||
         hasActionMatching(/\b(list|listing|buy|sale|market|share|copied|copy)\b/)
+    ),
+    gov_dao: Boolean(
+      daoCount >= 1 || hasActionMatching(/\b(dao|activate_dao|join_dao|governance_dao|co-curator)\b/)
+    ),
+    gov_proposal_vote: Boolean(
+      govProposalCount >= 1 ||
+        hasActionMatching(/\b(proposal|vote|ballot|gov_vote|cast_vote|governance_vote)\b/)
+    ),
+    interactive_activity: Boolean(
+      activityCount >= 1 ||
+        hasActionMatching(/\b(activity|land_activity|deploy_activity|starter_game|scavenger)\b/)
+    ),
+    interactive_triggers: Boolean(
+      triggerOrLinkCount >= 1 ||
+        hasActionMatching(/\b(trigger|entity_link|attach_link|proximity_trigger|media_link)\b/)
+    ),
+    physical_keys: Boolean(
+      physicalKeyCount >= 1 ||
+        hasActionMatching(/\b(physical_key|consensus_attest|consensus_session|visual_key)\b/)
+    ),
+    land_transport: Boolean(
+      transportCount >= 1 ||
+        hasActionMatching(/\b(transport|transport_request|move_between_lands)\b/)
+    ),
+    live_land_chat: Boolean(
+      chatMessageCount >= 1 ||
+        hasActionMatching(/\b(land_chat|chat_message|on-land chat|chat_lounge)\b/)
+    ),
+    camera_snapshot: Boolean(
+      snapshotCount >= 1 ||
+        hasActionMatching(/\b(snapshot|camera_snapshot|screenshot_ready)\b/)
+    ),
+    push_alerts: Boolean(
+      browserPushEnabled ||
+        hasActionMatching(/\b(browser_push|web_push|push_enabled|push_alerts)\b/)
     )
   };
 
-  let score = 0;
+  let earnedWeight = 0;
+  let totalWeight = 0;
   const completed = [];
   const nextToTry = [];
-  for (const item of PROFILE_FEATURE_MILESTONES) {
-    if (checks[item.id]) {
-      score += item.points;
+  for (const item of milestones) {
+    const w = Number.isFinite(Number(item.weight)) && Number(item.weight) > 0 ? Number(item.weight) : 1;
+    totalWeight += w;
+    const idLower = String(item.id || '').toLowerCase();
+    const isDone = Boolean(
+      item.isAutoRelease
+        ? triedFeatureIds.has(idLower) || hasActionMatching(new RegExp(`\\b${idLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'))
+        : checks[item.id]
+    );
+    if (isDone) {
+      earnedWeight += w;
       completed.push(item);
     } else {
       nextToTry.push(item);
     }
   }
 
+  // Strictly reach 100 ONLY when every single active feature is completed, so adding a new
+  // feature ALWAYS pulls an existing 100/100 user below 100 until they try it!
+  let score = 0;
+  if (milestones.length > 0 && totalWeight > 0) {
+    if (completed.length === milestones.length) {
+      score = 100;
+    } else {
+      score = Math.min(99, Math.max(0, Math.round((earnedWeight / totalWeight) * 100)));
+    }
+  }
+
+  // Surface newly launched features first in "nextToTry" so users see fresh things immediately
+  const orderedNext = [...nextToTry].sort((a, b) => Number(Boolean(b.isNew)) - Number(Boolean(a.isNew)));
+  const newUncompletedCount = orderedNext.filter((item) => Boolean(item.isNew)).length;
+  const meta = getCatalogMetadata();
+
   return {
-    score: Math.min(100, Math.max(0, score)),
+    score,
     maxScore: 100,
     completedCount: completed.length,
-    totalFeatures: PROFILE_FEATURE_MILESTONES.length,
+    totalFeatures: milestones.length,
+    newUncompletedCount,
     completed,
-    nextToTry
+    nextToTry: orderedNext,
+    lastUpdated: meta.latestCommitDate || ''
   };
 }
