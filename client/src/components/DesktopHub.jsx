@@ -28,6 +28,7 @@ import { resolveDesktopUrlState } from '../utils/appUrlSync.js';
 import { parseDirectLinkTarget } from '../utils/directLinkOnboarding.js';
 import { useInAppBackHistory } from '../utils/inAppHistory.js';
 import {
+  buildApprovalToastCopyActions,
   buildLandOgShareUrl,
   buildSculptureOgShareUrl,
   buildSculptureShareUrl,
@@ -1576,12 +1577,26 @@ export default function DesktopHub({
           initialSculpture: outcome.sculpture
         });
       }
+      const previewCopyActions = buildApprovalToastCopyActions([
+        {
+          action: reqItem?.action || signRes?.request?.action || '',
+          parcelId: outcome.parcelId || reqItem.parcelId || '',
+          landTitle: outcome.landTitle || '',
+          sculptureId: outcome.sculptureId || '',
+          title: outcome.modelTitle || reqItem.summaryTitle || 'Artwork'
+        }
+      ]);
       notifySettingsSaved(outcome.toastMessage, {
         title: outcome.toastTitle,
         durationMs: 7000,
         ...(outcome.parcel
           ? {
-              actionLabel: '📍 View Land →',
+              actionLabel: 'Go to Land',
+              actionEmoji: '🗺️',
+              actionIconOnly: true,
+              actionAriaLabel: outcome.landTitle
+                ? `Go to Land: ${outcome.landTitle}`
+                : 'Go to Land',
               onAction: () => {
                 openLandShowcase(outcome.parcel, {
                   approvalNotice: outcome.notice,
@@ -1589,7 +1604,8 @@ export default function DesktopHub({
                 });
               }
             }
-          : {})
+          : {}),
+        ...(previewCopyActions.length > 0 ? { extraActions: previewCopyActions } : {})
       });
       notifyPendingRequestResolved({
         requestId: reqItem.id,
