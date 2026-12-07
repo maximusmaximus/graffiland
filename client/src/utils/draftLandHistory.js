@@ -134,6 +134,55 @@ export function isEditableKeyboardTarget(target) {
   return false;
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  'range',
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'color',
+  'file'
+]);
+
+/**
+ * Returns true when focus is inside a text/number/select control where Delete/Backspace
+ * or Ctrl+Z must edit field contents instead of triggering 3D object shortcuts.
+ * Intentionally allows non-text controls (e.g. `<input type="range">` transform sliders).
+ */
+export function isTextEditingKeyboardTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = String(target.tagName || '').toUpperCase();
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const inputType = String(target.type || 'text').trim().toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(inputType);
+  }
+  if (target.isContentEditable) return true;
+  if (typeof target.getAttribute === 'function') {
+    const role = String(target.getAttribute('role') || '').toLowerCase();
+    if (role === 'textbox' || role === 'searchbox' || role === 'combobox') return true;
+  }
+  if (typeof target.closest === 'function') {
+    const match = target.closest(
+      'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="searchbox"], [role="combobox"]'
+    );
+    if (match && match !== target) {
+      return isTextEditingKeyboardTarget(match);
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true for unmodified, non-repeating Delete / Backspace key presses.
+ */
+export function isDeleteKeyEvent(e) {
+  if (!e || e.defaultPrevented || e.repeat) return false;
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  return e.key === 'Delete' || e.key === 'Backspace';
+}
+
 export function hasActiveTextSelection(win = typeof window !== 'undefined' ? window : null) {
   try {
     const sel = win?.getSelection?.();

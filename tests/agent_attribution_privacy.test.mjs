@@ -2,17 +2,25 @@ import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync as Database } from 'node:sqlite';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import React from 'react';
 import {
+  formatPrivateAgentLabel,
   isEmailLikeOrPrefix,
+  maskNotificationTextAgentName,
   resolveActorAttribution,
   resolvePublicUserHandle,
   sanitizeAgentDisplayName
 } from '../shared/userDisplay.mjs';
+import { runAttributionBackfill } from '../shared/attributionBackfill.mjs';
+import {
+  notifyMcpRepairNeeded,
+  notifyPendingLandApproval
+} from '../shared/notificationService.mjs';
 import { suggestUsernameFromName } from '../shared/profileRules.mjs';
 import { buildSculptureSelectSql, serializeSculptureRow } from '../shared/sculpture.mjs';
 import {
@@ -825,5 +833,293 @@ describe('Paired AI Agent Attribution, Collaborator Info, History & Zero Email-P
     } finally {
       RTL.cleanup();
     }
+  });
+
+  test('7. Private bell notifications & helper respect show_agent_names ON/OFF, guest proposals, and legacy text masking', async () => {
+    assert.equal(
+      formatPrivateAgentLabel({
+        agentName: 'SPRAY.LAND Land3000',
+        username: 'bigdog',
+        showAgentNames: false
+      }),
+      'AI (@bigdog)'
+    );
+    assert.equal(
+      formatPrivateAgentLabel({
+        agentName: 'SPRAY.LAND Land3000',
+        username: 'bigdog',
+        showAgentNames: true
+      }),
+      'SPRAY.LAND Land3000'
+    );
+    assert.equal(
+      formatPrivateAgentLabel({
+        agentName: '@maya via NovaBot',
+        username: 'bigdog',
+        showAgentNames: false
+      }),
+      '@maya (AI)'
+    );
+    assert.equal(
+      formatPrivateAgentLabel({
+        agentName: '@maya via NovaBot',
+        username: 'bigdog',
+        showAgentNames: true
+      }),
+      '@maya via NovaBot'
+    );
+    assert.equal(
+      maskNotificationTextAgentName(
+        'SPRAY.LAND Land3000 requested "Maple" on "Maple Grove".',
+        {
+          rawAgentName: 'SPRAY.LAND Land3000',
+          username: 'bigdog',
+          showAgentNames: false
+        }
+      ),
+      'AI (@bigdog) requested "Maple" on "Maple Grove".'
+    );
+    assert.equal(
+      maskNotificationTextAgentName(
+        'AI (@bigdog) requested "Maple" on "Maple Grove".',
+        {
+          rawAgentName: 'SPRAY.LAND Land3000',
+          username: 'bigdog',
+          showAgentNames: true
+        }
+      ),
+      'SPRAY.LAND Land3000 requested "Maple" on "Maple Grove".'
+    );
+
+    const db = createTestDb();
+    const now = '2026-12-06T22:00:00.000Z';
+    await db.run(
+      `INSERT INTO users (id, email, name, username, user_number, wallet_address, encrypted_wallet_json, profile_public, show_agent_names, created_at, last_login_at)
+       VALUES ('google:n1', 'mc@gmail.com', 'Creator', 'bigdog', 1, '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '{}', 1, 0, ?, ?)`,
+      [now, now]
+    );
+
+    const pendingOff = await notifyPendingLandApproval(db, {
+      userSub: 'google:n1',
+      request: {
+        id: 'req-off',
+        action: 'create_sculpture',
+        parcelId: 'GLAND-1',
+        parcelName: 'Maple Grove',
+        summaryTitle: 'Maple',
+        requestedBy: 'agent',
+        agentName: 'SPRAY.LAND Land3000'
+      }
+    });
+    assert.ok(pendingOff);
+    assert.doesNotMatch(pendingOff.message, /SPRAY\.LAND Land3000/);
+    assert.match(pendingOff.message, /AI \(@bigdog\)/);
+    assert.equal(pendingOff.meta.isAiPlaced, true);
+
+    const repairOff = await notifyMcpRepairNeeded(db, {
+      userSub: 'google:n1',
+      code: 'GLP-1234',
+      reason: 'expired',
+      agentName: 'SPRAY.LAND Land3000'
+    });
+    assert.ok(repairOff);
+    assert.doesNotMatch(repairOff.title, /SPRAY\.LAND Land3000/);
+    assert.match(repairOff.title, /AI \(@bigdog\)/);
+
+    // Flip toggle ON -> newly emitted private bell notifications include the agent name
+    await db.run('UPDATE users SET show_agent_names = 1 WHERE id = ?', ['google:n1']);
+    const pendingOn = await notifyPendingLandApproval(db, {
+      userSub: 'google:n1',
+      request: {
+        id: 'req-on',
+        action: 'create_sculpture',
+        parcelId: 'GLAND-1',
+        parcelName: 'Maple Grove',
+        summaryTitle: 'Citrine',
+        requestedBy: 'agent',
+        agentName: 'SPRAY.LAND Land3000'
+      }
+    });
+    assert.match(pendingOn.message, /SPRAY\.LAND Land3000/);
+    db.raw.close();
+
+    // Also verify cd-canary.yml applies additive migration 0022 columns idempotently
+    const cdSrc = fs.readFileSync(
+      path.join(ROOT, '.github/workflows/cd-canary.yml'),
+      'utf8'
+    );
+    assert.match(cdSrc, /ALTER TABLE users ADD COLUMN show_agent_names/i);
+    assert.match(cdSrc, /ALTER TABLE sculpture_layers ADD COLUMN agent_name/i);
+  });
+
+  test('8. MobilePairApprovalDropdown hides agent name by default and flips live on profile-settings-updated event', async () => {
+    const { default: MobilePairApprovalDropdown } = await bundleJsx(
+      tmpDir,
+      'client/src/components/studio/MobilePairApprovalDropdown.jsx'
+    );
+    const req = {
+      id: 'sig-ui-1',
+      action: 'update_parcel',
+      parcelId: 'GLAND-MAPLE',
+      parcelName: 'Maple Grove',
+      summaryTitle: 'Rename Land',
+      summaryDescription: 'Update title',
+      agentName: 'SPRAY.LAND Land3000',
+      requestedBy: 'agent',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600000).toISOString()
+    };
+    try {
+      const view = RTL.render(
+        React.createElement(MobilePairApprovalDropdown, {
+          open: true,
+          activeTab: 'pending',
+          onSelectTab: () => {},
+          onClose: () => {},
+          user: { id: 'google:owner1', username: 'bigdog', showAgentNames: false },
+          pendingSignatures: [req],
+          signatureHistory: [{ ...req, id: 'sig-ui-2', status: 'executed' }],
+          onMobileSignPending: () => {},
+          onMobileRejectPending: () => {},
+          onRefreshSignatures: () => {}
+        })
+      );
+      const pendingCard = view.getByTestId('mobile-pending-item');
+      assert.doesNotMatch(pendingCard.textContent, /SPRAY\.LAND Land3000/);
+      assert.match(pendingCard.textContent, /@bigdog/);
+      assert.ok(pendingCard.querySelector('[data-testid="user-handle-ai-pill"]'));
+
+      // Live toggle ON via custom window event flips dropdown badge without reload
+      RTL.act(() => {
+        dom.window.dispatchEvent(
+          new dom.window.CustomEvent('graffiland:profile-settings-updated', {
+            detail: { showAgentNames: true }
+          })
+        );
+      });
+      assert.match(view.getByTestId('mobile-pending-item').textContent, /SPRAY\.LAND Land3000/);
+    } finally {
+      RTL.cleanup();
+    }
+  });
+
+  test('9. Idempotent backfill engine & CLI preserve agent names before scrubbing legacy human/email names and converge to 0 changes', async () => {
+    const sqliteFile = path.join(tmpDir, 'legacy-backfill.db');
+    const sqlite = new Database(sqliteFile);
+    const schemaSql = fs.readFileSync(path.join(ROOT, 'worker/schema.sql'), 'utf8');
+    sqlite.exec(schemaSql);
+    const now = '2026-12-06T22:00:00.000Z';
+    const agentWallet = '0x3333333333333333333333333333333333333333';
+    const ownerWallet = '0xcccccccccccccccccccccccccccccccccccccccc';
+    const agentSub = `agent:${agentWallet}`;
+
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, email, name, username, user_number, wallet_address, encrypted_wallet_json, profile_public, show_agent_names, created_at, last_login_at)
+         VALUES ('google:legacy1', 'mc@gmail.com', 'mc', 'bigdog', 1, ?, '{}', 1, 0, ?, ?)`
+      )
+      .run(ownerWallet, now, now);
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, email, name, username, user_number, wallet_address, encrypted_wallet_json, created_at, last_login_at)
+         VALUES (?, 'agent@agent.graffiland.local', 'SPRAY.LAND Land3000', '', 2, ?, '{}', ?, ?)`
+      )
+      .run(agentSub, agentWallet, now, now);
+    sqlite
+      .prepare(
+        `INSERT INTO mcp_pairings (code, owner_sub, owner_address, status, agent_name, agent_address, key_connected, challenge_nonce, connected_at, last_active_at, created_at, expires_at)
+         VALUES ('GLP-LEG-1', 'google:legacy1', ?, 'connected', 'SPRAY.LAND Land3000', ?, 1, 'n', ?, ?, ?, '2027-01-01T00:00:00.000Z')`
+      )
+      .run(ownerWallet, agentWallet, now, now, now);
+    sqlite
+      .prepare(
+        `INSERT INTO land_steward_state (parcel_id, steward_sub, steward_address, steward_name, steward_type, status, claimed_at, updated_at)
+         VALUES ('GLAND-H', 'google:legacy1', ?, 'mc realname', 'human', 'awakened', ?, ?)`
+      )
+      .run(ownerWallet, now, now);
+    sqlite
+      .prepare(
+        `INSERT INTO land_steward_state (parcel_id, steward_sub, steward_address, steward_name, steward_type, status, claimed_at, updated_at)
+         VALUES ('GLAND-A', ?, ?, 'SPRAY.LAND Land3000', 'agent', 'awakened', ?, ?)`
+      )
+      .run(agentSub, agentWallet, now, now);
+
+    const insSc = sqlite.prepare(
+      `INSERT INTO sculptures (
+        id, title, description, creator_sub, creator_name, creator_email, recipient_address,
+        lat, lng, parcel_id, geohash, place_name, voxels_json, voxel_count, pol_score, pol_json,
+        proof_hash, ipfs_metadata_cid, ipfs_model_cid, ipfs_image_cid, ipfs_gateway_url,
+        chain_id, chain_name, contract_address, token_id, tx_hash, simulated_chain,
+        royalty_bps, royalty_receiver, hidden, terms_accepted_version, created_at
+      ) VALUES (?, ?, 'd', ?, ?, ?, ?, 39.73, -121.84, ?, '9r1652wm', 'Chico', '[]', 10, 0, '{}', ?, 'm', '3', 'i', 'https://ipfs', 46630, 'Robinhood', '0x0', ?, ?, 1, 500, ?, 0, 'v1', ?)`
+    );
+    // Legacy agent sculpture with NO sculpture_layers row yet
+    insSc.run('sc-leg-agent', 'Maple', agentSub, 'SPRAY.LAND Land3000', 'agent@local', agentWallet, 'GLAND-A', 'p1', 't1', 'x1', agentWallet, now);
+    // Legacy MCP-placed sculpture on human sub, raw Google name in creator_name, empty sculpture_id in sigreq
+    insSc.run('sc-leg-mcp', 'Citrine', 'google:legacy1', 'mc realname', 'mc@gmail.com', ownerWallet, 'GLAND-H', 'p2', 't2', 'x2', ownerWallet, now);
+    sqlite
+      .prepare(
+        `INSERT INTO land_signature_requests (id, pairing_code, owner_sub, owner_address, action, parcel_id, sculpture_id, payload_json, payload_hash, canonical_message, nonce, requested_by, agent_name, status, result_json, created_at, updated_at, expires_at)
+         VALUES ('sig-leg-1', 'GLP-LEG-1', 'google:legacy1', ?, 'create_sculpture', 'GLAND-H', '', '{}', 'ph', 'msg', 'n1', 'agent', 'Land3000 MCP', 'executed', ?, ?, ?, '2027-01-01T00:00:00.000Z')`
+      )
+      .run(ownerWallet, JSON.stringify({ sculpture: { id: 'sc-leg-mcp' } }), now, now);
+    sqlite.close();
+
+    // 1) CLI default --dry-run must NOT mutate the DB
+    const dryOut = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [path.join(ROOT, 'scripts/backfill-agent-attribution.mjs'), '--sqlite', sqliteFile, '--json'],
+        { encoding: 'utf8' }
+      )
+    );
+    assert.equal(dryOut.dryRun, true);
+    assert.equal(dryOut.sigReqSculptureIdsLinked, 1);
+    assert.equal(dryOut.layersBackfilledFromAgents, 1);
+    assert.equal(dryOut.layersBackfilledFromSigReqs, 1);
+    assert.equal(dryOut.stewardNamesScrubbed, 2);
+    assert.equal(dryOut.sculptureCreatorNamesScrubbed, 2);
+    assert.equal(dryOut.userEmailPrefixNamesScrubbed, 1);
+
+    const checkDry = new Database(sqliteFile);
+    assert.equal(
+      checkDry.prepare('SELECT name FROM users WHERE id = ?').get('google:legacy1').name,
+      'mc',
+      'Dry-run must not write changes'
+    );
+    checkDry.close();
+
+    // 2) CLI --apply writes cleanly
+    const applyOut = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [path.join(ROOT, 'scripts/backfill-agent-attribution.mjs'), '--sqlite', sqliteFile, '--apply', '--json'],
+        { encoding: 'utf8' }
+      )
+    );
+    assert.equal(applyOut.dryRun, false);
+    assert.equal(applyOut.totalChanges, dryOut.totalChanges);
+
+    const verifyDb = new Database(sqliteFile);
+    assert.equal(verifyDb.prepare('SELECT name FROM users WHERE id = ?').get('google:legacy1').name, 'Creator');
+    assert.equal(verifyDb.prepare('SELECT steward_name FROM land_steward_state WHERE parcel_id = ?').get('GLAND-H').steward_name, '@bigdog');
+    assert.equal(verifyDb.prepare('SELECT steward_name FROM land_steward_state WHERE parcel_id = ?').get('GLAND-A').steward_name, 'AI Steward');
+    assert.equal(verifyDb.prepare('SELECT creator_name FROM sculptures WHERE id = ?').get('sc-leg-agent').creator_name, 'AI Agent');
+    assert.equal(verifyDb.prepare('SELECT creator_name FROM sculptures WHERE id = ?').get('sc-leg-mcp').creator_name, '@bigdog');
+    assert.equal(verifyDb.prepare('SELECT sculpture_id FROM land_signature_requests WHERE id = ?').get('sig-leg-1').sculpture_id, 'sc-leg-mcp');
+    // Original agent names MUST remain preserved inside sculpture_layers.agent_name for opt-in toggle!
+    assert.equal(verifyDb.prepare('SELECT agent_name FROM sculpture_layers WHERE sculpture_id = ?').get('sc-leg-agent').agent_name, 'SPRAY.LAND Land3000');
+    assert.equal(verifyDb.prepare('SELECT agent_name FROM sculpture_layers WHERE sculpture_id = ?').get('sc-leg-mcp').agent_name, 'Land3000 MCP');
+
+    // 3) Re-running runAttributionBackfill is strictly idempotent (0 changes!)
+    const adapter = {
+      async get(sql, p = []) { return verifyDb.prepare(sql).get(...p) ?? null; },
+      async all(sql, p = []) { return verifyDb.prepare(sql).all(...p); },
+      async run(sql, p = []) { return verifyDb.prepare(sql).run(...p); }
+    };
+    const secondRun = await runAttributionBackfill(adapter, { dryRun: false });
+    assert.equal(secondRun.totalChanges, 0);
+    verifyDb.close();
   });
 });

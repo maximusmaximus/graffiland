@@ -497,3 +497,133 @@ export function extractPublicUsername(input) {
 export function resolveAuthorHandleForStorage(user, fallback = 'Creator') {
   return resolvePublicUserHandle(user, { fallback, includeAt: true });
 }
+
+function escapeRegExpLiteral(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Formats an AI agent label for owner-side notifications, pairing repair alerts,
+ * and pending approval dropdowns while honoring the user's `showAgentNames` setting.
+ *
+ * - Default (`showAgentNames` = false): uses `AI (@username)` (or `AI (Creator #N)` / `fallback`),
+ *   and formats guest proposals (`@maya via Bot`) as `@maya (AI)`.
+ * - Opt-in (`showAgentNames` = true): exposes the sanitized agent name (or `@maya via Bot`).
+ *
+ * @param {{ agentName?: string, username?: string, userNumber?: number, email?: string, showAgentNames?: boolean, fallback?: string }} [input]
+ * @returns {string}
+ */
+export function formatPrivateAgentLabel({
+  agentName = '',
+  username = '',
+  userNumber = 0,
+  email = '',
+  showAgentNames = false,
+  fallback = 'Your paired AI agent'
+} = {}) {
+  const cleanFallback = String(fallback || 'Your paired AI agent').trim() || 'Your paired AI agent';
+  const raw = String(agentName || '').trim();
+  const allowAgent = Boolean(showAgentNames);
+  const emails = email ? [email] : [];
+
+  if (raw.includes(' via ')) {
+    const [rawProposer, ...rest] = raw.split(' via ');
+    const proposerTok = normalizeHandleToken(rawProposer);
+    const proposerLabel = proposerTok ? `@${proposerTok}` : 'A guest creator';
+    const viaAgent = sanitizeAgentDisplayName(rest.join(' via '), emails);
+    if (allowAgent && viaAgent) {
+      return `${proposerLabel} via ${viaAgent}`;
+    }
+    return `${proposerLabel} (AI)`;
+  }
+
+  const cleanAgent = sanitizeAgentDisplayName(raw, emails);
+  if (allowAgent && cleanAgent) {
+    return cleanAgent;
+  }
+
+  const cleanUser = normalizeHandleToken(username);
+  if (cleanUser) {
+    return `AI (@${cleanUser})`;
+  }
+  const num = Number(userNumber || 0);
+  if (Number.isFinite(num) && num > 0) {
+    return `AI (Creator #${Math.floor(num)})`;
+  }
+  return cleanFallback;
+}
+
+/**
+ * Rewrites stored notification title/message text at render time so toggling
+ * `showAgentNames` immediately updates existing unread bell alerts without DB rewrites.
+ *
+ * @param {string} text
+ * @param {{ rawAgentName?: string, username?: string, userNumber?: number, email?: string, showAgentNames?: boolean, fallback?: string }} [options]
+ * @returns {string}
+ */
+export function maskNotificationTextAgentName(
+  text,
+  {
+    rawAgentName = '',
+    username = '',
+    userNumber = 0,
+    email = '',
+    showAgentNames = false,
+    fallback = 'Your paired AI agent'
+  } = {}
+) {
+  const inputText = String(text || '');
+  if (!inputText) return '';
+  const raw = String(rawAgentName || '').trim();
+  if (!raw) return inputText;
+
+  const emails = email ? [email] : [];
+  const allowAgent = Boolean(showAgentNames);
+  const desired = formatPrivateAgentLabel({
+    agentName: raw,
+    username,
+    userNumber,
+    email,
+    showAgentNames: allowAgent,
+    fallback
+  });
+
+  if (!allowAgent) {
+    let out = inputText;
+    const rawTargets = [raw];
+    if (raw.includes(' via ')) {
+      const viaPart = raw.split(' via ').slice(1).join(' via ').trim();
+      if (viaPart) rawTargets.push(viaPart);
+    }
+    for (const target of rawTargets) {
+      const t = String(target || '').trim();
+      if (!t || t.length < 2) continue;
+      if (t.toLowerCase() === 'your paired agent' || t.toLowerCase() === 'your paired ai agent') {
+        continue;
+      }
+      const re = new RegExp(escapeRegExpLiteral(t), 'gi');
+      out = out.replace(re, desired);
+    }
+    return out;
+  }
+
+  const cleanAgent = raw.includes(' via ')
+    ? desired
+    : sanitizeAgentDisplayName(raw, emails);
+  if (!cleanAgent) return inputText;
+  const maskedDefault = formatPrivateAgentLabel({
+    agentName: raw,
+    username,
+    userNumber,
+    email,
+    showAgentNames: false,
+    fallback
+  });
+  let out = inputText;
+  for (const placeholder of [maskedDefault, 'Your paired AI agent', 'Your paired agent', 'your AI agent']) {
+    if (!placeholder || placeholder === cleanAgent) continue;
+    const re = new RegExp(escapeRegExpLiteral(placeholder), 'g');
+    out = out.replace(re, cleanAgent);
+  }
+  return out;
+}

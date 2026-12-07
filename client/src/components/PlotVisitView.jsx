@@ -37,6 +37,10 @@ import {
 } from '../utils/landMapHelpers.js';
 import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
 import {
+  isDeleteKeyEvent,
+  isTextEditingKeyboardTarget
+} from '../utils/draftLandHistory.js';
+import {
   resolveParcelVolume,
   resolveSculptureWorldTarget
 } from '../utils/landPreviewHelpers.js';
@@ -52,6 +56,7 @@ import {
   shouldHideCrowdedDesktopEdgeArrows
 } from '../utils/neighborEdgeArrows.js';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
+import { formatPrivateAgentLabel } from '../../../shared/userDisplay.mjs';
 import { buildPendingPreviewSculptures } from '../utils/pendingApprovalPreview.js';
 import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
@@ -911,6 +916,55 @@ export default function PlotVisitView({
   );
   const canOwnerManageLabelArtworkRef = useRef(canOwnerManageLabelArtwork);
   canOwnerManageLabelArtworkRef.current = canOwnerManageLabelArtwork;
+
+  // Delete / Backspace -> Open "Are you sure?" confirmation dialog when an owned artwork is selected
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    if (
+      selectedTarget !== 'artwork' ||
+      !selectedArtwork?.id ||
+      selectedArtwork.isPendingPreview ||
+      labelDeleteTarget ||
+      labelDeleteBusy ||
+      editingArtworkId ||
+      artBusy
+    ) {
+      return undefined;
+    }
+    const canDeleteSelected = isSculptureOwnedByUser(selectedArtwork, {
+      user,
+      ownedParcelIds: isLandOwner && activeParcel?.parcelId ? [activeParcel.parcelId] : []
+    });
+    if (!canDeleteSelected) return undefined;
+    const onKeyDown = (e) => {
+      if (!isDeleteKeyEvent(e)) return;
+      if (isTextEditingKeyboardTarget(e.target)) return;
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector(
+          '[data-testid="sculpture-modal-header"], [data-testid="delete-sculpture-confirm-modal"], [role="alertdialog"]'
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      setLabelDeleteError('');
+      setLabelDeleteTarget(selectedArtwork);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    selectedTarget,
+    selectedArtwork,
+    labelDeleteTarget,
+    labelDeleteBusy,
+    editingArtworkId,
+    artBusy,
+    user,
+    isLandOwner,
+    activeParcel?.parcelId
+  ]);
 
   const handleCopyLabelArtworkLink = useCallback(async (sc) => {
     if (!sc?.id) return;
@@ -4403,8 +4457,22 @@ export default function PlotVisitView({
                               <span>
                                 🔗{' '}
                                 {mcpRepairAlert.reason === 'expiring_soon'
-                                  ? `Your agent pairing (${mcpRepairAlert.agentName || mcpRepairAlert.code || 'MCP'}) expires soon — re-pair to stay connected.`
-                                  : `Your agent pairing (${mcpRepairAlert.agentName || mcpRepairAlert.code || 'MCP'}) ${
+                                  ? `Your agent pairing (${formatPrivateAgentLabel({
+                                      agentName: mcpRepairAlert.agentName || '',
+                                      username: user?.username || '',
+                                      userNumber: user?.userNumber || 0,
+                                      email: user?.email || '',
+                                      showAgentNames: Boolean(user?.showAgentNames),
+                                      fallback: mcpRepairAlert.code || 'AI'
+                                    })}) expires soon — re-pair to stay connected.`
+                                  : `Your agent pairing (${formatPrivateAgentLabel({
+                                      agentName: mcpRepairAlert.agentName || '',
+                                      username: user?.username || '',
+                                      userNumber: user?.userNumber || 0,
+                                      email: user?.email || '',
+                                      showAgentNames: Boolean(user?.showAgentNames),
+                                      fallback: mcpRepairAlert.code || 'AI'
+                                    })}) ${
                                       mcpRepairAlert.reason === 'disconnected' ? 'was disconnected' : 'expired'
                                     } — re-pair to let your agent submit actions.`}
                               </span>
