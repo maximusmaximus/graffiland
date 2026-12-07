@@ -504,7 +504,7 @@ describe('All 5 Custom 3D Formats (.glb, .gltf, .obj, .stl, .ply) & Gateway Mode
           'Robinhood Chain Testnet',
           '0x2222222222222222222222222222222222222222',
           '1',
-          '0xabc',
+          `0xabc-${id}`,
           1,
           500,
           '0x3333333333333333333333333333333333333333',

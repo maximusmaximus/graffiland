@@ -321,6 +321,88 @@ export function evaluateDesktopLandModelPlacementGate({
   };
 }
 
+function normalizeDuplicateTitle(raw) {
+  return String(raw || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeDuplicateUrl(raw) {
+  return String(raw || '').trim().replace(/#.*$/, '');
+}
+
+/**
+ * Checks locally loaded visible sculptures on a Land for an existing duplicate of a candidate
+ * 3D model BEFORE sending a validation or upload request to the server.
+ *
+ * @param {any[]} existingSculptures
+ * @param {{
+ *   modelUrl?: string,
+ *   modelCid?: string,
+ *   title?: string,
+ *   modelFormat?: string,
+ *   byteLength?: number,
+ *   landName?: string
+ * }} [candidate]
+ * @returns {{
+ *   existingSculptureId: string,
+ *   existingTitle: string,
+ *   matchReason: 'model_cid' | 'model_url' | 'title_and_model_size',
+ *   message: string
+ * } | null}
+ */
+export function findClientDuplicateSculptureOnLand(
+  existingSculptures = [],
+  { modelUrl = '', modelCid = '', title = '', modelFormat = '', byteLength = 0, landName = '' } = {}
+) {
+  if (!Array.isArray(existingSculptures) || existingSculptures.length === 0) return null;
+  const candUrl = normalizeDuplicateUrl(modelUrl);
+  const candCid = String(modelCid || '').trim();
+  const candTitle = normalizeDuplicateTitle(title);
+  const candFmt = String(modelFormat || '').trim().toLowerCase();
+  const candBytes = Number(byteLength || 0);
+  if (!candUrl && !candCid && !(candTitle && candBytes > 0)) return null;
+
+  const landLabel = String(landName || '').trim() ? `"${String(landName).trim()}"` : 'this land';
+  const makeMatch = (sc, matchReason) => {
+    const existingTitle = String(sc?.title || title || 'This 3D model').trim();
+    return {
+      existingSculptureId: String(sc?.id || ''),
+      existingTitle,
+      matchReason,
+      message: `"${existingTitle}" is already placed on ${landLabel}. Duplicate copies are blocked — edit the existing object or choose a different model.`
+    };
+  };
+
+  for (const sc of existingSculptures) {
+    if (!sc || sc.hidden) continue;
+    const cm = sc.customModel && typeof sc.customModel === 'object' ? sc.customModel : null;
+    const rowCid = String(cm?.modelCid || sc.ipfsModelCid || sc.ipfs_model_cid || '').trim();
+    const rowUrl = normalizeDuplicateUrl(cm?.modelUrl || cm?.externalUrl || sc.modelUrl || '');
+    const rowFmt = String(cm?.format || cm?.modelFormat || sc.modelFormat || '')
+      .trim()
+      .toLowerCase();
+    const rowBytes = Number(cm?.byteLength || sc.byteLength || 0);
+    const rowTitle = normalizeDuplicateTitle(sc.title);
+
+    if (candCid && rowCid && candCid === rowCid) {
+      return makeMatch(sc, 'model_cid');
+    }
+    if (candUrl && rowUrl && candUrl === rowUrl) {
+      return makeMatch(sc, 'model_url');
+    }
+    if (
+      candTitle &&
+      rowTitle &&
+      candTitle === rowTitle &&
+      candBytes > 0 &&
+      rowBytes === candBytes &&
+      (!candFmt || !rowFmt || candFmt === rowFmt)
+    ) {
+      return makeMatch(sc, 'title_and_model_size');
+    }
+  }
+  return null;
+}
+
 /**
  * Translates raw network, loader, validation, or server errors into clear plain-English
  * feedback explaining why 3D model placement failed and what the user should do next.
@@ -335,10 +417,24 @@ export function formatModelPlacementError(err, { itemTitle = '', landName = '' }
   const landLabel = cleanLand ? `"${cleanLand}"` : 'this land';
 
   const status = Number(err?.status || err?.data?.status || 0);
+  const code = String(err?.data?.code || err?.code || '').trim().toUpperCase();
   const raw = String(
     err?.data?.error || err?.message || (typeof err === 'string' ? err : '') || ''
   ).trim();
   const maxSafeScale = Number(err?.data?.maxSafeScale);
+
+  if (code === 'DUPLICATE_SCULPTURE_ON_LAND') {
+    const existingLabel = err?.data?.existingTitle ? `"${err.data.existingTitle}"` : itemLabel;
+    return `${existingLabel} is already placed on ${landLabel}. Duplicate copies are blocked — edit the existing object or choose a different model.`;
+  }
+
+  if (code === 'DUPLICATE_TX_HASH' || code === 'APPROVAL_ALREADY_EXECUTED') {
+    return `${itemLabel} was already placed and confirmed. Duplicate placement was blocked.`;
+  }
+
+  if (code === 'APPROVAL_IN_PROGRESS' || code === 'PUBLISH_IN_PROGRESS') {
+    return `${itemLabel} is already being placed. Wait a moment for it to finish instead of submitting again.`;
+  }
 
   if (/frozen/i.test(raw)) {
     return `${landLabel} is frozen, so new 3D models cannot be placed here. Unfreeze the land first or choose another open land.`;

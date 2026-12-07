@@ -194,8 +194,8 @@ describe('Resized & Moved Artwork Stays Strictly Inside Its Land on the Whole 3D
              royalty_bps, royalty_receiver, hidden, terms_accepted_version, created_at
            ) VALUES (?, ?, ?, ?, 'bigdog', 'bigdog@example.com', ?, ?, ?, ?, ?, ?, ?, 97, '{}', '0xproof',
                      'bafymeta', 'bafymodel', 'bafyimg', 'https://example.com',
-                     46630, 'Robinhood Chain', '0xcontract', ?, '0xtx', 1, 500, ?, 0, 'v1', ?)`,
-          [id, title, desc, ownerSub, ownerAddr, lat, lng, parcelId, geohash, voxJson, voxCount, id, ownerAddr, now]
+                     46630, 'Robinhood Chain', '0xcontract', ?, ?, 1, 500, ?, 0, 'v1', ?)`,
+          [id, title, desc, ownerSub, ownerAddr, lat, lng, parcelId, geohash, voxJson, voxCount, id, `0xtx-${id}`, ownerAddr, now]
         );
       };
       await insertSculpture(

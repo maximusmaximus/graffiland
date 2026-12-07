@@ -14,6 +14,7 @@ import { copyToClipboard } from '../utils/clipboard.js';
 import { isLandOwnedByUser } from '../utils/landMapHelpers.js';
 import {
   evaluateDesktopLandModelPlacementGate,
+  findClientDuplicateSculptureOnLand,
   formatModelPlacementError
 } from '../utils/modelPlacementGate.js';
 import {
@@ -321,6 +322,19 @@ export default function AddLandItemModal({
     });
   }, [validationState, parcel, existingSculptures, modelScale, dx, dy, dz, yaw]);
 
+  const liveDuplicateMatch = useMemo(() => {
+    if (!parcel) return null;
+    const validatedData = validationState?.status === 'valid' ? validationState.data : null;
+    return findClientDuplicateSculptureOnLand(existingSculptures, {
+      modelUrl: modelUrl.trim(),
+      modelCid: validatedData?.modelCid || '',
+      title: itemTitle.trim() || validatedData?.suggestedTitle || '',
+      modelFormat: validatedData?.format || (itemFormat !== 'voxel' ? itemFormat : ''),
+      byteLength: Number(validatedData?.byteLength || 0),
+      landName: resolveLandDisplayName(parcel, { defaultName: 'Land' })
+    });
+  }, [parcel, existingSculptures, modelUrl, itemTitle, itemFormat, validationState]);
+
   const promptValidation = useMemo(() => {
     const clean = String(promptText || '');
     const parcelId = String(parcel?.parcelId || '');
@@ -412,11 +426,16 @@ export default function AddLandItemModal({
       }
       return;
     }
+    const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Land' });
+    if (liveDuplicateMatch) {
+      setStatusIsError(true);
+      setStatusMsg(liveDuplicateMatch.message);
+      return;
+    }
     setUploadBusy(true);
     setStatusMsg('');
     setStatusIsError(false);
     setServerFitHint(null);
-    const landDisplayName = resolveLandDisplayName(parcel, { defaultName: 'Land' });
     try {
       const validated =
         validationState?.status === 'valid' && validationState?.data?.modelUrl === modelUrl.trim()
@@ -427,6 +446,19 @@ export default function AddLandItemModal({
       const resolvedFormat = validated.format || (itemFormat !== 'voxel' ? itemFormat : 'glb');
       const finalTitle =
         itemTitle.trim() || validated.suggestedTitle || `3D ${resolvedFormat.toUpperCase()} Artwork`;
+      const postValDup = findClientDuplicateSculptureOnLand(existingSculptures, {
+        modelUrl: modelUrl.trim(),
+        modelCid: validated.modelCid || '',
+        title: finalTitle,
+        modelFormat: resolvedFormat,
+        byteLength: Number(validated.byteLength || 0),
+        landName: landDisplayName
+      });
+      if (postValDup) {
+        setStatusIsError(true);
+        setStatusMsg(postValDup.message);
+        return;
+      }
       const finalDescription =
         itemDescription.trim().length >= 10
           ? itemDescription.trim()
@@ -490,6 +522,19 @@ export default function AddLandItemModal({
       if (desktopPlacementGate.code === 'login_required') {
         onRequestLogin?.();
       }
+      return;
+    }
+    const catalogDup = findClientDuplicateSculptureOnLand(existingSculptures, {
+      modelUrl: item.modelUrl || '',
+      modelCid: item.modelCid || '',
+      title: item.title || '',
+      modelFormat: item.modelFormat || 'glb',
+      byteLength: Number(item.byteLength || 0),
+      landName: landDisplay
+    });
+    if (catalogDup) {
+      setStatusIsError(true);
+      setStatusMsg(catalogDup.message);
       return;
     }
     setUploadBusy(true);
@@ -1005,6 +1050,16 @@ export default function AddLandItemModal({
           disabled={!desktopPlacementGate.canPlace}
           disabledReason={desktopPlacementGate.canPlace ? '' : desktopPlacementGate.message}
           limit={6}
+          getItemDuplicateWarning={(item) =>
+            findClientDuplicateSculptureOnLand(existingSculptures, {
+              modelUrl: item?.modelUrl || '',
+              modelCid: item?.modelCid || '',
+              title: item?.title || '',
+              modelFormat: item?.modelFormat || 'glb',
+              byteLength: Number(item?.byteLength || 0),
+              landName: landDisplayName
+            })
+          }
           onPlaceItem={handlePlaceCatalogItem}
         />
 
@@ -1149,15 +1204,28 @@ export default function AddLandItemModal({
                   <button
                     type="submit"
                     className="btn btn-sm btn-primary"
-                    disabled={uploadBusy || isFrozen || !modelUrl.trim()}
+                    disabled={uploadBusy || isFrozen || !modelUrl.trim() || Boolean(liveDuplicateMatch)}
+                    title={liveDuplicateMatch?.message || ''}
                   >
                     {uploadBusy ? (
                       <SprayCanPendingLoader size={15} label="Uploading…" testId="add-item-upload-spray-loader" />
+                    ) : liveDuplicateMatch ? (
+                      'Already on Land'
                     ) : (
                       'Validate & Upload'
                     )}
                   </button>
                 </div>
+
+                {liveDuplicateMatch && (
+                  <div
+                    className="status-banner status-banner-error"
+                    role="alert"
+                    data-testid="model-duplicate-warning"
+                  >
+                    ⚠️ {liveDuplicateMatch.message}
+                  </div>
+                )}
 
                 {validationState?.status === 'valid' && validationState.data && (
                   <div className="add-item-validation-ok" role="status" data-testid="model-url-valid-badge">

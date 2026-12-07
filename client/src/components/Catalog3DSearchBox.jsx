@@ -128,6 +128,7 @@ export default function Catalog3DSearchBox({
   disabledReason = '',
   limit = 6,
   compact = false,
+  getItemDuplicateWarning = null,
   onPlaceItem,
   onSelectItem = null
 }) {
@@ -711,36 +712,62 @@ export default function Catalog3DSearchBox({
         </div>
       )}
 
-      {selectedItem && (
-        <div className="catalog-selected-footer" data-testid="catalog-selected-bar">
-          <div className="catalog-selected-preview-wrap" data-testid="catalog-selected-preview">
-            <div className="catalog-selected-preview-thumb">
-              <CatalogItemThumb item={selectedItem} onThumbReady={handleThumbReady} />
-            </div>
-            <div className="catalog-selected-meta">
-              <strong>{selectedItem.title}</strong>
-              <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                {selectedItem.sourceName} · Used{' '}
-                {Math.max(0, Math.floor(Number(selectedItem.usageCount) || 0))}×
-              </span>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            data-testid="catalog-place-selected-btn"
-            disabled={isActionBusy || disabled}
-            title={disabled && disabledReason ? disabledReason : `Place ${selectedItem.title}`}
-            onClick={() => handlePlaceSelected(selectedItem)}
-          >
-            {placingId === selectedItem.id ? (
-              <SprayCanPendingLoader size={15} label="Loading 3D…" testId="catalog-place-spray-loader" />
-            ) : (
-              actionLabel
+      {selectedItem && (() => {
+        const duplicateWarning =
+          typeof getItemDuplicateWarning === 'function'
+            ? getItemDuplicateWarning(selectedItem)
+            : null;
+        return (
+          <>
+            {duplicateWarning?.message && (
+              <div
+                className="status-banner status-banner-error"
+                data-testid="catalog-duplicate-warning"
+                role="alert"
+                style={{ marginTop: 8, marginBottom: 4 }}
+              >
+                ⚠️ {duplicateWarning.message}
+              </div>
             )}
-          </button>
-        </div>
-      )}
+            <div className="catalog-selected-footer" data-testid="catalog-selected-bar">
+              <div className="catalog-selected-preview-wrap" data-testid="catalog-selected-preview">
+                <div className="catalog-selected-preview-thumb">
+                  <CatalogItemThumb item={selectedItem} onThumbReady={handleThumbReady} />
+                </div>
+                <div className="catalog-selected-meta">
+                  <strong>{selectedItem.title}</strong>
+                  <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                    {selectedItem.sourceName} · Used{' '}
+                    {Math.max(0, Math.floor(Number(selectedItem.usageCount) || 0))}×
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                data-testid="catalog-place-selected-btn"
+                disabled={isActionBusy || disabled || Boolean(duplicateWarning)}
+                title={
+                  duplicateWarning?.message
+                    ? duplicateWarning.message
+                    : disabled && disabledReason
+                      ? disabledReason
+                      : `Place ${selectedItem.title}`
+                }
+                onClick={() => handlePlaceSelected(selectedItem)}
+              >
+                {placingId === selectedItem.id ? (
+                  <SprayCanPendingLoader size={15} label="Loading 3D…" testId="catalog-place-spray-loader" />
+                ) : duplicateWarning ? (
+                  '✓ Already on Land'
+                ) : (
+                  actionLabel
+                )}
+              </button>
+            </div>
+          </>
+        );
+      })()}
     </section>
   );
 }
