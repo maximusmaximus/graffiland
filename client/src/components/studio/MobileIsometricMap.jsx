@@ -107,6 +107,7 @@ import InfoTip from '../InfoTip.jsx';
 import LandQrCodePopover from '../LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from '../NeighborEdgeArrowsOverlay.jsx';
 import ScrollingCalloutTitle from '../ScrollingCalloutTitle.jsx';
+import MapLabelsToggleSwitch from '../MapLabelsToggleSwitch.jsx';
 import PreviewCalloutActions from '../PreviewCalloutActions.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XLogoIcon from '../XLogoIcon.jsx';
@@ -556,6 +557,7 @@ function MobileIsoSvgFallback({
             return (
               <div
                 className="plot-iso-land-label-stack"
+                data-land-label-pinned={!isDesktop ? 'top' : undefined}
                 style={{ left: '50%', top: 10, transform: 'translateX(-50%)' }}
               >
                 {showOwnerRow && (
@@ -976,8 +978,27 @@ export default function MobileIsometricMap({
   hideFloatingButtons = false,
   viewLabel = '',
   showResetOriginButton = false,
-  searchFocusLocation = null
+  searchFocusLocation = null,
+  showLabels = null,
+  onToggleLabels = null
 }) {
+  const [internalShowLabels, setInternalShowLabels] = useState(true);
+  const effectiveShowLabels = typeof showLabels === 'boolean' ? showLabels : internalShowLabels;
+  const effectiveShowLabelsRef = useRef(effectiveShowLabels);
+  useEffect(() => {
+    effectiveShowLabelsRef.current = effectiveShowLabels;
+  }, [effectiveShowLabels]);
+  const handleToggleLabels = useCallback(
+    (nextVal) => {
+      const next = typeof nextVal === 'boolean' ? nextVal : !effectiveShowLabelsRef.current;
+      if (typeof onToggleLabels === 'function') {
+        onToggleLabels(next);
+      } else {
+        setInternalShowLabels(next);
+      }
+    },
+    [onToggleLabels]
+  );
   const hasPendingQuickActions = Boolean(
     typeof onApprovePendingPreview === 'function' || typeof onRejectPendingPreview === 'function'
   );
@@ -1690,7 +1711,7 @@ export default function MobileIsometricMap({
       const stageRect = stageEl.getBoundingClientRect();
       stageEl
         .querySelectorAll(
-          '.mobile-iso-fab-row, .mobile-iso-hud-left, .mobile-iso-hud-right, .mobile-iso-hud-bottom, .mobile-map-top-controls, .mobile-iso-artwork-dock'
+          '.mobile-iso-fab-row, .mobile-iso-hud-left, .mobile-iso-hud-right, .mobile-iso-hud-bottom, .map-labels-switch, .mobile-map-top-controls, .mobile-iso-artwork-dock'
         )
         .forEach((node) => {
           const r = node.getBoundingClientRect();
@@ -1841,9 +1862,12 @@ export default function MobileIsometricMap({
       w < 520 ? 44 : 40
     );
     const landMinY = Math.max(w < 520 ? 48 : 44, Math.ceil(topHudBottom + 6));
+    const labelsVisible = Boolean(effectiveShowLabelsRef.current);
+    const pinLandLabelTop = !isDesktopRef.current;
+    let primaryLandBottomY = 0;
     {
       const landBtn = landLabelBtnRef.current;
-      if (primaryGeom) {
+      if (labelsVisible && primaryGeom) {
         if (landBtn && landBtn.style.display === 'none') {
           landBtn.style.display = 'inline-flex';
         }
@@ -1867,25 +1891,38 @@ export default function MobileIsometricMap({
           objectRects: w < 520 ? primaryObjectScreenRects : []
         });
         if (landBox) {
-          drawFloatingCenterArrow(ctx, {
-            fromX: landBox.fromX,
-            fromY: landBox.fromY,
-            toX: landBox.toX,
-            toY: landBox.toY,
-            color: primaryOuterColor,
-            dotColor: primaryInnerColor,
-            excludeRects: [...reservedRects, ...placedRects],
-            viewportWidth: w,
-            viewportHeight: h
-          });
-          if (landBtn) {
-            landBtn.style.left = `${Math.round(landBox.centerX)}px`;
-            landBtn.style.top = `${Math.round(landBox.y)}px`;
-            landBtn.style.display = 'inline-flex';
+          const placedY = pinLandLabelTop ? landMinY : landBox.y;
+          const clampedCenterX = pinLandLabelTop
+            ? approxW + 16 >= w
+              ? w / 2
+              : Math.max(approxW / 2 + 8, Math.min(w - approxW / 2 - 8, w / 2))
+            : landBox.centerX;
+          const arrowFromX = pinLandLabelTop ? clampedCenterX : landBox.fromX;
+          const arrowFromY = pinLandLabelTop ? placedY + pillH : landBox.fromY;
+          if (!pinLandLabelTop || landBox.toY >= arrowFromY - 4) {
+            drawFloatingCenterArrow(ctx, {
+              fromX: arrowFromX,
+              fromY: arrowFromY,
+              toX: landBox.toX,
+              toY: landBox.toY,
+              color: primaryOuterColor,
+              dotColor: primaryInnerColor,
+              excludeRects: [...reservedRects, ...placedRects],
+              viewportWidth: w,
+              viewportHeight: h
+            });
           }
+          if (landBtn) {
+            landBtn.style.left = `${Math.round(clampedCenterX)}px`;
+            landBtn.style.top = `${Math.round(placedY)}px`;
+            landBtn.style.display = 'inline-flex';
+            if (pinLandLabelTop) landBtn.dataset.landLabelPinned = 'top';
+            else delete landBtn.dataset.landLabelPinned;
+          }
+          primaryLandBottomY = placedY + pillH + 6;
           placedRects.push({
-            x: landBox.centerX - approxW / 2,
-            y: landBox.y,
+            x: clampedCenterX - approxW / 2,
+            y: placedY,
             w: approxW,
             h: pillH + 2
           });
@@ -1907,41 +1944,47 @@ export default function MobileIsometricMap({
       ctx.restore();
       return measured;
     };
-    const allCallouts = computeSideArtworkCallouts({
-      sculptures: focusedCalloutSculptures,
-      volume: activeVol,
-      viewportWidth: w,
-      viewportHeight: h,
-      selectedSculptureId: selectedSculptureIdRef.current || '',
-      topInsetPx: landMinY,
-      bottomInsetPx: landBottomInset,
-      marginPx: w < 520 ? 8 : 14,
-      gapPx: 6,
-      landBox: primaryLandBox,
-      dockOutsideBox: Boolean(isDesktopRef.current || w >= 520),
-      boxGapPx: 18,
-      avoidRects: [...reservedRects, ...placedRects],
-      avoidObjects: true,
-      hasPendingQuickActions: hasPendingQuickActionsRef.current,
-      measureText: measureCalloutText,
-      getExtraChromePx: (sc) => {
-        const ownerChrome =
-          isDesktopRef.current && ownerMeta.btnCount > 0 && ownerMeta.canManage?.(sc)
-            ? ownerMeta.btnCount * ownerBtnWidthPx + 4
-            : 0;
-        const liveBadgeChrome =
-          highlightedSculptureIdRef.current &&
-          sc?.id === highlightedSculptureIdRef.current &&
-          !sc?.isPendingPreview
-            ? 46
-            : 0;
-        return ownerChrome + liveBadgeChrome;
-      },
-      getSculptureTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
-      projectScreenPt: (lng, lat, alt) =>
-        projectLngLatAltToScreen(map, maplibregl, lng, lat, alt),
-      projectObjectBounds: projectSculptureScreenBounds
-    });
+    const calloutTopInset =
+      pinLandLabelTop && primaryLandBottomY > 0
+        ? Math.max(landMinY, Math.ceil(primaryLandBottomY))
+        : landMinY;
+    const allCallouts = labelsVisible
+      ? computeSideArtworkCallouts({
+          sculptures: focusedCalloutSculptures,
+          volume: activeVol,
+          viewportWidth: w,
+          viewportHeight: h,
+          selectedSculptureId: selectedSculptureIdRef.current || '',
+          topInsetPx: calloutTopInset,
+          bottomInsetPx: landBottomInset,
+          marginPx: w < 520 ? 8 : 14,
+          gapPx: 6,
+          landBox: primaryLandBox,
+          dockOutsideBox: Boolean(isDesktopRef.current || w >= 520),
+          boxGapPx: 18,
+          avoidRects: [...reservedRects, ...placedRects],
+          avoidObjects: true,
+          hasPendingQuickActions: hasPendingQuickActionsRef.current,
+          measureText: measureCalloutText,
+          getExtraChromePx: (sc) => {
+            const ownerChrome =
+              isDesktopRef.current && ownerMeta.btnCount > 0 && ownerMeta.canManage?.(sc)
+                ? ownerMeta.btnCount * ownerBtnWidthPx + 4
+                : 0;
+            const liveBadgeChrome =
+              highlightedSculptureIdRef.current &&
+              sc?.id === highlightedSculptureIdRef.current &&
+              !sc?.isPendingPreview
+                ? 46
+                : 0;
+            return ownerChrome + liveBadgeChrome;
+          },
+          getSculptureTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
+          projectScreenPt: (lng, lat, alt) =>
+            projectLngLatAltToScreen(map, maplibregl, lng, lat, alt),
+          projectObjectBounds: projectSculptureScreenBounds
+        })
+      : [];
     const callouts = isDesktopRef.current
       ? allCallouts.filter((c) => !c.isOffScreen)
       : allCallouts;
@@ -2014,13 +2057,15 @@ export default function MobileIsometricMap({
     let drawnCanvasLabelCount = 0;
     for (const item of pendingLabels) {
       const beforeCount = placedRects.length;
-      const drawn = drawFloatingLandLabel(ctx, item.geom, {
-        ...item,
-        stageWidth: w,
-        stageHeight: h,
-        reservedRects: secondaryReservedRects,
-        placedRects
-      });
+      const drawn = labelsVisible
+        ? drawFloatingLandLabel(ctx, item.geom, {
+            ...item,
+            stageWidth: w,
+            stageHeight: h,
+            reservedRects: secondaryReservedRects,
+            placedRects
+          })
+        : null;
       if (drawn) drawnCanvasLabelCount += 1;
       const labelRect = placedRects.length > beforeCount ? placedRects[placedRects.length - 1] : null;
       if (item.parcel) {
@@ -2100,10 +2145,10 @@ export default function MobileIsometricMap({
           unitSystem: unitSystemRef.current
         })
       : [];
-    const nextSig = buildNeighborArrowsSignature(nextArrows);
+    const nextSig = buildNeighborArrowsSignature(labelsVisible ? nextArrows : []);
     if (nextSig !== neighborArrowsSigRef.current) {
       neighborArrowsSigRef.current = nextSig;
-      setNeighborArrows(nextArrows);
+      setNeighborArrows(labelsVisible ? nextArrows : []);
       setStageDims((prev) =>
         prev.width === Math.round(w) && prev.height === Math.round(h)
           ? prev
@@ -2111,6 +2156,10 @@ export default function MobileIsometricMap({
       );
     }
   }, []);
+
+  useEffect(() => {
+    drawWireframes();
+  }, [effectiveShowLabels, drawWireframes]);
 
   const syncMapSources = useCallback(() => {
     const map = mapRef.current;
@@ -3416,6 +3465,7 @@ export default function MobileIsometricMap({
       data-testid="mobile-iso-3d-map"
       data-map-mode="3d"
       data-hide-controls={hideControls ? 'true' : 'false'}
+      data-labels-visible={effectiveShowLabels ? 'true' : 'false'}
       data-free-nav={isFullExpanded ? 'true' : 'false'}
       data-focused-parcel-id={primaryEntry?.parcel?.parcelId || ''}
       data-focus-tick={String(focusParcelTick || 0)}
@@ -3440,6 +3490,7 @@ export default function MobileIsometricMap({
             <div
               className="plot-iso-callout-layer"
               data-testid="plot-iso-callout-layer"
+              style={effectiveShowLabels ? undefined : { display: 'none' }}
               onPointerDown={stopMapGestureLeak}
               onTouchStart={stopMapGestureLeak}
               onMouseDown={stopMapGestureLeak}
@@ -3896,7 +3947,7 @@ export default function MobileIsometricMap({
           copiedSculptureId={copiedSculptureId}
           userLocation={userLocation}
           unitSystem={unitSystem}
-          hideCallouts={hideControls}
+          hideCallouts={hideControls || !effectiveShowLabels}
         />
       )}
 
@@ -4042,30 +4093,42 @@ export default function MobileIsometricMap({
       </div>
       )}
 
-      {/* Bottom-Left Compact 3D HUD (Mode + Compass + Metric Scale Bar) */}
+      {/* Bottom-Left Compact 3D HUD (Mode; Compass & Scale Bar desktop-only) */}
       {!hideControls && (
       <div className="mobile-iso-hud-bottom" aria-hidden="true">
         <span className="mobile-iso-hud-chip is-accent" data-testid="mobile-iso-mode-chip">
           {isFullExpanded ? '3D FREE' : '3D ISO'}
         </span>
-        <span className="mobile-iso-hud-chip mono" data-testid="mobile-iso-compass-chip">
-          <XeroIcon emoji="🧭" size={12} />
-          <span>
-            {compass.label} {compass.degrees}°
-          </span>
-        </span>
-        <span className="mobile-iso-scale-chip mono">
-          <span
-            className="mobile-iso-scale-bar"
-            style={{ width: `${Math.max(24, scaleBar.widthPx)}px` }}
-          />
-          <span>{scaleBar.label}</span>
-        </span>
+        {isDesktop && (
+          <>
+            <span className="mobile-iso-hud-chip mono" data-testid="mobile-iso-compass-chip">
+              <XeroIcon emoji="🧭" size={12} />
+              <span>
+                {compass.label} {compass.degrees}°
+              </span>
+            </span>
+            <span className="mobile-iso-scale-chip mono" data-testid="mobile-iso-scale-chip">
+              <span
+                className="mobile-iso-scale-bar"
+                style={{ width: `${Math.max(24, scaleBar.widthPx)}px` }}
+              />
+              <span>{scaleBar.label}</span>
+            </span>
+          </>
+        )}
       </div>
       )}
 
-      {/* On-Screen Pointer Tags & Off-Screen Viewport-Edge Directional Labels */}
+      {/* Bottom-Right Compact Labels Switch (ON by default) */}
       {!hideControls && !hideFloatingButtons && (
+        <MapLabelsToggleSwitch
+          checked={effectiveShowLabels}
+          onToggle={handleToggleLabels}
+        />
+      )}
+
+      {/* On-Screen Pointer Tags & Off-Screen Viewport-Edge Directional Labels */}
+      {!hideControls && !hideFloatingButtons && effectiveShowLabels && (
       <NeighborEdgeArrowsOverlay
         arrows={neighborArrows}
         viewportWidth={stageDims.width}

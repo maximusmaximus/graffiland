@@ -87,6 +87,7 @@ export default function MobileMapSheet({
 }) {
   const [localFilterMode, setLocalFilterMode] = useState(areaFilterMode || 'nearby');
   const [mapHeightMode, setMapHeightMode] = useState('compact'); // 'compact' | 'fullscreen'
+  const [showMapLabels, setShowMapLabels] = useState(true);
   const [mapDimensionMode, setMapDimensionMode] = useState(() =>
     initialDimensionMode === '2d' ? '2d' : '3d'
   ); // '3d' | '2d'
@@ -826,7 +827,7 @@ export default function MobileMapSheet({
               aria-pressed={effectiveFilterMode === 'nearby'}
               onClick={() => handleChangeFilterMode('nearby')}
             >
-              Nearest{grouped.nearbyLands.length > 0 ? ` (${grouped.nearbyLands.length})` : ` (${nearbyRadiusLabel})`}
+              Nearest
             </button>
             <button
               type="button"
@@ -835,7 +836,7 @@ export default function MobileMapSheet({
               aria-pressed={effectiveFilterMode === 'all'}
               onClick={() => handleChangeFilterMode('all')}
             >
-              All ({grouped.allLands.length})
+              All
             </button>
             <button
               type="button"
@@ -1004,7 +1005,7 @@ export default function MobileMapSheet({
                 aria-pressed={effectiveFilterMode === 'nearby'}
                 onClick={() => handleChangeFilterMode('nearby')}
               >
-                Nearest{grouped.nearbyLands.length > 0 ? ` (${grouped.nearbyLands.length})` : ` (${nearbyRadiusLabel})`}
+                Nearest
               </button>
               <button
                 type="button"
@@ -1013,7 +1014,7 @@ export default function MobileMapSheet({
                 aria-pressed={effectiveFilterMode === 'all'}
                 onClick={() => handleChangeFilterMode('all')}
               >
-                All ({grouped.allLands.length})
+                All
               </button>
               <button
                 type="button"
@@ -1212,6 +1213,8 @@ export default function MobileMapSheet({
             pendingActionBusyId={pendingActionBusyId}
             pendingActionBusyType={pendingActionBusyType}
             pendingActionSlowId={pendingActionSlowId}
+            showLabels={showMapLabels}
+            onToggleLabels={setShowMapLabels}
           />
         ) : (
           <MapView
@@ -1233,6 +1236,8 @@ export default function MobileMapSheet({
             }}
             config={config}
             compact
+            showLabels={showMapLabels}
+            onToggleLabels={setShowMapLabels}
             isFullExpanded={isFullMap}
             hideFloatingButtons={searchPopupOpen}
             onToggle3D={() => setMapDimensionMode('3d')}

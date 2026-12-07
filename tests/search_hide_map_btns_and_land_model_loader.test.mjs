@@ -460,9 +460,12 @@ describe('Nearest Lands Search Hides Small Map Buttons & Centered Land Model Loa
 
     assert.match(
       mobIsoSrc,
-      /\{!hideControls && !hideFloatingButtons && \(\s*<NeighborEdgeArrowsOverlay/
+      /\{!hideControls && !hideFloatingButtons && effectiveShowLabels && \(\s*<NeighborEdgeArrowsOverlay/
     );
-    assert.match(map2dSrc, /\{!hideFloatingButtons && \(\s*<NeighborEdgeArrowsOverlay/);
+    assert.match(
+      map2dSrc,
+      /\{!hideFloatingButtons && effectiveShowLabels && \(\s*<NeighborEdgeArrowsOverlay/
+    );
     assert.match(map3dSrc, /\{!isSearchPopupVisible && \(\s*<NeighborEdgeArrowsOverlay/);
   });
 });

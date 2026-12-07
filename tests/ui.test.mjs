@@ -4377,18 +4377,31 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       assert.ok(fallbackSvg.innerHTML.includes('#ff1f8f'), 'Expected magenta land boundary lines');
       cleanup();
 
-      // 3) MobileIsometricMap: compass chip uses XeroIcon 12px & SVG fallback land lines are magenta
-      const isoMap = RTL.render(
+      // 3) MobileIsometricMap: mobile hides compass & distance scale bar; desktop keeps compass XeroIcon; SVG lines are magenta
+      const mobileIsoMap = RTL.render(
         React.createElement(MobileIsometricMap, {
           parcels: [parcel],
           sculptures: [],
           selectedParcelId: parcel.parcelId
         })
       );
-      const isoCompassChip = isoMap.getByTestId('mobile-iso-compass-chip');
-      assert.ok(isoCompassChip.querySelector('img, span'));
-      const isoSvg = isoMap.getByTestId('mobile-iso-svg-fallback').querySelector('svg');
+      assert.equal(mobileIsoMap.queryByTestId('mobile-iso-compass-chip'), null);
+      assert.equal(mobileIsoMap.queryByTestId('mobile-iso-scale-chip'), null);
+      const isoSvg = mobileIsoMap.getByTestId('mobile-iso-svg-fallback').querySelector('svg');
       assert.ok(isoSvg.innerHTML.includes('#ff1f8f'), 'Expected magenta land lines in MobileIsometricMap');
+      cleanup();
+
+      const desktopIsoMap = RTL.render(
+        React.createElement(MobileIsometricMap, {
+          parcels: [parcel],
+          sculptures: [],
+          selectedParcelId: parcel.parcelId,
+          isDesktop: true
+        })
+      );
+      const isoCompassChip = desktopIsoMap.getByTestId('mobile-iso-compass-chip');
+      assert.ok(isoCompassChip.querySelector('img, span'));
+      assert.ok(desktopIsoMap.getByTestId('mobile-iso-scale-chip'));
       cleanup();
     } finally {
       globalThis.fetch = origFetch;

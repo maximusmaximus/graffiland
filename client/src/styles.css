@@ -4570,6 +4570,107 @@ html.publish-modal-open .webgl-overlay {
   color: #00f5d4;
 }
 
+/* Compact bottom-right Labels toggle switch inside maps (ON by default) */
+.map-labels-switch {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 630;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 2px 5px 2px 8px;
+  border-radius: 999px;
+  background: rgba(6, 10, 20, 0.88);
+  border: 1px solid rgba(0, 245, 212, 0.55);
+  color: #e6fffa;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.42);
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Invisible touch-target expansion so thumbs tap easily without shrinking map view */
+.map-labels-switch::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 999px;
+}
+
+.map-labels-switch.is-off {
+  border-color: rgba(148, 163, 184, 0.34);
+  color: #94a3b8;
+  background: rgba(6, 10, 20, 0.78);
+}
+
+.map-labels-switch:focus-visible {
+  outline: 2px solid #00f5d4;
+  outline-offset: 2px;
+}
+
+.map-labels-switch-text {
+  pointer-events: none;
+}
+
+.map-labels-switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 24px;
+  height: 13px;
+  padding: 1.5px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.3);
+  border: 1px solid rgba(0, 245, 212, 0.65);
+  transition: background 150ms ease, border-color 150ms ease;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.map-labels-switch.is-off .map-labels-switch-track {
+  background: rgba(148, 163, 184, 0.22);
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.map-labels-switch-thumb {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: #00f5d4;
+  box-shadow: 0 0 6px rgba(0, 245, 212, 0.75);
+  transform: translateX(10px);
+  transition: transform 150ms ease, background 150ms ease, box-shadow 150ms ease;
+}
+
+.map-labels-switch.is-off .map-labels-switch-thumb {
+  background: #cbd5e1;
+  box-shadow: none;
+  transform: translateX(0);
+}
+
+.map-container.is-labels-hidden .leaflet-marker-icon:not(.user-location-marker):not(.map-user-dot-icon),
+.map-container.is-labels-hidden .leaflet-tooltip-pane {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-labels-switch,
+  .map-labels-switch-track,
+  .map-labels-switch-thumb {
+    transition: none;
+  }
+}
+
 .mobile-iso-scale-chip {
   display: inline-flex;
   align-items: center;
@@ -11976,6 +12077,14 @@ html.publish-modal-open .webgl-overlay {
   .land-preview-refit {
     right: 7px;
     bottom: 7px;
+  }
+}
+
+/* Remove compass & distance scale meter from Land Preview maps on mobile screens */
+@media (max-width: 768px) {
+  .land-preview-compass,
+  .land-preview-scale {
+    display: none !important;
   }
 }
 
