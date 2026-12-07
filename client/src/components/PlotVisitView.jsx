@@ -59,6 +59,11 @@ import {
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import { formatPrivateAgentLabel } from '../../../shared/userDisplay.mjs';
 import { buildPendingPreviewSculptures } from '../utils/pendingApprovalPreview.js';
+import {
+  notifyPendingRequestResolved,
+  startSlowPendingTimer,
+  subscribePendingRequestResolved
+} from '../utils/pendingRequestSync.js';
 import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { recordUserAction } from '../utils/userHistory.js';
@@ -70,6 +75,7 @@ import InfoTip from './InfoTip.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
+import PreviewCalloutActions from './PreviewCalloutActions.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
@@ -282,9 +288,23 @@ export default function PlotVisitView({
   // Owner pending transaction approvals & pairing health on this land
   const [pendingApprovals, setPendingApprovals] = useState([]);
   const [approvalBusyId, setApprovalBusyId] = useState('');
+  const [approvalBusyAction, setApprovalBusyAction] = useState('');
+  const [approvalSlowId, setApprovalSlowId] = useState('');
   const [approvalErrors, setApprovalErrors] = useState({});
   const [expandedApprovalId, setExpandedApprovalId] = useState('');
   const [mcpRepairAlert, setMcpRepairAlert] = useState(null);
+  const canQuickApproveCalloutRef = useRef(false);
+
+  useEffect(() => {
+    return subscribePendingRequestResolved(({ requestId }) => {
+      setPendingApprovals((prev) =>
+        prev.some((r) => r?.id === requestId) ? prev.filter((r) => r?.id !== requestId) : prev
+      );
+      setSelectedSculptureId((prev) =>
+        prev && (prev === `pending-preview:${requestId}` || prev === requestId) ? '' : prev
+      );
+    });
+  }, []);
 
   useEffect(() => {
     setLocalParcel(parcel);
@@ -686,10 +706,31 @@ export default function PlotVisitView({
     return () => clearInterval(timer);
   }, [user?.id, isLandOwner, activeParcel?.parcelId, loadOwnerPendingAndPairing]);
 
+  useEffect(() => {
+    canQuickApproveCalloutRef.current = Boolean(isLandOwner && user?.id);
+  }, [isLandOwner, user?.id]);
+
+  function resolvePendingRequestForPreview(previewSc) {
+    if (!previewSc) return null;
+    if (previewSc.pendingRequest?.id) return previewSc.pendingRequest;
+    const reqId = String(previewSc.pendingRequestId || '').trim();
+    if (!reqId) return null;
+    return (
+      (pendingApprovals || []).find((r) => r?.id === reqId) || {
+        id: reqId,
+        parcelId: activeParcel?.parcelId || previewSc.parcelId || '',
+        summaryTitle: previewSc.title || 'Pending Artwork',
+        action: 'place_sculpture'
+      }
+    );
+  }
+
   async function handleApprovePendingTx(item, options = {}) {
     if (!item?.id || !user?.id || approvalBusyId) return;
     const autoFitScale = Boolean(options?.autoFitScale);
     setApprovalBusyId(item.id);
+    setApprovalBusyAction('approve');
+    setApprovalSlowId('');
     setApprovalErrors((prev) => {
       if (!prev[item.id]) return prev;
       const next = { ...prev };
@@ -738,6 +779,14 @@ export default function PlotVisitView({
       const msg = `Approved "${title}"${fitSuffix} — now live on "${landDisplayName}".`;
       const approvedSculpture = signRes?.result?.sculpture || null;
       const approvedSculptureId = String(approvedSculpture?.id || item.sculptureId || '').trim();
+      notifyPendingRequestResolved({
+        requestId: item.id,
+        outcome: 'approved',
+        parcelId: activeParcel?.parcelId || item.parcelId || '',
+        sculptureId: approvedSculptureId,
+        notificationId: String(signRes?.notification?.id || '').trim(),
+        result: signRes
+      });
       flashStatus(msg);
       showApprovalBanner({
         id: `plot-approved:${item.id}:${Date.now()}`,
@@ -807,12 +856,19 @@ export default function PlotVisitView({
       notifySettingsSaved(`⚠️ ${errMsg}`, { tone: 'error', durationMs: 6500 });
     } finally {
       setApprovalBusyId('');
+      setApprovalBusyAction('');
+      setApprovalSlowId('');
     }
   }
 
   async function handleRejectPendingTx(item) {
     if (!item?.id || !user?.id || approvalBusyId) return;
     setApprovalBusyId(item.id);
+    setApprovalBusyAction('reject');
+    setApprovalSlowId('');
+    const cancelSlowTimer = startSlowPendingTimer(() => {
+      setApprovalSlowId(item.id);
+    });
     setApprovalErrors((prev) => {
       if (!prev[item.id]) return prev;
       const next = { ...prev };
@@ -822,6 +878,14 @@ export default function PlotVisitView({
     try {
       await api.rejectSignatureRequest(item.id);
       setPendingApprovals((prev) => prev.filter((r) => r.id !== item.id));
+      setSelectedSculptureId((prev) =>
+        prev && (prev === `pending-preview:${item.id}` || prev === item.id) ? '' : prev
+      );
+      notifyPendingRequestResolved({
+        requestId: item.id,
+        outcome: 'rejected',
+        parcelId: activeParcel?.parcelId || item.parcelId || ''
+      });
       const title = item.summaryTitle || String(item.action || 'Land Transaction').replace(/_/g, ' ');
       recordUserAction(user?.id, {
         type: 'reject_land_tx',
@@ -831,11 +895,17 @@ export default function PlotVisitView({
         parcelId: activeParcel?.parcelId || item.parcelId || ''
       });
       flashStatus(`Rejected "${title}".`);
-      loadOwnerPendingAndPairing();
+      notifySettingsSaved(`Rejected "${title}".`);
+      Promise.resolve(loadOwnerPendingAndPairing()).catch(() => {});
     } catch (err) {
-      flashStatus(err?.message || 'Could not reject transaction.', true);
+      const errMsg = err?.message || 'Could not reject transaction.';
+      flashStatus(errMsg, true);
+      notifySettingsSaved(`⚠️ ${errMsg}`, { tone: 'error', durationMs: 5500 });
     } finally {
+      cancelSlowTimer();
       setApprovalBusyId('');
+      setApprovalBusyAction('');
+      setApprovalSlowId('');
     }
   }
 
@@ -1475,6 +1545,7 @@ export default function PlotVisitView({
       dockOutsideBox: true,
       boxGapPx: w < 520 ? 14 : 18,
       avoidRects: land2dAvoidRects,
+      hasPendingQuickActions: canQuickApproveCalloutRef.current,
       getExtraChromePx: (sc) => {
         const ownerChrome = canOwnerManageLabelArtworkRef.current?.(sc)
           ? 2 * (w < 520 ? 24 : 34) + 4
@@ -2617,6 +2688,25 @@ export default function PlotVisitView({
                 onSelectSculpture={handleSelectArtworkTarget}
                 onShowSculptureDetails={handleOpenArtworkDetails}
                 onOpenSculptureView={onSelectSculpture}
+                onApprovePendingPreview={
+                  isLandOwner && user?.id
+                    ? (sc) => {
+                        const reqItem = resolvePendingRequestForPreview(sc);
+                        if (reqItem) handleApprovePendingTx(reqItem);
+                      }
+                    : null
+                }
+                onRejectPendingPreview={
+                  isLandOwner && user?.id
+                    ? (sc) => {
+                        const reqItem = resolvePendingRequestForPreview(sc);
+                        if (reqItem) handleRejectPendingTx(reqItem);
+                      }
+                    : null
+                }
+                pendingActionBusyId={approvalBusyId}
+                pendingActionBusyType={approvalBusyAction}
+                pendingActionSlowId={approvalSlowId}
                 canOwnerManageSculpture={canOwnerManageLabelArtwork}
                 onEditSculpture={handleEditLabelArtwork}
                 onDeleteSculpture={(sc) => {
@@ -2967,6 +3057,22 @@ export default function PlotVisitView({
                     );
                     const sizeClass = c.sizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm';
                     const isCopied = copiedLabelArtworkId === c.sculptureId;
+                    const pendingReqId = c.isPendingPreview
+                      ? String(
+                          c.pendingRequestId ||
+                            c.sculpture?.pendingRequestId ||
+                            c.sculpture?.pendingRequest?.id ||
+                            ''
+                        ).trim()
+                      : '';
+                    const isPendingBusy = Boolean(
+                      pendingReqId && approvalBusyId === pendingReqId
+                    );
+                    const isPendingRejecting = isPendingBusy && approvalBusyAction === 'reject';
+                    const isPendingApproving = isPendingBusy && approvalBusyAction === 'approve';
+                    const isPendingSlow = Boolean(
+                      isPendingRejecting && approvalSlowId === pendingReqId
+                    );
                     return (
                     <div
                       key={c.sculptureId}
@@ -2974,12 +3080,18 @@ export default function PlotVisitView({
                         c.isSelected ? 'is-selected' : ''
                       } ${c.isPendingPreview ? 'is-pending-preview' : ''} ${
                         isJustApproved ? 'is-just-approved' : ''
-                      }`.trim()}
+                      } ${isPendingRejecting ? 'is-pending-rejecting' : ''} ${
+                        isPendingApproving ? 'is-pending-approving' : ''
+                      } ${isPendingSlow ? 'is-pending-slow' : ''}`.trim()}
                       data-callout-side={c.side}
                       data-callout-size={c.sizeTier || 'compact'}
                       data-pending-preview={c.isPendingPreview ? 'true' : undefined}
                       data-just-approved={isJustApproved ? 'true' : undefined}
-                      data-request-id={c.pendingRequestId || undefined}
+                      data-request-id={pendingReqId || undefined}
+                      data-pending-busy={
+                        isPendingRejecting ? 'reject' : isPendingApproving ? 'approve' : undefined
+                      }
+                      data-pending-slow={isPendingSlow ? '1' : undefined}
                       style={{
                         left: `${c.x}px`,
                         top: `${c.y}px`,
@@ -3025,20 +3137,34 @@ export default function PlotVisitView({
                         </span>
                       </button>
                       {c.isPendingPreview ? (
-                        <button
-                          type="button"
-                          className="plot-iso-callout-open-btn"
-                          data-testid="plot-preview-open-btn"
-                          data-sculpture-id={c.sculptureId}
-                          aria-label={`Open 3D preview for ${c.title}`}
-                          title={`Open 3D preview & approve "${c.title}"`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            (onSelectSculpture || handleSelectArtworkTarget)(c.sculpture);
-                          }}
-                        >
-                          👁️
-                        </button>
+                        <PreviewCalloutActions
+                          sculpture={c.sculpture}
+                          title={c.title}
+                          requestId={pendingReqId}
+                          sizeTier={c.sizeTier || 'compact'}
+                          onOpenPreview={(scObj) =>
+                            (onSelectSculpture || handleSelectArtworkTarget)(scObj)
+                          }
+                          onApprove={
+                            isLandOwner && user?.id
+                              ? (scObj) => {
+                                  const reqItem = resolvePendingRequestForPreview(scObj);
+                                  if (reqItem) handleApprovePendingTx(reqItem);
+                                }
+                              : null
+                          }
+                          onReject={
+                            isLandOwner && user?.id
+                              ? (scObj) => {
+                                  const reqItem = resolvePendingRequestForPreview(scObj);
+                                  if (reqItem) handleRejectPendingTx(reqItem);
+                                }
+                              : null
+                          }
+                          busyRequestId={approvalBusyId}
+                          busyAction={approvalBusyAction}
+                          slowRequestId={approvalSlowId}
+                        />
                       ) : (
                         <>
                           {canOwnerManageLabelArtwork(c.sculpture) && (

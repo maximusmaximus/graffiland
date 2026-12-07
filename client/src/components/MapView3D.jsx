@@ -653,6 +653,11 @@ export default function MapView3D({
   onEditSculpture = null,
   onDeleteSculpture = null,
   onCopySculptureLink = null,
+  onApprovePendingPreview = null,
+  onRejectPendingPreview = null,
+  pendingActionBusyId = '',
+  pendingActionBusyType = '',
+  pendingActionSlowId = '',
   onSelectParcel = null,
   onOpenLandPreview = null,
   onAddDraftRectangle = null,
@@ -785,6 +790,13 @@ export default function MapView3D({
   const onEditSculptureRef = useRef(onEditSculpture);
   const onDeleteSculptureRef = useRef(onDeleteSculpture);
   const onCopySculptureLinkRef = useRef(onCopySculptureLink);
+  const onApprovePendingPreviewRef = useRef(onApprovePendingPreview);
+  const onRejectPendingPreviewRef = useRef(onRejectPendingPreview);
+  const pendingActionStateRef = useRef({
+    busyId: pendingActionBusyId,
+    busyType: pendingActionBusyType,
+    slowId: pendingActionSlowId
+  });
   const onSelectParcelRef = useRef(onSelectParcel);
   const onOpenLandPreviewRef = useRef(onOpenLandPreview);
   const onNavigateParcelRef = useRef(onNavigateParcel);
@@ -868,6 +880,22 @@ export default function MapView3D({
   useEffect(() => {
     onCopySculptureLinkRef.current = onCopySculptureLink;
   }, [onCopySculptureLink]);
+  useEffect(() => {
+    onApprovePendingPreviewRef.current = onApprovePendingPreview;
+  }, [onApprovePendingPreview]);
+  useEffect(() => {
+    onRejectPendingPreviewRef.current = onRejectPendingPreview;
+  }, [onRejectPendingPreview]);
+  const hasPendingQuickActions = Boolean(
+    typeof onApprovePendingPreview === 'function' || typeof onRejectPendingPreview === 'function'
+  );
+  useEffect(() => {
+    pendingActionStateRef.current = {
+      busyId: pendingActionBusyId,
+      busyType: pendingActionBusyType,
+      slowId: pendingActionSlowId
+    };
+  }, [pendingActionBusyId, pendingActionBusyType, pendingActionSlowId]);
   useEffect(() => {
     onSelectParcelRef.current = onSelectParcel;
   }, [onSelectParcel]);
@@ -3433,7 +3461,10 @@ export default function MapView3D({
         const isLargeCallout = parcelObjCount < ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE;
         const isOwnedArtwork =
           !isPendingPreview && isSculptureOwnedByUser(sc, { user, ownedParcelIds });
-        const hasActionBtns = !isPendingPreview;
+        const canQuickApprovePending = Boolean(
+          isPendingPreview && sc.pendingRequestId && hasPendingQuickActions
+        );
+        const hasActionBtns = !isPendingPreview || canQuickApprovePending;
         const iconEmoji = isPendingPreview ? '⏳' : isSelected ? '📍' : '🧊';
         const iconSize = isLargeCallout ? (isSelected ? 22 : 19) : isSelected ? 19 : 16;
         const emojiEntry = xeroemoji.get(iconEmoji);
@@ -3520,7 +3551,78 @@ export default function MapView3D({
           el.appendChild(labelSpan);
         }
 
-        if (hasActionBtns) {
+        if (canQuickApprovePending) {
+          const actionsWrap = document.createElement('span');
+          actionsWrap.className = 'map3d-artwork-owner-actions map3d-preview-actions';
+          const reqId = String(sc.pendingRequestId || sc.pendingRequest?.id || '').trim();
+          const btnIconSize = isLargeCallout ? 14 : 12;
+          const setEmojiIcon = (btnEl, emojiChar) => {
+            btnEl.textContent = '';
+            const svgUrl = xeroemoji.get(emojiChar)?.svgUrl || '';
+            if (svgUrl) {
+              const img = document.createElement('img');
+              img.src = svgUrl;
+              img.alt = '';
+              img.width = btnIconSize;
+              img.height = btnIconSize;
+              img.style.width = `${btnIconSize}px`;
+              img.style.height = `${btnIconSize}px`;
+              img.style.objectFit = 'contain';
+              img.style.display = 'block';
+              img.setAttribute('aria-hidden', 'true');
+              img.onerror = () => {
+                btnEl.textContent = emojiChar;
+              };
+              btnEl.appendChild(img);
+            } else {
+              btnEl.textContent = emojiChar;
+            }
+          };
+
+          if (typeof onApprovePendingPreviewRef.current === 'function') {
+            const approveBtn = document.createElement('button');
+            approveBtn.type = 'button';
+            approveBtn.className = 'map3d-artwork-action-btn map3d-preview-approve-btn';
+            approveBtn.dataset.testid = 'map3d-preview-approve-btn';
+            approveBtn.dataset.sculptureId = sc.id;
+            approveBtn.dataset.requestId = reqId;
+            approveBtn.dataset.emoji = '✅';
+            approveBtn.dataset.iconSize = String(btnIconSize);
+            approveBtn.setAttribute('aria-label', `Approve ${sc.title || 'artwork'}`);
+            approveBtn.title = `Approve "${sc.title || '3D Artwork'}"`;
+            setEmojiIcon(approveBtn, '✅');
+            approveBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+            approveBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              if (pendingActionStateRef.current.busyId) return;
+              onApprovePendingPreviewRef.current?.(sc);
+            });
+            actionsWrap.appendChild(approveBtn);
+          }
+
+          if (typeof onRejectPendingPreviewRef.current === 'function') {
+            const rejectBtn = document.createElement('button');
+            rejectBtn.type = 'button';
+            rejectBtn.className = 'map3d-artwork-action-btn map3d-preview-reject-btn';
+            rejectBtn.dataset.testid = 'map3d-preview-reject-btn';
+            rejectBtn.dataset.sculptureId = sc.id;
+            rejectBtn.dataset.requestId = reqId;
+            rejectBtn.dataset.emoji = '❌';
+            rejectBtn.dataset.iconSize = String(btnIconSize);
+            rejectBtn.setAttribute('aria-label', `Reject ${sc.title || 'artwork'}`);
+            rejectBtn.title = `Reject "${sc.title || '3D Artwork'}"`;
+            setEmojiIcon(rejectBtn, '❌');
+            rejectBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+            rejectBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              if (pendingActionStateRef.current.busyId) return;
+              onRejectPendingPreviewRef.current?.(sc);
+            });
+            actionsWrap.appendChild(rejectBtn);
+          }
+
+          el.appendChild(actionsWrap);
+        } else if (hasActionBtns) {
           const actionsWrap = document.createElement('span');
           actionsWrap.className = 'map3d-artwork-owner-actions';
           if (isOwnedArtwork) {
@@ -3667,8 +3769,78 @@ export default function MapView3D({
     active3dLandIds,
     active3dLandsZoomedOut,
     config,
+    hasPendingQuickActions,
     drawWireframes
   ]);
+
+  // Synchronize busy / slow pending icon state onto floating 3D PREVIEW labels without remounting markers
+  useEffect(() => {
+    const artMap = floatingArtworkMapRef.current;
+    if (!artMap || artMap.size === 0) return;
+    const anyBusy = Boolean(pendingActionBusyId);
+    const applyButtonIcon = (btn, showSpinner, emojiChar) => {
+      if (!btn) return;
+      const isShowingSpinner = btn.dataset.showingSpinner === '1';
+      if (showSpinner && !isShowingSpinner) {
+        btn.textContent = '';
+        const spin = document.createElement('span');
+        spin.className = 'map3d-preview-spinner';
+        spin.dataset.testid = 'preview-label-pending-loader';
+        spin.setAttribute('aria-hidden', 'true');
+        btn.appendChild(spin);
+        btn.dataset.showingSpinner = '1';
+      } else if (!showSpinner && isShowingSpinner) {
+        btn.textContent = '';
+        const iconPx = Number(btn.dataset.iconSize) || 12;
+        const svgUrl = xeroemoji.get(emojiChar)?.svgUrl || '';
+        if (svgUrl) {
+          const img = document.createElement('img');
+          img.src = svgUrl;
+          img.alt = '';
+          img.width = iconPx;
+          img.height = iconPx;
+          img.style.width = `${iconPx}px`;
+          img.style.height = `${iconPx}px`;
+          img.style.objectFit = 'contain';
+          img.style.display = 'block';
+          img.setAttribute('aria-hidden', 'true');
+          btn.appendChild(img);
+        } else {
+          btn.textContent = emojiChar;
+        }
+        delete btn.dataset.showingSpinner;
+      }
+    };
+    for (const { el, sculpture: sc } of artMap.values()) {
+      if (!sc?.isPendingPreview || !el) continue;
+      const reqId = String(sc.pendingRequestId || sc.pendingRequest?.id || '').trim();
+      const isThisBusy = Boolean(reqId && pendingActionBusyId === reqId);
+      const isApproving = isThisBusy && pendingActionBusyType === 'approve';
+      const isRejecting = isThisBusy && pendingActionBusyType === 'reject';
+      const isSlowReject = Boolean(isRejecting && pendingActionSlowId === reqId);
+      el.classList.toggle('is-pending-approving', isApproving);
+      el.classList.toggle('is-pending-rejecting', isRejecting);
+      el.classList.toggle('is-pending-slow', isSlowReject);
+      if (isRejecting) el.dataset.pendingBusy = 'reject';
+      else if (isApproving) el.dataset.pendingBusy = 'approve';
+      else delete el.dataset.pendingBusy;
+      if (isSlowReject) el.dataset.pendingSlow = '1';
+      else delete el.dataset.pendingSlow;
+
+      const approveBtn = el.querySelector('[data-testid="map3d-preview-approve-btn"]');
+      const rejectBtn = el.querySelector('[data-testid="map3d-preview-reject-btn"]');
+      if (approveBtn) {
+        approveBtn.disabled = anyBusy;
+        applyButtonIcon(approveBtn, isApproving, '✅');
+      }
+      if (rejectBtn) {
+        rejectBtn.disabled = anyBusy;
+        if (isSlowReject) rejectBtn.dataset.pendingSlow = '1';
+        else delete rejectBtn.dataset.pendingSlow;
+        applyButtonIcon(rejectBtn, isSlowReject, '❌');
+      }
+    }
+  }, [pendingActionBusyId, pendingActionBusyType, pendingActionSlowId, sculptures, hasPendingQuickActions]);
 
   // Render floating action & label pins strictly above wireframes (+, Title, Copy Share Link for owned; Copy Link for public)
   useEffect(() => {

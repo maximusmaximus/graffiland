@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, API_BASE } from '../utils/api.js';
 import { getWsUrl } from '../utils/device.js';
 import { buildApprovalToastCopyActions, copyToClipboard } from '../utils/clipboard.js';
+import {
+  notifyPendingRequestResolved,
+  startSlowPendingTimer,
+  subscribePendingRequestResolved
+} from '../utils/pendingRequestSync.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { recordUserAction } from '../utils/userHistory.js';
 
@@ -79,8 +84,18 @@ export function usePairing({
   const [pendingSignaturesLoaded, setPendingSignaturesLoaded] = useState(false);
   const [signatureHistory, setSignatureHistory] = useState([]);
   const [pendingSigBusyId, setPendingSigBusyId] = useState('');
+  const [pendingSigBusyAction, setPendingSigBusyAction] = useState('');
+  const [pendingSigSlowId, setPendingSigSlowId] = useState('');
   const [pendingSigErrors, setPendingSigErrors] = useState({});
   const [agentPublishPrompt, setAgentPublishPrompt] = useState(null);
+
+  useEffect(() => {
+    return subscribePendingRequestResolved(({ requestId }) => {
+      setPendingSignatures((prev) =>
+        prev.some((r) => r?.id === requestId) ? prev.filter((r) => r?.id !== requestId) : prev
+      );
+    });
+  }, []);
 
   useEffect(() => {
     if (wsRef.current?.readyState === 1 && pairedCode) {
@@ -637,6 +652,8 @@ export function usePairing({
       const autoFitScale = Boolean(options?.autoFitScale);
       const overrideScale = options?.overrideScale ?? null;
       setPendingSigBusyId(reqItem.id);
+      setPendingSigBusyAction('approve');
+      setPendingSigSlowId('');
       setPendingSigErrors((prev) => {
         if (!prev[reqItem.id]) return prev;
         const next = { ...prev };
@@ -668,11 +685,6 @@ export function usePairing({
         if (res?.notification?.id && typeof api.markNotificationsRead === 'function') {
           api.markNotificationsRead({ ids: [res.notification.id] }).catch(() => {});
         }
-        await refreshPendingSignatures({ includeHistory: true });
-        onSignatureExecutedRef.current?.(res, reqItem);
-        const label =
-          reqItem.summaryTitle ||
-          String(reqItem.action || 'land action').replace(/_/g, ' ');
         const targetParcelId = String(
           res?.result?.sculpture?.parcelId ||
             res?.result?.parcel?.parcelId ||
@@ -680,6 +692,20 @@ export function usePairing({
             reqItem.parcelId ||
             ''
         ).trim();
+        setPendingSignatures((prev) => prev.filter((r) => r?.id !== reqItem.id));
+        notifyPendingRequestResolved({
+          requestId: reqItem.id,
+          outcome: 'approved',
+          parcelId: targetParcelId,
+          sculptureId: String(res?.result?.sculpture?.id || reqItem.sculptureId || '').trim(),
+          notificationId: String(res?.notification?.id || '').trim(),
+          result: res
+        });
+        refreshPendingSignatures({ includeHistory: true }).catch(() => {});
+        onSignatureExecutedRef.current?.(res, reqItem);
+        const label =
+          reqItem.summaryTitle ||
+          String(reqItem.action || 'land action').replace(/_/g, ' ');
         const landLabel =
           reqItem.landDisplayName || reqItem.parcelName || targetParcelId || 'your land';
         const fitSuffix = res?.autoFittedScale ? ` (auto-fitted to ${res.autoFittedScale}×)` : '';
@@ -746,6 +772,8 @@ export function usePairing({
         showHintRef.current?.(errMsg);
       } finally {
         setPendingSigBusyId('');
+        setPendingSigBusyAction('');
+        setPendingSigSlowId('');
       }
     },
     [user?.id, user?.username, user?.showAgentNames, user?.walletAddress, refreshPendingSignatures]
@@ -753,7 +781,13 @@ export function usePairing({
 
   const handleMobileRejectPending = useCallback(
     async (reqId) => {
+      if (!reqId) return;
       setPendingSigBusyId(reqId);
+      setPendingSigBusyAction('reject');
+      setPendingSigSlowId('');
+      const cancelSlowTimer = startSlowPendingTimer(() => {
+        setPendingSigSlowId(reqId);
+      });
       setPendingSigErrors((prev) => {
         if (!prev[reqId]) return prev;
         const next = { ...prev };
@@ -762,9 +796,14 @@ export function usePairing({
       });
       try {
         await api.rejectSignatureRequest(reqId);
-        await refreshPendingSignatures({ includeHistory: true });
+        setPendingSignatures((prev) => prev.filter((r) => r?.id !== reqId));
+        notifyPendingRequestResolved({
+          requestId: reqId,
+          outcome: 'rejected'
+        });
         notifySettingsSaved('Signature request rejected.');
         showHintRef.current?.('Signature request rejected.');
+        refreshPendingSignatures({ includeHistory: true }).catch(() => {});
       } catch (err) {
         const errMsg = err?.message || 'Could not reject request';
         setPendingSigErrors((prev) => ({
@@ -774,7 +813,10 @@ export function usePairing({
         notifySettingsSaved(`⚠️ ${errMsg}`, { tone: 'error', durationMs: 5500 });
         showHintRef.current?.(errMsg);
       } finally {
+        cancelSlowTimer();
         setPendingSigBusyId('');
+        setPendingSigBusyAction('');
+        setPendingSigSlowId('');
       }
     },
     [refreshPendingSignatures]
@@ -803,6 +845,8 @@ export function usePairing({
     pendingSignaturesLoaded,
     signatureHistory,
     pendingSigBusyId,
+    pendingSigBusyAction,
+    pendingSigSlowId,
     pendingSigErrors,
     refreshPendingSignatures,
     handleMobileSignPending,

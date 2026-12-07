@@ -40,6 +40,10 @@ import {
   copyToClipboard
 } from '../utils/clipboard.js';
 import {
+  notifyPendingRequestResolved,
+  subscribePendingRequestResolved
+} from '../utils/pendingRequestSync.js';
+import {
   clearAllDriftWarningNotifications,
   dismissDriftWarningNotification,
   getActiveDriftWarningNotifications,
@@ -401,6 +405,10 @@ function useNotificationEngine({
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('inbox');
   const [rawNotifications, setRawNotifications] = useState([]);
+  const rawNotificationsRef = useRef([]);
+  useEffect(() => {
+    rawNotificationsRef.current = rawNotifications;
+  }, [rawNotifications]);
   const [serverUnreadCount, setServerUnreadCount] = useState(0);
   const [hasFullUnreadPage, setHasFullUnreadPage] = useState(false);
   const [fetchedPending, setFetchedPending] = useState([]);
@@ -1285,6 +1293,70 @@ function useNotificationEngine({
     };
   }, [openNotifications, closePopover]);
 
+  // Clear matching pending request & persisted notifications immediately when approved/rejected from any PREVIEW label or view
+  useEffect(() => {
+    return subscribePendingRequestResolved(({ requestId, notificationId }) => {
+      const reqId = String(requestId || '').trim();
+      if (!reqId) return;
+      const notifId = String(notificationId || '').trim();
+      setResolvedRequestIds((prev) => (prev.has(reqId) ? prev : new Set([...prev, reqId])));
+      setFetchedPending((prev) =>
+        prev.some((r) => r?.id === reqId) ? prev.filter((r) => r?.id !== reqId) : prev
+      );
+      setApprovalErrors((prev) => {
+        if (!prev[reqId]) return prev;
+        const next = { ...prev };
+        delete next[reqId];
+        return next;
+      });
+      const matchesResolved = (n) => {
+        if (!n) return false;
+        if (notifId && String(n.id || '').trim() === notifId) return true;
+        const metaReqId = String(n.meta?.requestId || '').trim();
+        if (metaReqId && metaReqId === reqId) return true;
+        const dedupe = String(n.dedupeKey || '').trim();
+        if (dedupe && dedupe === `sigreq:${reqId}`) return true;
+        return false;
+      };
+      const currentRows = Array.isArray(rawNotificationsRef.current)
+        ? rawNotificationsRef.current
+        : [];
+      const matchedRows = currentRows.filter(matchesResolved);
+      if (matchedRows.length > 0) {
+        const persistedIdsToMark = [];
+        let unreadDecrement = 0;
+        for (const row of matchedRows) {
+          const rid = String(row?.id || '').trim();
+          if (rid && !row.isSyntheticPending && !row.read && !syncedReadIdsRef.current.has(rid)) {
+            unreadDecrement += 1;
+            persistedIdsToMark.push(rid);
+            syncedReadIdsRef.current.add(rid);
+          }
+          if (rid) {
+            viewedWhileOpenIdsRef.current.delete(rid);
+          }
+        }
+        const nextRows = currentRows.filter((n) => !matchesResolved(n));
+        rawNotificationsRef.current = nextRows;
+        setRawNotifications((prev) => prev.filter((n) => !matchesResolved(n)));
+        if (unreadDecrement > 0) {
+          setServerUnreadCount((c) => Math.max(0, c - unreadDecrement));
+        }
+        if (persistedIdsToMark.length > 0 && typeof api.markNotificationsRead === 'function') {
+          api
+            .markNotificationsRead({ ids: persistedIdsToMark })
+            .then((res) => {
+              if (!mountedRef.current) return;
+              if (Number.isFinite(Number(res?.unreadCount))) {
+                setServerUnreadCount(Math.max(0, Number(res.unreadCount)));
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    });
+  }, []);
+
   // Subscribe to Service Worker push delivery (zero-duplicate dedup) & OS notification click routing
   useEffect(() => {
     return subscribeServiceWorkerNotificationEvents({
@@ -1524,8 +1596,19 @@ function useNotificationEngine({
       );
       if (item?.id) {
         viewedWhileOpenIdsRef.current.delete(item.id);
-        syncedReadIdsRef.current.delete(item.id);
+        if (!item.isSyntheticPending) {
+          syncedReadIdsRef.current.add(item.id);
+        }
       }
+      if (executedNotifId) {
+        syncedReadIdsRef.current.add(executedNotifId);
+      }
+      rawNotificationsRef.current = (rawNotificationsRef.current || []).filter(
+        (n) =>
+          n.id !== item?.id &&
+          n.meta?.requestId !== requestId &&
+          (!executedNotifId || n.id !== executedNotifId)
+      );
       setRawNotifications((prev) =>
         prev.filter(
           (n) =>
@@ -1616,6 +1699,14 @@ function useNotificationEngine({
           }
         );
       }
+      notifyPendingRequestResolved({
+        requestId,
+        outcome: 'approved',
+        parcelId: targetParcelId,
+        sculptureId: targetSculptureId,
+        notificationId: executedNotifId || '',
+        result: signRes
+      });
       onApprovalResolved?.({
         type: 'approved',
         requestId,
@@ -1948,8 +2039,13 @@ function useNotificationEngine({
       );
       if (item?.id) {
         viewedWhileOpenIdsRef.current.delete(item.id);
-        syncedReadIdsRef.current.delete(item.id);
+        if (!item.isSyntheticPending) {
+          syncedReadIdsRef.current.add(item.id);
+        }
       }
+      rawNotificationsRef.current = (rawNotificationsRef.current || []).filter(
+        (n) => n.id !== item?.id && n.meta?.requestId !== requestId
+      );
       setRawNotifications((prev) =>
         prev.filter((n) => n.id !== item?.id && n.meta?.requestId !== requestId)
       );
@@ -1979,6 +2075,11 @@ function useNotificationEngine({
         isApproved: false
       });
       notifySettingsSaved(msg);
+      notifyPendingRequestResolved({
+        requestId,
+        outcome: 'rejected',
+        parcelId: reqObj?.parcelId || item?.parcelId || ''
+      });
       onApprovalResolved?.({
         type: 'rejected',
         requestId,

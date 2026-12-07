@@ -5772,6 +5772,11 @@ export default function MobileStudio({
           areaSculpturesSorted={ar.areaSculpturesSorted}
           mapParcels={ar.mapParcels}
           pendingSignatures={pairing.pendingSignatures}
+          onApprovePending={pairing.handleMobileSignPending}
+          onRejectPending={pairing.handleMobileRejectPending}
+          pendingActionBusyId={pairing.pendingSigBusyId}
+          pendingActionBusyType={pairing.pendingSigBusyAction}
+          pendingActionSlowId={pairing.pendingSigSlowId}
           mapSelectedSculpture={ar.mapSelectedSculpture}
           selectedParcelId={ar.mapSelectedParcelId}
           focusParcelTick={ar.mapFocusParcelTick}

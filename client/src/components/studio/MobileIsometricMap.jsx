@@ -107,6 +107,7 @@ import InfoTip from '../InfoTip.jsx';
 import LandQrCodePopover from '../LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from '../NeighborEdgeArrowsOverlay.jsx';
 import ScrollingCalloutTitle from '../ScrollingCalloutTitle.jsx';
+import PreviewCalloutActions from '../PreviewCalloutActions.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import XLogoIcon from '../XLogoIcon.jsx';
 import XeroIcon from '../XeroIcon.jsx';
@@ -207,6 +208,11 @@ function MobileIsoSvgFallback({
   onSelectSculpture = null,
   onShowSculptureDetails = null,
   onOpenSculptureView = null,
+  onApprovePendingPreview = null,
+  onRejectPendingPreview = null,
+  pendingActionBusyId = '',
+  pendingActionBusyType = '',
+  pendingActionSlowId = '',
   canOwnerManageSculpture = null,
   onEditSculpture = null,
   onDeleteSculpture = null,
@@ -332,6 +338,7 @@ function MobileIsoSvgFallback({
           dockOutsideBox: Boolean(isDesktop),
           boxGapPx: 14,
           avoidRects: fallbackAvoidRects,
+          hasPendingQuickActions: Boolean(onApprovePendingPreview || onRejectPendingPreview),
           getExtraChromePx: (sc) =>
             isDesktop && fallbackOwnerBtnCount > 0 && canOwnerManageSculpture?.(sc)
               ? fallbackOwnerBtnCount * 24 + 4
@@ -727,17 +734,39 @@ function MobileIsoSvgFallback({
             );
             const sizeClass = c.sizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm';
             const isCopied = activeCopiedSculptureId === c.sculptureId;
+            const pendingReqId = c.isPendingPreview
+              ? String(
+                  c.pendingRequestId ||
+                    c.sculpture?.pendingRequestId ||
+                    c.sculpture?.pendingRequest?.id ||
+                    ''
+                ).trim()
+              : '';
+            const isPendingBusy = Boolean(pendingReqId && pendingActionBusyId === pendingReqId);
+            const isPendingRejecting = isPendingBusy && pendingActionBusyType === 'reject';
+            const isPendingApproving = isPendingBusy && pendingActionBusyType === 'approve';
+            const isPendingSlow = Boolean(
+              isPendingRejecting && pendingActionSlowId === pendingReqId
+            );
             return (
             <div
               key={c.sculptureId}
               className={`plot-iso-artwork-callout is-${c.side} ${sizeClass} ${c.isSelected ? 'is-selected' : ''} ${
                 c.isPendingPreview ? 'is-pending-preview' : ''
-              } ${isJustApproved ? 'is-just-approved' : ''}`.trim()}
+              } ${isJustApproved ? 'is-just-approved' : ''} ${
+                isPendingRejecting ? 'is-pending-rejecting' : ''
+              } ${isPendingApproving ? 'is-pending-approving' : ''} ${
+                isPendingSlow ? 'is-pending-slow' : ''
+              }`.trim()}
               data-callout-side={c.side}
               data-callout-size={c.sizeTier || 'compact'}
               data-pending-preview={c.isPendingPreview ? 'true' : undefined}
               data-just-approved={isJustApproved ? 'true' : undefined}
-              data-request-id={c.pendingRequestId || undefined}
+              data-request-id={pendingReqId || undefined}
+              data-pending-busy={
+                isPendingRejecting ? 'reject' : isPendingApproving ? 'approve' : undefined
+              }
+              data-pending-slow={isPendingSlow ? '1' : undefined}
               style={{
                 left: c.side === 'left' ? 8 : undefined,
                 right: c.side === 'right' ? 8 : undefined,
@@ -780,20 +809,18 @@ function MobileIsoSvgFallback({
                 </span>
               </button>
               {c.isPendingPreview ? (
-                <button
-                  type="button"
-                  className="plot-iso-callout-open-btn"
-                  data-testid="plot-preview-open-btn"
-                  data-sculpture-id={c.sculptureId}
-                  aria-label={`Open 3D preview for ${c.title}`}
-                  title={`Open 3D preview & approve "${c.title}"`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    (onOpenSculptureView || onSelectSculpture)?.(c.sculpture);
-                  }}
-                >
-                  👁️
-                </button>
+                <PreviewCalloutActions
+                  sculpture={c.sculpture}
+                  title={c.title}
+                  requestId={pendingReqId}
+                  sizeTier={c.sizeTier || 'compact'}
+                  onOpenPreview={(scObj) => (onOpenSculptureView || onSelectSculpture)?.(scObj)}
+                  onApprove={onApprovePendingPreview}
+                  onReject={onRejectPendingPreview}
+                  busyRequestId={pendingActionBusyId}
+                  busyAction={pendingActionBusyType}
+                  slowRequestId={pendingActionSlowId}
+                />
               ) : (
                 <>
                   {isDesktop &&
@@ -935,6 +962,11 @@ export default function MobileIsometricMap({
   onSelectSculpture = null,
   onShowSculptureDetails = null,
   onOpenSculptureView = null,
+  onApprovePendingPreview = null,
+  onRejectPendingPreview = null,
+  pendingActionBusyId = '',
+  pendingActionBusyType = '',
+  pendingActionSlowId = '',
   canOwnerManageSculpture = null,
   onEditSculpture = null,
   onDeleteSculpture = null,
@@ -946,6 +978,13 @@ export default function MobileIsometricMap({
   showResetOriginButton = false,
   searchFocusLocation = null
 }) {
+  const hasPendingQuickActions = Boolean(
+    typeof onApprovePendingPreview === 'function' || typeof onRejectPendingPreview === 'function'
+  );
+  const hasPendingQuickActionsRef = useRef(hasPendingQuickActions);
+  useEffect(() => {
+    hasPendingQuickActionsRef.current = hasPendingQuickActions;
+  }, [hasPendingQuickActions]);
   const rootRef = useRef(null);
   const mapHostRef = useRef(null);
   const wireCanvasRef = useRef(null);
@@ -1883,6 +1922,7 @@ export default function MobileIsometricMap({
       boxGapPx: 18,
       avoidRects: [...reservedRects, ...placedRects],
       avoidObjects: true,
+      hasPendingQuickActions: hasPendingQuickActionsRef.current,
       measureText: measureCalloutText,
       getExtraChromePx: (sc) => {
         const ownerChrome =
@@ -3606,6 +3646,17 @@ export default function MobileIsometricMap({
                     ? 'large'
                     : 'compact';
                 const isCopied = activeCopiedSculptureId === sc.id;
+                const pendingReqId = isPendingPreview
+                  ? String(sc.pendingRequestId || sc.pendingRequest?.id || '').trim()
+                  : '';
+                const isPendingBusy = Boolean(
+                  pendingReqId && pendingActionBusyId === pendingReqId
+                );
+                const isPendingRejecting = isPendingBusy && pendingActionBusyType === 'reject';
+                const isPendingApproving = isPendingBusy && pendingActionBusyType === 'approve';
+                const isPendingSlow = Boolean(
+                  isPendingRejecting && pendingActionSlowId === pendingReqId
+                );
                 return (
                   <div
                     key={sc.id}
@@ -3617,12 +3668,20 @@ export default function MobileIsometricMap({
                       calloutSizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm'
                     } ${isSel ? 'is-selected' : ''} ${
                       isPendingPreview ? 'is-pending-preview' : ''
-                    } ${isJustApproved ? 'is-just-approved' : ''}`.trim()}
+                    } ${isJustApproved ? 'is-just-approved' : ''} ${
+                      isPendingRejecting ? 'is-pending-rejecting' : ''
+                    } ${isPendingApproving ? 'is-pending-approving' : ''} ${
+                      isPendingSlow ? 'is-pending-slow' : ''
+                    }`.trim()}
                     data-callout-size={calloutSizeTier}
                     data-sculpture-id={sc.id}
                     data-pending-preview={isPendingPreview ? 'true' : undefined}
                     data-just-approved={isJustApproved ? 'true' : undefined}
-                    data-request-id={sc.pendingRequestId || undefined}
+                    data-request-id={pendingReqId || undefined}
+                    data-pending-busy={
+                      isPendingRejecting ? 'reject' : isPendingApproving ? 'approve' : undefined
+                    }
+                    data-pending-slow={isPendingSlow ? '1' : undefined}
                     style={{ display: 'none' }}
                   >
                     <button
@@ -3658,20 +3717,20 @@ export default function MobileIsometricMap({
                       </span>
                     </button>
                     {isPendingPreview ? (
-                      <button
-                        type="button"
-                        className="plot-iso-callout-open-btn"
-                        data-testid="plot-preview-open-btn"
-                        data-sculpture-id={sc.id}
-                        aria-label={`Open 3D preview for ${sc.title || '3D Artwork'}`}
-                        title={`Open 3D preview & approve "${sc.title || '3D Artwork'}"`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          (onOpenSculptureView || onSelectSculpture)?.(sc);
-                        }}
-                      >
-                        👁️
-                      </button>
+                      <PreviewCalloutActions
+                        sculpture={sc}
+                        title={sc.title || '3D Artwork'}
+                        requestId={pendingReqId}
+                        sizeTier={calloutSizeTier}
+                        onOpenPreview={(scObj) =>
+                          (onOpenSculptureView || onSelectSculpture)?.(scObj)
+                        }
+                        onApprove={onApprovePendingPreview}
+                        onReject={onRejectPendingPreview}
+                        busyRequestId={pendingActionBusyId}
+                        busyAction={pendingActionBusyType}
+                        slowRequestId={pendingActionSlowId}
+                      />
                     ) : (
                       <>
                         {isDesktop &&
@@ -3825,6 +3884,11 @@ export default function MobileIsometricMap({
           onSelectSculpture={onSelectSculpture}
           onShowSculptureDetails={onShowSculptureDetails}
           onOpenSculptureView={onOpenSculptureView}
+          onApprovePendingPreview={onApprovePendingPreview}
+          onRejectPendingPreview={onRejectPendingPreview}
+          pendingActionBusyId={pendingActionBusyId}
+          pendingActionBusyType={pendingActionBusyType}
+          pendingActionSlowId={pendingActionSlowId}
           canOwnerManageSculpture={canOwnerManageSculpture}
           onEditSculpture={onEditSculpture}
           onDeleteSculpture={onDeleteSculpture}

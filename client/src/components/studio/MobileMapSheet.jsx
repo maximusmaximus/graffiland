@@ -56,6 +56,11 @@ export default function MobileMapSheet({
   areaSculpturesSorted = [],
   mapParcels = [],
   pendingSignatures = [],
+  onApprovePending = null,
+  onRejectPending = null,
+  pendingActionBusyId = '',
+  pendingActionBusyType = '',
+  pendingActionSlowId = '',
   mapSelectedSculpture = null,
   selectedParcelId = '',
   focusParcelTick = 0,
@@ -1186,6 +1191,27 @@ export default function MobileMapSheet({
             }
             onSelectSculpture={onSelectSculpture}
             onOpenSculptureView={onSelectSculpture}
+            onApprovePendingPreview={
+              typeof onApprovePending === 'function'
+                ? (sc) => {
+                    const reqObj =
+                      sc?.pendingRequest ||
+                      (pendingSignatures || []).find((r) => r?.id === sc?.pendingRequestId);
+                    if (reqObj?.id) onApprovePending(reqObj);
+                  }
+                : null
+            }
+            onRejectPendingPreview={
+              typeof onRejectPending === 'function'
+                ? (sc) => {
+                    const reqId = sc?.pendingRequest?.id || sc?.pendingRequestId || '';
+                    if (reqId) onRejectPending(reqId);
+                  }
+                : null
+            }
+            pendingActionBusyId={pendingActionBusyId}
+            pendingActionBusyType={pendingActionBusyType}
+            pendingActionSlowId={pendingActionSlowId}
           />
         ) : (
           <MapView

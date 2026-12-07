@@ -45,6 +45,7 @@ import {
   buildSculptureShareUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
+import { notifyPendingRequestResolved } from '../utils/pendingRequestSync.js';
 import {
   computeMobileStageCollapse,
   shouldShowModelView3dMap
@@ -2448,6 +2449,14 @@ export default function SculptureModal({
           ...(scCopyActions.length > 0 ? { extraActions: scCopyActions } : {})
         }
       );
+      notifyPendingRequestResolved({
+        requestId: reqObj.id,
+        outcome: 'approved',
+        parcelId: targetParcelId,
+        sculptureId: String(res?.result?.sculpture?.id || reqObj?.sculptureId || sculpture?.id || '').trim(),
+        notificationId: String(res?.notification?.id || '').trim(),
+        result: res
+      });
       if (res?.result?.sculpture) {
         onSculptureUpdated?.(res.result.sculpture);
       }
@@ -2485,6 +2494,11 @@ export default function SculptureModal({
     }
     try {
       await api.rejectSignatureRequest(reqObj.id);
+      notifyPendingRequestResolved({
+        requestId: reqObj.id,
+        outcome: 'rejected',
+        parcelId: String(reqObj.parcelId || sculpture?.parcelId || '').trim()
+      });
       notifySettingsSaved(`Rejected "${sculpture.title || 'Sculpture'}".`);
       onClose?.();
     } catch (err) {
