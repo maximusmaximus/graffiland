@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { normalizeAltitudeToMsl } from '../../shared/altitudeDatum.mjs';
 
 const BASE32 = '0123456789bcdefghjkmnpqrstuvwxyz';
 
@@ -419,19 +420,42 @@ export async function verifyAndEnrichLocation(locationInput, polInput, userSub) 
       : terrainElevationMeters !== null
       ? 'terrain-dem'
       : 'unavailable';
+  const altNorm = normalizeAltitudeToMsl({
+    altitude: deviceAltitudeMeters,
+    lat,
+    lng,
+    datum: locationInput?.altitudeDatum || '',
+    userAgent: locationInput?.userAgent || polInput?.userAgent || ''
+  });
   const anchorAltitudeMeters =
     deviceAltitudeMeters !== null ? deviceAltitudeMeters : terrainElevationMeters;
+  const anchorAltitudeMslMeters = altNorm.normalized
+    ? altNorm.altitudeMslM
+    : terrainElevationMeters !== null
+    ? terrainElevationMeters
+    : altNorm.altitudeMslM;
+  const altitudeMslSource = altNorm.normalized
+    ? altNorm.source
+    : terrainElevationMeters !== null
+    ? 'terrain-dem'
+    : 'unavailable';
+  const comparableDeviceAlt = altNorm.normalized ? altNorm.altitudeMslM : deviceAltitudeMeters;
   const heightAboveGroundMeters =
-    deviceAltitudeMeters !== null && terrainElevationMeters !== null
-      ? Math.round((deviceAltitudeMeters - terrainElevationMeters) * 100) / 100
+    comparableDeviceAlt !== null && terrainElevationMeters !== null
+      ? Math.round((comparableDeviceAlt - terrainElevationMeters) * 100) / 100
       : null;
 
   const elevation = {
     deviceAltitudeMeters,
     altitudeAccuracyMeters,
     altitudeSource,
+    altitudeDatum: altNorm.datum,
+    geoidOffsetMeters: altNorm.geoidOffsetM,
+    deviceAltitudeMslMeters: altNorm.altitudeMslM,
     terrainElevationMeters,
     anchorAltitudeMeters,
+    anchorAltitudeMslMeters,
+    altitudeMslSource,
     heightAboveGroundMeters,
     sculptureVerticalMinM,
     sculptureVerticalMaxM

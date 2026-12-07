@@ -3,6 +3,13 @@ import {
   AR_MAX_VISIBLE_DISTANCE_FEET,
   AR_MAX_VISIBLE_DISTANCE_METERS
 } from '../../../shared/constants.mjs';
+import {
+  canonicalAltitudeDatum,
+  MAX_MANUAL_FLOOR_OFFSET_METERS,
+  MIN_MANUAL_FLOOR_OFFSET_METERS,
+  normalizeAltitudeToMsl,
+  VERTICAL_RELATION_THRESHOLD_METERS
+} from '../../../shared/altitudeDatum.mjs';
 import { ensureLandVolumeFitsSculptures } from '../../../shared/landVolume.mjs';
 import { groupNearestLandsWithSculptures, isLandOwnedByUser } from './landMapHelpers.js';
 import { resolveParcelVolume } from './landPreviewHelpers.js';
@@ -375,21 +382,251 @@ export function computeArLandPrismLocalGeometry({
   };
 }
 
+export const AR_ALTITUDE_AUTO_DEADZONE_M = VERTICAL_RELATION_THRESHOLD_METERS;
+export const AR_ALTITUDE_MAX_SANITY_DIFF_M = 120;
+export const AR_ALTITUDE_HIGH_CONFIDENCE_ACC_M = 4.0;
+export const AR_ALTITUDE_MIN_SIGMA_RATIO = 1.5;
+export const AR_ALTITUDE_MIN_LOW_CONF_DIFF_M = 2.2;
+export const AR_TERRAIN_DEM_FALLBACK_ACC_M = 5.0;
+export const AR_UNKNOWN_ALT_ACC_FALLBACK_M = 6.0;
+
+function finiteNumOrNull(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function finiteNonNegOrNull(val) {
+  const n = finiteNumOrNull(val);
+  return n !== null && n >= 0 ? n : null;
+}
+
 /**
- * Computes safe vertical placement (`y` in local AR Three.js camera space) for a nearby
- * or land-anchored sculpture so GPS WGS84-vs-EGM96 altitude mismatches (commonly -25m to -35m
- * between Android, iOS, and terrain DEMs) NEVER bury land sculptures underground.
+ * Resolves a single unified vertical frame (`floorY` and relative `totalDeltaY`) for an AR land
+ * so its wireframe prism, custom 3D models, and voxel sculptures all move vertically as one rigid
+ * unit when the viewer is on a different floor (e.g., upstairs above a ground-floor land).
  *
- * - Custom 3D models (`.glb`/`.gltf`/`.obj`/`.stl`/`.ply`) have their bottom normalized to local `y = 0`,
- *   so they sit squarely on the land floor (`groundY + parcelBaseAlt + anchorOffset.dy`).
- * - Voxel sculptures preserve their sculpted eye-relative height while clamping away datum-skewed
- *   negative altitudes so they always remain visible inside their land volume.
+ * Negative `totalDeltaY` means the land is BELOW the viewer (viewer is upstairs).
+ * Positive `totalDeltaY` means the land is ABOVE the viewer (viewer is downstairs).
+ *
+ * Automatic GPS elevation shifts are only applied when both viewer and land altitudes share a
+ * compatible normalized datum (EGM96/MSL) AND pass the vertical accuracy confidence gate so
+ * noisy indoor GPS or Android/iOS geoid mismatches never bury same-floor lands.
+ */
+export function resolveArLandVerticalFrame({
+  viewerLocation = null,
+  parentLand = null,
+  landSculptures = [],
+  groundY = -1.15,
+  manualFloorOffsetMeters = 0,
+  userAgent = ''
+} = {}) {
+  const landBaseAlt = Math.max(0, Number(parentLand?.volume?.baseAltitudeM || 0));
+  const safeGroundY = Number.isFinite(Number(groundY)) ? Number(groundY) : -1.15;
+  const baseFloorY = safeGroundY + landBaseAlt;
+
+  const rawManual = finiteNumOrNull(manualFloorOffsetMeters) ?? 0;
+  const manualDeltaY = Math.max(
+    MIN_MANUAL_FLOOR_OFFSET_METERS,
+    Math.min(MAX_MANUAL_FLOOR_OFFSET_METERS, rawManual)
+  );
+
+  // 1. Resolve viewer altitude in EGM96/MSL
+  let viewerAltMsl = null;
+  let viewerDatum = 'unknown';
+  let viewerNormalized = false;
+  const viewerAltAcc = finiteNonNegOrNull(viewerLocation?.altitudeAccuracy);
+
+  const explicitViewerMsl = finiteNumOrNull(viewerLocation?.altitudeMsl);
+  const rawViewerDatum = canonicalAltitudeDatum(viewerLocation?.altitudeDatum);
+  if (
+    explicitViewerMsl !== null &&
+    (viewerLocation?.altitudeMslNormalized === true || rawViewerDatum !== 'unknown')
+  ) {
+    viewerAltMsl = explicitViewerMsl;
+    viewerDatum = 'egm96';
+    viewerNormalized = true;
+  } else {
+    const rawViewerAlt = finiteNumOrNull(viewerLocation?.altitude);
+    if (rawViewerAlt !== null) {
+      const vNorm = normalizeAltitudeToMsl({
+        altitude: rawViewerAlt,
+        lat: viewerLocation?.lat,
+        lng: viewerLocation?.lng,
+        datum: viewerLocation?.altitudeDatum || '',
+        userAgent
+      });
+      viewerAltMsl = vNorm.altitudeMslM;
+      viewerDatum = vNorm.normalized ? 'egm96' : vNorm.datum;
+      viewerNormalized = vNorm.normalized;
+    }
+  }
+
+  // 2. Resolve land anchor altitude in EGM96/MSL (stored on volume first, then earliest sculpture)
+  let landAltMsl = null;
+  let landAltAcc = null;
+  let landAltSource = '';
+  let landDatum = 'unknown';
+  let landNormalized = false;
+
+  const volMsl = finiteNumOrNull(parentLand?.volume?.anchorAltitudeMslM);
+  const volSrc = String(parentLand?.volume?.altitudeSource || '').trim().toLowerCase();
+  if (volMsl !== null) {
+    landAltMsl = volMsl;
+    landAltSource = volSrc || 'egm96';
+    if (volSrc === 'terrain-dem') {
+      landAltAcc = finiteNonNegOrNull(parentLand?.volume?.altitudeAccuracyM) ?? AR_TERRAIN_DEM_FALLBACK_ACC_M;
+      landDatum = 'egm96';
+      landNormalized = true;
+    } else if (volSrc === 'device-sensor' || volSrc === 'unknown') {
+      landAltAcc = finiteNonNegOrNull(parentLand?.volume?.altitudeAccuracyM);
+      landDatum = 'unknown';
+      landNormalized = false;
+    } else {
+      landAltAcc = finiteNonNegOrNull(parentLand?.volume?.altitudeAccuracyM);
+      landDatum = 'egm96';
+      landNormalized = true;
+    }
+  }
+
+  if (landAltMsl === null) {
+    const candidates = Array.isArray(landSculptures) && landSculptures.length > 0
+      ? landSculptures
+      : Array.isArray(parentLand?.sculptures)
+      ? parentLand.sculptures
+      : [];
+    const ordered = [...candidates].sort((a, b) => {
+      const aAgent = String(a?.creatorSub || a?.creator_sub || '').startsWith('agent:') ? 1 : 0;
+      const bAgent = String(b?.creatorSub || b?.creator_sub || '').startsWith('agent:') ? 1 : 0;
+      if (aAgent !== bAgent) return aAgent - bAgent;
+      return String(a?.createdAt || a?.created_at || '').localeCompare(
+        String(b?.createdAt || b?.created_at || '')
+      );
+    });
+    let demFallback = null;
+    for (const sc of ordered) {
+      const elev = sc?.elevation || null;
+      if (!elev) continue;
+      const msl = finiteNumOrNull(elev.anchorAltitudeMslMeters);
+      const mslSrc = String(elev.altitudeMslSource || '').trim().toLowerCase();
+      if (msl !== null && mslSrc && mslSrc !== 'unavailable' && mslSrc !== 'terrain-dem') {
+        landAltMsl = msl;
+        landAltAcc = finiteNonNegOrNull(elev.altitudeAccuracyMeters);
+        landAltSource = mslSrc;
+        landDatum = 'egm96';
+        landNormalized = true;
+        break;
+      }
+      const devAlt = finiteNumOrNull(elev.deviceAltitudeMeters);
+      const datum = canonicalAltitudeDatum(elev.altitudeDatum);
+      if (devAlt !== null && datum !== 'unknown') {
+        const sNorm = normalizeAltitudeToMsl({
+          altitude: devAlt,
+          lat: sc?.lat ?? parentLand?.volume?.centerLat ?? parentLand?.center?.[0],
+          lng: sc?.lng ?? parentLand?.volume?.centerLng ?? parentLand?.center?.[1],
+          datum
+        });
+        if (sNorm.normalized && sNorm.altitudeMslM !== null) {
+          landAltMsl = sNorm.altitudeMslM;
+          landAltAcc = finiteNonNegOrNull(elev.altitudeAccuracyMeters);
+          landAltSource = sNorm.source;
+          landDatum = 'egm96';
+          landNormalized = true;
+          break;
+        }
+      }
+      if (!demFallback) {
+        const dem = finiteNumOrNull(elev.terrainElevationMeters);
+        if (dem !== null) {
+          demFallback = dem;
+        }
+      }
+    }
+    if (landAltMsl === null && demFallback !== null) {
+      landAltMsl = demFallback;
+      landAltAcc = AR_TERRAIN_DEM_FALLBACK_ACC_M;
+      landAltSource = 'terrain-dem';
+      landDatum = 'egm96';
+      landNormalized = true;
+    }
+  }
+
+  // 3. Datum compatibility & vertical confidence gate
+  const datumCompatible =
+    (viewerNormalized && landNormalized) ||
+    (viewerDatum !== 'unknown' && landDatum !== 'unknown' && viewerDatum === landDatum);
+  const rawDiff =
+    viewerAltMsl !== null && landAltMsl !== null ? landAltMsl - viewerAltMsl : null;
+  const combinedAcc =
+    viewerAltMsl !== null && landAltMsl !== null
+      ? Math.hypot(
+          viewerAltAcc ?? AR_UNKNOWN_ALT_ACC_FALLBACK_M,
+          landAltAcc ?? AR_UNKNOWN_ALT_ACC_FALLBACK_M
+        )
+      : null;
+
+  const passesSanity = rawDiff !== null && Math.abs(rawDiff) <= AR_ALTITUDE_MAX_SANITY_DIFF_M;
+  const passesAccuracy =
+    rawDiff !== null &&
+    combinedAcc !== null &&
+    (combinedAcc <= AR_ALTITUDE_HIGH_CONFIDENCE_ACC_M ||
+      (Math.abs(rawDiff) >= AR_ALTITUDE_MIN_SIGMA_RATIO * combinedAcc &&
+        Math.abs(rawDiff) >= AR_ALTITUDE_MIN_LOW_CONF_DIFF_M));
+
+  const confidenceOk = Boolean(datumCompatible && passesSanity && passesAccuracy);
+  const autoDeltaY =
+    confidenceOk && rawDiff !== null && Math.abs(rawDiff) >= AR_ALTITUDE_AUTO_DEADZONE_M
+      ? Number(rawDiff.toFixed(3))
+      : 0;
+
+  const totalDeltaY = Math.max(
+    MIN_MANUAL_FLOOR_OFFSET_METERS,
+    Math.min(MAX_MANUAL_FLOOR_OFFSET_METERS, Number((autoDeltaY + manualDeltaY).toFixed(3)))
+  );
+  const floorY = Number((baseFloorY + totalDeltaY).toFixed(3));
+  const hasManual = Math.abs(manualDeltaY) >= 0.05;
+  const hasAuto = Math.abs(autoDeltaY) >= 0.05;
+  const source = hasManual ? 'manual' : hasAuto ? 'gps-auto' : 'same-plane';
+
+  return {
+    parcelId: String(parentLand?.parcelId || parentLand?.volume?.parcelId || ''),
+    floorY,
+    baseFloorY: Number(baseFloorY.toFixed(3)),
+    landBaseAltM: Number(landBaseAlt.toFixed(3)),
+    autoDeltaY: Number(autoDeltaY.toFixed(3)),
+    manualDeltaY: Number(manualDeltaY.toFixed(3)),
+    totalDeltaY,
+    rawDiffM: rawDiff !== null ? Number(rawDiff.toFixed(3)) : null,
+    isBelowViewer: totalDeltaY <= -VERTICAL_RELATION_THRESHOLD_METERS,
+    isAboveViewer: totalDeltaY >= VERTICAL_RELATION_THRESHOLD_METERS,
+    source,
+    confidenceOk,
+    datumCompatible,
+    viewerAltMsl,
+    landAltMsl,
+    landAltSource,
+    combinedAccuracyM: combinedAcc !== null ? Number(combinedAcc.toFixed(2)) : null,
+    upstairsAnchorDyM: totalDeltaY <= -1.0 ? Number((-totalDeltaY).toFixed(2)) : 0
+  };
+}
+
+/**
+ * Computes a safe vertical AR placement offset (in meters) for a nearby sculpture.
+ *
+ * When a unified `landFloorY` (from `resolveArLandVerticalFrame`) is supplied, BOTH
+ * `custom-3d` models and `voxel` sculptures shift rigidly together with the land's
+ * prism wireframe so multi-story lands render cleanly below or above the viewer.
+ *
+ * When `landFloorY` is omitted (legacy callers), preserves safe datum-guarded behavior so
+ * WGS84-vs-EGM96 mismatches NEVER bury land sculptures underground.
  *
  * @param {{
  *   sculpture: any,
  *   viewerAltitude?: number | null,
  *   parentLand?: any,
- *   groundY?: number
+ *   groundY?: number,
+ *   landFloorY?: number | null,
+ *   landVerticalDeltaY?: number | null
  * }} options
  * @returns {number}
  */
@@ -397,14 +634,42 @@ export function computeArSculptureVerticalY({
   sculpture,
   viewerAltitude = null,
   parentLand = null,
-  groundY = -1.15
+  groundY = -1.15,
+  landFloorY = null,
+  landVerticalDeltaY = null
 } = {}) {
   const sc = sculpture || {};
   const isCustom3d = Boolean(sc.modelType === 'custom-3d' && sc.customModel?.format);
   const ay = Number.isFinite(Number(sc.anchorOffset?.dy)) ? Number(sc.anchorOffset.dy) : 0;
   const landBaseAlt = Math.max(0, Number(parentLand?.volume?.baseAltitudeM || 0));
   const floorY = Number(groundY) + landBaseAlt;
+  const hasUnifiedLandFloor =
+    landFloorY !== null && landFloorY !== undefined && Number.isFinite(Number(landFloorY));
 
+  if (hasUnifiedLandFloor) {
+    const effectiveFloorY = Number(landFloorY);
+    if (isCustom3d) {
+      return Number((effectiveFloorY + Math.max(0, ay)).toFixed(3));
+    }
+    const rawFrameDelta =
+      landVerticalDeltaY !== null &&
+      landVerticalDeltaY !== undefined &&
+      Number.isFinite(Number(landVerticalDeltaY))
+        ? Number(landVerticalDeltaY)
+        : effectiveFloorY - floorY;
+    const clampedFrameDelta = Math.max(
+      MIN_MANUAL_FLOOR_OFFSET_METERS,
+      Math.min(MAX_MANUAL_FLOOR_OFFSET_METERS, rawFrameDelta)
+    );
+    let finalY = landBaseAlt + clampedFrameDelta + ay;
+    const minVoxelY = Number(sc.elevation?.sculptureVerticalMinM);
+    if (Number.isFinite(minVoxelY) && minVoxelY + finalY < effectiveFloorY - 0.35) {
+      finalY = effectiveFloorY - minVoxelY;
+    }
+    return Number(finalY.toFixed(3));
+  }
+
+  // Legacy path (no unified landFloorY supplied)
   // Custom 3D models are normalized with bottom at y=0, so anchor them directly on the land floor
   if (isCustom3d) {
     return Number((floorY + Math.max(0, ay)).toFixed(3));

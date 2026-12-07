@@ -652,9 +652,25 @@ export class ArPositionKalmanFilter {
 
     const rawAcc = Number(coords.accuracy);
     const accuracy = Number.isFinite(rawAcc) && rawAcc > 0 ? rawAcc : 15;
-    const speed = Number.isFinite(Number(coords.speed)) && Number(coords.speed) >= 0 ? Number(coords.speed) : null;
-    const heading = Number.isFinite(Number(coords.heading)) ? Number(coords.heading) : null;
-    const altitude = Number.isFinite(Number(coords.altitude)) ? Number(coords.altitude) : null;
+    const speed =
+      coords.speed !== null && coords.speed !== undefined && Number.isFinite(Number(coords.speed)) && Number(coords.speed) >= 0
+        ? Number(coords.speed)
+        : null;
+    const heading =
+      coords.heading !== null && coords.heading !== undefined && Number.isFinite(Number(coords.heading))
+        ? Number(coords.heading)
+        : null;
+    const altitude =
+      coords.altitude !== null && coords.altitude !== undefined && Number.isFinite(Number(coords.altitude))
+        ? Number(coords.altitude)
+        : null;
+    const rawAltAcc =
+      coords.altitudeAccuracy !== null &&
+      coords.altitudeAccuracy !== undefined &&
+      Number.isFinite(Number(coords.altitudeAccuracy)) &&
+      Number(coords.altitudeAccuracy) >= 0
+        ? Number(coords.altitudeAccuracy)
+        : null;
 
     if (!this.initialized) {
       this.initialized = true;
@@ -675,9 +691,7 @@ export class ArPositionKalmanFilter {
       this.sampleCount = 1;
       this.bestAccuracyM = accuracy;
       this.lastAltitude = altitude;
-      this.lastAltitudeAccuracy = Number.isFinite(Number(coords.altitudeAccuracy))
-        ? Number(coords.altitudeAccuracy)
-        : null;
+      this.lastAltitudeAccuracy = rawAltAcc;
       this.lastHeading = heading;
       this.lastSpeed = speed ?? 0;
       return this.getFilteredLocation();
@@ -759,11 +773,38 @@ export class ArPositionKalmanFilter {
     this.sampleCount += 1;
     this.bestAccuracyM = Math.min(this.bestAccuracyM, accuracy);
     if (altitude !== null) {
-      this.lastAltitude =
-        this.lastAltitude === null ? altitude : this.lastAltitude * 0.7 + altitude * 0.3;
-    }
-    if (Number.isFinite(Number(coords.altitudeAccuracy))) {
-      this.lastAltitudeAccuracy = Number(coords.altitudeAccuracy);
+      const prevAltAcc = this.lastAltitudeAccuracy;
+      const isDegradedIndoorSpike =
+        this.lastAltitude !== null &&
+        rawAltAcc !== null &&
+        prevAltAcc !== null &&
+        ((rawAltAcc > 18 && prevAltAcc <= 6) ||
+          (rawAltAcc > prevAltAcc * 2.5 && rawAltAcc > 8));
+      if (!isDegradedIndoorSpike) {
+        if (this.lastAltitude === null) {
+          this.lastAltitude = altitude;
+          this.lastAltitudeAccuracy = rawAltAcc;
+        } else {
+          // Accuracy-weighted EMA: sharper vertical updates when altitudeAccuracy is tight
+          let alpha = 0.3;
+          if (rawAltAcc !== null && prevAltAcc !== null && rawAltAcc + prevAltAcc > 0) {
+            const measWeight = 1 / Math.max(0.5, rawAltAcc * rawAltAcc);
+            const prevWeight = 1 / Math.max(0.5, prevAltAcc * prevAltAcc);
+            alpha = Math.max(0.12, Math.min(0.65, measWeight / (measWeight + prevWeight)));
+          } else if (rawAltAcc !== null && rawAltAcc <= 3) {
+            alpha = 0.45;
+          } else if (rawAltAcc !== null && rawAltAcc > 12) {
+            alpha = 0.14;
+          }
+          this.lastAltitude = this.lastAltitude * (1 - alpha) + altitude * alpha;
+          if (rawAltAcc !== null) {
+            this.lastAltitudeAccuracy =
+              prevAltAcc === null ? rawAltAcc : Number((prevAltAcc * (1 - alpha) + rawAltAcc * alpha).toFixed(2));
+          }
+        }
+      }
+    } else if (rawAltAcc !== null && this.lastAltitudeAccuracy === null) {
+      this.lastAltitudeAccuracy = rawAltAcc;
     }
     this.lastHeading = heading;
     this.lastSpeed = speed ?? Math.hypot(this.vEast, this.vNorth);

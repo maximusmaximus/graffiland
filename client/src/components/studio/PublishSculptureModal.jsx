@@ -48,6 +48,9 @@ export default function PublishSculptureModal({
   activeQuest = null,
   selectedPlinthSlot = null,
   activeTargetLand = null,
+  upstairsAnchorDyM = 0,
+  anchorOnViewerFloor = true,
+  onToggleAnchorOnViewerFloor = null,
   passkeyCount,
   passkeyBusy,
   onEnrollPasskey,
@@ -1075,6 +1078,30 @@ export default function PublishSculptureModal({
                       : 'You are inside this existing land. Publishing attaches your art here and will not mint a new land.'}
                   </InfoTip>
                 </div>
+                {!targetLandFrozen &&
+                  Number(upstairsAnchorDyM) >= 1.0 &&
+                  typeof onToggleAnchorOnViewerFloor === 'function' && (() => {
+                    const dyM = Number(upstairsAnchorDyM);
+                    const dyLabel =
+                      unitSystem === 'metric'
+                        ? `+${Number(dyM.toFixed(1))} m`
+                        : `+${Math.round(dyM * 3.28084)} ft`;
+                    return (
+                      <label
+                        className="publish-upstairs-floor-toggle"
+                        data-testid="publish-upstairs-floor-toggle"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(anchorOnViewerFloor)}
+                          onChange={(e) => onToggleAnchorOnViewerFloor(e.target.checked)}
+                        />
+                        <span>
+                          <XeroIcon emoji="🏢" size={12} /> Place on my floor ({dyLabel} above land base)
+                        </span>
+                      </label>
+                    );
+                  })()}
               </div>
             )}
 

@@ -480,6 +480,9 @@ export default function MobileStudio({
 
   recenterAimRef.current = pol.recenterAim;
   const activeInsideLandRef = useRef(null);
+  const activeLandVerticalRef = useRef(null);
+  const [verticalLookCue, setVerticalLookCue] = useState('');
+  const [anchorOnViewerFloor, setAnchorOnViewerFloor] = useState(true);
   const mobileModelPlacementGateRef = useRef({ canPlace: false, code: 'calibration_required', message: '' });
   const openCatalogSearchModal = useCallback(() => {
     return openCatalogSearchRef.current?.();
@@ -797,6 +800,17 @@ export default function MobileStudio({
             .filter((sc) => sc && String(sc.id || '') !== excludeId)
             .map((sc) => buildPlacementItemFromSculpture(sc, insideLand.volume));
           const loc = pol.locationRef?.current || pol.location;
+          const activeVert = activeLandVerticalRef.current;
+          const rawUpstairsDy =
+            activeVert?.parcelId === insideLand.parcelId && Number(activeVert?.upstairsAnchorDyM) >= 1.0
+              ? Number(activeVert.upstairsAnchorDyM)
+              : 0;
+          const safeUpstairsFitDy =
+            rawUpstairsDy > 0 &&
+            rawUpstairsDy + (baseSize.height || 0.5) * initialScale <=
+              Number(insideLand.volume.heightMeters || 18)
+              ? rawUpstairsDy
+              : 0;
           const candidateForParcel = buildPlacementItemFromSculpture(
             {
               id: '__catalog_spawn__',
@@ -806,7 +820,7 @@ export default function MobileStudio({
               modelType: 'custom-3d',
               customModel: { format: item.modelFormat || 'glb', scale: initialScale },
               meshStats: { bbox: baseSize },
-              anchorOffset: { dx: 0, dy: 0, dz: 0, yaw: 0, scale: initialScale }
+              anchorOffset: { dx: 0, dy: safeUpstairsFitDy, dz: 0, yaw: 0, scale: initialScale }
             },
             insideLand.volume,
             baseSize
@@ -3356,6 +3370,15 @@ export default function MobileStudio({
       const effectiveRollDeg = Number(
         ((Number(placedCat?.rotZDeg || 0) + Number(tr.rotZDeg || 0)) || 0).toFixed(1)
       );
+      const insideLandVertFrame = activeInsideLand?.parcelId
+        ? ar.landVerticalFramesByParcel?.[activeInsideLand.parcelId] || null
+        : null;
+      const upstairsPublishDyM =
+        activeInsideLand?.parcelId &&
+        anchorOnViewerFloor &&
+        Number(insideLandVertFrame?.upstairsAnchorDyM) >= 1.0
+          ? Number(insideLandVertFrame.upstairsAnchorDyM)
+          : 0;
       const anchorOffset = {
         dx: Number(
           (
@@ -3364,7 +3387,9 @@ export default function MobileStudio({
             Math.sin(headingRad) * forwardReachM
           ).toFixed(3)
         ),
-        dy: Number((Number(tr.offsetY || 0) + Number(placedCat?.pos?.y || 0)).toFixed(3)),
+        dy: Number(
+          (Number(tr.offsetY || 0) + Number(placedCat?.pos?.y || 0) + upstairsPublishDyM).toFixed(3)
+        ),
         dz: Number(
           (
             Number(tr.offsetZ || 0) +
@@ -3393,6 +3418,7 @@ export default function MobileStudio({
         String(description || '').trim(),
         activeInsideLand?.parcelId || '',
         placedCat ? `cat:${placedCat.id}:${placedCat.modelUrl || ''}` : `vox:${voxList.length}:${firstVox}:${lastVox}`,
+        upstairsPublishDyM > 0 ? `udy:${upstairsPublishDyM}` : 'udy:0',
         autoFit ? 'af1' : 'af0'
       ].join('|');
       let idempotencyKey = publishAttemptIdempRef.current.key;
@@ -4185,6 +4211,30 @@ export default function MobileStudio({
   ).trim();
   const arIsInsideActiveLand = Boolean(activeInsideLand?.isInside);
   const activeArNearbyLand = activeInsideLand || ar.primaryCameraLand;
+  const activeLandVerticalFrame = activeArNearbyLand?.parcelId
+    ? ar.landVerticalFramesByParcel?.[activeArNearbyLand.parcelId] || null
+    : null;
+  const insideLandUpstairsDyM = activeInsideLand?.parcelId
+    ? Number(ar.landVerticalFramesByParcel?.[activeInsideLand.parcelId]?.upstairsAnchorDyM || 0)
+    : 0;
+  activeLandVerticalRef.current =
+    activeArNearbyLand?.parcelId && activeLandVerticalFrame
+      ? {
+          parcelId: activeArNearbyLand.parcelId,
+          displayName: activeArNearbyLand.displayName || '',
+          totalDeltaY: activeLandVerticalFrame.totalDeltaY,
+          upstairsAnchorDyM: activeLandVerticalFrame.upstairsAnchorDyM,
+          unitSystem
+        }
+      : null;
+  useEffect(() => {
+    setAnchorOnViewerFloor(true);
+  }, [activeInsideLand?.parcelId]);
+  useEffect(() => {
+    if (!activeArNearbyLand?.parcelId || Math.abs(activeLandVerticalFrame?.totalDeltaY || 0) < 1.8) {
+      setVerticalLookCue('');
+    }
+  }, [activeArNearbyLand?.parcelId, activeLandVerticalFrame?.totalDeltaY]);
   const activeArCardKey = activeArNearbyLand?.isInside
     ? `land:${activeArNearbyLand.parcelId || ''}`
     : ar.arTargetedSculpture?.sculpture?.id
@@ -4635,6 +4685,8 @@ export default function MobileStudio({
         onStopCenterBrushHold={brush.stopBrushPainting}
         snapshotEligibleRef={snapshotEligibleRef}
         nearbyCameraLandRef={nearbyCameraLandRef}
+        activeLandVerticalRef={activeLandVerticalRef}
+        onVerticalLookCueChange={setVerticalLookCue}
         onSnapshotStillnessUpdate={setSnapshotStillness}
         onAutoSnapshotCapture={handleAutoSnapshotCapture}
         snapshotCaptureBridgeRef={snapshotCaptureBridgeRef}
@@ -4846,6 +4898,11 @@ export default function MobileStudio({
           isInteractingWithLand={isInteractingWithLand}
           nearbyCameraLand={activeInsideLand || ar.primaryCameraLand}
           nearbyCameraLandCount={ar.immediateCameraLands.length}
+          activeLandVerticalFrame={activeLandVerticalFrame}
+          onStepLandFloor={ar.stepLandFloorOffset}
+          onNudgeLandFloor={ar.nudgeLandFloorOffset}
+          onResetLandFloor={ar.resetLandFloorOffset}
+          verticalLookCue={verticalLookCue}
           sensorStatus={pol.sensorStatus}
           webxrActive={pol.webxrActive}
           onInspectArLand={(land) => handleInspectArLand(land, { expandDetails: true })}
@@ -5433,6 +5490,9 @@ export default function MobileStudio({
           activeQuest={activeQuest}
           selectedPlinthSlot={selectedPlinthSlot}
           activeTargetLand={activeInsideLand}
+          upstairsAnchorDyM={insideLandUpstairsDyM}
+          anchorOnViewerFloor={anchorOnViewerFloor}
+          onToggleAnchorOnViewerFloor={setAnchorOnViewerFloor}
           passkeyCount={pol.passkeyCount}
           passkeyBusy={pol.passkeyBusy}
           onEnrollPasskey={pol.handleEnrollPasskey}

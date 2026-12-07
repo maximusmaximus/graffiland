@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  detectBrowserAltitudeDatum,
+  normalizeAltitudeToMsl
+} from '../../../shared/altitudeDatum.mjs';
 import { api } from '../utils/api.js';
 import {
   CALIBRATION_MIN_SECTORS,
@@ -338,27 +342,59 @@ export function useProofOfLocation({
         polRef.current.recordGps(pos);
         orientationFusionRef.current.setLocation(pos.coords.latitude, pos.coords.longitude);
         const kalmanLoc = positionFilterRef.current.updateGps(pos);
+        const altitudeDatum = detectBrowserAltitudeDatum();
+        const rawAltNorm = normalizeAltitudeToMsl({
+          altitude: pos.coords.altitude,
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          datum: altitudeDatum
+        });
         const loc = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
           accuracy: pos.coords.accuracy,
           altitude: pos.coords.altitude,
           altitudeAccuracy: pos.coords.altitudeAccuracy,
+          altitudeDatum: rawAltNorm.datum,
+          altitudeMsl: rawAltNorm.altitudeMslM,
+          altitudeMslNormalized: rawAltNorm.normalized,
           heading: pos.coords.heading,
           speed: pos.coords.speed,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
         };
         const polRefined = polRef.current.getRefinedLocation(loc) || loc;
+        const mergedAlt = kalmanLoc ? kalmanLoc.altitude ?? polRefined.altitude : polRefined.altitude;
+        const mergedAltAcc = kalmanLoc
+          ? kalmanLoc.altitudeAccuracy ?? polRefined.altitudeAccuracy ?? pos.coords.altitudeAccuracy
+          : polRefined.altitudeAccuracy ?? pos.coords.altitudeAccuracy;
+        const mergedLat = kalmanLoc ? kalmanLoc.lat : polRefined.lat;
+        const mergedLng = kalmanLoc ? kalmanLoc.lng : polRefined.lng;
+        const mergedAltNorm = normalizeAltitudeToMsl({
+          altitude: mergedAlt,
+          lat: mergedLat,
+          lng: mergedLng,
+          datum: altitudeDatum
+        });
         const refined = kalmanLoc
           ? {
               ...polRefined,
               lat: kalmanLoc.lat,
               lng: kalmanLoc.lng,
               accuracy: kalmanLoc.accuracy,
-              altitude: kalmanLoc.altitude ?? polRefined.altitude,
+              altitude: mergedAlt,
+              altitudeAccuracy: mergedAltAcc,
+              altitudeDatum: mergedAltNorm.datum,
+              altitudeMsl: mergedAltNorm.altitudeMslM,
+              altitudeMslNormalized: mergedAltNorm.normalized,
               speed: kalmanLoc.speed
             }
-          : polRefined;
+          : {
+              ...polRefined,
+              altitudeAccuracy: mergedAltAcc,
+              altitudeDatum: mergedAltNorm.datum,
+              altitudeMsl: mergedAltNorm.altitudeMslM,
+              altitudeMslNormalized: mergedAltNorm.normalized
+            };
         setLocation(refined);
         locationRef.current = refined;
         lastLocationTsRef.current = Date.now();
@@ -1773,27 +1809,59 @@ export function useProofOfLocation({
           accuracyM: pos.coords.accuracy
         });
         const kalmanLoc = positionFilterRef.current.updateGps(pos);
+        const altitudeDatum = detectBrowserAltitudeDatum();
+        const rawAltNorm = normalizeAltitudeToMsl({
+          altitude: pos.coords.altitude,
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          datum: altitudeDatum
+        });
         const loc = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
           accuracy: pos.coords.accuracy,
           altitude: pos.coords.altitude,
           altitudeAccuracy: pos.coords.altitudeAccuracy,
+          altitudeDatum: rawAltNorm.datum,
+          altitudeMsl: rawAltNorm.altitudeMslM,
+          altitudeMslNormalized: rawAltNorm.normalized,
           heading: pos.coords.heading,
           speed: pos.coords.speed,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
         };
         const polRefined = polRef.current.getRefinedLocation(loc) || loc;
+        const mergedAlt = kalmanLoc ? kalmanLoc.altitude ?? polRefined.altitude : polRefined.altitude;
+        const mergedAltAcc = kalmanLoc
+          ? kalmanLoc.altitudeAccuracy ?? polRefined.altitudeAccuracy ?? pos.coords.altitudeAccuracy
+          : polRefined.altitudeAccuracy ?? pos.coords.altitudeAccuracy;
+        const mergedLat = kalmanLoc ? kalmanLoc.lat : polRefined.lat;
+        const mergedLng = kalmanLoc ? kalmanLoc.lng : polRefined.lng;
+        const mergedAltNorm = normalizeAltitudeToMsl({
+          altitude: mergedAlt,
+          lat: mergedLat,
+          lng: mergedLng,
+          datum: altitudeDatum
+        });
         const refined = kalmanLoc
           ? {
               ...polRefined,
               lat: kalmanLoc.lat,
               lng: kalmanLoc.lng,
               accuracy: kalmanLoc.accuracy,
-              altitude: kalmanLoc.altitude ?? polRefined.altitude,
+              altitude: mergedAlt,
+              altitudeAccuracy: mergedAltAcc,
+              altitudeDatum: mergedAltNorm.datum,
+              altitudeMsl: mergedAltNorm.altitudeMslM,
+              altitudeMslNormalized: mergedAltNorm.normalized,
               speed: kalmanLoc.speed
             }
-          : polRefined;
+          : {
+              ...polRefined,
+              altitudeAccuracy: mergedAltAcc,
+              altitudeDatum: mergedAltNorm.datum,
+              altitudeMsl: mergedAltNorm.altitudeMslM,
+              altitudeMslNormalized: mergedAltNorm.normalized
+            };
         setLocation(refined);
         locationRef.current = refined;
         lastLocationTsRef.current = Date.now();

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { buildWhatsNewUrl } from '../../../../shared/featureCatalog.mjs';
+import { formatVerticalOffsetLabel } from '../../../../shared/altitudeDatum.mjs';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
 import { dispatchErrorResolveAction } from '../../utils/errorResolution.js';
 import {
@@ -99,6 +100,11 @@ export default function StudioHudTopBar({
   isInteractingWithLand = false,
   nearbyCameraLand = null,
   nearbyCameraLandCount = 0,
+  activeLandVerticalFrame = null,
+  onStepLandFloor = null,
+  onNudgeLandFloor = null,
+  onResetLandFloor = null,
+  verticalLookCue = '',
   webxrActive = false,
   onInspectArLand = null,
   onOpenLandChat = null,
@@ -118,6 +124,12 @@ export default function StudioHudTopBar({
 }) {
   const [pairHubOpen, setPairHubOpen] = useState(false);
   const [pairHubTab, setPairHubTab] = useState('pair');
+  const [floorStepperOpen, setFloorStepperOpen] = useState(false);
+  useEffect(() => {
+    if (!nearbyCameraLand?.parcelId) {
+      setFloorStepperOpen(false);
+    }
+  }, [nearbyCameraLand?.parcelId]);
   const [localDismissedCardKey, setLocalDismissedCardKey] = useState('');
   const [hasUnseenWhatsNew, setHasUnseenWhatsNew] = useState(() => hasUnseenWhatsNewRelease());
   const { unitSystem } = useMeasurementUnits(location);
@@ -536,42 +548,187 @@ export default function StudioHudTopBar({
             const pillAria = isAddingArt
               ? `Adding art to ${nearbyCameraLand.displayName}`
               : `Inspect nearby land ${nearbyCameraLand.displayName}`;
+            const vDeltaY = Number(activeLandVerticalFrame?.totalDeltaY || 0);
+            const vSource = activeLandVerticalFrame?.source || 'same-plane';
+            const vFmt = formatVerticalOffsetLabel(vDeltaY, unitSystem);
+            const hasFloorOffset = vSource !== 'same-plane' && Math.abs(vDeltaY) >= 0.25;
+            const showFloorControl = Boolean(onStepLandFloor && nearbyCameraLand?.parcelId);
+            const fineStepM = unitSystem === 'metric' ? 0.5 : 0.3048;
+            const fineDownLabel = unitSystem === 'metric' ? '−0.5m' : '−1ft';
+            const fineUpLabel = unitSystem === 'metric' ? '+0.5m' : '+1ft';
+            const toggleLabel =
+              vFmt.relation === 'below'
+                ? `↓ ${vFmt.floors}F`
+                : vFmt.relation === 'above'
+                ? `↑ ${vFmt.floors}F`
+                : hasFloorOffset
+                ? vFmt.shortBadge
+                : 'Floor';
+            const resetTitle =
+              Math.abs(Number(activeLandVerticalFrame?.manualDeltaY || 0)) >= 0.05
+                ? 'Tap to reset manual floor offset'
+                : vSource === 'gps-auto'
+                ? 'Tap to override GPS and snap to same floor'
+                : 'Same floor as viewer';
             return (
-              <div className="ar-nearby-land-pill-row hud-interactive">
-                <button
-                  type="button"
-                  className={pillClass}
-                  data-testid="ar-nearby-land-pill"
-                  data-parcel-id={nearbyCameraLand.parcelId}
-                  data-adding-to-land={isAddingArt && !isFrozenAdding ? 'true' : 'false'}
-                  data-frozen-land={isFrozenAdding ? 'true' : 'false'}
-                  data-land-name={nearbyCameraLand.displayName}
-                  onClick={() => onInspectArLand?.(nearbyCameraLand)}
-                  aria-label={pillAria}
-                >
-                  <span className="ar-nearby-land-pill-main">
-                    <XeroIcon emoji={pillEmoji} size={13} />
-                    <span className="ar-nearby-land-pill-label">
-                      {pillPrefix}
-                      <strong>{nearbyCameraLand.displayName}</strong>
-                      {isFrozenAdding ? ' · View only' : ''}
+              <div className="ar-nearby-land-banner-stack hud-interactive">
+                <div className="ar-nearby-land-pill-row hud-interactive">
+                  <button
+                    type="button"
+                    className={pillClass}
+                    data-testid="ar-nearby-land-pill"
+                    data-parcel-id={nearbyCameraLand.parcelId}
+                    data-adding-to-land={isAddingArt && !isFrozenAdding ? 'true' : 'false'}
+                    data-frozen-land={isFrozenAdding ? 'true' : 'false'}
+                    data-land-name={nearbyCameraLand.displayName}
+                    onClick={() => onInspectArLand?.(nearbyCameraLand)}
+                    aria-label={pillAria}
+                  >
+                    <span className="ar-nearby-land-pill-main">
+                      <XeroIcon emoji={pillEmoji} size={13} />
+                      <span className="ar-nearby-land-pill-label">
+                        {pillPrefix}
+                        <strong>{nearbyCameraLand.displayName}</strong>
+                        {isFrozenAdding ? ' · View only' : ''}
+                      </span>
+                      {!nearbyCameraLand.isInside && nearbyCameraLand.edgeDistanceMeters !== undefined && (
+                        <span className="ar-nearby-land-pill-dist mono">
+                          {formatDistance(nearbyCameraLand.edgeDistanceMeters, unitSystem, { compact: true })}
+                        </span>
+                      )}
+                      {nearbyCameraLand.isOwned && (
+                        <span className="ar-nearby-land-pill-own">👑</span>
+                      )}
                     </span>
-                    {!nearbyCameraLand.isInside && nearbyCameraLand.edgeDistanceMeters !== undefined && (
-                      <span className="ar-nearby-land-pill-dist mono">
-                        {formatDistance(nearbyCameraLand.edgeDistanceMeters, unitSystem, { compact: true })}
+                    {onInspectArLand && (
+                      <span className="ar-nearby-land-pill-cta">
+                        {nearbyCameraLandCount > 1 ? `+${nearbyCameraLandCount - 1} · ` : ''}
+                        Details ▸
                       </span>
                     )}
-                    {nearbyCameraLand.isOwned && (
-                      <span className="ar-nearby-land-pill-own">👑</span>
-                    )}
-                  </span>
-                  {onInspectArLand && (
-                    <span className="ar-nearby-land-pill-cta">
-                      {nearbyCameraLandCount > 1 ? `+${nearbyCameraLandCount - 1} · ` : ''}
-                      Details ▸
-                    </span>
+                  </button>
+                  {showFloorControl && (
+                    <button
+                      type="button"
+                      className={`ar-floor-offset-toggle hud-interactive ${
+                        vFmt.relation === 'below'
+                          ? 'is-below'
+                          : vFmt.relation === 'above'
+                          ? 'is-above'
+                          : hasFloorOffset
+                          ? 'is-active'
+                          : ''
+                      } ${floorStepperOpen ? 'is-open' : ''}`}
+                      data-testid="ar-floor-offset-toggle"
+                      data-vertical-relation={vFmt.relation}
+                      aria-expanded={floorStepperOpen}
+                      aria-label={`Adjust land floor height (${vFmt.fullBadge})`}
+                      title={`Land floor level: ${vFmt.fullBadge}`}
+                      onClick={() => setFloorStepperOpen((open) => !open)}
+                    >
+                      {vFmt.relation === 'same' && !hasFloorOffset && (
+                        <XeroIcon emoji="🏢" size={12} />
+                      )}
+                      <span>{toggleLabel}</span>
+                    </button>
                   )}
-                </button>
+                </div>
+
+                {showFloorControl && floorStepperOpen && (
+                  <div
+                    className="ar-floor-stepper hud-interactive"
+                    data-testid="ar-floor-stepper"
+                    role="group"
+                    aria-label={`Floor offset for ${nearbyCameraLand.displayName}`}
+                  >
+                    <button
+                      type="button"
+                      className="ar-floor-stepper-btn is-step"
+                      data-testid="ar-floor-step-down"
+                      title="Move land 1 floor lower (I'm upstairs)"
+                      aria-label="Move land 1 floor lower"
+                      onClick={() => onStepLandFloor?.(nearbyCameraLand.parcelId, -1)}
+                    >
+                      ↓ −1F
+                    </button>
+                    <button
+                      type="button"
+                      className="ar-floor-stepper-btn is-nudge"
+                      data-testid="ar-floor-nudge-down"
+                      title={`Nudge land lower (${fineDownLabel})`}
+                      aria-label={`Nudge land lower by ${fineDownLabel}`}
+                      onClick={() => onNudgeLandFloor?.(nearbyCameraLand.parcelId, -fineStepM)}
+                    >
+                      {fineDownLabel}
+                    </button>
+                    <button
+                      type="button"
+                      className={`ar-floor-stepper-status ${
+                        vFmt.relation === 'below'
+                          ? 'is-below'
+                          : vFmt.relation === 'above'
+                          ? 'is-above'
+                          : ''
+                      }`}
+                      data-testid="ar-floor-reset"
+                      title={resetTitle}
+                      aria-label={`${vFmt.fullBadge}. ${resetTitle}`}
+                      onClick={() =>
+                        onResetLandFloor?.(
+                          nearbyCameraLand.parcelId,
+                          Number(activeLandVerticalFrame?.autoDeltaY || 0)
+                        )
+                      }
+                    >
+                      <span className="ar-floor-stepper-status-text">{vFmt.fullBadge}</span>
+                      {vSource === 'gps-auto' && (
+                        <span className="ar-floor-gps-tag" data-testid="ar-floor-gps-tag">
+                          GPS
+                        </span>
+                      )}
+                      {hasFloorOffset && (
+                        <span className="ar-floor-reset-hint">↺</span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="ar-floor-stepper-btn is-nudge"
+                      data-testid="ar-floor-nudge-up"
+                      title={`Nudge land higher (${fineUpLabel})`}
+                      aria-label={`Nudge land higher by ${fineUpLabel}`}
+                      onClick={() => onNudgeLandFloor?.(nearbyCameraLand.parcelId, fineStepM)}
+                    >
+                      {fineUpLabel}
+                    </button>
+                    <button
+                      type="button"
+                      className="ar-floor-stepper-btn is-step"
+                      data-testid="ar-floor-step-up"
+                      title="Move land 1 floor higher (I'm downstairs)"
+                      aria-label="Move land 1 floor higher"
+                      onClick={() => onStepLandFloor?.(nearbyCameraLand.parcelId, 1)}
+                    >
+                      ↑ +1F
+                    </button>
+                  </div>
+                )}
+
+                {Boolean(verticalLookCue) && (
+                  <div
+                    className={`ar-vertical-look-cue ${
+                      vFmt.relation === 'below'
+                        ? 'is-below'
+                        : vFmt.relation === 'above'
+                        ? 'is-above'
+                        : ''
+                    }`}
+                    data-testid="ar-vertical-look-cue"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    {verticalLookCue}
+                  </div>
+                )}
               </div>
             );
           })()}
