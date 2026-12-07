@@ -170,7 +170,18 @@ function titleCaseClean(str) {
     .map((w, i) => {
       if (/[A-Z]{2,}/.test(w) || w.startsWith('@')) return w;
       const lower = w.toLowerCase();
+      if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+[.,;:!?]*$/.test(lower)) return lower;
       if (i > 0 && small.has(lower)) return lower;
+      if (lower.includes('-')) {
+        return lower
+          .split('-')
+          .map((part, pi) => {
+            if (!part) return '';
+            if (pi > 0 && small.has(part)) return part;
+            return part.charAt(0).toUpperCase() + part.slice(1);
+          })
+          .join('-');
+      }
       return lower.charAt(0).toUpperCase() + lower.slice(1);
     })
     .join(' ');
@@ -202,8 +213,9 @@ function detectTopic(raw) {
 }
 
 function extractShortMilestoneLabel(friendlyTitle) {
-  const words = String(friendlyTitle || '')
-    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
+  const lead = String(friendlyTitle || '').split(/[,;—–:]/)[0] || String(friendlyTitle || '');
+  const words = lead
+    .replace(/[^\p{L}\p{N}\s'.-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .split(' ')

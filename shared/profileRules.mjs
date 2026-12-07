@@ -443,6 +443,7 @@ export const PROFILE_FEATURE_MILESTONES = Object.freeze(getAllProfileFeatureMile
  *   snapshots?: any[],
  *   actions?: any[],
  *   localActions?: any[],
+ *   triedFeatureIds?: string[],
  *   lastViewed?: any[],
  *   extraMilestones?: any[] | null
  * }} [params]
@@ -457,6 +458,7 @@ export function computeProfileFeatureScore({
   snapshots = [],
   actions = [],
   localActions = [],
+  triedFeatureIds: syncedTriedFeatureIds = [],
   lastViewed = [],
   extraMilestones = null
 } = {}) {
@@ -477,11 +479,17 @@ export function computeProfileFeatureScore({
   const actionText = (act) =>
     `${act?.type || ''} ${act?.title || ''} ${act?.detail || ''} ${act?.featureId || ''}`.toLowerCase();
   const hasActionMatching = (re) => allActions.some((a) => re.test(actionText(a)));
-  const triedFeatureIds = new Set(
-    allActions
+  const triedFeatureIds = new Set([
+    ...allActions
       .map((a) => String(a?.featureId || (a?.type === 'tried_feature' ? a?.detail || '' : '')).trim().toLowerCase())
+      .filter(Boolean),
+    ...(Array.isArray(syncedTriedFeatureIds) ? syncedTriedFeatureIds : [])
+      .map((id) => String(id || '').trim().toLowerCase())
+      .filter(Boolean),
+    ...(Array.isArray(stats?.triedFeatureIds) ? stats.triedFeatureIds : [])
+      .map((id) => String(id || '').trim().toLowerCase())
       .filter(Boolean)
-  );
+  ]);
 
   const landCount = Math.max(Number(stats?.landCount || 0), safeLands.length);
   const sculptureCount = Math.max(Number(stats?.sculptureCount || 0), safeSculptures.length);

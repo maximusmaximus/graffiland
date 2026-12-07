@@ -12257,6 +12257,35 @@ html.publish-modal-open .webgl-overlay {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
 }
 
+.mobile-whats-new-btn {
+  position: relative;
+  text-decoration: none;
+  flex-shrink: 0;
+  border-color: rgba(255, 209, 102, 0.52);
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.14), rgba(255, 209, 102, 0.16)),
+    rgba(8, 12, 22, 0.82);
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mobile-whats-new-btn:hover,
+.mobile-whats-new-btn:focus-visible {
+  border-color: rgba(255, 209, 102, 0.9);
+  box-shadow: 0 4px 16px rgba(255, 209, 102, 0.28);
+  transform: translateY(-1px);
+}
+
+.mobile-whats-new-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #ffd166;
+  box-shadow: 0 0 6px rgba(255, 209, 102, 0.9);
+  pointer-events: none;
+}
+
 .land-manage-pill {
   height: 32px;
   padding: 0 10px;
@@ -27331,6 +27360,38 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   min-width: 40px;
   height: 40px;
   padding: 0 10px;
+}
+
+.desktop-whats-new-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  text-decoration: none;
+  color: #ffe8a3;
+  border-color: rgba(255, 209, 102, 0.48);
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.12), rgba(255, 209, 102, 0.14)),
+    rgba(11, 20, 32, 0.84);
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.desktop-whats-new-btn:hover,
+.desktop-whats-new-btn:focus-visible {
+  color: #fff4d1;
+  border-color: rgba(255, 209, 102, 0.88);
+  box-shadow: 0 0 14px rgba(255, 209, 102, 0.22);
+}
+
+@media (max-width: 760px) {
+  .desktop-whats-new-btn span {
+    display: none;
+  }
+  .desktop-whats-new-btn {
+    padding: 0 9px;
+  }
 }
 
 .notif-gov-proposal-pill {

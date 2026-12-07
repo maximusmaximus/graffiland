@@ -21,6 +21,117 @@ import {
   sanitizeAgentDisplayName
 } from './userDisplay.mjs';
 
+const TRIED_FEATURE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
+const MAX_TRIED_FEATURE_IDS_PER_WRITE = 50;
+const MAX_TRIED_FEATURE_IDS_READ = 200;
+
+/**
+ * Normalize & validate an incoming list (or single string) of auto-released feature IDs.
+ * Note: DB-backed core/governance/interactive milestones are never unlocked via this list;
+ * `computeProfileFeatureScore` consults tried feature IDs strictly for `isAutoRelease` entries.
+ * @param {string | string[] | null | undefined} raw
+ * @returns {string[]}
+ */
+export function normalizeTriedFeatureIds(raw) {
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const clean = String(item || '').trim().toLowerCase();
+    if (!clean || !TRIED_FEATURE_ID_RE.test(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_TRIED_FEATURE_IDS_PER_WRITE) break;
+  }
+  return out;
+}
+
+/**
+ * Read persisted tried auto-released feature IDs for a user across devices.
+ * @param {any} db
+ * @param {string} userSub
+ * @returns {Promise<string[]>}
+ */
+export async function listUserTriedFeatures(db, userSub) {
+  const sub = String(userSub || '').trim();
+  if (!db || !sub) return [];
+  try {
+    const rows = await db.all(
+      `SELECT feature_id
+       FROM user_tried_features
+       WHERE user_sub = ?
+       ORDER BY first_tried_at DESC
+       LIMIT ?`,
+      [sub, MAX_TRIED_FEATURE_IDS_READ]
+    );
+    const seen = new Set();
+    const out = [];
+    for (const r of rows || []) {
+      const id = String(r?.feature_id || '').trim().toLowerCase();
+      if (id && TRIED_FEATURE_ID_RE.test(id) && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Idempotently record one or more tried auto-released feature IDs for a signed-in user
+ * so Feature Rating progress stays synced between phone and desktop.
+ * @param {any} db
+ * @param {{ userSub?: string, featureId?: string, featureIds?: string[] | string, source?: string }} [params]
+ */
+export async function recordUserTriedFeatures(
+  db,
+  { userSub = '', featureId = '', featureIds = [], source = 'whats_new' } = {}
+) {
+  const sub = String(userSub || '').trim();
+  if (!sub) {
+    throw makeError('Authentication required.', 401);
+  }
+  const combined = [
+    ...(Array.isArray(featureIds) ? featureIds : typeof featureIds === 'string' ? [featureIds] : []),
+    ...(typeof featureId === 'string' && featureId.trim() ? [featureId] : [])
+  ];
+  const validIds = normalizeTriedFeatureIds(combined);
+  const cleanSource = String(source || 'whats_new')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 32) || 'whats_new';
+
+  const now = new Date().toISOString();
+  let recordedCount = 0;
+  for (const id of validIds) {
+    try {
+      await db.run(
+        `INSERT OR IGNORE INTO user_tried_features (user_sub, feature_id, first_tried_at, source)
+         VALUES (?, ?, ?, ?)`,
+        [sub, id, now, cleanSource]
+      );
+      recordedCount += 1;
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (/no such table.*user_tried_features/i.test(msg)) {
+        return { ok: true, acceptedIds: [], recordedCount: 0, triedFeatureIds: [] };
+      }
+      throw err;
+    }
+  }
+
+  const stored = await listUserTriedFeatures(db, sub);
+  return {
+    ok: true,
+    acceptedIds: validIds,
+    recordedCount,
+    triedFeatureIds: stored
+  };
+}
+
 function makeError(message, statusCode = 400, extra = {}) {
   const err = new Error(message);
   /** @type {any} */ (err).statusCode = statusCode;
@@ -1067,7 +1178,8 @@ export async function getPublicProfile(
     physicalKeyRow,
     transportRow,
     chatMsgRow,
-    pushPrefRow
+    pushPrefRow,
+    triedFeatureIds
   ] = await Promise.all([
     isViewerOwner
       ? getSnapshotEligibilityStatus(db, {
@@ -1164,7 +1276,8 @@ export async function getPublicProfile(
             [userId, userId]
           )
           .catch(() => ({ cnt: 0 }))
-      : Promise.resolve({ cnt: 0 })
+      : Promise.resolve({ cnt: 0 }),
+    listUserTriedFeatures(db, userId)
   ]);
 
   const irlVisitedParcelSet = new Set();
@@ -1235,10 +1348,12 @@ export async function getPublicProfile(
       transportCount: Number(transportRow?.cnt || 0),
       chatMessageCount: Number(chatMsgRow?.cnt || 0),
       ...(isViewerOwner ? { browserPushEnabled: Number(pushPrefRow?.cnt || 0) > 0 } : {}),
+      triedFeatureCount: Array.isArray(triedFeatureIds) ? triedFeatureIds.length : 0,
       totalBlocks,
       awakenedLands: ownedLands.filter((l) => l.stewardStatus === 'awakened').length,
       totalXp
     },
+    triedFeatureIds: Array.isArray(triedFeatureIds) ? triedFeatureIds : [],
     lands: ownedLands,
     sculptures,
     listings,

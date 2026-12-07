@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { buildWhatsNewUrl } from '../../../../shared/featureCatalog.mjs';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
 import { dispatchErrorResolveAction } from '../../utils/errorResolution.js';
 import {
@@ -366,6 +367,19 @@ export default function StudioHudTopBar({
               </span>
             )}
           </button>
+
+          <a
+            href={buildWhatsNewUrl()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="info-fab-inline mobile-whats-new-btn"
+            data-testid="mobile-whats-new-btn"
+            aria-label="What's New — view latest features and changelog (opens in a new tab)"
+            title="What's New on SPRAY.LAND"
+          >
+            <XeroIcon emoji="✨" size={16} alt="What's New" />
+            <span className="mobile-whats-new-dot" aria-hidden="true" />
+          </a>
 
           <button
             type="button"

@@ -42,7 +42,7 @@ import {
 } from './utils/mobilePortraitLock.js';
 import { installWebMcpTools } from './utils/webMcpBridge.js';
 import { setDetectedRegionCountry } from './utils/measurementUnits.js';
-import { recordUserAction } from './utils/userHistory.js';
+import { loadUserActionHistory, recordUserAction } from './utils/userHistory.js';
 
 const DesktopHub = lazy(() => import('./components/DesktopHub.jsx'));
 const MobileStudio = lazy(() => import('./components/MobileStudio.jsx'));
@@ -75,6 +75,7 @@ export default function App() {
   const [isMobile, setIsMobile] = useState(() => isMobileDevice());
   const [forcedDesktopExplorer, setForcedDesktopExplorer] = useState(false);
   const wasMobileRef = useRef(isMobile);
+  const syncedTriedFeaturesRef = useRef(new Set());
   const effectiveMobile = isMobile && !forcedDesktopExplorer;
   const [isLandscapeLocked, setIsLandscapeLocked] = useState(() =>
     isMobileDevice() ? isMobileLandscapeOrientation() : false
@@ -140,18 +141,85 @@ export default function App() {
 
   useEffect(() => {
     if (isWhatsNew) return;
+    const validIdRe = /^[a-z0-9][a-z0-9_-]{1,47}$/;
+    let urlTried = '';
     try {
       const sp = new URLSearchParams(window.location.search);
-      const tried = String(sp.get('tried') || '').trim();
-      if (tried && /^[a-z0-9_-]{2,48}$/i.test(tried)) {
+      const rawTried = String(sp.get('tried') || '').trim().toLowerCase();
+      if (rawTried && validIdRe.test(rawTried)) {
+        urlTried = rawTried;
         recordUserAction(user?.id || 'guest', {
           type: 'tried_feature',
-          featureId: tried,
+          featureId: rawTried,
           icon: '✨',
           title: 'Explored new feature',
-          detail: tried
+          detail: rawTried
         });
       }
+    } catch {
+      // ignore
+    }
+
+    const uid = String(user?.id || '').trim();
+    if (!uid || typeof api?.recordTriedFeatures !== 'function') return;
+
+    try {
+      const sessionKey = `graffiland_synced_tried_v1:${uid}`;
+      const previouslySynced = new Set();
+      try {
+        const savedRaw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(sessionKey) : null;
+        const parsed = savedRaw ? JSON.parse(savedRaw) : [];
+        if (Array.isArray(parsed)) {
+          for (const id of parsed) {
+            const clean = String(id || '').trim().toLowerCase();
+            if (clean) previouslySynced.add(clean);
+          }
+        }
+      } catch {
+        // ignore storage restrictions
+      }
+
+      const candidateSet = new Set();
+      if (urlTried) candidateSet.add(urlTried);
+      for (const scope of [uid, 'guest']) {
+        const rows = loadUserActionHistory(scope);
+        for (const act of Array.isArray(rows) ? rows : []) {
+          if (act?.type !== 'tried_feature') continue;
+          const id = String(act?.featureId || act?.detail || '').trim().toLowerCase();
+          if (id && validIdRe.test(id)) candidateSet.add(id);
+        }
+      }
+
+      const pending = [];
+      for (const id of candidateSet) {
+        const refKey = `${uid}:${id}`;
+        if (previouslySynced.has(id) || syncedTriedFeaturesRef.current.has(refKey)) continue;
+        syncedTriedFeaturesRef.current.add(refKey);
+        pending.push(id);
+      }
+      if (pending.length === 0) return;
+
+      Promise.resolve(api.recordTriedFeatures(pending, 'whats_new'))
+        .then((res) => {
+          try {
+            if (typeof sessionStorage === 'undefined') return;
+            const merged = new Set([...previouslySynced, ...pending]);
+            if (Array.isArray(res?.triedFeatureIds)) {
+              for (const id of res.triedFeatureIds) {
+                const clean = String(id || '').trim().toLowerCase();
+                if (clean) merged.add(clean);
+              }
+            }
+            sessionStorage.setItem(sessionKey, JSON.stringify([...merged].slice(0, 200)));
+          } catch {
+            // ignore storage errors
+          }
+        })
+        .catch(() => {
+          for (const id of pending) {
+            syncedTriedFeaturesRef.current.delete(`${uid}:${id}`);
+          }
+        });
     } catch {
       // ignore
     }
