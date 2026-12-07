@@ -74,6 +74,7 @@ import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
+import MapLabelsToggleSwitch from './MapLabelsToggleSwitch.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import PreviewCalloutActions from './PreviewCalloutActions.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
@@ -194,6 +195,7 @@ export default function PlotVisitView({
   }, [isMapFull]);
 
   // Interactive selection & expandable details panel below the isometric viewport (hidden by default)
+  const [showMapLabels, setShowMapLabels] = useState(true);
   const [selectedTarget, setSelectedTarget] = useState('land'); // 'land' | 'artwork'
   const [selectedSculptureId, setSelectedSculptureId] = useState('');
   const [detailsExpanded, setDetailsExpanded] = useState(false);
@@ -1504,14 +1506,19 @@ export default function PlotVisitView({
       const bottomCenterY = Math.max(...pts.map((p) => p.y));
       const pillHeight = w < 520 ? 34 : 36;
       const minTopY = w < 520 ? 50 : 46;
+      const pinTopMobile = w < 520;
       const idealAboveY = topCenterY - pillHeight - 20;
       const placeBelow =
-        idealAboveY < minTopY && bottomCenterY + 18 + pillHeight <= h - 20;
-      const labelY = placeBelow
+        !pinTopMobile && idealAboveY < minTopY && bottomCenterY + 18 + pillHeight <= h - 20;
+      const labelY = pinTopMobile
+        ? minTopY
+        : placeBelow
         ? Math.min(h - pillHeight - 16, bottomCenterY + 18)
         : Math.max(minTopY, idealAboveY);
       const halfPad = Math.min(140, Math.max(80, Math.round(w * 0.32)));
-      const clampedX = Math.max(halfPad, Math.min(w - halfPad, topCenterX));
+      const clampedX = pinTopMobile
+        ? Math.round(w / 2)
+        : Math.max(halfPad, Math.min(w - halfPad, topCenterX));
       if (topCenterX >= -80 && topCenterX <= w + 80 && topCenterY >= -60 && topCenterY <= h + 80) {
         landTag = {
           centerX: Math.round(clampedX),
@@ -1522,7 +1529,8 @@ export default function PlotVisitView({
           fromY: Math.round(placeBelow ? labelY : labelY + pillHeight),
           toX: Math.round(topCenterX),
           toY: Math.round(placeBelow ? bottomCenterY : topCenterY),
-          placement: placeBelow ? 'south' : 'north'
+          placement: placeBelow ? 'south' : 'north',
+          pinnedTop: pinTopMobile
         };
       }
     }
@@ -1537,7 +1545,12 @@ export default function PlotVisitView({
       viewportWidth: w,
       viewportHeight: h,
       selectedSculptureId: selectedSculptureIdRef.current || '',
-      topInsetPx: w < 520 ? 52 : 48,
+      topInsetPx:
+        w < 520 && landTag
+          ? Math.max(52, Math.ceil(landTag.y + landTag.h + 8))
+          : w < 520
+          ? 52
+          : 48,
       bottomInsetPx: w < 520 ? 48 : 44,
       marginPx: w < 520 ? 8 : 14,
       gapPx: 6,
@@ -2715,11 +2728,13 @@ export default function PlotVisitView({
                 }}
                 onCopySculptureLink={handleCopyLabelArtworkLink}
                 copiedSculptureId={copiedLabelArtworkId}
+                showLabels={showMapLabels}
+                onToggleLabels={setShowMapLabels}
               />
             ) : (
               <>
                 <div ref={mapHostRef} className="mobile-parcel-map-canvas" />
-                {map2dOverlay.width > 0 && map2dOverlay.height > 0 && (
+                {showMapLabels && map2dOverlay.width > 0 && map2dOverlay.height > 0 && (
                   <svg
                     className="mobile-iso-wire-canvas"
                     viewBox={`0 0 ${map2dOverlay.width} ${map2dOverlay.height}`}
@@ -2871,6 +2886,7 @@ export default function PlotVisitView({
                     })}
                   </svg>
                 )}
+                {showMapLabels && (
                 <div
                   className="plot-iso-callout-layer"
                   data-testid="plot-iso-callout-layer"
@@ -3266,7 +3282,8 @@ export default function PlotVisitView({
                     );
                   })}
                 </div>
-                {isDesktop && (
+                )}
+                {isDesktop && showMapLabels && (
                   <NeighborEdgeArrowsOverlay
                     arrows={map2dOverlay.neighborArrows}
                     viewportWidth={map2dOverlay.width}
@@ -3275,6 +3292,10 @@ export default function PlotVisitView({
                     onSelectSculpture={(sc) => handleSelectArtworkTarget(sc, { fromEdgeTag: true })}
                   />
                 )}
+                <MapLabelsToggleSwitch
+                  checked={showMapLabels}
+                  onToggle={setShowMapLabels}
+                />
                 <div
                   className="map-compact-fab-row"
                   onPointerDown={(e) => e.stopPropagation()}

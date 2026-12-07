@@ -40,6 +40,7 @@ import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
 import { buildCopyLinkIconSvgHtml } from './CopyLinkIcon.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
+import MapLabelsToggleSwitch from './MapLabelsToggleSwitch.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -73,8 +74,23 @@ export default function MapView({
   isFullExpanded = false,
   hideFloatingButtons = false,
   onToggleFullMap = null,
-  searchFocusLocation = null
+  searchFocusLocation = null,
+  showLabels = null,
+  onToggleLabels = null
 }) {
+  const [internalShowLabels, setInternalShowLabels] = useState(true);
+  const effectiveShowLabels = typeof showLabels === 'boolean' ? showLabels : internalShowLabels;
+  const handleToggleLabels = useCallback(
+    (nextVal) => {
+      const next = typeof nextVal === 'boolean' ? nextVal : !effectiveShowLabels;
+      if (typeof onToggleLabels === 'function') {
+        onToggleLabels(next);
+      } else {
+        setInternalShowLabels(next);
+      }
+    },
+    [effectiveShowLabels, onToggleLabels]
+  );
   const stageRef = useRef(null);
   const mapHostRef = useRef(null);
   const mapRef = useRef(null);
@@ -1252,9 +1268,17 @@ export default function MapView({
         </div>
       )}
 
-      <div ref={stageRef} className={`map-container ${compact ? 'compact' : ''}`} data-map-mode="2d" data-map-theme={mapTheme}>
+      <div
+        ref={stageRef}
+        className={`map-container ${compact ? 'compact' : ''} ${
+          effectiveShowLabels ? '' : 'is-labels-hidden'
+        }`.trim()}
+        data-map-mode="2d"
+        data-map-theme={mapTheme}
+        data-labels-visible={effectiveShowLabels ? 'true' : 'false'}
+      >
         <div ref={mapHostRef} className={isDarkMap ? '' : 'is-map-light'} style={{ width: '100%', height: '100%' }} />
-        {!hideFloatingButtons && (
+        {!hideFloatingButtons && effectiveShowLabels && (
           <NeighborEdgeArrowsOverlay
             arrows={neighborArrows}
             onSelectParcel={(p) => onSelectParcelRef.current?.(p)}
@@ -1335,7 +1359,8 @@ export default function MapView({
             </span>
           </div>
         )}
-        {!(compact && !isFullExpanded && selectedParcelId) &&
+        {effectiveShowLabels &&
+          !(compact && !isFullExpanded && selectedParcelId) &&
           labelDensity.hiddenInViewCount > 0 && (
             <div
               className="map2d-label-density-pill"
@@ -1349,6 +1374,12 @@ export default function MapView({
               </span>
             </div>
           )}
+        {!hideFloatingButtons && (
+          <MapLabelsToggleSwitch
+            checked={effectiveShowLabels}
+            onToggle={handleToggleLabels}
+          />
+        )}
         {sculptures.length === 0 && parcels.length === 0 && (
           <div
             style={{

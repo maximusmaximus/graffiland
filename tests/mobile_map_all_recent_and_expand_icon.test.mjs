@@ -290,12 +290,12 @@ describe('MobileMapSheet: "All" rename, "Recent" view, and in-map Expand icon', 
 
     const view = RTL.render(React.createElement(StatefulHarness));
 
-    // Toggle shows Nearest (1), All (3) [NOT "All Lands"], Recent
+    // Toggle shows clean count-free Nearest, All [NOT "All Lands" or "(N)"], Recent
     const nearBtn = view.getByTestId('mobile-map-filter-nearby-btn');
     const allBtn = view.getByTestId('mobile-map-filter-all-btn');
     const recentBtn = view.getByTestId('mobile-map-filter-recent-btn');
-    assert.equal(nearBtn.textContent.trim(), 'Nearest (1)');
-    assert.equal(allBtn.textContent.trim(), 'All (3)');
+    assert.equal(nearBtn.textContent.trim(), 'Nearest');
+    assert.equal(allBtn.textContent.trim(), 'All');
     assert.equal(allBtn.textContent.includes('All Lands'), false);
     assert.equal(recentBtn.textContent.trim(), 'Recent');
 
@@ -357,7 +357,8 @@ describe('MobileMapSheet: "All" rename, "Recent" view, and in-map Expand icon', 
     RTL.fireEvent.click(view.getByTestId('mobile-map-fullscreen-btn'));
     assert.equal(view.getByTestId('mobile-map-overlay').getAttribute('data-map-fullscreen'), 'true');
     assert.equal(view.queryByTestId('mobile-map-expand-header-btn'), null);
-    assert.ok(view.getByTestId('mobile-map-filter-all-btn').textContent.trim() === 'All (3)');
+    assert.equal(view.getByTestId('mobile-map-filter-nearby-btn').textContent.trim(), 'Nearest');
+    assert.equal(view.getByTestId('mobile-map-filter-all-btn').textContent.trim(), 'All');
     assert.ok(view.getByTestId('mobile-map-filter-recent-btn').getAttribute('aria-pressed') === 'true');
     assert.ok(view.getByTestId('mobile-map-fullscreen-dock').textContent.includes('5m ago'));
 
