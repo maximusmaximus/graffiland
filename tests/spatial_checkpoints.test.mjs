@@ -53,7 +53,7 @@ async function createTestEnv({ widthM = 20, depthM = 20, heightM = 18, rotationD
   const sqlite = new DatabaseSync(':memory:');
   const schemaSql = fs.readFileSync(path.join(ROOT, 'worker', 'schema.sql'), 'utf8');
   const migSql = fs.readFileSync(
-    path.join(ROOT, 'worker', 'migrations', '0022_spatial_checkpoints.sql'),
+    path.join(ROOT, 'worker', 'migrations', '0023_spatial_checkpoints.sql'),
     'utf8'
   );
   sqlite.exec(schemaSql);

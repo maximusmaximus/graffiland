@@ -19,7 +19,7 @@ describe('Zero-Downtime Stability: D1 Schema Idempotency, Client Chunk-Skew Guar
     const schemaPath = path.join(ROOT, 'worker', 'schema.sql');
     const telemetryMigPath = path.join(ROOT, 'worker', 'migrations', '0013_client_telemetry.sql');
     const usageMigPath = path.join(ROOT, 'worker', 'migrations', '0021_catalog_model_usage.sql');
-    const cpMigPath = path.join(ROOT, 'worker', 'migrations', '0022_spatial_checkpoints.sql');
+    const cpMigPath = path.join(ROOT, 'worker', 'migrations', '0023_spatial_checkpoints.sql');
     const schemaSql = fs.readFileSync(schemaPath, 'utf8');
     const telemetrySql = fs.readFileSync(telemetryMigPath, 'utf8');
     const usageSql = fs.readFileSync(usageMigPath, 'utf8');

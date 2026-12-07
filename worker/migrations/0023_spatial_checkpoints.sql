@@ -1,4 +1,4 @@
--- 0022_spatial_checkpoints.sql
+-- 0023_spatial_checkpoints.sql
 -- SPRAY.LAND Framework Primitive 2.7: Spatial Checkpoints & Gate Courses.
 -- Strictly additive migration for zero-downtime D1 deploys.
 -- Unlimited checkpoints per Land/group via normalized pass rows & chunked batch inserts.
