@@ -20,7 +20,12 @@ import {
   resolveParcelVolumeForPlacement
 } from '../../../shared/sculpturePlacement.mjs';
 import { api, API_BASE } from '../utils/api.js';
-import { copyToClipboard } from '../utils/clipboard.js';
+import { buildApprovalToastCopyActions, copyToClipboard } from '../utils/clipboard.js';
+import {
+  notifyPendingRequestResolved,
+  startSlowPendingTimer,
+  subscribePendingRequestResolved
+} from '../utils/pendingRequestSync.js';
 import { isWebAuthnSupported, registerHardwarePasskey } from '../utils/passkeyClient.js';
 import {
   formatDistance,
@@ -117,7 +122,18 @@ export default function LandManagementModal({
   const [maxReprojErrPx, setMaxReprojErrPx] = useState(8.0);
   const [passkeys, setPasskeys] = useState([]);
   const [pendingApprovals, setPendingApprovals] = useState([]);
+  const [previewActionBusyId, setPreviewActionBusyId] = useState('');
+  const [previewActionBusyType, setPreviewActionBusyType] = useState('');
+  const [previewActionSlowId, setPreviewActionSlowId] = useState('');
   const [expandedRevIds, setExpandedRevIds] = useState({});
+
+  useEffect(() => {
+    return subscribePendingRequestResolved(({ requestId }) => {
+      setPendingApprovals((prev) =>
+        prev.some((r) => r?.id === requestId) ? prev.filter((r) => r?.id !== requestId) : prev
+      );
+    });
+  }, []);
   const [manualContribInput, setManualContribInput] = useState('');
   const [whitelistInput, setWhitelistInput] = useState('');
   const [eraseConfirmInput, setEraseConfirmInput] = useState('');
@@ -386,6 +402,159 @@ export default function LandManagementModal({
       onSelectSculpture(targetPreview);
     },
     [handleOpenPendingInbox, onClose, onSelectSculpture]
+  );
+
+  const handleApprovePendingFromLabel = useCallback(
+    async (previewSc) => {
+      const reqId = String(
+        previewSc?.pendingRequest?.id || previewSc?.pendingRequestId || ''
+      ).trim();
+      if (!reqId || !user?.id || previewActionBusyId) return;
+      setPreviewActionBusyId(reqId);
+      setPreviewActionBusyType('approve');
+      setPreviewActionSlowId('');
+      try {
+        let reqItem =
+          previewSc?.pendingRequest ||
+          (pendingApprovals || []).find((r) => r?.id === reqId) ||
+          null;
+        if (!reqItem?.canonicalMessage && typeof api.getSignatureRequest === 'function') {
+          try {
+            const sigRes = await api.getSignatureRequest(reqId);
+            if (sigRes?.request?.id) reqItem = sigRes.request;
+          } catch {
+            // proceed with minimal request metadata
+          }
+        }
+        let extSig = '';
+        if (
+          reqItem?.canonicalMessage &&
+          reqItem?.ownerAddress &&
+          user?.walletAddress &&
+          user.walletAddress.toLowerCase() !== reqItem.ownerAddress.toLowerCase() &&
+          typeof window !== 'undefined' &&
+          window.ethereum
+        ) {
+          extSig = await window.ethereum.request({
+            method: 'personal_sign',
+            params: [reqItem.canonicalMessage, reqItem.ownerAddress]
+          });
+        }
+        const signRes = await api.mobileSignRequest(reqId, extSig ? { signature: extSig } : {});
+        if (signRes?.notification?.id && typeof api.markNotificationsRead === 'function') {
+          api.markNotificationsRead({ ids: [signRes.notification.id] }).catch(() => {});
+        }
+        setPendingApprovals((prev) => prev.filter((r) => r?.id !== reqId));
+        const title = String(
+          reqItem?.summaryTitle || previewSc?.title || reqItem?.payload?.title || 'Artwork'
+        ).trim();
+        const parcelId = String(
+          signRes?.result?.sculpture?.parcelId ||
+            signRes?.result?.parcel?.parcelId ||
+            activeParcel?.parcelId ||
+            reqItem?.parcelId ||
+            previewSc?.parcelId ||
+            ''
+        ).trim();
+        const landTitle = String(
+          customName ||
+            activeParcel?.customName ||
+            activeParcel?.displayName ||
+            signRes?.result?.parcel?.customName ||
+            'your land'
+        ).trim();
+        const sculptureId = String(
+          signRes?.result?.sculpture?.id || reqItem?.sculptureId || ''
+        ).trim();
+        const copyActions = buildApprovalToastCopyActions([
+          {
+            action: reqItem?.action || signRes?.request?.action || '',
+            parcelId,
+            landTitle: landTitle === 'your land' ? '' : landTitle,
+            sculptureId,
+            title
+          }
+        ]);
+        notifyPendingRequestResolved({
+          requestId: reqId,
+          outcome: 'approved',
+          parcelId,
+          sculptureId,
+          notificationId: String(signRes?.notification?.id || '').trim(),
+          result: signRes
+        });
+        notifySettingsSaved(`Approved "${title}" — now live on "${landTitle}".`, {
+          title: 'Model Approved & Live',
+          durationMs: 7000,
+          ...(copyActions.length > 0 ? { extraActions: copyActions } : {})
+        });
+        onWorkspaceChanged?.();
+      } catch (err) {
+        notifySettingsSaved(`⚠️ ${err?.message || 'Could not approve transaction.'}`, {
+          tone: 'error',
+          durationMs: 6500
+        });
+      } finally {
+        setPreviewActionBusyId('');
+        setPreviewActionBusyType('');
+        setPreviewActionSlowId('');
+      }
+    },
+    [
+      activeParcel?.customName,
+      activeParcel?.displayName,
+      activeParcel?.parcelId,
+      customName,
+      onWorkspaceChanged,
+      pendingApprovals,
+      previewActionBusyId,
+      user?.id,
+      user?.walletAddress
+    ]
+  );
+
+  const handleRejectPendingFromLabel = useCallback(
+    async (previewSc) => {
+      const reqId = String(
+        previewSc?.pendingRequest?.id || previewSc?.pendingRequestId || ''
+      ).trim();
+      if (!reqId || !user?.id || previewActionBusyId) return;
+      setPreviewActionBusyId(reqId);
+      setPreviewActionBusyType('reject');
+      setPreviewActionSlowId('');
+      const cancelSlowTimer = startSlowPendingTimer(() => {
+        setPreviewActionSlowId(reqId);
+      });
+      try {
+        await api.rejectSignatureRequest(reqId);
+        setPendingApprovals((prev) => prev.filter((r) => r?.id !== reqId));
+        const reqItem =
+          previewSc?.pendingRequest ||
+          (pendingApprovals || []).find((r) => r?.id === reqId) ||
+          null;
+        const title = String(
+          reqItem?.summaryTitle || previewSc?.title || reqItem?.payload?.title || 'Artwork'
+        ).trim();
+        notifyPendingRequestResolved({
+          requestId: reqId,
+          outcome: 'rejected',
+          parcelId: String(activeParcel?.parcelId || previewSc?.parcelId || '').trim()
+        });
+        notifySettingsSaved(`Rejected "${title}".`);
+        onWorkspaceChanged?.();
+      } catch (err) {
+        notifySettingsSaved(`⚠️ ${err?.message || 'Could not reject transaction.'}`, {
+          tone: 'error',
+          durationMs: 5500
+        });
+      } finally {
+        cancelSlowTimer();
+        setPreviewActionBusyId('');
+        setPreviewActionBusyType('');
+        setPreviewActionSlowId('');
+      }
+    },
+    [activeParcel?.parcelId, onWorkspaceChanged, pendingApprovals, previewActionBusyId, user?.id]
   );
 
   function focusLandPreviewSection() {
@@ -1112,6 +1281,11 @@ export default function LandManagementModal({
                         : null
                     }
                     onReviewPendingPreview={handleReviewPendingPreview}
+                    onApprovePendingPreview={user?.id ? handleApprovePendingFromLabel : null}
+                    onRejectPendingPreview={user?.id ? handleRejectPendingFromLabel : null}
+                    pendingActionBusyId={previewActionBusyId}
+                    pendingActionBusyType={previewActionBusyType}
+                    pendingActionSlowId={previewActionSlowId}
                     showAgentNames={Boolean(user?.showAgentNames)}
                     ownerUsername={
                       user?.username ||

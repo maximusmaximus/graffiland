@@ -1706,7 +1706,8 @@ export function computeSideArtworkCallouts({
   dockOutsideBox = false,
   boxGapPx = 20,
   avoidRects = [],
-  avoidObjects = true
+  avoidObjects = true,
+  hasPendingQuickActions = false
 } = {}) {
   const visible = (sculptures || []).filter((sc) => sc && !sc.hidden && sc.id);
   if (visible.length === 0 || viewportWidth <= 0 || viewportHeight <= 0) return [];
@@ -1735,8 +1736,9 @@ export function computeSideArtworkCallouts({
   const elbowStub = isNarrow ? 8 : dockOutsideBox && landBox ? Math.max(8, Math.round(boxGapPx * 0.45)) : 16;
   const getItemChromePx = (item) => {
     const previewPad = item?.isPendingPreview ? 48 : 0;
-    // Non-pending models include Details (👀) + Share Link (🔗) + Open (↗); pending previews include Open Preview (👁️)
-    const builtInActionCount = item?.isPendingPreview ? 1 : 3;
+    // Non-pending models include Details (👀) + Share Link (🔗) + Open (↗);
+    // pending previews include Open Preview (👁️), plus Approve (✅) + Reject (❌) when quick actions are enabled.
+    const builtInActionCount = item?.isPendingPreview ? (hasPendingQuickActions ? 3 : 1) : 3;
     const baseChromePx =
       sizing.textPadX + sizing.borderChromePx + builtInActionCount * sizing.actionBtnPx;
     const extraChrome =

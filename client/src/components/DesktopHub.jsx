@@ -84,6 +84,11 @@ import {
   mergeApprovedSculptureIntoList
 } from '../utils/approvalNavigation.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import {
+  notifyPendingRequestResolved,
+  startSlowPendingTimer,
+  subscribePendingRequestResolved
+} from '../utils/pendingRequestSync.js';
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
 import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js';
@@ -408,7 +413,20 @@ export default function DesktopHub({
   const [pendingApprovals, setPendingApprovals] = useState([]);
   const [pendingApprovalsLoaded, setPendingApprovalsLoaded] = useState(false);
   const [previewApprovalBusyId, setPreviewApprovalBusyId] = useState('');
+  const [previewApprovalBusyAction, setPreviewApprovalBusyAction] = useState('');
+  const [previewApprovalSlowId, setPreviewApprovalSlowId] = useState('');
   const [previewApprovalErrors, setPreviewApprovalErrors] = useState({});
+
+  useEffect(() => {
+    return subscribePendingRequestResolved(({ requestId }) => {
+      setPendingApprovals((prev) =>
+        prev.some((r) => r?.id === requestId) ? prev.filter((r) => r?.id !== requestId) : prev
+      );
+      setSelected((prev) =>
+        prev?.isPendingPreview && prev.pendingRequestId === requestId ? null : prev
+      );
+    });
+  }, []);
   const notifiedRepairKeysRef = useRef(new Set());
   const [mcpNotice, setMcpNotice] = useState('');
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
@@ -1491,6 +1509,8 @@ export default function DesktopHub({
     if (!reqItem?.id || !user?.id || previewApprovalBusyId) return;
     const autoFitScale = Boolean(options?.autoFitScale);
     setPreviewApprovalBusyId(reqItem.id);
+    setPreviewApprovalBusyAction('approve');
+    setPreviewApprovalSlowId('');
     setPreviewApprovalErrors((prev) => {
       if (!prev[reqItem.id]) return prev;
       const next = { ...prev };
@@ -1571,6 +1591,14 @@ export default function DesktopHub({
             }
           : {})
       });
+      notifyPendingRequestResolved({
+        requestId: reqItem.id,
+        outcome: 'approved',
+        parcelId: outcome.parcelId || reqItem.parcelId || '',
+        sculptureId: outcome.sculptureId || '',
+        notificationId: String(signRes?.notification?.id || '').trim(),
+        result: signRes
+      });
       handleDesktopApprovalResolved({
         type: 'approved',
         requestId: reqItem.id,
@@ -1592,15 +1620,31 @@ export default function DesktopHub({
       notifySettingsSaved(`⚠️ ${errMsg}`, { tone: 'error', durationMs: 6500 });
     } finally {
       setPreviewApprovalBusyId('');
+      setPreviewApprovalBusyAction('');
+      setPreviewApprovalSlowId('');
     }
   }
 
   async function handleRejectPendingFromPreview(reqItem) {
     if (!reqItem?.id || !user?.id || previewApprovalBusyId) return;
     setPreviewApprovalBusyId(reqItem.id);
+    setPreviewApprovalBusyAction('reject');
+    setPreviewApprovalSlowId('');
+    const cancelSlowTimer = startSlowPendingTimer(() => {
+      setPreviewApprovalSlowId(reqItem.id);
+    });
     try {
       await api.rejectSignatureRequest(reqItem.id);
       const title = reqItem.summaryTitle || reqItem.payload?.title || 'Transaction';
+      setPendingApprovals((prev) => prev.filter((r) => r?.id !== reqItem.id));
+      setSelected((prev) =>
+        prev?.isPendingPreview && prev.pendingRequestId === reqItem.id ? null : prev
+      );
+      notifyPendingRequestResolved({
+        requestId: reqItem.id,
+        outcome: 'rejected',
+        parcelId: String(reqItem.parcelId || reqItem.payload?.parcelId || '').trim()
+      });
       notifySettingsSaved(`Rejected "${title}".`);
       handleDesktopApprovalResolved({ requestId: reqItem.id });
     } catch (err) {
@@ -1609,7 +1653,10 @@ export default function DesktopHub({
         durationMs: 5000
       });
     } finally {
+      cancelSlowTimer();
       setPreviewApprovalBusyId('');
+      setPreviewApprovalBusyAction('');
+      setPreviewApprovalSlowId('');
     }
   }
 
@@ -3741,6 +3788,43 @@ export default function DesktopHub({
                 setDeleteConfirmSculpture(sc);
               }}
               onCopySculptureLink={handleCopySculptureShareLink}
+              onApprovePendingPreview={
+                user?.id
+                  ? (sc) => {
+                      const reqItem =
+                        sc?.pendingRequest ||
+                        (pendingApprovals || []).find((r) => r?.id === sc?.pendingRequestId) ||
+                        (sc?.pendingRequestId
+                          ? {
+                              id: sc.pendingRequestId,
+                              parcelId: sc.parcelId || '',
+                              summaryTitle: sc.title || 'Transaction'
+                            }
+                          : null);
+                      if (reqItem?.id) handleApprovePendingFromPreview(reqItem);
+                    }
+                  : null
+              }
+              onRejectPendingPreview={
+                user?.id
+                  ? (sc) => {
+                      const reqItem =
+                        sc?.pendingRequest ||
+                        (pendingApprovals || []).find((r) => r?.id === sc?.pendingRequestId) ||
+                        (sc?.pendingRequestId
+                          ? {
+                              id: sc.pendingRequestId,
+                              parcelId: sc.parcelId || '',
+                              summaryTitle: sc.title || 'Transaction'
+                            }
+                          : null);
+                      if (reqItem?.id) handleRejectPendingFromPreview(reqItem);
+                    }
+                  : null
+              }
+              pendingActionBusyId={previewApprovalBusyId}
+              pendingActionBusyType={previewApprovalBusyAction}
+              pendingActionSlowId={previewApprovalSlowId}
               onSelectParcel={handleLandNameActivate}
               onOpenLandPreview={openLandShowcase}
               onNavigateParcel={focusLandOnMap}
