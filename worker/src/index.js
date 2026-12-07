@@ -230,6 +230,7 @@ import {
   directOwnerUpdateParcel,
   directOwnerUpdateSculpture,
   disconnectMcpPairing,
+  findDuplicateSculptureOnLand,
   getLandSettingsInternal,
   getMyLandsWorkspace,
   getPublicParcelDetail,
@@ -237,6 +238,7 @@ import {
   getSignatureRequestPreviewModel,
   handleMcpJsonRpc,
   inspectParcelFitForModel,
+  isMissingColumnError,
   isUserLandOwner,
   isUserParcelContributor,
   listLandChatWhitelist,
@@ -2702,7 +2704,7 @@ export default {
           .bind(...bindParams)
           .first();
       } catch (err) {
-        if (!/no such column/i.test(String(err?.message || ''))) throw err;
+        if (!isMissingColumnError(err)) throw err;
         return await env.DB.prepare(`${WORKER_SCULPTURE_SELECT_FALLBACK_SQL} WHERE ${whereSql}`)
           .bind(...bindParams)
           .first();
@@ -2736,7 +2738,7 @@ export default {
           .all();
         results = resAll.results || [];
       } catch (err) {
-        if (!/no such column/i.test(String(err?.message || ''))) throw err;
+        if (!isMissingColumnError(err)) throw err;
         const fallbackSql = buildSculptureSelectSql({
           includeVoxels,
           includeExtendedAttribution: false
@@ -6282,6 +6284,14 @@ export default {
 
         let effectiveAnchorOffset = anchorCheck.offset;
         let autoFitApplied = null;
+        const hasExplicitAnchorOffset = Boolean(
+          body?.anchorOffset &&
+            typeof body.anchorOffset === 'object' &&
+            (body.anchorOffset.dx !== undefined ||
+              body.anchorOffset.dy !== undefined ||
+              body.anchorOffset.dz !== undefined)
+        );
+        const allowDuplicate = body?.allowDuplicate === true;
         if (resolvedTarget.matchedExisting) {
           const fitRes = await validateOrAutoFitMobilePublishOnLand(d1Adapter, {
             parcelId: effectiveParcelId,
@@ -6294,7 +6304,9 @@ export default {
             voxels: publishedVoxels,
             customModel: resolvedCustomModel,
             anchorOffset: effectiveAnchorOffset,
-            autoFit: Boolean(body?.autoFit || body?.autoFitScale)
+            autoFit: Boolean(body?.autoFit || body?.autoFitScale),
+            allowDuplicate,
+            hasExplicitPosition: hasExplicitAnchorOffset
           });
           if (!fitRes.ok) {
             return jsonResponse(
@@ -6307,7 +6319,14 @@ export default {
                 suggestedScale: fitRes.suggestedScale,
                 collidingItems: fitRes.collidingItems,
                 collidingIds: fitRes.collidingIds,
-                parcelDimensions: fitRes.parcelDimensions
+                parcelDimensions: fitRes.parcelDimensions,
+                ...(fitRes.existingSculptureId
+                  ? {
+                      existingSculptureId: fitRes.existingSculptureId,
+                      existingTitle: fitRes.existingTitle,
+                      matchReason: fitRes.matchReason
+                    }
+                  : {})
               },
               fitRes.status || 409,
               request
@@ -6368,6 +6387,35 @@ export default {
             env,
             cfg
           );
+
+          if (resolvedTarget.matchedExisting && resolvedCustomModel && ipfsResult?.modelCid) {
+            const postPinDup = await findDuplicateSculptureOnLand(d1Adapter, {
+              parcelId: effectiveParcelId,
+              title: validation.title,
+              customModel: resolvedCustomModel,
+              modelCid: ipfsResult.modelCid,
+              allowDuplicate,
+              hasExplicitPosition: hasExplicitAnchorOffset
+            });
+            if (postPinDup) {
+              if (quotaConsumed) {
+                await refundRelayerQuota(d1Adapter, { userId: user.id });
+                quotaConsumed = false;
+              }
+              return jsonResponse(
+                {
+                  error: `"${postPinDup.existingTitle || validation.title}" is already placed on "${resolvedTarget.displayName || effectiveParcelId}". Duplicate copies of the same object are blocked on this land.`,
+                  code: 'DUPLICATE_SCULPTURE_ON_LAND',
+                  canAutoFit: false,
+                  existingSculptureId: postPinDup.existingSculptureId,
+                  existingTitle: postPinDup.existingTitle,
+                  matchReason: postPinDup.matchReason
+                },
+                409,
+                request
+              );
+            }
+          }
 
           mintResult = await mintOnChainOrSimulate(
             {

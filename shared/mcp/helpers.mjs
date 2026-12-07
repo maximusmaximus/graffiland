@@ -44,6 +44,37 @@ export function normalizeParcelId(raw) {
   return String(raw || '').trim().toUpperCase();
 }
 
+/**
+ * Matches SQLite / Cloudflare D1 missing-column errors across SELECT/UPDATE
+ * (`no such column: <col>`) and INSERT (`table <tbl> has no column named <col>`).
+ *
+ * @param {any} err
+ * @param {string} [columnName]
+ * @returns {boolean}
+ */
+export function isMissingColumnError(err, columnName = '') {
+  const msg = String(err?.message || err || '');
+  if (!/(?:no such column|has no column named)/i.test(msg)) return false;
+  const col = String(columnName || '').trim();
+  if (!col) return true;
+  const escaped = col.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:no such column|has no column named)[^\\n]*\\b${escaped}\\b`, 'i').test(msg);
+}
+
+/**
+ * Normalizes affected-row counts across Node SQLite (`res.changes`) and
+ * Cloudflare D1 (`res.meta.changes`). Returns `null` if a test stub returns void.
+ *
+ * @param {any} res
+ * @returns {number | null}
+ */
+export function getDbRunChanges(res) {
+  if (!res || typeof res !== 'object') return null;
+  if (typeof res.changes === 'number') return res.changes;
+  if (typeof res.meta?.changes === 'number') return res.meta.changes;
+  return null;
+}
+
 export function validateEditableTitleAndDescription({ title, description }) {
   const errors = [];
   let policyViolation = false;
@@ -468,7 +499,7 @@ export async function fetchSculptureWithModelRow(db, sculptureId) {
       sculptureId
     ]);
   } catch (err) {
-    if (!/no such column/i.test(String(err?.message || ''))) throw err;
+    if (!isMissingColumnError(err)) throw err;
     return db.get(
       `${buildSculptureSelectSql({ includeVoxels: true, includeExtendedAttribution: false })} WHERE s.id = ?`,
       [sculptureId]

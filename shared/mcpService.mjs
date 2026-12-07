@@ -43,6 +43,7 @@ import {
   checkSculptureEditPermission,
   checkSculptureOrLandOwnership,
   checkSculptureOwnership,
+  isMissingColumnError,
   isUserLandOwner,
   isUserParcelContributor,
   normalizeParcelId,
@@ -71,6 +72,7 @@ import {
   directOwnerSetSculptureVisibility,
   directOwnerUpdateParcel,
   directOwnerUpdateSculpture,
+  findDuplicateSculptureOnLand,
   getLandSettingsInternal,
   getMyLandsWorkspace,
   getPublicParcelDetail,
@@ -215,12 +217,14 @@ export {
   directOwnerUpdateSculpture,
   disconnectMcpPairing,
   enqueueGuestProposalForLandOwner,
+  findDuplicateSculptureOnLand,
   getLandSettingsInternal,
   getMyLandsWorkspace,
   getPublicParcelDetail,
   getSignatureRequest,
   getSignatureRequestPreviewModel,
   inspectParcelFitForModel,
+  isMissingColumnError,
   isUserLandOwner,
   isUserParcelContributor,
   listLandChatWhitelist,
@@ -736,7 +740,8 @@ export async function handleMcpJsonRpc(
             lng: args.lng,
             altitude: args.altitude,
             previewDataUrl: args.previewDataUrl,
-            ...(args.txHash ? { txHash: args.txHash } : {})
+            ...(args.txHash ? { txHash: args.txHash } : {}),
+            ...(args.allowDuplicate === true ? { allowDuplicate: true } : {})
           };
         } else {
           const validation = validatePublishPayload({
@@ -757,7 +762,8 @@ export async function handleMcpJsonRpc(
             lng: args.lng,
             altitude: args.altitude,
             previewDataUrl: args.previewDataUrl,
-            ...(args.txHash ? { txHash: args.txHash } : {})
+            ...(args.txHash ? { txHash: args.txHash } : {}),
+            ...(args.allowDuplicate === true ? { allowDuplicate: true } : {})
           };
         }
         await preflightCreateSculptureOnLand(db, { parcelCtx, payload: createPayload });

@@ -95,6 +95,7 @@ import {
   checkSculptureOrLandOwnership,
   fetchSculptureWithModelRow,
   getLatestParcelDisplayName,
+  isMissingColumnError,
   normalizeParcelId,
   resolvePreferredOwnerWallet,
   resolveUserWalletAddresses,
@@ -803,6 +804,276 @@ export async function inspectParcelFitForModel(
  *  - Otherwise returns `{ ok: false, status: 409, code, error, canAutoFit, autoFitPlacement, ... }`
  *    so the client can offer a one-tap "Auto-Fit & Move to Open Spot" action.
  */
+function normalizeDuplicateTitleKey(title) {
+  return String(title || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeDuplicateModelUrlKey(rawUrl) {
+  return String(rawUrl || '').trim().replace(/#.*$/, '');
+}
+
+function isRealisticContentCid(cid) {
+  const clean = String(cid || '').trim();
+  return clean.length >= 32 && /^[A-Za-z0-9]+$/.test(clean);
+}
+
+/**
+ * Computes a deterministic geometry hash for a voxel array (order-independent).
+ *
+ * @param {any[]} voxels
+ * @returns {string}
+ */
+export function computeCanonicalVoxelsHash(voxels) {
+  if (!Array.isArray(voxels) || voxels.length === 0) return '';
+  const items = [];
+  for (const v of voxels) {
+    if (!v || typeof v !== 'object') continue;
+    const x = Math.round((Number(v.x) || 0) * 1000);
+    const y = Math.round((Number(v.y) || 0) * 1000);
+    const z = Math.round((Number(v.z) || 0) * 1000);
+    const c = String(v.color || v.c || '').trim().toLowerCase();
+    const s = Math.round((Number(v.size ?? v.s ?? 1) || 1) * 1000);
+    items.push(`${x},${y},${z},${c},${s}`);
+  }
+  if (items.length === 0) return '';
+  items.sort();
+  return ethers.keccak256(ethers.toUtf8Bytes(items.join('|')));
+}
+
+/**
+ * Computes a keccak256 digest over raw 3D model bytes.
+ *
+ * @param {Uint8Array | ArrayLike<number> | null | undefined} bytes
+ * @returns {string}
+ */
+export function computeModelBytesHash(bytes) {
+  if (!bytes || typeof bytes.length !== 'number' || bytes.length === 0) return '';
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return ethers.keccak256(view);
+}
+
+/**
+ * Checks whether an identical visible (`hidden = 0`) 3D model or voxel artwork already
+ * exists on `parcelId`, or whether a non-empty on-chain `txHash` was already persisted.
+ * Only allows intentional content duplicates when BOTH `allowDuplicate === true` AND
+ * `hasExplicitPosition === true` (so retries / auto-pocket fallbacks can never stack copies).
+ */
+export async function findDuplicateSculptureOnLand(
+  db,
+  {
+    parcelId,
+    title = '',
+    customModel = null,
+    voxels = [],
+    modelCid = '',
+    txHash = '',
+    allowDuplicate = false,
+    hasExplicitPosition = false
+  }
+) {
+  const cleanTxHash = String(txHash || '').trim();
+  if (cleanTxHash.length >= 10) {
+    const dupTx = await db
+      .get(
+        `SELECT id, title, parcel_id
+         FROM sculptures
+         WHERE hidden = 0 AND tx_hash != '' AND LOWER(tx_hash) = LOWER(?)
+         LIMIT 1`,
+        [cleanTxHash]
+      )
+      .catch(() => null);
+    if (dupTx?.id) {
+      return {
+        existingSculptureId: String(dupTx.id),
+        existingTitle: String(dupTx.title || ''),
+        existingParcelId: String(dupTx.parcel_id || ''),
+        matchReason: 'tx_hash',
+        isTxHash: true
+      };
+    }
+  }
+
+  if (allowDuplicate && hasExplicitPosition) {
+    return null;
+  }
+
+  const cleanParcelId = normalizeParcelId(parcelId);
+  if (!cleanParcelId) return null;
+
+  const existingRows = await db
+    .all(
+      `SELECT s.id, s.title, s.ipfs_model_cid, s.voxel_count,
+              COALESCE(sm.model_url, '') AS model_url,
+              COALESCE(sm.model_cid, '') AS model_cid,
+              COALESCE(sm.model_format, '') AS model_format,
+              COALESCE(sm.byte_length, 0) AS byte_length
+       FROM sculptures s
+       LEFT JOIN sculpture_models sm ON sm.sculpture_id = s.id
+       WHERE s.parcel_id = ? AND s.hidden = 0
+       ORDER BY s.created_at ASC`,
+      [cleanParcelId]
+    )
+    .catch(() => []);
+
+  if (!existingRows || existingRows.length === 0) return null;
+
+  const titleKey = normalizeDuplicateTitleKey(title);
+  const candidateCid = String(modelCid || customModel?.modelCid || '').trim();
+
+  if (customModel) {
+    const candidateUrl = normalizeDuplicateModelUrlKey(
+      customModel.externalUrl || customModel.modelUrl || ''
+    );
+    const candidateFormat = String(customModel.format || '').trim().toLowerCase();
+    const candidateByteLen = Number(customModel.byteLength || customModel.bytes?.length || 0);
+    let candidateBytesHash = '';
+
+    for (const row of existingRows) {
+      const rowCid = String(row.model_cid || row.ipfs_model_cid || '').trim();
+      const rowUrl = normalizeDuplicateModelUrlKey(row.model_url);
+      const rowFormat = String(row.model_format || '').trim().toLowerCase();
+      const rowByteLen = Number(row.byte_length || 0);
+      const rowTitleKey = normalizeDuplicateTitleKey(row.title);
+      const isRowCustomModel = Boolean(
+        rowFormat || rowByteLen > 0 || rowUrl || row.model_cid || Number(row.voxel_count || 0) === 0
+      );
+
+      // 1. Exact IPFS model CID match (guard against tiny test stub CIDs across different-sized models)
+      if (candidateCid && rowCid && candidateCid === rowCid && isRowCustomModel) {
+        const sameByteLen =
+          candidateByteLen > 0 && rowByteLen > 0 && candidateByteLen === rowByteLen;
+        const unknownByteLen = candidateByteLen === 0 || rowByteLen === 0;
+        if (sameByteLen || (unknownByteLen && isRealisticContentCid(candidateCid))) {
+          return {
+            existingSculptureId: String(row.id),
+            existingTitle: String(row.title || ''),
+            matchReason: 'ipfs_model_cid',
+            isTxHash: false
+          };
+        }
+      }
+
+      // 2. Exact external model URL match
+      if (candidateUrl && rowUrl && candidateUrl === rowUrl) {
+        return {
+          existingSculptureId: String(row.id),
+          existingTitle: String(row.title || ''),
+          matchReason: 'model_url',
+          isTxHash: false
+        };
+      }
+
+      // 3. Same format & byte length: match exact title OR identical decoded model bytes
+      if (
+        candidateByteLen > 0 &&
+        rowByteLen === candidateByteLen &&
+        (!candidateFormat || !rowFormat || candidateFormat === rowFormat)
+      ) {
+        if (titleKey && rowTitleKey && titleKey === rowTitleKey) {
+          return {
+            existingSculptureId: String(row.id),
+            existingTitle: String(row.title || ''),
+            matchReason: 'title_and_model_size',
+            isTxHash: false
+          };
+        }
+        if (customModel.bytes && customModel.bytes.length > 0) {
+          if (!candidateBytesHash) {
+            candidateBytesHash = computeModelBytesHash(customModel.bytes);
+          }
+          const inlineRow = await db
+            .get('SELECT inline_b64 FROM sculpture_models WHERE sculpture_id = ?', [row.id])
+            .catch(() => null);
+          let existingBytes = null;
+          if (inlineRow?.inline_b64) {
+            try {
+              existingBytes = b64ToModelBytes(inlineRow.inline_b64);
+            } catch {
+              existingBytes = null;
+            }
+          } else if (typeof db.readModelBytesByCid === 'function' && rowCid) {
+            existingBytes = await db.readModelBytesByCid(rowCid).catch(() => null);
+          }
+          if (
+            existingBytes &&
+            existingBytes.length === candidateByteLen &&
+            computeModelBytesHash(existingBytes) === candidateBytesHash
+          ) {
+            return {
+              existingSculptureId: String(row.id),
+              existingTitle: String(row.title || ''),
+              matchReason: 'model_bytes_hash',
+              isTxHash: false
+            };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // Voxel artwork duplicate check: require matching voxel count + canonical geometry hash + normalized title
+  if (Array.isArray(voxels) && voxels.length > 0 && titleKey) {
+    let candidateVoxelHash = '';
+    for (const row of existingRows) {
+      if (Number(row.voxel_count || 0) !== voxels.length) continue;
+      if (normalizeDuplicateTitleKey(row.title) !== titleKey) continue;
+      if (!candidateVoxelHash) {
+        candidateVoxelHash = computeCanonicalVoxelsHash(voxels);
+      }
+      if (!candidateVoxelHash) break;
+      const voxRow = await db
+        .get('SELECT voxels_json FROM sculptures WHERE id = ?', [row.id])
+        .catch(() => null);
+      if (!voxRow?.voxels_json) continue;
+      let parsedVox = null;
+      try {
+        parsedVox = JSON.parse(voxRow.voxels_json);
+      } catch {
+        parsedVox = null;
+      }
+      if (Array.isArray(parsedVox) && computeCanonicalVoxelsHash(parsedVox) === candidateVoxelHash) {
+        return {
+          existingSculptureId: String(row.id),
+          existingTitle: String(row.title || ''),
+          matchReason: 'voxel_geometry_and_title',
+          isTxHash: false
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+function buildDuplicateSculptureError(dup, { title = '', landLabel = '' } = {}) {
+  const displayTitle = String(dup?.existingTitle || title || 'This object').trim();
+  const displayLand = String(landLabel || 'this land').trim();
+  if (dup?.isTxHash) {
+    return new McpServiceError(
+      `Transaction hash was already used to place "${displayTitle}". Duplicate placement blocked.`,
+      409,
+      {
+        code: 'DUPLICATE_TX_HASH',
+        existingSculptureId: dup.existingSculptureId,
+        existingTitle: displayTitle,
+        canAutoFit: false
+      }
+    );
+  }
+  return new McpServiceError(
+    `"${displayTitle}" is already placed on "${displayLand}". Duplicate copies of the same object are blocked on this land.`,
+    409,
+    {
+      code: 'DUPLICATE_SCULPTURE_ON_LAND',
+      existingSculptureId: dup.existingSculptureId,
+      existingTitle: displayTitle,
+      matchReason: dup.matchReason || 'content_match',
+      canAutoFit: false
+    }
+  );
+}
+
 export async function validateOrAutoFitMobilePublishOnLand(
   db,
   {
@@ -816,10 +1087,37 @@ export async function validateOrAutoFitMobilePublishOnLand(
     voxels = [],
     customModel = null,
     anchorOffset = /** @type {any} */ ({}),
-    autoFit = false
+    autoFit = false,
+    allowDuplicate = false,
+    hasExplicitPosition = false
   }
 ) {
   const cleanId = normalizeParcelId(parcelId);
+  const dup = await findDuplicateSculptureOnLand(db, {
+    parcelId: cleanId,
+    title,
+    customModel,
+    voxels,
+    allowDuplicate: Boolean(allowDuplicate),
+    hasExplicitPosition: Boolean(hasExplicitPosition)
+  });
+  if (dup) {
+    const dupErr = buildDuplicateSculptureError(dup, {
+      title,
+      landLabel: landName || cleanId
+    });
+    return {
+      ok: false,
+      status: 409,
+      code: dupErr.extra.code,
+      error: dupErr.message,
+      canAutoFit: false,
+      autoFitPlacement: null,
+      existingSculptureId: dup.existingSculptureId,
+      existingTitle: dup.existingTitle,
+      matchReason: dup.matchReason
+    };
+  }
   const { parcelVolume, existingItems } = await loadParcelVolumeAndSiblings(db, {
     parcelId: cleanId,
     geohash,
@@ -2686,6 +2984,20 @@ export async function preflightCreateSculptureOnLand(db, { parcelCtx, payload })
         payload.anchorOffset.dy !== undefined ||
         payload.anchorOffset.dz !== undefined));
   const landLabel = await getLatestParcelDisplayName(db, parcelCtx.parcelId);
+  const allowDuplicate = payload?.allowDuplicate === true;
+
+  const existingDuplicate = await findDuplicateSculptureOnLand(db, {
+    parcelId: parcelCtx.parcelId,
+    title,
+    customModel: activeCustomModel,
+    voxels: cleanVoxels,
+    txHash: String(payload?.txHash || ''),
+    allowDuplicate,
+    hasExplicitPosition
+  });
+  if (existingDuplicate) {
+    throw buildDuplicateSculptureError(existingDuplicate, { title, landLabel });
+  }
 
   const strictCheck = checkStrictNonAffectingPlacement({
     parcelVolume,
@@ -2832,6 +3144,9 @@ export async function preflightCreateSculptureOnLand(db, { parcelCtx, payload })
     lat,
     lng,
     parcelVolume,
+    landLabel,
+    allowDuplicate,
+    hasExplicitPosition,
     placement,
     pushedSiblings
   };
@@ -2850,7 +3165,8 @@ export async function applyCreateSculptureOnLand(
     layerRole = '',
     isLandOwner = true,
     placedByAgent = false,
-    agentName = ''
+    agentName = '',
+    onSculpturePersisted = null
   }
 ) {
   const {
@@ -2864,6 +3180,9 @@ export async function applyCreateSculptureOnLand(
     candidateNativeDims,
     lat,
     lng,
+    landLabel,
+    allowDuplicate,
+    hasExplicitPosition,
     placement,
     pushedSiblings
   } = await preflightCreateSculptureOnLand(db, { parcelCtx, payload });
@@ -2932,6 +3251,23 @@ export async function applyCreateSculptureOnLand(
     creatorAddress: ownerAddress
   });
 
+  // Post-pin duplicate CID guard BEFORE on-chain NFT minting so raw uploads that match
+  // an existing R2/IPFS-cached object on this land never execute a second mint transaction.
+  if (activeCustomModel && ipfsResult?.modelCid) {
+    const postPinDup = await findDuplicateSculptureOnLand(db, {
+      parcelId: parcelCtx.parcelId,
+      title,
+      customModel: activeCustomModel,
+      modelCid: ipfsResult.modelCid,
+      txHash: String(payload?.txHash || ''),
+      allowDuplicate,
+      hasExplicitPosition
+    });
+    if (postPinDup) {
+      throw buildDuplicateSculptureError(postPinDup, { title, landLabel });
+    }
+  }
+
   const isSelfFundedAgent =
     String(ownerUser?.id || '').startsWith('agent:') || ownerUser?.actorType === 'agent';
 
@@ -2996,6 +3332,16 @@ export async function applyCreateSculptureOnLand(
       now
     ]
   );
+
+  // Immediately bind the newly persisted sculptureId to any caller-managed approval row
+  // so a transient failure in secondary metadata tables can NEVER strand the request as pending.
+  if (typeof onSculpturePersisted === 'function') {
+    await onSculpturePersisted({
+      sculptureId,
+      txHash: String(mintResult?.txHash || ''),
+      tokenId: mintResult?.tokenId ?? null
+    }).catch(() => {});
+  }
 
   if (activeCustomModel) {
     await upsertSculptureModelRow(db, {
@@ -3139,26 +3485,41 @@ export async function applyCreateSculptureOnLand(
       ]
     );
   } catch (err) {
-    if (!/no such column.*agent_name/i.test(String(err?.message || ''))) throw err;
-    await db.run(
-      `INSERT INTO sculpture_layers (
-        sculpture_id, parcel_id, layer_role, quest_id, plinth_slot_id, agent_id, qual_contributor, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(sculpture_id) DO UPDATE SET
-        layer_role = excluded.layer_role,
-        updated_at = excluded.updated_at`,
-      [
-        sculptureId,
-        parcelCtx.parcelId,
-        effectiveLayerRole,
-        String(payload?.questId || ''),
-        String(payload?.plinthSlotId || ''),
-        storedAgentId,
-        effectiveLayerRole === 'artist_work' && cleanVoxels.length >= 3 ? 1 : 0,
-        now,
-        now
-      ]
-    );
+    if (isMissingColumnError(err, 'agent_name')) {
+      try {
+        await db.run(
+          `INSERT INTO sculpture_layers (
+            sculpture_id, parcel_id, layer_role, quest_id, plinth_slot_id, agent_id, qual_contributor, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(sculpture_id) DO UPDATE SET
+            layer_role = excluded.layer_role,
+            updated_at = excluded.updated_at`,
+          [
+            sculptureId,
+            parcelCtx.parcelId,
+            effectiveLayerRole,
+            String(payload?.questId || ''),
+            String(payload?.plinthSlotId || ''),
+            storedAgentId,
+            effectiveLayerRole === 'artist_work' && cleanVoxels.length >= 3 ? 1 : 0,
+            now,
+            now
+          ]
+        );
+      } catch (fallbackErr) {
+        console.warn(
+          '[landMutations] Non-fatal sculpture_layers fallback upsert failed after sculpture insert:',
+          String(fallbackErr?.message || fallbackErr)
+        );
+      }
+    } else {
+      // Never throw after the on-chain NFT mint and sculptures row are already committed —
+      // throwing here would strand the approval request and invite duplicate retries.
+      console.warn(
+        '[landMutations] Non-fatal sculpture_layers upsert failed after sculpture insert:',
+        String(err?.message || err)
+      );
+    }
   }
 
   const saved = await fetchSculptureWithModelRow(db, sculptureId);
@@ -3517,8 +3878,7 @@ export async function applyUpdateParcel(db, { parcelCtx, ownerUser, ownerAddress
       ]
     );
   } catch (err) {
-    const msg = String(err?.message || '');
-    if (!/previous_slugs_json|no such column/i.test(msg)) {
+    if (!isMissingColumnError(err, 'previous_slugs_json') && !/previous_slugs_json/i.test(String(err?.message || ''))) {
       throw err;
     }
     await db.run(
@@ -3674,7 +4034,15 @@ export async function getPublicParcelDetail(
 
 export async function applyPublishOnBehalf(
   db,
-  { ownerUser, ownerAddress, payload, pinSculptureFn, mintSculptureFn, proofSignature = '' }
+  {
+    ownerUser,
+    ownerAddress,
+    payload,
+    pinSculptureFn,
+    mintSculptureFn,
+    proofSignature = '',
+    onSculpturePersisted = null
+  }
 ) {
   const rawLocBundle = payload.locationBundle;
   const provisionalFittedVolume = buildObjectFittedLandVolume({
@@ -3730,6 +4098,25 @@ export async function applyPublishOnBehalf(
       `Virtual Land "${landLabel}" is frozen — no new sculptures can be placed here.`,
       403
     );
+  }
+  if (resolvedTarget.matchedExisting) {
+    const landLabel =
+      resolvedTarget.displayName || (await getLatestParcelDisplayName(db, effectiveParcelId));
+    const dup = await findDuplicateSculptureOnLand(db, {
+      parcelId: effectiveParcelId,
+      title: payload.title,
+      voxels: payload.cleanVoxels,
+      allowDuplicate: payload?.allowDuplicate === true,
+      hasExplicitPosition: Boolean(
+        payload?.anchorOffset &&
+          (payload.anchorOffset.dx !== undefined ||
+            payload.anchorOffset.dy !== undefined ||
+            payload.anchorOffset.dz !== undefined)
+      )
+    });
+    if (dup) {
+      throw buildDuplicateSculptureError(dup, { title: payload.title, landLabel });
+    }
   }
   const sculptureId = globalThis.crypto.randomUUID();
   const ipfsResult = await pinSculptureFn({
@@ -3807,6 +4194,14 @@ export async function applyPublishOnBehalf(
       now
     ]
   );
+
+  if (typeof onSculpturePersisted === 'function') {
+    await onSculpturePersisted({
+      sculptureId,
+      txHash: String(mintResult?.txHash || ''),
+      tokenId: mintResult?.tokenId ?? null
+    }).catch(() => {});
+  }
 
   const existingParcel = await db.get('SELECT * FROM land_parcels WHERE parcel_id = ?', [
     locBundle.parcelId

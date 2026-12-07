@@ -236,6 +236,7 @@ import {
   directOwnerUpdateParcel,
   directOwnerUpdateSculpture,
   disconnectMcpPairing,
+  findDuplicateSculptureOnLand,
   getLandSettingsInternal,
   getMyLandsWorkspace,
   getPublicParcelDetail,
@@ -4248,6 +4249,14 @@ export function createAppServer(serverOptions = {}) {
 
       let effectiveAnchorOffset = anchorCheck.offset;
       let autoFitApplied = null;
+      const hasExplicitAnchorOffset = Boolean(
+        req.body?.anchorOffset &&
+          typeof req.body.anchorOffset === 'object' &&
+          (req.body.anchorOffset.dx !== undefined ||
+            req.body.anchorOffset.dy !== undefined ||
+            req.body.anchorOffset.dz !== undefined)
+      );
+      const allowDuplicate = req.body?.allowDuplicate === true;
       if (resolvedTarget.matchedExisting) {
         const fitRes = await validateOrAutoFitMobilePublishOnLand(chatDb, {
           parcelId: effectiveParcelId,
@@ -4260,7 +4269,9 @@ export function createAppServer(serverOptions = {}) {
           voxels: publishedVoxels,
           customModel: resolvedCustomModel,
           anchorOffset: effectiveAnchorOffset,
-          autoFit: Boolean(req.body?.autoFit || req.body?.autoFitScale)
+          autoFit: Boolean(req.body?.autoFit || req.body?.autoFitScale),
+          allowDuplicate,
+          hasExplicitPosition: hasExplicitAnchorOffset
         });
         if (!fitRes.ok) {
           return res.status(fitRes.status || 409).json({
@@ -4272,7 +4283,14 @@ export function createAppServer(serverOptions = {}) {
             suggestedScale: fitRes.suggestedScale,
             collidingItems: fitRes.collidingItems,
             collidingIds: fitRes.collidingIds,
-            parcelDimensions: fitRes.parcelDimensions
+            parcelDimensions: fitRes.parcelDimensions,
+            ...(fitRes.existingSculptureId
+              ? {
+                  existingSculptureId: fitRes.existingSculptureId,
+                  existingTitle: fitRes.existingTitle,
+                  matchReason: fitRes.matchReason
+                }
+              : {})
           });
         }
         if (fitRes.autoFitted) {
@@ -4323,6 +4341,30 @@ export function createAppServer(serverOptions = {}) {
           royaltyBps: CONFIG.resaleFeeBps,
           royaltyReceiver: getChainStatus().royaltyReceiver
         });
+
+        if (resolvedTarget.matchedExisting && resolvedCustomModel && ipfsResult?.modelCid) {
+          const postPinDup = await findDuplicateSculptureOnLand(chatDb, {
+            parcelId: effectiveParcelId,
+            title: validation.title,
+            customModel: resolvedCustomModel,
+            modelCid: ipfsResult.modelCid,
+            allowDuplicate,
+            hasExplicitPosition: hasExplicitAnchorOffset
+          });
+          if (postPinDup) {
+            if (quotaRes?.consumed) {
+              await refundRelayerQuota(chatDb, { userId: req.user.id });
+            }
+            return res.status(409).json({
+              error: `"${postPinDup.existingTitle || validation.title}" is already placed on "${resolvedTarget.displayName || effectiveParcelId}". Duplicate copies of the same object are blocked on this land.`,
+              code: 'DUPLICATE_SCULPTURE_ON_LAND',
+              canAutoFit: false,
+              existingSculptureId: postPinDup.existingSculptureId,
+              existingTitle: postPinDup.existingTitle,
+              matchReason: postPinDup.matchReason
+            });
+          }
+        }
 
         mintResult = await mintOnRobinhoodChain({
           recipientAddress,
