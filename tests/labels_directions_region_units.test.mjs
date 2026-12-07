@@ -427,7 +427,7 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
     const { default: PlotVisitView } = await loadJsxModule('client/src/components/PlotVisitView.jsx');
     const sculptures = [makeSculpture('sc-frog-1', 'Bridge Frog Kaiju', 0)];
 
-    // At 5 miles -> shows Get Directions pill AND land label nav icon
+    // At 5 miles -> no floating Get Directions map overlay; shows land label nav icon AND fitted bottom Distance + Navigate bar in details
     const viewNear = RTL.render(
       React.createElement(PlotVisitView, {
         variant: 'mobile',
@@ -439,11 +439,18 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
         onClose: () => {}
       })
     );
-    assert.ok(viewNear.getByTestId('plot-get-directions-btn'));
+    assert.equal(viewNear.queryByTestId('plot-get-directions-btn'), null);
+    assert.equal(viewNear.queryByTestId('plot-directions-bottom-bar'), null);
     assert.ok(viewNear.getByTestId('plot-land-label-nav-btn'));
+    RTL.fireEvent.click(viewNear.getByTestId('plot-details-toggle'));
+    const nearRow = viewNear.getByTestId('parcel-directions-row');
+    assert.equal(nearRow.getAttribute('data-has-navigate'), 'true');
+    assert.ok(nearRow.className.includes('has-navigate'));
+    assert.match(viewNear.getByTestId('parcel-proximity-far').textContent || '', /away/);
+    assert.match(viewNear.getByTestId('plot-navigate-btn').textContent || '', /Navigate/);
     viewNear.unmount();
 
-    // At 138 miles -> hides Get Directions pill, bottom bar, AND land label nav icon
+    // At 138 miles -> hides Get Directions overlay, Navigate button, AND land label nav icon (distance-only badge stays)
     const viewFar = RTL.render(
       React.createElement(PlotVisitView, {
         variant: 'mobile',
@@ -458,6 +465,11 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
     assert.equal(viewFar.queryByTestId('plot-get-directions-btn'), null);
     assert.equal(viewFar.queryByTestId('plot-directions-bottom-bar'), null);
     assert.equal(viewFar.queryByTestId('plot-land-label-nav-btn'), null);
+    RTL.fireEvent.click(viewFar.getByTestId('plot-details-toggle'));
+    const farRow = viewFar.getByTestId('parcel-directions-row');
+    assert.equal(farRow.getAttribute('data-has-navigate'), 'false');
+    assert.ok(farRow.className.includes('is-distance-only'));
+    assert.equal(viewFar.queryByTestId('plot-navigate-btn'), null);
     viewFar.unmount();
 
     // Unknown user location -> hides all directions buttons
