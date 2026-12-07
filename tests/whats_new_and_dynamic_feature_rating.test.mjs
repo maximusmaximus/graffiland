@@ -519,22 +519,47 @@ describe("Dynamic Feature Rating, new.spray.land What's New Hub & Icon-Only Link
     assert.match(polished.entry.title, /Auto-Sync/);
   });
 
-  test('StudioHudTopBar renders compact mobile What’s New link pointing to new.spray.land', async () => {
+  test('StudioHudTopBar shows mobile What’s New gold dot only for unseen releases and clears it on view', async () => {
+    const {
+      WHATS_NEW_SEEN_STORAGE_KEY,
+      getSeenWhatsNewReleaseId,
+      hasUnseenWhatsNewRelease,
+      markWhatsNewReleaseSeen
+    } = await loadJsxModule('client/src/utils/whatsNewSeen.js');
+    const { getLatestWhatsNewReleaseId } = await import('../shared/featureCatalog.mjs');
     const { default: StudioHudTopBar } = await loadJsxModule(
       'client/src/components/studio/StudioHudTopBar.jsx'
     );
-    const view = RTL.render(
-      React.createElement(StudioHudTopBar, {
-        user: null,
-        mode: 'explore',
-        onOpenInfo: () => {},
-        onOpenGovernance: () => {},
-        togglePairHub: () => {},
-        pendingCount: 0,
-        isPaired: false,
-        pairHubOpen: false
-      })
+
+    const latestId = getLatestWhatsNewReleaseId();
+    assert.ok(latestId, 'Expected a non-empty latest What’s New release ID');
+
+    // Pure helper checks: empty guard, unseen -> seen -> newer release drops
+    globalThis.localStorage.removeItem(WHATS_NEW_SEEN_STORAGE_KEY);
+    assert.equal(hasUnseenWhatsNewRelease(''), false);
+    assert.equal(hasUnseenWhatsNewRelease(latestId), true);
+    markWhatsNewReleaseSeen(latestId);
+    assert.equal(getSeenWhatsNewReleaseId(), latestId);
+    assert.equal(hasUnseenWhatsNewRelease(latestId), false);
+    assert.equal(
+      hasUnseenWhatsNewRelease('drop_pr_future_999'),
+      true,
+      'Gold dot must reappear when a newer release drops'
     );
+
+    // 1. Fresh user sees the gold dot on StudioHudTopBar
+    globalThis.localStorage.removeItem(WHATS_NEW_SEEN_STORAGE_KEY);
+    const props = {
+      user: null,
+      mode: 'explore',
+      onOpenInfo: () => {},
+      onOpenGovernance: () => {},
+      togglePairHub: () => {},
+      pendingCount: 0,
+      isPaired: false,
+      pairHubOpen: false
+    };
+    const view = RTL.render(React.createElement(StudioHudTopBar, props));
     const btn = view.getByTestId('mobile-whats-new-btn');
     assert.equal(btn.tagName, 'A');
     assert.equal(btn.getAttribute('href'), 'https://new.spray.land');
@@ -543,6 +568,37 @@ describe("Dynamic Feature Rating, new.spray.land What's New Hub & Icon-Only Link
     assert.equal(btn.textContent.trim(), '', 'Mobile What’s New button stays compact icon-only');
     assert.ok(btn.getAttribute('aria-label')?.includes("What's New"));
     assert.ok(btn.querySelector('img')?.getAttribute('alt')?.includes("What's New"));
+    assert.equal(btn.getAttribute('data-has-unseen'), '1');
+    assert.ok(view.getByTestId('mobile-whats-new-dot'));
+    assert.equal(btn.classList.contains('is-seen'), false);
+
+    // 2. Clicking the button clears the dot immediately & saves latestId
+    await RTL.act(async () => {
+      RTL.fireEvent.click(btn);
+    });
+    assert.equal(view.queryByTestId('mobile-whats-new-dot'), null);
+    assert.equal(btn.getAttribute('data-has-unseen'), '0');
+    assert.equal(btn.classList.contains('is-seen'), true);
+    assert.equal(globalThis.localStorage.getItem(WHATS_NEW_SEEN_STORAGE_KEY), latestId);
+    RTL.cleanup();
+
+    // 3. Remounting stays cleared across reloads while on the same release
+    const remount = RTL.render(React.createElement(StudioHudTopBar, props));
+    assert.equal(remount.queryByTestId('mobile-whats-new-dot'), null);
+    assert.equal(remount.getByTestId('mobile-whats-new-btn').getAttribute('data-has-unseen'), '0');
+    RTL.cleanup();
+
+    // 4. An older stored release ID (new release dropped) shows the dot again,
+    //    and viewing from another link (e.g. ProfileModal `i`) clears it live via same-tab event!
+    globalThis.localStorage.setItem(WHATS_NEW_SEEN_STORAGE_KEY, 'drop_pr_older_100');
+    const afterDrop = RTL.render(React.createElement(StudioHudTopBar, props));
+    assert.ok(afterDrop.getByTestId('mobile-whats-new-dot'));
+    assert.equal(afterDrop.getByTestId('mobile-whats-new-btn').getAttribute('data-has-unseen'), '1');
+    await RTL.act(async () => {
+      markWhatsNewReleaseSeen();
+    });
+    assert.equal(afterDrop.queryByTestId('mobile-whats-new-dot'), null);
+    assert.equal(afterDrop.getByTestId('mobile-whats-new-btn').getAttribute('data-has-unseen'), '0');
     RTL.cleanup();
   });
 });

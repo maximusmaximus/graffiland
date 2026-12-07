@@ -12267,6 +12267,11 @@ html.publish-modal-open .webgl-overlay {
   transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
+.mobile-whats-new-btn.is-seen {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(8, 10, 18, 0.72);
+}
+
 .mobile-whats-new-btn:hover,
 .mobile-whats-new-btn:focus-visible {
   border-color: rgba(255, 209, 102, 0.9);
@@ -12284,6 +12289,25 @@ html.publish-modal-open .webgl-overlay {
   background: #ffd166;
   box-shadow: 0 0 6px rgba(255, 209, 102, 0.9);
   pointer-events: none;
+  animation: whatsNewDotPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes whatsNewDotPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.28);
+    opacity: 0.75;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-whats-new-dot {
+    animation: none;
+  }
 }
 
 .land-manage-pill {

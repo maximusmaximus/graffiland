@@ -588,6 +588,17 @@ export function getWhatsNewChangelogEntries() {
 }
 
 /**
+ * Returns the ID of the newest What's New changelog entry (e.g. `drop_pr_310`),
+ * used to show and clear the unseen indicator dot whenever a newer release ships.
+ * @param {Array<{ id?: string, date?: string }> | null} [entries]
+ * @returns {string}
+ */
+export function getLatestWhatsNewReleaseId(entries = null) {
+  const list = Array.isArray(entries) ? entries : getWhatsNewChangelogEntries();
+  return String(list[0]?.id || '').trim();
+}
+
+/**
  * Builds the URL to open the visual What's New changelog in a new tab.
  * Uses `https://new.spray.land` in production and `/new` on local/dev hosts so local testing works.
  * Passes ONLY non-PII milestone completion IDs in the URL hash (never sent to servers or logs).

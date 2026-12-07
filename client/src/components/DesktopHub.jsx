@@ -23,6 +23,7 @@ import {
   cancelRetryNotification,
   scheduleRetryNotification
 } from '../utils/retryReminder.js';
+import { markWhatsNewReleaseSeen } from '../utils/whatsNewSeen.js';
 import { resolveDesktopUrlState } from '../utils/appUrlSync.js';
 import { parseDirectLinkTarget } from '../utils/directLinkOnboarding.js';
 import { useInAppBackHistory } from '../utils/inAppHistory.js';
@@ -3633,6 +3634,10 @@ export default function DesktopHub({
             rel="noopener noreferrer"
             className="btn desktop-whats-new-btn"
             data-testid="desktop-whats-new-btn"
+            onClick={() => markWhatsNewReleaseSeen()}
+            onAuxClick={(e) => {
+              if (e.button === 1) markWhatsNewReleaseSeen();
+            }}
             aria-label="What's New — view latest features and changelog (opens in a new tab)"
             title="What's New on SPRAY.LAND"
           >

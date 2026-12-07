@@ -14,6 +14,11 @@ import {
 } from '../../utils/measurementUnits.js';
 import { describeCameraNeededAction } from '../../utils/permissionMessages.js';
 import { notifySettingsSaved } from '../../utils/toastNotice.js';
+import {
+  hasUnseenWhatsNewRelease,
+  markWhatsNewReleaseSeen,
+  subscribeWhatsNewSeen
+} from '../../utils/whatsNewSeen.js';
 import NotificationCenter from '../NotificationCenter.jsx';
 import InfoTip from '../InfoTip.jsx';
 import UserHandleBadge from '../UserHandleBadge.jsx';
@@ -114,7 +119,15 @@ export default function StudioHudTopBar({
   const [pairHubOpen, setPairHubOpen] = useState(false);
   const [pairHubTab, setPairHubTab] = useState('pair');
   const [localDismissedCardKey, setLocalDismissedCardKey] = useState('');
+  const [hasUnseenWhatsNew, setHasUnseenWhatsNew] = useState(() => hasUnseenWhatsNewRelease());
   const { unitSystem } = useMeasurementUnits(location);
+
+  useEffect(() => {
+    setHasUnseenWhatsNew(hasUnseenWhatsNewRelease());
+    return subscribeWhatsNewSeen(() => {
+      setHasUnseenWhatsNew(hasUnseenWhatsNewRelease());
+    });
+  }, []);
 
   useEffect(() => {
     if (!openPairHubSignal?.ts) return;
@@ -372,13 +385,38 @@ export default function StudioHudTopBar({
             href={buildWhatsNewUrl()}
             target="_blank"
             rel="noopener noreferrer"
-            className="info-fab-inline mobile-whats-new-btn"
+            className={`info-fab-inline mobile-whats-new-btn${hasUnseenWhatsNew ? '' : ' is-seen'}`}
             data-testid="mobile-whats-new-btn"
-            aria-label="What's New — view latest features and changelog (opens in a new tab)"
-            title="What's New on SPRAY.LAND"
+            data-has-unseen={hasUnseenWhatsNew ? '1' : '0'}
+            onClick={() => {
+              markWhatsNewReleaseSeen();
+              setHasUnseenWhatsNew(false);
+            }}
+            onAuxClick={(e) => {
+              if (e.button === 1) {
+                markWhatsNewReleaseSeen();
+                setHasUnseenWhatsNew(false);
+              }
+            }}
+            aria-label={
+              hasUnseenWhatsNew
+                ? "What's New — new updates available (opens in a new tab)"
+                : "What's New — view latest features and changelog (opens in a new tab)"
+            }
+            title={
+              hasUnseenWhatsNew
+                ? "What's New on SPRAY.LAND — new updates!"
+                : "What's New on SPRAY.LAND"
+            }
           >
             <XeroIcon emoji="✨" size={16} alt="What's New" />
-            <span className="mobile-whats-new-dot" aria-hidden="true" />
+            {hasUnseenWhatsNew && (
+              <span
+                className="mobile-whats-new-dot"
+                data-testid="mobile-whats-new-dot"
+                aria-hidden="true"
+              />
+            )}
           </a>
 
           <button
