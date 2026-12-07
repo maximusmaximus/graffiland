@@ -2888,9 +2888,12 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       });
       assert.ok(sentNative.length >= 1, 'Expected browser confirmation notification');
 
-      // Switch back to Inbox and trigger action
+      // Switch back to Inbox and trigger action (Go to Land renders as icon-only 🗺️ button)
       RTL.fireEvent.click(view.getByRole('tab', { name: /Inbox/i }));
-      RTL.fireEvent.click(view.getByRole('button', { name: /\bInspect\b/i }));
+      const goLandBtn = view.getByTestId('notif-go-to-land-btn');
+      assert.equal(goLandBtn.textContent.trim(), '');
+      assert.match(goLandBtn.getAttribute('aria-label') || '', /Go to Land/i);
+      RTL.fireEvent.click(goLandBtn);
       assert.equal(actions.length, 1);
       assert.equal(actions[0].parcelId, 'GLAND-9Q8YYK9P');
       cleanup();

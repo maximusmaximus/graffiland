@@ -36,6 +36,23 @@ export const GENERATED_CHANGELOG = Object.freeze({
   ]),
   autoEntries: Object.freeze([
     {
+      "id": "drop_pr_311",
+      "date": "2026-12-06",
+      "emoji": "✨",
+      "badge": "Improved",
+      "category": "interactive",
+      "isNew": true,
+      "title": "Clear Mobile What's New Gold Dot After Viewing Until Newer Re…",
+      "summary": "We polished your experience: Clear mobile What's New gold dot after viewing until newer release drops.",
+      "highlights": [
+        "Smoother experience",
+        "Live now"
+      ],
+      "visual": "recent",
+      "ctaLabel": "Try",
+      "ctaPath": "/?open=map"
+    },
+    {
       "id": "drop_pr_310",
       "date": "2026-12-06",
       "emoji": "⭐",

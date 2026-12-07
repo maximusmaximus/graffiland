@@ -17639,9 +17639,9 @@ button.is-spray-pending:disabled::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 26px;
-  height: 24px;
-  padding: 2px 7px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
   border-radius: 999px;
   background: rgba(0, 245, 212, 0.08);
   border: 1px solid rgba(0, 245, 212, 0.32);
@@ -17652,6 +17652,40 @@ button.is-spray-pending:disabled::after {
   cursor: pointer;
   flex-shrink: 0;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.notif-icon-only-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  line-height: 1;
+  text-decoration: none;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.notif-icon-only-btn:hover,
+.notif-icon-only-btn:focus-visible {
+  transform: translateY(-1px);
+  text-decoration: none;
+}
+
+.notif-art-icon-btn {
+  background: rgba(0, 245, 212, 0.12);
+  border: 1px solid rgba(0, 245, 212, 0.38);
+  color: #5eead4;
+}
+
+.notif-art-icon-btn:hover,
+.notif-art-icon-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.24);
+  border-color: rgba(0, 245, 212, 0.72);
+  color: #ffffff;
 }
 
 .notif-copy-link-btn:hover {

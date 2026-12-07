@@ -3078,15 +3078,16 @@ function useNotificationEngine({
                       )}
                       <button
                         type="button"
-                        className="btn btn-xs notif-action-btn notif-open-land-btn"
+                        className="btn btn-xs notif-action-btn notif-open-land-btn notif-icon-only-btn"
                         data-testid="notif-approve-land-btn"
-                        title="Open Land"
+                        aria-label={item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'}
+                        title={item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleNotificationAction(item);
                         }}
                       >
-                        <XeroIcon emoji="🗺️" size={16} /> Land
+                        <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
                       </button>
                     </>
                   ) : isGovProposal ? (
@@ -3147,22 +3148,36 @@ function useNotificationEngine({
                     <>
                       <button
                         type="button"
-                        className="btn btn-xs btn-primary notif-action-btn notif-go-land-btn"
+                        className="btn btn-xs btn-primary notif-action-btn notif-go-land-btn notif-icon-only-btn"
                         data-testid="notif-go-to-land-btn"
-                        title={item.actionLabel || 'Go to Land'}
+                        aria-label={
+                          item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
+                        }
+                        title={
+                          item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
                           handleNotificationAction(item, { actionType: 'open_land' });
                         }}
                       >
-                        📍 {compactNotifActionLabel(item.actionLabel, 'Land')}
+                        <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
                       </button>
                       {artHref && (
                         <a
                           href={artHref}
-                          className="notif-secondary-link"
+                          className="btn btn-xs notif-action-btn notif-art-icon-btn notif-icon-only-btn"
                           data-testid="notif-art-link"
-                          title="View Art"
+                          aria-label={
+                            item.meta?.sculptureTitle
+                              ? `View Art: ${item.meta.sculptureTitle}`
+                              : 'View Art'
+                          }
+                          title={
+                            item.meta?.sculptureTitle
+                              ? `View Art: ${item.meta.sculptureTitle}`
+                              : 'View Art'
+                          }
                           onClick={(e) => {
                             if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                               e.preventDefault();
@@ -3173,16 +3188,25 @@ function useNotificationEngine({
                             }
                           }}
                         >
-                          Art
+                          <XeroIcon emoji="👀" size={16} alt="View Art" />
                         </a>
                       )}
                     </>
                   ) : isArtLink ? (
                     <a
                       href={artHref}
-                      className="btn-xs notif-action-btn notif-action-link"
+                      className="btn btn-xs notif-action-btn notif-art-icon-btn notif-icon-only-btn"
                       data-testid="notif-art-link"
-                      title={item.actionLabel || 'View Art'}
+                      aria-label={
+                        item.meta?.sculptureTitle
+                          ? `View Art: ${item.meta.sculptureTitle}`
+                          : 'View Art'
+                      }
+                      title={
+                        item.meta?.sculptureTitle
+                          ? `View Art: ${item.meta.sculptureTitle}`
+                          : 'View Art'
+                      }
                       onClick={(e) => {
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                           e.preventDefault();
@@ -3191,7 +3215,7 @@ function useNotificationEngine({
                         }
                       }}
                     >
-                      {compactNotifActionLabel(item.actionLabel, 'Art')}
+                      <XeroIcon emoji="👀" size={16} alt="View Art" />
                     </a>
                   ) : item.actionLabel ? (
                     <button
@@ -3224,9 +3248,14 @@ function useNotificationEngine({
                   {hasStandaloneLandPill && (
                     <a
                       href={parcelHref}
-                      className="notif-secondary-link notif-land-pill-link"
+                      className="btn btn-xs notif-action-btn notif-land-pill-link notif-icon-only-btn"
                       data-testid="notif-land-link"
-                      title="Go to Land"
+                      aria-label={
+                        item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
+                      }
+                      title={
+                        item.meta?.landTitle ? `Go to Land: ${item.meta.landTitle}` : 'Go to Land'
+                      }
                       onClick={(e) => {
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                           e.preventDefault();
@@ -3235,7 +3264,7 @@ function useNotificationEngine({
                         }
                       }}
                     >
-                      📍 Land
+                      <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
                     </a>
                   )}
                   {renderNotifCopyLinkBtn(shareLinks.primary, `${itemKey}:primary`, 'notif-copy-link-btn')}
@@ -3700,9 +3729,18 @@ function useNotificationEngine({
                   <>
                     <button
                       type="button"
-                      className="btn btn-xs btn-primary notif-approved-go-land-btn"
+                      className="btn btn-xs btn-primary notif-approved-go-land-btn notif-icon-only-btn"
                       data-testid="notif-approved-go-to-land-btn"
-                      title="Go to Land"
+                      aria-label={
+                        approvalNotice.landTitle
+                          ? `Go to Land: ${approvalNotice.landTitle}`
+                          : 'Go to Land'
+                      }
+                      title={
+                        approvalNotice.landTitle
+                          ? `Go to Land: ${approvalNotice.landTitle}`
+                          : 'Go to Land'
+                      }
                       onClick={(e) => {
                         e.stopPropagation();
                         handleNotificationAction(
@@ -3724,7 +3762,7 @@ function useNotificationEngine({
                         );
                       }}
                     >
-                      📍 Land
+                      <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
                     </button>
                     {renderNotifCopyLinkBtn(
                       {

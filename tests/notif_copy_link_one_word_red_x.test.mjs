@@ -255,13 +255,21 @@ describe('Copy-link emoji buttons, one-word labels, and red ❌ close icons', ()
     assert.match(renameBtn.textContent, /Rename/);
 
     const landPill = view.getByTestId('notif-land-link');
-    assert.equal(countWords(landPill.textContent), 1, `Expected 1 word, got "${landPill.textContent}"`);
-    assert.match(landPill.textContent, /Land/);
+    assert.equal(landPill.textContent.trim(), '', 'Standalone Go to Land button should be icon-only');
+    assert.ok(landPill.classList.contains('btn'), 'Go to Land pill should use button styling');
+    assert.match(landPill.querySelector('img')?.getAttribute('src') || '', /1f5fa/);
+    assert.match(landPill.getAttribute('aria-label') || '', /Go to Land/i);
 
     const goLandBtn = view.getByTestId('notif-go-to-land-btn');
-    assert.equal(countWords(goLandBtn.textContent), 1, `Expected 1 word, got "${goLandBtn.textContent}"`);
+    assert.equal(goLandBtn.textContent.trim(), '', 'Primary Go to Land button should be icon-only');
+    assert.match(goLandBtn.querySelector('img')?.getAttribute('src') || '', /1f5fa/);
+    assert.match(goLandBtn.getAttribute('aria-label') || '', /Go to Land/i);
+
     const artLink = view.getByTestId('notif-art-link');
-    assert.equal(countWords(artLink.textContent), 1, `Expected 1 word, got "${artLink.textContent}"`);
+    assert.equal(artLink.textContent.trim(), '', 'View Art button should be icon-only');
+    assert.ok(artLink.classList.contains('btn'), 'View Art should be styled as a button');
+    assert.match(artLink.querySelector('img')?.getAttribute('src') || '', /1f440/);
+    assert.match(artLink.getAttribute('aria-label') || '', /View Art/i);
 
     const repairBtn = view.getByTestId('notif-repair-btn');
     assert.equal(countWords(repairBtn.textContent), 1, `Expected 1 word, got "${repairBtn.textContent}"`);
@@ -399,7 +407,9 @@ describe('Copy-link emoji buttons, one-word labels, and red ❌ close icons', ()
       })
     );
     const histGoBtn = histView.getByTestId('mobile-history-go-land-btn');
-    assert.equal(countWords(histGoBtn.textContent), 1);
+    assert.equal(histGoBtn.textContent.trim(), '', 'Mobile history Go to Land should be icon-only');
+    assert.match(histGoBtn.querySelector('img')?.getAttribute('src') || '', /1f5fa/);
+    assert.match(histGoBtn.getAttribute('aria-label') || '', /Go to Land/i);
     const histCopyBtn = histView.getByTestId('mobile-history-copy-link-btn');
     await RTL.act(async () => {
       RTL.fireEvent.click(histCopyBtn);

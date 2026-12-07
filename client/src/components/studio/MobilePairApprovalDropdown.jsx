@@ -476,8 +476,9 @@ export default function MobilePairApprovalDropdown({
                 {lastApprovedBanner.parcelId && onNavigateToLand && (
                   <button
                     type="button"
-                    className="btn btn-xs btn-primary notif-approved-go-land-btn"
+                    className="btn btn-xs btn-primary notif-approved-go-land-btn notif-icon-only-btn"
                     data-testid="mobile-approval-go-land-btn"
+                    aria-label="Go to Land"
                     title="Go to Land"
                     onClick={() => {
                       const pid = lastApprovedBanner.parcelId;
@@ -485,7 +486,7 @@ export default function MobilePairApprovalDropdown({
                       onNavigateToLand(pid);
                     }}
                   >
-                    📍 Land
+                    <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
                   </button>
                 )}
                 {lastApprovedBanner.parcelId && (
@@ -1156,15 +1157,16 @@ export default function MobilePairApprovalDropdown({
                           {showGoLand && (
                             <button
                               type="button"
-                              className="btn btn-xs btn-primary"
+                              className="btn btn-xs btn-primary notif-icon-only-btn"
                               data-testid="mobile-history-go-land-btn"
+                              aria-label="Go to Land"
                               title="Go to Land"
                               onClick={() => {
                                 onClose?.();
                                 onNavigateToLand(item.parcelId);
                               }}
                             >
-                              📍 Land
+                              <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
                             </button>
                           )}
                           {historyShareUrl && (
