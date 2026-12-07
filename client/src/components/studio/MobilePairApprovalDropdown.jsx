@@ -7,6 +7,7 @@ import {
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
 import { API_BASE, sanitizeApiErrorMessage } from '../../utils/api.js';
 import {
+  buildBatchApprovalSharePayload,
   buildLandOgShareUrl,
   buildSculptureOgShareUrl,
   buildSculptureShareUrl,
@@ -350,6 +351,7 @@ export default function MobilePairApprovalDropdown({
     setApproveAllProgress({ running: true, total: queue.length, completed: 0, currentTitle: '' });
     let succeeded = 0;
     let lastParcelId = '';
+    const approvedRecords = [];
     try {
       for (let i = 0; i < queue.length; i += 1) {
         const item = queue[i];
@@ -370,7 +372,20 @@ export default function MobilePairApprovalDropdown({
               item?.parcelId ||
               ''
           ).trim();
+          const scId = String(
+            res?.result?.sculpture?.id || res?.request?.sculptureId || item?.sculptureId || ''
+          ).trim();
+          const landTitle = String(
+            res?.result?.parcel?.customName || item?.parcelName || item?.landDisplayName || ''
+          ).trim();
           if (pid) lastParcelId = pid;
+          approvedRecords.push({
+            action: item?.action || res?.request?.action || '',
+            parcelId: pid,
+            landTitle,
+            sculptureId: scId,
+            title
+          });
         }
         setApproveAllProgress({
           running: true,
@@ -381,12 +396,16 @@ export default function MobilePairApprovalDropdown({
       }
       await onRefreshSignatures?.({ includeHistory: true });
       if (succeeded > 0) {
+        const batchShare = buildBatchApprovalSharePayload(approvedRecords);
         setLastApprovedBanner({
           title:
             succeeded === queue.length
               ? `all ${succeeded} pending items`
               : `${succeeded} of ${queue.length} pending items`,
-          parcelId: lastParcelId
+          parcelId: lastParcelId,
+          shareText: batchShare.text,
+          shareCount: batchShare.count,
+          shareTitle: batchShare.title
         });
       }
     } finally {
@@ -484,46 +503,63 @@ export default function MobilePairApprovalDropdown({
                     : `"${lastApprovedBanner.title}"`}
                   !
                 </span>
-                {lastApprovedBanner.parcelId && onNavigateToLand && (
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-primary notif-approved-go-land-btn notif-icon-only-btn"
-                    data-testid="mobile-approval-go-land-btn"
-                    aria-label="Go to Land"
-                    title="Go to Land"
-                    onClick={() => {
-                      const pid = lastApprovedBanner.parcelId;
-                      onClose?.();
-                      onNavigateToLand(pid);
-                    }}
-                  >
-                    <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
-                  </button>
-                )}
-                {lastApprovedBanner.parcelId && (
-                  <button
-                    type="button"
-                    className={`btn btn-xs notif-copy-link-btn ${
-                      copiedLinkKey === `banner:${lastApprovedBanner.parcelId}` ? 'is-copy-confirmed' : ''
-                    }`.trim()}
-                    data-testid="mobile-approval-banner-copy-link-btn"
-                    aria-label="Copy land share link"
-                    title="Copy link"
-                    onClick={(e) =>
-                      handleCopyCardLink(
-                        e,
-                        `banner:${lastApprovedBanner.parcelId}`,
-                        buildLandOgShareUrl({ parcelId: lastApprovedBanner.parcelId })
-                      )
-                    }
-                  >
-                    {copiedLinkKey === `banner:${lastApprovedBanner.parcelId}` ? (
-                      '✓'
-                    ) : (
-                      <XeroIcon emoji="🔗" size={12} />
-                    )}
-                  </button>
-                )}
+                {(() => {
+                  const bannerSharePayload =
+                    lastApprovedBanner.shareText ||
+                    (lastApprovedBanner.parcelId
+                      ? buildLandOgShareUrl({ parcelId: lastApprovedBanner.parcelId })
+                      : '');
+                  const bannerCopyKey = `banner:${lastApprovedBanner.parcelId || 'batch'}:${
+                    lastApprovedBanner.shareCount || 1
+                  }`;
+                  const bannerCopyLabel =
+                    lastApprovedBanner.shareTitle ||
+                    (lastApprovedBanner.shareCount > 1
+                      ? `Copy ${lastApprovedBanner.shareCount} share links`
+                      : 'Copy land share link');
+                  const showGoBtn = Boolean(lastApprovedBanner.parcelId && onNavigateToLand);
+                  const showCopyBtn = Boolean(bannerSharePayload);
+                  if (!showGoBtn && !showCopyBtn) return null;
+                  return (
+                    <span className={showGoBtn && showCopyBtn ? 'notif-action-pair' : undefined}>
+                      {showGoBtn && (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-primary notif-approved-go-land-btn notif-icon-only-btn"
+                          data-testid="mobile-approval-go-land-btn"
+                          aria-label="Go to Land"
+                          title="Go to Land"
+                          onClick={() => {
+                            const pid = lastApprovedBanner.parcelId;
+                            onClose?.();
+                            onNavigateToLand(pid);
+                          }}
+                        >
+                          <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
+                        </button>
+                      )}
+                      {showCopyBtn && (
+                        <button
+                          type="button"
+                          className={`btn btn-xs notif-copy-link-btn ${
+                            copiedLinkKey === bannerCopyKey ? 'is-copy-confirmed' : ''
+                          }`.trim()}
+                          data-testid="mobile-approval-banner-copy-link-btn"
+                          data-copy-count={lastApprovedBanner.shareCount || 1}
+                          aria-label={bannerCopyLabel}
+                          title={copiedLinkKey === bannerCopyKey ? 'Copied!' : bannerCopyLabel}
+                          onClick={(e) => handleCopyCardLink(e, bannerCopyKey, bannerSharePayload)}
+                        >
+                          {copiedLinkKey === bannerCopyKey ? (
+                            '✓'
+                          ) : (
+                            <XeroIcon emoji="🔗" size={12} alt={bannerCopyLabel} />
+                          )}
+                        </button>
+                      )}
+                    </span>
+                  );
+                })()}
               </div>
             )}
             {user && pendingSignatures.length > 1 && !approveAllConfirmOpen && !approveAllProgress.running && (
@@ -556,7 +592,7 @@ export default function MobilePairApprovalDropdown({
                 <div className="notif-approve-all-confirm-actions">
                   <button
                     type="button"
-                    className="btn btn-xs btn-primary"
+                    className="btn btn-xs btn-primary notif-approve-all-confirm-btn"
                     data-testid="mobile-pair-approve-all-confirm-btn"
                     onClick={handleConfirmApproveAllMobile}
                   >
@@ -564,7 +600,7 @@ export default function MobilePairApprovalDropdown({
                   </button>
                   <button
                     type="button"
-                    className="btn btn-xs"
+                    className="btn btn-xs notif-approve-all-cancel-btn"
                     data-testid="mobile-pair-approve-all-cancel-btn"
                     onClick={() => setApproveAllConfirmOpen(false)}
                   >

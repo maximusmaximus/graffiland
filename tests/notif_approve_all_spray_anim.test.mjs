@@ -260,6 +260,17 @@ describe('NotificationCenter Approve All, Spray-Can Nozzle Pending Animation & E
         RTL.fireEvent.click(multiView.getByRole('button', { name: /Notifications/i }));
       });
 
+      // Header shows bell emoji only (no visible "Notifications" word) + bare number count pill (no "pending"/"new" word)
+      const headerBell = multiView.getByTestId('notif-header-bell');
+      assert.equal(headerBell.textContent.trim(), '');
+      assert.equal(headerBell.getAttribute('aria-label'), 'Notifications');
+      assert.match(headerBell.querySelector('img')?.getAttribute('src') || '', /1f514/);
+      const headerTitleEl = multiView.container.querySelector('.notif-header-title');
+      assert.doesNotMatch(headerTitleEl?.textContent || '', /Notifications|pending|new|live/i);
+      const countPill = multiView.getByTestId('notif-header-count-pill');
+      assert.equal(countPill.textContent.trim(), '3');
+      assert.equal(countPill.getAttribute('aria-label'), '3 pending');
+
       // Header pending badge shows animated spray-can pending loader
       assert.ok(multiView.getByTestId('notif-pending-spray-loader'));
 
@@ -267,10 +278,16 @@ describe('NotificationCenter Approve All, Spray-Can Nozzle Pending Animation & E
       const approveAllBtn = multiView.getByTestId('notif-approve-all-btn');
       assert.match(approveAllBtn.textContent, /Approve All \(3\)/i);
 
-      // Step 1: Click Approve All -> asks "Are you sure?" without signing yet
+      // Step 1: Click Approve All -> asks "Are you sure?" without signing yet, with full-width 2/3 + 1/3 button classes
       RTL.fireEvent.click(approveAllBtn);
       const confirmBox = multiView.getByTestId('notif-approve-all-confirm');
       assert.match(confirmBox.textContent, /Are you sure\?/i);
+      assert.ok(
+        multiView.getByTestId('notif-approve-all-confirm-btn').classList.contains('notif-approve-all-confirm-btn')
+      );
+      assert.ok(
+        multiView.getByTestId('notif-approve-all-cancel-btn').classList.contains('notif-approve-all-cancel-btn')
+      );
       assert.equal(signedOrder.length, 0, 'Must NOT approve anything before user confirms');
 
       // Step 2: Cancel closes confirm dialog cleanly
@@ -279,6 +296,11 @@ describe('NotificationCenter Approve All, Spray-Can Nozzle Pending Animation & E
       assert.equal(signedOrder.length, 0);
 
       // Step 3: Re-open and confirm -> approves & confirms ALL 3 items (including transient retry on req2)
+      const copiedPayloads = [];
+      Object.defineProperty(globalThis.navigator, 'clipboard', {
+        value: { writeText: async (text) => copiedPayloads.push(text) },
+        configurable: true
+      });
       RTL.fireEvent.click(multiView.getByTestId('notif-approve-all-btn'));
       await RTL.act(async () => {
         RTL.fireEvent.click(multiView.getByTestId('notif-approve-all-confirm-btn'));
@@ -294,6 +316,21 @@ describe('NotificationCenter Approve All, Spray-Can Nozzle Pending Animation & E
         },
         { timeout: 4000 }
       );
+
+      // Group approval status exposes icon-only 🔗 copy button that copies ALL 3 approved share links
+      const batchCopyBtn = multiView.getByTestId('notif-approved-copy-link-btn');
+      assert.equal(batchCopyBtn.textContent.trim(), '');
+      assert.equal(batchCopyBtn.getAttribute('data-copy-count'), '3');
+      assert.match(batchCopyBtn.querySelector('img')?.getAttribute('src') || '', /1f517/);
+      assert.match(batchCopyBtn.getAttribute('aria-label') || '', /Copy 3 share links/i);
+      await RTL.act(async () => {
+        RTL.fireEvent.click(batchCopyBtn);
+      });
+      assert.equal(copiedPayloads.length, 1);
+      assert.match(copiedPayloads[0], /\/share\/sculpture\/sc-req-batch-1/);
+      assert.match(copiedPayloads[0], /\/share\/sculpture\/sc-req-batch-2/);
+      assert.match(copiedPayloads[0], /\/share\/sculpture\/sc-req-batch-3/);
+      assert.equal(batchCopyBtn.textContent.trim(), '✓');
 
       // After exit animation finishes, all 3 approved cards are cleared completely from Inbox
       await new Promise((r) => setTimeout(r, exitMs + 80));
@@ -440,12 +477,22 @@ describe('NotificationCenter Approve All, Spray-Can Nozzle Pending Animation & E
         pendingSignatures: [req1, req2],
         onMobileSignPending: async (item) => {
           signed.push(item.id);
-          return { ok: true, request: { id: item.id, parcelId: item.parcelId } };
+          return {
+            ok: true,
+            request: { id: item.id, parcelId: item.parcelId },
+            result: { sculpture: { id: `sc-${item.id}`, parcelId: item.parcelId } }
+          };
         },
         onMobileRejectPending: async () => {},
         onRefreshSignatures: async () => {}
       })
     );
+
+    const mobileCopied = [];
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      value: { writeText: async (text) => mobileCopied.push(text) },
+      configurable: true
+    });
 
     assert.ok(view.getByTestId('mobile-pair-pending-spray-loader'));
     const btn = view.getByTestId('mobile-pair-approve-all-btn');
@@ -459,6 +506,56 @@ describe('NotificationCenter Approve All, Spray-Can Nozzle Pending Animation & E
     });
 
     assert.deepEqual(signed, ['pair-req-1', 'pair-req-2']);
+    const mobileBannerCopy = view.getByTestId('mobile-approval-banner-copy-link-btn');
+    assert.equal(mobileBannerCopy.getAttribute('data-copy-count'), '2');
+    await RTL.act(async () => {
+      RTL.fireEvent.click(mobileBannerCopy);
+    });
+    assert.equal(mobileCopied.length, 1);
+    assert.match(mobileCopied[0], /\/share\/sculpture\/sc-pair-req-1/);
+    assert.match(mobileCopied[0], /\/share\/sculpture\/sc-pair-req-2/);
     view.unmount();
+  });
+
+  test('5. CSS enforces single-row header and full-width 2/3 Approve + 1/3 Cancel layout with narrow stacking, and buildBatchApprovalSharePayload deduplicates & skips deleted art', async () => {
+    const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
+    assert.match(css, /\.notif-header\s*\{[^}]*flex-wrap:\s*nowrap/s);
+    assert.match(css, /\.notif-approve-all-confirm\s*\{[^}]*width:\s*100%[^}]*container-type:\s*inline-size/s);
+    assert.match(
+      css,
+      /\.notif-approve-all-confirm-actions\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*minmax\(0,\s*2fr\)\s+minmax\(0,\s*1fr\)/s
+    );
+    assert.match(css, /@container notif-approve-confirm \(max-width:\s*319px\)\s*\{[^}]*grid-template-columns:\s*1fr/s);
+
+    const { buildBatchApprovalSharePayload } = await loadJsxModule('client/src/utils/clipboard.js');
+    assert.deepEqual(buildBatchApprovalSharePayload([]), { items: [], count: 0, text: '', title: '' });
+
+    const single = buildBatchApprovalSharePayload(
+      [{ action: 'create_sculpture', parcelId: 'GLAND-1', landTitle: 'Quartz', sculptureId: 'sc-1', title: 'Place "Obelisk"' }],
+      { apiBase: 'https://spray.land' }
+    );
+    assert.equal(single.count, 1);
+    assert.equal(single.text, 'https://spray.land/share/sculpture/sc-1');
+
+    const mixed = buildBatchApprovalSharePayload(
+      [
+        { action: 'create_sculpture', parcelId: 'GLAND-1', landTitle: 'Quartz', sculptureId: 'sc-1', title: 'Place "Obelisk"' },
+        { action: 'create_sculpture', parcelId: 'GLAND-1', landTitle: 'Quartz', sculptureId: 'sc-1', title: 'Place "Obelisk"' },
+        { action: 'delete_sculpture', parcelId: 'GLAND-1', landTitle: 'Quartz', sculptureId: 'sc-deleted', title: 'Delete Artwork' },
+        { action: 'update_parcel', parcelId: 'GLAND-2', landTitle: 'Prism', title: 'Update Land Details' }
+      ],
+      { apiBase: 'https://spray.land' }
+    );
+    assert.equal(mixed.count, 3);
+    assert.equal(mixed.title, 'Copy 3 share links');
+    assert.doesNotMatch(mixed.text, /sc-deleted/);
+    assert.equal(
+      mixed.text,
+      [
+        'Obelisk: https://spray.land/share/sculpture/sc-1',
+        'Quartz: https://spray.land/share/land/GLAND-1?slug=quartz',
+        'Prism: https://spray.land/share/land/GLAND-2?slug=prism'
+      ].join('\n')
+    );
   });
 });

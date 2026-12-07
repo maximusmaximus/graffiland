@@ -121,9 +121,12 @@ export default function SettingsSavedToast() {
                 const key = act.actionType || `${act.label}-${idx}`;
                 const isCopied = copiedActionKey === key;
                 const displayLabel = isCopied && act.copiedLabel ? act.copiedLabel : act.label;
+                const isIconOnlyExtra = Boolean(act.iconOnly && act.emoji);
                 const btnClass = `btn btn-xs ${
                   act.variant === 'primary' ? 'btn-primary' : ''
-                } settings-saved-toast-action ${isCopied ? 'is-copy-confirmed' : ''}`.trim();
+                } settings-saved-toast-action ${
+                  isIconOnlyExtra ? 'notif-copy-link-btn notif-icon-only-btn' : ''
+                } ${isCopied ? 'is-copy-confirmed' : ''}`.trim();
                 if (act.href && typeof act.onAction !== 'function') {
                   return (
                     <a
@@ -134,12 +137,20 @@ export default function SettingsSavedToast() {
                       className={btnClass}
                       data-testid={act.testId || `settings-toast-extra-action-${idx}`}
                       data-resolve-action={act.actionType || ''}
+                      aria-label={isIconOnlyExtra ? act.label : undefined}
+                      title={isIconOnlyExtra ? (isCopied ? 'Copied!' : act.label) : undefined}
                       onClick={() => {
                         if (!act.keepOpen) setToast(null);
                       }}
                     >
-                      {act.emoji && <XeroIcon emoji={act.emoji} size={13} />}{' '}
-                      <span>{displayLabel}</span>
+                      {isIconOnlyExtra ? (
+                        <XeroIcon emoji={act.emoji} size={13} alt={act.label} />
+                      ) : (
+                        <>
+                          {act.emoji && <XeroIcon emoji={act.emoji} size={13} />}{' '}
+                          <span>{displayLabel}</span>
+                        </>
+                      )}
                     </a>
                   );
                 }
@@ -150,13 +161,15 @@ export default function SettingsSavedToast() {
                     className={btnClass}
                     data-testid={act.testId || `settings-toast-extra-action-${idx}`}
                     data-resolve-action={act.actionType || ''}
+                    aria-label={isIconOnlyExtra ? act.label : undefined}
+                    title={isIconOnlyExtra ? (isCopied ? 'Copied!' : act.label) : undefined}
                     onClick={async () => {
                       const fn = act.onAction;
                       if (!act.keepOpen) {
                         setToast(null);
                       }
                       await fn?.();
-                      if (act.keepOpen && act.copiedLabel) {
+                      if (act.keepOpen && (act.copiedLabel || isIconOnlyExtra)) {
                         setCopiedActionKey(key);
                         setTimeout(() => {
                           setCopiedActionKey((cur) => (cur === key ? '' : cur));
@@ -164,10 +177,20 @@ export default function SettingsSavedToast() {
                       }
                     }}
                   >
-                    {act.emoji && (
-                      <XeroIcon emoji={isCopied ? '✅' : act.emoji} size={13} />
-                    )}{' '}
-                    <span>{displayLabel}</span>
+                    {isIconOnlyExtra ? (
+                      isCopied ? (
+                        '✓'
+                      ) : (
+                        <XeroIcon emoji={act.emoji} size={13} alt={act.label} />
+                      )
+                    ) : (
+                      <>
+                        {act.emoji && (
+                          <XeroIcon emoji={isCopied ? '✅' : act.emoji} size={13} />
+                        )}{' '}
+                        <span>{displayLabel}</span>
+                      </>
+                    )}
                   </button>
                 );
               })}

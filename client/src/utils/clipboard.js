@@ -198,3 +198,81 @@ export function buildLandShareToXUrl({
       : 'Check out this 3D Land on Spray Land! View it in 3D, add your own art, or have your AI agent add 3D models to it:';
   return `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(shareUrl)}`;
 }
+
+const DELETED_APPROVAL_ACTIONS = new Set(['delete_sculpture', 'remove_sculpture', 'erase_land']);
+
+/**
+ * Builds a deduplicated clipboard payload for sharing links to a batch (or single item)
+ * of approved items (sculptures and/or Lands). Automatically omits deleted sculpture URLs
+ * on `delete_sculpture` / `remove_sculpture` / `erase_land` actions.
+ *
+ * @param {Array<{
+ *   action?: string,
+ *   parcelId?: string,
+ *   landTitle?: string,
+ *   sculptureId?: string,
+ *   title?: string
+ * }>} [entries]
+ * @param {{ apiBase?: string }} [opts]
+ * @returns {{
+ *   items: Array<{ kind: 'art' | 'land', label: string, url: string }>,
+ *   count: number,
+ *   text: string,
+ *   title: string
+ * }}
+ */
+export function buildBatchApprovalSharePayload(entries = [], { apiBase = API_BASE } = {}) {
+  const list = Array.isArray(entries) ? entries : [];
+  const seenUrls = new Set();
+  const items = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const action = String(raw.action || '').trim().toLowerCase();
+    const isDeletedArt = DELETED_APPROVAL_ACTIONS.has(action);
+    const scId = isDeletedArt ? '' : String(raw.sculptureId || '').trim();
+    const pid = String(raw.parcelId || '').trim();
+    const landName = resolveCleanShareLandName(raw.landTitle || '');
+    const rawTitle = String(raw.title || '')
+      .replace(/^(?:place|mint|publish|update|delete|remove|edit)\s+/i, '')
+      .replace(/^["'“”]+|["'“”]+$/g, '')
+      .trim();
+
+    if (scId) {
+      const url =
+        buildSculptureOgShareUrl({ sculptureId: scId, apiBase }) ||
+        buildSculptureShareUrl(scId);
+      if (url && !seenUrls.has(url)) {
+        seenUrls.add(url);
+        items.push({ kind: 'art', label: rawTitle || landName || 'Artwork', url });
+      }
+    } else if (pid) {
+      const url = buildLandOgShareUrl({ parcelId: pid, customName: landName, apiBase });
+      if (url && !seenUrls.has(url)) {
+        seenUrls.add(url);
+        items.push({ kind: 'land', label: landName || pid, url });
+      }
+    }
+  }
+  const count = items.length;
+  if (count === 0) {
+    return { items: [], count: 0, text: '', title: '' };
+  }
+  if (count === 1) {
+    const only = items[0];
+    return {
+      items,
+      count: 1,
+      text: only.url,
+      title: only.label ? `Copy link to "${only.label}"` : 'Copy link'
+    };
+  }
+  const text = items
+    .map((entry) => (entry.label ? `${entry.label}: ${entry.url}` : entry.url))
+    .join('\n');
+  return {
+    items,
+    count,
+    text,
+    title: `Copy ${count} share links`
+  };
+}

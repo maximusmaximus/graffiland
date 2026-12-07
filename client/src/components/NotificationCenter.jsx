@@ -32,6 +32,7 @@ import {
 } from '../utils/browserNotifications.js';
 import { getSlowdownExplanation, useAnyActiveCooldown } from '../utils/abusePow.js';
 import {
+  buildBatchApprovalSharePayload,
   buildLandOgShareUrl,
   buildSculptureOgShareUrl,
   buildSculptureShareUrl,
@@ -580,7 +581,7 @@ function useNotificationEngine({
     };
   }, []);
 
-  const handleCopyNotifShareLink = useCallback(async (e, key, url) => {
+  const handleCopyNotifShareLink = useCallback(async (e, key, url, toastMessage = 'Copied link!') => {
     e?.preventDefault?.();
     e?.stopPropagation?.();
     if (!url) return;
@@ -594,7 +595,7 @@ function useNotificationEngine({
     copiedNotifLinkTimerRef.current = setTimeout(() => {
       setCopiedNotifLinkKey((cur) => (cur === key ? '' : cur));
     }, 1800);
-    notifySettingsSaved('Copied link!', { durationMs: 2000 });
+    notifySettingsSaved(toastMessage || 'Copied link!', { durationMs: 2000 });
   }, []);
 
   const renderNotifCopyLinkBtn = (entry, key, testId = 'notif-copy-link-btn') => {
@@ -606,9 +607,10 @@ function useNotificationEngine({
         className={`btn btn-xs notif-copy-link-btn ${isCopied ? 'is-copy-confirmed' : ''}`.trim()}
         data-testid={testId}
         data-share-kind={entry.kind}
+        data-copy-count={entry.count > 1 ? entry.count : undefined}
         aria-label={entry.title}
         title={isCopied ? 'Copied!' : entry.title}
-        onClick={(e) => handleCopyNotifShareLink(e, key, entry.url)}
+        onClick={(e) => handleCopyNotifShareLink(e, key, entry.url, entry.toastMessage)}
       >
         {isCopied ? '✓' : <XeroIcon emoji="🔗" size={13} alt={entry.title} />}
       </button>
@@ -1708,6 +1710,7 @@ function useNotificationEngine({
 
     const succeededIds = [];
     const failedEntries = [];
+    const approvedByReqId = new Map();
     let lastTarget = { parcelId: '', landTitle: '', sculptureId: '' };
 
     try {
@@ -1729,6 +1732,13 @@ function useNotificationEngine({
         });
         if (res.ok) {
           succeededIds.push(entry.requestId);
+          approvedByReqId.set(entry.requestId, {
+            action: entry.reqObj?.action || entry.item?.meta?.action || '',
+            parcelId: res.parcelId || entry.reqObj?.parcelId || entry.item?.parcelId || '',
+            landTitle: res.landTitle || entry.reqObj?.landDisplayName || entry.item?.meta?.landTitle || '',
+            sculptureId: res.sculptureId || entry.reqObj?.sculptureId || entry.item?.sculptureId || '',
+            title: cleanTitle
+          });
           if (res.parcelId) {
             lastTarget = {
               parcelId: res.parcelId,
@@ -1766,6 +1776,20 @@ function useNotificationEngine({
               });
               if (!retryRes.ok) {
                 failedEntries.push(entry);
+                approvedByReqId.delete(entry.requestId);
+              } else {
+                const retryTitle =
+                  entry.reqObj?.summaryTitle ||
+                  String(entry.item?.title || 'Pending item').replace(/^✍️\s*Approval needed:\s*/i, '');
+                approvedByReqId.set(entry.requestId, {
+                  action: entry.reqObj?.action || entry.item?.meta?.action || '',
+                  parcelId: retryRes.parcelId || entry.reqObj?.parcelId || entry.item?.parcelId || '',
+                  landTitle:
+                    retryRes.landTitle || entry.reqObj?.landDisplayName || entry.item?.meta?.landTitle || '',
+                  sculptureId:
+                    retryRes.sculptureId || entry.reqObj?.sculptureId || entry.item?.sculptureId || '',
+                  title: retryTitle
+                });
               }
             }
             const resolvedSet = new Set(
@@ -1783,6 +1807,15 @@ function useNotificationEngine({
       }
       onRequestPendingRefreshRef.current?.();
 
+      const failedIdSet = new Set(failedEntries.map((f) => f.requestId));
+      const confirmedRecords = [];
+      for (const entry of queue) {
+        if (failedIdSet.has(entry.requestId)) continue;
+        const rec = approvedByReqId.get(entry.requestId);
+        if (rec) confirmedRecords.push(rec);
+      }
+      const batchShare = buildBatchApprovalSharePayload(confirmedRecords);
+
       const confirmedCount = queue.length - failedEntries.length;
       if (failedEntries.length === 0) {
         const msg = `Approved & confirmed all ${confirmedCount} item${confirmedCount === 1 ? '' : 's'}!`;
@@ -1791,7 +1824,10 @@ function useNotificationEngine({
           parcelId: lastTarget.parcelId,
           landTitle: lastTarget.landTitle,
           sculptureId: lastTarget.sculptureId,
-          isApproved: true
+          isApproved: true,
+          batchShareText: batchShare.text,
+          batchShareCount: batchShare.count,
+          batchShareTitle: batchShare.title
         });
         const goLandItem = lastTarget.parcelId
           ? {
@@ -1825,6 +1861,21 @@ function useNotificationEngine({
                   onAction(goLandItem);
                 }
               }
+            : {}),
+          ...(batchShare.text
+            ? {
+                extraActions: [
+                  {
+                    actionType: 'copy_batch_links',
+                    emoji: '🔗',
+                    iconOnly: true,
+                    label: batchShare.title || 'Copy share links',
+                    testId: 'settings-toast-copy-links-btn',
+                    keepOpen: true,
+                    onAction: () => copyToClipboard(batchShare.text)
+                  }
+                ]
+              }
             : {})
         });
       } else {
@@ -1837,7 +1888,10 @@ function useNotificationEngine({
           parcelId: lastTarget.parcelId,
           landTitle: lastTarget.landTitle,
           sculptureId: lastTarget.sculptureId,
-          isApproved: confirmedCount > 0
+          isApproved: confirmedCount > 0,
+          batchShareText: confirmedCount > 0 ? batchShare.text : '',
+          batchShareCount: confirmedCount > 0 ? batchShare.count : 0,
+          batchShareTitle: confirmedCount > 0 ? batchShare.title : ''
         });
         notifySettingsSaved(`⚠️ ${msg}`, { tone: 'error', durationMs: 6500 });
       }
@@ -3514,25 +3568,39 @@ function useNotificationEngine({
       >
         <div className="notif-header">
           <div className="notif-header-title">
-            <strong>🔔 Notifications</strong>
-            {badgeCount > 0 && (
-              <span className="notif-pill-unread">
-                {(livePendingList.length > 0 || Boolean(approvalBusyId) || approveAllState.running) && (
-                  <SprayCanPendingLoader size={15} testId="notif-pending-spray-loader" />
-                )}
-                <span>
-                  {badgeCount}{' '}
-                  {unseenLiveChatCount > 0 &&
-                  unreadRegularCount === 0 &&
-                  livePendingList.length === 0 &&
-                  livePendingGovProposals.length === 0
-                    ? 'live'
-                    : unreadRegularCount > 0
-                    ? 'new'
-                    : 'pending'}
+            <span
+              className="notif-header-bell"
+              data-testid="notif-header-bell"
+              aria-label="Notifications"
+              title="Notifications"
+            >
+              <XeroIcon emoji="🔔" size={18} alt="Notifications" />
+            </span>
+            {badgeCount > 0 && (() => {
+              const countKind =
+                unseenLiveChatCount > 0 &&
+                unreadRegularCount === 0 &&
+                livePendingList.length === 0 &&
+                livePendingGovProposals.length === 0
+                  ? 'live'
+                  : unreadRegularCount > 0
+                  ? 'new'
+                  : 'pending';
+              const countDesc = `${badgeCount} ${countKind}`;
+              return (
+                <span
+                  className="notif-pill-unread"
+                  data-testid="notif-header-count-pill"
+                  aria-label={countDesc}
+                  title={countDesc}
+                >
+                  {(livePendingList.length > 0 || Boolean(approvalBusyId) || approveAllState.running) && (
+                    <SprayCanPendingLoader size={15} testId="notif-pending-spray-loader" />
+                  )}
+                  <span>{badgeCount}</span>
                 </span>
-              </span>
-            )}
+              );
+            })()}
           </div>
           <div className="notif-header-actions">
             <div className="notif-tabs" role="tablist">
@@ -3786,7 +3854,7 @@ function useNotificationEngine({
                 <div className="notif-approve-all-confirm-actions">
                   <button
                     type="button"
-                    className="btn btn-xs btn-primary"
+                    className="btn btn-xs btn-primary notif-approve-all-confirm-btn"
                     data-testid="notif-approve-all-confirm-btn"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -3797,7 +3865,7 @@ function useNotificationEngine({
                   </button>
                   <button
                     type="button"
-                    className="btn btn-xs"
+                    className="btn btn-xs notif-approve-all-cancel-btn"
                     data-testid="notif-approve-all-cancel-btn"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -3836,62 +3904,89 @@ function useNotificationEngine({
                 style={{ margin: '0 12px 8px' }}
               >
                 <span className="notif-approval-status-text">✅ {approvalNotice.text}</span>
-                {approvalNotice.isApproved && approvalNotice.parcelId && (
-                  <span className="notif-action-pair" data-testid="notif-approved-land-action-pair">
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-primary notif-approved-go-land-btn notif-icon-only-btn"
-                      data-testid="notif-approved-go-to-land-btn"
-                      aria-label={
-                        approvalNotice.landTitle
-                          ? `Go to Land: ${approvalNotice.landTitle}`
-                          : 'Go to Land'
-                      }
-                      title={
-                        approvalNotice.landTitle
-                          ? `Go to Land: ${approvalNotice.landTitle}`
-                          : 'Go to Land'
-                      }
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleNotificationAction(
-                          {
-                            id: '',
-                            isSyntheticPending: true,
+                {approvalNotice.isApproved &&
+                  (approvalNotice.parcelId || approvalNotice.batchShareText) && (() => {
+                    const isMultiBatch = Number(approvalNotice.batchShareCount || 0) > 1;
+                    const copyPayload =
+                      approvalNotice.batchShareText ||
+                      (approvalNotice.parcelId
+                        ? buildLandOgShareUrl({
                             parcelId: approvalNotice.parcelId,
-                            sculptureId: approvalNotice.sculptureId || '',
-                            actionType: 'open_land',
-                            actionLabel: 'Land',
-                            meta: {
-                              parcelId: approvalNotice.parcelId,
-                              parcelUrl: `?parcel=${encodeURIComponent(approvalNotice.parcelId)}`,
-                              sculptureId: approvalNotice.sculptureId || '',
-                              landTitle: approvalNotice.landTitle || ''
+                            customName: approvalNotice.landTitle || ''
+                          })
+                        : '');
+                    const copyTitle =
+                      approvalNotice.batchShareTitle ||
+                      (approvalNotice.landTitle
+                        ? `Copy link to "${approvalNotice.landTitle}"`
+                        : 'Copy land link');
+                    const copyToastMsg = isMultiBatch
+                      ? `Copied ${approvalNotice.batchShareCount} links!`
+                      : 'Copied link!';
+                    const showGoBtn = Boolean(approvalNotice.parcelId);
+                    const showCopyBtn = Boolean(copyPayload);
+                    return (
+                      <span
+                        className={showGoBtn && showCopyBtn ? 'notif-action-pair' : undefined}
+                        data-testid="notif-approved-land-action-pair"
+                      >
+                        {showGoBtn && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary notif-approved-go-land-btn notif-icon-only-btn"
+                            data-testid="notif-approved-go-to-land-btn"
+                            aria-label={
+                              approvalNotice.landTitle
+                                ? `Go to Land: ${approvalNotice.landTitle}`
+                                : 'Go to Land'
                             }
-                          },
-                          { actionType: 'open_land' }
-                        );
-                      }}
-                    >
-                      <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
-                    </button>
-                    {renderNotifCopyLinkBtn(
-                      {
-                        kind: 'land',
-                        url: buildLandOgShareUrl({
-                          parcelId: approvalNotice.parcelId,
-                          customName: approvalNotice.landTitle || ''
-                        }),
-                        label: approvalNotice.landTitle || 'land',
-                        title: approvalNotice.landTitle
-                          ? `Copy link to "${approvalNotice.landTitle}"`
-                          : 'Copy land link'
-                      },
-                      `approved-notice:${approvalNotice.parcelId}`,
-                      'notif-approved-copy-link-btn'
-                    )}
-                  </span>
-                )}
+                            title={
+                              approvalNotice.landTitle
+                                ? `Go to Land: ${approvalNotice.landTitle}`
+                                : 'Go to Land'
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleNotificationAction(
+                                {
+                                  id: '',
+                                  isSyntheticPending: true,
+                                  parcelId: approvalNotice.parcelId,
+                                  sculptureId: approvalNotice.sculptureId || '',
+                                  actionType: 'open_land',
+                                  actionLabel: 'Land',
+                                  meta: {
+                                    parcelId: approvalNotice.parcelId,
+                                    parcelUrl: `?parcel=${encodeURIComponent(approvalNotice.parcelId)}`,
+                                    sculptureId: approvalNotice.sculptureId || '',
+                                    landTitle: approvalNotice.landTitle || ''
+                                  }
+                                },
+                                { actionType: 'open_land' }
+                              );
+                            }}
+                          >
+                            <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
+                          </button>
+                        )}
+                        {showCopyBtn &&
+                          renderNotifCopyLinkBtn(
+                            {
+                              kind: isMultiBatch ? 'batch' : 'land',
+                              url: copyPayload,
+                              count: approvalNotice.batchShareCount || 1,
+                              label: approvalNotice.landTitle || 'approved items',
+                              title: copyTitle,
+                              toastMessage: copyToastMsg
+                            },
+                            `approved-notice:${approvalNotice.parcelId || 'batch'}:${
+                              approvalNotice.batchShareCount || 1
+                            }`,
+                            'notif-approved-copy-link-btn'
+                          )}
+                      </span>
+                    );
+                  })()}
               </div>
             )}
 
