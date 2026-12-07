@@ -1122,3 +1122,50 @@ export function isSculptureOwnedByUser(sculpture, { user = null, ownedParcelIds 
   }
   return false;
 }
+
+/**
+ * Returns true when a genuine user-initiated map move (drag/pan) leaves the active
+ * "Nearest" radius so the UI should seamlessly switch the filter to "All" without
+ * snapping the camera back to the origin.
+ *
+ * @param {{
+ *   filterMode?: string,
+ *   viewport?: { lat?: number, lng?: number, userInitiated?: boolean } | null,
+ *   userLocation?: { lat?: number, lng?: number } | null,
+ *   anchorLocation?: { lat?: number, lng?: number } | null,
+ *   radiusMeters?: number
+ * }} [options]
+ * @returns {boolean}
+ */
+export function shouldAutoSwitchNearbyToAll({
+  filterMode = 'nearby',
+  viewport = null,
+  userLocation = null,
+  anchorLocation = null,
+  radiusMeters = 5000
+} = {}) {
+  if (filterMode !== 'nearby') return false;
+  if (!viewport || viewport.userInitiated !== true) return false;
+  const vLat = Number(viewport.lat);
+  const vLng = Number(viewport.lng);
+  if (!Number.isFinite(vLat) || !Number.isFinite(vLng)) return false;
+
+  const refLoc =
+    userLocation &&
+    Number.isFinite(Number(userLocation.lat)) &&
+    Number.isFinite(Number(userLocation.lng))
+      ? userLocation
+      : anchorLocation &&
+        Number.isFinite(Number(anchorLocation.lat)) &&
+        Number.isFinite(Number(anchorLocation.lng))
+      ? anchorLocation
+      : null;
+  if (!refLoc) return false;
+
+  const safeRadius =
+    Number.isFinite(Number(radiusMeters)) && Number(radiusMeters) > 0
+      ? Number(radiusMeters)
+      : 5000;
+  const distMeters = haversineMeters(Number(refLoc.lat), Number(refLoc.lng), vLat, vLng);
+  return Number.isFinite(distMeters) && distMeters > safeRadius;
+}

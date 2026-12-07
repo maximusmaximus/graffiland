@@ -275,7 +275,7 @@ function MobileIsoSvgFallback({
     ? showcaseMode
       ? resolveLandDisplayName(primaryEntry.parcel, { defaultName: 'Land' })
       : formatSimpleLandLabel(primaryEntry.parcel, primaryEntry.rankIndex, { maxLength: 24 })
-    : '3D Isometric Land';
+    : '3D Land';
   const landDims = vol
     ? formatDimensionTriple(
         vol.widthMeters,
@@ -292,7 +292,7 @@ function MobileIsoSvgFallback({
         ? canAddToPrimaryLand
         : showcaseMode || isLandPubliclyAddable(primaryEntry.parcel))
   );
-  const label = landDims ? `${landName} · ${landDims}` : '3D Isometric Land View';
+  const label = landDims ? `${landName} · ${landDims}` : '3D Land View';
 
   const topCenterX = (t[0][0] + t[1][0] + t[2][0] + t[3][0]) / 4;
   const topCenterY = (t[0][1] + t[1][1] + t[2][1] + t[3][1]) / 4;
@@ -615,7 +615,7 @@ function MobileIsoSvgFallback({
                   className={`plot-iso-land-label-btn ${landSelected ? 'is-selected' : ''}`}
                   data-testid="plot-land-label"
                   onClick={() => (onSelectLand || onSelectParcel)?.(primaryEntry.parcel)}
-                  title={`Center ${landName} isometrically`}
+                  title={`Center ${landName}`}
                 >
                   <span className="plot-iso-land-dot" aria-hidden="true" />
                   <span className="plot-iso-land-label-text">
@@ -1021,16 +1021,37 @@ export default function MobileIsometricMap({
   const onViewportChangeRef = useRef(onViewportChange);
   const lastHandledFocusTickRef = useRef(focusParcelTick);
   const lastHandledSculptureFocusTickRef = useRef(focusSculptureTick);
-  const lastFittedParcelIdRef = useRef('');
-  const userMovedRef = useRef(
-    Boolean(
-      isFullExpanded &&
-        initialView &&
-        Number.isFinite(Number(initialView.lat)) &&
-        Number.isFinite(Number(initialView.lng))
-    )
+  const hasInitialSavedView = Boolean(
+    initialView &&
+      Number.isFinite(Number(initialView.lat)) &&
+      Number.isFinite(Number(initialView.lng))
   );
+  const lastFittedParcelIdRef = useRef(
+    hasInitialSavedView ? selectedParcelId || '__saved__' : ''
+  );
+  const lastExplicitSelectedIdRef = useRef(String(selectedParcelId || '').trim());
+  const userMovedRef = useRef(hasInitialSavedView);
+  const userDraggedRef = useRef(hasInitialSavedView);
+  const userMovePendingRef = useRef(false);
   const suppressMoveFlagRef = useRef(false);
+  const suppressMoveTimerRef = useRef(null);
+  const clearSuppressMove = useCallback(() => {
+    if (suppressMoveTimerRef.current) {
+      clearTimeout(suppressMoveTimerRef.current);
+      suppressMoveTimerRef.current = null;
+    }
+    suppressMoveFlagRef.current = false;
+  }, []);
+  const beginSuppressMove = useCallback((durationMs = 80) => {
+    if (suppressMoveTimerRef.current) {
+      clearTimeout(suppressMoveTimerRef.current);
+    }
+    suppressMoveFlagRef.current = true;
+    suppressMoveTimerRef.current = setTimeout(() => {
+      suppressMoveTimerRef.current = null;
+      suppressMoveFlagRef.current = false;
+    }, durationMs);
+  }, []);
 
   useEffect(() => {
     isFullExpandedRef.current = Boolean(isFullExpanded);
@@ -2303,7 +2324,7 @@ export default function MobileIsometricMap({
         setLiveZoom(expandedFit.zoom);
         if (!map) return;
 
-        suppressMoveFlagRef.current = true;
+        beginSuppressMove(animate ? 560 : 80);
         const opts = {
           center: expandedFit.center,
           zoom: expandedFit.zoom,
@@ -2316,9 +2337,6 @@ export default function MobileIsometricMap({
         } else {
           map.jumpTo(opts);
         }
-        setTimeout(() => {
-          suppressMoveFlagRef.current = false;
-        }, animate ? 560 : 80);
         return;
       }
 
@@ -2341,7 +2359,7 @@ export default function MobileIsometricMap({
           // ignore
         }
 
-        suppressMoveFlagRef.current = true;
+        beginSuppressMove(animate ? 560 : 80);
         const opts = {
           center: fit.center,
           zoom: fit.zoom,
@@ -2359,9 +2377,6 @@ export default function MobileIsometricMap({
         } else {
           map.jumpTo(opts);
         }
-        setTimeout(() => {
-          suppressMoveFlagRef.current = false;
-        }, animate ? 560 : 80);
         return;
       }
 
@@ -2373,7 +2388,7 @@ export default function MobileIsometricMap({
       });
       if (closest?.boundsLngLat && map) {
         const fitBearing = -45 + effOffset;
-        suppressMoveFlagRef.current = true;
+        beginSuppressMove(animate ? 560 : 80);
         map.fitBounds(closest.boundsLngLat, {
           padding: { top: 52, bottom: 32, left: 24, right: 24 },
           pitch: 55,
@@ -2381,12 +2396,9 @@ export default function MobileIsometricMap({
           maxZoom: 21.2,
           duration: animate ? 520 : 0
         });
-        setTimeout(() => {
-          suppressMoveFlagRef.current = false;
-        }, animate ? 560 : 80);
       }
     },
-    []
+    [beginSuppressMove]
   );
 
   const fitCameraToSculpture = useCallback(
@@ -2418,7 +2430,7 @@ export default function MobileIsometricMap({
       setLiveZoom(fit.zoom);
       if (!map) return;
 
-      suppressMoveFlagRef.current = true;
+      beginSuppressMove(animate ? 560 : 80);
       const opts = {
         center: fit.center,
         zoom: fit.zoom,
@@ -2436,11 +2448,8 @@ export default function MobileIsometricMap({
       } else {
         map.jumpTo(opts);
       }
-      setTimeout(() => {
-        suppressMoveFlagRef.current = false;
-      }, animate ? 560 : 80);
     },
-    [fitCameraToTarget]
+    [fitCameraToTarget, beginSuppressMove]
   );
 
   // Mount MapLibre GL 3D isometric map
@@ -2720,7 +2729,10 @@ export default function MobileIsometricMap({
           getNativeTarget: () => mapHostRef.current,
           zoomByDelta: (delta, cx, cy) =>
             zoomMapLibreByDelta(map, delta, cx, cy, () => {
+              clearSuppressMove();
               userMovedRef.current = true;
+              userDraggedRef.current = true;
+              userMovePendingRef.current = true;
             })
         });
         const wheelStageEl = rootRef.current || mapHostRef.current;
@@ -2848,7 +2860,10 @@ export default function MobileIsometricMap({
             return null;
           },
           onUserZoom: () => {
+            clearSuppressMove();
             userMovedRef.current = true;
+            userDraggedRef.current = true;
+            userMovePendingRef.current = true;
           },
           onAfterZoom: () => {
             drawWireframes();
@@ -2952,10 +2967,16 @@ export default function MobileIsometricMap({
           setWebglLost(false);
           ensureLayers(map);
           setMapReady(true);
-          if (!userMovedRef.current && !isFullExpandedRef.current && primaryEntryRef.current) {
+          if (
+            !userMovedRef.current &&
+            !userDraggedRef.current &&
+            !isFullExpandedRef.current &&
+            primaryEntryRef.current
+          ) {
             fitCameraToTarget({ targetEntry: primaryEntryRef.current, animate: false });
           } else if (
             !hasSavedView &&
+            !userDraggedRef.current &&
             isFullExpandedRef.current &&
             !isDesktopRef.current &&
             primaryEntryRef.current
@@ -2977,14 +2998,36 @@ export default function MobileIsometricMap({
           }
         });
 
-        map.on('move', () => {
+        const markUserDragGesture = () => {
+          clearSuppressMove();
+          userMovedRef.current = true;
+          userDraggedRef.current = true;
+          userMovePendingRef.current = true;
+        };
+        const markUserZoomGesture = (ev) => {
+          if (ev?.originalEvent || !suppressMoveFlagRef.current) {
+            markUserDragGesture();
+          }
+        };
+        map.on('dragstart', markUserDragGesture);
+        map.on('drag', markUserDragGesture);
+        map.on('dragend', markUserDragGesture);
+        map.on('rotatestart', markUserDragGesture);
+        map.on('pitchstart', markUserDragGesture);
+        map.on('zoomstart', markUserZoomGesture);
+
+        map.on('move', (ev) => {
           drawWireframes();
-          if (!suppressMoveFlagRef.current) {
+          if (ev?.originalEvent) {
+            markUserDragGesture();
+          } else if (!suppressMoveFlagRef.current) {
             userMovedRef.current = true;
           }
         });
 
         map.on('moveend', () => {
+          const wasUserInitiated = userMovePendingRef.current;
+          userMovePendingRef.current = false;
           const c = map.getCenter();
           const b = Number(map.getBearing().toFixed(1));
           const z = Number(map.getZoom().toFixed(2));
@@ -2997,7 +3040,8 @@ export default function MobileIsometricMap({
               lng: Number(c.lng.toFixed(6)),
               zoom: z,
               pitch: p,
-              bearing: b
+              bearing: b,
+              userInitiated: wasUserInitiated
             };
             lastCameraViewRef.current = vp;
             onViewportChangeRef.current?.(vp);
@@ -3102,6 +3146,7 @@ export default function MobileIsometricMap({
 
     return () => {
       cancelled = true;
+      clearSuppressMove();
       styleReadyRef.current = false;
       fallbackAppliedRef.current = false;
       if (visibleSyncRafRef.current) {
@@ -3124,7 +3169,7 @@ export default function MobileIsometricMap({
       setMapReady(false);
       setThreeLoadingCount(0);
     };
-  }, [drawWireframes, fitCameraToTarget, mapRemountNonce, syncMapSources, webglAvailable]);
+  }, [clearSuppressMove, drawWireframes, fitCameraToTarget, mapRemountNonce, syncMapSources, webglAvailable]);
 
   // Live Dark / Light basemap theme switching
   useEffect(() => {
@@ -3145,20 +3190,37 @@ export default function MobileIsometricMap({
     syncMapSources();
   }, [resolvedEntries, effectiveSelectedId, hydratedSculptures, selectedSculptureId, highlightedSculptureId, landSelected, showcaseMode, isFullExpanded, isDesktop, userLocation, unitSystem, syncMapSources]);
 
-  // Smoothly re-frame on initial mount, switching to another land tag, or explicit land-focus click
+  // Smoothly re-frame on initial mount, explicit land selection change, or explicit land-focus click —
+  // never snap back to the origin after the user has dragged/panned the map.
   useEffect(() => {
     if (!primaryEntry?.volume) return;
     const tickAdvanced = focusParcelTick > lastHandledFocusTickRef.current;
     lastHandledFocusTickRef.current = focusParcelTick;
+    const explicitSelectedId = String(selectedParcelId || '').trim();
+    const explicitSelectionChanged = Boolean(
+      explicitSelectedId && explicitSelectedId !== lastExplicitSelectedIdRef.current
+    );
+    lastExplicitSelectedIdRef.current = explicitSelectedId;
     const parcelId = primaryEntry.parcel?.parcelId || '';
     const parcelChanged = Boolean(parcelId && parcelId !== lastFittedParcelIdRef.current);
 
-    if (tickAdvanced || parcelChanged || !lastFittedParcelIdRef.current) {
+    if (
+      tickAdvanced ||
+      explicitSelectionChanged ||
+      (!userMovedRef.current &&
+        !userDraggedRef.current &&
+        (parcelChanged || !lastFittedParcelIdRef.current))
+    ) {
       userMovedRef.current = false;
+      userDraggedRef.current = false;
+      userMovePendingRef.current = false;
       lastFittedParcelIdRef.current = parcelId;
-      fitCameraToTarget({ targetEntry: primaryEntry, animate: tickAdvanced || parcelChanged });
+      fitCameraToTarget({
+        targetEntry: primaryEntry,
+        animate: tickAdvanced || explicitSelectionChanged || parcelChanged
+      });
     }
-  }, [focusParcelTick, primaryEntry, fitCameraToTarget]);
+  }, [focusParcelTick, selectedParcelId, primaryEntry, fitCameraToTarget]);
 
   // Smoothly center a selected 3D artwork/object isometrically whenever an object tag is clicked
   useEffect(() => {
@@ -3172,6 +3234,8 @@ export default function MobileIsometricMap({
       null;
     if (!targetSc) return;
     userMovedRef.current = false;
+    userDraggedRef.current = false;
+    userMovePendingRef.current = false;
     fitCameraToSculpture(targetSc, { animate: true });
   }, [focusSculptureTick, selectedSculptureId, hydratedSculptures, sculptures, fitCameraToSculpture]);
 
@@ -3186,6 +3250,9 @@ export default function MobileIsometricMap({
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     lastSearchFocusTsRef.current = ts || Date.now();
     userMovedRef.current = true;
+    userDraggedRef.current = true;
+    userMovePendingRef.current = false;
+    beginSuppressMove(800);
     const vp = searchFocusLocation.viewport;
     if (
       vp &&
@@ -3210,7 +3277,7 @@ export default function MobileIsometricMap({
         duration: 750
       });
     }
-  }, [searchFocusLocation, mapReady]);
+  }, [searchFocusLocation, mapReady, beginSuppressMove]);
 
   // Resize MapLibre cleanly whenever container height switches between compact & full-screen
   useEffect(() => {
@@ -3225,7 +3292,7 @@ export default function MobileIsometricMap({
       if (!map) return;
       map.resize();
       drawWireframes();
-      if (!userMovedRef.current && !isFullExpandedRef.current && primaryEntryRef.current) {
+      if (!userMovedRef.current && !userDraggedRef.current && !isFullExpandedRef.current && primaryEntryRef.current) {
         fitCameraToTarget({ targetEntry: primaryEntryRef.current, animate: false });
       }
     });
@@ -3289,13 +3356,18 @@ export default function MobileIsometricMap({
         // ignore if mid-teardown
       }
       if (!allowReframe) return;
-      if (enteringFull && primaryEntryRef.current) {
+      if (enteringFull && !userDraggedRef.current && primaryEntryRef.current) {
         if (!showcaseModeRef.current) {
           fitCameraToTarget({ targetEntry: primaryEntryRef.current, fitCluster: true, animate: true });
         } else if (!isDesktopRef.current) {
           fitCameraToTarget({ targetEntry: primaryEntryRef.current, fitCluster: false, animate: true });
         }
-      } else if (!isFullExpanded && !userMovedRef.current && primaryEntryRef.current) {
+      } else if (
+        !isFullExpanded &&
+        !userMovedRef.current &&
+        !userDraggedRef.current &&
+        primaryEntryRef.current
+      ) {
         fitCameraToTarget({ targetEntry: primaryEntryRef.current, animate: true });
       }
     };
@@ -3322,6 +3394,8 @@ export default function MobileIsometricMap({
     }
     bearingOffsetRef.current = 0;
     userMovedRef.current = Boolean(isFullExpandedRef.current);
+    userDraggedRef.current = false;
+    userMovePendingRef.current = false;
     fitCameraToTarget({
       targetEntry: primaryEntry,
       offsetDeg: 0,
@@ -3340,6 +3414,9 @@ export default function MobileIsometricMap({
       return;
     }
     userMovedRef.current = true;
+    userDraggedRef.current = false;
+    userMovePendingRef.current = false;
+    beginSuppressMove(560);
     if (map) {
       map.easeTo({
         center: [Number(userLocation.lng), Number(userLocation.lat)],
@@ -3565,7 +3642,7 @@ export default function MobileIsometricMap({
                     className={`plot-iso-land-label-btn ${landSelected ? 'is-selected' : ''}`}
                     data-testid="plot-land-label"
                     onClick={() => (onSelectLand || onSelectParcel)?.(primaryEntry.parcel)}
-                    title={`Center ${primaryLandLabel} isometrically`}
+                    title={`Center ${primaryLandLabel}`}
                   >
                     <span className="plot-iso-land-dot" aria-hidden="true" />
                     <span className="plot-iso-land-label-text">
@@ -3904,7 +3981,7 @@ export default function MobileIsometricMap({
             !mapReady && (
               <div className="mobile-iso-loading-pill mono" role="status">
                 <SprayCanPendingLoader size={22} testId="mobile-iso-init-spray-loader" />
-                <span>Loading 3D Isometric…</span>
+                <span>Loading 3D map…</span>
               </div>
             )
           )}
@@ -4097,7 +4174,7 @@ export default function MobileIsometricMap({
       {!hideControls && (
       <div className="mobile-iso-hud-bottom" aria-hidden="true">
         <span className="mobile-iso-hud-chip is-accent" data-testid="mobile-iso-mode-chip">
-          {isFullExpanded ? '3D FREE' : '3D ISO'}
+          {isFullExpanded ? '3D FREE' : '3D'}
         </span>
         {isDesktop && (
           <>

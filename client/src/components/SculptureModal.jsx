@@ -3502,9 +3502,9 @@ export default function SculptureModal({
                       setPreviewViewMode('isometric');
                       setPreviewResetTick((t) => t + 1);
                     }}
-                    title="Zoomed-in isometric view of the model"
+                    title="Zoomed-in 3D view of the model"
                   >
-                    🧊 Isometric
+                    🧊 Model
                   </button>
                   {hasLandVolumeForPreview && (
                     <button
@@ -3533,7 +3533,7 @@ export default function SculptureModal({
                     className="preview-stage-chip"
                     data-testid="preview-cam-reset-btn"
                     onClick={() => setPreviewResetTick((t) => t + 1)}
-                    title="Reset isometric framing"
+                    title="Reset 3D framing"
                   >
                     ↺ Reset
                   </button>

@@ -4867,7 +4867,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
 
       // Clicking Full View unlocks free 3D navigation (no isometric snapping) & switches HUD chip to 3D FREE
       assert.equal(plotView.getByTestId('mobile-iso-3d-map').getAttribute('data-free-nav'), 'false');
-      assert.equal(plotView.getByTestId('mobile-iso-mode-chip').textContent.trim(), '3D ISO');
+      assert.equal(plotView.getByTestId('mobile-iso-mode-chip').textContent.trim(), '3D');
       RTL.fireEvent.click(plotView.getByTestId('mobile-map-fullscreen-btn'));
       assert.equal(plotView.getByTestId('mobile-iso-3d-map').getAttribute('data-free-nav'), 'true');
       assert.equal(plotView.getByTestId('mobile-iso-mode-chip').textContent.trim(), '3D FREE');

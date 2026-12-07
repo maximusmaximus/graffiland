@@ -63,6 +63,7 @@ export default function MapView({
   selectedSculptureId = '',
   selectedParcelId = '',
   focusParcelTick = 0,
+  resetViewTick = 0,
   initialView = null,
   onViewportChange = null,
   config = null,
@@ -111,18 +112,36 @@ export default function MapView({
   const selectedParcelIdRef = useRef(selectedParcelId);
   selectedParcelIdRef.current = selectedParcelId;
   const lastHandledFocusTickRef = useRef(focusParcelTick);
-  const userAdjustedViewRef = useRef(
-    Boolean(
-      isFullExpanded ||
-        (initialView &&
-          Number.isFinite(Number(initialView.lat)) &&
-          Number.isFinite(Number(initialView.lng)) &&
-          Number.isFinite(Number(initialView.zoom)))
-    )
+  const lastHandledResetTickRef = useRef(resetViewTick);
+  const hasInitialSavedView = Boolean(
+    initialView &&
+      Number.isFinite(Number(initialView.lat)) &&
+      Number.isFinite(Number(initialView.lng)) &&
+      Number.isFinite(Number(initialView.zoom))
   );
+  const userAdjustedViewRef = useRef(Boolean(isFullExpanded || hasInitialSavedView));
+  const userDraggedRef = useRef(hasInitialSavedView);
+  const userMovePendingRef = useRef(false);
   const suppressViewSaveRef = useRef(false);
+  const suppressTimerRef = useRef(null);
   const lastAutoBoundsRef = useRef(null);
-  const lastFilterSignatureRef = useRef('');
+  const clearSuppressAutoView = useCallback(() => {
+    if (suppressTimerRef.current) {
+      clearTimeout(suppressTimerRef.current);
+      suppressTimerRef.current = null;
+    }
+    suppressViewSaveRef.current = false;
+  }, []);
+  const beginSuppressAutoView = useCallback((durationMs = 80) => {
+    if (suppressTimerRef.current) {
+      clearTimeout(suppressTimerRef.current);
+    }
+    suppressViewSaveRef.current = true;
+    suppressTimerRef.current = setTimeout(() => {
+      suppressTimerRef.current = null;
+      suppressViewSaveRef.current = false;
+    }, durationMs);
+  }, []);
   const [neighborArrows, setNeighborArrows] = useState([]);
   const [qrPopupParcel, setQrPopupParcel] = useState(null);
   const [labelDensity, setLabelDensity] = useState({
@@ -177,7 +196,10 @@ export default function MapView({
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     lastSearchFocusTsRef.current = ts || Date.now();
     userAdjustedViewRef.current = true;
+    userDraggedRef.current = true;
+    userMovePendingRef.current = false;
     const vp = searchFocusLocation.viewport;
+    beginSuppressAutoView(760);
     if (
       vp &&
       Number.isFinite(vp.swLat) &&
@@ -198,7 +220,7 @@ export default function MapView({
       const z = String(searchFocusLocation.category || '').toLowerCase() === 'city' ? 12 : 17;
       map.flyTo([lat, lng], z, { duration: 0.7 });
     }
-  }, [searchFocusLocation]);
+  }, [searchFocusLocation, beginSuppressAutoView]);
 
   const reposition2dLandLabels = useCallback(() => {
     const map = mapRef.current;
@@ -403,24 +425,40 @@ export default function MapView({
     const tileCfg = getLeafletTileConfig(mapThemeRef.current);
     tileLayerRef.current = L.tileLayer(tileCfg.url, tileCfg.options).addTo(map);
 
-    const markUserAdjusted = () => {
+    const markUserDrag = () => {
+      // Leaflet only emits dragstart/drag/dragend on genuine user drags — never suppress them
+      // even if an initial fitBounds/recenter timer is still cooling down.
+      clearSuppressAutoView();
+      userAdjustedViewRef.current = true;
+      userDraggedRef.current = true;
+      userMovePendingRef.current = true;
+    };
+
+    const markUserZoom = () => {
       if (!suppressViewSaveRef.current) {
         userAdjustedViewRef.current = true;
+        userDraggedRef.current = true;
+        userMovePendingRef.current = true;
       }
     };
 
     const emitViewport = () => {
-      if (suppressViewSaveRef.current) return;
+      const wasUserInitiated = userMovePendingRef.current;
+      userMovePendingRef.current = false;
+      if (suppressViewSaveRef.current && !wasUserInitiated) return;
       const c = map.getCenter();
       onViewportChangeRef.current?.({
         lat: Number(c.lat.toFixed(6)),
         lng: Number(c.lng.toFixed(6)),
-        zoom: map.getZoom()
+        zoom: map.getZoom(),
+        userInitiated: wasUserInitiated
       });
     };
 
-    map.on('dragstart', markUserAdjusted);
-    map.on('zoomstart', markUserAdjusted);
+    map.on('dragstart', markUserDrag);
+    map.on('drag', markUserDrag);
+    map.on('dragend', markUserDrag);
+    map.on('zoomstart', markUserZoom);
     map.on('moveend', emitViewport);
 
     const layer = L.layerGroup().addTo(map);
@@ -432,26 +470,27 @@ export default function MapView({
       getNativeTarget: () => mapHostRef.current,
       zoomByDelta: (delta, cx, cy) =>
         zoomLeafletByDelta(map, delta, cx, cy, () => {
-          markUserAdjusted();
+          markUserDrag();
         })
     });
 
     const refitAutoBounds = () => {
-      if (userAdjustedViewRef.current || isFullExpandedRef.current || !lastAutoBoundsRef.current) return;
-      suppressViewSaveRef.current = true;
-      try {
-        map.stop();
-        map.fitBounds(lastAutoBoundsRef.current, {
-          paddingTopLeft: compactRef.current ? [24, 96] : [18, 62],
-          paddingBottomRight: compactRef.current ? [24, 54] : [18, 36],
-          maxZoom: 21,
-          animate: false
-        });
-      } finally {
-        setTimeout(() => {
-          suppressViewSaveRef.current = false;
-        }, 60);
+      if (
+        userAdjustedViewRef.current ||
+        userDraggedRef.current ||
+        isFullExpandedRef.current ||
+        !lastAutoBoundsRef.current
+      ) {
+        return;
       }
+      beginSuppressAutoView(80);
+      map.stop();
+      map.fitBounds(lastAutoBoundsRef.current, {
+        paddingTopLeft: compactRef.current ? [24, 96] : [18, 62],
+        paddingBottomRight: compactRef.current ? [24, 54] : [18, 36],
+        maxZoom: 21,
+        animate: false
+      });
     };
 
     const resizeTimer = setTimeout(() => {
@@ -470,16 +509,19 @@ export default function MapView({
 
     return () => {
       clearTimeout(resizeTimer);
+      clearSuppressAutoView();
       observer?.disconnect();
       unregisterPinchZoom();
-      map.off('dragstart', markUserAdjusted);
-      map.off('zoomstart', markUserAdjusted);
+      map.off('dragstart', markUserDrag);
+      map.off('drag', markUserDrag);
+      map.off('dragend', markUserDrag);
+      map.off('zoomstart', markUserZoom);
       map.off('moveend', emitViewport);
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
     };
-  }, []);
+  }, [beginSuppressAutoView, clearSuppressAutoView]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -545,15 +587,12 @@ export default function MapView({
       sculptures,
       location: hasUser ? userLocation : null
     });
-    const filterSig = `${focusArea ? '1' : '0'}:${parcelList.map((p) => p.parcelId).join(',')}`;
-    if (
-      !isFullExpandedRef.current &&
-      lastFilterSignatureRef.current &&
-      lastFilterSignatureRef.current !== filterSig
-    ) {
+    const resetTickAdvanced = resetViewTick > lastHandledResetTickRef.current;
+    lastHandledResetTickRef.current = resetViewTick;
+    if (resetTickAdvanced && !isFullExpandedRef.current) {
       userAdjustedViewRef.current = false;
+      userDraggedRef.current = false;
     }
-    lastFilterSignatureRef.current = filterSig;
 
     const isFocusedSingleLand = Boolean(
       compact && !isFullExpanded && selectedParcelId && parcelMap.has(selectedParcelId)
@@ -959,26 +998,20 @@ export default function MapView({
     lastAutoBoundsRef.current = closestFit.boundsLatLng;
     recomputeFocusedNeighborArrows();
 
-    if (!userAdjustedViewRef.current && !isFullExpandedRef.current) {
-      suppressViewSaveRef.current = true;
-      try {
-        map.stop();
-        if (closestFit.boundsLatLng) {
-          map.fitBounds(closestFit.boundsLatLng, {
-            paddingTopLeft: compact ? [24, 96] : [18, 62],
-            paddingBottomRight: compact ? [24, 54] : [18, 36],
-            maxZoom: 21,
-            animate: false
-          });
-        } else if (hasUser) {
-          map.setView([Number(userLocation.lat), Number(userLocation.lng)], 15, {
-            animate: false
-          });
-        }
-      } finally {
-        setTimeout(() => {
-          suppressViewSaveRef.current = false;
-        }, 60);
+    if (!userAdjustedViewRef.current && !userDraggedRef.current && !isFullExpandedRef.current) {
+      beginSuppressAutoView(80);
+      map.stop();
+      if (closestFit.boundsLatLng) {
+        map.fitBounds(closestFit.boundsLatLng, {
+          paddingTopLeft: compact ? [24, 96] : [18, 62],
+          paddingBottomRight: compact ? [24, 54] : [18, 36],
+          maxZoom: 21,
+          animate: false
+        });
+      } else if (hasUser) {
+        map.setView([Number(userLocation.lat), Number(userLocation.lng)], 15, {
+          animate: false
+        });
       }
     }
     reposition2dLandLabels();
@@ -1003,10 +1036,12 @@ export default function MapView({
     isFullExpanded,
     selectedSculptureId,
     selectedParcelId,
+    resetViewTick,
     mapTheme,
     zoomDetailTier,
     config,
     onSelectSculpture,
+    beginSuppressAutoView,
     recomputeFocusedNeighborArrows,
     reposition2dLandLabels
   ]);
@@ -1042,6 +1077,9 @@ export default function MapView({
     const perimeter = extractParcelPerimeterPoints(match);
     if (perimeter.length >= 2) {
       userAdjustedViewRef.current = true;
+      userDraggedRef.current = false;
+      userMovePendingRef.current = false;
+      beginSuppressAutoView(340);
       map.fitBounds(
         perimeter.map((pt) => [pt.lat, pt.lng]),
         {
@@ -1053,7 +1091,7 @@ export default function MapView({
       );
       setTimeout(() => reposition2dLandLabels(), 280);
     }
-  }, [focusParcelTick, selectedParcelId, parcels, compact, reposition2dLandLabels]);
+  }, [focusParcelTick, selectedParcelId, parcels, compact, beginSuppressAutoView, reposition2dLandLabels]);
 
   useEffect(() => {
     const enteringFull = Boolean(isFullExpanded) && !prevFullExpandedRef.current;
@@ -1068,7 +1106,7 @@ export default function MapView({
       try {
         map.invalidateSize({ animate: false, pan: false });
         recomputeFocusedNeighborArrows();
-        if (allowAutoFit && enteringFull && compactRef.current) {
+        if (allowAutoFit && enteringFull && compactRef.current && !userDraggedRef.current) {
           const allParcels = parcelsRef.current || [];
           const selId = selectedParcelIdRef.current || '';
           const targetParcel =
@@ -1088,6 +1126,7 @@ export default function MapView({
             const padX = Math.max(14, Math.round(stageW * 0.075));
             const padTop = Math.max(48, Math.round(stageH * 0.09));
             const padBottom = Math.max(36, Math.round(stageH * 0.075));
+            beginSuppressAutoView(300);
             map.fitBounds(expandedFit.boundsLatLng, {
               paddingTopLeft: [padX, padTop],
               paddingBottomRight: [padX, padBottom],
@@ -1098,7 +1137,14 @@ export default function MapView({
             return;
           }
         }
-        if (allowAutoFit && !isFullExpanded && !userAdjustedViewRef.current && lastAutoBoundsRef.current) {
+        if (
+          allowAutoFit &&
+          !isFullExpanded &&
+          !userAdjustedViewRef.current &&
+          !userDraggedRef.current &&
+          lastAutoBoundsRef.current
+        ) {
+          beginSuppressAutoView(80);
           map.fitBounds(lastAutoBoundsRef.current, {
             paddingTopLeft: compactRef.current ? [24, 68] : [18, 52],
             paddingBottomRight: compactRef.current ? [24, 42] : [18, 34],
@@ -1122,7 +1168,7 @@ export default function MapView({
       clearTimeout(t1);
       clearTimeout(t2);
     };
-  }, [isFullExpanded, recomputeFocusedNeighborArrows, reposition2dLandLabels]);
+  }, [isFullExpanded, beginSuppressAutoView, recomputeFocusedNeighborArrows, reposition2dLandLabels]);
 
   function fitClosestLands() {
     const map = mapRef.current;
@@ -1145,25 +1191,23 @@ export default function MapView({
         : null;
       if (expandedFit?.boundsLatLng) {
         userAdjustedViewRef.current = true;
+        userDraggedRef.current = false;
+        userMovePendingRef.current = false;
         lastAutoBoundsRef.current = expandedFit.boundsLatLng;
         recomputeFocusedNeighborArrows();
-        suppressViewSaveRef.current = true;
-        try {
-          const padX = Math.max(14, Math.round(stageW * 0.075));
-          const padTop = Math.max(48, Math.round(stageH * 0.09));
-          const padBottom = Math.max(36, Math.round(stageH * 0.075));
-          map.fitBounds(expandedFit.boundsLatLng, {
-            paddingTopLeft: [padX, padTop],
-            paddingBottomRight: [padX, padBottom],
-            maxZoom: 22,
-            animate: true
-          });
-        } finally {
-          setTimeout(() => {
-            suppressViewSaveRef.current = false;
-            reposition2dLandLabels();
-          }, 160);
-        }
+        beginSuppressAutoView(220);
+        const padX = Math.max(14, Math.round(stageW * 0.075));
+        const padTop = Math.max(48, Math.round(stageH * 0.09));
+        const padBottom = Math.max(36, Math.round(stageH * 0.075));
+        map.fitBounds(expandedFit.boundsLatLng, {
+          paddingTopLeft: [padX, padTop],
+          paddingBottomRight: [padX, padBottom],
+          maxZoom: 22,
+          animate: true
+        });
+        setTimeout(() => {
+          reposition2dLandLabels();
+        }, 160);
         return;
       }
     }
@@ -1178,22 +1222,20 @@ export default function MapView({
     });
     if (closestFit.boundsLatLng) {
       userAdjustedViewRef.current = Boolean(isFullExpandedRef.current);
+      userDraggedRef.current = false;
+      userMovePendingRef.current = false;
       lastAutoBoundsRef.current = closestFit.boundsLatLng;
       recomputeFocusedNeighborArrows();
-      suppressViewSaveRef.current = true;
-      try {
-        map.fitBounds(closestFit.boundsLatLng, {
-          paddingTopLeft: compactRef.current ? [24, 68] : [18, 52],
-          paddingBottomRight: compactRef.current ? [24, 42] : [18, 34],
-          maxZoom: 21,
-          animate: true
-        });
-      } finally {
-        setTimeout(() => {
-          suppressViewSaveRef.current = false;
-          reposition2dLandLabels();
-        }, 160);
-      }
+      beginSuppressAutoView(220);
+      map.fitBounds(closestFit.boundsLatLng, {
+        paddingTopLeft: compactRef.current ? [24, 68] : [18, 52],
+        paddingBottomRight: compactRef.current ? [24, 42] : [18, 34],
+        maxZoom: 21,
+        animate: true
+      });
+      setTimeout(() => {
+        reposition2dLandLabels();
+      }, 160);
     }
   }
 
@@ -1206,6 +1248,9 @@ export default function MapView({
       Number.isFinite(Number(userLocation.lng))
     ) {
       userAdjustedViewRef.current = true;
+      userDraggedRef.current = false;
+      userMovePendingRef.current = false;
+      beginSuppressAutoView(340);
       map.setView([Number(userLocation.lat), Number(userLocation.lng)], 15);
     }
   }
@@ -1218,6 +1263,9 @@ export default function MapView({
       .map((sc) => [Number(sc.lat), Number(sc.lng)]);
     if (pts.length > 0) {
       userAdjustedViewRef.current = true;
+      userDraggedRef.current = false;
+      userMovePendingRef.current = false;
+      beginSuppressAutoView(340);
       map.fitBounds(pts, { padding: [44, 44], maxZoom: 16 });
     }
   }
@@ -1258,12 +1306,6 @@ export default function MapView({
                 <XeroIcon emoji="🌐" size={13} /> Fit Sculptures
               </button>
             )}
-            <span className="badge teal">
-              <XeroIcon emoji="📍" size={13} /> {parcels.length} Land Parcels
-            </span>
-            <span className="badge pink">
-              <XeroIcon emoji="🧱" size={13} /> {sculptures.length} Sculptures
-            </span>
           </div>
         </div>
       )}
@@ -1299,8 +1341,8 @@ export default function MapView({
                 className="btn map-recenter-fab map-mode-toggle-fab"
                 data-testid="mobile-map-3d-toggle-btn"
                 onClick={onToggle3D}
-                aria-label="Switch to 3D isometric map"
-                title="View lands in 3D isometric view"
+                aria-label="Switch to 3D map"
+                title="View lands in 3D"
               >
                 <XeroIcon emoji="🧊" size={13} /> 3D
               </button>
@@ -1369,9 +1411,7 @@ export default function MapView({
               aria-live="polite"
             >
               <span className="map2d-density-dot" aria-hidden="true" />
-              <span>
-                {labelDensity.visibleCount} closest shown · +{labelDensity.hiddenInViewCount} more · Zoom in
-              </span>
+              <span>Zoom in for more lands</span>
             </div>
           )}
         {!hideFloatingButtons && (

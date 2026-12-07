@@ -379,7 +379,7 @@ export default function LandOgPreviewCard({
       ? 'SPRAY.LAND Logo'
       : ogMode === 'custom'
       ? 'Custom Image'
-      : 'Live 3D Isometric';
+      : 'Live 3D Preview';
 
   return (
     <div
@@ -526,7 +526,7 @@ export default function LandOgPreviewCard({
                 data-testid="land-og-refresh-btn"
                 disabled={Boolean(busy)}
                 onClick={handleRefreshAutoSnapshot}
-                title="Re-capture a fresh low-angle 3D isometric preview now"
+                title="Re-capture a fresh 3D preview now"
               >
                 {busy === 'refresh' ? (
                   <SprayCanPendingLoader size={13} label="Capturing…" testId="land-og-refresh-spray-loader" />
