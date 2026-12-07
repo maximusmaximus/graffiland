@@ -5490,15 +5490,28 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       assert.ok(view.getByTestId('sculpture-vertical-measure-readout').textContent.includes('1.6ft H'));
 
       // Click Stand Vertical (+90° X) -> depth (6m / 19.7ft) stands vertically!
+      // Left overlay stays clean; Height & Tilt live inside Model Stats & Breakdown popover.
       RTL.fireEvent.click(view.getByTestId('sculpture-stand-vertical-x-btn'));
       assert.equal(view.getByTestId('sculpture-viewer-3d').getAttribute('data-measured-height-m'), '6.000');
       assert.ok(view.getByTestId('sculpture-vertical-measure-readout').textContent.includes('19.7ft H'));
+      assert.equal(
+        view
+          .getByTestId('sculpture-viewer-corner-tl')
+          .querySelector('[data-testid="sculpture-vertical-height-badge"]'),
+        null
+      );
+      const statsBtn = view.getByTestId('sculpture-corner-stats').querySelector('.info-tip-btn');
+      assert.ok(statsBtn);
+      RTL.fireEvent.click(statsBtn);
       assert.ok(view.getByTestId('sculpture-vertical-height-badge').textContent.includes('Tilt X 90°'));
 
       // Click Stand Side (+90° Z) -> width (4m / 13.1ft) stands vertically!
       RTL.fireEvent.click(view.getByTestId('sculpture-stand-vertical-z-btn'));
       assert.equal(view.getByTestId('sculpture-viewer-3d').getAttribute('data-measured-height-m'), '4.000');
       assert.ok(view.getByTestId('sculpture-vertical-measure-readout').textContent.includes('13.1ft H'));
+      if (statsBtn.getAttribute('aria-expanded') !== 'true') {
+        RTL.fireEvent.click(statsBtn);
+      }
       assert.ok(view.getByTestId('sculpture-vertical-height-badge').textContent.includes('Z 90°'));
 
       // Save artwork changes -> sends roll: 90 and notifies BOTH inline and via global SettingsSavedToast

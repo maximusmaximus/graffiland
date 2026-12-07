@@ -172,6 +172,7 @@ export default function SculptureViewer3D({
   siblingBoxes = [],
   showLandBounds = false,
   showEditGizmo = false,
+  showVerticalHeightBadge = true,
   maxSafeScale = 60,
   moveRanges = null,
   placementBlocked = false,
@@ -2793,7 +2794,9 @@ export default function SculptureViewer3D({
           reservedRects: buildViewerHudReservedRects({
             viewportWidth: 760,
             viewportHeight: typeof height === 'number' ? Math.max(220, height) : 440,
-            hasTopLeft: Boolean(showEditGizmo || isTilted || cornerTopLeftExtra),
+            hasTopLeft: Boolean(
+              viewLabel || showEditGizmo || (showVerticalHeightBadge && isTilted) || cornerTopLeftExtra
+            ),
             hasTopRight: Boolean(cornerTopRight),
             hasBottomLeft: Boolean(showBottomLeftControls || showGhostSiblingsBar),
             hasBottomRight: Boolean(showEditGizmo || hoveredSibling)
@@ -3071,7 +3074,8 @@ export default function SculptureViewer3D({
       )}
 
       {/* Top-Left Corner: Model label, editing controls "(i)", vertical height & telemetry (hidden on mobile) */}
-      {!minimalMobileHud && (viewLabel || showEditGizmo || isTilted || cornerTopLeftExtra) && (
+      {!minimalMobileHud &&
+        (viewLabel || showEditGizmo || (showVerticalHeightBadge && isTilted) || cornerTopLeftExtra) && (
         <div className="viewer-corner-stack is-top-left" data-testid="sculpture-viewer-corner-tl">
           {(viewLabel || showEditGizmo) && (
             <div
@@ -3110,7 +3114,7 @@ export default function SculptureViewer3D({
               )}
             </div>
           )}
-          {(showEditGizmo || isTilted) && (
+          {showVerticalHeightBadge && (showEditGizmo || isTilted) && (
             <div
               className="sculpture-vertical-ruler-badge mono"
               data-testid="sculpture-vertical-height-badge"

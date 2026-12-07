@@ -238,7 +238,22 @@ describe('SculptureModal Split Studio & Corner Stats UI (jsdom + Testing Library
       assert.equal(viewer.getAttribute('data-camera-mode'), 'model-in-land');
       assert.equal(viewer.getAttribute('data-land-bounds-preview'), 'on');
 
-      // Valuable model stats are folded neatly inside the top-right "i" info popover (NOT cluttering the right tooling pane)
+      // Top-left keeps the clean Model & Land label with NO numeric telemetry overlays
+      const topLeft = view.getByTestId('sculpture-viewer-corner-tl');
+      assert.match(topLeft.textContent, /CIRCLE LAND/);
+      assert.doesNotMatch(topLeft.textContent, /Height:|Top:|Tilt X|Yaw /);
+      assert.equal(
+        topLeft.querySelector('[data-testid="sculpture-vertical-height-badge"]'),
+        null,
+        'Height/Top/Tilt numbers must stay hidden on the top-left overlay'
+      );
+      assert.equal(
+        topLeft.querySelector('[data-testid="sculpture-corner-transform-pill"]'),
+        null,
+        'Scale/Dimensions/Yaw numbers must stay hidden on the top-left overlay'
+      );
+
+      // Valuable model stats & live transform numbers live inside the top-right "i" Model Stats popover
       const topRight = view.getByTestId('sculpture-viewer-corner-tr');
       const statsInfoBtn = topRight.querySelector('.info-tip-btn');
       assert.ok(statsInfoBtn, 'Top-right corner stats must expose an "i" button');
@@ -248,10 +263,10 @@ describe('SculptureModal Split Studio & Corner Stats UI (jsdom + Testing Library
       assert.match(topRight.textContent, /PoL 95\/100/);
       assert.match(topRight.textContent, /5% Fee/);
       assert.match(topRight.textContent, /v3/);
-
-      const topLeft = view.getByTestId('sculpture-viewer-corner-tl');
-      assert.match(topLeft.textContent, /CIRCLE LAND/);
-      assert.match(topLeft.textContent, /Yaw 160°/);
+      assert.match(topRight.textContent, /Height:/);
+      assert.match(topRight.textContent, /Yaw 160°/);
+      assert.ok(topRight.querySelector('[data-testid="sculpture-vertical-height-badge"]'));
+      assert.ok(topRight.querySelector('[data-testid="sculpture-corner-transform-pill"]'));
 
       // Clicking Fit Land switches cameraFocus -> land; clicking Focus Model zooms back into model
       RTL.fireEvent.click(view.getByTestId('sculpture-fit-land-btn'));
