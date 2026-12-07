@@ -27,6 +27,32 @@ export function setStoredToken(token) {
 export const FRIENDLY_RETRY_SHORTLY_NOTICE =
   'Please try again shortly (about 30 seconds). We’ll notify you when it’s ready.';
 
+export const FRIENDLY_SESSION_EXPIRED_NOTICE =
+  'Your session expired — please sign in again to continue.';
+
+export function isAuthRequiredError(errOrMessage, statusOverride = 0, codeOverride = '') {
+  const isObj = Boolean(errOrMessage && typeof errOrMessage === 'object');
+  const status = Number(statusOverride || (isObj ? errOrMessage.status || errOrMessage.statusCode : 0) || 0);
+  const code = String(
+    codeOverride || (isObj ? errOrMessage.data?.code || errOrMessage.code : '') || ''
+  )
+    .trim()
+    .toLowerCase();
+  const msg = String(isObj ? errOrMessage.message || errOrMessage.error || '' : errOrMessage || '').trim();
+  if (code === 'db_busy') return false;
+  if (status === 401) return true;
+  if (code === 'signed_out' || code === 'login_required' || code === 'session_expired') return true;
+  if (
+    /^(google\s+sign[\s-]?in\s+required\.?|sign[\s-]?in\s+required\.?|unauthorized\.?)$/i.test(msg) ||
+    /\b(google sign[\s-]?in required|your session expired|session expired|invalid or expired token)\b/i.test(
+      msg
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function isBlockchainOrBusyTechnicalError(rawMessage = '', status = 0, code = '') {
   const codeLower = String(code || '').trim().toLowerCase();
   if (codeLower === 'rpc_rate_limited' || codeLower === 'rpc_unavailable') {

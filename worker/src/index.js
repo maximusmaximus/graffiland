@@ -382,9 +382,15 @@ function isTransientD1OverloadError(err) {
     msg.includes('d1 db is overloaded') ||
     msg.includes('too many resources consumed') ||
     msg.includes('d1_reset_do') ||
+    msg.includes('d1_error') ||
     msg.includes('sqlite_busy') ||
+    msg.includes('sqlite_locked') ||
     msg.includes('database is locked') ||
-    msg.includes('network connection lost')
+    msg.includes('network connection lost') ||
+    msg.includes('query timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('temporarily unavailable') ||
+    msg.includes('reset because its code was updated')
   );
 }
 
@@ -723,33 +729,56 @@ async function getAuthUser(request, env, cfg) {
   const auth = request.headers.get('Authorization') || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   if (!token) return null;
+  // Isolate JWT verification so ONLY genuinely invalid/expired tokens map to null (HTTP 401).
+  // Transient D1 overloads / DO resets during deploys must retry and surface HTTP 503 DB_BUSY,
+  // never a bogus "Google sign-in required" error to an already signed-in user.
+  let decoded;
   try {
-    const decoded = await verifyJwt(token, cfg.sessionSecret);
-    const userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(decoded.sub).first();
+    decoded = await verifyJwt(token, cfg.sessionSecret);
+  } catch {
+    return null;
+  }
+  if (!decoded?.sub) return null;
+  try {
+    const userRow = await runD1WithBackoff(
+      () => env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(decoded.sub).first(),
+      { maxRetries: 3, baseDelayMs: 120 }
+    );
     if (!userRow) return null;
     if (
       userRow.custom_payout_address &&
       String(userRow.custom_payout_address).toLowerCase() !==
         String(userRow.wallet_address || '').toLowerCase()
     ) {
-      const proof = await env.DB.prepare(
-        'SELECT user_id FROM payout_address_proofs WHERE user_id = ? AND LOWER(address) = ?'
-      )
-        .bind(userRow.id, String(userRow.custom_payout_address).toLowerCase())
-        .first()
-        .catch(() => null);
+      const proof = await runD1WithBackoff(
+        () =>
+          env.DB.prepare(
+            'SELECT user_id FROM payout_address_proofs WHERE user_id = ? AND LOWER(address) = ?'
+          )
+            .bind(userRow.id, String(userRow.custom_payout_address).toLowerCase())
+            .first(),
+        { maxRetries: 2, baseDelayMs: 100 }
+      ).catch(() => null);
       if (!proof) userRow.custom_payout_address = '';
     }
     if (decoded.actorType === 'agent' || String(userRow.id).startsWith('agent:')) {
-      const agentRow = await env.DB.prepare('SELECT * FROM agent_accounts WHERE agent_id = ?')
-        .bind(userRow.id)
-        .first();
+      const agentRow = await runD1WithBackoff(
+        () =>
+          env.DB.prepare('SELECT * FROM agent_accounts WHERE agent_id = ?')
+            .bind(userRow.id)
+            .first(),
+        { maxRetries: 3, baseDelayMs: 120 }
+      );
       if (agentRow) {
-        const slotRow = await env.DB.prepare(
-          `SELECT COUNT(*) AS cnt FROM land_steward_state WHERE steward_sub = ? AND status = 'dormant'`
-        )
-          .bind(agentRow.agent_id)
-          .first();
+        const slotRow = await runD1WithBackoff(
+          () =>
+            env.DB.prepare(
+              `SELECT COUNT(*) AS cnt FROM land_steward_state WHERE steward_sub = ? AND status = 'dormant'`
+            )
+              .bind(agentRow.agent_id)
+              .first(),
+          { maxRetries: 2, baseDelayMs: 100 }
+        ).catch(() => ({ cnt: 0 }));
         return {
           ...userRow,
           sessionIssuedAt: Number(decoded.iat || 0),
@@ -761,8 +790,13 @@ async function getAuthUser(request, env, cfg) {
       }
     }
     return { ...userRow, sessionIssuedAt: Number(decoded.iat || 0) };
-  } catch {
-    return null;
+  } catch (err) {
+    if (err?.statusCode === 503) throw err;
+    logStructured('warn', 'auth_user_db_lookup_failed', {
+      sub: String(decoded.sub || '').slice(0, 64),
+      error: err?.message || String(err)
+    });
+    throw createFriendlyD1BusyError(err);
   }
 }
 
@@ -1455,6 +1489,7 @@ export class PairCoordinator {
 
 export default {
   async fetch(request, env, ctx) {
+    try {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(request) });
     }
@@ -7644,6 +7679,20 @@ export default {
     }
 
     return jsonResponse({ error: 'Not found' }, 404, request);
+    } catch (err) {
+      if (err?.statusCode === 503 || isTransientD1OverloadError(err)) {
+        const busyErr = err?.statusCode === 503 ? err : createFriendlyD1BusyError(err);
+        return jsonResponse(
+          {
+            error: busyErr.message || 'Service is briefly busy — please tap Retry in a few seconds.',
+            ...(busyErr?.extra || { code: 'DB_BUSY', retryable: true })
+          },
+          503,
+          request
+        );
+      }
+      throw err;
+    }
   },
 
   async scheduled(_event, env, ctx) {

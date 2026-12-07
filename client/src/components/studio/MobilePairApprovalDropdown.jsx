@@ -5,7 +5,13 @@ import {
   buildStdioMcpSnippet
 } from '../../../../shared/landSignatureMessage.mjs';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
-import { API_BASE, sanitizeApiErrorMessage } from '../../utils/api.js';
+import {
+  API_BASE,
+  FRIENDLY_SESSION_EXPIRED_NOTICE,
+  isAuthRequiredError,
+  sanitizeApiErrorMessage
+} from '../../utils/api.js';
+import { dispatchErrorResolveAction } from '../../utils/errorResolution.js';
 import {
   buildBatchApprovalSharePayload,
   buildLandOgShareUrl,
@@ -728,16 +734,39 @@ export default function MobilePairApprovalDropdown({
                       />
                     )}
 
-                    {itemError?.message && (
+                    {itemError?.message && (() => {
+                      const isItemAuthErr = isAuthRequiredError(
+                        itemError.message,
+                        0,
+                        itemError.code || ''
+                      );
+                      const displayErrMsg = isItemAuthErr
+                        ? FRIENDLY_SESSION_EXPIRED_NOTICE
+                        : sanitizeApiErrorMessage(itemError.message, 0, itemError.code || '');
+                      return (
                       <div
                         className="approval-inline-error"
                         data-testid="mobile-approval-error"
                         role="alert"
                       >
-                        <div className="approval-inline-error-msg">
-                          ⚠️ {sanitizeApiErrorMessage(itemError.message, 0, itemError.code || '')}
-                        </div>
-                        {canAutoFit && (
+                        <div className="approval-inline-error-msg">⚠️ {displayErrMsg}</div>
+                        {isItemAuthErr ? (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary"
+                            data-testid="mobile-approval-signin-btn"
+                            onClick={() => {
+                              onClose?.();
+                              dispatchErrorResolveAction({
+                                actionType: 'sign_in',
+                                code: 'signed_out',
+                                message: displayErrMsg
+                              });
+                            }}
+                          >
+                            🔑 Sign In
+                          </button>
+                        ) : canAutoFit ? (
                           <button
                             type="button"
                             className="btn btn-xs btn-primary"
@@ -751,9 +780,10 @@ export default function MobilePairApprovalDropdown({
                               `📐 Auto-Fit (${itemError.maxSafeScale}×) & Approve`
                             )}
                           </button>
-                        )}
+                        ) : null}
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {isExpanded && (
                       <div className="mobile-approval-details mono">

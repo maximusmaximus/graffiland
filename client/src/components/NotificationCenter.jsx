@@ -12,6 +12,8 @@ import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import { CAMERA_SNAPSHOT_POLICY, LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import {
   api,
+  FRIENDLY_SESSION_EXPIRED_NOTICE,
+  isAuthRequiredError,
   isTemporaryRetryableError,
   sanitizeApiErrorMessage
 } from '../utils/api';
@@ -466,6 +468,11 @@ function useNotificationEngine({
   const [approvalBusyAction, setApprovalBusyAction] = useState(''); // 'approve' | 'reject' | ''
   const [approvalErrors, setApprovalErrors] = useState({});
   const [approvalNotice, setApprovalNotice] = useState(null);
+
+  useEffect(() => {
+    setApprovalErrors({});
+    setApprovalNotice(null);
+  }, [user?.id]);
   const [approveAllConfirmOpen, setApproveAllConfirmOpen] = useState(false);
   const [approveAllState, setApproveAllState] = useState({
     running: false,
@@ -1728,21 +1735,26 @@ function useNotificationEngine({
         sculptureId: targetSculptureId
       };
     } catch (err) {
-      const errMsg = sanitizeApiErrorMessage(
-        err?.message || 'Could not approve transaction.',
-        err?.status || 0,
-        err?.data?.code || ''
-      );
+      const authExpired = isAuthRequiredError(err);
+      const errMsg = authExpired
+        ? FRIENDLY_SESSION_EXPIRED_NOTICE
+        : sanitizeApiErrorMessage(
+            err?.message || 'Could not approve transaction.',
+            err?.status || 0,
+            err?.data?.code || ''
+          );
       const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
       setApprovalErrors((prev) => ({
         ...prev,
         [requestId]: {
           message: errMsg,
-          code: String(err?.data?.code || ''),
-          maxSafeScale: Number.isFinite(maxSafe) && maxSafe > 0 ? maxSafe : null
+          code: authExpired ? 'signed_out' : String(err?.data?.code || ''),
+          isAuthError: authExpired,
+          action: 'approve',
+          maxSafeScale: !authExpired && Number.isFinite(maxSafe) && maxSafe > 0 ? maxSafe : null
         }
       }));
-      if (isTemporaryRetryableError(err)) {
+      if (!authExpired && isTemporaryRetryableError(err)) {
         const cleanTitle =
           reqObj?.summaryTitle ||
           String(item?.title || 'Approval').replace(/^✍️\s*Approval needed:\s*/i, '');
@@ -2086,16 +2098,25 @@ function useNotificationEngine({
         parcelId: reqObj?.parcelId || item?.parcelId || ''
       });
     } catch (err) {
-      const errMsg = sanitizeApiErrorMessage(
-        err?.message || 'Could not reject transaction.',
-        err?.status || 0,
-        err?.data?.code || ''
-      );
+      const authExpired = isAuthRequiredError(err);
+      const errMsg = authExpired
+        ? FRIENDLY_SESSION_EXPIRED_NOTICE
+        : sanitizeApiErrorMessage(
+            err?.message || 'Could not reject transaction.',
+            err?.status || 0,
+            err?.data?.code || ''
+          );
       setApprovalErrors((prev) => ({
         ...prev,
-        [requestId]: { message: errMsg, code: '', maxSafeScale: null }
+        [requestId]: {
+          message: errMsg,
+          code: authExpired ? 'signed_out' : String(err?.data?.code || ''),
+          isAuthError: authExpired,
+          action: 'reject',
+          maxSafeScale: null
+        }
       }));
-      if (isTemporaryRetryableError(err)) {
+      if (!authExpired && isTemporaryRetryableError(err)) {
         const cleanTitle =
           reqObj?.summaryTitle ||
           String(item?.title || 'Request').replace(/^✍️\s*Approval needed:\s*/i, '');
@@ -3085,7 +3106,15 @@ function useNotificationEngine({
                   </div>
                 </div>
               )}
-              {itemApprovalErr?.message && (
+              {itemApprovalErr?.message && (() => {
+                const isItemAuthErr =
+                  Boolean(itemApprovalErr.isAuthError) ||
+                  isAuthRequiredError(itemApprovalErr.message, 0, itemApprovalErr.code || '');
+                const displayErrMsg = isItemAuthErr
+                  ? FRIENDLY_SESSION_EXPIRED_NOTICE
+                  : itemApprovalErr.message;
+                const retryIsReject = itemApprovalErr.action === 'reject';
+                return (
                 <div
                   className="approval-inline-error"
                   data-testid="notif-approval-error"
@@ -3093,8 +3122,25 @@ function useNotificationEngine({
                   onClick={(e) => e.stopPropagation()}
                   style={{ marginBottom: 6 }}
                 >
-                  <div className="approval-inline-error-msg">⚠️ {itemApprovalErr.message}</div>
-                  {canAutoFit && effectiveReq ? (
+                  <div className="approval-inline-error-msg">⚠️ {displayErrMsg}</div>
+                  {isItemAuthErr ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary"
+                      data-testid="notif-approval-signin-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closePopover();
+                        dispatchErrorResolveAction({
+                          actionType: 'sign_in',
+                          code: 'signed_out',
+                          message: displayErrMsg
+                        });
+                      }}
+                    >
+                      🔑 Sign In
+                    </button>
+                  ) : canAutoFit && effectiveReq ? (
                     <button
                       type="button"
                       className="btn btn-xs btn-primary"
@@ -3118,7 +3164,11 @@ function useNotificationEngine({
                       className="btn btn-xs btn-primary"
                       data-testid="notif-approval-retry-btn"
                       disabled={Boolean(approvalBusyId)}
-                      onClick={(e) => handleInlineApprove(e, effectiveReq, item)}
+                      onClick={(e) =>
+                        retryIsReject
+                          ? handleInlineReject(e, effectiveReq, item)
+                          : handleInlineApprove(e, effectiveReq, item)
+                      }
                     >
                       {isBusyApproval ? (
                         <SprayCanPendingLoader size={14} label="Retrying…" testId="notif-retry-spray-loader" />
@@ -3128,7 +3178,8 @@ function useNotificationEngine({
                     </button>
                   ) : null}
                 </div>
-              )}
+                );
+              })()}
               {(item.actionLabel || isRetryReminder || isDriftWarning || isLiveLandChat || isGovProposal || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq) || Boolean(shareLinks.primary)) && (
                 <div className="notif-item-actions">
                   {isRetryReminder ? (

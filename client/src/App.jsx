@@ -319,8 +319,12 @@ export default function App() {
               setUser(me.user);
               if (me.user) setDirectIntroOpen(false);
             }
-          } catch {
-            setStoredToken('');
+          } catch (err) {
+            // Only discard the stored JWT on a genuine HTTP 401; transient 503/network glitches
+            // during deploys or brief D1 overload must not log the user out silently.
+            if (Number(err?.status) === 401) {
+              setStoredToken('');
+            }
           }
         }
       } finally {
@@ -332,6 +336,19 @@ export default function App() {
       active = false;
     };
   }, [isWhatsNew]);
+
+  // Keep auth state synchronized if the user signs out in another browser tab
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onStorage = (ev) => {
+      if (ev?.key !== 'graffiland_jwt') return;
+      if (!ev.newValue) {
+        setUser(null);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   function handleLogout() {
     setStoredToken('');

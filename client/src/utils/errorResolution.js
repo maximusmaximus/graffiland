@@ -179,7 +179,7 @@ export function resolveErrorNextAction(message, opts = {}) {
   if (
     code === 'signed_out' ||
     code === 'login_required' ||
-    /\b(sign in|log in|login|unauthorized|authentication|session expired|google account)\b/i.test(
+    /\b(sign[\s-]?in|log[\s-]?in|login|unauthorized|authentication|session expired|google account)\b/i.test(
       lower
     )
   ) {
