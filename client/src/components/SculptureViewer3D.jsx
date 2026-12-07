@@ -1465,7 +1465,9 @@ export default function SculptureViewer3D({
       if (wrapEl && typeof wrapEl.getBoundingClientRect === 'function') {
         const wrapRect = wrapEl.getBoundingClientRect();
         wrapEl
-          .querySelectorAll('.viewer-corner-stack, .sculpture-gizmo-hud-chip, .sculpture-viewer-status-pill')
+          .querySelectorAll(
+            '.viewer-corner-stack, .viewer-corner-controls, .viewer-corner-edit-actions, .viewer-ghost-siblings-bar, .sculpture-gizmo-hud-chip, .sculpture-viewer-status-pill'
+          )
           .forEach((node) => {
             const r = node.getBoundingClientRect();
             if (r.width > 1 && r.height > 1) {
@@ -3173,19 +3175,170 @@ export default function SculptureViewer3D({
         </div>
       )}
 
-      {/* Bottom-Left Corner: Scene Ghost Siblings + Camera Focus / Bounds / Gizmo controls (only ghost icons on mobile) */}
-      {(showBottomLeftControls || showGhostSiblingsBar) && (
-        <div className="viewer-corner-stack is-bottom-left" data-testid="sculpture-viewer-corner-bl">
+      {/* Bottom Unified Dock: Buttons strictly ABOVE the single-line horizontally scrollable ghost items strip */}
+      {(showBottomLeftControls ||
+        showGhostSiblingsBar ||
+        onUndoEdit ||
+        onRedoEdit ||
+        onSaveArtwork ||
+        (!minimalMobileHud && (gizmoStatusText || hoveredSibling))) && (
+        <div
+          className={`viewer-bottom-dock ${
+            showGhostSiblingsBar ? 'has-ghost-bar' : ''
+          } ${onUndoEdit || onRedoEdit || onSaveArtwork ? 'has-edit-actions' : ''}`.trim()}
+          data-testid={
+            showBottomLeftControls || showGhostSiblingsBar
+              ? 'sculpture-viewer-corner-bl'
+              : 'viewer-bottom-dock'
+          }
+          data-viewer-bottom-dock="true"
+        >
+          {/* Active transient drag/ghost readout above the buttons row (desktop only) */}
+          {!minimalMobileHud && (gizmoStatusText || hoveredSibling) && (
+            <div
+              className={`sculpture-gizmo-hud-chip is-dragging is-docked ${
+                showBottomLeftControls || showGhostSiblingsBar ? 'is-corner-br' : ''
+              } ${onSaveArtwork || onUndoEdit || onRedoEdit ? 'has-edit-actions' : ''}`.trim()}
+              data-testid="sculpture-gizmo-hud"
+            >
+              {gizmoStatusText
+                ? gizmoStatusText
+                : hoveredSibling.canEdit && onSelectSibling
+                ? `👻 Click to save & edit "${hoveredSibling.title}"`
+                : `👻 "${hoveredSibling.title}" (view-only ghost)`}
+            </div>
+          )}
+
+          {/* Row 1: Camera / Bounds / Gizmo controls (left, desktop) + Undo / Redo / Save buttons (right) */}
+          {(showBottomLeftControls || onUndoEdit || onRedoEdit || onSaveArtwork) && (
+            <div className="viewer-bottom-actions-row" data-testid="viewer-bottom-actions-row">
+              {showBottomLeftControls && (
+                <div
+                  className="viewer-bottom-left-controls-slot"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                >
+                  {cornerBottomLeft}
+                </div>
+              )}
+
+              {(onUndoEdit || onRedoEdit || onSaveArtwork) && (
+                <div
+                  className="viewer-corner-edit-actions"
+                  data-testid="sculpture-viewer-edit-actions"
+                  role="toolbar"
+                  aria-label="Model editing actions"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                >
+                  {typeof onUndoEdit === 'function' && (
+                    <button
+                      type="button"
+                      className="btn viewer-edit-action-btn"
+                      data-testid="viewer-undo-btn"
+                      disabled={!canUndoEdit || savingArtwork}
+                      aria-label="Undo edit"
+                      title="Undo (Ctrl+Z)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onUndoEdit();
+                      }}
+                    >
+                      <XeroIcon emoji="↩️" size={minimalMobileHud ? 22 : 26} />
+                    </button>
+                  )}
+                  {typeof onRedoEdit === 'function' && (
+                    <button
+                      type="button"
+                      className="btn viewer-edit-action-btn"
+                      data-testid="viewer-redo-btn"
+                      disabled={!canRedoEdit || savingArtwork}
+                      aria-label="Redo edit"
+                      title="Redo (Ctrl+Shift+Z)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRedoEdit();
+                      }}
+                    >
+                      <XeroIcon emoji="↪️" size={minimalMobileHud ? 22 : 26} />
+                    </button>
+                  )}
+                  {typeof onSaveArtwork === 'function' && (
+                    <button
+                      type="button"
+                      className={`btn viewer-edit-action-btn is-save ${
+                        hasUnsavedChanges ? 'btn-primary is-dirty is-flashing-save' : ''
+                      }`.trim()}
+                      data-testid="viewer-save-btn"
+                      data-flashing={hasUnsavedChanges && !savingArtwork ? 'true' : 'false'}
+                      disabled={!canSaveArtwork || savingArtwork}
+                      aria-label="Save artwork changes"
+                      title={
+                        savingArtwork
+                          ? 'Saving…'
+                          : hasUnsavedChanges
+                          ? 'Unsaved edits — click to Save Artwork Changes'
+                          : 'Save Artwork Changes'
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSaveArtwork();
+                      }}
+                    >
+                      {savingArtwork ? (
+                        <SprayCanPendingLoader
+                          size={minimalMobileHud ? 20 : 24}
+                          testId="viewer-save-spray-loader"
+                        />
+                      ) : (
+                        <XeroIcon emoji="💾" size={minimalMobileHud ? 22 : 26} />
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Row 2 (strictly below buttons): Single-line horizontally scrollable ghost items bar */}
           {showGhostSiblingsBar && (
             <div
               className="viewer-ghost-siblings-bar"
               data-testid="viewer-ghost-siblings-bar"
+              data-layout="below-actions-single-row"
               role="group"
               aria-label="Scene ghost artworks on this land"
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onWheel={(e) => {
+                const el = e.currentTarget;
+                if (el && el.scrollWidth > el.clientWidth + 1) {
+                  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+                  if (delta !== 0) {
+                    el.scrollLeft += delta;
+                    e.stopPropagation();
+                  }
+                }
+              }}
             >
-              <span className="viewer-ghost-bar-label">
-                👻 {siblingBoxes.some((s) => s.canEdit) && onSelectSibling
-                  ? 'Click ghost to save & edit:'
+              <span
+                className="viewer-ghost-bar-label"
+                title={
+                  siblingBoxes.some((s) => s.canEdit) && onSelectSibling
+                    ? 'Tap any ghost item to save current edits and switch'
+                    : 'Other items on this land'
+                }
+              >
+                👻{' '}
+                {siblingBoxes.some((s) => s.canEdit) && onSelectSibling
+                  ? minimalMobileHud
+                    ? 'Edit:'
+                    : 'Click ghost to save & edit:'
+                  : minimalMobileHud
+                  ? 'Ghosts:'
                   : 'Scene ghosts:'}
               </span>
               {siblingBoxes.map((sib) => {
@@ -3234,97 +3387,6 @@ export default function SculptureViewer3D({
                 );
               })}
             </div>
-          )}
-          {showBottomLeftControls && cornerBottomLeft}
-        </div>
-      )}
-
-      {/* Bottom-Right Corner: Active transient drag/ghost readout + 2x Undo, Redo & Save icon controls */}
-      {!minimalMobileHud && (gizmoStatusText || hoveredSibling) && (
-        <div
-          className={`sculpture-gizmo-hud-chip is-dragging ${
-            showBottomLeftControls || showGhostSiblingsBar ? 'is-corner-br' : ''
-          } ${onSaveArtwork || onUndoEdit || onRedoEdit ? 'has-edit-actions' : ''}`.trim()}
-          data-testid="sculpture-gizmo-hud"
-        >
-          {gizmoStatusText
-            ? gizmoStatusText
-            : hoveredSibling.canEdit && onSelectSibling
-            ? `👻 Click to save & edit "${hoveredSibling.title}"`
-            : `👻 "${hoveredSibling.title}" (view-only ghost)`}
-        </div>
-      )}
-
-      {(onUndoEdit || onRedoEdit || onSaveArtwork) && (
-        <div
-          className="viewer-corner-edit-actions"
-          data-testid="sculpture-viewer-edit-actions"
-          role="toolbar"
-          aria-label="Model editing actions"
-          onPointerDown={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          {typeof onUndoEdit === 'function' && (
-            <button
-              type="button"
-              className="btn viewer-edit-action-btn"
-              data-testid="viewer-undo-btn"
-              disabled={!canUndoEdit || savingArtwork}
-              aria-label="Undo edit"
-              title="Undo (Ctrl+Z)"
-              onClick={(e) => {
-                e.stopPropagation();
-                onUndoEdit();
-              }}
-            >
-              <XeroIcon emoji="↩️" size={28} />
-            </button>
-          )}
-          {typeof onRedoEdit === 'function' && (
-            <button
-              type="button"
-              className="btn viewer-edit-action-btn"
-              data-testid="viewer-redo-btn"
-              disabled={!canRedoEdit || savingArtwork}
-              aria-label="Redo edit"
-              title="Redo (Ctrl+Shift+Z)"
-              onClick={(e) => {
-                e.stopPropagation();
-                onRedoEdit();
-              }}
-            >
-              <XeroIcon emoji="↪️" size={28} />
-            </button>
-          )}
-          {typeof onSaveArtwork === 'function' && (
-            <button
-              type="button"
-              className={`btn viewer-edit-action-btn is-save ${
-                hasUnsavedChanges ? 'btn-primary is-dirty is-flashing-save' : ''
-              }`.trim()}
-              data-testid="viewer-save-btn"
-              data-flashing={hasUnsavedChanges && !savingArtwork ? 'true' : 'false'}
-              disabled={!canSaveArtwork || savingArtwork}
-              aria-label="Save artwork changes"
-              title={
-                savingArtwork
-                  ? 'Saving…'
-                  : hasUnsavedChanges
-                  ? 'Unsaved edits — click to Save Artwork Changes'
-                  : 'Save Artwork Changes'
-              }
-              onClick={(e) => {
-                e.stopPropagation();
-                onSaveArtwork();
-              }}
-            >
-              {savingArtwork ? (
-                <SprayCanPendingLoader size={24} testId="viewer-save-spray-loader" />
-              ) : (
-                <XeroIcon emoji="💾" size={28} />
-              )}
-            </button>
           )}
         </div>
       )}
