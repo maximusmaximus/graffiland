@@ -1273,22 +1273,30 @@ export default function PlotVisitView({
   ]);
 
   const canShowDirections = Boolean(directionsUrl && directionsAccess.withinDirectionsRange);
-  const showCentralGoogleDirectionsBtn = Boolean(
-    !isDesktop && canShowDirections && directionsAccess.isFar
-  );
   const showCentralArArrowsBtn = Boolean(
     !isDesktop &&
-      !showCentralGoogleDirectionsBtn &&
       directionsAccess.withinViewingDistance &&
       typeof onViewInAR === 'function'
   );
-  const centralDirectionsDistanceLabel =
-    Number.isFinite(Number(directionsAccess.edgeDistanceMeters)) &&
-    Number(directionsAccess.edgeDistanceMeters) > 0
-      ? formatDistance(directionsAccess.edgeDistanceMeters, unitSystem)
-      : distanceMeters !== null
-      ? formatDistance(distanceMeters, unitSystem)
-      : '';
+
+  // When arriving from a QR directions scan while still away from the property,
+  // open the bottom details drawer automatically so the fitted Distance + Navigate bar is immediately ready.
+  const autoExpandedDirectionsRef = useRef('');
+  useEffect(() => {
+    const pid = activeParcel?.parcelId || '';
+    if (!pid || !directionsMode || isDesktop || directionsAccess.withinViewingDistance) return;
+    if (!canShowDirections || !directionsAccess.isFar) return;
+    if (autoExpandedDirectionsRef.current === pid) return;
+    autoExpandedDirectionsRef.current = pid;
+    setDetailsExpanded(true);
+  }, [
+    activeParcel?.parcelId,
+    canShowDirections,
+    directionsAccess.isFar,
+    directionsAccess.withinViewingDistance,
+    directionsMode,
+    isDesktop
+  ]);
 
   function flashStatus(text, isError = false) {
     setStatusBanner({ text, isError });
@@ -3350,7 +3358,7 @@ export default function PlotVisitView({
               </>
             )}
 
-            {(showCentralGoogleDirectionsBtn || showCentralArArrowsBtn) && (
+            {showCentralArArrowsBtn && (
               <div
                 className="plot-directions-bottom-bar"
                 data-testid="plot-directions-bottom-bar"
@@ -3358,35 +3366,16 @@ export default function PlotVisitView({
                 onTouchStart={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
               >
-                {showCentralGoogleDirectionsBtn ? (
-                  <a
-                    href={directionsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-primary plot-get-directions-btn"
-                    data-testid="plot-get-directions-btn"
-                    aria-label={`Get directions to ${landDisplayName} in Google Maps`}
-                  >
-                    <XeroIcon emoji="🧭" size={16} />
-                    <span>Get Directions</span>
-                    {centralDirectionsDistanceLabel && (
-                      <span className="plot-get-directions-dist mono">
-                        · {centralDirectionsDistanceLabel}
-                      </span>
-                    )}
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-primary plot-get-directions-btn is-ar-arrows"
-                    data-testid="plot-ar-arrows-btn"
-                    aria-label={`Follow on-screen AR arrows to ${landDisplayName}`}
-                    onClick={() => onViewInAR?.(activeParcel, visibleSculptures)}
-                  >
-                    <XeroIcon emoji="🧭" size={16} />
-                    <span>Follow AR Arrows</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn btn-primary plot-get-directions-btn is-ar-arrows"
+                  data-testid="plot-ar-arrows-btn"
+                  aria-label={`Follow on-screen AR arrows to ${landDisplayName}`}
+                  onClick={() => onViewInAR?.(activeParcel, visibleSculptures)}
+                >
+                  <XeroIcon emoji="🧭" size={16} />
+                  <span>Follow AR Arrows</span>
+                </button>
               </div>
             )}
           </div>
@@ -4384,32 +4373,45 @@ export default function PlotVisitView({
                               </>
                             ) : (
                               <div
-                                className="mobile-parcel-directions-row"
+                                className={`mobile-parcel-directions-row ${
+                                  canShowDirections ? 'has-navigate' : 'is-distance-only'
+                                }`.trim()}
                                 data-testid="parcel-directions-row"
+                                data-has-navigate={canShowDirections ? 'true' : 'false'}
                               >
                                 {distanceMeters !== null ? (
                                   <span
-                                    className="badge gold mobile-parcel-distance-badge"
+                                    className="mobile-parcel-distance-badge mono"
                                     data-testid="parcel-proximity-far"
                                   >
-                                    📍 {formatDistance(distanceMeters, unitSystem)} away
+                                    <XeroIcon emoji="📍" size={14} />
+                                    <span className="mobile-parcel-distance-text">
+                                      {formatDistance(distanceMeters, unitSystem)} away
+                                    </span>
                                   </span>
                                 ) : (
                                   <span
-                                    className="badge mobile-parcel-distance-badge"
+                                    className="mobile-parcel-distance-badge is-locating"
                                     data-testid="parcel-proximity-unknown"
                                   >
-                                    📡 Locating…
+                                    <XeroIcon emoji="📡" size={13} />
+                                    <span className="mobile-parcel-distance-text">Locating…</span>
                                   </span>
                                 )}
                                 {canShowDirections && (
                                   <a
                                     href={directionsUrl}
                                     target="_blank"
-                                    rel="noreferrer"
-                                    className="btn btn-primary mobile-parcel-cta mobile-parcel-directions-btn"
+                                    rel="noopener noreferrer"
+                                    className="btn btn-primary mobile-parcel-directions-btn"
+                                    data-testid="plot-navigate-btn"
+                                    aria-label={`Navigate to ${landDisplayName}`}
                                   >
-                                    <XeroIcon emoji="🧭" size={14} /> Navigate
+                                    <XeroIcon emoji="🧭" size={15} />
+                                    <span>Navigate</span>
+                                    <span className="mobile-parcel-directions-arrow" aria-hidden="true">
+                                      ↗
+                                    </span>
                                   </a>
                                 )}
                               </div>
@@ -4482,23 +4484,42 @@ export default function PlotVisitView({
                       {/* Desktop Quick Links */}
                       {isDesktop && (
                         <div className="plot-detail-actions">
-                          {distanceMeters !== null && (
-                            <span
-                              className="badge gold mobile-parcel-distance-badge"
-                              data-testid="parcel-proximity-far"
+                          {(distanceMeters !== null || canShowDirections) && (
+                            <div
+                              className={`mobile-parcel-directions-row is-compact ${
+                                canShowDirections ? 'has-navigate' : 'is-distance-only'
+                              }`.trim()}
+                              data-testid="parcel-directions-row"
+                              data-has-navigate={canShowDirections ? 'true' : 'false'}
                             >
-                              📍 {formatDistance(distanceMeters, unitSystem)} away
-                            </span>
-                          )}
-                          {canShowDirections && (
-                            <a
-                              href={directionsUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="btn btn-sm"
-                            >
-                              <XeroIcon emoji="🧭" size={13} /> Navigate
-                            </a>
+                              {distanceMeters !== null && (
+                                <span
+                                  className="mobile-parcel-distance-badge mono"
+                                  data-testid="parcel-proximity-far"
+                                >
+                                  <XeroIcon emoji="📍" size={13} />
+                                  <span className="mobile-parcel-distance-text">
+                                    {formatDistance(distanceMeters, unitSystem)} away
+                                  </span>
+                                </span>
+                              )}
+                              {canShowDirections && (
+                                <a
+                                  href={directionsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn btn-primary mobile-parcel-directions-btn"
+                                  data-testid="plot-navigate-btn"
+                                  aria-label={`Navigate to ${landDisplayName}`}
+                                >
+                                  <XeroIcon emoji="🧭" size={13} />
+                                  <span>Navigate</span>
+                                  <span className="mobile-parcel-directions-arrow" aria-hidden="true">
+                                    ↗
+                                  </span>
+                                </a>
+                              )}
+                            </div>
                           )}
                           {plotChatTarget && (
                             <span

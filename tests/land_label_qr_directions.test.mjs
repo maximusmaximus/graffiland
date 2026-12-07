@@ -245,7 +245,8 @@ describe('Land Label Barcode QR Popup & Mobile Proximity Directions (AR Arrows v
     assert.deepEqual(arLaunches[0], { parcelId: 'GLAND-QRDIR01', count: 1 });
     nearDirView.unmount();
 
-    // 3b) Far away (~3.9 km) + directionsMode=true -> stays on Land View (no auto AR) AND shows central lower "Get Directions" Google Maps button
+    // 3b) Far away (~3.9 km) + directionsMode=true -> stays on Land View (no auto AR, no floating Get Directions map overlay)
+    //     and opens the bottom fitted Distance + Navigate Google Maps bar immediately
     const farArLaunches = [];
     const farDirView = RTL.render(
       React.createElement(MobileParcelVisitView, {
@@ -258,9 +259,22 @@ describe('Land Label Barcode QR Popup & Mobile Proximity Directions (AR Arrows v
       })
     );
     assert.equal(farArLaunches.length, 0, 'Must NOT launch AR arrows when user is far away');
-    assert.ok(farDirView.getByTestId('plot-directions-bottom-bar'));
-    const dirBtn = farDirView.getByTestId('plot-get-directions-btn');
-    assert.ok(dirBtn.textContent.includes('Get Directions'));
+    assert.equal(farDirView.queryByTestId('plot-get-directions-btn'), null, 'Floating Get Directions map overlay must be removed');
+    assert.equal(farDirView.queryByTestId('plot-directions-bottom-bar'), null);
+    await RTL.waitFor(() => assert.ok(farDirView.getByTestId('plot-navigate-btn')));
+    const dirRow = farDirView.getByTestId('parcel-directions-row');
+    const distLabel = farDirView.getByTestId('parcel-proximity-far');
+    const dirBtn = farDirView.getByTestId('plot-navigate-btn');
+    assert.ok(dirRow.contains(distLabel));
+    assert.ok(dirRow.contains(dirBtn));
+    assert.ok(dirRow.className.includes('has-navigate'));
+    assert.match(distLabel.textContent || '', /away/);
+    assert.ok(dirBtn.textContent.includes('Navigate'));
+    assert.equal(dirBtn.textContent.includes('Get Directions'), false);
+    assert.ok(
+      Boolean(distLabel.compareDocumentPosition(dirBtn) & 4),
+      'Distance label must sit directly before the fitted Navigate button'
+    );
     assert.match(
       dirBtn.getAttribute('href'),
       /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=37\.774900%2C-122\.419400/
@@ -299,6 +313,12 @@ describe('Land Label Barcode QR Popup & Mobile Proximity Directions (AR Arrows v
     );
     assert.ok(desktopView.getByTestId('plot-land-label-qr-btn'));
     assert.equal(desktopView.queryByTestId('plot-directions-bottom-bar'), null);
+    RTL.fireEvent.click(desktopView.getByTestId('plot-details-toggle'));
+    const desktopDirRow = desktopView.getByTestId('parcel-directions-row');
+    assert.ok(desktopDirRow.className.includes('is-compact'));
+    assert.ok(desktopDirRow.className.includes('has-navigate'));
+    assert.ok(desktopDirRow.contains(desktopView.getByTestId('parcel-proximity-far')));
+    assert.ok(desktopDirRow.contains(desktopView.getByTestId('plot-navigate-btn')));
     desktopView.unmount();
   });
 
