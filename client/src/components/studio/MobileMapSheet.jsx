@@ -19,7 +19,8 @@ import {
   isLandPubliclyAddable,
   resolveLandColorTheme,
   resolveLandCoords,
-  resolveSculptureActivityMs
+  resolveSculptureActivityMs,
+  shouldAutoSwitchNearbyToAll
 } from '../../utils/landMapHelpers.js';
 import {
   matchesLandFilterQuery,
@@ -98,6 +99,7 @@ export default function MobileMapSheet({
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [localSelectedParcelId, setLocalSelectedParcelId] = useState(selectedParcelId || '');
   const [localFocusTick, setLocalFocusTick] = useState(0);
+  const [mapResetViewTick, setMapResetViewTick] = useState(0);
   const [expandedLandIds, setExpandedLandIds] = useState({});
   const [collapsedLandIds, setCollapsedLandIds] = useState({});
   const [nowMs, setNowMs] = useState(() => (nowMsOverride ?? Date.now()));
@@ -109,6 +111,7 @@ export default function MobileMapSheet({
   const cardRefs = useRef(new Map());
   const mapCanvasRef = useRef(null);
   const sharedFullViewportRef = useRef(null);
+  const userDraggedMapRef = useRef(false);
   const mobileSearchBoxRef = useRef(null);
   const mobileSearchTriggerRef = useRef(null);
   const mobileSearchInputRef = useRef(null);
@@ -151,11 +154,44 @@ export default function MobileMapSheet({
     const normalized =
       nextMode === 'all' || nextMode === 'recent' ? nextMode : 'nearby';
     if (normalized !== effectiveFilterMode) {
+      userDraggedMapRef.current = false;
+      sharedFullViewportRef.current = null;
       setLocalSelectedParcelId('');
       setLocalFocusTick((t) => t + 1);
+      setMapResetViewTick((t) => t + 1);
     }
     setLocalFilterMode(normalized);
     setAreaFilterMode?.(normalized);
+  };
+
+  const handleMapViewportChange = (vp) => {
+    if (!vp || !Number.isFinite(Number(vp.lat)) || !Number.isFinite(Number(vp.lng))) return;
+    const saved = {
+      ...(sharedFullViewportRef.current || {}),
+      lat: Number(vp.lat),
+      lng: Number(vp.lng),
+      ...(Number.isFinite(Number(vp.zoom)) ? { zoom: Number(vp.zoom) } : {}),
+      ...(Number.isFinite(Number(vp.pitch)) ? { pitch: Number(vp.pitch) } : {}),
+      ...(Number.isFinite(Number(vp.bearing)) ? { bearing: Number(vp.bearing) } : {})
+    };
+    sharedFullViewportRef.current = saved;
+    if (vp.userInitiated) {
+      userDraggedMapRef.current = true;
+      if (
+        shouldAutoSwitchNearbyToAll({
+          filterMode: effectiveFilterMode,
+          viewport: vp,
+          userLocation: location,
+          anchorLocation: fallbackParcelCoords,
+          radiusMeters: 5000
+        })
+      ) {
+        // Switch silently to "All" without bumping focus/reset ticks so the camera stays where the user dragged.
+        setLocalSelectedParcelId('');
+        setLocalFilterMode('all');
+        setAreaFilterMode?.('all');
+      }
+    }
   };
 
   const effectiveSelectedParcelId = localSelectedParcelId;
@@ -255,7 +291,6 @@ export default function MobileMapSheet({
     return grouped.displayedSculptures.filter((sc) => sc?.parcelId && allowedIds.has(sc.parcelId));
   }, [expiringOnly, filteredMapLands, grouped.displayedSculptures]);
 
-  const totalSculpturesInView = filteredMapSculptures.length;
   const nearbyObjectsList = useMemo(() => {
     const items = [];
     const seenIds = new Set();
@@ -403,6 +438,7 @@ export default function MobileMapSheet({
 
   function handleClickLandRank(parcelId) {
     if (!parcelId) return;
+    userDraggedMapRef.current = false;
     markLandSeenById(parcelId);
     setLocalSelectedParcelId(parcelId);
     onSelectParcel?.(parcelId);
@@ -434,6 +470,7 @@ export default function MobileMapSheet({
 
   function handleFocusLandOnMap(parcelId) {
     if (!parcelId) return;
+    userDraggedMapRef.current = false;
     if (editingParcelId && editingParcelId !== parcelId && !renameSaving) {
       cancelInlineRename();
     }
@@ -621,17 +658,42 @@ export default function MobileMapSheet({
       setMobileSearchQuery('');
       setMobileSearchResults([]);
       if (pid) {
+        if (
+          effectiveFilterMode === 'nearby' &&
+          !(grouped.nearbyLands || []).some(
+            (l) => String(l?.parcelId || '').toUpperCase() === pid
+          )
+        ) {
+          setLocalFilterMode('all');
+          setAreaFilterMode?.('all');
+        }
         handleFocusLandOnMap(pid);
         return;
       }
     }
 
     if (Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng))) {
+      const targetLat = Number(item.lat);
+      const targetLng = Number(item.lng);
+      userDraggedMapRef.current = true;
+      if (
+        shouldAutoSwitchNearbyToAll({
+          filterMode: effectiveFilterMode,
+          viewport: { lat: targetLat, lng: targetLng, userInitiated: true },
+          userLocation: location,
+          anchorLocation: fallbackParcelCoords,
+          radiusMeters: 5000
+        })
+      ) {
+        setLocalSelectedParcelId('');
+        setLocalFilterMode('all');
+        setAreaFilterMode?.('all');
+      }
       setMobileSearchQuery(item.label || '');
       setMobileSearchResults([]);
       setSearchFocusLocation({
-        lat: Number(item.lat),
-        lng: Number(item.lng),
+        lat: targetLat,
+        lng: targetLng,
         label: item.label || '',
         category: item.category || 'address',
         viewport: item.viewport || null,
@@ -1171,11 +1233,11 @@ export default function MobileMapSheet({
             focusParcelTick={focusParcelTick + localFocusTick}
             isFullExpanded={isFullMap}
             hideFloatingButtons={searchPopupOpen}
-            initialView={isFullMap ? sharedFullViewportRef.current : null}
+            initialView={
+              isFullMap || userDraggedMapRef.current ? sharedFullViewportRef.current : null
+            }
             searchFocusLocation={searchFocusLocation}
-            onViewportChange={(vp) => {
-              sharedFullViewportRef.current = vp;
-            }}
+            onViewportChange={handleMapViewportChange}
             onToggle2D={() => setMapDimensionMode('2d')}
             onToggleFullMap={toggleFullMap}
             onSelectParcel={handleSelectParcelOnMap}
@@ -1226,14 +1288,12 @@ export default function MobileMapSheet({
             selectedSculptureId={mapSelectedSculpture?.id || ''}
             selectedParcelId={effectiveSelectedParcelId}
             focusParcelTick={focusParcelTick + localFocusTick}
-            initialView={isFullMap ? sharedFullViewportRef.current : null}
+            resetViewTick={mapResetViewTick}
+            initialView={
+              isFullMap || userDraggedMapRef.current ? sharedFullViewportRef.current : null
+            }
             searchFocusLocation={searchFocusLocation}
-            onViewportChange={(vp) => {
-              sharedFullViewportRef.current = {
-                ...(sharedFullViewportRef.current || {}),
-                ...vp
-              };
-            }}
+            onViewportChange={handleMapViewportChange}
             config={config}
             compact
             showLabels={showMapLabels}
@@ -1383,22 +1443,24 @@ export default function MobileMapSheet({
                 {listTab === 'objects'
                   ? isRecentMode
                     ? expiringOnly
-                      ? `Expiring Recent Objects (${nearbyObjectsList.length})`
-                      : `Recent Objects (${nearbyObjectsList.length})`
+                      ? 'Expiring Recent Objects'
+                      : 'Recent Objects'
                     : expiringOnly
-                    ? `Expiring Objects (${nearbyObjectsList.length})`
-                    : `Nearby Objects (${nearbyObjectsList.length})`
+                    ? 'Expiring Objects'
+                    : effectiveFilterMode === 'all'
+                    ? 'All Objects'
+                    : 'Nearby Objects'
                   : isRecentMode
                   ? expiringOnly
-                    ? `Expiring Recent Lands (${displayedLands.length})`
-                    : `Recent Lands (${displayedLands.length})`
+                    ? 'Expiring Recent Lands'
+                    : 'Recent Lands'
                   : expiringOnly
-                  ? `Expiring Lands (${displayedLands.length})`
+                  ? 'Expiring Lands'
                   : grouped.autoFallbackToAll
-                  ? `Closest Lands (${displayedLands.length})`
+                  ? 'Closest Lands'
                   : effectiveFilterMode === 'nearby' && location
-                  ? `Nearest Lands (${displayedLands.length})`
-                  : `All Lands (${displayedLands.length})`}
+                  ? 'Nearest Lands'
+                  : 'All Lands'}
               </strong>
               {expiringOnly && (
                 <span className="mobile-map-fallback-note" data-testid="mobile-map-expiring-active-note">
@@ -1417,11 +1479,6 @@ export default function MobileMapSheet({
               )}
             </div>
             <div className="mobile-map-summary-badges">
-              {listTab === 'lands' && (
-                <span className="badge" title={`${totalSculpturesInView} total artworks in view`}>
-                  <XeroIcon emoji="🎨" size={11} /> {totalSculpturesInView} art
-                </span>
-              )}
               {(grouped.expiringCount > 0 || expiringOnly) && (
                 <button
                   type="button"
@@ -1460,7 +1517,7 @@ export default function MobileMapSheet({
                 data-testid="mobile-map-tab-lands"
                 onClick={() => setListTab('lands')}
               >
-                <XeroIcon emoji="🗺️" size={11} /> Lands ({displayedLands.length})
+                <XeroIcon emoji="🗺️" size={11} /> Lands
               </button>
               <button
                 type="button"
@@ -1470,7 +1527,7 @@ export default function MobileMapSheet({
                 data-testid="mobile-map-tab-objects"
                 onClick={() => setListTab('objects')}
               >
-                <XeroIcon emoji="🧊" size={11} /> Objects ({nearbyObjectsList.length})
+                <XeroIcon emoji="🧊" size={11} /> Objects
               </button>
             </div>
           </div>

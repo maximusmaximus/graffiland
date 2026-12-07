@@ -2641,7 +2641,7 @@ export default function PlotVisitView({
             </div>
             <div className="land-models-loading-meta is-always-visible">
               <span className="land-models-loading-text">
-                Loading isometric plot showcase
+                Loading land
                 <span className="land-models-loading-dots" aria-hidden="true">
                   <span />
                   <span />
@@ -2959,7 +2959,7 @@ export default function PlotVisitView({
                             }`}
                             data-testid="plot-land-label"
                             onClick={handleSelectLandTarget}
-                            title={`Center ${landDisplayName} isometrically`}
+                            title={`Center ${landDisplayName}`}
                           >
                             <span className="plot-iso-land-dot" aria-hidden="true" />
                             <span className="plot-iso-land-label-text">

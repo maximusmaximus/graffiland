@@ -821,6 +821,7 @@ export default function MapView3D({
         Number.isFinite(Number(initialView.zoom))
     )
   );
+  const userMovePendingRef = useRef(false);
   const dragStartRef = useRef(null);
   const dragPreviewRef = useRef(null);
   const hoverDrawPreviewRef = useRef(null);
@@ -2887,6 +2888,8 @@ export default function MapView3D({
     };
 
     const onMoveEnd = () => {
+      const wasUserInitiated = userMovePendingRef.current;
+      userMovePendingRef.current = false;
       syncCameraUi();
       const c = map.getCenter();
       const z = Number(map.getZoom().toFixed(2));
@@ -2899,13 +2902,24 @@ export default function MapView3D({
         lat,
         lng,
         zoom: z,
-        bearing: normalizeRotationDeg(map.getBearing())
+        bearing: normalizeRotationDeg(map.getBearing()),
+        userInitiated: wasUserInitiated
       });
     };
 
-    const onDragStart = (ev) => {
+    const onDragStart = () => {
+      userAdjustedRef.current = true;
+      userMovePendingRef.current = true;
+      if (hoveredModelIdRef.current) {
+        hoveredModelIdRef.current = '';
+        setHoveredModelTooltip(null);
+      }
+    };
+
+    const onZoomStart = (ev) => {
       if (ev?.originalEvent) {
         userAdjustedRef.current = true;
+        userMovePendingRef.current = true;
       }
       if (hoveredModelIdRef.current) {
         hoveredModelIdRef.current = '';
@@ -2919,7 +2933,9 @@ export default function MapView3D({
     map.on('move', syncCameraUi);
     map.on('moveend', onMoveEnd);
     map.on('dragstart', onDragStart);
-    map.on('zoomstart', onDragStart);
+    map.on('rotatestart', onDragStart);
+    map.on('pitchstart', onDragStart);
+    map.on('zoomstart', onZoomStart);
 
     const styleTimeout = setTimeout(() => {
       if (!styleReadyRef.current && !fallbackAppliedRef.current) {
@@ -2952,7 +2968,9 @@ export default function MapView3D({
       map.off('move', syncCameraUi);
       map.off('moveend', onMoveEnd);
       map.off('dragstart', onDragStart);
-      map.off('zoomstart', onDragStart);
+      map.off('rotatestart', onDragStart);
+      map.off('pitchstart', onDragStart);
+      map.off('zoomstart', onZoomStart);
       for (const mk of markersRef.current) mk.remove();
       markersRef.current = [];
       for (const mk of ownedMarkersRef.current) mk.remove();
@@ -5956,7 +5974,7 @@ export default function MapView3D({
                 onDismissAuto3dHint?.();
               }}
             >
-              Isometric
+              Angled
             </button>
             <button
               type="button"

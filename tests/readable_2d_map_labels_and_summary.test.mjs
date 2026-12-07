@@ -354,13 +354,14 @@ describe('Readable 2D Map Labels, Pin Decluttering, Toolbar Fit & Organized Near
     assert.ok(summaryHead, 'Summary must group title and badges cleanly in .mobile-map-summary-head');
     const summaryBadges = summaryHead.querySelector('.mobile-map-summary-badges');
     assert.ok(summaryBadges, 'Summary badges must live on the header row beside the title');
-    assert.match(summaryBadges.textContent || '', /3 art/);
+    assert.doesNotMatch(summaryBadges.textContent || '', /\bart\b/i, 'Total artwork count badge stays hidden');
     assert.match(summaryBadges.textContent || '', /1 expiring/);
+    assert.equal(summaryHead.querySelector('strong')?.textContent?.trim(), 'Nearest Lands');
 
     const tabs = view.container.querySelector('.mobile-map-view-tabs');
     assert.ok(tabs, 'Lands/Objects view tabs must be rendered cleanly');
-    assert.ok(view.getByTestId('mobile-map-tab-lands').textContent.includes('Lands (2)'));
-    assert.ok(view.getByTestId('mobile-map-tab-objects').textContent.includes('Objects (3)'));
+    assert.equal(view.getByTestId('mobile-map-tab-lands').textContent.trim(), 'Lands');
+    assert.equal(view.getByTestId('mobile-map-tab-objects').textContent.trim(), 'Objects');
 
     const metas = view.getAllByTestId('land-compact-meta');
     assert.ok(metas.length >= 2);
@@ -466,8 +467,8 @@ describe('Readable 2D Map Labels, Pin Decluttering, Toolbar Fit & Organized Near
     const filteredCards = view.getAllByTestId('mobile-land-card');
     assert.equal(filteredCards.length, 1);
     assert.equal(filteredCards[0].getAttribute('data-parcel-id'), 'GLAND-EXP1');
-    assert.ok(view.getByTestId('mobile-map-tab-lands').textContent.includes('Lands (1)'));
-    assert.ok(view.getByTestId('mobile-map-tab-objects').textContent.includes('Objects (2)'));
+    assert.equal(view.getByTestId('mobile-map-tab-lands').textContent.trim(), 'Lands');
+    assert.equal(view.getByTestId('mobile-map-tab-objects').textContent.trim(), 'Objects');
     assert.equal(
       view.getByTestId('mobile-map-canvas').getAttribute('data-focused-parcel-id'),
       '',
@@ -485,6 +486,8 @@ describe('Readable 2D Map Labels, Pin Decluttering, Toolbar Fit & Organized Near
     assert.equal(fullFilterBtn.getAttribute('aria-pressed'), 'false');
     RTL.fireEvent.click(view.getByTestId('mobile-map-fullscreen-btn'));
     assert.equal(view.getAllByTestId('mobile-land-card').length, 2);
-    assert.ok(view.getByTestId('mobile-map-tab-objects').textContent.includes('Objects (3)'));
+    assert.equal(view.getByTestId('mobile-map-tab-objects').textContent.trim(), 'Objects');
+    RTL.fireEvent.click(view.getByTestId('mobile-map-tab-objects'));
+    assert.equal(view.getAllByTestId('nearby-object-item').length, 3);
   });
 });

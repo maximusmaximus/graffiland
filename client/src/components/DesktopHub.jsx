@@ -63,7 +63,8 @@ import {
   groupNearestLandsWithSculptures,
   isLandOwnedByUser,
   isSculptureOwnedByUser,
-  resolveLandCoords
+  resolveLandCoords,
+  shouldAutoSwitchNearbyToAll
 } from '../utils/landMapHelpers.js';
 import { classifyLandClaimError } from '../utils/landClaimErrors.js';
 import {
@@ -1302,8 +1303,23 @@ export default function DesktopHub({
       .slice(0, 15);
   }, [sculptures]);
 
+  const areaFilterRef = useRef(areaFilter);
+  areaFilterRef.current = areaFilter;
+  const userLocationForFilterRef = useRef(userLocation);
+  userLocationForFilterRef.current = userLocation;
+
   const handleViewportChange = useCallback((vp) => {
     setMapViewport(vp);
+    if (
+      shouldAutoSwitchNearbyToAll({
+        filterMode: areaFilterRef.current,
+        viewport: vp,
+        userLocation: userLocationForFilterRef.current,
+        radiusMeters: NEARBY_RADIUS_METERS
+      })
+    ) {
+      setAreaFilter('all');
+    }
   }, []);
 
   function focusLandForSculpture(sc) {
@@ -3897,9 +3913,6 @@ export default function DesktopHub({
                 >
                   <XeroIcon emoji="🗺️" size={19} />
                   <span>Land</span>
-                  <span className="desktop-nearby-tab-count">
-                    {groupedLands.displayedLands.length}
-                  </span>
                 </button>
                 <button
                   type="button"
@@ -3913,7 +3926,6 @@ export default function DesktopHub({
                 >
                   <XeroIcon emoji="🗿" size={19} />
                   <span>Sculptures</span>
-                  <span className="desktop-nearby-tab-count">{displayedSculptures.length}</span>
                 </button>
               </div>
             </div>
@@ -3984,14 +3996,7 @@ export default function DesktopHub({
                     style={{ padding: '5px 10px', fontSize: 12, flex: 1 }}
                     onClick={() => setAreaFilter('nearby')}
                   >
-                    Near Me{' '}
-                    {userLocation
-                      ? `(${
-                          sidebarTab === 'list' && nearbyCategory === 'land'
-                            ? groupedLands.nearbyLands.length
-                            : nearbyMatches.length
-                        })`
-                      : ''}
+                    Near Me
                   </button>
                   <button
                     type="button"
@@ -3999,11 +4004,7 @@ export default function DesktopHub({
                     style={{ padding: '5px 10px', fontSize: 12, flex: 1 }}
                     onClick={() => setAreaFilter('all')}
                   >
-                    Global (
-                    {sidebarTab === 'list' && nearbyCategory === 'land'
-                      ? groupedLands.allLands.length
-                      : sculptures.length}
-                    )
+                    Global
                   </button>
                 </div>
               </>
@@ -4016,7 +4017,7 @@ export default function DesktopHub({
               nearbyMatches.length === 0 &&
               sculptures.length > 0 && (
                 <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                  No sculptures within {nearbyRadiusLabel} yet — showing all {sculptures.length} global sculptures sorted closest first.
+                  No sculptures within {nearbyRadiusLabel} yet — showing all global sculptures sorted closest first.
                 </div>
               )}
 
@@ -4027,7 +4028,7 @@ export default function DesktopHub({
               groupedLands.autoFallbackToAll &&
               groupedLands.allLands.length > 0 && (
                 <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                  No lands within {nearbyRadiusLabel} yet — showing all {groupedLands.allLands.length} global lands sorted closest first.
+                  No lands within {nearbyRadiusLabel} yet — showing all global lands sorted closest first.
                 </div>
               )}
 

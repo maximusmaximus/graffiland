@@ -633,13 +633,15 @@ export default function LandIsometricPreview({
     []
   );
   const setUserMovedCamera = useCallback((moved) => {
+    const nextMoved = Boolean(moved);
+    userMovedCameraRef.current = nextMoved;
     setCameraUi((prev) => {
       const curPid = parcelRef.current?.parcelId || '';
       const base =
         prev.parcelId === curPid
           ? prev
           : { parcelId: curPid, mode: 'isometric', bearingOffset: 0, userMoved: false };
-      return { ...base, parcelId: curPid, userMoved: Boolean(moved) };
+      return { ...base, parcelId: curPid, userMoved: nextMoved };
     });
   }, []);
 
@@ -2064,7 +2066,7 @@ export default function LandIsometricPreview({
       data-parcel-id={parcel.parcelId}
       data-three-3d-models={loadedThree3dCount}
       data-view-mode={viewMode}
-      aria-label={`Isometric map preview for ${displayName}`}
+      aria-label={`3D map preview for ${displayName}`}
     >
       {/* 1) Geographic Place Header */}
       <div className="land-preview-header">
@@ -2426,7 +2428,7 @@ export default function LandIsometricPreview({
             )}
             {!mapReady && (
               <div className="land-preview-loading-pill" role="status">
-                <SprayCanPendingLoader size={20} testId="land-preview-init-spray-loader" /> Loading isometric map…
+                <SprayCanPendingLoader size={20} testId="land-preview-init-spray-loader" /> Loading 3D map…
               </div>
             )}
           </>
@@ -2495,7 +2497,7 @@ export default function LandIsometricPreview({
               aria-pressed={viewMode === 'isometric'}
               onClick={() => handleModeChange('isometric')}
             >
-              🧊 Iso
+              🧊 3D
             </button>
             <button
               type="button"
@@ -2522,8 +2524,8 @@ export default function LandIsometricPreview({
               type="button"
               className="land-preview-chip land-preview-compass"
               data-testid="land-preview-compass-btn"
-              aria-label={`Compass heading ${compass.label}. Click to reset isometric view`}
-              title={`Facing ${compass.label} (${compass.degrees}°) — click to reset isometric angle`}
+              aria-label={`Compass heading ${compass.label}. Click to reset 3D view`}
+              title={`Facing ${compass.label} (${compass.degrees}°) — click to reset 3D angle`}
               onClick={handleResetCompass}
             >
               <svg
@@ -2541,7 +2543,7 @@ export default function LandIsometricPreview({
             </button>
             <span className="land-preview-map-info" data-testid="land-preview-map-info">
               <InfoTip title="How to Navigate This Map" mode="popover" align="right">
-                Switch between <strong>Iso</strong> (fitted 3D plot), <strong>Area</strong>{' '}
+                Switch between <strong>3D</strong> (fitted 3D isometric plot), <strong>Area</strong>{' '}
                 (neighborhood context), and <strong>2D</strong> (North-up site plan), drag to
                 pan/rotate, scroll or pinch to zoom, or tap <strong>🎯 Fit</strong> to re-center.{' '}
                 <strong>Neon Pink</strong> lands are permanent; <strong>Amber</strong> lands need a
@@ -2571,8 +2573,8 @@ export default function LandIsometricPreview({
             justFitted ? 'is-just-fitted' : ''
           }`.trim()}
           data-testid="land-preview-fit-btn"
-          aria-label="Refit isometric land view"
-          title="Snap back to perfectly fitted isometric view"
+          aria-label="Refit 3D land view"
+          title="Reset to fitted 3D view"
           onPointerDown={stopStageGestureLeak}
           onTouchStart={stopStageGestureLeak}
           onMouseDown={stopStageGestureLeak}
