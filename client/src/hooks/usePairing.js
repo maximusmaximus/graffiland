@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, API_BASE } from '../utils/api.js';
 import { getWsUrl } from '../utils/device.js';
-import { copyToClipboard } from '../utils/clipboard.js';
+import { buildApprovalToastCopyActions, copyToClipboard } from '../utils/clipboard.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { recordUserAction } from '../utils/userHistory.js';
 
@@ -705,6 +705,15 @@ export function usePairing({
             linkLabel: 'Land'
           });
         }
+        const approvedCopyActions = buildApprovalToastCopyActions([
+          {
+            action: reqItem?.action || res?.request?.action || '',
+            parcelId: targetParcelId,
+            landTitle: reqItem.landDisplayName || reqItem.parcelName || '',
+            sculptureId: res?.result?.sculpture?.id || reqItem.sculptureId || '',
+            title: label
+          }
+        ]);
         notifySettingsSaved(msg, {
           tone: 'success',
           title: 'Model Approved & Live',
@@ -717,7 +726,8 @@ export function usePairing({
                 actionAriaLabel: 'Go to Land',
                 onAction: () => onNavigateToLandRef.current?.(targetParcelId)
               }
-            : {})
+            : {}),
+          ...(approvedCopyActions.length > 0 ? { extraActions: approvedCopyActions } : {})
         });
         showHintRef.current?.(msg);
         return res;

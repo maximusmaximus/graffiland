@@ -40,6 +40,7 @@ import {
 } from '../utils/chatCrypto.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import {
+  buildApprovalToastCopyActions,
   buildSculptureOgShareUrl,
   buildSculptureShareUrl,
   copyToClipboard
@@ -2430,11 +2431,21 @@ export default function SculptureModal({
           sculpture.parcelName ||
           'your land'
       ).trim();
+      const scCopyActions = buildApprovalToastCopyActions([
+        {
+          action: reqObj?.action || res?.request?.action || '',
+          parcelId: targetParcelId,
+          landTitle: landLabel === 'your land' ? '' : landLabel,
+          sculptureId: String(res?.result?.sculpture?.id || reqObj?.sculptureId || sculpture?.id || '').trim(),
+          title: sculpture.title || 'Sculpture'
+        }
+      ]);
       notifySettingsSaved(
         `Approved "${sculpture.title || 'Sculpture'}" — now live on "${landLabel}".`,
         {
           title: 'Model Approved & Live',
-          durationMs: 7000
+          durationMs: 7000,
+          ...(scCopyActions.length > 0 ? { extraActions: scCopyActions } : {})
         }
       );
       if (res?.result?.sculpture) {

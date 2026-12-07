@@ -276,3 +276,32 @@ export function buildBatchApprovalSharePayload(entries = [], { apiBase = API_BAS
     title: `Copy ${count} share links`
   };
 }
+
+/**
+ * Builds the `extraActions` array with an icon-only 🔗 copy-link button for
+ * single or batch approval `notifySettingsSaved` toasts.
+ *
+ * @param {Array<{
+ *   action?: string,
+ *   parcelId?: string,
+ *   landTitle?: string,
+ *   sculptureId?: string,
+ *   title?: string
+ * }>} [entries]
+ * @param {{ apiBase?: string }} [opts]
+ */
+export function buildApprovalToastCopyActions(entries = [], opts = {}) {
+  const payload = buildBatchApprovalSharePayload(entries, opts);
+  if (!payload.text) return [];
+  return [
+    {
+      actionType: payload.count > 1 ? 'copy_batch_links' : 'copy_approved_link',
+      emoji: '🔗',
+      iconOnly: true,
+      label: payload.title || 'Copy share link',
+      testId: 'settings-toast-copy-links-btn',
+      keepOpen: true,
+      onAction: () => copyToClipboard(payload.text)
+    }
+  ];
+}
