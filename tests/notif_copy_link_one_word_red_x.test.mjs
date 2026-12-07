@@ -347,6 +347,17 @@ describe('Copy-link emoji buttons, one-word labels, and red ❌ close icons', ()
     });
     assert.match(copiedTexts[1], /\/share\/sculpture\/sc-obelisk-1$/);
 
+    // Header tabs: Inbox includes 📥 emoji, Settings gear ⚙️ is icon-only with accessible label/alt
+    const inboxTab = view.getByTestId('notif-tab-inbox');
+    assert.match(inboxTab.textContent, /Inbox/);
+    assert.match(inboxTab.querySelector('img')?.getAttribute('src') || '', /1f4e5/);
+    const settingsTab = view.getByTestId('notif-tab-settings');
+    assert.equal(settingsTab.textContent.trim(), '', 'Settings gear tab should omit the word Settings');
+    assert.equal(settingsTab.getAttribute('aria-label'), 'Settings');
+    assert.equal(settingsTab.getAttribute('title'), 'Settings');
+    assert.match(settingsTab.querySelector('img')?.getAttribute('src') || '', /2699/);
+    assert.equal(settingsTab.querySelector('img')?.getAttribute('alt'), 'Settings');
+
     // Drawer header close X AND per-card dismiss X are BOTH red ❌ (274c.svg)
     const closeBtn = view.getByRole('button', { name: 'Close notifications' });
     assert.ok(closeBtn.classList.contains('is-red-close-btn'));

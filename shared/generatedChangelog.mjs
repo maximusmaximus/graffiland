@@ -36,6 +36,23 @@ export const GENERATED_CHANGELOG = Object.freeze({
   ]),
   autoEntries: Object.freeze([
     {
+      "id": "drop_pr_315",
+      "date": "2026-12-06",
+      "emoji": "🔔",
+      "badge": "Improved",
+      "category": "social",
+      "isNew": true,
+      "title": "Add Icon-Only Share-Link Button to Single-Item Approval Toasts",
+      "summary": "We polished your experience: Add icon-only share-link button to single-item approval toasts.",
+      "highlights": [
+        "Smoother experience",
+        "Live now"
+      ],
+      "visual": "alerts",
+      "ctaLabel": "Alerts",
+      "ctaPath": "/?open=notifications"
+    },
+    {
       "id": "drop_pr_314",
       "date": "2026-12-06",
       "emoji": "🔔",
