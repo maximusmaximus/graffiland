@@ -40,6 +40,12 @@ import { verifyPayoutLinkSignature } from '../shared/payoutLinkMessage.mjs';
 import { queryPublicActivityFeed } from '../shared/activityFeed.mjs';
 import { STEWARD_DEFAULTS, TRANSACTION_FEES } from '../shared/constants.mjs';
 import {
+  getAllProfileFeatureMilestones,
+  getCatalogMetadata,
+  getWhatsNewChangelogEntries,
+  WHATS_NEW_CATEGORIES
+} from '../shared/featureCatalog.mjs';
+import {
   getAgentProfile,
   getDualLeaderboards,
   issueAgentAuthChallenge,
@@ -721,6 +727,18 @@ export function createAppServer(serverOptions = {}) {
   });
 
   // Ensure server responds cleanly to health checks
+  app.get('/api/changelog', (_req, res) => {
+    res.set('Cache-Control', 'public, max-age=120');
+    res.json({
+      ok: true,
+      url: 'https://new.spray.land',
+      meta: getCatalogMetadata(),
+      categories: WHATS_NEW_CATEGORIES,
+      milestones: getAllProfileFeatureMilestones(),
+      entries: getWhatsNewChangelogEntries()
+    });
+  });
+
   app.get('/api/health', (_req, res) => {
     try {
       db.prepare('SELECT 1 AS ok').get();

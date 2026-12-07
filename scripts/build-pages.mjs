@@ -8,6 +8,15 @@ const apiBase =
   process.env.VITE_API_BASE || 'https://api.spray.land';
 const publicUrl = process.env.PUBLIC_URL || 'https://spray.land';
 
+// Auto-sync user-facing What's New changelog & Feature Rating milestones from merged commits on main
+try {
+  execSync('node scripts/sync-feature-changelog.mjs --write', {
+    stdio: 'inherit'
+  });
+} catch (err) {
+  console.warn('[build-pages] Skipped git changelog sync:', err?.message || err);
+}
+
 execSync('npx vite build', {
   stdio: 'inherit',
   env: {

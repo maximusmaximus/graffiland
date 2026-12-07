@@ -583,7 +583,7 @@ function useNotificationEngine({
         title={isCopied ? 'Copied!' : entry.title}
         onClick={(e) => handleCopyNotifShareLink(e, key, entry.url)}
       >
-        {isCopied ? '✓' : <XeroIcon emoji="🔗" size={13} />}
+        {isCopied ? '✓' : <XeroIcon emoji="🔗" size={13} alt={entry.title} />}
       </button>
     );
   };
@@ -3333,11 +3333,13 @@ function useNotificationEngine({
           {iosGuideCopy.showCopyLink && (
             <button
               type="button"
-              className="btn btn-xs btn-primary"
+              className={`btn btn-xs btn-primary ${iosLinkCopied ? 'is-copy-confirmed' : ''}`.trim()}
               data-testid="notif-ios-copy-link-btn"
+              aria-label="Copy link to open in Safari"
+              title={iosLinkCopied ? 'Copied!' : 'Copy link to open in Safari'}
               onClick={handleCopyIosSafariLink}
             >
-              {iosLinkCopied ? '✓ Link Copied' : '📋 Copy Link for Safari'}
+              {iosLinkCopied ? '✓' : <XeroIcon emoji="🔗" size={14} alt="Copy link for Safari" />}
             </button>
           )}
           <button

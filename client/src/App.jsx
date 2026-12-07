@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import DirectLinkIntroOverlay from './components/DirectLinkIntroOverlay.jsx';
 import FirstVisitWelcomeOverlay from './components/FirstVisitWelcomeOverlay.jsx';
 import GoogleLoginGate from './components/GoogleLoginGate.jsx';
@@ -42,9 +42,22 @@ import {
 } from './utils/mobilePortraitLock.js';
 import { installWebMcpTools } from './utils/webMcpBridge.js';
 import { setDetectedRegionCountry } from './utils/measurementUnits.js';
+import { recordUserAction } from './utils/userHistory.js';
 
 const DesktopHub = lazy(() => import('./components/DesktopHub.jsx'));
 const MobileStudio = lazy(() => import('./components/MobileStudio.jsx'));
+const WhatsNewPage = lazy(() => import('./components/WhatsNewPage.jsx'));
+
+export function isWhatsNewLocation(loc = typeof window !== 'undefined' ? window.location : null) {
+  if (!loc) return false;
+  const host = String(loc.hostname || '').trim().toLowerCase();
+  const pathname = String(loc.pathname || '').trim().toLowerCase();
+  if (host === 'new.spray.land' || host.startsWith('new.')) return true;
+  if (pathname === '/new' || pathname === '/new/' || pathname === '/whats-new' || pathname === '/whats-new/') {
+    return true;
+  }
+  return false;
+}
 
 function isDirectLinkLocation() {
   try {
@@ -55,9 +68,10 @@ function isDirectLinkLocation() {
 }
 
 export default function App() {
+  const isWhatsNew = useMemo(() => isWhatsNewLocation(), []);
   const [config, setConfig] = useState(null);
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !isWhatsNew);
   const [isMobile, setIsMobile] = useState(() => isMobileDevice());
   const [forcedDesktopExplorer, setForcedDesktopExplorer] = useState(false);
   const wasMobileRef = useRef(isMobile);
@@ -67,8 +81,14 @@ export default function App() {
   );
   const initialDirectLinkRef = useRef(isDirectLinkLocation());
   const [welcomeOpen, setWelcomeOpen] = useState(() => {
-    if (initialDirectLinkRef.current || isInAppBrowser()) {
+    if (isWhatsNew || initialDirectLinkRef.current || isInAppBrowser()) {
       return false;
+    }
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('open')) return false;
+    } catch {
+      // ignore
     }
     return !loadBoolPreference(WELCOME_OVERLAY_SEEN_KEY, false);
   });
@@ -111,11 +131,31 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (isWhatsNew) return undefined;
     if (effectiveMobile) {
       return installMobileViewportLock();
     }
     return installDesktopMapPinchZoom();
-  }, [effectiveMobile]);
+  }, [effectiveMobile, isWhatsNew]);
+
+  useEffect(() => {
+    if (isWhatsNew) return;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const tried = String(sp.get('tried') || '').trim();
+      if (tried && /^[a-z0-9_-]{2,48}$/i.test(tried)) {
+        recordUserAction(user?.id || 'guest', {
+          type: 'tried_feature',
+          featureId: tried,
+          icon: '✨',
+          title: 'Explored new feature',
+          detail: tried
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, [isWhatsNew, user?.id]);
 
   useEffect(() => installWebMcpTools(), []);
 
@@ -191,6 +231,7 @@ export default function App() {
   }, [loading, user, welcomeOpen, directIntroOpen, directIntroTriggered, directLoginOpen]);
 
   useEffect(() => {
+    if (isWhatsNew) return undefined;
     let active = true;
     async function boot() {
       try {
@@ -220,7 +261,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isWhatsNew]);
 
   function handleLogout() {
     setStoredToken('');
@@ -327,6 +368,14 @@ export default function App() {
         onClose={() => setDirectLoginOpen(false)}
       />
     ) : null;
+
+  if (isWhatsNew) {
+    return (
+      <Suspense fallback={lazyFallback}>
+        <WhatsNewPage />
+      </Suspense>
+    );
+  }
 
   return (
     <>

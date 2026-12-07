@@ -2871,6 +2871,41 @@ export default function MobileStudio({
     }
   }, [ar, onboardingAction]);
 
+  // Handle interactive feature click-through links from https://new.spray.land/?open=...
+  const handledMobileOpenParamRef = useRef(false);
+  useEffect(() => {
+    if (handledMobileOpenParamRef.current || typeof window === 'undefined') return;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const target = String(sp.get('open') || '').trim().toLowerCase();
+      const hasTried = sp.has('tried');
+      if (!target && !hasTried) return;
+      handledMobileOpenParamRef.current = true;
+      if (target === 'governance' || target === 'dao' || target === 'vote') {
+        setGovernanceOpen(true);
+      } else if (target === 'recent') {
+        ar.openAreaMap({ initialListTab: 'lands' });
+        if (typeof ar.setAreaFilterMode === 'function') ar.setAreaFilterMode('recent');
+      } else if (target === 'map' || target === 'explore' || target === 'lands') {
+        ar.openAreaMap({ initialListTab: 'lands' });
+      } else if (target === 'notifications' || target === 'alerts') {
+        const bell = document.querySelector('.notif-bell-btn');
+        if (bell instanceof HTMLElement) bell.click();
+      } else if (target === 'pair' || target === 'agent') {
+        const pairBtn = document.querySelector('[data-testid="mobile-pair-hub-btn"]');
+        if (pairBtn instanceof HTMLElement) pairBtn.click();
+      }
+      sp.delete('open');
+      sp.delete('tab');
+      sp.delete('tried');
+      const nextSearch = sp.toString();
+      const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+      window.history.replaceState({}, '', cleanUrl);
+    } catch {
+      // ignore
+    }
+  }, [ar]);
+
   const handleLowLightGoToNearbyLands = useCallback(() => {
     clearPendingChatAfterCalibration();
     setCalibrationLowLightNotice(null);

@@ -3370,6 +3370,55 @@ export default function DesktopHub({
     }
   }, [welcomeRequest]);
 
+  // Handle interactive feature click-through links from https://new.spray.land/?open=...
+  const handledOpenParamRef = useRef(false);
+  useEffect(() => {
+    if (handledOpenParamRef.current || typeof window === 'undefined') return;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const target = String(sp.get('open') || '').trim().toLowerCase();
+      const tab = String(sp.get('tab') || '').trim().toLowerCase();
+      const hasTried = sp.has('tried');
+      if (!target && !hasTried) return;
+      handledOpenParamRef.current = true;
+      if (target === 'governance' || target === 'dao' || target === 'vote') {
+        if (tab === 'proposals' || target === 'vote') setGovernanceTab('proposals');
+        else if (tab === 'activity') setGovernanceTab('activity');
+        else if (tab === 'settings') setGovernanceTab('settings');
+        else setGovernanceTab('lands');
+        setGovernanceOpen(true);
+      } else if (target === 'activities' || target === 'triggers') {
+        setActivitiesOpen(true);
+      } else if (target === 'pair' || target === 'agent') {
+        setPairOpen(true);
+      } else if (target === 'mint' || target === 'draw') {
+        setSidebarTab('land');
+        resumeDrawAfterDeleteRef.current = true;
+        setDrawMode(true);
+      } else if (target === 'lands' || target === 'manage') {
+        setSidebarTab('land');
+      } else if (target === 'recent' || target === 'map' || target === 'explore') {
+        setSidebarTab('explore');
+      } else if (target === 'snapshot') {
+        setSnapshotHubOpen(true);
+      } else if (target === 'profile') {
+        if (user?.username || user?.id) setProfileHandle(user.username || user.id);
+        else setLoginOpen(true);
+      } else if (target === 'notifications' || target === 'alerts') {
+        const bell = document.querySelector('[data-testid="desktop-notif-bell-btn"], .notif-bell-btn');
+        if (bell instanceof HTMLElement) bell.click();
+      }
+      sp.delete('open');
+      sp.delete('tab');
+      sp.delete('tried');
+      const nextSearch = sp.toString();
+      const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+      window.history.replaceState({}, '', cleanUrl);
+    } catch {
+      // ignore
+    }
+  }, [user?.id, user?.username]);
+
   const resolveDesktopErrorActionRef = useRef(null);
   resolveDesktopErrorActionRef.current = (action = {}) => {
     const actionType = String(action?.actionType || '').trim();

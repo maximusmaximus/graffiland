@@ -104,7 +104,7 @@ async function auditViewportContainment(page, contextLabel) {
  * overflow while open, then closes it cleanly.
  */
 async function auditAllInfoTipsInScope(page, scopeSelector, contextLabel) {
-  const buttons = page.locator(`${scopeSelector} .info-tip-btn`);
+  const buttons = page.locator(`${scopeSelector} button.info-tip-btn`);
   const count = await buttons.count();
   for (let i = 0; i < count; i += 1) {
     const btn = buttons.nth(i);
@@ -337,21 +337,19 @@ describe(
             .catch(() => {});
           await auditViewportContainment(page, `${vp.label}: ProfileModal initial`);
 
-          // Explicitly verify Feature Rating InfoTip unfolds strictly inside ProfileModal with zero clipping
-          const featureTipBtn = page
-            .locator('[data-testid="profile-feature-rating"] .info-tip-btn')
+          // Explicitly verify Feature Rating "i" links to What's New changelog in a new tab
+          const featureInfoLink = page
+            .locator('[data-testid="profile-feature-info-link"]')
             .first();
-          await featureTipBtn.click();
-          await page.locator('[data-testid="profile-feature-rating-tips"]').waitFor({ timeout: 5000 });
-          await auditViewportContainment(page, `${vp.label}: ProfileModal Feature Rating open`);
+          await featureInfoLink.waitFor({ timeout: 5000 });
+          assert.equal(await featureInfoLink.getAttribute('target'), '_blank');
+          assert.match((await featureInfoLink.getAttribute('href')) || '', /(\/new|new\.spray\.land)/);
           if (process.env.OVERFLOW_PROOF_SHOT && vp.label === 'Compact-640') {
-            await page.waitForTimeout(300);
+            await page.waitForTimeout(200);
             await page.screenshot({ path: process.env.OVERFLOW_PROOF_SHOT });
           }
-          await page.keyboard.press('Escape');
-          await page.waitForTimeout(50);
 
-          // Open EVERY remaining InfoTip in ProfileModal (including Land Mints Allowed & Share Profile)
+          // Open EVERY remaining InfoTip button in ProfileModal (excluding the new-tab <a> link)
           await auditAllInfoTipsInScope(page, '.profile-modal-card', `${vp.label}: ProfileModal`);
 
           // Open Settings panel inside ProfileModal & audit every InfoTip & input inside it

@@ -399,12 +399,13 @@ export default function LandOgPreviewCard({
         <div className="land-og-preview-share-actions">
           <button
             type="button"
-            className={`btn btn-xs ${copied ? 'is-copy-confirmed' : ''}`}
+            className={`btn btn-xs notif-copy-link-btn ${copied ? 'is-copy-confirmed' : ''}`}
             data-testid="land-og-copy-share-btn"
             onClick={handleCopyOgLink}
-            title="Copy social share link with dynamic OG preview"
+            aria-label="Copy social share link with dynamic preview"
+            title={copied ? 'Copied!' : 'Copy social share link with dynamic preview'}
           >
-            {copied ? '✓ Copied' : '📋 Share Link'}
+            {copied ? '✓' : <XeroIcon emoji="🔗" size={13} alt="Copy social share link" />}
           </button>
           <a
             href={buildLandShareToXUrl({
