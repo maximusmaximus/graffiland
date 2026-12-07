@@ -1227,6 +1227,53 @@ export default function SculptureModal({
     };
   }, [editOffset.pitch, editOffset.roll, editOffset.yaw, editScale, effectiveBaseDims]);
 
+  const modelStatsHeightMetrics = useMemo(() => {
+    const savedRot = extractSculptureRotation(sculpture);
+    const useLive = Boolean(!isPendingPreview && canModifySculpture);
+    const pitchDeg = useLive ? Number(viewerLiveTransform.pitch || 0) : savedRot.pitch;
+    const rollDeg = useLive ? Number(viewerLiveTransform.roll || 0) : savedRot.roll;
+    const yawDeg = useLive ? Number(editOffset.yaw || 0) : savedRot.yaw;
+    const dy = Math.max(
+      0,
+      Number(useLive ? viewerLiveTransform.dy : sculpture?.anchorOffset?.dy ?? 0) || 0
+    );
+    const scale = Math.max(
+      MIN_ARTWORK_SCALE,
+      Number(useLive ? viewerLiveTransform.scale : extractSculptureScale(sculpture) ?? 1) || 1
+    );
+    const rot = computeRotatedBoxDimensions({
+      width: effectiveBaseDims.width,
+      height: effectiveBaseDims.height,
+      depth: effectiveBaseDims.depth,
+      yaw: 0,
+      pitch: pitchDeg,
+      roll: rollDeg,
+      scale
+    });
+    const isTilted = Math.abs(pitchDeg) > 0.05 || Math.abs(rollDeg) > 0.05;
+    return {
+      effH: rot.effH,
+      dy,
+      topH: dy + rot.effH,
+      pitchDeg,
+      rollDeg,
+      yawDeg,
+      isTilted
+    };
+  }, [
+    canModifySculpture,
+    editOffset.yaw,
+    effectiveBaseDims.depth,
+    effectiveBaseDims.height,
+    effectiveBaseDims.width,
+    isPendingPreview,
+    sculpture,
+    viewerLiveTransform.dy,
+    viewerLiveTransform.pitch,
+    viewerLiveTransform.roll,
+    viewerLiveTransform.scale
+  ]);
+
   const moveRanges = useMemo(() => {
     const halfW = Math.max(0.5, Number(placementVolume.widthMeters || 14) / 2);
     const halfD = Math.max(0.5, Number(placementVolume.depthMeters || 14) / 2);
@@ -3035,6 +3082,7 @@ export default function SculptureModal({
                   : hasLandVolumeForPreview && showLandBoundsPreview
               }
               showEditGizmo={!isPendingPreview && canModifySculpture && showGizmoHandles}
+              showVerticalHeightBadge={isPendingPreview}
               maxSafeScale={maxSafeScale}
               moveRanges={moveRanges}
               placementBlocked={Boolean(!isPendingPreview && canModifySculpture && livePlacement && !livePlacement.ok)}
@@ -3049,27 +3097,6 @@ export default function SculptureModal({
                     <span className="viewer-corner-pill is-teal mono" data-testid="sculpture-corner-land-pill">
                       <XeroIcon emoji="📍" size={11} /> {scLandDisplayName}
                     </span>
-                    {canModifySculpture ? (
-                      <span className="viewer-corner-pill mono" data-testid="sculpture-corner-transform-pill">
-                        {Number(editScale || 1).toFixed(2)}× ·{' '}
-                        {formatSculptureDimensionTriple(
-                          activeScaleDims.w,
-                          activeScaleDims.h,
-                          activeScaleDims.d,
-                          unitSystem
-                        )}{' '}
-                        · Yaw {Math.round(Number(editOffset.yaw || 0))}°
-                      </span>
-                    ) : (
-                      <span className="viewer-corner-pill mono">
-                        {formatSculptureDimensionTriple(
-                          activeScaleDims.w,
-                          activeScaleDims.h,
-                          activeScaleDims.d,
-                          unitSystem
-                        )}
-                      </span>
-                    )}
                   </div>
                 ) : null
               }
@@ -3130,6 +3157,48 @@ export default function SculptureModal({
                               📐 {currentSavedScale.toFixed(2)}×
                             </span>
                           )}
+                          <span
+                            className="viewer-corner-pill is-gold mono"
+                            data-testid="sculpture-vertical-height-badge"
+                            title="Live measured vertical height at current rotation & scale"
+                          >
+                            ↕ Height: {formatShortLength(modelStatsHeightMetrics.effH, unitSystem)}
+                            {modelStatsHeightMetrics.dy > 0.01 &&
+                              ` · Top: ${formatShortLength(modelStatsHeightMetrics.topH, unitSystem)}`}
+                            {modelStatsHeightMetrics.isTilted &&
+                              ` · Tilt X ${Math.round(modelStatsHeightMetrics.pitchDeg)}° / Z ${Math.round(
+                                modelStatsHeightMetrics.rollDeg
+                              )}°`}
+                          </span>
+                          <span
+                            className="viewer-corner-pill mono"
+                            data-testid="sculpture-corner-transform-pill"
+                          >
+                            {canModifySculpture ? (
+                              <>
+                                <XeroIcon emoji="📏" size={11} /> {Number(editScale || 1).toFixed(2)}× ·{' '}
+                                {formatSculptureDimensionTriple(
+                                  activeScaleDims.w,
+                                  activeScaleDims.h,
+                                  activeScaleDims.d,
+                                  unitSystem
+                                )}{' '}
+                                · Yaw {Math.round(Number(editOffset.yaw || 0))}°
+                              </>
+                            ) : (
+                              <>
+                                <XeroIcon emoji="📏" size={11} />{' '}
+                                {formatSculptureDimensionTriple(
+                                  activeScaleDims.w,
+                                  activeScaleDims.h,
+                                  activeScaleDims.d,
+                                  unitSystem
+                                )}
+                                {Math.abs(modelStatsHeightMetrics.yawDeg) > 0.05 &&
+                                  ` · Yaw ${Math.round(modelStatsHeightMetrics.yawDeg)}°`}
+                              </>
+                            )}
+                          </span>
                           {(sculpture.anchorOffset?.dx ||
                             sculpture.anchorOffset?.dy ||
                             sculpture.anchorOffset?.dz ||
@@ -3202,6 +3271,31 @@ export default function SculptureModal({
                               relative to the artwork&apos;s base dimensions.
                             </li>
                           )}
+                          <li>
+                            <strong>
+                              {modelStatsHeightMetrics.isTilted ? 'Height & Tilt' : 'Height'}:
+                            </strong>{' '}
+                            Live vertical height
+                            {modelStatsHeightMetrics.dy > 0.01
+                              ? ' and top elevation above the ground'
+                              : ''}
+                            {modelStatsHeightMetrics.isTilted ? ', plus X / Z tilt angles' : ''} at the
+                            current rotation and scale.
+                          </li>
+                          <li>
+                            <strong>
+                              {canModifySculpture || Math.abs(modelStatsHeightMetrics.yawDeg) > 0.05
+                                ? 'Dimensions & Yaw'
+                                : 'Dimensions'}
+                              :
+                            </strong>{' '}
+                            Current width × height × depth footprint
+                            {canModifySculpture
+                              ? ', live scale multiplier, and horizontal yaw rotation.'
+                              : Math.abs(modelStatsHeightMetrics.yawDeg) > 0.05
+                              ? ' and horizontal yaw rotation.'
+                              : '.'}
+                          </li>
                           {(sculpture.anchorOffset?.dx ||
                             sculpture.anchorOffset?.dy ||
                             sculpture.anchorOffset?.dz ||
