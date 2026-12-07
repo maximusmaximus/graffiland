@@ -32,6 +32,12 @@ import {
 } from '../utils/browserNotifications.js';
 import { getSlowdownExplanation, useAnyActiveCooldown } from '../utils/abusePow.js';
 import {
+  buildLandOgShareUrl,
+  buildSculptureOgShareUrl,
+  buildSculptureShareUrl,
+  copyToClipboard
+} from '../utils/clipboard.js';
+import {
   clearAllDriftWarningNotifications,
   dismissDriftWarningNotification,
   getActiveDriftWarningNotifications,
@@ -63,6 +69,171 @@ import XeroIcon from './XeroIcon.jsx';
 export const NOTIF_POLL_INTERVAL_MS = 150000;
 export const NOTIF_EXIT_ANIM_MS = 380;
 const NOTIF_FOCUS_MIN_GAP_MS = 30000;
+
+const COMPACT_ACTION_LABEL_MAP = new Map([
+  ['rename land', 'Rename'],
+  ['go to land', 'Land'],
+  ['open land', 'Land'],
+  ['view land', 'Land'],
+  ['visit land', 'Land'],
+  ['view art', 'Art'],
+  ['view sculpture', 'Art'],
+  ['open art', 'Art'],
+  ['open sculpture', 'Art'],
+  ['inspect land', 'Inspect'],
+  ['preview on land', 'Preview'],
+  ['review & approve', 'Review'],
+  ['review on land', 'Review'],
+  ['review in governance', 'Review'],
+  ['review proposal', 'Review'],
+  ['open governance', 'Governance'],
+  ['open chat', 'Chat'],
+  ['open land chat', 'Chat'],
+  ['land chat', 'Chat'],
+  ['re-pair now', 'Re-pair'],
+  ['re-pair agent', 'Re-pair'],
+  ['view screenshot', 'View'],
+  ['open screenshot', 'View'],
+  ['view snapshot', 'View'],
+  ['sign terms & opt in', 'Sign'],
+  ['sign terms', 'Sign'],
+  ['retry now', 'Retry'],
+  ['retry approval', 'Retry'],
+  ['retry reject', 'Retry'],
+  ['navigate to land', 'Navigate'],
+  ['how to mint land', 'Mint'],
+  ['pair phone & sculpt irl', 'Pair'],
+  ['i want my own land for this', 'Claim'],
+  ['open alerts', 'Alerts'],
+  ['clear all', 'Clear'],
+  ['turn on', 'On']
+]);
+
+export function compactNotifActionLabel(rawLabel, fallback = 'Open') {
+  const cleaned = String(rawLabel || '')
+    .replace(/[\u2190-\u21FF]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return fallback;
+  const strippedEmoji = cleaned
+    .replace(/^[\p{Extended_Pictographic}\uFE0F\u200D]+\s*/gu, '')
+    .trim();
+  const mapped = COMPACT_ACTION_LABEL_MAP.get(strippedEmoji.toLowerCase());
+  if (mapped) return mapped;
+  return strippedEmoji || fallback;
+}
+
+function toAbsoluteShareUrl(rawUrl) {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) return '';
+  if (/^(data|blob|javascript):/i.test(clean)) return '';
+  if (/^https?:\/\//i.test(clean)) return clean;
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://spray.land';
+  try {
+    return new URL(clean, origin).href;
+  } catch {
+    return '';
+  }
+}
+
+export function resolveNotificationShareLinks(item, { artHref = '', parcelHref = '' } = {}) {
+  if (!item || typeof item !== 'object') return { primary: null, secondary: null };
+  const meta = item.meta && typeof item.meta === 'object' ? item.meta : {};
+  const cleanLandTitle = String(meta.landTitle || meta.parcelName || meta.landName || '').trim();
+  const cleanScTitle = String(meta.sculptureTitle || meta.modelName || '').trim();
+
+  const scId = String(item.sculptureId || meta.sculptureId || '').trim();
+  const sculptureUrl = scId
+    ? buildSculptureOgShareUrl({ sculptureId: scId }) ||
+      buildSculptureShareUrl(scId) ||
+      toAbsoluteShareUrl(artHref)
+    : toAbsoluteShareUrl(artHref);
+
+  const pid = String(item.parcelId || meta.parcelId || '').trim();
+  const landUrl = pid
+    ? buildLandOgShareUrl({ parcelId: pid, customName: cleanLandTitle }) ||
+      toAbsoluteShareUrl(parcelHref)
+    : toAbsoluteShareUrl(parcelHref);
+
+  const snapshotUrl = toAbsoluteShareUrl(meta.snapshotShareUrl || meta.snapshotUrl || '');
+  const genericUrl = toAbsoluteShareUrl(meta.shareUrl || meta.profileUrl || meta.url || '');
+
+  const artEntry = sculptureUrl
+    ? {
+        kind: 'art',
+        url: sculptureUrl,
+        label: cleanScTitle || 'artwork',
+        title: cleanScTitle ? `Copy link to "${cleanScTitle}"` : 'Copy artwork link'
+      }
+    : null;
+  const landEntry = landUrl
+    ? {
+        kind: 'land',
+        url: landUrl,
+        label: cleanLandTitle || 'land',
+        title: cleanLandTitle ? `Copy link to "${cleanLandTitle}"` : 'Copy land link'
+      }
+    : null;
+
+  if (item.actionType === 'open_snapshot' && snapshotUrl) {
+    const snapEntry = {
+      kind: 'snapshot',
+      url: snapshotUrl,
+      label: 'screenshot',
+      title: 'Copy screenshot link'
+    };
+    const secondary = artEntry || landEntry;
+    return {
+      primary: snapEntry,
+      secondary: secondary && secondary.url !== snapEntry.url ? secondary : null
+    };
+  }
+
+  const preferLandPrimary =
+    item.actionType === 'open_land' ||
+    item.actionType === 'open_land_manage' ||
+    item.actionType === 'manage_land' ||
+    item.actionType === 'open_land_approval' ||
+    item.actionType === 'open_land_chat' ||
+    item.actionType === 'open_governance_proposal' ||
+    Boolean(item.isLiveLandChat) ||
+    Boolean(item.isGovProposal);
+
+  if (preferLandPrimary && landEntry) {
+    return {
+      primary: landEntry,
+      secondary: artEntry && artEntry.url !== landEntry.url ? artEntry : null
+    };
+  }
+  if (artEntry) {
+    return {
+      primary: artEntry,
+      secondary: landEntry && landEntry.url !== artEntry.url ? landEntry : null
+    };
+  }
+  if (landEntry) return { primary: landEntry, secondary: null };
+  if (snapshotUrl) {
+    return {
+      primary: {
+        kind: 'snapshot',
+        url: snapshotUrl,
+        label: 'screenshot',
+        title: 'Copy screenshot link'
+      },
+      secondary: null
+    };
+  }
+  if (genericUrl) {
+    return {
+      primary: { kind: 'link', url: genericUrl, label: 'link', title: 'Copy link' },
+      secondary: null
+    };
+  }
+  return { primary: null, secondary: null };
+}
 
 const CATEGORY_META = [
   {
@@ -369,6 +540,49 @@ function useNotificationEngine({
   pushPromptStatusRef.current = pushPromptStatus;
   const enableBrowserPushRef = useRef(null);
   const trackNotificationResponseRef = useRef(null);
+  const copiedNotifLinkTimerRef = useRef(null);
+  const [copiedNotifLinkKey, setCopiedNotifLinkKey] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (copiedNotifLinkTimerRef.current) clearTimeout(copiedNotifLinkTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyNotifShareLink = useCallback(async (e, key, url) => {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    if (!url) return;
+    const ok = await copyToClipboard(url);
+    if (!ok) {
+      notifySettingsSaved('Copy unavailable', { tone: 'error', durationMs: 2200 });
+      return;
+    }
+    setCopiedNotifLinkKey(key);
+    if (copiedNotifLinkTimerRef.current) clearTimeout(copiedNotifLinkTimerRef.current);
+    copiedNotifLinkTimerRef.current = setTimeout(() => {
+      setCopiedNotifLinkKey((cur) => (cur === key ? '' : cur));
+    }, 1800);
+    notifySettingsSaved('Copied link!', { durationMs: 2000 });
+  }, []);
+
+  const renderNotifCopyLinkBtn = (entry, key, testId = 'notif-copy-link-btn') => {
+    if (!entry?.url) return null;
+    const isCopied = copiedNotifLinkKey === key;
+    return (
+      <button
+        type="button"
+        className={`btn btn-xs notif-copy-link-btn ${isCopied ? 'is-copy-confirmed' : ''}`.trim()}
+        data-testid={testId}
+        data-share-kind={entry.kind}
+        aria-label={entry.title}
+        title={isCopied ? 'Copied!' : entry.title}
+        onClick={(e) => handleCopyNotifShareLink(e, key, entry.url)}
+      >
+        {isCopied ? '✓' : <XeroIcon emoji="🔗" size={13} />}
+      </button>
+    );
+  };
 
   const globalCooldown = useAnyActiveCooldown();
   const hasSlowdown = Boolean(globalCooldown?.active);
@@ -492,7 +706,7 @@ function useNotificationEngine({
         messageCount: Number(entry.messageCount || 0),
         pinCount: Number(entry.pinCount || 0),
         actionType: 'open_land_chat',
-        actionLabel: isMobileVariant ? 'Open Chat' : 'Open Land Chat',
+        actionLabel: 'Chat',
         createdAt: '',
         meta: {
           parcelId: entry.parcelId,
@@ -1328,7 +1542,7 @@ function useNotificationEngine({
               parcelId: targetParcelId,
               sculptureId: targetSculptureId,
               actionType: 'open_land',
-              actionLabel: 'Go to Land',
+              actionLabel: 'Land',
               meta: {
                 parcelId: targetParcelId,
                 parcelUrl: `?parcel=${encodeURIComponent(targetParcelId)}`,
@@ -1344,7 +1558,7 @@ function useNotificationEngine({
             durationMs: 7000,
             ...(goLandItem && onAction
               ? {
-                  actionLabel: '📍 Go to Land →',
+                  actionLabel: '📍 Land',
                   onAction: () => {
                     closePopover();
                     onAction(goLandItem);
@@ -1551,7 +1765,7 @@ function useNotificationEngine({
               parcelId: lastTarget.parcelId,
               sculptureId: lastTarget.sculptureId,
               actionType: 'open_land',
-              actionLabel: 'Go to Land',
+              actionLabel: 'Land',
               meta: {
                 parcelId: lastTarget.parcelId,
                 parcelUrl: `?parcel=${encodeURIComponent(lastTarget.parcelId)}`,
@@ -1565,7 +1779,7 @@ function useNotificationEngine({
           durationMs: 7000,
           ...(goLandItem && onAction
             ? {
-                actionLabel: '📍 Go to Land →',
+                actionLabel: '📍 Land',
                 onAction: () => {
                   closePopover();
                   onAction(goLandItem);
@@ -2416,6 +2630,21 @@ function useNotificationEngine({
           !isLandLink &&
           Boolean(artHref) &&
           (item.actionType === 'open_sculpture' || Boolean(item.sculptureId));
+        const shareLinks = resolveNotificationShareLinks(item, { artHref, parcelHref });
+        const hasStandaloneLandPill = Boolean(
+          !isLiveLandChat &&
+            !isApprovalLink &&
+            !isSnapshotOptIn &&
+            !isSnapshotReady &&
+            !isLandLink &&
+            parcelHref
+        );
+        const showSecondaryCopyBtn = Boolean(
+          shareLinks.secondary &&
+            ((isLandLink && Boolean(artHref)) ||
+              (hasStandaloneLandPill && shareLinks.primary?.kind !== 'land'))
+        );
+        const itemKey = String(item._exitKey || item.id || item.parcelId || item.sculptureId || 'notif');
         return (
           <div
             key={item._exitKey ? `exit:${item._exitKey}` : item.id}
@@ -2664,26 +2893,27 @@ function useNotificationEngine({
                       {isBusyApproval ? (
                         <SprayCanPendingLoader size={14} label="Retrying…" testId="notif-retry-spray-loader" />
                       ) : (
-                        '🔄 Retry Approval'
+                        '🔄 Retry'
                       )}
                     </button>
                   ) : null}
                 </div>
               )}
-              {(item.actionLabel || isRetryReminder || isDriftWarning || isLiveLandChat || isGovProposal || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq)) && (
+              {(item.actionLabel || isRetryReminder || isDriftWarning || isLiveLandChat || isGovProposal || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq) || Boolean(shareLinks.primary)) && (
                 <div className="notif-item-actions">
                   {isRetryReminder ? (
                     <button
                       type="button"
                       className="btn btn-xs btn-primary notif-action-btn"
                       data-testid="notif-retry-reminder-btn"
+                      title={item.actionLabel || 'Retry Now'}
                       onClick={(e) => {
                         e.stopPropagation();
                         trackNotificationResponse(item.id);
                         triggerRetryNotificationAction(item.id);
                       }}
                     >
-                      <XeroIcon emoji="🔄" size={16} /> {item.actionLabel || 'Retry Now'}
+                      <XeroIcon emoji="🔄" size={16} /> {compactNotifActionLabel(item.actionLabel, 'Retry')}
                     </button>
                   ) : isDriftWarning ? (
                     <>
@@ -2691,6 +2921,7 @@ function useNotificationEngine({
                         type="button"
                         className="btn btn-xs btn-primary notif-action-btn"
                         data-testid="notif-drift-navigate-btn"
+                        title="Navigate to Land"
                         onClick={(e) => {
                           e.stopPropagation();
                           trackNotificationResponse(item.id, { popoverWillClose: true });
@@ -2698,12 +2929,13 @@ function useNotificationEngine({
                           item.onNavigateToLand?.();
                         }}
                       >
-                        <XeroIcon emoji="🧭" size={16} /> Navigate to Land
+                        <XeroIcon emoji="🧭" size={16} /> Navigate
                       </button>
                       <button
                         type="button"
                         className="btn btn-xs notif-action-btn"
                         data-testid="notif-drift-own-land-btn"
+                        title="I want my own land for this"
                         onClick={(e) => {
                           e.stopPropagation();
                           trackNotificationResponse(item.id, { popoverWillClose: true });
@@ -2711,7 +2943,7 @@ function useNotificationEngine({
                           item.onMakeOwnLand?.();
                         }}
                       >
-                        <XeroIcon emoji="🌱" size={16} /> I want my own land for this
+                        <XeroIcon emoji="🌱" size={16} /> Claim
                       </button>
                     </>
                   ) : isLiveLandChat ? (
@@ -2726,12 +2958,13 @@ function useNotificationEngine({
                           data-testid="notif-open-land-chat-btn"
                           data-locked="true"
                           aria-disabled="true"
+                          title={isMobileVariant ? 'Chat (locked)' : 'Land Chat (locked)'}
                           onClick={(e) => {
                             e.stopPropagation();
                             showLockedLiveChatToast();
                           }}
                         >
-                          <XeroIcon emoji="🔒" size={12} /> {isMobileVariant ? 'Chat' : 'Land Chat'}
+                          <XeroIcon emoji="🔒" size={12} /> Chat
                         </button>
                         <span data-testid="notif-land-chat-lock-info">
                           <InfoTip
@@ -2767,13 +3000,14 @@ function useNotificationEngine({
                         className="btn btn-xs btn-primary notif-action-btn notif-open-land-chat-btn"
                         data-testid="notif-open-land-chat-btn"
                         data-locked="false"
+                        title={isMobileVariant ? 'Open Chat' : 'Open Land Chat'}
                         onClick={(e) => {
                           e.stopPropagation();
                           markLiveChatSeen(item.parcelId);
                           handleNotificationAction(item, { actionType: 'open_land_chat' });
                         }}
                       >
-                        💬 {item.actionLabel || (isMobileVariant ? 'Open Chat' : 'Open Land Chat')} →
+                        💬 {compactNotifActionLabel(item.actionLabel, 'Chat')}
                       </button>
                     )
                   ) : isApprovalLink && effectiveReq ? (
@@ -2807,7 +3041,9 @@ function useNotificationEngine({
                             <span>Rejecting…</span>
                           </span>
                         ) : (
-                          '✕ Reject'
+                          <>
+                            <XeroIcon emoji="❌" size={11} /> Reject
+                          </>
                         )}
                       </button>
                       {hasSculpturePreview && (
@@ -2831,12 +3067,13 @@ function useNotificationEngine({
                         type="button"
                         className="btn btn-xs notif-action-btn notif-open-land-btn"
                         data-testid="notif-approve-land-btn"
+                        title="Open Land"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleNotificationAction(item);
                         }}
                       >
-                        <XeroIcon emoji="🗺️" size={16} /> Open Land
+                        <XeroIcon emoji="🗺️" size={16} /> Land
                       </button>
                     </>
                   ) : isGovProposal ? (
@@ -2844,6 +3081,7 @@ function useNotificationEngine({
                       type="button"
                       className="btn btn-xs btn-primary notif-action-btn notif-gov-review-btn"
                       data-testid="notif-gov-review-btn"
+                      title="Review in Governance"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleNotificationAction(item, {
@@ -2851,7 +3089,7 @@ function useNotificationEngine({
                         });
                       }}
                     >
-                      <XeroIcon emoji="🏛️" size={15} /> Review in Governance →
+                      <XeroIcon emoji="🏛️" size={15} /> Review
                     </button>
                   ) : isSnapshotOptIn ? (
                     <>
@@ -2859,13 +3097,14 @@ function useNotificationEngine({
                         type="button"
                         className="btn btn-xs btn-primary notif-action-btn"
                         data-testid="notif-snapshot-sign-btn"
+                        title="Sign Terms & Opt In"
                         disabled={Boolean(snapshotOptInBusyId)}
                         onClick={(e) => handleSnapshotSignTerms(e, item)}
                       >
                         {snapshotOptInBusyId === item.id ? (
                           <SprayCanPendingLoader size={14} label="Signing…" testId="notif-snapshot-sign-spray-loader" />
                         ) : (
-                          '✍️ Sign Terms & Opt In'
+                          '✍️ Sign'
                         )}
                       </button>
                       <button
@@ -2883,12 +3122,13 @@ function useNotificationEngine({
                       type="button"
                       className="btn btn-xs btn-primary notif-action-btn"
                       data-testid="notif-open-snapshot-btn"
+                      title={item.actionLabel || 'View Screenshot'}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleNotificationAction(item, { actionType: 'open_snapshot' });
                       }}
                     >
-                      📸 {item.actionLabel || 'View Screenshot'} →
+                      📸 {compactNotifActionLabel(item.actionLabel, 'View')}
                     </button>
                   ) : isLandLink ? (
                     <>
@@ -2896,18 +3136,20 @@ function useNotificationEngine({
                         type="button"
                         className="btn btn-xs btn-primary notif-action-btn notif-go-land-btn"
                         data-testid="notif-go-to-land-btn"
+                        title={item.actionLabel || 'Go to Land'}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleNotificationAction(item, { actionType: 'open_land' });
                         }}
                       >
-                        📍 {item.actionLabel || 'Go to Land'} →
+                        📍 {compactNotifActionLabel(item.actionLabel, 'Land')}
                       </button>
                       {artHref && (
                         <a
                           href={artHref}
                           className="notif-secondary-link"
                           data-testid="notif-art-link"
+                          title="View Art"
                           onClick={(e) => {
                             if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                               e.preventDefault();
@@ -2918,7 +3160,7 @@ function useNotificationEngine({
                             }
                           }}
                         >
-                          View Art
+                          Art
                         </a>
                       )}
                     </>
@@ -2927,6 +3169,7 @@ function useNotificationEngine({
                       href={artHref}
                       className="btn-xs notif-action-btn notif-action-link"
                       data-testid="notif-art-link"
+                      title={item.actionLabel || 'View Art'}
                       onClick={(e) => {
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                           e.preventDefault();
@@ -2935,9 +3178,9 @@ function useNotificationEngine({
                         }
                       }}
                     >
-                      {item.actionLabel || 'View Art'} →
+                      {compactNotifActionLabel(item.actionLabel, 'Art')}
                     </a>
-                  ) : (
+                  ) : item.actionLabel ? (
                     <button
                       type="button"
                       className={
@@ -2954,21 +3197,23 @@ function useNotificationEngine({
                           ? 'notif-rename-land-btn'
                           : undefined
                       }
+                      title={item.actionLabel}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleNotificationAction(item);
                       }}
                     >
                       {item.actionType === 'open_land_manage' || item.actionType === 'manage_land'
-                        ? `✏️ ${item.actionLabel || 'Rename Land'} →`
-                        : `${item.actionLabel} →`}
+                        ? `✏️ ${compactNotifActionLabel(item.actionLabel, 'Rename')}`
+                        : compactNotifActionLabel(item.actionLabel, 'Open')}
                     </button>
-                  )}
-                  {!isLiveLandChat && !isApprovalLink && !isSnapshotOptIn && !isSnapshotReady && !isLandLink && parcelHref && (
+                  ) : null}
+                  {hasStandaloneLandPill && (
                     <a
                       href={parcelHref}
                       className="notif-secondary-link notif-land-pill-link"
                       data-testid="notif-land-link"
+                      title="Go to Land"
                       onClick={(e) => {
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                           e.preventDefault();
@@ -2977,33 +3222,40 @@ function useNotificationEngine({
                         }
                       }}
                     >
-                      📍 Go to Land
+                      📍 Land
                     </a>
                   )}
+                  {renderNotifCopyLinkBtn(shareLinks.primary, `${itemKey}:primary`, 'notif-copy-link-btn')}
+                  {showSecondaryCopyBtn &&
+                    renderNotifCopyLinkBtn(
+                      shareLinks.secondary,
+                      `${itemKey}:secondary`,
+                      'notif-copy-secondary-link-btn'
+                    )}
                 </div>
               )}
             </div>
             {isLiveLandChat ? (
               <button
                 type="button"
-                className="notif-dismiss-btn"
+                className="notif-dismiss-btn is-red-close-btn"
                 data-testid="notif-dismiss-live-chat-btn"
                 aria-label="Dismiss live land chat alert"
                 title="Dismiss"
                 onClick={(e) => handleDismissLiveChat(e, item.parcelId)}
               >
-                ×
+                <XeroIcon emoji="❌" size={12} />
               </button>
             ) : !item.isSyntheticPending ? (
               <button
                 type="button"
-                className="notif-dismiss-btn"
+                className="notif-dismiss-btn is-red-close-btn"
                 aria-label="Dismiss notification"
                 title="Dismiss"
                 disabled={isExiting}
                 onClick={(e) => handleDelete(e, item.id)}
               >
-                ×
+                <XeroIcon emoji="❌" size={12} />
               </button>
             ) : null}
           </div>
@@ -3154,11 +3406,12 @@ function useNotificationEngine({
             </div>
             <button
               type="button"
-              className="notif-close-btn"
+              className="notif-close-btn is-red-close-btn"
               aria-label="Close notifications"
+              title="Close"
               onClick={closePopover}
             >
-              ✕
+              <XeroIcon emoji="❌" size={14} />
             </button>
           </div>
         </div>
@@ -3233,13 +3486,14 @@ function useNotificationEngine({
                     type="button"
                     className="notif-link-btn notif-clear-btn"
                     data-testid="notif-clear-all-btn"
+                    title="Clear all notifications"
                     disabled={clearingAll}
                     onClick={handleClearAllInbox}
                   >
                     {clearingAll ? (
                       <SprayCanPendingLoader size={13} label="Clearing…" testId="notif-clear-all-spray-loader" />
                     ) : (
-                      '🗑️ Clear All'
+                      '🗑️ Clear'
                     )}
                   </button>
                 )}
@@ -3428,33 +3682,51 @@ function useNotificationEngine({
               >
                 <span className="notif-approval-status-text">✅ {approvalNotice.text}</span>
                 {approvalNotice.isApproved && approvalNotice.parcelId && (
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-primary notif-approved-go-land-btn"
-                    data-testid="notif-approved-go-to-land-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleNotificationAction(
-                        {
-                          id: '',
-                          isSyntheticPending: true,
-                          parcelId: approvalNotice.parcelId,
-                          sculptureId: approvalNotice.sculptureId || '',
-                          actionType: 'open_land',
-                          actionLabel: 'Go to Land',
-                          meta: {
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary notif-approved-go-land-btn"
+                      data-testid="notif-approved-go-to-land-btn"
+                      title="Go to Land"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleNotificationAction(
+                          {
+                            id: '',
+                            isSyntheticPending: true,
                             parcelId: approvalNotice.parcelId,
-                            parcelUrl: `?parcel=${encodeURIComponent(approvalNotice.parcelId)}`,
                             sculptureId: approvalNotice.sculptureId || '',
-                            landTitle: approvalNotice.landTitle || ''
-                          }
-                        },
-                        { actionType: 'open_land' }
-                      );
-                    }}
-                  >
-                    📍 Go to Land →
-                  </button>
+                            actionType: 'open_land',
+                            actionLabel: 'Land',
+                            meta: {
+                              parcelId: approvalNotice.parcelId,
+                              parcelUrl: `?parcel=${encodeURIComponent(approvalNotice.parcelId)}`,
+                              sculptureId: approvalNotice.sculptureId || '',
+                              landTitle: approvalNotice.landTitle || ''
+                            }
+                          },
+                          { actionType: 'open_land' }
+                        );
+                      }}
+                    >
+                      📍 Land
+                    </button>
+                    {renderNotifCopyLinkBtn(
+                      {
+                        kind: 'land',
+                        url: buildLandOgShareUrl({
+                          parcelId: approvalNotice.parcelId,
+                          customName: approvalNotice.landTitle || ''
+                        }),
+                        label: approvalNotice.landTitle || 'land',
+                        title: approvalNotice.landTitle
+                          ? `Copy link to "${approvalNotice.landTitle}"`
+                          : 'Copy land link'
+                      },
+                      `approved-notice:${approvalNotice.parcelId}`,
+                      'notif-approved-copy-link-btn'
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -3520,11 +3792,11 @@ function useNotificationEngine({
               >
                 {iosPushCtx.needsHomeScreenInstall
                   ? iosGuideOpen
-                    ? 'Hide Steps'
-                    : 'How to Enable'
+                    ? 'Hide'
+                    : 'Setup'
                   : preferences.browser_push_enabled && browserPerm === 'granted'
                   ? 'On ✓'
-                  : 'Turn On'}
+                  : 'On'}
               </button>
             </div>
             {renderIosHomeScreenGuide()}

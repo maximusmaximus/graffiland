@@ -60,12 +60,13 @@ export default function DeleteArtworkConfirmModal({
           </h3>
           <button
             type="button"
-            className="btn btn-xs"
+            className="btn btn-xs is-red-close-btn"
             aria-label="Cancel delete"
+            title="Close"
             disabled={busy}
             onClick={onCancel}
           >
-            ✕
+            <XeroIcon emoji="❌" size={12} />
           </button>
         </div>
 

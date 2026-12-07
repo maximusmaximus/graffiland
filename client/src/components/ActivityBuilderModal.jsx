@@ -336,7 +336,7 @@ export default function ActivityBuilderModal({
           </div>
           <button
             type="button"
-            className="btn btn-sm gov-close-btn"
+            className="btn btn-sm gov-close-btn is-red-close-btn"
             aria-label="Close Activity Builder"
             data-testid="activity-builder-close"
             onClick={() => {
@@ -344,7 +344,7 @@ export default function ActivityBuilderModal({
               onClose?.();
             }}
           >
-            ✕
+            <XeroIcon emoji="❌" size={14} />
           </button>
         </div>
 

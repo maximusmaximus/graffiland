@@ -932,8 +932,14 @@ export default function LandManagementModal({
                 {shareLinkCopied ? '✓' : <CopyLinkIcon size={17} />}
               </button>
             )}
-            <button type="button" className="btn" onClick={onClose} aria-label="Close land management">
-              <XeroIcon emoji="✕" size={15} />
+            <button
+              type="button"
+              className="btn is-red-close-btn"
+              onClick={onClose}
+              aria-label="Close land management"
+              title="Close"
+            >
+              <XeroIcon emoji="❌" size={15} />
             </button>
           </div>
         </div>

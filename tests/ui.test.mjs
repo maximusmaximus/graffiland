@@ -1374,9 +1374,9 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       assert.equal(view.getAllByTestId('mobile-pending-item').length, 2);
       assert.ok(view.getByText(/Fire-breathing corner statue/));
 
-      // Approve Yes on first item, Reject No on second item
-      RTL.fireEvent.click(view.getAllByRole('button', { name: /Yes, Approve/i })[0]);
-      RTL.fireEvent.click(view.getAllByRole('button', { name: /No, Reject/i })[1]);
+      // Approve on first item, Reject on second item
+      RTL.fireEvent.click(view.getAllByRole('button', { name: /^✅?\s*Approve$/i })[0]);
+      RTL.fireEvent.click(view.getAllByRole('button', { name: /Reject$/i })[1]);
       assert.deepEqual(approved, ['sigreq_1']);
       assert.deepEqual(rejected, ['sigreq_2']);
 
@@ -2881,7 +2881,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       // Switch to Settings tab and enable Browser Notifications
       RTL.fireEvent.click(view.getByRole('tab', { name: /Settings/i }));
       await RTL.act(async () => {
-        RTL.fireEvent.click(view.getByRole('button', { name: /Turn On/i }));
+        RTL.fireEvent.click(view.getByRole('button', { name: /^On$/i }));
       });
       await RTL.waitFor(() => {
         assert.ok(savedPrefs.some((p) => p.browser_push_enabled === true));
@@ -2890,7 +2890,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
 
       // Switch back to Inbox and trigger action
       RTL.fireEvent.click(view.getByRole('tab', { name: /Inbox/i }));
-      RTL.fireEvent.click(view.getByRole('button', { name: /Inspect Land/i }));
+      RTL.fireEvent.click(view.getByRole('button', { name: /\bInspect\b/i }));
       assert.equal(actions.length, 1);
       assert.equal(actions[0].parcelId, 'GLAND-9Q8YYK9P');
       cleanup();

@@ -1031,11 +1031,18 @@ export default function ProfileModal({
                 className="btn btn-sm btn-primary"
                 onClick={() => openEditMode()}
                 data-testid="profile-edit-btn"
+                title="Edit Profile"
               >
-                <XeroIcon emoji="✏️" size={13} /> Edit Profile
+                <XeroIcon emoji="✏️" size={13} /> Edit
               </button>
             )}
-            <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close profile">
+            <button
+              type="button"
+              className="btn btn-sm is-red-close-btn"
+              onClick={onClose}
+              aria-label="Close profile"
+              title="Close"
+            >
               <XeroIcon emoji="❌" size={14} />
             </button>
           </div>
@@ -2434,15 +2441,25 @@ export default function ProfileModal({
                             target="_blank"
                             rel="noreferrer"
                             data-testid="profile-land-public-link"
+                            title="Open public land link"
                           >
-                            <XeroIcon emoji="🔗" size={11} /> Public Land Link
+                            ↗ Link
                           </a>
                           <button
                             type="button"
-                            className="btn btn-xs"
+                            className={`btn btn-xs notif-copy-link-btn ${
+                              copiedKey === `land-${land.parcelId}` ? 'is-copy-confirmed' : ''
+                            }`.trim()}
+                            data-testid="profile-land-copy-link-btn"
+                            aria-label="Copy land link"
+                            title={copiedKey === `land-${land.parcelId}` ? 'Copied!' : 'Copy land link'}
                             onClick={() => handleCopyUrl(`land-${land.parcelId}`, landUrl, 'land link')}
                           >
-                            {copiedKey === `land-${land.parcelId}` ? '✅ Copied' : '📋 Copy'}
+                            {copiedKey === `land-${land.parcelId}` ? (
+                              '✓'
+                            ) : (
+                              <XeroIcon emoji="🔗" size={12} />
+                            )}
                           </button>
                           {land.googleMapsUrl && (
                             <a
@@ -2593,19 +2610,29 @@ export default function ProfileModal({
                             target="_blank"
                             rel="noreferrer"
                             data-testid="profile-sculpture-public-link"
+                            title="Open public artwork link"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <XeroIcon emoji="🔗" size={11} /> Public Link
+                            ↗ Link
                           </a>
                           <button
                             type="button"
-                            className="btn btn-xs"
+                            className={`btn btn-xs notif-copy-link-btn ${
+                              copiedKey === `sc-${sc.id}` ? 'is-copy-confirmed' : ''
+                            }`.trim()}
+                            data-testid="profile-sculpture-copy-link-btn"
+                            aria-label="Copy artwork link"
+                            title={copiedKey === `sc-${sc.id}` ? 'Copied!' : 'Copy artwork link'}
                             onClick={(e) => {
                               e.stopPropagation();
                               handleCopyUrl(`sc-${sc.id}`, scUrl, 'sculpture link');
                             }}
                           >
-                            {copiedKey === `sc-${sc.id}` ? '✅ Copied' : '📋 Copy'}
+                            {copiedKey === `sc-${sc.id}` ? (
+                              '✓'
+                            ) : (
+                              <XeroIcon emoji="🔗" size={12} />
+                            )}
                           </button>
                         </div>
                       </div>
@@ -2702,14 +2729,39 @@ export default function ProfileModal({
                             </button>
                           )}
                           {itemUrl && (
-                            <a
-                              className="btn btn-xs profile-public-link-btn"
-                              href={itemUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              <XeroIcon emoji="🔗" size={11} />
-                            </a>
+                            <>
+                              <button
+                                type="button"
+                                className={`btn btn-xs notif-copy-link-btn ${
+                                  copiedKey === `contrib-${item.id || item.parcelId || itemUrl}` ? 'is-copy-confirmed' : ''
+                                }`.trim()}
+                                data-testid="profile-contrib-copy-link-btn"
+                                aria-label="Copy link"
+                                title={copiedKey === `contrib-${item.id || item.parcelId || itemUrl}` ? 'Copied!' : 'Copy link'}
+                                onClick={() =>
+                                  handleCopyUrl(
+                                    `contrib-${item.id || item.parcelId || itemUrl}`,
+                                    itemUrl,
+                                    'link'
+                                  )
+                                }
+                              >
+                                {copiedKey === `contrib-${item.id || item.parcelId || itemUrl}` ? (
+                                  '✓'
+                                ) : (
+                                  <XeroIcon emoji="🔗" size={11} />
+                                )}
+                              </button>
+                              <a
+                                className="btn btn-xs profile-public-link-btn"
+                                href={itemUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                title="Open link"
+                              >
+                                ↗
+                              </a>
+                            </>
                           )}
                         </div>
                       </div>
@@ -2743,9 +2795,26 @@ export default function ProfileModal({
                           href={lstUrl}
                           target="_blank"
                           rel="noreferrer"
+                          title="Open public listing link"
                         >
-                          <XeroIcon emoji="🔗" size={11} /> Public Listing Link
+                          ↗ Listing
                         </a>
+                        <button
+                          type="button"
+                          className={`btn btn-xs notif-copy-link-btn ${
+                            copiedKey === `lst-${lst.id}` ? 'is-copy-confirmed' : ''
+                          }`.trim()}
+                          data-testid="profile-listing-copy-link-btn"
+                          aria-label="Copy listing link"
+                          title={copiedKey === `lst-${lst.id}` ? 'Copied!' : 'Copy listing link'}
+                          onClick={() => handleCopyUrl(`lst-${lst.id}`, lstUrl, 'listing link')}
+                        >
+                          {copiedKey === `lst-${lst.id}` ? (
+                            '✓'
+                          ) : (
+                            <XeroIcon emoji="🔗" size={11} />
+                          )}
+                        </button>
                       </div>
                     </div>
                   );
@@ -2761,13 +2830,14 @@ export default function ProfileModal({
                         type="button"
                         className="btn btn-xs"
                         data-testid="profile-clear-actions-btn"
+                        title="Clear local action history"
                         onClick={() => {
                           if (user?.id) clearUserActionHistory(user.id);
                           clearUserActionHistory('guest');
                           setHistoryTick((n) => n + 1);
                         }}
                       >
-                        Clear Local
+                        Clear
                       </button>
                     )}
                   </div>
@@ -2831,17 +2901,49 @@ export default function ProfileModal({
                             {act.createdAt ? `${act.detail ? ' · ' : ''}${formatShortDate(act.createdAt)}` : ''}
                           </div>
                         </div>
-                        {actUrl && (
-                          <a
-                            className="btn btn-xs profile-public-link-btn"
-                            href={actUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            data-testid="profile-action-link"
-                          >
-                            <XeroIcon emoji="🔗" size={11} /> {act.linkLabel || 'Link'}
-                          </a>
-                        )}
+                        {actUrl && (() => {
+                          const rawActLabel = String(act.linkLabel || 'Link').trim();
+                          const compactActLabel =
+                            /^(view|open)\s+(sculpture|art)$/i.test(rawActLabel)
+                              ? 'Art'
+                              : /^(view|open|go to)\s+land$/i.test(rawActLabel)
+                              ? 'Land'
+                              : /^view\s+listing$/i.test(rawActLabel)
+                              ? 'Listing'
+                              : /^public(\s+\w+)?\s+link$/i.test(rawActLabel)
+                              ? 'Link'
+                              : rawActLabel.split(/\s+/).length > 1
+                              ? rawActLabel.split(/\s+/).pop() || 'Link'
+                              : rawActLabel || 'Link';
+                          const actCopyKey = `act-${act.id || actUrl}`;
+                          const isActCopied = copiedKey === actCopyKey;
+                          return (
+                            <div className="profile-action-link-group">
+                              <a
+                                className="btn btn-xs profile-public-link-btn"
+                                href={actUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                data-testid="profile-action-link"
+                                title={rawActLabel}
+                              >
+                                ↗ {compactActLabel}
+                              </a>
+                              <button
+                                type="button"
+                                className={`btn btn-xs notif-copy-link-btn ${
+                                  isActCopied ? 'is-copy-confirmed' : ''
+                                }`.trim()}
+                                data-testid="profile-action-copy-link-btn"
+                                aria-label="Copy link"
+                                title={isActCopied ? 'Copied!' : 'Copy link'}
+                                onClick={() => handleCopyUrl(actCopyKey, actUrl, 'link')}
+                              >
+                                {isActCopied ? '✓' : <XeroIcon emoji="🔗" size={11} />}
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })

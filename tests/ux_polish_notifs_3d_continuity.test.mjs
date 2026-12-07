@@ -233,8 +233,8 @@ describe('UX Polish: Friendly Retry Alerts, 3D Notif Preview, Drift Warning Safe
       const openLandBtn = view.getByTestId('notif-approve-land-btn');
       assert.ok(openLandBtn.classList.contains('btn'), 'Open Land must use button styling');
       assert.ok(openLandBtn.classList.contains('notif-open-land-btn'));
-      assert.ok(openLandBtn.querySelector('.xero-icon'), 'Open Land button must include an emoji icon');
-      assert.match(openLandBtn.textContent, /Open Land/i);
+      assert.ok(openLandBtn.querySelector('.xero-icon'), 'Land button must include an emoji icon');
+      assert.match(openLandBtn.textContent, /\bLand\b/i);
 
       // Inline 3D model preview renders below message text and above action buttons with orbit enabled & zoom disabled
       const previewStage = view.getByTestId('notif-3d-preview-stage');
@@ -364,10 +364,10 @@ describe('UX Polish: Friendly Retry Alerts, 3D Notif Preview, Drift Warning Safe
 
       const driftCard = notifView.getByTestId('notif-drift-warning-item');
       assert.match(driftCard.textContent, /Twin Palms/i);
-      assert.match(notifView.getByTestId('notif-drift-navigate-btn').textContent, /Navigate to Land/i);
+      assert.match(notifView.getByTestId('notif-drift-navigate-btn').textContent, /\bNavigate\b/i);
       assert.match(
         notifView.getByTestId('notif-drift-own-land-btn').textContent,
-        /I want my own land for this/i
+        /\bClaim\b/i
       );
 
       // Dismiss notification -> removes alert cleanly while active drawing stays 100% untouched

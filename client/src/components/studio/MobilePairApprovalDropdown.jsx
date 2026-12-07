@@ -6,7 +6,12 @@ import {
 } from '../../../../shared/landSignatureMessage.mjs';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
 import { API_BASE, sanitizeApiErrorMessage } from '../../utils/api.js';
-import { copyToClipboard } from '../../utils/clipboard.js';
+import {
+  buildLandOgShareUrl,
+  buildSculptureOgShareUrl,
+  buildSculptureShareUrl,
+  copyToClipboard
+} from '../../utils/clipboard.js';
 import { parseDesktopPairQrText } from '../../utils/qrPairScanner.js';
 import { isPendingSculptureAction } from '../../utils/pendingApprovalPreview.js';
 import InfoTip from '../InfoTip.jsx';
@@ -99,8 +104,10 @@ export default function MobilePairApprovalDropdown({
   onRefreshSignatures
 }) {
   const panelRef = useRef(null);
+  const copiedLinkTimerRef = useRef(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState('');
+  const [copiedLinkKey, setCopiedLinkKey] = useState('');
   const [expandedId, setExpandedId] = useState('');
   const [lastApprovedBanner, setLastApprovedBanner] = useState(null);
   const [approveAllConfirmOpen, setApproveAllConfirmOpen] = useState(false);
@@ -129,6 +136,41 @@ export default function MobilePairApprovalDropdown({
     window.addEventListener('graffiland:profile-settings-updated', sync);
     return () => window.removeEventListener('graffiland:profile-settings-updated', sync);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copiedLinkTimerRef.current) clearTimeout(copiedLinkTimerRef.current);
+    };
+  }, []);
+
+  const resolveCardShareUrl = (item) => {
+    if (!item) return '';
+    const scId = String(item.sculptureId || item.result?.sculpture?.id || '').trim();
+    if (scId) {
+      return buildSculptureOgShareUrl({ sculptureId: scId }) || buildSculptureShareUrl(scId);
+    }
+    const pid = String(item.parcelId || item.result?.parcel?.parcelId || '').trim();
+    if (pid) {
+      return buildLandOgShareUrl({
+        parcelId: pid,
+        customName: item.parcelName || item.landDisplayName || ''
+      });
+    }
+    return '';
+  };
+
+  const handleCopyCardLink = async (e, key, url) => {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    if (!url) return;
+    const ok = await copyToClipboard(url);
+    if (!ok) return;
+    setCopiedLinkKey(key);
+    if (copiedLinkTimerRef.current) clearTimeout(copiedLinkTimerRef.current);
+    copiedLinkTimerRef.current = setTimeout(() => {
+      setCopiedLinkKey((cur) => (cur === key ? '' : cur));
+    }, 1800);
+  };
 
   useEffect(() => {
     if (!open) {
@@ -364,11 +406,12 @@ export default function MobilePairApprovalDropdown({
         </div>
         <button
           type="button"
-          className="btn btn-xs btn-ghost"
+          className="btn btn-xs btn-ghost is-red-close-btn"
           aria-label="Close Pairing and Approvals"
+          title="Close"
           onClick={onClose}
         >
-          ✕
+          <XeroIcon emoji="❌" size={13} />
         </button>
       </div>
 
@@ -435,13 +478,38 @@ export default function MobilePairApprovalDropdown({
                     type="button"
                     className="btn btn-xs btn-primary notif-approved-go-land-btn"
                     data-testid="mobile-approval-go-land-btn"
+                    title="Go to Land"
                     onClick={() => {
                       const pid = lastApprovedBanner.parcelId;
                       onClose?.();
                       onNavigateToLand(pid);
                     }}
                   >
-                    📍 Go to Land →
+                    📍 Land
+                  </button>
+                )}
+                {lastApprovedBanner.parcelId && (
+                  <button
+                    type="button"
+                    className={`btn btn-xs notif-copy-link-btn ${
+                      copiedLinkKey === `banner:${lastApprovedBanner.parcelId}` ? 'is-copy-confirmed' : ''
+                    }`.trim()}
+                    data-testid="mobile-approval-banner-copy-link-btn"
+                    aria-label="Copy land share link"
+                    title="Copy link"
+                    onClick={(e) =>
+                      handleCopyCardLink(
+                        e,
+                        `banner:${lastApprovedBanner.parcelId}`,
+                        buildLandOgShareUrl({ parcelId: lastApprovedBanner.parcelId })
+                      )
+                    }
+                  >
+                    {copiedLinkKey === `banner:${lastApprovedBanner.parcelId}` ? (
+                      '✓'
+                    ) : (
+                      <XeroIcon emoji="🔗" size={12} />
+                    )}
                   </button>
                 )}
               </div>
@@ -661,7 +729,7 @@ export default function MobilePairApprovalDropdown({
                             <span>Approving…</span>
                           </span>
                         ) : (
-                          '✅ Yes, Approve'
+                          '✅ Approve'
                         )}
                       </button>
                       <button
@@ -676,7 +744,9 @@ export default function MobilePairApprovalDropdown({
                             <span>Rejecting…</span>
                           </span>
                         ) : (
-                          '✕ No, Reject'
+                          <>
+                            <XeroIcon emoji="❌" size={11} /> Reject
+                          </>
                         )}
                       </button>
                       {onPreviewPending && isPendingSculptureAction(item.action) && (
@@ -692,6 +762,26 @@ export default function MobilePairApprovalDropdown({
                           👁️ Preview
                         </button>
                       )}
+                      {(() => {
+                        const cardShareUrl = resolveCardShareUrl(item);
+                        if (!cardShareUrl) return null;
+                        const copyKey = `pending:${item.id}`;
+                        const isCopied = copiedLinkKey === copyKey;
+                        return (
+                          <button
+                            type="button"
+                            className={`btn btn-xs notif-copy-link-btn ${
+                              isCopied ? 'is-copy-confirmed' : ''
+                            }`.trim()}
+                            data-testid="mobile-approval-copy-link-btn"
+                            aria-label={item.sculptureId ? 'Copy artwork share link' : 'Copy land share link'}
+                            title={isCopied ? 'Copied!' : 'Copy link'}
+                            onClick={(e) => handleCopyCardLink(e, copyKey, cardShareUrl)}
+                          >
+                            {isCopied ? '✓' : <XeroIcon emoji="🔗" size={12} />}
+                          </button>
+                        );
+                      })()}
                       <button
                         type="button"
                         className="btn btn-xs btn-ghost"
@@ -1053,21 +1143,47 @@ export default function MobilePairApprovalDropdown({
                       <span>·</span>
                       <span>{formatRelativeTime(item.updatedAt || item.createdAt)}</span>
                     </div>
-                    {item.status === 'executed' && item.parcelId && onNavigateToLand && (
-                      <div className="mobile-approval-actions" style={{ marginTop: 6 }}>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-primary"
-                          data-testid="mobile-history-go-land-btn"
-                          onClick={() => {
-                            onClose?.();
-                            onNavigateToLand(item.parcelId);
-                          }}
-                        >
-                          📍 Go to Land →
-                        </button>
-                      </div>
-                    )}
+                    {(() => {
+                      const showGoLand = Boolean(
+                        item.status === 'executed' && item.parcelId && onNavigateToLand
+                      );
+                      const historyShareUrl = resolveCardShareUrl(item);
+                      if (!showGoLand && !historyShareUrl) return null;
+                      const copyKey = `history:${item.id}`;
+                      const isCopied = copiedLinkKey === copyKey;
+                      return (
+                        <div className="mobile-approval-actions" style={{ marginTop: 6 }}>
+                          {showGoLand && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-primary"
+                              data-testid="mobile-history-go-land-btn"
+                              title="Go to Land"
+                              onClick={() => {
+                                onClose?.();
+                                onNavigateToLand(item.parcelId);
+                              }}
+                            >
+                              📍 Land
+                            </button>
+                          )}
+                          {historyShareUrl && (
+                            <button
+                              type="button"
+                              className={`btn btn-xs notif-copy-link-btn ${
+                                isCopied ? 'is-copy-confirmed' : ''
+                              }`.trim()}
+                              data-testid="mobile-history-copy-link-btn"
+                              aria-label={item.sculptureId ? 'Copy artwork share link' : 'Copy land share link'}
+                              title={isCopied ? 'Copied!' : 'Copy link'}
+                              onClick={(e) => handleCopyCardLink(e, copyKey, historyShareUrl)}
+                            >
+                              {isCopied ? '✓' : <XeroIcon emoji="🔗" size={12} />}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })

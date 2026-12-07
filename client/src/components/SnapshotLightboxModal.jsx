@@ -278,7 +278,7 @@ export default function SnapshotLightboxModal({
         {/* Top-Right Close Button */}
         <button
           type="button"
-          className="snapshot-lightbox-close-btn"
+          className="snapshot-lightbox-close-btn is-red-close-btn"
           data-testid="snapshot-lightbox-close-btn"
           aria-label="Close snapshot preview"
           onClick={(e) => {
@@ -286,7 +286,7 @@ export default function SnapshotLightboxModal({
             onClose?.();
           }}
         >
-          ✕
+          <XeroIcon emoji="❌" size={14} />
         </button>
 
         {/* Optional Prev / Next Snapshot Arrows */}
@@ -358,11 +358,11 @@ export default function SnapshotLightboxModal({
               <strong>Share snapshot</strong>
               <button
                 type="button"
-                className="snapshot-share-tray-close"
+                className="snapshot-share-tray-close is-red-close-btn"
                 aria-label="Close share options"
                 onClick={() => setShareMenuOpen(false)}
               >
-                ✕
+                <XeroIcon emoji="❌" size={14} />
               </button>
             </div>
             <div className="snapshot-share-tray-grid">

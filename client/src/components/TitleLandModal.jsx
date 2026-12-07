@@ -75,7 +75,7 @@ export default function TitleLandModal({
               aria-label="Close title land popup"
               onClick={onClose}
             >
-              <XeroIcon emoji="✕" size={14} />
+              <XeroIcon emoji="❌" size={14} />
             </button>
           </div>
         </div>

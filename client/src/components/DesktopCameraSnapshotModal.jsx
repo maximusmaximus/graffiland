@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import XeroIcon from './XeroIcon.jsx';
 import { createPortal } from 'react-dom';
 import { api } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
@@ -214,12 +215,12 @@ export default function DesktopCameraSnapshotModal({
             </div>
             <button
               type="button"
-              className="btn btn-ghost desktop-snapshot-modal-close"
+              className="btn btn-ghost desktop-snapshot-modal-close is-red-close-btn"
               data-testid="desktop-camera-snapshot-close-btn"
               aria-label="Close Camera Snapshot Mode"
               onClick={() => onClose?.()}
             >
-              ✕
+              <XeroIcon emoji="❌" size={14} />
             </button>
           </div>
 

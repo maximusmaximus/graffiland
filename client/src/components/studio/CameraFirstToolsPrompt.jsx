@@ -70,13 +70,13 @@ export default function CameraFirstToolsPrompt({
         {typeof onDismiss === 'function' && (
           <button
             type="button"
-            className="camera-first-tools-dismiss"
+            className="camera-first-tools-dismiss is-red-close-btn"
             data-testid="first-tools-dismiss-btn"
             aria-label="Dismiss starter tools message"
             title="Dismiss"
             onClick={() => onDismiss?.()}
           >
-            ✕
+            <XeroIcon emoji="❌" size={11} />
           </button>
         )}
       </div>

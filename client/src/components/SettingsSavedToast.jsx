@@ -153,11 +153,12 @@ export default function SettingsSavedToast() {
         </div>
         <button
           type="button"
-          className="settings-saved-toast-close"
+          className="settings-saved-toast-close is-red-close-btn"
           aria-label="Dismiss notification"
+          title="Dismiss"
           onClick={() => setToast(null)}
         >
-          ×
+          <XeroIcon emoji="❌" size={11} />
         </button>
       </div>
     </div>

@@ -58,13 +58,13 @@ export default function SprayBrushIntroModal({ onClose }) {
           </div>
           <button
             type="button"
-            className="direct-link-intro-close-box"
+            className="direct-link-intro-close-box is-red-close-btn"
             aria-label="Close brush guide"
             title="Close"
             data-testid="spray-brush-guide-close-btn"
             onClick={() => onClose?.()}
           >
-            ✕
+            <XeroIcon emoji="❌" size={13} />
           </button>
         </div>
 

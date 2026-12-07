@@ -47,7 +47,7 @@ export default function OutsideLandConfirmBanner({
           {typeof onDismiss === 'function' && (
             <button
               type="button"
-              className="outside-land-dismiss-btn"
+              className="outside-land-dismiss-btn is-red-close-btn"
               data-testid="outside-land-dismiss-btn"
               aria-label="Dismiss drift warning"
               title="Hide popup (still saved in Notifications)"
@@ -56,7 +56,7 @@ export default function OutsideLandConfirmBanner({
                 onDismiss();
               }}
             >
-              ✕
+              <XeroIcon emoji="❌" size={11} />
             </button>
           )}
         </div>

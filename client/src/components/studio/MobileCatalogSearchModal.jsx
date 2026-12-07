@@ -148,7 +148,7 @@ export default function MobileCatalogSearchModal({
             aria-label="Close 3D item search and return to camera"
             onClick={() => onClose?.()}
           >
-            <XeroIcon emoji="✕" size={14} />
+            <XeroIcon emoji="❌" size={14} />
             <span>Camera</span>
           </button>
         </div>
@@ -220,11 +220,11 @@ export default function MobileCatalogSearchModal({
                   {typeof onClearPlaceError === 'function' && (
                     <button
                       type="button"
-                      className="btn btn-xs mobile-catalog-place-error-dismiss"
+                      className="btn btn-xs mobile-catalog-place-error-dismiss is-red-close-btn"
                       aria-label="Dismiss placement error"
                       onClick={() => onClearPlaceError()}
                     >
-                      ✕
+                      <XeroIcon emoji="❌" size={11} />
                     </button>
                   )}
                 </div>

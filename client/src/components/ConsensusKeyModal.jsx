@@ -261,7 +261,7 @@ export default function ConsensusKeyModal({
           </div>
           <button
             type="button"
-            className="btn btn-sm gov-close-btn"
+            className="btn btn-sm gov-close-btn is-red-close-btn"
             aria-label="Close Physical Keys"
             data-testid="consensus-key-close"
             onClick={() => {
@@ -269,7 +269,7 @@ export default function ConsensusKeyModal({
               onClose?.();
             }}
           >
-            ✕
+            <XeroIcon emoji="❌" size={14} />
           </button>
         </div>
 

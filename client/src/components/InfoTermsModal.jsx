@@ -284,7 +284,7 @@ export default function InfoTermsModal({
             <div className="modal-header-actions">
               <GlobalNotificationBell compact testId="info-modal-notif-bell-btn" />
               <button className="btn btn-sm" onClick={onClose} aria-label="Close info">
-                <XeroIcon emoji="✕" size={14} />
+                <XeroIcon emoji="❌" size={14} />
               </button>
             </div>
           </div>

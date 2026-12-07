@@ -311,7 +311,7 @@ describe('Mobile Pairing QR Parser & Signature Approval History', () => {
     );
     assert.ok(repairNotif, 'Expected Re-pair needed notification when pairing expires');
     assert.ok(repairNotif.title.toLowerCase().includes('re-pair'));
-    assert.equal(repairNotif.actionLabel, 'Re-pair Now');
+    assert.equal(repairNotif.actionLabel, 'Re-pair');
 
     // Verify already-queued oversized create_sculpture returns structured 409 (maxSafeScale)
     // and succeeds with autoFitScale: true on Worker /mobile-sign

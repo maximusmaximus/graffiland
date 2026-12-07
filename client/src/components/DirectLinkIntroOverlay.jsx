@@ -164,13 +164,13 @@ export default function DirectLinkIntroOverlay({
           </h2>
           <button
             type="button"
-            className="direct-link-intro-close-box"
+            className="direct-link-intro-close-box is-red-close-btn"
             aria-label="Close intro"
             title="Close"
             data-testid="direct-link-intro-close-btn"
             onClick={() => onClose?.()}
           >
-            ✕
+            <XeroIcon emoji="❌" size={13} />
           </button>
         </div>
 

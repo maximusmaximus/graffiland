@@ -196,7 +196,7 @@ export default function DesktopIntroBanner({
             aria-label="Dismiss intro banner"
             title="Minimize banner"
           >
-            <XeroIcon emoji="✕" size={12} />
+            <XeroIcon emoji="❌" size={12} />
           </button>
         </div>
       </div>

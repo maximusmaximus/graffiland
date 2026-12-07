@@ -2797,7 +2797,7 @@ export default function SculptureModal({
         )}
         <button
           type="button"
-          className="btn"
+          className="btn is-red-close-btn"
           data-testid="sculpture-modal-close-btn"
           onClick={onClose}
           aria-label="Close sculpture details"

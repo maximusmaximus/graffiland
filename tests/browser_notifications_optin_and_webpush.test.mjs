@@ -1114,9 +1114,9 @@ describe('NotificationCenter 3-Response Browser Opt-In UI & SW Routing', () => {
       assert.match(guideText, /Share icon/i);
       assert.match(guideText, /Add to Home Screen/i);
 
-      // Settings tab exposes an ENABLED "How to Enable" / "Hide Steps" button instead of dead "Not supported"
+      // Settings tab exposes an ENABLED "Setup" / "Hide" button instead of dead "Not supported"
       RTL.fireEvent.click(view.getByTestId('notif-tab-settings'));
-      const settingsToggleBtn = view.getByRole('button', { name: /Hide Steps|How to Enable/i });
+      const settingsToggleBtn = view.getByRole('button', { name: /^(Hide|Setup)$/i });
       assert.equal(settingsToggleBtn.disabled, false);
       assert.ok(view.getByTestId('notif-ios-install-guide'));
       RTL.fireEvent.click(settingsToggleBtn);

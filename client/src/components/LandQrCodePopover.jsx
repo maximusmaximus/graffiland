@@ -129,7 +129,7 @@ export default function LandQrCodePopover({ parcel = null, onClose = null }) {
           </div>
           <button
             type="button"
-            className="land-qr-popover-close"
+            className="land-qr-popover-close is-red-close-btn"
             data-testid="land-qr-popup-close-btn"
             aria-label="Close QR popup"
             title="Close"
@@ -138,7 +138,7 @@ export default function LandQrCodePopover({ parcel = null, onClose = null }) {
               onClose?.();
             }}
           >
-            ✕
+            <XeroIcon emoji="❌" size={12} />
           </button>
         </div>
 

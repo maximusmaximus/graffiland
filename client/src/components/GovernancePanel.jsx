@@ -660,7 +660,7 @@ export default function GovernancePanel({
             )}
             <button
               type="button"
-              className="btn btn-sm gov-close-btn"
+              className="btn btn-sm gov-close-btn is-red-close-btn"
               data-testid="governance-close-btn"
               onClick={() => {
                 triggerHaptic('tap');
@@ -668,7 +668,7 @@ export default function GovernancePanel({
               }}
               aria-label="Close Governance"
             >
-              ✕
+              <XeroIcon emoji="❌" size={14} />
             </button>
           </div>
         </div>

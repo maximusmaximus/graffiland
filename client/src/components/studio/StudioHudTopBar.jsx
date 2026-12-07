@@ -651,12 +651,12 @@ export default function StudioHudTopBar({
               {onDismissSensorBanner && (
                 <button
                   type="button"
-                  className="btn btn-xs mobile-banner-dismiss"
+                  className="btn btn-xs mobile-banner-dismiss is-red-close-btn"
                   onClick={onDismissSensorBanner}
                   aria-label="Dismiss alert"
                   title="Dismiss"
                 >
-                  ✕
+                  <XeroIcon emoji="❌" size={11} />
                 </button>
               )}
             </span>
@@ -765,12 +765,12 @@ export default function StudioHudTopBar({
                   {onDismissHint && (
                     <button
                       type="button"
-                      className="btn btn-xs mobile-banner-dismiss"
+                      className="btn btn-xs mobile-banner-dismiss is-red-close-btn"
                       onClick={onDismissHint}
                       aria-label="Dismiss notice"
                       title="Dismiss"
                     >
-                      ✕
+                      <XeroIcon emoji="❌" size={11} />
                     </button>
                   )}
                 </span>
