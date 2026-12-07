@@ -3621,9 +3621,10 @@ function useNotificationEngine({
                 aria-selected={activeTab === 'inbox'}
                 data-testid="notif-tab-inbox"
                 className={`notif-tab ${activeTab === 'inbox' ? 'active' : ''}`}
+                title="Inbox"
                 onClick={() => setActiveTab('inbox')}
               >
-                Inbox
+                <XeroIcon emoji="📥" size={14} /> <span>Inbox</span>
               </button>
               {user && (
                 <button
@@ -3631,10 +3632,12 @@ function useNotificationEngine({
                   role="tab"
                   aria-selected={activeTab === 'settings'}
                   data-testid="notif-tab-settings"
-                  className={`notif-tab ${activeTab === 'settings' ? 'active' : ''}`}
+                  className={`notif-tab notif-tab-icon-only ${activeTab === 'settings' ? 'active' : ''}`}
+                  aria-label="Settings"
+                  title="Settings"
                   onClick={() => setActiveTab('settings')}
                 >
-                  <XeroIcon emoji="⚙️" size={16} /> Settings
+                  <XeroIcon emoji="⚙️" size={16} alt="Settings" />
                 </button>
               )}
             </div>
