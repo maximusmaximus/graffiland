@@ -573,4 +573,22 @@ describe('Notifications & Approvals "Go to Land" Navigation UI (React + jsdom)',
     assert.equal(retryBtn.textContent.trim(), 'Retry');
     cleanup();
   });
+
+  test('DesktopHub preview approval toast uses icon-only 🗺️ Go to Land and 🔗 copy-link actions', () => {
+    const desktopHubSrc = fs.readFileSync(
+      path.resolve(ROOT, 'client/src/components/DesktopHub.jsx'),
+      'utf8'
+    );
+    assert.ok(
+      !desktopHubSrc.includes('📍 View Land →'),
+      'DesktopHub preview approval toast should not use legacy "📍 View Land →" text label'
+    );
+    const fnIdx = desktopHubSrc.indexOf('async function handleApprovePendingFromPreview');
+    assert.ok(fnIdx >= 0, 'Expected handleApprovePendingFromPreview in DesktopHub.jsx');
+    const fnSlice = desktopHubSrc.slice(fnIdx, fnIdx + 4200);
+    assert.match(fnSlice, /buildApprovalToastCopyActions\(/);
+    assert.match(fnSlice, /actionEmoji:\s*'🗺️'/);
+    assert.match(fnSlice, /actionIconOnly:\s*true/);
+    assert.match(fnSlice, /extraActions:\s*previewCopyActions/);
+  });
 });
