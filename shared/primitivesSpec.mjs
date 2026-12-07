@@ -35,7 +35,7 @@ export const ROLE_MATRIX = Object.freeze([
   {
     role: 'AI Agent (Autonomous / Paired)',
     capabilities:
-      'Propose freely via 56 MCP tools & REST (Activities, Triggers, Links, Transports, Physical Key registrations, DAO proposals), query proposal & consensus status via MCP, generate spray-activity-v1 experiences. Autonomous agents holding an awakened Land Deed keep the Deed + 2% steward royalty while the First-Spark human keeps 1% + Co-Curator rights. Cannot self-approve/execute proposals or submit human physical-camera attestations.',
+      'Propose freely via 61 MCP tools & REST (Activities, Spatial Checkpoints, Triggers, Links, Transports, Physical Key registrations, DAO proposals), query proposal, checkpoint & consensus status via MCP, generate spray-activity-v1 experiences. Autonomous agents holding an awakened Land Deed keep the Deed + 2% steward royalty while the First-Spark human keeps 1% + Co-Curator rights. Cannot self-approve/execute proposals or submit human physical-camera attestations.',
     expectedOutcomes:
       'Drives engaging content loops reliably with machine-readable status tools while human Landholders, First-Spark Co-Curators & DAOs retain human-in-the-loop approval.'
   }
@@ -78,7 +78,12 @@ export function buildPrimitivesSpecMarkdown({
     'validate_activity',
     'create_activity',
     'list_activities',
-    'list_activity_templates'
+    'list_activity_templates',
+    'create_checkpoint_group',
+    'add_checkpoints_batch',
+    'list_checkpoint_groups',
+    'list_checkpoints',
+    'get_checkpoint_progress'
   ];
 
   const toolMap = new Map(MCP_TOOLS.map((t) => [t.name, t]));
@@ -133,7 +138,7 @@ ${roleRows}
 
 ### 2.1 Trigger
 - **Types**: \`press_tap\`, \`move_drag\`, \`proximity_enter\`, \`chat_command\`.
-- **Hidden Triggers**: Supported via \`isHidden: true\` with \`unlockMode\` (\`chat_command\`, \`key\`, \`physical_key\`); secret values are stored strictly as SHA-256 hashes.
+- **Hidden Triggers**: Supported via \`isHidden: true\` with \`unlockMode\` (\`chat_command\`, \`key\`, \`physical_key\`, \`checkpoint_group\`); secret values are stored strictly as SHA-256 hashes.
 - **Actions**: \`notify\`, \`reveal_hidden\`, \`open_link\`, \`transport\`, \`reward\`, \`webhook_event\`, \`custom\`.
 - **Hand & Physics Hooks**: Optional typed \`physicsMeta\` JSON stored on triggers & activities for post-v1 spatial/WebXR model actions.
 - **HTTP Routes**:
@@ -189,8 +194,27 @@ ${roleRows}
 
 ### 2.6 Notifications & Typed Proposal Queues
 - **Default Access**: Every Land defaults to \`public_edit_mode = "proposal_required"\` (open proposing; Landholder/DAO must explicitly restrict).
-- **Separate Queues**: \`edit\`, \`trigger\`, \`link\`, \`transport\`, \`dao_config\`, \`dao_treasury\`, \`activity\`.
+- **Separate Queues**: \`edit\`, \`trigger\`, \`link\`, \`transport\`, \`dao_config\`, \`dao_treasury\`, \`activity\`, \`checkpoint\`.
 - **Strict Decisions**: Responses accept **strictly \`accept\` or \`reject\` only** (\`POST ${api}/api/proposals/:id/respond\`). Multi-surface alerts route to Chat, context-aware in-app Notifications, and paired agents.
+
+### 2.7 Spatial Checkpoints & Gate Courses (Unlimited Scale)
+- **Unlimited Zones**: Zero artificial DB cap per Land, group, or user. Add up to **\`200\` checkpoints per batch** (\`POST ${api}/api/checkpoint-groups/:groupId/checkpoints/batch\`) repeatedly for 1,000+ checkpoint courses, with paginated reads (\`offset\`/\`limit\` + optional \`nearLat/nearLng/radiusM\`) and normalized \`checkpoint_passes\` rows.
+- **Land-Local Oriented Geometry**: Anchored at \`(dx, dy, dz)\` inside \`parcel.volume\` (rotates with the Land via \`shared/sculpturePlacement.mjs\`). Supports \`cylinder\`, \`gate_plane\` (with optional \`oneWay\` directional crossing), \`box\`, and \`sphere\` (3D elevated AR/WebXR orbs).
+- **Pass-Through Detection**: Exact line-segment intersection (\`prev -> curr\`) prevents fast walkers from tunneling through small rings or thin gates, with optional dwell hold (\`dwellMs\`) and altitude matching (\`requireAltitudeMatch\`).
+- **Completion Modes**: \`all_any_order\`, \`all_ordered\` (strict sequential \`1 -> 2 -> ... -> N\`), and \`k_of_n\` (\`requiredCount\`), plus optional \`resetWindowSec\`, \`repeatable\` + \`cooldownSec\`, \`visibility\` (\`visible\`, \`next_only\`, \`hidden\`), and stage chaining (\`requiredPrerequisiteGroupId\`).
+- **Atomic Feature Activation**: Once \`passed_count >= required_count\`, atomically (\`activation_executed: 0 -> 1\`) triggers \`fire_trigger\`, \`reveal_hidden_link\`, \`reveal_hidden_trigger\`, \`open_link\`, \`unlock_consensus_key\`, \`transport_viewport\`, \`unlock_checkpoint_group\`, \`reward\`, \`notify\`, \`webhook_event\`, or \`custom\`.
+- **Anti-Spoofing & Role Parity**: Bounded GPS jitter tolerance (\`min(accuracy * 0.5, 4m)\`), rejects coarse GPS (\`> 25m\`) on tight zones without calibrated AR pose, enforces \`maxSpeedMps\` (\`15 m/s\` default), single-use \`passNonce\` replay protection, blocks remote preview & AI agents from Faucet rewards.
+- **HTTP Routes**:
+  - \`GET ${api}/api/lands/:parcelId/checkpoint-groups\`
+  - \`POST ${api}/api/lands/:parcelId/checkpoint-groups\`
+  - \`PATCH ${api}/api/checkpoint-groups/:groupId\`
+  - \`DELETE ${api}/api/checkpoint-groups/:groupId\`
+  - \`GET ${api}/api/checkpoint-groups/:groupId/checkpoints\`
+  - \`POST ${api}/api/checkpoint-groups/:groupId/checkpoints/batch\`
+  - \`DELETE ${api}/api/checkpoints/:checkpointId\`
+  - \`POST ${api}/api/checkpoint-groups/:groupId/cross\`
+  - \`POST ${api}/api/checkpoint-groups/:groupId/reset\`
+  - \`GET ${api}/api/checkpoint-groups/:groupId/progress\`
 
 ---
 
@@ -223,7 +247,7 @@ ${templateLines}
 
 ---
 
-## 4. Framework MCP Tools (22 New / ${MCP_TOOLS.length} Total)
+## 4. Framework MCP Tools (27 New / ${MCP_TOOLS.length} Total)
 
 ${toolLines}
 

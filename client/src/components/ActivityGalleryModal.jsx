@@ -15,7 +15,8 @@ const GALLERY_FILTERS = [
   { key: 'chat_unlock', label: '💬 Chat Key' },
   { key: 'collaborative_build', label: '🤝 Build' },
   { key: 'consensus_key', label: '🔑 Physical Key' },
-  { key: 'physics_blueprint', label: '🧪 Hand/Physics' }
+  { key: 'physics_blueprint', label: '🧪 Hand/Physics' },
+  { key: 'checkpoint_course', label: '🚩 Checkpoints' }
 ];
 
 const DIFFICULTY_BADGE = {
@@ -357,6 +358,18 @@ export default function ActivityGalleryModal({
                 ))}
               </div>
 
+              {Array.isArray(playDef.checkpointGroups) && playDef.checkpointGroups.length > 0 && (
+                <div className="status-banner status-banner-info" data-testid="activity-play-checkpoints-summary">
+                  🚩 <strong>Spatial Checkpoint Gate{playDef.checkpointGroups.length === 1 ? '' : 's'}:</strong>{' '}
+                  {playDef.checkpointGroups
+                    .map(
+                      (cg) =>
+                        `${cg.name} (${(cg.checkpoints || []).length} zones · ${String(cg.completionMode || 'all_any_order').replace(/_/g, ' ')}${cg.resetWindowSec ? ` · ${cg.resetWindowSec}s` : ''} → ${String(cg.onCompleteActionType || 'notify').replace(/_/g, ' ')})`
+                    )
+                    .join(' · ')}
+                </div>
+              )}
+
               {playDef.physicsMeta?.notes && (
                 <div className="status-banner status-banner-info">
                   🧪 <strong>Hand / Physics Blueprint Note:</strong> {playDef.physicsMeta.notes}
@@ -415,6 +428,16 @@ export default function ActivityGalleryModal({
                         <div className="gov-prop-top">
                           <span className={`act-diff-badge ${diff.cls}`}>{diff.label}</span>
                           <span className="prim-chip">{tpl.category.replace(/_/g, ' ')}</span>
+                          {Array.isArray(tpl.checkpointGroups) && tpl.checkpointGroups.length > 0 && (
+                            <span className="prim-chip mono" data-testid={`activity-cp-badge-${tpl.templateId}`}>
+                              🚩{' '}
+                              {tpl.checkpointGroups.reduce(
+                                (sum, g) => sum + (Array.isArray(g.checkpoints) ? g.checkpoints.length : 0),
+                                0
+                              )}{' '}
+                              checkpoints
+                            </span>
+                          )}
                           {tpl.estimatedMinutes && (
                             <span className="prim-chip mono">~{tpl.estimatedMinutes}m</span>
                           )}

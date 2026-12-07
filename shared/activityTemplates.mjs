@@ -312,19 +312,26 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
     schemaVersion: ACTIVITY_SCHEMA_VERSION,
     title: 'Physical Key Relay',
     description:
-      'Bring a real-world artifact onto the Land and gather 2+ on-land human cameras within 120 seconds to reach multi-view consensus and unlock a Faucet drop.',
+      'Walk your device through a 3-checkpoint perimeter gate on the Land to arm the scanner, then gather 2+ on-land human cameras within 120 seconds on a real-world artifact to unlock a Faucet drop. Expandable to unlimited perimeter checkpoints.',
     category: 'consensus_key',
     difficulty: 'advanced',
-    estimatedMinutes: 8,
-    primitivesUsed: ['Physical Object Consensus Key (2+ cameras / 120s)', 'GPS + Visual dHash Correlation', 'Per-User Faucet Reward'],
+    estimatedMinutes: 10,
+    primitivesUsed: [
+      'Spatial Checkpoints (3-Zone Perimeter Gate, Any Order)',
+      'Physical Object Consensus Key (2+ cameras / 120s)',
+      'GPS + Visual dHash Correlation',
+      'Per-User Faucet Reward'
+    ],
     triggers: [
       {
         name: 'Relay Rally Ping',
-        description: 'Invites nearby explorers to point their cameras at the physical artifact.',
+        description: 'Invites nearby explorers to sweep the 3 perimeter zones and scan the physical artifact.',
         triggerType: 'press_tap',
         targetType: 'land',
         actionType: 'notify',
-        actionPayload: { message: 'Hold up the physical artifact — 2 live cameras on-land unlock the Faucet!' }
+        actionPayload: {
+          message: 'Sweep all 3 perimeter checkpoints to arm the scanner — 2 live cameras unlock the Faucet!'
+        }
       }
     ],
     links: [],
@@ -340,18 +347,82 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
         outcomePayload: { rewardLabel: 'Relay Consensus Faucet Drop', rewardAmountEth: 0.002 }
       }
     ],
+    checkpointGroups: [
+      {
+        name: 'Perimeter Verification Gate',
+        description:
+          'Pass through all 3 perimeter zones around the artifact in any order to prove authentic multi-angle presence and arm the live camera scanner. Add unlimited extra stations via batch API.',
+        completionMode: 'all_any_order',
+        visibility: 'visible',
+        presenceMode: 'gps_or_ar',
+        resetWindowSec: 0,
+        repeatable: false,
+        maxSpeedMps: 15,
+        onCompleteActionType: 'unlock_consensus_key',
+        targetConsensusKeyIndex: 0,
+        gateConsensusKey: true,
+        onCompletePayload: {
+          message: '3/3 perimeter angles verified — Physical Object Consensus Key scanner is ARMED!'
+        },
+        checkpoints: [
+          {
+            sortOrder: 0,
+            label: 'North Approach',
+            hint: 'Walk to the north side of the Land perimeter.',
+            color: '#10b981',
+            shape: 'cylinder',
+            dx: 0,
+            dy: 0,
+            dz: -4.2,
+            radiusM: 1.8,
+            heightM: 3.0,
+            onPassMessage: 'North Approach cleared!',
+            onPassHapticMs: 22
+          },
+          {
+            sortOrder: 1,
+            label: 'East Flank',
+            hint: 'Sweep across the east flank ring.',
+            color: '#06b6d4',
+            shape: 'cylinder',
+            dx: 4.0,
+            dy: 0,
+            dz: 2.4,
+            radiusM: 1.8,
+            heightM: 3.0,
+            onPassMessage: 'East Flank cleared!',
+            onPassHapticMs: 22
+          },
+          {
+            sortOrder: 2,
+            label: 'West Flank',
+            hint: 'Sweep across the west flank ring to complete the triangle.',
+            color: '#34d399',
+            shape: 'cylinder',
+            dx: -4.0,
+            dy: 0,
+            dz: 2.4,
+            radiusM: 1.8,
+            heightM: 3.0,
+            onPassMessage: 'West Flank cleared!',
+            onPassHapticMs: 28
+          }
+        ]
+      }
+    ],
     rewards: [
       {
         rewardType: 'faucet_token',
         label: 'Relay Consensus Faucet Drop',
         amountEth: 0.002,
-        description: 'Issued per participating on-land camera observer once 2+ cameras agree.'
+        description: 'Issued per participating on-land camera observer once perimeter gates clear and 2+ cameras agree.'
       }
     ],
     steps: [
       { order: 1, title: 'Bring the Physical Object On-Land', instruction: 'Stand inside the Land bounds with at least one other human visitor.' },
-      { order: 2, title: 'Open Physical Keys & Scan', instruction: 'Both visitors tap Verify Object with Live Camera within 120 seconds from distinct angles.' },
-      { order: 3, title: 'Unlock Consensus Outcome', instruction: 'Quorum executes automatically with zero raw photo or home-coordinate PII stored.' }
+      { order: 2, title: 'Clear 3 Perimeter Checkpoints', instruction: 'Walk your device through North Approach, East Flank, and West Flank in any order to arm the scanner.' },
+      { order: 3, title: 'Open Physical Keys & Scan', instruction: 'Both armed visitors tap Verify Object with Live Camera within 120 seconds from distinct angles.' },
+      { order: 4, title: 'Unlock Consensus Outcome', instruction: 'Quorum executes automatically with zero raw photo or home-coordinate PII stored.' }
     ],
     physicsMeta: { gravityEnabled: false, massKg: 0.5, restitution: 0.3, collisionMode: 'sphere' },
     handInteraction: { interactionMode: 'grab', twoHanded: false, hapticPulseMs: 35, webxrTarget: 'post-v1' },
@@ -362,19 +433,24 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
     schemaVersion: ACTIVITY_SCHEMA_VERSION,
     title: 'Tactile Gravity Pedestal (Hand & Physics Blueprint)',
     description:
-      'Annotated blueprint showing typed `physicsMeta` and `handInteraction` schema hooks (`grab`, `gravityEnabled`, `restitution`) ready for post-v1 WebXR hand tracking while remaining playable today via Move/Drag triggers.',
+      'Annotated physics blueprint gated by an ordered 4-checkpoint 3D trajectory course (90s timer, breadcrumb reveal across cylinder, arch gate, elevated sphere & box). Clearing all 4 fires the move_drag impulse trigger and reveals the hidden spec link.',
     category: 'physics_blueprint',
     difficulty: 'advanced',
-    estimatedMinutes: 4,
-    primitivesUsed: ['Trigger (move_drag)', 'Typed physicsMeta Hook', 'Typed handInteraction Hook (post-v1 WebXR)'],
+    estimatedMinutes: 6,
+    primitivesUsed: [
+      'Spatial Checkpoints (Ordered 4-Gate 3D Trajectory, 90s)',
+      'Trigger (move_drag)',
+      'Hidden Link Reveal on Clear',
+      'Typed physicsMeta & handInteraction Hooks (post-v1 WebXR)'
+    ],
     triggers: [
       {
         name: 'Tactile Toss / Drag Trigger',
-        description: 'Playable today via drag/tap; carries full rigid-body & hand-grab metadata for WebXR clients.',
+        description: 'Playable today via drag/tap and auto-fired when the 4-gate 3D trajectory clears; carries full rigid-body & hand-grab metadata for WebXR clients.',
         triggerType: 'move_drag',
         targetType: 'land',
         actionType: 'notify',
-        actionPayload: { message: 'Impulse applied! Physics blueprint parameters synced to client.' },
+        actionPayload: { message: 'Impulse applied! Trajectory gates cleared & physics parameters synced.' },
         physicsMeta: {
           gravityEnabled: true,
           massKg: 1.8,
@@ -394,21 +470,116 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
         entityType: 'land',
         targetUrl: 'https://spray.land/primitives.md',
         surfaceAttachment: { face: 'top', shapeAnchor: 'land' }
+      },
+      {
+        title: 'Unlocked Trajectory Blueprint JSON',
+        description: 'Hidden spec link revealed per user once all 4 ordered 3D trajectory checkpoints are cleared within 90s.',
+        linkType: 'web',
+        direction: 'pull',
+        entityType: 'land',
+        isHidden: true,
+        targetUrl: 'https://spray.land/primitives.md#27-spatial-checkpoints',
+        surfaceAttachment: { face: 'front', shapeAnchor: 'land' }
       }
     ],
     transports: [],
     consensusKeys: [],
+    checkpointGroups: [
+      {
+        name: '3D Trajectory Gate Sequence',
+        description:
+          'Pass your device through 4 ordered 3D gates within 90 seconds (breadcrumb next-only reveal) to fire the move_drag impulse trigger and reveal the hidden spec link.',
+        completionMode: 'all_ordered',
+        visibility: 'next_only',
+        presenceMode: 'gps_or_ar',
+        resetWindowSec: 90,
+        repeatable: true,
+        cooldownSec: 10,
+        maxSpeedMps: 15,
+        onCompleteActionType: 'fire_trigger',
+        targetTriggerIndex: 0,
+        revealLinkIndex: 1,
+        onCompletePayload: {
+          message: '4/4 trajectory gates cleared! Move/Drag impulse fired & hidden spec link unlocked.',
+          badgeLabel: 'Spatial Physics Pioneer'
+        },
+        checkpoints: [
+          {
+            sortOrder: 0,
+            label: 'Gate 1: Pedestal Dock',
+            hint: 'Step into the starting launch cylinder.',
+            color: '#a78bfa',
+            shape: 'cylinder',
+            dx: -3.6,
+            dy: 0,
+            dz: 3.0,
+            radiusM: 1.5,
+            heightM: 2.8,
+            onPassMessage: 'Gate 1 locked — arc toward Mid-Arc Ring!',
+            onPassHapticMs: 18
+          },
+          {
+            sortOrder: 1,
+            label: 'Gate 2: Mid-Arc Ring',
+            hint: 'Pass through the tilted walk-through arch.',
+            color: '#38bdf8',
+            shape: 'gate_plane',
+            dx: -1.1,
+            dy: 0.3,
+            dz: 0.9,
+            widthM: 2.6,
+            depthM: 0.5,
+            heightM: 2.8,
+            yawDeg: 38,
+            oneWay: false,
+            onPassMessage: 'Gate 2 crossed — raise device to Elevated Apex!',
+            onPassHapticMs: 22
+          },
+          {
+            sortOrder: 2,
+            label: 'Gate 3: Elevated Apex',
+            hint: 'Raise your calibrated AR device through the floating orb at 2.2m.',
+            color: '#f472b6',
+            shape: 'sphere',
+            dx: 1.3,
+            dy: 2.2,
+            dz: -1.1,
+            radiusM: 1.35,
+            requireAltitudeMatch: true,
+            onPassMessage: 'Apex orb cleared — land on Catch Pad!',
+            onPassHapticMs: 28
+          },
+          {
+            sortOrder: 3,
+            label: 'Gate 4: Catch Pad',
+            hint: 'Finish inside the oriented drop-zone box.',
+            color: '#22d3ee',
+            shape: 'box',
+            dx: 3.6,
+            dy: 0,
+            dz: -3.0,
+            widthM: 2.4,
+            depthM: 2.4,
+            heightM: 2.8,
+            yawDeg: 38,
+            onPassMessage: 'Catch Pad hit — Impulse Fired!',
+            onPassHapticMs: 36
+          }
+        ]
+      }
+    ],
     rewards: [
       {
         rewardType: 'badge',
         label: 'Spatial Physics Pioneer',
-        description: 'Deployed an Activity carrying post-v1 hand & physics schema hooks.'
+        description: 'Cleared the ordered 4-gate 3D trajectory course and fired the WebXR physics blueprint.'
       }
     ],
     steps: [
       { order: 1, title: 'Inspect Physics & Hand Hooks', instruction: 'Review gravity, mass, restitution, and grab mode in the Visual Activity Builder.' },
-      { order: 2, title: 'Test Move/Drag Trigger Today', instruction: 'Fire the move_drag fallback trigger with haptic pulse feedback.' },
-      { order: 3, title: 'Swap Interfaces Freely', instruction: 'Future WebXR / Ray-Ban / headset Interfaces execute the exact same JSON hooks.' }
+      { order: 2, title: 'Run the 4-Gate 3D Trajectory (90s)', instruction: 'Follow next-only breadcrumbs from Pedestal Dock → Mid-Arc Ring → Elevated Apex (2.2m) → Catch Pad.' },
+      { order: 3, title: 'Auto-Fire Move/Drag & Reveal Link', instruction: 'Clearing Gate 4 fires the move_drag impulse trigger and unlocks the hidden trajectory spec link.' },
+      { order: 4, title: 'Swap Interfaces Freely', instruction: 'Future WebXR / Ray-Ban / headset Interfaces execute the exact same JSON hooks.' }
     ],
     physicsMeta: {
       gravityEnabled: true,
@@ -426,6 +597,185 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
       fallbackInput: 'tap_or_drag'
     },
     interfaceHints: { arOverlayMode: 'physics_blueprint', hudTheme: 'violet', swappableInterfaceContract: 'spray-primitives-v1' }
+  },
+  {
+    templateId: 'land-circuit-run',
+    schemaVersion: ACTIVITY_SCHEMA_VERSION,
+    title: 'Land Circuit Run',
+    description:
+      'Pure spatial checkpoint speedrun & tour course featuring chained Stage 1 → Stage 2 one-way gate arches, live lap timer, repeatable runs, finish-pad dwell hold, and unlimited expansion via batch checkpoints.',
+    category: 'checkpoint_course',
+    difficulty: 'advanced',
+    estimatedMinutes: 5,
+    primitivesUsed: [
+      'Spatial Checkpoints (One-Way Gate Planes, Chained Stages)',
+      'Timed Reset Window (120s) + Repeatable Lap Cooldown',
+      'Finish Pad Dwell Hold (800ms)',
+      'Unlimited Batch Checkpoint Scaling (200/call)'
+    ],
+    triggers: [],
+    links: [],
+    transports: [],
+    consensusKeys: [],
+    checkpointGroups: [
+      {
+        name: 'Stage 1: Qualifying Loop',
+        description:
+          'Pass through 4 ordered one-way walk-through arches within 120 seconds to unlock Stage 2: Final Sprint Chute. Append unlimited extra arches via batch API.',
+        completionMode: 'all_ordered',
+        visibility: 'visible',
+        presenceMode: 'gps_or_ar',
+        resetWindowSec: 120,
+        repeatable: true,
+        cooldownSec: 15,
+        maxSpeedMps: 18,
+        onCompleteActionType: 'unlock_checkpoint_group',
+        targetCheckpointGroupIndex: 1,
+        onCompletePayload: {
+          message: 'Stage 1 cleared! Stage 2: Final Sprint Chute is now unlocked.'
+        },
+        checkpoints: [
+          {
+            sortOrder: 0,
+            label: 'Arch 1: Start Gate',
+            hint: 'Walk south through the glowing cyan start ribbon.',
+            color: '#00f0ff',
+            shape: 'gate_plane',
+            dx: -3.5,
+            dy: 0,
+            dz: -3.0,
+            widthM: 2.8,
+            depthM: 0.5,
+            heightM: 3.0,
+            yawDeg: 0,
+            oneWay: true,
+            onPassMessage: 'Lap timer started! Head to Arch 2.',
+            onPassHapticMs: 20
+          },
+          {
+            sortOrder: 1,
+            label: 'Arch 2: South Apex',
+            hint: 'Turn east through the south corner arch.',
+            color: '#38bdf8',
+            shape: 'gate_plane',
+            dx: -1.5,
+            dy: 0,
+            dz: 3.5,
+            widthM: 2.8,
+            depthM: 0.5,
+            heightM: 3.0,
+            yawDeg: 90,
+            oneWay: true,
+            onPassMessage: 'Split 2 recorded!',
+            onPassHapticMs: 20
+          },
+          {
+            sortOrder: 2,
+            label: 'Arch 3: East Straight',
+            hint: 'Sprint north through the east arch.',
+            color: '#818cf8',
+            shape: 'gate_plane',
+            dx: 3.5,
+            dy: 0,
+            dz: 1.5,
+            widthM: 2.8,
+            depthM: 0.5,
+            heightM: 3.0,
+            yawDeg: 180,
+            oneWay: true,
+            onPassMessage: 'Split 3 recorded!',
+            onPassHapticMs: 20
+          },
+          {
+            sortOrder: 3,
+            label: 'Arch 4: North Chicane',
+            hint: 'Cut west through the chicane gate to unlock Stage 2.',
+            color: '#f472b6',
+            shape: 'gate_plane',
+            dx: 1.5,
+            dy: 0,
+            dz: -3.5,
+            widthM: 2.8,
+            depthM: 0.5,
+            heightM: 3.0,
+            yawDeg: -90,
+            oneWay: true,
+            onPassMessage: 'Qualifying loop complete — Stage 2 unlocked!',
+            onPassHapticMs: 32
+          }
+        ]
+      },
+      {
+        name: 'Stage 2: Final Sprint Chute',
+        description:
+          'Unlocked once Stage 1 completes. Cross the boost gate and hold 0.8s inside the checkered finish box to claim the Circuit Record Holder badge.',
+        completionMode: 'all_ordered',
+        visibility: 'next_only',
+        presenceMode: 'gps_or_ar',
+        resetWindowSec: 60,
+        repeatable: true,
+        cooldownSec: 15,
+        maxSpeedMps: 18,
+        prerequisiteGroupIndex: 0,
+        onCompleteActionType: 'reward',
+        onCompletePayload: {
+          message: 'FINISH! You cleared both chained stages of Land Circuit Run.',
+          badgeLabel: 'Circuit Record Holder'
+        },
+        checkpoints: [
+          {
+            sortOrder: 0,
+            label: 'Boost Arch',
+            hint: 'Cross the center sprint ribbon.',
+            color: '#f59e0b',
+            shape: 'gate_plane',
+            dx: 0,
+            dy: 0,
+            dz: -0.8,
+            widthM: 3.0,
+            depthM: 0.5,
+            heightM: 3.2,
+            yawDeg: 0,
+            oneWay: true,
+            onPassMessage: 'Boost arch cleared — hold inside Finish Box!',
+            onPassHapticMs: 25
+          },
+          {
+            sortOrder: 1,
+            label: 'Finish Pad (0.8s Hold)',
+            hint: 'Stop inside the glowing box for 0.8s to stop the clock.',
+            color: '#22c55e',
+            shape: 'box',
+            dx: 0,
+            dy: 0,
+            dz: 2.2,
+            widthM: 2.6,
+            depthM: 2.6,
+            heightM: 3.0,
+            yawDeg: 0,
+            dwellMs: 800,
+            onPassMessage: 'Checkered flag! Circuit run verified.',
+            onPassHapticMs: 45
+          }
+        ]
+      }
+    ],
+    rewards: [
+      {
+        rewardType: 'badge',
+        label: 'Circuit Record Holder',
+        description: 'Awarded upon completing chained Stage 1 & Stage 2 gates within the lap timer.'
+      }
+    ],
+    steps: [
+      { order: 1, title: 'Enter Arch 1 (Start Gate)', instruction: 'Walk forward through the one-way cyan ribbon to start the 120s lap timer.' },
+      { order: 2, title: 'Clear Stage 1 Qualifying Loop', instruction: 'Follow Arches 1 → 2 → 3 → 4 in order without triggering a wrong-direction flag.' },
+      { order: 3, title: 'Sprint Through Chained Stage 2', instruction: 'Stage 2 unlocks automatically — pass the Boost Arch and hold 0.8s on the Finish Pad.' },
+      { order: 4, title: 'Scale to Unlimited Gates', instruction: 'Add 10, 100, or 1,000+ extra checkpoints via the 2D Floor-Plan Editor or batch API.' }
+    ],
+    physicsMeta: { gravityEnabled: false, massKg: 0, restitution: 0.2, collisionMode: 'none' },
+    handInteraction: { interactionMode: 'none', twoHanded: false, hapticPulseMs: 24, webxrTarget: 'post-v1' },
+    interfaceHints: { arOverlayMode: 'circuit_hud', hudTheme: 'cyan', swappableInterfaceContract: 'spray-primitives-v1' }
   }
 ]);
 
