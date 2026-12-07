@@ -1481,8 +1481,8 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     await hubPage.waitForSelector('[data-testid="mobile-pair-dropdown"]');
     await hubPage.waitForSelector('text=Approved Mobile Plaza');
 
-    // Approve Yes -> notification pill disappears and item appears in History as Approved
-    await hubPage.getByRole('button', { name: /Yes, Approve/i }).click();
+    // Approve -> notification pill disappears and item appears in History as Approved
+    await hubPage.getByRole('button', { name: /^✅?\s*Approve$/i }).click();
     await hubPage.waitForSelector('[data-testid="mobile-pending-pill"]', { state: 'detached', timeout: 10000 });
     await hubPage.getByRole('tab', { name: /History/i }).click();
     await hubPage.waitForSelector('[data-testid="mobile-history-item"]');

@@ -5788,12 +5788,12 @@ export default function MapView3D({
             </button>
             <button
               type="button"
-              className="btn"
+              className="btn is-red-close-btn"
               style={{ padding: '2px 6px', fontSize: 11 }}
               aria-label="Dismiss 3D switch notice"
               onClick={() => onDismissAuto3dHint?.()}
             >
-              ✕
+              <XeroIcon emoji="❌" size={11} />
             </button>
           </div>
         )}

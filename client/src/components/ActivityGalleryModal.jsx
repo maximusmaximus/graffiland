@@ -224,7 +224,7 @@ export default function ActivityGalleryModal({
             )}
             <button
               type="button"
-              className="btn btn-sm gov-close-btn"
+              className="btn btn-sm gov-close-btn is-red-close-btn"
               aria-label="Close Activity Gallery"
               data-testid="activity-gallery-close"
               onClick={() => {
@@ -232,7 +232,7 @@ export default function ActivityGalleryModal({
                 onClose?.();
               }}
             >
-              ✕
+              <XeroIcon emoji="❌" size={14} />
             </button>
           </div>
         </div>

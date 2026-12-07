@@ -90,7 +90,7 @@ describe('Approved & Minted Land Notifications — Backend API Persistence', () 
     );
     assert.ok(landMintedNotif, 'Expected persisted Land Minted notification');
     assert.equal(landMintedNotif.actionType, 'open_land_manage');
-    assert.equal(landMintedNotif.actionLabel, 'Rename Land');
+    assert.equal(landMintedNotif.actionLabel, 'Rename');
     assert.equal(landMintedNotif.meta?.canRenameLand, true);
     assert.match(landMintedNotif.message, /update your Land's name/i);
     assert.equal(landMintedNotif.meta?.parcelUrl, `?parcel=${encodeURIComponent(parcelId)}`);
@@ -156,7 +156,7 @@ describe('Approved & Minted Land Notifications — Backend API Persistence', () 
     assert.equal(signRes.ok, true);
     assert.ok(signRes.notification, 'Expected executed notification in mobile-sign response');
     assert.equal(signRes.notification.actionType, 'open_land');
-    assert.equal(signRes.notification.actionLabel, 'Go to Land');
+    assert.equal(signRes.notification.actionLabel, 'Land');
     assert.equal(signRes.notification.parcelId, parcelId);
     assert.equal(signRes.notification.meta?.approvedAndMinted, true);
     assert.ok(signRes.notification.title.includes('Approved & minted'));
@@ -175,7 +175,7 @@ describe('Approved & Minted Land Notifications — Backend API Persistence', () 
     );
     assert.ok(approvedNotif, 'Expected persisted Approved & minted notification in inbox');
     assert.equal(approvedNotif.actionType, 'open_land');
-    assert.equal(approvedNotif.actionLabel, 'Go to Land');
+    assert.equal(approvedNotif.actionLabel, 'Land');
     assert.equal(approvedNotif.parcelId, parcelId);
     assert.ok(approvedNotif.sculptureId, 'Expected minted sculptureId attached for optional View Art link');
   });
@@ -377,8 +377,8 @@ describe('Notifications & Approvals "Go to Land" Navigation UI (React + jsdom)',
     await RTL.waitFor(() => {
       assert.ok(view.getByTestId('notif-go-to-land-btn'));
     });
-    assert.ok(view.getByTestId('notif-go-to-land-btn').textContent.includes('Go to Land'));
-    assert.ok(view.getByTestId('notif-art-link'), 'Secondary View Art link should still remain available');
+    assert.match(view.getByTestId('notif-go-to-land-btn').textContent, /\bLand\b/);
+    assert.ok(view.getByTestId('notif-art-link'), 'Secondary Art link should still remain available');
 
     // Click persisted Go to Land button -> emits open_land with exact parcelId
     RTL.fireEvent.click(view.getByTestId('notif-go-to-land-btn'));
@@ -461,7 +461,7 @@ describe('Notifications & Approvals "Go to Land" Navigation UI (React + jsdom)',
     );
 
     await RTL.act(async () => {
-      RTL.fireEvent.click(view.getByRole('button', { name: /Yes, Approve/i }));
+      RTL.fireEvent.click(view.getByRole('button', { name: /^✅?\s*Approve$/i }));
     });
     await RTL.waitFor(() => {
       assert.ok(view.getByTestId('mobile-approval-go-land-btn'));

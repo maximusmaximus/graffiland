@@ -68,7 +68,7 @@ export default function CalibrationLowLightModal({
             aria-label="Close and open 2D map of available lands"
             onClick={() => onGoToNearbyLands?.()}
           >
-            <XeroIcon emoji="✕" size={13} />
+            <XeroIcon emoji="❌" size={13} />
           </button>
         </div>
 

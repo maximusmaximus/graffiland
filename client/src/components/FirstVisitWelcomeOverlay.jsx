@@ -626,7 +626,7 @@ export default function FirstVisitWelcomeOverlay({
             onClick={() => onExplore?.(true)}
             aria-label="Close intro"
           >
-            <XeroIcon emoji="✕" size={14} />
+            <XeroIcon emoji="❌" size={14} />
           </button>
         </div>
 

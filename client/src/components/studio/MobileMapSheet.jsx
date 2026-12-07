@@ -984,7 +984,7 @@ export default function MobileMapSheet({
                     onDismissFallbackBanner?.();
                   }}
                 >
-                  <XeroIcon emoji="✕" size={11} />
+                  <XeroIcon emoji="❌" size={11} />
                 </button>
               </div>
             </div>

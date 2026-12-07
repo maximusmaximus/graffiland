@@ -616,7 +616,7 @@ export async function syncExpiringLandNotifications(
       message: `Agent land "${label}" has no verified in-person human interaction yet and will be archived & destroyed at ${utcStr} UTC (free slot will not reopen). Visit in person on Mobile AR (sculpt ${STEWARD_DEFAULTS.minHumanPoolVoxels}+ blocks, Check In, join AR chat, or unlock pinned notes) to keep it live.`,
       parcelId: row.parcel_id,
       actionType: 'open_land',
-      actionLabel: 'Inspect Land',
+      actionLabel: 'Inspect',
       meta: {
         expiryKind: 'agent_72h',
         leaseExpiresAt: row.lease_expires_at,
@@ -659,7 +659,7 @@ export async function syncExpiringLandNotifications(
       message: `"${label}" was pre-claimed without permanent manual human AR art and will be archived & recycled at ${utcStr} UTC. Visit in person on Mobile AR and draw art to make it permanently owned (no timer), or Check In on-site to extend.`,
       parcelId: row.parcel_id,
       actionType: 'open_land',
-      actionLabel: 'Inspect Land',
+      actionLabel: 'Inspect',
       meta: {
         expiryKind: 'inactivity_28d',
         inactivityExpiresAt: row.inactivity_expires_at,
@@ -730,7 +730,7 @@ export async function notifyMcpRepairNeeded(
     title,
     message,
     actionType: 'open_pair_mobile',
-    actionLabel: 'Re-pair Now',
+    actionLabel: 'Re-pair',
     meta: {
       needsRepair: true,
       repairReason: reason,
@@ -794,7 +794,7 @@ export async function notifyPendingLandApproval(db, { userSub, request }) {
     parcelId: request.parcelId || '',
     sculptureId: request.sculptureId || '',
     actionType: 'open_land_approval',
-    actionLabel: hasSculpturePreview ? 'Preview on Land' : 'Review & Approve',
+    actionLabel: hasSculpturePreview ? 'Preview' : 'Review',
     meta: {
       requestId: request.id,
       pairingCode: request.pairingCode || '',
@@ -872,7 +872,7 @@ export async function notifyLandApprovalExecuted(db, { userSub, request, result 
     parcelId: resolvedParcelId,
     sculptureId: resolvedSculptureId,
     actionType: resolvedParcelId ? 'open_land' : resolvedSculptureId ? 'open_sculpture' : '',
-    actionLabel: resolvedParcelId ? 'Go to Land' : resolvedSculptureId ? 'View Art' : '',
+    actionLabel: resolvedParcelId ? 'Land' : resolvedSculptureId ? 'Art' : '',
     meta: {
       requestId: request.id,
       action,
@@ -928,7 +928,7 @@ export async function notifyLandMinted(
     message,
     parcelId: cleanParcel,
     actionType: 'open_land_manage',
-    actionLabel: 'Rename Land',
+    actionLabel: 'Rename',
     meta: {
       landMinted: true,
       canRenameLand: true,
@@ -977,7 +977,7 @@ export async function notifySnapshotOptInRequired(
     parcelId: snapshot?.parcelId || '',
     sculptureId: snapshot?.sculptureId || '',
     actionType: 'sign_snapshot_terms',
-    actionLabel: 'Sign Terms & Opt In',
+    actionLabel: 'Sign',
     meta: {
       isSnapshotOptIn: true,
       snapshotId,
@@ -1023,7 +1023,7 @@ export async function notifySnapshotReady(db, { userSub, snapshot = null }) {
     parcelId: snapshot?.parcelId || '',
     sculptureId: snapshot?.sculptureId || '',
     actionType: 'open_snapshot',
-    actionLabel: 'View Screenshot',
+    actionLabel: 'View',
     meta: {
       isSnapshotReady: true,
       snapshotId,
@@ -1564,7 +1564,7 @@ export async function notifyAfterSculpturePublished(
       parcelId: info.parcelId,
       sculptureId: cleanSculptureId,
       actionType: cleanSculptureId ? 'open_sculpture' : 'open_land',
-      actionLabel: cleanSculptureId ? 'View Art' : 'Inspect Land',
+      actionLabel: cleanSculptureId ? 'Art' : 'Inspect',
       meta: {
         creatorName: safeCreatorName,
         sculptureTitle: safeScTitle,
@@ -1593,7 +1593,7 @@ export async function notifyAfterSculpturePublished(
       parcelId: info.parcelId,
       sculptureId: cleanSculptureId,
       actionType: cleanSculptureId ? 'open_sculpture' : 'open_land',
-      actionLabel: cleanSculptureId ? 'View Art' : 'View Land',
+      actionLabel: cleanSculptureId ? 'Art' : 'Land',
       meta: {
         awakenedParcel: true,
         landTitle: info.landTitle,
@@ -1618,7 +1618,7 @@ export async function notifyAfterSculpturePublished(
         parcelId: info.parcelId,
         sculptureId: cleanSculptureId,
         actionType: 'open_mint',
-        actionLabel: 'How to Mint Land',
+        actionLabel: 'Mint',
         meta: {
           remainingSlots: capacity.remainingSlots,
           usedSlots: capacity.usedSlots,
@@ -1654,7 +1654,7 @@ export async function notifyFreeLimitReached(
     title: `🛑 ${usedSlots}/${maxSlots} free Desktop lands used — here's how to unlock more`,
     message: `Build or publish a sculpture on one of your ${usedSlots} unbuilt lands${landListText} to unlock another Desktop mint slot. Or grab your phone and sculpt in person with Mobile AR right now to claim new land immediately!`,
     actionType: 'open_pair_mobile',
-    actionLabel: 'Pair Phone & Sculpt IRL',
+    actionLabel: 'Pair',
     meta: { usedSlots, maxSlots, unbuiltParcels, canClaimInPersonMobile: true },
     dedupeKey: `mint_limit:${usedSlots}:${names.join('|')}`
   }).catch(() => null);
@@ -1681,7 +1681,7 @@ export async function notifyLandMarketplaceSale(
       parcelId: info.parcelId,
       sculptureId,
       actionType: 'open_land',
-      actionLabel: 'View Land',
+      actionLabel: 'Land',
       meta: { priceEth, buyerName, sculptureTitle }
     }).catch(() => null);
     if (n) created.push(n);
@@ -1697,7 +1697,7 @@ export async function notifyLandMarketplaceSale(
       parcelId: info.parcelId,
       sculptureId,
       actionType: 'open_land',
-      actionLabel: 'View Land',
+      actionLabel: 'Land',
       meta: { priceEth, buyerName, sculptureTitle }
     }).catch(() => null);
     if (n) created.push(n);

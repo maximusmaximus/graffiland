@@ -710,11 +710,11 @@ export function DesktopLandBuilderPanel({
               {onDismissMintLimitError && (
                 <button
                   type="button"
-                  className="btn btn-ghost btn-xs"
+                  className="btn btn-ghost btn-xs is-red-close-btn"
                   aria-label="Dismiss cooldown notice"
                   onClick={onDismissMintLimitError}
                 >
-                  ✕
+                  <XeroIcon emoji="❌" size={11} />
                 </button>
               )}
             </div>
@@ -788,11 +788,11 @@ export function DesktopLandBuilderPanel({
               {onDismissMintLimitError && (
                 <button
                   type="button"
-                  className="btn btn-ghost btn-xs"
+                  className="btn btn-ghost btn-xs is-red-close-btn"
                   aria-label="Dismiss limit notice"
                   onClick={onDismissMintLimitError}
                 >
-                  ✕
+                  <XeroIcon emoji="❌" size={11} />
                 </button>
               )}
             </div>

@@ -67,7 +67,7 @@ export default function MediaLinkPreviewModal({
           </div>
           <button
             type="button"
-            className="btn btn-sm gov-close-btn"
+            className="btn btn-sm gov-close-btn is-red-close-btn"
             aria-label="Close Media Preview"
             data-testid="media-link-preview-close"
             onClick={() => {
@@ -75,7 +75,7 @@ export default function MediaLinkPreviewModal({
               onClose?.();
             }}
           >
-            ✕
+            <XeroIcon emoji="❌" size={14} />
           </button>
         </div>
 

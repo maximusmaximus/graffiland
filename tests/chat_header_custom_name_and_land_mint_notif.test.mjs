@@ -340,7 +340,7 @@ describe('Chat Header Cleanup, Land Settings Custom Chat Name & New-Land Rename 
       RTL.fireEvent.click(bell);
 
       const renameBtn = await RTL.waitFor(() => view.getByTestId('notif-rename-land-btn'));
-      assert.ok(renameBtn.textContent.includes('Rename Land'));
+      assert.match(renameBtn.textContent, /\bRename\b/);
       assert.ok(view.container.textContent.includes("update your Land's name"));
       RTL.fireEvent.click(renameBtn);
 
@@ -433,7 +433,7 @@ describe('Chat Header Cleanup, Land Settings Custom Chat Name & New-Land Rename 
       const mintNotif = (notifBody.notifications || []).find((n) => n.parcelId === parcelId);
       assert.ok(mintNotif, 'claiming a new land must emit a notification');
       assert.equal(mintNotif.actionType, 'open_land_manage');
-      assert.equal(mintNotif.actionLabel, 'Rename Land');
+      assert.equal(mintNotif.actionLabel, 'Rename');
       assert.match(mintNotif.message, /update your Land's name/i);
 
       // 2) Save custom chatName via Land Settings
@@ -555,7 +555,7 @@ describe('Chat Header Cleanup, Land Settings Custom Chat Name & New-Land Rename 
       );
       assert.ok(artLandNotif, 'art turning into new Land must emit a Land minted notification');
       assert.equal(artLandNotif.actionType, 'open_land_manage');
-      assert.equal(artLandNotif.actionLabel, 'Rename Land');
+      assert.equal(artLandNotif.actionLabel, 'Rename');
       assert.match(artLandNotif.message, /update your Land's name/i);
     });
   });

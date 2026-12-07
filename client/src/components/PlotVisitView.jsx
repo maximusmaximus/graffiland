@@ -2394,7 +2394,7 @@ export default function PlotVisitView({
                 title="Copy share link"
                 onClick={handleCopyShareLink}
               >
-                <XeroIcon emoji="📋" size={18} />
+                <XeroIcon emoji="🔗" size={16} />
               </button>
               <a
                 href={buildLandShareToXUrl({
@@ -2416,13 +2416,13 @@ export default function PlotVisitView({
           )}
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm is-red-close-btn"
             data-testid="plot-close-btn"
             aria-label={isDesktop ? 'Close land view' : 'Close parcel visit view'}
             title="Close"
             onClick={onClose}
           >
-            <XeroIcon emoji="✕" size={14} />
+            <XeroIcon emoji="❌" size={14} />
           </button>
         </div>
       </header>
@@ -2463,12 +2463,12 @@ export default function PlotVisitView({
               })()}
             <button
               type="button"
-              className="plot-login-edit-dismiss-btn"
+              className="plot-login-edit-dismiss-btn is-red-close-btn"
               data-testid="plot-approval-confirmed-dismiss-btn"
               aria-label="Dismiss approval notice"
               onClick={() => showApprovalBanner(null)}
             >
-              ✕
+              <XeroIcon emoji="❌" size={12} />
             </button>
           </div>
         </div>
@@ -2498,12 +2498,12 @@ export default function PlotVisitView({
             )}
             <button
               type="button"
-              className="plot-login-edit-dismiss-btn"
+              className="plot-login-edit-dismiss-btn is-red-close-btn"
               data-testid="plot-login-edit-dismiss-btn"
               aria-label="Dismiss login notice"
               onClick={() => setLoginBannerDismissed(true)}
             >
-              ✕
+              <XeroIcon emoji="❌" size={12} />
             </button>
           </div>
         </div>
@@ -3688,6 +3688,9 @@ export default function PlotVisitView({
                         <button
                           type="button"
                           className="btn btn-sm"
+                          data-testid="plot-artwork-copy-link-btn"
+                          title={`Copy share link for "${selectedArtwork.title}"`}
+                          aria-label={`Copy share link for "${selectedArtwork.title}"`}
                           onClick={async () => {
                             const url =
                               buildSculptureOgShareUrl({ sculptureId: selectedArtwork.id }) ||
@@ -3696,7 +3699,7 @@ export default function PlotVisitView({
                             flashStatus(ok ? `Copied social share link for "${selectedArtwork.title}"!` : url);
                           }}
                         >
-                          <XeroIcon emoji="📋" size={16} /> Copy Artwork Link
+                          <XeroIcon emoji="🔗" size={16} /> Copy
                         </button>
                         <a
                           className="btn btn-sm plot-share-x-btn"
@@ -3722,8 +3725,9 @@ export default function PlotVisitView({
                               href={links.txUrl}
                               target="_blank"
                               rel="noreferrer"
+                              title="View on-chain transaction"
                             >
-                              ⛓️ View On-Chain
+                              ⛓️ On-Chain
                             </a>
                           ) : null;
                         })()}

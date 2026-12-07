@@ -376,7 +376,7 @@ export function AgentHandoffModal({
               aria-label="Close agent prompt and return to camera"
               onClick={() => onClose?.()}
             >
-              <XeroIcon emoji="✕" size={14} />
+              <XeroIcon emoji="❌" size={14} />
               <span>Camera</span>
             </button>
           </div>

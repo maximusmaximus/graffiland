@@ -165,7 +165,7 @@ export default function TransportModal({
           </div>
           <button
             type="button"
-            className="btn btn-sm gov-close-btn"
+            className="btn btn-sm gov-close-btn is-red-close-btn"
             aria-label="Close Transport"
             data-testid="transport-modal-close"
             onClick={() => {
@@ -173,7 +173,7 @@ export default function TransportModal({
               onClose?.();
             }}
           >
-            ✕
+            <XeroIcon emoji="❌" size={14} />
           </button>
         </div>
 

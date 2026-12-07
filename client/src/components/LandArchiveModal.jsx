@@ -129,7 +129,7 @@ export default function LandArchiveModal({
               {copiedId === 'root' ? '✓' : <CopyLinkIcon size={17} />}
             </button>
             <button className="btn" onClick={onClose} aria-label="Close land archive">
-              <XeroIcon emoji="✕" size={16} />
+              <XeroIcon emoji="❌" size={16} />
             </button>
           </div>
         </div>

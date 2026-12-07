@@ -751,7 +751,7 @@ export default function AddLandItemModal({
               aria-label="Close add 3D item modal"
               onClick={onClose}
             >
-              <XeroIcon emoji="✕" size={15} />
+              <XeroIcon emoji="❌" size={15} />
             </button>
           </div>
         </div>
