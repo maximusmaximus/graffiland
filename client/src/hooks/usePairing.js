@@ -711,7 +711,10 @@ export function usePairing({
           durationMs: 7000,
           ...(targetParcelId && onNavigateToLandRef.current
             ? {
-                actionLabel: '📍 Go to Land →',
+                actionLabel: 'Go to Land',
+                actionEmoji: '🗺️',
+                actionIconOnly: true,
+                actionAriaLabel: 'Go to Land',
                 onAction: () => onNavigateToLandRef.current?.(targetParcelId)
               }
             : {})

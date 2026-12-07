@@ -27,6 +27,9 @@ function nextToastId() {
  *   code?: string,
  *   durationMs?: number,
  *   actionLabel?: string,
+ *   actionEmoji?: string,
+ *   actionIconOnly?: boolean,
+ *   actionAriaLabel?: string,
  *   actionHref?: string,
  *   actionType?: string,
  *   onAction?: (() => void) | null,
@@ -54,6 +57,9 @@ export function notifySettingsSaved(
     code = '',
     durationMs,
     actionLabel = '',
+    actionEmoji = '',
+    actionIconOnly = false,
+    actionAriaLabel = '',
     actionHref = '',
     actionType = '',
     onAction = null,
@@ -144,6 +150,9 @@ export function notifySettingsSaved(
     ...(resolvedActionLabel && (resolvedOnAction || resolvedActionHref)
       ? {
           actionLabel: resolvedActionLabel,
+          ...(actionEmoji ? { actionEmoji: String(actionEmoji).trim() } : {}),
+          ...(actionIconOnly ? { actionIconOnly: true } : {}),
+          ...(actionAriaLabel ? { actionAriaLabel: String(actionAriaLabel).trim() } : {}),
           actionType: resolvedActionType || 'custom',
           ...(resolvedActionHref ? { actionHref: resolvedActionHref } : {}),
           ...(resolvedOnAction ? { onAction: resolvedOnAction } : {})

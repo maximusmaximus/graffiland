@@ -498,7 +498,7 @@ describe('Notifications & Approvals "Go to Land" Navigation UI (React + jsdom)',
     assert.deepEqual(navigatedTo, [targetParcelId, targetParcelId]);
     cleanup();
 
-    // Floating SettingsSavedToast renders optional Go to Land button when provided
+    // Floating SettingsSavedToast renders Go to Land action as an icon-only 🗺️ button with accessible label
     const toastView = RTL.render(React.createElement(SettingsSavedToast));
     await RTL.act(async () => {
       notifySettingsSaved('Approved & minted "Glass Spire"!', {
@@ -506,11 +506,23 @@ describe('Notifications & Approvals "Go to Land" Navigation UI (React + jsdom)',
         onAction: () => navigatedTo.push(`toast:${targetParcelId}`)
       });
     });
-    await RTL.waitFor(() => {
-      assert.ok(toastView.getByTestId('settings-toast-action-btn'));
-    });
-    RTL.fireEvent.click(toastView.getByTestId('settings-toast-action-btn'));
+    const toastActionBtn = await RTL.waitFor(() => toastView.getByTestId('settings-toast-action-btn'));
+    assert.equal(toastActionBtn.textContent.trim(), '', 'Go to Land toast button should be icon-only');
+    assert.match(toastActionBtn.getAttribute('aria-label') || '', /Go to Land/i);
+    assert.match(toastActionBtn.querySelector('img')?.getAttribute('src') || '', /1f5fa/);
+    RTL.fireEvent.click(toastActionBtn);
     assert.equal(navigatedTo[2], `toast:${targetParcelId}`);
+
+    // Non-Land toast actions still preserve their visible text label
+    await RTL.act(async () => {
+      notifySettingsSaved('Connection timed out.', {
+        tone: 'info',
+        actionLabel: 'Retry',
+        onAction: () => {}
+      });
+    });
+    const retryBtn = await RTL.waitFor(() => toastView.getByTestId('settings-toast-action-btn'));
+    assert.equal(retryBtn.textContent.trim(), 'Retry');
     cleanup();
   });
 });

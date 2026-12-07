@@ -39,6 +39,25 @@ export default function SettingsSavedToast() {
   const extraActions = Array.isArray(toast.extraActions) ? toast.extraActions : [];
   const hasAction = hasPrimaryAction || extraActions.length > 0;
   const icon = isError ? '⚠️' : isWarning ? '🔒' : toast.tone === 'info' ? 'ℹ️' : '✅';
+  const isIconOnlyLandToast = /^(?:📍|🗺️)?\s*(?:go\s+to\s+land|open\s+land|land)\s*(?:→)?$/i.test(
+    String(toast.actionLabel || '').trim()
+  );
+  const resolvedActionEmoji =
+    String(toast.actionEmoji || '').trim() || (isIconOnlyLandToast ? '🗺️' : '');
+  const isIconOnlyPrimaryAction = Boolean(
+    (toast.actionIconOnly || isIconOnlyLandToast) && resolvedActionEmoji
+  );
+  const primaryActionAccessibleLabel =
+    String(toast.actionAriaLabel || '').trim() ||
+    (isIconOnlyLandToast ? 'Go to Land' : String(toast.actionLabel || '').trim());
+  const primaryActionClass = `btn btn-xs btn-primary settings-saved-toast-action${
+    isIconOnlyPrimaryAction ? ' notif-icon-only-btn' : ''
+  }`;
+  const primaryActionContent = isIconOnlyPrimaryAction ? (
+    <XeroIcon emoji={resolvedActionEmoji} size={16} alt={primaryActionAccessibleLabel} />
+  ) : (
+    toast.actionLabel
+  );
 
   return (
     <div
@@ -72,26 +91,30 @@ export default function SettingsSavedToast() {
                     href={toast.actionHref}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="btn btn-xs btn-primary settings-saved-toast-action"
+                    className={primaryActionClass}
                     data-testid="settings-toast-action-btn"
                     data-resolve-action={toast.actionType || ''}
+                    aria-label={isIconOnlyPrimaryAction ? primaryActionAccessibleLabel : undefined}
+                    title={isIconOnlyPrimaryAction ? primaryActionAccessibleLabel : undefined}
                     onClick={() => setToast(null)}
                   >
-                    {toast.actionLabel}
+                    {primaryActionContent}
                   </a>
                 ) : (
                   <button
                     type="button"
-                    className="btn btn-xs btn-primary settings-saved-toast-action"
+                    className={primaryActionClass}
                     data-testid="settings-toast-action-btn"
                     data-resolve-action={toast.actionType || ''}
+                    aria-label={isIconOnlyPrimaryAction ? primaryActionAccessibleLabel : undefined}
+                    title={isIconOnlyPrimaryAction ? primaryActionAccessibleLabel : undefined}
                     onClick={() => {
                       const fn = toast.onAction;
                       setToast(null);
                       fn?.();
                     }}
                   >
-                    {toast.actionLabel}
+                    {primaryActionContent}
                   </button>
                 ))}
               {extraActions.map((act, idx) => {

@@ -36,6 +36,23 @@ export const GENERATED_CHANGELOG = Object.freeze({
   ]),
   autoEntries: Object.freeze([
     {
+      "id": "drop_pr_312",
+      "date": "2026-12-06",
+      "emoji": "🗺️",
+      "badge": "Improved",
+      "category": "exploring",
+      "isNew": true,
+      "title": "Use Icon-Only Land",
+      "summary": "We polished your experience: Use icon-only land and eyeball buttons for Go to Land and View Art.",
+      "highlights": [
+        "Smoother experience",
+        "Live now"
+      ],
+      "visual": "recent",
+      "ctaLabel": "Explore",
+      "ctaPath": "/?open=recent"
+    },
+    {
       "id": "drop_pr_311",
       "date": "2026-12-06",
       "emoji": "✨",
