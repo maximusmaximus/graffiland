@@ -792,6 +792,9 @@ export function getDb() {
       z_scale REAL NOT NULL DEFAULT 1,
       rotation_deg REAL NOT NULL DEFAULT 0,
       base_altitude_m REAL NOT NULL DEFAULT 0,
+      anchor_altitude_msl_m REAL,
+      altitude_accuracy_m REAL,
+      altitude_source TEXT NOT NULL DEFAULT '',
       footprint_area_sqm REAL NOT NULL DEFAULT 196,
       volume_cubic_m REAL NOT NULL DEFAULT 3528,
       corners_json TEXT NOT NULL DEFAULT '[]',
@@ -1538,7 +1541,10 @@ export function getDb() {
     "ALTER TABLE user_notification_prefs ADD COLUMN responded_ids_json TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE user_notification_prefs ADD COLUMN browser_push_prompt_status TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE user_notification_prefs ADD COLUMN browser_push_prompted_at TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE parcel_curations ADD COLUMN previous_slugs_json TEXT NOT NULL DEFAULT '[]'"
+    "ALTER TABLE parcel_curations ADD COLUMN previous_slugs_json TEXT NOT NULL DEFAULT '[]'",
+    'ALTER TABLE land_volumes ADD COLUMN anchor_altitude_msl_m REAL',
+    'ALTER TABLE land_volumes ADD COLUMN altitude_accuracy_m REAL',
+    "ALTER TABLE land_volumes ADD COLUMN altitude_source TEXT NOT NULL DEFAULT ''"
   ]) {
     try {
       db.exec(ddl);

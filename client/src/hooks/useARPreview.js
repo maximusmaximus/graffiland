@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
+import {
+  MAX_MANUAL_FLOOR_OFFSET_METERS,
+  MIN_MANUAL_FLOOR_OFFSET_METERS,
+  STANDARD_FLOOR_HEIGHT_METERS
+} from '../../../shared/altitudeDatum.mjs';
 import { api, resolveApiUrl } from '../utils/api.js';
 import {
   AR_MAX_VISIBLE_DISTANCE_METERS,
@@ -8,7 +13,8 @@ import {
   computeArSculptureVerticalY,
   computeParcelEdgeDistanceMeters,
   findNearbyCameraLands,
-  isWithinArCameraVisibilityRange
+  isWithinArCameraVisibilityRange,
+  resolveArLandVerticalFrame
 } from '../utils/arLandHelpers.js';
 import {
   applyProximitySharpnessToObject3D,
@@ -43,6 +49,62 @@ import {
   unwrapOrbPackCacheEntry
 } from '../utils/orbMatcher.js';
 import { resolveStableArWorldAnchor } from '../utils/arWalkingApproach.js';
+
+const AR_FLOOR_OFFSETS_STORAGE_KEY = 'sprayland_ar_floor_offsets_v1';
+const SUB_FLOOR_XRAY_TINT_HEX = 0x66a3e0;
+const SUB_FLOOR_OPACITY_SCALE = 0.68;
+const SUB_FLOOR_MIN_HAZE = 0.28;
+const SUB_FLOOR_MAX_SAT = 0.78;
+const SUB_FLOOR_PRISM_WIRE_SCALE = 0.68;
+const SUB_FLOOR_PRISM_WALL_SCALE = 0.65;
+
+function clampManualFloorOffsetM(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  const clamped = Math.max(
+    MIN_MANUAL_FLOOR_OFFSET_METERS,
+    Math.min(MAX_MANUAL_FLOOR_OFFSET_METERS, n)
+  );
+  return Math.abs(clamped) < 0.05 ? 0 : Number(clamped.toFixed(2));
+}
+
+function readStoredFloorOffsets() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.sessionStorage?.getItem(AR_FLOOR_OFFSETS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const pid = String(k || '').trim();
+      const offset = clampManualFloorOffsetM(v);
+      if (pid && offset !== 0) out[pid] = offset;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function persistFloorOffsets(mapObj) {
+  if (typeof window === 'undefined') return;
+  try {
+    const clean = {};
+    for (const [k, v] of Object.entries(mapObj || {})) {
+      const pid = String(k || '').trim();
+      const offset = clampManualFloorOffsetM(v);
+      if (pid && offset !== 0) clean[pid] = offset;
+    }
+    if (Object.keys(clean).length === 0) {
+      window.sessionStorage?.removeItem(AR_FLOOR_OFFSETS_STORAGE_KEY);
+    } else {
+      window.sessionStorage?.setItem(AR_FLOOR_OFFSETS_STORAGE_KEY, JSON.stringify(clean));
+    }
+  } catch {
+    // sessionStorage unavailable (private mode / quota)
+  }
+}
 
 /**
  * Manages nearby AR sculptures & 3D holographic land volumes rendering (in BOTH draw and
@@ -88,6 +150,79 @@ export function useARPreview({
   const autoCalBuffersRef = useRef(new Map());
   const [arModelLoadedTick, setArModelLoadedTick] = useState(0);
   const [visibleOtherItemsCount, setVisibleOtherItemsCount] = useState(0);
+  const [manualFloorOffsetsByParcel, setManualFloorOffsetsByParcel] = useState(() =>
+    readStoredFloorOffsets()
+  );
+
+  const setLandFloorOffsetMeters = useCallback((parcelId, nextMeters) => {
+    const pid = String(parcelId || '').trim();
+    if (!pid) return;
+    const clamped = clampManualFloorOffsetM(nextMeters);
+    setManualFloorOffsetsByParcel((prev) => {
+      const curr = prev[pid] ?? 0;
+      if (curr === clamped) return prev;
+      const next = { ...prev };
+      if (clamped === 0) delete next[pid];
+      else next[pid] = clamped;
+      persistFloorOffsets(next);
+      return next;
+    });
+  }, []);
+
+  const stepLandFloorOffset = useCallback(
+    (parcelId, deltaFloors, floorHeightMeters = STANDARD_FLOOR_HEIGHT_METERS) => {
+      const pid = String(parcelId || '').trim();
+      const step = Number(deltaFloors) * (Number(floorHeightMeters) || STANDARD_FLOOR_HEIGHT_METERS);
+      if (!pid || !Number.isFinite(step) || step === 0) return;
+      setManualFloorOffsetsByParcel((prev) => {
+        const curr = Number(prev[pid] || 0);
+        const clamped = clampManualFloorOffsetM(curr + step);
+        if (clamped === curr) return prev;
+        const next = { ...prev };
+        if (clamped === 0) delete next[pid];
+        else next[pid] = clamped;
+        persistFloorOffsets(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const nudgeLandFloorOffset = useCallback((parcelId, deltaMeters) => {
+    const pid = String(parcelId || '').trim();
+    const delta = Number(deltaMeters);
+    if (!pid || !Number.isFinite(delta) || delta === 0) return;
+    setManualFloorOffsetsByParcel((prev) => {
+      const curr = Number(prev[pid] || 0);
+      const clamped = clampManualFloorOffsetM(curr + delta);
+      if (clamped === curr) return prev;
+      const next = { ...prev };
+      if (clamped === 0) delete next[pid];
+      else next[pid] = clamped;
+      persistFloorOffsets(next);
+      return next;
+    });
+  }, []);
+
+  const resetLandFloorOffset = useCallback((parcelId, activeAutoDeltaY = 0) => {
+    const pid = String(parcelId || '').trim();
+    if (!pid) return;
+    setManualFloorOffsetsByParcel((prev) => {
+      const curr = Number(prev[pid] || 0);
+      const autoDy = Number.isFinite(Number(activeAutoDeltaY)) ? Number(activeAutoDeltaY) : 0;
+      const next = { ...prev };
+      if (Math.abs(curr) >= 0.05) {
+        delete next[pid];
+      } else if (Math.abs(autoDy) >= 0.05) {
+        // One-tap "Same floor" override when GPS auto-offset is active
+        next[pid] = clampManualFloorOffsetM(-autoDy);
+      } else {
+        return prev;
+      }
+      persistFloorOffsets(next);
+      return next;
+    });
+  }, []);
 
   const [nearbySculptures, setNearbySculptures] = useState([]);
   const [nearbyParcels, setNearbyParcels] = useState([]);
@@ -532,6 +667,32 @@ export function useARPreview({
       return Array.from(byId.values());
     })();
 
+    const sculpturesByParcel = new Map();
+    for (const sc of sculpturesPool) {
+      if (!sc?.parcelId) continue;
+      let bucket = sculpturesByParcel.get(sc.parcelId);
+      if (!bucket) {
+        bucket = [];
+        sculpturesByParcel.set(sc.parcelId, bucket);
+      }
+      bucket.push(sc);
+    }
+
+    const landFrameByParcelId = new Map();
+    for (const land of landsToRender) {
+      if (!land?.parcelId) continue;
+      landFrameByParcelId.set(
+        land.parcelId,
+        resolveArLandVerticalFrame({
+          viewerLocation: anchorLoc,
+          parentLand: land,
+          landSculptures: sculpturesByParcel.get(land.parcelId) || land.sculptures || [],
+          groundY: -1.15,
+          manualFloorOffsetMeters: manualFloorOffsetsByParcel[land.parcelId] ?? 0
+        })
+      );
+    }
+
     const parcelRenderedBoxes = new Map();
     const nextSculptureIds = new Set();
     let selectedCustomPending = 0;
@@ -805,12 +966,25 @@ export function useARPreview({
               const latestFade = Number.isFinite(Number(capturedEntry.sub.userData?._lastFadeMul))
                 ? Number(capturedEntry.sub.userData._lastFadeMul)
                 : activeFadeMultiplier;
-              const latestHaze = Number.isFinite(Number(atmosphericTintRef?.current))
+              const latestBelow = Boolean(capturedEntry.sub.userData?.isBelowFloor);
+              const latestHaze = latestBelow
+                ? SUB_FLOOR_XRAY_TINT_HEX
+                : Number.isFinite(Number(atmosphericTintRef?.current))
                 ? Number(atmosphericTintRef.current)
                 : DEFAULT_ATMOSPHERIC_HAZE_HEX;
+              const rawLoadedSharp = computeProximitySharpness(latestDist, {
+                hazeTintHex: latestHaze
+              });
+              const loadedSharp = latestBelow
+                ? {
+                    ...rawLoadedSharp,
+                    atmosphericHaze: Math.max(rawLoadedSharp.atmosphericHaze, SUB_FLOOR_MIN_HAZE),
+                    saturationScale: Math.min(rawLoadedSharp.saturationScale, SUB_FLOOR_MAX_SAT)
+                  }
+                : rawLoadedSharp;
               applyProximitySharpnessToObject3D(
                 capturedEntry.sub,
-                computeProximitySharpness(latestDist, { hazeTintHex: latestHaze }),
+                loadedSharp,
                 8,
                 { fadeMultiplier: latestFade, hazeTintHex: latestHaze }
               );
@@ -845,27 +1019,48 @@ export function useARPreview({
       const worldYawRad = parcelLocalYawToWorldYawRad(sc.anchorOffset?.yaw || 0, parentRotDeg);
       sub.rotation.y = Number.isFinite(worldYawRad) ? worldYawRad : 0;
 
+      const landFrame = sc?.parcelId ? landFrameByParcelId.get(sc.parcelId) || null : null;
       const verticalY = computeArSculptureVerticalY({
         sculpture: sc,
         viewerAltitude: viewerElev,
         parentLand,
-        groundY: -1.15
+        groundY: -1.15,
+        landFloorY: landFrame ? landFrame.floorY : null,
+        landVerticalDeltaY: landFrame ? landFrame.totalDeltaY : null
       });
 
       // Exact true 1:1 world-meter perspective (no artificial clamping within the < 300 ft cutoff)
       sub.position.set(worldX, verticalY, worldZ);
 
+      const isBelowFloor = Boolean(landFrame?.isBelowViewer && verticalY < -1.65);
+      sub.userData.isBelowFloor = isBelowFloor;
+      sub.userData.verticalDeltaY = landFrame?.totalDeltaY ?? 0;
+
+      const effFadeMul = isBelowFloor
+        ? activeFadeMultiplier * SUB_FLOOR_OPACITY_SCALE
+        : activeFadeMultiplier;
+      const effHazeHex = isBelowFloor ? SUB_FLOOR_XRAY_TINT_HEX : hazeTintHex;
+      const effSharpness = isBelowFloor
+        ? {
+            ...sharpness,
+            atmosphericHaze: Math.max(sharpness.atmosphericHaze, SUB_FLOOR_MIN_HAZE),
+            saturationScale: Math.min(sharpness.saturationScale, SUB_FLOOR_MAX_SAT)
+          }
+        : sharpness;
+
       if (
-        Math.abs(sharpness.sharpness - (sub.userData._lastSharpness ?? -1)) >= 0.02 ||
-        Math.abs(activeFadeMultiplier - (sub.userData._lastFadeMul ?? -1)) >= 0.02 ||
-        sub.userData._lastHazeHex !== hazeTintHex
+        Math.abs(effSharpness.sharpness - (sub.userData._lastSharpness ?? -1)) >= 0.02 ||
+        Math.abs(effFadeMul - (sub.userData._lastFadeMul ?? -1)) >= 0.02 ||
+        sub.userData._lastHazeHex !== effHazeHex ||
+        Boolean(sub.userData._lastBelowFloor) !== isBelowFloor
       ) {
-        sub.userData._lastSharpness = sharpness.sharpness;
-        sub.userData._lastFadeMul = activeFadeMultiplier;
-        sub.userData._lastHazeHex = hazeTintHex;
-        applyProximitySharpnessToObject3D(sub, sharpness, 8, {
-          fadeMultiplier: activeFadeMultiplier,
-          hazeTintHex
+        sub.userData._lastSharpness = effSharpness.sharpness;
+        sub.userData._lastFadeMul = effFadeMul;
+        sub.userData._lastHazeHex = effHazeHex;
+        sub.userData._lastBelowFloor = isBelowFloor;
+        applyProximitySharpnessToObject3D(sub, effSharpness, 8, {
+          fadeMultiplier: effFadeMul,
+          hazeTintHex: effHazeHex
         });
       }
 
@@ -944,10 +1139,14 @@ export function useARPreview({
       if (!isWithinArCameraVisibilityRange(landDistMeters)) {
         continue;
       }
+      const landFrame = landFrameByParcelId.get(land.parcelId) || null;
+      const isBelowViewer = Boolean(landFrame?.isBelowViewer);
+      const isAboveViewer = Boolean(landFrame?.isAboveViewer);
+      const prismBaseY = landFrame ? landFrame.floorY : -1.15 + Math.max(0, Number(land.volume?.baseAltitudeM || 0));
       const prism = computeArLandPrismLocalGeometry({
         location: anchorLoc,
         volume: land.volume,
-        baseY: -1.15,
+        baseY: prismBaseY,
         enclosingLocalBox: parcelRenderedBoxes.get(land.parcelId) || null,
         paddingFraction: 0.1
       });
@@ -955,18 +1154,25 @@ export function useARPreview({
 
       const isSelected = Boolean(arSelectedLandId && arSelectedLandId === land.parcelId);
       const landTheme = resolveLandColorTheme({ ...land, frozen: land.isFrozen ?? land.frozen });
-      const baseHex = isSelected || land.isInside
+      const rawBaseHex = isSelected || land.isInside
         ? landTheme.needsHumanArt
           ? 0xffb703
           : 0xff00aa
         : landTheme.hex;
+      const baseHex = isBelowViewer
+        ? blendHexWithAtmosphericHaze(rawBaseHex, 0.34, SUB_FLOOR_XRAY_TINT_HEX)
+        : rawBaseHex;
 
-      const landSharpness = computeProximitySharpness(landDistMeters, { hazeTintHex });
+      const landSharpness = computeProximitySharpness(landDistMeters, {
+        hazeTintHex: isBelowViewer ? SUB_FLOOR_XRAY_TINT_HEX : hazeTintHex
+      });
       const atmosphericHex = blendHexWithAtmosphericHaze(
         baseHex,
         landSharpness.atmosphericHaze * 0.72,
-        hazeTintHex
+        isBelowViewer ? SUB_FLOOR_XRAY_TINT_HEX : hazeTintHex
       );
+      const prismWireScale = isBelowViewer ? SUB_FLOOR_PRISM_WIRE_SCALE : 1;
+      const prismWallScale = isBelowViewer ? SUB_FLOOR_PRISM_WALL_SCALE : 1;
 
       const landGroup = new THREE.Group();
       const bPts = prism.bottomCorners.map((p) => new THREE.Vector3(p.x, p.y, p.z));
@@ -976,7 +1182,10 @@ export function useARPreview({
       const wireSegments = createDepthFadedThreePrismWireframe(bPts, tPts, atmosphericHex, {
         nearOpacity: 0.98,
         farOpacity: 0.38,
-        opacityScale: (isSelected ? 0.98 : land.isInside ? 0.88 : 0.68) * landSharpness.prismOpacityScale
+        opacityScale:
+          (isSelected ? 0.98 : land.isInside ? 0.88 : 0.68) *
+          landSharpness.prismOpacityScale *
+          prismWireScale
       });
       wireSegments.userData = {
         ...wireSegments.userData,
@@ -984,6 +1193,54 @@ export function useARPreview({
         isArLandHit: true
       };
       landGroup.add(wireSegments);
+
+      // 2) Sub-floor depth guide: dashed footprint ring at the viewer's current floor (y = -1.15)
+      //    plus 4 vertical dashed drop lines anchoring down to the lower-floor land prism.
+      if (isBelowViewer && bPts.length >= 4 && prism.baseY < -1.45) {
+        const viewerFloorY = -1.15;
+        const ringPts = [
+          new THREE.Vector3(bPts[0].x, viewerFloorY, bPts[0].z),
+          new THREE.Vector3(bPts[1].x, viewerFloorY, bPts[1].z),
+          new THREE.Vector3(bPts[2].x, viewerFloorY, bPts[2].z),
+          new THREE.Vector3(bPts[3].x, viewerFloorY, bPts[3].z),
+          new THREE.Vector3(bPts[0].x, viewerFloorY, bPts[0].z)
+        ];
+        const ringGeo = new THREE.BufferGeometry().setFromPoints(ringPts);
+        const ringMat = new THREE.LineDashedMaterial({
+          color: SUB_FLOOR_XRAY_TINT_HEX,
+          dashSize: 0.36,
+          gapSize: 0.24,
+          transparent: true,
+          opacity: 0.62 * landSharpness.prismOpacityScale,
+          depthWrite: false
+        });
+        const floorSliceRing = new THREE.Line(ringGeo, ringMat);
+        floorSliceRing.computeLineDistances();
+        floorSliceRing.userData = { isFloorSliceGuide: true };
+        landGroup.add(floorSliceRing);
+
+        const dropTargetY = prism.topY < viewerFloorY - 0.2 ? prism.topY : prism.baseY;
+        const dropPts = [];
+        for (let i = 0; i < 4; i++) {
+          dropPts.push(
+            new THREE.Vector3(bPts[i].x, viewerFloorY, bPts[i].z),
+            new THREE.Vector3(bPts[i].x, dropTargetY, bPts[i].z)
+          );
+        }
+        const dropGeo = new THREE.BufferGeometry().setFromPoints(dropPts);
+        const dropMat = new THREE.LineDashedMaterial({
+          color: SUB_FLOOR_XRAY_TINT_HEX,
+          dashSize: 0.22,
+          gapSize: 0.22,
+          transparent: true,
+          opacity: 0.42 * landSharpness.prismOpacityScale,
+          depthWrite: false
+        });
+        const dropLines = new THREE.LineSegments(dropGeo, dropMat);
+        dropLines.computeLineDistances();
+        dropLines.userData = { isFloorSliceGuide: true };
+        landGroup.add(dropLines);
+      }
 
       // 3) Subtle translucent holographic ground pad + 4 interactive glass boundary walls
       const wallPositions = [];
@@ -1018,7 +1275,10 @@ export function useARPreview({
       const wallMat = new THREE.MeshBasicMaterial({
         color: atmosphericHex,
         transparent: true,
-        opacity: (isSelected ? 0.16 : land.isInside ? 0.08 : 0.055) * landSharpness.prismOpacityScale,
+        opacity:
+          (isSelected ? 0.16 : land.isInside ? 0.08 : 0.055) *
+          landSharpness.prismOpacityScale *
+          prismWallScale,
         side: THREE.DoubleSide,
         depthWrite: false
       });
@@ -1053,6 +1313,11 @@ export function useARPreview({
         topCenterLocal: new THREE.Vector3(prism.centerLocal.x, prism.topY, prism.centerLocal.z),
         cornersLocal: [...bPts, ...tPts],
         parcel: land,
+        isBelowViewer,
+        isAboveViewer,
+        verticalDeltaY: landFrame?.totalDeltaY ?? 0,
+        prismWireScale,
+        prismWallScale,
         wireMat: wireSegments.material,
         wallMat
       };
@@ -1077,7 +1342,8 @@ export function useARPreview({
     isolatePublishArt,
     atmosphericTintRef,
     walkingApproachRef,
-    webxrActiveRef
+    webxrActiveRef,
+    manualFloorOffsetsByParcel
   ]);
 
   // Live off-thread ORB visual landmark relocalization & background calibration loop
@@ -1457,6 +1723,36 @@ export function useARPreview({
     return within.length > 0 ? within : landGroups.displayedSculptures;
   }, [areaFilterMode, areaSculpturesSorted, location, landGroups.displayedSculptures]);
 
+  const landVerticalFramesByParcel = useMemo(() => {
+    const out = {};
+    const anchorLoc = worldAnchorRef.current || location;
+    const byParcel = new Map();
+    for (const sc of nearbySculptures || []) {
+      if (!sc?.parcelId) continue;
+      let bucket = byParcel.get(sc.parcelId);
+      if (!bucket) {
+        bucket = [];
+        byParcel.set(sc.parcelId, bucket);
+      }
+      bucket.push(sc);
+    }
+    if (selectedLandSnapshot?.parcel?.parcelId && Array.isArray(selectedLandSnapshot.sculptures)) {
+      const pid = selectedLandSnapshot.parcel.parcelId;
+      if (!byParcel.has(pid)) byParcel.set(pid, selectedLandSnapshot.sculptures);
+    }
+    for (const land of renderedCameraLands || []) {
+      if (!land?.parcelId) continue;
+      out[land.parcelId] = resolveArLandVerticalFrame({
+        viewerLocation: anchorLoc,
+        parentLand: land,
+        landSculptures: byParcel.get(land.parcelId) || land.sculptures || [],
+        groundY: -1.15,
+        manualFloorOffsetMeters: manualFloorOffsetsByParcel[land.parcelId] ?? 0
+      });
+    }
+    return out;
+  }, [location, renderedCameraLands, nearbySculptures, selectedLandSnapshot, manualFloorOffsetsByParcel]);
+
   return {
     nearbySculptures,
     setNearbySculptures,
@@ -1468,6 +1764,12 @@ export function useARPreview({
     visibleOtherItemsCount,
     immediateCameraLands: cameraLands.immediateLands,
     primaryCameraLand: cameraLands.primaryLand,
+    manualFloorOffsetsByParcel,
+    landVerticalFramesByParcel,
+    setLandFloorOffsetMeters,
+    stepLandFloorOffset,
+    nudgeLandFloorOffset,
+    resetLandFloorOffset,
     arSelectedLandId,
     arSelectedLandIdRef,
     setArSelectedLandId,

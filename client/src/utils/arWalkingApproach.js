@@ -11,6 +11,8 @@ export const APPROACH_WALK_AWAY_RESET_M = 2.5;
 export const AR_WORLD_ANCHOR_STATIONARY_DEADZONE_M = 4.5;
 export const AR_WORLD_ANCHOR_WALK_STEP_M = 2.2;
 export const AR_WORLD_ANCHOR_WEBXR_RELOCATE_M = 35;
+export const AR_WORLD_ANCHOR_VERTICAL_STEP_M = 2.0;
+export const AR_WORLD_ANCHOR_MAX_VERTICAL_ACC_M = 8.0;
 
 /**
  * Stabilizes the GPS world-origin anchor used by AR `nearbyGroup` so sculptures and
@@ -19,8 +21,12 @@ export const AR_WORLD_ANCHOR_WEBXR_RELOCATE_M = 35;
  *
  * - In WebXR 6-DoF ARCore mode, ARCore tracks physical walking at centimeter accuracy,
  *   so the GPS anchor stays frozen unless confirmed macro relocation (>= 35 m) occurs.
- * - In standard cross-browser AR, stationary GPS jitter below `max(4.5m, accuracy * 0.9)`
- *   is ignored; walking updates the anchor smoothly once displacement exceeds 2.2 m.
+ * - In standard cross-browser AR, stationary horizontal GPS jitter below
+ *   `max(4.5m, accuracy * 0.9)` is ignored; walking updates the anchor smoothly once
+ *   displacement exceeds 2.2 m.
+ * - Vertical climb tracking: if the user walks straight upstairs/downstairs with near-zero
+ *   horizontal displacement and altitude shifts by >= 2.0 m with reasonable accuracy (<= 8 m),
+ *   keep `lat`/`lng` frozen while updating vertical altitude fields.
  */
 export function resolveStableArWorldAnchor(
   prevAnchor,
@@ -35,15 +41,45 @@ export function resolveStableArWorldAnchor(
   const acc = Number.isFinite(Number(nextLocation?.accuracy))
     ? Math.max(2, Number(nextLocation.accuracy))
     : 12;
-  const alt =
+  const hasNextAlt =
     nextLocation?.altitude !== null &&
     nextLocation?.altitude !== undefined &&
-    Number.isFinite(Number(nextLocation.altitude))
-      ? Number(nextLocation.altitude)
-      : prevAnchor?.altitude ?? null;
+    Number.isFinite(Number(nextLocation.altitude));
+  const alt = hasNextAlt ? Number(nextLocation.altitude) : prevAnchor?.altitude ?? null;
+  const hasNextAltAcc =
+    nextLocation?.altitudeAccuracy !== null &&
+    nextLocation?.altitudeAccuracy !== undefined &&
+    Number.isFinite(Number(nextLocation.altitudeAccuracy)) &&
+    Number(nextLocation.altitudeAccuracy) >= 0;
+  const altAcc = hasNextAltAcc
+    ? Number(nextLocation.altitudeAccuracy)
+    : prevAnchor?.altitudeAccuracy ?? null;
+  const hasNextAltMsl =
+    nextLocation?.altitudeMsl !== null &&
+    nextLocation?.altitudeMsl !== undefined &&
+    Number.isFinite(Number(nextLocation.altitudeMsl));
+  const altMsl = hasNextAltMsl
+    ? Number(nextLocation.altitudeMsl)
+    : prevAnchor?.altitudeMsl ?? null;
+  const altDatum = nextLocation?.altitudeDatum || prevAnchor?.altitudeDatum || 'unknown';
+  const altMslNormalized =
+    typeof nextLocation?.altitudeMslNormalized === 'boolean'
+      ? nextLocation.altitudeMslNormalized
+      : Boolean(prevAnchor?.altitudeMslNormalized);
+
+  const buildAnchor = (aLat, aLng, aAcc) => ({
+    lat: aLat,
+    lng: aLng,
+    altitude: alt,
+    altitudeAccuracy: altAcc,
+    altitudeMsl: altMsl,
+    altitudeDatum: altDatum,
+    altitudeMslNormalized: altMslNormalized,
+    accuracy: aAcc
+  });
 
   if (!prevAnchor || !Number.isFinite(Number(prevAnchor.lat)) || !Number.isFinite(Number(prevAnchor.lng))) {
-    return { lat, lng, altitude: alt, accuracy: acc };
+    return buildAnchor(lat, lng, acc);
   }
 
   const moveM = haversineMeters(prevAnchor.lat, prevAnchor.lng, lat, lng);
@@ -51,7 +87,7 @@ export function resolveStableArWorldAnchor(
     if (moveM < AR_WORLD_ANCHOR_WEBXR_RELOCATE_M) {
       return prevAnchor;
     }
-    return { lat, lng, altitude: alt, accuracy: acc };
+    return buildAnchor(lat, lng, acc);
   }
 
   const prevAcc = Number.isFinite(Number(prevAnchor.accuracy)) ? Number(prevAnchor.accuracy) : 12;
@@ -64,9 +100,31 @@ export function resolveStableArWorldAnchor(
     : stationaryThresholdM;
 
   if (moveM < effectiveThresholdM) {
+    const prevAltVal =
+      prevAnchor.altitudeMsl !== null &&
+      prevAnchor.altitudeMsl !== undefined &&
+      Number.isFinite(Number(prevAnchor.altitudeMsl))
+        ? Number(prevAnchor.altitudeMsl)
+        : prevAnchor.altitude !== null &&
+          prevAnchor.altitude !== undefined &&
+          Number.isFinite(Number(prevAnchor.altitude))
+        ? Number(prevAnchor.altitude)
+        : null;
+    const nextAltVal = hasNextAltMsl ? Number(nextLocation.altitudeMsl) : hasNextAlt ? Number(nextLocation.altitude) : null;
+    const altAccAcceptable =
+      hasNextAltAcc ? Number(nextLocation.altitudeAccuracy) <= AR_WORLD_ANCHOR_MAX_VERTICAL_ACC_M : false;
+    const gainedFirstAltitude = prevAltVal === null && nextAltVal !== null;
+    const climbedVertically =
+      prevAltVal !== null &&
+      nextAltVal !== null &&
+      altAccAcceptable &&
+      Math.abs(nextAltVal - prevAltVal) >= AR_WORLD_ANCHOR_VERTICAL_STEP_M;
+    if (gainedFirstAltitude || climbedVertically) {
+      return buildAnchor(prevAnchor.lat, prevAnchor.lng, prevAcc);
+    }
     return prevAnchor;
   }
-  return { lat, lng, altitude: alt, accuracy: acc };
+  return buildAnchor(lat, lng, acc);
 }
 
 function clamp(v, min, max) {

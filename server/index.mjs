@@ -4179,6 +4179,7 @@ export function createAppServer(serverOptions = {}) {
       const locationBundle = await verifyAndEnrichLocation(
         {
           ...(req.body?.location || {}),
+          userAgent: req.body?.location?.userAgent || req.headers['user-agent'] || '',
           sculptureVerticalMinM: verticalBounds.minY,
           sculptureVerticalMaxM: verticalBounds.maxY
         },
@@ -4509,27 +4510,67 @@ export function createAppServer(serverOptions = {}) {
       }).catch(() => null);
 
       if (fittedVol) {
-        db.prepare(`
-          INSERT OR IGNORE INTO land_volumes (
-            parcel_id, center_lat, center_lng, width_meters, depth_meters, height_meters,
-            z_scale, rotation_deg, base_altitude_m, footprint_area_sqm, volume_cubic_m,
-            corners_json, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          fittedVol.parcelId,
-          fittedVol.centerLat,
-          fittedVol.centerLng,
-          fittedVol.widthMeters,
-          fittedVol.depthMeters,
-          fittedVol.heightMeters,
-          fittedVol.zScale,
-          fittedVol.rotationDeg,
-          fittedVol.baseAltitudeM,
-          fittedVol.footprintAreaSqM,
-          fittedVol.volumeCubicM,
-          JSON.stringify(fittedVol.corners || []),
-          now
-        );
+        const volAnchorAltMsl =
+          locationBundle?.elevation?.anchorAltitudeMslMeters !== null &&
+          locationBundle?.elevation?.anchorAltitudeMslMeters !== undefined &&
+          Number.isFinite(Number(locationBundle.elevation.anchorAltitudeMslMeters))
+            ? Number(locationBundle.elevation.anchorAltitudeMslMeters)
+            : null;
+        const volAltAcc =
+          locationBundle?.elevation?.altitudeAccuracyMeters !== null &&
+          locationBundle?.elevation?.altitudeAccuracyMeters !== undefined &&
+          Number.isFinite(Number(locationBundle.elevation.altitudeAccuracyMeters))
+            ? Number(locationBundle.elevation.altitudeAccuracyMeters)
+            : null;
+        const volAltSource = String(locationBundle?.elevation?.altitudeMslSource || '');
+        try {
+          db.prepare(`
+            INSERT OR IGNORE INTO land_volumes (
+              parcel_id, center_lat, center_lng, width_meters, depth_meters, height_meters,
+              z_scale, rotation_deg, base_altitude_m, anchor_altitude_msl_m, altitude_accuracy_m,
+              altitude_source, footprint_area_sqm, volume_cubic_m, corners_json, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            fittedVol.parcelId,
+            fittedVol.centerLat,
+            fittedVol.centerLng,
+            fittedVol.widthMeters,
+            fittedVol.depthMeters,
+            fittedVol.heightMeters,
+            fittedVol.zScale,
+            fittedVol.rotationDeg,
+            fittedVol.baseAltitudeM,
+            volAnchorAltMsl,
+            volAltAcc,
+            volAltSource,
+            fittedVol.footprintAreaSqM,
+            fittedVol.volumeCubicM,
+            JSON.stringify(fittedVol.corners || []),
+            now
+          );
+        } catch {
+          db.prepare(`
+            INSERT OR IGNORE INTO land_volumes (
+              parcel_id, center_lat, center_lng, width_meters, depth_meters, height_meters,
+              z_scale, rotation_deg, base_altitude_m, footprint_area_sqm, volume_cubic_m,
+              corners_json, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            fittedVol.parcelId,
+            fittedVol.centerLat,
+            fittedVol.centerLng,
+            fittedVol.widthMeters,
+            fittedVol.depthMeters,
+            fittedVol.heightMeters,
+            fittedVol.zScale,
+            fittedVol.rotationDeg,
+            fittedVol.baseAltitudeM,
+            fittedVol.footprintAreaSqM,
+            fittedVol.volumeCubicM,
+            JSON.stringify(fittedVol.corners || []),
+            now
+          );
+        }
       }
 
       if (resolvedCustomModel) {

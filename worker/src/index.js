@@ -6242,6 +6242,7 @@ export default {
         const locationBundle = await verifyAndEnrichLocation(
           {
             ...(body?.location || {}),
+            userAgent: body?.location?.userAgent || request.headers.get('user-agent') || '',
             sculptureVerticalMinM: verticalBounds.minY,
             sculptureVerticalMaxM: verticalBounds.maxY
           },
@@ -6608,29 +6609,71 @@ export default {
         }).catch(() => null);
 
         if (fittedVol) {
-          await env.DB.prepare(
-            `INSERT OR IGNORE INTO land_volumes (
-              parcel_id, center_lat, center_lng, width_meters, depth_meters, height_meters,
-              z_scale, rotation_deg, base_altitude_m, footprint_area_sqm, volume_cubic_m,
-              corners_json, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-            .bind(
-              fittedVol.parcelId,
-              fittedVol.centerLat,
-              fittedVol.centerLng,
-              fittedVol.widthMeters,
-              fittedVol.depthMeters,
-              fittedVol.heightMeters,
-              fittedVol.zScale,
-              fittedVol.rotationDeg,
-              fittedVol.baseAltitudeM,
-              fittedVol.footprintAreaSqM,
-              fittedVol.volumeCubicM,
-              JSON.stringify(fittedVol.corners || []),
-              now
+          const volAnchorAltMsl =
+            locationBundle?.elevation?.anchorAltitudeMslMeters !== null &&
+            locationBundle?.elevation?.anchorAltitudeMslMeters !== undefined &&
+            Number.isFinite(Number(locationBundle.elevation.anchorAltitudeMslMeters))
+              ? Number(locationBundle.elevation.anchorAltitudeMslMeters)
+              : null;
+          const volAltAcc =
+            locationBundle?.elevation?.altitudeAccuracyMeters !== null &&
+            locationBundle?.elevation?.altitudeAccuracyMeters !== undefined &&
+            Number.isFinite(Number(locationBundle.elevation.altitudeAccuracyMeters))
+              ? Number(locationBundle.elevation.altitudeAccuracyMeters)
+              : null;
+          const volAltSource = String(locationBundle?.elevation?.altitudeMslSource || '');
+          try {
+            await env.DB.prepare(
+              `INSERT OR IGNORE INTO land_volumes (
+                parcel_id, center_lat, center_lng, width_meters, depth_meters, height_meters,
+                z_scale, rotation_deg, base_altitude_m, anchor_altitude_msl_m, altitude_accuracy_m,
+                altitude_source, footprint_area_sqm, volume_cubic_m, corners_json, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             )
-            .run();
+              .bind(
+                fittedVol.parcelId,
+                fittedVol.centerLat,
+                fittedVol.centerLng,
+                fittedVol.widthMeters,
+                fittedVol.depthMeters,
+                fittedVol.heightMeters,
+                fittedVol.zScale,
+                fittedVol.rotationDeg,
+                fittedVol.baseAltitudeM,
+                volAnchorAltMsl,
+                volAltAcc,
+                volAltSource,
+                fittedVol.footprintAreaSqM,
+                fittedVol.volumeCubicM,
+                JSON.stringify(fittedVol.corners || []),
+                now
+              )
+              .run();
+          } catch {
+            await env.DB.prepare(
+              `INSERT OR IGNORE INTO land_volumes (
+                parcel_id, center_lat, center_lng, width_meters, depth_meters, height_meters,
+                z_scale, rotation_deg, base_altitude_m, footprint_area_sqm, volume_cubic_m,
+                corners_json, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+              .bind(
+                fittedVol.parcelId,
+                fittedVol.centerLat,
+                fittedVol.centerLng,
+                fittedVol.widthMeters,
+                fittedVol.depthMeters,
+                fittedVol.heightMeters,
+                fittedVol.zScale,
+                fittedVol.rotationDeg,
+                fittedVol.baseAltitudeM,
+                fittedVol.footprintAreaSqM,
+                fittedVol.volumeCubicM,
+                JSON.stringify(fittedVol.corners || []),
+                now
+              )
+              .run();
+          }
         }
 
         if (resolvedCustomModel) {

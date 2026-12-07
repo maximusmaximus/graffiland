@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { normalizeAltitudeToMsl } from '../altitudeDatum.mjs';
 import {
   DEFAULT_LAND_CHAT_ACCESS_MODE,
   normalizeLandChatAccessMode,
@@ -101,6 +102,87 @@ import {
   upsertAnchorAndRevision,
   validateEditableTitleAndDescription
 } from './helpers.mjs';
+
+function finiteAltitudeOrNull(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function resolveVolumeAnchorAltitude(vr, scRows = []) {
+  const storedMsl = finiteAltitudeOrNull(vr?.anchor_altitude_msl_m);
+  if (storedMsl !== null) {
+    return {
+      anchorAltitudeMslM: storedMsl,
+      altitudeAccuracyM: finiteAltitudeOrNull(vr?.altitude_accuracy_m),
+      altitudeSource: String(vr?.altitude_source || '')
+    };
+  }
+  const rows = Array.isArray(scRows) ? scRows : [];
+  let terrainFallback = null;
+  // Prefer earliest verified in-person human sculpture before remote/agent entries
+  const ordered = [...rows].sort((a, b) => {
+    const aAgent = String(a?.creator_sub || '').startsWith('agent:') ? 1 : 0;
+    const bAgent = String(b?.creator_sub || '').startsWith('agent:') ? 1 : 0;
+    if (aAgent !== bAgent) return aAgent - bAgent;
+    return String(a?.created_at || '').localeCompare(String(b?.created_at || ''));
+  });
+  for (const row of ordered) {
+    let pol = null;
+    if (row?.pol_json) {
+      try {
+        pol = typeof row.pol_json === 'string' ? JSON.parse(row.pol_json) : row.pol_json;
+      } catch {
+        pol = null;
+      }
+    }
+    const elev = pol?.elevation || null;
+    if (!elev) continue;
+    const msl = finiteAltitudeOrNull(elev.anchorAltitudeMslMeters);
+    const mslSrc = String(elev.altitudeMslSource || '').trim();
+    if (msl !== null && mslSrc && mslSrc !== 'unavailable' && mslSrc !== 'terrain-dem') {
+      return {
+        anchorAltitudeMslM: msl,
+        altitudeAccuracyM: finiteAltitudeOrNull(elev.altitudeAccuracyMeters),
+        altitudeSource: mslSrc
+      };
+    }
+    const devAlt = finiteAltitudeOrNull(elev.deviceAltitudeMeters);
+    const datum = String(elev.altitudeDatum || '').trim();
+    if (devAlt !== null && datum && datum !== 'unknown') {
+      const norm = normalizeAltitudeToMsl({
+        altitude: devAlt,
+        lat: row.lat,
+        lng: row.lng,
+        datum
+      });
+      if (norm.normalized && norm.altitudeMslM !== null) {
+        return {
+          anchorAltitudeMslM: norm.altitudeMslM,
+          altitudeAccuracyM: finiteAltitudeOrNull(elev.altitudeAccuracyMeters),
+          altitudeSource: norm.source
+        };
+      }
+    }
+    if (!terrainFallback) {
+      const dem = finiteAltitudeOrNull(elev.terrainElevationMeters);
+      if (dem !== null) {
+        terrainFallback = {
+          anchorAltitudeMslM: dem,
+          altitudeAccuracyM: null,
+          altitudeSource: 'terrain-dem'
+        };
+      }
+    }
+  }
+  return (
+    terrainFallback || {
+      anchorAltitudeMslM: null,
+      altitudeAccuracyM: null,
+      altitudeSource: ''
+    }
+  );
+}
 
 export async function listLandsWithCurations(db) {
   await reapAndArchiveExpiredLands(db).catch(() => {});
@@ -235,7 +317,7 @@ export async function listLandsWithCurations(db) {
   // Single bulk query for all visible sculptures (eliminates 2*N per-parcel queries inside the loop)
   const allVisibleScRows = await db
     .all(
-      `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng, s.voxels_json,
+      `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng, s.altitude, s.pol_json, s.voxels_json,
               s.recipient_address, s.creator_name, s.creator_sub, s.title, s.place_name, s.created_at,
               a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
               a.current_rev AS current_rev,
@@ -248,7 +330,24 @@ export async function listLandsWithCurations(db) {
        WHERE s.hidden = 0
        ORDER BY s.created_at ASC`
     )
-    .catch(() => []);
+    .catch(() =>
+      db
+        .all(
+          `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng, s.voxels_json,
+                  s.recipient_address, s.creator_name, s.creator_sub, s.title, s.place_name, s.created_at,
+                  a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
+                  a.current_rev AS current_rev,
+                  a.mesh_stats_json AS mesh_stats_json,
+                  m.model_format AS custom_model_format,
+                  m.scale AS custom_model_scale
+           FROM sculptures s
+           LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
+           LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+           WHERE s.hidden = 0
+           ORDER BY s.created_at ASC`
+        )
+        .catch(() => [])
+    );
   const scByParcelMap = new Map();
   for (const row of allVisibleScRows || []) {
     if (!row?.parcel_id) continue;
@@ -356,6 +455,7 @@ export async function listLandsWithCurations(db) {
       });
     }
 
+    const resolvedVolAlt = resolveVolumeAnchorAltitude(vr, parcelScRows);
     const rawVolume = vr
       ? {
           parcelId,
@@ -368,6 +468,7 @@ export async function listLandsWithCurations(db) {
           zScale: Number(vr.z_scale),
           rotationDeg: Number(vr.rotation_deg),
           baseAltitudeM: Number(vr.base_altitude_m || 0),
+          ...resolvedVolAlt,
           footprintAreaSqM: Number(vr.footprint_area_sqm),
           volumeCubicM: Number(vr.volume_cubic_m),
           corners:
@@ -391,7 +492,10 @@ export async function listLandsWithCurations(db) {
                   rotationDeg: Number(vr.rotation_deg)
                 }).ring
         }
-      : fittedFallbackVolume || buildDefaultVolumeFromBounds(bounds, parcelId, geohash);
+      : {
+          ...(fittedFallbackVolume || buildDefaultVolumeFromBounds(bounds, parcelId, geohash)),
+          ...resolvedVolAlt
+        };
 
     const volume =
       parcelScRows.length > 0
@@ -1581,6 +1685,9 @@ export async function listOwnerLandsAndSculptures(db, ownerUser) {
             paddingFraction: 0.1
           })
         : null;
+    const resolvedOwnerVolAlt = resolveVolumeAnchorAltitude(vr, visibleOnLand);
+    const fallbackOwnerVol =
+      fittedOwnerFallback || (bounds ? buildDefaultVolumeFromBounds(bounds, pid, geohash) : null);
     const rawOwnerVolume = vr
       ? {
           parcelId: pid,
@@ -1593,6 +1700,7 @@ export async function listOwnerLandsAndSculptures(db, ownerUser) {
           zScale: Number(vr.z_scale),
           rotationDeg: Number(vr.rotation_deg),
           baseAltitudeM: Number(vr.base_altitude_m || 0),
+          ...resolvedOwnerVolAlt,
           footprintAreaSqM: Number(vr.footprint_area_sqm),
           volumeCubicM: Number(vr.volume_cubic_m),
           corners: resolvedCorners,
@@ -1601,7 +1709,9 @@ export async function listOwnerLandsAndSculptures(db, ownerUser) {
               ? [...resolvedCorners, resolvedCorners[0]]
               : fallbackFootprint?.ring || []
         }
-      : fittedOwnerFallback || (bounds ? buildDefaultVolumeFromBounds(bounds, pid, geohash) : null);
+      : fallbackOwnerVol
+      ? { ...fallbackOwnerVol, ...resolvedOwnerVolAlt }
+      : null;
 
     const volume =
       rawOwnerVolume && visibleOnLand.length > 0

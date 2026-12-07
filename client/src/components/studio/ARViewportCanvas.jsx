@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { haversineMeters } from '../../../../shared/chatPolicy.mjs';
+import {
+  formatVerticalOffsetLabel,
+  VERTICAL_RELATION_THRESHOLD_METERS
+} from '../../../../shared/altitudeDatum.mjs';
 import { MODEL_RENDER_CONTINUITY } from '../../utils/modelRenderContinuity.js';
 import {
   advanceFluidSprayPoint,
@@ -179,6 +183,8 @@ function ARViewportCanvasInner({
   onRequestContextRecover = null,
   snapshotEligibleRef = null,
   nearbyCameraLandRef = null,
+  activeLandVerticalRef = null,
+  onVerticalLookCueChange = null,
   onSnapshotStillnessUpdate = null,
   onAutoSnapshotCapture = null,
   snapshotCaptureBridgeRef = null
@@ -194,6 +200,9 @@ function ARViewportCanvasInner({
   onSnapshotStillnessUpdateRef.current = onSnapshotStillnessUpdate;
   const onAutoSnapshotCaptureRef = useRef(onAutoSnapshotCapture);
   onAutoSnapshotCaptureRef.current = onAutoSnapshotCapture;
+  const onVerticalLookCueChangeRef = useRef(onVerticalLookCueChange);
+  onVerticalLookCueChangeRef.current = onVerticalLookCueChange;
+  const prevVerticalLookCueRef = useRef('');
   const webxrActivePropRef = useRef(Boolean(webxrActive));
   webxrActivePropRef.current = Boolean(webxrActive);
 
@@ -1536,15 +1545,18 @@ function ARViewportCanvasInner({
             selectedLandLiveDist = liveDistM;
           }
 
-          const effHaze = approachProfile.sharpnessProfile.atmosphericHaze;
-          const hazeColorKey = `${hazeTintHex}:${Math.round(effHaze * 40)}`;
+          const prismHazeHex = ud.isBelowViewer ? 0x66a3e0 : hazeTintHex;
+          const effHaze = ud.isBelowViewer
+            ? Math.max(approachProfile.sharpnessProfile.atmosphericHaze, 0.28)
+            : approachProfile.sharpnessProfile.atmosphericHaze;
+          const hazeColorKey = `${prismHazeHex}:${Math.round(effHaze * 40)}:${ud.isBelowViewer ? 1 : 0}`;
           if (ud.baseHex !== undefined && ud._lastHazeColorKey !== hazeColorKey) {
             ud._lastHazeColorKey = hazeColorKey;
-            ud._lastHazeHex = hazeTintHex;
+            ud._lastHazeHex = prismHazeHex;
             const atmoHex = blendHexWithAtmosphericHaze(
               ud.baseHex,
               effHaze * 0.72,
-              hazeTintHex
+              prismHazeHex
             );
             if (ud.wireMat?.uniforms?.uColor?.value?.setHex) {
               ud.wireMat.uniforms.uColor.value.setHex(atmoHex);
@@ -1555,16 +1567,18 @@ function ARViewportCanvasInner({
               ud.wallMat.color.setHex(atmoHex);
             }
           }
+          const wireScale = Number.isFinite(Number(ud.prismWireScale)) ? Number(ud.prismWireScale) : 1;
+          const wallScale = Number.isFinite(Number(ud.prismWallScale)) ? Number(ud.prismWallScale) : 1;
           if (ud.wireMat?.uniforms?.uOpacityScale) {
-            ud.wireMat.uniforms.uOpacityScale.value = approachProfile.prismWireOpacity;
+            ud.wireMat.uniforms.uOpacityScale.value = approachProfile.prismWireOpacity * wireScale;
           } else if (ud.wireMat) {
-            ud.wireMat.opacity = approachProfile.prismWireOpacity;
+            ud.wireMat.opacity = approachProfile.prismWireOpacity * wireScale;
           }
           if (ud.perimeterMat) {
-            ud.perimeterMat.opacity = approachProfile.prismWireOpacity;
+            ud.perimeterMat.opacity = approachProfile.prismWireOpacity * wireScale;
           }
           if (ud.wallMat) {
-            ud.wallMat.opacity = approachProfile.prismWallOpacity;
+            ud.wallMat.opacity = approachProfile.prismWallOpacity * wallScale;
           }
           updateThreeWireframeDepthFade(sub, camera.position, {
             camera,
@@ -1603,23 +1617,35 @@ function ARViewportCanvasInner({
             isPainting: isPaintingNow
           });
 
-          const effSharp = scApproach.sharpnessProfile;
-          const effFadeMul = scApproach.fadeMultiplier;
+          const isBelowFloor = Boolean(ud.isBelowFloor);
+          const scHazeHex = isBelowFloor ? 0x66a3e0 : hazeTintHex;
+          const effSharp = isBelowFloor
+            ? {
+                ...scApproach.sharpnessProfile,
+                atmosphericHaze: Math.max(scApproach.sharpnessProfile.atmosphericHaze, 0.28),
+                saturationScale: Math.min(scApproach.sharpnessProfile.saturationScale, 0.78)
+              }
+            : scApproach.sharpnessProfile;
+          const effFadeMul = isBelowFloor
+            ? scApproach.fadeMultiplier * 0.68
+            : scApproach.fadeMultiplier;
           const effApproach = scApproach.approachProgress;
 
           if (
             Math.abs(effSharp.sharpness - (ud._lastSharpness ?? -1)) >= 0.02 ||
             Math.abs(effFadeMul - (ud._lastFadeMul ?? -1)) >= 0.02 ||
             Math.abs(effApproach - (ud._lastApproach ?? -1)) >= 0.02 ||
-            ud._lastHazeHex !== hazeTintHex
+            ud._lastHazeHex !== scHazeHex ||
+            Boolean(ud._lastBelowFloor) !== isBelowFloor
           ) {
             ud._lastSharpness = effSharp.sharpness;
             ud._lastFadeMul = effFadeMul;
             ud._lastApproach = effApproach;
-            ud._lastHazeHex = hazeTintHex;
+            ud._lastHazeHex = scHazeHex;
+            ud._lastBelowFloor = isBelowFloor;
             applyProximitySharpnessToObject3D(sub, effSharp, maxAnisotropy, {
               fadeMultiplier: effFadeMul,
-              hazeTintHex
+              hazeTintHex: scHazeHex
             });
           }
           if (!ud?.baseRingMat) continue;
@@ -1882,6 +1908,31 @@ function ARViewportCanvasInner({
       }
       if (now - lastTargetCheck > 180) {
         lastTargetCheck = now;
+        const vertMeta = activeLandVerticalRef?.current || null;
+        let nextVerticalCue = '';
+        if (
+          vertMeta &&
+          !isPublishIsolatedFrame &&
+          (modeRef.current === 'draw' || modeRef.current === 'preview')
+        ) {
+          const dy = Number(vertMeta.totalDeltaY || 0);
+          if (Math.abs(dy) >= VERTICAL_RELATION_THRESHOLD_METERS) {
+            scanFwdVec.set(0, 0, -1).applyQuaternion(camera.quaternion);
+            const livePitchDeg = (Math.asin(Math.max(-1, Math.min(1, scanFwdVec.y))) * 180) / Math.PI;
+            const fmt = formatVerticalOffsetLabel(dy, vertMeta.unitSystem || 'imperial');
+            const cleanName = String(vertMeta.displayName || '').trim();
+            const labelPrefix = cleanName ? `${cleanName} · ` : '';
+            if (dy <= -VERTICAL_RELATION_THRESHOLD_METERS && livePitchDeg > -18) {
+              nextVerticalCue = `↓ Look down · ${labelPrefix}${fmt.floors}F below`;
+            } else if (dy >= VERTICAL_RELATION_THRESHOLD_METERS && livePitchDeg < 18) {
+              nextVerticalCue = `↑ Look up · ${labelPrefix}${fmt.floors}F above`;
+            }
+          }
+        }
+        if (nextVerticalCue !== prevVerticalLookCueRef.current) {
+          prevVerticalLookCueRef.current = nextVerticalCue;
+          onVerticalLookCueChangeRef.current?.(nextVerticalCue);
+        }
         if (
           !isPublishIsolatedFrame &&
           modeRef.current === 'preview' &&
@@ -2258,6 +2309,7 @@ function ARViewportCanvasInner({
     snapshotCaptureBridgeRef,
     snapshotEligibleRef,
     nearbyCameraLandRef,
+    activeLandVerticalRef,
     surfaceAnchorRef,
     surfaceMarkerRef,
     toolRef,
