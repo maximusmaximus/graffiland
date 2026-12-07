@@ -377,8 +377,16 @@ describe('Notifications & Approvals "Go to Land" Navigation UI (React + jsdom)',
     await RTL.waitFor(() => {
       assert.ok(view.getByTestId('notif-go-to-land-btn'));
     });
-    assert.match(view.getByTestId('notif-go-to-land-btn').textContent, /\bLand\b/);
-    assert.ok(view.getByTestId('notif-art-link'), 'Secondary Art link should still remain available');
+    const goLandBtn = view.getByTestId('notif-go-to-land-btn');
+    assert.equal(goLandBtn.textContent.trim(), '', 'Go to Land button should render as land emoji icon-only');
+    assert.match(goLandBtn.getAttribute('aria-label') || '', /Go to Land/i);
+    assert.match(goLandBtn.querySelector('img')?.getAttribute('src') || '', /1f5fa/);
+    const secondaryArtBtn = view.getByTestId('notif-art-link');
+    assert.ok(secondaryArtBtn, 'Secondary View Art button should still remain available');
+    assert.equal(secondaryArtBtn.textContent.trim(), '', 'View Art button should render as 👀 icon-only');
+    assert.ok(secondaryArtBtn.classList.contains('btn'));
+    assert.match(secondaryArtBtn.getAttribute('aria-label') || '', /View Art/i);
+    assert.match(secondaryArtBtn.querySelector('img')?.getAttribute('src') || '', /1f440/);
 
     // Click persisted Go to Land button -> emits open_land with exact parcelId
     RTL.fireEvent.click(view.getByTestId('notif-go-to-land-btn'));

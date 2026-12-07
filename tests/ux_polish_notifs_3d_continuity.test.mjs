@@ -229,12 +229,13 @@ describe('UX Polish: Friendly Retry Alerts, 3D Notif Preview, Drift Warning Safe
         RTL.fireEvent.click(view.getByRole('button', { name: /Notifications/i }));
       });
 
-      // Open Land is now a proper styled button with emoji (not a plain underlined text link)
+      // Open Land is now a clean icon-only styled button with land emoji (🗺️) and accessible label
       const openLandBtn = view.getByTestId('notif-approve-land-btn');
       assert.ok(openLandBtn.classList.contains('btn'), 'Open Land must use button styling');
       assert.ok(openLandBtn.classList.contains('notif-open-land-btn'));
       assert.ok(openLandBtn.querySelector('.xero-icon'), 'Land button must include an emoji icon');
-      assert.match(openLandBtn.textContent, /\bLand\b/i);
+      assert.equal(openLandBtn.textContent.trim(), '');
+      assert.match(openLandBtn.getAttribute('aria-label') || '', /Go to Land/i);
 
       // Inline 3D model preview renders below message text and above action buttons with orbit enabled & zoom disabled
       const previewStage = view.getByTestId('notif-3d-preview-stage');
