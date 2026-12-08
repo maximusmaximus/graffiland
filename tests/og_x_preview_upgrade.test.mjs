@@ -13,6 +13,7 @@ import {
   formatOgLandDimensions,
   isLandSculptureListReadyForOg,
   isReadOnlyMcpToolName,
+  mapViewportToOgCameraAngle,
   OG_IMAGE_HEIGHT,
   OG_IMAGE_WIDTH,
   OG_RENDER_VERSION,
@@ -373,5 +374,76 @@ describe('OG & X.com Preview Upgrade (Real Logo, Best Angle, Safe-Zone & Freshne
     );
     assert.match(workerSrc, /purgeOgEdgeCache\(\{ parcelId: effectiveParcelId, sculptureId \}\)/);
     assert.match(workerSrc, /sculptureId: deletedId/);
+  });
+
+  test('7. mapViewportToOgCameraAngle maps MapLibre 3D pose to parcel-local studio camera & wires Use Current Angle button', () => {
+    // Rejects missing / empty / non-numeric viewports cleanly
+    assert.equal(mapViewportToOgCameraAngle(null), null);
+    assert.equal(mapViewportToOgCameraAngle({}), null);
+    assert.equal(mapViewportToOgCameraAngle({ bearing: 'nan', pitch: '' }), null);
+
+    // Cardinal bearings with unrotated parcel (rotationDeg = 0)
+    const north = mapViewportToOgCameraAngle({ bearing: 0, pitch: 60 });
+    assert.equal(north.azimuthDeg, 0);
+    assert.equal(north.elevationDeg, 30);
+    assert.equal(north.cardinal, 'N');
+    assert.equal(north.label, '0° N · 30° elev');
+
+    const east = mapViewportToOgCameraAngle({ bearing: 90, pitch: 72 });
+    assert.equal(east.azimuthDeg, 270);
+    assert.equal(east.elevationDeg, 18);
+    assert.equal(east.cardinal, 'E');
+
+    const south = mapViewportToOgCameraAngle({ bearing: 180, pitch: 45 });
+    assert.equal(south.azimuthDeg, 180);
+    assert.equal(south.elevationDeg, 45);
+    assert.equal(south.cardinal, 'S');
+
+    const west = mapViewportToOgCameraAngle({ bearing: -90, pitch: 62 });
+    assert.equal(west.bearingDeg, 270);
+    assert.equal(west.azimuthDeg, 90);
+    assert.equal(west.elevationDeg, 28);
+    assert.equal(west.cardinal, 'W');
+
+    // Clockwise parcel rotation compensation: looking East (+90°) into a +90° CW parcel faces parcel-local North (az 0°)
+    const rotated = mapViewportToOgCameraAngle(
+      { bearing: 90, pitch: 58 },
+      { volume: { rotationDeg: 90 } }
+    );
+    assert.equal(rotated.azimuthDeg, 0);
+    assert.equal(rotated.elevationDeg, 32);
+
+    // Extreme pitch clamping keeps ground plane visible and avoids gimbal flip
+    assert.equal(mapViewportToOgCameraAngle({ bearing: 35, pitch: 0 }).elevationDeg, 76);
+    assert.equal(mapViewportToOgCameraAngle({ bearing: 35, pitch: 90 }).elevationDeg, 8);
+
+    // Wiring across renderer, card, PlotVisitView, and canary live status build
+    const rendererSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/utils/landPreviewRenderer.js'),
+      'utf8'
+    );
+    assert.match(rendererSrc, /cameraAngle = null/);
+    assert.match(rendererSrc, /hasCustomCameraAngle/);
+
+    const cardSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/LandOgPreviewCard.jsx'),
+      'utf8'
+    );
+    assert.match(cardSrc, /getCurrentCameraAngle = null/);
+    assert.match(cardSrc, /data-testid="land-og-capture-angle-btn"/);
+    assert.match(cardSrc, /testId="land-og-capture-angle-spray-loader"/);
+
+    const plotSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/PlotVisitView.jsx'),
+      'utf8'
+    );
+    assert.match(plotSrc, /mapViewportToOgCameraAngle/);
+    assert.match(plotSrc, /getCurrentCameraAngle=\{/);
+
+    const canarySrc = fs.readFileSync(
+      path.join(ROOT, '.github/workflows/cd-canary.yml'),
+      'utf8'
+    );
+    assert.match(canarySrc, /FETCH_LIVE_STATUS_SNAPSHOT:\s*['"]?1['"]?/);
   });
 });

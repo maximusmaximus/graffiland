@@ -444,9 +444,9 @@ function useNotificationEngine({
   const [activeTab, setActiveTab] = useState('inbox');
   const [rawNotifications, setRawNotifications] = useState([]);
   const rawNotificationsRef = useRef([]);
-  useEffect(() => {
-    rawNotificationsRef.current = rawNotifications;
-  }, [rawNotifications]);
+  // Keep ref synchronized immediately during render so cross-component events fired right after
+  // a DOM commit (before passive effects flush) never inspect a stale notification list.
+  rawNotificationsRef.current = rawNotifications;
   const [serverUnreadCount, setServerUnreadCount] = useState(0);
   const [serverHistoryCount, setServerHistoryCount] = useState(0);
   const [hasFullUnreadPage, setHasFullUnreadPage] = useState(false);
@@ -748,8 +748,15 @@ function useNotificationEngine({
   const allNotifications = useMemo(
     () =>
       rawNotifications.filter((n) => {
+        const sigReqId = String(n?.meta?.requestId || '').trim();
+        const isSigReqAlert =
+          n?.actionType === 'open_land_approval' ||
+          n?.type === 'signature_request' ||
+          (sigReqId && String(n?.dedupeKey || '').trim() === `sigreq:${sigReqId}`);
+        if (isSigReqAlert && sigReqId && resolvedRequestIds.has(sigReqId)) {
+          return false;
+        }
         if (n.actionType === 'open_land_approval' && n.meta?.requestId) {
-          if (resolvedRequestIds.has(n.meta.requestId)) return false;
           if (pendingById.has(n.meta.requestId)) return true;
           // While parent pending list is still loading, preserve unread approval alerts (no 0 flicker)
           return !hasPendingSync && !n.read;
@@ -1120,7 +1127,12 @@ function useNotificationEngine({
           setFetchedGovProposals(freshGovPending);
           setFetchedGovProposalsLoaded(true);
         }
-        const unreadList = list.filter((n) => n && !n.read);
+        const unreadList = list.filter((n) => {
+          if (!n || n.read) return false;
+          const rid = String(n.id || '').trim();
+          if (rid && syncedReadIdsRef.current.has(rid)) return false;
+          return true;
+        });
         const reportedUnread = Number.isFinite(Number(res?.unreadCount))
           ? Number(res.unreadCount)
           : unreadList.length;
@@ -1128,17 +1140,20 @@ function useNotificationEngine({
           list.length >= NOTIF_FETCH_LIMIT && unreadList.length >= NOTIF_FETCH_LIMIT
         );
         setRawNotifications((prev) => {
-          if (!openRef.current || viewedWhileOpenIdsRef.current.size === 0) {
-            return unreadList;
+          let next = unreadList;
+          if (openRef.current && viewedWhileOpenIdsRef.current.size > 0) {
+            const freshIds = new Set(unreadList.map((n) => n.id));
+            const stillViewing = prev.filter(
+              (n) => n && viewedWhileOpenIdsRef.current.has(n.id) && !freshIds.has(n.id)
+            );
+            if (stillViewing.length > 0) {
+              next = [...unreadList, ...stillViewing].sort((a, b) =>
+                String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
+              );
+            }
           }
-          const freshIds = new Set(unreadList.map((n) => n.id));
-          const stillViewing = prev.filter(
-            (n) => n && viewedWhileOpenIdsRef.current.has(n.id) && !freshIds.has(n.id)
-          );
-          if (stillViewing.length === 0) return unreadList;
-          return [...unreadList, ...stillViewing].sort((a, b) =>
-            String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
-          );
+          rawNotificationsRef.current = next;
+          return next;
         });
         setServerUnreadCount(Math.max(0, reportedUnread));
         if (Number.isFinite(Number(res?.readCount))) {

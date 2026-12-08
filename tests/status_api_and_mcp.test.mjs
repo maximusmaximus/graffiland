@@ -305,10 +305,90 @@ describe('Public Status API, Probe History, MCP Status Tools & Discovery', () =>
     );
     assert.equal(rSharePng.status, 200);
     assert.equal(rSharePng.headers.get('content-type'), 'image/png');
+    assert.equal(rSharePng.headers.get('x-og-source'), 'live-status-d1');
+    assert.match(rSharePng.headers.get('x-og-content-sig') || '', /^og-[0-9a-f]{8}$/);
     const pngBytes = new Uint8Array(await rSharePng.arrayBuffer());
     assert.equal(pngBytes[0], 137);
     assert.equal(pngBytes[1], 80);
     assert.equal(pngBytes[2], 78);
     assert.equal(pngBytes[3], 71);
+
+    // spray.land/status/og/*.png serves live D1 counts (fixes 0/0 build-time fallback)
+    const rLiveStatusOg = await worker.fetch(
+      new Request('https://spray.land/status/og/overview.png?v=og-deadbeef'),
+      env,
+      ctx
+    );
+    assert.equal(rLiveStatusOg.status, 200);
+    assert.equal(rLiveStatusOg.headers.get('content-type'), 'image/png');
+    assert.equal(rLiveStatusOg.headers.get('x-og-source'), 'live-status-d1');
+    assert.equal(
+      rLiveStatusOg.headers.get('x-og-content-sig'),
+      rSharePng.headers.get('x-og-content-sig'),
+      'static /status/og/overview.png matches live /share/status/overview.png signature'
+    );
+    const liveOgBytes = new Uint8Array(await rLiveStatusOg.arrayBuffer());
+    assert.equal(liveOgBytes[0], 137);
+    assert.equal(liveOgBytes[1], 80);
+
+    const rLiveModelOg = await worker.fetch(
+      new Request('https://spray.land/status/og/model-kenney.png'),
+      env,
+      ctx
+    );
+    assert.equal(rLiveModelOg.status, 200);
+    assert.equal(rLiveModelOg.headers.get('content-type'), 'image/png');
+    assert.equal(rLiveModelOg.headers.get('x-og-source'), 'live-status-d1');
+
+    // Outage-safe fallthrough: if D1 throws on /status/og/*.png, falls through to env.ASSETS
+    const staticFallbackStub = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const envWithAssets = {
+      ...env,
+      ASSETS: {
+        fetch: async (req) =>
+          new Response(staticFallbackStub, {
+            status: 200,
+            headers: {
+              'content-type': 'image/png',
+              'x-static-fallback': new URL(req.url).pathname
+            }
+          })
+      }
+    };
+    const rUnknownModel = await worker.fetch(
+      new Request('https://spray.land/status/og/model-nonexistent999.png'),
+      envWithAssets,
+      ctx
+    );
+    assert.equal(rUnknownModel.headers.get('x-static-fallback'), '/status/og/model-nonexistent999.png');
+
+    // Missing DB binding falls through directly to pre-rendered static env.ASSETS PNG
+    const rNoDbFallback = await worker.fetch(
+      new Request('https://spray.land/status/og/overview.png'),
+      { ...envWithAssets, DB: null },
+      ctx
+    );
+    assert.equal(rNoDbFallback.status, 200);
+    assert.equal(rNoDbFallback.headers.get('x-static-fallback'), '/status/og/overview.png');
+
+    // Simulated D1 query outage still returns a valid 200 image/png without 500ing
+    const envOutage = {
+      ...envWithAssets,
+      DB: {
+        prepare() {
+          throw new Error('simulated D1 outage');
+        }
+      }
+    };
+    const rOutagePng = await worker.fetch(
+      new Request('https://spray.land/status/og/overview.png'),
+      envOutage,
+      ctx
+    );
+    assert.equal(rOutagePng.status, 200);
+    assert.equal(rOutagePng.headers.get('content-type'), 'image/png');
+    const outageBytes = new Uint8Array(await rOutagePng.arrayBuffer());
+    assert.equal(outageBytes[0], 137);
+    assert.equal(outageBytes[1], 80);
   });
 });

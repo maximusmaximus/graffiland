@@ -50,7 +50,11 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build:pages
+      - name: Build production app & live Status Portal snapshot
+        env:
+          PUBLIC_URL: https://spray.land
+          FETCH_LIVE_STATUS_SNAPSHOT: '1'
+        run: npm run build:pages
 
       - name: Apply idempotent D1 schema baseline & additive migrations
         run: |

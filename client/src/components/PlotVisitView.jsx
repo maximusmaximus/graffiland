@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import {
   buildShortOgShareVersion,
-  computeLandOgContentSig
+  computeLandOgContentSig,
+  mapViewportToOgCameraAngle
 } from '../../../shared/landOgImage.mjs';
 import {
   buildParcelShareUrl,
@@ -4993,6 +4994,25 @@ export default function PlotVisitView({
                         parcel={activeParcel}
                         sculptures={activeSculptures}
                         isLandOwner={isLandOwner}
+                        getCurrentCameraAngle={
+                          mapDimensionMode === '3d'
+                            ? () => {
+                                const vp = sharedViewportRef.current;
+                                const has3dPose =
+                                  vp &&
+                                  ((vp.bearing !== null &&
+                                    vp.bearing !== undefined &&
+                                    Number.isFinite(Number(vp.bearing))) ||
+                                    (vp.pitch !== null &&
+                                      vp.pitch !== undefined &&
+                                      Number.isFinite(Number(vp.pitch))));
+                                return mapViewportToOgCameraAngle(
+                                  has3dPose ? vp : { bearing: -34, pitch: 60 },
+                                  activeParcel
+                                );
+                              }
+                            : null
+                        }
                         onOgSettingsUpdated={(updated) => {
                           if (!updated) return;
                           const mergedParcel = {

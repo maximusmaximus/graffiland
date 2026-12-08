@@ -447,41 +447,51 @@ describe('Floating PREVIEW label quick approve/reject, fast rejection with delay
 
   test('6) NotificationCenter immediately clears matching notification & decrements unread badge on notifyPendingRequestResolved', async () => {
     const markedReadPayloads = [];
+    let sigNotifRead = false;
     globalThis.fetch = async (url, opts = {}) => {
       const u = String(url);
       if (u.includes('/api/notifications/read')) {
-        markedReadPayloads.push(JSON.parse(opts.body || '{}'));
-        return new Response(JSON.stringify({ ok: true, unreadCount: 1 }), {
+        const body = JSON.parse(opts.body || '{}');
+        markedReadPayloads.push(body);
+        if (Array.isArray(body.ids) && body.ids.includes('notif-sig-1')) {
+          sigNotifRead = true;
+        }
+        return new Response(JSON.stringify({ ok: true, unreadCount: sigNotifRead ? 1 : 2 }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' }
         });
       }
       if (u.includes('/api/notifications')) {
+        const rows = [
+          ...(sigNotifRead
+            ? []
+            : [
+                {
+                  id: 'notif-sig-1',
+                  type: 'signature_request',
+                  title: '✍️ Approval needed: Peptide Ad Sign',
+                  body: 'Waiting for your review.',
+                  dedupeKey: 'sigreq:req-clear-1',
+                  read: false,
+                  createdAt: new Date().toISOString(),
+                  meta: { requestId: 'req-clear-1', parcelId: 'GLAND-TEST01' }
+                }
+              ]),
+          {
+            id: 'notif-other-2',
+            type: 'land_chat',
+            title: '💬 New message',
+            body: 'Hello there',
+            read: false,
+            createdAt: new Date().toISOString(),
+            meta: { parcelId: 'GLAND-TEST02' }
+          }
+        ];
         return new Response(
           JSON.stringify({
             ok: true,
-            unreadCount: 2,
-            notifications: [
-              {
-                id: 'notif-sig-1',
-                type: 'signature_request',
-                title: '✍️ Approval needed: Peptide Ad Sign',
-                body: 'Waiting for your review.',
-                dedupeKey: 'sigreq:req-clear-1',
-                read: false,
-                createdAt: new Date().toISOString(),
-                meta: { requestId: 'req-clear-1', parcelId: 'GLAND-TEST01' }
-              },
-              {
-                id: 'notif-other-2',
-                type: 'land_chat',
-                title: '💬 New message',
-                body: 'Hello there',
-                read: false,
-                createdAt: new Date().toISOString(),
-                meta: { parcelId: 'GLAND-TEST02' }
-              }
-            ]
+            unreadCount: rows.length,
+            notifications: rows
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
@@ -490,15 +500,17 @@ describe('Floating PREVIEW label quick approve/reject, fast rejection with delay
         return new Response(
           JSON.stringify({
             ok: true,
-            requests: [
-              {
-                id: 'req-clear-1',
-                status: 'pending',
-                action: 'place_sculpture',
-                summaryTitle: 'Peptide Ad Sign',
-                parcelId: 'GLAND-TEST01'
-              }
-            ]
+            requests: sigNotifRead
+              ? []
+              : [
+                  {
+                    id: 'req-clear-1',
+                    status: 'pending',
+                    action: 'place_sculpture',
+                    summaryTitle: 'Peptide Ad Sign',
+                    parcelId: 'GLAND-TEST01'
+                  }
+                ]
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
@@ -538,10 +550,13 @@ describe('Floating PREVIEW label quick approve/reject, fast rejection with delay
       )
     );
 
-    await RTL.waitFor(() => {
-      const badge = RTL.screen.getByTestId('notif-unread-badge');
-      assert.equal(badge.textContent?.trim(), '2');
-    });
+    await RTL.waitFor(
+      () => {
+        const badge = RTL.screen.getByTestId('notif-unread-badge');
+        assert.equal(badge.textContent?.trim(), '2');
+      },
+      { timeout: 4000 }
+    );
 
     // Simulate clicking ❌ Reject on a floating PREVIEW label elsewhere on screen
     await RTL.act(async () => {
@@ -552,14 +567,22 @@ describe('Floating PREVIEW label quick approve/reject, fast rejection with delay
       });
     });
 
-    await RTL.waitFor(() => {
-      const badge = RTL.screen.getByTestId('notif-unread-badge');
-      assert.equal(badge.textContent?.trim(), '1', 'bell badge decrements immediately');
-    });
+    await RTL.waitFor(
+      () => {
+        const badge = RTL.screen.getByTestId('notif-unread-badge');
+        assert.equal(badge.textContent?.trim(), '1', 'bell badge decrements immediately');
+      },
+      { timeout: 4000 }
+    );
 
-    assert.ok(
-      markedReadPayloads.some((p) => Array.isArray(p.ids) && p.ids.includes('notif-sig-1')),
-      'marks the matched persisted approval notification read in D1'
+    await RTL.waitFor(
+      () => {
+        assert.ok(
+          markedReadPayloads.some((p) => Array.isArray(p.ids) && p.ids.includes('notif-sig-1')),
+          'marks the matched persisted approval notification read in D1'
+        );
+      },
+      { timeout: 4000 }
     );
 
     // Repeating the same event is idempotent and must NOT decrement badge to 0

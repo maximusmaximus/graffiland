@@ -456,7 +456,7 @@ function fitPerspectiveCameraToBoxes(
 async function renderOneLandPreviewDetailed(
   land,
   sculpturesOverride,
-  { width, height, ogFraming = false, modelLoadTimeoutMs = 0 }
+  { width, height, ogFraming = false, modelLoadTimeoutMs = 0, cameraAngle = null }
 ) {
   activeLandRenderCount += 1;
   cancelIdleDisposeTimer();
@@ -662,13 +662,23 @@ async function renderOneLandPreviewDetailed(
     ctx.scene.add(root);
     root.updateMatrixWorld(true);
 
-    // Choose the BEST 3/4 angled shot separating every object cleanly across the wide frame
-    const bestAngle = selectBestLandCameraAngle({
-      widthM,
-      depthM,
-      heightM,
-      items: angleItems
-    });
+    // Use explicit owner-chosen camera angle when provided; otherwise choose the BEST 3/4 angled shot
+    const hasCustomCameraAngle =
+      Boolean(cameraAngle) &&
+      Number.isFinite(Number(cameraAngle.azimuthDeg)) &&
+      Number.isFinite(Number(cameraAngle.elevationDeg));
+    const bestAngle = hasCustomCameraAngle
+      ? {
+          azimuthDeg: (((Number(cameraAngle.azimuthDeg) % 360) + 360) % 360),
+          elevationDeg: Math.max(8, Math.min(76, Number(cameraAngle.elevationDeg))),
+          custom: true
+        }
+      : selectBestLandCameraAngle({
+          widthM,
+          depthM,
+          heightM,
+          items: angleItems
+        });
 
     // Frame tightly around all actual mounted 3D artworks (+ subtle floor context) so every object pops!
     const boxesToFit =
@@ -739,7 +749,7 @@ async function renderOneLandPreviewDetailed(
 export function renderLandOgWebglShot(
   land,
   sculpturesOverride = null,
-  { width = 1200, height = 630, force = false } = {}
+  { width = 1200, height = 630, force = false, cameraAngle = null } = {}
 ) {
   if (!land) {
     return Promise.resolve({
@@ -750,6 +760,10 @@ export function renderLandOgWebglShot(
       isRealWebgl: false
     });
   }
+  const hasCustomAngle =
+    Boolean(cameraAngle) &&
+    Number.isFinite(Number(cameraAngle.azimuthDeg)) &&
+    Number.isFinite(Number(cameraAngle.elevationDeg));
   const key = `${getLandPreviewSignature(land, sculpturesOverride, { width, height })}|og`;
   const promise = renderChain
     .then(() =>
@@ -757,11 +771,12 @@ export function renderLandOgWebglShot(
         width,
         height,
         ogFraming: true,
-        modelLoadTimeoutMs: force ? 12000 : 9000
+        modelLoadTimeoutMs: force ? 12000 : 9000,
+        cameraAngle: hasCustomAngle ? cameraAngle : null
       })
     )
     .then((result) => {
-      if (result?.dataUrl && result.isRealWebgl && result.isComplete) {
+      if (!hasCustomAngle && result?.dataUrl && result.isRealWebgl && result.isComplete) {
         setCacheEntry(key, result.dataUrl);
       }
       return result;

@@ -25968,6 +25968,18 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   flex-wrap: wrap;
 }
 
+.land-og-capture-angle-btn {
+  border-color: rgba(0, 245, 212, 0.42);
+  background: rgba(0, 245, 212, 0.1);
+  color: #a7fff2;
+}
+
+.land-og-capture-angle-btn:hover:not(:disabled) {
+  border-color: rgba(0, 245, 212, 0.72);
+  background: rgba(0, 245, 212, 0.18);
+  color: #e6fffb;
+}
+
 .land-og-suggested-dims {
   font-size: 10px;
   color: #93c5fd;

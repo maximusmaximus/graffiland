@@ -529,6 +529,58 @@ export function selectBestSculptureCameraAngle({
   return { azimuthDeg, elevationDeg };
 }
 
+const OG_COMPASS_CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+/**
+ * Converts a live MapLibre 3D viewport (`bearing`, `pitch`) into the matching parcel-local
+ * Three.js studio camera angle (`azimuthDeg`, `elevationDeg`) for `renderLandOgWebglShot`.
+ * Accounts for the parcel's clockwise `rotationDeg` so the captured OG card matches the exact
+ * side and tilt the owner is currently viewing.
+ * @param {{ bearing?: number | string | null, bearingDeg?: number | string | null, pitch?: number | string | null, pitchDeg?: number | string | null } | null | undefined} viewport
+ * @param {{ rotationDeg?: number | string | null, volume?: { rotationDeg?: number | string | null } } | null} [parcel]
+ */
+export function mapViewportToOgCameraAngle(viewport, parcel = null) {
+  if (!viewport || typeof viewport !== 'object') return null;
+  const rawBearing = viewport.bearing ?? viewport.bearingDeg;
+  const rawPitch = viewport.pitch ?? viewport.pitchDeg;
+  const hasBearing =
+    rawBearing !== null &&
+    rawBearing !== undefined &&
+    rawBearing !== '' &&
+    Number.isFinite(Number(rawBearing));
+  const hasPitch =
+    rawPitch !== null &&
+    rawPitch !== undefined &&
+    rawPitch !== '' &&
+    Number.isFinite(Number(rawPitch));
+  if (!hasBearing && !hasPitch) return null;
+
+  const roundedBearing =
+    Math.round(((((hasBearing ? Number(rawBearing) : 0) % 360) + 360) % 360) * 10) / 10;
+  const bearingDeg = roundedBearing === 360 ? 0 : roundedBearing;
+  const rawRot = parcel?.volume?.rotationDeg ?? parcel?.rotationDeg ?? 0;
+  const parcelRotationDeg = Number.isFinite(Number(rawRot)) ? Number(rawRot) : 0;
+  const roundedAz =
+    Math.round((((-(bearingDeg - parcelRotationDeg)) % 360) + 360) % 360 * 10) / 10;
+  const azimuthDeg = roundedAz === 360 ? 0 : roundedAz;
+
+  const pitchDeg =
+    Math.round(Math.max(0, Math.min(85, hasPitch ? Number(rawPitch) : 58)) * 10) / 10;
+  const elevationDeg = Math.round(Math.max(8, Math.min(76, 90 - pitchDeg)) * 10) / 10;
+  const cardinal = OG_COMPASS_CARDINALS[Math.round(bearingDeg / 45) % 8];
+  const label = `${Math.round(bearingDeg)}° ${cardinal} · ${Math.round(elevationDeg)}° elev`;
+
+  return {
+    azimuthDeg,
+    elevationDeg,
+    bearingDeg,
+    pitchDeg,
+    parcelRotationDeg,
+    cardinal,
+    label
+  };
+}
+
 const OG_IMAGE_DATA_URL_RE = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
 
 function decodeBase64ToBytes(b64) {
