@@ -9157,7 +9157,7 @@ export default {
             adminHeaders.set('Content-Signal', 'search=no, ai-input=no, ai-train=no');
             adminHeaders.set(
               'Content-Security-Policy',
-              "default-src 'self'; script-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://api.spray.land https://spray.land https://admin.spray.land https://accounts.google.com; frame-src https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+              "default-src 'self'; script-src 'self' https://accounts.google.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://api.spray.land https://spray.land https://admin.spray.land https://accounts.google.com https://cloudflareinsights.com; frame-src https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
             );
             return new Response(request.method === 'HEAD' ? null : adminRes.body, {
               status: adminRes.status,

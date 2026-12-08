@@ -1,3 +1,5 @@
+import { haversineMeters } from '../../../shared/chatPolicy.mjs';
+
 export const MOBILE_3D_MAP_MAX_PIXEL_RATIO = 1.5;
 export const DESKTOP_3D_MAP_MAX_PIXEL_RATIO = 2;
 export const SHOWCASE_3D_MAP_MAX_PIXEL_RATIO = 4;
@@ -58,6 +60,8 @@ function approxDistSq(a, b) {
  * so expanding to Full Screen with 30+ lands never triggers mobile WebGL OOM context loss.
  * Distant sculptures beyond the mobile cap still render via MapLibre's native GPU extrusions.
  */
+export const FOCUSED_PARCEL_KEEP_RADIUS_METERS = 500;
+
 export function selectPrioritizedThreeLayerSculptures(
   sculptures = [],
   {
@@ -66,6 +70,7 @@ export function selectPrioritizedThreeLayerSculptures(
     showcaseMode = false,
     overviewZoom = false,
     visibleParcelIds = null,
+    prefetchParcelIds = null,
     focusedParcelId = '',
     selectedSculptureId = '',
     focusCoords = null,
@@ -75,15 +80,54 @@ export function selectPrioritizedThreeLayerSculptures(
   const visible = (Array.isArray(sculptures) ? sculptures : []).filter(
     (sc) => sc && sc.id && !sc.hidden
   );
-  if (isDesktop || showcaseMode) return visible;
+  if (showcaseMode) return visible;
 
-  const visibleSet =
-    visibleParcelIds instanceof Set
-      ? new Set(Array.from(visibleParcelIds, (id) => String(id || '').trim().toUpperCase()).filter(Boolean))
-      : Array.isArray(visibleParcelIds)
-        ? new Set(visibleParcelIds.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean))
-        : null;
+  const hasExplicitVisibleList =
+    visibleParcelIds instanceof Set || Array.isArray(visibleParcelIds);
+  const visibleSet = hasExplicitVisibleList
+    ? new Set(
+        Array.from(visibleParcelIds, (id) => String(id || '').trim().toUpperCase()).filter(Boolean)
+      )
+    : null;
+  const prefetchSet =
+    prefetchParcelIds instanceof Set || Array.isArray(prefetchParcelIds)
+      ? new Set(
+          Array.from(prefetchParcelIds, (id) => String(id || '').trim().toUpperCase()).filter(
+            Boolean
+          )
+        )
+      : null;
   const hasVisibleFilter = Boolean(visibleSet && visibleSet.size > 0);
+  const focusedPid = String(focusedParcelId || '').toUpperCase();
+  const selId = String(selectedSculptureId || '');
+  const fLat = Number(focusCoords?.lat);
+  const fLng = Number(focusCoords?.lng);
+  const hasFocusCoords = Number.isFinite(fLat) && Number.isFinite(fLng);
+
+  const isWithinLocalFocus = (sc) => {
+    if (!hasFocusCoords) return true;
+    const sLat = Number(sc?.lat);
+    const sLng = Number(sc?.lng);
+    if (!Number.isFinite(sLat) || !Number.isFinite(sLng)) return false;
+    return haversineMeters(fLat, fLng, sLat, sLng) <= FOCUSED_PARCEL_KEEP_RADIUS_METERS;
+  };
+
+  // When an explicit screen-visibility list is supplied, never load or keep far-away
+  // off-screen models in GPU memory — on EITHER desktop or mobile!
+  const candidatePool = hasExplicitVisibleList
+    ? visible.filter((sc) => {
+        if (sc.isPendingPreview) return true;
+        if (selId && String(sc.id) === selId) return true;
+        const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
+        if (!pidUpper) return isWithinLocalFocus(sc);
+        if (visibleSet.has(pidUpper)) return true;
+        if (focusedPid && pidUpper === focusedPid && isWithinLocalFocus(sc)) return true;
+        if (prefetchSet && prefetchSet.has(pidUpper) && isWithinLocalFocus(sc)) return true;
+        return false;
+      })
+    : visible;
+
+  if (isDesktop) return candidatePool;
 
   const cap =
     Number.isFinite(Number(maxMobileModels)) && Number(maxMobileModels) > 0
@@ -94,16 +138,13 @@ export function selectPrioritizedThreeLayerSculptures(
           ? MOBILE_3D_MAP_MAX_MODELS_FULLSCREEN
           : MOBILE_3D_MAP_MAX_MODELS_COMPACT;
 
-  const focusedPid = String(focusedParcelId || '').toUpperCase();
-  const selId = String(selectedSculptureId || '');
-
   // At city/district overview zoom on mobile, distribute GPU model slots round-robin across
   // all visible lands in view so every visible city land renders real 3D models without OOM.
   if (overviewZoom && hasVisibleFilter) {
     const inViewByParcel = new Map();
     let selectedInView = null;
-    for (let idx = 0; idx < visible.length; idx += 1) {
-      const sc = visible[idx];
+    for (let idx = 0; idx < candidatePool.length; idx += 1) {
+      const sc = candidatePool[idx];
       const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
       if (!pidUpper || !visibleSet.has(pidUpper)) continue;
       if (selId && String(sc.id) === selId) {
@@ -149,14 +190,14 @@ export function selectPrioritizedThreeLayerSculptures(
     }
   }
 
-  if (visible.length <= cap) return visible;
+  if (candidatePool.length <= cap) return candidatePool;
 
-  const ranked = visible.map((sc, idx) => {
+  const ranked = candidatePool.map((sc, idx) => {
     const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
     const isSelected = Boolean(selId && String(sc.id) === selId);
-    const isFocusedParcel = Boolean(focusedPid && pidUpper === focusedPid);
     const isInView = Boolean(hasVisibleFilter && pidUpper && visibleSet.has(pidUpper));
-    const tier = isSelected ? 0 : isFocusedParcel ? 1 : isInView ? 2 : 3;
+    const isFocusedParcel = Boolean(focusedPid && pidUpper === focusedPid);
+    const tier = isSelected ? 0 : isFocusedParcel && (isInView || !hasExplicitVisibleList) ? 1 : isInView ? 2 : 3;
     const distSq = focusCoords ? approxDistSq(sc, focusCoords) : idx;
     return { sc, tier, distSq, idx };
   });

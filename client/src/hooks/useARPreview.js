@@ -30,7 +30,7 @@ import {
   parcelLocalYawToWorldYawRad,
   tiltToRadians
 } from '../../../shared/sculpturePlacement.mjs';
-import { loadCustomModelObject } from '../utils/customModelLoader.js';
+import { evictFarCustomModelBuffers, loadCustomModelObject } from '../utils/customModelLoader.js';
 import { createDepthFadedThreePrismWireframe } from '../utils/prismDepthFade.js';
 import {
   groupNearestLandsWithSculptures,
@@ -536,6 +536,12 @@ export function useARPreview({
     return () => {
       for (const entry of entries.values()) {
         entry.cancelled = true;
+        try {
+          entry.abortController?.abort();
+        } catch {
+          // ignore abort error
+        }
+        entry.abortController = null;
         if (entry.sub) {
           entry.sub.parent?.remove?.(entry.sub);
           disposeObject3D(entry.sub);
@@ -569,6 +575,12 @@ export function useARPreview({
     const clearAllEntries = () => {
       for (const entry of entries.values()) {
         entry.cancelled = true;
+        try {
+          entry.abortController?.abort();
+        } catch {
+          // ignore abort error
+        }
+        entry.abortController = null;
         if (entry.sub?.parent) entry.sub.parent.remove(entry.sub);
         if (entry.sub) disposeObject3D(entry.sub);
       }
@@ -763,6 +775,12 @@ export function useARPreview({
       let entry = entries.get(scId);
       if (entry && entry.sig !== sig) {
         entry.cancelled = true;
+        try {
+          entry.abortController?.abort();
+        } catch {
+          // ignore abort error
+        }
+        entry.abortController = null;
         if (entry.sub?.parent) entry.sub.parent.remove(entry.sub);
         if (entry.sub) disposeObject3D(entry.sub);
         entries.delete(scId);
@@ -903,15 +921,18 @@ export function useARPreview({
           sub,
           hitProxy,
           loaded: !isCustom3d,
-          cancelled: false
+          cancelled: false,
+          abortController: null
         };
         entries.set(scId, entry);
 
         if (isCustom3d) {
           const capturedEntry = entry;
-          loadCustomModelObject(sc, resolveApiUrl)
+          const abortCtrl = new AbortController();
+          capturedEntry.abortController = abortCtrl;
+          loadCustomModelObject(sc, resolveApiUrl, { signal: abortCtrl.signal })
             .then((loaded) => {
-              if (capturedEntry.cancelled || !loaded) {
+              if (capturedEntry.cancelled || abortCtrl.signal.aborted || !loaded) {
                 if (loaded?.object3d) disposeObject3D(loaded.object3d);
                 return;
               }
@@ -1106,15 +1127,37 @@ export function useARPreview({
       }
     }
 
-    // Dispose any cached sculptures that left the active nearby/focused pool
+    // Dispose any cached sculptures that left the active nearby/focused pool & abort in-flight loads
     for (const [cachedId, cachedEntry] of entries.entries()) {
       if (!nextSculptureIds.has(cachedId)) {
         cachedEntry.cancelled = true;
+        try {
+          cachedEntry.abortController?.abort();
+        } catch {
+          // ignore abort error
+        }
+        cachedEntry.abortController = null;
         if (cachedEntry.sub?.parent) cachedEntry.sub.parent.remove(cachedEntry.sub);
         if (cachedEntry.sub) disposeObject3D(cachedEntry.sub);
         entries.delete(cachedId);
       }
     }
+
+    // Reclaim stale cached sculpture hydration records & far-away raw GLB buffers (> 450m in AR)
+    if (hydratedSculptureMapRef.current.size > 60) {
+      for (const key of Array.from(hydratedSculptureMapRef.current.keys())) {
+        if (hydratedSculptureMapRef.current.size <= 48) break;
+        if (!nextSculptureIds.has(String(key))) {
+          hydratedSculptureMapRef.current.delete(key);
+        }
+      }
+    }
+    evictFarCustomModelBuffers({
+      centerLat: anchorLoc.lat,
+      centerLng: anchorLoc.lng,
+      maxDistanceMeters: 450,
+      keepParcelIds: arSelectedLandId ? [arSelectedLandId] : null
+    });
 
     const nextVisibleItemCount = nextSculptureIds.size;
     setVisibleOtherItemsCount((prev) => (prev === nextVisibleItemCount ? prev : nextVisibleItemCount));

@@ -117,9 +117,22 @@ import XeroIcon from '../XeroIcon.jsx';
 
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
 
-// Session cache for hydrated sculpture voxel arrays so switching 2D <-> 3D is instant
+// Bounded LRU session cache for hydrated sculpture voxel arrays so switching nearby lands
+// is instant while panning far across cities releases older voxel buffers from RAM.
+const MAX_VOXEL_HYDRATION_CACHE_ENTRIES = 48;
 const voxelHydrationCache = new Map();
 const voxelHydrationInFlight = new Set();
+
+function writeBoundedVoxelCache(id, voxels) {
+  if (!id) return;
+  if (voxelHydrationCache.has(id)) voxelHydrationCache.delete(id);
+  while (voxelHydrationCache.size >= MAX_VOXEL_HYDRATION_CACHE_ENTRIES) {
+    const oldest = voxelHydrationCache.keys().next().value;
+    if (oldest === undefined) break;
+    voxelHydrationCache.delete(oldest);
+  }
+  voxelHydrationCache.set(id, voxels);
+}
 
 function parcelVolumeToFeature(parcel, vol, { isSelected = false } = {}) {
   if (!vol || !Array.isArray(vol.ring) || vol.ring.length < 4) return null;
@@ -1148,7 +1161,7 @@ export default function MobileIsometricMap({
   const neighborArrowsSigRef = useRef('');
   const threeLayerRef = useRef(null);
   const asyncModelRefitParcelRef = useRef('');
-  const visibleParcelIdsRef = useRef([]);
+  const visibleParcelIdsRef = useRef(null);
   const visibleParcelSigRef = useRef('');
   const overviewZoomActiveRef = useRef(false);
   const syncMapSourcesRef = useRef(null);
@@ -1268,13 +1281,26 @@ export default function MobileIsometricMap({
     });
   }, [sculptures, hydrationVersion]);
 
-  // Lazily hydrate voxels for the focused land and currently visible in-view lands when entering 3D map
+  // Lazily hydrate voxels STRICTLY for the focused land and currently visible in-view lands
+  // (never downloading off-screen voxel payloads that the user cannot see).
   useEffect(() => {
     const primaryPid = String(primaryEntry?.parcel?.parcelId || '').toUpperCase();
     const visibleHydrateSet = new Set(
       (visibleParcelIdsForHydration || []).map((id) => String(id || '').toUpperCase()).filter(Boolean)
     );
-    const prioritized = [...(sculptures || [])].sort((a, b) => {
+    const hasScope = Boolean(primaryPid || visibleHydrateSet.size > 0);
+    if (!hasScope) return undefined;
+
+    const scoped = (sculptures || []).filter((sc) => {
+      if (!sc || !sc.id || sc.isPendingPreview || sc.hidden) return false;
+      const pid = String(sc.parcelId || '').toUpperCase();
+      if (!pid) return true;
+      if (visibleHydrateSet.size > 0 && visibleHydrateSet.has(pid)) return true;
+      if (primaryPid && pid === primaryPid) return true;
+      return false;
+    });
+
+    const prioritized = scoped.sort((a, b) => {
       const aPid = String(a?.parcelId || '').toUpperCase();
       const bPid = String(b?.parcelId || '').toUpperCase();
       const aPrimary = primaryPid && aPid === primaryPid ? 2 : visibleHydrateSet.has(aPid) ? 1 : 0;
@@ -1286,10 +1312,6 @@ export default function MobileIsometricMap({
     const targets = prioritized
       .filter(
         (sc) =>
-          sc &&
-          sc.id &&
-          !sc.isPendingPreview &&
-          !sc.hidden &&
           sc.modelType !== 'custom-3d' &&
           (!Array.isArray(sc.voxels) || sc.voxels.length === 0) &&
           !voxelHydrationCache.has(sc.id) &&
@@ -1308,7 +1330,7 @@ export default function MobileIsometricMap({
         .then((res) => {
           const voxels = res?.sculpture?.voxels;
           if (Array.isArray(voxels) && voxels.length > 0) {
-            voxelHydrationCache.set(sc.id, voxels);
+            writeBoundedVoxelCache(sc.id, voxels);
             if (!cancelled) setHydrationVersion((v) => v + 1);
           }
         })
@@ -1835,9 +1857,7 @@ export default function MobileIsometricMap({
       visibleParcelSigRef.current = nextVisibleKey;
       visibleParcelIdsRef.current = visibleOnScreenParcelIds;
       overviewZoomActiveRef.current = isOverviewZoom;
-      if (visibleOnScreenParcelIds.length > 0) {
-        setVisibleParcelIdsForHydration(visibleOnScreenParcelIds);
-      }
+      setVisibleParcelIdsForHydration(visibleOnScreenParcelIds);
       if (!visibleSyncRafRef.current) {
         const schedule =
           typeof requestAnimationFrame === 'function'

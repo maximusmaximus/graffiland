@@ -13,7 +13,11 @@ import {
 import { buildVoxelGroup, disposeObject3D } from '../components/VoxelEngine3D.js';
 import {
   enforceCrispTexturesAndShading,
+  evictFarCustomModelBuffers,
+  hasCachedCustomModelBuffer,
+  isModelAbortError,
   loadCustomModelObject,
+  prefetchCustomModelBuffer,
   registerKtx2Renderer
 } from './customModelLoader.js';
 import { MODEL_RENDER_CONTINUITY } from './modelRenderContinuity.js';
@@ -36,6 +40,172 @@ export const DESKTOP_MAP_LAND_HYSTERESIS_METERS = 18;
 export const DESKTOP_MAP_IN_VIEW_MIN_ZOOM = 9.5;
 export const DESKTOP_MAP_MAX_IN_VIEW_ACTIVE_LANDS = 12;
 export const MAP_MIN_CLOSEST_RENDERED_MODELS = 5;
+export const DESKTOP_MAP_VIEW_PADDING_PX = 40;
+export const DESKTOP_MAP_PREFETCH_PADDING_PX = 240;
+export const DESKTOP_MAP_PREFETCH_RADIUS_METERS = 650;
+export const DESKTOP_MAP_PREFETCH_MAX_MODELS = 3;
+export const DESKTOP_MAP_BUFFER_EVICT_RADIUS_METERS = 1800;
+export const DESKTOP_MAP_BUFFER_EVICT_MOVE_METERS = 300;
+export const DESKTOP_MAP_MAX_HYSTERESIS_EDGE_LANDS = 2;
+
+function isPointInGeoBounds(lat, lng, south, north, west, east) {
+  if (lat < south || lat > north) return false;
+  if (west <= east) return lng >= west && lng <= east;
+  // Antimeridian-crossing viewport
+  return lng >= west || lng <= east;
+}
+
+/**
+ * Classifies parcels into:
+ * - `visibleParcelIds`: actually inside (or closely touching) the active screen viewport frustum.
+ * - `prefetchParcelIds`: just outside the screen edge (warm byte-prefetch / micro-pan hysteresis band).
+ *
+ * Uses true 3D screen-space projection (`projectLngLat`) when available so pitched perspective
+ * cameras NEVER load invisible parcels sitting off-screen behind or far beside the trapezoid
+ * inside MapLibre's giant axis-aligned `getBounds()` rectangle. Falls back gracefully to
+ * tight geographic bounds when `projectLngLat` is unavailable.
+ */
+export function collectVisibleAndPrefetchParcelIds({
+  parcels = [],
+  projectLngLat = null,
+  bounds = null,
+  viewportWidth = 0,
+  viewportHeight = 0,
+  viewPaddingPx = DESKTOP_MAP_VIEW_PADDING_PX,
+  prefetchPaddingPx = DESKTOP_MAP_PREFETCH_PADDING_PX
+} = {}) {
+  const visibleParcelIds = [];
+  const prefetchParcelIds = [];
+  if (!Array.isArray(parcels) || parcels.length === 0) {
+    return { visibleParcelIds, prefetchParcelIds };
+  }
+
+  const w = Number(viewportWidth);
+  const h = Number(viewportHeight);
+  const canProject = typeof projectLngLat === 'function' && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0;
+  const viewPad = Math.max(0, Number(viewPaddingPx) || 0);
+  const prefPad = Math.max(viewPad, Number(prefetchPaddingPx) || viewPad);
+
+  const south = Number(bounds?.south ?? bounds?.getSouth?.());
+  const north = Number(bounds?.north ?? bounds?.getNorth?.());
+  const west = Number(bounds?.west ?? bounds?.getWest?.());
+  const east = Number(bounds?.east ?? bounds?.getEast?.());
+  const hasBounds =
+    Number.isFinite(south) &&
+    Number.isFinite(north) &&
+    Number.isFinite(west) &&
+    Number.isFinite(east);
+
+  if (canProject) {
+    const coarseLatPad = hasBounds ? Math.max(0.002, (north - south) * 0.35) : 0;
+    const coarseLngPad = hasBounds && west <= east ? Math.max(0.002, (east - west) * 0.35) : 0;
+    const maxSanityX = Math.max(4000, w * 12);
+    const maxSanityY = Math.max(4000, h * 12);
+
+    for (const p of parcels) {
+      const pid = String(p?.parcelId || '').trim().toUpperCase();
+      if (!pid) continue;
+      const center = resolveParcelCenterLatLng(p);
+      if (!center) continue;
+
+      // Fast O(1) coarse geographic reject before calling projection math on distant cities
+      if (
+        hasBounds &&
+        west <= east &&
+        !isPointInGeoBounds(
+          center.lat,
+          center.lng,
+          south - coarseLatPad,
+          north + coarseLatPad,
+          west - coarseLngPad,
+          east + coarseLngPad
+        )
+      ) {
+        continue;
+      }
+
+      const sampleCoords = [[center.lng, center.lat]];
+      const corners = Array.isArray(p?.volume?.corners) ? p.volume.corners : null;
+      if (corners && corners.length >= 4) {
+        for (let i = 0; i < Math.min(4, corners.length); i += 1) {
+          const c = corners[i];
+          if (Array.isArray(c) && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1]))) {
+            sampleCoords.push([Number(c[0]), Number(c[1])]);
+          }
+        }
+      }
+
+      let inView = false;
+      let inPrefetch = false;
+      for (let i = 0; i < sampleCoords.length; i += 1) {
+        const pt = projectLngLat(sampleCoords[i][0], sampleCoords[i][1]);
+        if (!pt || pt.visible === false) continue;
+        const px = Number(pt.x);
+        const py = Number(pt.y);
+        if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+        // Guard against behind-camera perspective blowup
+        if (Math.abs(px) > maxSanityX || Math.abs(py) > maxSanityY) continue;
+        if (Number.isFinite(Number(pt.z)) && Number(pt.z) > 1.0) continue;
+
+        if (px >= -viewPad && px <= w + viewPad && py >= -viewPad && py <= h + viewPad) {
+          inView = true;
+          break;
+        }
+        if (px >= -prefPad && px <= w + prefPad && py >= -prefPad && py <= h + prefPad) {
+          inPrefetch = true;
+        }
+      }
+
+      if (inView) {
+        visibleParcelIds.push(pid);
+      } else if (inPrefetch) {
+        prefetchParcelIds.push(pid);
+      }
+    }
+    return { visibleParcelIds, prefetchParcelIds };
+  }
+
+  if (!hasBounds) {
+    return { visibleParcelIds, prefetchParcelIds };
+  }
+  const latSpan = Math.max(0, north - south);
+  const lngSpan = west <= east ? Math.max(0, east - west) : 360 - (west - east);
+  const vLatPad = Math.max(0.00025, latSpan * 0.04);
+  const vLngPad = Math.max(0.00025, lngSpan * 0.04);
+  const pLatPad = Math.max(0.0012, latSpan * 0.22);
+  const pLngPad = Math.max(0.0012, lngSpan * 0.22);
+
+  for (const p of parcels) {
+    const pid = String(p?.parcelId || '').trim().toUpperCase();
+    if (!pid) continue;
+    const center = resolveParcelCenterLatLng(p);
+    if (!center) continue;
+    if (
+      isPointInGeoBounds(
+        center.lat,
+        center.lng,
+        south - vLatPad,
+        north + vLatPad,
+        west - vLngPad,
+        east + vLngPad
+      )
+    ) {
+      visibleParcelIds.push(pid);
+    } else if (
+      isPointInGeoBounds(
+        center.lat,
+        center.lng,
+        south - pLatPad,
+        north + pLatPad,
+        west - pLngPad,
+        east + pLngPad
+      )
+    ) {
+      prefetchParcelIds.push(pid);
+    }
+  }
+  return { visibleParcelIds, prefetchParcelIds };
+}
 
 function resolveParcelCenterLatLng(parcel) {
   if (!parcel) return null;
@@ -79,6 +249,7 @@ export function selectDesktopActive3DLands({
   selectedSculptureId = '',
   currentActiveParcelIds = null,
   visibleParcelIds = null,
+  prefetchParcelIds = null,
   maxActiveLands = DESKTOP_MAP_MAX_ACTIVE_LANDS,
   maxInViewActiveLands = DESKTOP_MAP_MAX_IN_VIEW_ACTIVE_LANDS,
   inViewModelMinZoom = DESKTOP_MAP_IN_VIEW_MIN_ZOOM,
@@ -109,6 +280,12 @@ export function selectDesktopActive3DLands({
       ? new Set(Array.from(visibleParcelIds, (id) => String(id || '').trim().toUpperCase()).filter(Boolean))
       : Array.isArray(visibleParcelIds)
         ? new Set(visibleParcelIds.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean))
+        : null;
+  const prefetchSet =
+    prefetchParcelIds instanceof Set
+      ? new Set(Array.from(prefetchParcelIds, (id) => String(id || '').trim().toUpperCase()).filter(Boolean))
+      : Array.isArray(prefetchParcelIds)
+        ? new Set(prefetchParcelIds.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean))
         : null;
 
   if (!Number.isFinite(vLat) || !Number.isFinite(vLng)) {
@@ -175,10 +352,21 @@ export function selectDesktopActive3DLands({
   const hadActive = prevSet.size > 0;
   const isZoomedOut = hasZoom && (hadActive ? z < evictZoom : z < minZoom);
 
-  // When the caller supplies live viewport-visible parcel IDs (MapView3D), keep all visible
-  // artwork lands in the current view active down to city/district overview zoom (`>= 9.5`)
-  // so lands and their 3D models in view never vanish when zoomed out over a city.
-  if (visibleSet && visibleSet.size > 0 && (!hasZoom || z >= Number(inViewModelMinZoom))) {
+  // When the caller supplies explicit live viewport-visible parcel IDs (MapView3D), STRICTLY
+  // load only lands currently inside the viewport frustum (down to city/district zoom >= 9.5).
+  // Already-mounted lands sitting just past the screen edge (`prefetchSet` within `evictRadiusMeters`)
+  // stay warm via hysteresis (up to 2) so micro-pans across an edge never flicker or re-download,
+  // while panning away to an empty region or zooming below `inViewModelMinZoom` evicts to 0!
+  if (visibleSet !== null) {
+    if (hasZoom && z < Number(inViewModelMinZoom)) {
+      return {
+        activeParcelIds: new Set(),
+        orderedParcelIds: [],
+        closestArtworkParcelId,
+        zoomedOut: true
+      };
+    }
+
     const inViewCandidates = [];
     for (const pid of visibleSet) {
       const land = landCoordsById.get(pid);
@@ -204,14 +392,35 @@ export function selectDesktopActive3DLands({
       return a.distanceMeters - b.distanceMeters;
     });
     const orderedInView = inViewCandidates.slice(0, inViewCap).map((c) => c.parcelId);
-    if (orderedInView.length > 0) {
-      return {
-        activeParcelIds: new Set(orderedInView),
-        orderedParcelIds: orderedInView,
-        closestArtworkParcelId,
-        zoomedOut: false
-      };
+    const activeSet = new Set(orderedInView);
+
+    // Keep up to 2 ALREADY-mounted edge neighbors inside the prefetch hysteresis band warm
+    // so nudging the camera slightly across a land border never unmounts & re-parses the mesh.
+    if (prefetchSet && prefetchSet.size > 0 && prevSet.size > 0 && activeSet.size < inViewCap) {
+      const edgeKeep = [];
+      for (const pid of prevSet) {
+        if (activeSet.has(pid) || !prefetchSet.has(pid)) continue;
+        const land = landCoordsById.get(pid);
+        if (!land) continue;
+        const dist = haversineMeters(vLat, vLng, land.lat, land.lng);
+        if (dist <= evictRadiusMeters) {
+          edgeKeep.push({ parcelId: pid, distanceMeters: dist });
+        }
+      }
+      edgeKeep.sort((a, b) => a.distanceMeters - b.distanceMeters);
+      const maxEdge = Math.min(DESKTOP_MAP_MAX_HYSTERESIS_EDGE_LANDS, inViewCap - activeSet.size);
+      for (let i = 0; i < Math.min(maxEdge, edgeKeep.length); i += 1) {
+        activeSet.add(edgeKeep[i].parcelId);
+        orderedInView.push(edgeKeep[i].parcelId);
+      }
     }
+
+    return {
+      activeParcelIds: activeSet,
+      orderedParcelIds: orderedInView,
+      closestArtworkParcelId,
+      zoomedOut: false
+    };
   }
 
   if (isZoomedOut) {
@@ -284,6 +493,8 @@ export function selectClosestRenderedSculptures({
   viewCenterLng,
   selectedParcelId = '',
   selectedSculptureId = '',
+  visibleParcelIds = null,
+  maxDistanceMeters = Number.POSITIVE_INFINITY,
   minModels = MAP_MIN_CLOSEST_RENDERED_MODELS
 } = {}) {
   const cap = Math.max(0, Math.floor(Number(minModels) || 0));
@@ -297,6 +508,15 @@ export function selectClosestRenderedSculptures({
       orderedParcelIds: []
     };
   }
+
+  const visibleSet =
+    visibleParcelIds instanceof Set
+      ? new Set(Array.from(visibleParcelIds, (id) => String(id || '').trim().toUpperCase()).filter(Boolean))
+      : Array.isArray(visibleParcelIds)
+        ? new Set(visibleParcelIds.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean))
+        : null;
+  const maxDist = Number(maxDistanceMeters);
+  const hasMaxDist = Number.isFinite(maxDist) && maxDist > 0;
 
   const parcelCoordsById = new Map();
   for (const p of parcels || []) {
@@ -314,18 +534,28 @@ export function selectClosestRenderedSculptures({
     if (!sc || sc.hidden || !sc.id || sc.isPendingPreview) continue;
     const scId = String(sc.id);
     const pid = String(sc.parcelId || '').trim().toUpperCase();
+    const isSelected = Boolean(selScId && scId === selScId);
+    // When explicit screen-visible parcels are provided, never pull invisible off-screen lands!
+    if (visibleSet !== null && pid && !visibleSet.has(pid)) {
+      continue;
+    }
     const rawLat = Number(sc.lat);
     const rawLng = Number(sc.lng);
     const fallback = pid ? parcelCoordsById.get(pid) : null;
     const lat = Number.isFinite(rawLat) ? rawLat : fallback?.lat;
     const lng = Number.isFinite(rawLng) ? rawLng : fallback?.lng;
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    const dist = haversineMeters(vLat, vLng, lat, lng);
+    if (hasMaxDist && !isSelected && dist > maxDist) continue;
+    if (visibleSet !== null && !pid && !isSelected && dist > DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS) {
+      continue;
+    }
 
     candidates.push({
       scId,
       parcelId: pid,
-      distanceMeters: haversineMeters(vLat, vLng, lat, lng),
-      isSelected: Boolean(selScId && scId === selScId),
+      distanceMeters: dist,
+      isSelected,
       isOnSelectedParcel: Boolean(selPidUpper && pid && pid === selPidUpper)
     });
   }
@@ -666,7 +896,10 @@ export function createSculptureThreeLayer({
   loadRadiusMeters = DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
   evictRadiusMeters = DESKTOP_MAP_MODEL_EVICT_RADIUS_METERS,
   minZoom = DESKTOP_MAP_MODEL_MIN_ZOOM,
-  evictZoom = DESKTOP_MAP_MODEL_EVICT_ZOOM
+  evictZoom = DESKTOP_MAP_MODEL_EVICT_ZOOM,
+  prefetchMaxModels = DESKTOP_MAP_PREFETCH_MAX_MODELS,
+  prefetchRadiusMeters = DESKTOP_MAP_PREFETCH_RADIUS_METERS,
+  bufferEvictRadiusMeters = DESKTOP_MAP_BUFFER_EVICT_RADIUS_METERS
 } = {}) {
   let mapInstance = null;
   let renderer = null;
@@ -681,34 +914,149 @@ export function createSculptureThreeLayer({
   let inFlightLoads = 0;
   let currentViewport = null;
   let visibleParcelIdsSig = '';
+  let prefetchParcelIdsSig = '';
+  let lastBufferEvictCoords = null;
   let activeParcelIds = new Set();
   let activeOrderedParcelIds = [];
+  let activeVisibleParcelSet = null;
   let closestRenderedSculptureIds = new Set();
   let lastActiveLandsSig = '';
+  let evictedCount = 0;
+  let abortedCount = 0;
+  let prefetchTimer = null;
+  let prefetchController = null;
+  let prefetchActive = false;
   const loadQueue = [];
   const retryTimers = new Set();
   const loadConcurrency = Math.max(1, Math.floor(Number(maxConcurrentLoads) || 3));
+  const maxPrefetch = Math.max(0, Math.floor(Number(prefetchMaxModels) || 0));
+
+  function cancelIdlePrefetch() {
+    if (prefetchTimer !== null) {
+      clearTimeout(prefetchTimer);
+      prefetchTimer = null;
+    }
+    if (prefetchController) {
+      try {
+        prefetchController.abort();
+      } catch {
+        // ignore abort error
+      }
+      prefetchController = null;
+    }
+    prefetchActive = false;
+  }
+
+  function scheduleIdlePrefetch() {
+    if (disposed || paused || !proximityGating || maxPrefetch <= 0) return;
+    if (inFlightLoads > 0 || loadQueue.length > 0 || prefetchActive || prefetchTimer !== null) {
+      return;
+    }
+    const vp = currentViewport;
+    const prefList = Array.isArray(vp?.prefetchParcelIds) ? vp.prefetchParcelIds : [];
+    if (prefList.length === 0 || !Number.isFinite(Number(vp?.lat)) || !Number.isFinite(Number(vp?.lng))) {
+      return;
+    }
+    if (Number.isFinite(Number(vp?.zoom)) && Number(vp.zoom) < Number(inViewModelMinZoom)) {
+      return;
+    }
+    const prefSet = new Set(prefList);
+    const vLat = Number(vp.lat);
+    const vLng = Number(vp.lng);
+    const maxPrefDist = Math.max(100, Number(prefetchRadiusMeters) || DESKTOP_MAP_PREFETCH_RADIUS_METERS);
+    const candidates = [];
+    for (const sc of pendingInput.sculptures || []) {
+      if (!sc || sc.hidden || !sc.id || sc.isPendingPreview) continue;
+      const isCustom3d = Boolean(
+        (sc.modelType === 'custom-3d' || sc.customModel?.format) && sc.customModel?.format
+      );
+      if (!isCustom3d) continue;
+      const cm = sc.customModel || {};
+      if (cm.inlineBase64 || cm.inlineText) continue;
+      const pid = String(sc.parcelId || '').trim().toUpperCase();
+      if (!pid || !prefSet.has(pid) || activeParcelIds.has(pid)) continue;
+      const sLat = Number(sc.lat);
+      const sLng = Number(sc.lng);
+      if (!Number.isFinite(sLat) || !Number.isFinite(sLng)) continue;
+      const dist = haversineMeters(vLat, vLng, sLat, sLng);
+      if (dist > maxPrefDist) continue;
+      if (hasCachedCustomModelBuffer(sc, resolveUrlFn)) continue;
+      candidates.push({ sc, dist });
+    }
+    if (candidates.length === 0) return;
+    candidates.sort((a, b) => a.dist - b.dist);
+    const batch = candidates.slice(0, maxPrefetch).map((c) => c.sc);
+
+    prefetchTimer = setTimeout(async () => {
+      prefetchTimer = null;
+      if (disposed || paused || inFlightLoads > 0 || loadQueue.length > 0) return;
+      const ctrl = new AbortController();
+      prefetchController = ctrl;
+      prefetchActive = true;
+      try {
+        for (const sc of batch) {
+          if (disposed || paused || ctrl.signal.aborted || inFlightLoads > 0 || loadQueue.length > 0) {
+            break;
+          }
+          await prefetchCustomModelBuffer(sc, resolveUrlFn, { signal: ctrl.signal });
+        }
+      } finally {
+        if (prefetchController === ctrl) {
+          prefetchController = null;
+        }
+        prefetchActive = false;
+      }
+    }, 240);
+  }
+
+  function sortLoadQueueByPriority() {
+    if (loadQueue.length <= 1) return;
+    loadQueue.sort((a, b) => {
+      const aTier = Number(a?.priorityTier ?? 3);
+      const bTier = Number(b?.priorityTier ?? 3);
+      if (aTier !== bTier) return aTier - bTier;
+      const aDist = Number.isFinite(a?.distanceMeters) ? a.distanceMeters : Number.POSITIVE_INFINITY;
+      const bDist = Number.isFinite(b?.distanceMeters) ? b.distanceMeters : Number.POSITIVE_INFINITY;
+      if (Math.abs(aDist - bDist) > 0.01) return aDist - bDist;
+      return (a?.seq || 0) - (b?.seq || 0);
+    });
+  }
+
+  let loadSeq = 0;
 
   function drainLoadQueue() {
+    if (loadQueue.length > 0 && (prefetchActive || prefetchTimer !== null)) {
+      cancelIdlePrefetch();
+    }
+    sortLoadQueueByPriority();
     let startedAny = false;
     while (!disposed && inFlightLoads < loadConcurrency && loadQueue.length > 0) {
       const task = loadQueue.shift();
       if (!task || task.entry.cancelled) continue;
       inFlightLoads += 1;
       startedAny = true;
-      loadCustomModelObject(task.sc, resolveUrlFn, { maxAnisotropy, applyCustomScale: false })
+      const controller = new AbortController();
+      task.entry.abortController = controller;
+      loadCustomModelObject(task.sc, resolveUrlFn, {
+        maxAnisotropy,
+        applyCustomScale: false,
+        signal: controller.signal
+      })
         .then((loaded) => {
-          if (!loaded || disposed || task.entry.cancelled) {
+          if (!loaded || disposed || task.entry.cancelled || controller.signal.aborted) {
             if (loaded?.object3d) disposeObject3D(loaded.object3d);
             return;
           }
           enforceCrispTexturesAndShading(loaded.object3d, maxAnisotropy);
           mountModelIntoEntry(task.entry, loaded.object3d, loaded.bounds, task.sc, task.parcelVolume);
         })
-        .catch(() => {
+        .catch((err) => {
+          if (disposed || task.entry.cancelled || controller.signal.aborted || isModelAbortError(err)) {
+            return;
+          }
           // Retry once on transient network/cache failure so direct land previews never stay blank
           const attempt = Number(task.attempt || 0);
-          if (!disposed && !task.entry.cancelled && attempt < 1) {
+          if (attempt < 1) {
             const timer = setTimeout(() => {
               retryTimers.delete(timer);
               if (disposed || task.entry.cancelled) return;
@@ -719,13 +1067,23 @@ export function createSculptureThreeLayer({
           }
         })
         .finally(() => {
+          if (task.entry.abortController === controller) {
+            task.entry.abortController = null;
+          }
           inFlightLoads = Math.max(0, inFlightLoads - 1);
           drainLoadQueue();
-          if (!disposed) emitStats();
+          if (!disposed) {
+            emitStats();
+            if (inFlightLoads === 0 && loadQueue.length === 0) {
+              scheduleIdlePrefetch();
+            }
+          }
         });
     }
     if (startedAny && !disposed) {
       emitStats();
+    } else if (!disposed && inFlightLoads === 0 && loadQueue.length === 0) {
+      scheduleIdlePrefetch();
     }
   }
 
@@ -883,6 +1241,15 @@ export function createSculptureThreeLayer({
     const existing = entries.get(scId);
     if (!existing) return;
     existing.cancelled = true;
+    if (existing.abortController) {
+      try {
+        existing.abortController.abort();
+        abortedCount += 1;
+      } catch {
+        // ignore abort error
+      }
+      existing.abortController = null;
+    }
     // Cancel any unstarted queued download for this sculpture immediately on eviction/pan
     for (let i = loadQueue.length - 1; i >= 0; i -= 1) {
       if (loadQueue[i]?.entry === existing || loadQueue[i]?.entry?.id === scId) {
@@ -894,6 +1261,7 @@ export function createSculptureThreeLayer({
     }
     if (existing.container) {
       disposeObject3D(existing.container);
+      evictedCount += 1;
     }
     entries.delete(scId);
   }
@@ -1089,9 +1457,21 @@ export function createSculptureThreeLayer({
     if (!scene || disposed) return;
 
     const activeViewport = proximityGating ? readActiveViewport() : null;
+    const explicitVisibleList = Array.isArray(activeViewport?.visibleParcelIds)
+      ? activeViewport.visibleParcelIds
+      : null;
+    const explicitPrefetchList = Array.isArray(activeViewport?.prefetchParcelIds)
+      ? activeViewport.prefetchParcelIds
+      : null;
+    activeVisibleParcelSet = explicitVisibleList ? new Set(explicitVisibleList) : null;
+    const isBelowInViewMinZoom = Boolean(
+      explicitVisibleList !== null &&
+        Number.isFinite(Number(activeViewport?.zoom)) &&
+        Number(activeViewport.zoom) < Number(inViewModelMinZoom)
+    );
     const minModelsFloor = Math.max(0, Math.floor(Number(minClosestModels) || 0));
     const closestModelsResult =
-      proximityGating && minModelsFloor > 0 && activeViewport
+      proximityGating && minModelsFloor > 0 && activeViewport && !isBelowInViewMinZoom
         ? selectClosestRenderedSculptures({
             sculptures: pendingInput.sculptures,
             parcels: pendingInput.parcels,
@@ -1099,6 +1479,7 @@ export function createSculptureThreeLayer({
             viewCenterLng: activeViewport.lng,
             selectedParcelId: selectedParcelIdUpper,
             selectedSculptureId: selectedId,
+            visibleParcelIds: explicitVisibleList,
             minModels: minModelsFloor
           })
         : null;
@@ -1117,7 +1498,8 @@ export function createSculptureThreeLayer({
         selectedParcelId: selectedParcelIdUpper,
         selectedSculptureId: selectedId,
         currentActiveParcelIds: activeParcelIds,
-        visibleParcelIds: activeViewport?.visibleParcelIds || null,
+        visibleParcelIds: explicitVisibleList,
+        prefetchParcelIds: explicitPrefetchList,
         maxActiveLands,
         maxInViewActiveLands,
         inViewModelMinZoom,
@@ -1252,9 +1634,11 @@ export function createSculptureThreeLayer({
             Number(parcelVolume.depthMeters || 14)
           )
         : 16;
+      const pidUpper = String(sc?.parcelId || '').trim().toUpperCase();
       const entry = {
         id: scId,
-        parcelId: String(sc?.parcelId || '').toUpperCase(),
+        parcelId: pidUpper,
+        parcelIdUpper: pidUpper,
         parcelFootprintMeters,
         isPendingPreview: Boolean(sc?.isPendingPreview),
         sig,
@@ -1265,13 +1649,41 @@ export function createSculptureThreeLayer({
         distanceAlpha: 1,
         appliedOpacity: 1,
         loaded: false,
-        cancelled: false
+        cancelled: false,
+        abortController: null
       };
       entries.set(scId, entry);
 
       if (isCustom3d) {
-        loadQueue.push({ entry, sc, parcelVolume });
-        drainLoadQueue();
+        const sLat = Number.isFinite(Number(sc.lat))
+          ? Number(sc.lat)
+          : Number(parcelVolume?.centerLat);
+        const sLng = Number.isFinite(Number(sc.lng))
+          ? Number(sc.lng)
+          : Number(parcelVolume?.centerLng);
+        const distanceMeters =
+          activeViewport &&
+          Number.isFinite(Number(activeViewport.lat)) &&
+          Number.isFinite(Number(activeViewport.lng)) &&
+          Number.isFinite(sLat) &&
+          Number.isFinite(sLng)
+            ? haversineMeters(Number(activeViewport.lat), Number(activeViewport.lng), sLat, sLng)
+            : Number.POSITIVE_INFINITY;
+        const isSel = Boolean(sc?.isPendingPreview || (selectedId && scId === selectedId));
+        const isSelParcel = Boolean(selectedParcelIdUpper && pidUpper === selectedParcelIdUpper);
+        const isStrictlyVisible = Boolean(
+          !activeVisibleParcelSet || (pidUpper && activeVisibleParcelSet.has(pidUpper))
+        );
+        const priorityTier = isSel ? 0 : isSelParcel ? 1 : isStrictlyVisible ? 2 : 3;
+        loadSeq += 1;
+        loadQueue.push({
+          entry,
+          sc,
+          parcelVolume,
+          priorityTier,
+          distanceMeters,
+          seq: loadSeq
+        });
       } else {
         const voxelGroup = buildVoxelGroup(sc.voxels, { simplifyLod: false });
         const bounds = new THREE.Box3().setFromObject(voxelGroup);
@@ -1287,6 +1699,48 @@ export function createSculptureThreeLayer({
     for (const existingId of Array.from(entries.keys())) {
       if (!nextIds.has(existingId)) {
         removeEntry(existingId);
+      }
+    }
+
+    // Drain AFTER full eviction & queue population so highest-priority visible models win slots first
+    if (loadQueue.length > 0) {
+      drainLoadQueue();
+    } else if (inFlightLoads === 0) {
+      scheduleIdlePrefetch();
+    }
+
+    // Reclaim far-away cached GLB ArrayBuffers when user navigates to another district/city
+    if (
+      proximityGating &&
+      activeViewport &&
+      Number.isFinite(Number(activeViewport.lat)) &&
+      Number.isFinite(Number(activeViewport.lng)) &&
+      Number(bufferEvictRadiusMeters) > 0
+    ) {
+      const movedFar =
+        !lastBufferEvictCoords ||
+        isBelowInViewMinZoom ||
+        haversineMeters(
+          lastBufferEvictCoords.lat,
+          lastBufferEvictCoords.lng,
+          Number(activeViewport.lat),
+          Number(activeViewport.lng)
+        ) >= DESKTOP_MAP_BUFFER_EVICT_MOVE_METERS;
+      if (movedFar) {
+        lastBufferEvictCoords = {
+          lat: Number(activeViewport.lat),
+          lng: Number(activeViewport.lng)
+        };
+        const keepIds = new Set(activeParcelIds);
+        if (explicitPrefetchList) {
+          for (const pid of explicitPrefetchList) keepIds.add(pid);
+        }
+        evictFarCustomModelBuffers({
+          centerLat: Number(activeViewport.lat),
+          centerLng: Number(activeViewport.lng),
+          maxDistanceMeters: Number(bufferEvictRadiusMeters),
+          keepParcelIds: keepIds
+        });
       }
     }
 
@@ -1314,17 +1768,38 @@ export function createSculptureThreeLayer({
           : Array.isArray(rawVisible)
             ? rawVisible.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean)
             : null;
+      const rawPrefetch = vp.prefetchParcelIds;
+      const nextPrefetch =
+        rawPrefetch instanceof Set
+          ? Array.from(rawPrefetch, (id) => String(id || '').trim().toUpperCase()).filter(Boolean)
+          : Array.isArray(rawPrefetch)
+            ? rawPrefetch.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean)
+            : null;
       const nextVisibleSig = nextVisible ? nextVisible.slice().sort().join(',') : '';
+      const nextPrefetchSig = nextPrefetch ? nextPrefetch.slice().sort().join(',') : '';
       const next = {
         lat: Number(vp.lat),
         lng: Number(vp.lng),
         zoom: Number.isFinite(Number(vp.zoom)) ? Number(vp.zoom) : NaN,
-        ...(nextVisible !== null ? { visibleParcelIds: nextVisible } : currentViewport?.visibleParcelIds ? { visibleParcelIds: currentViewport.visibleParcelIds } : {})
+        ...(nextVisible !== null
+          ? { visibleParcelIds: nextVisible }
+          : currentViewport?.visibleParcelIds
+            ? { visibleParcelIds: currentViewport.visibleParcelIds }
+            : {}),
+        ...(nextPrefetch !== null
+          ? { prefetchParcelIds: nextPrefetch }
+          : currentViewport?.prefetchParcelIds
+            ? { prefetchParcelIds: currentViewport.prefetchParcelIds }
+            : {})
       };
       const prev = currentViewport;
       const visibleChanged = nextVisible !== null && nextVisibleSig !== visibleParcelIdsSig;
+      const prefetchChanged = nextPrefetch !== null && nextPrefetchSig !== prefetchParcelIdsSig;
       if (nextVisible !== null) {
         visibleParcelIdsSig = nextVisibleSig;
+      }
+      if (nextPrefetch !== null) {
+        prefetchParcelIdsSig = nextPrefetchSig;
       }
       currentViewport = next;
       if (!proximityGating || !scene || disposed) return;
@@ -1334,7 +1809,11 @@ export function createSculptureThreeLayer({
         haversineMeters(prev.lat, prev.lng, next.lat, next.lng) >= 20 ||
         Math.abs((prev.zoom || 0) - (next.zoom || 0)) >= 0.25;
       if (movedEnough) {
+        cancelIdlePrefetch();
         syncData(pendingInput);
+      } else if (prefetchChanged && inFlightLoads === 0 && loadQueue.length === 0) {
+        cancelIdlePrefetch();
+        scheduleIdlePrefetch();
       }
     },
 
@@ -1424,7 +1903,9 @@ export function createSculptureThreeLayer({
       const flag = Boolean(nextPaused);
       if (paused === flag) return;
       paused = flag;
-      if (!paused && mapInstance && typeof mapInstance.triggerRepaint === 'function') {
+      if (paused) {
+        cancelIdlePrefetch();
+      } else if (mapInstance && typeof mapInstance.triggerRepaint === 'function') {
         mapInstance.triggerRepaint();
       }
     },
@@ -1437,7 +1918,10 @@ export function createSculptureThreeLayer({
       return {
         total: entries.size,
         loadedCount,
-        activeLandCount: activeOrderedParcelIds.length
+        activeLandCount: activeOrderedParcelIds.length,
+        evictedCount,
+        abortedCount,
+        prefetchActive
       };
     },
 
@@ -1553,10 +2037,35 @@ export function createSculptureThreeLayer({
       const liveZoom =
         typeof mapInstance?.getZoom === 'function' ? Number(mapInstance.getZoom()) : NaN;
 
+      const canProjectCull =
+        activeVisibleParcelSet !== null && typeof mapInstance?.project === 'function';
+      const cssW = Number(gl?.canvas?.clientWidth || 0);
+      const cssH = Number(gl?.canvas?.clientHeight || 0);
+
       for (const entry of entries.values()) {
         if (!entry.loaded || !entry.container || !entry.transform) continue;
         if (distanceFadeActive && (entry.distanceAlpha ?? 1) <= 0.02) continue;
         const t = entry.transform;
+        // Skip draw calls for edge-hysteresis entries kept warm just off-screen
+        if (
+          canProjectCull &&
+          cssW > 0 &&
+          cssH > 0 &&
+          entry.parcelIdUpper &&
+          !activeVisibleParcelSet.has(entry.parcelIdUpper) &&
+          !entry.isPendingPreview &&
+          entry.id !== selectedId
+        ) {
+          try {
+            const p = mapInstance.project([t.lng, t.lat]);
+            const pad = 260;
+            if (p && (p.x < -pad || p.x > cssW + pad || p.y < -pad || p.y > cssH + pad)) {
+              continue;
+            }
+          } catch {
+            // render normally if projection fails
+          }
+        }
         const overviewScale = overviewVisualBoost
           ? computeOverviewVisualScale({
               zoom: liveZoom,
@@ -1636,6 +2145,7 @@ export function createSculptureThreeLayer({
 
     onRemove() {
       disposed = true;
+      cancelIdlePrefetch();
       envAttempted = false;
       inFlightLoads = 0;
       loadQueue.length = 0;

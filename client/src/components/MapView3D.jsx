@@ -77,8 +77,10 @@ import {
 import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
 import { computeScreenEdgeBallRadius } from '../utils/gizmoHandleSizing.js';
 import {
+  collectVisibleAndPrefetchParcelIds,
   createSculptureThreeLayer,
   DESKTOP_MAP_MAX_ACTIVE_LANDS,
+  DESKTOP_MAP_PREFETCH_PADDING_PX,
   MAP_MIN_CLOSEST_RENDERED_MODELS,
   selectClosestRenderedSculptures,
   selectDesktopActive3DLands
@@ -169,45 +171,37 @@ function lerpPt(a, b, t) {
 }
 
 function collectVisibleParcelIdsFromBounds(map, parcels) {
-  if (!map || !Array.isArray(parcels) || parcels.length === 0) return [];
-  if (typeof map.getBounds !== 'function') return [];
-  let bounds;
-  try {
-    bounds = map.getBounds();
-  } catch {
-    return [];
+  if (!map || !Array.isArray(parcels) || parcels.length === 0) {
+    return { visibleParcelIds: [], prefetchParcelIds: [] };
   }
-  if (!bounds) return [];
-  const south = Number(bounds.getSouth?.());
-  const north = Number(bounds.getNorth?.());
-  const west = Number(bounds.getWest?.());
-  const east = Number(bounds.getEast?.());
-  if (
-    !Number.isFinite(south) ||
-    !Number.isFinite(north) ||
-    !Number.isFinite(west) ||
-    !Number.isFinite(east)
-  ) {
-    return [];
-  }
-  const latPad = Math.max(0.0004, (north - south) * 0.08);
-  const lngPad = Math.max(0.0004, (east - west) * 0.08);
-  const minLat = south - latPad;
-  const maxLat = north + latPad;
-  const minLng = west - lngPad;
-  const maxLng = east + lngPad;
-  const out = [];
-  for (const p of parcels) {
-    const pid = String(p?.parcelId || '').trim().toUpperCase();
-    if (!pid) continue;
-    const lat = Number(p?.volume?.centerLat ?? p?.centerLat);
-    const lng = Number(p?.volume?.centerLng ?? p?.centerLng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-    if (lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng) {
-      out.push(pid);
+  let bounds = null;
+  if (typeof map.getBounds === 'function') {
+    try {
+      bounds = map.getBounds();
+    } catch {
+      bounds = null;
     }
   }
-  return out;
+  const canvas = typeof map.getCanvas === 'function' ? map.getCanvas() : null;
+  const viewportWidth = Number(canvas?.clientWidth || canvas?.width || 0);
+  const viewportHeight = Number(canvas?.clientHeight || canvas?.height || 0);
+  const projectLngLat =
+    typeof map.project === 'function' && viewportWidth > 0 && viewportHeight > 0
+      ? (lng, lat) => {
+          try {
+            return map.project([lng, lat]);
+          } catch {
+            return null;
+          }
+        }
+      : null;
+  return collectVisibleAndPrefetchParcelIds({
+    parcels,
+    projectLngLat,
+    bounds,
+    viewportWidth,
+    viewportHeight
+  });
 }
 
 function parcelToFeature(p, fallbackHeight = LAND_VOLUME_LIMITS.defaultHeightMeters) {
@@ -1099,6 +1093,7 @@ export default function MapView3D({
     const parcelFadeMap = new Map();
     const culledParcelsForFade = [];
     const visibleOnScreenParcelIds = [];
+    const prefetchOnScreenParcelIds = [];
     const shownOnScreenParcelIds = new Set();
     for (const p of parcelsRef.current || []) {
       const vol =
@@ -1159,6 +1154,15 @@ export default function MapView3D({
       );
       if (isInViewport && pidUpper) {
         visibleOnScreenParcelIds.push(pidUpper);
+      } else if (
+        pidUpper &&
+        sb &&
+        sb.maxX >= -DESKTOP_MAP_PREFETCH_PADDING_PX &&
+        sb.minX <= w + DESKTOP_MAP_PREFETCH_PADDING_PX &&
+        sb.maxY >= -DESKTOP_MAP_PREFETCH_PADDING_PX &&
+        sb.minY <= h + DESKTOP_MAP_PREFETCH_PADDING_PX
+      ) {
+        prefetchOnScreenParcelIds.push(pidUpper);
       }
       const rawDistFade = compute3DLandDistanceFade({
         avgDepth: geom.avgDepth,
@@ -1197,14 +1201,15 @@ export default function MapView3D({
       });
     }
     if (threeLayerRef.current && mapCenterCoords) {
-      const visibleSig = visibleOnScreenParcelIds.slice().sort().join(',');
+      const visibleSig = `${visibleOnScreenParcelIds.slice().sort().join(',')}|${prefetchOnScreenParcelIds.slice().sort().join(',')}`;
       if (visibleSig !== lastVisibleParcelIdsSigRef.current) {
         lastVisibleParcelIdsSigRef.current = visibleSig;
         threeLayerRef.current.setViewport?.({
           lat: mapCenterCoords.lat,
           lng: mapCenterCoords.lng,
           zoom: mapZoom,
-          visibleParcelIds: visibleOnScreenParcelIds
+          visibleParcelIds: visibleOnScreenParcelIds,
+          prefetchParcelIds: prefetchOnScreenParcelIds
         });
       }
     }
@@ -2386,7 +2391,10 @@ export default function MapView3D({
     const allSculptures = sculpturesRef.current || [];
     const allParcels = parcelsRef.current || [];
 
-    const visibleParcelIds = collectVisibleParcelIdsFromBounds(map, allParcels);
+    const { visibleParcelIds, prefetchParcelIds } = collectVisibleParcelIdsFromBounds(
+      map,
+      allParcels
+    );
 
     if (threeLayerRef.current && typeof threeLayerRef.current.setData === 'function') {
       const c = typeof map.getCenter === 'function' ? map.getCenter() : null;
@@ -2396,7 +2404,8 @@ export default function MapView3D({
           lat: Number(c.lat),
           lng: Number(c.lng),
           zoom: z,
-          visibleParcelIds
+          visibleParcelIds,
+          prefetchParcelIds
         });
       }
       threeLayerRef.current.setData({
@@ -2419,6 +2428,7 @@ export default function MapView3D({
           selectedSculptureId: selectedSculptureIdRef.current || '',
           currentActiveParcelIds: active3dLandIdsRef.current,
           visibleParcelIds,
+          prefetchParcelIds,
           maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS
         });
         const closest5 = selectClosestRenderedSculptures({
@@ -2428,6 +2438,7 @@ export default function MapView3D({
           viewCenterLng: Number(c.lng),
           selectedParcelId: selectedParcelIdRef.current || '',
           selectedSculptureId: selectedSculptureIdRef.current || '',
+          visibleParcelIds,
           minModels: MAP_MIN_CLOSEST_RENDERED_MODELS
         });
         const mergedActive = new Set(sel.activeParcelIds);
@@ -2450,6 +2461,7 @@ export default function MapView3D({
                   viewCenterLng: Number(c.lng),
                   selectedParcelId: selectedParcelIdRef.current || '',
                   selectedSculptureId: selectedSculptureIdRef.current || '',
+                  visibleParcelIds,
                   minModels: MAP_MIN_CLOSEST_RENDERED_MODELS
                 }).closestSculptureIds
               : null;
@@ -2904,8 +2916,17 @@ export default function MapView3D({
       const lat = Number(c.lat.toFixed(6));
       const lng = Number(c.lng.toFixed(6));
       setLiveCamera({ lat, lng, zoom: z });
-      const visibleParcelIds = collectVisibleParcelIdsFromBounds(map, parcelsRef.current);
-      threeLayerRef.current?.setViewport?.({ lat, lng, zoom: z, visibleParcelIds });
+      const { visibleParcelIds, prefetchParcelIds } = collectVisibleParcelIdsFromBounds(
+        map,
+        parcelsRef.current
+      );
+      threeLayerRef.current?.setViewport?.({
+        lat,
+        lng,
+        zoom: z,
+        visibleParcelIds,
+        prefetchParcelIds
+      });
       onViewportChangeRef.current?.({
         lat,
         lng,
