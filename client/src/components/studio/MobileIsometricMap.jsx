@@ -44,7 +44,8 @@ import {
   computeSculptureIsometricCameraFit,
   computeShowcaseLandCameraFit,
   formatBearingCardinal,
-  resolveParcelVolume
+  resolveParcelVolume,
+  shouldAutoRefitAfterModelBoundsLoad
 } from '../../utils/landPreviewHelpers.js';
 import { hasWebGLSupport, loadMapLibre } from '../../utils/loadMapLibre.js';
 import {
@@ -156,7 +157,9 @@ function drawMobilePrismWireframe(
     viewportWidth = 0,
     viewportHeight = 0,
     fadeNearWhenUncontained = true,
-    buildingOccluders = null
+    buildingOccluders = null,
+    modelScreenRects = null,
+    frontTopCornerAlpha = 0.36
   }
 ) {
   if (!geom) return;
@@ -177,6 +180,8 @@ function drawMobilePrismWireframe(
     includeBottomEdges,
     fadeClosestVerticalEdge: true,
     closestVerticalAlpha: 0.18,
+    modelScreenRects,
+    frontTopCornerAlpha,
     viewportWidth,
     viewportHeight,
     fadeNearWhenUncontained,
@@ -1103,6 +1108,7 @@ export default function MobileIsometricMap({
   const [stageDims, setStageDims] = useState({ width: 360, height: 240 });
   const neighborArrowsSigRef = useRef('');
   const threeLayerRef = useRef(null);
+  const asyncModelRefitParcelRef = useRef('');
   const visibleParcelIdsRef = useRef([]);
   const visibleParcelSigRef = useRef('');
   const overviewZoomActiveRef = useRef(false);
@@ -1688,6 +1694,75 @@ export default function MobileIsometricMap({
 
         const isPrimaryElevated = Number(primary.volume?.baseAltitudeM || 0) > 0.25;
         const isPrimaryOverviewBoosted = primaryOverviewScale > 1.05;
+        const primaryModelRectsForCornerFade = [];
+        if (mapPitch >= 2 && primaryInViewport) {
+          const pVol = primary.volume;
+          const pRotDeg = Number(pVol?.rotationDeg || 0);
+          const pBaseAlt = Number(pVol?.baseAltitudeM || 0);
+          for (const sc of hydratedSculpturesRef.current || []) {
+            if (!sc || sc.hidden || !sc.id) continue;
+            if (primaryPid && sc.parcelId && sc.parcelId !== primaryPid) continue;
+            const lt = threeLayerRef.current?.getTransform?.(sc.id) || null;
+            const bDims = extractSculptureBaseDimensions(sc);
+            const uScale = extractSculptureScale(sc);
+            const rw = Math.max(0.4, Number(lt?.renderedSize?.x || 0) || bDims.width * uScale);
+            const rd = Math.max(0.4, Number(lt?.renderedSize?.z || 0) || bDims.depth * uScale);
+            const rh = Math.max(0.4, Number(lt?.renderedSize?.y || 0) || bDims.height * uScale);
+            let sLat;
+            let sLng;
+            let sBaseAlt;
+            if (lt && Number.isFinite(Number(lt.worldLat)) && Number.isFinite(Number(lt.worldLng))) {
+              sLat = Number(lt.worldLat);
+              sLng = Number(lt.worldLng);
+              sBaseAlt = Math.max(0, Number(lt.altitudeMeters ?? pBaseAlt));
+            } else {
+              const wp = parcelLocalOffsetToWorldLatLng(
+                Number.isFinite(Number(sc.lat)) ? Number(sc.lat) : Number(pVol?.centerLat),
+                Number.isFinite(Number(sc.lng)) ? Number(sc.lng) : Number(pVol?.centerLng),
+                Number(sc.anchorOffset?.dx || 0),
+                Number(sc.anchorOffset?.dz || 0),
+                pRotDeg
+              );
+              sLat = wp.lat;
+              sLng = wp.lng;
+              sBaseAlt = Math.max(0, pBaseAlt + Math.max(0, Number(sc.anchorOffset?.dy || 0)));
+            }
+            if (!Number.isFinite(sLat) || !Number.isFinite(sLng)) continue;
+            const sTopAlt = sBaseAlt + rh;
+            const hw = rw * 0.5;
+            const hd = rd * 0.5;
+            let rMinX = Infinity;
+            let rMaxX = -Infinity;
+            let rMinY = Infinity;
+            let rMaxY = -Infinity;
+            for (const [cdx, cdz] of [
+              [-hw, -hd],
+              [hw, -hd],
+              [hw, hd],
+              [-hw, hd]
+            ]) {
+              const cp = parcelLocalOffsetToWorldLatLng(sLat, sLng, cdx, cdz, pRotDeg);
+              for (const altM of [sBaseAlt, sTopAlt]) {
+                const sp = projectLngLatAltToScreen(map, maplibregl, cp.lng, cp.lat, altM);
+                if (!sp || sp.visible === false || !Number.isFinite(sp.x) || !Number.isFinite(sp.y)) {
+                  continue;
+                }
+                if (sp.x < rMinX) rMinX = sp.x;
+                if (sp.x > rMaxX) rMaxX = sp.x;
+                if (sp.y < rMinY) rMinY = sp.y;
+                if (sp.y > rMaxY) rMaxY = sp.y;
+              }
+            }
+            if (Number.isFinite(rMinX) && rMaxX > rMinX && rMaxY > rMinY) {
+              primaryModelRectsForCornerFade.push({
+                x: rMinX,
+                y: rMinY,
+                w: rMaxX - rMinX,
+                h: rMaxY - rMinY
+              });
+            }
+          }
+        }
         if (mapPitch >= 2 || isPrimaryElevated || isPrimaryOverviewBoosted) {
           drawMobilePrismWireframe(ctx, geom, {
             outerColor,
@@ -1699,7 +1774,9 @@ export default function MobileIsometricMap({
             viewportWidth: w,
             viewportHeight: h,
             fadeNearWhenUncontained: true,
-            buildingOccluders
+            buildingOccluders,
+            modelScreenRects: primaryModelRectsForCornerFade,
+            frontTopCornerAlpha: 0.36
           });
         }
 
@@ -2428,7 +2505,8 @@ export default function MobileIsometricMap({
           bottomInsetPx,
           isMobile: !isDesktopRef.current,
           maxZoom: 23.4,
-          sculptures: hydratedSculpturesRef.current || []
+          sculptures: hydratedSculpturesRef.current || [],
+          getLiveTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null
         });
         if (!showcaseFit) return;
         setLiveBearing(showcaseFit.bearing);
@@ -3473,6 +3551,70 @@ export default function MobileIsometricMap({
       fitCameraToTarget({ targetEntry: primaryEntryRef.current, animate: false });
     }
   }, [topSafeInsetPx, bottomSafeInsetPx, mapReady, drawWireframes, fitCameraToTarget]);
+
+  // One-shot auto-refit after async 3D sculpture models finish loading on first visit so tall or
+  // protruding GLB/voxel bounds are framed cleanly without overriding any user drag/zoom gesture.
+  useEffect(() => {
+    if (!showcaseMode || !mapReady || !primaryEntry?.volume) return;
+    const pid = String(primaryEntry.parcel?.parcelId || primaryEntry.volume?.parcelId || '').trim();
+    if (!pid) return;
+    const map = mapRef.current;
+    if (!map) return;
+    const visibleModels = (hydratedSculptures || []).filter(
+      (sc) => sc && !sc.hidden && sc.id && (!sc.parcelId || sc.parcelId === pid)
+    );
+    const hostCanvas = map.getCanvas?.();
+    const vw = hostCanvas?.clientWidth || rootRef.current?.clientWidth || 360;
+    const vh = hostCanvas?.clientHeight || rootRef.current?.clientHeight || 240;
+    const { topInsetPx, bottomInsetPx } = resolveShowcaseStageInsets(vh);
+    const nextFit = computeShowcaseLandCameraFit(primaryEntry.volume, {
+      viewportWidth: vw,
+      viewportHeight: vh,
+      bearingOffsetDeg: bearingOffsetRef.current,
+      topInsetPx,
+      bottomInsetPx,
+      isMobile: !isDesktopRef.current,
+      maxZoom: 23.4,
+      sculptures: visibleModels,
+      getLiveTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null
+    });
+    const curCenterObj = map.getCenter?.();
+    const decision = shouldAutoRefitAfterModelBoundsLoad({
+      showcaseMode,
+      mapReady,
+      parcelId: pid,
+      alreadyRefittedParcelId: asyncModelRefitParcelRef.current,
+      userMoved: userMovedRef.current,
+      userDragged: userDraggedRef.current,
+      threeLoadingCount,
+      hydratingModelsCount,
+      loadedThree3dCount,
+      hasVisibleModels: visibleModels.length > 0,
+      currentZoom: map.getZoom?.(),
+      nextZoom: nextFit?.zoom ?? null,
+      currentCenter:
+        curCenterObj && Number.isFinite(curCenterObj.lng) && Number.isFinite(curCenterObj.lat)
+          ? [curCenterObj.lng, curCenterObj.lat]
+          : null,
+      nextCenter: nextFit?.center ?? null
+    });
+    if (decision.markDone) {
+      asyncModelRefitParcelRef.current = pid;
+    }
+    if (decision.shouldRefit) {
+      fitCameraToTarget({ targetEntry: primaryEntry, animate: true });
+    }
+  }, [
+    showcaseMode,
+    mapReady,
+    primaryEntry,
+    hydratedSculptures,
+    threeLoadingCount,
+    hydratingModelsCount,
+    loadedThree3dCount,
+    resolveShowcaseStageInsets,
+    fitCameraToTarget
+  ]);
 
   // Compute neighbor edge arrows for SVG fallback mode (and before initial WebGL paint)
   useEffect(() => {

@@ -8,10 +8,12 @@ import React from 'react';
 import {
   computeIsometricCameraFit,
   computeShowcaseLandCameraFit,
-  resolveParcelVolume
+  resolveParcelVolume,
+  shouldAutoRefitAfterModelBoundsLoad
 } from '../client/src/utils/landPreviewHelpers.js';
 import {
   computeClosestVerticalBarFade,
+  computeFrontTopCornerFade,
   drawDepthFadedPrismEdges
 } from '../client/src/utils/prismDepthFade.js';
 import { computeNeighborEdgeArrows } from '../client/src/utils/neighborEdgeArrows.js';
@@ -435,5 +437,198 @@ describe('3D Land View Tight Framing, Closest Vertical Bar Fade, Bottom Nearby A
     assert.equal(cardLink.tagName, 'A');
     assert.equal(cardLink.getAttribute('href'), '/dao');
     assert.match(cardLink.textContent || '', /Open DAO Guide/i);
+  });
+
+  test('7. One-shot post-load auto-refit honors live Three.js renderedSize and never overrides user drags', () => {
+    const plot = makeParcelEntry({
+      parcelId: 'GLAND-LIVE1',
+      name: 'Tall Statue Land',
+      lat: 37.78,
+      lng: -122.41,
+      w: 5,
+      d: 5,
+      h: 4
+    });
+    const sc = { id: 'sc-glb-1', parcelId: 'GLAND-LIVE1', scale: 1 };
+    const beforeLoad = computeShowcaseLandCameraFit(plot.volume, {
+      viewportWidth: 390,
+      viewportHeight: 780,
+      isMobile: true,
+      sculptures: [sc]
+    });
+    const afterLoad = computeShowcaseLandCameraFit(plot.volume, {
+      viewportWidth: 390,
+      viewportHeight: 780,
+      isMobile: true,
+      sculptures: [sc],
+      getLiveTransform: (id) =>
+        id === 'sc-glb-1'
+          ? {
+              worldLat: 37.78,
+              worldLng: -122.41,
+              altitudeMeters: 0.5,
+              renderedSize: { x: 4, y: 12, z: 4 }
+            }
+          : null
+    });
+    assert.ok(
+      afterLoad.zoom < beforeLoad.zoom - 0.3,
+      `Live loaded 12m GLB height must pull zoom out (${afterLoad.zoom} < ${beforeLoad.zoom})`
+    );
+
+    // Still loading -> wait (do not mark done yet)
+    assert.deepEqual(
+      shouldAutoRefitAfterModelBoundsLoad({
+        showcaseMode: true,
+        mapReady: true,
+        parcelId: 'GLAND-LIVE1',
+        threeLoadingCount: 1,
+        loadedThree3dCount: 0,
+        hasVisibleModels: true,
+        currentZoom: beforeLoad.zoom,
+        nextZoom: afterLoad.zoom
+      }),
+      { ready: false, shouldRefit: false, markDone: false }
+    );
+
+    // Finished loading with significant zoom delta -> refit once & mark done
+    assert.deepEqual(
+      shouldAutoRefitAfterModelBoundsLoad({
+        showcaseMode: true,
+        mapReady: true,
+        parcelId: 'GLAND-LIVE1',
+        threeLoadingCount: 0,
+        hydratingModelsCount: 0,
+        loadedThree3dCount: 1,
+        hasVisibleModels: true,
+        currentZoom: beforeLoad.zoom,
+        nextZoom: afterLoad.zoom
+      }),
+      { ready: true, shouldRefit: true, markDone: true }
+    );
+
+    // Already refitted for this parcel -> never refit a second time
+    assert.deepEqual(
+      shouldAutoRefitAfterModelBoundsLoad({
+        showcaseMode: true,
+        mapReady: true,
+        parcelId: 'GLAND-LIVE1',
+        alreadyRefittedParcelId: 'GLAND-LIVE1',
+        loadedThree3dCount: 1,
+        hasVisibleModels: true,
+        currentZoom: beforeLoad.zoom,
+        nextZoom: afterLoad.zoom
+      }),
+      { ready: false, shouldRefit: false, markDone: false }
+    );
+
+    // Tiny negligible delta -> mark done with zero camera jitter
+    assert.deepEqual(
+      shouldAutoRefitAfterModelBoundsLoad({
+        showcaseMode: true,
+        mapReady: true,
+        parcelId: 'GLAND-LIVE1',
+        loadedThree3dCount: 1,
+        hasVisibleModels: true,
+        currentZoom: 21.5,
+        nextZoom: 21.53,
+        currentCenter: [-122.41, 37.78],
+        nextCenter: [-122.41, 37.78]
+      }),
+      { ready: true, shouldRefit: false, markDone: true }
+    );
+
+    // User already dragged -> never override camera
+    assert.deepEqual(
+      shouldAutoRefitAfterModelBoundsLoad({
+        showcaseMode: true,
+        mapReady: true,
+        parcelId: 'GLAND-LIVE2',
+        userDragged: true,
+        loadedThree3dCount: 1,
+        hasVisibleModels: true,
+        currentZoom: beforeLoad.zoom,
+        nextZoom: afterLoad.zoom
+      }),
+      { ready: true, shouldRefit: false, markDone: true }
+    );
+  });
+
+  test('8. computeFrontTopCornerFade softens only the closest front top diamond corner when tall models pass behind it', () => {
+    const bottom = [
+      { x: 180, y: 200, depth: 20 },
+      { x: 300, y: 270, depth: 15 },
+      { x: 180, y: 340, depth: 10 },
+      { x: 60, y: 270, depth: 15 }
+    ];
+    const top = bottom.map((p) => ({ ...p, y: p.y - 120 }));
+    // top[2] (front closest diamond tip) is at (180, 220)
+    const cvf = computeClosestVerticalBarFade(bottom, top, [1, 0.5, 0, 0.5]);
+
+    // Short grounded model well below top[2] (y = 265..315) -> top rim stays crisp 1.0
+    const shortModel = computeFrontTopCornerFade(top, cvf, [{ x: 150, y: 265, w: 60, h: 50 }]);
+    assert.deepEqual(shortModel.cornerMultipliers, [1, 1, 1, 1]);
+    assert.equal(shortModel.overlapWeight, 0);
+
+    // Tall model passing right behind front top corner top[2] = (180, 220) -> softens only corner 2
+    const tallModel = computeFrontTopCornerFade(top, cvf, [{ x: 145, y: 170, w: 70, h: 140 }], {
+      frontTopCornerAlpha: 0.36
+    });
+    assert.equal(tallModel.cornerIndex, 2);
+    assert.equal(tallModel.overlapWeight, 1);
+    assert.ok(tallModel.cornerMultipliers[2] <= 0.37, `Expected front top corner <= 0.37, got ${tallModel.cornerMultipliers[2]}`);
+    assert.equal(tallModel.cornerMultipliers[0], 1);
+    assert.equal(tallModel.cornerMultipliers[1], 1);
+    assert.equal(tallModel.cornerMultipliers[3], 1);
+
+    // Subtle feathering just outside padPx (17px away from top[2]) -> partial blend between 0.36 and 1.0
+    const nearModel = computeFrontTopCornerFade(top, cvf, [{ x: 155, y: 237, w: 50, h: 60 }], {
+      frontTopCornerAlpha: 0.36,
+      padPx: 8,
+      featherPx: 18
+    });
+    assert.ok(
+      nearModel.cornerMultipliers[2] > 0.4 && nearModel.cornerMultipliers[2] < 0.95,
+      `Expected smooth feathered alpha multiplier, got ${nearModel.cornerMultipliers[2]}`
+    );
+
+    // Verify drawDepthFadedPrismEdges emits linear gradient stops with softened corner alpha
+    const colorStops = [];
+    const mockCtx = {
+      save() {},
+      restore() {},
+      setLineDash() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+      createLinearGradient() {
+        return {
+          addColorStop(offset, color) {
+            colorStops.push({ offset, color });
+          }
+        };
+      }
+    };
+    drawDepthFadedPrismEdges(
+      mockCtx,
+      { bottom, top },
+      {
+        outerColor: '#ffb703',
+        innerColor: '#fff3c4',
+        lineWidth: 2.2,
+        glowBlur: 13,
+        fadeClosestVerticalEdge: true,
+        modelScreenRects: [{ x: 145, y: 170, w: 70, h: 140 }],
+        frontTopCornerAlpha: 0.36
+      }
+    );
+    assert.ok(colorStops.length > 0, 'Expected feathered linear gradient strokes on softened top corner edges');
+
+    // Static wiring check in MobileIsometricMap.jsx
+    const mapSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/studio/MobileIsometricMap.jsx'), 'utf8');
+    assert.match(mapSrc, /shouldAutoRefitAfterModelBoundsLoad/);
+    assert.match(mapSrc, /asyncModelRefitParcelRef/);
+    assert.match(mapSrc, /modelScreenRects:\s*primaryModelRectsForCornerFade/);
   });
 });

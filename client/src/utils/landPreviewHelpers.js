@@ -365,7 +365,8 @@ export function computeShowcaseLandCameraFit(
     fillRatioY = null,
     maxZoom = 23.4,
     minZoom = 10.5,
-    sculptures = null
+    sculptures = null,
+    getLiveTransform = null
   } = {}
 ) {
   if (!volume || !Number.isFinite(volume.centerLat) || !Number.isFinite(volume.centerLng)) {
@@ -419,41 +420,61 @@ export function computeShowcaseLandCameraFit(
       if (!sc || sc.hidden) continue;
       const scPid = String(sc.parcelId || '').trim().toUpperCase();
       if (parcelIdUpper && scPid && scPid !== parcelIdUpper) continue;
+      const liveTransform =
+        (typeof getLiveTransform === 'function' && sc.id ? getLiveTransform(sc.id) : null) ||
+        sc.liveTransform ||
+        null;
       const dxM = Number(sc.anchorOffset?.dx || 0);
       const dzM = Number(sc.anchorOffset?.dz || 0);
-      const dyM = Math.max(0, Number(sc.anchorOffset?.dy || 0));
+      const dyM =
+        liveTransform && Number.isFinite(Number(liveTransform.altitudeMeters))
+          ? Math.max(0, Number(liveTransform.altitudeMeters) - baseAltM)
+          : Math.max(0, Number(sc.anchorOffset?.dy || 0));
       const scPos =
-        Number.isFinite(Number(sc.lat)) && Number.isFinite(Number(sc.lng))
-          ? parcelLocalOffsetToWorldLatLng(
-              Number(sc.lat),
-              Number(sc.lng),
-              dxM,
-              dzM,
-              Number(volume.rotationDeg || 0)
-            )
-          : parcelLocalOffsetToWorldLatLng(
-              originLat,
-              originLng,
-              dxM,
-              dzM,
-              Number(volume.rotationDeg || 0)
-            );
+        liveTransform &&
+        Number.isFinite(Number(liveTransform.worldLat)) &&
+        Number.isFinite(Number(liveTransform.worldLng))
+          ? { lat: Number(liveTransform.worldLat), lng: Number(liveTransform.worldLng) }
+          : Number.isFinite(Number(sc.lat)) && Number.isFinite(Number(sc.lng))
+            ? parcelLocalOffsetToWorldLatLng(
+                Number(sc.lat),
+                Number(sc.lng),
+                dxM,
+                dzM,
+                Number(volume.rotationDeg || 0)
+              )
+            : parcelLocalOffsetToWorldLatLng(
+                originLat,
+                originLng,
+                dxM,
+                dzM,
+                Number(volume.rotationDeg || 0)
+              );
       const eastM = (scPos.lng - originLng) * mPerDegLng;
       const northM = (scPos.lat - originLat) * METERS_PER_DEG_LAT;
       if (!Number.isFinite(eastM) || !Number.isFinite(northM)) continue;
       if (Math.hypot(eastM, northM) > maxOutlierRadiusM) continue;
       const scScale = Math.max(0.25, Math.min(25, Number(sc.scale || 1)));
+      const liveW = Number(liveTransform?.renderedSize?.x || sc.renderedSize?.x || 0);
+      const liveH = Number(liveTransform?.renderedSize?.y || sc.renderedSize?.y || 0);
+      const liveD = Number(liveTransform?.renderedSize?.z || sc.renderedSize?.z || 0);
       const estSpanM = Math.min(
         maxOutlierRadiusM * 0.5,
         Math.max(
           0,
+          liveW > 0 ? liveW * 0.5 : 0,
+          liveD > 0 ? liveD * 0.5 : 0,
           Number(sc.dimensions?.width || sc.boundingSize?.x || 0) * scScale * 0.5,
           Number(sc.dimensions?.depth || sc.boundingSize?.z || 0) * scScale * 0.5
         )
       );
       const estHeightM = Math.min(
         Math.max(effTopHeightM * 1.5, 40),
-        Math.max(0, Number(sc.dimensions?.height || sc.boundingSize?.y || 0) * scScale)
+        Math.max(
+          0,
+          liveH > 0 ? liveH : 0,
+          Number(sc.dimensions?.height || sc.boundingSize?.y || 0) * scScale
+        )
       );
       const u = eastM * cosB - northM * sinB;
       const v = eastM * sinB + northM * cosB;
@@ -559,6 +580,72 @@ export function computeShowcaseLandCameraFit(
     projectedHeightPx: Number(projectedHeightPx.toFixed(1)),
     viewportWidthFill: Number((projectedWidthPx / vw).toFixed(3)),
     viewportHeightFill: Number((projectedHeightPx / usableH).toFixed(3))
+  };
+}
+
+/**
+ * Decides whether a single-Land showcase view should perform its one-shot automatic camera refit
+ * after async 3D sculpture bounds finish hydrating/loading on first visit.
+ * Never overrides user drag/zoom gestures, runs at most once per parcel, and skips tiny no-op
+ * deltas so already-fitted lands experience zero visual jitter.
+ */
+export function shouldAutoRefitAfterModelBoundsLoad({
+  showcaseMode = false,
+  mapReady = false,
+  parcelId = '',
+  alreadyRefittedParcelId = '',
+  userMoved = false,
+  userDragged = false,
+  threeLoadingCount = 0,
+  hydratingModelsCount = 0,
+  loadedThree3dCount = 0,
+  hasVisibleModels = false,
+  currentZoom = null,
+  nextZoom = null,
+  currentCenter = null,
+  nextCenter = null,
+  minZoomDelta = 0.08,
+  minCenterDeltaDeg = 0.000004
+} = {}) {
+  const pid = String(parcelId || '').trim().toUpperCase();
+  if (!showcaseMode || !mapReady || !pid) {
+    return { ready: false, shouldRefit: false, markDone: false };
+  }
+  const donePid = String(alreadyRefittedParcelId || '').trim().toUpperCase();
+  if (donePid === pid) {
+    return { ready: false, shouldRefit: false, markDone: false };
+  }
+  if (userMoved || userDragged) {
+    return { ready: true, shouldRefit: false, markDone: true };
+  }
+  if (Number(threeLoadingCount) > 0 || Number(hydratingModelsCount) > 0) {
+    return { ready: false, shouldRefit: false, markDone: false };
+  }
+  if (!hasVisibleModels || Number(loadedThree3dCount) <= 0) {
+    return { ready: false, shouldRefit: false, markDone: false };
+  }
+  const zoomChanged =
+    Number.isFinite(Number(currentZoom)) && Number.isFinite(Number(nextZoom))
+      ? Math.abs(Number(nextZoom) - Number(currentZoom)) >= minZoomDelta
+      : true;
+  const centerChanged =
+    Array.isArray(currentCenter) &&
+    Array.isArray(nextCenter) &&
+    currentCenter.length >= 2 &&
+    nextCenter.length >= 2 &&
+    Number.isFinite(Number(currentCenter[0])) &&
+    Number.isFinite(Number(currentCenter[1])) &&
+    Number.isFinite(Number(nextCenter[0])) &&
+    Number.isFinite(Number(nextCenter[1]))
+      ? Math.hypot(
+          Number(nextCenter[0]) - Number(currentCenter[0]),
+          Number(nextCenter[1]) - Number(currentCenter[1])
+        ) >= minCenterDeltaDeg
+      : false;
+  return {
+    ready: true,
+    shouldRefit: zoomChanged || centerChanged,
+    markDone: true
   };
 }
 
