@@ -24786,14 +24786,27 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 }
 
 .ar-settings-toggle-copy strong {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
   font-size: 12px;
   color: var(--text);
 }
 
-.ar-settings-toggle-copy span {
+.ar-settings-toggle-copy > span {
   font-size: 11px;
   line-height: 1.35;
   color: var(--muted);
+}
+
+.ar-settings-toggle-copy strong .profile-ai-pill.is-inline {
+  display: inline-flex;
+  width: auto;
+  flex: 0 0 auto;
+  font-size: 9px;
+  line-height: 1.1;
+  color: #fff6d6;
 }
 
 .ar-setting-switch-btn {
