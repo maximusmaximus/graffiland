@@ -234,4 +234,81 @@ describe('Public Status API, Probe History, MCP Status Tools & Discovery', () =>
     const entry = idx.skills.find((s) => s.name === 'sprayland-status-and-archive');
     assert.equal(entry.digest, `sha256:${await sha256Hex(md)}`);
   });
+
+  test('Worker fetch() serves /api/public/status, Markdown negotiation, badge.svg, feed.xml & /share/status[.png] without TDZ errors', async () => {
+    const workerMod = await import('../worker/src/index.js');
+    const worker = workerMod.default;
+    const db = createSeededStatusDb();
+    const d1Shim = {
+      prepare(sql) {
+        let params = [];
+        return {
+          bind(...args) {
+            params = args;
+            return this;
+          },
+          first: async () => db.raw.prepare(sql).get(...params) || null,
+          all: async () => ({ results: db.raw.prepare(sql).all(...params) || [] }),
+          run: async () => {
+            const r = db.raw.prepare(sql).run(...params);
+            return { success: true, meta: { changes: Number(r.changes || 0) } };
+          }
+        };
+      }
+    };
+    const env = {
+      DB: d1Shim,
+      PUBLIC_URL: 'https://spray.land',
+      API_ORIGIN: 'https://api.spray.land',
+      ROBINHOOD_NETWORK: 'testnet',
+      SESSION_SECRET: 'test-session-secret-for-unit-test-only-32chars',
+      WALLET_ENCRYPTION_KEY: 'test-wallet-enc-key-for-unit-test-only-32chars'
+    };
+    const ctx = { waitUntil() {} };
+
+    const rJson = await worker.fetch(new Request('https://api.spray.land/api/public/status'), env, ctx);
+    assert.equal(rJson.status, 200);
+    const body = await rJson.json();
+    assert.equal(body.overview.overallStatus, 'operational');
+    assert.equal(body.stats.lands, 1);
+
+    const rMd = await worker.fetch(
+      new Request('https://spray.land/status/', { headers: { Accept: 'text/markdown' } }),
+      env,
+      ctx
+    );
+    assert.equal(rMd.status, 200);
+    assert.match(rMd.headers.get('content-type') || '', /text\/markdown/);
+    assert.ok(Number(rMd.headers.get('x-markdown-tokens')) > 0);
+
+    const rBadge = await worker.fetch(new Request('https://spray.land/status/badge.svg'), env, ctx);
+    assert.equal(rBadge.status, 200);
+    assert.match(rBadge.headers.get('content-type') || '', /image\/svg\+xml/);
+
+    const rFeed = await worker.fetch(new Request('https://spray.land/status/feed.xml'), env, ctx);
+    assert.equal(rFeed.status, 200);
+    assert.match(rFeed.headers.get('content-type') || '', /application\/atom\+xml/);
+
+    const rShareHtml = await worker.fetch(
+      new Request('https://api.spray.land/share/status/models?source=kenney'),
+      env,
+      ctx
+    );
+    assert.equal(rShareHtml.status, 200);
+    const shareHtml = await rShareHtml.text();
+    assert.ok(shareHtml.includes('property="og:image:width" content="1200"'));
+
+    const rSharePng = await worker.fetch(
+      new Request('https://api.spray.land/share/status/overview.png'),
+      env,
+      ctx
+    );
+    assert.equal(rSharePng.status, 200);
+    assert.equal(rSharePng.headers.get('content-type'), 'image/png');
+    const pngBytes = new Uint8Array(await rSharePng.arrayBuffer());
+    assert.equal(pngBytes[0], 137);
+    assert.equal(pngBytes[1], 80);
+    assert.equal(pngBytes[2], 78);
+    assert.equal(pngBytes[3], 71);
+  });
 });
