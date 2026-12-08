@@ -25,9 +25,11 @@ import {
 import {
   formatSearchItemMetaSubtitle,
   matchesLandFilterQuery,
+  matchSculpturesLocally,
   matchVirtualLandsLocally,
   mergeLandAndLocationResults,
-  resolveLandCreatorInfo
+  resolveLandCreatorInfo,
+  resolveSculptureCreatorInfo
 } from '../../utils/landSearchHelpers.js';
 import {
   formatDistance,
@@ -594,10 +596,17 @@ export default function MobileMapSheet({
       query: q,
       sculptures: ctx.sculptures || [],
       bias,
-      limit: 5
+      limit: 4
     });
-    if (localLands.length > 0) {
-      setMobileSearchResults(localLands);
+    const localArts = matchSculpturesLocally(ctx.sculptures || [], {
+      query: q,
+      parcels: ctx.parcels || [],
+      bias,
+      limit: 3
+    });
+    const instantLocal = mergeLandAndLocationResults(localLands, [], 7, localArts);
+    if (instantLocal.length > 0) {
+      setMobileSearchResults(instantLocal);
       setMobileSearchOpen(true);
       setMobileSearchError('');
     } else if (q.length < 2) {
@@ -616,15 +625,15 @@ export default function MobileMapSheet({
       try {
         const res = await api.searchLocations(q, bias, 7);
         if (seq !== mobileSearchSeqRef.current) return;
-        const merged = mergeLandAndLocationResults(localLands, res?.results || [], 7);
+        const merged = mergeLandAndLocationResults(localLands, res?.results || [], 7, localArts);
         setMobileSearchResults(merged);
         setMobileSearchOpen(true);
         if (merged.length === 0) {
-          setMobileSearchError('No matching land or place found.');
+          setMobileSearchError('No matching land, art, or place found.');
         }
       } catch (err) {
         if (seq !== mobileSearchSeqRef.current) return;
-        if (localLands.length === 0) {
+        if (instantLocal.length === 0) {
           setMobileSearchError(err?.message || 'Search unavailable.');
         }
       } finally {
@@ -666,6 +675,33 @@ export default function MobileMapSheet({
     setMobileSearchOpen(false);
     setActiveSearchIdx(-1);
     setMobileSearchError('');
+
+    if (item.isSculpture || item.category === 'art') {
+      const pid = String(item.parcelId || '').toUpperCase();
+      const sid = String(item.sculptureId || item.sculpture?.id || '').trim();
+      const matchedSc =
+        item.sculpture ||
+        (effectiveSculptures || []).find((s) => String(s?.id || '') === sid) ||
+        null;
+      setMobileSearchQuery('');
+      setMobileSearchResults([]);
+      if (pid) {
+        if (
+          effectiveFilterMode === 'nearby' &&
+          !(grouped.nearbyLands || []).some(
+            (l) => String(l?.parcelId || '').toUpperCase() === pid
+          )
+        ) {
+          setLocalFilterMode('all');
+          setAreaFilterMode?.('all');
+        }
+        handleFocusLandOnMap(pid);
+      }
+      if (matchedSc && typeof onSelectSculpture === 'function') {
+        onSelectSculpture(matchedSc);
+      }
+      return;
+    }
 
     if (item.isVirtualLand || item.category === 'land') {
       const pid = String(item.parcelId || '').toUpperCase();
@@ -1190,8 +1226,13 @@ export default function MobileMapSheet({
                 )}
                 {displayedSearchSuggestions.map((item, idx) => {
                   const isLand = Boolean(item.isVirtualLand || item.category === 'land');
+                  const isArt = Boolean(!isLand && (item.isSculpture || item.category === 'art'));
                   const isHighlighted = idx === activeSearchIdx;
-                  const creator = isLand ? resolveLandCreatorInfo(item) : null;
+                  const creator = isLand
+                    ? resolveLandCreatorInfo(item)
+                    : isArt
+                    ? resolveSculptureCreatorInfo(item)
+                    : null;
                   const metaSubtitle =
                     creator?.displayHandle
                       ? formatSearchItemMetaSubtitle(item.subtitle, creator.displayHandle)
@@ -1202,20 +1243,23 @@ export default function MobileMapSheet({
                       type="button"
                       role="option"
                       aria-selected={isHighlighted}
-                      data-search-kind={isLand ? 'land' : item.category || 'place'}
-                      className={`map3d-search-item ${isLand ? 'is-land-result' : ''} ${
-                        isHighlighted ? 'is-active' : ''
-                      }`.trim()}
+                      data-search-kind={isLand ? 'land' : isArt ? 'art' : item.category || 'place'}
+                      className={`map3d-search-item ${
+                        isLand ? 'is-land-result' : isArt ? 'is-art-result' : ''
+                      } ${isHighlighted ? 'is-active' : ''}`.trim()}
                       onMouseEnter={() => setActiveSearchIdx(idx)}
                       onClick={() => handleSelectMobileSearchResult(item)}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, width: '100%' }}>
                         <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textAlign: 'left' }}>
-                          <XeroIcon emoji={isLand ? '🗺️' : '📍'} size={12} />
+                          <XeroIcon emoji={isLand ? '🗺️' : isArt ? '🧊' : '📍'} size={12} />
                           <span>{item.label}</span>
                         </strong>
-                        <span className={`badge ${isLand ? 'gold' : 'teal'}`} style={{ fontSize: 9.5, flexShrink: 0 }}>
-                          {isLand ? 'Land' : item.category}
+                        <span
+                          className={`badge ${isLand ? 'gold' : isArt ? 'art-badge' : 'teal'}`}
+                          style={{ fontSize: 9.5, flexShrink: 0 }}
+                        >
+                          {isLand ? 'Land' : isArt ? 'Art' : item.category}
                         </span>
                       </div>
                       {(creator?.displayHandle || metaSubtitle) && (

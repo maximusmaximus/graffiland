@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -10,11 +13,15 @@ import {
   formatSearchItemMetaSubtitle,
   matchesLandFilterQuery,
   matchesSculptureFilterQuery,
+  matchSculpturesLocally,
   matchVirtualLandsLocally,
   mergeLandAndLocationResults,
   resolveLandCreatorInfo,
+  resolveSculptureCreatorInfo,
   resolveZoomForSearchCategory
 } from '../client/src/utils/landSearchHelpers.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const SAMPLE_LANDS = [
   {
@@ -443,5 +450,122 @@ describe('Google Maps APIs + Virtual Land Search', () => {
     assert.equal(merged[0].ownerUsername, 'keepitsimp');
     assert.equal(merged[0].creatorHandle, '@keepitsimp');
     assert.equal(merged[0].subtitle, '@keepitsimp · Land · GLAND-DR5REGW3');
+  });
+
+  test('matches individual 3D artworks with creator @username, inherits parcel coords, respects AI privacy, and interleaves in merge', () => {
+    const parcels = [
+      {
+        parcelId: 'GLAND-9R1652XX',
+        centerLat: 39.730512,
+        centerLng: -121.838988,
+        displayName: 'New button Land',
+        stewardUsername: 'bigdog',
+        sculptureCount: 2
+      }
+    ];
+    const sculptures = [
+      {
+        id: 'sc-1',
+        title: 'New button',
+        parcelId: 'GLAND-9R1652XX',
+        creatorUsername: 'bigdog',
+        creatorAvatar: 'https://spray.land/avatars/bigdog.png',
+        hidden: false
+      },
+      {
+        id: 'sc-hidden',
+        title: 'New secret hidden',
+        parcelId: 'GLAND-9R1652XX',
+        creatorUsername: 'bigdog',
+        hidden: true
+      },
+      {
+        id: 'sc-ai-private',
+        title: 'New Neon Fox',
+        parcelId: 'GLAND-9R1652XX',
+        collaboratorUsername: 'maximus',
+        isAiPlaced: true,
+        showAgentName: false,
+        agentName: 'HiddenBotX',
+        hidden: false
+      },
+      {
+        id: 'sc-ai-public',
+        title: 'New Crystal Owl',
+        parcelId: 'GLAND-9R1652XX',
+        collaboratorUsername: 'maximus',
+        isAiPlaced: true,
+        showAgentName: true,
+        agentName: 'VoxelArtist',
+        hidden: false
+      }
+    ];
+
+    const artHits = matchSculpturesLocally(sculptures, { query: 'new', parcels, limit: 5 });
+    assert.equal(artHits.length, 3, 'Hidden sculptures must be excluded');
+
+    const btnArt = artHits.find((a) => a.sculptureId === 'sc-1');
+    assert.equal(btnArt.isSculpture, true);
+    assert.equal(btnArt.category, 'art');
+    assert.equal(btnArt.creatorHandle, '@bigdog');
+    assert.equal(btnArt.lat, 39.730512, 'Should inherit parent parcel coordinates when sculpture lacks lat/lng');
+    assert.ok(btnArt.subtitle.includes('@bigdog'));
+    assert.ok(btnArt.subtitle.includes('on New button Land'));
+
+    // Private AI agent name stays hidden in both display and search query matching
+    const privAi = artHits.find((a) => a.sculptureId === 'sc-ai-private');
+    assert.equal(privAi.creatorHandle, '@maximus');
+    assert.equal(privAi.isAiPlaced, true);
+    assert.equal(privAi.subtitle.includes('HiddenBotX'), false);
+    assert.equal(matchSculpturesLocally(sculptures, { query: 'HiddenBotX', parcels }).length, 0);
+
+    // Opted-in AI agent displays cleanly
+    const pubAi = artHits.find((a) => a.sculptureId === 'sc-ai-public');
+    assert.equal(pubAi.creatorHandle, 'VoxelArtist');
+
+    // Creator @handle search returns their sculptures
+    assert.equal(matchSculpturesLocally(sculptures, { query: '@bigdog', parcels })[0]?.sculptureId, 'sc-1');
+
+    // Rejects emails & raw Gmail avatars on sculptures
+    const bad = resolveSculptureCreatorInfo({
+      creatorUsername: 'bob@gmail.com',
+      creatorAvatar: 'https://lh3.googleusercontent.com/a/private'
+    });
+    assert.equal(bad.displayHandle, '');
+    assert.equal(bad.avatarImage, '');
+
+    // Merges Lands + Artworks + Places and deduplicates artworks while backfilling creator
+    const landHits = matchVirtualLandsLocally(parcels, { query: 'new', sculptures });
+    const merged = mergeLandAndLocationResults(
+      landHits,
+      [
+        { id: 'art-sc-1', sculptureId: 'sc-1', category: 'art', isSculpture: true, label: 'New button', creatorUsername: 'bigdog' },
+        { id: 'place-1', label: 'New Orleans', category: 'city', lat: 29.95, lng: -90.07 }
+      ],
+      8,
+      [{ ...btnArt, creatorUsername: '', ownerUsername: '', creatorHandle: '', sculpture: { id: 'sc-1', title: 'New button' }, subtitle: 'on New button Land' }]
+    );
+    const mergedArt = merged.filter((m) => m.isSculpture);
+    assert.equal(mergedArt.length, 1);
+    assert.equal(mergedArt[0].creatorHandle, '@bigdog');
+    assert.ok(merged.some((m) => m.isVirtualLand));
+    assert.ok(merged.some((m) => m.id === 'place-1'));
+  });
+
+  test('GitHub Actions workflows never reference secrets.* inside if: expressions', () => {
+    const wfDir = path.join(REPO_ROOT, '.github/workflows');
+    const files = fs.readdirSync(wfDir).filter((f) => /\.ya?ml$/i.test(f));
+    assert.ok(files.length > 0);
+    for (const file of files) {
+      const lines = fs.readFileSync(path.join(wfDir, file), 'utf8').split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        if (/^\s*#/.test(line)) return;
+        assert.equal(
+          /^\s*if\s*:.*\bsecrets\./.test(line),
+          false,
+          `${file}:${idx + 1} references secrets.* inside an if: expression (GitHub Actions rejects this with jobs=0)`
+        );
+      });
+    }
   });
 });

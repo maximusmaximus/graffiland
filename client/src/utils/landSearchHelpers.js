@@ -142,6 +142,230 @@ export function resolveLandCreatorInfo(source) {
 }
 
 /**
+ * Resolves the public, privacy-safe creator attribution for a 3D artwork / sculpture
+ * or sculpture search result item. Respects paired AI-agent `showAgentName` privacy rules
+ * and never exposes emails, internal subs, raw Google names, or Gmail avatars.
+ */
+export function resolveSculptureCreatorInfo(source) {
+  if (!source || typeof source !== 'object') {
+    return {
+      displayHandle: '',
+      ownerUsername: '',
+      avatarImage: '',
+      isAiPlaced: false,
+      showAgentName: false,
+      agentName: ''
+    };
+  }
+
+  const sc = source.sculpture && typeof source.sculpture === 'object' ? source.sculpture : source;
+  const directHandle =
+    cleanPublicHandle(source.creatorUsername || source.ownerUsername) ||
+    cleanPublicHandle(sc.creatorUsername || sc.creator_username) ||
+    cleanPublicHandle(sc.collaboratorUsername || sc.collaborator_username) ||
+    cleanPublicHandle(sc.ownerUsername || sc.owner_username) ||
+    cleanAtPrefixedName(source.creatorHandle) ||
+    cleanAtPrefixedName(sc.collaboratorHandle || sc.creatorName);
+
+  const isAiFlag = Boolean(source.isAiPlaced || sc.isAiPlaced || sc.is_ai_placed || sc.isAgent);
+  const showAgentPref = Boolean(source.showAgentName || sc.showAgentName || sc.show_agent_name);
+  const rawAgentName = String(source.agentName || sc.agentName || sc.agent_name || '').trim();
+
+  const attr = resolveActorAttribution(
+    {
+      username: directHandle ? directHandle.slice(1) : '',
+      creatorUsername: sc.creatorUsername || sc.creator_username || '',
+      collaboratorUsername: sc.collaboratorUsername || sc.collaborator_username || '',
+      collaboratorHandle: sc.collaboratorHandle || '',
+      creatorName: sc.creatorName || '',
+      isAiPlaced: isAiFlag,
+      showAgentName: showAgentPref,
+      showAgentNames: showAgentPref,
+      agentName: rawAgentName,
+      email: sc.creatorEmail || sc.email || ''
+    },
+    { fallback: '', includeAt: true }
+  );
+
+  const bareOwner = attr.primaryUsername || (directHandle ? directHandle.slice(1) : '');
+  const displayHandle = attr.showAgentName && attr.agentName
+    ? attr.agentName
+    : bareOwner
+    ? `@${bareOwner}`
+    : isAiFlag
+    ? 'AI Agent'
+    : '';
+
+  const avatarImage = resolveSafeUserAvatar(
+    source.creatorAvatar ||
+      sc.creatorAvatar ||
+      sc.creator_avatar ||
+      sc.collaboratorAvatar ||
+      sc.avatarImage ||
+      ''
+  );
+
+  return {
+    displayHandle,
+    ownerUsername: bareOwner,
+    avatarImage,
+    isAiPlaced: Boolean(attr.isAiPlaced || isAiFlag),
+    showAgentName: Boolean(attr.showAgentName),
+    agentName: attr.showAgentName ? attr.agentName || '' : ''
+  };
+}
+
+function resolveSculptureCoords(sculpture, parentParcel = null) {
+  const lat = Number(
+    sculpture?.lat ??
+      sculpture?.latitude ??
+      sculpture?.anchor?.lat ??
+      sculpture?.location?.lat
+  );
+  const lng = Number(
+    sculpture?.lng ??
+      sculpture?.lon ??
+      sculpture?.longitude ??
+      sculpture?.anchor?.lng ??
+      sculpture?.location?.lng
+  );
+  if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
+    return { lat, lng };
+  }
+  return parentParcel ? resolveCoords(parentParcel) : null;
+}
+
+/**
+ * Matches visible 3D artworks / sculptures locally for instant search dropdown items
+ * (title, description, public creator `@username`, parent land name, place name, or parcel ID).
+ */
+export function matchSculpturesLocally(
+  sculptures = [],
+  { query = '', parcels = [], bias = null, limit = 3 } = {}
+) {
+  const q = String(query || '').trim();
+  const qLower = q.toLowerCase();
+  const qNoAt = qLower.replace(/^@+/, '');
+  if (qLower.length < 2 || !Array.isArray(sculptures) || sculptures.length === 0) return [];
+
+  const maxResults = Math.max(1, Math.min(20, Number(limit) || 3));
+  const hasBias =
+    bias != null &&
+    bias.lat !== null &&
+    bias.lat !== undefined &&
+    bias.lat !== '' &&
+    bias.lng !== null &&
+    bias.lng !== undefined &&
+    bias.lng !== '' &&
+    Number.isFinite(Number(bias.lat)) &&
+    Number.isFinite(Number(bias.lng));
+  const bLat = hasBias ? Number(bias.lat) : NaN;
+  const bLng = hasBias ? Number(bias.lng) : NaN;
+
+  const parcelById = new Map();
+  for (const p of parcels || []) {
+    const pid = String(p?.parcelId || '').trim().toUpperCase();
+    if (pid) parcelById.set(pid, p);
+  }
+
+  const tokens = qLower
+    .split(/[^a-z0-9@_-]+/)
+    .map((t) => t.replace(/^@+/, ''))
+    .filter((t) => t.length >= 2 && !['art', 'the', 'and', 'near'].includes(t));
+
+  const scored = [];
+  for (const sc of sculptures) {
+    if (!sc || typeof sc !== 'object' || sc.hidden) continue;
+    const scId = String(sc.id || '').trim();
+    const title = String(sc.title || '').trim();
+    if (!scId || !title) continue;
+
+    const parcelId = String(sc.parcelId || '').trim().toUpperCase();
+    const parentParcel = parcelId ? parcelById.get(parcelId) || null : null;
+    const coords = resolveSculptureCoords(sc, parentParcel);
+    if (!coords) continue;
+
+    const landName = parentParcel
+      ? resolveLandDisplayName(parentParcel, { defaultName: parentParcel.displayName || parcelId })
+      : String(sc.landName || sc.placeName || '').trim();
+    const description = String(sc.description || '').trim();
+    const placeName = String(sc.placeName || '').trim();
+    const creator = resolveSculptureCreatorInfo(sc);
+
+    const titleLower = title.toLowerCase();
+    const descLower = description.toLowerCase();
+    const landLower = landName.toLowerCase();
+    const placeLower = placeName.toLowerCase();
+    const pidLower = parcelId.toLowerCase();
+    const creatorBare = creator.ownerUsername.toLowerCase();
+    const agentBare = creator.showAgentName ? creator.agentName.toLowerCase() : '';
+    const creatorTerms = [creatorBare, agentBare].filter(Boolean);
+
+    let score = 0;
+    if (titleLower === qLower) score = 169;
+    else if (titleLower.startsWith(qLower)) score = 147;
+    else if (qNoAt.length >= 2 && creatorTerms.some((t) => t === qNoAt)) score = 136;
+    else if (titleLower.includes(qLower)) score = 131;
+    else if (qNoAt.length >= 2 && creatorTerms.some((t) => t.startsWith(qNoAt))) score = 120;
+    else if (descLower && descLower.includes(qLower)) score = 102;
+    else if (qNoAt.length >= 2 && creatorTerms.some((t) => t.includes(qNoAt))) score = 100;
+    else if (tokens.length > 1) {
+      const hay = `${titleLower} ${creatorTerms.join(' ')} ${landLower} ${placeLower} ${pidLower} ${descLower}`;
+      let hits = 0;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) hits += 1;
+      }
+      if (hits === tokens.length) score = 106 + Math.min(16, hits * 3);
+    }
+
+    if (score <= 0) continue;
+
+    const distanceMeters = hasBias
+      ? Math.round(haversineMetersClient(bLat, bLng, coords.lat, coords.lng))
+      : null;
+    if (hasBias && Number.isFinite(distanceMeters)) {
+      if (distanceMeters <= 1500) score += 16;
+      else if (distanceMeters <= 10000) score += 10;
+      else if (distanceMeters <= 50000) score += 5;
+    }
+
+    const subParts = [
+      creator.displayHandle,
+      landName ? `on ${landName}` : '',
+      parcelId && (!landName || landName.toUpperCase() !== parcelId) ? parcelId : ''
+    ].filter(Boolean);
+
+    scored.push({
+      id: `art-${scId}`,
+      sculptureId: scId,
+      sculpture: sc,
+      label: title,
+      subtitle: subParts.join(' · '),
+      category: 'art',
+      isSculpture: true,
+      isVirtualLand: false,
+      parcelId,
+      parcel: parentParcel,
+      lat: Number(coords.lat.toFixed(6)),
+      lng: Number(coords.lng.toFixed(6)),
+      creatorUsername: creator.ownerUsername,
+      ownerUsername: creator.ownerUsername,
+      creatorHandle: creator.displayHandle,
+      creatorAvatar: creator.avatarImage,
+      isAiPlaced: creator.isAiPlaced,
+      showAgentName: creator.showAgentName,
+      agentName: creator.agentName,
+      distanceMeters,
+      source: 'sculpture',
+      _score: score
+    });
+  }
+
+  scored.sort((a, b) => b._score - a._score);
+  return scored.slice(0, maxResults);
+}
+
+/**
  * Strips a duplicate `@handle` or agent label from a `·`-delimited subtitle when the
  * UI renders the creator as a dedicated inline `UserHandleBadge`.
  */
@@ -319,18 +543,26 @@ export function matchVirtualLandsLocally(
 }
 
 /**
- * Merges instant local Land results with remote backend (Google Maps + DB land) results,
- * deduplicating Lands by `parcelId` while backfilling missing creator attribution from
- * whichever entry provides it and keeping top Land matches cleanly prioritized.
+ * Merges instant local Land & 3D Artwork results with remote backend (Google Maps + DB land) results,
+ * deduplicating Lands by `parcelId` and Artworks by `sculptureId` while backfilling missing creator
+ * attribution from whichever entry provides it and keeping top SPRAY.LAND hits prioritized.
  */
-export function mergeLandAndLocationResults(localLands = [], remoteResults = [], maxTotal = 8) {
+export function mergeLandAndLocationResults(
+  localLands = [],
+  remoteResults = [],
+  maxTotal = 8,
+  localSculptures = []
+) {
   const seenLandById = new Map();
+  const seenArtById = new Map();
   const lands = [];
+  const arts = [];
   const places = [];
 
-  for (const item of [...(localLands || []), ...(remoteResults || [])]) {
+  for (const item of [...(localLands || []), ...(localSculptures || []), ...(remoteResults || [])]) {
     if (!item) continue;
     const isLand = Boolean(item.isVirtualLand || item.category === 'land');
+    const isArt = Boolean(!isLand && (item.isSculpture || item.category === 'art'));
     if (isLand) {
       const pid = String(item.parcelId || '').toUpperCase();
       if (pid && seenLandById.has(pid)) {
@@ -362,14 +594,45 @@ export function mergeLandAndLocationResults(localLands = [], remoteResults = [],
       }
       if (pid) seenLandById.set(pid, lands.length);
       lands.push(item);
+    } else if (isArt) {
+      const sid = String(item.sculptureId || item.sculpture?.id || item.id || '').trim();
+      if (sid && seenArtById.has(sid)) {
+        const idx = seenArtById.get(sid);
+        const existing = arts[idx];
+        const existingCreator = resolveSculptureCreatorInfo(existing);
+        const incomingCreator = resolveSculptureCreatorInfo(item);
+        if (!existingCreator.displayHandle && incomingCreator.displayHandle) {
+          const prevSub = String(existing.subtitle || '').trim();
+          arts[idx] = {
+            ...existing,
+            creatorUsername: incomingCreator.ownerUsername || existing.creatorUsername || '',
+            ownerUsername: incomingCreator.ownerUsername || existing.ownerUsername || '',
+            creatorHandle: incomingCreator.displayHandle,
+            creatorAvatar: existing.creatorAvatar || incomingCreator.avatarImage || '',
+            isAiPlaced: Boolean(existing.isAiPlaced || incomingCreator.isAiPlaced),
+            showAgentName: Boolean(existing.showAgentName || incomingCreator.showAgentName),
+            agentName: existing.agentName || incomingCreator.agentName || '',
+            subtitle: prevSub
+              ? `${incomingCreator.displayHandle} · ${prevSub}`
+              : incomingCreator.displayHandle
+          };
+        }
+        continue;
+      }
+      if (sid) seenArtById.set(sid, arts.length);
+      arts.push(item);
     } else {
       places.push(item);
     }
   }
 
-  const keptLands = lands.slice(0, Math.min(4, maxTotal));
-  const remaining = Math.max(0, maxTotal - keptLands.length);
-  return [...keptLands, ...places.slice(0, remaining)];
+  const keptLands = lands.slice(0, Math.min(arts.length > 0 ? 3 : 4, maxTotal));
+  const keptArts = arts.slice(0, Math.min(3, maxTotal));
+  const combinedSpray = [...keptLands, ...keptArts]
+    .sort((a, b) => Number(b._score || b._rank || 0) - Number(a._score || a._rank || 0))
+    .slice(0, Math.min(places.length > 0 ? (arts.length > 0 ? 5 : 4) : maxTotal, maxTotal));
+  const remaining = Math.max(0, maxTotal - combinedSpray.length);
+  return [...combinedSpray, ...places.slice(0, remaining)];
 }
 
 /**

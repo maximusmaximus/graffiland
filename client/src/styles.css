@@ -6478,6 +6478,22 @@ html.publish-modal-open .webgl-overlay {
   background: rgba(255, 209, 102, 0.15);
 }
 
+.map3d-search-item.is-art-result {
+  background: rgba(168, 85, 247, 0.08);
+  border-left: 2px solid rgba(192, 132, 252, 0.8);
+}
+
+.map3d-search-item.is-art-result:hover,
+.map3d-search-item.is-art-result.is-active {
+  background: rgba(168, 85, 247, 0.17);
+}
+
+.badge.art-badge {
+  color: #e9d5ff;
+  border-color: rgba(192, 132, 252, 0.55);
+  background: rgba(168, 85, 247, 0.18);
+}
+
 .map3d-search-subrow {
   display: inline-flex;
   align-items: center;

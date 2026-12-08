@@ -65,12 +65,16 @@ jobs:
           echo "✅ Mirrored $(git rev-parse --short HEAD) + tags to ${MIRROR_REPO_SLUG}." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Optional off-GitHub secondary Git mirror (Codeberg / GitLab)
-        if: steps.check.outputs.configured == 'true' && vars.SECONDARY_MIRROR_URL != '' && secrets.SECONDARY_MIRROR_TOKEN != ''
+        if: steps.check.outputs.configured == 'true' && vars.SECONDARY_MIRROR_URL != ''
         env:
           SECONDARY_MIRROR_URL: ${{ vars.SECONDARY_MIRROR_URL }}
           SECONDARY_MIRROR_TOKEN: ${{ secrets.SECONDARY_MIRROR_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "$SECONDARY_MIRROR_TOKEN" ]; then
+            echo "Secondary mirror skipped — SECONDARY_MIRROR_TOKEN secret not configured."
+            exit 0
+          fi
           HOST=$(node -e "console.log(new URL(process.env.SECONDARY_MIRROR_URL).origin)")
           AUTH_B64=$(printf 'git:%s' "$SECONDARY_MIRROR_TOKEN" | base64 -w0)
           git remote add secondary "$SECONDARY_MIRROR_URL"

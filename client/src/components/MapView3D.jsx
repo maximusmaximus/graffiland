@@ -118,9 +118,11 @@ import {
 } from '../utils/prismDepthFade.js';
 import {
   formatSearchItemMetaSubtitle,
+  matchSculpturesLocally,
   matchVirtualLandsLocally,
   mergeLandAndLocationResults,
   resolveLandCreatorInfo,
+  resolveSculptureCreatorInfo,
   resolveZoomForSearchCategory
 } from '../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../utils/sculpture3dGeoJson.js';
@@ -4251,15 +4253,22 @@ export default function MapView3D({
       const c = mapRef.current?.getCenter?.();
       const bias = c ? { lat: c.lat, lng: c.lng } : userLocationRef.current;
 
-      // Instant zero-latency client Land matching while remote Google Maps + DB search runs
+      // Instant zero-latency client Land & 3D Artwork matching while remote Google Maps + DB search runs
       const localLands = matchVirtualLandsLocally(parcelsRef.current || [], {
         query: q,
         sculptures: sculpturesRef.current || [],
         bias,
         limit: 4
       });
-      if (localLands.length > 0) {
-        setSearchResults(localLands);
+      const localArts = matchSculpturesLocally(sculpturesRef.current || [], {
+        query: q,
+        parcels: parcelsRef.current || [],
+        bias,
+        limit: 3
+      });
+      const instantLocal = mergeLandAndLocationResults(localLands, [], 8, localArts);
+      if (instantLocal.length > 0) {
+        setSearchResults(instantLocal);
         setActiveSearchIdx(0);
         setSearchOpen(true);
         setSearchError('');
@@ -4270,7 +4279,7 @@ export default function MapView3D({
       try {
         const res = await api.searchLocations(q, bias, 8);
         if (seq !== searchSeqRef.current) return;
-        const merged = mergeLandAndLocationResults(localLands, res?.results || [], 8);
+        const merged = mergeLandAndLocationResults(localLands, res?.results || [], 8, localArts);
         setSearchResults(merged);
         setActiveSearchIdx(merged.length > 0 ? 0 : -1);
         setSearchOpen(true);
@@ -4354,6 +4363,27 @@ export default function MapView3D({
     setSearchError('');
     setActiveSearchIdx(-1);
     userAdjustedRef.current = true;
+
+    // Selecting an individual 3D artwork focuses its land & highlights it on the map
+    if (item.isSculpture || item.category === 'art') {
+      const sid = String(item.sculptureId || item.sculpture?.id || '').trim();
+      const matchedSc =
+        item.sculpture ||
+        (sculpturesRef.current || []).find((s) => String(s?.id || '') === sid) ||
+        null;
+      searchPinMarkerRef.current?.remove();
+      searchPinMarkerRef.current = null;
+      if (matchedSc) {
+        if (typeof onNavigateSculptureRef.current === 'function') {
+          onNavigateSculptureRef.current(matchedSc);
+          return;
+        }
+        if (typeof onSelectSculptureRef.current === 'function') {
+          onSelectSculptureRef.current(matchedSc);
+          return;
+        }
+      }
+    }
 
     // Selecting a Land directly focuses & selects that land on the 3D/2D map
     if (item.isVirtualLand || item.category === 'land') {
@@ -5880,7 +5910,12 @@ export default function MapView3D({
                 {searchResults.map((item, idx) => {
                   const distLabel = formatSearchDistance(item.distanceMeters, unitSystem);
                   const isLand = Boolean(item.isVirtualLand || item.category === 'land');
-                  const creator = isLand ? resolveLandCreatorInfo(item) : null;
+                  const isArt = Boolean(!isLand && (item.isSculpture || item.category === 'art'));
+                  const creator = isLand
+                    ? resolveLandCreatorInfo(item)
+                    : isArt
+                    ? resolveSculptureCreatorInfo(item)
+                    : null;
                   const metaSubtitle =
                     creator?.displayHandle
                       ? formatSearchItemMetaSubtitle(item.subtitle, creator.displayHandle)
@@ -5891,22 +5926,26 @@ export default function MapView3D({
                       type="button"
                       role="option"
                       aria-selected={idx === activeSearchIdx}
-                      data-search-kind={isLand ? 'land' : item.category || 'place'}
+                      data-search-kind={isLand ? 'land' : isArt ? 'art' : item.category || 'place'}
                       className={`map3d-search-item ${idx === activeSearchIdx ? 'is-active' : ''} ${
-                        isLand ? 'is-land-result' : ''
-                      }`}
+                        isLand ? 'is-land-result' : isArt ? 'is-art-result' : ''
+                      }`.trim()}
                       onMouseEnter={() => setActiveSearchIdx(idx)}
                       onClick={() => jumpToSearchResult(item)}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, width: '100%' }}>
                         <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textAlign: 'left' }}>
                           {isLand && <XeroIcon emoji="🗺️" size={12} />}
+                          {isArt && <XeroIcon emoji="🧊" size={12} />}
                           <span>{item.label}</span>
                         </strong>
                         <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
                           {distLabel && <span className="mono" style={{ fontSize: 10, color: 'var(--accent)' }}>{distLabel}</span>}
-                          <span className={`badge ${isLand ? 'gold' : 'teal'}`} style={{ fontSize: 10 }}>
-                            {isLand ? 'Land' : item.category}
+                          <span
+                            className={`badge ${isLand ? 'gold' : isArt ? 'art-badge' : 'teal'}`}
+                            style={{ fontSize: 10 }}
+                          >
+                            {isLand ? 'Land' : isArt ? 'Art' : item.category}
                           </span>
                         </div>
                       </div>

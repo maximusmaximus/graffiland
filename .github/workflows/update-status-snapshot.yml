@@ -44,11 +44,14 @@ jobs:
           path: dist
 
       - name: Mirror independent status portal to graffiland-mirror gh-pages
-        if: secrets.MIRROR_REPO_TOKEN != ''
         env:
           MIRROR_REPO_TOKEN: ${{ secrets.MIRROR_REPO_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "$MIRROR_REPO_TOKEN" ]; then
+            echo "Mirror status portal push skipped — MIRROR_REPO_TOKEN secret not configured." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           MIRROR_OWNER="${MIRROR_REPO_SLUG%%/*}"
           MIRROR_NAME="${MIRROR_REPO_SLUG#*/}"
           rm -rf .mirror-status
