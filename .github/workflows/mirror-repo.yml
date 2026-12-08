@@ -1,0 +1,79 @@
+# Mirrors main branch and Git tags to the independent failover repository
+# (`maximusmaximus/graffiland-mirror`) so the full application & DR scripts remain
+# immediately deployable if the primary repository is disrupted.
+#
+# Required Secret:
+#   - MIRROR_REPO_TOKEN (fine-grained PAT or GitHub App token with Contents:Write on graffiland-mirror)
+# Optional Variables / Secrets:
+#   - MIRROR_REPO_SLUG (default: maximusmaximus/graffiland-mirror)
+#   - SECONDARY_MIRROR_URL / SECONDARY_MIRROR_TOKEN (e.g. Codeberg / GitLab off-GitHub git mirror)
+name: Mirror Failover Repository
+
+on:
+  push:
+    branches: [main]
+    tags: ['*']
+  schedule:
+    - cron: '0 3 * * *' # Daily 03:00 UTC safety sync
+  workflow_dispatch:
+
+concurrency:
+  group: mirror-failover-repo
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      MIRROR_REPO_SLUG: ${{ vars.MIRROR_REPO_SLUG || 'maximusmaximus/graffiland-mirror' }}
+    steps:
+      - name: Check mirror token configuration
+        id: check
+        env:
+          MIRROR_REPO_TOKEN: ${{ secrets.MIRROR_REPO_TOKEN }}
+        run: |
+          if [ -z "$MIRROR_REPO_TOKEN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Mirror skipped — awaiting setup"
+              echo "Set repository secret \`MIRROR_REPO_TOKEN\` with Contents + Workflows write scope on \`${MIRROR_REPO_SLUG}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.check.outputs.configured == 'true'
+        with:
+          fetch-depth: 0
+
+      - name: Push main branch & tags to failover mirror
+        if: steps.check.outputs.configured == 'true'
+        env:
+          MIRROR_REPO_TOKEN: ${{ secrets.MIRROR_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config --local gc.auto 0
+          AUTH_B64=$(printf 'x-access-token:%s' "$MIRROR_REPO_TOKEN" | base64 -w0)
+          git remote add failover "https://github.com/${MIRROR_REPO_SLUG}.git"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" push failover refs/heads/main:refs/heads/main --force-with-lease || \
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" push failover HEAD:refs/heads/main --force
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" push failover --tags --force
+          echo "✅ Mirrored $(git rev-parse --short HEAD) + tags to ${MIRROR_REPO_SLUG}." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Optional off-GitHub secondary Git mirror (Codeberg / GitLab)
+        if: steps.check.outputs.configured == 'true' && vars.SECONDARY_MIRROR_URL != '' && secrets.SECONDARY_MIRROR_TOKEN != ''
+        env:
+          SECONDARY_MIRROR_URL: ${{ vars.SECONDARY_MIRROR_URL }}
+          SECONDARY_MIRROR_TOKEN: ${{ secrets.SECONDARY_MIRROR_TOKEN }}
+        run: |
+          set -euo pipefail
+          HOST=$(node -e "console.log(new URL(process.env.SECONDARY_MIRROR_URL).origin)")
+          AUTH_B64=$(printf 'git:%s' "$SECONDARY_MIRROR_TOKEN" | base64 -w0)
+          git remote add secondary "$SECONDARY_MIRROR_URL"
+          git -c "http.${HOST}/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" push secondary HEAD:refs/heads/main --force
+          git -c "http.${HOST}/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" push secondary --tags --force
+          echo "✅ Mirrored secondary off-GitHub remote (${HOST})." >> "$GITHUB_STEP_SUMMARY"

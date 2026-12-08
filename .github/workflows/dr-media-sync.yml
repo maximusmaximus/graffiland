@@ -1,0 +1,142 @@
+# Incremental 3-2-1-1-0 R2 Media Replication (`graffiland-media`).
+# Replicates uploaded 3D GLB models, previews, and snapshots to:
+#   1) Secondary Cloudflare R2 bucket (`graffiland-media-dr`, separate region hint)
+#   2) Off-Cloudflare S3-compatible bucket (Backblaze B2 / AWS S3 with soft-delete archive dir)
+# Uses `--backup-dir deleted/<YYYY-MM-DD>` so accidental mass deletions never wipe replicas immediately.
+name: DR Media Incremental Sync
+
+on:
+  schedule:
+    - cron: '30 */6 * * *' # Every 6 hours UTC (offset 30m from D1 backup)
+  workflow_dispatch:
+
+concurrency:
+  group: dr-media-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sync-media:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      R2_PRIMARY_BUCKET: ${{ vars.R2_PRIMARY_BUCKET || 'graffiland-media' }}
+      R2_SECONDARY_BUCKET: ${{ vars.R2_SECONDARY_BUCKET || 'graffiland-media-dr' }}
+      B2_S3_BUCKET: ${{ vars.B2_S3_BUCKET || '' }}
+    steps:
+      - name: Check R2 S3 API credentials
+        id: check
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_S3_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_S3_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "$R2_ACCESS_KEY_ID" ] || [ -z "$R2_SECRET_ACCESS_KEY" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### R2 Media Sync skipped — awaiting S3 credentials"
+              echo "Create a scoped Cloudflare R2 API token (Read on \`${R2_PRIMARY_BUCKET}\`, Write on \`${R2_SECONDARY_BUCKET}\`) and add secrets \`R2_S3_ACCESS_KEY_ID\` and \`R2_S3_SECRET_ACCESS_KEY\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.check.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v7
+        if: steps.check.outputs.ready == 'true'
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install rclone
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rclone
+
+      - name: Configure ephemeral rclone remotes (env-only, never persisted)
+        if: steps.check.outputs.ready == 'true'
+        id: sync
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_S3_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_S3_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: 'true'
+          RCLONE_CONFIG_B2_TYPE: s3
+          RCLONE_CONFIG_B2_PROVIDER: ${{ vars.B2_RCLONE_PROVIDER || 'Other' }}
+          RCLONE_CONFIG_B2_ACCESS_KEY_ID: ${{ secrets.B2_S3_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_B2_SECRET_ACCESS_KEY: ${{ secrets.B2_S3_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_B2_ENDPOINT: ${{ vars.B2_S3_ENDPOINT }}
+          RCLONE_CONFIG_B2_REGION: ${{ vars.B2_S3_REGION || 'us-west-004' }}
+          RCLONE_CONFIG_B2_NO_CHECK_BUCKET: 'true'
+        run: |
+          set -euo pipefail
+          TODAY=$(date -u +%Y-%m-%d)
+          SIZE_JSON=$(rclone size "r2:${R2_PRIMARY_BUCKET}" --exclude "_meta/**" --json)
+          OBJ_COUNT=$(echo "$SIZE_JSON" | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).count || 0)")
+          TOTAL_BYTES=$(echo "$SIZE_JSON" | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).bytes || 0)")
+          echo "object_count=$OBJ_COUNT" >> "$GITHUB_OUTPUT"
+          echo "total_bytes=$TOTAL_BYTES" >> "$GITHUB_OUTPUT"
+
+          SEC_STATUS="skipped"
+          if rclone sync "r2:${R2_PRIMARY_BUCKET}" "r2:${R2_SECONDARY_BUCKET}/live" \
+            --exclude "_meta/**" \
+            --backup-dir "r2:${R2_SECONDARY_BUCKET}/deleted/${TODAY}" \
+            --fast-list --transfers 8 --checkers 16 --stats-one-line; then
+            SEC_STATUS="ok"
+          else
+            SEC_STATUS="error"
+          fi
+          echo "secondary_r2=$SEC_STATUS" >> "$GITHUB_OUTPUT"
+
+          B2_STATUS="pending_config"
+          if [ -n "$B2_S3_BUCKET" ] && [ -n "${RCLONE_CONFIG_B2_ACCESS_KEY_ID:-}" ] && [ -n "${RCLONE_CONFIG_B2_SECRET_ACCESS_KEY:-}" ]; then
+            if rclone sync "r2:${R2_PRIMARY_BUCKET}" "b2:${B2_S3_BUCKET}/media/live" \
+              --exclude "_meta/**" \
+              --backup-dir "b2:${B2_S3_BUCKET}/media/deleted/${TODAY}" \
+              --fast-list --transfers 8 --checkers 16 --stats-one-line; then
+              B2_STATUS="ok"
+            else
+              B2_STATUS="error"
+            fi
+          fi
+          echo "off_cloudflare=$B2_STATUS" >> "$GITHUB_OUTPUT"
+
+          if [ "$SEC_STATUS" = "error" ] || [ "$B2_STATUS" = "error" ]; then
+            exit 1
+          fi
+
+      - name: Publish zero-PII media sync manifest to R2 _meta/
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          npm ci --ignore-scripts
+          node -e '
+            const payload = {
+              schemaVersion: "sprayland.dr-media-sync.v1",
+              syncedAt: new Date().toISOString(),
+              objectCount: Number(process.env.OBJ_COUNT || 0),
+              totalBytes: Number(process.env.TOTAL_BYTES || 0),
+              secondaryR2Status: process.env.SEC_STATUS || "unknown",
+              offCloudflareStatus: process.env.B2_STATUS || "pending_config",
+              softDeleteRetentionDays: 30
+            };
+            require("fs").writeFileSync("/tmp/dr-media-sync-latest.json", JSON.stringify(payload, null, 2) + "\n");
+          '
+          npx wrangler r2 object put "${R2_PRIMARY_BUCKET}/_meta/dr-media-sync-latest.json" \
+            --file /tmp/dr-media-sync-latest.json \
+            --content-type "application/json" \
+            --remote \
+            --config worker/wrangler.toml
+          rm -f /tmp/dr-media-sync-latest.json
+        env:
+          OBJ_COUNT: ${{ steps.sync.outputs.object_count }}
+          TOTAL_BYTES: ${{ steps.sync.outputs.total_bytes }}
+          SEC_STATUS: ${{ steps.sync.outputs.secondary_r2 }}
+          B2_STATUS: ${{ steps.sync.outputs.off_cloudflare }}
