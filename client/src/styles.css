@@ -34800,3 +34800,117 @@ body.is-whats-new-page {
     display: none;
   }
 }
+
+/* ================= Desktop Windowing Polish: Notifications, Live Badges & Drag Reorder ================= */
+.desktop-win-portal-bridge {
+  display: contents;
+}
+
+.notif-portal-backdrop.is-desktop-win-minimized,
+.notif-popover.is-desktop-win-minimized {
+  display: none !important;
+}
+
+.notif-portal-backdrop.is-desktop-win-expanded {
+  z-index: 10439;
+  background: rgba(4, 6, 12, 0.78);
+  backdrop-filter: blur(10px);
+}
+
+:root[data-desktop-dock-open='true'] .notif-popover-portal:not(.is-desktop-win-expanded) {
+  max-height: min(76dvh, calc(100dvh - 82px - var(--desktop-dock-h, 56px)));
+}
+
+.notif-popover.is-desktop-win-expanded {
+  position: fixed !important;
+  inset: 12px 12px calc(12px + var(--desktop-dock-h, 0px)) 12px !important;
+  width: calc(100vw - 24px) !important;
+  max-width: none !important;
+  height: calc(100dvh - 24px - var(--desktop-dock-h, 0px)) !important;
+  max-height: calc(100dvh - 24px - var(--desktop-dock-h, 0px)) !important;
+  z-index: 10440 !important;
+  border-radius: 16px !important;
+  margin: 0 !important;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78);
+}
+
+.notif-popover.is-desktop-win-expanded .notif-header {
+  padding: 12px 16px;
+}
+
+.notif-header-title > .desktop-win-controls {
+  margin-right: 4px;
+}
+
+/* Live badge pills inside bottom dock tabs */
+.desktop-dock-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  flex-shrink: 0;
+  letter-spacing: 0.01em;
+}
+
+.desktop-dock-tab-badge.is-pink {
+  background: rgba(255, 62, 127, 0.92);
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 62, 127, 0.45);
+}
+
+.desktop-dock-tab-badge.is-teal {
+  background: rgba(0, 245, 212, 0.22);
+  border: 1px solid rgba(0, 245, 212, 0.65);
+  color: #6fffe9;
+}
+
+.desktop-dock-tab-badge.is-gold {
+  background: rgba(255, 209, 102, 0.24);
+  border: 1px solid rgba(255, 209, 102, 0.72);
+  color: #ffd166;
+}
+
+/* Drag-to-reorder affordances on bottom dock tabs */
+.desktop-dock-tab {
+  position: relative;
+}
+
+.desktop-dock-tab.is-draggable .desktop-dock-tab-main {
+  cursor: grab;
+}
+
+.desktop-dock-tab.is-draggable .desktop-dock-tab-main:active {
+  cursor: grabbing;
+}
+
+.desktop-dock-tab.is-dragging {
+  opacity: 0.42;
+  transform: scale(0.96);
+}
+
+.desktop-dock-tab.is-drop-before::before,
+.desktop-dock-tab.is-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent, #00f5d4);
+  box-shadow: 0 0 10px rgba(0, 245, 212, 0.9);
+  pointer-events: none;
+}
+
+.desktop-dock-tab.is-drop-before::before {
+  left: -5px;
+}
+
+.desktop-dock-tab.is-drop-after::after {
+  right: -5px;
+}

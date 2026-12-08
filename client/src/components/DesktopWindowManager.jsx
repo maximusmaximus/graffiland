@@ -1,7 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import XeroIcon from './XeroIcon.jsx';
 import {
   getDesktopDockTabs,
+  getTopActiveWindow,
   isWindowExpanded,
   isWindowMinimized,
   shouldShowDesktopDock
@@ -9,6 +10,43 @@ import {
 
 const DesktopWindowManagerContext = createContext(null);
 const DesktopWindowSlotContext = createContext(null);
+
+const HEADER_DBLCLICK_SELECTOR =
+  '.modal-header, .gov-header, .plot-visit-header-top, .desktop-snapshot-modal-head, .notif-header, .desktop-nearby-header';
+
+const INTERACTIVE_HEADER_SELECTOR =
+  'button, a, input, select, textarea, label, [role="button"], [role="tab"], [contenteditable="true"], .info-tip-wrap, .desktop-win-controls';
+
+export function isInteractiveHeaderTarget(target) {
+  if (!target || typeof target.closest !== 'function') return false;
+  return Boolean(target.closest(INTERACTIVE_HEADER_SELECTOR));
+}
+
+export function isWindowHeaderDoubleClickTarget(target) {
+  if (!target || typeof target.closest !== 'function') return false;
+  if (isInteractiveHeaderTarget(target)) return false;
+  return Boolean(target.closest(HEADER_DBLCLICK_SELECTOR));
+}
+
+function isEditableKeyTarget(target) {
+  if (!target) return false;
+  const tag = String(target.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable) return true;
+  if (typeof target.closest === 'function' && target.closest('[contenteditable="true"]')) {
+    return true;
+  }
+  return false;
+}
+
+export function clearTextSelectionSafely() {
+  if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return;
+  try {
+    window.getSelection()?.removeAllRanges?.();
+  } catch {
+    // ignore in restricted environments
+  }
+}
 
 export function scheduleViewportResizeEvent() {
   if (typeof window === 'undefined') return;
@@ -35,7 +73,8 @@ export function useDesktopWindow() {
 }
 
 /**
- * Provides desktop window state & actions to all wrapped views and the bottom dock bar.
+ * Provides desktop window state, global Alt+M / Alt+E keyboard shortcuts,
+ * and actions to all wrapped views and the bottom dock bar.
  */
 export function DesktopWindowProvider({
   state,
@@ -45,7 +84,7 @@ export function DesktopWindowProvider({
   onToggleExpand,
   onSetExpanded,
   onToggleDockTab,
-  onMinimizeAllModals,
+  onReorderDockTabs,
   onCloseAllDockedModals,
   children
 }) {
@@ -59,7 +98,45 @@ export function DesktopWindowProvider({
     [state, openWindows]
   );
 
-  // Sync a root data attribute so portaled modals (e.g. DesktopCameraSnapshotModal)
+  const latestRef = useRef({
+    state,
+    openWindows,
+    onMinimize,
+    onToggleExpand
+  });
+  latestRef.current = { state, openWindows, onMinimize, onToggleExpand };
+
+  // Desktop-only keyboard shortcuts: Alt+M minimizes active view, Alt+E toggles expand/restore.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onKeyDown = (e) => {
+      if (e.defaultPrevented || e.repeat) return;
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (isEditableKeyTarget(e.target)) return;
+
+      const key = String(e.key || '').toLowerCase();
+      const code = String(e.code || '');
+      const isMinimizeKey = key === 'm' || code === 'KeyM';
+      const isExpandKey = key === 'e' || code === 'KeyE';
+      if (!isMinimizeKey && !isExpandKey) return;
+
+      const cur = latestRef.current;
+      const targetWin = getTopActiveWindow(cur.state, cur.openWindows);
+      if (!targetWin) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      if (isMinimizeKey) {
+        cur.onMinimize?.(targetWin.id);
+      } else {
+        cur.onToggleExpand?.(targetWin.id, Boolean(targetWin.defaultExpanded));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Sync a root data attribute so portaled overlays (Snapshots, Notifications)
   // reserve bottom space automatically whenever the dock bar is visible.
   useEffect(() => {
     if (typeof document === 'undefined' || !document.documentElement) return undefined;
@@ -84,7 +161,7 @@ export function DesktopWindowProvider({
       toggleExpand: onToggleExpand,
       setExpanded: onSetExpanded,
       toggleDockTab: onToggleDockTab,
-      minimizeAllModals: onMinimizeAllModals,
+      reorderDockTabs: onReorderDockTabs,
       closeAllDockedModals: onCloseAllDockedModals
     }),
     [
@@ -97,7 +174,7 @@ export function DesktopWindowProvider({
       onToggleExpand,
       onSetExpanded,
       onToggleDockTab,
-      onMinimizeAllModals,
+      onReorderDockTabs,
       onCloseAllDockedModals
     ]
   );
@@ -113,9 +190,8 @@ export function DesktopWindowProvider({
  * Wraps an individual desktop view so child components can call `useDesktopWindow()`
  * and render `<DesktopWindowControls />` in their top-left header without prop drilling.
  *
- * When minimized, keeps children mounted (preserving form/tab/3D state) while hiding
- * the DOM slot completely (`display: none`). For portaled modals, set `portaled` so
- * the modal applies `is-desktop-win-minimized` / `is-desktop-win-expanded` directly.
+ * Also supports double-clicking the view header bar (non-interactive region) to toggle
+ * expand/restore cleanly across all wrapped desktop views.
  */
 export function DesktopWindowSlot({
   id,
@@ -160,6 +236,16 @@ export function DesktopWindowSlot({
     [mgr, id]
   );
 
+  const handleHeaderDoubleClick = useCallback(
+    (e) => {
+      if (!mgr || !isWindowHeaderDoubleClickTarget(e.target)) return;
+      e.stopPropagation();
+      clearTextSelectionSafely();
+      toggleExpand();
+    },
+    [mgr, toggleExpand]
+  );
+
   const slotCtx = useMemo(
     () =>
       mgr
@@ -173,16 +259,35 @@ export function DesktopWindowSlot({
             minimize,
             restore,
             toggleExpand,
-            setExpanded
+            setExpanded,
+            handleHeaderDoubleClick
           }
         : null,
-    [mgr, id, title, minimized, expanded, defaultExpanded, minimize, restore, toggleExpand, setExpanded]
+    [
+      mgr,
+      id,
+      title,
+      minimized,
+      expanded,
+      defaultExpanded,
+      minimize,
+      restore,
+      toggleExpand,
+      setExpanded,
+      handleHeaderDoubleClick
+    ]
   );
 
   if (!mgr || portaled) {
     return (
       <DesktopWindowSlotContext.Provider value={slotCtx}>
-        {children}
+        {portaled && mgr ? (
+          <div className="desktop-win-portal-bridge" onDoubleClick={handleHeaderDoubleClick}>
+            {children}
+          </div>
+        ) : (
+          children
+        )}
       </DesktopWindowSlotContext.Provider>
     );
   }
@@ -205,6 +310,7 @@ export function DesktopWindowSlot({
         data-window-minimized={minimized ? 'true' : 'false'}
         data-window-expanded={expanded ? 'true' : 'false'}
         style={resolvedZ != null ? { '--desktop-win-z': String(resolvedZ) } : undefined}
+        onDoubleClick={handleHeaderDoubleClick}
       >
         {children}
       </div>
@@ -277,7 +383,7 @@ function RestoreIconSvg({ size = 14 }) {
 /**
  * Top-left desktop window controls: Minimize (dock to bottom) + Expand/Restore.
  * Renders null automatically when outside a DesktopWindowSlot (e.g., on mobile),
- * unless `standalone` callbacks are explicitly provided.
+ * unless explicit override callbacks are provided.
  */
 export function DesktopWindowControls({
   viewLabel = '',
@@ -322,6 +428,7 @@ export function DesktopWindowControls({
       className={`desktop-win-controls ${compact ? 'is-compact' : ''} ${className}`.trim()}
       data-testid={`desktop-win-controls-${winId}`}
       onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
     >
       {hasMinimize && (
         <button
@@ -329,7 +436,7 @@ export function DesktopWindowControls({
           className="btn desktop-win-btn is-minimize"
           data-testid={minimizeTestId || `desktop-win-minimize-${winId}`}
           aria-label={`Minimize ${label} to bottom dock`}
-          title={`Minimize ${label} to bottom dock`}
+          title={`Minimize ${label} to bottom dock (Alt+M)`}
           onClick={handleMinimize}
         >
           <MinimizeIconSvg size={iconSize} />
@@ -342,7 +449,11 @@ export function DesktopWindowControls({
           data-testid={expandTestId || `desktop-win-expand-${winId}`}
           aria-pressed={expanded}
           aria-label={expanded ? `Restore compact ${label} window` : `Expand ${label} view`}
-          title={expanded ? 'Restore compact window' : 'Expand view'}
+          title={
+            expanded
+              ? 'Restore compact window (Alt+E or double-click header)'
+              : 'Expand view (Alt+E or double-click header)'
+          }
           onClick={handleToggleExpand}
         >
           {expanded ? <RestoreIconSvg size={iconSize} /> : <ExpandIconSvg size={iconSize} />}
@@ -352,16 +463,35 @@ export function DesktopWindowControls({
   );
 }
 
+function formatDockBadge(tab) {
+  if (tab.badgeText) return String(tab.badgeText);
+  const n = Number(tab.badgeCount || 0);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  return n > 99 ? '99+' : String(Math.floor(n));
+}
+
 /**
  * Sleek taskbar docked along the bottom edge of the desktop page whenever ≥1 view
- * is minimized. Shows all docked tabs + the active open view for 1-click switching.
+ * is minimized. Shows all docked tabs + the active open view for 1-click switching,
+ * live badge counts, and drag-and-drop (plus Alt+Arrow) tab reordering.
  */
 export function DesktopWindowDock() {
   const mgr = useDesktopWindowManager();
+  const [draggedId, setDraggedId] = useState('');
+  const [dropIndicator, setDropIndicator] = useState({ id: '', side: 'before' });
+
+  const clearDragState = useCallback(() => {
+    setDraggedId('');
+    setDropIndicator({ id: '', side: 'before' });
+  }, []);
+
   if (!mgr || !mgr.dockVisible || mgr.dockTabs.length === 0) return null;
 
-  const closableDockedCount = mgr.dockTabs.filter((t) => t.canClose && t.isMinimized).length;
-  const minimizedCount = mgr.dockTabs.filter((t) => t.isMinimized).length;
+  const tabs = mgr.dockTabs;
+  const tabIds = tabs.map((t) => t.id);
+  const canReorder = tabs.length > 1 && typeof mgr.reorderDockTabs === 'function';
+  const closableDockedCount = tabs.filter((t) => t.canClose && t.isMinimized).length;
+  const minimizedCount = tabs.filter((t) => t.isMinimized).length;
 
   return (
     <nav
@@ -369,64 +499,171 @@ export function DesktopWindowDock() {
       data-testid="desktop-window-dock"
       aria-label="Docked desktop views"
       onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
     >
       <div className="desktop-window-dock-inner">
-        <span className="desktop-window-dock-badge" aria-hidden="true" title="Docked views">
+        <span
+          className="desktop-window-dock-badge"
+          aria-hidden="true"
+          title="Docked views — Alt+M minimize · Alt+E expand · Drag tabs to reorder"
+        >
           <span className="desktop-window-dock-dot" />
           <span>{minimizedCount} docked</span>
         </span>
         <div className="desktop-window-dock-tabs" role="list">
-          {mgr.dockTabs.map((tab) => (
-            <div
-              key={tab.id}
-              role="listitem"
-              className={`desktop-dock-tab ${tab.isActive ? 'is-active' : ''} ${
-                tab.isMinimized ? 'is-minimized' : ''
-              }`.trim()}
-              data-testid={`desktop-dock-tab-${tab.id}`}
-              data-dock-state={tab.isMinimized ? 'minimized' : tab.isActive ? 'active' : 'open'}
-            >
-              <button
-                type="button"
-                className="desktop-dock-tab-main"
-                data-testid={`desktop-dock-tab-btn-${tab.id}`}
-                aria-pressed={tab.isActive}
-                title={
-                  tab.isMinimized
-                    ? `Restore ${tab.title}`
-                    : `Minimize ${tab.title} to bottom dock`
-                }
-                onClick={() => mgr.toggleDockTab?.(tab.id)}
+          {tabs.map((tab, idx) => {
+            const badgeStr = formatDockBadge(tab);
+            const badgeTone = tab.badgeTone || 'pink';
+            const isDragging = draggedId === tab.id;
+            const isDropBefore =
+              draggedId &&
+              draggedId !== tab.id &&
+              dropIndicator.id === tab.id &&
+              dropIndicator.side === 'before';
+            const isDropAfter =
+              draggedId &&
+              draggedId !== tab.id &&
+              dropIndicator.id === tab.id &&
+              dropIndicator.side === 'after';
+
+            return (
+              <div
+                key={tab.id}
+                role="listitem"
+                draggable={canReorder}
+                className={`desktop-dock-tab ${tab.isActive ? 'is-active' : ''} ${
+                  tab.isMinimized ? 'is-minimized' : ''
+                } ${canReorder ? 'is-draggable' : ''} ${isDragging ? 'is-dragging' : ''} ${
+                  isDropBefore ? 'is-drop-before' : ''
+                } ${isDropAfter ? 'is-drop-after' : ''}`.trim()}
+                data-testid={`desktop-dock-tab-${tab.id}`}
+                data-dock-state={tab.isMinimized ? 'minimized' : tab.isActive ? 'active' : 'open'}
+                onDragStart={(e) => {
+                  if (!canReorder) return;
+                  setDraggedId(tab.id);
+                  try {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', tab.id);
+                  } catch {
+                    // ignore in synthetic jsdom DragEvent
+                  }
+                }}
+                onDragOver={(e) => {
+                  if (!canReorder) return;
+                  const activeDrag =
+                    draggedId || e.dataTransfer?.getData?.('text/plain') || '';
+                  if (activeDrag && activeDrag === tab.id) return;
+                  e.preventDefault();
+                  try {
+                    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                  } catch {
+                    // ignore
+                  }
+                  let side = 'before';
+                  if (typeof e.currentTarget?.getBoundingClientRect === 'function') {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (rect.width > 0 && Number.isFinite(e.clientX) && e.clientX > 0) {
+                      side = e.clientX >= rect.left + rect.width / 2 ? 'after' : 'before';
+                    }
+                  }
+                  setDropIndicator((prev) =>
+                    prev.id === tab.id && prev.side === side ? prev : { id: tab.id, side }
+                  );
+                }}
+                onDragLeave={(e) => {
+                  if (e.currentTarget?.contains?.(e.relatedTarget)) return;
+                  setDropIndicator((prev) =>
+                    prev.id === tab.id ? { id: '', side: 'before' } : prev
+                  );
+                }}
+                onDrop={(e) => {
+                  if (!canReorder) return;
+                  e.preventDefault();
+                  let sourceId = draggedId;
+                  if (!sourceId) {
+                    try {
+                      sourceId = e.dataTransfer?.getData?.('text/plain') || '';
+                    } catch {
+                      sourceId = '';
+                    }
+                  }
+                  const side =
+                    dropIndicator.id === tab.id ? dropIndicator.side : 'auto';
+                  clearDragState();
+                  if (sourceId && sourceId !== tab.id) {
+                    mgr.reorderDockTabs?.(sourceId, tab.id, tabIds, side);
+                  }
+                }}
+                onDragEnd={clearDragState}
               >
-                {tab.emoji && (
-                  <span className="desktop-dock-tab-icon" aria-hidden="true">
-                    <XeroIcon emoji={tab.emoji} size={14} />
-                  </span>
-                )}
-                <span className="desktop-dock-tab-label">{tab.title}</span>
-                {tab.isExpanded && !tab.isMinimized && (
-                  <span className="desktop-dock-tab-pip" title="Expanded" aria-hidden="true">
-                    ⤢
-                  </span>
-                )}
-              </button>
-              {tab.canClose && typeof tab.onClose === 'function' && (
                 <button
                   type="button"
-                  className="desktop-dock-tab-close"
-                  data-testid={`desktop-dock-tab-close-${tab.id}`}
-                  aria-label={`Close ${tab.title}`}
-                  title={`Close ${tab.title}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    tab.onClose();
+                  className="desktop-dock-tab-main"
+                  data-testid={`desktop-dock-tab-btn-${tab.id}`}
+                  aria-pressed={tab.isActive}
+                  aria-label={
+                    badgeStr
+                      ? `${tab.title} (${tab.badgeLabel || badgeStr})`
+                      : tab.title
+                  }
+                  title={
+                    tab.isMinimized
+                      ? `Restore ${tab.title}${canReorder ? ' · Drag or Alt+←/→ to reorder' : ''}`
+                      : `Minimize ${tab.title} to bottom dock (Alt+M)`
+                  }
+                  onClick={() => mgr.toggleDockTab?.(tab.id)}
+                  onKeyDown={(e) => {
+                    if (!canReorder || !e.altKey) return;
+                    if (e.key === 'ArrowLeft' && idx > 0) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      mgr.reorderDockTabs?.(tab.id, tabs[idx - 1].id, tabIds, 'before');
+                    } else if (e.key === 'ArrowRight' && idx < tabs.length - 1) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      mgr.reorderDockTabs?.(tab.id, tabs[idx + 1].id, tabIds, 'after');
+                    }
                   }}
                 >
-                  ✕
+                  {tab.emoji && (
+                    <span className="desktop-dock-tab-icon" aria-hidden="true">
+                      <XeroIcon emoji={tab.emoji} size={14} />
+                    </span>
+                  )}
+                  <span className="desktop-dock-tab-label">{tab.title}</span>
+                  {badgeStr && (
+                    <span
+                      className={`desktop-dock-tab-badge is-${badgeTone}`}
+                      data-testid={`desktop-dock-badge-${tab.id}`}
+                      aria-hidden="true"
+                    >
+                      {badgeStr}
+                    </span>
+                  )}
+                  {tab.isExpanded && !tab.isMinimized && (
+                    <span className="desktop-dock-tab-pip" title="Expanded" aria-hidden="true">
+                      ⤢
+                    </span>
+                  )}
                 </button>
-              )}
-            </div>
-          ))}
+                {tab.canClose && typeof tab.onClose === 'function' && (
+                  <button
+                    type="button"
+                    className="desktop-dock-tab-close"
+                    data-testid={`desktop-dock-tab-close-${tab.id}`}
+                    aria-label={`Close ${tab.title}`}
+                    title={`Close ${tab.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      tab.onClose();
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
         {closableDockedCount >= 2 && (
           <button
