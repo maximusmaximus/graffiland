@@ -84,7 +84,9 @@ import {
   computeLandOgContentSig,
   computeSculptureOgContentSig,
   decodeOgImageDataUrl,
+  extractOgPurgeTargets,
   injectOgMetaIntoSpaHtml,
+  isReadOnlyMcpToolName,
   normalizeLandOgImageMode,
   renderBrandLogoOgPng,
   renderLandOgPng,
@@ -4455,6 +4457,14 @@ export default {
           abuseSecret,
           abuseEnv: env
         });
+        if (
+          rpcBody?.method === 'tools/call' &&
+          !out?.error &&
+          !out?.result?.isError &&
+          !isReadOnlyMcpToolName(rpcBody?.params?.name)
+        ) {
+          purgeOgEdgeCacheFromPayloads([rpcBody?.params?.arguments, out?.result]);
+        }
         return jsonResponse(out, 200, request);
       } catch (err) {
         const retryAfter = Number(err?.retryAfterSec || err?.extra?.retryAfterSec || 0);
@@ -4685,14 +4695,20 @@ export default {
       }
     }
 
-    function purgeOgEdgeCache({ parcelId = '', sculptureId = '' } = {}) {
+    function purgeOgEdgeCache({ parcelId = '', sculptureId = '', parcelIds = [], sculptureIds = [] } = {}) {
       try {
         const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
         if (!edgeCache) return;
         const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '');
         const deletes = [];
-        const rawPid = String(parcelId || '').trim().toUpperCase();
-        if (rawPid) {
+        const pidSet = new Set();
+        const addPid = (raw) => {
+          const clean = String(raw || '').trim().toUpperCase();
+          if (clean) pidSet.add(clean);
+        };
+        addPid(parcelId);
+        if (Array.isArray(parcelIds)) for (const p of parcelIds) addPid(p);
+        for (const rawPid of pidSet) {
           const cleanPid = encodeURIComponent(rawPid);
           deletes.push(
             edgeCache.delete(new Request(`${url.origin}/share/land/${cleanPid}`, { method: 'GET' })),
@@ -4700,8 +4716,14 @@ export default {
             edgeCache.delete(new Request(`${publicOrigin}/__og_spa__/parcel/${cleanPid}`, { method: 'GET' }))
           );
         }
-        const rawSid = String(sculptureId || '').trim();
-        if (rawSid) {
+        const sidSet = new Set();
+        const addSid = (raw) => {
+          const clean = String(raw || '').trim();
+          if (clean) sidSet.add(clean);
+        };
+        addSid(sculptureId);
+        if (Array.isArray(sculptureIds)) for (const s of sculptureIds) addSid(s);
+        for (const rawSid of sidSet) {
           const cleanSid = encodeURIComponent(rawSid);
           deletes.push(
             edgeCache.delete(new Request(`${url.origin}/share/sculpture/${cleanSid}`, { method: 'GET' })),
@@ -4714,6 +4736,13 @@ export default {
         if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(purge);
       } catch {
         // ignore edge cache purge errors
+      }
+    }
+
+    function purgeOgEdgeCacheFromPayloads(sources = []) {
+      const { parcelIds, sculptureIds } = extractOgPurgeTargets(sources);
+      if (parcelIds.length > 0 || sculptureIds.length > 0) {
+        purgeOgEdgeCache({ parcelIds, sculptureIds });
       }
     }
 
@@ -5523,6 +5552,9 @@ export default {
             storeLinkMediaPreviewToR2(env, { dataUrl, linkId, origin: url.origin }),
           notifyMobileFn: notifyWorkerMobile
         });
+        if (String(body?.decision || '').trim().toLowerCase() === 'approve') {
+          purgeOgEdgeCacheFromPayloads([out]);
+        }
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Proposal decision failed', { user, scope: 'proposal_respond' });
@@ -5746,6 +5778,9 @@ export default {
             storeLinkMediaPreviewToR2(env, { dataUrl, linkId, origin: url.origin }),
           notifyMobileFn: notifyWorkerMobile
         });
+        if (String(body?.decision || '').trim().toLowerCase() === 'approve') {
+          purgeOgEdgeCacheFromPayloads([out]);
+        }
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'DAO vote failed', { user, scope: 'dao_vote' });
@@ -6599,6 +6634,7 @@ export default {
             emitMetadataUpdateFn: makeWorkerMetadataUpdateHook(),
             stagedBlobStore
           });
+          purgeOgEdgeCacheFromPayloads([out]);
           return jsonResponse(out, 200, request);
         }
         if (action === 'agent-sign') {
@@ -6613,6 +6649,7 @@ export default {
             emitMetadataUpdateFn: makeWorkerMetadataUpdateHook(),
             stagedBlobStore
           });
+          purgeOgEdgeCacheFromPayloads([out]);
           return jsonResponse(out, 200, request);
         }
         const user = await getAuthUser(request, env, cfg);
@@ -7415,6 +7452,7 @@ export default {
           });
         }
         publishSucceeded = true;
+        purgeOgEdgeCache({ parcelId: effectiveParcelId, sculptureId });
         return jsonResponse(responsePayload, 201, request);
       } catch (err) {
         if (err?.statusCode === 429 || err?.statusCode === 428) {
@@ -7998,6 +8036,10 @@ export default {
           pinSculptureFn: makeWorkerPinHook(),
           emitMetadataUpdateFn: makeWorkerMetadataUpdateHook()
         });
+        purgeOgEdgeCache({
+          sculptureId: decodeURIComponent(scMatch[1]),
+          parcelId: out?.parcelId || out?.sculpture?.parcelId || ''
+        });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return jsonResponse({ error: err.message || 'Update failed' }, err?.statusCode || 400, request);
@@ -8008,9 +8050,14 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
+        const deletedId = decodeURIComponent(scMatch[1]);
         const out = await directOwnerDeleteSculpture(d1Adapter, {
-          sculptureId: decodeURIComponent(scMatch[1]),
+          sculptureId: deletedId,
           user
+        });
+        purgeOgEdgeCache({
+          sculptureId: deletedId,
+          parcelId: out?.parcelId || out?.sculpture?.parcelId || ''
         });
         return jsonResponse(out, 200, request);
       } catch (err) {

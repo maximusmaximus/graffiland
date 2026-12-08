@@ -9,8 +9,10 @@ import {
   computeLandOgContentSig,
   computeSculptureOgContentSig,
   decodePngToRgba,
+  extractOgPurgeTargets,
   formatOgLandDimensions,
   isLandSculptureListReadyForOg,
+  isReadOnlyMcpToolName,
   OG_IMAGE_HEIGHT,
   OG_IMAGE_WIDTH,
   OG_RENDER_VERSION,
@@ -316,5 +318,60 @@ describe('OG & X.com Preview Upgrade (Real Logo, Best Angle, Safe-Zone & Freshne
 
     const mutSrc = fs.readFileSync(path.join(ROOT, 'shared/mcp/landMutations.mjs'), 'utf8');
     assert.match(mutSrc, /sc-og-v2-\$\{row\.id\}/);
+  });
+
+  test('6. extractOgPurgeTargets & isReadOnlyMcpToolName support instant Worker OG purge on MCP & approval flows', () => {
+    // Read-only vs mutating MCP tool classification
+    assert.equal(isReadOnlyMcpToolName('list_lands'), true);
+    assert.equal(isReadOnlyMcpToolName('get_land_detail'), true);
+    assert.equal(isReadOnlyMcpToolName('scout_lands'), true);
+    assert.equal(isReadOnlyMcpToolName('search_3d_catalog'), true);
+    assert.equal(isReadOnlyMcpToolName('status_overview'), true);
+    assert.equal(isReadOnlyMcpToolName('whoami'), true);
+    assert.equal(isReadOnlyMcpToolName(''), true);
+
+    assert.equal(isReadOnlyMcpToolName('place_sculpture'), false);
+    assert.equal(isReadOnlyMcpToolName('update_sculpture'), false);
+    assert.equal(isReadOnlyMcpToolName('delete_sculpture'), false);
+    assert.equal(isReadOnlyMcpToolName('rename_land'), false);
+    assert.equal(isReadOnlyMcpToolName('update_land_volume'), false);
+    assert.equal(isReadOnlyMcpToolName('erase_land'), false);
+    assert.equal(isReadOnlyMcpToolName('claim_land'), false);
+
+    // Extracts IDs across args, nested objects, arrays, and MCP content[].text JSON
+    const circular = { parcelId: 'gland-dr5ru6yz' };
+    circular.self = circular;
+    const extracted = extractOgPurgeTargets([
+      circular,
+      {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              ok: true,
+              parcel_id: 'GLAND-9R16561P',
+              sculpture: { id: 'sc-uuid-1001', title: 'Dragon' },
+              deletedSculptureId: 'sc-uuid-2002',
+              sculptures: [{ id: 'sc-uuid-3003' }]
+            })
+          },
+          { type: 'text', text: '{not valid json should be ignored safely' }
+        ]
+      },
+      { parcelOrSlug: 'not-a-gland-slug', sculptureId: 'sc-uuid-1001' }
+    ]);
+    assert.deepEqual(extracted.parcelIds.sort(), ['GLAND-9R16561P', 'GLAND-DR5RU6YZ']);
+    assert.deepEqual(extracted.sculptureIds.sort(), ['sc-uuid-1001', 'sc-uuid-2002', 'sc-uuid-3003']);
+
+    // Worker invokes purge helper across MCP JSON-RPC, mobile/agent signature approvals, proposals, publish & PUT/DELETE
+    const workerSrc = fs.readFileSync(path.join(ROOT, 'worker/src/index.js'), 'utf8');
+    assert.match(workerSrc, /function purgeOgEdgeCacheFromPayloads\(/);
+    assert.match(workerSrc, /!isReadOnlyMcpToolName\(rpcBody\?\.params\?\.name\)/);
+    assert.ok(
+      (workerSrc.match(/purgeOgEdgeCacheFromPayloads\(/g) || []).length >= 6,
+      'Expected Worker to purge OG edge cache on MCP tools/call, mobile-sign, agent-sign, and proposal approvals'
+    );
+    assert.match(workerSrc, /purgeOgEdgeCache\(\{ parcelId: effectiveParcelId, sculptureId \}\)/);
+    assert.match(workerSrc, /sculptureId: deletedId/);
   });
 });
