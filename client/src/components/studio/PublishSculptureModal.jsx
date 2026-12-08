@@ -18,6 +18,13 @@ import { dispatchErrorResolveAction, resolveErrorNextAction } from '../../utils/
 import { useActionCooldown } from '../../utils/abusePow.js';
 import { isLandOwnedByUser } from '../../utils/landMapHelpers.js';
 import { formatShortLength, useMeasurementUnits } from '../../utils/measurementUnits.js';
+import {
+  formatEdgeDistanceLabel,
+  formatPublishFitWarning,
+  formatPublishOverlapWarning,
+  formatScaleFactor,
+  localizePublishErrorText
+} from '../../utils/publishFitFormatting.js';
 import { resolvePublishedShareTarget } from '../../utils/publishedShareHelpers.js';
 import { EmojiInput, EmojiTextarea } from '../EmojiField.jsx';
 import BarcodeIcon from '../BarcodeIcon.jsx';
@@ -48,6 +55,11 @@ export default function PublishSculptureModal({
   activeQuest = null,
   selectedPlinthSlot = null,
   activeTargetLand = null,
+  edgeNearbyLands = [],
+  publishLandMode = null,
+  selectedEdgeParcelId = '',
+  onChangePublishLandMode = null,
+  onSelectEdgeParcel = null,
   upstairsAnchorDyM = 0,
   anchorOnViewerFloor = true,
   onToggleAnchorOnViewerFloor = null,
@@ -68,6 +80,8 @@ export default function PublishSculptureModal({
   publishError = '',
   setPublishError = () => {},
   publishFitIssue = null,
+  publishOverlapIssue = null,
+  onSwitchToConflictLand = null,
   onAutoFitAndMove = null,
   mintReceipt,
   mcpPairingsState,
@@ -96,15 +110,53 @@ export default function PublishSculptureModal({
     () => (description.trim() ? description.trim().split(/\s+/).filter(Boolean).length : 0),
     [description]
   );
-  const isAddingToExistingLand = Boolean(activeTargetLand);
-  const targetLandName = activeTargetLand
-    ? resolveLandDisplayName(activeTargetLand, { fallback: 'Land' })
+  const safeEdgeLands = useMemo(
+    () => (Array.isArray(edgeNearbyLands) ? edgeNearbyLands.filter((l) => l?.parcelId) : []),
+    [edgeNearbyLands]
+  );
+  const hasEdgeToggle = safeEdgeLands.length > 0;
+  const effectiveLandMode = hasEdgeToggle
+    ? publishLandMode === 'new'
+      ? 'new'
+      : 'existing'
+    : publishLandMode === 'new'
+    ? 'new'
+    : activeTargetLand
+    ? 'existing'
+    : 'new';
+  const selectedEdgeLand = useMemo(() => {
+    if (!hasEdgeToggle) return null;
+    const cleanSel = String(selectedEdgeParcelId || '').trim().toUpperCase();
+    if (cleanSel) {
+      const hit = safeEdgeLands.find(
+        (l) => String(l.parcelId || '').trim().toUpperCase() === cleanSel
+      );
+      if (hit) return hit;
+    }
+    return safeEdgeLands[0] || null;
+  }, [hasEdgeToggle, safeEdgeLands, selectedEdgeParcelId]);
+  const effectiveTargetLand = hasEdgeToggle
+    ? effectiveLandMode === 'existing'
+      ? selectedEdgeLand || activeTargetLand
+      : null
+    : activeTargetLand;
+  const isAddingToExistingLand = Boolean(effectiveTargetLand);
+  const isCreatingNewLand = !isAddingToExistingLand;
+  const targetLandName = effectiveTargetLand
+    ? resolveLandDisplayName(effectiveTargetLand, { fallback: 'Land' })
     : '';
-  const targetLandFrozen = Boolean(activeTargetLand?.isFrozen);
+  const edgePrimaryLandName = selectedEdgeLand
+    ? resolveLandDisplayName(selectedEdgeLand, { fallback: 'Nearby Land' })
+    : '';
+  const edgePrimaryDistLabel =
+    selectedEdgeLand && Number.isFinite(Number(selectedEdgeLand.edgeDistanceMetersExact))
+      ? formatEdgeDistanceLabel(selectedEdgeLand.edgeDistanceMetersExact, unitSystem)
+      : '';
+  const targetLandFrozen = Boolean(effectiveTargetLand?.isFrozen);
   const publishCooldown = useActionCooldown('publish');
   const landCreateCooldown = useActionCooldown('land_create');
   const activePublishCooldown =
-    !activeTargetLand && landCreateCooldown.active ? landCreateCooldown : publishCooldown;
+    isCreatingNewLand && landCreateCooldown.active ? landCreateCooldown : publishCooldown;
   const backdropCloseProps = useSafeBackdropClose(onClose);
   const [shareLinkCopied, setShareLinkCopied] = useState(false);
   const [showReceiptMore, setShowReceiptMore] = useState(false);
@@ -116,13 +168,19 @@ export default function PublishSculptureModal({
   const [thumbInteracted, setThumbInteracted] = useState(false);
   const [autoSpinPaused, setAutoSpinPaused] = useState(false);
   const [secretQuestionEnabled, setSecretQuestionEnabled] = useState(() =>
-    !activeTargetLand &&
+    isCreatingNewLand &&
     Boolean(String(cluePrompt || '').trim() || String(clueAnswer || '').trim())
   );
+  const prevIsAddingRef = useRef(isAddingToExistingLand);
   useEffect(() => {
-    if (!isAddingToExistingLand) return;
-    setSecretQuestionEnabled(false);
-  }, [isAddingToExistingLand]);
+    const wasAdding = prevIsAddingRef.current;
+    prevIsAddingRef.current = isAddingToExistingLand;
+    if (isAddingToExistingLand) {
+      setSecretQuestionEnabled(false);
+    } else if (wasAdding && (String(cluePrompt || '').trim() || String(clueAnswer || '').trim())) {
+      setSecretQuestionEnabled(true);
+    }
+  }, [isAddingToExistingLand, cluePrompt, clueAnswer]);
   const thumbDragRef = useRef(null);
   const spinResumeTimerRef = useRef(null);
   const focusScrollTimersRef = useRef(new Set());
@@ -282,7 +340,7 @@ export default function PublishSculptureModal({
 
   useEffect(() => {
     setNewLandHeaderDismissed(false);
-  }, [activeTargetLand?.parcelId, mintReceipt?.sculpture?.id]);
+  }, [effectiveTargetLand?.parcelId, mintReceipt?.sculpture?.id]);
 
   const isPublishedView = Boolean(mintReceipt);
   const publishedShareTarget = useMemo(
@@ -294,7 +352,7 @@ export default function PublishSculptureModal({
       (!mintReceipt.addedToExistingLand ||
         mintReceipt.mintedNewLand ||
         mintReceipt.isLandOwner ||
-        isLandOwnedByUser(activeTargetLand, { user }))
+        isLandOwnedByUser(effectiveTargetLand, { user }))
   );
   const celebrationKey = mintReceipt
     ? String(mintReceipt?.sculpture?.id || mintReceipt?.mint?.tokenId || 'published-art')
@@ -685,7 +743,7 @@ export default function PublishSculptureModal({
                 <XeroIcon emoji="🎊" size={23} />
                 <span>Published Art</span>
               </>
-            ) : activeTargetLand ? (
+            ) : effectiveTargetLand ? (
               <>
                 <XeroIcon emoji={targetLandFrozen ? '❄️' : '🎨'} size={23} />
                 <span>
@@ -746,7 +804,128 @@ export default function PublishSculptureModal({
           )}
         </div>
 
-        {!mintReceipt && !activeTargetLand && !newLandHeaderDismissed && (
+        {!mintReceipt && hasEdgeToggle && (
+          <div
+            className="publish-edge-land-card"
+            data-testid="publish-edge-land-card"
+            data-mode={effectiveLandMode}
+            data-parcel-id={effectiveTargetLand?.parcelId || selectedEdgeLand?.parcelId || ''}
+          >
+            <div className="publish-edge-land-caption">
+              <XeroIcon emoji="📍" size={14} />
+              <span className="publish-edge-land-caption-text">
+                Near <strong>{edgePrimaryLandName}</strong>
+                {edgePrimaryDistLabel ? ` · ${edgePrimaryDistLabel}` : ''}
+              </span>
+              <InfoTip title="On the Edge of a Land">
+                You&apos;re standing right outside an existing Land. Choose whether to add this art
+                to <strong>{edgePrimaryLandName}</strong> or mint your own brand-new Land here.
+              </InfoTip>
+            </div>
+            <div
+              className="publish-edge-mode-toggle"
+              data-testid="publish-land-mode-toggle"
+              role="radiogroup"
+              aria-label="Choose where to publish"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={effectiveLandMode === 'existing'}
+                className={`publish-edge-mode-btn is-existing ${
+                  effectiveLandMode === 'existing' ? 'is-active' : ''
+                }`}
+                data-testid="publish-mode-existing-btn"
+                disabled={publishing}
+                onClick={() => onChangePublishLandMode?.('existing')}
+              >
+                <XeroIcon emoji="🎨" size={14} />
+                <span className="publish-edge-mode-label">Add to {edgePrimaryLandName}</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={effectiveLandMode === 'new'}
+                className={`publish-edge-mode-btn is-new ${
+                  effectiveLandMode === 'new' ? 'is-active' : ''
+                }`}
+                data-testid="publish-mode-new-btn"
+                disabled={publishing}
+                onClick={() => onChangePublishLandMode?.('new')}
+              >
+                <XeroIcon emoji="🌱" size={14} />
+                <span className="publish-edge-mode-label">Mint New Land</span>
+              </button>
+            </div>
+            {effectiveLandMode === 'existing' && safeEdgeLands.length > 1 && (
+              <div
+                className="publish-edge-land-picker"
+                data-testid="publish-edge-land-picker"
+                role="group"
+                aria-label="Choose nearby Land"
+              >
+                {safeEdgeLands.map((land) => {
+                  const isSel =
+                    String(land.parcelId || '').toUpperCase() ===
+                    String(selectedEdgeLand?.parcelId || '').toUpperCase();
+                  const lName = resolveLandDisplayName(land, { fallback: 'Land' });
+                  const lDist = Number.isFinite(Number(land.edgeDistanceMetersExact))
+                    ? formatEdgeDistanceLabel(land.edgeDistanceMetersExact, unitSystem)
+                    : '';
+                  return (
+                    <button
+                      key={land.parcelId}
+                      type="button"
+                      className={`publish-edge-land-chip ${isSel ? 'is-selected' : ''}`}
+                      data-testid={`publish-edge-land-chip-${land.parcelId}`}
+                      aria-pressed={isSel}
+                      disabled={publishing}
+                      onClick={() => onSelectEdgeParcel?.(land.parcelId)}
+                    >
+                      <span>{lName}</span>
+                      {lDist ? <span className="publish-edge-land-chip-dist">{lDist}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {effectiveLandMode === 'existing' && targetLandFrozen && (
+              <div className="publish-edge-frozen-note" role="status">
+                <XeroIcon emoji="❄️" size={13} />
+                <span>
+                  {targetLandName} is frozen — switch to <strong>Mint New Land</strong> to publish nearby.
+                </span>
+              </div>
+            )}
+            {effectiveLandMode === 'existing' &&
+              !targetLandFrozen &&
+              Number(upstairsAnchorDyM) >= 1.0 &&
+              typeof onToggleAnchorOnViewerFloor === 'function' && (() => {
+                const dyM = Number(upstairsAnchorDyM);
+                const dyLabel =
+                  unitSystem === 'metric'
+                    ? `+${Number(dyM.toFixed(1))} m`
+                    : `+${Math.round(dyM * 3.28084)} ft`;
+                return (
+                  <label
+                    className="publish-upstairs-floor-toggle"
+                    data-testid="publish-upstairs-floor-toggle"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(anchorOnViewerFloor)}
+                      onChange={(e) => onToggleAnchorOnViewerFloor(e.target.checked)}
+                    />
+                    <span>
+                      <XeroIcon emoji="🏢" size={12} /> Place on my floor ({dyLabel} above land base)
+                    </span>
+                  </label>
+                );
+              })()}
+          </div>
+        )}
+
+        {!mintReceipt && !hasEdgeToggle && isCreatingNewLand && !newLandHeaderDismissed && (
           <div
             className="publish-new-land-header-notice"
             data-testid="publish-new-land-header-notice"
@@ -1017,7 +1196,7 @@ export default function PublishSculptureModal({
             <InstagramStoryShareModal
               open={instaStoryOpen}
               mintReceipt={mintReceipt}
-              activeTargetLand={activeTargetLand}
+              activeTargetLand={effectiveTargetLand}
               previewSourceVoxels={previewSourceVoxels}
               placedCatalogItem={placedCatalogItem}
               landName={publishedShareTarget?.landName || 'Land'}
@@ -1040,11 +1219,11 @@ export default function PublishSculptureModal({
               </div>
             )}
 
-            {activeTargetLand && (
+            {!hasEdgeToggle && effectiveTargetLand && (
               <div
                 className="card"
                 data-testid="publish-target-land-banner"
-                data-parcel-id={activeTargetLand.parcelId || ''}
+                data-parcel-id={effectiveTargetLand.parcelId || ''}
                 style={{
                   padding: '8px 11px',
                   fontSize: 12,
@@ -1191,7 +1370,7 @@ export default function PublishSculptureModal({
               />
             </div>
 
-            {!isAddingToExistingLand && (
+            {isCreatingNewLand && (
               <div className="publish-secret-question-section" data-testid="publish-secret-question-section">
                 <div className="publish-secret-question-row">
                   <span className="publish-field-label-group">
@@ -1365,13 +1544,123 @@ export default function PublishSculptureModal({
               </InfoTip>
             </div>
 
-            {publishError && (() => {
-              const publishErrAction = !publishFitIssue?.canAutoFit
-                ? resolveErrorNextAction(publishError, {
-                    tone: 'error',
-                    parcelId: activeTargetLand?.parcelId || ''
-                  })
-                : null;
+            {(() => {
+              const overlapWarning =
+                isCreatingNewLand && publishOverlapIssue
+                  ? formatPublishOverlapWarning({ publishOverlapIssue, unitSystem })
+                  : null;
+              if (overlapWarning) {
+                return (
+                  <div
+                    role="alert"
+                    data-testid="publish-overlap-banner"
+                    className="publish-warning-card is-overlap"
+                  >
+                    <div className="publish-warning-headline">
+                      <XeroIcon emoji="⚠️" size={15} />
+                      <span>{overlapWarning.headline}</span>
+                    </div>
+                    <div className="publish-warning-hint">{overlapWarning.hint}</div>
+                    {typeof onSwitchToConflictLand === 'function' && (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          data-testid="publish-switch-to-existing-land-btn"
+                          disabled={publishing}
+                          style={{ flex: '1 1 200px', fontSize: 12, padding: '8px 12px' }}
+                          onClick={() => onSwitchToConflictLand(publishOverlapIssue)}
+                        >
+                          <XeroIcon emoji="🎨" size={14} /> Add to &ldquo;{overlapWarning.landName}&rdquo;
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              const fitCode = String(publishFitIssue?.code || '').trim();
+              const isExistingLandResizeCode =
+                fitCode === 'exceeds_land_bounds' || fitCode === 'outside_land_bounds';
+              const suppressFitForNewLand =
+                publishLandMode === 'new' || (isCreatingNewLand && isExistingLandResizeCode);
+              const activeFitIssue =
+                publishFitIssue && !suppressFitForNewLand ? publishFitIssue : null;
+              const isLegacyResizeTextInNewMode =
+                isCreatingNewLand &&
+                !activeFitIssue &&
+                /is too large for\s+"|extends outside the boundary/i.test(String(publishError || ''));
+
+              if (!activeFitIssue && (!publishError || isLegacyResizeTextInNewMode)) {
+                return null;
+              }
+
+              if (activeFitIssue) {
+                const fitWarning = formatPublishFitWarning({
+                  publishFitIssue: activeFitIssue,
+                  publishError: sanitizeApiErrorMessage(publishError),
+                  targetLandName,
+                  unitSystem,
+                  isEdgeMode: hasEdgeToggle
+                });
+                const scaleFactorLabel = activeFitIssue.autoFitPlacement?.scaled
+                  ? formatScaleFactor(activeFitIssue.autoFitPlacement.scale)
+                  : '';
+                return (
+                  <div
+                    role="alert"
+                    data-testid="publish-error-banner"
+                    className="publish-warning-card"
+                  >
+                    <div className="publish-warning-headline">
+                      <XeroIcon emoji="⚠️" size={15} />
+                      <span>{fitWarning.headline}</span>
+                    </div>
+                    {fitWarning.dimsLine && (
+                      <div className="publish-fit-dims-row" data-testid="publish-fit-dims">
+                        {fitWarning.dimsLine}
+                      </div>
+                    )}
+                    <div className="publish-warning-hint">{fitWarning.hint}</div>
+                    {activeFitIssue.canAutoFit && typeof onAutoFitAndMove === 'function' && (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          data-testid="publish-autofit-move-btn"
+                          disabled={publishing}
+                          style={{ flex: '1 1 200px', fontSize: 12, padding: '8px 12px' }}
+                          onClick={() => onAutoFitAndMove({ submitAfter: true })}
+                        >
+                          {publishing ? (
+                            <SprayCanPendingLoader
+                              size={16}
+                              label="Auto-Fitting & Publishing…"
+                              testId="publish-autofit-spray-loader"
+                            />
+                          ) : (
+                            <>
+                              <XeroIcon emoji="✨" size={14} />{' '}
+                              {scaleFactorLabel
+                                ? `Auto-Fit (${scaleFactorLabel}×) & Move to Open Spot`
+                                : 'Auto-Fit & Move to Open Spot'}
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              const localizedErrorText = localizePublishErrorText(
+                sanitizeApiErrorMessage(publishError),
+                unitSystem
+              );
+              const publishErrAction = resolveErrorNextAction(publishError, {
+                tone: 'error',
+                parcelId: effectiveTargetLand?.parcelId || ''
+              });
               const handlePublishErrorResolve = () => {
                 if (!publishErrAction) return;
                 if (publishErrAction.actionType === 'edit_publish_content') {
@@ -1401,15 +1690,15 @@ export default function PublishSculptureModal({
                     publishErrAction.actionType === 'open_land_manage' ||
                     publishErrAction.actionType === 'view_land') &&
                   typeof onOpenManageLand === 'function' &&
-                  activeTargetLand?.parcelId
+                  effectiveTargetLand?.parcelId
                 ) {
-                  onOpenManageLand(activeTargetLand.parcelId);
+                  onOpenManageLand(effectiveTargetLand.parcelId);
                   return;
                 }
                 dispatchErrorResolveAction({
                   actionType: publishErrAction.actionType,
-                  parcelId: activeTargetLand?.parcelId || '',
-                  land: activeTargetLand || null,
+                  parcelId: effectiveTargetLand?.parcelId || '',
+                  land: effectiveTargetLand || null,
                   href: publishErrAction.actionHref || '',
                   message: publishError
                 });
@@ -1418,54 +1707,12 @@ export default function PublishSculptureModal({
                 <div
                   role="alert"
                   data-testid="publish-error-banner"
-                  style={{
-                    color: '#ffb3c1',
-                    fontSize: 12,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    background: 'rgba(255, 62, 127, 0.12)',
-                    border: '1px solid rgba(255, 117, 151, 0.45)'
-                  }}
+                  className="publish-warning-card"
                 >
                   <div>
-                    <XeroIcon emoji="⚠️" size={16} /> {sanitizeApiErrorMessage(publishError)}
+                    <XeroIcon emoji="⚠️" size={16} /> {localizedErrorText}
                   </div>
-                  {publishFitIssue?.canAutoFit && typeof onAutoFitAndMove === 'function' ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      <div style={{ fontSize: 11.5, color: 'rgba(255, 255, 255, 0.85)', lineHeight: 1.35 }}>
-                        {publishFitIssue.autoFitPlacement?.summary ||
-                          'Auto-fit can resize (if needed) and move your piece to a clear open spot inside this land without affecting any existing models or art.'}
-                      </div>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          data-testid="publish-autofit-move-btn"
-                          disabled={publishing}
-                          style={{ flex: '1 1 200px', fontSize: 12, padding: '8px 12px' }}
-                          onClick={() => onAutoFitAndMove({ submitAfter: true })}
-                        >
-                          {publishing ? (
-                            <SprayCanPendingLoader
-                              size={16}
-                              label="Auto-Fitting & Publishing…"
-                              testId="publish-autofit-spray-loader"
-                            />
-                          ) : (
-                            <>
-                              <XeroIcon emoji="✨" size={14} />{' '}
-                              {publishFitIssue.autoFitPlacement?.scaled
-                                ? `Auto-Fit (${publishFitIssue.autoFitPlacement.scale}×) & Move to Open Spot`
-                                : 'Auto-Fit & Move to Open Spot'}
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  ) : publishErrAction?.actionLabel ? (
+                  {publishErrAction?.actionLabel ? (
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       {publishErrAction.actionHref ? (
                         <a
@@ -1543,15 +1790,25 @@ export default function PublishSculptureModal({
                   ) : (
                     <>
                       <XeroIcon
-                        emoji={activePublishCooldown.active ? '⏳' : activeTargetLand ? '🎨' : '🚀'}
+                        emoji={
+                          activePublishCooldown.active
+                            ? '⏳'
+                            : effectiveTargetLand
+                            ? '🎨'
+                            : hasEdgeToggle
+                            ? '🌱'
+                            : '🚀'
+                        }
                         size={16}
                       />
                       {activePublishCooldown.active
                         ? `Please wait ${activePublishCooldown.formatted}`
                         : targetLandFrozen
                         ? 'Land Frozen'
-                        : activeTargetLand
+                        : effectiveTargetLand
                         ? `Add Art to ${targetLandName}`
+                        : hasEdgeToggle
+                        ? 'Sign & Mint New Land'
                         : 'Sign & Publish'}
                     </>
                   )}

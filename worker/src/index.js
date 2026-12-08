@@ -6403,6 +6403,7 @@ export default {
             validation.title,
             validation.description,
             String(body?.targetParcelId || ''),
+            body?.preferNewLand ? 'new' : '',
             buildPublishArtFingerprint({
               voxels: validation.cleanVoxels,
               customModel: resolvedCustomModel,
@@ -6498,15 +6499,22 @@ export default {
           defaultParcelId: locationBundle.parcelId,
           defaultGeohash: locationBundle.geohash,
           requestedParcelId: body?.targetParcelId || '',
+          preferNewLand: Boolean(body?.preferNewLand),
           fittedVolume: provisionalFittedVol
         });
 
         if (resolvedTarget.blockedOverlap) {
+          const overlapCode =
+            resolvedTarget.reason === 'new_land_overlaps_existing'
+              ? 'new_land_overlaps_existing'
+              : 'footprint_overlap';
           return jsonResponse(
             {
               error: `Cannot mint a new land overlapping "${resolvedTarget.conflictingLandName}". Move inside "${resolvedTarget.conflictingLandName}" to add art to it, or step outside its boundary.`,
+              code: overlapCode,
               conflictingParcelId: resolvedTarget.conflictingParcelId,
-              conflictingLandName: resolvedTarget.conflictingLandName
+              conflictingLandName: resolvedTarget.conflictingLandName,
+              overlapClearanceMeters: resolvedTarget.overlapClearanceMeters ?? null
             },
             409,
             request
@@ -6554,12 +6562,15 @@ export default {
               {
                 error: fitRes.error,
                 code: fitRes.code,
+                parcelId: fitRes.parcelId || effectiveParcelId,
+                landName: fitRes.landName || resolvedTarget.displayName || '',
                 canAutoFit: fitRes.canAutoFit,
                 autoFitPlacement: fitRes.autoFitPlacement,
                 maxSafeScale: fitRes.maxSafeScale,
                 suggestedScale: fitRes.suggestedScale,
                 collidingItems: fitRes.collidingItems,
                 collidingIds: fitRes.collidingIds,
+                pieceDimensions: fitRes.pieceDimensions || null,
                 parcelDimensions: fitRes.parcelDimensions
               },
               fitRes.status || 409,
@@ -6722,7 +6733,11 @@ export default {
           .bind(effectiveParcelId)
           .first();
         const attachingToExistingLand = Boolean(existingParcel || resolvedTarget.matchedExisting);
-        const fittedVol = attachingToExistingLand ? null : provisionalFittedVol;
+        const fittedVol = attachingToExistingLand
+          ? null
+          : effectiveParcelId !== provisionalFittedVol.parcelId
+          ? { ...provisionalFittedVol, parcelId: effectiveParcelId }
+          : provisionalFittedVol;
         const parcelCenterLat =
           fittedVol?.centerLat ??
           resolvedTarget.volume?.centerLat ??
