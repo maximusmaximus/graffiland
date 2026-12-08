@@ -521,7 +521,8 @@ describe('Desktop Owned-Artwork Label Actions, Privacy Hardening & Proximity Mod
       path.join(ROOT, 'client', 'src', 'components', 'DesktopHub.jsx'),
       'utf8'
     );
-    assert.ok(hubSrc.includes('api.listSculptures({ includeVoxels: false })'));
+    assert.match(hubSrc, /api\.listSculptures\(\{[\s\S]*?includeVoxels:\s*false[\s\S]*?compact:\s*true/);
+    assert.match(hubSrc, /bbox:\s*initialBbox/);
     assert.ok(hubSrc.includes('radiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS'));
   });
 });
