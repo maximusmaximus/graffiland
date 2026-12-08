@@ -97,6 +97,7 @@ import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
 import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js';
 import {
+  NOTIFICATIONS_WINDOW_ID,
   SIDEBAR_WINDOW_ID,
   createInitialDesktopWindowState,
   focusWindow,
@@ -104,6 +105,7 @@ import {
   isWindowMinimized,
   minimizeWindow,
   pruneClosedWindows,
+  reorderDockTabs,
   setWindowExpanded,
   shouldShowDesktopDock,
   toggleDockTab,
@@ -122,6 +124,8 @@ import {
   DesktopWindowDock,
   DesktopWindowProvider,
   DesktopWindowSlot,
+  clearTextSelectionSafely,
+  isInteractiveHeaderTarget,
   scheduleViewportResizeEvent
 } from './DesktopWindowManager.jsx';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
@@ -531,6 +535,18 @@ export default function DesktopHub({
   const [desktopWinState, setDesktopWinState] = useState(() => createInitialDesktopWindowState());
   const desktopWinStateRef = useRef(desktopWinState);
   desktopWinStateRef.current = desktopWinState;
+  const [notifWinState, setNotifWinState] = useState({ open: false, badgeCount: 0 });
+  const closeNotifWindowRef = useRef(null);
+  const handleNotifWindowStateChange = useCallback(({ open, badgeCount, close }) => {
+    closeNotifWindowRef.current = typeof close === 'function' ? close : null;
+    const nextOpen = Boolean(open);
+    const nextBadge = Number(badgeCount || 0);
+    setNotifWinState((prev) =>
+      prev.open === nextOpen && prev.badgeCount === nextBadge
+        ? prev
+        : { open: nextOpen, badgeCount: nextBadge }
+    );
+  }, []);
   const isWinMinimizedNow = useCallback(
     (id) => isWindowMinimized(desktopWinStateRef.current, id),
     []
@@ -547,6 +563,11 @@ export default function DesktopHub({
   const setExpandedDesktopWin = useCallback((id, expanded) => {
     setDesktopWinState((prev) => setWindowExpanded(prev, id, expanded));
   }, []);
+  const reorderDesktopDockTabs = useCallback((draggedId, targetId, visibleIds, placement) => {
+    setDesktopWinState((prev) =>
+      reorderDockTabs(prev, draggedId, targetId, visibleIds, placement)
+    );
+  }, []);
 
   const desktopMapRenderPaused = Boolean(
     (selected && !isWindowMinimized(desktopWinState, 'sculpture')) ||
@@ -561,7 +582,10 @@ export default function DesktopHub({
       (adminOpen && !isWindowMinimized(desktopWinState, 'admin')) ||
       (governanceOpen && !isWindowMinimized(desktopWinState, 'governance')) ||
       (activitiesOpen && !isWindowMinimized(desktopWinState, 'activities')) ||
-      (activityBuilderOpen && !isWindowMinimized(desktopWinState, 'activity-builder'))
+      (activityBuilderOpen && !isWindowMinimized(desktopWinState, 'activity-builder')) ||
+      (notifWinState.open &&
+        isWindowExpanded(desktopWinState, NOTIFICATIONS_WINDOW_ID, false) &&
+        !isWindowMinimized(desktopWinState, NOTIFICATIONS_WINDOW_ID))
   );
 
   const activeView = selected
@@ -3707,16 +3731,46 @@ export default function DesktopHub({
       id: SIDEBAR_WINDOW_ID,
       title: sidebarWindowMeta.title,
       emoji: sidebarWindowMeta.emoji,
+      badgeCount: draftParcels.length > 0 ? draftParcels.length : 0,
+      badgeTone: 'teal',
+      badgeLabel:
+        draftParcels.length === 1 ? '1 draft land' : `${draftParcels.length} draft lands`,
       isSidebar: true,
       canClose: false,
       blocksMap: false
     },
+    ...(notifWinState.open
+      ? [
+          {
+            id: NOTIFICATIONS_WINDOW_ID,
+            title: 'Notifications',
+            emoji: '🔔',
+            badgeCount: notifWinState.badgeCount,
+            badgeTone: 'pink',
+            badgeLabel:
+              notifWinState.badgeCount === 1
+                ? '1 unread notification'
+                : `${notifWinState.badgeCount} unread notifications`,
+            canClose: true,
+            blocksMap: isWindowExpanded(desktopWinState, NOTIFICATIONS_WINDOW_ID, false),
+            onClose: () => closeNotifWindowRef.current?.()
+          }
+        ]
+      : []),
     ...(pairOpen
       ? [
           {
             id: 'pair',
             title: 'Pairing',
             emoji: '🔗',
+            badgeText: mcpState.needsRepair || mcpState.expiringSoon ? '!' : '',
+            badgeCount:
+              mcpState.needsRepair || mcpState.expiringSoon ? 0 : pendingApprovals.length,
+            badgeTone: mcpState.needsRepair || mcpState.expiringSoon ? 'gold' : 'pink',
+            badgeLabel:
+              mcpState.needsRepair || mcpState.expiringSoon
+                ? 'Re-pair needed'
+                : `${pendingApprovals.length} pending approvals`,
             canClose: true,
             blocksMap: true,
             onClose: () => setPairOpen(false)
@@ -3757,6 +3811,9 @@ export default function DesktopHub({
             id: 'sculpture',
             title: selected.title || 'Sculpture',
             emoji: '🧊',
+            badgeText: selected.isPendingPreview ? '!' : '',
+            badgeTone: 'gold',
+            badgeLabel: selected.isPendingPreview ? 'Pending approval preview' : undefined,
             canClose: true,
             blocksMap: true,
             onClose: closeSelectedSculptureModal
@@ -3809,6 +3866,12 @@ export default function DesktopHub({
             id: 'governance',
             title: 'Governance',
             emoji: '🏛️',
+            badgeCount: governancePendingCount,
+            badgeTone: 'pink',
+            badgeLabel:
+              governancePendingCount === 1
+                ? '1 pending proposal'
+                : `${governancePendingCount} pending proposals`,
             canClose: true,
             blocksMap: true,
             onClose: () => setGovernanceOpen(false)
@@ -3857,6 +3920,9 @@ export default function DesktopHub({
             id: 'snapshots',
             title: 'Camera Snapshots',
             emoji: '📸',
+            badgeCount: Number(snapshotStatus?.pendingCount || 0),
+            badgeTone: 'gold',
+            badgeLabel: `${Number(snapshotStatus?.pendingCount || 0)} pending snapshots`,
             canClose: true,
             blocksMap: true,
             onClose: () => setSnapshotHubOpen(false)
@@ -3935,6 +4001,17 @@ export default function DesktopHub({
   };
 
   return (
+    <DesktopWindowProvider
+      state={desktopWinState}
+      openWindows={desktopOpenWindows}
+      onMinimize={minimizeDesktopWin}
+      onRestore={restoreDesktopWin}
+      onToggleExpand={toggleExpandDesktopWin}
+      onSetExpanded={setExpandedDesktopWin}
+      onToggleDockTab={handleToggleDockTab}
+      onReorderDockTabs={reorderDesktopDockTabs}
+      onCloseAllDockedModals={handleCloseAllDockedModals}
+    >
     <NotificationProvider
       user={user}
       variant="desktop"
@@ -3948,16 +4025,7 @@ export default function DesktopHub({
         setNotifRefreshSignal((n) => n + 1);
       }}
       onAction={handleNotificationAction}
-    >
-    <DesktopWindowProvider
-      state={desktopWinState}
-      openWindows={desktopOpenWindows}
-      onMinimize={minimizeDesktopWin}
-      onRestore={restoreDesktopWin}
-      onToggleExpand={toggleExpandDesktopWin}
-      onSetExpanded={setExpandedDesktopWin}
-      onToggleDockTab={handleToggleDockTab}
-      onCloseAllDockedModals={handleCloseAllDockedModals}
+      onWindowStateChange={handleNotifWindowStateChange}
     >
     <div
       className={`desktop-shell ${desktopDockVisible ? 'has-window-dock' : ''}`.trim()}
@@ -4318,7 +4386,15 @@ export default function DesktopHub({
             data-window-minimized={sidebarMinimized ? 'true' : 'false'}
             data-window-expanded={sidebarExpanded ? 'true' : 'false'}
           >
-            <div className="desktop-nearby-header">
+            <div
+              className="desktop-nearby-header"
+              onDoubleClick={(e) => {
+                if (isInteractiveHeaderTarget(e.target)) return;
+                e.stopPropagation();
+                clearTextSelectionSafely();
+                toggleExpandDesktopWin(SIDEBAR_WINDOW_ID, false);
+              }}
+            >
               <DesktopWindowControls
                 compact
                 className="is-sidebar-controls"
@@ -6067,7 +6143,7 @@ export default function DesktopHub({
       )}
       <DesktopWindowDock />
     </div>
-    </DesktopWindowProvider>
     </NotificationProvider>
+    </DesktopWindowProvider>
   );
 }

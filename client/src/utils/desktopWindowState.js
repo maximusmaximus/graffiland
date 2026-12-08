@@ -2,13 +2,14 @@
 
 /**
  * Pure state machine for SPRAY.LAND desktop view windowing:
- *  - Minimize any desktop view (or the browse sidebar) into a bottom dock tab
- *    without unmounting its state.
+ *  - Minimize any desktop view (including Notifications and the browse sidebar)
+ *    into a bottom dock tab without unmounting its state.
  *  - Expand / restore any desktop view independently (persisted across minimize/restore).
  *  - Switch between docked and active views with 1 click (auto-docking the currently
  *    visible overlay so backdrops never double-stack awkwardly).
+ *  - Reorder bottom dock tabs via drag-and-drop or keyboard arrows.
  *  - Show the bottom dock whenever at least 1 open window is minimized, displaying
- *    both minimized tabs and the active visible view tab.
+ *    both minimized tabs and the active visible view tab (with optional live badges).
  *
  * @typedef {{
  *   minimizedIds: string[],
@@ -21,6 +22,10 @@
  *   id: string,
  *   title: string,
  *   emoji?: string,
+ *   badgeCount?: number,
+ *   badgeText?: string,
+ *   badgeTone?: 'pink' | 'teal' | 'gold',
+ *   badgeLabel?: string,
  *   isSidebar?: boolean,
  *   defaultExpanded?: boolean,
  *   canClose?: boolean,
@@ -30,6 +35,7 @@
  */
 
 export const SIDEBAR_WINDOW_ID = 'sidebar';
+export const NOTIFICATIONS_WINDOW_ID = 'notifications';
 
 /** @returns {DesktopWindowState} */
 export function createInitialDesktopWindowState() {
@@ -144,9 +150,11 @@ export function focusWindow(state, id) {
   const alreadyTop =
     state.focusOrder.length > 0 && state.focusOrder[state.focusOrder.length - 1] === id;
   if (alreadyTop && !state.minimizedIds.includes(id)) return state;
+  const nextMin = state.minimizedIds.filter((x) => x !== id);
   return {
     ...state,
-    minimizedIds: state.minimizedIds.filter((x) => x !== id),
+    minimizedIds: nextMin,
+    dockOrder: nextMin.length > 0 ? appendUnique(state.dockOrder, id) : [],
     focusOrder: moveToEnd(state.focusOrder, id)
   };
 }
@@ -192,6 +200,48 @@ export function setWindowExpanded(state, id, expanded) {
       ...state.expandedOverrides,
       [id]: Boolean(expanded)
     }
+  };
+}
+
+/**
+ * Reorder tabs inside the bottom dock by moving `draggedId` relative to `targetId`.
+ * Preserves any off-dock entries while locking in the exact visible order.
+ *
+ * @param {DesktopWindowState} state
+ * @param {string} draggedId
+ * @param {string} targetId
+ * @param {string[]} visibleTabIds
+ * @param {'before' | 'after' | 'auto'} [placement='auto']
+ * @returns {DesktopWindowState}
+ */
+export function reorderDockTabs(state, draggedId, targetId, visibleTabIds, placement = 'auto') {
+  if (!draggedId || !targetId || draggedId === targetId) return state;
+  const baseOrder = Array.isArray(visibleTabIds) && visibleTabIds.length > 0
+    ? [...visibleTabIds]
+    : [...state.dockOrder];
+
+  const fromIdx = baseOrder.indexOf(draggedId);
+  const toIdx = baseOrder.indexOf(targetId);
+  if (fromIdx === -1 || toIdx === -1) return state;
+
+  baseOrder.splice(fromIdx, 1);
+  let insertIdx = baseOrder.indexOf(targetId);
+  if (placement === 'after' || (placement === 'auto' && fromIdx < toIdx)) {
+    insertIdx += 1;
+  }
+  baseOrder.splice(insertIdx, 0, draggedId);
+
+  const rest = state.dockOrder.filter((id) => !baseOrder.includes(id));
+  const nextOrder = [...baseOrder, ...rest];
+  if (
+    nextOrder.length === state.dockOrder.length &&
+    nextOrder.every((id, idx) => id === state.dockOrder[idx])
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    dockOrder: nextOrder
   };
 }
 
@@ -242,6 +292,34 @@ export function pruneClosedWindows(state, openIds) {
 export function shouldShowDesktopDock(state, openWindows) {
   const openSet = new Set(openWindows.map((w) => w.id));
   return state.minimizedIds.some((id) => openSet.has(id));
+}
+
+/**
+ * Returns the top-most currently visible window descriptor for keyboard shortcuts
+ * (Alt+M minimize, Alt+E expand/restore). Prefers visible overlay windows (following
+ * focusOrder) and falls back to the browse sidebar when no overlay is visible.
+ *
+ * @param {DesktopWindowState} state
+ * @param {DesktopWindowDescriptor[]} openWindows
+ * @returns {DesktopWindowDescriptor | null}
+ */
+export function getTopActiveWindow(state, openWindows) {
+  const visibleModals = openWindows.filter(
+    (w) => !w.isSidebar && !isWindowMinimized(state, w.id)
+  );
+  if (visibleModals.length > 0) {
+    /** @type {Map<string, DesktopWindowDescriptor>} */
+    const byId = new Map(visibleModals.map((w) => [w.id, w]));
+    for (let i = state.focusOrder.length - 1; i >= 0; i -= 1) {
+      const hit = byId.get(state.focusOrder[i]);
+      if (hit) return hit;
+    }
+    return visibleModals[visibleModals.length - 1];
+  }
+  const sidebar = openWindows.find(
+    (w) => w.isSidebar && !isWindowMinimized(state, w.id)
+  );
+  return sidebar || null;
 }
 
 /**

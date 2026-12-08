@@ -9,6 +9,17 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { getOverlayPortalRoot } from '../utils/portalRoot.js';
+import {
+  NOTIFICATIONS_WINDOW_ID,
+  isWindowExpanded,
+  isWindowMinimized
+} from '../utils/desktopWindowState.js';
+import {
+  DesktopWindowControls,
+  clearTextSelectionSafely,
+  isInteractiveHeaderTarget,
+  useDesktopWindowManager
+} from './DesktopWindowManager.jsx';
 import { CAMERA_SNAPSHOT_POLICY, LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import {
   api,
@@ -416,8 +427,19 @@ function useNotificationEngine({
   onSnapshotOptInResolved = null,
   onAction = null,
   onOpenSettingsExternal = null,
+  onWindowStateChange = null,
   usePortal = true
 }) {
+  const desktopWinMgr = useDesktopWindowManager();
+  const isDesktopDockable = variant === 'desktop' && usePortal && Boolean(desktopWinMgr);
+  const notifWinMinimized = Boolean(
+    isDesktopDockable && isWindowMinimized(desktopWinMgr.state, NOTIFICATIONS_WINDOW_ID)
+  );
+  const notifWinExpanded = Boolean(
+    isDesktopDockable && isWindowExpanded(desktopWinMgr.state, NOTIFICATIONS_WINDOW_ID, false)
+  );
+  const onWindowStateChangeRef = useRef(onWindowStateChange);
+  onWindowStateChangeRef.current = onWindowStateChange;
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('inbox');
   const [rawNotifications, setRawNotifications] = useState([]);
@@ -1521,11 +1543,12 @@ function useNotificationEngine({
   );
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || notifWinMinimized) return undefined;
     const onDocDown = (e) => {
       if (popoverRef.current && popoverRef.current.contains(e.target)) return;
       if (containerRef.current && containerRef.current.contains(e.target)) return;
       if (e.target?.closest?.('[data-notif-trigger="1"]')) return;
+      if (e.target?.closest?.('[data-testid="desktop-window-dock"]')) return;
       closePopover();
     };
     const onKeyDown = (e) => {
@@ -1545,7 +1568,7 @@ function useNotificationEngine({
       document.removeEventListener('pointerdown', onDocDown);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open, closePopover, exitNotificationHistory]);
+  }, [open, notifWinMinimized, closePopover, exitNotificationHistory]);
 
   const openNotifications = useCallback(
     (preferredTab = '', anchorEl = null) => {
@@ -1559,11 +1582,14 @@ function useNotificationEngine({
       }
       openRef.current = true;
       setOpen(true);
+      if (isDesktopDockable) {
+        desktopWinMgr?.restore?.(NOTIFICATIONS_WINDOW_ID);
+      }
       setBrowserPerm(getBrowserNotificationPermission());
       loadNotifications({ silent: true });
       if (onOpenSettingsExternal) onOpenSettingsExternal();
     },
-    [usePortal, isMobile, loadNotifications, onOpenSettingsExternal]
+    [usePortal, isMobile, isDesktopDockable, desktopWinMgr, loadNotifications, onOpenSettingsExternal]
   );
 
   useEffect(() => {
@@ -1703,13 +1729,23 @@ function useNotificationEngine({
   const toggleNotifications = useCallback(
     (preferredTab = '', anchorEl = null) => {
       const normalized = preferredTab ? normalizeNotifTab(preferredTab) : '';
+      if (openRef.current && notifWinMinimized) {
+        if (normalized) {
+          setActiveTab(normalized);
+          historyOpenRef.current = false;
+          setHistoryOpen(false);
+        }
+        desktopWinMgr?.restore?.(NOTIFICATIONS_WINDOW_ID);
+        loadNotifications({ silent: true });
+        return;
+      }
       if (openRef.current && (!normalized || normalized === activeTab)) {
         closePopover();
         return;
       }
       openNotifications(normalized, anchorEl);
     },
-    [activeTab, closePopover, openNotifications]
+    [activeTab, notifWinMinimized, desktopWinMgr, loadNotifications, closePopover, openNotifications]
   );
 
   const handleNotificationAction = async (item, overrideAction = null) => {
@@ -4673,16 +4709,41 @@ function useNotificationEngine({
         ref={popoverRef}
         className={`notif-popover glass-card ${isMobile ? 'notif-popover-mobile' : ''} ${
           usePortal ? 'notif-popover-portal' : ''
-        } ${historyOpen && activeTab === 'inbox' ? 'is-history-open' : ''}`.trim()}
-        style={usePortal && anchorStyle ? anchorStyle : undefined}
+        } ${historyOpen && activeTab === 'inbox' ? 'is-history-open' : ''} ${
+          notifWinMinimized ? 'is-desktop-win-minimized' : ''
+        } ${notifWinExpanded ? 'is-desktop-win-expanded' : ''}`.trim()}
+        style={usePortal && anchorStyle && !notifWinExpanded ? anchorStyle : undefined}
         role="dialog"
         aria-label="Notifications"
         data-testid="notif-popover"
+        data-window-minimized={notifWinMinimized ? 'true' : 'false'}
+        data-window-expanded={notifWinExpanded ? 'true' : 'false'}
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="notif-header">
+        <div
+          className="notif-header"
+          onDoubleClick={(e) => {
+            if (!isDesktopDockable || isInteractiveHeaderTarget(e.target)) return;
+            e.stopPropagation();
+            clearTextSelectionSafely();
+            desktopWinMgr?.toggleExpand?.(NOTIFICATIONS_WINDOW_ID, false);
+          }}
+        >
           <div className="notif-header-title">
+            {isDesktopDockable && (
+              <DesktopWindowControls
+                compact
+                viewLabel="Notifications"
+                minimizeTestId="desktop-win-minimize-notifications"
+                expandTestId="desktop-win-expand-notifications"
+                isExpandedOverride={notifWinExpanded}
+                onMinimizeOverride={() => desktopWinMgr?.minimize?.(NOTIFICATIONS_WINDOW_ID)}
+                onToggleExpandOverride={() =>
+                  desktopWinMgr?.toggleExpand?.(NOTIFICATIONS_WINDOW_ID, false)
+                }
+              />
+            )}
             <span
               className="notif-header-bell"
               data-testid="notif-header-bell"
@@ -5259,13 +5320,24 @@ function useNotificationEngine({
       </div>
     ) : null;
 
+  useEffect(() => {
+    if (typeof onWindowStateChangeRef.current !== 'function') return;
+    onWindowStateChangeRef.current({
+      open: Boolean(open && canShowBell),
+      badgeCount: Number(badgeCount || 0),
+      close: closePopover
+    });
+  }, [open, canShowBell, badgeCount, closePopover]);
+
   const notifPortalRoot = getOverlayPortalRoot();
   const portalElement =
     usePortal && open && canShowBell && notifPortalRoot
       ? createPortal(
           <>
             <div
-              className="notif-portal-backdrop"
+              className={`notif-portal-backdrop ${
+                notifWinMinimized ? 'is-desktop-win-minimized' : ''
+              } ${notifWinExpanded ? 'is-desktop-win-expanded' : ''}`.trim()}
               data-testid="notif-portal-backdrop"
               onClick={(e) => {
                 e.stopPropagation();
@@ -5381,6 +5453,7 @@ export function NotificationProvider({
   onSnapshotOptInResolved = null,
   onAction = null,
   onOpenSettingsExternal = null,
+  onWindowStateChange = null,
   children
 }) {
   const engine = useNotificationEngine({
@@ -5397,6 +5470,7 @@ export function NotificationProvider({
     onSnapshotOptInResolved,
     onAction,
     onOpenSettingsExternal,
+    onWindowStateChange,
     usePortal: true
   });
 

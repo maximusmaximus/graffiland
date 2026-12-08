@@ -6,15 +6,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
 import { JSDOM } from 'jsdom';
 import {
+  NOTIFICATIONS_WINDOW_ID,
   SIDEBAR_WINDOW_ID,
   createInitialDesktopWindowState,
   focusWindow,
   getDesktopDockTabs,
+  getTopActiveWindow,
   hasVisibleBlockingModal,
   isWindowExpanded,
   isWindowMinimized,
   minimizeWindow,
   pruneClosedWindows,
+  reorderDockTabs,
   restoreWindow,
   shouldShowDesktopDock,
   toggleDockTab,
@@ -138,6 +141,44 @@ describe('Desktop window state helper (minimize, expand & bottom dock)', () => {
     st = pruneClosedWindows(st, [SIDEBAR_WINDOW_ID, 'profile']);
     assert.equal(isWindowMinimized(st, 'pair'), false);
     assert.equal(isWindowExpanded(st, 'pair'), false);
+  });
+
+  test('reorders dock tabs deterministically and resolves top active window for shortcuts', () => {
+    const wins = [
+      ...sampleWindows,
+      { id: NOTIFICATIONS_WINDOW_ID, title: 'Notifications', emoji: '🔔', canClose: true, blocksMap: false }
+    ];
+    let st = createInitialDesktopWindowState();
+    st = focusWindow(st, 'pair');
+    st = focusWindow(st, 'profile');
+    assert.equal(getTopActiveWindow(st, wins)?.id, 'profile');
+
+    // Minimize profile & pair -> notifications is top active visible overlay
+    st = minimizeWindow(st, 'profile');
+    st = minimizeWindow(st, 'pair');
+    assert.equal(getTopActiveWindow(st, wins)?.id, NOTIFICATIONS_WINDOW_ID);
+
+    // Minimize notifications -> falls back to browse sidebar
+    st = minimizeWindow(st, NOTIFICATIONS_WINDOW_ID);
+    assert.equal(getTopActiveWindow(st, wins)?.id, SIDEBAR_WINDOW_ID);
+
+    // Reorder tabs: [profile, pair, notifications] -> move notifications before profile
+    const visible = getDesktopDockTabs(st, wins).map((t) => t.id);
+    assert.deepEqual(visible, ['profile', 'pair', NOTIFICATIONS_WINDOW_ID]);
+
+    st = reorderDockTabs(st, NOTIFICATIONS_WINDOW_ID, 'profile', visible, 'before');
+    assert.deepEqual(
+      getDesktopDockTabs(st, wins).map((t) => t.id),
+      [NOTIFICATIONS_WINDOW_ID, 'profile', 'pair']
+    );
+
+    // Move first item after last item
+    const nextVis = getDesktopDockTabs(st, wins).map((t) => t.id);
+    st = reorderDockTabs(st, NOTIFICATIONS_WINDOW_ID, 'pair', nextVis, 'after');
+    assert.deepEqual(
+      getDesktopDockTabs(st, wins).map((t) => t.id),
+      ['profile', 'pair', NOTIFICATIONS_WINDOW_ID]
+    );
   });
 });
 
@@ -362,5 +403,149 @@ describe('DesktopWindowManager React rendering & mobile isolation', () => {
     );
     assert.ok(snapSrc.includes('is-desktop-win-minimized'));
     assert.ok(snapSrc.includes('is-desktop-win-expanded'));
+
+    // Verify desktop Notifications panel is dockable, expandable, and guards outside-click on dock
+    const notifSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/NotificationCenter.jsx'),
+      'utf8'
+    );
+    assert.ok(notifSrc.includes('NOTIFICATIONS_WINDOW_ID'));
+    assert.ok(notifSrc.includes('desktop-win-minimize-notifications'));
+    assert.ok(notifSrc.includes('desktop-win-expand-notifications'));
+    assert.ok(notifSrc.includes('[data-testid="desktop-window-dock"]'));
+    assert.ok(hub.includes('onReorderDockTabs={reorderDesktopDockTabs}'));
+    assert.ok(hub.includes('onWindowStateChange={handleNotifWindowStateChange}'));
+  });
+
+  test('supports header double-click expand, Alt+M/Alt+E shortcuts (ignoring inputs), badges, and drag/keyboard tab reorder', () => {
+    const { DesktopWindowProvider, DesktopWindowSlot, DesktopWindowControls, DesktopWindowDock } =
+      winMgrMod;
+
+    function PolishHarness() {
+      const [st, setSt] = React.useState(() => focusWindow(createInitialDesktopWindowState(), 'pair'));
+      const openWindows = [
+        {
+          id: 'pair',
+          title: 'Pairing',
+          emoji: '🔗',
+          badgeText: '!',
+          badgeTone: 'gold',
+          badgeLabel: 'Re-pair needed',
+          canClose: true,
+          blocksMap: true,
+          onClose: () => {}
+        },
+        {
+          id: 'governance',
+          title: 'Governance',
+          emoji: '🏛️',
+          badgeCount: 5,
+          badgeTone: 'pink',
+          badgeLabel: '5 pending proposals',
+          canClose: true,
+          blocksMap: true,
+          onClose: () => {}
+        },
+        {
+          id: NOTIFICATIONS_WINDOW_ID,
+          title: 'Notifications',
+          emoji: '🔔',
+          badgeCount: 142,
+          badgeTone: 'pink',
+          badgeLabel: '142 unread notifications',
+          canClose: true,
+          blocksMap: false,
+          onClose: () => {}
+        }
+      ];
+
+      return React.createElement(
+        DesktopWindowProvider,
+        {
+          state: st,
+          openWindows,
+          onMinimize: (id) => setSt((p) => minimizeWindow(p, id)),
+          onRestore: (id) => setSt((p) => focusWindow(p, id)),
+          onToggleExpand: (id, def) => setSt((p) => toggleExpandWindow(p, id, def)),
+          onSetExpanded: () => {},
+          onToggleDockTab: (id) => setSt((p) => toggleDockTab(p, id, openWindows)),
+          onReorderDockTabs: (dragId, targetId, visIds, side) =>
+            setSt((p) => reorderDockTabs(p, dragId, targetId, visIds, side)),
+          onCloseAllDockedModals: () => {}
+        },
+        React.createElement(
+          DesktopWindowSlot,
+          { id: 'pair', title: 'Pairing' },
+          React.createElement(
+            'div',
+            { className: 'modal-backdrop' },
+            React.createElement(
+              'div',
+              { className: 'modal-card' },
+              React.createElement(
+                'div',
+                { className: 'modal-header', 'data-testid': 'pair-hdr' },
+                React.createElement(DesktopWindowControls, { viewLabel: 'Pairing' }),
+                React.createElement('h2', { 'data-testid': 'pair-hdr-title' }, 'Pairing'),
+                React.createElement('button', { type: 'button', 'data-testid': 'pair-hdr-action' }, 'Copy')
+              ),
+              React.createElement('input', { 'aria-label': 'typing-field' })
+            )
+          )
+        ),
+        React.createElement(DesktopWindowDock)
+      );
+    }
+
+    const view = RTL.render(React.createElement(PolishHarness));
+    const pairSlot = dom.window.document.querySelector('[data-desktop-window-id="pair"]');
+
+    // Double-clicking a button inside the header does NOT toggle expand
+    RTL.fireEvent.doubleClick(view.getByTestId('pair-hdr-action'));
+    assert.equal(pairSlot.getAttribute('data-window-expanded'), 'false');
+
+    // Double-clicking header title DOES expand and restore
+    RTL.fireEvent.doubleClick(view.getByTestId('pair-hdr-title'));
+    assert.equal(pairSlot.getAttribute('data-window-expanded'), 'true');
+    RTL.fireEvent.doubleClick(view.getByTestId('pair-hdr'));
+    assert.equal(pairSlot.getAttribute('data-window-expanded'), 'false');
+
+    // Alt+E inside an <input> is ignored so typing isn't interrupted
+    const input = view.getByLabelText('typing-field');
+    input.focus();
+    RTL.fireEvent.keyDown(input, { key: 'e', code: 'KeyE', altKey: true, bubbles: true });
+    assert.equal(pairSlot.getAttribute('data-window-expanded'), 'false');
+
+    // Alt+E / Alt+M outside editable targets work (including macOS Option+E code fallback)
+    RTL.fireEvent.keyDown(dom.window.document.body, { key: 'Dead', code: 'KeyE', altKey: true });
+    assert.equal(pairSlot.getAttribute('data-window-expanded'), 'true');
+
+    RTL.fireEvent.keyDown(dom.window.document.body, { key: 'µ', code: 'KeyM', altKey: true });
+    assert.equal(pairSlot.getAttribute('data-window-minimized'), 'true');
+
+    // Dock renders live badge pills with 99+ cap and warning tones
+    assert.equal(view.getByTestId('desktop-dock-badge-pair').textContent, '!');
+    assert.ok(view.getByTestId('desktop-dock-badge-pair').classList.contains('is-gold'));
+    assert.equal(view.getByTestId('desktop-dock-badge-governance').textContent, '5');
+    assert.equal(view.getByTestId('desktop-dock-badge-notifications').textContent, '99+');
+
+    const getRenderedOrder = () =>
+      Array.from(dom.window.document.querySelectorAll('[data-testid^="desktop-dock-tab-btn-"]')).map((el) =>
+        el.getAttribute('data-testid').replace('desktop-dock-tab-btn-', '')
+      );
+    assert.deepEqual(getRenderedOrder(), ['pair', 'governance', NOTIFICATIONS_WINDOW_ID]);
+
+    // Drag notifications before pair
+    RTL.fireEvent.dragStart(view.getByTestId('desktop-dock-tab-notifications'));
+    RTL.fireEvent.dragOver(view.getByTestId('desktop-dock-tab-pair'));
+    RTL.fireEvent.drop(view.getByTestId('desktop-dock-tab-pair'));
+    assert.deepEqual(getRenderedOrder(), [NOTIFICATIONS_WINDOW_ID, 'pair', 'governance']);
+
+    // Keyboard Alt+ArrowRight shifts notifications right by 1 slot
+    RTL.fireEvent.keyDown(view.getByTestId('desktop-dock-tab-btn-notifications'), {
+      key: 'ArrowRight',
+      altKey: true
+    });
+    assert.deepEqual(getRenderedOrder(), ['pair', NOTIFICATIONS_WINDOW_ID, 'governance']);
   });
 });
