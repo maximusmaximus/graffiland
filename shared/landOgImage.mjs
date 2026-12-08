@@ -1,7 +1,32 @@
 import { buildParcelShareUrl, resolveLandDisplayName, slugifyLandTitle } from './landVolume.mjs';
+import {
+  OG_BRAND_LOCKUP_DATA,
+  OG_FONT_META_DATA,
+  OG_FONT_TITLE_DATA
+} from './ogBrandAssets.mjs';
+import { extractPublicUsername, sanitizeAgentDisplayName } from './userDisplay.mjs';
 
 export const OG_IMAGE_WIDTH = 1200;
 export const OG_IMAGE_HEIGHT = 630;
+export const OG_RENDER_VERSION = 'v2';
+
+/**
+ * Shared layout safe-zones for 1200x630 Open Graph & X.com (Twitter) `summary_large_image` cards.
+ * Reserves:
+ *  - Top 118px for the cleanly organized title, metadata row, and official SPRAY.LAND lockup.
+ *  - Bottom 98px clear of text/badges/hero subjects so X.com's bottom-left dark title pill
+ *    never collides with dimensions, creator handles, or artwork.
+ */
+export const OG_SAFE_ZONES = Object.freeze({
+  topHeaderBottomY: 118,
+  bottomSafeTopY: 532,
+  bottomSafeHeight: 98,
+  stageLeftX: 44,
+  stageRightX: 1156,
+  stageTopY: 128,
+  stageBottomY: 520
+});
+
 const OG_WIDTH = OG_IMAGE_WIDTH;
 const OG_HEIGHT = OG_IMAGE_HEIGHT;
 const FEET_PER_METER = 3.28084;
@@ -34,8 +59,12 @@ function fnv1aHex(str) {
 
 /**
  * Deterministic freshness signature for a Virtual Land's OG share preview.
- * Changes whenever the land's name, dimensions, OG mode/custom image, or any
- * visible sculpture's placement, scale, or revision changes — busting X/Facebook caches.
+ * Changes whenever `OG_RENDER_VERSION`, the land's name, dimensions, OG mode/custom image,
+ * or any visible sculpture's placement, orientation, scale, or revision changes — busting
+ * X.com, Signal, iMessage, Discord & Facebook caches immediately.
+ *
+ * NOTE: Uses fields present identically across `listLandsWithCurations`, `getOwnerLandWorkspace`,
+ * `getPublicParcelDetail`, and client parcel/sculpture state so server & client signatures match.
  */
 export function computeLandOgContentSig({ parcel = null, sculptures = [] } = {}) {
   const mode = normalizeLandOgImageMode(
@@ -49,6 +78,9 @@ export function computeLandOgContentSig({ parcel = null, sculptures = [] } = {})
     .filter((s) => s && !s.hidden)
     .map((s) => {
       const ao = s.anchorOffset || {};
+      const pitch = Math.round(Number(ao.pitch || 0));
+      const roll = Math.round(Number(ao.roll || 0));
+      const tiltSuffix = pitch || roll ? `:${pitch}:${roll}` : '';
       return [
         s.id || '',
         s.currentRev || 1,
@@ -58,13 +90,14 @@ export function computeLandOgContentSig({ parcel = null, sculptures = [] } = {})
         Math.round(Number(ao.dz || 0) * 100),
         Math.round(Number(ao.yaw || 0)),
         Math.round(Number(ao.scale ?? s.customModel?.scale ?? 1) * 100),
-        s.updatedAt || s.createdAt || ''
+        `${s.updatedAt || s.createdAt || ''}${tiltSuffix}`
       ].join(':');
     })
     .sort();
   const landName = resolveLandDisplayName(parcel || {}, { fallback: 'Land' });
   const slug = slugifyLandTitle(parcel?.customName || landName);
   const basis = [
+    OG_RENDER_VERSION,
     mode,
     mode === 'custom' ? customUrl.slice(-64) : '',
     slug,
@@ -75,7 +108,7 @@ export function computeLandOgContentSig({ parcel = null, sculptures = [] } = {})
     parcel?.frozen ? '1' : '0',
     visible.join('|')
   ].join('#');
-  return `${mode}-${visible.length}-${fnv1aHex(basis)}`;
+  return `${OG_RENDER_VERSION}-${mode}-${visible.length}-${fnv1aHex(basis)}`;
 }
 
 export function computeSculptureOgContentSig({ sculpture = null, parcel = null } = {}) {
@@ -84,6 +117,7 @@ export function computeSculptureOgContentSig({ sculpture = null, parcel = null }
     ? resolveLandDisplayName(parcel, { defaultName: '' })
     : String(sculpture?.parcelName || '');
   const basis = [
+    OG_RENDER_VERSION,
     sculpture?.id || '',
     rev,
     sculpture?.title || '',
@@ -93,10 +127,303 @@ export function computeSculptureOgContentSig({ sculpture = null, parcel = null }
     String(sculpture?.previewDataUrl || '').slice(-48),
     landName
   ].join('#');
-  return `s${rev}-${fnv1aHex(basis)}`;
+  return `${OG_RENDER_VERSION}-s${rev}-${fnv1aHex(basis)}`;
+}
+
+/**
+ * Compact cache-busting token suitable for appending as `?v=<token>` on shared X/social URLs.
+ */
+export function buildShortOgShareVersion(contentSig = '', updatedAt = '') {
+  const sig = String(contentSig || '').trim();
+  const stamp = String(updatedAt || '')
+    .replace(/[^0-9]/g, '')
+    .slice(-8);
+  if (!sig && !stamp) return '';
+  return fnv1aHex(`${sig}#${stamp}`);
+}
+
+/**
+ * Checks whether a parcel's sculpture array is complete enough for auto-uploading an OG snapshot
+ * (blocks the `auto-0` race where a populated parcel with `sculptureCount > 0` briefly passes `[]`
+ * before `/api/lands/:id` finishes loading).
+ */
+export function isLandSculptureListReadyForOg(parcel, sculptures = []) {
+  if (!parcel?.parcelId) return false;
+  const visible = Array.isArray(sculptures) ? sculptures.filter((s) => s && !s.hidden) : [];
+  const declaredCount = Math.max(0, Number(parcel.sculptureCount || 0));
+  if (declaredCount > 0 && visible.length === 0) return false;
+  return true;
+}
+
+/**
+ * Privacy-safe creator label for OG cards & metadata.
+ * Never returns raw Google names, emails, or `ownerSub` IDs; shows `AI · @handle`
+ * (or opted-in agent name when `showAgentName` is true) for AI-placed content.
+ */
+export function resolveOgCreatorLabel(record = null) {
+  if (!record || typeof record !== 'object') return '';
+  const username = extractPublicUsername({
+    ...record,
+    stewardUsername:
+      record.stewardUsername ||
+      record.steward_username ||
+      record.ownerUsername ||
+      record.owner_username ||
+      record.firstClaimantUsername ||
+      record.first_claimant_username ||
+      ''
+  });
+  const isAi = Boolean(
+    record.isAiPlaced ||
+      record.is_ai_placed ||
+      String(record.stewardType || '').toLowerCase() === 'agent' ||
+      String(record.creatorSub || record.creator_sub || '').startsWith('agent:')
+  );
+  const showAgent = Boolean(record.showAgentName || record.show_agent_name || record.showAgentNames);
+  const safeAgent = showAgent
+    ? sanitizeAgentDisplayName(record.agentName || record.agent_name || '')
+    : '';
+
+  if (username) {
+    const cleanHandle = `@${username.slice(0, 20)}`;
+    if (isAi) {
+      return safeAgent ? `AI ${safeAgent.slice(0, 14)} · ${cleanHandle}` : `AI · ${cleanHandle}`;
+    }
+    return cleanHandle;
+  }
+  if (isAi) {
+    return safeAgent ? `AI · ${safeAgent.slice(0, 18)}` : 'AI Agent';
+  }
+  return '';
+}
+
+/**
+ * Formats Virtual Land dimensions cleanly using proper multiplication signs (`×`) and unit.
+ */
+export function formatOgLandDimensions(volume = null, { unitSystem = 'imperial' } = {}) {
+  const vol = volume || {};
+  const wM = Number(vol.widthMeters || 0);
+  const dM = Number(vol.depthMeters || 0);
+  const hM = Number(vol.heightMeters || 0);
+  if (!(wM > 0 && dM > 0 && hM > 0)) return '';
+  if (String(unitSystem || '').toLowerCase() === 'metric') {
+    const fmtM = (v) => (v >= 10 ? String(Math.round(v)) : String(Math.round(v * 10) / 10));
+    return `${fmtM(wM)} × ${fmtM(dM)} × ${fmtM(hM)} m`;
+  }
+  const wFt = Math.max(1, Math.round(wM * FEET_PER_METER));
+  const dFt = Math.max(1, Math.round(dM * FEET_PER_METER));
+  const hFt = Math.max(1, Math.round(hM * FEET_PER_METER));
+  return `${wFt} × ${dFt} × ${hFt} ft`;
+}
+
+/**
+ * Selects the optimal elevated 3/4 camera azimuth & elevation (in degrees) for showcasing
+ * all objects inside a Virtual Land in a wide 1.91:1 (1200x630) preview shot.
+ *
+ * Evaluates 24 candidate azimuths around 360° and maximizes:
+ *  1. Minimal pairwise horizontal occlusion (especially avoiding tall objects blocking shorter ones).
+ *  2. Wide horizontal fan-out across the 1.91:1 frame rather than deep single-file stacking.
+ *  3. Clear nearest-neighbor spacing between adjacent silhouettes.
+ *  4. Amphitheater depth composition (taller/larger pieces framed gently behind shorter ones).
+ *  5. Front-facing orientation affinity (`yawDeg`) + attractive 3/4 diagonal perspective.
+ *
+ * Shared between the pure-JS Worker/Node OG renderer and the client Three.js WebGL renderer.
+ */
+export function selectBestLandCameraAngle({
+  widthM = 18,
+  depthM = 18,
+  heightM = 14,
+  items = []
+} = {}) {
+  const list = Array.isArray(items)
+    ? items.filter((it) => it && Number.isFinite(Number(it.x)) && Number.isFinite(Number(it.z)))
+    : [];
+
+  if (list.length === 0) {
+    const azim = Number(widthM) >= Number(depthM) ? 34 : 56;
+    const aspectH = Number(heightM) / Math.max(4, Number(widthM), Number(depthM));
+    const elev = Math.max(19, Math.min(26, Math.round(20 + aspectH * 5)));
+    return { azimuthDeg: azim, elevationDeg: elev, score: 0 };
+  }
+
+  if (list.length === 1) {
+    const only = list[0];
+    const rx = Math.max(0.25, Number(only.radiusX ?? only.radius ?? 1));
+    const rz = Math.max(0.25, Number(only.radiusZ ?? only.radius ?? 1));
+    const ry = Math.max(0.25, Number(only.radiusY ?? only.height ?? rx * 1.2));
+    const baseYaw = Number.isFinite(Number(only.yawDeg)) ? Number(only.yawDeg) : 0;
+    const broadShift = rz > rx * 1.3 ? 90 : 0;
+    const azimuthDeg = ((baseYaw + broadShift + 34) % 360 + 360) % 360;
+    const tallRatio = ry / Math.max(0.25, rx, rz);
+    const elevationDeg = tallRatio > 1.35 ? 17 : tallRatio < 0.45 ? 27 : 21;
+    return { azimuthDeg, elevationDeg, score: 1 };
+  }
+
+  const normalized = list.map((it) => {
+    const rx = Math.max(0.35, Number(it.radiusX ?? it.radius ?? 1.2));
+    const rz = Math.max(0.35, Number(it.radiusZ ?? it.radius ?? 1.2));
+    const h = Math.max(0.5, Number(it.height ?? (Number(it.radiusY || 1.2) * 2)));
+    return {
+      x: Number(it.x || 0),
+      y: Number(it.y || 0),
+      z: Number(it.z || 0),
+      rx,
+      rz,
+      h,
+      yawRad: ((Number(it.yawDeg || 0) || 0) * Math.PI) / 180
+    };
+  });
+
+  // Compute centroid so angles evaluate balanced framing around the cluster
+  let cx = 0;
+  let cz = 0;
+  let avgH = 0;
+  for (const it of normalized) {
+    cx += it.x;
+    cz += it.z;
+    avgH += it.h;
+  }
+  cx /= normalized.length;
+  cz /= normalized.length;
+  avgH /= normalized.length;
+
+  // Evaluate 20 genuine 3/4 angled azimuths across all 4 quadrants (avoiding flat orthogonal
+  // 0°/90°/180°/270° box-on views so every land preview has dramatic 3D diagonal depth).
+  const candidateAzimuths = [
+    22, 32, 42, 54, 66,
+    114, 126, 138, 148, 158,
+    202, 212, 222, 234, 246,
+    294, 306, 318, 328, 338
+  ];
+  let bestAzim = 34;
+  let bestScore = -Infinity;
+  let bestDepthRatio = 0.6;
+
+  for (const azimDeg of candidateAzimuths) {
+    const a = (azimDeg * Math.PI) / 180;
+    const sinA = Math.sin(a);
+    const cosA = Math.cos(a);
+
+    // Camera looks FROM (+sinA, +cosA) toward origin.
+    // Right axis in XZ plane: (+cosA, -sinA)
+    // Toward-camera depth axis in XZ plane: (+sinA, +cosA) (larger = closer to camera)
+    const proj = normalized.map((it) => {
+      const dx = it.x - cx;
+      const dz = it.z - cz;
+      const u = dx * cosA - dz * sinA;
+      const depth = dx * sinA + dz * cosA;
+      const halfSpanU = Math.abs(it.rx * cosA) + Math.abs(it.rz * sinA);
+      const facing = Math.cos(a - it.yawRad);
+      return { u, depth, halfSpanU, h: it.h, y: it.y, facing };
+    });
+
+    let minU = Infinity;
+    let maxU = -Infinity;
+    let minD = Infinity;
+    let maxD = -Infinity;
+    let facingSum = 0;
+    let amphitheaterSum = 0;
+
+    for (const p of proj) {
+      if (p.u - p.halfSpanU < minU) minU = p.u - p.halfSpanU;
+      if (p.u + p.halfSpanU > maxU) maxU = p.u + p.halfSpanU;
+      if (p.depth < minD) minD = p.depth;
+      if (p.depth > maxD) maxD = p.depth;
+      facingSum += p.facing;
+      // Positive when taller objects are farther from camera (smaller depth)
+      amphitheaterSum += (p.h - avgH) * -p.depth;
+    }
+
+    const spanU = Math.max(0.5, maxU - minU);
+    const spanD = Math.max(0.5, maxD - minD);
+    const aspectBonus = Math.min(3.2, spanU / Math.max(0.6, spanD));
+
+    // Pairwise horizontal occlusion penalty (heavier when a tall/close piece eclipses a short/far piece)
+    let overlapPenalty = 0;
+    let minGapRatio = 1.5;
+    for (let i = 0; i < proj.length; i += 1) {
+      for (let j = i + 1; j < proj.length; j += 1) {
+        const pi = proj[i];
+        const pj = proj[j];
+        const distU = Math.abs(pi.u - pj.u);
+        const sumR = pi.halfSpanU + pj.halfSpanU;
+        const overlap = Math.max(0, sumR - distU);
+        const normDist = distU / Math.max(0.25, spanU);
+        if (normDist < minGapRatio) minGapRatio = normDist;
+        if (overlap > 0) {
+          const front = pi.depth >= pj.depth ? pi : pj;
+          const back = pi.depth >= pj.depth ? pj : pi;
+          const eclipseWeight = front.h >= back.h * 0.9 ? 1.8 : 0.95;
+          overlapPenalty += (overlap / Math.max(0.3, Math.min(pi.halfSpanU, pj.halfSpanU))) * eclipseWeight;
+        }
+      }
+    }
+
+    // Prefer genuine 3/4 diagonal angles over flat 0/90/180/270 orthogonal box edges
+    const diagonalBonus = 0.5 - 0.5 * Math.cos(4 * a); // 0 at 0/90°, 1 at 45/135°
+    const amphitheaterNorm = amphitheaterSum / Math.max(1, normalized.length * avgH * spanD);
+    const facingAvg = facingSum / normalized.length;
+
+    const score =
+      aspectBonus * 2.4 +
+      minGapRatio * Math.min(8, normalized.length) * 1.4 -
+      overlapPenalty * 1.85 +
+      amphitheaterNorm * 1.15 +
+      facingAvg * 0.55 +
+      diagonalBonus * 0.42;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestAzim = azimDeg;
+      bestDepthRatio = spanD / Math.max(0.5, spanU);
+    }
+  }
+
+  // Adapt pitch subtly: deeper clusters get a slightly higher hero angle so rear objects stay unobstructed
+  const baseElev = normalized.length >= 6 ? 24 : 20;
+  const elevationDeg = Math.max(18, Math.min(29, Math.round(baseElev + Math.min(1, bestDepthRatio) * 4.5)));
+
+  return {
+    azimuthDeg: Math.round(bestAzim * 10) / 10,
+    elevationDeg,
+    score: Math.round(bestScore * 1000) / 1000
+  };
+}
+
+/**
+ * Selects the optimal hero 3/4 camera azimuth & elevation (in degrees) for an individual 3D sculpture.
+ */
+export function selectBestSculptureCameraAngle({
+  sizeX = 1,
+  sizeY = 1,
+  sizeZ = 1,
+  yawDeg = 0
+} = {}) {
+  const sx = Math.max(0.05, Number(sizeX || 1));
+  const sy = Math.max(0.05, Number(sizeY || 1));
+  const sz = Math.max(0.05, Number(sizeZ || 1));
+  const broadShift = sz > sx * 1.25 ? 90 : 0;
+  const azimuthDeg = (((Number(yawDeg || 0) || 0) + broadShift + 34) % 360 + 360) % 360;
+  const maxHoriz = Math.max(sx, sz);
+  const tallRatio = sy / maxHoriz;
+  const elevationDeg = tallRatio > 1.45 ? 16 : tallRatio < 0.42 ? 28 : 21;
+  return { azimuthDeg, elevationDeg };
 }
 
 const OG_IMAGE_DATA_URL_RE = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
+
+function decodeBase64ToBytes(b64) {
+  const cleanB64 = String(b64 || '').replace(/\s+/g, '');
+  if (!cleanB64) return new Uint8Array(0);
+  if (typeof Buffer !== 'undefined') {
+    const buf = Buffer.from(cleanB64, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const bin = atob(cleanB64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
 
 /**
  * Decodes a validated base64 image data URL (`png`, `jpeg`, `webp`) into raw bytes.
@@ -109,78 +436,14 @@ export function decodeOgImageDataUrl(dataUrl, { maxBytes = 1.6 * 1024 * 1024 } =
   if (!match) return null;
   const rawMime = match[1].toLowerCase();
   const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
-  const cleanB64 = match[2].replace(/\s+/g, '');
   try {
-    if (typeof Buffer !== 'undefined') {
-      const buf = Buffer.from(cleanB64, 'base64');
-      if (!buf.length || buf.length > maxBytes) return null;
-      return { mime, bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) };
-    }
-    const bin = atob(cleanB64);
-    if (!bin.length || bin.length > maxBytes) return null;
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    const bytes = decodeBase64ToBytes(match[2]);
+    if (!bytes.length || bytes.length > maxBytes) return null;
     return { mime, bytes };
   } catch {
     return null;
   }
 }
-
-// Crisp 5x7 uppercase/numeric/punctuation bitmap font (each char = 7 rows of 5-bit masks)
-const FONT_5X7 = {
-  A: [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-  B: [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
-  C: [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
-  D: [0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100],
-  E: [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
-  F: [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
-  G: [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
-  H: [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-  I: [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-  J: [0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100],
-  K: [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
-  L: [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
-  M: [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
-  N: [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
-  O: [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-  P: [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
-  Q: [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
-  R: [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
-  S: [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
-  T: [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
-  U: [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-  V: [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
-  W: [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
-  X: [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
-  Y: [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
-  Z: [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
-  0: [0b01110, 0b10011, 0b10101, 0b10101, 0b11001, 0b10001, 0b01110],
-  1: [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-  2: [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-  3: [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
-  4: [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-  5: [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-  6: [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
-  7: [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
-  8: [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
-  9: [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110],
-  ' ': [0, 0, 0, 0, 0, 0, 0],
-  '.': [0, 0, 0, 0, 0, 0b01100, 0b01100],
-  ',': [0, 0, 0, 0, 0b00100, 0b00100, 0b01000],
-  '-': [0, 0, 0, 0b11111, 0, 0, 0],
-  '_': [0, 0, 0, 0, 0, 0, 0b11111],
-  '/': [0b00001, 0b00010, 0b00100, 0b00100, 0b01000, 0b10000, 0b00000],
-  ':': [0, 0b00100, 0b00100, 0, 0b00100, 0b00100, 0],
-  '!': [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0, 0b00100],
-  '+': [0, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0],
-  '&': [0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101],
-  '@': [0b01110, 0b10001, 0b10111, 0b10101, 0b10110, 0b10000, 0b01110],
-  '#': [0b01010, 0b11111, 0b01010, 0b01010, 0b11111, 0b01010, 0],
-  '(': [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
-  ')': [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
-  '\'': [0b00100, 0b00100, 0b01000, 0, 0, 0, 0],
-  '|': [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100]
-};
 
 // Precomputed IEEE 802.3 CRC32 table for valid PNG chunks
 const CRC32_TABLE = new Uint32Array(256);
@@ -214,20 +477,19 @@ function makePngChunk(typeStr, data) {
   return out;
 }
 
-async function deflateZlib(rawBytes) {
-  const cs = new CompressionStream('deflate');
-  const writer = cs.writable.getWriter();
-  writer.write(rawBytes);
-  writer.close();
+async function runStreamTransform(stream, inputBytes) {
+  const writer = stream.writable.getWriter();
+  const writePromise = writer.write(inputBytes).then(() => writer.close());
+  const reader = stream.readable.getReader();
   const chunks = [];
   let total = 0;
-  const reader = cs.readable.getReader();
-  while (true) {
+  for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);
     total += value.byteLength;
   }
+  await writePromise;
   const merged = new Uint8Array(total);
   let offset = 0;
   for (const ch of chunks) {
@@ -237,26 +499,232 @@ async function deflateZlib(rawBytes) {
   return merged;
 }
 
-function createCanvas(width, height) {
-  const buf = new Uint8Array(width * height * 4);
+async function deflateZlib(rawBytes) {
+  return runStreamTransform(new CompressionStream('deflate'), rawBytes);
+}
 
-  function blendPixel(x, y, r, g, b, a = 1) {
-    const ix = Math.round(x);
-    const iy = Math.round(y);
-    if (ix < 0 || iy < 0 || ix >= width || iy >= height || a <= 0) return;
-    const idx = (iy * width + ix) * 4;
-    if (a >= 0.999) {
+async function inflateZlib(compressedBytes) {
+  return runStreamTransform(new DecompressionStream('deflate'), compressedBytes);
+}
+
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+/**
+ * Lightweight zero-dependency 8-bit PNG decoder (color types 0, 2, 4, 6; filters 0–4)
+ * using Web-standard `DecompressionStream('deflate')`. Returns `{ width, height, rgba }`
+ * or `null` for unsupported/non-PNG/oversized payloads.
+ */
+export async function decodePngToRgba(bytes, { maxDim = 1024 } = {}) {
+  try {
+    const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+    if (buf.byteLength < 33) return null;
+    if (
+      buf[0] !== 137 ||
+      buf[1] !== 80 ||
+      buf[2] !== 78 ||
+      buf[3] !== 71 ||
+      buf[4] !== 13 ||
+      buf[5] !== 10 ||
+      buf[6] !== 26 ||
+      buf[7] !== 10
+    ) {
+      return null;
+    }
+    const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    let pos = 8;
+    let width = 0;
+    let height = 0;
+    let bitDepth = 0;
+    let colorType = 0;
+    let interlace = 0;
+    const idatChunks = [];
+    let idatTotal = 0;
+
+    while (pos + 12 <= buf.byteLength) {
+      const len = view.getUint32(pos, false);
+      const type = String.fromCharCode(buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]);
+      const dataStart = pos + 8;
+      if (dataStart + len + 4 > buf.byteLength) break;
+      if (type === 'IHDR' && len >= 13) {
+        width = view.getUint32(dataStart, false);
+        height = view.getUint32(dataStart + 4, false);
+        bitDepth = buf[dataStart + 8];
+        colorType = buf[dataStart + 9];
+        interlace = buf[dataStart + 12];
+      } else if (type === 'IDAT') {
+        const chunk = buf.subarray(dataStart, dataStart + len);
+        idatChunks.push(chunk);
+        idatTotal += chunk.byteLength;
+      } else if (type === 'IEND') {
+        break;
+      }
+      pos = dataStart + len + 4;
+    }
+
+    if (
+      !width ||
+      !height ||
+      width > maxDim ||
+      height > maxDim ||
+      bitDepth !== 8 ||
+      interlace !== 0 ||
+      idatTotal === 0
+    ) {
+      return null;
+    }
+
+    const channels =
+      colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : colorType === 0 ? 1 : 0;
+    if (!channels) return null;
+
+    const idat = new Uint8Array(idatTotal);
+    let off = 0;
+    for (const ch of idatChunks) {
+      idat.set(ch, off);
+      off += ch.byteLength;
+    }
+    const inflated = await inflateZlib(idat);
+    const stride = width * channels;
+    if (inflated.byteLength < height * (stride + 1)) return null;
+
+    const recon = new Uint8Array(height * stride);
+    for (let y = 0; y < height; y += 1) {
+      const fType = inflated[y * (stride + 1)];
+      const srcRow = y * (stride + 1) + 1;
+      const dstRow = y * stride;
+      const prevRow = (y - 1) * stride;
+      for (let x = 0; x < stride; x += 1) {
+        const raw = inflated[srcRow + x];
+        const a = x >= channels ? recon[dstRow + x - channels] : 0;
+        const b = y > 0 ? recon[prevRow + x] : 0;
+        const c = x >= channels && y > 0 ? recon[prevRow + x - channels] : 0;
+        let val = raw;
+        if (fType === 1) val = (raw + a) & 0xff;
+        else if (fType === 2) val = (raw + b) & 0xff;
+        else if (fType === 3) val = (raw + ((a + b) >>> 1)) & 0xff;
+        else if (fType === 4) val = (raw + paethPredictor(a, b, c)) & 0xff;
+        recon[dstRow + x] = val;
+      }
+    }
+
+    if (colorType === 6) {
+      return { width, height, rgba: recon };
+    }
+    const rgba = new Uint8Array(width * height * 4);
+    for (let i = 0, p = 0; i < width * height; i += 1, p += 4) {
+      if (colorType === 2) {
+        const s = i * 3;
+        rgba[p] = recon[s];
+        rgba[p + 1] = recon[s + 1];
+        rgba[p + 2] = recon[s + 2];
+        rgba[p + 3] = 255;
+      } else if (colorType === 4) {
+        const s = i * 2;
+        rgba[p] = recon[s];
+        rgba[p + 1] = recon[s];
+        rgba[p + 2] = recon[s];
+        rgba[p + 3] = recon[s + 1];
+      } else {
+        const g = recon[i];
+        rgba[p] = g;
+        rgba[p + 1] = g;
+        rgba[p + 2] = g;
+        rgba[p + 3] = 255;
+      }
+    }
+    return { width, height, rgba };
+  } catch {
+    return null;
+  }
+}
+
+// Lazily decoded, memoized real brand lockup sprite & antialiased Audiowide font atlases
+let decodedAssetsPromise = null;
+
+async function getDecodedBrandAssets() {
+  if (!decodedAssetsPromise) {
+    decodedAssetsPromise = (async () => {
+      const [lockupFiltered, titleAlpha, metaAlpha] = await Promise.all([
+        inflateZlib(decodeBase64ToBytes(OG_BRAND_LOCKUP_DATA.deflateB64)),
+        inflateZlib(decodeBase64ToBytes(OG_FONT_TITLE_DATA.deflateB64)),
+        inflateZlib(decodeBase64ToBytes(OG_FONT_META_DATA.deflateB64))
+      ]);
+      const lw = OG_BRAND_LOCKUP_DATA.width;
+      const lh = OG_BRAND_LOCKUP_DATA.height;
+      const stride = lw * 4;
+      const lockupRgba = new Uint8Array(lw * lh * 4);
+      for (let y = 0; y < lh; y += 1) {
+        const rowOff = y * stride;
+        lockupRgba[rowOff] = lockupFiltered[rowOff];
+        lockupRgba[rowOff + 1] = lockupFiltered[rowOff + 1];
+        lockupRgba[rowOff + 2] = lockupFiltered[rowOff + 2];
+        lockupRgba[rowOff + 3] = lockupFiltered[rowOff + 3];
+        for (let x = 4; x < stride; x += 1) {
+          lockupRgba[rowOff + x] = (lockupFiltered[rowOff + x] + lockupRgba[rowOff + x - 4]) & 0xff;
+        }
+      }
+      return {
+        lockup: { width: lw, height: lh, rgba: lockupRgba },
+        titleFont: { ...OG_FONT_TITLE_DATA, alpha: titleAlpha },
+        metaFont: { ...OG_FONT_META_DATA, alpha: metaAlpha }
+      };
+    })().catch((err) => {
+      decodedAssetsPromise = null;
+      throw err;
+    });
+  }
+  return decodedAssetsPromise;
+}
+
+function sanitizeAtlasText(raw, glyphs) {
+  const normalized = String(raw || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\|/g, '·')
+    .replace(/\s+/g, ' ')
+    .trim();
+  let out = '';
+  for (const ch of normalized) {
+    if (glyphs[ch]) {
+      out += ch;
+    } else if (ch === ' ') {
+      out += ' ';
+    } else if (/[À-ÖØ-öø-ÿ]/.test(ch)) {
+      const ascii = ch.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+      for (const a of ascii) {
+        if (glyphs[a]) out += a;
+      }
+    }
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+function createCanvas(width, height, assets) {
+  // Opaque RGB framebuffer (faster blends & smaller PNG output)
+  const buf = new Uint8Array(width * height * 3);
+
+  function blendPixel(ix, iy, r, g, b, a = 1) {
+    if (ix < 0 || iy < 0 || ix >= width || iy >= height || a <= 0.002) return;
+    const idx = (iy * width + ix) * 3;
+    if (a >= 0.998) {
       buf[idx] = r;
       buf[idx + 1] = g;
       buf[idx + 2] = b;
-      buf[idx + 3] = 255;
       return;
     }
     const inv = 1 - a;
     buf[idx] = Math.round(buf[idx] * inv + r * a);
     buf[idx + 1] = Math.round(buf[idx + 1] * inv + g * a);
     buf[idx + 2] = Math.round(buf[idx + 2] * inv + b * a);
-    buf[idx + 3] = 255;
   }
 
   function fillRect(x, y, w, h, r, g, b, a = 1) {
@@ -271,101 +739,196 @@ function createCanvas(width, height) {
     }
   }
 
+  // Smooth SDF antialiased rounded rectangle fill
   function fillRoundedRect(x, y, w, h, radius, r, g, b, a = 1) {
+    if (w <= 0 || h <= 0 || a <= 0) return;
     const rad = Math.max(0, Math.min(radius, w / 2, h / 2));
-    const x0 = Math.max(0, Math.floor(x));
-    const y0 = Math.max(0, Math.floor(y));
-    const x1 = Math.min(width, Math.ceil(x + w));
-    const y1 = Math.min(height, Math.ceil(y + h));
-    for (let py = y0; py < y1; py += 1) {
-      for (let px = x0; px < x1; px += 1) {
-        const cx = px < x + rad ? x + rad : px > x + w - rad ? x + w - rad : px;
-        const cy = py < y + rad ? y + rad : py > y + h - rad ? y + h - rad : py;
-        const dx = px - cx;
-        const dy = py - cy;
-        if (dx * dx + dy * dy <= rad * rad + 0.5) {
-          blendPixel(px, py, r, g, b, a);
+    const hw = w / 2;
+    const hh = h / 2;
+    const cx = x + hw;
+    const cy = y + hh;
+    const bx = hw - rad;
+    const by = hh - rad;
+    const x0 = Math.max(0, Math.floor(x - 1));
+    const y0 = Math.max(0, Math.floor(y - 1));
+    const x1 = Math.min(width - 1, Math.ceil(x + w + 1));
+    const y1 = Math.min(height - 1, Math.ceil(y + h + 1));
+    for (let py = y0; py <= y1; py += 1) {
+      const qy = Math.abs(py + 0.5 - cy) - by;
+      const my = qy > 0 ? qy : 0;
+      for (let px = x0; px <= x1; px += 1) {
+        const qx = Math.abs(px + 0.5 - cx) - bx;
+        const mx = qx > 0 ? qx : 0;
+        const dist = Math.hypot(mx, my) + Math.min(Math.max(qx, qy), 0) - rad;
+        if (dist < 0.75) {
+          const cov = dist <= -0.75 ? 1 : (0.75 - dist) / 1.5;
+          blendPixel(px, py, r, g, b, a * cov);
         }
       }
     }
   }
 
+  // Smooth SDF antialiased rounded rectangle stroke
   function strokeRoundedRect(x, y, w, h, radius, thickness, r, g, b, a = 1) {
+    if (w <= 0 || h <= 0 || thickness <= 0 || a <= 0) return;
     const rad = Math.max(0, Math.min(radius, w / 2, h / 2));
-    const x0 = Math.max(0, Math.floor(x - thickness));
-    const y0 = Math.max(0, Math.floor(y - thickness));
-    const x1 = Math.min(width, Math.ceil(x + w + thickness));
-    const y1 = Math.min(height, Math.ceil(y + h + thickness));
-    const innerRad = Math.max(0, rad - thickness);
-    for (let py = y0; py < y1; py += 1) {
-      for (let px = x0; px < x1; px += 1) {
-        const cx = px < x + rad ? x + rad : px > x + w - rad ? x + w - rad : px;
-        const cy = py < y + rad ? y + rad : py > y + h - rad ? y + h - rad : py;
-        const dist = Math.hypot(px - cx, py - cy);
-        const insideOuter =
-          px >= x && px <= x + w && py >= y && py <= y + h && dist <= rad + 0.5;
-        if (!insideOuter) continue;
-        const ix =
-          px < x + rad
-            ? x + rad
-            : px > x + w - rad
-              ? x + w - rad
-              : px;
-        const iy =
-          py < y + rad
-            ? y + rad
-            : py > y + h - rad
-              ? y + h - rad
-              : py;
-        const insideInner =
-          px >= x + thickness &&
-          px <= x + w - thickness &&
-          py >= y + thickness &&
-          py <= y + h - thickness &&
-          Math.hypot(px - ix, py - iy) <= innerRad;
-        if (!insideInner) {
-          blendPixel(px, py, r, g, b, a);
+    const hw = w / 2;
+    const hh = h / 2;
+    const cx = x + hw;
+    const cy = y + hh;
+    const bx = hw - rad;
+    const by = hh - rad;
+    const halfT = thickness / 2;
+    const pad = Math.ceil(halfT + 2);
+    const x0 = Math.max(0, Math.floor(x - pad));
+    const y0 = Math.max(0, Math.floor(y - pad));
+    const x1 = Math.min(width - 1, Math.ceil(x + w + pad));
+    const y1 = Math.min(height - 1, Math.ceil(y + h + pad));
+    for (let py = y0; py <= y1; py += 1) {
+      const qy = Math.abs(py + 0.5 - cy) - by;
+      const my = qy > 0 ? qy : 0;
+      for (let px = x0; px <= x1; px += 1) {
+        const qx = Math.abs(px + 0.5 - cx) - bx;
+        const mx = qx > 0 ? qx : 0;
+        const sdf = Math.hypot(mx, my) + Math.min(Math.max(qx, qy), 0) - rad;
+        const edgeDist = Math.abs(sdf) - halfT;
+        if (edgeDist < 0.8) {
+          const cov = edgeDist <= -0.8 ? 1 : (0.8 - edgeDist) / 1.6;
+          blendPixel(px, py, r, g, b, a * cov);
         }
       }
+    }
+  }
+
+  // Soft radial ellipse fill (ideal for ambient contact shadows & floor glows)
+  function fillSoftEllipse(cx, cy, rx, ry, r, g, b, maxAlpha = 0.5, power = 1.8) {
+    if (rx <= 0.5 || ry <= 0.5 || maxAlpha <= 0) return;
+    const x0 = Math.max(0, Math.floor(cx - rx - 1));
+    const y0 = Math.max(0, Math.floor(cy - ry - 1));
+    const x1 = Math.min(width - 1, Math.ceil(cx + rx + 1));
+    const y1 = Math.min(height - 1, Math.ceil(cy + ry + 1));
+    const invRx = 1 / rx;
+    const invRy = 1 / ry;
+    for (let py = y0; py <= y1; py += 1) {
+      const dy = (py + 0.5 - cy) * invRy;
+      const dy2 = dy * dy;
+      if (dy2 >= 1) continue;
+      for (let px = x0; px <= x1; px += 1) {
+        const dx = (px + 0.5 - cx) * invRx;
+        const d2 = dx * dx + dy2;
+        if (d2 >= 1) continue;
+        const t = 1 - Math.sqrt(d2);
+        blendPixel(px, py, r, g, b, maxAlpha * Math.pow(t, power));
+      }
+    }
+  }
+
+  function strokeEllipse(cx, cy, rx, ry, thickness, r, g, b, a = 1) {
+    if (rx <= 1 || ry <= 1 || a <= 0) return;
+    const segs = Math.max(24, Math.min(96, Math.round((rx + ry) * 0.45)));
+    let prevX = cx + rx;
+    let prevY = cy;
+    for (let i = 1; i <= segs; i += 1) {
+      const th = (i / segs) * Math.PI * 2;
+      const nx = cx + Math.cos(th) * rx;
+      const ny = cy + Math.sin(th) * ry;
+      drawLine(prevX, prevY, nx, ny, thickness, r, g, b, a);
+      prevX = nx;
+      prevY = ny;
     }
   }
 
   function fillCircle(cx, cy, rad, r, g, b, a = 1) {
-    const x0 = Math.max(0, Math.floor(cx - rad));
-    const y0 = Math.max(0, Math.floor(cy - rad));
-    const x1 = Math.min(width - 1, Math.ceil(cx + rad));
-    const y1 = Math.min(height - 1, Math.ceil(cy + rad));
-    const r2 = rad * rad;
+    const x0 = Math.max(0, Math.floor(cx - rad - 1));
+    const y0 = Math.max(0, Math.floor(cy - rad - 1));
+    const x1 = Math.min(width - 1, Math.ceil(cx + rad + 1));
+    const y1 = Math.min(height - 1, Math.ceil(cy + rad + 1));
     for (let py = y0; py <= y1; py += 1) {
-      const dy = py - cy;
+      const dy = py + 0.5 - cy;
       for (let px = x0; px <= x1; px += 1) {
-        const dx = px - cx;
-        if (dx * dx + dy * dy <= r2) {
-          blendPixel(px, py, r, g, b, a);
+        const dx = px + 0.5 - cx;
+        const d = Math.hypot(dx, dy) - rad;
+        if (d < 0.75) {
+          const cov = d <= -0.75 ? 1 : (0.75 - d) / 1.5;
+          blendPixel(px, py, r, g, b, a * cov);
         }
       }
     }
   }
 
+  // Signed-distance antialiased line segment renderer (crisp glowing neon wireframes!)
   function drawLine(x0, y0, x1, y1, thickness, r, g, b, a = 1) {
+    if (a <= 0.002) return;
+    const halfT = Math.max(0.35, thickness * 0.5);
+    const pad = halfT + 1.25;
+    const minX = Math.max(0, Math.floor(Math.min(x0, x1) - pad));
+    const maxX = Math.min(width - 1, Math.ceil(Math.max(x0, x1) + pad));
+    const minY = Math.max(0, Math.floor(Math.min(y0, y1) - pad));
+    const maxY = Math.min(height - 1, Math.ceil(Math.max(y0, y1) + pad));
+    if (minX > maxX || minY > maxY) return;
+
     const dx = x1 - x0;
     const dy = y1 - y0;
-    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) * 1.4));
-    const rad = Math.max(0.6, thickness / 2);
-    for (let i = 0; i <= steps; i += 1) {
-      const t = i / steps;
-      const px = x0 + dx * t;
-      const py = y0 + dy * t;
-      if (rad <= 0.85) {
-        blendPixel(px, py, r, g, b, a);
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 0.0001) {
+      fillCircle(x0, y0, halfT, r, g, b, a);
+      return;
+    }
+    const invLen2 = 1 / len2;
+    const len = Math.sqrt(len2);
+    // Walk along narrow bounding corridor so long diagonal lines stay very fast
+    const steps = Math.max(1, Math.ceil(len));
+    if (steps > 48 && Math.abs(dx) > 12 && Math.abs(dy) > 12) {
+      const slope = dy / dx;
+      if (Math.abs(slope) <= 1) {
+        const band = Math.ceil(pad * Math.hypot(1, slope)) + 1;
+        for (let px = minX; px <= maxX; px += 1) {
+          const expectedY = y0 + (px + 0.5 - x0) * slope;
+          const sy0 = Math.max(minY, Math.floor(expectedY - band));
+          const sy1 = Math.min(maxY, Math.ceil(expectedY + band));
+          for (let py = sy0; py <= sy1; py += 1) {
+            const t = Math.max(0, Math.min(1, ((px + 0.5 - x0) * dx + (py + 0.5 - y0) * dy) * invLen2));
+            const dist = Math.hypot(px + 0.5 - (x0 + t * dx), py + 0.5 - (y0 + t * dy)) - halfT;
+            if (dist < 0.85) {
+              const cov = dist <= -0.85 ? 1 : (0.85 - dist) / 1.7;
+              blendPixel(px, py, r, g, b, a * cov);
+            }
+          }
+        }
       } else {
-        fillCircle(px, py, rad, r, g, b, a);
+        const invSlope = dx / dy;
+        const band = Math.ceil(pad * Math.hypot(1, invSlope)) + 1;
+        for (let py = minY; py <= maxY; py += 1) {
+          const expectedX = x0 + (py + 0.5 - y0) * invSlope;
+          const sx0 = Math.max(minX, Math.floor(expectedX - band));
+          const sx1 = Math.min(maxX, Math.ceil(expectedX + band));
+          for (let px = sx0; px <= sx1; px += 1) {
+            const t = Math.max(0, Math.min(1, ((px + 0.5 - x0) * dx + (py + 0.5 - y0) * dy) * invLen2));
+            const dist = Math.hypot(px + 0.5 - (x0 + t * dx), py + 0.5 - (y0 + t * dy)) - halfT;
+            if (dist < 0.85) {
+              const cov = dist <= -0.85 ? 1 : (0.85 - dist) / 1.7;
+              blendPixel(px, py, r, g, b, a * cov);
+            }
+          }
+        }
+      }
+      return;
+    }
+
+    for (let py = minY; py <= maxY; py += 1) {
+      for (let px = minX; px <= maxX; px += 1) {
+        const t = Math.max(0, Math.min(1, ((px + 0.5 - x0) * dx + (py + 0.5 - y0) * dy) * invLen2));
+        const dist = Math.hypot(px + 0.5 - (x0 + t * dx), py + 0.5 - (y0 + t * dy)) - halfT;
+        if (dist < 0.85) {
+          const cov = dist <= -0.85 ? 1 : (0.85 - dist) / 1.7;
+          blendPixel(px, py, r, g, b, a * cov);
+        }
       }
     }
   }
 
   function fillPolygon(points, r, g, b, a = 1) {
-    if (!Array.isArray(points) || points.length < 3) return;
+    if (!Array.isArray(points) || points.length < 3 || a <= 0.002) return;
     let minY = height;
     let maxY = 0;
     for (const [, py] of points) {
@@ -375,86 +938,273 @@ function createCanvas(width, height) {
     const y0 = Math.max(0, Math.floor(minY));
     const y1 = Math.min(height - 1, Math.ceil(maxY));
     for (let py = y0; py <= y1; py += 1) {
+      const scanY = py + 0.5;
       const nodes = [];
       for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {
         const [xi, yi] = points[i];
         const [xj, yj] = points[j];
-        if ((yi < py && yj >= py) || (yj < py && yi >= py)) {
-          nodes.push(xi + ((py - yi) / (yj - yi)) * (xj - xi));
+        if ((yi < scanY && yj >= scanY) || (yj < scanY && yi >= scanY)) {
+          nodes.push(xi + ((scanY - yi) / (yj - yi)) * (xj - xi));
         }
       }
+      if (nodes.length < 2) continue;
       nodes.sort((u, v) => u - v);
       for (let n = 0; n < nodes.length - 1; n += 2) {
-        const xStart = Math.max(0, Math.floor(nodes[n]));
-        const xEnd = Math.min(width - 1, Math.ceil(nodes[n + 1]));
+        const left = nodes[n];
+        const right = nodes[n + 1];
+        if (right <= left) continue;
+        const xStart = Math.max(0, Math.floor(left));
+        const xEnd = Math.min(width - 1, Math.floor(right));
         for (let px = xStart; px <= xEnd; px += 1) {
-          blendPixel(px, py, r, g, b, a);
+          const cov = Math.min(px + 1, right) - Math.max(px, left);
+          if (cov > 0.02) {
+            blendPixel(px, py, r, g, b, a * cov);
+          }
         }
       }
     }
   }
 
-  function drawText(rawText, x, y, scale, r, g, b, a = 1, letterSpacing = 1) {
-    const clean = String(rawText || '')
-      .toUpperCase()
-      .replace(/[^\x20-\x7E]/g, ' ');
-    const adv = (5 + letterSpacing) * scale;
-    let cursorX = x;
+  // Bilinear (with box supersampling when strongly downscaling) RGBA sprite blitter
+  function drawRgbaSprite(sprite, dx, dy, dw, dh, { alpha = 1, clipRadius = 0, shadowAlpha = 0 } = {}) {
+    if (!sprite?.rgba || !sprite.width || !sprite.height || dw <= 0 || dh <= 0) return;
+    const sw = sprite.width;
+    const sh = sprite.height;
+    const src = sprite.rgba;
+    const scaleX = sw / dw;
+    const scaleY = sh / dh;
+    const superX = scaleX > 1.8 ? 2 : 1;
+    const superY = scaleY > 1.8 ? 2 : 1;
+    const samples = superX * superY;
+
+    const sampleBilinear = (u, v) => {
+      const fx = Math.max(0, Math.min(sw - 1, u));
+      const fy = Math.max(0, Math.min(sh - 1, v));
+      const x0 = Math.floor(fx);
+      const y0 = Math.floor(fy);
+      const x1 = Math.min(sw - 1, x0 + 1);
+      const y1 = Math.min(sh - 1, y0 + 1);
+      const tx = fx - x0;
+      const ty = fy - y0;
+      const i00 = (y0 * sw + x0) * 4;
+      const i10 = (y0 * sw + x1) * 4;
+      const i01 = (y1 * sw + x0) * 4;
+      const i11 = (y1 * sw + x1) * 4;
+      const w00 = (1 - tx) * (1 - ty);
+      const w10 = tx * (1 - ty);
+      const w01 = (1 - tx) * ty;
+      const w11 = tx * ty;
+      const a00 = src[i00 + 3] * w00;
+      const a10 = src[i10 + 3] * w10;
+      const a01 = src[i01 + 3] * w01;
+      const a11 = src[i11 + 3] * w11;
+      const aSum = a00 + a10 + a01 + a11;
+      if (aSum <= 0.5) return [0, 0, 0, 0];
+      const r = (src[i00] * a00 + src[i10] * a10 + src[i01] * a01 + src[i11] * a11) / aSum;
+      const g = (src[i00 + 1] * a00 + src[i10 + 1] * a10 + src[i01 + 1] * a01 + src[i11 + 1] * a11) / aSum;
+      const b = (src[i00 + 2] * a00 + src[i10 + 2] * a10 + src[i01 + 2] * a01 + src[i11 + 2] * a11) / aSum;
+      return [r, g, b, aSum / 255];
+    };
+
+    const x0 = Math.max(0, Math.floor(dx));
+    const y0 = Math.max(0, Math.floor(dy));
+    const x1 = Math.min(width - 1, Math.ceil(dx + dw));
+    const y1 = Math.min(height - 1, Math.ceil(dy + dh));
+    const rad = Math.max(0, Math.min(clipRadius, dw / 2, dh / 2));
+    const hw = dw / 2;
+    const hh = dh / 2;
+    const rcx = dx + hw;
+    const rcy = dy + hh;
+    const rbx = hw - rad;
+    const rby = hh - rad;
+
+    for (let py = y0; py <= y1; py += 1) {
+      for (let px = x0; px <= x1; px += 1) {
+        if (px + 0.5 < dx || px + 0.5 > dx + dw || py + 0.5 < dy || py + 0.5 > dy + dh) continue;
+        let clipCov = 1;
+        if (rad > 0) {
+          const qx = Math.abs(px + 0.5 - rcx) - rbx;
+          const qy = Math.abs(py + 0.5 - rcy) - rby;
+          const dist = Math.hypot(qx > 0 ? qx : 0, qy > 0 ? qy : 0) + Math.min(Math.max(qx, qy), 0) - rad;
+          if (dist >= 0.75) continue;
+          if (dist > -0.75) clipCov = (0.75 - dist) / 1.5;
+        }
+        let rr = 0;
+        let gg = 0;
+        let bb = 0;
+        let aa = 0;
+        for (let sy = 0; sy < superY; sy += 1) {
+          const v = ((py + (sy + 0.5) / superY - dy) / dh) * (sh - 1);
+          for (let sx = 0; sx < superX; sx += 1) {
+            const u = ((px + (sx + 0.5) / superX - dx) / dw) * (sw - 1);
+            const [sr, sg, sb, sa] = sampleBilinear(u, v);
+            rr += sr * sa;
+            gg += sg * sa;
+            bb += sb * sa;
+            aa += sa;
+          }
+        }
+        if (aa <= 0.002) continue;
+        const avgA = (aa / samples) * alpha * clipCov;
+        if (shadowAlpha > 0) {
+          blendPixel(px + 2, py + 3, 2, 5, 14, avgA * shadowAlpha);
+        }
+        blendPixel(px, py, rr / aa, gg / aa, bb / aa, avgA);
+      }
+    }
+  }
+
+  function pickFont(fontSize) {
+    return fontSize >= 25 ? assets.titleFont : assets.metaFont;
+  }
+
+  function measureText(rawText, fontSize, letterSpacing = 0) {
+    const font = pickFont(fontSize);
+    const clean = sanitizeAtlasText(rawText, font.glyphs);
+    if (!clean) return 0;
+    const scale = fontSize / font.size;
+    let w = 0;
     for (let i = 0; i < clean.length; i += 1) {
-      const glyph = FONT_5X7[clean[i]] || FONT_5X7[' '];
-      for (let row = 0; row < 7; row += 1) {
-        const bits = glyph[row];
-        if (!bits) continue;
-        for (let col = 0; col < 5; col += 1) {
-          if ((bits & (1 << (4 - col))) !== 0) {
-            fillRect(cursorX + col * scale, y + row * scale, scale, scale, r, g, b, a);
+      const g = font.glyphs[clean[i]] || font.glyphs[' '];
+      if (!g) continue;
+      w += g[6] * scale;
+      if (i < clean.length - 1) w += letterSpacing;
+    }
+    return w;
+  }
+
+  function fitTextWithEllipsis(rawText, fontSize, maxWidth, letterSpacing = 0) {
+    const font = pickFont(fontSize);
+    const clean = sanitizeAtlasText(rawText, font.glyphs);
+    if (!clean) return '';
+    if (measureText(clean, fontSize, letterSpacing) <= maxWidth) return clean;
+    const ell = font.glyphs['…'] ? '…' : '...';
+    let lo = 1;
+    let hi = clean.length;
+    let best = ell;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const cand = `${clean.slice(0, mid).trimEnd()}${ell}`;
+      if (measureText(cand, fontSize, letterSpacing) <= maxWidth) {
+        best = cand;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return best;
+  }
+
+  function drawAtlasText(
+    rawText,
+    x,
+    yTop,
+    fontSize,
+    r,
+    g,
+    b,
+    { alpha = 1, letterSpacing = 0, shadowAlpha = 0, shadowOffsetY = 2 } = {}
+  ) {
+    const font = pickFont(fontSize);
+    const clean = sanitizeAtlasText(rawText, font.glyphs);
+    if (!clean) return 0;
+    const scale = fontSize / font.size;
+    const baselineY = yTop + font.ascent * scale;
+    const aw = font.width;
+    const alphaBuf = font.alpha;
+    let cursorX = x;
+
+    const blitGlyph = (gx, gy, gw, gh, dstX, dstY, dstW, dstH, cr, cg, cb, ca) => {
+      const px0 = Math.max(0, Math.floor(dstX));
+      const py0 = Math.max(0, Math.floor(dstY));
+      const px1 = Math.min(width - 1, Math.ceil(dstX + dstW));
+      const py1 = Math.min(height - 1, Math.ceil(dstY + dstH));
+      for (let py = py0; py <= py1; py += 1) {
+        const sv = ((py + 0.5 - dstY) / dstH) * gh - 0.5;
+        if (sv < -0.5 || sv > gh - 0.5) continue;
+        const fy = Math.max(0, Math.min(gh - 1, sv));
+        const sy0 = Math.floor(fy);
+        const sy1 = Math.min(gh - 1, sy0 + 1);
+        const ty = fy - sy0;
+        const row0 = (gy + sy0) * aw + gx;
+        const row1 = (gy + sy1) * aw + gx;
+        for (let px = px0; px <= px1; px += 1) {
+          const su = ((px + 0.5 - dstX) / dstW) * gw - 0.5;
+          if (su < -0.5 || su > gw - 0.5) continue;
+          const fx = Math.max(0, Math.min(gw - 1, su));
+          const sx0 = Math.floor(fx);
+          const sx1 = Math.min(gw - 1, sx0 + 1);
+          const tx = fx - sx0;
+          const a0 = alphaBuf[row0 + sx0] * (1 - tx) + alphaBuf[row0 + sx1] * tx;
+          const a1 = alphaBuf[row1 + sx0] * (1 - tx) + alphaBuf[row1 + sx1] * tx;
+          const ga = ((a0 * (1 - ty) + a1 * ty) / 255) * ca;
+          if (ga > 0.008) {
+            blendPixel(px, py, cr, cg, cb, ga);
           }
         }
       }
-      cursorX += adv;
+    };
+
+    for (let i = 0; i < clean.length; i += 1) {
+      const glyph = font.glyphs[clean[i]] || font.glyphs[' '];
+      if (!glyph) continue;
+      const [gx, gy, gw, gh, ox, oy, adv] = glyph;
+      if (gw > 0 && gh > 0) {
+        const dstX = cursorX + ox * scale;
+        const dstY = baselineY + oy * scale;
+        const dstW = gw * scale;
+        const dstH = gh * scale;
+        if (shadowAlpha > 0) {
+          blitGlyph(gx, gy, gw, gh, dstX, dstY + shadowOffsetY, dstW, dstH, 2, 5, 14, alpha * shadowAlpha);
+        }
+        blitGlyph(gx, gy, gw, gh, dstX, dstY, dstW, dstH, r, g, b, alpha);
+      }
+      cursorX += adv * scale + (i < clean.length - 1 ? letterSpacing : 0);
     }
     return cursorX - x;
   }
 
+  function applyVerticalScrim(yStart, yEnd, r, g, b, alphaStart, alphaEnd, power = 1.4) {
+    const lo = Math.max(0, Math.floor(Math.min(yStart, yEnd)));
+    const hi = Math.min(height - 1, Math.ceil(Math.max(yStart, yEnd)));
+    const span = Math.max(1, yEnd - yStart);
+    for (let py = lo; py <= hi; py += 1) {
+      const rawT = Math.max(0, Math.min(1, (py - yStart) / span));
+      const t = Math.pow(rawT, power);
+      const a = alphaStart + (alphaEnd - alphaStart) * t;
+      if (a <= 0.002) continue;
+      const inv = 1 - a;
+      const rowOff = py * width * 3;
+      const ra = r * a;
+      const ga = g * a;
+      const ba = b * a;
+      for (let x = 0; x < width; x += 1) {
+        const idx = rowOff + x * 3;
+        buf[idx] = Math.round(buf[idx] * inv + ra);
+        buf[idx + 1] = Math.round(buf[idx + 1] * inv + ga);
+        buf[idx + 2] = Math.round(buf[idx + 2] * inv + ba);
+      }
+    }
+  }
+
   return {
     buf,
+    assets,
     blendPixel,
     fillRect,
     fillRoundedRect,
     strokeRoundedRect,
+    fillSoftEllipse,
+    strokeEllipse,
     fillCircle,
     drawLine,
     fillPolygon,
-    drawText
+    drawRgbaSprite,
+    measureText,
+    fitTextWithEllipsis,
+    drawAtlasText,
+    applyVerticalScrim
   };
-}
-
-function wrapUpperLines(text, maxCharsPerLine, maxLines = 2) {
-  const words = String(text || 'VIRTUAL LAND')
-    .toUpperCase()
-    .replace(/[^\x20-\x7E]/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return ['VIRTUAL LAND'];
-  const lines = [];
-  let current = '';
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (candidate.length <= maxCharsPerLine) {
-      current = candidate;
-    } else if (!current) {
-      lines.push(word.slice(0, maxCharsPerLine));
-    } else {
-      lines.push(current);
-      current = word.slice(0, maxCharsPerLine);
-    }
-    if (lines.length >= maxLines) break;
-  }
-  if (current && lines.length < maxLines) {
-    lines.push(current);
-  }
-  return lines.slice(0, maxLines);
 }
 
 function parseHexRgb(hex, fallback = [0, 245, 212]) {
@@ -466,6 +1216,14 @@ function parseHexRgb(hex, fallback = [0, 245, 212]) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
+function scaleRgb(rgb, factor, add = 0) {
+  return [
+    Math.max(0, Math.min(255, Math.round(rgb[0] * factor + add))),
+    Math.max(0, Math.min(255, Math.round(rgb[1] * factor + add))),
+    Math.max(0, Math.min(255, Math.round(rgb[2] * factor + add)))
+  ];
+}
+
 function escapeHtmlAttr(val) {
   return String(val ?? '')
     .replace(/&/g, '&amp;')
@@ -475,12 +1233,19 @@ function escapeHtmlAttr(val) {
 }
 
 async function encodeCanvasPng(canvas) {
-  const stride = OG_WIDTH * 4;
+  const stride = OG_WIDTH * 3;
   const raw = new Uint8Array(OG_HEIGHT * (stride + 1));
   for (let y = 0; y < OG_HEIGHT; y += 1) {
     const rowOff = y * (stride + 1);
-    raw[rowOff] = 0;
-    raw.set(canvas.buf.subarray(y * stride, (y + 1) * stride), rowOff + 1);
+    const srcOff = y * stride;
+    // PNG Sub filter (type 1) significantly cuts payload size for smooth studio gradients
+    raw[rowOff] = 1;
+    raw[rowOff + 1] = canvas.buf[srcOff];
+    raw[rowOff + 2] = canvas.buf[srcOff + 1];
+    raw[rowOff + 3] = canvas.buf[srcOff + 2];
+    for (let x = 3; x < stride; x += 1) {
+      raw[rowOff + 1 + x] = (canvas.buf[srcOff + x] - canvas.buf[srcOff + x - 3]) & 0xff;
+    }
   }
   const compressed = await deflateZlib(raw);
 
@@ -488,8 +1253,8 @@ async function encodeCanvasPng(canvas) {
   const ihdrView = new DataView(ihdrData.buffer);
   ihdrView.setUint32(0, OG_WIDTH, false);
   ihdrView.setUint32(4, OG_HEIGHT, false);
-  ihdrData[8] = 8;
-  ihdrData[9] = 6;
+  ihdrData[8] = 8; // 8-bit depth
+  ihdrData[9] = 2; // Opaque RGB (smaller, faster for social crawlers)
   ihdrData[10] = 0;
   ihdrData[11] = 0;
   ihdrData[12] = 0;
@@ -511,122 +1276,723 @@ async function encodeCanvasPng(canvas) {
   return png;
 }
 
-function paintMidnightBackdrop(canvas, { isFrozen = false, spotlightX = 600, spotlightY = 340 } = {}) {
+function paintMidnightBackdrop(
+  canvas,
+  {
+    spotlightX = 600,
+    spotlightY = 345,
+    primaryGlow = [0, 245, 212],
+    secondaryGlow = [255, 48, 136],
+    showGrid = true
+  } = {}
+) {
+  const [pr, pg, pb] = primaryGlow;
+  const [sr, sg, sb] = secondaryGlow;
   for (let y = 0; y < OG_HEIGHT; y += 1) {
     const ty = y / OG_HEIGHT;
+    const rowOff = y * OG_WIDTH * 3;
     for (let x = 0; x < OG_WIDTH; x += 1) {
       const tx = x / OG_WIDTH;
-      let r = 6 + tx * 6 + ty * 7;
-      let g = 10 + tx * 10 + ty * 10;
-      let b = 22 + tx * 16 + ty * 16;
+      // Rich dark space-navy vignette gradient
+      let r = 5 + tx * 4 + (1 - Math.abs(ty - 0.54)) * 7;
+      let g = 9 + tx * 7 + (1 - Math.abs(ty - 0.54)) * 13;
+      let b = 20 + tx * 11 + (1 - Math.abs(ty - 0.54)) * 22;
 
-      const dxC = (x - spotlightX) / 480;
-      const dyC = (y - spotlightY) / 300;
-      const glowC = Math.max(0, 1 - (dxC * dxC + dyC * dyC));
-      r += glowC * glowC * (isFrozen ? 18 : 6);
-      g += glowC * glowC * (isFrozen ? 46 : 54);
-      b += glowC * glowC * (isFrozen ? 74 : 62);
+      // Primary stage radial glow directly behind the 3D showcase
+      const dxC = (x - spotlightX) / 520;
+      const dyC = (y - spotlightY) / 290;
+      const dC = Math.max(0, 1 - (dxC * dxC + dyC * dyC));
+      const gC = dC * dC * 0.19;
+      r += pr * gC;
+      g += pg * gC;
+      b += pb * gC;
 
-      const dxM = (x - 220) / 420;
-      const dyM = (y - 110) / 280;
-      const glowM = Math.max(0, 1 - (dxM * dxM + dyM * dyM));
-      r += glowM * glowM * 44;
-      g += glowM * glowM * 8;
-      b += glowM * glowM * 38;
+      // Soft magenta/violet rim glow in upper-left atmospheric wash
+      const dxM = (x - 180) / 480;
+      const dyM = (y - 90) / 310;
+      const dM = Math.max(0, 1 - (dxM * dxM + dyM * dyM));
+      const gM = dM * dM * 0.14;
+      r += sr * gM;
+      g += sg * gM;
+      b += sb * gM;
 
-      const idx = (y * OG_WIDTH + x) * 4;
+      // Subtle cool indigo rim glow in right backdrop
+      const dxR = (x - 1040) / 420;
+      const dyR = (y - 260) / 320;
+      const dR = Math.max(0, 1 - (dxR * dxR + dyR * dyR));
+      const gR = dR * dR * 0.09;
+      r += 56 * gR;
+      g += 130 * gR;
+      b += 246 * gR;
+
+      const idx = rowOff + x * 3;
       canvas.buf[idx] = Math.min(255, Math.round(r));
       canvas.buf[idx + 1] = Math.min(255, Math.round(g));
       canvas.buf[idx + 2] = Math.min(255, Math.round(b));
-      canvas.buf[idx + 3] = 255;
     }
   }
-  for (let gx = 48; gx < OG_WIDTH; gx += 72) {
-    canvas.drawLine(gx, 0, gx, OG_HEIGHT, 1, 148, 163, 184, 0.05);
-  }
-  for (let gy = 48; gy < OG_HEIGHT; gy += 72) {
-    canvas.drawLine(0, gy, OG_WIDTH, gy, 1, 148, 163, 184, 0.05);
+
+  if (showGrid) {
+    for (let gx = 60; gx < OG_WIDTH; gx += 80) {
+      canvas.drawLine(gx, 0, gx, OG_HEIGHT, 1, 148, 163, 184, 0.035);
+    }
+    for (let gy = 60; gy < OG_HEIGHT; gy += 80) {
+      canvas.drawLine(0, gy, OG_WIDTH, gy, 1, 148, 163, 184, 0.035);
+    }
   }
 }
 
 /**
- * Draws the official SPRAY.LAND Voxel Spray Can mark + logotype centered squarely
- * in the middle of the 1200x630 image (`cx = 600, cy = 315`).
+ * Draws the sleek, cleanly organized top header bar with:
+ *  - Left: glowing accent bar, crisp antialiased title (Audiowide), and structured metadata chips
+ *  - Right: official pre-rasterized SPRAY.LAND lockup inside a subtle frosted dark-glass pill
+ * Leaves the entire center hero stage AND bottom 98px X.com safe-zone 100% unobstructed.
  */
-function drawCenteredSprayLandLogotype(canvas, { variant = 'overlay' } = {}) {
-  const isHero = variant === 'hero';
-  const cx = Math.round(OG_WIDTH / 2);
-  const cy = Math.round(OG_HEIGHT / 2);
+function drawOrganizedOgHeader(
+  canvas,
+  {
+    title = 'SPRAY.LAND',
+    chips = [],
+    accentRgb = [0, 245, 212]
+  } = {}
+) {
+  // Smooth top atmospheric scrim so title & brand lockup always stay crisp over bright 3D art
+  canvas.applyVerticalScrim(0, 134, 4, 8, 18, 0.86, 0, 1.35);
+  // Subtle bottom safe-zone floor fade so X.com's black title pill blends naturally
+  canvas.applyVerticalScrim(512, OG_HEIGHT, 4, 8, 18, 0, 0.56, 1.5);
 
-  if (!isHero) {
-    // Subtle dark glass badge directly behind the centered logotype so it pops over any 3D render
-    const badgeW = 630;
-    const badgeH = 124;
-    const bx = cx - Math.round(badgeW / 2);
-    const by = cy - Math.round(badgeH / 2);
-    canvas.fillRoundedRect(bx, by, badgeW, badgeH, 28, 6, 10, 22, 0.66);
-    canvas.strokeRoundedRect(bx, by, badgeW, badgeH, 28, 2, 0, 245, 212, 0.42);
+  // Subtle top-right frosted glass pill holding the REAL SPRAY.LAND transparent lockup
+  const lockup = canvas.assets.lockup;
+  const logoDrawW = 266;
+  const logoDrawH = Math.round((logoDrawW * lockup.height) / lockup.width);
+  const pillPadX = 20;
+  const pillW = logoDrawW + pillPadX * 2; // 306px
+  const pillH = 58;
+  const pillX = OG_WIDTH - 38 - pillW; // 856px
+  const pillY = 28;
+
+  canvas.fillRoundedRect(pillX, pillY + 3, pillW, pillH, 16, 2, 5, 14, 0.5);
+  canvas.fillRoundedRect(pillX, pillY, pillW, pillH, 16, 7, 13, 28, 0.82);
+  canvas.strokeRoundedRect(pillX, pillY, pillW, pillH, 16, 1.4, 0, 245, 212, 0.36);
+  // Subtle glass top highlight
+  canvas.drawLine(pillX + 18, pillY + 1.5, pillX + pillW - 18, pillY + 1.5, 1, 255, 255, 255, 0.14);
+
+  const logoX = pillX + (pillW - logoDrawW) / 2;
+  const logoY = pillY + (pillH - logoDrawH) / 2;
+  canvas.drawRgbaSprite(lockup, logoX, logoY, logoDrawW, logoDrawH, { alpha: 0.99, shadowAlpha: 0.35 });
+
+  // Top-left vertical glowing accent bar + title + metadata chip row
+  const barX = 40;
+  const barY = 27;
+  const barH = chips.length > 0 ? 74 : 50;
+  canvas.fillRoundedRect(barX - 2, barY - 2, 9, barH + 4, 5, accentRgb[0], accentRgb[1], accentRgb[2], 0.22);
+  canvas.fillRoundedRect(barX, barY, 5, barH, 3, accentRgb[0], accentRgb[1], accentRgb[2], 0.96);
+
+  const titleX = 58;
+  const maxTitleW = pillX - titleX - 28; // ~770px safe width
+  const cleanRawTitle = String(title || 'SPRAY.LAND').trim() || 'SPRAY.LAND';
+
+  // Auto-scale display title size so both short names ("OPENLANDS") and long titles fit cleanly in 1 line
+  let titleSize = 40;
+  for (const cand of [40, 36, 32, 29, 26]) {
+    if (canvas.measureText(cleanRawTitle, cand, 0.4) <= maxTitleW) {
+      titleSize = cand;
+      break;
+    }
+    titleSize = cand;
+  }
+  const fittedTitle = canvas.fitTextWithEllipsis(cleanRawTitle, titleSize, maxTitleW, 0.4);
+  const titleY = chips.length > 0 ? 25 + Math.round((40 - titleSize) * 0.35) : 33;
+  canvas.drawAtlasText(fittedTitle, titleX, titleY, titleSize, 248, 251, 255, {
+    alpha: 0.99,
+    letterSpacing: 0.4,
+    shadowAlpha: 0.72,
+    shadowOffsetY: 3
+  });
+
+  // Cleanly formatted metadata chips right beneath the title (always within y <= 104, never colliding with bottom X bar!)
+  if (chips.length > 0) {
+    const chipY = 75;
+    const chipH = 27;
+    const chipFontSize = 13.5;
+    let curX = titleX;
+    const maxRowRight = pillX - 20;
+
+    for (const chip of chips) {
+      if (!chip?.text) continue;
+      const padX = 11;
+      const dotExtra = chip.dotRgb ? 12 : 0;
+      const remainingW = maxRowRight - curX;
+      if (remainingW < 64) break;
+      const maxLabelW = remainingW - padX * 2 - dotExtra;
+      const label = canvas.fitTextWithEllipsis(chip.text, chipFontSize, maxLabelW, 0.2);
+      if (!label) continue;
+      const textW = canvas.measureText(label, chipFontSize, 0.2);
+      const chipW = Math.ceil(textW + padX * 2 + dotExtra);
+      if (curX + chipW > maxRowRight) break;
+
+      const bg = chip.bgRgb || [12, 22, 44];
+      const border = chip.borderRgb || [148, 163, 184];
+      const fg = chip.fgRgb || [226, 232, 240];
+      canvas.fillRoundedRect(curX, chipY, chipW, chipH, 13, bg[0], bg[1], bg[2], chip.bgAlpha ?? 0.78);
+      canvas.strokeRoundedRect(
+        curX,
+        chipY,
+        chipW,
+        chipH,
+        13,
+        1.1,
+        border[0],
+        border[1],
+        border[2],
+        chip.borderAlpha ?? 0.36
+      );
+      if (chip.dotRgb) {
+        canvas.fillCircle(curX + padX + 3, chipY + chipH / 2, 3.2, chip.dotRgb[0], chip.dotRgb[1], chip.dotRgb[2], 0.96);
+      }
+      const textY = chipY + Math.round((chipH - chipFontSize * 1.04) / 2);
+      canvas.drawAtlasText(label, curX + padX + dotExtra, textY, chipFontSize, fg[0], fg[1], fg[2], {
+        alpha: 0.97,
+        letterSpacing: 0.2
+      });
+      curX += chipW + 8;
+    }
   }
 
-  // Iconic Voxel Spray Can mark to the left of the logotype
-  const textScale = isHero ? 11.5 : 8.5;
-  const word = 'SPRAY.LAND';
-  const wordW = word.length * 6 * textScale - textScale;
-  const canW = isHero ? 56 : 42;
-  const gap = isHero ? 28 : 22;
-  const totalW = canW + gap + wordW;
-  const startX = Math.round(cx - totalW / 2);
-
-  // Voxel spray can body (cyan top dome, magenta stripe, crisp nozzle + spray mist dots)
-  const canH = isHero ? 78 : 58;
-  const canX = startX;
-  const canY = Math.round(cy - canH / 2);
-  const nozzleW = Math.round(canW * 0.36);
-  const nozzleH = Math.round(canH * 0.16);
-  canvas.fillRoundedRect(canX + Math.round((canW - nozzleW) / 2), canY, nozzleW, nozzleH, 3, 243, 246, 255, 0.96);
-  canvas.fillRoundedRect(canX + 4, canY + nozzleH + 2, canW - 8, Math.round(canH * 0.16), 4, 0, 245, 212, 0.95);
-  canvas.fillRoundedRect(canX, canY + Math.round(canH * 0.32), canW, Math.round(canH * 0.68), 7, 24, 34, 58, 0.96);
-  canvas.strokeRoundedRect(canX, canY + Math.round(canH * 0.32), canW, Math.round(canH * 0.68), 7, 2, 0, 245, 212, 0.9);
-  canvas.fillRect(canX + 5, canY + Math.round(canH * 0.56), canW - 10, Math.round(canH * 0.18), 255, 62, 127, 0.96);
-  // Subtle voxel spray mist pixels
-  canvas.fillRect(canX - 10, canY - 2, 5, 5, 0, 245, 212, 0.9);
-  canvas.fillRect(canX - 18, canY - 8, 4, 4, 255, 62, 127, 0.85);
-  canvas.fillRect(canX - 14, canY + 6, 4, 4, 255, 209, 102, 0.85);
-
-  // Centered SPRAY.LAND logotype with subtle cyan/magenta depth glow
-  const textX = canX + canW + gap;
-  const textY = Math.round(cy - (7 * textScale) / 2);
-  canvas.drawText(word, textX + 3, textY + 3, textScale, 0, 245, 212, 0.34, 1);
-  canvas.drawText(word, textX - 2, textY + 2, textScale, 255, 62, 127, 0.24, 1);
-  canvas.drawText(word, textX, textY, textScale, 255, 255, 255, 0.98, 1);
-
-  if (isHero) {
-    const sub = '3D AR GRAFFITI & VIRTUAL LAND';
-    const subScale = 2.6;
-    const subW = sub.length * 6 * subScale;
-    canvas.drawText(sub, Math.round(cx - subW / 2), cy + 68, subScale, 152, 238, 224, 0.9, 1);
-  }
+  // Crisp outer glass accent border
+  canvas.strokeRoundedRect(14, 14, OG_WIDTH - 28, OG_HEIGHT - 28, 20, 1.4, accentRgb[0], accentRgb[1], accentRgb[2], 0.22);
 }
 
 /**
  * Renders the default logo-only 1200x630 PNG (used when a land holder turns off
- * the land share preview image — just the SPRAY.LAND logotype centered on brand backdrop).
+ * the land share preview image — displays the REAL SPRAY.LAND lockup centered on brand backdrop).
  */
 export async function renderBrandLogoOgPng() {
-  const canvas = createCanvas(OG_WIDTH, OG_HEIGHT);
-  paintMidnightBackdrop(canvas, { spotlightX: 600, spotlightY: 315 });
-  canvas.strokeRoundedRect(24, 24, OG_WIDTH - 48, OG_HEIGHT - 48, 22, 2, 0, 245, 212, 0.32);
-  drawCenteredSprayLandLogotype(canvas, { variant: 'hero' });
+  const assets = await getDecodedBrandAssets();
+  const canvas = createCanvas(OG_WIDTH, OG_HEIGHT, assets);
+  paintMidnightBackdrop(canvas, {
+    spotlightX: 600,
+    spotlightY: 300,
+    primaryGlow: [0, 245, 212],
+    secondaryGlow: [255, 48, 136],
+    showGrid: true
+  });
+
+  // Subtle decorative studio horizon ring behind the hero lockup
+  canvas.fillSoftEllipse(600, 315, 420, 140, 0, 245, 212, 0.08, 2.0);
+  canvas.strokeRoundedRect(18, 18, OG_WIDTH - 36, OG_HEIGHT - 36, 22, 1.6, 0, 245, 212, 0.28);
+
+  const lockup = assets.lockup;
+  const drawW = 640;
+  const drawH = Math.round((drawW * lockup.height) / lockup.width);
+  const drawX = Math.round((OG_WIDTH - drawW) / 2);
+  const drawY = Math.round(286 - drawH / 2);
+  canvas.drawRgbaSprite(lockup, drawX, drawY, drawW, drawH, { alpha: 1, shadowAlpha: 0.55 });
+
+  // Clean antialiased subtitle strictly above X.com's bottom safe-zone
+  const sub = '3D AR GRAFFITI · 3D LANDS';
+  const subSize = 18;
+  const subW = canvas.measureText(sub, subSize, 1.8);
+  canvas.drawAtlasText(sub, Math.round((OG_WIDTH - subW) / 2), drawY + drawH + 34, subSize, 148, 242, 228, {
+    alpha: 0.9,
+    letterSpacing: 1.8,
+    shadowAlpha: 0.5
+  });
+
   return encodeCanvasPng(canvas);
 }
 
 /**
- * Renders a crisp 1200x630 PNG Open Graph preview image for a specific SPRAY.LAND parcel:
- * - In `'logo'` mode: renders just the centered SPRAY.LAND logo card.
- * - In `'auto'` mode: renders a full-bleed low-angle isometric shot fitting many sculptures
- *   inside the land prism with the SPRAY.LAND logotype centered squarely in the middle.
+ * Extracts normalized bounding extents (meters) for a sculpture from `voxels` or `meshStats`.
  */
-export async function renderLandOgPng({ parcel = null, sculptures = [], mode = '' } = {}) {
+function inferSculptureExtents(sc, scale, fallbackW, fallbackH) {
+  const voxels = Array.isArray(sc?.voxels) ? sc.voxels : [];
+  if (voxels.length > 0) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    const step = voxels.length > 600 ? Math.ceil(voxels.length / 600) : 1;
+    for (let i = 0; i < voxels.length; i += step) {
+      const v = voxels[i];
+      const vx = Number(v?.x);
+      const vy = Number(v?.y);
+      const vz = Number(v?.z);
+      if (!Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)) continue;
+      if (vx < minX) minX = vx;
+      if (vx > maxX) maxX = vx;
+      if (vy < minY) minY = vy;
+      if (vy > maxY) maxY = vy;
+      if (vz < minZ) minZ = vz;
+      if (vz > maxZ) maxZ = vz;
+    }
+    if (Number.isFinite(minX)) {
+      return {
+        sx: Math.max(0.6, (maxX - minX + 0.16) * scale),
+        sy: Math.max(0.6, (maxY - minY + 0.16) * scale),
+        sz: Math.max(0.6, (maxZ - minZ + 0.16) * scale),
+        voxelBounds: { minX, maxX, minY, maxY, minZ, maxZ }
+      };
+    }
+  }
+  const ms = sc?.meshStats || {};
+  const rawX = Number(ms.sizeX ?? ms.width ?? ms.bounds?.x ?? 0);
+  const rawY = Number(ms.sizeY ?? ms.height ?? ms.bounds?.y ?? 0);
+  const rawZ = Number(ms.sizeZ ?? ms.depth ?? ms.bounds?.z ?? 0);
+  if (rawX > 0.05 && rawY > 0.05 && rawZ > 0.05) {
+    return {
+      sx: rawX * scale,
+      sy: rawY * scale,
+      sz: rawZ * scale,
+      voxelBounds: null
+    };
+  }
+  return {
+    sx: fallbackW * Math.sqrt(scale),
+    sy: fallbackH * Math.sqrt(scale),
+    sz: fallbackW * Math.sqrt(scale),
+    voxelBounds: null
+  };
+}
+
+/**
+ * Builds a fitted 3D perspective camera that projects arbitrary world points `(wx, wy, wz)`
+ * inside a target pixel stage rectangle `[left, right] x [top, bottom]`.
+ */
+function buildFittedPerspectiveCamera({
+  pointsToFit,
+  targetX,
+  targetY,
+  targetZ,
+  azimuthDeg,
+  elevationDeg,
+  stageLeft,
+  stageRight,
+  stageTop,
+  stageBottom,
+  fovDeg = 34,
+  padding = 0.08
+}) {
+  const az = (azimuthDeg * Math.PI) / 180;
+  const el = (elevationDeg * Math.PI) / 180;
+  // Unit vector pointing FROM target TO camera
+  const dirX = Math.cos(el) * Math.sin(az);
+  const dirY = Math.sin(el);
+  const dirZ = Math.cos(el) * Math.cos(az);
+
+  // Forward = -dir (from camera toward target)
+  const fwdX = -dirX;
+  const fwdY = -dirY;
+  const fwdZ = -dirZ;
+
+  // Right = normalize(cross(fwd, worldUp(0,1,0))) = (cos(az), 0, -sin(az))
+  const rightX = Math.cos(az);
+  const rightY = 0;
+  const rightZ = -Math.sin(az);
+
+  // Up = cross(right, fwd)
+  const upX = rightY * fwdZ - rightZ * fwdY;
+  const upY = rightZ * fwdX - rightX * fwdZ;
+  const upZ = rightX * fwdY - rightY * fwdX;
+
+  const stageW = Math.max(100, stageRight - stageLeft);
+  const stageH = Math.max(100, stageBottom - stageTop);
+  const usableHalfW = (stageW * (1 - padding * 2)) / 2;
+  const usableHalfH = (stageH * (1 - padding * 2)) / 2;
+  const focal = (stageH * 0.5) / Math.tan(((fovDeg * 0.5) * Math.PI) / 180);
+
+  // Solve minimum camera distance along `dir` so every point fits within [usableHalfW, usableHalfH]
+  let dist = 0.5;
+  for (const [wx, wy, wz] of pointsToFit) {
+    const rx = wx - targetX;
+    const ry = wy - targetY;
+    const rz = wz - targetZ;
+    const cx = rx * rightX + ry * rightY + rz * rightZ;
+    const cy = rx * upX + ry * upY + rz * upZ;
+    const towardCam = rx * dirX + ry * dirY + rz * dirZ;
+    const reqX = towardCam + (Math.abs(cx) * focal) / usableHalfW;
+    const reqY = towardCam + (Math.abs(cy) * focal) / usableHalfH;
+    const reqMin = towardCam + 0.5;
+    if (reqX > dist) dist = reqX;
+    if (reqY > dist) dist = reqY;
+    if (reqMin > dist) dist = reqMin;
+  }
+
+  const camX = targetX + dirX * dist;
+  const camY = targetY + dirY * dist;
+  const camZ = targetZ + dirZ * dist;
+  const rawCenterX = (stageLeft + stageRight) / 2;
+  const rawCenterY = (stageTop + stageBottom) / 2;
+
+  const projectRaw = (wx, wy, wz) => {
+    const vx = wx - camX;
+    const vy = wy - camY;
+    const vz = wz - camZ;
+    const px = vx * rightX + vy * rightY + vz * rightZ;
+    const py = vx * upX + vy * upY + vz * upZ;
+    const pz = Math.max(0.25, vx * fwdX + vy * fwdY + vz * fwdZ);
+    const invZ = focal / pz;
+    return [rawCenterX + px * invZ, rawCenterY - py * invZ, pz, invZ];
+  };
+
+  // Re-center exact projected screen bounding box squarely inside the stage rect
+  let minSx = Infinity;
+  let maxSx = -Infinity;
+  let minSy = Infinity;
+  let maxSy = -Infinity;
+  for (const [wx, wy, wz] of pointsToFit) {
+    const [sx, sy] = projectRaw(wx, wy, wz);
+    if (sx < minSx) minSx = sx;
+    if (sx > maxSx) maxSx = sx;
+    if (sy < minSy) minSy = sy;
+    if (sy > maxSy) maxSy = sy;
+  }
+  const shiftX = Number.isFinite(minSx) ? rawCenterX - (minSx + maxSx) / 2 : 0;
+  const shiftY = Number.isFinite(minSy) ? rawCenterY - (minSy + maxSy) / 2 : 0;
+
+  return {
+    camX,
+    camY,
+    camZ,
+    dirX,
+    dirY,
+    dirZ,
+    dist,
+    focal,
+    project(wx, wy, wz) {
+      const [sx, sy, pz, invZ] = projectRaw(wx, wy, wz);
+      return [sx + shiftX, sy + shiftY, pz, invZ];
+    },
+    project2d(wx, wy, wz) {
+      const [sx, sy] = projectRaw(wx, wy, wz);
+      return [sx + shiftX, sy + shiftY];
+    }
+  };
+}
+
+/**
+ * Draws a shaded 3D oriented box using perspective projection and automatic back-face culling.
+ */
+function drawShaded3dBox(canvas, cam, { cx, cy, cz, hx, hy, hz, yawRad = 0, rgb = [0, 245, 212], alpha = 0.96, edgeAlpha = 0 }) {
+  const cosY = Math.cos(yawRad);
+  const sinY = Math.sin(yawRad);
+  const xform = (lx, ly, lz) => [
+    cx + lx * cosY - lz * sinY,
+    cy + ly,
+    cz + lx * sinY + lz * cosY
+  ];
+
+  // 8 vertices (bottom 0..3, top 4..7)
+  const v = [
+    xform(-hx, -hy, -hz), // 0
+    xform(hx, -hy, -hz),  // 1
+    xform(hx, -hy, hz),   // 2
+    xform(-hx, -hy, hz),  // 3
+    xform(-hx, hy, -hz),  // 4
+    xform(hx, hy, -hz),   // 5
+    xform(hx, hy, hz),    // 6
+    xform(-hx, hy, hz)    // 7
+  ];
+
+  const faces = [
+    { idx: [4, 5, 6, 7], n: [0, 1, 0], shade: 1.16, lift: 28 },         // top
+    { idx: [0, 3, 2, 1], n: [0, -1, 0], shade: 0.45, lift: 0 },         // bottom
+    { idx: [3, 2, 6, 7], n: [-sinY, 0, cosY], shade: 0.94, lift: 6 },   // +z
+    { idx: [1, 0, 4, 5], n: [sinY, 0, -cosY], shade: 0.72, lift: 0 },   // -z
+    { idx: [2, 1, 5, 6], n: [cosY, 0, sinY], shade: 0.80, lift: 0 },    // +x
+    { idx: [0, 3, 7, 4], n: [-cosY, 0, -sinY], shade: 0.64, lift: 0 }   // -x
+  ];
+
+  const projected = v.map((pt) => cam.project(pt[0], pt[1], pt[2]));
+  const visible = [];
+  for (const f of faces) {
+    const fcx = (v[f.idx[0]][0] + v[f.idx[2]][0]) * 0.5;
+    const fcy = (v[f.idx[0]][1] + v[f.idx[2]][1]) * 0.5;
+    const fcz = (v[f.idx[0]][2] + v[f.idx[2]][2]) * 0.5;
+    const toCamX = cam.camX - fcx;
+    const toCamY = cam.camY - fcy;
+    const toCamZ = cam.camZ - fcz;
+    if (toCamX * f.n[0] + toCamY * f.n[1] + toCamZ * f.n[2] <= 0) continue;
+    const avgDepth =
+      (projected[f.idx[0]][2] +
+        projected[f.idx[1]][2] +
+        projected[f.idx[2]][2] +
+        projected[f.idx[3]][2]) *
+      0.25;
+    visible.push({ f, avgDepth });
+  }
+  visible.sort((a, b) => b.avgDepth - a.avgDepth);
+
+  for (const { f } of visible) {
+    const pts = f.idx.map((k) => [projected[k][0], projected[k][1]]);
+    const col = scaleRgb(rgb, f.shade, f.lift);
+    canvas.fillPolygon(pts, col[0], col[1], col[2], alpha);
+    if (edgeAlpha > 0) {
+      const hi = scaleRgb(rgb, 1.25, 60);
+      for (let e = 0; e < 4; e += 1) {
+        const pA = pts[e];
+        const pB = pts[(e + 1) % 4];
+        canvas.drawLine(pA[0], pA[1], pB[0], pB[1], 1.1, hi[0], hi[1], hi[2], edgeAlpha);
+      }
+    }
+  }
+}
+
+/**
+ * Draws a sleek multi-faceted architectural holographic monument (pedestal + beveled diamond/octahedron
+ * spire + glowing rim edges) for custom 3D GLB assets that haven't received a browser WebGL snapshot yet.
+ */
+function drawFaceted3dMonument(canvas, cam, { x, y, z, radius, height, yawRad, rgb, variant = 0 }) {
+  const baseH = Math.max(height * 0.14, 0.45);
+  const baseR = radius * 0.92;
+  // Ground contact shadow + luminous anchor ring
+  const [gx, gy, , gScale] = cam.project(x, 0.02, z);
+  const srX = Math.max(14, baseR * gScale * 1.45);
+  const srY = Math.max(6, srX * 0.34);
+  canvas.fillSoftEllipse(gx, gy + 2, srX * 1.25, srY * 1.25, 2, 5, 14, 0.62, 1.6);
+  canvas.fillSoftEllipse(gx, gy, srX * 0.95, srY * 0.95, rgb[0], rgb[1], rgb[2], 0.24, 1.9);
+  canvas.strokeEllipse(gx, gy, srX * 0.82, srY * 0.82, 1.3, rgb[0], rgb[1], rgb[2], 0.52);
+
+  // Dark metallic plinth step
+  drawShaded3dBox(canvas, cam, {
+    cx: x,
+    cy: y + baseH * 0.5,
+    cz: z,
+    hx: baseR * 0.72,
+    hy: baseH * 0.5,
+    hz: baseR * 0.72,
+    yawRad,
+    rgb: [24, 40, 68],
+    alpha: 0.94,
+    edgeAlpha: 0.42
+  });
+
+  // Glowing inner collar
+  drawShaded3dBox(canvas, cam, {
+    cx: x,
+    cy: y + baseH + baseH * 0.18,
+    cz: z,
+    hx: baseR * 0.54,
+    hy: baseH * 0.18,
+    hz: baseR * 0.54,
+    yawRad,
+    rgb,
+    alpha: 0.92,
+    edgeAlpha: 0.55
+  });
+
+  const bodyBottom = y + baseH * 1.55;
+  const bodyTop = y + height;
+  const bodyH = Math.max(0.6, bodyTop - bodyBottom);
+  const midY = bodyBottom + bodyH * (variant % 3 === 1 ? 0.45 : 0.56);
+  const sides = variant % 3 === 0 ? 6 : variant % 3 === 1 ? 4 : 5;
+  const bodyR = radius * (variant % 3 === 1 ? 0.68 : 0.62);
+  const apex = [x, bodyTop, z];
+  const nadir = [x, bodyBottom, z];
+
+  const ring = [];
+  for (let i = 0; i < sides; i += 1) {
+    const th = yawRad + (i / sides) * Math.PI * 2 + 0.35;
+    ring.push([x + Math.cos(th) * bodyR, midY, z + Math.sin(th) * bodyR]);
+  }
+
+  const tris = [];
+  for (let i = 0; i < sides; i += 1) {
+    const p1 = ring[i];
+    const p2 = ring[(i + 1) % sides];
+    const addTri = (a, b, c, isUpper) => {
+      const ux = b[0] - a[0];
+      const uy = b[1] - a[1];
+      const uz = b[2] - a[2];
+      const vx = c[0] - a[0];
+      const vy = c[1] - a[1];
+      const vz = c[2] - a[2];
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl;
+      ny /= nl;
+      nz /= nl;
+      const tcx = (a[0] + b[0] + c[0]) / 3;
+      const tcy = (a[1] + b[1] + c[1]) / 3;
+      const tcz = (a[2] + b[2] + c[2]) / 3;
+      // Ensure outward normal points away from body center
+      if ((tcx - x) * nx + (tcy - midY) * ny + (tcz - z) * nz < 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+      const viewDot = (cam.camX - tcx) * nx + (cam.camY - tcy) * ny + (cam.camZ - tcz) * nz;
+      if (viewDot <= 0) return;
+      const lightDot = Math.max(0, nx * 0.42 + ny * 0.78 + nz * 0.46);
+      const pa = cam.project(a[0], a[1], a[2]);
+      const pb = cam.project(b[0], b[1], b[2]);
+      const pc = cam.project(c[0], c[1], c[2]);
+      tris.push({
+        pts: [
+          [pa[0], pa[1]],
+          [pb[0], pb[1]],
+          [pc[0], pc[1]]
+        ],
+        depth: (pa[2] + pb[2] + pc[2]) / 3,
+        shade: (isUpper ? 0.72 : 0.46) + lightDot * 0.56,
+        lift: isUpper ? Math.round(lightDot * 44) : 0
+      });
+    };
+    addTri(p1, p2, apex, true);
+    addTri(p2, p1, nadir, false);
+  }
+  tris.sort((a, b) => b.depth - a.depth);
+  const edgeCol = scaleRgb(rgb, 1.2, 85);
+  for (const t of tris) {
+    const col = scaleRgb(rgb, t.shade, t.lift);
+    canvas.fillPolygon(t.pts, col[0], col[1], col[2], 0.9);
+    canvas.drawLine(t.pts[0][0], t.pts[0][1], t.pts[1][0], t.pts[1][1], 1.15, edgeCol[0], edgeCol[1], edgeCol[2], 0.58);
+    canvas.drawLine(t.pts[1][0], t.pts[1][1], t.pts[2][0], t.pts[2][1], 1.15, edgeCol[0], edgeCol[1], edgeCol[2], 0.58);
+  }
+  const topPt = cam.project2d(x, bodyTop, z);
+  canvas.fillCircle(topPt[0], topPt[1], 3.2, 255, 255, 255, 0.92);
+  return topPt;
+}
+
+/**
+ * Places non-overlapping compact floating artwork title pills fanned cleanly outward around
+ * the 3D sculpture cluster so NO label obscures any sculpture body and ALL visible titles fit
+ * strictly inside the unobstructed stage (`stageTopY .. stageBottomY`, clearing X's bottom bar).
+ */
+function drawNonOverlappingNameplates(
+  canvas,
+  entries,
+  { minX = 44, maxX = 1156, minY = 128, maxY = 508, avoidBoxes = [] } = {}
+) {
+  if (!entries.length) return;
+  const fontSize = 13;
+  const pillH = 26;
+  const padX = 10;
+  const placed = [];
+
+  // Sort left-to-right across the wide 1.91:1 canvas to fan side labels naturally outward
+  const ordered = [...entries].sort((a, b) => a.anchorX - b.anchorX);
+  const midClusterX =
+    ordered.reduce((sum, e) => sum + e.anchorX, 0) / Math.max(1, ordered.length);
+
+  for (let idx = 0; idx < ordered.length; idx += 1) {
+    const entry = ordered[idx];
+    const label = canvas.fitTextWithEllipsis(entry.title, fontSize, 200, 0.2);
+    if (!label) continue;
+    const tw = canvas.measureText(label, fontSize, 0.2);
+    const pillW = Math.ceil(tw + padX * 2 + 12);
+    const isLeft = entry.anchorX < midClusterX - 18;
+    const isRight = entry.anchorX > midClusterX + 18;
+    const sideDir = isLeft ? -1 : isRight ? 1 : idx % 2 === 0 ? -1 : 1;
+
+    // Fan labels gracefully left/right/above so stems angle cleanly away from the sculpture cluster
+    const candidates = [
+      [sideDir * (pillW * 0.56 + 44), -26],
+      [sideDir * (pillW * 0.62 + 64), 6],
+      [sideDir * (pillW * 0.45 + 26), -58],
+      [0, -48],
+      [sideDir * (pillW * 0.68 + 86), -56],
+      [sideDir * (pillW * 0.68 + 86), 38],
+      [0, -82],
+      [sideDir * (pillW * 0.52 + 40), -90],
+      [-sideDir * (pillW * 0.56 + 48), -44],
+      [0, 56],
+      [sideDir * (pillW * 0.72 + 120), -14],
+      [sideDir * (pillW * 0.72 + 120), -76],
+      [sideDir * (pillW * 0.72 + 120), 48],
+      [-sideDir * (pillW * 0.68 + 100), -72]
+    ];
+
+    const hitsPlaced = (cx, cy) =>
+      placed.some(
+        (p) =>
+          cx < p.x + p.w + 10 &&
+          cx + pillW + 10 > p.x &&
+          cy < p.y + p.h + 8 &&
+          cy + pillH + 8 > p.y
+      );
+    const hitsSculpture = (cx, cy) =>
+      avoidBoxes.some(
+        (b) =>
+          cx < b.x1 + 6 &&
+          cx + pillW + 6 > b.x0 &&
+          cy < b.y1 + 4 &&
+          cy + pillH + 4 > b.y0
+      );
+
+    let chosen = null;
+    // Pass 1: avoid BOTH other pills AND every sculpture body silhouette
+    for (const [ox, oy] of candidates) {
+      const cx = Math.max(minX, Math.min(maxX - pillW, entry.anchorX - pillW / 2 + ox));
+      const cy = Math.max(minY, Math.min(maxY - pillH, entry.anchorY - pillH / 2 + oy));
+      if (!hitsPlaced(cx, cy) && !hitsSculpture(cx, cy)) {
+        chosen = { x: cx, y: cy, w: pillW, h: pillH };
+        break;
+      }
+    }
+    // Pass 2: if crowded, still strictly avoid other pills
+    if (!chosen) {
+      for (const [ox, oy] of candidates) {
+        const cx = Math.max(minX, Math.min(maxX - pillW, entry.anchorX - pillW / 2 + ox));
+        const cy = Math.max(minY, Math.min(maxY - pillH, entry.anchorY - pillH / 2 + oy));
+        if (!hitsPlaced(cx, cy)) {
+          chosen = { x: cx, y: cy, w: pillW, h: pillH };
+          break;
+        }
+      }
+    }
+    if (!chosen) continue;
+    placed.push(chosen);
+
+    const [r, g, b] = entry.rgb;
+    // Connect leader line from the nearest pill edge to the sculpture's apex node
+    const pillMidY = chosen.y + chosen.h / 2;
+    let stemStartX;
+    let stemStartY;
+    if (entry.anchorX < chosen.x) {
+      stemStartX = chosen.x;
+      stemStartY = pillMidY;
+    } else if (entry.anchorX > chosen.x + chosen.w) {
+      stemStartX = chosen.x + chosen.w;
+      stemStartY = pillMidY;
+    } else {
+      stemStartX = Math.max(chosen.x + 12, Math.min(chosen.x + chosen.w - 12, entry.anchorX));
+      stemStartY = chosen.y + chosen.h < entry.anchorY ? chosen.y + chosen.h : chosen.y;
+    }
+    canvas.drawLine(stemStartX, stemStartY, entry.anchorX, entry.anchorY, 1.4, r, g, b, 0.72);
+    canvas.fillCircle(entry.anchorX, entry.anchorY, 3.2, 255, 255, 255, 0.96);
+
+    canvas.fillRoundedRect(chosen.x, chosen.y + 2, chosen.w, chosen.h, 13, 2, 5, 14, 0.54);
+    canvas.fillRoundedRect(chosen.x, chosen.y, chosen.w, chosen.h, 13, 7, 13, 28, 0.9);
+    canvas.strokeRoundedRect(chosen.x, chosen.y, chosen.w, chosen.h, 13, 1.25, r, g, b, 0.66);
+    canvas.fillCircle(chosen.x + padX + 3, pillMidY, 3.3, r, g, b, 0.98);
+    const ty = chosen.y + Math.round((chosen.h - fontSize * 1.05) / 2);
+    canvas.drawAtlasText(label, chosen.x + padX + 12, ty, fontSize, 241, 246, 255, {
+      alpha: 0.98,
+      letterSpacing: 0.2
+    });
+  }
+}
+
+/**
+ * Renders a crisp 1200x630 PNG Open Graph & X.com preview image for a specific SPRAY.LAND parcel:
+ * - In `'logo'` mode: renders the official SPRAY.LAND lockup centered on brand backdrop.
+ * - In `'auto'` mode: selects the best 3/4 angled camera view across 24 azimuths to separate and
+ *   showcase all visible objects (real 3D voxels, decoded PNG thumbnails, or sculpted holographic
+ *   monuments with clean non-overlapping nameplates), framed cleanly between the organized top
+ *   header (Title + metadata + REAL SPRAY.LAND logo) and X.com's 98px bottom safe-zone.
+ */
+export async function renderLandOgPng({
+  parcel = null,
+  sculptures = [],
+  mode = '',
+  unitSystem = 'imperial',
+  previewImagesById = null
+} = {}) {
   const resolvedMode = normalizeLandOgImageMode(
     mode || parcel?.ogImageMode || parcel?.settings?.ogImageMode
   );
@@ -634,205 +2000,520 @@ export async function renderLandOgPng({ parcel = null, sculptures = [], mode = '
     return renderBrandLogoOgPng();
   }
 
-  const canvas = createCanvas(OG_WIDTH, OG_HEIGHT);
+  const assets = await getDecodedBrandAssets();
+  const canvas = createCanvas(OG_WIDTH, OG_HEIGHT, assets);
   const landName = resolveLandDisplayName(parcel || {}, { fallback: 'Land' });
   const vol = parcel?.volume || {};
   const wM = Math.max(4, Number(vol.widthMeters || 18));
   const dM = Math.max(4, Number(vol.depthMeters || 18));
-  const hM = Math.max(4, Number(vol.heightMeters || 16));
-  const isFrozen = Boolean(parcel?.frozen);
+  const hM = Math.max(4, Number(vol.heightMeters || 14));
+  const isFrozen = Boolean(parcel?.frozen || parcel?.isFrozen);
+  const isPermanent = Boolean(
+    parcel?.stewardStatus === 'permanent' || parcel?.landDeed || parcel?.hadHumanInteraction
+  );
   const visibleSculptures = (sculptures || []).filter((s) => s && !s.hidden);
 
-  // 1. Deep midnight backdrop with dramatic center spotlight
-  paintMidnightBackdrop(canvas, { isFrozen, spotlightX: 600, spotlightY: 370 });
+  const wireRgb = isFrozen
+    ? [125, 211, 252]
+    : isPermanent
+      ? [0, 245, 212]
+      : [255, 56, 138];
+  const accentRgb = isFrozen ? [125, 211, 252] : [0, 245, 212];
 
-  // 2. Full-bleed LOW-ANGLE ISOMETRIC shot of the land fitting many sculptures across the frame
-  const prismCx = 600;
-  const prismBaseY = 486;
-  const maxHoriz = Math.max(wM, dM, 10);
-  const scaleX = 335 / maxHoriz;
-  const scaleY = Math.min(245 / Math.max(hM, 8), scaleX * 1.05);
-  const halfW = (wM * scaleX) / 2;
-  const halfD = (dM * scaleX) / 2;
-  const prismH = Math.max(96, Math.min(265, hM * scaleY));
+  // 1. Deep atmospheric midnight backdrop
+  paintMidnightBackdrop(canvas, {
+    spotlightX: 600,
+    spotlightY: 355,
+    primaryGlow: accentRgb,
+    secondaryGlow: isFrozen ? [56, 189, 248] : [255, 48, 136],
+    showGrid: true
+  });
 
-  // Low-angle isometric projection (shallow ~22 deg pitch: wider floor span, strong vertical presence)
-  const projectLowIso = (lx, ly, lz) => {
-    const sx = prismCx + (lx - lz) * 0.92;
-    const sy = prismBaseY + (lx + lz) * 0.27 - ly * 0.96;
-    return [sx, sy];
-  };
+  // 2. Build normalized 3D descriptors for up to 16 visible artworks
+  const palette = [
+    [0, 245, 212],
+    [255, 68, 140],
+    [56, 189, 248],
+    [255, 209, 102],
+    [168, 85, 247],
+    [52, 211, 153]
+  ];
+  const halfW = wM / 2;
+  const halfD = dM / 2;
+  const maxSpan = Math.max(wM, dM, 8);
+  const defaultObjW = Math.max(1.4, Math.min(maxSpan * 0.14, 6.4));
+  const defaultObjH = Math.max(2.4, Math.min(hM * 0.42, maxSpan * 0.2));
+  const count = Math.min(visibleSculptures.length, 16);
 
-  // Extended low-angle ground grid
-  const gridPad = Math.max(halfW, halfD) * 1.45;
-  for (let i = -5; i <= 5; i += 1) {
-    const t = (i / 5) * gridPad;
-    const a1 = projectLowIso(-gridPad, 0, t);
-    const a2 = projectLowIso(gridPad, 0, t);
-    canvas.drawLine(a1[0], a1[1], a2[0], a2[1], 1, 0, 245, 212, 0.14);
-    const b1 = projectLowIso(t, 0, -gridPad);
-    const b2 = projectLowIso(t, 0, gridPad);
-    canvas.drawLine(b1[0], b1[1], b2[0], b2[1], 1, 0, 245, 212, 0.14);
+  const decodedThumbs = new Map();
+  if (count > 0) {
+    const thumbJobs = [];
+    for (let i = 0; i < Math.min(count, 6); i += 1) {
+      const sc = visibleSculptures[i];
+      const hasVoxels = Array.isArray(sc?.voxels) && sc.voxels.length > 0;
+      if (hasVoxels) continue;
+      const providedBytes = previewImagesById && sc?.id ? previewImagesById[sc.id] : null;
+      const inline = !providedBytes && sc?.previewDataUrl ? decodeOgImageDataUrl(sc.previewDataUrl) : null;
+      const pngBytes =
+        providedBytes instanceof Uint8Array
+          ? providedBytes
+          : inline?.mime === 'image/png'
+            ? inline.bytes
+            : null;
+      if (pngBytes) {
+        thumbJobs.push(
+          decodePngToRgba(pngBytes, { maxDim: 640 }).then((img) => {
+            if (img) decodedThumbs.set(sc.id || String(i), img);
+          })
+        );
+      }
+    }
+    if (thumbJobs.length > 0) {
+      await Promise.all(thumbJobs);
+    }
   }
 
-  const b0 = projectLowIso(-halfW, 0, -halfD);
-  const b1 = projectLowIso(halfW, 0, -halfD);
-  const b2 = projectLowIso(halfW, 0, halfD);
-  const b3 = projectLowIso(-halfW, 0, halfD);
-  const t0 = projectLowIso(-halfW, prismH, -halfD);
-  const t1 = projectLowIso(halfW, prismH, -halfD);
-  const t2 = projectLowIso(halfW, prismH, halfD);
-  const t3 = projectLowIso(-halfW, prismH, halfD);
+  const items = [];
+  for (let i = 0; i < count; i += 1) {
+    const sc = visibleSculptures[i];
+    const ao = sc?.anchorOffset || {};
+    const hasOffset =
+      Number.isFinite(Number(ao.dx)) &&
+      Number.isFinite(Number(ao.dz)) &&
+      (Math.abs(Number(ao.dx || 0)) > 0.04 || Math.abs(Number(ao.dz || 0)) > 0.04);
 
-  const wireRgb = isFrozen ? [125, 211, 252] : [255, 31, 143];
-  const accentRgb = [0, 245, 212];
-
-  // Translucent floor & back walls
-  canvas.fillPolygon([b0, b1, b2, b3], accentRgb[0], accentRgb[1], accentRgb[2], 0.24);
-  canvas.fillPolygon([b0, b1, t1, t0], wireRgb[0], wireRgb[1], wireRgb[2], 0.06);
-  canvas.fillPolygon([b0, b3, t3, t0], accentRgb[0], accentRgb[1], accentRgb[2], 0.05);
-
-  // Back wireframe edges (softer)
-  canvas.drawLine(b0[0], b0[1], b1[0], b1[1], 2, wireRgb[0], wireRgb[1], wireRgb[2], 0.45);
-  canvas.drawLine(b0[0], b0[1], b3[0], b3[1], 2, wireRgb[0], wireRgb[1], wireRgb[2], 0.45);
-  canvas.drawLine(b0[0], b0[1], t0[0], t0[1], 2, wireRgb[0], wireRgb[1], wireRgb[2], 0.36);
-
-  const drawMiniIsoCube = (cx, cy, cz, cubeSize, rgb) => {
-    const hs = cubeSize / 2;
-    const pTop = [
-      projectLowIso(cx - hs, cy + cubeSize, cz - hs),
-      projectLowIso(cx + hs, cy + cubeSize, cz - hs),
-      projectLowIso(cx + hs, cy + cubeSize, cz + hs),
-      projectLowIso(cx - hs, cy + cubeSize, cz + hs)
-    ];
-    const pLeft = [
-      projectLowIso(cx - hs, cy, cz + hs),
-      projectLowIso(cx + hs, cy, cz + hs),
-      projectLowIso(cx + hs, cy + cubeSize, cz + hs),
-      projectLowIso(cx - hs, cy + cubeSize, cz + hs)
-    ];
-    const pRight = [
-      projectLowIso(cx + hs, cy, cz + hs),
-      projectLowIso(cx + hs, cy, cz - hs),
-      projectLowIso(cx + hs, cy + cubeSize, cz - hs),
-      projectLowIso(cx + hs, cy + cubeSize, cz + hs)
-    ];
-    canvas.fillPolygon(pTop, Math.min(255, rgb[0] + 35), Math.min(255, rgb[1] + 35), Math.min(255, rgb[2] + 35), 0.96);
-    canvas.fillPolygon(pLeft, rgb[0], rgb[1], rgb[2], 0.92);
-    canvas.fillPolygon(pRight, Math.round(rgb[0] * 0.7), Math.round(rgb[1] * 0.7), Math.round(rgb[2] * 0.7), 0.92);
-  };
-
-  // Render up to 16 sculptures back-to-front inside the low-angle isometric land volume
-  if (visibleSculptures.length > 0) {
-    const palette = [
-      [0, 245, 212],
-      [255, 209, 102],
-      [255, 62, 127],
-      [56, 189, 248],
-      [168, 85, 247],
-      [52, 211, 153]
-    ];
-    const count = Math.min(visibleSculptures.length, 16);
-    const items = [];
-    for (let i = 0; i < count; i += 1) {
-      const sc = visibleSculptures[i];
-      const ao = sc?.anchorOffset || {};
-      const angle = (i / Math.max(1, count)) * Math.PI * 2;
-      const ring = count > 6 && i % 2 === 1 ? 0.68 : 0.44;
-      const spreadR = count === 1 ? 0 : Math.min(halfW, halfD) * ring;
-      const lx =
-        Number.isFinite(Number(ao.dx)) && Math.abs(Number(ao.dx)) > 0.05
-          ? Math.max(-halfW * 0.76, Math.min(halfW * 0.76, Number(ao.dx) * scaleX))
-          : Math.cos(angle) * spreadR;
-      const lz =
-        Number.isFinite(Number(ao.dz)) && Math.abs(Number(ao.dz)) > 0.05
-          ? Math.max(-halfD * 0.76, Math.min(halfD * 0.76, Number(ao.dz) * scaleX))
-          : Math.sin(angle) * spreadR;
-      const ly = Math.max(0, Math.min(prismH * 0.5, Number(ao.dy || 0) * scaleY));
-      items.push({ sc, i, lx, ly, lz });
+    let x;
+    let z;
+    if (hasOffset) {
+      x = Math.max(-halfW * 0.84, Math.min(halfW * 0.84, Number(ao.dx || 0)));
+      z = Math.max(-halfD * 0.84, Math.min(halfD * 0.84, Number(ao.dz || 0)));
+    } else if (count === 1) {
+      x = 0;
+      z = 0;
+    } else {
+      const cols = Math.ceil(Math.sqrt(count));
+      const rows = Math.ceil(count / cols);
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      x = ((col + 0.5) / cols - 0.5) * wM * 0.64;
+      z = ((row + 0.5) / rows - 0.5) * dM * 0.64;
     }
-    items.sort((a, b) => a.lx + a.lz - (b.lx + b.lz));
+    const y = Math.max(0, Math.min(hM * 0.45, Number(ao.dy || 0)));
+    const scale = Math.max(0.3, Math.min(6, Number(ao.scale ?? sc?.customModel?.scale ?? 1)));
+    const yawDeg = Number(ao.yaw || 0) || 0;
+    const ext = inferSculptureExtents(sc, scale, defaultObjW, defaultObjH);
 
-    for (const { sc, i, lx, ly, lz } of items) {
-      const vox = Array.isArray(sc.voxels) ? sc.voxels : [];
-      const baseRgb = vox[0]?.color
-        ? parseHexRgb(vox[0].color, palette[i % palette.length])
-        : palette[i % palette.length];
-      const topRgb = vox[Math.floor(vox.length / 2)]?.color
-        ? parseHexRgb(vox[Math.floor(vox.length / 2)].color, [255, 209, 102])
-        : palette[(i + 1) % palette.length];
-      const sz = count <= 2 ? 46 : count <= 6 ? 34 : 24;
-      drawMiniIsoCube(lx, ly + 2, lz, sz, baseRgb);
-      drawMiniIsoCube(lx + sz * 0.12, ly + 2 + sz, lz - sz * 0.12, sz * 0.74, topRgb);
-      if (count <= 4) {
-        drawMiniIsoCube(lx - sz * 0.68, ly + 2, lz + sz * 0.34, sz * 0.58, palette[(i + 2) % palette.length]);
+    // Ensure every piece has visible visual presence even on giant 75m x 75m parcels
+    const minVisW = Math.max(1.1, maxSpan * (count <= 3 ? 0.095 : count <= 6 ? 0.078 : 0.055));
+    const minVisH = Math.max(1.8, Math.min(hM * 0.55, maxSpan * (count <= 3 ? 0.16 : count <= 6 ? 0.135 : 0.095)));
+    const visSx = Math.max(minVisW, Math.min(maxSpan * 0.34, ext.sx));
+    const visSz = Math.max(minVisW, Math.min(maxSpan * 0.34, ext.sz));
+    const visSy = Math.max(minVisH, Math.min(hM * 0.78, ext.sy));
+
+    const vox = Array.isArray(sc?.voxels) ? sc.voxels : [];
+    const rgb = vox[0]?.color
+      ? parseHexRgb(vox[0].color, palette[i % palette.length])
+      : palette[i % palette.length];
+
+    items.push({
+      sc,
+      index: i,
+      key: sc?.id || String(i),
+      title: String(sc?.title || '').trim(),
+      x,
+      y,
+      z,
+      yawDeg,
+      yawRad: (yawDeg * Math.PI) / 180,
+      radiusX: visSx * 0.5,
+      radiusZ: visSz * 0.5,
+      radiusY: visSy * 0.5,
+      height: visSy,
+      rgb,
+      voxels: vox,
+      voxelBounds: ext.voxelBounds,
+      thumb: decodedThumbs.get(sc?.id || String(i)) || null
+    });
+  }
+
+  // 3. Score 20 angled 3/4 azimuths to pick the BEST shot separating every object in the land
+  const angle = selectBestLandCameraAngle({ widthM: wM, depthM: dM, heightM: hM, items });
+
+  // Fit perspective camera generously to the land prism + artworks inside the unobstructed stage
+  const displayH = Math.max(Math.min(hM, maxSpan * 0.44), maxSpan * 0.21);
+  const pointsToFit = [
+    [-halfW, 0, -halfD],
+    [halfW, 0, -halfD],
+    [halfW, 0, halfD],
+    [-halfW, 0, halfD],
+    [-halfW, displayH, -halfD],
+    [halfW, displayH, -halfD],
+    [halfW, displayH, halfD],
+    [-halfW, displayH, halfD]
+  ];
+  for (const it of items) {
+    pointsToFit.push([it.x, it.y + it.height * 1.15, it.z]);
+  }
+
+  // Boost monument prominence gently on expansive lands so objects fill the stage vividly
+  const hasNameplates = items.some((it) => !it.voxels.length && !it.thumb && it.title);
+  if (hasNameplates && items.length > 0) {
+    const clusterScaleBoost = count <= 6 ? 1.32 : 1.12;
+    for (const it of items) {
+      if (!it.voxels.length && !it.thumb) {
+        it.radiusX = Math.min(maxSpan * 0.14, it.radiusX * clusterScaleBoost);
+        it.radiusZ = Math.min(maxSpan * 0.14, it.radiusZ * clusterScaleBoost);
+        it.height = Math.min(displayH * 0.86, it.height * clusterScaleBoost);
+      }
+    }
+  }
+
+  const cam = buildFittedPerspectiveCamera({
+    pointsToFit,
+    targetX: 0,
+    targetY: displayH * 0.34,
+    targetZ: 0,
+    azimuthDeg: angle.azimuthDeg,
+    elevationDeg: angle.elevationDeg,
+    stageLeft: OG_SAFE_ZONES.stageLeftX + 16,
+    stageRight: OG_SAFE_ZONES.stageRightX - 16,
+    stageTop: hasNameplates ? OG_SAFE_ZONES.stageTopY + 14 : OG_SAFE_ZONES.stageTopY + 6,
+    stageBottom: OG_SAFE_ZONES.stageBottomY - 4,
+    fovDeg: 31,
+    padding: 0.03
+  });
+
+  // 4. Subtle extended ambient horizon grid outside the parcel footprint
+  const extSpan = Math.max(halfW, halfD) * 1.65;
+  const extSteps = 6;
+  for (let i = -extSteps; i <= extSteps; i += 1) {
+    const t = (i / extSteps) * extSpan;
+    const fade = 1 - Math.abs(i) / (extSteps + 2);
+    const a1 = cam.project2d(-extSpan, 0, t);
+    const a2 = cam.project2d(extSpan, 0, t);
+    canvas.drawLine(a1[0], a1[1], a2[0], a2[1], 1, accentRgb[0], accentRgb[1], accentRgb[2], 0.065 * fade);
+    const b1 = cam.project2d(t, 0, -extSpan);
+    const b2 = cam.project2d(t, 0, extSpan);
+    canvas.drawLine(b1[0], b1[1], b2[0], b2[1], 1, accentRgb[0], accentRgb[1], accentRgb[2], 0.065 * fade);
+  }
+
+  // Soft studio glow directly beneath the land center
+  const floorMid = cam.project2d(0, 0, 0);
+  canvas.fillSoftEllipse(floorMid[0], floorMid[1], 390, 120, accentRgb[0], accentRgb[1], accentRgb[2], 0.14, 1.8);
+
+  // 5. Parcel floor & depth-ordered back walls / edges
+  const baseCorners = [
+    [-halfW, 0, -halfD],
+    [halfW, 0, -halfD],
+    [halfW, 0, halfD],
+    [-halfW, 0, halfD]
+  ];
+  const topCorners = baseCorners.map(([bx, , bz]) => [bx, displayH, bz]);
+  const bProj = baseCorners.map((p) => cam.project(p[0], p[1], p[2]));
+  const tProj = topCorners.map((p) => cam.project(p[0], p[1], p[2]));
+  const b2 = bProj.map((p) => [p[0], p[1]]);
+  const t2 = tProj.map((p) => [p[0], p[1]]);
+
+  // Translucent tinted floor pad
+  canvas.fillPolygon(b2, 10, 28, 48, 0.72);
+  canvas.fillPolygon(b2, accentRgb[0], accentRgb[1], accentRgb[2], 0.17);
+
+  // Crisp internal parcel floor grid
+  const innerDivs = Math.max(4, Math.min(8, Math.round(maxSpan / 8)));
+  for (let i = 1; i < innerDivs; i += 1) {
+    const u = -halfW + (wM * i) / innerDivs;
+    const pA = cam.project2d(u, 0.01, -halfD);
+    const pB = cam.project2d(u, 0.01, halfD);
+    canvas.drawLine(pA[0], pA[1], pB[0], pB[1], 1, accentRgb[0], accentRgb[1], accentRgb[2], 0.22);
+    const v = -halfD + (dM * i) / innerDivs;
+    const pC = cam.project2d(-halfW, 0.01, v);
+    const pD = cam.project2d(halfW, 0.01, v);
+    canvas.drawLine(pC[0], pC[1], pD[0], pD[1], 1, accentRgb[0], accentRgb[1], accentRgb[2], 0.22);
+  }
+
+  // Classify each side wall & corner as back vs front relative to the chosen camera azimuth
+  const sideWalls = [
+    { a: 0, b: 1, n: [0, 0, -1] },
+    { a: 1, b: 2, n: [1, 0, 0] },
+    { a: 2, b: 3, n: [0, 0, 1] },
+    { a: 3, b: 0, n: [-1, 0, 0] }
+  ];
+  const backWalls = [];
+  const frontWalls = [];
+  for (const w of sideWalls) {
+    const mx = (baseCorners[w.a][0] + baseCorners[w.b][0]) * 0.5;
+    const mz = (baseCorners[w.a][2] + baseCorners[w.b][2]) * 0.5;
+    const dot = (cam.camX - mx) * w.n[0] + (cam.camZ - mz) * w.n[2];
+    if (dot < 0) backWalls.push(w);
+    else frontWalls.push(w);
+  }
+
+  for (const w of backWalls) {
+    canvas.fillPolygon([b2[w.a], b2[w.b], t2[w.b], t2[w.a]], wireRgb[0], wireRgb[1], wireRgb[2], 0.055);
+    canvas.drawLine(b2[w.a][0], b2[w.a][1], b2[w.b][0], b2[w.b][1], 1.8, wireRgb[0], wireRgb[1], wireRgb[2], 0.42);
+    canvas.drawLine(t2[w.a][0], t2[w.a][1], t2[w.b][0], t2[w.b][1], 1.4, wireRgb[0], wireRgb[1], wireRgb[2], 0.32);
+  }
+  // Classify each vertical corner pillar as front only if it touches at least one front wall
+  const frontCornerSet = new Set();
+  for (const w of frontWalls) {
+    frontCornerSet.add(w.a);
+    frontCornerSet.add(w.b);
+  }
+  for (let i = 0; i < 4; i += 1) {
+    if (frontCornerSet.has(i)) continue;
+    canvas.drawLine(
+      b2[i][0],
+      b2[i][1],
+      t2[i][0],
+      t2[i][1],
+      1.5,
+      wireRgb[0],
+      wireRgb[1],
+      wireRgb[2],
+      0.34
+    );
+  }
+
+  // 6. Render sculptures strictly back-to-front by camera depth
+  const nameplateQueue = [];
+  const sculptureAvoidBoxes = [];
+  if (items.length > 0) {
+    const voxelScCount = items.filter((it) => it.voxels.length > 0).length;
+    const maxVoxPerSc = Math.max(100, Math.min(340, Math.floor(680 / Math.max(1, voxelScCount))));
+
+    const sortedItems = items
+      .map((it) => ({ it, depth: cam.project(it.x, it.y + it.height * 0.35, it.z)[2] }))
+      .sort((a, b) => b.depth - a.depth);
+
+    for (const { it } of sortedItems) {
+      if (it.voxels.length > 0 && it.voxelBounds) {
+        const vb = it.voxelBounds;
+        const spanX = Math.max(0.2, vb.maxX - vb.minX);
+        const spanY = Math.max(0.2, vb.maxY - vb.minY);
+        const spanZ = Math.max(0.2, vb.maxZ - vb.minZ);
+        const rawMax = Math.max(spanX, spanY, spanZ, 0.25);
+        const targetSpan = Math.max(it.radiusX * 2, it.radiusZ * 2, it.height);
+        const fitScale = targetSpan / rawMax;
+        const midX = (vb.minX + vb.maxX) * 0.5;
+        const midZ = (vb.minZ + vb.maxZ) * 0.5;
+        const cosY = Math.cos(it.yawRad);
+        const sinY = Math.sin(it.yawRad);
+
+        // Ground shadow ellipse beneath the voxel sculpture
+        const [gx, gy, , gScale] = cam.project(it.x, 0.02, it.z);
+        const srX = Math.max(12, Math.max(it.radiusX, it.radiusZ) * gScale * 1.05);
+        canvas.fillSoftEllipse(gx, gy + 2, srX, Math.max(5, srX * 0.34), 2, 5, 14, 0.58, 1.7);
+
+        const step = it.voxels.length > maxVoxPerSc ? Math.ceil(it.voxels.length / maxVoxPerSc) : 1;
+        const sampled = [];
+        for (let vi = 0; vi < it.voxels.length; vi += step) {
+          const v = it.voxels[vi];
+          const vx = Number(v?.x);
+          const vy = Number(v?.y);
+          const vz = Number(v?.z);
+          if (!Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)) continue;
+          const lx = (vx - midX) * fitScale;
+          const ly = (vy - vb.minY) * fitScale;
+          const lz = (vz - midZ) * fitScale;
+          const wx = it.x + lx * cosY - lz * sinY;
+          const wy = it.y + ly;
+          const wz = it.z + lx * sinY + lz * cosY;
+          const depth = cam.project(wx, wy, wz)[2];
+          sampled.push({ wx, wy, wz, depth, rgb: parseHexRgb(v.color, it.rgb) });
+        }
+        sampled.sort((a, b) => b.depth - a.depth);
+        const cubeHalf = Math.max(
+          targetSpan * 0.028,
+          Math.min(targetSpan * 0.11, (targetSpan / Math.max(4, Math.cbrt(sampled.length) * 1.85)) * 0.52)
+        );
+        for (const sv of sampled) {
+          drawShaded3dBox(canvas, cam, {
+            cx: sv.wx,
+            cy: sv.wy + cubeHalf,
+            cz: sv.wz,
+            hx: cubeHalf,
+            hy: cubeHalf,
+            hz: cubeHalf,
+            yawRad: it.yawRad,
+            rgb: sv.rgb,
+            alpha: 0.96
+          });
+        }
+      } else if (it.thumb) {
+        // Real decoded PNG 3D thumbnail floating cleanly over its anchored glowing pedestal!
+        const [gx, gy, , gScale] = cam.project(it.x, 0.02, it.z);
+        const srX = Math.max(14, it.radiusX * gScale * 1.2);
+        canvas.fillSoftEllipse(gx, gy + 2, srX, Math.max(6, srX * 0.34), 2, 5, 14, 0.62, 1.6);
+        canvas.strokeEllipse(gx, gy, srX * 0.78, Math.max(4, srX * 0.27), 1.4, it.rgb[0], it.rgb[1], it.rgb[2], 0.78);
+        const cardH = Math.max(76, Math.min(138, count <= 2 ? 132 : count <= 4 ? 110 : 88));
+        const cardW = Math.round(cardH * Math.max(0.85, Math.min(1.5, it.thumb.width / it.thumb.height)));
+        const topPt = cam.project2d(it.x, it.y + it.height * 0.5, it.z);
+        const cx = Math.max(48, Math.min(OG_WIDTH - 48 - cardW, topPt[0] - cardW / 2));
+        const cy = Math.max(OG_SAFE_ZONES.stageTopY + 8, Math.min(gy - cardH - 16, topPt[1] - cardH * 0.65));
+        canvas.drawLine(gx, gy, cx + cardW / 2, cy + cardH, 1.8, it.rgb[0], it.rgb[1], it.rgb[2], 0.72);
+        canvas.fillCircle(gx, gy, 3.5, 255, 255, 255, 0.95);
+        canvas.fillRoundedRect(cx - 2, cy + 2, cardW + 4, cardH + 4, 14, 2, 5, 14, 0.55);
+        canvas.fillRoundedRect(cx, cy, cardW, cardH, 12, 8, 15, 32, 0.94);
+        canvas.drawRgbaSprite(it.thumb, cx + 2, cy + 2, cardW - 4, cardH - 4, { alpha: 1, clipRadius: 10 });
+        canvas.strokeRoundedRect(cx, cy, cardW, cardH, 12, 1.8, it.rgb[0], it.rgb[1], it.rgb[2], 0.85);
+        sculptureAvoidBoxes.push({ x0: cx, y0: cy, x1: cx + cardW, y1: cy + cardH });
+        if (it.title && nameplateQueue.length < 5) {
+          nameplateQueue.push({ title: it.title, anchorX: cx + cardW / 2, anchorY: cy, rgb: it.rgb });
+        }
+      } else {
+        // Sculpted multi-faceted holographic monument + nameplate for freshly placed GLBs awaiting WebGL capture
+        const [gx, gy, , gScale] = cam.project(it.x, 0.02, it.z);
+        const monR = Math.max(it.radiusX, it.radiusZ);
+        const topPt = drawFaceted3dMonument(canvas, cam, {
+          x: it.x,
+          y: it.y,
+          z: it.z,
+          radius: monR,
+          height: it.height,
+          yawRad: it.yawRad,
+          rgb: it.rgb,
+          variant: it.index
+        });
+        const halfPx = Math.max(18, monR * gScale * 0.95);
+        sculptureAvoidBoxes.push({
+          x0: Math.min(gx, topPt[0]) - halfPx,
+          y0: topPt[1] - 4,
+          x1: Math.max(gx, topPt[0]) + halfPx,
+          y1: gy + 10
+        });
+        if (it.title && nameplateQueue.length < 5) {
+          nameplateQueue.push({ title: it.title, anchorX: topPt[0], anchorY: topPt[1], rgb: it.rgb });
+        }
       }
     }
   } else {
-    drawMiniIsoCube(0, 6, 0, 44, [0, 245, 212]);
-    drawMiniIsoCube(0, 52, 0, 28, [255, 209, 102]);
+    // Empty open land: sleek luminous beacon crystal inviting creators & AI agents to build
+    drawFaceted3dMonument(canvas, cam, {
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: Math.max(1.2, maxSpan * 0.1),
+      height: Math.max(2.6, displayH * 0.56),
+      yawRad: 0.4,
+      rgb: accentRgb,
+      variant: 0
+    });
   }
 
-  // Front prism wireframe edges & glowing corner nodes
-  const frontEdges = [
-    [b1, b2],
-    [b2, b3],
-    [b1, t1],
-    [b2, t2],
-    [b3, t3],
-    [t0, t1],
-    [t1, t2],
-    [t2, t3],
-    [t3, t0]
-  ];
-  for (const [pA, pB] of frontEdges) {
-    canvas.drawLine(pA[0], pA[1], pB[0], pB[1], 3, wireRgb[0], wireRgb[1], wireRgb[2], 0.9);
+  // 7. Crisp glowing front wireframe edges & corner nodes
+  const drawGlowEdge = (pA, pB, coreW = 2.2, alpha = 0.9) => {
+    canvas.drawLine(pA[0], pA[1], pB[0], pB[1], coreW + 3.5, wireRgb[0], wireRgb[1], wireRgb[2], alpha * 0.16);
+    canvas.drawLine(pA[0], pA[1], pB[0], pB[1], coreW, wireRgb[0], wireRgb[1], wireRgb[2], alpha);
+  };
+  for (const w of frontWalls) {
+    drawGlowEdge(b2[w.a], b2[w.b], 2.5, 0.92);
+    drawGlowEdge(t2[w.a], t2[w.b], 2.0, 0.72);
   }
-  for (const pt of [t0, t1, t2, t3, b2]) {
-    canvas.fillCircle(pt[0], pt[1], 5, 255, 255, 255, 0.95);
-    canvas.fillCircle(pt[0], pt[1], 3, accentRgb[0], accentRgb[1], accentRgb[2], 1);
+  for (let i = 0; i < 4; i += 1) {
+    if (!frontCornerSet.has(i)) continue;
+    drawGlowEdge(b2[i], t2[i], 2.1, 0.78);
+  }
+  for (let i = 0; i < 4; i += 1) {
+    const isBack = !frontCornerSet.has(i);
+    const nodeA = isBack ? 0.45 : 0.95;
+    canvas.fillCircle(t2[i][0], t2[i][1], isBack ? 3.2 : 4.5, wireRgb[0], wireRgb[1], wireRgb[2], nodeA * 0.45);
+    canvas.fillCircle(t2[i][0], t2[i][1], isBack ? 2.0 : 2.8, 255, 255, 255, nodeA);
+    if (!isBack) {
+      canvas.fillCircle(b2[i][0], b2[i][1], 4.2, accentRgb[0], accentRgb[1], accentRgb[2], 0.45);
+      canvas.fillCircle(b2[i][0], b2[i][1], 2.5, 255, 255, 255, 0.92);
+    }
   }
 
-  // Subtle corner frame & compact land metadata strip (keeping center open for the SPRAY.LAND logotype)
-  canvas.strokeRoundedRect(20, 20, OG_WIDTH - 40, OG_HEIGHT - 40, 22, 2, 0, 245, 212, 0.26);
-  const wFt = Math.round(wM * FEET_PER_METER);
-  const dFt = Math.round(dM * FEET_PER_METER);
-  const hFt = Math.round(hM * FEET_PER_METER);
-  const topLabel = wrapUpperLines(landName, 26, 1)[0];
-  const topPillW = Math.min(620, Math.max(240, topLabel.length * 19 + 46));
-  canvas.fillRoundedRect(44, 40, topPillW, 48, 16, 6, 10, 22, 0.78);
-  canvas.strokeRoundedRect(44, 40, topPillW, 48, 16, 1.5, wireRgb[0], wireRgb[1], wireRgb[2], 0.65);
-  canvas.drawText(topLabel, 66, 54, 3.0, 255, 255, 255, 0.98, 1);
+  // 8. Clean non-overlapping floating object title pills fanned cleanly around sculpture bodies
+  if (nameplateQueue.length > 0) {
+    drawNonOverlappingNameplates(canvas, nameplateQueue, {
+      minX: OG_SAFE_ZONES.stageLeftX,
+      maxX: OG_SAFE_ZONES.stageRightX,
+      minY: OG_SAFE_ZONES.stageTopY + 2,
+      maxY: OG_SAFE_ZONES.stageBottomY - 8,
+      avoidBoxes: sculptureAvoidBoxes
+    });
+  }
 
-  const artChip =
+  // 9. Cleanly organized top header (Title + Creator/Artwork/Size chips on left, REAL SPRAY.LAND logo on right)
+  const creatorLabel = resolveOgCreatorLabel(parcel);
+  const artText =
     visibleSculptures.length > 0
-      ? `${visibleSculptures.length} 3D ARTWORK${visibleSculptures.length === 1 ? '' : 'S'}`
-      : 'OPEN FOR 3D ART';
-  const bottomMeta = `${wFt}X${dFt}X${hFt} FT | ${artChip}`;
-  const botPillW = Math.min(540, bottomMeta.length * 14 + 44);
-  canvas.fillRoundedRect(44, OG_HEIGHT - 84, botPillW, 40, 14, 6, 10, 22, 0.76);
-  canvas.strokeRoundedRect(44, OG_HEIGHT - 84, botPillW, 40, 14, 1.5, 0, 245, 212, 0.45);
-  canvas.drawText(bottomMeta, 64, OG_HEIGHT - 72, 2.2, 206, 244, 240, 0.96, 1);
+      ? `${visibleSculptures.length} 3D Artwork${visibleSculptures.length === 1 ? '' : 's'}`
+      : 'Open for 3D Art';
+  const dimText = formatOgLandDimensions({ widthMeters: wM, depthMeters: dM, heightMeters: hM }, { unitSystem });
+  const deedToken = parcel?.landDeed?.tokenId ?? parcel?.landDeed?.token_id ?? null;
 
-  const ownerHandle = String(parcel?.ownerUsername || parcel?.stewardUsername || '').trim();
-  const rightTag = ownerHandle ? `@${ownerHandle.slice(0, 18)}` : 'SPRAY LAND';
-  const rightTagW = rightTag.length * 14 + 38;
-  canvas.fillRoundedRect(OG_WIDTH - 44 - rightTagW, OG_HEIGHT - 84, rightTagW, 40, 14, 6, 10, 22, 0.76);
-  canvas.drawText(rightTag, OG_WIDTH - 44 - rightTagW + 19, OG_HEIGHT - 72, 2.2, 255, 225, 148, 0.95, 1);
+  const chips = [];
+  if (creatorLabel) {
+    chips.push({
+      text: creatorLabel,
+      bgRgb: [32, 24, 12],
+      borderRgb: [255, 209, 102],
+      borderAlpha: 0.48,
+      fgRgb: [255, 226, 148]
+    });
+  }
+  chips.push({
+    text: artText,
+    dotRgb: accentRgb,
+    bgRgb: [8, 26, 36],
+    borderRgb: accentRgb,
+    borderAlpha: 0.46,
+    fgRgb: [164, 250, 238]
+  });
+  if (dimText) {
+    chips.push({
+      text: dimText,
+      bgRgb: [12, 20, 38],
+      borderRgb: [148, 163, 184],
+      borderAlpha: 0.34,
+      fgRgb: [214, 224, 240]
+    });
+  }
+  if (deedToken !== null && deedToken !== undefined && String(deedToken).trim() !== '') {
+    chips.push({
+      text: `Deed #${String(deedToken).trim()}`,
+      bgRgb: [10, 32, 26],
+      borderRgb: [52, 211, 153],
+      borderAlpha: 0.46,
+      fgRgb: [167, 243, 208]
+    });
+  } else if (isFrozen) {
+    chips.push({
+      text: 'Frozen',
+      bgRgb: [12, 28, 46],
+      borderRgb: [125, 211, 252],
+      borderAlpha: 0.5,
+      fgRgb: [186, 230, 253]
+    });
+  }
 
-  // 3. Official SPRAY.LAND logotype centered squarely in the middle over the land preview
-  drawCenteredSprayLandLogotype(canvas, { variant: 'overlay' });
+  drawOrganizedOgHeader(canvas, {
+    title: landName,
+    chips,
+    accentRgb: wireRgb
+  });
 
   return encodeCanvasPng(canvas);
 }
 
 /**
- * Renders a crisp 1200x630 PNG Open Graph preview image for an individual 3D sculpture
- * with the official SPRAY.LAND logotype centered squarely in the middle.
+ * Renders a crisp 1200x630 PNG Open Graph & X.com preview image for an individual 3D sculpture:
+ * - Cleanly organized top header (Artwork Title + `on Land · @creator · format` on left,
+ *   REAL SPRAY.LAND lockup on right).
+ * - Unobstructed best-angled 3/4 hero stage (real PNG thumbnail, real depth-sorted 3D voxels,
+ *   or sleek holographic pedestal monument).
+ * - Full 98px X.com bottom safe-zone clear of text and overlapping UI.
  */
-export async function renderSculptureOgPng({ sculpture = null, parcel = null } = {}) {
-  const canvas = createCanvas(OG_WIDTH, OG_HEIGHT);
-  const title = String(sculpture?.title || '3D Artwork').trim();
+export async function renderSculptureOgPng({
+  sculpture = null,
+  parcel = null,
+  previewImageBytes = null
+} = {}) {
+  const assets = await getDecodedBrandAssets();
+  const canvas = createCanvas(OG_WIDTH, OG_HEIGHT, assets);
+  const title = String(sculpture?.title || '3D Artwork').trim() || '3D Artwork';
   const landName = resolveLandDisplayName(
     {
       customName: parcel?.customName || sculpture?.parcelName || '',
@@ -840,43 +2521,46 @@ export async function renderSculptureOgPng({ sculpture = null, parcel = null } =
       firstSculptureTitle: parcel?.firstSculptureTitle || title || '',
       placeName: parcel?.placeName || sculpture?.placeName || ''
     },
-    { fallback: 'SPRAY.LAND' }
+    { fallback: '' }
   );
   const voxels = Array.isArray(sculpture?.voxels) ? sculpture.voxels : [];
+  const accentRgb = [0, 245, 212];
 
-  paintMidnightBackdrop(canvas, { spotlightX: 600, spotlightY: 320 });
+  paintMidnightBackdrop(canvas, {
+    spotlightX: 600,
+    spotlightY: 332,
+    primaryGlow: accentRgb,
+    secondaryGlow: [168, 85, 247],
+    showGrid: true
+  });
 
-  const cx = 600;
-  const cy = 345;
-  const drawIsoVoxel = (sx, sy, size, rgb) => {
-    const hw = size * 0.866;
-    const hh = size * 0.46;
-    const bh = size * 0.9;
-    canvas.fillPolygon(
-      [[sx, sy - bh - hh], [sx + hw, sy - bh], [sx, sy - bh + hh], [sx - hw, sy - bh]],
-      Math.min(255, rgb[0] + 35),
-      Math.min(255, rgb[1] + 35),
-      Math.min(255, rgb[2] + 35),
-      0.95
-    );
-    canvas.fillPolygon(
-      [[sx - hw, sy - bh], [sx, sy - bh + hh], [sx, sy + hh], [sx - hw, sy]],
-      rgb[0],
-      rgb[1],
-      rgb[2],
-      0.92
-    );
-    canvas.fillPolygon(
-      [[sx + hw, sy - bh], [sx, sy - bh + hh], [sx, sy + hh], [sx + hw, sy]],
-      Math.round(rgb[0] * 0.68),
-      Math.round(rgb[1] * 0.68),
-      Math.round(rgb[2] * 0.68),
-      0.92
-    );
-  };
+  // Check if we have a real decodable PNG preview thumbnail for this sculpture
+  let thumbImg = null;
+  if (previewImageBytes instanceof Uint8Array) {
+    thumbImg = await decodePngToRgba(previewImageBytes, { maxDim: 1024 });
+  } else if (sculpture?.previewDataUrl) {
+    const dec = decodeOgImageDataUrl(sculpture.previewDataUrl);
+    if (dec?.mime === 'image/png') {
+      thumbImg = await decodePngToRgba(dec.bytes, { maxDim: 1024 });
+    }
+  }
 
-  if (voxels.length > 0) {
-    const maxSample = 140;
+  if (thumbImg) {
+    canvas.fillSoftEllipse(600, 488, 280, 46, 0, 245, 212, 0.16, 1.8);
+    canvas.strokeEllipse(600, 488, 220, 30, 1.4, 0, 245, 212, 0.32);
+    const availW = 760;
+    const availH = 368;
+    const scale = Math.min(availW / thumbImg.width, availH / thumbImg.height);
+    const dw = Math.round(thumbImg.width * scale);
+    const dh = Math.round(thumbImg.height * scale);
+    const dx = Math.round((OG_WIDTH - dw) / 2);
+    const dy = Math.round(136 + (availH - dh) / 2);
+    canvas.fillRoundedRect(dx - 4, dy + 4, dw + 8, dh + 8, 20, 2, 5, 14, 0.56);
+    canvas.fillRoundedRect(dx - 2, dy - 2, dw + 4, dh + 4, 18, 9, 16, 34, 0.92);
+    canvas.drawRgbaSprite(thumbImg, dx, dy, dw, dh, { alpha: 1, clipRadius: 16 });
+    canvas.strokeRoundedRect(dx - 2, dy - 2, dw + 4, dh + 4, 18, 1.8, 0, 245, 212, 0.45);
+  } else if (voxels.length > 0) {
+    const maxSample = 520;
     const step = voxels.length > maxSample ? Math.ceil(voxels.length / maxSample) : 1;
     const pts = [];
     let minX = Infinity;
@@ -891,7 +2575,7 @@ export async function renderSculptureOgPng({ sculpture = null, parcel = null } =
       const vy = Number(v?.y);
       const vz = Number(v?.z);
       if (!Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)) continue;
-      pts.push({ x: vx, y: vy, z: vz, rgb: parseHexRgb(v.color, [0, 245, 212]) });
+      pts.push({ x: vx, y: vy, z: vz, rgb: parseHexRgb(v.color, accentRgb) });
       if (vx < minX) minX = vx;
       if (vx > maxX) maxX = vx;
       if (vy < minY) minY = vy;
@@ -900,45 +2584,160 @@ export async function renderSculptureOgPng({ sculpture = null, parcel = null } =
       if (vz > maxZ) maxZ = vz;
     }
     if (pts.length > 0) {
-      const midX = (minX + maxX) / 2;
-      const midY = (minY + maxY) / 2;
-      const midZ = (minZ + maxZ) / 2;
-      const span = Math.max(0.25, maxX - minX, maxY - minY, maxZ - minZ);
-      const unit = Math.min(260 / span, 220);
-      const blockSize = Math.max(10, Math.min(36, 220 / Math.max(3, Math.cbrt(pts.length) * 1.4)));
-      pts.sort((a, b) => a.x + a.z + a.y * 0.5 - (b.x + b.z + b.y * 0.5));
-      for (const p of pts) {
-        const nx = (p.x - midX) * unit;
-        const ny = (p.y - midY) * unit;
-        const nz = (p.z - midZ) * unit;
-        const sx = cx + (nx - nz) * 0.866;
-        const sy = cy + (nx + nz) * 0.44 - ny;
-        drawIsoVoxel(sx, sy, blockSize, p.rgb);
+      // Scale small voxel units (e.g. 0.4m sculptures) up to a ~10-unit studio scale so camera near-plane never dwarfs them
+      const rawSx = Math.max(0.05, maxX - minX);
+      const rawSy = Math.max(0.05, maxY - minY);
+      const rawSz = Math.max(0.05, maxZ - minZ);
+      const normScale = 10 / Math.max(rawSx, rawSy, rawSz);
+      const sx = rawSx * normScale;
+      const sy = rawSy * normScale;
+      const sz = rawSz * normScale;
+      const midX = (minX + maxX) * 0.5;
+      const midZ = (minZ + maxZ) * 0.5;
+      const best = selectBestSculptureCameraAngle({ sizeX: sx, sizeY: sy, sizeZ: sz });
+      const pad = 0.85;
+      const cam = buildFittedPerspectiveCamera({
+        pointsToFit: [
+          [-sx / 2 - pad, 0, -sz / 2 - pad],
+          [sx / 2 + pad, 0, -sz / 2 - pad],
+          [sx / 2 + pad, 0, sz / 2 + pad],
+          [-sx / 2 - pad, 0, sz / 2 + pad],
+          [-sx / 2 - pad, sy + pad, -sz / 2 - pad],
+          [sx / 2 + pad, sy + pad, -sz / 2 - pad],
+          [sx / 2 + pad, sy + pad, sz / 2 + pad],
+          [-sx / 2 - pad, sy + pad, sz / 2 + pad]
+        ],
+        targetX: 0,
+        targetY: sy * 0.48,
+        targetZ: 0,
+        azimuthDeg: best.azimuthDeg,
+        elevationDeg: best.elevationDeg,
+        stageLeft: 180,
+        stageRight: 1020,
+        stageTop: 138,
+        stageBottom: 492,
+        fovDeg: 30,
+        padding: 0.05
+      });
+
+      // Ground turntable ring directly under the sculpture's projected base
+      const [baseX, baseY, , baseScale] = cam.project(0, 0, 0);
+      const ringRx = Math.max(120, Math.min(280, Math.max(sx, sz) * baseScale * 0.82));
+      const ringRy = Math.max(22, Math.round(ringRx * 0.2));
+      canvas.fillSoftEllipse(baseX, baseY + 6, ringRx * 1.25, ringRy * 1.35, 0, 245, 212, 0.16, 1.8);
+      canvas.fillSoftEllipse(baseX, baseY + 2, ringRx * 0.72, ringRy * 0.78, 2, 5, 14, 0.65, 1.6);
+      canvas.strokeEllipse(baseX, baseY + 4, ringRx, ringRy, 1.5, 0, 245, 212, 0.36);
+      canvas.strokeEllipse(baseX, baseY + 4, ringRx * 0.68, ringRy * 0.68, 1.0, 255, 62, 127, 0.28);
+
+      const cubeHalf = Math.max(
+        0.22,
+        Math.min(1.15, (10 / Math.max(3.5, Math.cbrt(pts.length) * 1.7)) * 0.52)
+      );
+      const sorted = pts
+        .map((p) => {
+          const wx = (p.x - midX) * normScale;
+          const wy = (p.y - minY) * normScale;
+          const wz = (p.z - midZ) * normScale;
+          return { wx, wy, wz, rgb: p.rgb, depth: cam.project(wx, wy, wz)[2] };
+        })
+        .sort((a, b) => b.depth - a.depth);
+      for (const p of sorted) {
+        drawShaded3dBox(canvas, cam, {
+          cx: p.wx,
+          cy: p.wy + cubeHalf,
+          cz: p.wz,
+          hx: cubeHalf,
+          hy: cubeHalf,
+          hz: cubeHalf,
+          rgb: p.rgb,
+          alpha: 0.97
+        });
       }
     }
   } else {
-    // Sleek glowing 3D model monument pedestal when sculpture is a custom GLB/OBJ/STL/PLY asset
-    drawIsoVoxel(cx, cy + 70, 92, [20, 44, 72]);
-    drawIsoVoxel(cx, cy - 20, 74, [0, 245, 212]);
-    drawIsoVoxel(cx + 22, cy - 86, 48, [255, 62, 127]);
-    drawIsoVoxel(cx - 48, cy - 34, 42, [255, 209, 102]);
+    // Sleek multi-faceted 3D showcase monument for custom GLB/OBJ/STL assets awaiting browser snapshot
+    const cam = buildFittedPerspectiveCamera({
+      pointsToFit: [
+        [-5.2, 0, -4.5],
+        [5.2, 0, 4.5],
+        [-5.2, 7.2, 4.5],
+        [5.2, 7.2, -4.5]
+      ],
+      targetX: 0,
+      targetY: 3.1,
+      targetZ: 0,
+      azimuthDeg: 34,
+      elevationDeg: 19,
+      stageLeft: 220,
+      stageRight: 980,
+      stageTop: 138,
+      stageBottom: 492,
+      fovDeg: 31,
+      padding: 0.04
+    });
+    const [baseX, baseY, , baseScale] = cam.project(0, 0, 0);
+    const ringRx = Math.max(150, Math.min(310, 5.2 * baseScale * 0.96));
+    const ringRy = Math.max(28, Math.round(ringRx * 0.23));
+    canvas.fillSoftEllipse(baseX, baseY + 6, ringRx * 1.25, ringRy * 1.35, 0, 245, 212, 0.16, 1.8);
+    canvas.strokeEllipse(baseX, baseY + 4, ringRx, ringRy, 1.5, 0, 245, 212, 0.36);
+    canvas.strokeEllipse(baseX, baseY + 4, ringRx * 0.68, ringRy * 0.68, 1.0, 255, 62, 127, 0.28);
+
+    const monuments = [
+      { x: -4.2, y: 0, z: -2.0, radius: 1.2, height: 3.1, yawRad: 0.9, rgb: [255, 62, 127], variant: 1 },
+      { x: 4.1, y: 0, z: -1.8, radius: 1.1, height: 2.6, yawRad: -0.5, rgb: [255, 209, 102], variant: 2 },
+      { x: 0, y: 0, z: 0, radius: 3.0, height: 6.6, yawRad: 0.25, rgb: [0, 245, 212], variant: 0 }
+    ]
+      .map((m) => ({ m, depth: cam.project(m.x, m.height * 0.3, m.z)[2] }))
+      .sort((a, b) => b.depth - a.depth);
+    for (const { m } of monuments) {
+      drawFaceted3dMonument(canvas, cam, m);
+    }
   }
 
-  canvas.strokeRoundedRect(20, 20, OG_WIDTH - 40, OG_HEIGHT - 40, 22, 2, 0, 245, 212, 0.28);
+  const creatorLabel = resolveOgCreatorLabel(sculpture);
+  const fmt = String(sculpture?.customModel?.format || '').trim().toUpperCase();
+  const voxCount = Number(sculpture?.voxelCount || voxels.length || 0);
+  const kindLabel =
+    sculpture?.modelType === 'custom-3d' || fmt
+      ? `${fmt || 'GLB'} 3D Model`
+      : voxCount > 0
+        ? `${voxCount.toLocaleString('en-US')} Voxels`
+        : '3D AR Artwork';
 
-  const titleLine = wrapUpperLines(title, 28, 1)[0];
-  const titleW = Math.min(640, Math.max(220, titleLine.length * 18 + 44));
-  canvas.fillRoundedRect(44, 40, titleW, 46, 15, 6, 10, 22, 0.8);
-  canvas.strokeRoundedRect(44, 40, titleW, 46, 15, 1.5, 0, 245, 212, 0.55);
-  canvas.drawText(titleLine, 64, 53, 2.8, 255, 255, 255, 0.98, 1);
+  const chips = [];
+  if (landName && landName.toUpperCase() !== 'SPRAY.LAND') {
+    chips.push({
+      text: `on ${landName}`,
+      dotRgb: [255, 62, 127],
+      bgRgb: [28, 12, 30],
+      borderRgb: [255, 62, 127],
+      borderAlpha: 0.48,
+      fgRgb: [255, 204, 224]
+    });
+  }
+  if (creatorLabel) {
+    chips.push({
+      text: creatorLabel,
+      bgRgb: [32, 24, 12],
+      borderRgb: [255, 209, 102],
+      borderAlpha: 0.48,
+      fgRgb: [255, 226, 148]
+    });
+  }
+  chips.push({
+    text: kindLabel,
+    dotRgb: accentRgb,
+    bgRgb: [8, 26, 36],
+    borderRgb: accentRgb,
+    borderAlpha: 0.44,
+    fgRgb: [164, 250, 238]
+  });
 
-  const metaLine = wrapUpperLines(`ON ${landName}`, 32, 1)[0];
-  const metaW = Math.min(580, Math.max(200, metaLine.length * 14 + 44));
-  canvas.fillRoundedRect(44, OG_HEIGHT - 84, metaW, 40, 14, 6, 10, 22, 0.78);
-  canvas.drawText(metaLine, 64, OG_HEIGHT - 72, 2.2, 180, 245, 236, 0.95, 1);
-
-  // Centered SPRAY.LAND logotype over the sculpture preview
-  drawCenteredSprayLandLogotype(canvas, { variant: 'overlay' });
+  drawOrganizedOgHeader(canvas, {
+    title,
+    chips,
+    accentRgb
+  });
 
   return encodeCanvasPng(canvas);
 }
@@ -1071,9 +2870,10 @@ export function buildLandOgMetadata({
   const visibleObjects = (sculptures || []).filter((s) => s && !s.hidden);
   const visibleCount = visibleObjects.length;
   const featuredTitles = visibleObjects
-    .map((s) => truncateCleanText(s?.title || '', 42))
+    .map((s) => truncateCleanText(s?.title || '', 38))
     .filter(Boolean)
-    .slice(0, 2);
+    .slice(0, 3);
+  const creatorLabel = resolveOgCreatorLabel(parcel);
   const targetAppUrl = buildParcelShareUrl({
     origin: publicUrl,
     pathname: '/',
@@ -1096,31 +2896,37 @@ export function buildLandOgMetadata({
   const ogVersion = updatedStamp ? `${contentSig}-${updatedStamp}` : contentSig;
   const ogImageUrl = `${cleanApiOrigin}/api/og/land/${encodeURIComponent(cleanPid)}.png?v=${encodeURIComponent(ogVersion)}`;
   const ogMode = normalizeLandOgImageMode(parcel?.ogImageMode ?? parcel?.settings?.ogImageMode);
+  const storedAutoSig = String(parcel?.ogPreviewSig ?? parcel?.settings?.ogPreviewSig ?? '').trim();
   const storedPreviewUrl =
     ogMode === 'custom'
       ? parcel?.ogCustomImageUrl ?? parcel?.settings?.ogCustomImageUrl
-      : ogMode === 'auto'
-      ? parcel?.ogPreviewImageUrl ?? parcel?.settings?.ogPreviewImageUrl
-      : '';
-  const ogImageMime = detectOgImageMime(storedPreviewUrl);
+      : ogMode === 'auto' && storedAutoSig && storedAutoSig === contentSig
+        ? parcel?.ogPreviewImageUrl ?? parcel?.settings?.ogPreviewImageUrl
+        : '';
+  // When no fresh auto snapshot matches contentSig, server outputs PNG (`renderLandOgPng`)
+  const ogImageMime = storedPreviewUrl ? detectOgImageMime(storedPreviewUrl) : 'image/png';
 
   const ogTitle = `${landName} — View & Build in 3D on SPRAY.LAND`;
+  const creatorClause = creatorLabel ? ` by ${creatorLabel}` : '';
   const featuredSuffix =
     featuredTitles.length > 0 ? ` featuring ${featuredTitles.join(', ')}` : '';
   const ogDescription =
     visibleCount > 0
       ? truncateCleanText(
-          `Explore ${landName} (${visibleCount} 3D artwork${visibleCount === 1 ? '' : 's'}${featuredSuffix}) on SPRAY.LAND. View it in 3D, add your own art, or hand this land to your AI agent to add 3D models.`,
+          `Explore ${landName}${creatorClause} (${visibleCount} 3D artwork${visibleCount === 1 ? '' : 's'}${featuredSuffix}) on SPRAY.LAND. View it in 3D, add your own art, or hand this land to your AI agent to add 3D models.`,
           240
         )
-      : `Explore ${landName} on SPRAY.LAND. View it in 3D, add your own art, or hand this land to your AI agent to add 3D models.`;
+      : truncateCleanText(
+          `Explore ${landName}${creatorClause} on SPRAY.LAND. View it in 3D, add your own art, or hand this land to your AI agent to add 3D models.`,
+          240
+        );
   const ogImageAlt =
     visibleCount > 0
       ? truncateCleanText(
-          `${landName} — 3D Land preview with ${visibleCount} 3D artwork${visibleCount === 1 ? '' : 's'}${featuredSuffix} on SPRAY.LAND`,
-          180
+          `${landName}${creatorClause} — angled 3D Land preview with ${visibleCount} 3D artwork${visibleCount === 1 ? '' : 's'}${featuredSuffix} on SPRAY.LAND`,
+          190
         )
-      : `${landName} — 3D Land on SPRAY.LAND`;
+      : `${landName}${creatorClause} — 3D Land on SPRAY.LAND`;
   const modifiedTime = normalizeIsoTimestamp(
     parcel?.ogPreviewUpdatedAt ||
       parcel?.settings?.ogPreviewUpdatedAt ||
@@ -1131,7 +2937,10 @@ export function buildLandOgMetadata({
   return {
     parcelId: cleanPid,
     landName,
+    creatorLabel,
     visibleCount,
+    contentSig,
+    shareVersion: buildShortOgShareVersion(contentSig, updatedStamp),
     sharePageUrl,
     targetAppUrl,
     publicUrl: cleanPublic,
@@ -1240,6 +3049,7 @@ export function buildSculptureOgMetadata({
     },
     { fallback: 'SPRAY.LAND' }
   );
+  const creatorLabel = resolveOgCreatorLabel(sculpture);
   const cleanPublic = String(publicUrl || 'https://spray.land').replace(/\/+$/, '');
   const cleanApiOrigin = String(apiOrigin || '').replace(/\/+$/, '');
   const targetAppUrl = `${cleanPublic}/?sculpture=${encodeURIComponent(cleanId)}`;
@@ -1250,12 +3060,13 @@ export function buildSculptureOgMetadata({
 
   const ogTitle = `${title} on ${landName} — 3D AR Artwork on SPRAY.LAND`;
   const rawDesc = String(sculpture?.description || '').trim();
+  const creatorClause = creatorLabel ? ` by ${creatorLabel}` : '';
   const ogDescription = rawDesc
     ? truncateCleanText(rawDesc, 200)
-    : `Inspect "${title}" anchored on ${landName} in 3D & Mobile AR on SPRAY.LAND.`;
+    : `Inspect "${title}"${creatorClause} anchored on ${landName} in 3D & Mobile AR on SPRAY.LAND.`;
   const altDescSnippet = rawDesc ? ` — ${truncateCleanText(rawDesc, 110)}` : '';
   const ogImageAlt = truncateCleanText(
-    `${title} on ${landName}${altDescSnippet} — 3D AR Artwork on SPRAY.LAND`,
+    `${title} on ${landName}${creatorClause}${altDescSnippet} — 3D AR Artwork on SPRAY.LAND`,
     200
   );
   const modifiedTime = normalizeIsoTimestamp(sculpture?.updatedAt || sculpture?.createdAt);
@@ -1264,6 +3075,9 @@ export function buildSculptureOgMetadata({
     sculptureId: cleanId,
     title,
     landName,
+    creatorLabel,
+    contentSig,
+    shareVersion: buildShortOgShareVersion(contentSig, sculpture?.updatedAt || sculpture?.createdAt || ''),
     sharePageUrl,
     targetAppUrl,
     publicUrl: cleanPublic,

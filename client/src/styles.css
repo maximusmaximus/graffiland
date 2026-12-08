@@ -25806,6 +25806,83 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   background: radial-gradient(circle at 50% 50%, rgba(6, 10, 20, 0.46) 0%, rgba(6, 10, 20, 0.08) 62%);
 }
 
+.land-og-header-overlay {
+  position: absolute;
+  inset: 0 0 auto 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px 18px;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(4, 8, 18, 0.88) 0%,
+    rgba(4, 8, 18, 0.45) 64%,
+    rgba(4, 8, 18, 0) 100%
+  );
+}
+
+.land-og-header-title-block {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 7px;
+  border-left: 2.5px solid var(--og-accent, #00f5d4);
+}
+
+.land-og-header-title {
+  font-family: 'Audiowide', system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #f8fbff;
+  text-shadow: 0 1px 6px rgba(2, 5, 14, 0.88);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.land-og-header-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.land-og-header-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  font-size: 7px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.land-og-header-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.land-og-header-logo-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(7, 13, 28, 0.84);
+  border: 1px solid rgba(0, 245, 212, 0.38);
+  box-shadow: 0 2px 10px rgba(2, 5, 14, 0.55);
+}
+
 .land-og-dims-pill {
   position: absolute;
   bottom: 7px;

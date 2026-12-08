@@ -3645,6 +3645,7 @@ export default {
           user,
           volume: body?.volume || body || {}
         });
+        purgeOgEdgeCache({ parcelId });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Could not update 3D land volume', {
@@ -4684,6 +4685,38 @@ export default {
       }
     }
 
+    function purgeOgEdgeCache({ parcelId = '', sculptureId = '' } = {}) {
+      try {
+        const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
+        if (!edgeCache) return;
+        const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '');
+        const deletes = [];
+        const rawPid = String(parcelId || '').trim().toUpperCase();
+        if (rawPid) {
+          const cleanPid = encodeURIComponent(rawPid);
+          deletes.push(
+            edgeCache.delete(new Request(`${url.origin}/share/land/${cleanPid}`, { method: 'GET' })),
+            edgeCache.delete(new Request(`${url.origin}/api/og/land/${cleanPid}.png`, { method: 'GET' })),
+            edgeCache.delete(new Request(`${publicOrigin}/__og_spa__/parcel/${cleanPid}`, { method: 'GET' }))
+          );
+        }
+        const rawSid = String(sculptureId || '').trim();
+        if (rawSid) {
+          const cleanSid = encodeURIComponent(rawSid);
+          deletes.push(
+            edgeCache.delete(new Request(`${url.origin}/share/sculpture/${cleanSid}`, { method: 'GET' })),
+            edgeCache.delete(new Request(`${url.origin}/api/og/sculpture/${cleanSid}.png`, { method: 'GET' })),
+            edgeCache.delete(new Request(`${publicOrigin}/__og_spa__/sculpture/${cleanSid}`, { method: 'GET' }))
+          );
+        }
+        if (deletes.length === 0) return;
+        const purge = Promise.allSettled(deletes);
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(purge);
+      } catch {
+        // ignore edge cache purge errors
+      }
+    }
+
     async function loadFastSculptureForOg(rawId) {
       if (!env?.DB || !rawId) {
         return {
@@ -4836,17 +4869,46 @@ export default {
       }
 
       if (!outBytes) {
+        // Opportunistically fetch R2 PNG thumbnails for custom-3d sculptures lacking voxels
+        const previewImagesById = {};
+        if (ogMode !== 'logo' && env?.MEDIA_BUCKET && parcelSculptures.length > 0) {
+          const thumbCandidates = parcelSculptures
+            .filter(
+              (s) =>
+                s &&
+                !s.hidden &&
+                s.id &&
+                !(Array.isArray(s.voxels) && s.voxels.length > 0) &&
+                s.previewDataUrl &&
+                !String(s.previewDataUrl).startsWith('data:')
+            )
+            .slice(0, 5);
+          if (thumbCandidates.length > 0) {
+            await Promise.allSettled(
+              thumbCandidates.map(async (s) => {
+                const stored = await readStoredOgImageBytes(s.previewDataUrl);
+                if (stored?.bytes?.length && stored.mime === 'image/png') {
+                  previewImagesById[s.id] = stored.bytes;
+                }
+              })
+            );
+          }
+        }
         outBytes = await renderLandOgPng({
           parcel: parcelObj,
           sculptures: parcelSculptures,
-          mode: ogMode === 'logo' ? 'logo' : 'auto'
+          mode: ogMode === 'logo' ? 'logo' : 'auto',
+          previewImagesById
         });
         ogSource = ogMode === 'logo' ? 'brand-logo' : 'dynamic-isometric';
       }
 
-      const cacheControl = hasVersion
-        ? 'public, max-age=300, s-maxage=600'
-        : 'public, max-age=60, must-revalidate';
+      const cacheControl =
+        ogSource === 'dynamic-isometric'
+          ? 'public, max-age=30, s-maxage=45, must-revalidate'
+          : hasVersion
+            ? 'public, max-age=300, s-maxage=900'
+            : 'public, max-age=60, must-revalidate';
       storeOgEdgeCache(cacheKeyUrl, {
         bytes: outBytes,
         contentType: outMime,
@@ -4872,14 +4934,15 @@ export default {
     if (landShareMatch && (request.method === 'GET' || request.method === 'HEAD')) {
       const rawId = decodeURIComponent(landShareMatch[1] || '').trim();
       const slugHint = String(url.searchParams.get('slug') || '').replace(/-/g, ' ').trim();
-      const cacheKeyUrl = `${url.origin}${pathname}`;
+      const shareVer = String(url.searchParams.get('v') || '').trim();
+      const cacheKeyUrl = `${url.origin}${pathname}${shareVer ? `?v=${encodeURIComponent(shareVer)}` : ''}`;
       const cached = await matchOgEdgeCache(cacheKeyUrl);
       if (cached) {
         return buildRangeAwareWorkerResponse({
           bytes: cached.bytes,
           contentType: 'text/html; charset=utf-8',
           extraHeaders: {
-            'Cache-Control': 'public, max-age=60, s-maxage=120',
+            'Cache-Control': 'public, max-age=30, s-maxage=30, must-revalidate',
             'X-OG-Cache': 'HIT'
           }
         });
@@ -4901,13 +4964,13 @@ export default {
       storeOgEdgeCache(cacheKeyUrl, {
         bytes: htmlBytes,
         contentType: 'text/html; charset=utf-8',
-        cacheControl: 'public, max-age=60, s-maxage=120'
+        cacheControl: 'public, max-age=30, s-maxage=30, must-revalidate'
       });
       return buildRangeAwareWorkerResponse({
         bytes: htmlBytes,
         contentType: 'text/html; charset=utf-8',
         extraHeaders: {
-          'Cache-Control': 'public, max-age=60, s-maxage=120',
+          'Cache-Control': 'public, max-age=30, s-maxage=30, must-revalidate',
           'X-OG-Cache': 'MISS'
         }
       });
@@ -4955,7 +5018,18 @@ export default {
         }
       }
       if (!outBytes) {
-        if (sculptureObj.voxelCount > 0 && env?.DB) {
+        let previewImageBytes = null;
+        if (
+          sculptureObj?.previewDataUrl &&
+          !String(sculptureObj.previewDataUrl).startsWith('data:') &&
+          sculptureObj.voxelCount === 0
+        ) {
+          const thumbStored = await readStoredOgImageBytes(sculptureObj.previewDataUrl).catch(() => null);
+          if (thumbStored?.bytes?.length && thumbStored.mime === 'image/png') {
+            previewImageBytes = thumbStored.bytes;
+          }
+        }
+        if (!previewImageBytes && sculptureObj.voxelCount > 0 && env?.DB) {
           const voxRow = await env.DB.prepare('SELECT voxels_json FROM sculptures WHERE id = ? LIMIT 1')
             .bind(rawId)
             .first()
@@ -4970,12 +5044,16 @@ export default {
         }
         outBytes = await renderSculptureOgPng({
           sculpture: sculptureObj,
-          parcel: parcelObj
+          parcel: parcelObj,
+          previewImageBytes
         });
       }
-      const cacheControl = hasVersion
-        ? 'public, max-age=300, s-maxage=600'
-        : 'public, max-age=60, must-revalidate';
+      const cacheControl =
+        ogSource === 'dynamic-sculpture'
+          ? 'public, max-age=30, s-maxage=45, must-revalidate'
+          : hasVersion
+            ? 'public, max-age=300, s-maxage=900'
+            : 'public, max-age=60, must-revalidate';
       storeOgEdgeCache(cacheKeyUrl, {
         bytes: outBytes,
         contentType: outMime,
@@ -5000,14 +5078,15 @@ export default {
     const sculptureShareMatch = pathname.match(/^\/share\/sculpture\/([^/]+)$/i);
     if (sculptureShareMatch && (request.method === 'GET' || request.method === 'HEAD')) {
       const rawId = decodeURIComponent(sculptureShareMatch[1] || '').trim();
-      const cacheKeyUrl = `${url.origin}${pathname}`;
+      const shareVer = String(url.searchParams.get('v') || '').trim();
+      const cacheKeyUrl = `${url.origin}${pathname}${shareVer ? `?v=${encodeURIComponent(shareVer)}` : ''}`;
       const cached = await matchOgEdgeCache(cacheKeyUrl);
       if (cached) {
         return buildRangeAwareWorkerResponse({
           bytes: cached.bytes,
           contentType: 'text/html; charset=utf-8',
           extraHeaders: {
-            'Cache-Control': 'public, max-age=60, s-maxage=120',
+            'Cache-Control': 'public, max-age=30, s-maxage=30, must-revalidate',
             'X-OG-Cache': 'HIT'
           }
         });
@@ -5024,13 +5103,13 @@ export default {
       storeOgEdgeCache(cacheKeyUrl, {
         bytes: htmlBytes,
         contentType: 'text/html; charset=utf-8',
-        cacheControl: 'public, max-age=60, s-maxage=120'
+        cacheControl: 'public, max-age=30, s-maxage=30, must-revalidate'
       });
       return buildRangeAwareWorkerResponse({
         bytes: htmlBytes,
         contentType: 'text/html; charset=utf-8',
         extraHeaders: {
-          'Cache-Control': 'public, max-age=60, s-maxage=120',
+          'Cache-Control': 'public, max-age=30, s-maxage=30, must-revalidate',
           'X-OG-Cache': 'MISS'
         }
       });
@@ -5111,6 +5190,7 @@ export default {
           user,
           body
         });
+        purgeOgEdgeCache({ parcelId });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Settings update failed', { user, scope: 'land_settings' });
@@ -5139,21 +5219,7 @@ export default {
           offloadImageFn: ({ dataUrl, prefix, id }) =>
             offloadDataUrlToR2(env, { dataUrl, prefix, id, origin: url.origin })
         });
-        try {
-          const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
-          if (edgeCache) {
-            const cleanPid = encodeURIComponent(String(parcelId || '').trim().toUpperCase());
-            const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '');
-            const purge = Promise.allSettled([
-              edgeCache.delete(new Request(`${url.origin}/share/land/${cleanPid}`, { method: 'GET' })),
-              edgeCache.delete(new Request(`${url.origin}/api/og/land/${cleanPid}.png`, { method: 'GET' })),
-              edgeCache.delete(new Request(`${publicOrigin}/__og_spa__/parcel/${cleanPid}`, { method: 'GET' }))
-            ]);
-            if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(purge);
-          }
-        } catch {
-          // ignore edge cache purge errors
-        }
+        purgeOgEdgeCache({ parcelId });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'OG preview settings update failed', {
@@ -5186,21 +5252,7 @@ export default {
           offloadImageFn: ({ dataUrl, prefix, id }) =>
             offloadDataUrlToR2(env, { dataUrl, prefix, id, origin: url.origin })
         });
-        try {
-          const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
-          if (edgeCache) {
-            const cleanSid = encodeURIComponent(String(sculptureId || '').trim());
-            const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '');
-            const purge = Promise.allSettled([
-              edgeCache.delete(new Request(`${url.origin}/share/sculpture/${cleanSid}`, { method: 'GET' })),
-              edgeCache.delete(new Request(`${url.origin}/api/og/sculpture/${cleanSid}.png`, { method: 'GET' })),
-              edgeCache.delete(new Request(`${publicOrigin}/__og_spa__/sculpture/${cleanSid}`, { method: 'GET' }))
-            ]);
-            if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(purge);
-          }
-        } catch {
-          // ignore edge cache purge errors
-        }
+        purgeOgEdgeCache({ sculptureId, parcelId: out?.parcelId || '' });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Sculpture OG preview upload failed', {
@@ -6176,6 +6228,7 @@ export default {
           user,
           body
         });
+        purgeOgEdgeCache({ parcelId });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Erase land failed', { user, scope: 'social_write' });
@@ -6203,6 +6256,7 @@ export default {
           user,
           body
         });
+        purgeOgEdgeCache({ parcelId });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Land update failed', { user, scope: 'land_settings' });
@@ -6259,6 +6313,12 @@ export default {
           quotaConsumed = false;
         }
         createSucceeded = true;
+        if (!out?.requiresOwnerApproval) {
+          purgeOgEdgeCache({
+            parcelId,
+            sculptureId: out?.sculpture?.id || out?.id || ''
+          });
+        }
         return jsonResponse(out, out?.requiresOwnerApproval ? 202 : 200, request);
       } catch (err) {
         if (quotaConsumed) await refundRelayerQuota(d1Adapter, { userId: user.id });
@@ -6401,6 +6461,7 @@ export default {
           hidden: Boolean(body?.hidden),
           reason: body?.reason || ''
         });
+        purgeOgEdgeCache({ sculptureId, parcelId: out?.parcelId || out?.sculpture?.parcelId || '' });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Visibility update failed', { user, scope: 'social_write' });
@@ -6422,6 +6483,7 @@ export default {
           pinSculptureFn: makeWorkerPinHook(),
           emitMetadataUpdateFn: makeWorkerMetadataUpdateHook()
         });
+        purgeOgEdgeCache({ sculptureId, parcelId: out?.parcelId || out?.sculpture?.parcelId || '' });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Update sculpture failed', { user, scope: 'social_write' });

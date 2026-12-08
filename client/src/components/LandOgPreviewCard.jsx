@@ -13,14 +13,17 @@ import {
 } from '../utils/clipboard.js';
 import {
   buildLandLowAngleSvgDataUrl,
-  renderLandIsometricPreview
+  renderLandOgWebglShot
 } from '../utils/landPreviewRenderer.js';
 import {
+  buildLandOgHeaderInfo,
   buildLandOgImageUrl,
-  composeCenteredLogoOgPng,
+  composeBrandedOgPng,
+  isLandSculptureListReadyForOg,
   readImageFileAsDataUrl,
   RECOMMENDED_OG_DIMENSIONS
 } from '../utils/ogShareComposer.js';
+import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import BrandLogo from './BrandLogo.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -42,6 +45,7 @@ export default function LandOgPreviewCard({
   onStatusMessage = null
 }) {
   const parcelId = parcel?.parcelId || '';
+  const { unitSystem } = useMeasurementUnits();
   const visibleSculptures = useMemo(
     () => (Array.isArray(sculptures) ? sculptures.filter((s) => s && !s.hidden) : []),
     [sculptures]
@@ -120,16 +124,26 @@ export default function LandOgPreviewCard({
     [effectiveParcel, visibleSculptures, ogMode]
   );
 
+  const headerInfo = useMemo(
+    () => buildLandOgHeaderInfo(effectiveParcel, visibleSculptures, { unitSystem }),
+    [effectiveParcel, visibleSculptures, unitSystem]
+  );
+
+  const sculpturesReady = useMemo(
+    () => isLandSculptureListReadyForOg(effectiveParcel, visibleSculptures),
+    [effectiveParcel, visibleSculptures]
+  );
+
   const isAutoFresh = Boolean(autoSnapshotUrl && autoSnapshotSig && autoSnapshotSig === liveContentSig);
 
-  // Render live 1200x630 centered-logo preview locally & auto-sync fresh 3D snapshot for Land Holder
+  // Render live 1200x630 best-angled preview locally & auto-sync fresh 3D snapshot for Land Holder
   useEffect(() => {
     if (!parcelId) return undefined;
     let cancelled = false;
 
     async function syncPreview() {
       if (ogMode === 'logo') {
-        const composed = await composeCenteredLogoOgPng({ mode: 'logo' });
+        const composed = await composeBrandedOgPng({ mode: 'logo' });
         if (!cancelled) setLocalComposedUrl(composed || '');
         return;
       }
@@ -145,24 +159,35 @@ export default function LandOgPreviewCard({
         return;
       }
 
-      const rawLowAngle = await renderLandIsometricPreview(effectiveParcel, visibleSculptures, {
+      // Prevent the empty-land race condition while a populated parcel's sculptures are still loading
+      if (!sculpturesReady) {
+        return;
+      }
+
+      const shot = await renderLandOgWebglShot(effectiveParcel, visibleSculptures, {
         width: RECOMMENDED_OG_DIMENSIONS.width,
         height: RECOMMENDED_OG_DIMENSIONS.height
       });
       if (cancelled) return;
 
-      const composed = await composeCenteredLogoOgPng({
-        backgroundDataUrl: rawLowAngle,
+      const composed = await composeBrandedOgPng({
+        backgroundDataUrl: shot?.dataUrl || '',
         mode: 'auto',
+        parcel: effectiveParcel,
+        sculptures: visibleSculptures,
+        unitSystem,
         width: RECOMMENDED_OG_DIMENSIONS.width,
         height: RECOMMENDED_OG_DIMENSIONS.height
       });
       if (cancelled) return;
       if (composed) setLocalComposedUrl(composed);
 
-      // Automatically persist fresh snapshot when Land Holder opens Land Details so X/Facebook stay up-to-date
+      // Persist fresh WebGL 3D snapshot when Land Holder opens Land Details so X/Signal stay current
+      const canPersistRealShot =
+        Boolean(shot?.isRealWebgl) &&
+        (shot.expectedArtworkCount === 0 || shot.mountedArtworkCount > 0);
       const syncKey = `${parcelId}:${liveContentSig}`;
-      if (isLandOwner && composed && autoSyncedKeyRef.current !== syncKey) {
+      if (isLandOwner && composed && canPersistRealShot && autoSyncedKeyRef.current !== syncKey) {
         autoSyncedKeyRef.current = syncKey;
         try {
           const res = await api.updateLandOgSettings(parcelId, {
@@ -175,7 +200,7 @@ export default function LandOgPreviewCard({
             onOgSettingsUpdated?.(res.settings);
           }
         } catch {
-          // Non-fatal: server dynamically renders fresh low-angle PNG as fallback
+          // Non-fatal: server dynamically renders fresh best-angled PNG as fallback
         }
       }
     }
@@ -188,10 +213,12 @@ export default function LandOgPreviewCard({
     parcelId,
     ogMode,
     isAutoFresh,
+    sculpturesReady,
     liveContentSig,
     isLandOwner,
     effectiveParcel,
     visibleSculptures,
+    unitSystem,
     onOgSettingsUpdated
   ]);
 
@@ -245,10 +272,13 @@ export default function LandOgPreviewCard({
     setErrorMsg('');
     try {
       const rawDataUrl = await readImageFileAsDataUrl(file);
-      // Composite centered SPRAY.LAND logotype onto 1200x630 PNG (falls back to rawDataUrl in headless JSDOM)
-      const composited = await composeCenteredLogoOgPng({
+      // Composite organized title bar & official SPRAY.LAND lockup onto 1200x630 PNG (falls back to rawDataUrl in JSDOM)
+      const composited = await composeBrandedOgPng({
         backgroundDataUrl: rawDataUrl,
         mode: 'custom',
+        parcel: effectiveParcel,
+        sculptures: visibleSculptures,
+        unitSystem,
         width: RECOMMENDED_OG_DIMENSIONS.width,
         height: RECOMMENDED_OG_DIMENSIONS.height
       });
@@ -267,7 +297,7 @@ export default function LandOgPreviewCard({
         setOgMode('custom');
         setCustomUrl(payloadDataUrl);
       }
-      onStatusMessage?.('Uploaded custom 1200×630 share image with centered SPRAY.LAND logotype!');
+      onStatusMessage?.('Uploaded custom 1200×630 share image with official SPRAY.LAND branding!');
     } catch (err) {
       setErrorMsg(err?.message || 'Could not upload custom share image');
     } finally {
@@ -307,31 +337,36 @@ export default function LandOgPreviewCard({
     setBusy('refresh');
     setErrorMsg('');
     try {
-      const rawLowAngle = await renderLandIsometricPreview(effectiveParcel, visibleSculptures, {
+      const shot = await renderLandOgWebglShot(effectiveParcel, visibleSculptures, {
         width: RECOMMENDED_OG_DIMENSIONS.width,
         height: RECOMMENDED_OG_DIMENSIONS.height,
         force: true
       });
-      const composed = await composeCenteredLogoOgPng({
-        backgroundDataUrl: rawLowAngle,
+      const composed = await composeBrandedOgPng({
+        backgroundDataUrl: shot?.dataUrl || '',
         mode: 'auto',
+        parcel: effectiveParcel,
+        sculptures: visibleSculptures,
+        unitSystem,
         width: RECOMMENDED_OG_DIMENSIONS.width,
         height: RECOMMENDED_OG_DIMENSIONS.height
       });
       if (composed) {
         setLocalComposedUrl(composed);
-        const res = await api.updateLandOgSettings(parcelId, {
-          autoPreviewDataUrl: composed,
-          contentSig: liveContentSig,
-          ogImageMode: 'auto'
-        });
-        if (res?.settings) {
-          setAutoSnapshotUrl(res.settings.ogPreviewImageUrl || composed);
-          setAutoSnapshotSig(res.settings.ogPreviewSig || liveContentSig);
-          onOgSettingsUpdated?.(res.settings);
+        if (shot?.isRealWebgl && (shot.expectedArtworkCount === 0 || shot.mountedArtworkCount > 0)) {
+          const res = await api.updateLandOgSettings(parcelId, {
+            autoPreviewDataUrl: composed,
+            contentSig: liveContentSig,
+            ogImageMode: 'auto'
+          });
+          if (res?.settings) {
+            setAutoSnapshotUrl(res.settings.ogPreviewImageUrl || composed);
+            setAutoSnapshotSig(res.settings.ogPreviewSig || liveContentSig);
+            onOgSettingsUpdated?.(res.settings);
+          }
         }
       }
-      onStatusMessage?.('Refreshed 1200×630 OG share snapshot for X & Facebook!');
+      onStatusMessage?.('Refreshed 1200×630 best-angle OG share snapshot for X & social links!');
     } catch (err) {
       setErrorMsg(err?.message || 'Could not refresh 3D snapshot');
     } finally {
@@ -343,7 +378,8 @@ export default function LandOgPreviewCard({
     const shareUrl = buildLandOgShareUrl({
       parcelId,
       customName: parcel?.customName || landDisplayName,
-      landName: landDisplayName
+      landName: landDisplayName,
+      version: ogMeta.shareVersion
     });
     const ok = await copyToClipboard(shareUrl);
     setCopied(true);
@@ -412,7 +448,8 @@ export default function LandOgPreviewCard({
               parcelId,
               customName: parcel?.customName || landDisplayName,
               landName: landDisplayName,
-              isOwnLand: Boolean(isLandOwner)
+              isOwnLand: Boolean(isLandOwner),
+              version: ogMeta.shareVersion
             })}
             target="_blank"
             rel="noreferrer"
@@ -437,16 +474,51 @@ export default function LandOgPreviewCard({
         ) : (
           <div className="land-og-logo-backdrop" data-testid="land-og-logo-fallback" />
         )}
-        {!alreadyHasCenteredLogo && (
-          <div
-            className="land-og-centered-logo-overlay"
-            data-testid="land-og-centered-logo-overlay"
-            aria-hidden="true"
-          >
-            <BrandLogo variant="lockup" height={ogMode === 'logo' ? 40 : 32} decorative />
-          </div>
-        )}
-        <span className="land-og-dims-pill mono">1200 × 630 · OG</span>
+        {!alreadyHasCenteredLogo &&
+          (ogMode === 'logo' ? (
+            <div
+              className="land-og-centered-logo-overlay"
+              data-testid="land-og-centered-logo-overlay"
+              aria-hidden="true"
+            >
+              <BrandLogo variant="lockup" height={34} decorative />
+            </div>
+          ) : (
+            <div
+              className="land-og-header-overlay"
+              data-testid="land-og-header-overlay"
+              aria-hidden="true"
+            >
+              <div
+                className="land-og-header-title-block"
+                style={{ '--og-accent': headerInfo?.accentColor || '#00f5d4' }}
+              >
+                <span className="land-og-header-title">{headerInfo?.title || landDisplayName}</span>
+                {headerInfo?.chips?.length > 0 && (
+                  <div className="land-og-header-chips">
+                    {headerInfo.chips.slice(0, 3).map((ch) => (
+                      <span
+                        key={ch.text}
+                        className="land-og-header-chip"
+                        style={{ color: ch.color, borderColor: ch.border, background: ch.bg }}
+                      >
+                        {ch.dot && (
+                          <span className="land-og-header-dot" style={{ background: ch.dot }} />
+                        )}
+                        {ch.text}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="land-og-header-logo-pill">
+                <BrandLogo variant="lockup" height={13} decorative />
+              </div>
+            </div>
+          ))}
+        <span className="land-og-dims-pill mono">
+          1200 × 630 · {ogMode === 'auto' && isAutoFresh ? 'LIVE' : 'OG'}
+        </span>
       </div>
 
       <div className="land-og-card-meta-strip">
