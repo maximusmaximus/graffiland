@@ -7,10 +7,13 @@ import {
   buildStatusOgMetadata,
   buildStatusSharePageHtml,
   renderStatusOgPng,
+  STATUS_OG_BOTTOM_SAFE_TOP_Y,
   STATUS_OG_HEIGHT,
+  STATUS_OG_RENDER_VERSION,
   STATUS_OG_WIDTH,
   VALID_STATUS_SECTIONS
 } from '../shared/statusOgRenderer.mjs';
+import { decodePngToRgba } from '../shared/landOgImage.mjs';
 import {
   buildOfflineFallbackSnapshot,
   buildStatusPortalFiles
@@ -64,5 +67,48 @@ describe('Status Portal 1200×630 PNG Open Graph Banners & Social Share HTML', (
     } finally {
       fs.rmSync(tmpOut, { recursive: true, force: true });
     }
+  });
+
+  test('status OG banners render the official SPRAY.LAND lockup, smooth Audiowide header, and clear X.com bottom safe-zone', async () => {
+    assert.equal(STATUS_OG_RENDER_VERSION, 'v2');
+    const snap = buildOfflineFallbackSnapshot({ nowIso: '2026-12-08T15:12:00.000Z' });
+    snap.stats.lands = 263;
+    snap.stats.activeSculptures = 436;
+
+    const overviewPng = await renderStatusOgPng(snap, { section: 'overview' });
+    const dec = await decodePngToRgba(overviewPng, { maxDim: 1200 });
+    assert.ok(dec, 'decodePngToRgba must decode rendered status PNG');
+    assert.equal(dec.width, STATUS_OG_WIDTH);
+    assert.equal(dec.height, STATUS_OG_HEIGHT);
+
+    const { rgba, width } = dec;
+    let lockupWhite = 0;
+    let lockupColorMark = 0;
+    for (let y = 68; y < 105; y += 1) {
+      for (let x = 80; x < 350; x += 1) {
+        const i = (y * width + x) * 4;
+        const r = rgba[i]; const g = rgba[i + 1]; const b = rgba[i + 2];
+        if (r > 210 && g > 210 && b > 210) lockupWhite += 1;
+        // Official gradient spray can has distinct magenta/violet/cyan chroma at x < 120
+        if (x < 120 && Math.max(r, g, b) - Math.min(r, g, b) > 85) lockupColorMark += 1;
+      }
+    }
+    assert.ok(lockupWhite > 400, `Expected crisp SPRAY.LAND wordmark pixels, got ${lockupWhite}`);
+    assert.ok(lockupColorMark > 40, `Expected colored gradient spray can mark pixels, got ${lockupColorMark}`);
+
+    // X.com bottom safe-zone (y: 540..610) stays clear of bright text or footer overlays
+    let bottomBright = 0;
+    for (let y = STATUS_OG_BOTTOM_SAFE_TOP_Y + 8; y < 610; y += 1) {
+      for (let x = 40; x < 1160; x += 1) {
+        const i = (y * width + x) * 4;
+        const luma = rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114;
+        if (luma >= 140) bottomBright += 1;
+      }
+    }
+    assert.equal(
+      bottomBright,
+      0,
+      `Expected zero bright text/badge pixels in status banner bottom safe-zone, found ${bottomBright}`
+    );
   });
 });

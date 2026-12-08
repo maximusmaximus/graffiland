@@ -155,6 +155,125 @@ export function isLandSculptureListReadyForOg(parcel, sculptures = []) {
   return true;
 }
 
+const READ_ONLY_MCP_TOOL_RE =
+  /^(?:list|get|scout|search|status|inspect|describe|check|read|fetch|browse|find|query|view|audit|export|preview|whoami|ping|help|catalog_search|catalog_list|catalog_get)(?:$|_)/i;
+const PARCEL_ID_TOKEN_RE = /^GLAND-[A-Z0-9]{4,24}$/i;
+const SAFE_ENTITY_ID_RE = /^[a-zA-Z0-9_-]{3,96}$/;
+
+/**
+ * Returns `true` when an MCP tool name is strictly read-only so Worker OG edge-cache
+ * invalidation skips unnecessary `caches.default.delete` work on queries.
+ */
+export function isReadOnlyMcpToolName(toolName = '') {
+  const clean = String(toolName || '').trim();
+  if (!clean) return true;
+  return READ_ONLY_MCP_TOOL_RE.test(clean);
+}
+
+/**
+ * Safely collects all unique `parcelIds` and `sculptureIds` affected by an MCP JSON-RPC tool
+ * call, pending-signature approval, or proposal execution payload so the Cloudflare Worker
+ * can immediately purge `/share/*`, `/api/og/*`, and `/__og_spa__/*` edge cache entries.
+ */
+export function extractOgPurgeTargets(sources = [], { maxDepth = 5, maxNodes = 260, maxIds = 16 } = {}) {
+  const parcelIds = new Set();
+  const sculptureIds = new Set();
+  const visited = new WeakSet();
+  let nodesSeen = 0;
+
+  const addParcel = (val) => {
+    if (parcelIds.size >= maxIds || typeof val !== 'string') return;
+    const clean = val.trim().toUpperCase();
+    if (PARCEL_ID_TOKEN_RE.test(clean)) parcelIds.add(clean);
+  };
+  const addSculpture = (val) => {
+    if (sculptureIds.size >= maxIds || typeof val !== 'string') return;
+    const clean = val.trim();
+    if (SAFE_ENTITY_ID_RE.test(clean) && !PARCEL_ID_TOKEN_RE.test(clean)) {
+      sculptureIds.add(clean);
+    }
+  };
+
+  const walk = (node, depth, parentKey) => {
+    if (node === null || node === undefined || depth > maxDepth || nodesSeen >= maxNodes) return;
+    if (parcelIds.size >= maxIds && sculptureIds.size >= maxIds) return;
+    if (typeof node !== 'object') return;
+    if (visited.has(node)) return;
+    visited.add(node);
+    nodesSeen += 1;
+
+    if (Array.isArray(node)) {
+      const limit = Math.min(node.length, 24);
+      for (let i = 0; i < limit; i += 1) {
+        const item = node[i];
+        if (typeof item === 'string') {
+          if (parentKey === 'parcelIds' || parentKey === 'parcel_ids') addParcel(item);
+          else if (parentKey === 'sculptureIds' || parentKey === 'sculpture_ids') addSculpture(item);
+        } else {
+          walk(item, depth + 1, parentKey);
+        }
+      }
+      return;
+    }
+
+    // Parse compact JSON payloads embedded inside MCP `content: [{ type: 'text', text: '{...}' }]`
+    if (
+      parentKey === 'content' &&
+      node.type === 'text' &&
+      typeof node.text === 'string' &&
+      node.text.length <= 32768
+    ) {
+      const trimmed = node.text.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          walk(JSON.parse(trimmed), depth + 1, 'mcpTextJson');
+        } catch {
+          // ignore plain prose responses
+        }
+      }
+      return;
+    }
+
+    for (const [k, v] of Object.entries(node)) {
+      if (nodesSeen >= maxNodes) break;
+      if (typeof v === 'string') {
+        if (
+          k === 'parcelId' ||
+          k === 'parcel_id' ||
+          k === 'targetParcelId' ||
+          k === 'sourceParcelId' ||
+          k === 'parcelOrSlug'
+        ) {
+          addParcel(v);
+        } else if (
+          k === 'sculptureId' ||
+          k === 'sculpture_id' ||
+          k === 'deletedSculptureId' ||
+          k === 'removedSculptureId' ||
+          k === 'createdSculptureId' ||
+          k === 'updatedSculptureId'
+        ) {
+          addSculpture(v);
+        } else if (
+          k === 'id' &&
+          (parentKey === 'sculpture' || parentKey === 'sculptures' || parentKey === 'deletedSculpture')
+        ) {
+          addSculpture(v);
+        }
+      } else if (v && typeof v === 'object') {
+        walk(v, depth + 1, k);
+      }
+    }
+  };
+
+  const list = Array.isArray(sources) ? sources : [sources];
+  for (const src of list) walk(src, 0, '');
+  return {
+    parcelIds: Array.from(parcelIds),
+    sculptureIds: Array.from(sculptureIds)
+  };
+}
+
 /**
  * Privacy-safe creator label for OG cards & metadata.
  * Never returns raw Google names, emails, or `ownerSub` IDs; shows `AI · @handle`
