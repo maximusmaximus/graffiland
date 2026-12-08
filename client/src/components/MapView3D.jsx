@@ -329,6 +329,8 @@ function drawGlowingPrism(
     nearAlpha: 1.0,
     farAlpha: litHighlight ? 0.62 : 0.32,
     includeBottomEdges,
+    fadeClosestVerticalEdge: true,
+    closestVerticalAlpha: 0.18,
     viewportWidth,
     viewportHeight,
     fadeNearWhenUncontained,

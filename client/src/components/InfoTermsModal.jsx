@@ -323,6 +323,15 @@ export default function InfoTermsModal({
             >
               <XeroIcon emoji="⚙️" size={15} /> Account &amp; Settings
             </button>
+            <a
+              href="/dao"
+              className="btn btn-xs btn-outline info-dao-guide-tab-link"
+              data-testid="info-dao-guide-link"
+              title="Learn how Land DAOs work and check your eligible Lands"
+              aria-label="Open Land DAO Guide"
+            >
+              <XeroIcon emoji="🏛️" size={13} /> DAO Guide
+            </a>
           </div>
         </div>
 
@@ -435,6 +444,31 @@ export default function InfoTermsModal({
                 <span>
                   Tap any <strong>i</strong> icon for controls, shortcuts &amp; technical details.
                 </span>
+              </div>
+
+              <div
+                className="card info-simple-card info-dao-guide-banner"
+                data-testid="info-guide-dao-callout"
+                style={{ borderColor: 'rgba(255, 209, 102, 0.36)' }}
+              >
+                <div className="info-simple-title" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <XeroIcon emoji="🏛️" size={15} />
+                    <strong>Land DAOs &amp; Community Governance</strong>
+                  </span>
+                  <a
+                    href="/dao"
+                    className="btn btn-xs btn-outline"
+                    data-testid="info-guide-dao-card-link"
+                  >
+                    <XeroIcon emoji="✨" size={12} /> Open DAO Guide ↗
+                  </a>
+                </div>
+                <p>
+                  Once <strong>5+ verified humans</strong> visit, create art, or chat on a Land, you
+                  can permanently delegate it to a shared Custodian DAO. View benefits, milestones,
+                  and your eligible Lands.
+                </p>
               </div>
 
               {/* Clean 3-up Segmented Viewport Menu */}

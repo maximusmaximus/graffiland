@@ -205,7 +205,9 @@ export function computeIsometricCameraFit(
     bearingOffsetDeg = 0,
     maxZoom = null,
     topInsetPx = null,
-    bottomInsetPx = null
+    bottomInsetPx = null,
+    fillRatioX = null,
+    fillRatioY = null
   } = {}
 ) {
   if (!volume || !Number.isFinite(volume.centerLat) || !Number.isFinite(volume.centerLng)) {
@@ -271,8 +273,22 @@ export function computeIsometricCameraFit(
       : 22;
 
   // Target comfortable architectural framing so the entire 3D prism + surrounding streets fit cleanly
-  const fillX = isTopDown ? 0.54 : hasCustomInsets ? 0.62 : 0.56;
-  const fillY = isTopDown ? 0.58 : hasCustomInsets ? 0.68 : 0.56;
+  const fillX =
+    fillRatioX !== null && fillRatioX !== undefined && Number.isFinite(Number(fillRatioX))
+      ? Math.max(0.35, Math.min(0.92, Number(fillRatioX)))
+      : isTopDown
+        ? 0.54
+        : hasCustomInsets
+          ? 0.62
+          : 0.56;
+  const fillY =
+    fillRatioY !== null && fillRatioY !== undefined && Number.isFinite(Number(fillRatioY))
+      ? Math.max(0.35, Math.min(0.92, Number(fillRatioY)))
+      : isTopDown
+        ? 0.58
+        : hasCustomInsets
+          ? 0.68
+          : 0.56;
   const usableW = Math.max(120, vw - 36);
   const usableH = Math.max(
     90,
@@ -284,7 +300,9 @@ export function computeIsometricCameraFit(
     Math.max(1.0, projectedHeightM) / (usableH * fillY)
   );
 
-  const rawIsoZoom = Math.log2(metersPerPxAtZ0 / Math.max(0.006, targetMetersPerPx));
+  const minMetersPerPxFloor =
+    maxZoom !== null && maxZoom !== undefined && Number(maxZoom) > 21 ? 0.0015 : 0.006;
+  const rawIsoZoom = Math.log2(metersPerPxAtZ0 / Math.max(minMetersPerPxFloor, targetMetersPerPx));
   // Keep small 2-8m lands framed with visible surrounding streets & buildings on mobile screens
   // instead of over-zooming into an empty tile pocket at z21+. Users can still pinch-zoom closer.
   // Allow zooming out down to z10.5 so tall 250m lands never clip their top boundary off-screen.
@@ -325,6 +343,222 @@ export function computeIsometricCameraFit(
       right: 18
     },
     metersPerPixel: Number(actualMetersPerPx.toFixed(4))
+  };
+}
+
+/**
+ * Tight architectural 3D framing for first-load and "Fit" single-Land visit views (`PlotVisitView` /
+ * showcase mode). Fills most of the open stage between the top header/toolbar/land-label stack and
+ * the bottom dock + pinned nearby arrows, expanding gently for on-parcel models without ever zooming
+ * out for distant neighboring lands.
+ */
+export function computeShowcaseLandCameraFit(
+  volume,
+  {
+    viewportWidth = 390,
+    viewportHeight = 720,
+    bearingOffsetDeg = 0,
+    topInsetPx = null,
+    bottomInsetPx = null,
+    isMobile = true,
+    fillRatioX = null,
+    fillRatioY = null,
+    maxZoom = 23.4,
+    minZoom = 10.5,
+    sculptures = null
+  } = {}
+) {
+  if (!volume || !Number.isFinite(volume.centerLat) || !Number.isFinite(volume.centerLng)) {
+    return null;
+  }
+
+  const vw = Math.max(200, Number(viewportWidth) || 390);
+  const vh = Math.max(180, Number(viewportHeight) || 720);
+  const pitch = 55;
+  const pitchRad = (pitch * Math.PI) / 180;
+  const bearing = normalizeSignedBearing(
+    (Number(volume.rotationDeg) || 0) - 45 + Number(bearingOffsetDeg || 0)
+  );
+  const bearingRad = (bearing * Math.PI) / 180;
+  const cosB = Math.cos(bearingRad);
+  const sinB = Math.sin(bearingRad);
+  const originLat = Number(volume.centerLat);
+  const originLng = Number(volume.centerLng);
+  const mPerDegLng = metersPerDegLngAtLat(originLat);
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  const baseCorners =
+    Array.isArray(volume.corners) && volume.corners.length > 0
+      ? volume.corners
+      : [[originLng, originLat]];
+  for (const [rawLng, rawLat] of baseCorners) {
+    const eastM = (Number(rawLng) - originLng) * mPerDegLng;
+    const northM = (Number(rawLat) - originLat) * METERS_PER_DEG_LAT;
+    const u = eastM * cosB - northM * sinB;
+    const v = eastM * sinB + northM * cosB;
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+
+  const landSpanU = Math.max(0.8, Number.isFinite(maxU - minU) ? maxU - minU : Number(volume.widthMeters || 2));
+  const landSpanV = Math.max(0.8, Number.isFinite(maxV - minV) ? maxV - minV : Number(volume.depthMeters || 2));
+  const baseAltM = Math.max(0, Number(volume.baseAltitudeM || 0));
+  let effTopHeightM = Math.max(0.5, Number(volume.heightMeters || 0));
+
+  // Gently include on-parcel sculptures whose bounds protrude slightly above/around the nominal box,
+  // ignoring distant GPS outliers (> 1.45x land diagonal) so the land cube always dominates the view.
+  const maxOutlierRadiusM = Math.max(6, Math.hypot(landSpanU, landSpanV) * 1.45);
+  const parcelIdUpper = String(volume.parcelId || '').trim().toUpperCase();
+  if (Array.isArray(sculptures) && sculptures.length > 0) {
+    for (const sc of sculptures) {
+      if (!sc || sc.hidden) continue;
+      const scPid = String(sc.parcelId || '').trim().toUpperCase();
+      if (parcelIdUpper && scPid && scPid !== parcelIdUpper) continue;
+      const dxM = Number(sc.anchorOffset?.dx || 0);
+      const dzM = Number(sc.anchorOffset?.dz || 0);
+      const dyM = Math.max(0, Number(sc.anchorOffset?.dy || 0));
+      const scPos =
+        Number.isFinite(Number(sc.lat)) && Number.isFinite(Number(sc.lng))
+          ? parcelLocalOffsetToWorldLatLng(
+              Number(sc.lat),
+              Number(sc.lng),
+              dxM,
+              dzM,
+              Number(volume.rotationDeg || 0)
+            )
+          : parcelLocalOffsetToWorldLatLng(
+              originLat,
+              originLng,
+              dxM,
+              dzM,
+              Number(volume.rotationDeg || 0)
+            );
+      const eastM = (scPos.lng - originLng) * mPerDegLng;
+      const northM = (scPos.lat - originLat) * METERS_PER_DEG_LAT;
+      if (!Number.isFinite(eastM) || !Number.isFinite(northM)) continue;
+      if (Math.hypot(eastM, northM) > maxOutlierRadiusM) continue;
+      const scScale = Math.max(0.25, Math.min(25, Number(sc.scale || 1)));
+      const estSpanM = Math.min(
+        maxOutlierRadiusM * 0.5,
+        Math.max(
+          0,
+          Number(sc.dimensions?.width || sc.boundingSize?.x || 0) * scScale * 0.5,
+          Number(sc.dimensions?.depth || sc.boundingSize?.z || 0) * scScale * 0.5
+        )
+      );
+      const estHeightM = Math.min(
+        Math.max(effTopHeightM * 1.5, 40),
+        Math.max(0, Number(sc.dimensions?.height || sc.boundingSize?.y || 0) * scScale)
+      );
+      const u = eastM * cosB - northM * sinB;
+      const v = eastM * sinB + northM * cosB;
+      if (u - estSpanM < minU) minU = u - estSpanM;
+      if (u + estSpanM > maxU) maxU = u + estSpanM;
+      if (v - estSpanM < minV) minV = v - estSpanM;
+      if (v + estSpanM > maxV) maxV = v + estSpanM;
+      if (dyM + estHeightM > effTopHeightM) {
+        effTopHeightM = dyM + estHeightM;
+      }
+    }
+  }
+
+  const spanU = Math.max(0.8, Number.isFinite(maxU - minU) ? maxU - minU : landSpanU);
+  const spanV = Math.max(0.8, Number.isFinite(maxV - minV) ? maxV - minV : landSpanV);
+  const totalHeightM = baseAltM + effTopHeightM;
+  const projectedHeightM = spanV * Math.cos(pitchRad) + effTopHeightM * Math.sin(pitchRad);
+
+  const midU = Number.isFinite(minU) && Number.isFinite(maxU) ? (minU + maxU) / 2 : 0;
+  const midV = Number.isFinite(minV) && Number.isFinite(maxV) ? (minV + maxV) / 2 : 0;
+  const centerEastM = midU * cosB + midV * sinB;
+  const centerNorthM = -midU * sinB + midV * cosB;
+  const centerLat = originLat + centerNorthM / METERS_PER_DEG_LAT;
+  const centerLng = originLng + centerEastM / mPerDegLng;
+
+  const defaultTopInset = isMobile
+    ? vh >= 520
+      ? Math.min(232, Math.round(vh * 0.29))
+      : Math.min(130, Math.round(vh * 0.34))
+    : Math.min(132, Math.round(vh * 0.22));
+  const defaultBottomInset = isMobile
+    ? vh >= 520
+      ? Math.min(118, Math.round(vh * 0.16))
+      : Math.min(62, Math.round(vh * 0.18))
+    : Math.min(72, Math.round(vh * 0.14));
+
+  const effTopReserve =
+    topInsetPx !== null && topInsetPx !== undefined && Number.isFinite(Number(topInsetPx))
+      ? Math.max(24, Math.min(Math.floor(vh * 0.44), Math.round(Number(topInsetPx))))
+      : defaultTopInset;
+  const effBottomReserve =
+    bottomInsetPx !== null && bottomInsetPx !== undefined && Number.isFinite(Number(bottomInsetPx))
+      ? Math.max(20, Math.min(Math.floor(vh * 0.28), Math.round(Number(bottomInsetPx))))
+      : defaultBottomInset;
+
+  const sideMargin = isMobile ? 12 : 24;
+  const usableW = Math.max(140, vw - sideMargin * 2);
+  const usableH = Math.max(110, vh - effTopReserve - effBottomReserve);
+
+  const safeFillX =
+    fillRatioX !== null && fillRatioX !== undefined && Number.isFinite(Number(fillRatioX))
+      ? Math.max(0.5, Math.min(0.92, Number(fillRatioX)))
+      : isMobile
+        ? 0.84
+        : 0.78;
+  const safeFillY =
+    fillRatioY !== null && fillRatioY !== undefined && Number.isFinite(Number(fillRatioY))
+      ? Math.max(0.5, Math.min(0.92, Number(fillRatioY)))
+      : isMobile
+        ? 0.82
+        : 0.78;
+
+  const cosLat = Math.max(0.1, Math.cos((centerLat * Math.PI) / 180));
+  const metersPerPxAtZ0 = (EARTH_CIRCUMFERENCE_M * cosLat) / 512;
+
+  const targetMetersPerPx = Math.max(
+    spanU / (usableW * safeFillX),
+    Math.max(0.8, projectedHeightM) / (usableH * safeFillY)
+  );
+  const rawZoom = Math.log2(metersPerPxAtZ0 / Math.max(0.0012, targetMetersPerPx));
+  const zoom = Math.max(Number(minZoom) || 10.5, Math.min(Number(maxZoom) || 23.4, rawZoom));
+  const actualMetersPerPx = metersPerPxAtZ0 / Math.pow(2, zoom);
+
+  // Shift ground anchor downward by half the extruded prism vertical lift so the full 3D cube
+  // centers optically inside the open vertical band [effTopReserve, vh - effBottomReserve].
+  const halfHeightLiftPx = Math.round(
+    ((totalHeightM * Math.sin(pitchRad)) / Math.max(0.002, actualMetersPerPx)) * 0.5
+  );
+  const maxCombinedPad = Math.floor(vh * 0.74);
+  const desiredTopPad = effTopReserve + Math.max(0, halfHeightLiftPx);
+  const padBottom = Math.min(Math.floor(vh * 0.28), effBottomReserve);
+  const padTop = Math.max(
+    effTopReserve,
+    Math.min(Math.floor(vh * 0.56), Math.max(effTopReserve, maxCombinedPad - padBottom), desiredTopPad)
+  );
+
+  const projectedWidthPx = spanU / actualMetersPerPx;
+  const projectedHeightPx = projectedHeightM / actualMetersPerPx;
+
+  return {
+    center: [centerLng, centerLat],
+    zoom: Number(zoom.toFixed(2)),
+    pitch,
+    bearing,
+    padding: {
+      top: padTop,
+      bottom: padBottom,
+      left: sideMargin,
+      right: sideMargin
+    },
+    metersPerPixel: Number(actualMetersPerPx.toFixed(4)),
+    projectedWidthPx: Number(projectedWidthPx.toFixed(1)),
+    projectedHeightPx: Number(projectedHeightPx.toFixed(1)),
+    viewportWidthFill: Number((projectedWidthPx / vw).toFixed(3)),
+    viewportHeightFill: Number((projectedHeightPx / usableH).toFixed(3))
   };
 }
 

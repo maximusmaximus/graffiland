@@ -205,6 +205,7 @@ export default function PlotVisitView({
   const desktopShellRef = useRef(null);
   const stageWrapRef = useRef(null);
   const desktopDragCleanupRef = useRef(null);
+  const [cleanChromeInsets, setCleanChromeInsets] = useState({ topPx: null, bottomPx: null });
   const [focusParcelTick, setFocusParcelTick] = useState(0);
   const [focusSculptureTick, setFocusSculptureTick] = useState(0);
   const lastActiveParcelIdRef = useRef(parcel?.parcelId || '');
@@ -2370,6 +2371,92 @@ export default function PlotVisitView({
     !user && activeParcel && !loading && !error && !loginBannerDismissed
   );
 
+  // Measure the live rendered bottom edge of the floating top Land header + any visible banner
+  // and the floating bottom selector drawer so the map toolbar buttons always sit cleanly below
+  // the header card (even when the title/badges wrap onto 2-4 rows) and the 3D Land camera +
+  // bottom nearby arrows fit inside the exact unobstructed vertical band.
+  useEffect(() => {
+    const shell = desktopShellRef.current;
+    if (!shell || !isCleanFullscreenMobile) {
+      setCleanChromeInsets((prev) =>
+        prev.topPx === null && prev.bottomPx === null ? prev : { topPx: null, bottomPx: null }
+      );
+      if (shell) {
+        shell.style.removeProperty('--plot-visit-controls-top');
+        shell.style.removeProperty('--plot-visit-bottom-bar-height');
+      }
+      return undefined;
+    }
+
+    const measure = () => {
+      if (typeof shell.getBoundingClientRect !== 'function') return;
+      const sr = shell.getBoundingClientRect();
+      let maxTopBottom = 0;
+      shell
+        .querySelectorAll(
+          '.plot-visit-header, .plot-approval-confirmed-banner, .plot-login-edit-banner, .status-banner'
+        )
+        .forEach((node) => {
+          const r = node.getBoundingClientRect();
+          if (r.height > 0) {
+            maxTopBottom = Math.max(maxTopBottom, r.bottom - sr.top);
+          }
+        });
+      let bottomBarH = 0;
+      const drawer = shell.querySelector('.plot-visit-drawer-wrap');
+      if (drawer) {
+        const dr = drawer.getBoundingClientRect();
+        if (dr.height > 0 && sr.height > 0) {
+          bottomBarH = Math.max(0, Math.ceil(sr.bottom - dr.top));
+        }
+      }
+      const nextTop = maxTopBottom > 0 ? Math.max(56, Math.ceil(maxTopBottom + 8)) : null;
+      const nextBottom = bottomBarH > 0 ? bottomBarH : null;
+      if (nextTop !== null) {
+        shell.style.setProperty('--plot-visit-controls-top', `${nextTop}px`);
+      } else {
+        shell.style.removeProperty('--plot-visit-controls-top');
+      }
+      if (nextBottom !== null) {
+        shell.style.setProperty('--plot-visit-bottom-bar-height', `${nextBottom}px`);
+      } else {
+        shell.style.removeProperty('--plot-visit-bottom-bar-height');
+      }
+      setCleanChromeInsets((prev) =>
+        prev.topPx === nextTop && prev.bottomPx === nextBottom
+          ? prev
+          : { topPx: nextTop, bottomPx: nextBottom }
+      );
+    };
+
+    measure();
+    const rafId =
+      typeof requestAnimationFrame === 'function' ? requestAnimationFrame(measure) : 0;
+    let ro = null;
+    if (typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(measure);
+      ro.observe(shell);
+      shell
+        .querySelectorAll(
+          '.plot-visit-header, .plot-approval-confirmed-banner, .plot-login-edit-banner, .status-banner, .plot-visit-drawer-wrap'
+        )
+        .forEach((node) => ro.observe(node));
+    }
+    window.addEventListener?.('resize', measure);
+    return () => {
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+      ro?.disconnect?.();
+      window.removeEventListener?.('resize', measure);
+    };
+  }, [
+    isCleanFullscreenMobile,
+    showLoginEditBanner,
+    approvalBanner?.message,
+    statusBanner.text,
+    landDisplayName,
+    activeParcel?.parcelId
+  ]);
+
   const isDesktopSplitActive = Boolean(isDesktop && detailsExpanded && !isMapFull);
   const desktopStageStyle = isDesktopSplitActive
     ? desktopStagePct <= 0
@@ -2688,6 +2775,16 @@ export default function PlotVisitView({
                 isFullExpanded={isMapFull}
                 isDesktop={isDesktop}
                 showcaseMode
+                topSafeInsetPx={
+                  isCleanFullscreenMobile && cleanChromeInsets.topPx !== null
+                    ? cleanChromeInsets.topPx + 42
+                    : null
+                }
+                bottomSafeInsetPx={
+                  isCleanFullscreenMobile && cleanChromeInsets.bottomPx !== null
+                    ? cleanChromeInsets.bottomPx
+                    : null
+                }
                 landSelected={selectedTarget === 'land'}
                 initialView={isMapFull ? sharedViewportRef.current : null}
                 onViewportChange={(vp) => {

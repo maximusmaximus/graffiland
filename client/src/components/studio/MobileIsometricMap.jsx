@@ -42,6 +42,7 @@ import {
   computeIsometricCameraFit,
   computeScaleBarForZoom,
   computeSculptureIsometricCameraFit,
+  computeShowcaseLandCameraFit,
   formatBearingCardinal,
   resolveParcelVolume
 } from '../../utils/landPreviewHelpers.js';
@@ -174,6 +175,8 @@ function drawMobilePrismWireframe(
     nearAlpha: 1.0,
     farAlpha: 0.32,
     includeBottomEdges,
+    fadeClosestVerticalEdge: true,
+    closestVerticalAlpha: 0.18,
     viewportWidth,
     viewportHeight,
     fadeNearWhenUncontained,
@@ -409,7 +412,8 @@ function MobileIsoSvgFallback({
         <line x1={b[2][0]} y1={b[2][1]} x2={b[3][0]} y2={b[3][1]} stroke={stroke} strokeWidth="2.0" opacity="1" />
         <line x1={b[1][0]} y1={b[1][1]} x2={t[1][0]} y2={t[1][1]} stroke={stroke} strokeWidth="1.6" opacity="0.84" />
         <line x1={b[3][0]} y1={b[3][1]} x2={t[3][0]} y2={t[3][1]} stroke={stroke} strokeWidth="1.6" opacity="0.84" />
-        <line x1={b[2][0]} y1={b[2][1]} x2={t[2][0]} y2={t[2][1]} stroke="#eafffc" strokeWidth="2.0" opacity="1" />
+        {/* Closest front vertical corner bar faded so interior models remain clearly visible */}
+        <line x1={b[2][0]} y1={b[2][1]} x2={t[2][0]} y2={t[2][1]} stroke={stroke} strokeWidth="1.35" opacity="0.2" data-front-vertical-bar="true" />
         <line x1={t[1][0]} y1={t[1][1]} x2={t[2][0]} y2={t[2][1]} stroke="#eafffc" strokeWidth="1.9" opacity="1" />
         <line x1={t[2][0]} y1={t[2][1]} x2={t[3][0]} y2={t[3][1]} stroke="#eafffc" strokeWidth="1.9" opacity="1" />
         {!hideCallouts && primaryEntry ? (
@@ -980,8 +984,16 @@ export default function MobileIsometricMap({
   showResetOriginButton = false,
   searchFocusLocation = null,
   showLabels = null,
-  onToggleLabels = null
+  onToggleLabels = null,
+  topSafeInsetPx = null,
+  bottomSafeInsetPx = null
 }) {
+  const topSafeInsetRef = useRef(topSafeInsetPx);
+  const bottomSafeInsetRef = useRef(bottomSafeInsetPx);
+  useEffect(() => {
+    topSafeInsetRef.current = topSafeInsetPx;
+    bottomSafeInsetRef.current = bottomSafeInsetPx;
+  }, [topSafeInsetPx, bottomSafeInsetPx]);
   const [internalShowLabels, setInternalShowLabels] = useState(true);
   const effectiveShowLabels = typeof showLabels === 'boolean' ? showLabels : internalShowLabels;
   const effectiveShowLabelsRef = useRef(effectiveShowLabels);
@@ -1725,26 +1737,48 @@ export default function MobileIsometricMap({
       active: Boolean(showOtherLands && mapPitch >= 2)
     });
 
-    // Measure HUD controls inside the mobile map viewport so floating labels & neighbor arrows never collide
+    // Measure HUD controls inside the mobile map viewport (plus floating clean-fullscreen header/drawer
+    // cards from an enclosing PlotVisitView shell) so floating labels & neighbor arrows never collide.
     const measuredHudRects = [];
+    let measuredBottomDrawerClearance = 0;
     const stageEl = rootRef.current;
     if (stageEl && typeof stageEl.getBoundingClientRect === 'function') {
       const stageRect = stageEl.getBoundingClientRect();
+      const pushNodeRect = (node) => {
+        const r = node.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          measuredHudRects.push({
+            x: r.left - stageRect.left,
+            y: r.top - stageRect.top,
+            w: r.width,
+            h: r.height
+          });
+        }
+      };
       stageEl
         .querySelectorAll(
           '.mobile-iso-fab-row, .mobile-iso-hud-left, .mobile-iso-hud-right, .mobile-iso-hud-bottom, .map-labels-switch, .mobile-map-top-controls, .mobile-iso-artwork-dock'
         )
-        .forEach((node) => {
-          const r = node.getBoundingClientRect();
-          if (r.width > 0 && r.height > 0) {
-            measuredHudRects.push({
-              x: r.left - stageRect.left,
-              y: r.top - stageRect.top,
-              w: r.width,
-              h: r.height
-            });
+        .forEach(pushNodeRect);
+      const cleanShell = stageEl.closest?.('.plot-visit-shell.is-mobile.is-clean-fullscreen');
+      if (cleanShell) {
+        cleanShell
+          .querySelectorAll(
+            '.plot-visit-header, .plot-approval-confirmed-banner, .plot-login-edit-banner, .status-banner'
+          )
+          .forEach(pushNodeRect);
+        const drawerNode = cleanShell.querySelector('.plot-visit-drawer-wrap');
+        if (drawerNode) {
+          const dr = drawerNode.getBoundingClientRect();
+          if (dr.width > 0 && dr.height > 0) {
+            pushNodeRect(drawerNode);
+            measuredBottomDrawerClearance = Math.max(
+              0,
+              Math.ceil(stageRect.bottom - dr.top)
+            );
           }
-        });
+        }
+      }
     }
     const reservedRects = buildDefaultHudReservedRects({
       stageWidth: w,
@@ -1879,7 +1913,7 @@ export default function MobileIsometricMap({
     // and Left/Right Side Artwork Callout Labels + elbow pointers with direct sculpture links FIRST
     // so secondary distant land labels never block primary land or artwork labels.
     const topHudBottom = reservedRects.reduce(
-      (maxB, r) => (r.y < h * 0.35 ? Math.max(maxB, r.y + r.h) : maxB),
+      (maxB, r) => (r.y < h * 0.45 ? Math.max(maxB, r.y + r.h) : maxB),
       w < 520 ? 44 : 40
     );
     const landMinY = Math.max(w < 520 ? 48 : 44, Math.ceil(topHudBottom + 6));
@@ -2135,6 +2169,17 @@ export default function MobileIsometricMap({
         })
       : otherEntriesRef.current || [];
     const arrowOriginCoords = mapCenterCoords || primaryCoords;
+    const propBottomClearance = Number.isFinite(Number(bottomSafeInsetRef.current))
+      ? Math.max(0, Number(bottomSafeInsetRef.current))
+      : 0;
+    const arrowBottomInsetY = desktopPointers
+      ? 10
+      : Math.max(
+          38,
+          measuredBottomDrawerClearance > 0 ? measuredBottomDrawerClearance + 10 : 0,
+          propBottomClearance > 0 ? propBottomClearance + 4 : 0
+        );
+    const pinArrowsBottom = Boolean(showcaseModeRef.current && !desktopPointers);
     const nextArrows =
       (primary?.volume || arrowOriginCoords) && !hideShortDesktopArrows
         ? computeNeighborEdgeArrows({
@@ -2158,10 +2203,11 @@ export default function MobileIsometricMap({
           reservedRects: [...reservedRects, ...placedRects],
           avoidRects: prismAvoidRects,
           maxArrows: desktopPointers ? 6 : showcaseModeRef.current ? 2 : null,
-          topInsetY: desktopPointers ? 10 : 42,
-          bottomInsetY: desktopPointers ? 10 : 38,
+          topInsetY: desktopPointers ? 10 : Math.max(42, Math.ceil(topHudBottom + 6)),
+          bottomInsetY: arrowBottomInsetY,
           onScreenPointers: desktopPointers,
           edgeOnly: Boolean(showOtherLands && !desktopPointers),
+          pinEdgeArrowsToBottom: pinArrowsBottom,
           defaultLandColor: desktopPointers && isFullExpandedRef.current ? '#ff4da6' : '',
           unitSystem: unitSystemRef.current
         })
@@ -2295,6 +2341,69 @@ export default function MobileIsometricMap({
   }, [drawWireframes]);
   syncMapSourcesRef.current = syncMapSources;
 
+  const resolveShowcaseStageInsets = useCallback((vh) => {
+    const isMob = !isDesktopRef.current;
+    const stageEl = rootRef.current;
+    let controlsBottom = Number.isFinite(Number(topSafeInsetRef.current))
+      ? Number(topSafeInsetRef.current)
+      : 0;
+    let bottomBarH = Number.isFinite(Number(bottomSafeInsetRef.current))
+      ? Number(bottomSafeInsetRef.current)
+      : 0;
+    if (stageEl && typeof stageEl.getBoundingClientRect === 'function') {
+      const sr = stageEl.getBoundingClientRect();
+      const fab = stageEl.querySelector('.mobile-iso-fab-row');
+      if (fab) {
+        const fr = fab.getBoundingClientRect();
+        if (fr.height > 0) {
+          controlsBottom = Math.max(controlsBottom, Math.ceil(fr.bottom - sr.top));
+        }
+      }
+      const cleanShell = stageEl.closest?.('.plot-visit-shell.is-mobile.is-clean-fullscreen');
+      if (cleanShell) {
+        cleanShell
+          .querySelectorAll(
+            '.plot-visit-header, .plot-approval-confirmed-banner, .plot-login-edit-banner, .status-banner'
+          )
+          .forEach((node) => {
+            const nr = node.getBoundingClientRect();
+            if (nr.height > 0) {
+              controlsBottom = Math.max(controlsBottom, Math.ceil(nr.bottom - sr.top + 48));
+            }
+          });
+        const drawer = cleanShell.querySelector('.plot-visit-drawer-wrap');
+        if (drawer) {
+          const dr = drawer.getBoundingClientRect();
+          if (dr.height > 0) {
+            bottomBarH = Math.max(bottomBarH, Math.ceil(sr.bottom - dr.top));
+          }
+        }
+      }
+    }
+    const labelNode = landLabelBtnRef.current;
+    const measuredLabelH =
+      labelNode && labelNode.style.display !== 'none'
+        ? Math.ceil(labelNode.getBoundingClientRect?.().height || labelNode.offsetHeight || 0)
+        : 0;
+    const fallbackLabelH = isMob ? (ownerActionMetaRef.current?.isOwner ? 74 : 42) : 44;
+    const labelHeadroom = effectiveShowLabelsRef.current
+      ? Math.max(fallbackLabelH, measuredLabelH) + 14
+      : 10;
+    const topInsetPx =
+      controlsBottom > 0
+        ? controlsBottom + labelHeadroom
+        : isMob && vh >= 520
+          ? 162 + labelHeadroom
+          : isMob
+            ? 56 + labelHeadroom
+            : 54 + labelHeadroom;
+    const hasNearby = (otherEntriesRef.current || []).length > 0;
+    const arrowBandH = isMob && hasNearby && effectiveShowLabelsRef.current ? 40 : 12;
+    const bottomInsetPx =
+      bottomBarH > 0 ? bottomBarH + arrowBandH : isMob && vh >= 520 ? 74 + arrowBandH : 36 + arrowBandH;
+    return { topInsetPx, bottomInsetPx };
+  }, []);
+
   const fitCameraToTarget = useCallback(
     ({ targetEntry = null, offsetDeg = null, animate = true, fitCluster = false } = {}) => {
       const map = mapRef.current;
@@ -2306,6 +2415,47 @@ export default function MobileIsometricMap({
       const hostCanvas = map?.getCanvas?.();
       const vw = hostCanvas?.clientWidth || rootRef.current?.clientWidth || 360;
       const vh = hostCanvas?.clientHeight || rootRef.current?.clientHeight || 240;
+
+      // Single-Land showcase visit view -> frame the Land boundary & its models to fill most of the open stage
+      // without zooming out for distant neighboring lands (nearby arrows stay pinned along the bottom).
+      if (showcaseModeRef.current && !fitCluster) {
+        const { topInsetPx, bottomInsetPx } = resolveShowcaseStageInsets(vh);
+        const showcaseFit = computeShowcaseLandCameraFit(entry.volume, {
+          viewportWidth: vw,
+          viewportHeight: vh,
+          bearingOffsetDeg: effOffset,
+          topInsetPx,
+          bottomInsetPx,
+          isMobile: !isDesktopRef.current,
+          maxZoom: 23.4,
+          sculptures: hydratedSculpturesRef.current || []
+        });
+        if (!showcaseFit) return;
+        setLiveBearing(showcaseFit.bearing);
+        setLiveZoom(showcaseFit.zoom);
+        if (!map) return;
+
+        try {
+          map.stop?.();
+        } catch {
+          // ignore
+        }
+
+        beginSuppressMove(animate ? 560 : 80);
+        const opts = {
+          center: showcaseFit.center,
+          zoom: showcaseFit.zoom,
+          pitch: showcaseFit.pitch,
+          bearing: showcaseFit.bearing,
+          padding: showcaseFit.padding
+        };
+        if (animate) {
+          map.easeTo({ ...opts, duration: 520, essential: true });
+        } else {
+          map.jumpTo(opts);
+        }
+        return;
+      }
 
       // Expanded mobile map view -> fit targeted land (or tight immediately adjacent group) to 80-90% of viewport
       if (isFullExpandedRef.current && !isDesktopRef.current) {
@@ -2398,7 +2548,7 @@ export default function MobileIsometricMap({
         });
       }
     },
-    [beginSuppressMove]
+    [beginSuppressMove, resolveShowcaseStageInsets]
   );
 
   const fitCameraToSculpture = useCallback(
@@ -2637,25 +2787,40 @@ export default function MobileIsometricMap({
             Number.isFinite(Number(savedView.lng)) &&
             Number.isFinite(Number(savedView.zoom))
         );
+        const initShowcaseInsets =
+          !hasSavedView && initVol && showcaseModeRef.current
+            ? resolveShowcaseStageInsets(vh)
+            : null;
         const initFit =
           !hasSavedView && initVol
-            ? isFullExpandedRef.current && !isDesktopRef.current
-              ? computeExpandedMobileMapFit({
-                  targetEntry: primaryEntryRef.current,
-                  entries: entriesRef.current || [],
+            ? showcaseModeRef.current
+              ? computeShowcaseLandCameraFit(initVol, {
                   viewportWidth: vw,
                   viewportHeight: vh,
                   bearingOffsetDeg: bearingOffsetRef.current,
-                  targetFillRatio: 0.85,
-                  maxZoom: 22.4,
-                  includeNearbyGroup: !showcaseModeRef.current
+                  topInsetPx: initShowcaseInsets?.topInsetPx,
+                  bottomInsetPx: initShowcaseInsets?.bottomInsetPx,
+                  isMobile: !isDesktopRef.current,
+                  maxZoom: 23.4,
+                  sculptures: hydratedSculpturesRef.current || []
                 })
-              : computeIsometricCameraFit(initVol, {
-                  viewportWidth: vw,
-                  viewportHeight: vh,
-                  viewMode: 'isometric',
-                  bearingOffsetDeg: bearingOffsetRef.current
-                })
+              : isFullExpandedRef.current && !isDesktopRef.current
+                ? computeExpandedMobileMapFit({
+                    targetEntry: primaryEntryRef.current,
+                    entries: entriesRef.current || [],
+                    viewportWidth: vw,
+                    viewportHeight: vh,
+                    bearingOffsetDeg: bearingOffsetRef.current,
+                    targetFillRatio: 0.85,
+                    maxZoom: 22.4,
+                    includeNearbyGroup: true
+                  })
+                : computeIsometricCameraFit(initVol, {
+                    viewportWidth: vw,
+                    viewportHeight: vh,
+                    viewMode: 'isometric',
+                    bearingOffsetDeg: bearingOffsetRef.current
+                  })
             : null;
 
         const fallbackCenter =
@@ -2700,7 +2865,7 @@ export default function MobileIsometricMap({
             pitch: startPitch,
             bearing: startBearing,
             minZoom: 1,
-            maxZoom: 22.5,
+            maxZoom: 24,
             maxPitch: 72,
             pixelRatio: safePixelRatio,
             antialias: showcaseModeRef.current || isDesktopRef.current || !lowPowerModeRef.current,
@@ -3169,7 +3334,7 @@ export default function MobileIsometricMap({
       setMapReady(false);
       setThreeLoadingCount(0);
     };
-  }, [clearSuppressMove, drawWireframes, fitCameraToTarget, mapRemountNonce, syncMapSources, webglAvailable]);
+  }, [clearSuppressMove, drawWireframes, fitCameraToTarget, mapRemountNonce, resolveShowcaseStageInsets, syncMapSources, webglAvailable]);
 
   // Live Dark / Light basemap theme switching
   useEffect(() => {
@@ -3300,6 +3465,15 @@ export default function MobileIsometricMap({
     return () => ro.disconnect();
   }, [drawWireframes, fitCameraToTarget]);
 
+  // Re-frame cleanly once measured floating header/drawer insets settle (never overriding user drags)
+  useEffect(() => {
+    if (!mapReady || !showcaseModeRef.current) return;
+    drawWireframes();
+    if (!userMovedRef.current && !userDraggedRef.current && primaryEntryRef.current) {
+      fitCameraToTarget({ targetEntry: primaryEntryRef.current, animate: false });
+    }
+  }, [topSafeInsetPx, bottomSafeInsetPx, mapReady, drawWireframes, fitCameraToTarget]);
+
   // Compute neighbor edge arrows for SVG fallback mode (and before initial WebGL paint)
   useEffect(() => {
     if (webglAvailable && mapReady) return;
@@ -3318,6 +3492,10 @@ export default function MobileIsometricMap({
       viewportHeight: vh
     });
     const reservedRects = buildDefaultHudReservedRects({ stageWidth: vw, stageHeight: vh });
+    const fallbackBottomInset =
+      !isDesktop && Number.isFinite(Number(bottomSafeInsetPx)) && Number(bottomSafeInsetPx) > 0
+        ? Math.max(38, Number(bottomSafeInsetPx) + 4)
+        : 38;
     const nextArrows = hideShortDesktopArrows
       ? []
       : computeNeighborEdgeArrows({
@@ -3328,6 +3506,8 @@ export default function MobileIsometricMap({
           bearingDeg: liveBearing,
           reservedRects,
           maxArrows: showcaseMode ? 2 : null,
+          bottomInsetY: fallbackBottomInset,
+          pinEdgeArrowsToBottom: Boolean(showcaseMode && !isDesktop),
           unitSystem
         });
     const nextSig = buildNeighborArrowsSignature(nextArrows);
@@ -3335,7 +3515,7 @@ export default function MobileIsometricMap({
       neighborArrowsSigRef.current = nextSig;
       setNeighborArrows(nextArrows);
     }
-  }, [webglAvailable, mapReady, primaryEntry, otherEntries, stageDims.width, stageDims.height, liveBearing, showcaseMode, isDesktop, unitSystem]);
+  }, [webglAvailable, mapReady, primaryEntry, otherEntries, stageDims.width, stageDims.height, liveBearing, showcaseMode, isDesktop, bottomSafeInsetPx, unitSystem]);
 
   // Entering Full View unlocks free 3D/2D camera navigation & crisply resizes canvas/wireframes
   useEffect(() => {
