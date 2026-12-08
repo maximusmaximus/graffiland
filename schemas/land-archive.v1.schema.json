@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spray.land/schemas/land-archive.v1.schema.json",
+  "title": "SPRAY.LAND Open-Data Virtual Land Bundle (v1)",
+  "description": "Zero-PII public export schema for a single SPRAY.LAND Virtual Land parcel and its visible 3D artworks, spatial anchors, links, triggers, and quests.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "parcelId",
+    "landParcelBytes32",
+    "slug",
+    "name",
+    "location",
+    "volume",
+    "steward",
+    "settings",
+    "stats",
+    "sculptures",
+    "urls",
+    "updatedAt"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "sprayland.open-lands-archive.v1" },
+    "parcelId": { "type": "string", "minLength": 4 },
+    "landParcelBytes32": { "type": "string", "pattern": "^0x[a-fA-F0-9]{64}$" },
+    "slug": { "type": "string" },
+    "name": { "type": "string" },
+    "curationNote": { "type": "string" },
+    "featuredSculptureId": { "type": "string" },
+    "location": {
+      "type": "object",
+      "required": ["centerLat", "centerLng", "geohash"],
+      "properties": {
+        "centerLat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "centerLng": { "type": "number", "minimum": -180, "maximum": 180 },
+        "geohash": { "type": "string" },
+        "placeName": { "type": "string" },
+        "country": { "type": "string" }
+      }
+    },
+    "volume": {
+      "type": "object",
+      "required": ["widthMeters", "depthMeters", "heightMeters", "rotationDeg"],
+      "properties": {
+        "widthMeters": { "type": "number", "exclusiveMinimum": 0 },
+        "depthMeters": { "type": "number", "exclusiveMinimum": 0 },
+        "heightMeters": { "type": "number", "exclusiveMinimum": 0 },
+        "zScale": { "type": "number" },
+        "rotationDeg": { "type": "number" },
+        "baseAltitudeM": { "type": "number" },
+        "footprintAreaSqm": { "type": "number" },
+        "volumeCubicM": { "type": "number" }
+      }
+    },
+    "steward": {
+      "type": "object",
+      "required": ["displayLabel", "type", "status", "tier"],
+      "properties": {
+        "handle": { "type": "string" },
+        "displayLabel": { "type": "string" },
+        "type": { "type": "string" },
+        "aiAssisted": { "type": "boolean" },
+        "status": { "type": "string" },
+        "tier": { "enum": ["permanent_irl", "built_active", "empty_unbuilt", "excluded"] },
+        "hadHumanInteraction": { "type": "boolean" },
+        "claimedAt": { "type": "string" }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "allowPublicAr": { "type": "boolean" },
+        "allowContributorEdits": { "type": "boolean" },
+        "freezePlacements": { "type": "boolean" },
+        "requireApproval": { "type": "boolean" },
+        "publicEditMode": { "type": "string" },
+        "chatAccessMode": { "type": "string" }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": ["sculptureCount", "pageViews", "inPersonViews"],
+      "properties": {
+        "sculptureCount": { "type": "integer", "minimum": 0 },
+        "pageViews": { "type": "integer", "minimum": 0 },
+        "inPersonViews": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "landmark": { "type": ["object", "null"] },
+    "sculptures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["sculptureId", "parcelId", "title", "modelType", "modelSource", "location", "shareUrl"],
+        "properties": {
+          "sculptureId": { "type": "string" },
+          "parcelId": { "type": "string" },
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "artistHandle": { "type": "string" },
+          "artistLabel": { "type": "string" },
+          "recipientAddress": { "type": "string" },
+          "location": { "type": "object" },
+          "modelType": { "enum": ["glb", "voxel"] },
+          "modelSource": { "type": "string" },
+          "voxelCount": { "type": "integer", "minimum": 0 },
+          "voxelFile": { "type": ["string", "null"] },
+          "polScore": { "type": "number" },
+          "proofHash": { "type": "string" },
+          "ipfs": { "type": "object" },
+          "previewUrl": { "type": "string" },
+          "model": { "type": ["object", "null"] },
+          "anchor": { "type": ["object", "null"] },
+          "chain": { "type": "object" },
+          "shareUrl": { "type": "string", "format": "uri" },
+          "createdAt": { "type": "string" }
+        }
+      }
+    },
+    "links": { "type": "array", "items": { "type": "object" } },
+    "triggers": { "type": "array", "items": { "type": "object" } },
+    "quests": { "type": "array", "items": { "type": "object" } },
+    "urls": {
+      "type": "object",
+      "required": ["view3d", "apiExportJson", "apiExportGeoJson", "archivePath"],
+      "properties": {
+        "view3d": { "type": "string", "format": "uri" },
+        "apiExportJson": { "type": "string", "format": "uri" },
+        "apiExportGeoJson": { "type": "string", "format": "uri" },
+        "archivePath": { "type": "string" }
+      }
+    },
+    "updatedAt": { "type": "string" }
+  }
+}
