@@ -18,6 +18,27 @@ const BOOT = window.__SPRAY_STATUS_BOOTSTRAP__ || {};
 const BASE_PATH = String(BOOT.statusBasePath || '/status/').replace(/\/?$/, '/');
 const API_ORIGIN = String(BOOT.apiOrigin || 'https://api.spray.land').replace(/\/+$/, '');
 const PUBLIC_ORIGIN = String(BOOT.publicOrigin || 'https://spray.land').replace(/\/+$/, '');
+const FALLBACK_SUPPORTED_AGENTS = [
+  { name: 'Claude', url: 'https://claude.ai' },
+  { name: 'Cursor', url: 'https://cursor.com' },
+  { name: 'OpenClaw', url: 'https://openclaw.ai' },
+  { name: 'GrokBot', url: 'https://grok.com/product/bot' },
+  { name: 'Hermes Agent', url: 'https://hermes-agent.nousresearch.com' },
+  { name: 'Antigravity', url: 'https://antigravity.google' },
+  { name: 'ChatGPT', url: 'https://chatgpt.com' },
+  { name: 'Windsurf', url: 'https://windsurf.com' },
+  { name: 'Gemini CLI', url: 'https://geminicli.com' },
+  { name: 'Codex CLI', url: 'https://github.com/openai/codex' },
+  { name: 'Cline', url: 'https://cline.bot' },
+  { name: 'VS Code Copilot', url: 'https://code.visualstudio.com/docs/agents/overview' }
+];
+const SUPPORTED_AGENTS =
+  Array.isArray(BOOT.supportedAgents) && BOOT.supportedAgents.length > 0
+    ? BOOT.supportedAgents
+    : FALLBACK_SUPPORTED_AGENTS;
+const MCP_CLIENTS_DIRECTORY_URL = String(
+  BOOT.mcpClientsDirectoryUrl || 'https://modelcontextprotocol.io/clients'
+);
 
 const state = {
   section: detectSectionFromLocation(),
@@ -1007,6 +1028,17 @@ function renderOverlays() {
           <button type="button" class="btn btn-sm" data-close-overlay="1" aria-label="Close">✕</button>
         </div>
         <p class="comp-desc">All endpoints below are <strong>zero-auth</strong>, <strong>zero-PII</strong>, CORS-enabled (<code>*</code>), and match SPRAY.LAND's primary discovery stack (RFC 8288 <code>Link</code>, Content-Signal, RFC 9421 Web Bot Auth).</p>
+
+        <div class="agent-clients-block" aria-label="Compatible AI agents and MCP clients">
+          <div class="agent-clients-label">Works with</div>
+          <div class="agent-client-grid">
+            ${SUPPORTED_AGENTS.map(
+              (agent) =>
+                `<a class="agent-client-chip" href="${esc(agent.url)}" target="_blank" rel="noopener noreferrer">${esc(agent.name)} <span aria-hidden="true">↗</span></a>`
+            ).join('')}
+            <a class="agent-client-chip is-directory" href="${esc(MCP_CLIENTS_DIRECTORY_URL)}" target="_blank" rel="noopener noreferrer">Other MCP clients <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
 
         <div class="sec-head"><div><h2 style="font-size:14px">1. Live JSON &amp; Outage-Proof Fallback</h2></div></div>
         <div class="row-list">

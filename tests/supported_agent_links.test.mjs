@@ -6,6 +6,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  MCP_CLIENTS_DIRECTORY_URL as SHARED_DIRECTORY_URL,
+  SUPPORTED_AI_AGENTS as SHARED_AGENTS
+} from '../shared/supportedAiAgents.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -13,7 +17,7 @@ const ROOT = path.resolve(__dirname, '..');
 let tmpDir;
 let mod;
 
-describe('SupportedAgentLinks component and pairing copy consistency', () => {
+describe('SupportedAgentLinks component, /status/ drawer, and pairing copy consistency', () => {
   before(async () => {
     tmpDir = fs.mkdtempSync(path.join(ROOT, '.supported-agent-links-test-'));
     const outFile = path.join(tmpDir, 'SupportedAgentLinks.mjs');
@@ -35,6 +39,9 @@ describe('SupportedAgentLinks component and pairing copy consistency', () => {
   });
 
   test('exports expected MCP-compatible AI agents with valid unique https URLs', () => {
+    assert.deepEqual(mod.SUPPORTED_AI_AGENTS, SHARED_AGENTS);
+    assert.equal(mod.MCP_CLIENTS_DIRECTORY_URL, SHARED_DIRECTORY_URL);
+
     const names = mod.SUPPORTED_AI_AGENTS.map((a) => a.name);
     for (const required of [
       'Claude',
@@ -44,10 +51,17 @@ describe('SupportedAgentLinks component and pairing copy consistency', () => {
       'Hermes Agent',
       'Antigravity',
       'ChatGPT',
-      'Windsurf'
+      'Windsurf',
+      'Gemini CLI',
+      'Codex CLI',
+      'Cline',
+      'VS Code Copilot'
     ]) {
       assert.ok(names.includes(required), `Missing required agent: ${required}`);
     }
+
+    const grokBot = mod.SUPPORTED_AI_AGENTS.find((a) => a.name === 'GrokBot');
+    assert.equal(grokBot?.url, 'https://grok.com/product/bot');
 
     const seenUrls = new Set();
     for (const agent of mod.SUPPORTED_AI_AGENTS) {
@@ -84,8 +98,9 @@ describe('SupportedAgentLinks component and pairing copy consistency', () => {
       React.createElement(SupportedAgentLinks, { includeMoreLink: false })
     );
 
+    const lastAgent = mod.SUPPORTED_AI_AGENTS[mod.SUPPORTED_AI_AGENTS.length - 1];
     assert.equal(html.includes(mod.MCP_CLIENTS_DIRECTORY_URL), false);
-    assert.ok(html.includes(', or <a href="https://windsurf.com"'));
+    assert.ok(html.includes(`, or <a href="${lastAgent.url}"`));
   });
 
   test('replaces legacy unlinked agent lists across pairing UI and README', () => {
@@ -128,5 +143,30 @@ describe('SupportedAgentLinks component and pairing copy consistency', () => {
       );
     }
     assert.ok(readme.includes(`[other MCP clients](${mod.MCP_CLIENTS_DIRECTORY_URL})`));
+  });
+
+  test('surfaces the same canonical client list inside the /status/ For Agents drawer', () => {
+    const buildSrc = fs.readFileSync(path.join(ROOT, 'scripts/build-status-portal.mjs'), 'utf8');
+    assert.ok(
+      buildSrc.includes('../shared/supportedAiAgents.mjs'),
+      'build-status-portal.mjs must import canonical supportedAiAgents.mjs'
+    );
+    assert.ok(
+      buildSrc.includes('supportedAgents: SUPPORTED_AI_AGENTS'),
+      'build-status-portal.mjs must pass supportedAgents into status bootstrap'
+    );
+
+    const statusApp = fs.readFileSync(path.join(ROOT, 'client/status/app.js'), 'utf8');
+    assert.ok(
+      statusApp.includes('agent-client-chip') && statusApp.includes('rel="noopener noreferrer"'),
+      'client/status/app.js drawer must render safe external client chips'
+    );
+    for (const agent of SHARED_AGENTS) {
+      assert.ok(
+        statusApp.includes(`name: '${agent.name}', url: '${agent.url}'`),
+        `Status portal fallback list out of sync for ${agent.name}`
+      );
+    }
+    assert.ok(statusApp.includes(SHARED_DIRECTORY_URL));
   });
 });

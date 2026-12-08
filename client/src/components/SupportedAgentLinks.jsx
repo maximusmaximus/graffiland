@@ -1,17 +1,10 @@
 import React from 'react';
+import {
+  MCP_CLIENTS_DIRECTORY_URL,
+  SUPPORTED_AI_AGENTS
+} from '../../../shared/supportedAiAgents.mjs';
 
-export const SUPPORTED_AI_AGENTS = Object.freeze([
-  Object.freeze({ name: 'Claude', url: 'https://claude.ai' }),
-  Object.freeze({ name: 'Cursor', url: 'https://cursor.com' }),
-  Object.freeze({ name: 'OpenClaw', url: 'https://openclaw.ai' }),
-  Object.freeze({ name: 'GrokBot', url: 'https://grok.com' }),
-  Object.freeze({ name: 'Hermes Agent', url: 'https://hermes-agent.nousresearch.com' }),
-  Object.freeze({ name: 'Antigravity', url: 'https://antigravity.google' }),
-  Object.freeze({ name: 'ChatGPT', url: 'https://chatgpt.com' }),
-  Object.freeze({ name: 'Windsurf', url: 'https://windsurf.com' })
-]);
-
-export const MCP_CLIENTS_DIRECTORY_URL = 'https://modelcontextprotocol.io/clients';
+export { MCP_CLIENTS_DIRECTORY_URL, SUPPORTED_AI_AGENTS };
 
 /**
  * Renders clickable external links to supported MCP-compatible AI agents/clients.
