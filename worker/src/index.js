@@ -2172,7 +2172,7 @@ export default {
         const sec = normalizeStatusSection(statusSharePngMatch?.[1] || statusShareHtmlMatch?.[1] || 'overview');
         const sourceId = String(url.searchParams.get('source') || '').trim().toLowerCase();
         const featureId = String(url.searchParams.get('feature') || '').trim().toLowerCase();
-        const snap = await buildPublicStatusSnapshot(d1Adapter, {
+        const snap = await buildPublicStatusSnapshot(createResilientD1Adapter(env.DB), {
           r2Bucket: env.MEDIA_BUCKET || null,
           publicOrigin: cfg.publicUrl || 'https://spray.land',
           apiOrigin: cfg.apiOrigin || 'https://api.spray.land',
@@ -2255,7 +2255,7 @@ export default {
           if (hit) return hit;
         }
 
-        const snap = await buildPublicStatusSnapshot(d1Adapter, {
+        const snap = await buildPublicStatusSnapshot(createResilientD1Adapter(env.DB), {
           r2Bucket: env.MEDIA_BUCKET || null,
           publicOrigin: cfg.publicUrl || 'https://spray.land',
           apiOrigin: cfg.apiOrigin || 'https://api.spray.land',
