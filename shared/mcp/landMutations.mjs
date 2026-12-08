@@ -1030,17 +1030,27 @@ export async function validateOrAutoFitMobilePublishOnLand(
   }
 
   const maxSafeScale = autoFitPlan.ok ? autoFitPlan.scale : strictCheck.maxScaleForLand;
+  const pieceDimensions = strictCheck.box
+    ? {
+        widthMeters: Number(Number(strictCheck.box.effW || 0).toFixed(3)),
+        heightMeters: Number(Number(strictCheck.box.effH || 0).toFixed(3)),
+        depthMeters: Number(Number(strictCheck.box.effD || 0).toFixed(3))
+      }
+    : null;
   return {
     ok: false,
     status: 409,
     code: strictCheck.reason,
     error: strictCheck.message,
+    parcelId: cleanId,
+    landName: String(landName || '').trim(),
     canAutoFit: Boolean(autoFitPlan.ok),
     autoFitPlacement: autoFitPlan.ok ? autoFitPlan : null,
     maxSafeScale,
     suggestedScale: maxSafeScale,
     collidingItems: strictCheck.collidingItems || [],
     collidingIds: strictCheck.collidingIds || [],
+    pieceDimensions,
     parcelDimensions: {
       widthMeters: Number(parcelVolume.widthMeters),
       depthMeters: Number(parcelVolume.depthMeters),

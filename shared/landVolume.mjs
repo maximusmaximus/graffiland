@@ -1143,11 +1143,120 @@ function reconstructParcelVolumeFromDbRow(row) {
   return null;
 }
 
+export const PUBLISH_STRICT_INSIDE_MAX_DISTANCE_M = 0.35;
+export const PUBLISH_EDGE_LAND_MAX_DISTANCE_M = 6.0;
+export const PUBLISH_SAME_GEOHASH_EDGE_MAX_DISTANCE_M = 12.0;
+
+const GEOHASH_BASE32_UPPER = '0123456789BCDEFGHJKMNPQRSTUVWXYZ';
+
+/**
+ * Allocates a distinct non-colliding `GLAND-<10-char>` parcel ID inside the same
+ * 8-char geohash cell when a user explicitly chooses to mint a new Land near an
+ * existing Land without overlapping its footprint.
+ */
+function allocateDistinctNearbyParcelId(lat, lng, fallbackDefaultId, existingParcelIds) {
+  const taken = new Set(
+    Array.from(existingParcelIds || []).map((id) => String(id || '').trim().toUpperCase())
+  );
+  if (fallbackDefaultId) {
+    taken.add(String(fallbackDefaultId).trim().toUpperCase());
+  }
+  const base10 =
+    Number.isFinite(lat) && Number.isFinite(lng)
+      ? encodeGeohash(lat, lng, 10).toUpperCase()
+      : String(fallbackDefaultId || '')
+          .replace(/^GLAND-/i, '')
+          .toUpperCase()
+          .padEnd(10, '0')
+          .slice(0, 10);
+  const primary = `GLAND-${base10}`;
+  if (base10.length >= 6 && !taken.has(primary)) {
+    return primary;
+  }
+  const prefix9 = base10.slice(0, 9);
+  for (let i = 0; i < GEOHASH_BASE32_UPPER.length; i += 1) {
+    const candidate = `GLAND-${prefix9}${GEOHASH_BASE32_UPPER[i]}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  const prefix8 = base10.slice(0, 8);
+  for (let i = 0; i < GEOHASH_BASE32_UPPER.length; i += 1) {
+    for (let j = 0; j < GEOHASH_BASE32_UPPER.length; j += 1) {
+      const candidate = `GLAND-${prefix8}${GEOHASH_BASE32_UPPER[i]}${GEOHASH_BASE32_UPPER[j]}`;
+      if (!taken.has(candidate)) return candidate;
+    }
+  }
+  return primary;
+}
+
+/**
+ * Estimates how many meters the user needs to step away from `existingVol` so
+ * their proposed object-fitted `fittedVolume` clears the existing Land footprint.
+ */
+function estimateOverlapClearanceMeters(fittedVolume, existingVol, artDistM = 0) {
+  if (!fittedVolume || !existingVol) return 1.5;
+  const exLat = Number(existingVol.centerLat);
+  const exLng = Number(existingVol.centerLng);
+  const fitLat = Number(fittedVolume.centerLat);
+  const fitLng = Number(fittedVolume.centerLng);
+  if (
+    Number.isFinite(exLat) &&
+    Number.isFinite(exLng) &&
+    Number.isFinite(fitLat) &&
+    Number.isFinite(fitLng) &&
+    Array.isArray(fittedVolume.corners) &&
+    fittedVolume.corners.length >= 3 &&
+    Array.isArray(existingVol.corners) &&
+    existingVol.corners.length >= 3
+  ) {
+    const mPerDegLng = metersPerDegLngAtLat((exLat + fitLat) / 2);
+    let dx = (fitLng - exLng) * mPerDegLng;
+    let dy = (fitLat - exLat) * METERS_PER_DEG_LAT;
+    const len = Math.hypot(dx, dy);
+    if (len > 0.01) {
+      dx /= len;
+      dy /= len;
+      const project = (corners) => {
+        let minP = Number.POSITIVE_INFINITY;
+        let maxP = Number.NEGATIVE_INFINITY;
+        for (const c of corners) {
+          if (!Array.isArray(c) || c.length < 2) continue;
+          const px = (Number(c[0]) - exLng) * mPerDegLng;
+          const py = (Number(c[1]) - exLat) * METERS_PER_DEG_LAT;
+          const proj = px * dx + py * dy;
+          if (proj < minP) minP = proj;
+          if (proj > maxP) maxP = proj;
+        }
+        return { minP, maxP };
+      };
+      const exSpan = project(existingVol.corners);
+      const fitSpan = project(fittedVolume.corners);
+      if (Number.isFinite(exSpan.maxP) && Number.isFinite(fitSpan.minP)) {
+        const penetration = exSpan.maxP - fitSpan.minP;
+        if (penetration > 0) {
+          const rounded = Math.ceil((penetration + 0.25) * 2) / 2;
+          return Number(Math.min(30, Math.max(0.5, rounded)).toFixed(1));
+        }
+      }
+    }
+  }
+  const fitHalf = 0.5 * Math.max(Number(fittedVolume.widthMeters) || 1, Number(fittedVolume.depthMeters) || 1);
+  const rawDist = Number.isFinite(artDistM) ? artDistM : 0;
+  const fallback = Math.ceil(Math.max(0.5, fitHalf - rawDist + 0.35) * 2) / 2;
+  return Number(Math.min(30, Math.max(0.5, fallback)).toFixed(1));
+}
+
 /**
  * Resolves the authoritative Land parcel for a mobile AR sculpture publish.
  * Guarantees that publishing inside (or overlapping) an existing active land ALWAYS
  * attaches the sculpture to that existing land (or blocks with `blockedOverlap: true`)
  * rather than minting a nested or overlapping new land parcel.
+ *
+ * When `preferNewLand` is `true` (user explicitly chose "Mint New Land" on the edge of
+ * a nearby land or is publishing in open space), strictly contained publishes (`<= 0.35m`)
+ * still attach to the containing land, overlapping footprints return `blockedOverlap: true`
+ * with `reason: 'new_land_overlaps_existing'` instead of silently hijacking the neighbor,
+ * and non-overlapping spots in the same 8-char geohash cell receive a distinct 10-char
+ * `GLAND-...` parcel ID while preserving the canonical 8-char `geohash`.
  *
  * @param {{ all: (sql: string, params?: any[]) => Promise<any[]> }} db
  * @param {{
@@ -1158,7 +1267,9 @@ function reconstructParcelVolumeFromDbRow(row) {
  *   defaultParcelId?: string,
  *   defaultGeohash?: string,
  *   requestedParcelId?: string,
- *   fittedVolume?: any
+ *   fittedVolume?: any,
+ *   preferNewLand?: boolean,
+ *   edgeRequestMaxMeters?: number
  * }} [params]
  */
 export async function resolveMobilePublishParcel(
@@ -1171,7 +1282,9 @@ export async function resolveMobilePublishParcel(
     defaultParcelId = '',
     defaultGeohash = '',
     requestedParcelId = '',
-    fittedVolume = null
+    fittedVolume = null,
+    preferNewLand = false,
+    edgeRequestMaxMeters = PUBLISH_EDGE_LAND_MAX_DISTANCE_M
   } = {}
 ) {
   const artLat = Number(lat);
@@ -1183,6 +1296,13 @@ export async function resolveMobilePublishParcel(
   const cleanDefaultId = String(defaultParcelId || '').trim().toUpperCase()
     || (cleanDefaultGeohash ? `GLAND-${cleanDefaultGeohash.toUpperCase()}` : '');
   const cleanRequestedId = String(requestedParcelId || '').trim().toUpperCase();
+  const wantsNewLand = Boolean(preferNewLand);
+  const maxRequestedDistM = Math.max(
+    3.5,
+    Number.isFinite(Number(edgeRequestMaxMeters))
+      ? Number(edgeRequestMaxMeters)
+      : PUBLISH_EDGE_LAND_MAX_DISTANCE_M
+  );
 
   const defaultResult = {
     matchedExisting: false,
@@ -1195,7 +1315,8 @@ export async function resolveMobilePublishParcel(
     volume: null,
     displayName: '',
     conflictingParcelId: '',
-    conflictingLandName: ''
+    conflictingLandName: '',
+    overlapClearanceMeters: null
   };
 
   if (!db || typeof db.all !== 'function' || !Number.isFinite(artLat) || !Number.isFinite(artLng)) {
@@ -1290,11 +1411,12 @@ export async function resolveMobilePublishParcel(
     volume: chosen.vol,
     displayName: chosen.displayName,
     conflictingParcelId: '',
-    conflictingLandName: ''
+    conflictingLandName: '',
+    overlapClearanceMeters: null
   });
 
   // 1. Direct physical containment: either the sculpture center or the user is inside an existing land.
-  const containing = candidates.filter((c) => c.minDistM <= 0.35);
+  const containing = candidates.filter((c) => c.minDistM <= PUBLISH_STRICT_INSIDE_MAX_DISTANCE_M);
   if (containing.length > 0) {
     containing.sort((a, b) => {
       if (a.isRequested !== b.isRequested) return a.isRequested ? -1 : 1;
@@ -1307,10 +1429,17 @@ export async function resolveMobilePublishParcel(
     return buildMatched(containing[0], 'inside_existing_land');
   }
 
-  // 2. Client explicitly indicated the active land they are drawing inside (within ±3.5m GPS jitter or overlapping).
-  if (cleanRequestedId) {
+  // 2. Client explicitly indicated the active/edge land to add art to (within edge toggle range,
+  //    same 8-char geohash cell within 12m, or overlapping footprint).
+  if (cleanRequestedId && !wantsNewLand) {
     const reqMatch = candidates.find(
-      (c) => c.isRequested && (c.minDistM <= 3.5 || c.overlapsFitted)
+      (c) =>
+        c.isRequested &&
+        (c.minDistM <= maxRequestedDistM ||
+          c.overlapsFitted ||
+          (cleanDefaultGeohash &&
+            c.geohash === cleanDefaultGeohash &&
+            c.minDistM <= PUBLISH_SAME_GEOHASH_EDGE_MAX_DISTANCE_M))
     );
     if (reqMatch) {
       return buildMatched(reqMatch, 'requested_existing_land');
@@ -1325,6 +1454,17 @@ export async function resolveMobilePublishParcel(
       return a.minDistM - b.minDistM;
     });
     const top = overlapping[0];
+    const clearanceM = estimateOverlapClearanceMeters(fittedVolume, top.vol, top.artDistM);
+    if (wantsNewLand) {
+      return {
+        ...defaultResult,
+        blockedOverlap: true,
+        reason: 'new_land_overlaps_existing',
+        conflictingParcelId: top.parcelId,
+        conflictingLandName: top.displayName || 'an existing Land',
+        overlapClearanceMeters: clearanceM
+      };
+    }
     if (top.minDistM <= 4.5) {
       return buildMatched(top, 'overlapping_existing_land');
     }
@@ -1333,13 +1473,28 @@ export async function resolveMobilePublishParcel(
       blockedOverlap: true,
       reason: 'footprint_overlap',
       conflictingParcelId: top.parcelId,
-      conflictingLandName: top.displayName || 'an existing Land'
+      conflictingLandName: top.displayName || 'an existing Land',
+      overlapClearanceMeters: clearanceM
     };
   }
 
   // 4. Exact geohash parcel already exists in land_parcels (non-expired).
   const sameId = candidates.find((c) => c.parcelId === cleanDefaultId);
   if (sameId) {
+    if (wantsNewLand) {
+      const distinctParcelId = allocateDistinctNearbyParcelId(
+        artLat,
+        artLng,
+        cleanDefaultId,
+        candidates.map((c) => c.parcelId)
+      );
+      return {
+        ...defaultResult,
+        parcelId: distinctParcelId,
+        geohash: cleanDefaultGeohash,
+        reason: 'new_land_distinct_parcel'
+      };
+    }
     return buildMatched(sameId, 'same_parcel_id');
   }
 

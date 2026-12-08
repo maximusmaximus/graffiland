@@ -85,6 +85,7 @@ import {
 } from '../utils/arSettings.js';
 import { resolveNightViewCalibrationAction } from '../utils/arCalibrationManager.js';
 import { captureIsolatedDraftSnapshot } from '../utils/publishArtPreview.js';
+import { resolvePublishEdgeLandState } from '../utils/publishFitFormatting.js';
 import { useARPreview } from '../hooks/useARPreview.js';
 import { useChat } from '../hooks/useChat.js';
 import { useDrafts } from '../hooks/useDrafts.js';
@@ -380,6 +381,10 @@ export default function MobileStudio({
   isPublishingRef.current = publishing || publishInFlightRef.current;
   const [publishError, setPublishError] = useState('');
   const [publishFitIssue, setPublishFitIssue] = useState(null);
+  const [publishOverlapIssue, setPublishOverlapIssue] = useState(null);
+  const [publishLandModeChoice, setPublishLandModeChoice] = useState('auto'); // 'auto' | 'existing' | 'new'
+  const [selectedEdgeParcelId, setSelectedEdgeParcelId] = useState('');
+  const [serverConflictLand, setServerConflictLand] = useState(null);
   const [publishPreviewUrl, setPublishPreviewUrl] = useState('');
   const publishReturnViewRef = useRef(capturePublishReturnView());
   const [publishReturnLabel, setPublishReturnLabel] = useState('Back to Drawing');
@@ -1823,6 +1828,97 @@ export default function MobileStudio({
   activeInsideLandRef.current = activeInsideLand;
   nearbyCameraLandRef.current = activeInsideLand || ar.primaryCameraLand || null;
 
+  const publishEdgeState = useMemo(
+    () =>
+      resolvePublishEdgeLandState({
+        activeInsideLand,
+        immediateCameraLands: ar.immediateCameraLands,
+        visibleCameraLands: ar.visibleCameraLands,
+        location: pol.location,
+        outsideLandApprovedParcelId,
+        preferredDrawLandId,
+        serverConflictLand
+      }),
+    [
+      activeInsideLand,
+      ar.immediateCameraLands,
+      ar.visibleCameraLands,
+      pol.location,
+      outsideLandApprovedParcelId,
+      preferredDrawLandId,
+      serverConflictLand
+    ]
+  );
+
+  const effectivePublishLandMode = publishEdgeState.isStrictlyInside
+    ? 'existing'
+    : publishEdgeState.edgeLands.length > 0
+    ? publishLandModeChoice === 'new' || publishLandModeChoice === 'existing'
+      ? publishLandModeChoice
+      : publishEdgeState.defaultMode
+    : 'new';
+
+  const effectiveSelectedEdgeLand = useMemo(() => {
+    if (publishEdgeState.edgeLands.length === 0) return null;
+    const targetId = String(selectedEdgeParcelId || publishEdgeState.defaultEdgeParcelId || '')
+      .trim()
+      .toUpperCase();
+    if (targetId) {
+      const hit = publishEdgeState.edgeLands.find(
+        (l) => String(l.parcelId || '').trim().toUpperCase() === targetId
+      );
+      if (hit) return hit;
+    }
+    return publishEdgeState.edgeLands[0] || null;
+  }, [publishEdgeState.edgeLands, publishEdgeState.defaultEdgeParcelId, selectedEdgeParcelId]);
+
+  const effectivePublishTargetLand = publishEdgeState.isStrictlyInside
+    ? publishEdgeState.strictLand
+    : publishEdgeState.edgeLands.length > 0 && effectivePublishLandMode === 'existing'
+    ? effectiveSelectedEdgeLand
+    : null;
+  const isMintingNewLand = !effectivePublishTargetLand;
+
+  const handleChangePublishLandMode = useCallback((nextMode) => {
+    const cleanMode = nextMode === 'new' ? 'new' : 'existing';
+    setPublishLandModeChoice(cleanMode);
+    setPublishError('');
+    setPublishFitIssue(null);
+    setPublishOverlapIssue(null);
+  }, []);
+
+  const handleSelectEdgeParcel = useCallback((parcelId) => {
+    setSelectedEdgeParcelId(String(parcelId || '').trim());
+    setPublishLandModeChoice('existing');
+    setPublishError('');
+    setPublishFitIssue(null);
+    setPublishOverlapIssue(null);
+  }, []);
+
+  const handleSwitchToConflictLand = useCallback(
+    (issue) => {
+      const pid = String(issue?.conflictingParcelId || issue?.parcelId || '').trim();
+      const name = String(issue?.conflictingLandName || issue?.landName || '').trim();
+      if (pid) {
+        const known = (ar.allLandsSorted || []).find(
+          (l) => String(l?.parcelId || '').trim().toUpperCase() === pid.toUpperCase()
+        );
+        setServerConflictLand(
+          known || {
+            parcelId: pid,
+            displayName: name || 'Nearby Land'
+          }
+        );
+        setSelectedEdgeParcelId(pid);
+      }
+      setPublishLandModeChoice('existing');
+      setPublishOverlapIssue(null);
+      setPublishFitIssue(null);
+      setPublishError('');
+    },
+    [ar.allLandsSorted]
+  );
+
   const refreshSnapshotStatus = useCallback(async () => {
     if (!user?.id || typeof api.getSnapshotStatus !== 'function') {
       setSnapshotStatus(null);
@@ -2377,10 +2473,10 @@ export default function MobileStudio({
         );
         return;
       }
-      if (activeInsideLand?.isFrozen) {
+      if (publishEdgeState.isStrictlyInside && publishEdgeState.strictLand?.isFrozen) {
         brush.notifyToolUnavailable(
           'publish',
-          `"${activeInsideLand.displayName || 'This land'}" is frozen by its owner — new art cannot be added here.`
+          `"${publishEdgeState.strictLand.displayName || 'This land'}" is frozen by its owner — new art cannot be added here.`
         );
         return;
       }
@@ -2419,6 +2515,10 @@ export default function MobileStudio({
       }
       setPublishError('');
       setPublishFitIssue(null);
+      setPublishOverlapIssue(null);
+      setServerConflictLand(null);
+      setPublishLandModeChoice('auto');
+      setSelectedEdgeParcelId('');
       setMintReceipt(null);
       trackTelemetryEvent('land_mint_funnel', {
         step_num: 'publish_opened',
@@ -2438,7 +2538,8 @@ export default function MobileStudio({
       }
     },
     [
-      activeInsideLand,
+      publishEdgeState.isStrictlyInside,
+      publishEdgeState.strictLand,
       brush,
       captureSculptureSnapshot,
       initialLandDeparture.departed,
@@ -2529,6 +2630,10 @@ export default function MobileStudio({
       publishAttemptIdempRef.current = { signature: '', key: '' };
       drafts.markDraftPublished(drafts.activeDraftIdRef.current);
       setPublishFitIssue(null);
+      setPublishOverlapIssue(null);
+      setServerConflictLand(null);
+      setPublishLandModeChoice('auto');
+      setSelectedEdgeParcelId('');
       setMintReceipt(resultPayload);
       const publishedParcelId = String(
         resultPayload?.sculpture?.parcelId || resultPayload?.parcelId || ''
@@ -3324,14 +3429,15 @@ export default function MobileStudio({
     setPublishing(true);
     setPublishError('');
     setPublishFitIssue(null);
+    setPublishOverlapIssue(null);
     try {
       const location = pol.location;
       if (!location) {
         throw new Error(describeLocationNeededAction());
       }
-      if (activeInsideLand?.isFrozen) {
+      if (effectivePublishTargetLand?.isFrozen) {
         throw new Error(
-          `"${activeInsideLand.displayName || 'This land'}" is frozen by its owner — new art cannot be added here.`
+          `"${effectivePublishTargetLand.displayName || 'This land'}" is frozen by its owner — new art cannot be added here.`
         );
       }
       const placedCat = placedCatalogItemRef.current;
@@ -3368,7 +3474,7 @@ export default function MobileStudio({
       const publishColliders = collectPlacedItemColliders(nearbyGroupRef.current, {
         excludeSculptureId: editingSculptureIdRef.current || ''
       });
-      if (!autoFit && publishColliders.length > 0 && (placedCat || brush.voxels.length > 0)) {
+      if (!autoFit && !isMintingNewLand && publishColliders.length > 0 && (placedCat || brush.voxels.length > 0)) {
         const finalBox = computeCandidateDraftWorldBox({
           draftGroup: draftGroupRef.current,
           placedCatalogItem: placedCat,
@@ -3403,11 +3509,11 @@ export default function MobileStudio({
       const effectiveRollDeg = Number(
         ((Number(placedCat?.rotZDeg || 0) + Number(tr.rotZDeg || 0)) || 0).toFixed(1)
       );
-      const insideLandVertFrame = activeInsideLand?.parcelId
-        ? ar.landVerticalFramesByParcel?.[activeInsideLand.parcelId] || null
+      const insideLandVertFrame = effectivePublishTargetLand?.parcelId
+        ? ar.landVerticalFramesByParcel?.[effectivePublishTargetLand.parcelId] || null
         : null;
       const upstairsPublishDyM =
-        activeInsideLand?.parcelId &&
+        effectivePublishTargetLand?.parcelId &&
         anchorOnViewerFloor &&
         Number(insideLandVertFrame?.upstairsAnchorDyM) >= 1.0
           ? Number(insideLandVertFrame.upstairsAnchorDyM)
@@ -3449,7 +3555,8 @@ export default function MobileStudio({
       const attemptSig = [
         String(title || '').trim(),
         String(description || '').trim(),
-        activeInsideLand?.parcelId || '',
+        effectivePublishTargetLand?.parcelId || '',
+        isMintingNewLand ? 'mode:new' : 'mode:existing',
         placedCat ? `cat:${placedCat.id}:${placedCat.modelUrl || ''}` : `vox:${voxList.length}:${firstVox}:${lastVox}`,
         upstairsPublishDyM > 0 ? `udy:${upstairsPublishDyM}` : 'udy:0',
         autoFit ? 'af1' : 'af0'
@@ -3481,7 +3588,8 @@ export default function MobileStudio({
           anchorOffset,
           autoFit: Boolean(autoFit),
           previewDataUrl,
-          targetParcelId: activeInsideLand?.parcelId || '',
+          targetParcelId: effectivePublishTargetLand?.parcelId || '',
+          preferNewLand: isMintingNewLand,
           questId: activeQuest?.id || '',
           plinthSlotId: selectedPlinthSlot?.id || '',
           draftId: drafts.activeDraftId || undefined,
@@ -3536,8 +3644,11 @@ export default function MobileStudio({
             recipientPubFp: idObj.pubFingerprint,
             grantorIdentity: idObj
           });
+          const allowSecretClue = Boolean(
+            isMintingNewLand && cluePrompt.trim() && clueAnswer.trim()
+          );
           let clueWrappedJson = '';
-          if (cluePrompt.trim() && clueAnswer.trim()) {
+          if (allowSecretClue) {
             clueWrappedJson = await wrapRoomKeyWithClue({
               roomKeyB64,
               sculptureId: res.sculpture.id,
@@ -3552,7 +3663,7 @@ export default function MobileStudio({
             selfGrantEnvelope: wrappedKeyJson,
             selfGrantSig: grantSig,
             roomKeyCommit,
-            cluePrompt: cluePrompt.trim(),
+            cluePrompt: allowSecretClue ? cluePrompt.trim() : '',
             clueWrappedJson,
             deviceProfile: { isMobile: true }
           });
@@ -3575,7 +3686,79 @@ export default function MobileStudio({
         err?.status || 0,
         err?.data?.code || ''
       );
-      setPublishError(msg);
+      const errCode = String(err?.data?.code || '').trim();
+      const isOverlapConflict =
+        err?.status === 409 &&
+        (errCode === 'new_land_overlaps_existing' ||
+          errCode === 'footprint_overlap' ||
+          Boolean(err?.data?.conflictingParcelId));
+      const isLegacyResizeWhileMintingNew =
+        err?.status === 409 &&
+        isMintingNewLand &&
+        (errCode === 'exceeds_land_bounds' || errCode === 'outside_land_bounds');
+
+      if (isOverlapConflict || isLegacyResizeWhileMintingNew) {
+        const conflictPid = String(
+          err?.data?.conflictingParcelId || err?.data?.parcelId || ''
+        ).trim();
+        const quotedMatch = String(err?.data?.error || msg || '').match(
+          /(?:overlapping|for|boundary of)\s+"([^"]{1,80})"/i
+        );
+        const conflictName =
+          String(err?.data?.conflictingLandName || err?.data?.landName || '').trim() ||
+          quotedMatch?.[1] ||
+          'Nearby Land';
+        const knownLand = conflictPid
+          ? (ar.allLandsSorted || []).find(
+              (l) => String(l?.parcelId || '').trim().toUpperCase() === conflictPid.toUpperCase()
+            )
+          : null;
+        if (conflictPid) {
+          setServerConflictLand(
+            knownLand || {
+              parcelId: conflictPid,
+              displayName: conflictName
+            }
+          );
+        }
+        setPublishOverlapIssue({
+          code: errCode || 'new_land_overlaps_existing',
+          conflictingParcelId: conflictPid,
+          conflictingLandName: conflictName,
+          overlapClearanceMeters: Number.isFinite(Number(err?.data?.overlapClearanceMeters))
+            ? Number(err.data.overlapClearanceMeters)
+            : null,
+          message: err?.data?.error || msg
+        });
+        setPublishFitIssue(null);
+        setPublishError('');
+      } else if (
+        err?.status === 409 &&
+        !isMintingNewLand &&
+        (err?.data?.canAutoFit ||
+          errCode === 'exceeds_land_bounds' ||
+          errCode === 'outside_land_bounds' ||
+          errCode === 'intersects_existing_item')
+      ) {
+        setPublishOverlapIssue(null);
+        setPublishError(msg);
+        setPublishFitIssue({
+          code: errCode || 'placement_conflict',
+          message: err.data.error || msg,
+          parcelId: err.data.parcelId || effectivePublishTargetLand?.parcelId || '',
+          landName: err.data.landName || effectivePublishTargetLand?.displayName || '',
+          canAutoFit: Boolean(err.data.canAutoFit),
+          autoFitPlacement: err.data.autoFitPlacement || null,
+          maxSafeScale: err.data.maxSafeScale ?? null,
+          pieceDimensions: err.data.pieceDimensions || null,
+          parcelDimensions: err.data.parcelDimensions || null,
+          collidingItems: Array.isArray(err.data.collidingItems) ? err.data.collidingItems : []
+        });
+      } else {
+        setPublishOverlapIssue(null);
+        setPublishFitIssue(null);
+        setPublishError(msg);
+      }
       if (isTemporaryRetryableError(err)) {
         scheduleRetryNotification({
           key: 'publish-art',
@@ -3586,17 +3769,6 @@ export default function MobileStudio({
             executePublishFlow({ autoFit: false });
           }
         });
-      }
-      if (err?.status === 409 && err?.data?.canAutoFit) {
-        setPublishFitIssue({
-          code: err.data.code || 'placement_conflict',
-          message: err.data.error || msg,
-          canAutoFit: true,
-          autoFitPlacement: err.data.autoFitPlacement || null,
-          maxSafeScale: err.data.maxSafeScale ?? null
-        });
-      } else {
-        setPublishFitIssue(null);
       }
     } finally {
       publishInFlightRef.current = false;
@@ -3718,9 +3890,9 @@ export default function MobileStudio({
       if (!activePairingCode) {
         throw new Error('Connect a Pair code first.');
       }
-      if (activeInsideLand?.isFrozen) {
+      if (effectivePublishTargetLand?.isFrozen) {
         throw new Error(
-          `"${activeInsideLand.displayName || 'This land'}" is frozen by its owner — new art cannot be added here.`
+          `"${effectivePublishTargetLand.displayName || 'This land'}" is frozen by its owner — new art cannot be added here.`
         );
       }
       const previewDataUrl = captureSculptureSnapshot({ autoFrame: true });
@@ -3754,7 +3926,8 @@ export default function MobileStudio({
             }
           : {}),
         previewDataUrl,
-        targetParcelId: activeInsideLand?.parcelId || '',
+        targetParcelId: effectivePublishTargetLand?.parcelId || '',
+        preferNewLand: isMintingNewLand,
         draftId: drafts.activeDraftId || undefined,
         location: refinedAnchor,
         proofOfLocation: polSnap,
@@ -4248,8 +4421,10 @@ export default function MobileStudio({
   const activeLandVerticalFrame = activeArNearbyLand?.parcelId
     ? ar.landVerticalFramesByParcel?.[activeArNearbyLand.parcelId] || null
     : null;
-  const insideLandUpstairsDyM = activeInsideLand?.parcelId
-    ? Number(ar.landVerticalFramesByParcel?.[activeInsideLand.parcelId]?.upstairsAnchorDyM || 0)
+  const insideLandUpstairsDyM = effectivePublishTargetLand?.parcelId
+    ? Number(
+        ar.landVerticalFramesByParcel?.[effectivePublishTargetLand.parcelId]?.upstairsAnchorDyM || 0
+      )
     : 0;
   activeLandVerticalRef.current =
     activeArNearbyLand?.parcelId && activeLandVerticalFrame
@@ -5525,7 +5700,12 @@ export default function MobileStudio({
           orbStatus={pol.orbStatus}
           activeQuest={activeQuest}
           selectedPlinthSlot={selectedPlinthSlot}
-          activeTargetLand={activeInsideLand}
+          activeTargetLand={effectivePublishTargetLand}
+          edgeNearbyLands={publishEdgeState.edgeLands}
+          publishLandMode={effectivePublishLandMode}
+          selectedEdgeParcelId={effectiveSelectedEdgeLand?.parcelId || ''}
+          onChangePublishLandMode={handleChangePublishLandMode}
+          onSelectEdgeParcel={handleSelectEdgeParcel}
           upstairsAnchorDyM={insideLandUpstairsDyM}
           anchorOnViewerFloor={anchorOnViewerFloor}
           onToggleAnchorOnViewerFloor={setAnchorOnViewerFloor}
@@ -5546,9 +5726,14 @@ export default function MobileStudio({
           publishError={publishError}
           setPublishError={(v) => {
             setPublishError(v);
-            if (!v) setPublishFitIssue(null);
+            if (!v) {
+              setPublishFitIssue(null);
+              setPublishOverlapIssue(null);
+            }
           }}
           publishFitIssue={publishFitIssue}
+          publishOverlapIssue={publishOverlapIssue}
+          onSwitchToConflictLand={handleSwitchToConflictLand}
           onAutoFitAndMove={handleAutoFitAndMoveForPublish}
           mintReceipt={mintReceipt}
           mcpPairingsState={pairing.mcpPairingsState}
