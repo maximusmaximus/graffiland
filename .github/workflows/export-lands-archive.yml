@@ -63,13 +63,17 @@ jobs:
           echo "sculptures=$SCULPS" >> "$GITHUB_OUTPUT"
 
       - name: Publish JSON/GeoJSON/voxels to public sprayland-lands-archive repo
-        if: secrets.LANDS_ARCHIVE_TOKEN != ''
         id: push
         env:
           GH_TOKEN: ${{ secrets.LANDS_ARCHIVE_TOKEN }}
           FORCE_REL: ${{ github.event.inputs.force_release || 'false' }}
         run: |
           set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Lands archive repo push skipped — set secret LANDS_ARCHIVE_TOKEN to push to ${LANDS_ARCHIVE_REPO}." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           rm -rf .archive-repo
           AUTH_B64=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
@@ -103,7 +107,7 @@ jobs:
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Build offline .zip (data) & .tar.zst (custom GLBs) GitHub Release
-        if: steps.push.outputs.changed == 'true' && secrets.LANDS_ARCHIVE_TOKEN != ''
+        if: steps.push.outputs.changed == 'true'
         id: release
         env:
           GH_TOKEN: ${{ secrets.LANDS_ARCHIVE_TOKEN }}
@@ -115,6 +119,10 @@ jobs:
           RCLONE_CONFIG_R2_NO_CHECK_BUCKET: 'true'
         run: |
           set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "Release creation skipped — LANDS_ARCHIVE_TOKEN secret not configured."
+            exit 0
+          fi
           DATE_TAG=$(date -u +%Y-%m-%d)
           SHORT="${{ steps.export.outputs.digest_short }}"
           TAG="lands-${DATE_TAG}-${SHORT:0:6}"

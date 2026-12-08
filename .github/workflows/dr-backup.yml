@@ -89,12 +89,17 @@ jobs:
           sha256sum -c "$SHA_FILE" || (cd .dr-out && sha256sum -c "$(basename "$SHA_FILE")")
 
       - name: Upload encrypted snapshot to private GitHub Releases vault
-        if: steps.preflight.outputs.ready == 'true' && secrets.DR_VAULT_TOKEN != ''
+        if: steps.preflight.outputs.ready == 'true'
         id: vault
         env:
           GH_TOKEN: ${{ secrets.DR_VAULT_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "uploaded=false" >> "$GITHUB_OUTPUT"
+            echo "GitHub DR vault upload skipped — DR_VAULT_TOKEN secret not configured."
+            exit 0
+          fi
           TAG="${{ steps.export.outputs.snapshot_id }}"
           gh release create "$TAG" \
             "${{ steps.export.outputs.artifact }}" \
@@ -106,7 +111,7 @@ jobs:
           echo "uploaded=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload encrypted snapshot to off-Cloudflare B2 / S3 (Object Lock WORM)
-        if: steps.preflight.outputs.ready == 'true' && vars.B2_S3_BUCKET != '' && secrets.B2_S3_ACCESS_KEY_ID != '' && secrets.B2_S3_SECRET_ACCESS_KEY != ''
+        if: steps.preflight.outputs.ready == 'true' && vars.B2_S3_BUCKET != ''
         id: b2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.B2_S3_ACCESS_KEY_ID }}
@@ -116,6 +121,11 @@ jobs:
           B2_S3_BUCKET: ${{ vars.B2_S3_BUCKET }}
         run: |
           set -euo pipefail
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "uploaded=false" >> "$GITHUB_OUTPUT"
+            echo "Off-Cloudflare B2/S3 upload skipped — B2_S3_* credentials not configured."
+            exit 0
+          fi
           SNAP="${{ steps.export.outputs.snapshot_id }}"
           ART="${{ steps.export.outputs.artifact }}"
           SHA="${{ steps.export.outputs.sha_file }}"
