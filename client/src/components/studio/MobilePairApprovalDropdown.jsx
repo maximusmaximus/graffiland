@@ -24,6 +24,7 @@ import { isPendingSculptureAction } from '../../utils/pendingApprovalPreview.js'
 import InfoTip from '../InfoTip.jsx';
 import NotificationModelPreview3D from '../NotificationModelPreview3D.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
+import SupportedAgentLinks from '../SupportedAgentLinks.jsx';
 import UserHandleBadge from '../UserHandleBadge.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import DesktopQrScanner from './DesktopQrScanner.jsx';
@@ -1040,7 +1041,7 @@ export default function MobilePairApprovalDropdown({
                     : '🟡 Standby'}
                 </span>
                 <InfoTip title="Agent Connector & Approvals" align="right">
-                  Copy your connector prompt or MCP config into Claude, Cursor, or OpenClaw. If
+                  Copy your connector prompt or MCP config into <SupportedAgentLinks />. If
                   your agent does not hold your wallet key, every edit lands in your Pending tab
                   here for one-tap Yes/No approval.
                 </InfoTip>

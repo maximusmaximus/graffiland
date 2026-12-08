@@ -125,6 +125,7 @@ import SculptureModal from './SculptureModal.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import SupportedAgentLinks from './SupportedAgentLinks.jsx';
 import TitleLandModal from './TitleLandModal.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -4873,7 +4874,7 @@ export default function DesktopHub({
                 </button>
 
                 <p className="pair-col-desc" data-testid="pair-agent-col-desc">
-                  Connect an AI agent (like Claude or Cursor) so it can help build and place 3D art on your lands.
+                  Connect an AI agent (like <SupportedAgentLinks />) so it can help build and place 3D art on your lands.
                 </p>
 
                 {agentPairExpanded && (
@@ -5023,7 +5024,7 @@ export default function DesktopHub({
 
                         <ol className="pair-quick-steps">
                           <li><strong>Click New Code &amp; Copy Instructions</strong> above.</li>
-                          <li><strong>Paste into your AI agent</strong> (Claude, Cursor, or OpenClaw) to connect.</li>
+                          <li><strong>Paste into your AI agent</strong> (<SupportedAgentLinks />) to connect.</li>
                         </ol>
 
                         {mcpNotice && (

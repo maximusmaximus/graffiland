@@ -182,7 +182,9 @@ Defined in [`bin/graffiland.mjs`](bin/graffiland.mjs) (configure `GRAFFILAND_API
 
 ## Key Feature Examples
 
-### Example 1: Connect Claude Desktop, Cursor, or OpenClaw via Stdio MCP (`npx graffiland-mcp`)
+### Example 1: Connect Claude, Cursor, OpenClaw, GrokBot & Other AI Agents via Stdio MCP (`npx graffiland-mcp`)
+Works with [Claude](https://claude.ai), [Cursor](https://cursor.com), [OpenClaw](https://openclaw.ai), [GrokBot](https://grok.com), [Hermes Agent](https://hermes-agent.nousresearch.com), [Antigravity](https://antigravity.google), [ChatGPT](https://chatgpt.com), [Windsurf](https://windsurf.com), or [other MCP clients](https://modelcontextprotocol.io/clients).
+
 Add this server entry to your MCP client config (`claude_desktop_config.json`, `.cursor/mcp.json`, etc.):
 
 ```json

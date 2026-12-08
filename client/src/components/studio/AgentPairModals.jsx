@@ -19,6 +19,7 @@ import { GlobalNotificationBell } from '../NotificationCenter.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import DesktopQrScanner from './DesktopQrScanner.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
+import SupportedAgentLinks from '../SupportedAgentLinks.jsx';
 
 export function PairDesktopMcpModal({
   user,
@@ -151,8 +152,8 @@ export function PairDesktopMcpModal({
             </span>
           </div>
           <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 0 }}>
-            Copy your Agent Connector prompt or MCP config. MCP tools stay inactive until an AI
-            agent connects with your <code>GLP-...</code> code.
+            Copy your Agent Connector prompt or MCP config into <SupportedAgentLinks />. MCP tools
+            stay inactive until an AI agent connects with your <code>GLP-...</code> code.
           </p>
 
           {activeCode ? (

@@ -16751,6 +16751,33 @@ html.publish-modal-open .webgl-overlay {
   line-height: 1.45;
 }
 
+.agent-client-links {
+  display: inline;
+}
+
+.agent-client-inline-link {
+  color: var(--accent, #00f5d4);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgba(0, 245, 212, 0.45);
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  border-radius: 3px;
+  transition: color 140ms ease, text-decoration-color 140ms ease, filter 140ms ease;
+}
+
+.agent-client-inline-link:hover {
+  color: #6fffe9;
+  text-decoration-color: rgba(111, 255, 233, 0.9);
+  filter: brightness(1.06);
+}
+
+.agent-client-inline-link:focus-visible {
+  outline: 2px solid var(--accent, #00f5d4);
+  outline-offset: 2px;
+  text-decoration-color: currentColor;
+}
+
 .pair-qr-card {
   display: flex;
   flex-direction: column;
