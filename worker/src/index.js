@@ -373,6 +373,43 @@ import {
   recordOpsEvent
 } from '../../shared/monitoringService.mjs';
 import {
+  computeEffectiveIsAdminFlag,
+  createAdminStepUpSession,
+  flushUserActionEventsToBasin,
+  hasAdminPermission,
+  hashClientIp,
+  listAdminAuditLog,
+  pruneOldUserActionEvents,
+  recordAdminAuditEvent,
+  recordUserActionEvent,
+  resolveUserAdminRoles,
+  revokeAdminStepUpSession,
+  rowsToSafeCsv,
+  scrubForbiddenAdminFields,
+  verifyAdminAuditChain,
+  verifyAdminStepUpToken,
+  verifyCloudflareAccessJwt
+} from '../../shared/adminSecurity.mjs';
+import {
+  adminCancelSignatureRequest,
+  adminSetLandFreeze,
+  getAdminOverviewStats,
+  getAdminUser360,
+  grantAdminRole,
+  listAdminRolesAndAssignments,
+  listAdminSignatureQueue,
+  listSchemaTableInventory,
+  listUserActionEvents,
+  revokeAdminRole,
+  searchAdminAgents,
+  searchAdminLands,
+  searchAdminUsers
+} from '../../shared/adminService.mjs';
+import {
+  ADMIN_OPS_MCP_TOOLS,
+  handleAdminOpsMcpJsonRpc
+} from '../../shared/adminMcpService.mjs';
+import {
   adminClearAbuseActor,
   adminMuteAbuseActor,
   buildPublishArtFingerprint,
@@ -489,7 +526,8 @@ const PRODUCTION_WEB_ORIGINS = [
   'https://maximusmaximus.github.io',
   'https://spray.land',
   'https://www.spray.land',
-  'https://new.spray.land'
+  'https://new.spray.land',
+  'https://admin.spray.land'
 ];
 
 function resolveTrustedWebAuthnOrigins(request, cfg) {
@@ -547,7 +585,7 @@ function corsHeaders(request) {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers':
-      'Content-Type, Accept, Authorization, X-Graffiland-Pairing-Code, X-Abuse-Pow-Token, X-Abuse-Pow-Nonce, X-Idempotency-Key, Idempotency-Key, Signature, Signature-Input, Signature-Agent',
+      'Content-Type, Accept, Authorization, X-Admin-Step-Up, Cf-Access-Jwt-Assertion, CF-Access-Client-Id, CF-Access-Client-Secret, X-Graffiland-Pairing-Code, X-Abuse-Pow-Token, X-Abuse-Pow-Nonce, X-Idempotency-Key, Idempotency-Key, Signature, Signature-Input, Signature-Agent',
     'Access-Control-Expose-Headers':
       'Retry-After, Link, Content-Signal, x-markdown-tokens, WWW-Authenticate, Accept-Signature, X-Idempotency-Replayed',
     'Access-Control-Max-Age': '86400'
@@ -651,10 +689,21 @@ function getRuntimeConfig(env) {
         : env.ROBINHOOD_TESTNET_RPC || baseNet.rpcUrl
   };
   const resaleFeeBps = Number(env.ROBINHOOD_RESALE_FEE_BPS || 500);
-  const adminEmails = String(env.ADMIN_EMAILS || 'maxinfeld@gmail.com,admin@graffiland.local')
+  // Fail closed: never ship hardcoded default admin emails in Worker runtime config.
+  // Existing production operators are preserved via `admin_role_assignments` (migration 0027).
+  const adminEmails = String(env.ADMIN_EMAILS || '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
+  const cfAccessTeamDomain = String(env.CF_ACCESS_TEAM_DOMAIN || '').trim();
+  const cfAccessAud = String(env.CF_ACCESS_AUD || '').trim();
+  const cfAccessConfigured = Boolean(cfAccessTeamDomain && cfAccessAud);
+  const adminMcpServiceClientIds = String(env.ADMIN_MCP_SERVICE_CLIENT_IDS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const basinPipelineEndpoint = String(env.BASIN_PIPELINE_ENDPOINT || '').trim();
+  const basinPipelineToken = String(env.BASIN_PIPELINE_TOKEN || '').trim();
 
   let relayerAddress = '';
   if (env.ROBINHOOD_RELAYER_PRIVATE_KEY) {
@@ -677,6 +726,13 @@ function getRuntimeConfig(env) {
       relayerAddress ||
       '0x000000000000000000000000000000000000dEaD',
     adminEmails,
+    cfAccessTeamDomain,
+    cfAccessAud,
+    cfAccessConfigured,
+    adminMcpServiceClientIds,
+    basinPipelineEndpoint,
+    basinPipelineToken,
+    basinConfigured: Boolean(basinPipelineEndpoint),
     googleClientId: env.GOOGLE_CLIENT_ID || '',
     // Opt-in only: a missing var must never enable passwordless dev logins.
     allowDevGoogleAuth: env.ALLOW_DEV_GOOGLE_AUTH === 'true',
@@ -2654,7 +2710,12 @@ export default {
         const body = await request.json().catch(() => ({}));
         const profile = await verifyGooglePayload(body, cfg);
         const now = new Date().toISOString();
-        const isAdmin = cfg.adminEmails.includes(profile.email.toLowerCase()) ? 1 : 0;
+        const isAdmin = await computeEffectiveIsAdminFlag(
+          d1Adapter,
+          profile.sub,
+          profile.email,
+          cfg.adminEmails
+        );
 
         let userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(profile.sub).first();
         if (userRow) {
@@ -2698,6 +2759,18 @@ export default {
           { sub: userRow.id, email: userRow.email, isAdmin: Boolean(userRow.is_admin) },
           cfg.sessionSecret
         );
+        ctx?.waitUntil?.(
+          recordUserActionEvent(d1Adapter, {
+            userId: userRow.id,
+            actorLabel: userRow.username ? `@${userRow.username}` : userRow.name || 'Creator',
+            actorType: 'user',
+            action: 'auth.google_login',
+            category: 'auth',
+            status: 'ok',
+            country: String(request.cf?.country || ''),
+            cfColo: String(request.cf?.colo || '')
+          })
+        );
         return jsonResponse({ token, user: sanitizeUser(userRow) }, 200, request);
       } catch (err) {
         if (err?.statusCode === 429 || err?.statusCode === 428) {
@@ -2710,7 +2783,13 @@ export default {
     if (pathname === '/api/auth/me' && request.method === 'GET') {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-      return jsonResponse({ user: sanitizeUser(user) }, 200, request);
+      const rbac = await resolveUserAdminRoles(d1Adapter, user, cfg).catch(() => null);
+      const sanitized = sanitizeUser(user);
+      if (rbac) {
+        sanitized.isAdmin = Boolean(sanitized.isAdmin || rbac.isAdmin);
+        if (rbac.roles.length > 0) sanitized.adminRoles = rbac.roles;
+      }
+      return jsonResponse({ user: sanitized }, 200, request);
     }
 
     // User Profiles: username availability validation, profile update (username + bio), and public profiles
@@ -4533,6 +4612,30 @@ export default {
           !isReadOnlyMcpToolName(rpcBody?.params?.name)
         ) {
           purgeOgEdgeCacheFromPayloads([rpcBody?.params?.arguments, out?.result]);
+        }
+        if (rpcBody?.method === 'tools/call' && rpcBody?.params?.name) {
+          const mcpToolName = String(rpcBody.params.name).trim();
+          const mcpTargets = extractOgPurgeTargets([rpcBody?.params?.arguments, out?.result]);
+          ctx?.waitUntil?.(
+            recordUserActionEvent(d1Adapter, {
+              userId: caller?.id || '',
+              agentId: pairingCode ? `pair:${pairingCode}` : '',
+              actorLabel: caller?.username
+                ? `@${caller.username}`
+                : pairingCode
+                  ? `agent:${pairingCode}`
+                  : 'mcp-anonymous',
+              actorType: pairingCode ? 'agent' : caller ? 'user' : 'agent',
+              action: `mcp.${mcpToolName}`,
+              category: 'mcp',
+              parcelId: mcpTargets.parcelIds[0] || '',
+              sculptureId: mcpTargets.sculptureIds[0] || '',
+              status: out?.error || out?.result?.isError ? 'error' : 'ok',
+              country: String(request.cf?.country || ''),
+              cfColo: String(request.cf?.colo || ''),
+              meta: { readOnly: isReadOnlyMcpToolName(mcpToolName) }
+            })
+          );
         }
         return jsonResponse(out, 200, request);
       } catch (err) {
@@ -6704,12 +6807,28 @@ export default {
             stagedBlobStore
           });
           purgeOgEdgeCacheFromPayloads([out]);
+          ctx?.waitUntil?.(
+            recordUserActionEvent(d1Adapter, {
+              userId: user.id,
+              actorLabel: user.username ? `@${user.username}` : user.name || 'Creator',
+              actorType: 'user',
+              action: 'approval.mobile_sign',
+              category: 'approval',
+              parcelId: String(out?.request?.parcelId || out?.parcelId || ''),
+              sculptureId: String(out?.sculpture?.id || out?.request?.sculptureId || ''),
+              status: 'ok',
+              country: String(request.cf?.country || ''),
+              cfColo: String(request.cf?.colo || ''),
+              meta: { requestId: reqId }
+            })
+          );
           return jsonResponse(out, 200, request);
         }
         if (action === 'agent-sign') {
+          const agentPairCode = extractPairingCode(request, body);
           const out = await signRequestByAgent(d1Adapter, {
             requestId: reqId,
-            pairingCode: extractPairingCode(request, body),
+            pairingCode: agentPairCode,
             signature: body?.signature || '',
             txHash: body?.txHash || '',
             agentName: body?.agentName || '',
@@ -6719,6 +6838,21 @@ export default {
             stagedBlobStore
           });
           purgeOgEdgeCacheFromPayloads([out]);
+          ctx?.waitUntil?.(
+            recordUserActionEvent(d1Adapter, {
+              agentId: agentPairCode ? `pair:${agentPairCode}` : '',
+              actorLabel: body?.agentName || (agentPairCode ? `agent:${agentPairCode}` : 'agent'),
+              actorType: 'agent',
+              action: 'approval.agent_sign',
+              category: 'approval',
+              parcelId: String(out?.request?.parcelId || out?.parcelId || ''),
+              sculptureId: String(out?.sculpture?.id || out?.request?.sculptureId || ''),
+              status: 'ok',
+              country: String(request.cf?.country || ''),
+              cfColo: String(request.cf?.colo || ''),
+              meta: { requestId: reqId }
+            })
+          );
           return jsonResponse(out, 200, request);
         }
         const user = await getAuthUser(request, env, cfg);
@@ -7571,134 +7705,887 @@ export default {
       }
     }
 
-    // Admin operational telemetry & metrics
-    if (pathname === '/api/admin/metrics' && request.method === 'GET') {
-      const user = await getAuthUser(request, env, cfg);
-      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
-      const [report, clientTelemetry] = await Promise.all([
-        getOperationalHealthReport(d1Adapter, {
-          chain: { network: cfg.network, contractAddress: cfg.contractAddress, liveReady: cfg.liveChainReady },
-          ipfsProvider: env.PINATA_JWT ? 'pinata' : env.MEDIA_BUCKET ? 'cloudflare-r2' : 'cloudflare-cid'
-        }),
-        getTelemetryFunnelSummary(d1Adapter, { days: 14 }).catch(() => null)
-      ]);
-      return jsonResponse(
-        { ...report, r2MediaEnabled: Boolean(env.MEDIA_BUCKET), clientTelemetry },
-        200,
-        request
-      );
-    }
+    // =========================================================================
+    // God-Mode Admin Portal & Read-Only Ops MCP (Cloudflare Access + RBAC + Passkey Step-Up + Hash-Chained Audit)
+    // =========================================================================
+    const isAnyAdminApi = pathname === '/api/admin' || pathname.startsWith('/api/admin/');
+    if (isAnyAdminApi) {
+      const adminRuntimeMeta = {
+        basinConfigured: cfg.basinConfigured,
+        cfAccessConfigured: cfg.cfAccessConfigured,
+        opsMcpConfigured: cfg.cfAccessConfigured,
+        r2Enabled: Boolean(env.MEDIA_BUCKET),
+        chainNetwork: cfg.network?.name || String(env.ROBINHOOD_NETWORK || 'testnet'),
+        envAdminCount: cfg.adminEmails.length
+      };
+      const adminCfColo = String(request.cf?.colo || '');
+      const computeAdminIpHash = () =>
+        hashClientIp(clientIp, String(cfg.sessionSecret || 'sprayland').slice(0, 16));
 
-    if (pathname === '/api/admin/abuse' && request.method === 'GET') {
-      const user = await getAuthUser(request, env, cfg);
-      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
-      const report = await listAdminAbuseReport(d1Adapter);
-      return jsonResponse(report, 200, request);
-    }
+      /**
+       * Unified Zero-Trust + RBAC + Passkey Step-Up guard for `/api/admin/*` and `/api/admin/v2/*`.
+       * @param {string} [requiredPermission]
+       * @param {{ requireStepUp?: boolean }} [opts]
+       */
+      const requireAdminRequest = async (requiredPermission = 'admin:read', { requireStepUp = false } = {}) => {
+        let cfAccess = null;
+        if (cfg.cfAccessConfigured) {
+          const assertionJwt = String(request.headers.get('Cf-Access-Jwt-Assertion') || '').trim();
+          cfAccess = await verifyCloudflareAccessJwt(assertionJwt, {
+            teamDomain: cfg.cfAccessTeamDomain,
+            audience: cfg.cfAccessAud
+          });
+          if (!cfAccess.valid) {
+            return {
+              errorResponse: jsonResponse(
+                {
+                  error: 'Cloudflare Access authentication required for admin portal.',
+                  code: 'CF_ACCESS_REQUIRED',
+                  reason: cfAccess.reason
+                },
+                401,
+                request
+              )
+            };
+          }
+          if (cfAccess.isServiceToken) {
+            return {
+              errorResponse: jsonResponse(
+                {
+                  error: 'Service tokens may only access the read-only /api/admin/mcp endpoint.',
+                  code: 'SERVICE_TOKEN_MCP_ONLY'
+                },
+                403,
+                request
+              )
+            };
+          }
+        }
 
-    if (pathname === '/api/admin/abuse/clear' && request.method === 'POST') {
-      const user = await getAuthUser(request, env, cfg);
-      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
-      try {
-        const body = await request.json().catch(() => ({}));
-        const out = await adminClearAbuseActor(d1Adapter, {
-          actorKey: body?.actorKey,
-          adminUser: user,
-          note: body?.note || 'Cleared by administrator'
+        let user = await getAuthUser(request, env, cfg);
+        let accessMode = cfAccess ? 'cf_access+session' : 'session';
+        if (cfAccess?.valid && cfAccess.email) {
+          if (user && String(user.email || '').trim().toLowerCase() !== cfAccess.email) {
+            return {
+              errorResponse: jsonResponse(
+                {
+                  error: 'Session email does not match verified Cloudflare Access identity.',
+                  code: 'IDENTITY_MISMATCH'
+                },
+                403,
+                request
+              )
+            };
+          }
+          if (!user) {
+            user = await env.DB.prepare('SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1')
+              .bind(cfAccess.email)
+              .first();
+            accessMode = 'cf_access_jwt';
+          }
+        }
+
+        if (!user) {
+          return {
+            errorResponse: jsonResponse({ error: 'Google sign-in required' }, 401, request)
+          };
+        }
+
+        const rbac = await resolveUserAdminRoles(d1Adapter, user, cfg);
+        if (!rbac.isAdmin) {
+          return {
+            errorResponse: jsonResponse({ error: 'Admin access required' }, 403, request)
+          };
+        }
+        if (requiredPermission && !hasAdminPermission(rbac.permissions, requiredPermission)) {
+          return {
+            errorResponse: jsonResponse(
+              {
+                error: `Insufficient admin permission (requires ${requiredPermission}).`,
+                code: 'INSUFFICIENT_ROLE',
+                required: requiredPermission,
+                roles: rbac.roles
+              },
+              403,
+              request
+            )
+          };
+        }
+
+        const stepUpHeader = String(request.headers.get('X-Admin-Step-Up') || '').trim();
+        const stepUp = stepUpHeader
+          ? await verifyAdminStepUpToken(d1Adapter, { userId: user.id, token: stepUpHeader })
+          : { valid: false, reason: 'missing_step_up' };
+
+        if (requireStepUp && !stepUp.valid) {
+          const pks = await listUserPasskeys(d1Adapter, user.id).catch(() => []);
+          return {
+            errorResponse: jsonResponse(
+              {
+                error:
+                  pks.length > 0
+                    ? 'Hardware Passkey step-up verification required for this sensitive action.'
+                    : 'Register a hardware Passkey on your account first to perform step-up admin actions.',
+                code: 'STEP_UP_REQUIRED',
+                reason: stepUp.reason,
+                hasPasskey: pks.length > 0
+              },
+              428,
+              request
+            )
+          };
+        }
+
+        const ipHash = await computeAdminIpHash();
+        return { user, rbac, cfAccess, stepUp, accessMode, ipHash, cfColo: adminCfColo };
+      };
+
+      const logAdminAudit = (adm, entry) =>
+        recordAdminAuditEvent(d1Adapter, {
+          actorUserId: adm.user.id,
+          actorEmail: adm.user.email || '',
+          actorType: 'human',
+          actorRole: adm.rbac.primaryRole || 'admin',
+          accessMode: adm.accessMode,
+          stepUpId: adm.stepUp?.valid ? adm.stepUp.id : '',
+          ipHash: adm.ipHash,
+          cfColo: adm.cfColo,
+          ...entry
+        }).catch(() => null);
+
+      const resolveAdminStepUpRpId = async (userId) => {
+        const originHost = resolveWorkerRpId(request, url, cfg);
+        const pks = await listUserPasskeys(d1Adapter, userId).catch(() => []);
+        if (pks.some((p) => p.rpId === originHost)) return originHost;
+        if (originHost.endsWith('.spray.land') && pks.some((p) => p.rpId === 'spray.land')) {
+          return 'spray.land';
+        }
+        return pks[0]?.rpId || (originHost === 'admin.spray.land' ? 'spray.land' : originHost);
+      };
+
+      // Strictly READ-ONLY Ops MCP JSON-RPC 2.0 endpoint (requires Cloudflare Access Service Token or admin Access JWT)
+      if (pathname === '/api/admin/mcp' && request.method === 'POST') {
+        if (!cfg.cfAccessConfigured) {
+          return jsonResponse(
+            {
+              error:
+                'Ops MCP is disabled until Cloudflare Access is configured (set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD).',
+              code: 'CF_ACCESS_NOT_CONFIGURED'
+            },
+            503,
+            request
+          );
+        }
+        const assertionJwt = String(request.headers.get('Cf-Access-Jwt-Assertion') || '').trim();
+        const cfAccess = await verifyCloudflareAccessJwt(assertionJwt, {
+          teamDomain: cfg.cfAccessTeamDomain,
+          audience: cfg.cfAccessAud
         });
-        return jsonResponse(out, 200, request);
-      } catch (err) {
+        if (!cfAccess.valid) {
+          return jsonResponse(
+            {
+              error: 'Valid Cloudflare Access assertion (Service Token or SSO) required for Ops MCP.',
+              code: 'CF_ACCESS_REQUIRED',
+              reason: cfAccess.reason
+            },
+            401,
+            request
+          );
+        }
+        const ipHash = await computeAdminIpHash();
+        let authCtx;
+        if (cfAccess.isServiceToken) {
+          const clientIdHdr = String(request.headers.get('CF-Access-Client-Id') || '').trim();
+          const tokenId = cfAccess.commonName || clientIdHdr;
+          if (
+            cfg.adminMcpServiceClientIds.length > 0 &&
+            !cfg.adminMcpServiceClientIds.includes(cfAccess.commonName) &&
+            (!clientIdHdr || !cfg.adminMcpServiceClientIds.includes(clientIdHdr))
+          ) {
+            return jsonResponse(
+              {
+                error: 'Cloudflare Access Service Token is not in ADMIN_MCP_SERVICE_CLIENT_IDS allowlist.',
+                code: 'SERVICE_TOKEN_FORBIDDEN'
+              },
+              403,
+              request
+            );
+          }
+          authCtx = {
+            actorId: `service:${tokenId || 'unknown'}`,
+            actorEmail: cfAccess.email || tokenId || 'service-token',
+            actorType: 'service_token',
+            actorRole: 'analyst_readonly',
+            accessMode: 'cf_access_service_token',
+            ipHash,
+            cfColo: adminCfColo,
+            runtime: adminRuntimeMeta
+          };
+        } else {
+          const userRow = cfAccess.email
+            ? await env.DB.prepare('SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1')
+                .bind(cfAccess.email)
+                .first()
+            : null;
+          if (!userRow) {
+            return jsonResponse({ error: 'Admin account not found for Access identity.' }, 403, request);
+          }
+          const rbac = await resolveUserAdminRoles(d1Adapter, userRow, cfg);
+          if (!rbac.isAdmin || !hasAdminPermission(rbac.permissions, 'admin:ops_mcp:read')) {
+            return jsonResponse(
+              { error: 'Insufficient role for Ops MCP (requires admin:ops_mcp:read).' },
+              403,
+              request
+            );
+          }
+          authCtx = {
+            actorId: userRow.id,
+            actorEmail: userRow.email || cfAccess.email,
+            actorType: 'human',
+            actorRole: rbac.primaryRole,
+            accessMode: 'cf_access_jwt',
+            ipHash,
+            cfColo: adminCfColo,
+            runtime: adminRuntimeMeta
+          };
+        }
+        const rpcBody = await request.json().catch(() => null);
+        const rpcOut = await handleAdminOpsMcpJsonRpc(d1Adapter, rpcBody, authCtx);
+        return jsonResponse(rpcOut, 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/me' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const passkeys = await listUserPasskeys(d1Adapter, adm.user.id).catch(() => []);
         return jsonResponse(
-          { error: err.message || 'Could not clear actor strikes' },
-          err?.statusCode || 400,
+          {
+            user: sanitizeUser(adm.user),
+            rbac: {
+              roles: adm.rbac.roles,
+              primaryRole: adm.rbac.primaryRole,
+              permissions: adm.rbac.permissions,
+              assignments: adm.rbac.assignments,
+              inEnvAllowlist: Boolean(adm.rbac.inEnvAllowlist)
+            },
+            security: {
+              accessMode: adm.accessMode,
+              cfAccessConfigured: cfg.cfAccessConfigured,
+              cfAccessVerified: Boolean(adm.cfAccess?.valid),
+              cfAccessEmail: adm.cfAccess?.email || '',
+              passkeyCount: passkeys.length,
+              stepUpActive: Boolean(adm.stepUp?.valid),
+              stepUpExpiresAt: adm.stepUp?.valid ? adm.stepUp.expiresAt : '',
+              stepUpRemainingSec: adm.stepUp?.valid ? adm.stepUp.remainingSec : 0
+            },
+            runtime: adminRuntimeMeta,
+            opsMcpTools: ADMIN_OPS_MCP_TOOLS.map((t) => ({ name: t.name, description: t.description }))
+          },
+          200,
           request
         );
       }
-    }
 
-    if (pathname === '/api/admin/abuse/mute' && request.method === 'POST') {
-      const user = await getAuthUser(request, env, cfg);
-      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
-      try {
-        const body = await request.json().catch(() => ({}));
-        const out = await adminMuteAbuseActor(d1Adapter, {
-          actorKey: body?.actorKey,
-          adminUser: user,
-          durationHours: Number(body?.durationHours || 24),
-          suppressTicker: body?.suppressTicker !== false,
-          addStrikes: Number(body?.addStrikes || 5),
-          note: body?.note || 'Placed in cooling box by administrator'
-        });
-        return jsonResponse(out, 200, request);
-      } catch (err) {
+      if (pathname === '/api/admin/v2/auth/step-up/options' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const rpId = await resolveAdminStepUpRpId(adm.user.id);
+          const options = await issuePasskeyAssertionOptions(d1Adapter, {
+            user: adm.user,
+            purpose: 'admin_step_up',
+            rpId,
+            ttlMs: 3 * 60 * 1000
+          });
+          return jsonResponse({ ok: true, options }, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            {
+              error: err?.message || 'Could not start Passkey step-up challenge.',
+              code: err?.extra?.code || 'PASSKEY_REQUIRED'
+            },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      if (pathname === '/api/admin/v2/auth/step-up/verify' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const rpId = await resolveAdminStepUpRpId(adm.user.id);
+          const verified = await verifyAndConsumePasskeyAssertionChallenge(d1Adapter, {
+            user: adm.user,
+            challenge: String(body?.challenge || ''),
+            assertion: body?.assertion || body,
+            purpose: 'admin_step_up',
+            expectedRpId: rpId,
+            allowedOrigins: resolveTrustedWebAuthnOrigins(request, cfg)
+          });
+          const session = await createAdminStepUpSession(d1Adapter, {
+            userId: adm.user.id,
+            credentialId: verified?.credentialId || String(body?.assertion?.credentialId || ''),
+            scope: 'elevated'
+          });
+          await logAdminAudit(adm, {
+            stepUpId: session.id,
+            action: 'admin:step_up_elevate',
+            targetType: 'session',
+            targetId: session.id,
+            meta: { ttlSec: session.ttlSec, rpId }
+          });
+          return jsonResponse({ ok: true, stepUp: session }, 200, request);
+        } catch (err) {
+          await logAdminAudit(adm, {
+            action: 'admin:step_up_elevate',
+            targetType: 'session',
+            status: 'error',
+            meta: { error: err?.message || 'verification failed' }
+          });
+          return jsonResponse(
+            { error: err?.message || 'Passkey step-up verification failed.' },
+            err?.statusCode || 403,
+            request
+          );
+        }
+      }
+
+      if (pathname === '/api/admin/v2/auth/step-up/revoke' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const token = String(request.headers.get('X-Admin-Step-Up') || '').trim();
+        const out = await revokeAdminStepUpSession(d1Adapter, { userId: adm.user.id, token });
+        if (out.revoked) {
+          await logAdminAudit(adm, {
+            action: 'admin:step_up_revoke',
+            targetType: 'session',
+            targetId: adm.stepUp?.id || ''
+          });
+        }
+        return jsonResponse({ ok: true, ...out }, 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/overview' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const [overview, health, clientTelemetry] = await Promise.all([
+          getAdminOverviewStats(d1Adapter, adminRuntimeMeta),
+          getOperationalHealthReport(d1Adapter, {
+            chain: { network: cfg.network, contractAddress: cfg.contractAddress, liveReady: cfg.liveChainReady },
+            ipfsProvider: env.PINATA_JWT ? 'pinata' : env.MEDIA_BUCKET ? 'cloudflare-r2' : 'cloudflare-cid'
+          }).catch(() => null),
+          getTelemetryFunnelSummary(d1Adapter, { days: 14 }).catch(() => null)
+        ]);
         return jsonResponse(
-          { error: err.message || 'Could not mute actor' },
-          err?.statusCode || 400,
+          scrubForbiddenAdminFields({ ...overview, health, clientTelemetry }),
+          200,
           request
         );
       }
-    }
 
-    // Admin R2 media migration trigger (offloads legacy inline previews/models/profiles from D1 to R2)
-    if (pathname === '/api/admin/media/offload-batch' && request.method === 'POST') {
-      const user = await getAuthUser(request, env, cfg);
-      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
-      const body = await request.json().catch(() => ({}));
-      const maxRows = Math.max(1, Math.min(50, Number(body?.maxRows || 25)));
-      const [offload, pruned] = await Promise.all([
-        offloadLegacyD1MediaBatch(d1Adapter, env, { origin: url.origin, maxRows }),
-        pruneExpiredStagedBlobs(env, { maxDeletes: 100 })
-      ]);
-      return jsonResponse({ ok: true, r2MediaEnabled: Boolean(env.MEDIA_BUCKET), offload, pruned }, 200, request);
-    }
+      if (pathname === '/api/admin/v2/users' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:users:read_redacted');
+        if (adm.errorResponse) return adm.errorResponse;
+        const canSeeFull = hasAdminPermission(adm.rbac.permissions, 'admin:users:read');
+        const redactPii = !canSeeFull || url.searchParams.get('redact') === '1';
+        const out = await searchAdminUsers(d1Adapter, {
+          query: String(url.searchParams.get('q') || ''),
+          filter: String(url.searchParams.get('filter') || 'all'),
+          limit: Number(url.searchParams.get('limit') || 40),
+          offset: Number(url.searchParams.get('offset') || 0),
+          redactPii
+        });
+        return jsonResponse(scrubForbiddenAdminFields(out), 200, request);
+      }
 
-    // Admin list
-    if (pathname === '/api/admin/sculptures' && request.method === 'GET') {
-      const user = await getAuthUser(request, env, cfg);
-      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
-      const { results } = await env.DB.prepare('SELECT * FROM sculptures ORDER BY created_at DESC').all();
-      return jsonResponse(
-        {
-          sculptures: (results || []).map((r) =>
-            serializeSculptureRow(r, { includeAdminFields: true, includeVoxels: true })
-          )
-        },
-        200,
-        request
-      );
-    }
+      const adminUserMatch = pathname.match(/^\/api\/admin\/v2\/users\/([^/]+)$/);
+      if (adminUserMatch && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:users:read_redacted');
+        if (adm.errorResponse) return adm.errorResponse;
+        const targetUserId = decodeURIComponent(adminUserMatch[1]);
+        const canSeeFull = hasAdminPermission(adm.rbac.permissions, 'admin:users:read');
+        const redactPii = !canSeeFull || url.searchParams.get('redact') === '1';
+        const dossier = await getAdminUser360(d1Adapter, targetUserId, { redactPii, cfg });
+        if (!dossier) return jsonResponse({ error: 'User not found' }, 404, request);
+        if (!redactPii) {
+          ctx?.waitUntil?.(
+            logAdminAudit(adm, {
+              action: 'user:view_360',
+              targetType: 'user',
+              targetId: targetUserId,
+              rowCount: 1
+            })
+          );
+        }
+        return jsonResponse(dossier, 200, request);
+      }
 
-    // Admin hide/unhide
-    const visMatch = pathname.match(/^\/api\/admin\/sculptures\/([^/]+)\/visibility$/);
-    if (visMatch && request.method === 'POST') {
-      const user = await getAuthUser(request, env, cfg);
-      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-      if (!user.is_admin) return jsonResponse({ error: 'Admin access required' }, 403, request);
-      const id = decodeURIComponent(visMatch[1]);
-      const existing = await env.DB.prepare('SELECT * FROM sculptures WHERE id = ?').bind(id).first();
-      if (!existing) return jsonResponse({ error: 'Sculpture not found' }, 404, request);
-      const body = await request.json().catch(() => ({}));
-      const hidden = body?.hidden ? 1 : 0;
-      const reason = String(body?.reason || '').trim().slice(0, 160);
-      await env.DB.prepare(
-        'UPDATE sculptures SET hidden = ?, hidden_reason = ?, hidden_by = ? WHERE id = ?'
-      )
-        .bind(hidden, hidden ? reason || 'Moderated by admin' : '', hidden ? user.email : '', id)
-        .run();
-      const updated = await env.DB.prepare('SELECT * FROM sculptures WHERE id = ?').bind(id).first();
-      return jsonResponse(
-        {
-          sculpture: serializeSculptureRow(updated, { includeAdminFields: true, includeVoxels: true })
-        },
-        200,
-        request
-      );
+      if (pathname === '/api/admin/v2/lands' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:lands:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const out = await searchAdminLands(d1Adapter, {
+          query: String(url.searchParams.get('q') || ''),
+          filter: String(url.searchParams.get('filter') || 'all'),
+          limit: Number(url.searchParams.get('limit') || 40),
+          offset: Number(url.searchParams.get('offset') || 0)
+        });
+        return jsonResponse(out, 200, request);
+      }
+
+      const landFreezeMatch = pathname.match(/^\/api\/admin\/v2\/lands\/([^/]+)\/freeze$/);
+      if (landFreezeMatch && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:lands:write');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const parcelId = decodeURIComponent(landFreezeMatch[1]);
+          const body = await request.json().catch(() => ({}));
+          const reason = String(body?.reason || '').trim().slice(0, 240);
+          const out = await adminSetLandFreeze(d1Adapter, {
+            parcelId,
+            frozen: Boolean(body?.frozen)
+          });
+          purgeOgEdgeCache({ parcelId: out.parcelId });
+          await logAdminAudit(adm, {
+            action: out.frozen ? 'land:freeze' : 'land:unfreeze',
+            targetType: 'land',
+            targetId: out.parcelId,
+            reason,
+            before: { frozen: out.beforeFrozen },
+            after: { frozen: out.frozen }
+          });
+          return jsonResponse({ ok: true, ...out }, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not update land freeze state' },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      const landPurgeOgMatch = pathname.match(/^\/api\/admin\/v2\/lands\/([^/]+)\/purge-og$/);
+      if (landPurgeOgMatch && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:lands:write');
+        if (adm.errorResponse) return adm.errorResponse;
+        const parcelId = decodeURIComponent(landPurgeOgMatch[1]).trim().toUpperCase();
+        purgeOgEdgeCache({ parcelId });
+        await logAdminAudit(adm, {
+          action: 'land:purge_og_cache',
+          targetType: 'land',
+          targetId: parcelId
+        });
+        return jsonResponse({ ok: true, parcelId, purgedAt: new Date().toISOString() }, 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/queue/signatures' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:lands:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const out = await listAdminSignatureQueue(d1Adapter, {
+          status: String(url.searchParams.get('status') || 'pending'),
+          parcelId: String(url.searchParams.get('parcelId') || ''),
+          limit: Number(url.searchParams.get('limit') || 80)
+        });
+        return jsonResponse(out, 200, request);
+      }
+
+      const cancelSigMatch = pathname.match(/^\/api\/admin\/v2\/queue\/signatures\/([^/]+)\/cancel$/);
+      if (cancelSigMatch && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:queue:rescue');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const requestId = decodeURIComponent(cancelSigMatch[1]);
+          const body = await request.json().catch(() => ({}));
+          const out = await adminCancelSignatureRequest(d1Adapter, {
+            requestId,
+            reason: String(body?.reason || ''),
+            adminEmail: adm.user.email || ''
+          });
+          if (out.parcelId) purgeOgEdgeCache({ parcelId: out.parcelId });
+          await logAdminAudit(adm, {
+            action: 'queue:cancel_signature_request',
+            targetType: 'signature_request',
+            targetId: out.id,
+            reason: out.reason || String(body?.reason || ''),
+            before: { status: out.beforeStatus || out.status },
+            after: { status: out.status, parcelId: out.parcelId, sculptureId: out.sculptureId || '' }
+          });
+          return jsonResponse(out, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not cancel signature request' },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      if (pathname === '/api/admin/v2/agents' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:agents:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const canSeeFull = hasAdminPermission(adm.rbac.permissions, 'admin:users:read');
+        const out = await searchAdminAgents(d1Adapter, {
+          query: String(url.searchParams.get('q') || ''),
+          limit: Number(url.searchParams.get('limit') || 50),
+          redactPii: !canSeeFull
+        });
+        return jsonResponse(scrubForbiddenAdminFields(out), 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/actions' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:actions:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const out = await listUserActionEvents(d1Adapter, {
+          limit: Number(url.searchParams.get('limit') || 80),
+          offset: Number(url.searchParams.get('offset') || 0),
+          category: String(url.searchParams.get('category') || ''),
+          action: String(url.searchParams.get('action') || ''),
+          userId: String(url.searchParams.get('userId') || ''),
+          parcelId: String(url.searchParams.get('parcelId') || ''),
+          status: String(url.searchParams.get('status') || ''),
+          actorType: String(url.searchParams.get('actorType') || ''),
+          sinceHours: Number(url.searchParams.get('sinceHours') || 0)
+        });
+        if (url.searchParams.get('format') === 'csv') {
+          const csv = rowsToSafeCsv(out.events, [
+            'createdAt',
+            'category',
+            'action',
+            'status',
+            'actorType',
+            'actorLabel',
+            'userId',
+            'agentId',
+            'parcelId',
+            'sculptureId',
+            'country',
+            'cfColo',
+            'geohash6',
+            'latencyMs',
+            'meta'
+          ]);
+          await logAdminAudit(adm, {
+            action: 'export:user_actions_csv',
+            targetType: 'user_action_events',
+            rowCount: out.events.length
+          });
+          return new Response(csv, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/csv; charset=utf-8',
+              'Content-Disposition': `attachment; filename="sprayland-actions-${Date.now()}.csv"`,
+              'Cache-Control': 'no-store',
+              'X-Content-Type-Options': 'nosniff',
+              ...corsHeaders(request)
+            }
+          });
+        }
+        return jsonResponse(out, 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/actions/flush-basin' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:media:offload');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const res = await flushUserActionEventsToBasin(d1Adapter, {
+            basinEndpoint: cfg.basinPipelineEndpoint,
+            basinToken: cfg.basinPipelineToken,
+            batchSize: 500
+          });
+          await logAdminAudit(adm, {
+            action: 'basin:manual_flush',
+            targetType: 'user_action_events',
+            rowCount: Number(res.exported || 0),
+            meta: res
+          });
+          return jsonResponse({ ok: true, ...res }, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Basin pipeline flush failed' },
+            502,
+            request
+          );
+        }
+      }
+
+      if (pathname === '/api/admin/v2/schema' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:schema:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const includeCounts = url.searchParams.get('counts') !== '0';
+        const out = await listSchemaTableInventory(d1Adapter, { includeRowCounts: includeCounts });
+        return jsonResponse(out, 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/rbac' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:audit:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const out = await listAdminRolesAndAssignments(d1Adapter);
+        return jsonResponse(out, 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/rbac/grant' && request.method === 'POST') {
+        const adm = await requireAdminRequest('*', { requireStepUp: true });
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const out = await grantAdminRole(d1Adapter, {
+            targetIdentifier: String(body?.targetIdentifier || ''),
+            roleSlug: String(body?.roleSlug || ''),
+            grantedBy: adm.user.email || adm.user.id,
+            reason: String(body?.reason || ''),
+            expiresInHours: Number(body?.expiresInHours || 0)
+          });
+          await logAdminAudit(adm, {
+            action: 'rbac:grant_role',
+            targetType: 'user',
+            targetId: out.userId,
+            reason: out.reason,
+            after: out
+          });
+          return jsonResponse({ ok: true, assignment: out }, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not grant admin role' },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      if (pathname === '/api/admin/v2/rbac/revoke' && request.method === 'POST') {
+        const adm = await requireAdminRequest('*', { requireStepUp: true });
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const out = await revokeAdminRole(d1Adapter, {
+            assignmentId: String(body?.assignmentId || ''),
+            revokedBy: adm.user.email || adm.user.id,
+            reason: String(body?.reason || ''),
+            envAdminEmails: cfg.adminEmails
+          });
+          await logAdminAudit(adm, {
+            action: 'rbac:revoke_role',
+            targetType: 'admin_role_assignment',
+            targetId: out.id,
+            reason: out.reason || '',
+            after: out
+          });
+          return jsonResponse(out, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not revoke admin role' },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      if (pathname === '/api/admin/v2/audit/verify' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:audit:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const integrity = await verifyAdminAuditChain(d1Adapter, {
+          limit: Number(url.searchParams.get('limit') || 500)
+        });
+        return jsonResponse({ ok: integrity.ok, integrity }, 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/audit' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:audit:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const out = await listAdminAuditLog(d1Adapter, {
+          limit: Number(url.searchParams.get('limit') || 60),
+          offset: Number(url.searchParams.get('offset') || 0),
+          action: String(url.searchParams.get('action') || ''),
+          actor: String(url.searchParams.get('actor') || ''),
+          targetType: String(url.searchParams.get('targetType') || ''),
+          targetId: String(url.searchParams.get('targetId') || '')
+        });
+        if (url.searchParams.get('format') === 'csv') {
+          const csv = rowsToSafeCsv(out.entries, [
+            'seq',
+            'createdAt',
+            'actorEmail',
+            'actorType',
+            'actorRole',
+            'accessMode',
+            'stepUpId',
+            'action',
+            'targetType',
+            'targetId',
+            'status',
+            'reason',
+            'rowCount',
+            'cfColo',
+            'ipHash',
+            'prevHash',
+            'entryHash'
+          ]);
+          return new Response(csv, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/csv; charset=utf-8',
+              'Content-Disposition': `attachment; filename="sprayland-admin-audit-${Date.now()}.csv"`,
+              'Cache-Control': 'no-store',
+              'X-Content-Type-Options': 'nosniff',
+              ...corsHeaders(request)
+            }
+          });
+        }
+        return jsonResponse(out, 200, request);
+      }
+
+      // ---- Legacy /api/admin/* endpoints (upgraded to unified RBAC + Cloudflare Access + Audit Log) ----
+      if (pathname === '/api/admin/metrics' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const [report, clientTelemetry] = await Promise.all([
+          getOperationalHealthReport(d1Adapter, {
+            chain: { network: cfg.network, contractAddress: cfg.contractAddress, liveReady: cfg.liveChainReady },
+            ipfsProvider: env.PINATA_JWT ? 'pinata' : env.MEDIA_BUCKET ? 'cloudflare-r2' : 'cloudflare-cid'
+          }),
+          getTelemetryFunnelSummary(d1Adapter, { days: 14 }).catch(() => null)
+        ]);
+        return jsonResponse(
+          { ...report, r2MediaEnabled: Boolean(env.MEDIA_BUCKET), clientTelemetry },
+          200,
+          request
+        );
+      }
+
+      if (pathname === '/api/admin/abuse' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const report = await listAdminAbuseReport(d1Adapter);
+        return jsonResponse(report, 200, request);
+      }
+
+      if (pathname === '/api/admin/abuse/clear' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:moderate:clear');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const note = body?.note || 'Cleared by administrator';
+          const out = await adminClearAbuseActor(d1Adapter, {
+            actorKey: body?.actorKey,
+            adminUser: adm.user,
+            note
+          });
+          await logAdminAudit(adm, {
+            action: 'moderation:abuse_clear',
+            targetType: 'actor',
+            targetId: String(body?.actorKey || ''),
+            reason: String(note)
+          });
+          return jsonResponse(out, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err.message || 'Could not clear actor strikes' },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      if (pathname === '/api/admin/abuse/mute' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:moderate');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const note = body?.note || 'Placed in cooling box by administrator';
+          const durationHours = Number(body?.durationHours || 24);
+          const out = await adminMuteAbuseActor(d1Adapter, {
+            actorKey: body?.actorKey,
+            adminUser: adm.user,
+            durationHours,
+            suppressTicker: body?.suppressTicker !== false,
+            addStrikes: Number(body?.addStrikes || 5),
+            note
+          });
+          await logAdminAudit(adm, {
+            action: 'moderation:abuse_mute',
+            targetType: 'actor',
+            targetId: String(body?.actorKey || ''),
+            reason: String(note),
+            after: { durationHours, suppressTicker: body?.suppressTicker !== false }
+          });
+          return jsonResponse(out, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err.message || 'Could not mute actor' },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      if (pathname === '/api/admin/media/offload-batch' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:media:offload');
+        if (adm.errorResponse) return adm.errorResponse;
+        const body = await request.json().catch(() => ({}));
+        const maxRows = Math.max(1, Math.min(50, Number(body?.maxRows || 25)));
+        const [offload, pruned] = await Promise.all([
+          offloadLegacyD1MediaBatch(d1Adapter, env, { origin: url.origin, maxRows }),
+          pruneExpiredStagedBlobs(env, { maxDeletes: 100 })
+        ]);
+        await logAdminAudit(adm, {
+          action: 'media:offload_batch',
+          targetType: 'r2_media',
+          meta: { maxRows, offload, pruned }
+        });
+        return jsonResponse({ ok: true, r2MediaEnabled: Boolean(env.MEDIA_BUCKET), offload, pruned }, 200, request);
+      }
+
+      if (pathname === '/api/admin/sculptures' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const { results } = await env.DB.prepare('SELECT * FROM sculptures ORDER BY created_at DESC').all();
+        return jsonResponse(
+          {
+            sculptures: (results || []).map((r) =>
+              serializeSculptureRow(r, { includeAdminFields: true, includeVoxels: true })
+            )
+          },
+          200,
+          request
+        );
+      }
+
+      const visMatch = pathname.match(/^\/api\/admin\/sculptures\/([^/]+)\/visibility$/);
+      if (visMatch && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:moderate');
+        if (adm.errorResponse) return adm.errorResponse;
+        const id = decodeURIComponent(visMatch[1]);
+        const existing = await env.DB.prepare('SELECT * FROM sculptures WHERE id = ?').bind(id).first();
+        if (!existing) return jsonResponse({ error: 'Sculpture not found' }, 404, request);
+        const body = await request.json().catch(() => ({}));
+        const hidden = body?.hidden ? 1 : 0;
+        const reason = String(body?.reason || '').trim().slice(0, 160);
+        await env.DB.prepare(
+          'UPDATE sculptures SET hidden = ?, hidden_reason = ?, hidden_by = ? WHERE id = ?'
+        )
+          .bind(hidden, hidden ? reason || 'Moderated by admin' : '', hidden ? adm.user.email : '', id)
+          .run();
+        purgeOgEdgeCache({ parcelId: existing.parcel_id || '', sculptureId: id });
+        await logAdminAudit(adm, {
+          action: hidden ? 'moderation:sculpture_hide' : 'moderation:sculpture_unhide',
+          targetType: 'sculpture',
+          targetId: id,
+          reason: hidden ? reason || 'Moderated by admin' : 'Restored visible',
+          before: { hidden: Number(existing.hidden || 0) === 1, parcelId: existing.parcel_id || '' },
+          after: { hidden: Boolean(hidden), parcelId: existing.parcel_id || '' }
+        });
+        const updated = await env.DB.prepare('SELECT * FROM sculptures WHERE id = ?').bind(id).first();
+        return jsonResponse(
+          {
+            sculpture: serializeSculptureRow(updated, { includeAdminFields: true, includeVoxels: true })
+          },
+          200,
+          request
+        );
+      }
+
+      return jsonResponse({ error: 'Unknown admin endpoint' }, 404, request);
     }
 
     // Server-Blind Location-Locked E2EE Sculpture Chat Routes
@@ -8220,11 +9107,64 @@ export default {
       });
     }
 
-    // Frontend hostnames (spray.land): serve the SPA from Workers Static Assets with agent
-    // discovery headers. API-only hosts (api.spray.land, workers.dev) keep JSON 404s.
+    // Frontend hostnames (spray.land, admin.spray.land, new.spray.land): serve from Workers Static Assets.
     if (frontendHost && isReadMethod && !pathname.startsWith('/api/') && !pathname.startsWith('/ipfs/')) {
       if (env?.ASSETS) {
         try {
+          const isAdminHost =
+            url.hostname.toLowerCase() === 'admin.spray.land' ||
+            url.hostname.toLowerCase().startsWith('admin.');
+          const isAdminPath = pathname === '/admin' || pathname.startsWith('/admin/');
+          const isStaticBundlePath =
+            pathname.startsWith('/assets/') ||
+            pathname.startsWith('/favicon') ||
+            pathname === '/apple-touch-icon.png';
+
+          // Serve isolated dist/admin/index.html on admin.spray.land (and hardened headers on /admin*)
+          if ((isAdminHost && !isStaticBundlePath) || isAdminPath) {
+            if (cfg.cfAccessConfigured) {
+              const assertionJwt = String(request.headers.get('Cf-Access-Jwt-Assertion') || '').trim();
+              const cfAccess = await verifyCloudflareAccessJwt(assertionJwt, {
+                teamDomain: cfg.cfAccessTeamDomain,
+                audience: cfg.cfAccessAud
+              });
+              if (!cfAccess.valid) {
+                return new Response('Cloudflare Access authentication required.', {
+                  status: 401,
+                  headers: {
+                    'Content-Type': 'text/plain; charset=utf-8',
+                    'Cache-Control': 'no-store',
+                    'X-Robots-Tag': 'noindex, nofollow, noarchive',
+                    'X-Frame-Options': 'DENY'
+                  }
+                });
+              }
+            }
+            const adminAssetUrl = new URL('/admin/index.html', url.origin);
+            const adminRes = await env.ASSETS.fetch(
+              new Request(adminAssetUrl.toString(), {
+                method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+                headers: { Accept: 'text/html,application/xhtml+xml' }
+              })
+            );
+            const adminHeaders = new Headers(adminRes.headers);
+            adminHeaders.set('Content-Type', 'text/html; charset=utf-8');
+            adminHeaders.set('Cache-Control', 'no-store, max-age=0');
+            adminHeaders.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+            adminHeaders.set('X-Frame-Options', 'DENY');
+            adminHeaders.set('X-Content-Type-Options', 'nosniff');
+            adminHeaders.set('Referrer-Policy', 'no-referrer');
+            adminHeaders.set('Content-Signal', 'search=no, ai-input=no, ai-train=no');
+            adminHeaders.set(
+              'Content-Security-Policy',
+              "default-src 'self'; script-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://api.spray.land https://spray.land https://admin.spray.land https://accounts.google.com; frame-src https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+            );
+            return new Response(request.method === 'HEAD' ? null : adminRes.body, {
+              status: adminRes.status,
+              headers: adminHeaders
+            });
+          }
+
           const assetRes = await env.ASSETS.fetch(request);
           const headers = new Headers(assetRes.headers);
           const isHtml = (headers.get('Content-Type') || '').toLowerCase().includes('text/html');
@@ -8493,6 +9433,18 @@ export default {
     const stagedBlobStore = createWorkerStagedBlobStore(env);
     await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
     await rollupAndPruneTelemetry(d1Adapter, { retentionDays: 14 }).catch(() => {});
+    const basinEndpoint = String(env.BASIN_PIPELINE_ENDPOINT || '').trim();
+    if (basinEndpoint) {
+      await flushUserActionEventsToBasin(d1Adapter, {
+        basinEndpoint,
+        basinToken: String(env.BASIN_PIPELINE_TOKEN || '').trim(),
+        batchSize: 500
+      }).catch(() => {});
+    }
+    await pruneOldUserActionEvents(d1Adapter, {
+      retentionDays: 30,
+      basinConfigured: Boolean(basinEndpoint)
+    }).catch(() => {});
     await pruneExpiredAbuseRecords(d1Adapter).catch(() => {});
     await pruneExpiredPublishIdempotencyKeys(d1Adapter).catch(() => {});
     await compactSignatureRequestsMaintenance(d1Adapter, { stagedBlobStore }).catch(() => {});

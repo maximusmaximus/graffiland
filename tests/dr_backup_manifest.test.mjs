@@ -173,6 +173,9 @@ describe('3-2-1-1-0 Disaster Recovery helpers & encrypted round-trip', () => {
       const sourceDbPath = path.join(workDir, 'source.sqlite');
       const db = new DatabaseSync(sourceDbPath);
       db.exec(SCHEMA_SQL);
+      const seededAdminRoles = Number(db.prepare('SELECT COUNT(*) AS c FROM admin_roles').get()?.c ?? 0);
+      assert.equal(seededAdminRoles, 6);
+      const expectedTotalRows = seededAdminRoles + 3;
       const now = '2026-12-08T06:00:00.000Z';
       db.prepare(
         `INSERT INTO users (id, email, name, username, wallet_address, encrypted_wallet_json, created_at, last_login_at)
@@ -227,7 +230,7 @@ describe('3-2-1-1-0 Disaster Recovery helpers & encrypted round-trip', () => {
       assert.equal(pubText.includes('private-user@example.com'), false);
       assert.equal(pubText.includes('google:999000111222'), false);
       assert.equal(res.manifest.ipfs.indexedCidCount, 3);
-      assert.equal(res.manifest.database.totalRows, 3);
+      assert.equal(res.manifest.database.totalRows, expectedTotalRows);
 
       // Full restore drill with correct private key succeeds
       const drillJsonPath = path.join(workDir, 'drill.json');
@@ -240,7 +243,7 @@ describe('3-2-1-1-0 Disaster Recovery helpers & encrypted round-trip', () => {
       assert.equal(report.passed, true);
       assert.equal(report.shaVerified, true);
       assert.equal(report.integrityCheck, 'ok');
-      assert.equal(report.totalActualRows, 3);
+      assert.equal(report.totalActualRows, expectedTotalRows);
       assert.equal(report.ipfsCidCount, 3);
       assert.ok(fs.existsSync(drillJsonPath));
 

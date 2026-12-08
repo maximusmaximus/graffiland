@@ -21,6 +21,9 @@ export { POLICY };
 
 const activeNetKey = (process.env.ROBINHOOD_NETWORK || 'testnet').toLowerCase() === 'mainnet' ? 'mainnet' : 'testnet';
 
+const allowDevGoogleAuth = process.env.ALLOW_DEV_GOOGLE_AUTH !== 'false';
+const isProdNodeEnv = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+
 export const CONFIG = {
   port: Number(process.env.PORT || 3001),
   publicUrl: process.env.PUBLIC_URL || 'https://localhost:5173',
@@ -30,8 +33,12 @@ export const CONFIG = {
   relayerDailyQuota: Number(process.env.RELAYER_DAILY_QUOTA || 250),
   googleClientId: process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '',
   googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || '',
-  allowDevGoogleAuth: process.env.ALLOW_DEV_GOOGLE_AUTH !== 'false',
-  adminEmails: (process.env.ADMIN_EMAILS || 'admin@graffiland.local')
+  allowDevGoogleAuth,
+  // Fail closed in production or whenever dev auth is disabled — never ship a default admin email.
+  adminEmails: (
+    process.env.ADMIN_EMAILS ||
+    (!isProdNodeEnv && allowDevGoogleAuth ? 'admin@graffiland.local' : '')
+  )
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean),
