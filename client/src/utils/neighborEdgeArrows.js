@@ -454,6 +454,7 @@ export function computeNeighborEdgeArrows({
   unitSystem = 'metric',
   onScreenPointers = false,
   edgeOnly = false,
+  pinEdgeArrowsToBottom = false,
   defaultLandColor = '',
   onScreenMargin = 14
 } = {}) {
@@ -802,33 +803,69 @@ export function computeNeighborEdgeArrows({
       return true;
     }
 
-    const hit = intersectRayWithBox(
-      originX,
-      originY,
-      cand.ux,
-      cand.uy,
-      minCenterX,
-      maxCenterX,
-      minCenterY,
-      maxCenterY
-    );
+    let placed = null;
+    if (pinEdgeArrowsToBottom) {
+      // Pin nearby directional pills cleanly along the bottom-left / bottom-right corners above
+      // the bottom dock bar while keeping each pill's true geographic compass arrow angle.
+      const preferredSide = cand.ux < 0 ? 'left' : 'right';
+      const altSide = preferredSide === 'left' ? 'right' : 'left';
+      const bottomBandMinY = Math.max(minCenterY, maxCenterY - pillH * 3.1 - 18);
+      const yOffsets = [0, pillH + 6, (pillH + 6) * 2, (pillH + 6) * 3];
+      const trySides = [preferredSide, altSide];
+      const checkFits = (cx, cy, checkSoft) => {
+        const rect = { x: cx - pillW / 2, y: cy - pillH / 2, w: pillW, h: pillH };
+        if (blockers.some((b) => rectsOverlap(rect, b, 6))) return false;
+        if (checkSoft && avoidRects?.length && avoidRects.some((b) => rectsOverlap(rect, b, 4))) {
+          return false;
+        }
+        return rect;
+      };
+      for (const enforceSoft of [true, false]) {
+        if (placed) break;
+        for (const dy of yOffsets) {
+          const cy = Math.max(bottomBandMinY, maxCenterY - dy);
+          for (const s of trySides) {
+            const cx = s === 'left' ? minCenterX : maxCenterX;
+            const rect = checkFits(cx, cy, enforceSoft);
+            if (rect) {
+              placed = { centerX: cx, centerY: cy, side: s, rect };
+              break;
+            }
+          }
+          if (placed) break;
+        }
+      }
+    }
 
-    const placed = findNonOverlappingEdgePosition({
-      idealX: hit.x,
-      idealY: hit.y,
-      side: hit.side,
-      ux: cand.ux,
-      uy: cand.uy,
-      pillW,
-      pillH,
-      minCenterX,
-      maxCenterX,
-      minCenterY,
-      maxCenterY,
-      blockers,
-      softBlockers: avoidRects,
-      gapPx: 6
-    });
+    if (!placed) {
+      const hit = intersectRayWithBox(
+        originX,
+        originY,
+        cand.ux,
+        cand.uy,
+        minCenterX,
+        maxCenterX,
+        minCenterY,
+        maxCenterY
+      );
+
+      placed = findNonOverlappingEdgePosition({
+        idealX: hit.x,
+        idealY: hit.y,
+        side: hit.side,
+        ux: cand.ux,
+        uy: cand.uy,
+        pillW,
+        pillH,
+        minCenterX,
+        maxCenterX,
+        minCenterY,
+        maxCenterY,
+        blockers,
+        softBlockers: avoidRects,
+        gapPx: 6
+      });
+    }
     if (!placed) return false;
 
     blockers.push(placed.rect);

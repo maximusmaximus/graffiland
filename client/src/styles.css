@@ -9898,21 +9898,41 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .plot-visit-shell.is-mobile.is-clean-fullscreen .map-compact-fab-row {
-  top: calc(74px + env(safe-area-inset-top));
+  top: var(--plot-visit-controls-top, calc(118px + env(safe-area-inset-top)));
+  left: 10px;
   right: 10px;
+  max-width: none;
+  justify-content: center;
+  z-index: 1140;
 }
 
 .plot-visit-shell.is-mobile.is-clean-fullscreen.has-login-banner .map-compact-fab-row,
 .plot-visit-shell.is-mobile.is-clean-fullscreen.has-approval-banner .map-compact-fab-row {
-  top: calc(136px + env(safe-area-inset-top));
+  top: var(--plot-visit-controls-top, calc(176px + env(safe-area-inset-top)));
 }
 
 .plot-visit-shell.is-mobile.is-clean-fullscreen .plot-directions-bottom-bar {
-  bottom: calc(82px + env(safe-area-inset-bottom));
+  bottom: calc(var(--plot-visit-bottom-bar-height, 74px) + 8px);
 }
 
 .plot-visit-shell.is-mobile.is-clean-fullscreen .mobile-iso-bottom-bar {
-  bottom: calc(68px + env(safe-area-inset-bottom));
+  bottom: calc(var(--plot-visit-bottom-bar-height, 68px) + 2px);
+}
+
+.info-dao-guide-tab-link {
+  text-decoration: none;
+  border-color: rgba(255, 209, 102, 0.45);
+  color: #ffe8a3;
+}
+
+.info-dao-guide-tab-link:hover {
+  border-color: rgba(255, 209, 102, 0.85);
+  background: rgba(255, 209, 102, 0.14);
+  color: #fff6d6;
+}
+
+.info-dao-guide-banner a.btn {
+  text-decoration: none;
 }
 
 .plot-iso-land-label-pill {

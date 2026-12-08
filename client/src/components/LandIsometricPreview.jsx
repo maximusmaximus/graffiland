@@ -143,6 +143,8 @@ function drawPreviewPrism(
     nearAlpha: 1.0,
     farAlpha: 0.32,
     includeBottomEdges,
+    fadeClosestVerticalEdge: true,
+    closestVerticalAlpha: 0.18,
     viewportWidth,
     viewportHeight,
     fadeNearWhenUncontained,
@@ -297,7 +299,8 @@ function IsometricFallbackBlueprint({
             {/* Front-side boundary edges closest to viewer (crisp 100%) */}
             <line x1={b1[0]} y1={b1[1]} x2={t1[0]} y2={t1[1]} stroke={stroke} strokeWidth="1.6" opacity="0.82" />
             <line x1={b3[0]} y1={b3[1]} x2={t3[0]} y2={t3[1]} stroke={stroke} strokeWidth="1.6" opacity="0.82" />
-            <line x1={b2[0]} y1={b2[1]} x2={t2[0]} y2={t2[1]} stroke="#eafffc" strokeWidth="2.0" opacity="1" />
+            {/* Closest front vertical corner bar faded so interior models remain unobstructed */}
+            <line x1={b2[0]} y1={b2[1]} x2={t2[0]} y2={t2[1]} stroke={stroke} strokeWidth="1.35" opacity="0.2" data-front-vertical-bar="true" />
             <line x1={t1[0]} y1={t1[1]} x2={t2[0]} y2={t2[1]} stroke="#eafffc" strokeWidth="1.9" opacity="1" />
             <line x1={t2[0]} y1={t2[1]} x2={t3[0]} y2={t3[1]} stroke="#eafffc" strokeWidth="1.9" opacity="1" />
           </>
