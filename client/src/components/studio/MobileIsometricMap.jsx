@@ -201,6 +201,8 @@ function MobileIsoSvgFallback({
   sculptures = [],
   selectedSculptureId = '',
   highlightedSculptureId = '',
+  hideLabelShareButtons = false,
+  highlightLandShareButtons = false,
   landSelected = false,
   landLabelCopied = false,
   onSelectLand = null,
@@ -327,6 +329,11 @@ function MobileIsoSvgFallback({
     [onCopySculptureLink]
   );
 
+  const fallbackHasPendingPreview = (sculptures || []).some(
+    (sc) => sc && !sc.hidden && sc.isPendingPreview
+  );
+  const suppressShareButtons = Boolean(hideLabelShareButtons || fallbackHasPendingPreview);
+  const shouldHighlightLandShare = Boolean(highlightLandShareButtons && !suppressShareButtons);
   const fallbackLandBox = buildProjectedLandBox([...b, ...t]);
   const fallbackAvoidRects = primaryEntry ? [{ x: 64, y: 8, w: 232, h: 36 }] : [];
   const fallbackOwnerBtnCount =
@@ -348,6 +355,7 @@ function MobileIsoSvgFallback({
           boxGapPx: 14,
           avoidRects: fallbackAvoidRects,
           hasPendingQuickActions: Boolean(onApprovePendingPreview || onRejectPendingPreview),
+          hideShareButtons: suppressShareButtons,
           getExtraChromePx: (sc) =>
             isDesktop && fallbackOwnerBtnCount > 0 && canOwnerManageSculpture?.(sc)
               ? fallbackOwnerBtnCount * 24 + 4
@@ -614,10 +622,14 @@ function MobileIsoSvgFallback({
                     primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
                   } ${isEmptyLand ? 'is-empty-land' : ''} ${
                     showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
+                  } ${suppressShareButtons ? 'is-preview-mode' : ''} ${
+                    shouldHighlightLandShare ? 'has-share-highlight' : ''
                   }`.trim()}
                   data-focused="true"
                   data-empty-land={isEmptyLand ? 'true' : 'false'}
                   data-land-lifecycle={primaryTheme.status}
+                  data-preview-mode={suppressShareButtons ? 'true' : undefined}
+                  data-share-highlighted={shouldHighlightLandShare ? 'true' : undefined}
                 >
                 <button
                   type="button"
@@ -703,20 +715,29 @@ function MobileIsoSvgFallback({
                 >
                   <BarcodeIcon size={15} />
                 </button>
-                <button
-                  type="button"
-                  className={`plot-iso-land-copy-btn ${landLabelCopied ? 'is-copied' : ''}`}
-                  data-testid="plot-land-label-copy-btn"
-                  aria-label={`Copy share link for ${landName}`}
-                  title={`Copy share link for ${landName}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCopyLandShareLink?.(primaryEntry.parcel);
-                  }}
-                >
-                  {landLabelCopied ? '✓' : <CopyLinkIcon size={19} />}
-                </button>
-                {showcaseMode && (
+                {!suppressShareButtons && (
+                  <button
+                    type="button"
+                    className={`plot-iso-land-copy-btn ${landLabelCopied ? 'is-copied' : ''} ${
+                      shouldHighlightLandShare ? 'is-share-highlighted' : ''
+                    }`.trim()}
+                    data-testid="plot-land-label-copy-btn"
+                    data-share-highlighted={shouldHighlightLandShare ? 'true' : undefined}
+                    aria-label={`Copy share link for ${landName}`}
+                    title={
+                      shouldHighlightLandShare
+                        ? `Model is live! Copy share link for ${landName}`
+                        : `Copy share link for ${landName}`
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCopyLandShareLink?.(primaryEntry.parcel);
+                    }}
+                  >
+                    {landLabelCopied ? '✓' : <CopyLinkIcon size={19} />}
+                  </button>
+                )}
+                {!suppressShareButtons && showcaseMode && (
                   <a
                     href={buildLandShareToXUrl({
                       parcelId: primaryEntry.parcel.parcelId,
@@ -726,10 +747,17 @@ function MobileIsoSvgFallback({
                     })}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="plot-iso-land-x-btn"
+                    className={`plot-iso-land-x-btn ${
+                      shouldHighlightLandShare ? 'is-share-highlighted' : ''
+                    }`.trim()}
                     data-testid="plot-land-label-x-btn"
+                    data-share-highlighted={shouldHighlightLandShare ? 'true' : undefined}
                     aria-label={`Share ${landName} on X`}
-                    title={`Share ${landName} on X (Twitter)`}
+                    title={
+                      shouldHighlightLandShare
+                        ? `Model is live! Share ${landName} on X (Twitter)`
+                        : `Share ${landName} on X (Twitter)`
+                    }
                     onClick={(e) => e.stopPropagation()}
                   >
                     <XLogoIcon size={13} />
@@ -743,7 +771,12 @@ function MobileIsoSvgFallback({
             const isJustApproved = Boolean(
               highlightedSculptureId && c.sculptureId === highlightedSculptureId
             );
-            const sizeClass = c.sizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm';
+            const sizeClass =
+              c.sizeTier === 'preview-lg'
+                ? 'is-callout-lg is-callout-preview-lg'
+                : c.sizeTier === 'large'
+                  ? 'is-callout-lg'
+                  : 'is-callout-sm';
             const isCopied = activeCopiedSculptureId === c.sculptureId;
             const pendingReqId = c.isPendingPreview
               ? String(
@@ -762,7 +795,9 @@ function MobileIsoSvgFallback({
             return (
             <div
               key={c.sculptureId}
-              className={`plot-iso-artwork-callout is-${c.side} ${sizeClass} ${c.isSelected ? 'is-selected' : ''} ${
+              className={`plot-iso-artwork-callout is-${c.side} ${
+                c.side === 'center' ? 'is-svg-fallback' : ''
+              } ${sizeClass} ${c.isSelected ? 'is-selected' : ''} ${
                 c.isPendingPreview ? 'is-pending-preview' : ''
               } ${isJustApproved ? 'is-just-approved' : ''} ${
                 isPendingRejecting ? 'is-pending-rejecting' : ''
@@ -779,7 +814,7 @@ function MobileIsoSvgFallback({
               }
               data-pending-slow={isPendingSlow ? '1' : undefined}
               style={{
-                left: c.side === 'left' ? 8 : undefined,
+                left: c.side === 'center' ? '50%' : c.side === 'left' ? 8 : undefined,
                 right: c.side === 'right' ? 8 : undefined,
                 width: c.width ? `${c.width}px` : undefined,
                 top: `${Math.round((c.y / 220) * 100)}%`
@@ -892,21 +927,23 @@ function MobileIsoSvgFallback({
                   >
                     <XeroIcon emoji="👀" size={c.sizeTier === 'large' ? 13 : 11} />
                   </button>
-                  <button
-                    type="button"
-                    className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                    data-testid="plot-artwork-label-copy-btn"
-                    data-sculpture-id={c.sculptureId}
-                    data-share-url={c.shareUrl || c.sculptureUrl}
-                    aria-label={`Copy share link for ${c.title}`}
-                    title={isCopied ? 'Copied share link!' : `Share link for "${c.title}"`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleShareSculpture(c.sculpture);
-                    }}
-                  >
-                    {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
-                  </button>
+                  {!suppressShareButtons && (
+                    <button
+                      type="button"
+                      className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                      data-testid="plot-artwork-label-copy-btn"
+                      data-sculpture-id={c.sculptureId}
+                      data-share-url={c.shareUrl || c.sculptureUrl}
+                      aria-label={`Copy share link for ${c.title}`}
+                      title={isCopied ? 'Copied share link!' : `Share link for "${c.title}"`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleShareSculpture(c.sculpture);
+                      }}
+                    >
+                      {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
+                    </button>
+                  )}
                   <a
                     href={c.sculptureUrl}
                     className="plot-iso-callout-open-btn"
@@ -950,6 +987,8 @@ export default function MobileIsometricMap({
   selectedParcelId = '',
   selectedSculptureId = '',
   highlightedSculptureId = '',
+  hideLabelShareButtons = false,
+  highlightLandShareButtons = false,
   focusParcelTick = 0,
   focusSculptureTick = 0,
   isFullExpanded = false,
@@ -1296,6 +1335,7 @@ export default function MobileIsometricMap({
   const hydratedSculpturesRef = useRef(hydratedSculptures);
   const selectedSculptureIdRef = useRef(selectedSculptureId);
   const highlightedSculptureIdRef = useRef(highlightedSculptureId);
+  const hideLabelShareButtonsRef = useRef(Boolean(hideLabelShareButtons));
   const userLocationRef = useRef(userLocation);
   const bearingOffsetRef = useRef(0);
   const onSelectParcelRef = useRef(onSelectParcel);
@@ -1313,7 +1353,8 @@ export default function MobileIsometricMap({
     hydratedSculpturesRef.current = hydratedSculptures;
     selectedSculptureIdRef.current = selectedSculptureId;
     highlightedSculptureIdRef.current = highlightedSculptureId;
-  }, [hydratedSculptures, selectedSculptureId, highlightedSculptureId]);
+    hideLabelShareButtonsRef.current = Boolean(hideLabelShareButtons);
+  }, [hydratedSculptures, selectedSculptureId, highlightedSculptureId, hideLabelShareButtons]);
   useEffect(() => {
     userLocationRef.current = userLocation;
   }, [userLocation]);
@@ -2080,6 +2121,12 @@ export default function MobileIsometricMap({
       pinLandLabelTop && primaryLandBottomY > 0
         ? Math.max(landMinY, Math.ceil(primaryLandBottomY))
         : landMinY;
+    const focusedHasPendingPreview = focusedCalloutSculptures.some(
+      (sc) => sc && !sc.hidden && sc.isPendingPreview
+    );
+    const hideCalloutShareBtns = Boolean(
+      hideLabelShareButtonsRef.current || focusedHasPendingPreview
+    );
     const allCallouts = labelsVisible
       ? computeSideArtworkCallouts({
           sculptures: focusedCalloutSculptures,
@@ -2097,6 +2144,7 @@ export default function MobileIsometricMap({
           avoidRects: [...reservedRects, ...placedRects],
           avoidObjects: true,
           hasPendingQuickActions: hasPendingQuickActionsRef.current,
+          hideShareButtons: hideCalloutShareBtns,
           measureText: measureCalloutText,
           getExtraChromePx: (sc) => {
             const ownerChrome =
@@ -2157,8 +2205,16 @@ export default function MobileIsometricMap({
         btn.dataset.titleOverflow = c.titleOverflowPx > 0 ? 'true' : 'false';
         btn.classList.toggle('is-left', c.side === 'left');
         btn.classList.toggle('is-right', c.side === 'right');
-        btn.classList.toggle('is-callout-lg', c.sizeTier === 'large');
-        btn.classList.toggle('is-callout-sm', c.sizeTier !== 'large');
+        btn.classList.toggle('is-center', c.side === 'center');
+        btn.classList.toggle(
+          'is-callout-lg',
+          c.sizeTier === 'large' || c.sizeTier === 'preview-lg'
+        );
+        btn.classList.toggle('is-callout-preview-lg', c.sizeTier === 'preview-lg');
+        btn.classList.toggle(
+          'is-callout-sm',
+          c.sizeTier !== 'large' && c.sizeTier !== 'preview-lg'
+        );
       }
       const renderedH = btn?.offsetHeight || c.height || 28;
       placedRects.push({
@@ -2303,7 +2359,7 @@ export default function MobileIsometricMap({
 
   useEffect(() => {
     drawWireframes();
-  }, [effectiveShowLabels, drawWireframes]);
+  }, [effectiveShowLabels, hideLabelShareButtons, highlightLandShareButtons, drawWireframes]);
 
   const syncMapSources = useCallback(() => {
     const map = mapRef.current;
@@ -3821,6 +3877,15 @@ export default function MobileIsometricMap({
     );
   }, [hydratedSculptures, primaryEntry?.parcel?.parcelId]);
 
+  const primaryHasPendingPreview = useMemo(
+    () => visibleShowcaseSculptures.some((s) => Boolean(s?.isPendingPreview)),
+    [visibleShowcaseSculptures]
+  );
+  const suppressLabelShareButtons = Boolean(hideLabelShareButtons || primaryHasPendingPreview);
+  const shouldHighlightPrimaryLandShare = Boolean(
+    highlightLandShareButtons && !suppressLabelShareButtons
+  );
+
   const primaryLandLabel = primaryEntry
     ? showcaseMode
       ? resolveLandDisplayName(primaryEntry.parcel, { defaultName: 'Land' })
@@ -3954,10 +4019,14 @@ export default function MobileIsometricMap({
                       primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
                     } ${isEmptyPrimaryLand ? 'is-empty-land' : ''} ${
                       showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
+                    } ${suppressLabelShareButtons ? 'is-preview-mode' : ''} ${
+                      shouldHighlightPrimaryLandShare ? 'has-share-highlight' : ''
                     }`.trim()}
                     data-focused="true"
                     data-empty-land={isEmptyPrimaryLand ? 'true' : 'false'}
                     data-land-lifecycle={primaryTheme.status}
+                    data-preview-mode={suppressLabelShareButtons ? 'true' : undefined}
+                    data-share-highlighted={shouldHighlightPrimaryLandShare ? 'true' : undefined}
                   >
                   <button
                     type="button"
@@ -4043,20 +4112,29 @@ export default function MobileIsometricMap({
                   >
                     <BarcodeIcon size={15} />
                   </button>
-                  <button
-                    type="button"
-                    className={`plot-iso-land-copy-btn ${landLabelCopied ? 'is-copied' : ''}`}
-                    data-testid="plot-land-label-copy-btn"
-                    aria-label={`Copy share link for ${primaryLandLabel}`}
-                    title={`Copy share link for ${primaryLandLabel}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleCopyPrimaryLandLink(primaryEntry.parcel);
-                    }}
-                  >
-                    {landLabelCopied ? '✓' : <CopyLinkIcon size={15} />}
-                  </button>
-                  {showcaseMode && (
+                  {!suppressLabelShareButtons && (
+                    <button
+                      type="button"
+                      className={`plot-iso-land-copy-btn ${landLabelCopied ? 'is-copied' : ''} ${
+                        shouldHighlightPrimaryLandShare ? 'is-share-highlighted' : ''
+                      }`.trim()}
+                      data-testid="plot-land-label-copy-btn"
+                      data-share-highlighted={shouldHighlightPrimaryLandShare ? 'true' : undefined}
+                      aria-label={`Copy share link for ${primaryLandLabel}`}
+                      title={
+                        shouldHighlightPrimaryLandShare
+                          ? `Model is live! Copy share link for ${primaryLandLabel}`
+                          : `Copy share link for ${primaryLandLabel}`
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCopyPrimaryLandLink(primaryEntry.parcel);
+                      }}
+                    >
+                      {landLabelCopied ? '✓' : <CopyLinkIcon size={15} />}
+                    </button>
+                  )}
+                  {!suppressLabelShareButtons && showcaseMode && (
                     <a
                       href={buildLandShareToXUrl({
                         parcelId: primaryEntry.parcel.parcelId,
@@ -4066,10 +4144,17 @@ export default function MobileIsometricMap({
                       })}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="plot-iso-land-x-btn"
+                      className={`plot-iso-land-x-btn ${
+                        shouldHighlightPrimaryLandShare ? 'is-share-highlighted' : ''
+                      }`.trim()}
                       data-testid="plot-land-label-x-btn"
+                      data-share-highlighted={shouldHighlightPrimaryLandShare ? 'true' : undefined}
                       aria-label={`Share ${primaryLandLabel} on X`}
-                      title={`Share ${primaryLandLabel} on X (Twitter)`}
+                      title={
+                        shouldHighlightPrimaryLandShare
+                          ? `Model is live! Share ${primaryLandLabel} on X (Twitter)`
+                          : `Share ${primaryLandLabel} on X (Twitter)`
+                      }
                       onClick={(e) => e.stopPropagation()}
                     >
                       <XLogoIcon size={13} />
@@ -4091,8 +4176,9 @@ export default function MobileIsometricMap({
                 const shareUrl = isPendingPreview
                   ? ''
                   : buildSculptureOgShareUrl({ sculptureId: sc.id }) || sculptureUrl;
-                const calloutSizeTier =
-                  visibleShowcaseSculptures.length < ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE
+                const calloutSizeTier = isPendingPreview
+                  ? 'preview-lg'
+                  : visibleShowcaseSculptures.length < ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE
                     ? 'large'
                     : 'compact';
                 const isCopied = activeCopiedSculptureId === sc.id;
@@ -4115,7 +4201,11 @@ export default function MobileIsometricMap({
                       else calloutBtnMapRef.current.delete(sc.id);
                     }}
                     className={`plot-iso-artwork-callout ${
-                      calloutSizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm'
+                      calloutSizeTier === 'preview-lg'
+                        ? 'is-callout-lg is-callout-preview-lg is-center'
+                        : calloutSizeTier === 'large'
+                          ? 'is-callout-lg'
+                          : 'is-callout-sm'
                     } ${isSel ? 'is-selected' : ''} ${
                       isPendingPreview ? 'is-pending-preview' : ''
                     } ${isJustApproved ? 'is-just-approved' : ''} ${
@@ -4239,25 +4329,27 @@ export default function MobileIsometricMap({
                         >
                           <XeroIcon emoji="👀" size={calloutSizeTier === 'large' ? 13 : 11} />
                         </button>
-                        <button
-                          type="button"
-                          className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                          data-testid="plot-artwork-label-copy-btn"
-                          data-sculpture-id={sc.id}
-                          data-share-url={shareUrl}
-                          aria-label={`Copy share link for ${sc.title || '3D Artwork'}`}
-                          title={
-                            isCopied
-                              ? 'Copied share link!'
-                              : `Share link for "${sc.title || '3D Artwork'}"`
-                          }
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleShareSculpture(sc);
-                          }}
-                        >
-                          {isCopied ? '✓' : <CopyLinkIcon size={calloutSizeTier === 'large' ? 15 : 13} />}
-                        </button>
+                        {!suppressLabelShareButtons && (
+                          <button
+                            type="button"
+                            className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                            data-testid="plot-artwork-label-copy-btn"
+                            data-sculpture-id={sc.id}
+                            data-share-url={shareUrl}
+                            aria-label={`Copy share link for ${sc.title || '3D Artwork'}`}
+                            title={
+                              isCopied
+                                ? 'Copied share link!'
+                                : `Share link for "${sc.title || '3D Artwork'}"`
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleShareSculpture(sc);
+                            }}
+                          >
+                            {isCopied ? '✓' : <CopyLinkIcon size={calloutSizeTier === 'large' ? 15 : 13} />}
+                          </button>
+                        )}
                         <a
                           href={sculptureUrl}
                           className="plot-iso-callout-open-btn"
@@ -4318,6 +4410,8 @@ export default function MobileIsometricMap({
           sculptures={visibleShowcaseSculptures}
           selectedSculptureId={selectedSculptureId}
           highlightedSculptureId={highlightedSculptureId}
+          hideLabelShareButtons={suppressLabelShareButtons}
+          highlightLandShareButtons={shouldHighlightPrimaryLandShare}
           landSelected={landSelected}
           landLabelCopied={landLabelCopied}
           onSelectLand={onSelectLand}

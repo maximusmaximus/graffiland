@@ -250,7 +250,30 @@ export default function PlotVisitView({
     approvalNotice && approvalNotice.message ? approvalNotice : null
   );
   const approvalBannerTimerRef = useRef(null);
+  const [shareHighlightParcelId, setShareHighlightParcelId] = useState(() =>
+    approvalNotice && approvalNotice.message
+      ? String(approvalNotice.parcelId || parcel?.parcelId || '').trim().toUpperCase()
+      : ''
+  );
+  const shareHighlightTimerRef = useRef(null);
   const [loginBannerDismissed, setLoginBannerDismissed] = useState(false);
+
+  const triggerLandShareHighlight = useCallback((targetParcelId) => {
+    if (shareHighlightTimerRef.current) {
+      clearTimeout(shareHighlightTimerRef.current);
+      shareHighlightTimerRef.current = null;
+    }
+    const cleanPid = String(targetParcelId || '').trim().toUpperCase();
+    if (!cleanPid) {
+      setShareHighlightParcelId('');
+      return;
+    }
+    setShareHighlightParcelId(cleanPid);
+    shareHighlightTimerRef.current = setTimeout(() => {
+      setShareHighlightParcelId((cur) => (cur === cleanPid ? '' : cur));
+      shareHighlightTimerRef.current = null;
+    }, 28000);
+  }, []);
 
   const showApprovalBanner = useCallback((notice) => {
     if (approvalBannerTimerRef.current) {
@@ -274,13 +297,30 @@ export default function PlotVisitView({
         clearTimeout(approvalBannerTimerRef.current);
         approvalBannerTimerRef.current = null;
       }
+      if (shareHighlightTimerRef.current) {
+        clearTimeout(shareHighlightTimerRef.current);
+        shareHighlightTimerRef.current = null;
+      }
     };
   }, []);
 
   useEffect(() => {
     if (!approvalNotice?.message) return;
     showApprovalBanner(approvalNotice);
-  }, [approvalNotice?.id, approvalNotice?.ts, approvalNotice?.message, approvalNotice, showApprovalBanner]);
+    const noticePid = String(approvalNotice.parcelId || parcel?.parcelId || '').trim();
+    if (noticePid) {
+      triggerLandShareHighlight(noticePid);
+    }
+  }, [
+    approvalNotice?.id,
+    approvalNotice?.ts,
+    approvalNotice?.message,
+    approvalNotice?.parcelId,
+    approvalNotice,
+    parcel?.parcelId,
+    showApprovalBanner,
+    triggerLandShareHighlight
+  ]);
 
   const highlightedSculptureId = String(approvalBanner?.sculptureId || '').trim();
 
@@ -301,15 +341,22 @@ export default function PlotVisitView({
   const canQuickApproveCalloutRef = useRef(false);
 
   useEffect(() => {
-    return subscribePendingRequestResolved(({ requestId }) => {
+    return subscribePendingRequestResolved(({ requestId, outcome, parcelId: resolvedParcelId }) => {
       setPendingApprovals((prev) =>
         prev.some((r) => r?.id === requestId) ? prev.filter((r) => r?.id !== requestId) : prev
       );
       setSelectedSculptureId((prev) =>
         prev && (prev === `pending-preview:${requestId}` || prev === requestId) ? '' : prev
       );
+      if (outcome === 'approved') {
+        const curPid = String(localParcel?.parcelId || parcel?.parcelId || '').trim().toUpperCase();
+        const resPid = String(resolvedParcelId || '').trim().toUpperCase();
+        if (curPid && (!resPid || resPid === curPid)) {
+          triggerLandShareHighlight(curPid);
+        }
+      }
     });
-  }, []);
+  }, [localParcel?.parcelId, parcel?.parcelId, triggerLandShareHighlight]);
 
   useEffect(() => {
     setLocalParcel(parcel);
@@ -340,6 +387,10 @@ export default function PlotVisitView({
         return null;
       }
       return cur;
+    });
+    setShareHighlightParcelId((cur) => {
+      if (!cur) return '';
+      return cur !== nextPid.toUpperCase() ? '' : cur;
     });
     setFocusParcelTick((t) => t + 1);
   }, [activeParcel?.parcelId]);
@@ -597,6 +648,20 @@ export default function PlotVisitView({
     [visibleSculptures, pendingPreviewSculptures]
   );
 
+  const isPreviewMode = useMemo(
+    () =>
+      pendingPreviewSculptures.length > 0 ||
+      visibleSculptures.some((sc) => Boolean(sc?.isPendingPreview)),
+    [pendingPreviewSculptures.length, visibleSculptures]
+  );
+
+  const highlightLandShareButtons = Boolean(
+    !isPreviewMode &&
+      activeParcel?.parcelId &&
+      shareHighlightParcelId &&
+      String(activeParcel.parcelId).trim().toUpperCase() === shareHighlightParcelId
+  );
+
   const selectedArtwork = useMemo(() => {
     if (selectedTarget !== 'artwork' || !selectedSculptureId) return null;
     return (
@@ -803,6 +868,7 @@ export default function PlotVisitView({
         message: msg,
         ts: Date.now()
       });
+      triggerLandShareHighlight(activeParcel?.parcelId || item.parcelId || '');
       const plotCopyActions = buildApprovalToastCopyActions([
         {
           action: item?.action || signRes?.request?.action || '',
@@ -1464,6 +1530,7 @@ export default function PlotVisitView({
   const visibleSculpturesRef = useRef(mapDisplaySculptures);
   const selectedSculptureIdRef = useRef(selectedSculptureId);
   const highlightedSculptureIdRef = useRef(highlightedSculptureId);
+  const isPreviewModeRef = useRef(isPreviewMode);
   const landDisplayNameRef = useRef(landDisplayName);
   const unitSystemRef = useRef(unitSystem);
   const isDesktopVariantRef = useRef(variant === 'desktop');
@@ -1474,10 +1541,11 @@ export default function PlotVisitView({
     visibleSculpturesRef.current = mapDisplaySculptures;
     selectedSculptureIdRef.current = selectedSculptureId;
     highlightedSculptureIdRef.current = highlightedSculptureId;
+    isPreviewModeRef.current = isPreviewMode;
     landDisplayNameRef.current = landDisplayName;
     unitSystemRef.current = unitSystem;
     isDesktopVariantRef.current = variant === 'desktop';
-  }, [activeParcel, highlightedSculptureId, landDisplayName, mapDisplaySculptures, selectedSculptureId, stageParcels, unitSystem, variant]);
+  }, [activeParcel, highlightedSculptureId, isPreviewMode, landDisplayName, mapDisplaySculptures, selectedSculptureId, stageParcels, unitSystem, variant]);
 
   const recompute2dOverlay = useCallback(() => {
     const map = mapRef.current;
@@ -1570,6 +1638,7 @@ export default function PlotVisitView({
       boxGapPx: w < 520 ? 14 : 18,
       avoidRects: land2dAvoidRects,
       hasPendingQuickActions: canQuickApproveCalloutRef.current,
+      hideShareButtons: isPreviewModeRef.current,
       getExtraChromePx: (sc) => {
         const ownerChrome = canOwnerManageLabelArtworkRef.current?.(sc)
           ? 2 * (w < 520 ? 24 : 34) + 4
@@ -2579,11 +2648,18 @@ export default function PlotVisitView({
               <>
                 <button
                   type="button"
-                  className="btn btn-sm"
-                  data-testid="plot-share-btn"
+                  className={`btn btn-sm ${
+                    highlightLandShareButtons ? 'is-share-highlighted' : ''
+                  }`.trim()}
+                  data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
                   aria-label="Copy parcel share link"
-                  title="Copy share link"
+                  title={
+                    highlightLandShareButtons
+                      ? `Model is live! Copy share link for ${landDisplayName}`
+                      : 'Copy share link'
+                  }
                   onClick={handleCopyShareLink}
+                  data-testid="plot-share-btn"
                 >
                   <XeroIcon emoji="🔗" size={16} />
                 </button>
@@ -2596,10 +2672,17 @@ export default function PlotVisitView({
                   })}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="btn btn-sm plot-share-x-btn"
-                  data-testid="plot-share-x-btn"
+                  className={`btn btn-sm plot-share-x-btn ${
+                    highlightLandShareButtons ? 'is-share-highlighted' : ''
+                  }`.trim()}
+                  data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
                   aria-label={`Share ${landDisplayName} on X`}
-                  title={`Share ${landDisplayName} on X (Twitter)`}
+                  title={
+                    highlightLandShareButtons
+                      ? `Model is live! Share ${landDisplayName} on X (Twitter)`
+                      : `Share ${landDisplayName} on X (Twitter)`
+                  }
+                  data-testid="plot-share-x-btn"
                 >
                   <XLogoIcon size={14} />
                 </a>
@@ -2838,6 +2921,8 @@ export default function PlotVisitView({
                 selectedParcelId={activeParcel.parcelId}
                 selectedSculptureId={selectedTarget === 'artwork' ? selectedSculptureId : ''}
                 highlightedSculptureId={highlightedSculptureId}
+                hideLabelShareButtons={isPreviewMode}
+                highlightLandShareButtons={highlightLandShareButtons}
                 focusParcelTick={focusParcelTick}
                 focusSculptureTick={focusSculptureTick}
                 isFullExpanded={isMapFull}
@@ -3120,10 +3205,14 @@ export default function PlotVisitView({
                             selectedTarget === 'land' ? 'is-selected' : ''
                           } ${
                             activeTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
-                          } ${isEmptyLand ? 'is-empty-land' : ''}`.trim()}
+                          } ${isEmptyLand ? 'is-empty-land' : ''} ${
+                            isPreviewMode ? 'is-preview-mode' : ''
+                          } ${highlightLandShareButtons ? 'has-share-highlight' : ''}`.trim()}
                           data-focused="true"
                           data-empty-land={isEmptyLand ? 'true' : 'false'}
                           data-land-lifecycle={activeTheme.status}
+                          data-preview-mode={isPreviewMode ? 'true' : undefined}
+                          data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
                         >
                           <button
                             type="button"
@@ -3204,36 +3293,54 @@ export default function PlotVisitView({
                           >
                             <BarcodeIcon size={19} />
                           </button>
-                          <button
-                            type="button"
-                            className={`plot-iso-land-copy-btn ${labelLinkCopied ? 'is-copied' : ''}`}
-                            data-testid="plot-land-label-copy-btn"
-                            aria-label={`Copy share link for ${landDisplayName}`}
-                            title={`Copy share link for ${landDisplayName}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleCopyShareLink();
-                            }}
-                          >
-                            {labelLinkCopied ? '✓' : <CopyLinkIcon size={19} />}
-                          </button>
-                          <a
-                            href={buildLandShareToXUrl({
-                              parcelId: activeParcel.parcelId,
-                              customName: activeParcel.customName || '',
-                              landName: landDisplayName,
-                              isOwnLand: isLandOwner
-                            })}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="plot-iso-land-x-btn"
-                            data-testid="plot-land-label-x-btn"
-                            aria-label={`Share ${landDisplayName} on X`}
-                            title={`Share ${landDisplayName} on X (Twitter)`}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <XLogoIcon size={16} />
-                          </a>
+                          {!isPreviewMode && (
+                            <>
+                              <button
+                                type="button"
+                                className={`plot-iso-land-copy-btn ${labelLinkCopied ? 'is-copied' : ''} ${
+                                  highlightLandShareButtons ? 'is-share-highlighted' : ''
+                                }`.trim()}
+                                data-testid="plot-land-label-copy-btn"
+                                data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
+                                aria-label={`Copy share link for ${landDisplayName}`}
+                                title={
+                                  highlightLandShareButtons
+                                    ? `Model is live! Copy share link for ${landDisplayName}`
+                                    : `Copy share link for ${landDisplayName}`
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCopyShareLink();
+                                }}
+                              >
+                                {labelLinkCopied ? '✓' : <CopyLinkIcon size={19} />}
+                              </button>
+                              <a
+                                href={buildLandShareToXUrl({
+                                  parcelId: activeParcel.parcelId,
+                                  customName: activeParcel.customName || '',
+                                  landName: landDisplayName,
+                                  isOwnLand: isLandOwner
+                                })}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={`plot-iso-land-x-btn ${
+                                  highlightLandShareButtons ? 'is-share-highlighted' : ''
+                                }`.trim()}
+                                data-testid="plot-land-label-x-btn"
+                                data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
+                                aria-label={`Share ${landDisplayName} on X`}
+                                title={
+                                  highlightLandShareButtons
+                                    ? `Model is live! Share ${landDisplayName} on X (Twitter)`
+                                    : `Share ${landDisplayName} on X (Twitter)`
+                                }
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <XLogoIcon size={16} />
+                              </a>
+                            </>
+                          )}
                         </div>
                       </div>
                     );
@@ -3244,7 +3351,12 @@ export default function PlotVisitView({
                         highlightedSculptureId &&
                         c.sculptureId === highlightedSculptureId
                     );
-                    const sizeClass = c.sizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm';
+                    const sizeClass =
+                      c.sizeTier === 'preview-lg'
+                        ? 'is-callout-lg is-callout-preview-lg'
+                        : c.sizeTier === 'large'
+                          ? 'is-callout-lg'
+                          : 'is-callout-sm';
                     const isCopied = copiedLabelArtworkId === c.sculptureId;
                     const pendingReqId = c.isPendingPreview
                       ? String(
@@ -3407,23 +3519,25 @@ export default function PlotVisitView({
                           >
                             <XeroIcon emoji="👀" size={c.sizeTier === 'large' ? 13 : 11} />
                           </button>
-                          <button
-                            type="button"
-                            className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                            data-testid="plot-artwork-label-copy-btn"
-                            data-sculpture-id={c.sculptureId}
-                            data-share-url={c.shareUrl || c.sculptureUrl}
-                            aria-label={`Copy share link for ${c.title}`}
-                            title={
-                              isCopied ? 'Copied share link!' : `Share link for "${c.title}"`
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleCopyLabelArtworkLink(c.sculpture);
-                            }}
-                          >
-                            {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
-                          </button>
+                          {!isPreviewMode && (
+                            <button
+                              type="button"
+                              className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                              data-testid="plot-artwork-label-copy-btn"
+                              data-sculpture-id={c.sculptureId}
+                              data-share-url={c.shareUrl || c.sculptureUrl}
+                              aria-label={`Copy share link for ${c.title}`}
+                              title={
+                                isCopied ? 'Copied share link!' : `Share link for "${c.title}"`
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCopyLabelArtworkLink(c.sculpture);
+                              }}
+                            >
+                              {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
+                            </button>
+                          )}
                           <a
                             href={c.sculptureUrl}
                             className="plot-iso-callout-open-btn"

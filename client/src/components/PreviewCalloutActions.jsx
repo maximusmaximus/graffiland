@@ -29,9 +29,10 @@ export default function PreviewCalloutActions({
   const isApprovingThis = isThisBusy && busyAction === 'approve';
   const isRejectingThis = isThisBusy && busyAction === 'reject';
   const isSlowRejectThis = Boolean(isRejectingThis && slowRequestId === reqId);
-  const isLarge = sizeTier === 'large';
-  const iconSize = isLarge ? 13 : 11;
-  const loaderSize = isLarge ? 14 : 12;
+  const isPreviewLarge = sizeTier === 'preview-lg';
+  const isLarge = isPreviewLarge || sizeTier === 'large';
+  const iconSize = isPreviewLarge ? 16 : isLarge ? 13 : 11;
+  const loaderSize = isPreviewLarge ? 16 : isLarge ? 14 : 12;
   const showQuickActions = Boolean(reqId && (typeof onApprove === 'function' || typeof onReject === 'function'));
 
   return (

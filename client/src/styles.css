@@ -10509,6 +10509,130 @@ html.publish-modal-open .webgl-overlay {
   color: var(--text);
 }
 
+/* Celebratory highlight on Share (🔗) and X.com (𝕏) buttons after minting/approving a model on this land */
+@keyframes plotSharePillGlow {
+  0%,
+  100% {
+    box-shadow:
+      0 6px 22px rgba(0, 0, 0, 0.56),
+      0 0 18px rgba(0, 245, 212, 0.42),
+      0 0 0 0 rgba(52, 245, 168, 0.46);
+  }
+  50% {
+    box-shadow:
+      0 8px 26px rgba(0, 0, 0, 0.62),
+      0 0 26px rgba(255, 209, 102, 0.68),
+      0 0 0 5px rgba(52, 245, 168, 0);
+  }
+}
+
+@keyframes plotShareCopyHighlightPulse {
+  0%,
+  100% {
+    background: linear-gradient(135deg, rgba(0, 245, 212, 0.44), rgba(52, 245, 168, 0.34));
+    color: #ffffff;
+    box-shadow:
+      inset 0 0 0 1.5px rgba(126, 252, 232, 0.85),
+      inset 0 0 12px rgba(0, 245, 212, 0.45);
+  }
+  50% {
+    background: linear-gradient(135deg, rgba(0, 245, 212, 0.72), rgba(52, 245, 168, 0.58));
+    color: #ffffff;
+    box-shadow:
+      inset 0 0 0 2px #d8fff9,
+      inset 0 0 18px rgba(52, 245, 168, 0.75);
+  }
+}
+
+@keyframes plotShareXHighlightPulse {
+  0%,
+  100% {
+    background: linear-gradient(135deg, rgba(255, 209, 102, 0.36), rgba(0, 245, 212, 0.3));
+    color: #ffffff;
+    box-shadow:
+      inset 0 0 0 1.5px rgba(255, 209, 102, 0.88),
+      inset 0 0 12px rgba(255, 209, 102, 0.42);
+  }
+  50% {
+    background: linear-gradient(135deg, rgba(255, 209, 102, 0.68), rgba(0, 245, 212, 0.46));
+    color: #ffffff;
+    box-shadow:
+      inset 0 0 0 2px #fff5cc,
+      inset 0 0 18px rgba(255, 209, 102, 0.78);
+  }
+}
+
+@keyframes plotHeaderShareBtnPulse {
+  0%,
+  100% {
+    border-color: rgba(52, 245, 168, 0.88);
+    box-shadow:
+      0 0 12px rgba(0, 245, 212, 0.46),
+      0 0 0 0 rgba(52, 245, 168, 0.45);
+  }
+  50% {
+    border-color: #ffd166;
+    box-shadow:
+      0 0 18px rgba(255, 209, 102, 0.68),
+      0 0 0 4px rgba(255, 209, 102, 0);
+  }
+}
+
+.plot-iso-land-label-pill.has-share-highlight {
+  border-color: rgba(52, 245, 168, 0.94);
+  animation: plotSharePillGlow 1.85s ease-in-out infinite;
+}
+
+.plot-iso-land-copy-btn.is-share-highlighted:not(.is-copied) {
+  border-left-color: rgba(126, 252, 232, 0.88);
+  color: #ffffff;
+  animation: plotShareCopyHighlightPulse 1.65s ease-in-out infinite;
+}
+
+.plot-iso-land-x-btn.is-share-highlighted {
+  border-left-color: rgba(255, 209, 102, 0.88);
+  color: #ffffff;
+  animation: plotShareXHighlightPulse 1.65s ease-in-out 0.22s infinite;
+}
+
+.plot-visit-header-actions .btn.is-share-highlighted {
+  border-color: rgba(52, 245, 168, 0.9);
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.28), rgba(255, 209, 102, 0.22));
+  color: #ffffff;
+  animation: plotHeaderShareBtnPulse 1.85s ease-in-out infinite;
+}
+
+.plot-visit-header-actions .plot-share-x-btn.is-share-highlighted {
+  animation-delay: 0.22s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plot-iso-land-label-pill.has-share-highlight,
+  .plot-iso-land-copy-btn.is-share-highlighted:not(.is-copied),
+  .plot-iso-land-x-btn.is-share-highlighted,
+  .plot-visit-header-actions .btn.is-share-highlighted {
+    animation: none;
+  }
+
+  .plot-iso-land-label-pill.has-share-highlight {
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.56), 0 0 20px rgba(0, 245, 212, 0.52);
+  }
+
+  .plot-iso-land-copy-btn.is-share-highlighted:not(.is-copied) {
+    background: linear-gradient(135deg, rgba(0, 245, 212, 0.56), rgba(52, 245, 168, 0.44));
+    box-shadow: inset 0 0 0 1.5px rgba(126, 252, 232, 0.9);
+  }
+
+  .plot-iso-land-x-btn.is-share-highlighted {
+    background: linear-gradient(135deg, rgba(255, 209, 102, 0.48), rgba(0, 245, 212, 0.36));
+    box-shadow: inset 0 0 0 1.5px rgba(255, 209, 102, 0.92);
+  }
+
+  .plot-visit-header-actions .btn.is-share-highlighted {
+    box-shadow: 0 0 14px rgba(0, 245, 212, 0.55);
+  }
+}
+
 .plot-iso-land-dot {
   width: 7px;
   height: 7px;
@@ -10718,6 +10842,59 @@ html.publish-modal-open .webgl-overlay {
 
 .plot-iso-artwork-callout.is-right {
   border-left: 3px solid #00f5d4;
+}
+
+/* Centered pending preview callout: symmetric dashed gold framing & left-anchored title row so text never clips behind PREVIEW chip */
+.plot-iso-artwork-callout.is-center {
+  border-left-width: 2px;
+  border-right-width: 2px;
+  z-index: 9;
+}
+
+.plot-iso-artwork-callout.is-center .plot-iso-callout-title-row {
+  justify-content: flex-start;
+  gap: 7px;
+}
+
+.plot-iso-artwork-callout.is-center.is-svg-fallback {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  max-width: calc(100% - 16px);
+}
+
+.plot-iso-artwork-callout.is-center.is-svg-fallback:hover {
+  transform: translate(-50%, -1px);
+}
+
+/* Preview mode callout scaled cleanly one size up above .is-callout-lg */
+.plot-iso-artwork-callout.is-callout-preview-lg {
+  min-height: 42px;
+  border-radius: 11px;
+  border-width: 2px;
+}
+
+.plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-main {
+  padding: 6px 12px;
+}
+
+.plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-title {
+  font-size: 15px;
+  line-height: 1.22;
+}
+
+.plot-iso-artwork-callout.is-callout-preview-lg .map-preview-pill {
+  font-size: 11.5px;
+  padding: 2px 9px;
+}
+
+.plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-open-btn,
+.plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-approve-btn,
+.plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-reject-btn {
+  width: 36px;
+  min-width: 36px;
+  min-height: 38px;
+  font-size: 16px;
 }
 
 .plot-iso-artwork-callout:hover {
@@ -11459,6 +11636,35 @@ html.publish-modal-open .webgl-overlay {
     min-width: 28px;
     min-height: 30px;
     font-size: 13px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-preview-lg {
+    min-height: 40px;
+    border-radius: 11px;
+    border-width: 2px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-main {
+    padding: 5px 11px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-title {
+    font-size: 14.5px;
+    line-height: 1.2;
+  }
+
+  .plot-iso-artwork-callout.is-callout-preview-lg .map-preview-pill {
+    font-size: 11px;
+    padding: 2px 8px;
+  }
+
+  .plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-open-btn,
+  .plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-approve-btn,
+  .plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-reject-btn {
+    width: 34px;
+    min-width: 34px;
+    min-height: 36px;
+    font-size: 15.5px;
   }
 
   .plot-iso-artwork-callout.is-callout-sm {
@@ -21356,10 +21562,14 @@ button.user-handle-badge:hover .user-handle-text {
 
 .plot-iso-artwork-callout.is-pending-preview {
   border-style: dashed;
-  border-color: rgba(255, 209, 102, 0.88);
+  border-color: rgba(255, 209, 102, 0.92);
   background: linear-gradient(135deg, rgba(34, 22, 8, 0.95), rgba(10, 14, 24, 0.95));
-  box-shadow: 0 4px 16px rgba(255, 159, 28, 0.28);
+  box-shadow: 0 6px 22px rgba(255, 159, 28, 0.34);
   transition: opacity 140ms ease, transform 140ms ease, border-color 140ms ease;
+}
+
+.plot-iso-artwork-callout.is-pending-preview.is-center {
+  border: 2px dashed rgba(255, 209, 102, 0.94);
 }
 
 .plot-iso-artwork-callout.is-callout-lg .plot-iso-callout-approve-btn,
@@ -21367,6 +21577,24 @@ button.user-handle-badge:hover .user-handle-text {
   width: 30px;
   min-width: 30px;
   min-height: 32px;
+}
+
+.plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-open-btn,
+.plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-approve-btn,
+.plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-reject-btn {
+  width: 36px;
+  min-width: 36px;
+  min-height: 38px;
+}
+
+@media (max-width: 520px) {
+  .plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-open-btn,
+  .plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-approve-btn,
+  .plot-iso-artwork-callout.is-callout-preview-lg .plot-iso-callout-reject-btn {
+    width: 34px;
+    min-width: 34px;
+    min-height: 36px;
+  }
 }
 
 .plot-iso-artwork-callout.is-pending-rejecting,

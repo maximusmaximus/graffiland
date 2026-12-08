@@ -5780,7 +5780,21 @@ export default function MobileStudio({
                           ? {
                               ...prev,
                               parcel: res.parcel,
-                              sculptures: res.sculptures || []
+                              sculptures: res.sculptures || [],
+                              ...(createdSculpture?.id && !createdSculpture.isPendingPreview
+                                ? {
+                                    approvalNotice: {
+                                      id: `plot-minted:${createdSculpture.id}:${Date.now()}`,
+                                      parcelId: res.parcel.parcelId || pidUpper,
+                                      sculptureId: createdSculpture.id,
+                                      title: createdSculpture.title || '3D Model',
+                                      landTitle:
+                                        res.parcel.customName || res.parcel.parcelId || 'Land',
+                                      message: `Minted "${createdSculpture.title || '3D Model'}" — now live on "${res.parcel.customName || res.parcel.parcelId || 'Land'}".`,
+                                      ts: Date.now()
+                                    }
+                                  }
+                                : {})
                             }
                           : prev
                       );
