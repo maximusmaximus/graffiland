@@ -96,6 +96,14 @@ import {
 } from '../utils/pendingRequestSync.js';
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
+import {
+  clearPinnedHomeView,
+  isSameHomeCameraView,
+  loadPinnedHomeView,
+  normalizePinnedHomeView,
+  resolveHomeViewTarget,
+  savePinnedHomeView
+} from '../utils/pinnedHomeView.js';
 import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js';
 import {
   NOTIFICATIONS_WINDOW_ID,
@@ -280,7 +288,21 @@ export default function DesktopHub({
   const drawModeRef = useRef(drawMode);
   drawModeRef.current = drawMode;
   const resumeDrawAfterDeleteRef = useRef(false);
-  const [viewMode, setViewMode] = useState('isometric'); // 'isometric' | '3d' | '2d'
+  const [pinnedHomeView, setPinnedHomeView] = useState(() =>
+    loadPinnedHomeView({ userId: user?.id || '' })
+  );
+  const pinnedHomeViewRef = useRef(pinnedHomeView);
+  pinnedHomeViewRef.current = pinnedHomeView;
+  useEffect(() => {
+    setPinnedHomeView(loadPinnedHomeView({ userId: user?.id || '' }));
+  }, [user?.id]);
+  const initialHomeViewRef = useRef(null);
+  const [homeResetTick, setHomeResetTick] = useState(0);
+  const [viewMode, setViewMode] = useState(() =>
+    !initialDirectTarget.isDirectLink && pinnedHomeView?.viewMode
+      ? pinnedHomeView.viewMode
+      : 'isometric'
+  ); // 'isometric' | '3d' | '2d'
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
   const [autoSwitchedHint, setAutoSwitchedHint] = useState(false);
@@ -358,7 +380,11 @@ export default function DesktopHub({
   const draftCountRef = useRef(0);
   draftCountRef.current = draftParcelsRaw.length;
   const [copiedId, setCopiedId] = useState('');
-  const [mapViewport, setMapViewport] = useState(() => initialSession.mapViewport || null);
+  const [mapViewport, setMapViewport] = useState(() =>
+    !initialDirectTarget.isDirectLink && pinnedHomeView
+      ? pinnedHomeView
+      : initialSession.mapViewport || null
+  );
   const [lastSculpture, setLastSculpture] = useState(
     () => initialSession.lastSculptureSnapshot || null
   );
@@ -1625,6 +1651,14 @@ export default function DesktopHub({
 
   const handleViewportChange = useCallback((vp) => {
     setMapViewport(vp);
+    if (!initialHomeViewRef.current && vp && Number.isFinite(Number(vp.lat)) && Number.isFinite(Number(vp.lng))) {
+      const captured = normalizePinnedHomeView({
+        ...vp,
+        viewMode: viewModeRef.current,
+        source: 'initial'
+      });
+      if (captured) initialHomeViewRef.current = captured;
+    }
     if (
       shouldAutoSwitchNearbyToAll({
         filterMode: areaFilterRef.current,
@@ -2261,6 +2295,91 @@ export default function DesktopHub({
     setSnapshotHubOpen(false);
     if (!keepSculpture) setSelected(null);
     if (!keepPlot) setVisitedParcel(null);
+  }
+
+  function handleGoHome() {
+    dismissOverlaysForNotification();
+    setGovernanceOpen(false);
+    setActivitiesOpen(false);
+    setActivityBuilderOpen(false);
+    setDrawMode(false);
+    setSelectedDraftId('');
+    updateSelectedLandParcelId('');
+    setShareHighlightParcelId('');
+    if (sidebarTabRef.current !== 'list') {
+      setSidebarTab('list');
+    }
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        for (const k of ['parcel', 'land', 'sculpture', 'profile', 'user', 'directions', 'open', 'tab']) {
+          sp.delete(k);
+        }
+        const nextSearch = sp.toString();
+        const nextUrl = `/${nextSearch ? `?${nextSearch}` : ''}`;
+        if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+          window.history.replaceState({}, '', nextUrl);
+        }
+      } catch {
+        // ignore history API errors
+      }
+    }
+    const target = resolveHomeViewTarget({
+      pinnedHomeView: pinnedHomeViewRef.current,
+      userLocation: userLocationRef.current,
+      initialHomeView: initialHomeViewRef.current,
+      viewMode: viewModeRef.current
+    });
+    if (target) {
+      const viewModeWillChange = Boolean(target.viewMode && target.viewMode !== viewModeRef.current);
+      if (viewModeWillChange) {
+        setViewMode(target.viewMode);
+      }
+      setMapFocusTarget({
+        lat: target.lat,
+        lng: target.lng,
+        zoom: target.zoom,
+        pitch: target.pitch,
+        bearing: target.bearing,
+        viewMode: target.viewMode,
+        isHome: true,
+        skipViewModeEase: viewModeWillChange,
+        ts: Date.now()
+      });
+    } else {
+      setHomeResetTick((n) => n + 1);
+    }
+  }
+
+  function handlePinHomeView(cameraSnapshot = null) {
+    const rawCandidate = {
+      ...(mapViewportRef.current || {}),
+      ...(cameraSnapshot && typeof cameraSnapshot === 'object' ? cameraSnapshot : {}),
+      viewMode: cameraSnapshot?.viewMode || viewModeRef.current || 'isometric'
+    };
+    const normalized = normalizePinnedHomeView({ ...rawCandidate, source: 'pinned' });
+    if (!normalized) {
+      notifySettingsSaved('⚠️ Wait for the map to finish loading before pinning Home.', {
+        tone: 'warning'
+      });
+      return;
+    }
+    const existing = pinnedHomeViewRef.current;
+    if (existing && isSameHomeCameraView(normalized, existing)) {
+      clearPinnedHomeView({ userId: user?.id || '' });
+      setPinnedHomeView(null);
+      notifySettingsSaved('📍 Home view unpinned — Home now follows your location.');
+      return;
+    }
+    const saved = savePinnedHomeView(normalized, { userId: user?.id || '' });
+    if (saved) {
+      setPinnedHomeView(saved);
+      notifySettingsSaved(
+        existing
+          ? '📌 Updated your pinned Home view!'
+          : '📌 Home view pinned! Click 🏠 or the logo anytime to return here.'
+      );
+    }
   }
 
   function openDesktopGovernance(parcelId = '', tab = 'lands', proposalId = '') {
@@ -4247,7 +4366,20 @@ export default function DesktopHub({
     >
       <header className="desktop-nav">
         <div className="brand">
-          <BrandLogo variant="mark" height={40} className="desktop-nav-brand-mark" />
+          <button
+            type="button"
+            className="desktop-brand-home-btn"
+            data-testid="desktop-home-btn"
+            aria-label={pinnedHomeView ? 'Go to pinned Home view' : 'Go to Home view'}
+            title={
+              pinnedHomeView
+                ? 'Home — return to your pinned Home view'
+                : 'Home — return to your default map view'
+            }
+            onClick={handleGoHome}
+          >
+            <BrandLogo variant="mark" height={40} className="desktop-nav-brand-mark" />
+          </button>
         </div>
 
         <DesktopLiveActivityTicker
@@ -4497,6 +4629,11 @@ export default function DesktopHub({
               viewMode={viewMode}
               autoSwitchedHint={autoSwitchedHint}
               userLocation={userLocation}
+              pinnedHomeView={pinnedHomeView}
+              homeResetTick={homeResetTick}
+              onGoHome={handleGoHome}
+              onPinHomeView={handlePinHomeView}
+              onClearSelectionForHome={() => updateSelectedLandParcelId('')}
               focusArea={
                 areaFilter === 'nearby' &&
                 Boolean(userLocation) &&

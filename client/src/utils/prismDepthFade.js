@@ -28,6 +28,19 @@ export const DEFAULT_3D_DISTANCE_FADE = {
   minInteractiveLabelAlpha: 0.22
 };
 
+// Home-view 4-city-block perimeter where lands keep crisp thin outlines & visible labels
+export const CITY_BLOCK_METERS = DEFAULT_3D_DISTANCE_FADE.blockFullMeters; // 85m per city block
+export const HOME_VIEW_THIN_OUTLINE_BLOCKS = 4;
+export const HOME_VIEW_THIN_OUTLINE_MAX_METERS =
+  CITY_BLOCK_METERS * HOME_VIEW_THIN_OUTLINE_BLOCKS; // 340m (~4 blocks)
+export const HOME_VIEW_THIN_OUTLINE_FADE_OUT_METERS = 395; // soft feather just past 4 blocks
+export const HOME_VIEW_THIN_OUTLINE_LINE_WIDTH = 1.0;
+export const HOME_VIEW_THIN_OUTLINE_FLOOR_WIDTH = 1.1;
+export const HOME_VIEW_THIN_OUTLINE_MAX_ALPHA = 0.64;
+export const HOME_VIEW_THIN_OUTLINE_MIN_ALPHA = 0.44;
+export const HOME_VIEW_THIN_OUTLINE_LABEL_MAX_ALPHA = 0.88;
+export const HOME_VIEW_THIN_OUTLINE_LABEL_MIN_ALPHA = 0.76;
+
 export const OVERVIEW_VISUAL_BOOST_MAX_ZOOM = 15.5;
 export const OVERVIEW_VISUAL_BOOST_TARGET_PX = 38;
 export const OVERVIEW_VISUAL_BOOST_MAX_SCALE = 14;
@@ -355,6 +368,125 @@ export function compute3DLandDistanceFade({
     isFocused,
     depthRatio: Number(depthRatio.toFixed(4)),
     effectiveDistance: Number(effectiveDistance.toFixed(4))
+  };
+}
+
+/**
+ * Enhances a base 3D distance fade result for the user's Home view so every land within
+ * 4 city blocks (`<= 340m`, soft feather to `395m`) ALWAYS keeps a crisp, thin 3D outline
+ * AND a legible floating label without turning distant blocks into heavy glowing blurs.
+ *
+ * - Block 0..1 (`<= 85m`): stays at normal full glowing outline (`isThinOutline: false`).
+ * - Blocks 1..4 (`85m..340m`): guarantees a thin hairline outline (`lineWidth: 1.0`,
+ *   `outlineAlpha` tapering gently `0.64 -> 0.44`, subtle glow) + visible label (`0.88 -> 0.76`),
+ *   while leaving `landAlpha` (heavy floor fill/glow & model fade) intact.
+ * - Past 4 blocks (`340m..395m`): feathers smoothly back to `baseFade` (`0` at horizon).
+ *
+ * @param {{
+ *   baseFade: { landAlpha?: number, labelAlpha?: number, labelScale?: number, labelBlurPx?: number, isFocused?: boolean },
+ *   homeDistanceMeters?: number | null,
+ *   pitchDeg?: number,
+ *   isSelected?: boolean,
+ *   isHomeView?: boolean,
+ *   blockFullMeters?: number,
+ *   maxBlocksMeters?: number,
+ *   fadeOutMeters?: number
+ * }} opts
+ */
+export function computeHomeView4BlockOutlineState({
+  baseFade = {},
+  homeDistanceMeters = null,
+  pitchDeg = 0,
+  isSelected = false,
+  isHomeView = false,
+  blockFullMeters = CITY_BLOCK_METERS,
+  maxBlocksMeters = HOME_VIEW_THIN_OUTLINE_MAX_METERS,
+  fadeOutMeters = HOME_VIEW_THIN_OUTLINE_FADE_OUT_METERS
+} = {}) {
+  const baseLandAlpha = Number.isFinite(Number(baseFade?.landAlpha))
+    ? Number(baseFade.landAlpha)
+    : 1;
+  const baseLabelAlpha = Number.isFinite(Number(baseFade?.labelAlpha))
+    ? Number(baseFade.labelAlpha)
+    : 1;
+
+  if (
+    !isHomeView ||
+    isSelected ||
+    Number(pitchDeg) < 2 ||
+    homeDistanceMeters === null ||
+    homeDistanceMeters === undefined ||
+    !Number.isFinite(Number(homeDistanceMeters)) ||
+    Number(homeDistanceMeters) < 0
+  ) {
+    return {
+      outlineAlpha: baseLandAlpha,
+      labelAlpha: baseLabelAlpha,
+      isThinOutline: false,
+      within4Blocks: false,
+      lineWidth: 1.8,
+      glowBlur: 10 * baseLandAlpha
+    };
+  }
+
+  const distM = Math.max(0, Number(homeDistanceMeters));
+  const fullM = Math.max(1, Number(blockFullMeters) || CITY_BLOCK_METERS);
+  const maxM = Math.max(fullM + 10, Number(maxBlocksMeters) || HOME_VIEW_THIN_OUTLINE_MAX_METERS);
+  const endM = Math.max(maxM + 10, Number(fadeOutMeters) || HOME_VIEW_THIN_OUTLINE_FADE_OUT_METERS);
+
+  if (distM <= fullM) {
+    return {
+      outlineAlpha: Math.max(baseLandAlpha, 1),
+      labelAlpha: Math.max(baseLabelAlpha, 1),
+      isThinOutline: false,
+      within4Blocks: true,
+      lineWidth: 1.8,
+      glowBlur: 10
+    };
+  }
+
+  if (distM <= maxM) {
+    const t = Math.max(0, Math.min(1, (distM - fullM) / Math.max(1, maxM - fullM)));
+    const targetOutline =
+      HOME_VIEW_THIN_OUTLINE_MAX_ALPHA -
+      t * (HOME_VIEW_THIN_OUTLINE_MAX_ALPHA - HOME_VIEW_THIN_OUTLINE_MIN_ALPHA);
+    const targetLabel =
+      HOME_VIEW_THIN_OUTLINE_LABEL_MAX_ALPHA -
+      t * (HOME_VIEW_THIN_OUTLINE_LABEL_MAX_ALPHA - HOME_VIEW_THIN_OUTLINE_LABEL_MIN_ALPHA);
+    const isThin = baseLandAlpha < 0.72;
+    return {
+      outlineAlpha: Number(Math.max(baseLandAlpha, targetOutline).toFixed(4)),
+      labelAlpha: Number(Math.max(baseLabelAlpha, targetLabel).toFixed(4)),
+      isThinOutline: isThin,
+      within4Blocks: true,
+      lineWidth: isThin ? HOME_VIEW_THIN_OUTLINE_LINE_WIDTH : 1.55,
+      glowBlur: isThin ? 1.8 : 7 * baseLandAlpha
+    };
+  }
+
+  if (distM < endM) {
+    const ft = Math.max(0, Math.min(1, (distM - maxM) / Math.max(1, endM - maxM)));
+    const feather = Math.pow(1 - ft, 1.6);
+    const featheredOutline = HOME_VIEW_THIN_OUTLINE_MIN_ALPHA * feather;
+    const featheredLabel = HOME_VIEW_THIN_OUTLINE_LABEL_MIN_ALPHA * feather;
+    const isThin = baseLandAlpha < featheredOutline && featheredOutline > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha;
+    return {
+      outlineAlpha: Number(Math.max(baseLandAlpha, featheredOutline).toFixed(4)),
+      labelAlpha: Number(Math.max(baseLabelAlpha, featheredLabel).toFixed(4)),
+      isThinOutline: isThin,
+      within4Blocks: false,
+      lineWidth: isThin ? HOME_VIEW_THIN_OUTLINE_LINE_WIDTH : 1.8,
+      glowBlur: isThin ? 1.2 * feather : 10 * baseLandAlpha
+    };
+  }
+
+  return {
+    outlineAlpha: baseLandAlpha,
+    labelAlpha: baseLabelAlpha,
+    isThinOutline: false,
+    within4Blocks: false,
+    lineWidth: 1.8,
+    glowBlur: 10 * baseLandAlpha
   };
 }
 
