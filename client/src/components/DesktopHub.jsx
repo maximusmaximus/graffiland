@@ -87,6 +87,8 @@ import {
 } from '../utils/approvalNavigation.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
+  formatStaleSignatureClearedMessage,
+  isStaleResolvedSignatureError,
   notifyPendingRequestResolved,
   startSlowPendingTimer,
   subscribePendingRequestResolved
@@ -1672,6 +1674,21 @@ export default function DesktopHub({
         skipLandNavigate: Boolean(outcome.parcel)
       });
     } catch (err) {
+      if (isStaleResolvedSignatureError(err)) {
+        const clearedMsg = formatStaleSignatureClearedMessage(err);
+        setPendingApprovals((prev) => prev.filter((r) => r?.id !== reqItem.id));
+        setSelected((prev) =>
+          prev?.isPendingPreview && prev.pendingRequestId === reqItem.id ? null : prev
+        );
+        notifyPendingRequestResolved({
+          requestId: reqItem.id,
+          outcome: 'rejected',
+          parcelId: String(reqItem.parcelId || reqItem.payload?.parcelId || '').trim()
+        });
+        notifySettingsSaved(clearedMsg);
+        handleDesktopApprovalResolved({ requestId: reqItem.id });
+        return;
+      }
       const errMsg = err?.message || 'Could not approve transaction.';
       const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
       setPreviewApprovalErrors((prev) => ({
@@ -1713,6 +1730,21 @@ export default function DesktopHub({
       notifySettingsSaved(`Rejected "${title}".`);
       handleDesktopApprovalResolved({ requestId: reqItem.id });
     } catch (err) {
+      if (isStaleResolvedSignatureError(err)) {
+        const clearedMsg = formatStaleSignatureClearedMessage(err);
+        setPendingApprovals((prev) => prev.filter((r) => r?.id !== reqItem.id));
+        setSelected((prev) =>
+          prev?.isPendingPreview && prev.pendingRequestId === reqItem.id ? null : prev
+        );
+        notifyPendingRequestResolved({
+          requestId: reqItem.id,
+          outcome: 'rejected',
+          parcelId: String(reqItem.parcelId || reqItem.payload?.parcelId || '').trim()
+        });
+        notifySettingsSaved(clearedMsg);
+        handleDesktopApprovalResolved({ requestId: reqItem.id });
+        return;
+      }
       notifySettingsSaved(`⚠️ ${err?.message || 'Could not reject transaction.'}`, {
         tone: 'error',
         durationMs: 5000

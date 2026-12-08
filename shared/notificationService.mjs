@@ -1200,10 +1200,31 @@ export async function reconcileStaleUnreadNotifications(db, userSub, nowMs = Dat
         const placeholders = chunk.map(() => '?').join(', ');
         const liveRows = await db
           .all(
-            `SELECT id, status, expires_at FROM land_signature_requests WHERE id IN (${placeholders})`,
+            `SELECT sr.id, sr.action, sr.status, sr.expires_at, sr.sculpture_id, sr.parcel_id,
+                    s.id AS live_sculpture_id, s.hidden AS sculpture_hidden,
+                    lp.parcel_id AS live_parcel_id,
+                    CASE
+                      WHEN sr.action = 'erase_land' AND lp.parcel_id IS NULL THEN (
+                        SELECT COUNT(*) FROM sculptures sx
+                        WHERE sx.parcel_id = sr.parcel_id AND sx.hidden = 1
+                      )
+                      ELSE 0
+                    END AS hidden_parcel_sculptures
+             FROM land_signature_requests sr
+             LEFT JOIN sculptures s ON s.id = sr.sculpture_id
+             LEFT JOIN land_parcels lp ON lp.parcel_id = sr.parcel_id
+             WHERE sr.id IN (${placeholders})`,
             chunk
           )
-          .catch(() => null);
+          .catch(async () =>
+            db
+              .all(
+                `SELECT id, action, status, expires_at, sculpture_id, parcel_id
+                 FROM land_signature_requests WHERE id IN (${placeholders})`,
+                chunk
+              )
+              .catch(() => null)
+          );
         if (!Array.isArray(liveRows)) {
           queryFailed = true;
           break;
@@ -1217,7 +1238,22 @@ export async function reconcileStaleUnreadNotifications(db, userSub, nowMs = Dat
           const req = reqById.get(pair.reqId);
           const expMs = req?.expires_at ? Date.parse(String(req.expires_at)) : NaN;
           const isExpired = Number.isFinite(expMs) && expMs < nowMs;
-          if (!req || req.status !== 'pending' || isExpired) {
+          const hasJoinCols = req && Object.prototype.hasOwnProperty.call(req, 'sculpture_hidden');
+          const isOrphanedDelete = Boolean(
+            hasJoinCols &&
+              req.action === 'delete_sculpture' &&
+              req.sculpture_id &&
+              req.live_sculpture_id &&
+              Number(req.sculpture_hidden || 0) === 1
+          );
+          const isOrphanedErase = Boolean(
+            hasJoinCols &&
+              req.action === 'erase_land' &&
+              req.parcel_id &&
+              !req.live_parcel_id &&
+              Number(req.hidden_parcel_sculptures || 0) > 0
+          );
+          if (!req || req.status !== 'pending' || isExpired || isOrphanedDelete || isOrphanedErase) {
             staleIds.push(pair.notifId);
           }
         }

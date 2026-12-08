@@ -22,6 +22,8 @@ import {
 import { api, API_BASE } from '../utils/api.js';
 import { buildApprovalToastCopyActions, copyToClipboard } from '../utils/clipboard.js';
 import {
+  formatStaleSignatureClearedMessage,
+  isStaleResolvedSignatureError,
   notifyPendingRequestResolved,
   startSlowPendingTimer,
   subscribePendingRequestResolved
@@ -490,6 +492,18 @@ export default function LandManagementModal({
         });
         onWorkspaceChanged?.();
       } catch (err) {
+        if (isStaleResolvedSignatureError(err)) {
+          const clearedMsg = formatStaleSignatureClearedMessage(err);
+          setPendingApprovals((prev) => prev.filter((r) => r?.id !== reqId));
+          notifyPendingRequestResolved({
+            requestId: reqId,
+            outcome: 'rejected',
+            parcelId: String(activeParcel?.parcelId || previewSc?.parcelId || '').trim()
+          });
+          notifySettingsSaved(clearedMsg);
+          onWorkspaceChanged?.();
+          return;
+        }
         notifySettingsSaved(`⚠️ ${err?.message || 'Could not approve transaction.'}`, {
           tone: 'error',
           durationMs: 6500
@@ -543,6 +557,18 @@ export default function LandManagementModal({
         notifySettingsSaved(`Rejected "${title}".`);
         onWorkspaceChanged?.();
       } catch (err) {
+        if (isStaleResolvedSignatureError(err)) {
+          const clearedMsg = formatStaleSignatureClearedMessage(err);
+          setPendingApprovals((prev) => prev.filter((r) => r?.id !== reqId));
+          notifyPendingRequestResolved({
+            requestId: reqId,
+            outcome: 'rejected',
+            parcelId: String(activeParcel?.parcelId || previewSc?.parcelId || '').trim()
+          });
+          notifySettingsSaved(clearedMsg);
+          onWorkspaceChanged?.();
+          return;
+        }
         notifySettingsSaved(`⚠️ ${err?.message || 'Could not reject transaction.'}`, {
           tone: 'error',
           durationMs: 5500

@@ -3410,22 +3410,139 @@ export async function applySetSculptureVisibility(
   };
 }
 
+/**
+ * Marks sibling/orphaned `pending` signature requests as `superseded` and clears their
+ * unread `open_land_approval` notifications whenever one or more sculptures are soft-deleted
+ * or an entire Land parcel is erased. Prevents duplicate delete/edit approvals from stranding
+ * the landholder with 404 "Sculpture not found" errors.
+ *
+ * @param {any} db
+ * @param {{
+ *   sculptureIds?: string[],
+ *   parcelId?: string,
+ *   eraseWholeLand?: boolean,
+ *   excludeRequestId?: string,
+ *   nowIso?: string
+ * }} [options]
+ * @returns {Promise<string[]>}
+ */
+export async function supersedePendingRequestsForDeletedSculptures(
+  db,
+  {
+    sculptureIds = [],
+    parcelId = '',
+    eraseWholeLand = false,
+    excludeRequestId = '',
+    nowIso = new Date().toISOString()
+  } = {}
+) {
+  if (!db || typeof db.all !== 'function' || typeof db.run !== 'function') return [];
+  const cleanExclude = String(excludeRequestId || '').trim();
+  const cleanParcel = parcelId ? normalizeParcelId(parcelId) : '';
+  const cleanIds = Array.from(
+    new Set(
+      (Array.isArray(sculptureIds) ? sculptureIds : [])
+        .map((id) => String(id || '').trim())
+        .filter(Boolean)
+    )
+  );
+  const toSupersede = new Set();
+
+  if (cleanIds.length > 0) {
+    for (let i = 0; i < cleanIds.length; i += 40) {
+      const chunk = cleanIds.slice(i, i + 40);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await db
+        .all(
+          `SELECT id FROM land_signature_requests
+           WHERE status = 'pending'
+             AND sculpture_id IN (${placeholders})
+             AND action IN (
+               'delete_sculpture',
+               'update_sculpture',
+               'rollback_sculpture',
+               'rollback_sculpture_revision',
+               'set_sculpture_visibility'
+             )`,
+          chunk
+        )
+        .catch(() => []);
+      for (const r of rows || []) {
+        const rid = String(r?.id || '').trim();
+        if (rid && rid !== cleanExclude) toSupersede.add(rid);
+      }
+    }
+  }
+
+  if (cleanParcel) {
+    const parcelRows = await db
+      .all(
+        eraseWholeLand
+          ? `SELECT id FROM land_signature_requests WHERE status = 'pending' AND parcel_id = ?`
+          : `SELECT id FROM land_signature_requests WHERE status = 'pending' AND parcel_id = ? AND action = 'erase_land'`,
+        [cleanParcel]
+      )
+      .catch(() => []);
+    for (const r of parcelRows || []) {
+      const rid = String(r?.id || '').trim();
+      if (rid && rid !== cleanExclude) toSupersede.add(rid);
+    }
+  }
+
+  const supersededIds = Array.from(toSupersede);
+  if (supersededIds.length === 0) return [];
+
+  for (let i = 0; i < supersededIds.length; i += 40) {
+    const chunk = supersededIds.slice(i, i + 40);
+    const placeholders = chunk.map(() => '?').join(', ');
+    await db
+      .run(
+        `UPDATE land_signature_requests
+         SET status = 'superseded', updated_at = ?
+         WHERE id IN (${placeholders}) AND status = 'pending'`,
+        [nowIso, ...chunk]
+      )
+      .catch(() => {});
+    const dedupeKeys = chunk.map((rid) => `sigreq:${rid}`);
+    await db
+      .run(
+        `UPDATE user_notifications
+         SET read_at = ?
+         WHERE dedupe_key IN (${placeholders}) AND (read_at IS NULL OR read_at = '')`,
+        [nowIso, ...dedupeKeys]
+      )
+      .catch(() => {});
+  }
+
+  return supersededIds;
+}
+
 export async function applyDeleteSculpture(
   db,
-  { sculptureRow, actorSub = '', ownerAddress, isAdmin = false, viaDaoQuorum = false }
-) {
-  await assertNotProtectedFirstSparkArt(db, {
+  {
     sculptureRow,
-    actorSub,
-    actorAddress: ownerAddress,
-    isAdmin,
-    viaDaoQuorum
-  });
+    actorSub = '',
+    ownerAddress,
+    isAdmin = false,
+    viaDaoQuorum = false,
+    excludeRequestId = ''
+  }
+) {
   const now = new Date().toISOString();
-  await db.run(
-    `UPDATE sculptures SET hidden = 1, hidden_reason = 'Removed by property owner', hidden_by = ? WHERE id = ?`,
-    [ownerAddress, sculptureRow.id]
-  );
+  const alreadyDeleted = Boolean(Number(sculptureRow?.hidden || 0));
+  if (!alreadyDeleted) {
+    await assertNotProtectedFirstSparkArt(db, {
+      sculptureRow,
+      actorSub,
+      actorAddress: ownerAddress,
+      isAdmin,
+      viaDaoQuorum
+    });
+    await db.run(
+      `UPDATE sculptures SET hidden = 1, hidden_reason = 'Removed by property owner', hidden_by = ? WHERE id = ?`,
+      [ownerAddress, sculptureRow.id]
+    );
+  }
   const remaining = await db.get(
     'SELECT COUNT(*) AS cnt FROM sculptures WHERE parcel_id = ? AND hidden = 0',
     [sculptureRow.parcel_id]
@@ -3434,10 +3551,24 @@ export async function applyDeleteSculpture(
     'UPDATE land_parcels SET sculpture_count = ?, updated_at = ? WHERE parcel_id = ?',
     [Number(remaining?.cnt || 0), now, sculptureRow.parcel_id]
   );
-  return { deleted: true, sculptureId: sculptureRow.id, parcelId: sculptureRow.parcel_id };
+  const supersededRequestIds = await supersedePendingRequestsForDeletedSculptures(db, {
+    sculptureIds: [sculptureRow.id],
+    excludeRequestId,
+    nowIso: now
+  });
+  return {
+    deleted: true,
+    alreadyDeleted,
+    sculptureId: sculptureRow.id,
+    parcelId: sculptureRow.parcel_id,
+    ...(supersededRequestIds.length > 0 ? { supersededRequestIds } : {})
+  };
 }
 
-export async function applyEraseLand(db, { parcelCtx, ownerAddress, reason = '', viaAgent = false }) {
+export async function applyEraseLand(
+  db,
+  { parcelCtx, ownerAddress, reason = '', viaAgent = false, excludeRequestId = '' }
+) {
   const settings = await getLandSettingsInternal(db, parcelCtx.parcelId);
   if (viaAgent && !settings.allowAgentErase) {
     const landLabel = await getLatestParcelDisplayName(db, parcelCtx.parcelId);
@@ -3500,12 +3631,20 @@ export async function applyEraseLand(db, { parcelCtx, ownerAddress, reason = '',
     );
   }
 
+  const supersededRequestIds = await supersedePendingRequestsForDeletedSculptures(db, {
+    sculptureIds: erasableIds,
+    parcelId: parcelCtx.parcelId,
+    eraseWholeLand: preservedHumanWorks === 0,
+    excludeRequestId
+  });
+
   return {
     erased: true,
     parcelId: parcelCtx.parcelId,
     erasedSculptureCount: erasableIds.length,
     preservedHumanWorks,
-    reason: cleanReason
+    reason: cleanReason,
+    ...(supersededRequestIds.length > 0 ? { supersededRequestIds } : {})
   };
 }
 
@@ -4963,10 +5102,16 @@ export async function directOwnerCreateSculptureOnLand(
 
 export async function directOwnerDeleteSculpture(db, { sculptureId, user }) {
   if (!user) throw new McpServiceError('Google sign-in required.', 401);
-  const perm = await checkSculptureOrLandOwnership(db, { sculptureId, user });
+  const perm = await checkSculptureOrLandOwnership(db, {
+    sculptureId,
+    user,
+    allowHidden: true
+  });
   return applyDeleteSculpture(db, {
     sculptureRow: perm.row,
-    ownerAddress: resolvePreferredOwnerWallet(user) || perm.ownerAddress
+    actorSub: user?.id || '',
+    ownerAddress: resolvePreferredOwnerWallet(user) || perm.ownerAddress,
+    isAdmin: Boolean(user?.is_admin)
   });
 }
 
