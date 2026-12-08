@@ -35,6 +35,10 @@ import {
   renderStatusMarkdown
 } from '../shared/statusService.mjs';
 import {
+  MCP_CLIENTS_DIRECTORY_URL,
+  SUPPORTED_AI_AGENTS
+} from '../shared/supportedAiAgents.mjs';
+import {
   computeStatusOgContentSig,
   renderStatusOgPng
 } from '../shared/statusOgRenderer.mjs';
@@ -414,6 +418,8 @@ function renderStaticRouteHtml({
     publicOrigin: pub,
     apiOrigin: apiOrigin.replace(/\/+$/, ''),
     initialSection: route.id,
+    supportedAgents: SUPPORTED_AI_AGENTS,
+    mcpClientsDirectoryUrl: MCP_CLIENTS_DIRECTORY_URL,
     snapshot
   }).replace(/</g, '\\u003c');
 
