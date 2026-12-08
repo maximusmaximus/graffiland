@@ -2,78 +2,110 @@ import React, { useEffect, useRef, useState } from 'react';
 import BrandLogo from './BrandLogo.jsx';
 
 const SPRAY_SPARKS = [
-  { id: 's1', dx: '-118px', dy: '-72px', size: 11, color: '#00f5d4', delay: '60ms', rot: '-22deg' },
-  { id: 's2', dx: '124px', dy: '-64px', size: 10, color: '#ff3e7f', delay: '95ms', rot: '28deg' },
-  { id: 's3', dx: '-136px', dy: '14px', size: 8, color: '#ffd166', delay: '130ms', rot: '45deg' },
-  { id: 's4', dx: '142px', dy: '20px', size: 9, color: '#00bbf9', delay: '115ms', rot: '-35deg' },
-  { id: 's5', dx: '-86px', dy: '78px', size: 10, color: '#80ff72', delay: '160ms', rot: '18deg' },
-  { id: 's6', dx: '92px', dy: '74px', size: 8, color: '#f15bb5', delay: '145ms', rot: '-40deg' },
-  { id: 's7', dx: '-34px', dy: '-104px', size: 7, color: '#ffd166', delay: '80ms', rot: '30deg' },
-  { id: 's8', dx: '42px', dy: '96px', size: 7, color: '#00f5d4', delay: '175ms', rot: '-18deg' }
+  { id: 's1', dx: '-118px', dy: '-72px', size: 11, color: '#00f5d4', delay: '260ms', rot: '-22deg' },
+  { id: 's2', dx: '124px', dy: '-64px', size: 10, color: '#ff3e7f', delay: '295ms', rot: '28deg' },
+  { id: 's3', dx: '-136px', dy: '14px', size: 8, color: '#ffd166', delay: '320ms', rot: '45deg' },
+  { id: 's4', dx: '142px', dy: '20px', size: 9, color: '#00bbf9', delay: '305ms', rot: '-35deg' },
+  { id: 's5', dx: '-86px', dy: '78px', size: 10, color: '#80ff72', delay: '345ms', rot: '18deg' },
+  { id: 's6', dx: '92px', dy: '74px', size: 8, color: '#f15bb5', delay: '330ms', rot: '-40deg' },
+  { id: 's7', dx: '-34px', dy: '-104px', size: 7, color: '#ffd166', delay: '280ms', rot: '30deg' },
+  { id: 's8', dx: '42px', dy: '96px', size: 7, color: '#00f5d4', delay: '360ms', rot: '-18deg' }
 ];
+
+function resolveDurationMs(value, fallback, min = 0) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, num);
+}
 
 /**
  * Full-screen kinetic launch intro for SPRAY.LAND:
- *  1) 'intro'   (0 -> ~900ms): Large Voxel Spray Can mark shrinks down & fades behind the SPRAY.LAND wordmark with playful neon spray sparks.
- *  2) 'settle'  (~900 -> ~1150ms, holding if appReady=false): Sparks & ambient burst soften, leaving crisp wordmark over the faded mark.
- *  3) 'fadeout' (1000ms): Logo mark, wordmark text, and splash backdrop smoothly fade out over 1 second to reveal the live app.
- *  4) 'done'    : Unmounts completely with zero residual DOM nodes.
+ *  1) 'intro'     (0 -> 780ms, < 1s): Logo (Voxel Spray Can mark + crisp shadowed SPRAY.LAND wordmark)
+ *                 zooms inward from outside the viewport into lockup position with subtle neon sparks.
+ *  2) 'settle'    (200ms, holding while appReady=false): Crisp wordmark (sharp few-pixel drop shadow)
+ *                 holds cleanly over the recessed spray can mark.
+ *  3) 'can-focus' (540ms): Wordmark text exits completely while the spray can moves forward from its
+ *                 recessed position into the center of the screen, sharp and high contrast.
+ *  4) 'fadeout'   (580ms): Centered sharp spray can and dark backdrop smoothly fade out to reveal the live app.
+ *  5) 'done'      : Unmounts completely with zero residual DOM nodes.
  */
 export default function LaunchSplashOverlay({
   appReady = true,
-  introDurationMs = 900,
-  settleHoldMs = 240,
-  fadeOutDurationMs = 1000,
+  introDurationMs = 780,
+  settleHoldMs = 200,
+  canFocusDurationMs = 540,
+  fadeOutDurationMs = 580,
   onComplete = null
 }) {
-  const [phase, setPhase] = useState('intro'); // 'intro' | 'settle' | 'fadeout' | 'done'
+  const [phase, setPhase] = useState('intro'); // 'intro' | 'settle' | 'can-focus' | 'fadeout' | 'done'
   const [introFinished, setIntroFinished] = useState(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
-  // Step 1: Complete the shrink-behind + wordmark reveal beat
+  const safeIntroMs = resolveDurationMs(introDurationMs, 780, 0);
+  const safeSettleMs = resolveDurationMs(settleHoldMs, 200, 0);
+  const safeCanFocusMs = resolveDurationMs(canFocusDurationMs, 540, 0);
+  const safeFadeOutMs = resolveDurationMs(fadeOutDurationMs, 580, 50);
+
+  // Step 1: Complete the sub-second zoom-in from outside the viewport
   useEffect(() => {
     const t = window.setTimeout(() => {
       setIntroFinished(true);
       setPhase((prev) => (prev === 'intro' ? 'settle' : prev));
-    }, Math.max(0, Number(introDurationMs) || 0));
+    }, safeIntroMs);
     return () => window.clearTimeout(t);
-  }, [introDurationMs]);
+  }, [safeIntroMs]);
 
-  // Step 2: Once intro beat finished AND app is ready, hold briefly then trigger 1-second fadeout
+  // Step 2: Once intro beat finished AND app is ready, hold briefly then bring the spray can forward without text
   useEffect(() => {
-    if (!introFinished || !appReady || phase === 'fadeout' || phase === 'done') return undefined;
+    if (!introFinished || !appReady || phase !== 'settle') return undefined;
+    const t = window.setTimeout(() => {
+      setPhase('can-focus');
+    }, safeSettleMs);
+    return () => window.clearTimeout(t);
+  }, [introFinished, appReady, phase, safeSettleMs]);
+
+  // Step 3: Hold the sharp, high-contrast centered spray can beat, then begin fading out
+  useEffect(() => {
+    if (phase !== 'can-focus') return undefined;
     const t = window.setTimeout(() => {
       setPhase('fadeout');
-    }, Math.max(0, Number(settleHoldMs) || 0));
+    }, safeCanFocusMs);
     return () => window.clearTimeout(t);
-  }, [introFinished, appReady, phase, settleHoldMs]);
+  }, [phase, safeCanFocusMs]);
 
-  // Step 3: Unmount cleanly right after the 1-second fadeout completes
+  // Step 4: Unmount cleanly right after the fadeout completes
   useEffect(() => {
     if (phase !== 'fadeout') return undefined;
     const t = window.setTimeout(() => {
       setPhase('done');
       onCompleteRef.current?.();
-    }, Math.max(50, Number(fadeOutDurationMs) || 1000));
+    }, safeFadeOutMs);
     return () => window.clearTimeout(t);
-  }, [phase, fadeOutDurationMs]);
+  }, [phase, safeFadeOutMs]);
 
   if (phase === 'done') return null;
 
+  const isCanFocused = phase === 'can-focus' || phase === 'fadeout';
+  const isWordmarkVisible = !isCanFocused;
+
   return (
     <div
-      className={`launch-splash-overlay is-phase-${phase}`}
+      className={`launch-splash-overlay is-phase-${phase}${isCanFocused ? ' is-can-focused' : ''}`}
       data-testid="launch-splash-overlay"
       data-phase={phase}
       role="presentation"
       aria-hidden="true"
-      style={{ '--launch-fadeout-ms': `${Math.max(50, Number(fadeOutDurationMs) || 1000)}ms` }}
+      style={{
+        '--launch-intro-ms': `${safeIntroMs}ms`,
+        '--launch-can-focus-ms': `${safeCanFocusMs}ms`,
+        '--launch-fadeout-ms': `${safeFadeOutMs}ms`
+      }}
     >
       <div className="launch-splash-aura" />
 
       <div className="launch-splash-stage">
-        {/* Playful neon voxel spray-mist droplets that burst gently while the can shrinks */}
+        {/* Playful neon voxel spray-mist droplets that burst gently as the logo locks into place */}
         <div className="launch-splash-sparks" data-testid="launch-splash-sparks">
           {SPRAY_SPARKS.map((sp) => (
             <span
@@ -91,22 +123,30 @@ export default function LaunchSplashOverlay({
           ))}
         </div>
 
-        {/* Back Layer: Voxel Spray Can logo mark — starts LARGE, shrinks down, fades behind wordmark */}
-        <div className="launch-splash-mark-layer" data-testid="launch-splash-mark-layer">
+        {/* Voxel Spray Can mark: zooms in recessed behind wordmark, then comes forward sharp & high contrast */}
+        <div
+          className="launch-splash-mark-layer"
+          data-testid="launch-splash-mark-layer"
+          data-can-focused={isCanFocused ? 'true' : 'false'}
+        >
           <BrandLogo
             variant="mark"
-            height={160}
+            height={280}
             decorative
             className="launch-splash-mark-img"
           />
         </div>
 
-        {/* Front Layer: Crisp SPRAY.LAND logo text emerging cleanly in front of the faded mark */}
-        <div className="launch-splash-wordmark-layer" data-testid="launch-splash-wordmark-layer">
+        {/* SPRAY.LAND wordmark with sharp pixel drop shadow: zooms in with lockup, then exits before can focus */}
+        <div
+          className="launch-splash-wordmark-layer"
+          data-testid="launch-splash-wordmark-layer"
+          data-wordmark-visible={isWordmarkVisible ? 'true' : 'false'}
+        >
           <BrandLogo
             variant="wordmark"
             tone="dark"
-            height={48}
+            height={56}
             decorative
             className="launch-splash-wordmark-img"
           />
