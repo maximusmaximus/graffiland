@@ -248,7 +248,19 @@ export function searchVirtualLandsList(lands = [], { query = '', lat = null, lng
     const description = String(
       land.description || land.curationNote || land.curation_note || ''
     ).trim();
-    const ownerHandle = cleanOwnerHandle(land.ownerUsername || land.owner_username || '');
+    const ownerHandle = cleanOwnerHandle(
+      land.ownerUsername ||
+        land.owner_username ||
+        land.stewardUsername ||
+        land.steward_username ||
+        land.collaboratorUsername ||
+        land.collaborator_username ||
+        land.firstClaimantUsername ||
+        land.first_claimant_username ||
+        (String(land.stewardName || '').trim().startsWith('@') ? land.stewardName : '') ||
+        (String(land.firstClaimantName || '').trim().startsWith('@') ? land.firstClaimantName : '') ||
+        ''
+    );
     const sculptureTitles = Array.isArray(land.sculptureTitles)
       ? land.sculptureTitles
       : Array.isArray(land.sculptures)

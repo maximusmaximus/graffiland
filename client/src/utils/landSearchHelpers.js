@@ -1,4 +1,8 @@
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
+import {
+  resolveActorAttribution,
+  resolveSafeUserAvatar
+} from '../../../shared/userDisplay.mjs';
 
 function haversineMetersClient(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -35,8 +39,128 @@ function cleanPublicHandle(raw = '') {
   const s = String(raw || '')
     .trim()
     .replace(/^@+/, '');
-  if (!s || s.includes('@')) return '';
+  if (!s || s.includes('@') || /\s/.test(s)) return '';
+  if (!/^[a-zA-Z0-9_.-]{2,32}$/.test(s)) return '';
   return `@${s}`;
+}
+
+function cleanAtPrefixedName(raw = '') {
+  const s = String(raw || '').trim();
+  if (!s.startsWith('@')) return '';
+  return cleanPublicHandle(s);
+}
+
+/**
+ * Resolves the public, privacy-safe creator/owner attribution for a Land parcel or search result.
+ * Supports `/api/lands` fields (`stewardUsername`, `firstClaimantUsername`, `collaboratorUsername`),
+ * curation/geocode fields (`ownerUsername`, `owner_username`), and paired AI-agent settings
+ * (`isAiPlaced`, `showAgentName`, `agentName`). Never leaks emails, `ownerSub`, or raw Google names.
+ */
+export function resolveLandCreatorInfo(source) {
+  if (!source || typeof source !== 'object') {
+    return {
+      displayHandle: '',
+      ownerUsername: '',
+      firstClaimantUsername: '',
+      avatarImage: '',
+      isAiPlaced: false,
+      showAgentName: false,
+      agentName: ''
+    };
+  }
+
+  const p = source.parcel && typeof source.parcel === 'object' ? source.parcel : source;
+  const directHandle =
+    cleanPublicHandle(source.ownerUsername || source.owner_username) ||
+    cleanPublicHandle(p.ownerUsername || p.owner_username) ||
+    cleanPublicHandle(p.curation?.ownerUsername || p.curation?.owner_username) ||
+    cleanPublicHandle(p.stewardUsername || p.steward_username) ||
+    cleanPublicHandle(p.collaboratorUsername || p.collaborator_username) ||
+    cleanPublicHandle(p.firstClaimantUsername || p.first_claimant_username) ||
+    cleanPublicHandle(p.creatorUsername || p.creator_username) ||
+    cleanAtPrefixedName(source.creatorHandle) ||
+    cleanAtPrefixedName(p.collaboratorHandle || p.stewardName || p.firstClaimantName);
+
+  const firstClaimantHandle =
+    cleanPublicHandle(p.firstClaimantUsername || p.first_claimant_username) ||
+    cleanAtPrefixedName(p.firstClaimantName);
+
+  const isAiFlag = Boolean(
+    source.isAiPlaced ||
+      p.isAiPlaced ||
+      p.is_ai_placed ||
+      String(p.stewardType || p.steward_type || '').toLowerCase() === 'agent'
+  );
+  const showAgentPref = Boolean(source.showAgentName || p.showAgentName || p.show_agent_name);
+  const rawAgentName = String(source.agentName || p.agentName || p.agent_name || '').trim();
+
+  const attr = resolveActorAttribution(
+    {
+      username: directHandle ? directHandle.slice(1) : '',
+      stewardUsername: p.stewardUsername || p.steward_username || '',
+      collaboratorUsername: p.collaboratorUsername || p.collaborator_username || '',
+      collaboratorHandle: p.collaboratorHandle || '',
+      stewardName: p.stewardName || '',
+      stewardType: p.stewardType || p.steward_type || '',
+      isAiPlaced: isAiFlag,
+      showAgentName: showAgentPref,
+      showAgentNames: showAgentPref,
+      agentName: rawAgentName,
+      ownerEmail: p.ownerEmail || p.email || ''
+    },
+    { fallback: '', includeAt: true }
+  );
+
+  const bareOwner = attr.primaryUsername || (directHandle ? directHandle.slice(1) : '');
+  const displayHandle = attr.showAgentName && attr.agentName
+    ? attr.agentName
+    : bareOwner
+    ? `@${bareOwner}`
+    : isAiFlag
+    ? 'AI Agent'
+    : '';
+
+  const avatarImage = resolveSafeUserAvatar(
+    source.creatorAvatar ||
+      p.stewardAvatar ||
+      p.firstClaimantAvatar ||
+      p.ownerAvatar ||
+      p.collaboratorAvatar ||
+      p.avatarImage ||
+      ''
+  );
+
+  return {
+    displayHandle,
+    ownerUsername: bareOwner,
+    firstClaimantUsername: firstClaimantHandle ? firstClaimantHandle.slice(1) : '',
+    avatarImage,
+    isAiPlaced: Boolean(attr.isAiPlaced || isAiFlag),
+    showAgentName: Boolean(attr.showAgentName),
+    agentName: attr.showAgentName ? attr.agentName || '' : ''
+  };
+}
+
+/**
+ * Strips a duplicate `@handle` or agent label from a `·`-delimited subtitle when the
+ * UI renders the creator as a dedicated inline `UserHandleBadge`.
+ */
+export function formatSearchItemMetaSubtitle(subtitle = '', creatorHandle = '') {
+  const raw = String(subtitle || '').trim();
+  if (!raw) return '';
+  const target = String(creatorHandle || '').trim().toLowerCase();
+  if (!target) return raw;
+  const targetBare = target.replace(/^@+/, '');
+  const parts = raw
+    .split(/\s*·\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const filtered = parts.filter((part, idx) => {
+    if (idx !== 0 && idx !== parts.length - 1) return true;
+    const pLower = part.toLowerCase();
+    return pLower !== target && pLower !== `@${targetBare}`;
+  });
+  return filtered.join(' · ');
 }
 
 /**
@@ -97,9 +221,8 @@ export function matchVirtualLandsLocally(
     const description = String(
       parcel.description || parcel.curation?.curationNote || parcel.curationNote || ''
     ).trim();
-    const ownerHandle = cleanPublicHandle(
-      parcel.ownerUsername || parcel.curation?.ownerUsername || ''
-    );
+    const creator = resolveLandCreatorInfo(parcel);
+    const ownerHandle = creator.displayHandle;
     const localArts =
       artTitlesByPid.get(parcelId) ||
       (Array.isArray(parcel.sculptures)
@@ -113,7 +236,10 @@ export function matchVirtualLandsLocally(
     const nameLower = displayName.toLowerCase();
     const pidLower = parcelId.toLowerCase();
     const descLower = description.toLowerCase();
-    const ownerBare = ownerHandle.replace(/^@+/, '').toLowerCase();
+    const ownerBare = creator.ownerUsername.toLowerCase();
+    const claimantBare = creator.firstClaimantUsername.toLowerCase();
+    const agentBare = creator.showAgentName ? creator.agentName.toLowerCase() : '';
+    const ownerSearchTerms = [ownerBare, claimantBare, agentBare].filter(Boolean);
     const artsLower = localArts.join(' · ').toLowerCase();
 
     let score = 0;
@@ -121,14 +247,15 @@ export function matchVirtualLandsLocally(
     else if (nameLower === qLower) score = 170;
     else if (nameLower.startsWith(qLower)) score = 148;
     else if (pidLower.startsWith(qLower)) score = 140;
-    else if (qNoAt.length >= 2 && ownerBare && ownerBare === qNoAt) score = 138;
-    else if (qNoAt.length >= 2 && ownerBare && ownerBare.startsWith(qNoAt)) score = 122;
+    else if (qNoAt.length >= 2 && ownerSearchTerms.some((t) => t === qNoAt)) score = 138;
+    else if (qNoAt.length >= 2 && ownerSearchTerms.some((t) => t.startsWith(qNoAt))) score = 122;
     else if (nameLower.includes(qLower)) score = 132;
     else if (artsLower && artsLower.includes(qLower)) score = 116;
     else if (descLower && descLower.includes(qLower)) score = 104;
     else if (pidLower.includes(qLower)) score = 112;
+    else if (qNoAt.length >= 2 && ownerSearchTerms.some((t) => t.includes(qNoAt))) score = 106;
     else if (tokens.length > 0) {
-      const hay = `${nameLower} ${pidLower} ${ownerBare} ${descLower} ${artsLower}`;
+      const hay = `${nameLower} ${pidLower} ${ownerSearchTerms.join(' ')} ${descLower} ${artsLower}`;
       let hits = 0;
       for (const tok of tokens) {
         if (hay.includes(tok)) hits += 1;
@@ -175,7 +302,12 @@ export function matchVirtualLandsLocally(
       lat: Number(coords.lat.toFixed(6)),
       lng: Number(coords.lng.toFixed(6)),
       sculptureCount,
-      ownerUsername: ownerHandle ? ownerHandle.slice(1) : '',
+      ownerUsername: creator.ownerUsername,
+      creatorHandle: creator.displayHandle,
+      creatorAvatar: creator.avatarImage,
+      isAiPlaced: creator.isAiPlaced,
+      showAgentName: creator.showAgentName,
+      agentName: creator.agentName,
       distanceMeters,
       source: 'virtual-land',
       _score: score
@@ -188,10 +320,11 @@ export function matchVirtualLandsLocally(
 
 /**
  * Merges instant local Land results with remote backend (Google Maps + DB land) results,
- * deduplicating Lands by `parcelId` while keeping top Land matches cleanly prioritized.
+ * deduplicating Lands by `parcelId` while backfilling missing creator attribution from
+ * whichever entry provides it and keeping top Land matches cleanly prioritized.
  */
 export function mergeLandAndLocationResults(localLands = [], remoteResults = [], maxTotal = 8) {
-  const seenLandIds = new Set();
+  const seenLandById = new Map();
   const lands = [];
   const places = [];
 
@@ -200,8 +333,34 @@ export function mergeLandAndLocationResults(localLands = [], remoteResults = [],
     const isLand = Boolean(item.isVirtualLand || item.category === 'land');
     if (isLand) {
       const pid = String(item.parcelId || '').toUpperCase();
-      if (pid && seenLandIds.has(pid)) continue;
-      if (pid) seenLandIds.add(pid);
+      if (pid && seenLandById.has(pid)) {
+        const idx = seenLandById.get(pid);
+        const existing = lands[idx];
+        const existingCreator = resolveLandCreatorInfo(existing);
+        const incomingCreator = resolveLandCreatorInfo(item);
+        if (!existingCreator.displayHandle && incomingCreator.displayHandle) {
+          const prevSub = String(existing.subtitle || '').trim();
+          const hasHandleAlready = prevSub
+            .toLowerCase()
+            .includes(incomingCreator.displayHandle.toLowerCase());
+          lands[idx] = {
+            ...existing,
+            ownerUsername: incomingCreator.ownerUsername || existing.ownerUsername || '',
+            creatorHandle: incomingCreator.displayHandle,
+            creatorAvatar: existing.creatorAvatar || incomingCreator.avatarImage || '',
+            isAiPlaced: Boolean(existing.isAiPlaced || incomingCreator.isAiPlaced),
+            showAgentName: Boolean(existing.showAgentName || incomingCreator.showAgentName),
+            agentName: existing.agentName || incomingCreator.agentName || '',
+            subtitle: prevSub
+              ? hasHandleAlready
+                ? prevSub
+                : `${incomingCreator.displayHandle} · ${prevSub}`
+              : incomingCreator.displayHandle
+          };
+        }
+        continue;
+      }
+      if (pid) seenLandById.set(pid, lands.length);
       lands.push(item);
     } else {
       places.push(item);
@@ -220,6 +379,7 @@ export function matchesLandFilterQuery(land, rawQuery, liveName = '') {
   const q = String(rawQuery || '').trim().toLowerCase();
   if (!q) return true;
   const qNoAt = q.replace(/^@+/, '');
+  const creator = resolveLandCreatorInfo(land);
   const parts = [
     liveName,
     land?.displayName,
@@ -230,6 +390,13 @@ export function matchesLandFilterQuery(land, rawQuery, liveName = '') {
     land?.description,
     land?.curation?.curationNote,
     land?.ownerUsername,
+    land?.curation?.ownerUsername,
+    land?.stewardUsername,
+    land?.firstClaimantUsername,
+    land?.collaboratorUsername,
+    creator.ownerUsername,
+    creator.firstClaimantUsername,
+    creator.showAgentName ? creator.agentName : '',
     ...(Array.isArray(land?.sculptures) ? land.sculptures.map((s) => s?.title || '') : [])
   ];
   const hay = parts.filter(Boolean).join(' ').toLowerCase();
@@ -254,6 +421,8 @@ export function matchesSculptureFilterQuery(sculpture, rawQuery, landName = '') 
     sculpture?.parcelId,
     sculpture?.placeName,
     sculpture?.creatorUsername,
+    sculpture?.collaboratorUsername,
+    sculpture?.showAgentName ? sculpture?.agentName : '',
     sculpture?.creatorName,
     landName
   ];

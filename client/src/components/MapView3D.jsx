@@ -117,8 +117,10 @@ import {
   scaleVolumeForOverview
 } from '../utils/prismDepthFade.js';
 import {
+  formatSearchItemMetaSubtitle,
   matchVirtualLandsLocally,
   mergeLandAndLocationResults,
+  resolveLandCreatorInfo,
   resolveZoomForSearchCategory
 } from '../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../utils/sculpture3dGeoJson.js';
@@ -128,6 +130,7 @@ import InfoTip from './InfoTip.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const HOLD_TO_DRAW_MS = 380;
@@ -5877,6 +5880,11 @@ export default function MapView3D({
                 {searchResults.map((item, idx) => {
                   const distLabel = formatSearchDistance(item.distanceMeters, unitSystem);
                   const isLand = Boolean(item.isVirtualLand || item.category === 'land');
+                  const creator = isLand ? resolveLandCreatorInfo(item) : null;
+                  const metaSubtitle =
+                    creator?.displayHandle
+                      ? formatSearchItemMetaSubtitle(item.subtitle, creator.displayHandle)
+                      : item.subtitle;
                   return (
                     <button
                       key={item.id}
@@ -5902,8 +5910,25 @@ export default function MapView3D({
                           </span>
                         </div>
                       </div>
-                      <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', textAlign: 'left' }}>
-                        {item.subtitle}
+                      <span className="map3d-search-subrow">
+                        {creator?.displayHandle && (
+                          <UserHandleBadge
+                            username={creator.ownerUsername}
+                            avatarImage={creator.avatarImage}
+                            isAiPlaced={creator.isAiPlaced}
+                            showAgentName={creator.showAgentName}
+                            agentName={creator.agentName}
+                            showCollaboratorInfo={false}
+                            size="xs"
+                            className="map3d-search-creator-badge"
+                          />
+                        )}
+                        {creator?.displayHandle && metaSubtitle && (
+                          <span className="map3d-search-subsep" aria-hidden="true">·</span>
+                        )}
+                        {metaSubtitle && (
+                          <span className="mono map3d-search-subtext">{metaSubtitle}</span>
+                        )}
                       </span>
                     </button>
                   );
