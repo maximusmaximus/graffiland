@@ -90,6 +90,53 @@ export default function InfoTermsModal({
   const [statusMsg, setStatusMsg] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
   const [needsPasskey, setNeedsPasskey] = useState(false);
+  const [showAgentNames, setShowAgentNames] = useState(() => Boolean(user?.showAgentNames));
+  const [agentNamePrefBusy, setAgentNamePrefBusy] = useState(false);
+
+  useEffect(() => {
+    setShowAgentNames(Boolean(user?.showAgentNames));
+  }, [user?.showAgentNames]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onSettingsSync = (ev) => {
+      if (typeof ev?.detail?.showAgentNames === 'boolean') {
+        setShowAgentNames(ev.detail.showAgentNames);
+      }
+    };
+    window.addEventListener('graffiland:profile-settings-updated', onSettingsSync);
+    return () => window.removeEventListener('graffiland:profile-settings-updated', onSettingsSync);
+  }, []);
+
+  async function handleToggleShowAgentNames() {
+    if (agentNamePrefBusy || !user?.id) return;
+    const nextVal = !showAgentNames;
+    setAgentNamePrefBusy(true);
+    try {
+      const res = await api.updateProfile({ showAgentNames: nextVal });
+      const resolved = Boolean(res?.user?.showAgentNames ?? nextVal);
+      setShowAgentNames(resolved);
+      if (res?.user && typeof onUserUpdate === 'function') {
+        onUserUpdate(res.user);
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('graffiland:profile-settings-updated', {
+            detail: { showAgentNames: resolved, user: res?.user || null }
+          })
+        );
+      }
+      notifySettingsSaved(
+        resolved
+          ? 'AI agent names shown in activities.'
+          : 'AI actions show your primary @username.'
+      );
+    } catch {
+      notifySettingsSaved('Could not update agent attribution setting.', { tone: 'error' });
+    } finally {
+      setAgentNamePrefBusy(false);
+    }
+  }
 
   const apiOrigin =
     API_BASE ||
@@ -1159,6 +1206,49 @@ export default function InfoTermsModal({
           {tab === 'account' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }}>
               <MeasurementUnitSetting />
+              {user?.id && (
+                <div
+                  className="unit-setting-card profile-privacy-setting-card"
+                  data-testid="account-agent-names-setting"
+                  data-show-agent-names={showAgentNames ? 'true' : 'false'}
+                >
+                  <div className="ar-settings-toggle-row" style={{ borderTop: 'none', paddingTop: 0 }}>
+                    <div className="ar-settings-toggle-copy">
+                      <strong>
+                        <span className="profile-ai-pill is-inline" aria-hidden="true">
+                          AI
+                        </span>{' '}
+                        Show Agent Names in Activity
+                      </strong>
+                      <span>
+                        {showAgentNames
+                          ? 'Visible — AI-placed items and recent activities show your paired agent name with an AI badge linked to your primary account.'
+                          : 'Hidden (default) — AI actions show your primary @username with an AI badge.'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={showAgentNames}
+                      aria-label="Toggle Show Agent Names in Activity"
+                      data-testid="account-setting-toggle-show-agent-names"
+                      disabled={agentNamePrefBusy}
+                      className={`btn btn-xs ar-setting-switch-btn ${
+                        showAgentNames ? 'btn-primary is-on' : ''
+                      }${agentNamePrefBusy ? ' is-spray-pending' : ''}`}
+                      onClick={handleToggleShowAgentNames}
+                    >
+                      {agentNamePrefBusy ? (
+                        <SprayCanPendingLoader size={13} />
+                      ) : showAgentNames ? (
+                        'ON'
+                      ) : (
+                        'OFF'
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
               <ArTrackingSettings
                 webxrSupported={webxrSupported}
                 webxrActive={webxrActive}
