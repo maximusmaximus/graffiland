@@ -2651,7 +2651,6 @@ export default function PlotVisitView({
                   className={`btn btn-sm ${
                     highlightLandShareButtons ? 'is-share-highlighted' : ''
                   }`.trim()}
-                  data-testid="plot-share-btn"
                   data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
                   aria-label="Copy parcel share link"
                   title={
@@ -2660,6 +2659,7 @@ export default function PlotVisitView({
                       : 'Copy share link'
                   }
                   onClick={handleCopyShareLink}
+                  data-testid="plot-share-btn"
                 >
                   <XeroIcon emoji="🔗" size={16} />
                 </button>
@@ -2675,7 +2675,6 @@ export default function PlotVisitView({
                   className={`btn btn-sm plot-share-x-btn ${
                     highlightLandShareButtons ? 'is-share-highlighted' : ''
                   }`.trim()}
-                  data-testid="plot-share-x-btn"
                   data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
                   aria-label={`Share ${landDisplayName} on X`}
                   title={
@@ -2683,6 +2682,7 @@ export default function PlotVisitView({
                       ? `Model is live! Share ${landDisplayName} on X (Twitter)`
                       : `Share ${landDisplayName} on X (Twitter)`
                   }
+                  data-testid="plot-share-x-btn"
                 >
                   <XLogoIcon size={14} />
                 </a>
