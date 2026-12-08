@@ -91,10 +91,13 @@ export function computeArFloatingHudExclusionZones({
     };
   };
 
-  // 1) Top HUD bars (account, notifications, Near/On Land banner)
+  // 1) Top HUD bars (account, notifications, Near/On Land banner, expanded floor stepper & look cue)
   let hudBottomPx = 0;
   for (const sel of [
+    '.ar-nearby-land-banner-stack',
     '[data-testid="ar-nearby-land-pill"]',
+    '[data-testid="ar-floor-stepper"]',
+    '[data-testid="ar-vertical-look-cue"]',
     '.mobile-hud-stack',
     '.mobile-hud-top-stack',
     '.mobile-top-hud-left',
@@ -298,6 +301,14 @@ export function projectArLandCenterLabels({
     _camLocalTop.copy(_worldTop).applyMatrix4(_invWorld);
 
     const isInside = Boolean(ud.insideParcel || ud.parcel?.isInside);
+    const verticalDeltaY = Number.isFinite(Number(ud.verticalDeltaY))
+      ? Number(ud.verticalDeltaY)
+      : 0;
+    const verticalRelation = ud.isBelowViewer
+      ? 'below'
+      : ud.isAboveViewer
+      ? 'above'
+      : 'same';
     const centerInFront = _camLocalCenter.z < -0.15;
     const topInFront = _camLocalTop.z < -0.15;
     const distanceMeters = Number.isFinite(Number(ud.distanceMeters))
@@ -340,6 +351,8 @@ export function projectArLandCenterLabels({
           isInside,
           isSelected: Boolean(selectedLandId && selectedLandId === parcelId),
           distanceMeters,
+          verticalDeltaY,
+          verticalRelation,
           pillX: Math.round(pillX),
           pillY: Math.round(pillY),
           anchorX: Math.round(clampedAnchorX),
@@ -361,6 +374,8 @@ export function projectArLandCenterLabels({
         isInside: true,
         isSelected: Boolean(selectedLandId && selectedLandId === parcelId),
         distanceMeters: 0,
+        verticalDeltaY,
+        verticalRelation,
         pillX: Math.round(w * 0.5),
         pillY: Math.round(minY),
         anchorX: Math.round(w * 0.5),
@@ -370,11 +385,17 @@ export function projectArLandCenterLabels({
     }
   }
 
-  // Sort closest / inside lands first so they keep priority placement during collision nudging
+  // Sort closest / inside lands first so they keep priority placement during collision nudging;
+  // when two lands are vertically stacked at the same spot, order higher floors above lower floors.
   results.sort((a, b) => {
     if (a.isInside !== b.isInside) return a.isInside ? -1 : 1;
     if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
-    return a.distanceMeters - b.distanceMeters;
+    const distDiff = a.distanceMeters - b.distanceMeters;
+    if (Math.abs(distDiff) < 0.75) {
+      const vertDiff = (b.verticalDeltaY || 0) - (a.verticalDeltaY || 0);
+      if (Math.abs(vertDiff) >= 0.5) return vertDiff;
+    }
+    return distDiff;
   });
 
   // Collision-free vertical & side-rail separation:

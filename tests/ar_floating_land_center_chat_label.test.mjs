@@ -8,6 +8,7 @@ import { JSDOM } from 'jsdom';
 import * as THREE from 'three';
 
 import {
+  computeArFloatingHudExclusionZones,
   computeFloatingLabelSafeTopPx,
   evaluateArFloatingLandChatAccess,
   projectArLandCenterLabels
@@ -484,5 +485,132 @@ describe('AR Floating Land Center Labels & Permitted Chat Button (Near + Inside 
     RTL.fireEvent.click(mapChatBtn);
     assert.deepEqual(mapChats, ['GLAND-TP']);
     cleanup();
+  });
+
+  test('5. ARFloatingLandLabels renders floor badges for stacked lands, orders higher floors above lower, and clears expanded floor stepper', async () => {
+    const { default: ARFloatingLandLabels } = await loadJsxModule(
+      'client/src/components/studio/ARFloatingLandLabels.jsx'
+    );
+    const lands = [
+      { parcelId: 'GLAND-CUR', displayName: 'Studio 2F', isInside: true, edgeDistanceMeters: 0 },
+      { parcelId: 'GLAND-SAME-INSIDE', displayName: 'Hallway 2F', isInside: true, edgeDistanceMeters: 0 },
+      { parcelId: 'GLAND-LOWER', displayName: 'Barkinglot', isInside: true, edgeDistanceMeters: 0 },
+      { parcelId: 'GLAND-UPPER', displayName: 'Rooftop', isInside: false, edgeDistanceMeters: 10 },
+      { parcelId: 'GLAND-FLAT', displayName: 'Courtyard', isInside: false, edgeDistanceMeters: 18 }
+    ];
+    const landVerticalFramesByParcel = {
+      'GLAND-CUR': { totalDeltaY: 0, isBelowViewer: false, isAboveViewer: false },
+      'GLAND-SAME-INSIDE': { totalDeltaY: 0.4, isBelowViewer: false, isAboveViewer: false },
+      'GLAND-LOWER': { totalDeltaY: -3.2, isBelowViewer: true, isAboveViewer: false },
+      'GLAND-UPPER': { totalDeltaY: 6.4, isBelowViewer: false, isAboveViewer: true },
+      'GLAND-FLAT': { totalDeltaY: 0, isBelowViewer: false, isAboveViewer: false }
+    };
+    const projectedLabels = lands.map((l, idx) => ({
+      parcelId: l.parcelId,
+      visible: true,
+      mode: 'tracking',
+      pillX: 180,
+      pillY: 180 + idx * 44,
+      anchorX: 180,
+      anchorY: 240 + idx * 44,
+      showLeader: true
+    }));
+
+    const view = RTL.render(
+      React.createElement(ARFloatingLandLabels, {
+        lands,
+        hideInsideLands: true,
+        suppressedParcelIds: ['GLAND-CUR'],
+        landVerticalFramesByParcel,
+        unitSystem: 'imperial',
+        projectedLabels,
+        onOpenLandPreview: () => {}
+      })
+    );
+
+    const pills = view.getAllByTestId('ar-floating-land-label');
+    const renderedIds = pills.map((el) => el.getAttribute('data-parcel-id'));
+    assert.deepEqual(
+      renderedIds,
+      ['GLAND-LOWER', 'GLAND-UPPER', 'GLAND-FLAT'],
+      'Top-banner land and same-floor inside land stay hidden while stacked off-floor land remains visible'
+    );
+
+    const lowerPill = pills.find((el) => el.getAttribute('data-parcel-id') === 'GLAND-LOWER');
+    assert.equal(lowerPill.getAttribute('data-vertical-relation'), 'below');
+    assert.ok(lowerPill.classList.contains('is-below-viewer'));
+    const lowerBadge = lowerPill.querySelector('[data-testid="ar-floating-land-floor-badge"]');
+    assert.equal(lowerBadge?.textContent, '↓ 1F below');
+    const lowerLeader = view.container.querySelector('g[data-parcel-id="GLAND-LOWER"] .ar-floating-leader-line');
+    assert.equal(lowerLeader?.getAttribute('stroke-dasharray'), '4 3');
+
+    const upperPill = pills.find((el) => el.getAttribute('data-parcel-id') === 'GLAND-UPPER');
+    assert.equal(upperPill.getAttribute('data-vertical-relation'), 'above');
+    assert.ok(upperPill.classList.contains('is-above-viewer'));
+    assert.equal(
+      upperPill.querySelector('[data-testid="ar-floating-land-floor-badge"]')?.textContent,
+      '↑ 2F above'
+    );
+
+    const flatPill = pills.find((el) => el.getAttribute('data-parcel-id') === 'GLAND-FLAT');
+    assert.equal(flatPill.getAttribute('data-vertical-relation'), 'same');
+    assert.equal(flatPill.querySelector('[data-testid="ar-floating-land-floor-badge"]'), null);
+    cleanup();
+
+    // Stacked projection orders higher floors above lower floors when horizontally co-located
+    const cam = new THREE.PerspectiveCamera(60, 390 / 780, 0.1, 300);
+    cam.position.set(0, 0, 0);
+    cam.lookAt(0, 0, -15);
+    cam.updateMatrixWorld();
+    const mkNode = (parcelId, dy) => ({
+      userData: {
+        parcelId,
+        displayName: parcelId,
+        insideParcel: false,
+        distanceMeters: 15,
+        verticalDeltaY: dy,
+        isBelowViewer: dy <= -1.8,
+        isAboveViewer: dy >= 1.8,
+        landCenterLocal: new THREE.Vector3(0, dy, -15),
+        topCenterLocal: new THREE.Vector3(0, dy + 2, -15)
+      }
+    });
+    const stackedProj = projectArLandCenterLabels({
+      prismNodes: [mkNode('LOW', -3.2), mkNode('HIGH', 6.4), mkNode('MID', 0)],
+      camera: cam,
+      viewportWidth: 390,
+      viewportHeight: 780
+    });
+    assert.deepEqual(
+      stackedProj.map((p) => p.parcelId),
+      ['HIGH', 'MID', 'LOW']
+    );
+    assert.equal(stackedProj[0].verticalRelation, 'above');
+    assert.equal(stackedProj[2].verticalRelation, 'below');
+    assert.ok(stackedProj[0].pillY < stackedProj[2].pillY);
+
+    // HUD exclusion zone respects expanded floor stepper & look cue height
+    const hudRoot = {
+      querySelector(sel) {
+        if (sel === '[data-testid="ar-floor-stepper"]') {
+          return { getBoundingClientRect: () => ({ left: 10, top: 120, width: 370, height: 38 }) };
+        }
+        if (sel === '[data-testid="ar-vertical-look-cue"]') {
+          return { getBoundingClientRect: () => ({ left: 80, top: 164, width: 230, height: 26 }) };
+        }
+        return null;
+      }
+    };
+    const zones = computeArFloatingHudExclusionZones({
+      hudRoot,
+      hostRect: { top: 0, left: 0, width: 390, height: 780 }
+    });
+    assert.ok(zones.safeTopPx >= 190 + 19 + 12, `Expected safeTopPx >= 221 below look cue, got ${zones.safeTopPx}`);
+
+    const mobileStudioSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/MobileStudio.jsx'),
+      'utf8'
+    );
+    assert.match(mobileStudioSrc, /landVerticalFramesByParcel=\{ar\.landVerticalFramesByParcel\}/);
   });
 });
