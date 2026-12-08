@@ -1072,11 +1072,9 @@ export function createSculptureThreeLayer({
           }
           inFlightLoads = Math.max(0, inFlightLoads - 1);
           drainLoadQueue();
-          if (!disposed) {
-            emitStats();
-            if (inFlightLoads === 0 && loadQueue.length === 0) {
-              scheduleIdlePrefetch();
-            }
+          if (!disposed) emitStats();
+          if (!disposed && inFlightLoads === 0 && loadQueue.length === 0) {
+            scheduleIdlePrefetch();
           }
         });
     }

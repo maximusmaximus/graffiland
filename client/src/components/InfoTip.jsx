@@ -238,31 +238,33 @@ export default function InfoTip({
               };
       }
 
-      if (deltaY < 1 && deltaX < 1) return;
-
       const rect = el.getBoundingClientRect();
       const btnRect = btnRef.current ? btnRef.current.getBoundingClientRect() : rect;
-      const hasVerticalRect = rect.height > 0 || btnRect.height > 0;
-      const hasHorizontalRect = rect.width > 0 || btnRect.width > 0;
+      const hasVerticalRect = rect.height > 0;
+      const hasBtnVerticalRect = btnRect.height > 0;
+      const hasHorizontalRect = rect.width > 0;
 
-      // Only apply vertical close rules when the enclosing container actually scrolled vertically
-      if (deltaY >= 1) {
-        const scrolledPastTop =
-          hasVerticalRect && (rect.bottom <= bounds.top + 8 || btnRect.bottom <= bounds.top + 12);
-        const scrolledPastBottom = hasVerticalRect && rect.top >= bounds.bottom - 8;
-        const scrolledPastItem = deltaY >= 140;
-        if (scrolledPastTop || scrolledPastBottom || scrolledPastItem) {
+      // Horizontal-only scroll on an enclosing ancestor: never trip vertical bounds checks;
+      // only dismiss if scrolled horizontally out of view.
+      if (deltaX >= 1 && deltaY < 1) {
+        const scrolledPastHoriz =
+          (hasHorizontalRect &&
+            (rect.right <= bounds.left + 8 || rect.left >= bounds.right - 8)) ||
+          deltaX >= 220;
+        if (scrolledPastHoriz) {
           setOpen(false);
         }
         return;
       }
 
-      // Horizontal-only scroll on an enclosing ancestor: only dismiss if scrolled horizontally out of view
-      const scrolledPastHoriz =
-        (hasHorizontalRect &&
-          (rect.right <= bounds.left + 8 || rect.left >= bounds.right - 8)) ||
-        deltaX >= 220;
-      if (scrolledPastHoriz) {
+      // Vertical scroll (or window scroll whose rect moved outside viewport bounds):
+      // close when the panel/button leaves the enclosing scroll container or moved >= 140px.
+      const scrolledPastTop =
+        (hasVerticalRect && rect.bottom <= bounds.top + 8) ||
+        (hasBtnVerticalRect && btnRect.bottom <= bounds.top + 12);
+      const scrolledPastBottom = hasVerticalRect && rect.top >= bounds.bottom - 8;
+      const scrolledPastItem = deltaY >= 140;
+      if (scrolledPastTop || scrolledPastBottom || scrolledPastItem) {
         setOpen(false);
       }
     };
