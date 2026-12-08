@@ -165,6 +165,8 @@ import {
   buildSpatialBoundingWhere,
   computeVerticalBounds,
   formatMarketplaceTokenMetadata,
+  parseSculpturePaginationParams,
+  parseSpatialBboxParam,
   serializeSculptureRow
 } from '../shared/sculpture.mjs';
 import {
@@ -1148,21 +1150,48 @@ export function createAppServer(serverOptions = {}) {
     const parcelFilter = req.query.parcel ? String(req.query.parcel).toUpperCase() : null;
     const includeVoxels =
       req.query.includeVoxels !== '0' && req.query.includeVoxels !== 'false';
+    const compact = req.query.compact === '1' || req.query.compact === 'true';
+    const rawBbox = req.query.bbox !== undefined ? String(req.query.bbox) : '';
+    let parsedBbox = null;
+    if (rawBbox.trim() !== '') {
+      parsedBbox = parseSpatialBboxParam(rawBbox);
+      if (!parsedBbox) {
+        return res
+          .status(400)
+          .json({ error: 'Invalid bbox parameter; expected west,south,east,north' });
+      }
+    }
+    const hasGeoSort = Number.isFinite(latParam) && Number.isFinite(lngParam);
+    const pagination = parseSculpturePaginationParams({
+      limit: req.query.limit,
+      offset: req.query.offset
+    });
 
     const selectSql = buildSculptureSelectSql({ includeVoxels });
     const { whereSql, params } = buildSpatialBoundingWhere({
       lat: latParam,
       lng: lngParam,
       radiusMeters,
-      parcel: parcelFilter
+      parcel: parcelFilter,
+      bbox: parsedBbox
     });
+    const useSqlPaging = pagination.hasPagination && !hasGeoSort;
+    let totalCount = null;
+    if (useSqlPaging) {
+      const countRow = db
+        .prepare(`SELECT COUNT(*) AS c FROM sculptures s WHERE ${whereSql}`)
+        .get(...params);
+      totalCount = Number(countRow?.c ?? 0);
+    }
     const rows = db
-      .prepare(`${selectSql} WHERE ${whereSql} ORDER BY s.created_at DESC`)
-      .all(...params);
+      .prepare(
+        `${selectSql} WHERE ${whereSql} ORDER BY s.created_at DESC${useSqlPaging ? ' LIMIT ? OFFSET ?' : ''}`
+      )
+      .all(...(useSqlPaging ? [...params, pagination.limit, pagination.offset] : params));
 
-    let items = rows.map((r) => serializeSculptureRow(r, { includeVoxels }));
+    let items = rows.map((r) => serializeSculptureRow(r, { includeVoxels, compact }));
 
-    if (Number.isFinite(latParam) && Number.isFinite(lngParam)) {
+    if (hasGeoSort) {
       items = items
         .map((item) => ({
           ...item,
@@ -1170,6 +1199,24 @@ export function createAppServer(serverOptions = {}) {
         }))
         .filter((item) => (Number.isFinite(radiusMeters) ? item.distanceMeters <= radiusMeters : true))
         .sort((a, b) => a.distanceMeters - b.distanceMeters);
+      if (pagination.hasPagination) {
+        totalCount = items.length;
+        items = items.slice(pagination.offset, pagination.offset + pagination.limit);
+      }
+    }
+
+    if (pagination.hasPagination) {
+      const total = Number.isFinite(totalCount) ? totalCount : pagination.offset + items.length;
+      const nextOffset = pagination.offset + items.length;
+      const hasMore = nextOffset < total;
+      return res.json({
+        sculptures: items,
+        total,
+        limit: pagination.limit,
+        offset: pagination.offset,
+        hasMore,
+        nextOffset: hasMore ? nextOffset : null
+      });
     }
 
     res.json({ sculptures: items });

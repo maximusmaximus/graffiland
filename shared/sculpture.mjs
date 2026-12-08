@@ -165,13 +165,145 @@ export function buildSculptureSelectSql({
   `;
 }
 
-export function buildSpatialBoundingWhere({ lat = null, lng = null, radiusMeters = null, parcel = '' } = {}) {
+export const SCULPTURES_MAX_PAGE_LIMIT = 500;
+
+/**
+ * Parses a geographic bounding box query value `"west,south,east,north"` (GeoJSON / WMS order).
+ * Supports antimeridian-crossing boxes (`west > east`). Returns `null` if malformed/out of range.
+ */
+export function parseSpatialBboxParam(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const west = Number(raw.west);
+    const south = Number(raw.south);
+    const east = Number(raw.east);
+    const north = Number(raw.north);
+    if (
+      !Number.isFinite(west) ||
+      !Number.isFinite(south) ||
+      !Number.isFinite(east) ||
+      !Number.isFinite(north)
+    ) {
+      return null;
+    }
+    if (south < -90 || north > 90 || south > north || west < -180 || west > 180 || east < -180 || east > 180) {
+      return null;
+    }
+    return { west, south, east, north };
+  }
+  const str = String(raw).trim();
+  if (!str) return null;
+  const parts = str.split(',').map((s) => s.trim());
+  if (parts.length !== 4 || parts.some((p) => p === '')) return null;
+  const [west, south, east, north] = parts.map(Number);
+  if (
+    !Number.isFinite(west) ||
+    !Number.isFinite(south) ||
+    !Number.isFinite(east) ||
+    !Number.isFinite(north)
+  ) {
+    return null;
+  }
+  if (
+    south < -90 ||
+    north > 90 ||
+    south > north ||
+    west < -180 ||
+    west > 180 ||
+    east < -180 ||
+    east > 180
+  ) {
+    return null;
+  }
+  return { west, south, east, north };
+}
+
+/**
+ * Parses optional `limit` / `offset` query values for backwards-compatible endpoint pagination.
+ */
+export function parseSculpturePaginationParams(
+  { limit = null, offset = null } = {},
+  { maxLimit = SCULPTURES_MAX_PAGE_LIMIT } = {}
+) {
+  const hasLimit = limit !== null && limit !== undefined && String(limit).trim() !== '';
+  const hasOffset = offset !== null && offset !== undefined && String(offset).trim() !== '';
+  if (!hasLimit && !hasOffset) {
+    return { hasPagination: false, limit: null, offset: 0 };
+  }
+  const parsedLimit = hasLimit ? Math.floor(Number(limit)) : maxLimit;
+  const safeLimit =
+    Number.isFinite(parsedLimit) && parsedLimit > 0
+      ? Math.max(1, Math.min(maxLimit, parsedLimit))
+      : maxLimit;
+  const parsedOffset = hasOffset ? Math.floor(Number(offset)) : 0;
+  const safeOffset = Number.isFinite(parsedOffset) && parsedOffset > 0 ? parsedOffset : 0;
+  return { hasPagination: true, limit: safeLimit, offset: safeOffset };
+}
+
+/**
+ * Computes a conservative padded geographic bounding box (`{ west, south, east, north }`)
+ * around a map camera center & zoom level for fast viewport-first sculpture streaming.
+ */
+export function buildViewportBboxFromCenter({
+  lat = null,
+  lng = null,
+  zoom = 15,
+  padFactor = 2.2
+} = {}) {
+  const cLat = Number(lat);
+  const cLng = Number(lng);
+  if (!Number.isFinite(cLat) || !Number.isFinite(cLng)) return null;
+  const z = Number.isFinite(Number(zoom)) ? Math.max(1, Math.min(22, Number(zoom))) : 15;
+  const pad = Math.max(1, Math.min(6, Number(padFactor) || 2.2));
+  // ~180° / 2^z approximates half-screen latitude degrees at standard desktop/mobile viewports
+  const halfLat = Math.max(0.008, Math.min(85, (180 / Math.pow(2, z)) * 1.4 * pad));
+  const cosLat = Math.max(0.2, Math.abs(Math.cos((cLat * Math.PI) / 180)));
+  const halfLng = Math.max(0.01, Math.min(179, (halfLat / cosLat) * 1.45));
+  const south = Math.max(-85, Number((cLat - halfLat).toFixed(5)));
+  const north = Math.min(85, Number((cLat + halfLat).toFixed(5)));
+  let west = cLng - halfLng;
+  let east = cLng + halfLng;
+  if (halfLng >= 179) {
+    west = -180;
+    east = 180;
+  } else {
+    if (west < -180) west += 360;
+    if (east > 180) east -= 360;
+  }
+  return {
+    west: Number(west.toFixed(5)),
+    south,
+    east: Number(east.toFixed(5)),
+    north
+  };
+}
+
+export function buildSpatialBoundingWhere({
+  lat = null,
+  lng = null,
+  radiusMeters = null,
+  parcel = '',
+  bbox = null
+} = {}) {
   const clauses = ['s.hidden = 0'];
   const params = [];
   const cleanParcel = String(parcel || '').trim().toUpperCase();
   if (cleanParcel) {
     clauses.push('s.parcel_id = ?');
     params.push(cleanParcel);
+  }
+  const parsedBbox = bbox ? parseSpatialBboxParam(bbox) : null;
+  if (parsedBbox) {
+    clauses.push('s.lat BETWEEN ? AND ?');
+    params.push(parsedBbox.south, parsedBbox.north);
+    if (parsedBbox.west <= parsedBbox.east) {
+      clauses.push('s.lng BETWEEN ? AND ?');
+      params.push(parsedBbox.west, parsedBbox.east);
+    } else {
+      // Antimeridian-crossing viewport
+      clauses.push('(s.lng >= ? OR s.lng <= ?)');
+      params.push(parsedBbox.west, parsedBbox.east);
+    }
   }
   if (Number.isFinite(lat) && Number.isFinite(lng) && Number.isFinite(radiusMeters) && radiusMeters > 0) {
     const padLat = radiusMeters / 111320 + 0.0005;
@@ -209,6 +341,7 @@ export function serializeSculptureRow(
   {
     includeAdminFields = false,
     includeVoxels = true,
+    compact = false,
     transfers = undefined,
     viewerCanContribute = undefined,
     viewerIsLandOwner = undefined,
@@ -382,7 +515,7 @@ export function serializeSculptureRow(
       firstSculptureTitle: row.title || ''
     }),
     geohash: row.geohash,
-    parcelBounds: decodeGeohashBounds(row.geohash),
+    ...(compact ? {} : { parcelBounds: decodeGeohashBounds(row.geohash) }),
     anchorOffset: {
       dx: Number(row.anchor_dx || 0),
       dy: Number(row.anchor_dy || 0),
@@ -406,19 +539,24 @@ export function serializeSculptureRow(
     voxelCount: row.voxel_count,
     ...(includeVoxels ? { voxels: JSON.parse(row.voxels_json || '[]') } : {}),
     polScore: row.pol_score,
-    proofOfLocation: pol,
-    proofHash: row.proof_hash,
+    ...(compact ? {} : { proofOfLocation: pol, proofHash: row.proof_hash }),
     previewDataUrl: row.preview_data_url,
     ogPreviewUrl: row.og_preview_url || '',
-    ipfs: {
-      metadataCid: row.ipfs_metadata_cid,
-      modelCid: row.ipfs_model_cid,
-      imageCid: row.ipfs_image_cid,
-      metadataUri: `ipfs://${row.ipfs_metadata_cid}`,
-      modelUri: `ipfs://${row.ipfs_model_cid}`,
-      imageUri: `ipfs://${row.ipfs_image_cid}`,
-      gatewayUrl: row.ipfs_gateway_url
-    },
+    ipfs: compact
+      ? {
+          modelCid: row.ipfs_model_cid || '',
+          imageCid: row.ipfs_image_cid || '',
+          gatewayUrl: row.ipfs_gateway_url || ''
+        }
+      : {
+          metadataCid: row.ipfs_metadata_cid,
+          modelCid: row.ipfs_model_cid,
+          imageCid: row.ipfs_image_cid,
+          metadataUri: `ipfs://${row.ipfs_metadata_cid}`,
+          modelUri: `ipfs://${row.ipfs_model_cid}`,
+          imageUri: `ipfs://${row.ipfs_image_cid}`,
+          gatewayUrl: row.ipfs_gateway_url
+        },
     ...(Array.isArray(transfers) ? { transfers } : {}),
     chain: {
       chainId: row.chain_id,

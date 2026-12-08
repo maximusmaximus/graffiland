@@ -260,9 +260,33 @@ export const api = {
       qs.set('lng', String(params.lng));
     }
     if (params.radiusMeters !== undefined) qs.set('radiusMeters', String(params.radiusMeters));
+    if (params.bbox) {
+      if (typeof params.bbox === 'string') {
+        qs.set('bbox', params.bbox);
+      } else if (
+        Number.isFinite(Number(params.bbox.west)) &&
+        Number.isFinite(Number(params.bbox.south)) &&
+        Number.isFinite(Number(params.bbox.east)) &&
+        Number.isFinite(Number(params.bbox.north))
+      ) {
+        qs.set(
+          'bbox',
+          `${Number(params.bbox.west).toFixed(6)},${Number(params.bbox.south).toFixed(6)},${Number(params.bbox.east).toFixed(6)},${Number(params.bbox.north).toFixed(6)}`
+        );
+      }
+    }
+    if (params.limit !== undefined && Number.isFinite(Number(params.limit))) {
+      qs.set('limit', String(Math.max(1, Math.floor(Number(params.limit)))));
+    }
+    if (params.offset !== undefined && Number.isFinite(Number(params.offset))) {
+      qs.set('offset', String(Math.max(0, Math.floor(Number(params.offset)))));
+    }
     if (params.parcel) qs.set('parcel', params.parcel);
     if (params.includeVoxels !== undefined) {
       qs.set('includeVoxels', params.includeVoxels ? '1' : '0');
+    }
+    if (params.compact !== undefined) {
+      qs.set('compact', params.compact ? '1' : '0');
     }
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request(`/api/sculptures${suffix}`);

@@ -493,6 +493,9 @@ export default function AdminPortalApp() {
               className="adm-input mono"
               style={{ flex: 1 }}
               type="password"
+              name="admin-session-token"
+              autoComplete="new-password"
+              spellCheck={false}
               placeholder="Paste session JWT…"
               value={tokenDraft}
               onChange={(e) => setTokenDraft(e.target.value)}

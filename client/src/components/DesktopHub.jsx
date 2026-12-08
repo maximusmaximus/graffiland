@@ -36,6 +36,7 @@ import {
   copyToClipboard
 } from '../utils/clipboard.js';
 import {
+  computeViewportBboxFromCenter,
   DESKTOP_MAP_MAX_ACTIVE_LANDS,
   DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
   selectDesktopActive3DLands
@@ -739,34 +740,118 @@ export default function DesktopHub({
     });
   }, [areaFilter, nearbyCategory, mapViewport, lastSculpture, activeView]);
 
+  const mapViewportRef = useRef(mapViewport);
+  mapViewportRef.current = mapViewport;
+  const userLocationRef = useRef(userLocation);
+  userLocationRef.current = userLocation;
+  const fullCatalogSyncedRef = useRef(false);
+  const fetchedBboxKeysRef = useRef(new Set());
+  const catalogSyncGenRef = useRef(0);
+  const catalogSyncTimerRef = useRef(null);
+
+  useEffect(
+    () => () => {
+      catalogSyncGenRef.current += 1;
+      if (catalogSyncTimerRef.current) {
+        clearTimeout(catalogSyncTimerRef.current);
+        catalogSyncTimerRef.current = null;
+      }
+    },
+    []
+  );
+
+  const mergeSculpturesPreservingVoxels = useCallback(
+    (prev, incoming, { replaceAll = false } = {}) => {
+      const prevVoxelsById = new Map();
+      const mergedById = new Map();
+      for (const item of prev || []) {
+        if (!item?.id) continue;
+        if (Array.isArray(item.voxels) && item.voxels.length > 0) {
+          prevVoxelsById.set(item.id, item.voxels);
+        }
+        if (!replaceAll) {
+          mergedById.set(item.id, item);
+        }
+      }
+      for (const item of incoming || []) {
+        if (!item?.id) continue;
+        const hasVoxels = Array.isArray(item.voxels) && item.voxels.length > 0;
+        const cachedVoxels = hasVoxels ? item.voxels : prevVoxelsById.get(item.id);
+        mergedById.set(item.id, cachedVoxels ? { ...item, voxels: cachedVoxels } : item);
+      }
+      return Array.from(mergedById.values());
+    },
+    []
+  );
+
   const refreshData = useCallback(async () => {
+    const syncGen = ++catalogSyncGenRef.current;
+    if (catalogSyncTimerRef.current) {
+      clearTimeout(catalogSyncTimerRef.current);
+      catalogSyncTimerRef.current = null;
+    }
+    fetchedBboxKeysRef.current.clear();
+
+    const vp = mapViewportRef.current;
+    const uLoc = userLocationRef.current;
+    const focusLat = Number(vp?.lat ?? uLoc?.lat);
+    const focusLng = Number(vp?.lng ?? uLoc?.lng);
+    const focusZoom = Number.isFinite(Number(vp?.zoom)) ? Number(vp.zoom) : 15;
+    const hasFocus = Number.isFinite(focusLat) && Number.isFinite(focusLng);
+    const initialBbox = hasFocus
+      ? computeViewportBboxFromCenter({
+          lat: focusLat,
+          lng: focusLng,
+          zoom: focusZoom,
+          padFactor: 2.4
+        })
+      : null;
+    const PAGE_LIMIT = 200;
+
     try {
-      // Load lightweight global metadata first; full 3D voxel geometry and custom models
-      // hydrate lazily only when within ~3–4 city blocks of the active map viewport.
+      // Viewport-first compact bootstrap: fetch only the active map bbox (~20-50 KB)
+      // or first compact page immediately so first paint never blocks on a 1.8 MB payload;
+      // remaining global metadata pages stream lazily in the background for instant search.
+      const initialSculpturesPromise = initialBbox
+        ? api.listSculptures({
+            bbox: initialBbox,
+            limit: 160,
+            includeVoxels: false,
+            compact: true
+          })
+        : api.listSculptures({
+            limit: PAGE_LIMIT,
+            offset: 0,
+            includeVoxels: false,
+            compact: true
+          });
+
       const [sRes, pRes, mRes, lRes, actRes] = await Promise.all([
-        api.listSculptures({ includeVoxels: false }),
+        initialSculpturesPromise,
         api.listParcels(),
         api.listMarketplaceListings().catch(() => ({ listings: [] })),
         api.getAgentLeaderboard(25).catch(() => ({ aiStewards: [], humanArtists: [] })),
         api.listActivity(28).catch(() => ({ actions: [] }))
       ]);
-      const nextList = sRes.sculptures || [];
+      if (syncGen !== catalogSyncGenRef.current) return;
+
+      const nextList = Array.isArray(sRes?.sculptures) ? sRes.sculptures : [];
       if (Array.isArray(actRes?.actions) && actRes.actions.length > 0) {
         setActivityFeed(actRes.actions);
       }
-      setSculptures((prev) => {
-        const prevVoxelsById = new Map();
-        for (const item of prev || []) {
-          if (item?.id && Array.isArray(item.voxels) && item.voxels.length > 0) {
-            prevVoxelsById.set(item.id, item.voxels);
-          }
-        }
-        return nextList.map((item) => {
-          if (Array.isArray(item.voxels) && item.voxels.length > 0) return item;
-          const cached = prevVoxelsById.get(item.id);
-          return cached ? { ...item, voxels: cached } : item;
-        });
-      });
+      if (initialBbox) {
+        const key = `${Math.round(initialBbox.west * 100)},${Math.round(initialBbox.south * 100)},${Math.round(initialBbox.east * 100)},${Math.round(initialBbox.north * 100)}`;
+        fetchedBboxKeysRef.current.add(key);
+      }
+
+      const initialWasCompleteUnpaged = !initialBbox && sRes?.hasMore !== true;
+      fullCatalogSyncedRef.current = initialWasCompleteUnpaged;
+
+      setSculptures((prev) =>
+        mergeSculpturesPreservingVoxels(prev, nextList, {
+          replaceAll: initialWasCompleteUnpaged || prev.length === 0
+        })
+      );
       setParcels(pRes.parcels || []);
       setListings(mRes.listings || []);
       setDualLeaders({
@@ -790,10 +875,102 @@ export default function DesktopHub({
             : {})
         };
       });
+
+      // Stream remaining global compact pages lazily on idle so search & sidebar stay complete
+      // without delaying first paint. Skipped when server already returned the full list.
+      const needsBackgroundPages = Boolean(initialBbox || sRes?.hasMore === true);
+      if (needsBackgroundPages) {
+        const accumulated = initialBbox ? [] : [...nextList];
+        const startOffset = initialBbox
+          ? 0
+          : Number.isFinite(Number(sRes?.nextOffset))
+            ? Number(sRes.nextOffset)
+            : nextList.length;
+
+        const pullNextPage = async (offset, pageIdx) => {
+          if (syncGen !== catalogSyncGenRef.current || pageIdx > 25) return;
+          try {
+            const pageRes = await api.listSculptures({
+              limit: PAGE_LIMIT,
+              offset,
+              includeVoxels: false,
+              compact: true
+            });
+            if (syncGen !== catalogSyncGenRef.current) return;
+            const pageItems = Array.isArray(pageRes?.sculptures) ? pageRes.sculptures : [];
+            accumulated.push(...pageItems);
+            const more = pageRes?.hasMore === true && pageItems.length > 0;
+            if (more) {
+              setSculptures((prev) =>
+                mergeSculpturesPreservingVoxels(prev, pageItems, { replaceAll: false })
+              );
+              const nextOff = Number.isFinite(Number(pageRes?.nextOffset))
+                ? Number(pageRes.nextOffset)
+                : offset + pageItems.length;
+              catalogSyncTimerRef.current = setTimeout(() => {
+                pullNextPage(nextOff, pageIdx + 1);
+              }, 120);
+            } else {
+              fullCatalogSyncedRef.current = true;
+              setSculptures((prev) =>
+                mergeSculpturesPreservingVoxels(prev, accumulated, { replaceAll: true })
+              );
+            }
+          } catch {
+            // non-fatal; viewport bbox pans still stream on demand
+          }
+        };
+
+        catalogSyncTimerRef.current = setTimeout(() => {
+          pullNextPage(startOffset, 0);
+        }, 160);
+      }
     } catch {
       // ignore transient error
     }
-  }, []);
+  }, [mergeSculpturesPreservingVoxels]);
+
+  // On-demand viewport bbox fetch when the user pans to a new area before global backfill completes
+  useEffect(() => {
+    if (fullCatalogSyncedRef.current) return undefined;
+    const vLat = Number(mapViewport?.lat);
+    const vLng = Number(mapViewport?.lng);
+    if (!Number.isFinite(vLat) || !Number.isFinite(vLng)) return undefined;
+    const vZoom = Number.isFinite(Number(mapViewport?.zoom)) ? Number(mapViewport.zoom) : 15;
+    const bbox = computeViewportBboxFromCenter({
+      lat: vLat,
+      lng: vLng,
+      zoom: vZoom,
+      padFactor: 2.2
+    });
+    if (!bbox) return undefined;
+    const key = `${Math.round(bbox.west * 100)},${Math.round(bbox.south * 100)},${Math.round(bbox.east * 100)},${Math.round(bbox.north * 100)}`;
+    if (fetchedBboxKeysRef.current.has(key)) return undefined;
+    if (fetchedBboxKeysRef.current.size >= 32) {
+      const oldest = fetchedBboxKeysRef.current.values().next().value;
+      if (oldest !== undefined) fetchedBboxKeysRef.current.delete(oldest);
+    }
+    fetchedBboxKeysRef.current.add(key);
+
+    let cancelled = false;
+    api
+      .listSculptures({ bbox, limit: 160, includeVoxels: false, compact: true })
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res?.sculptures) ? res.sculptures : [];
+        if (list.length > 0) {
+          setSculptures((prev) =>
+            mergeSculpturesPreservingVoxels(prev, list, { replaceAll: false })
+          );
+        }
+      })
+      .catch(() => {
+        fetchedBboxKeysRef.current.delete(key);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mapViewport?.lat, mapViewport?.lng, mapViewport?.zoom, mergeSculpturesPreservingVoxels]);
 
   // Poll live game actions every 25s while the tab is visible so the desktop header ticker stays live
   useEffect(() => {

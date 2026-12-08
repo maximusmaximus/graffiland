@@ -30,7 +30,13 @@ import {
   parcelLocalYawToWorldYawRad,
   tiltToRadians
 } from '../../../shared/sculpturePlacement.mjs';
-import { evictFarCustomModelBuffers, loadCustomModelObject } from '../utils/customModelLoader.js';
+import {
+  createPriorityModelLoadQueue,
+  evictFarCustomModelBuffers,
+  loadCustomModelObject
+} from '../utils/customModelLoader.js';
+
+export const AR_MAX_CONCURRENT_MODEL_LOADS = 3;
 import { createDepthFadedThreePrismWireframe } from '../utils/prismDepthFade.js';
 import {
   groupNearestLandsWithSculptures,
@@ -141,6 +147,12 @@ export function useARPreview({
 }) {
   const hydratedSculptureMapRef = useRef(new Map());
   const arSculptureEntriesRef = useRef(new Map());
+  const arModelLoadQueueRef = useRef(null);
+  if (!arModelLoadQueueRef.current) {
+    arModelLoadQueueRef.current = createPriorityModelLoadQueue({
+      concurrency: AR_MAX_CONCURRENT_MODEL_LOADS
+    });
+  }
   const arPrismNodesRef = useRef([]);
   const worldAnchorRef = useRef(null);
   const arSelectedLandIdRef = useRef('');
@@ -533,7 +545,9 @@ export function useARPreview({
   useEffect(() => {
     const entries = arSculptureEntriesRef.current;
     const prisms = arPrismNodesRef;
+    const loadQueue = arModelLoadQueueRef.current;
     return () => {
+      loadQueue?.dispose?.();
       for (const entry of entries.values()) {
         entry.cancelled = true;
         try {
@@ -573,6 +587,7 @@ export function useARPreview({
     };
 
     const clearAllEntries = () => {
+      arModelLoadQueueRef.current?.clear?.();
       for (const entry of entries.values()) {
         entry.cancelled = true;
         try {
@@ -707,6 +722,7 @@ export function useARPreview({
 
     const parcelRenderedBoxes = new Map();
     const nextSculptureIds = new Set();
+    const deferredCustomLoadTasks = [];
     let selectedCustomPending = 0;
     const cleanEditingId = String(editingSculptureId || '').trim();
     const activeFadeMultiplier =
@@ -775,6 +791,7 @@ export function useARPreview({
       let entry = entries.get(scId);
       if (entry && entry.sig !== sig) {
         entry.cancelled = true;
+        arModelLoadQueueRef.current?.cancel?.(scId);
         try {
           entry.abortController?.abort();
         } catch {
@@ -928,14 +945,24 @@ export function useARPreview({
 
         if (isCustom3d) {
           const capturedEntry = entry;
+          const capturedDist = dist;
+          const capturedPriority = isOnSelectedLand ? 0 : 1;
           const abortCtrl = new AbortController();
           capturedEntry.abortController = abortCtrl;
-          loadCustomModelObject(sc, resolveApiUrl, { signal: abortCtrl.signal })
-            .then((loaded) => {
-              if (capturedEntry.cancelled || abortCtrl.signal.aborted || !loaded) {
-                if (loaded?.object3d) disposeObject3D(loaded.object3d);
-                return;
+          deferredCustomLoadTasks.push({
+            key: scId,
+            priorityTier: capturedPriority,
+            distanceMeters: capturedDist,
+            run: () => {
+              if (capturedEntry.cancelled || abortCtrl.signal.aborted) {
+                return Promise.resolve();
               }
+              return loadCustomModelObject(sc, resolveApiUrl, { signal: abortCtrl.signal })
+                .then((loaded) => {
+                  if (capturedEntry.cancelled || abortCtrl.signal.aborted || !loaded) {
+                    if (loaded?.object3d) disposeObject3D(loaded.object3d);
+                    return;
+                  }
               const latestParcel = capturedEntry.sub.userData?.parcel || parentLand;
               const latestSc = capturedEntry.sub.userData?.sculpture || sc;
               loaded.object3d.traverse((obj) => {
@@ -1017,6 +1044,8 @@ export function useARPreview({
                 setArModelLoadedTick((n) => n + 1);
               }
             });
+            }
+          });
         }
       }
 
@@ -1131,6 +1160,7 @@ export function useARPreview({
     for (const [cachedId, cachedEntry] of entries.entries()) {
       if (!nextSculptureIds.has(cachedId)) {
         cachedEntry.cancelled = true;
+        arModelLoadQueueRef.current?.cancel?.(cachedId);
         try {
           cachedEntry.abortController?.abort();
         } catch {
@@ -1140,6 +1170,18 @@ export function useARPreview({
         if (cachedEntry.sub?.parent) cachedEntry.sub.parent.remove(cachedEntry.sub);
         if (cachedEntry.sub) disposeObject3D(cachedEntry.sub);
         entries.delete(cachedId);
+      }
+    }
+
+    // Enqueue newly visible custom-3D models AFTER evictions & sorted by priority/distance
+    // so selected-land & closest artworks always claim the 3 concurrent AR download slots first!
+    if (deferredCustomLoadTasks.length > 0) {
+      deferredCustomLoadTasks.sort((a, b) => {
+        if (a.priorityTier !== b.priorityTier) return a.priorityTier - b.priorityTier;
+        return a.distanceMeters - b.distanceMeters;
+      });
+      for (const task of deferredCustomLoadTasks) {
+        arModelLoadQueueRef.current.enqueue(task);
       }
     }
 

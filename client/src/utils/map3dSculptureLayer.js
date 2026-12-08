@@ -48,6 +48,38 @@ export const DESKTOP_MAP_BUFFER_EVICT_RADIUS_METERS = 1800;
 export const DESKTOP_MAP_BUFFER_EVICT_MOVE_METERS = 300;
 export const DESKTOP_MAP_MAX_HYSTERESIS_EDGE_LANDS = 2;
 
+/**
+ * Browser-safe helper computing a padded geographic bounding box (`{ west, south, east, north }`)
+ * around the active map center & zoom for fast viewport-first `GET /api/sculptures?bbox=...` paging.
+ */
+export function computeViewportBboxFromCenter({ lat, lng, zoom = 15, padFactor = 2.2 } = {}) {
+  const cLat = Number(lat);
+  const cLng = Number(lng);
+  if (!Number.isFinite(cLat) || !Number.isFinite(cLng)) return null;
+  const z = Number.isFinite(Number(zoom)) ? Math.max(1, Math.min(22, Number(zoom))) : 15;
+  const pad = Math.max(1, Math.min(6, Number(padFactor) || 2.2));
+  const halfLat = Math.max(0.008, Math.min(85, (180 / Math.pow(2, z)) * 1.4 * pad));
+  const cosLat = Math.max(0.2, Math.abs(Math.cos((cLat * Math.PI) / 180)));
+  const halfLng = Math.max(0.01, Math.min(179, (halfLat / cosLat) * 1.45));
+  const south = Math.max(-85, Number((cLat - halfLat).toFixed(5)));
+  const north = Math.min(85, Number((cLat + halfLat).toFixed(5)));
+  let west = cLng - halfLng;
+  let east = cLng + halfLng;
+  if (halfLng >= 179) {
+    west = -180;
+    east = 180;
+  } else {
+    if (west < -180) west += 360;
+    if (east > 180) east -= 360;
+  }
+  return {
+    west: Number(west.toFixed(5)),
+    south,
+    east: Number(east.toFixed(5)),
+    north
+  };
+}
+
 function isPointInGeoBounds(lat, lng, south, north, west, east) {
   if (lat < south || lat > north) return false;
   if (west <= east) return lng >= west && lng <= east;
