@@ -4218,30 +4218,17 @@ function useNotificationEngine({
             <div className="notif-history-heading">
               <XeroIcon emoji="🕘" size={14} alt="" />
               <strong>History</strong>
-              {!historyLoading && (historyItems.length > 0 || historyTotalCount > 0) && (
-                <span className="notif-history-count-pill" data-testid="notif-history-count">
-                  {countLabel}
-                </span>
+              {historyLoading ? (
+                <SprayCanPendingLoader size={12} />
+              ) : (
+                (historyItems.length > 0 || historyTotalCount > 0) && (
+                  <span className="notif-history-count-pill" data-testid="notif-history-count">
+                    {countLabel}
+                  </span>
+                )
               )}
             </div>
-            <button
-              type="button"
-              className="notif-history-refresh-btn"
-              data-testid="notif-history-refresh-btn"
-              aria-label="Refresh notification history"
-              title="Refresh history"
-              disabled={historyLoading}
-              onClick={() =>
-                loadNotificationHistory({
-                  offset: 0,
-                  append: false,
-                  query: historySearch,
-                  filter: historyFilter
-                })
-              }
-            >
-              {historyLoading ? <SprayCanPendingLoader size={13} /> : '↻'}
-            </button>
+            <span className="notif-history-bar-spacer" aria-hidden="true" />
           </div>
 
           <div className="notif-history-search-wrap">
