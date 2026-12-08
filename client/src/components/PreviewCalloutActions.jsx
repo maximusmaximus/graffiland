@@ -5,7 +5,7 @@ import XeroIcon from './XeroIcon.jsx';
 /**
  * Shared inline action buttons rendered on the right edge of floating PREVIEW
  * callout labels across PlotVisitView, MobileIsometricMap, and LandIsometricPreview:
- *   [👁️ Open 3D Preview]  [✅ Approve]  [❌ Reject]
+ *   [👀 Open 3D Preview]  [✅ Approve]  [❌ Reject]
  *
  * Keeps `data-testid="plot-preview-label"` textContent untouched because these
  * buttons sit as siblings next to `.plot-iso-callout-main`.
@@ -51,7 +51,7 @@ export default function PreviewCalloutActions({
           onOpenPreview?.(sculpture);
         }}
       >
-        👁️
+        <XeroIcon emoji="👀" size={iconSize} alt="" />
       </button>
       {showQuickActions && typeof onApprove === 'function' && (
         <button

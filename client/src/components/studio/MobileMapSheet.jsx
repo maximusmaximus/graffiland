@@ -64,6 +64,7 @@ export default function MobileMapSheet({
   pendingActionSlowId = '',
   mapSelectedSculpture = null,
   selectedParcelId = '',
+  shareHighlightParcelId = '',
   focusParcelTick = 0,
   initialDimensionMode = '3d',
   initialListTab = 'lands',
@@ -1230,6 +1231,12 @@ export default function MobileMapSheet({
             userLocation={location}
             selectedParcelId={effectiveSelectedParcelId}
             selectedSculptureId={mapSelectedSculpture?.id || ''}
+            highlightLandShareButtons={Boolean(
+              shareHighlightParcelId &&
+                effectiveSelectedParcelId &&
+                String(effectiveSelectedParcelId).trim().toUpperCase() ===
+                  String(shareHighlightParcelId).trim().toUpperCase()
+            )}
             focusParcelTick={focusParcelTick + localFocusTick}
             isFullExpanded={isFullMap}
             hideFloatingButtons={searchPopupOpen}

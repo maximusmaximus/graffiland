@@ -418,17 +418,48 @@ export default function DesktopHub({
   const [previewApprovalBusyAction, setPreviewApprovalBusyAction] = useState('');
   const [previewApprovalSlowId, setPreviewApprovalSlowId] = useState('');
   const [previewApprovalErrors, setPreviewApprovalErrors] = useState({});
+  const [shareHighlightParcelId, setShareHighlightParcelId] = useState('');
+  const shareHighlightTimerRef = useRef(null);
+
+  const triggerLandShareHighlight = useCallback((parcelId) => {
+    if (shareHighlightTimerRef.current) {
+      clearTimeout(shareHighlightTimerRef.current);
+      shareHighlightTimerRef.current = null;
+    }
+    const cleanPid = String(parcelId || '').trim().toUpperCase();
+    if (!cleanPid) {
+      setShareHighlightParcelId('');
+      return;
+    }
+    setShareHighlightParcelId(cleanPid);
+    shareHighlightTimerRef.current = setTimeout(() => {
+      setShareHighlightParcelId((cur) => (cur === cleanPid ? '' : cur));
+      shareHighlightTimerRef.current = null;
+    }, 28000);
+  }, []);
 
   useEffect(() => {
-    return subscribePendingRequestResolved(({ requestId }) => {
+    return () => {
+      if (shareHighlightTimerRef.current) {
+        clearTimeout(shareHighlightTimerRef.current);
+        shareHighlightTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    return subscribePendingRequestResolved(({ requestId, outcome, parcelId: resolvedParcelId }) => {
       setPendingApprovals((prev) =>
         prev.some((r) => r?.id === requestId) ? prev.filter((r) => r?.id !== requestId) : prev
       );
       setSelected((prev) =>
         prev?.isPendingPreview && prev.pendingRequestId === requestId ? null : prev
       );
+      if (outcome === 'approved' && resolvedParcelId) {
+        triggerLandShareHighlight(resolvedParcelId);
+      }
     });
-  }, []);
+  }, [triggerLandShareHighlight]);
   const notifiedRepairKeysRef = useRef(new Set());
   const [mcpNotice, setMcpNotice] = useState('');
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
@@ -1500,6 +1531,7 @@ export default function DesktopHub({
         setLandManageOpen(false);
         setAddItemParcelId('');
         setGovernanceOpen(false);
+        triggerLandShareHighlight(outcome.parcelId || outcome.parcel?.parcelId || '');
         openLandShowcase(outcome.parcel, {
           approvalNotice,
           initialSculpture: outcome.sculpture
@@ -1588,6 +1620,7 @@ export default function DesktopHub({
         setLandManageOpen(false);
         setAddItemParcelId('');
         setGovernanceOpen(false);
+        triggerLandShareHighlight(outcome.parcelId || reqItem.parcelId || '');
         openLandShowcase(outcome.parcel, {
           approvalNotice: outcome.notice,
           initialSculpture: outcome.sculpture
@@ -3809,6 +3842,7 @@ export default function DesktopHub({
               }
               selectedSculptureId={selected?.id || lastSculpture?.id || ''}
               selectedParcelId={selectedLandParcelId}
+              shareHighlightParcelId={shareHighlightParcelId}
               initialView={mapViewport}
               focusTarget={mapFocusTarget}
               onViewportChange={handleViewportChange}
@@ -5026,6 +5060,7 @@ export default function DesktopHub({
           loading={Boolean(visitedParcel.loading)}
           error={visitedParcel.error || ''}
           approvalNotice={visitedParcel.approvalNotice || null}
+          highlightedShareParcelId={shareHighlightParcelId}
           onSelectNeighborParcel={async (neighborParcel) => {
             if (!neighborParcel?.parcelId) return;
             const hasLocalCoords = Boolean(resolveLandCoords(neighborParcel));
@@ -5216,6 +5251,7 @@ export default function DesktopHub({
                   .trim()
                   .toUpperCase();
                 if (mintedPid) {
+                  triggerLandShareHighlight(mintedPid);
                   setVisitedParcel((prev) => {
                     const curPid = String(prev?.parcel?.parcelId || '').trim().toUpperCase();
                     if (!prev || curPid !== mintedPid) return prev;

@@ -648,6 +648,7 @@ export default function MapView3D({
   focusArea: _focusArea = false,
   selectedSculptureId = '',
   selectedParcelId = '',
+  shareHighlightParcelId = '',
   initialView = null,
   config = null,
   onViewportChange = null,
@@ -4174,9 +4175,23 @@ export default function MapView3D({
       }
 
       const parcelInPreviewMode = pendingPreviewParcelIds.has(pid);
+      const shareHighlightPidUpper = String(shareHighlightParcelId || '').trim().toUpperCase();
+      const shouldHighlightShare = Boolean(
+        !parcelInPreviewMode && shareHighlightPidUpper && pid === shareHighlightPidUpper
+      );
       if (parcelInPreviewMode) {
         labelPill.classList.add('is-preview-mode');
         labelPill.dataset.previewMode = 'true';
+      }
+      if (shouldHighlightShare) {
+        labelPill.classList.add('has-share-highlight');
+        labelPill.dataset.shareHighlighted = 'true';
+        shareBtn.classList.add('is-share-highlighted');
+        shareBtn.dataset.shareHighlighted = 'true';
+        shareBtn.title = `Model is live! Copy share link for ${landName}`;
+        xShareLink.classList.add('is-share-highlighted');
+        xShareLink.dataset.shareHighlighted = 'true';
+        xShareLink.title = `Model is live! Share ${landName} on X (Twitter)`;
       }
       const pillChildren = [badge];
       if (detailsBtn) pillChildren.push(detailsBtn);
@@ -4203,7 +4218,7 @@ export default function MapView3D({
       }
       pinMap.clear();
     };
-  }, [parcels, sculptures, ownedParcelIds, drawWireframes]);
+  }, [parcels, sculptures, ownedParcelIds, shareHighlightParcelId, drawWireframes]);
 
   // Close search dropdown on outside click
   useEffect(() => {

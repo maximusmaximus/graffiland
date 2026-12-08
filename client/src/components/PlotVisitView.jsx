@@ -145,6 +145,7 @@ export default function PlotVisitView({
   loading = false,
   error = '',
   approvalNotice = null,
+  highlightedShareParcelId = '',
   onViewInAR = null,
   onMakeArt = null,
   onOpenLandChat = null,
@@ -655,11 +656,13 @@ export default function PlotVisitView({
     [pendingPreviewSculptures.length, visibleSculptures]
   );
 
+  const effectiveShareHighlightParcelId =
+    shareHighlightParcelId || String(highlightedShareParcelId || '').trim().toUpperCase();
   const highlightLandShareButtons = Boolean(
     !isPreviewMode &&
       activeParcel?.parcelId &&
-      shareHighlightParcelId &&
-      String(activeParcel.parcelId).trim().toUpperCase() === shareHighlightParcelId
+      effectiveShareHighlightParcelId &&
+      String(activeParcel.parcelId).trim().toUpperCase() === effectiveShareHighlightParcelId
   );
 
   const selectedArtwork = useMemo(() => {
@@ -2496,7 +2499,8 @@ export default function PlotVisitView({
     loading,
     isDesktop,
     activeParcel?.parcelId,
-    hasHeaderUser
+    hasHeaderUser,
+    isPreviewMode
   ]);
 
   // Measure the live rendered bottom edge of the floating top Land header + any visible banner
@@ -2644,7 +2648,7 @@ export default function PlotVisitView({
 
           <div className="plot-visit-header-actions" data-testid="plot-visit-header-actions">
             <GlobalNotificationBell compact testId="plot-visit-notif-bell-btn" />
-            {activeParcel && (
+            {activeParcel && !isPreviewMode && (
               <>
                 <button
                   type="button"

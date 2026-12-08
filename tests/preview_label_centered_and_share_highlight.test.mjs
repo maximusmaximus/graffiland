@@ -154,22 +154,44 @@ describe('Preview mode centered enlarged label, hidden share buttons until minte
     }
   });
 
-  test('MapView3D and styles.css wire preview-mode share hiding, centered enlarged preview tier, and reduced-motion-safe share highlights', () => {
+  test('MapView3D, DesktopHub, MobileStudio, MobileMapSheet, PreviewCalloutActions, and styles.css wire full preview/share consistency', () => {
     const map3dSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/MapView3D.jsx'), 'utf8');
+    const desktopSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/DesktopHub.jsx'), 'utf8');
+    const mobileSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/MobileStudio.jsx'), 'utf8');
+    const sheetSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/studio/MobileMapSheet.jsx'), 'utf8');
+    const actionsSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/PreviewCalloutActions.jsx'), 'utf8');
     const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
 
+    // Preview label open button uses 👀 XeroIcon (matching live model labels & Inspect Model)
+    assert.match(actionsSrc, /data-testid="plot-preview-open-btn"[\s\S]{0,480}<XeroIcon emoji="👀"/);
+    assert.doesNotMatch(actionsSrc, />\s*👁️\s*</);
+
+    // 3D World Map hides share/X during preview mode and highlights minted land pin's share/X
     assert.match(map3dSrc, /pendingPreviewParcelIds/);
+    assert.match(map3dSrc, /shareHighlightParcelId\s*=\s*''/);
     assert.match(map3dSrc, /if \(!parcelInPreviewMode\)\s*\{\s*pillChildren\.push\(shareBtn, xShareLink\);/);
     assert.match(map3dSrc, /if \(!pidUpper \|\| !pendingPreviewParcelIds\.has\(pidUpper\)\)/);
+    assert.match(map3dSrc, /shareBtn\.classList\.add\('is-share-highlighted'\)/);
+    assert.match(map3dSrc, /xShareLink\.classList\.add\('is-share-highlighted'\)/);
+    assert.match(map3dSrc, /\[parcels, sculptures, ownedParcelIds, shareHighlightParcelId, drawWireframes\]/);
+
+    // DesktopHub & MobileStudio propagate 28s post-mint highlight into MapView3D, MobileMapSheet & PlotVisitView
+    assert.match(desktopSrc, /shareHighlightParcelId=\{shareHighlightParcelId\}/);
+    assert.match(desktopSrc, /highlightedShareParcelId=\{shareHighlightParcelId\}/);
+    assert.match(mobileSrc, /publishedParcelId[\s\S]{0,180}triggerLandShareHighlight\(publishedParcelId\)/);
+    assert.match(mobileSrc, /shareHighlightParcelId=\{shareHighlightParcelId\}/);
+    assert.match(mobileSrc, /highlightedShareParcelId=\{shareHighlightParcelId\}/);
+    assert.match(sheetSrc, /highlightLandShareButtons=\{Boolean\(/);
 
     assert.match(css, /\.plot-iso-artwork-callout\.is-center\s*\{/);
     assert.match(css, /\.plot-iso-artwork-callout\.is-center \.plot-iso-callout-title-row\s*\{[^}]*justify-content:\s*flex-start;/);
     assert.match(css, /\.plot-iso-artwork-callout\.is-callout-preview-lg\s*\{[^}]*min-height:\s*42px;/);
-    assert.match(css, /\.plot-iso-land-label-pill\.has-share-highlight\s*\{/);
-    assert.match(css, /\.plot-iso-land-copy-btn\.is-share-highlighted:not\(\.is-copied\)\s*\{/);
-    assert.match(css, /\.plot-iso-land-x-btn\.is-share-highlighted\s*\{/);
+    assert.match(css, /\.plot-iso-land-label-pill\.has-share-highlight,\s*\.map3d-land-label-pill\.has-share-highlight\s*\{/);
+    assert.match(css, /\.plot-iso-land-copy-btn\.is-share-highlighted:not\(\.is-copied\),\s*\.map3d-land-label-copy-btn\.is-share-highlighted:not\(\.is-copied\)\s*\{/);
+    assert.match(css, /\.plot-iso-land-x-btn\.is-share-highlighted,\s*\.map3d-land-label-x-btn\.is-share-highlighted\s*\{/);
+    assert.match(css, /\.map3d-owned-action-pin\.is-compact-name-only \.map3d-land-label-pill\.has-share-highlight \.map3d-land-label-copy-btn\.is-share-highlighted/);
     assert.match(css, /\.plot-visit-header-actions \.btn\.is-share-highlighted\s*\{/);
-    assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.plot-iso-land-x-btn\.is-share-highlighted/);
+    assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.map3d-land-label-x-btn\.is-share-highlighted/);
   });
 
   describe('PlotVisitView full preview → minted lifecycle (React + jsdom)', () => {
@@ -372,6 +394,13 @@ describe('Preview mode centered enlarged label, hidden share buttons until minte
       assert.ok(previewCallout.classList.contains('is-callout-preview-lg'));
       assert.ok(previewLabelBtn.textContent.includes('Cascades Frog'));
 
+      // Preview open button renders 👀 XeroIcon (1f440) matching live model labels
+      const openPreviewBtn = view.getByTestId('plot-preview-open-btn');
+      assert.ok(
+        openPreviewBtn.innerHTML.includes('1f440') || openPreviewBtn.textContent.includes('👀'),
+        'Preview label open button should use 👀 emoji icon'
+      );
+
       assert.equal(
         view.queryByTestId('plot-land-label-copy-btn'),
         null,
@@ -387,8 +416,16 @@ describe('Preview mode centered enlarged label, hidden share buttons until minte
         null,
         'Floating artwork label share buttons must stay hidden during preview mode'
       );
-      assert.equal(view.getByTestId('plot-share-btn').getAttribute('data-share-highlighted'), null);
-      assert.equal(view.getByTestId('plot-share-x-btn').getAttribute('data-share-highlighted'), null);
+      assert.equal(
+        view.queryByTestId('plot-share-btn'),
+        null,
+        'Top-right header Share button must also stay hidden during preview mode'
+      );
+      assert.equal(
+        view.queryByTestId('plot-share-x-btn'),
+        null,
+        'Top-right header X.com button must also stay hidden during preview mode'
+      );
 
       // 2) Approve / mint the preview model directly from its quick-approve button
       RTL.fireEvent.click(view.getByTestId('plot-preview-label-approve-btn'));
@@ -439,6 +476,23 @@ describe('Preview mode centered enlarged label, hidden share buttons until minte
       assert.equal(view.getByTestId('plot-land-label-copy-btn').getAttribute('data-share-highlighted'), null);
       assert.equal(view.getByTestId('plot-land-label-x-btn').getAttribute('data-share-highlighted'), null);
       assert.equal(view.getByTestId('plot-share-btn').getAttribute('data-share-highlighted'), null);
+
+      // 4) External highlightedShareParcelId (e.g. from AR publish flow) lights up matching land immediately
+      view.rerender(
+        React.createElement(PlotVisitView, {
+          variant: 'mobile',
+          user: ownerUser,
+          parcel: otherParcel,
+          sculptures: [],
+          allParcels: [hopParcel, otherParcel],
+          highlightedShareParcelId: 'GLAND-OTHER2',
+          onClose: () => {}
+        })
+      );
+      assert.equal(view.getByTestId('plot-land-label-copy-btn').getAttribute('data-share-highlighted'), 'true');
+      assert.equal(view.getByTestId('plot-land-label-x-btn').getAttribute('data-share-highlighted'), 'true');
+      assert.equal(view.getByTestId('plot-share-btn').getAttribute('data-share-highlighted'), 'true');
+      assert.equal(view.getByTestId('plot-share-x-btn').getAttribute('data-share-highlighted'), 'true');
 
       view.unmount();
     });
