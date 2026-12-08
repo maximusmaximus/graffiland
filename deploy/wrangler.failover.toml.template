@@ -1,0 +1,51 @@
+# Failover Cloudflare Worker configuration template for SPRAY.LAND Disaster Recovery.
+# Generated automatically by `scripts/dr-bootstrap.mjs` — NEVER point this at primary
+# production bindings while the primary deployment is active unless intentionally cutting over.
+
+name = "{{WORKER_NAME}}"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+workers_dev = true
+
+{{ROUTES_BLOCK}}
+
+[assets]
+directory = "../dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+html_handling = "auto-trailing-slash"
+run_worker_first = ["/*", "!/assets/*", "!/draco/*"]
+
+[vars]
+PUBLIC_URL = "{{PUBLIC_URL}}"
+API_ORIGIN = "{{API_ORIGIN}}"
+ALLOW_DEV_GOOGLE_AUTH = "false"
+ROBINHOOD_NETWORK = "{{ROBINHOOD_NETWORK}}"
+ROBINHOOD_RESALE_FEE_BPS = "{{ROBINHOOD_RESALE_FEE_BPS}}"
+IPFS_GATEWAY = "{{IPFS_GATEWAY}}"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "{{D1_DATABASE_NAME}}"
+database_id = "{{D1_DATABASE_ID}}"
+
+[[kv_namespaces]]
+binding = "IPFS_KV"
+id = "{{KV_NAMESPACE_ID}}"
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "{{R2_BUCKET_NAME}}"
+
+[[durable_objects.bindings]]
+name = "PAIR_COORDINATOR"
+class_name = "PairCoordinator"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PairCoordinator"]
+
+[triggers]
+crons = ["*/30 * * * *"]
