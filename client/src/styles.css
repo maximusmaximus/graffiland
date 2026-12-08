@@ -31925,3 +31925,1286 @@ body.is-whats-new-page {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ============================================================================
+   Land DAO Eligibility Notification Actions, Multi-Step Wizard & /dao Guide
+   ============================================================================ */
+.notif-dao-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.notif-dao-approve-btn {
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.92), rgba(14, 196, 174, 0.92));
+  color: #04131c;
+  font-weight: 800;
+}
+
+.notif-dao-reject-btn {
+  border-color: rgba(255, 107, 107, 0.58) !important;
+  color: #ffb8b8 !important;
+  background: rgba(120, 22, 34, 0.34) !important;
+}
+
+.notif-dao-info-btn {
+  border-color: rgba(102, 163, 224, 0.55) !important;
+  color: #cde8ff !important;
+}
+
+.dao-wizard-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: rgba(3, 8, 18, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+.dao-wizard-modal {
+  width: min(560px, calc(100vw - 24px));
+  max-width: 100%;
+  max-height: min(90dvh, 840px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(0, 245, 212, 0.34);
+  background: linear-gradient(180deg, rgba(10, 20, 36, 0.98), rgba(6, 12, 24, 0.99));
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68), 0 0 32px rgba(0, 245, 212, 0.14);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.dao-wizard-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dao-wizard-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.dao-wizard-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #f3fbff;
+}
+
+.dao-wizard-subtitle {
+  font-size: 12px;
+  color: #8ab4d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dao-wizard-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dao-wizard-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dao-wizard-step-pill {
+  flex: 1 1 auto;
+  text-align: center;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #7c97b3;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+
+.dao-wizard-step-pill.is-active {
+  color: #04131c;
+  background: #00f5d4;
+  border-color: #00f5d4;
+}
+
+.dao-wizard-step-pill.is-done {
+  color: #9bfcf0;
+  background: rgba(0, 245, 212, 0.14);
+  border-color: rgba(0, 245, 212, 0.35);
+}
+
+.dao-wizard-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+}
+
+.dao-wizard-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 36px 12px;
+}
+
+.dao-wizard-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dao-elig-hero-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(0, 245, 212, 0.1);
+  border: 1px solid rgba(0, 245, 212, 0.32);
+}
+
+.dao-elig-count-badge {
+  font-size: 12.5px;
+  color: #a9fff2;
+  white-space: nowrap;
+}
+
+.dao-elig-hero-note {
+  font-size: 12px;
+  color: #d6eaf8;
+}
+
+.dao-section-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #dff2ff;
+}
+
+.dao-section-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #dff2ff;
+}
+
+.dao-muted-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #9bb4cd;
+}
+
+.dao-warn-box {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 209, 102, 0.45);
+  background: rgba(120, 84, 14, 0.22);
+  color: #ffe8a3;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.dao-warn-box.is-blocker {
+  border-color: rgba(255, 107, 107, 0.65);
+  background: rgba(130, 24, 34, 0.3);
+  color: #ffc2c2;
+}
+
+.dao-warn-box p {
+  margin: 4px 0 0;
+}
+
+.dao-preset-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dao-preset-card {
+  appearance: none;
+  text-align: left;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #f0f8ff;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+
+.dao-preset-card.is-selected {
+  border-color: #00f5d4;
+  background: rgba(0, 245, 212, 0.14);
+  box-shadow: 0 0 16px rgba(0, 245, 212, 0.18);
+}
+
+.dao-preset-card.is-locked {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.dao-preset-card-top {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dao-preset-card-top strong {
+  font-size: 14px;
+}
+
+.dao-preset-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #9bb4cd;
+}
+
+.dao-preset-tag.is-ready {
+  color: #8affea;
+}
+
+.dao-preset-card-meta {
+  font-size: 10.5px;
+  color: #b4cde4;
+  line-height: 1.3;
+}
+
+.dao-wizard-full-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.dao-wait-card {
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(102, 163, 224, 0.34);
+  background: rgba(20, 42, 72, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dao-wait-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dao-wizard-footer-row {
+  display: flex;
+  justify-content: center;
+}
+
+.dao-danger-banner {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 107, 107, 0.72);
+  background: linear-gradient(135deg, rgba(140, 22, 36, 0.4), rgba(54, 14, 22, 0.65));
+  color: #ffd5d5;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.dao-danger-banner-title {
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #ff9c9c;
+  margin-bottom: 4px;
+}
+
+.dao-danger-banner p {
+  margin: 0;
+}
+
+.dao-impact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dao-impact-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.035);
+  font-size: 12px;
+  line-height: 1.42;
+}
+
+.dao-impact-emoji {
+  font-size: 18px;
+  line-height: 1.2;
+  flex-shrink: 0;
+}
+
+.dao-impact-item strong {
+  color: #eff8ff;
+}
+
+.dao-impact-item p {
+  margin: 2px 0 0;
+  color: #aec7de;
+}
+
+.dao-chain-pill {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(255, 209, 102, 0.16);
+  border: 1px solid rgba(255, 209, 102, 0.45);
+  color: #ffe8a3;
+}
+
+.dao-chain-pill.is-live {
+  background: rgba(0, 245, 212, 0.16);
+  border-color: rgba(0, 245, 212, 0.5);
+  color: #9bfcf0;
+}
+
+.dao-custodian-preview-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.dao-custodian-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 7px;
+  max-height: 165px;
+  overflow-y: auto;
+}
+
+.dao-custodian-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(6, 14, 26, 0.6);
+  font-size: 11.5px;
+}
+
+.dao-seat-num {
+  font-weight: 800;
+  color: #00f5d4;
+  min-width: 24px;
+}
+
+.dao-seat-name {
+  font-weight: 700;
+  color: #eef7ff;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dao-seat-src {
+  font-size: 10.5px;
+  color: #9bb4cd;
+  white-space: nowrap;
+}
+
+.dao-ack-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dao-ack-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 11.8px;
+  line-height: 1.38;
+  color: #e4f2ff;
+  cursor: pointer;
+}
+
+.dao-ack-row input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: #00f5d4;
+}
+
+.dao-wizard-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.dao-wizard-nav-row.is-centered {
+  justify-content: center;
+}
+
+.btn-danger-strong {
+  background: linear-gradient(135deg, #e63946, #b5172d);
+  border: 1px solid rgba(255, 145, 155, 0.72);
+  color: #ffffff;
+  font-weight: 800;
+  box-shadow: 0 6px 20px rgba(230, 57, 70, 0.36);
+}
+
+.dao-captcha-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dao-pow-pill {
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffe8a3;
+  background: rgba(255, 209, 102, 0.14);
+  border: 1px solid rgba(255, 209, 102, 0.35);
+  align-self: flex-start;
+}
+
+.dao-pow-pill.is-ready {
+  color: #9bfcf0;
+  background: rgba(0, 245, 212, 0.14);
+  border-color: rgba(0, 245, 212, 0.45);
+}
+
+.dao-turnstile-box {
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(102, 163, 224, 0.35);
+  background: rgba(12, 26, 46, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dao-inline-err {
+  font-size: 11.5px;
+  color: #ff9c9c;
+}
+
+.dao-captcha-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.dao-captcha-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dao-captcha-prompt-chip {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(0, 245, 212, 0.55);
+  background: rgba(6, 16, 30, 0.8);
+  font-size: 11px;
+  font-weight: 700;
+  color: #eef8ff;
+  white-space: nowrap;
+}
+
+.dao-captcha-prompt-chip.is-picked {
+  opacity: 0.65;
+  text-decoration: line-through;
+}
+
+.dao-captcha-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dao-captcha-tile {
+  position: relative;
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 6px;
+  border-radius: 12px;
+  border: 2px solid var(--tile-ring, #00f5d4);
+  background: rgba(8, 18, 34, 0.88);
+  color: #f0f8ff;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.dao-captcha-tile.is-shape-circle {
+  border-radius: 24px;
+}
+
+.dao-captcha-tile.is-shape-diamond {
+  border-style: dashed;
+}
+
+.dao-captcha-tile.is-picked {
+  background: rgba(0, 245, 212, 0.22);
+  box-shadow: 0 0 0 2px #00f5d4 inset, 0 0 14px rgba(0, 245, 212, 0.35);
+  transform: scale(0.96);
+}
+
+.dao-captcha-pick-badge {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #00f5d4;
+  color: #04131c;
+  font-size: 10.5px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dao-captcha-tile-glyph {
+  font-size: 24px;
+  line-height: 1.1;
+  display: inline-block;
+}
+
+.dao-captcha-tile-tag {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #c2dcf2;
+}
+
+.dao-captcha-math-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dao-captcha-math-svg {
+  width: 200px;
+  max-width: 100%;
+  height: 46px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.dao-captcha-math-input {
+  width: 110px;
+  max-width: 100%;
+  font-weight: 800;
+  text-align: center;
+}
+
+.dao-field-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dao-field-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #dff2ff;
+}
+
+.dao-final-desc-input {
+  resize: vertical;
+  min-height: 74px;
+}
+
+.dao-presence-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dao-notify-preview-banner {
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(102, 163, 224, 0.45);
+  background: rgba(24, 58, 102, 0.28);
+  color: #d4ebff;
+  font-size: 12px;
+  line-height: 1.42;
+}
+
+.dao-done-panel {
+  align-items: center;
+  text-align: center;
+  padding: 12px 4px;
+}
+
+.dao-done-icon {
+  font-size: 40px;
+  line-height: 1;
+}
+
+.dao-done-panel h3 {
+  margin: 0;
+  font-size: 19px;
+  color: #f3fbff;
+}
+
+.dao-done-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.dao-done-stat {
+  padding: 10px 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(0, 245, 212, 0.28);
+  background: rgba(0, 245, 212, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dao-done-stat span {
+  font-size: 10.5px;
+  color: #9bb4cd;
+}
+
+.dao-done-stat strong {
+  font-size: 14px;
+  color: #effffb;
+}
+
+/* Full-view /dao Guide Page */
+.dao-guide-page {
+  min-height: 100dvh;
+  background:
+    radial-gradient(circle at 12% 10%, rgba(0, 245, 212, 0.14), transparent 36%),
+    radial-gradient(circle at 86% 24%, rgba(102, 163, 224, 0.14), transparent 40%),
+    #060b16;
+  color: #e8f3ff;
+  overflow-x: hidden;
+}
+
+.dao-guide-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  backdrop-filter: blur(12px);
+  background: rgba(6, 11, 22, 0.86);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dao-guide-header-inner {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dao-guide-brand {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.dao-guide-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dao-guide-main {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 28px 16px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 42px;
+}
+
+.dao-guide-hero {
+  text-align: center;
+  padding: 36px 22px;
+  border-radius: 24px;
+  border: 1px solid rgba(0, 245, 212, 0.28);
+  background: linear-gradient(155deg, rgba(10, 28, 44, 0.86), rgba(8, 14, 28, 0.94));
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.dao-guide-eyebrow {
+  display: inline-block;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #8affea;
+  background: rgba(0, 245, 212, 0.14);
+  border: 1px solid rgba(0, 245, 212, 0.35);
+  margin-bottom: 14px;
+}
+
+.dao-guide-hero h1 {
+  margin: 0 0 12px;
+  font-size: clamp(26px, 4.4vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: #f7fcff;
+}
+
+.dao-guide-lead {
+  max-width: 680px;
+  margin: 0 auto 20px;
+  font-size: clamp(14px, 1.9vw, 16.5px);
+  line-height: 1.6;
+  color: #b8d0e8;
+}
+
+.dao-guide-hero-ctas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.dao-guide-hero-pills {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dao-guide-hero-pills span {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cbe2f7;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.dao-guide-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dao-guide-section-head h2 {
+  margin: 0 0 4px;
+  font-size: clamp(20px, 2.8vw, 26px);
+  color: #f4fbff;
+}
+
+.dao-guide-section-head p {
+  margin: 0;
+  font-size: 13.5px;
+  color: #9ab4ce;
+}
+
+.dao-guide-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.dao-guide-grid.is-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dao-guide-grid.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.dao-guide-grid.is-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dao-guide-card {
+  padding: 16px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(12, 22, 38, 0.78);
+}
+
+.dao-guide-card.is-highlight {
+  border-color: rgba(0, 245, 212, 0.25);
+  background: linear-gradient(160deg, rgba(12, 30, 48, 0.85), rgba(8, 16, 30, 0.9));
+}
+
+.dao-guide-card h3 {
+  margin: 0;
+  font-size: 14.5px;
+  color: #f3fbff;
+}
+
+.dao-guide-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #a9c3dd;
+}
+
+.dao-guide-tier-card {
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid rgba(102, 163, 224, 0.3);
+  background: rgba(10, 20, 36, 0.85);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dao-guide-tier-badge {
+  align-self: flex-start;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(0, 245, 212, 0.14);
+  color: #8affea;
+}
+
+.dao-guide-tier-num {
+  font-size: 28px;
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+}
+
+.dao-guide-tier-meta {
+  font-size: 12.5px;
+  color: #cde4f9;
+}
+
+.dao-guide-tier-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #9bb4cd;
+}
+
+.dao-guide-milestones-card {
+  padding: 16px 18px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dao-guide-milestones-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #f1faff;
+}
+
+.dao-guide-milestone-track {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dao-guide-milestone-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  background: rgba(102, 163, 224, 0.14);
+  border: 1px solid rgba(102, 163, 224, 0.4);
+  color: #cde8ff;
+}
+
+.dao-guide-milestone-pill.is-preset {
+  background: rgba(0, 245, 212, 0.14);
+  border-color: rgba(0, 245, 212, 0.48);
+  color: #9bfcf0;
+}
+
+.dao-guide-milestone-arrow {
+  color: #6b88a6;
+  font-weight: 800;
+}
+
+.dao-guide-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dao-guide-step-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+}
+
+.dao-guide-step-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: #00f5d4;
+  color: #04131c;
+  font-size: 12.5px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dao-guide-step-card h3 {
+  margin: 0 0 3px;
+  font-size: 14.5px;
+  color: #f3fbff;
+}
+
+.dao-guide-step-card p {
+  margin: 0;
+  font-size: 12.8px;
+  line-height: 1.48;
+  color: #a9c3dd;
+}
+
+.dao-guide-warning-card {
+  padding: 20px;
+  border-radius: 18px;
+  border: 1.5px solid rgba(255, 107, 107, 0.58);
+  background: linear-gradient(145deg, rgba(112, 22, 34, 0.34), rgba(20, 12, 22, 0.9));
+}
+
+.dao-guide-warning-card h2 {
+  margin: 0 0 12px;
+  font-size: 19px;
+  color: #ffb0b0;
+}
+
+.dao-guide-warning-card ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #ffe2e2;
+}
+
+.dao-guide-faq {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dao-guide-faq-item {
+  padding: 13px 16px;
+  border-radius: 14px;
+}
+
+.dao-guide-faq-item summary {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #eff8ff;
+  cursor: pointer;
+}
+
+.dao-guide-faq-item p {
+  margin: 8px 0 0;
+  font-size: 12.8px;
+  line-height: 1.52;
+  color: #a9c3dd;
+}
+
+.dao-guide-empty-card {
+  text-align: center;
+  padding: 30px 18px;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.dao-guide-empty-emoji {
+  font-size: 32px;
+}
+
+.dao-guide-empty-card h3 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.dao-guide-empty-card p {
+  margin: 0;
+  max-width: 460px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #9bb4cd;
+}
+
+.dao-guide-land-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dao-eligible-land-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1.5px solid rgba(0, 245, 212, 0.36);
+  background: linear-gradient(135deg, rgba(10, 32, 46, 0.88), rgba(8, 16, 30, 0.94));
+}
+
+.dao-eligible-land-card.is-highlighted {
+  border-color: #ffd166;
+  box-shadow: 0 0 24px rgba(255, 209, 102, 0.22);
+}
+
+.dao-eligible-land-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dao-eligible-land-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dao-eligible-land-top h3 {
+  margin: 0;
+  font-size: 16px;
+  color: #f4fbff;
+}
+
+.dao-eligible-count-chip,
+.dao-eligible-focus-chip,
+.dao-preset-ready-chip,
+.dao-next-milestone-chip,
+.dao-warn-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.dao-eligible-count-chip {
+  background: rgba(0, 245, 212, 0.16);
+  color: #8affea;
+  border: 1px solid rgba(0, 245, 212, 0.45);
+}
+
+.dao-eligible-focus-chip {
+  background: rgba(255, 209, 102, 0.22);
+  color: #ffe8a3;
+  border: 1px solid rgba(255, 209, 102, 0.6);
+}
+
+.dao-eligible-land-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: #b4cde4;
+}
+
+.dao-eligible-land-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dao-preset-ready-chip {
+  background: rgba(0, 245, 212, 0.12);
+  color: #9bfcf0;
+  border: 1px solid rgba(0, 245, 212, 0.35);
+}
+
+.dao-next-milestone-chip {
+  background: rgba(102, 163, 224, 0.14);
+  color: #c8e5ff;
+  border: 1px solid rgba(102, 163, 224, 0.35);
+}
+
+.dao-warn-chip {
+  background: rgba(255, 107, 107, 0.18);
+  color: #ffc2c2;
+  border: 1px solid rgba(255, 107, 107, 0.45);
+}
+
+.dao-eligible-land-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dao-guide-subgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.dao-guide-subgroup h3 {
+  margin: 0;
+  font-size: 15.5px;
+  color: #e4f2ff;
+}
+
+.dao-almost-land-card,
+.dao-active-guide-card {
+  padding: 13px 15px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dao-almost-top,
+.dao-almost-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.dao-almost-foot {
+  font-size: 11.5px;
+  color: #9bb4cd;
+}
+
+.dao-almost-foot a {
+  color: #00f5d4;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.dao-almost-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.dao-almost-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #00f5d4, #66a3e0);
+}
+
+.dao-guide-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px 16px 36px;
+  font-size: 12.5px;
+  color: #88a4bf;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.dao-guide-footer a {
+  color: #cfe6fa;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+@media (max-width: 860px) {
+  .dao-guide-grid.is-four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dao-guide-grid.is-three,
+  .dao-guide-grid.is-two {
+    grid-template-columns: 1fr;
+  }
+  .dao-eligible-land-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .dao-eligible-land-actions {
+    flex-direction: row;
+  }
+}
+
+@media (max-width: 520px) {
+  .dao-preset-cards,
+  .dao-done-stats,
+  .dao-guide-grid.is-four {
+    grid-template-columns: 1fr;
+  }
+  .dao-wizard-modal {
+    padding: 13px;
+  }
+}

@@ -3,6 +3,7 @@ import { api } from '../utils/api.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import InfoTip from './InfoTip.jsx';
+import DaoConversionWizardModal from './DaoConversionWizardModal.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -50,6 +51,7 @@ export default function LandDaoSettingsCard({
   const [reqPresenceMajor, setReqPresenceMajor] = useState(false);
   const [reqPolMajor, setReqPolMajor] = useState(false);
   const [confirmDelegation, setConfirmDelegation] = useState(false);
+  const [conversionModalOpen, setConversionModalOpen] = useState(false);
 
   const loadDao = useCallback(async () => {
     if (!parcelId) return;
@@ -97,38 +99,16 @@ export default function LandDaoSettingsCard({
     }
   };
 
-  const handleActivateDao = async () => {
+  const handleActivateDao = () => {
     if (!parcelId || busy) return;
     if (!confirmDelegation) {
       setErrorMsg('Please confirm full delegation before activating the Land DAO.');
       return;
     }
     triggerHaptic('tap');
-    setBusy('activate');
     setErrorMsg('');
     setNotice('');
-    try {
-      const res = await api.activateLandDao(parcelId, {
-        preset,
-        requirePresenceChat: reqPresenceChat,
-        requirePresenceProposals: reqPresenceProposals,
-        requirePresenceMajorDecisions: reqPresenceMajor,
-        requirePolMajorDecisions: reqPolMajor
-      });
-      triggerHaptic('success');
-      setShowDaoWizard(false);
-      setConfirmDelegation(false);
-      setNotice(
-        `Land DAO (${res?.dao?.preset || preset}) activated! All ${res?.dao?.members?.length || 0} members notified.`
-      );
-      notifySettingsSaved(`Land DAO ${preset} activated!`);
-      onSettingsUpdated?.();
-      await loadDao();
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not activate Land DAO.');
-    } finally {
-      setBusy('');
-    }
+    setConversionModalOpen(true);
   };
 
   if (!parcelId) return null;
@@ -292,6 +272,13 @@ export default function LandDaoSettingsCard({
               >
                 🏛️ {showDaoWizard ? 'Hide DAO Setup' : 'Activate Land DAO'}
               </button>
+              <a
+                className="btn btn-sm btn-ghost"
+                data-testid="land-dao-guide-link"
+                href={`/dao?land=${encodeURIComponent(parcelId)}`}
+              >
+                ℹ️ DAO Guide
+              </a>
             </div>
           </div>
 
@@ -302,8 +289,8 @@ export default function LandDaoSettingsCard({
                 <strong>Convert Land to Structural DAO</strong>
                 <span className="mono" style={{ fontSize: 11 }}>
                   {loading
-                    ? 'Checking chat members…'
-                    : `${eligibleCount} / ${selectedPresetMeta.required} Land Chat members`}
+                    ? 'Checking eligible users…'
+                    : `${eligibleCount} / ${selectedPresetMeta.required} verified users`}
                 </span>
               </div>
 
@@ -397,6 +384,32 @@ export default function LandDaoSettingsCard({
           )}
         </>
       )}
+      <DaoConversionWizardModal
+        open={conversionModalOpen}
+        parcelId={parcelId}
+        landTitleHint={daoState?.displayName || ''}
+        initialStep="confirm"
+        initialPreset={preset}
+        initialPresence={{
+          requirePresenceChat: reqPresenceChat,
+          requirePresenceProposals: reqPresenceProposals,
+          requirePresenceMajorDecisions: reqPresenceMajor,
+          requirePolMajorDecisions: reqPolMajor
+        }}
+        onClose={() => setConversionModalOpen(false)}
+        onOpenGovernance={onOpenGovernance}
+        onActivated={async (res) => {
+          setShowDaoWizard(false);
+          setConfirmDelegation(false);
+          setNotice(
+            `🏛️ Land DAO (${res?.dao?.preset || preset}) activated! ${
+              res?.custodiansNotifiedCount ?? res?.dao?.members?.length ?? 0
+            } Custodians and ${res?.visitorsNotifiedCount ?? 0} visitors notified.`
+          );
+          onSettingsUpdated?.();
+          await loadDao();
+        }}
+      />
     </section>
   );
 }

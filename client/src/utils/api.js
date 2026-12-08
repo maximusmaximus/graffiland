@@ -828,8 +828,21 @@ export const api = {
       body: JSON.stringify(payload)
     }),
   listGovernedLands: () => request('/api/governance/lands'),
+  listDaoEligibleLands: () => request('/api/dao/eligible-lands'),
   getLandDao: (parcelId) =>
     request(`/api/lands/${encodeURIComponent(parcelId)}/dao`),
+  getLandDaoEligibility: (parcelId) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/dao/eligibility`),
+  dismissLandDaoEligibility: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/dao/eligibility/dismiss`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  createDaoActivationChallenge: (parcelId) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/dao/challenge`, {
+      method: 'POST',
+      body: JSON.stringify({})
+    }),
   activateLandDao: (parcelId, payload = {}) =>
     request(`/api/lands/${encodeURIComponent(parcelId)}/dao/activate`, {
       method: 'POST',

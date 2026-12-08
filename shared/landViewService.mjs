@@ -240,6 +240,13 @@ export async function recordLandView(
     );
   }
 
+  if (cleanType === 'in_person' && safeViewerKey.startsWith('u:')) {
+    // Idempotent check: notify Landholder if this signed-in in-person visitor crossed a DAO threshold
+    await import('./daoService.mjs')
+      .then((mod) => mod.syncLandDaoEligibilityNotification?.(db, { parcelId: cleanId, nowMs }))
+      .catch(() => {});
+  }
+
   const counts = await getLandViewCounts(db, cleanId);
   return {
     ok: true,

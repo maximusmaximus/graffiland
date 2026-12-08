@@ -1650,6 +1650,13 @@ export async function notifyAfterSculpturePublished(
     }
   }
 
+  // 4) Non-blocking DAO eligibility threshold check when a human publishes art onto a Land
+  if (info.parcelId && info.ownerSub && !info.ownerSub.startsWith('agent:')) {
+    await import('./daoService.mjs')
+      .then((mod) => mod.syncLandDaoEligibilityNotification?.(db, { parcelId: info.parcelId }))
+      .catch(() => null);
+  }
+
   return created;
 }
 

@@ -11,6 +11,7 @@ import {
 } from '../shared/agentDiscovery.mjs';
 import { buildLlmsTxt, buildWellKnownAgentCard } from '../shared/agentService.mjs';
 import { TRANSACTION_FEES } from '../shared/constants.mjs';
+import { solvePowStamp } from '../shared/daoCaptcha.mjs';
 import { calculateFeeSplitBreakdown } from '../shared/marketplaceService.mjs';
 
 const ROOT = process.cwd();
@@ -445,10 +446,45 @@ describe('Mobile AR ERC-721 NFT Parity & First-Spark Human Awakener Rights', () 
     }
 
     // Activate 3-of-5 DAO: Seat #1 = Landholder, Seat #2 = Guaranteed First-Spark Awakener, Seats #3-#5 = first 3 chat members
-    const daoRes = await apiJson(`/api/lands/${parcelId}/dao/activate`, {
+    const unverifiedDaoRes = await apiJson(`/api/lands/${parcelId}/dao/activate`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${newHumanOwner.token}` },
       body: JSON.stringify({ preset: '3-of-5' })
+    });
+    assert.equal(unverifiedDaoRes.status, 400);
+    assert.equal(unverifiedDaoRes.body.code, 'CAPTCHA_PHRASE_REQUIRED');
+
+    const challengeRes = await apiJson(`/api/lands/${parcelId}/dao/challenge`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${newHumanOwner.token}` }
+    });
+    assert.equal(
+      challengeRes.status,
+      200,
+      `DAO challenge failed: ${JSON.stringify(challengeRes.body)}`
+    );
+    const ch = challengeRes.body;
+    const selectedTileIds = ch.prompts.map((p) => {
+      const tile = ch.tiles.find((t) => t.label === p.label && t.tag === p.tag);
+      assert.ok(tile, `Missing challenge tile for prompt ${JSON.stringify(p)}`);
+      return tile.id;
+    });
+    const mathExpr = String(ch.mathPrompt).replace(/×/g, '*').replace(/−/g, '-');
+    assert.match(mathExpr, /^[0-9+\-*()\s]+$/);
+    const mathAnswer = Function(`"use strict"; return (${mathExpr});`)();
+    const powNonce = await solvePowStamp(ch.powPrefix, ch.powDifficulty);
+
+    const daoRes = await apiJson(`/api/lands/${parcelId}/dao/activate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${newHumanOwner.token}` },
+      body: JSON.stringify({
+        preset: '3-of-5',
+        challengeId: ch.challengeId,
+        selectedTileIds,
+        mathAnswer: String(mathAnswer),
+        powNonce,
+        confirmPhrase: 'IRREVERSIBLE'
+      })
     });
     assert.ok(
       daoRes.status === 200 || daoRes.status === 201,

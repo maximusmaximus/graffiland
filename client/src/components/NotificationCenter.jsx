@@ -72,6 +72,7 @@ import {
   formatPrivateAgentLabel,
   maskNotificationTextAgentName
 } from '../../../shared/userDisplay.mjs';
+import DaoConversionWizardModal from './DaoConversionWizardModal.jsx';
 import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
 import NotificationModelPreview3D from './NotificationModelPreview3D.jsx';
@@ -468,6 +469,8 @@ function useNotificationEngine({
   const [approvalBusyAction, setApprovalBusyAction] = useState(''); // 'approve' | 'reject' | ''
   const [approvalErrors, setApprovalErrors] = useState({});
   const [approvalNotice, setApprovalNotice] = useState(null);
+  const [daoPromptBusyId, setDaoPromptBusyId] = useState('');
+  const [daoWizardTarget, setDaoWizardTarget] = useState(null);
 
   useEffect(() => {
     setApprovalErrors({});
@@ -1223,7 +1226,9 @@ function useNotificationEngine({
         const pendingPropId =
           n.actionType === 'open_governance_proposal' ? String(n.meta?.proposalId || '') : '';
         if (pendingPropId && pendingGovById.has(pendingPropId)) return false;
-        if (n.actionType === 'sign_snapshot_terms') return false;
+        if (n.actionType === 'sign_snapshot_terms' || n.actionType === 'dao_eligibility_prompt') {
+          return false;
+        }
         return !n.read;
       })
       .map((n) => n.id);
@@ -2205,6 +2210,88 @@ function useNotificationEngine({
     }
   };
 
+  const removeDaoEligibilityNotifLocally = useCallback((parcelId, notifId = '') => {
+    const cleanPid = String(parcelId || '').trim().toUpperCase();
+    const removedUnread = (rawNotificationsRef.current || []).filter((n) => {
+      const matches =
+        (notifId && n.id === notifId) ||
+        (cleanPid &&
+          n.actionType === 'dao_eligibility_prompt' &&
+          String(n.parcelId || '').trim().toUpperCase() === cleanPid);
+      return matches && !n.read && !syncedReadIdsRef.current.has(n.id);
+    });
+    for (const r of removedUnread) {
+      syncedReadIdsRef.current.add(r.id);
+      viewedWhileOpenIdsRef.current.delete(r.id);
+    }
+    const filterFn = (n) =>
+      !(
+        (notifId && n.id === notifId) ||
+        (cleanPid &&
+          n.actionType === 'dao_eligibility_prompt' &&
+          String(n.parcelId || '').trim().toUpperCase() === cleanPid)
+      );
+    rawNotificationsRef.current = (rawNotificationsRef.current || []).filter(filterFn);
+    setRawNotifications((prev) => prev.filter(filterFn));
+    if (removedUnread.length > 0) {
+      setServerUnreadCount((c) => Math.max(0, c - removedUnread.length));
+    }
+  }, []);
+
+  const handleDaoEligibilityApprove = (e, item) => {
+    e.stopPropagation();
+    const pid = String(item?.parcelId || item?.meta?.parcelId || '').trim();
+    if (!pid || daoPromptBusyId) return;
+    trackNotificationResponse(item.id, { popoverWillClose: true });
+    closePopover();
+    setDaoWizardTarget({
+      parcelId: pid,
+      landTitle: String(item?.meta?.landTitle || '').trim(),
+      notificationId: String(item?.id || ''),
+      threshold: Number(item?.meta?.threshold || 0)
+    });
+  };
+
+  const handleDaoEligibilityReject = async (e, item) => {
+    e.stopPropagation();
+    const pid = String(item?.parcelId || item?.meta?.parcelId || '').trim();
+    if (!pid || daoPromptBusyId) return;
+    setDaoPromptBusyId(item.id || pid);
+    try {
+      const res = await api.dismissLandDaoEligibility(pid, {
+        mode: 'reject',
+        threshold: Number(item?.meta?.threshold || 0),
+        notificationId: String(item?.id || '')
+      });
+      trackNotificationResponse(item.id || `dao-elig:${pid}`);
+      scheduleItemExit({ item, outcome: 'rejected' });
+      removeDaoEligibilityNotifLocally(pid, item.id);
+      const nextT = res?.nextThreshold;
+      const landName = String(item?.meta?.landTitle || 'your Land').trim();
+      notifySettingsSaved(
+        nextT
+          ? `Dismissed — we'll notify you again when "${landName}" reaches ${nextT} verified users.`
+          : `DAO prompt dismissed for "${landName}".`
+      );
+    } catch (err) {
+      notifySettingsSaved(`⚠️ ${err?.message || 'Could not dismiss DAO prompt.'}`, {
+        tone: 'error'
+      });
+    } finally {
+      setDaoPromptBusyId('');
+    }
+  };
+
+  const handleDaoEligibilityMoreInfo = (e, item) => {
+    e.stopPropagation();
+    const pid = String(item?.parcelId || item?.meta?.parcelId || '').trim();
+    closePopover();
+    if (typeof window !== 'undefined') {
+      const href = pid ? `/dao?land=${encodeURIComponent(pid)}` : '/dao';
+      window.location.assign(href);
+    }
+  };
+
   const handleSnapshotDecline = async (e, item) => {
     e.stopPropagation();
     if (!item?.id || snapshotOptInBusyId) return;
@@ -2842,12 +2929,15 @@ function useNotificationEngine({
           (Boolean(item.isGovProposal) || item.actionType === 'open_governance_proposal');
         const isSnapshotOptIn = !isLiveLandChat && item.actionType === 'sign_snapshot_terms';
         const isSnapshotReady = !isLiveLandChat && item.actionType === 'open_snapshot';
+        const isDaoEligibilityPrompt =
+          !isLiveLandChat && item.actionType === 'dao_eligibility_prompt';
         const isLandLink =
           !isLiveLandChat &&
           !isApprovalLink &&
           !isGovProposal &&
           !isSnapshotOptIn &&
           !isSnapshotReady &&
+          !isDaoEligibilityPrompt &&
           item.actionType === 'open_land' &&
           Boolean(parcelHref);
         const isArtLink =
@@ -2856,6 +2946,7 @@ function useNotificationEngine({
           !isGovProposal &&
           !isSnapshotOptIn &&
           !isSnapshotReady &&
+          !isDaoEligibilityPrompt &&
           !isLandLink &&
           Boolean(artHref) &&
           (item.actionType === 'open_sculpture' || Boolean(item.sculptureId));
@@ -2865,6 +2956,7 @@ function useNotificationEngine({
             !isApprovalLink &&
             !isSnapshotOptIn &&
             !isSnapshotReady &&
+            !isDaoEligibilityPrompt &&
             !isLandLink &&
             parcelHref
         );
@@ -2912,19 +3004,25 @@ function useNotificationEngine({
                 ? 'notif-live-land-chat-item'
                 : isGovProposal
                 ? 'notif-gov-proposal-item'
+                : isDaoEligibilityPrompt
+                ? 'notif-dao-eligibility-item'
                 : isSnapshotOptIn
                 ? 'notif-snapshot-optin-item'
                 : isSnapshotReady
                 ? 'notif-snapshot-ready-item'
                 : undefined
             }
-            data-parcel-id={isLiveLandChat || isDriftWarning || isGovProposal ? item.parcelId : undefined}
+            data-parcel-id={
+              isLiveLandChat || isDriftWarning || isGovProposal || isDaoEligibilityPrompt
+                ? item.parcelId
+                : undefined
+            }
             data-proposal-id={isGovProposal ? item.meta?.proposalId || undefined : undefined}
             data-request-id={requestId || undefined}
             data-snapshot-id={item.meta?.snapshotId || undefined}
             data-exit-outcome={exitOutcome || undefined}
             onClick={() => {
-              if (isExiting || isSnapshotOptIn || isDriftWarning) return;
+              if (isExiting || isSnapshotOptIn || isDaoEligibilityPrompt || isDriftWarning) return;
               if (isRetryReminder) {
                 trackNotificationResponse(item.id);
                 triggerRetryNotificationAction(item.id);
@@ -3180,7 +3278,7 @@ function useNotificationEngine({
                 </div>
                 );
               })()}
-              {(item.actionLabel || isRetryReminder || isDriftWarning || isLiveLandChat || isGovProposal || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq) || Boolean(shareLinks.primary)) && (
+              {(item.actionLabel || isRetryReminder || isDriftWarning || isLiveLandChat || isGovProposal || isDaoEligibilityPrompt || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq) || Boolean(shareLinks.primary)) && (
                 <div className="notif-item-actions">
                   {isRetryReminder ? (
                     <button
@@ -3358,6 +3456,43 @@ function useNotificationEngine({
                         <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />
                       </button>
                     </>
+                  ) : isDaoEligibilityPrompt ? (
+                    <div className="notif-dao-actions-row">
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary notif-action-btn notif-dao-approve-btn"
+                        data-testid="notif-dao-approve-btn"
+                        title="Choose Custodian size or convert this Land to a DAO"
+                        disabled={Boolean(daoPromptBusyId)}
+                        onClick={(e) => handleDaoEligibilityApprove(e, item)}
+                      >
+                        ✅ Approve
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs notif-action-btn notif-reject-btn notif-dao-reject-btn"
+                        data-testid="notif-dao-reject-btn"
+                        title="Dismiss now — remind me at the next user threshold"
+                        disabled={Boolean(daoPromptBusyId)}
+                        onClick={(e) => handleDaoEligibilityReject(e, item)}
+                      >
+                        {daoPromptBusyId === (item.id || item.parcelId) ? (
+                          <SprayCanPendingLoader size={12} label="Dismissing…" />
+                        ) : (
+                          '❌ Reject'
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-outline notif-action-btn notif-dao-info-btn"
+                        data-testid="notif-dao-info-btn"
+                        title="Read the full Land DAO guide and see all eligible Lands"
+                        disabled={Boolean(daoPromptBusyId)}
+                        onClick={(e) => handleDaoEligibilityMoreInfo(e, item)}
+                      >
+                        ℹ️ More Info
+                      </button>
+                    </div>
                   ) : isGovProposal ? (
                     <button
                       type="button"
@@ -4314,6 +4449,39 @@ function useNotificationEngine({
     ]
   );
 
+  const daoWizardModalNode = (
+    <DaoConversionWizardModal
+      open={Boolean(daoWizardTarget?.parcelId)}
+      parcelId={daoWizardTarget?.parcelId || ''}
+      landTitleHint={daoWizardTarget?.landTitle || ''}
+      notificationId={daoWizardTarget?.notificationId || ''}
+      initialThreshold={daoWizardTarget?.threshold || 0}
+      onClose={() => setDaoWizardTarget(null)}
+      onDismissed={() => {
+        if (daoWizardTarget?.parcelId) {
+          removeDaoEligibilityNotifLocally(
+            daoWizardTarget.parcelId,
+            daoWizardTarget.notificationId
+          );
+        }
+      }}
+      onActivated={() => {
+        if (daoWizardTarget?.parcelId) {
+          removeDaoEligibilityNotifLocally(
+            daoWizardTarget.parcelId,
+            daoWizardTarget.notificationId
+          );
+        }
+        loadNotifications({ silent: true });
+      }}
+      onOpenGovernance={(pid) => {
+        if (onAction) {
+          onAction({ actionType: 'open_governance_land', parcelId: pid });
+        }
+      }}
+    />
+  );
+
   return {
     containerRef,
     contextValue,
@@ -4323,7 +4491,8 @@ function useNotificationEngine({
     open,
     toggleNotifications,
     popoverNode,
-    portalElement
+    portalElement,
+    daoWizardModalNode
   };
 }
 
@@ -4364,6 +4533,7 @@ export function NotificationProvider({
     <NotificationContext.Provider value={engine.contextValue}>
       {children}
       {engine.portalElement}
+      {engine.daoWizardModalNode}
     </NotificationContext.Provider>
   );
 }
@@ -4444,6 +4614,7 @@ function StandaloneNotificationCenter(props) {
         )}
       </button>
       {engine.popoverNode}
+      {engine.daoWizardModalNode}
     </div>
   );
 }
