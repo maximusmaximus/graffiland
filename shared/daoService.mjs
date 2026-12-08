@@ -13,7 +13,12 @@
 import { ethers } from 'ethers';
 import { McpServiceError, normalizeParcelId } from './mcp/helpers.mjs';
 import { isAgentOriginatedLand } from './marketplaceService.mjs';
-import { resolveLandDisplayName } from './landVolume.mjs';
+import {
+  resolveLandDisplayName,
+  slugifyLandTitle,
+  validateLandTitle
+} from './landVolume.mjs';
+import { sanitizeAndValidateText } from './textGuard.mjs';
 import { createNotification } from './notificationService.mjs';
 import {
   DEFAULT_TREASURY_CHAIN_ID,
@@ -25,6 +30,7 @@ import {
 import {
   generateFrameworkId,
   getActiveLandDaoRecord,
+  requireExistingParcel,
   resolveActorLandRole
 } from './frameworkPermissions.mjs';
 import {
@@ -39,6 +45,14 @@ export const DAO_QUORUM_PRESETS = Object.freeze({
   '6-of-11': Object.freeze({ preset: '6-of-11', threshold: 6, memberCap: 11 })
 });
 
+/**
+ * Consecutive unique eligible-human thresholds that trigger Land DAO readiness
+ * notifications (preset tiers 5 -> 9 -> 11, then community milestones 20 -> 35 -> 50).
+ */
+export const DAO_ELIGIBILITY_THRESHOLDS = Object.freeze([5, 9, 11, 20, 35, 50]);
+export const DAO_MIN_ELIGIBLE_USERS = 5;
+export const DAO_MAX_VISITOR_NOTIFS_PER_ACTIVATION = 500;
+
 export function resolveDaoPreset(raw) {
   const clean = String(raw || '3-of-5').trim().toLowerCase();
   const cfg = DAO_QUORUM_PRESETS[clean];
@@ -52,59 +66,226 @@ export function resolveDaoPreset(raw) {
 }
 
 /**
- * Discovers the chronological first N distinct human Land Chat members on a parcel.
- * Always seats the activating Landholder as an ordinary member (seat #1, delegated)
- * followed by the earliest distinct human chat participants (from sculpture_chat_messages,
- * sculpture_chat_grants, and land_chat_whitelist).
+ * Computes threshold and preset readiness summary from a Land's unique eligible human count.
+ * @param {number} rawCount
+ */
+export function computeDaoThresholdProgress(rawCount) {
+  const eligibleCount = Math.max(0, Math.floor(Number(rawCount) || 0));
+  let currentThreshold = 0;
+  let nextThreshold = null;
+  for (const t of DAO_ELIGIBILITY_THRESHOLDS) {
+    if (eligibleCount >= t) currentThreshold = t;
+    else {
+      nextThreshold = t;
+      break;
+    }
+  }
+  const presetList = Object.values(DAO_QUORUM_PRESETS);
+  const reachedPresets = presetList.filter((p) => eligibleCount >= p.memberCap);
+  const nextPreset = presetList.find((p) => eligibleCount < p.memberCap) || null;
+  const highestReachedPreset =
+    reachedPresets.length > 0 ? reachedPresets[reachedPresets.length - 1] : null;
+  return {
+    eligibleCount,
+    minRequired: DAO_MIN_ELIGIBLE_USERS,
+    isEligible: eligibleCount >= DAO_MIN_ELIGIBLE_USERS,
+    currentThreshold,
+    nextThreshold,
+    reachedPresets,
+    highestReachedPreset,
+    nextPreset,
+    thresholds: [...DAO_ELIGIBILITY_THRESHOLDS]
+  };
+}
+
+let _eligibilityCheckedDbs = new WeakSet();
+
+/**
+ * Ensures `land_dao_eligibility_state` exists (idempotent on D1 and Node SQLite).
+ * @param {import('./types.d.ts').DbAdapter} db
+ */
+export async function ensureDaoEligibilityTable(db) {
+  if (!db || _eligibilityCheckedDbs.has(db)) return;
+  try {
+    await db.run(
+      `CREATE TABLE IF NOT EXISTS land_dao_eligibility_state (
+        parcel_id TEXT PRIMARY KEY,
+        last_eligible_count INTEGER NOT NULL DEFAULT 0,
+        last_notified_threshold INTEGER NOT NULL DEFAULT 0,
+        dismissed_threshold INTEGER NOT NULL DEFAULT 0,
+        wait_target_threshold INTEGER NOT NULL DEFAULT 0,
+        last_notified_at TEXT NOT NULL DEFAULT '',
+        dismissed_at TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      )`
+    );
+    _eligibilityCheckedDbs.add(db);
+  } catch {
+    // Fallback gracefully on pre-migrated / read-only DBs
+  }
+}
+
+/**
+ * Discovers distinct eligible signed-in humans on a Land in earliest chronological order
+ * (Hybrid eligibility: Landholder seat #1 + First-Spark awakener on agent-claimed lands +
+ * earliest verified in-person AR/GPS visitors, art contributors, and Land Chat members).
+ *
+ * Anonymous fingerprints (`s:...`, `g:...`) and AI agents (`agent:...`) are excluded.
  *
  * @param {import('./types.d.ts').DbAdapter} db
- * @param {{ parcelId: string, landholderUser: any, memberCap: number }} params
+ * @param {{
+ *   parcelId: string,
+ *   landholderUser?: any,
+ *   landholderSub?: string,
+ *   limit?: number | null,
+ *   hydrateLimit?: number | null
+ * }} params
  */
-export async function resolveFirstNChatMembers(db, { parcelId, landholderUser, memberCap }) {
+export async function resolveEligibleDaoParticipants(
+  db,
+  { parcelId, landholderUser = null, landholderSub = '', limit = null, hydrateLimit = null }
+) {
   const cleanParcelId = normalizeParcelId(parcelId);
 
-  // Gather chronological human chat activity across Land chat board and any sculptures on the Land
-  const participantRows = await db
-    .all(
-      `SELECT user_sub, MIN(first_seen_at) AS first_seen_at
-       FROM (
-         SELECT m.sender_sub AS user_sub, m.created_at AS first_seen_at
-         FROM sculpture_chat_messages m
-         LEFT JOIN sculptures s ON s.id = m.sculpture_id
-         WHERE m.sculpture_id = ? OR (s.parcel_id = ? AND s.hidden = 0)
-         UNION ALL
-         SELECT g.requester_sub AS user_sub, g.created_at AS first_seen_at
-         FROM sculpture_chat_grants g
-         LEFT JOIN sculptures s ON s.id = g.sculpture_id
-         WHERE g.status = 'granted' AND (g.sculpture_id = ? OR (s.parcel_id = ? AND s.hidden = 0))
-         UNION ALL
-         SELECT w.user_sub AS user_sub, w.created_at AS first_seen_at
-         FROM land_chat_whitelist w
-         WHERE w.parcel_id = ?
-       )
-       WHERE user_sub != '' AND user_sub NOT LIKE 'agent:%'
-       GROUP BY user_sub
-       ORDER BY first_seen_at ASC, user_sub ASC`,
-      [cleanParcelId, cleanParcelId, cleanParcelId, cleanParcelId, cleanParcelId]
-    )
-    .catch(() => []);
+  // Separate resilient queries so lightweight test/legacy schemas without optional tables never fail
+  const [chatMsgRows, chatGrantRows, whitelistRows, irlViewRows, sculptureRows, contributorRows] =
+    await Promise.all([
+      db
+        .all(
+          `SELECT m.sender_sub AS user_sub, MIN(m.created_at) AS first_seen_at
+           FROM sculpture_chat_messages m
+           LEFT JOIN sculptures s ON s.id = m.sculpture_id
+           WHERE (m.sculpture_id = ? OR (s.parcel_id = ? AND s.hidden = 0))
+             AND m.sender_sub != '' AND m.sender_sub NOT LIKE 'agent:%'
+           GROUP BY m.sender_sub`,
+          [cleanParcelId, cleanParcelId]
+        )
+        .catch(() => []),
+      db
+        .all(
+          `SELECT g.requester_sub AS user_sub, MIN(g.created_at) AS first_seen_at
+           FROM sculpture_chat_grants g
+           LEFT JOIN sculptures s ON s.id = g.sculpture_id
+           WHERE g.status = 'granted'
+             AND (g.sculpture_id = ? OR (s.parcel_id = ? AND s.hidden = 0))
+             AND g.requester_sub != '' AND g.requester_sub NOT LIKE 'agent:%'
+           GROUP BY g.requester_sub`,
+          [cleanParcelId, cleanParcelId]
+        )
+        .catch(() => []),
+      db
+        .all(
+          `SELECT w.user_sub AS user_sub, MIN(w.created_at) AS first_seen_at
+           FROM land_chat_whitelist w
+           WHERE w.parcel_id = ?
+             AND w.user_sub != '' AND w.user_sub NOT LIKE 'agent:%'
+           GROUP BY w.user_sub`,
+          [cleanParcelId]
+        )
+        .catch(() => []),
+      db
+        .all(
+          `SELECT SUBSTR(viewer_key, 3) AS user_sub, MIN(last_counted_at) AS first_seen_at
+           FROM land_view_events
+           WHERE parcel_id = ? AND view_type = 'in_person' AND viewer_key LIKE 'u:%'
+           GROUP BY viewer_key`,
+          [cleanParcelId]
+        )
+        .catch(() => []),
+      db
+        .all(
+          `SELECT creator_sub AS user_sub, MIN(created_at) AS first_seen_at
+           FROM sculptures
+           WHERE parcel_id = ? AND hidden = 0
+             AND creator_sub != '' AND creator_sub NOT LIKE 'agent:%'
+           GROUP BY creator_sub`,
+          [cleanParcelId]
+        )
+        .catch(() => []),
+      db
+        .all(
+          `SELECT contributor_sub AS user_sub, MIN(created_at) AS first_seen_at
+           FROM land_contributors
+           WHERE parcel_id = ?
+             AND contributor_sub != '' AND contributor_sub NOT LIKE 'agent:%'
+           GROUP BY contributor_sub`,
+          [cleanParcelId]
+        )
+        .catch(() => [])
+    ]);
 
+  /** @type {Map<string, { userSub: string, firstSeenAt: string, source: string, sources: Set<string> }>} */
+  const earliestBySub = new Map();
+  const ingestRows = (rows, source) => {
+    for (const r of rows || []) {
+      const sub = String(r?.user_sub || '').trim();
+      if (!sub || sub.startsWith('agent:')) continue;
+      const seenAt = String(r?.first_seen_at || '');
+      const existing = earliestBySub.get(sub);
+      if (!existing) {
+        earliestBySub.set(sub, {
+          userSub: sub,
+          firstSeenAt: seenAt,
+          source,
+          sources: new Set([source])
+        });
+      } else {
+        existing.sources.add(source);
+        if (seenAt && (!existing.firstSeenAt || seenAt < existing.firstSeenAt)) {
+          existing.firstSeenAt = seenAt;
+          existing.source = source;
+        }
+      }
+    }
+  };
+
+  ingestRows(chatMsgRows, 'chat_member');
+  ingestRows(chatGrantRows, 'chat_member');
+  ingestRows(whitelistRows, 'chat_member');
+  ingestRows(irlViewRows, 'in_person_visit');
+  ingestRows(sculptureRows, 'art_contributor');
+  ingestRows(contributorRows, 'art_contributor');
+
+  const sortedParticipants = Array.from(earliestBySub.values()).sort((a, b) => {
+    if (a.firstSeenAt !== b.firstSeenAt) {
+      if (!a.firstSeenAt) return 1;
+      if (!b.firstSeenAt) return -1;
+      return a.firstSeenAt.localeCompare(b.firstSeenAt);
+    }
+    return a.userSub.localeCompare(b.userSub);
+  });
+
+  const maxItems =
+    limit !== null && limit !== undefined && Number.isFinite(Number(limit)) && Number(limit) > 0
+      ? Math.floor(Number(limit))
+      : Infinity;
+
+  /** @type {Array<{ userSub: string, source: string, sources: string[], firstSeenAt: string }>} */
   const orderedSubs = [];
   const seen = new Set();
 
   // Original landholder becomes ordinary seat #1 upon full delegation (if human)
-  const holderSub = String(landholderUser?.id || '').trim();
-  if (holderSub && !holderSub.startsWith('agent:')) {
-    orderedSubs.push({ userSub: holderSub, source: 'landholder_delegated' });
+  const holderSub = String(landholderUser?.id || landholderSub || '').trim();
+  if (holderSub && !holderSub.startsWith('agent:') && orderedSubs.length < maxItems) {
+    const existingInfo = earliestBySub.get(holderSub);
+    orderedSubs.push({
+      userSub: holderSub,
+      source: 'landholder_delegated',
+      sources: existingInfo
+        ? ['landholder_delegated', ...Array.from(existingInfo.sources)]
+        : ['landholder_delegated'],
+      firstSeenAt: existingInfo?.firstSeenAt || ''
+    });
     seen.add(holderSub);
   }
 
   // Guaranteed Founding DAO Seat for the First-Spark human who awakened an agent-claimed land
   const [stewardRow, deedRow] = await Promise.all([
     db
-      .get('SELECT first_human_sub, steward_sub, steward_type FROM land_steward_state WHERE parcel_id = ?', [
-        cleanParcelId
-      ])
+      .get(
+        'SELECT first_human_sub, steward_sub, steward_type FROM land_steward_state WHERE parcel_id = ?',
+        [cleanParcelId]
+      )
       .catch(() => null),
     db
       .get('SELECT original_steward_address FROM land_deed_nfts WHERE parcel_id = ?', [cleanParcelId])
@@ -117,23 +298,56 @@ export async function resolveFirstNChatMembers(db, { parcelId, landholderUser, m
     firstSparkSub &&
     !firstSparkSub.startsWith('agent:') &&
     !seen.has(firstSparkSub) &&
-    orderedSubs.length < memberCap
+    orderedSubs.length < maxItems
   ) {
-    orderedSubs.push({ userSub: firstSparkSub, source: 'first_spark_awakener' });
+    const existingInfo = earliestBySub.get(firstSparkSub);
+    orderedSubs.push({
+      userSub: firstSparkSub,
+      source: 'first_spark_awakener',
+      sources: existingInfo
+        ? ['first_spark_awakener', ...Array.from(existingInfo.sources)]
+        : ['first_spark_awakener'],
+      firstSeenAt: existingInfo?.firstSeenAt || ''
+    });
     seen.add(firstSparkSub);
   }
 
-  for (const r of participantRows || []) {
-    const sub = String(r.user_sub || '').trim();
-    if (!sub || seen.has(sub) || sub.startsWith('agent:')) continue;
-    orderedSubs.push({ userSub: sub, source: 'chat_member' });
-    seen.add(sub);
-    if (orderedSubs.length >= memberCap) break;
+  for (const entry of sortedParticipants) {
+    if (seen.has(entry.userSub)) continue;
+    orderedSubs.push({
+      userSub: entry.userSub,
+      source: entry.source,
+      sources: Array.from(entry.sources),
+      firstSeenAt: entry.firstSeenAt
+    });
+    seen.add(entry.userSub);
+    if (orderedSubs.length >= maxItems) break;
   }
+
+  const maxHydrate =
+    hydrateLimit !== null &&
+    hydrateLimit !== undefined &&
+    Number.isFinite(Number(hydrateLimit)) &&
+    Number(hydrateLimit) >= 0
+      ? Math.floor(Number(hydrateLimit))
+      : orderedSubs.length;
 
   const hydrated = [];
   for (let i = 0; i < orderedSubs.length; i += 1) {
     const item = orderedSubs[i];
+    if (i >= maxHydrate) {
+      hydrated.push({
+        userSub: item.userSub,
+        walletAddress: '',
+        hasWallet: false,
+        displayName: item.userSub.slice(0, 80),
+        seatIndex: i + 1,
+        source: item.source,
+        sources: item.sources,
+        firstSeenAt: item.firstSeenAt
+      });
+      continue;
+    }
     const uRow = await db
       .get(
         'SELECT id, name, username, wallet_address, custom_payout_address FROM users WHERE id = ?',
@@ -152,9 +366,12 @@ export async function resolveFirstNChatMembers(db, { parcelId, landholderUser, m
     hydrated.push({
       userSub: item.userSub,
       walletAddress,
+      hasWallet: Boolean(walletAddress),
       displayName: String(uRow?.username || uRow?.name || item.userSub).trim().slice(0, 80),
       seatIndex: i + 1,
-      source: item.source
+      source: item.source,
+      sources: item.sources,
+      firstSeenAt: item.firstSeenAt
     });
   }
 
@@ -162,8 +379,602 @@ export async function resolveFirstNChatMembers(db, { parcelId, landholderUser, m
 }
 
 /**
+ * Backward-compatible alias returning the earliest N eligible human DAO candidates
+ * (Landholder seat #1 + First-Spark awakener on agent lands + earliest verified IRL
+ * visitors, art contributors, and Land Chat members).
+ *
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ parcelId: string, landholderUser: any, memberCap: number }} params
+ */
+export async function resolveFirstNChatMembers(db, { parcelId, landholderUser, memberCap }) {
+  return resolveEligibleDaoParticipants(db, {
+    parcelId,
+    landholderUser,
+    limit: memberCap,
+    hydrateLimit: memberCap
+  });
+}
+
+/**
+ * Reads land display metadata, active marketplace listing status, and pending proposal count.
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {string} parcelId
+ */
+async function loadLandConversionContext(db, parcelId) {
+  const cleanParcelId = normalizeParcelId(parcelId);
+  const [curationRow, listingRow, pendingRow, settingsRow] = await Promise.all([
+    db
+      .get(
+        'SELECT custom_name, curation_note, previous_slugs_json FROM parcel_curations WHERE parcel_id = ?',
+        [cleanParcelId]
+      )
+      .catch(() =>
+        db
+          .get('SELECT custom_name, curation_note FROM parcel_curations WHERE parcel_id = ?', [
+            cleanParcelId
+          ])
+          .catch(() => null)
+      ),
+    db
+      .get(
+        "SELECT id, price_eth, status FROM land_marketplace_listings WHERE parcel_id = ? AND status = 'active' LIMIT 1",
+        [cleanParcelId]
+      )
+      .catch(() => null),
+    db
+      .get(
+        "SELECT COUNT(*) AS cnt FROM proposal_queues WHERE parcel_id = ? AND status = 'pending'",
+        [cleanParcelId]
+      )
+      .catch(() => ({ cnt: 0 })),
+    db
+      .get('SELECT frozen FROM land_settings WHERE parcel_id = ?', [cleanParcelId])
+      .catch(() => null)
+  ]);
+  const customName = String(curationRow?.custom_name || '').trim();
+  const curationNote = String(curationRow?.curation_note || '').trim();
+  const displayName = resolveLandDisplayName({ customName, parcelId: cleanParcelId });
+  return {
+    customName,
+    curationNote,
+    previousSlugsJson: String(curationRow?.previous_slugs_json || '[]'),
+    displayName,
+    hasActiveMarketplaceListing: Boolean(listingRow?.id),
+    activeListingId: String(listingRow?.id || ''),
+    activeListingPriceEth: listingRow?.price_eth !== undefined ? Number(listingRow.price_eth) : null,
+    pendingProposalsCount: Number(pendingRow?.cnt || 0),
+    isFrozen: Number(settingsRow?.frozen || 0) === 1
+  };
+}
+
+/**
+ * Checks whether a parcel crossed a new DAO eligibility threshold (5, 9, 11, 20, 35, 50)
+ * and idempotently notifies its human Landholder once per consecutive milestone.
+ *
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ parcelId: string, nowMs?: number, notifyMobileFn?: Function | null }} params
+ */
+export async function syncLandDaoEligibilityNotification(
+  db,
+  { parcelId, nowMs = Date.now(), notifyMobileFn = null }
+) {
+  const cleanParcelId = normalizeParcelId(parcelId);
+  if (!cleanParcelId) return { notified: false, reason: 'invalid_parcel' };
+
+  const activeDao = await getActiveLandDaoRecord(db, cleanParcelId);
+  if (activeDao) return { notified: false, reason: 'dao_already_active' };
+
+  let parcelCtx = null;
+  try {
+    parcelCtx = await requireExistingParcel(db, cleanParcelId);
+  } catch {
+    return { notified: false, reason: 'parcel_not_found' };
+  }
+  const ownerSub = String(parcelCtx?.ownerSub || '').trim();
+  if (!ownerSub || ownerSub.startsWith('agent:')) {
+    return { notified: false, reason: 'non_human_owner' };
+  }
+
+  await ensureDaoEligibilityTable(db);
+  const participants = await resolveEligibleDaoParticipants(db, {
+    parcelId: cleanParcelId,
+    landholderSub: ownerSub,
+    hydrateLimit: 0
+  });
+  const progress = computeDaoThresholdProgress(participants.length);
+  const nowIso = new Date(nowMs).toISOString();
+
+  const existing = await db
+    .get('SELECT * FROM land_dao_eligibility_state WHERE parcel_id = ?', [cleanParcelId])
+    .catch(() => null);
+
+  const prevNotified = Number(existing?.last_notified_threshold || 0);
+  const prevDismissed = Number(existing?.dismissed_threshold || 0);
+  const waitTarget = Number(existing?.wait_target_threshold || 0);
+
+  if (!progress.isEligible || progress.currentThreshold <= 0) {
+    await db
+      .run(
+        `INSERT INTO land_dao_eligibility_state (
+           parcel_id, last_eligible_count, last_notified_threshold, dismissed_threshold,
+           wait_target_threshold, last_notified_at, dismissed_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(parcel_id) DO UPDATE SET
+           last_eligible_count = excluded.last_eligible_count,
+           updated_at = excluded.updated_at`,
+        [
+          cleanParcelId,
+          progress.eligibleCount,
+          prevNotified,
+          prevDismissed,
+          waitTarget,
+          String(existing?.last_notified_at || ''),
+          String(existing?.dismissed_at || ''),
+          nowIso
+        ]
+      )
+      .catch(() => {});
+    return { notified: false, reason: 'below_threshold', ...progress };
+  }
+
+  const alreadyHandledThreshold = Math.max(prevNotified, prevDismissed);
+  const waitingForHigher = waitTarget > 0 && progress.currentThreshold < waitTarget;
+  if (progress.currentThreshold <= alreadyHandledThreshold || waitingForHigher) {
+    await db
+      .run(
+        `UPDATE land_dao_eligibility_state
+         SET last_eligible_count = ?, updated_at = ?
+         WHERE parcel_id = ?`,
+        [progress.eligibleCount, nowIso, cleanParcelId]
+      )
+      .catch(() => {});
+    return {
+      notified: false,
+      reason: waitingForHigher ? 'waiting_for_target_threshold' : 'already_notified_or_dismissed',
+      waitTargetThreshold: waitTarget,
+      ...progress
+    };
+  }
+
+  const landMeta = await loadLandConversionContext(db, cleanParcelId);
+  const landName = landMeta.displayName;
+  const threshold = progress.currentThreshold;
+  const presetLabel = progress.highestReachedPreset?.preset || '3-of-5';
+  const isFirstMilestone = prevNotified === 0 && prevDismissed === 0;
+  const title = isFirstMilestone
+    ? `🏛️ "${landName}" can now become a DAO!`
+    : `🏛️ "${landName}" reached ${threshold} eligible users!`;
+  const nextHint = progress.nextThreshold
+    ? ` Next milestone reminder: ${progress.nextThreshold} users.`
+    : '';
+  const message = isFirstMilestone
+    ? `${progress.eligibleCount} verified humans have joined "${landName}" — enough to delegate it to a permanent ${presetLabel} community DAO with founding Custodians.`
+    : `${progress.eligibleCount} verified humans now participate on "${landName}" (unlocked up to ${presetLabel} Custodians). Convert now or wait for more Custodians.${nextHint}`;
+
+  const notif = await createNotification(db, {
+    userSub: ownerSub,
+    category: 'governance_proposals',
+    severity: 'success',
+    title,
+    message,
+    parcelId: cleanParcelId,
+    actionType: 'dao_eligibility_prompt',
+    actionLabel: 'Convert to DAO',
+    dedupeKey: `dao_eligible:${cleanParcelId}:t${threshold}`,
+    meta: {
+      parcelId: cleanParcelId,
+      landTitle: landName,
+      threshold,
+      eligibleCount: progress.eligibleCount,
+      nextThreshold: progress.nextThreshold,
+      recommendedPreset: presetLabel,
+      reachedPresets: progress.reachedPresets.map((p) => p.preset),
+      previousThreshold: alreadyHandledThreshold
+    }
+  }).catch(() => null);
+
+  const nextWaitTarget = waitTarget > 0 && progress.currentThreshold >= waitTarget ? 0 : waitTarget;
+  await db
+    .run(
+      `INSERT INTO land_dao_eligibility_state (
+         parcel_id, last_eligible_count, last_notified_threshold, dismissed_threshold,
+         wait_target_threshold, last_notified_at, dismissed_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(parcel_id) DO UPDATE SET
+         last_eligible_count = excluded.last_eligible_count,
+         last_notified_threshold = excluded.last_notified_threshold,
+         wait_target_threshold = excluded.wait_target_threshold,
+         last_notified_at = excluded.last_notified_at,
+         updated_at = excluded.updated_at`,
+      [
+        cleanParcelId,
+        progress.eligibleCount,
+        threshold,
+        prevDismissed,
+        nextWaitTarget,
+        nowIso,
+        String(existing?.dismissed_at || ''),
+        nowIso
+      ]
+    )
+    .catch(() => {});
+
+  if (notif) {
+    notifyMobileFn?.({
+      userId: ownerSub,
+      type: 'dao_eligibility_reached',
+      parcelId: cleanParcelId,
+      threshold,
+      eligibleCount: progress.eligibleCount,
+      preset: presetLabel
+    });
+  }
+
+  return {
+    notified: Boolean(notif),
+    notification: notif,
+    threshold,
+    ...progress
+  };
+}
+
+/**
+ * Syncs DAO eligibility notifications across up to `maxParcels` non-DAO owned lands for a user.
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ userSub: string, maxParcels?: number }} params
+ */
+export async function syncUserDaoEligibilityNotifications(db, { userSub, maxParcels = 25 }) {
+  const cleanSub = String(userSub || '').trim();
+  if (!cleanSub || cleanSub.startsWith('agent:')) return [];
+  const cap = Math.max(1, Math.min(100, Math.floor(Number(maxParcels) || 25)));
+
+  const ownedRows = await db
+    .all(
+      `SELECT DISTINCT p.parcel_id
+       FROM (
+         SELECT parcel_id FROM land_deed_nfts WHERE owner_sub = ?
+         UNION
+         SELECT parcel_id FROM land_steward_state WHERE steward_sub = ? AND status IN ('dormant', 'awakened')
+         UNION
+         SELECT parcel_id FROM land_parcels WHERE first_claimant_sub = ?
+       ) p
+       WHERE p.parcel_id NOT IN (SELECT parcel_id FROM land_daos WHERE status = 'active')
+       LIMIT ?`,
+      [cleanSub, cleanSub, cleanSub, cap]
+    )
+    .catch(() => []);
+
+  const created = [];
+  for (const row of ownedRows || []) {
+    if (!row?.parcel_id) continue;
+    const res = await syncLandDaoEligibilityNotification(db, { parcelId: row.parcel_id }).catch(
+      () => null
+    );
+    if (res?.notified && res.notification) created.push(res.notification);
+  }
+  return created;
+}
+
+/**
+ * Dismisses a Land DAO eligibility notification (`reject` or `wait` for a higher threshold)
+ * while scheduling future notifications at the next consecutive threshold.
+ *
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{
+ *   parcelId: string,
+ *   user: any,
+ *   mode?: 'reject' | 'wait' | 'dismiss',
+ *   threshold?: number,
+ *   waitTargetThreshold?: number,
+ *   notificationId?: string,
+ *   nowMs?: number
+ * }} params
+ */
+export async function dismissLandDaoEligibilityPrompt(
+  db,
+  {
+    parcelId,
+    user,
+    mode = 'reject',
+    threshold = 0,
+    waitTargetThreshold = 0,
+    notificationId = '',
+    nowMs = Date.now()
+  }
+) {
+  if (!user?.id) throw new McpServiceError('Google sign-in required.', 401);
+  const roleCtx = await resolveActorLandRole(db, { parcelId, user });
+  if (roleCtx.isAgent) {
+    throw new McpServiceError('Only the human Landholder can dismiss DAO prompts.', 403);
+  }
+  if (!roleCtx.isLandholderPreDao && !roleCtx.isDaoActive) {
+    throw new McpServiceError('Only the current Landholder can dismiss this DAO prompt.', 403);
+  }
+
+  const pid = roleCtx.parcel.parcelId;
+  await ensureDaoEligibilityTable(db);
+  const participants = await resolveEligibleDaoParticipants(db, {
+    parcelId: pid,
+    landholderUser: user,
+    hydrateLimit: 0
+  });
+  const progress = computeDaoThresholdProgress(participants.length);
+  const existing = await db
+    .get('SELECT * FROM land_dao_eligibility_state WHERE parcel_id = ?', [pid])
+    .catch(() => null);
+
+  const reqThreshold = Math.max(0, Math.floor(Number(threshold) || 0));
+  const effectiveDismissed = Math.max(
+    Number(existing?.dismissed_threshold || 0),
+    Number(existing?.last_notified_threshold || 0),
+    progress.currentThreshold,
+    reqThreshold
+  );
+
+  const cleanMode = mode === 'wait' ? 'wait' : mode === 'dismiss' ? 'dismiss' : 'reject';
+  const defaultNext =
+    DAO_ELIGIBILITY_THRESHOLDS.find((t) => t > effectiveDismissed) || null;
+  let resolvedWaitTarget = 0;
+  if (cleanMode === 'wait') {
+    const reqWait = Math.floor(Number(waitTargetThreshold) || 0);
+    if (reqWait > effectiveDismissed && DAO_ELIGIBILITY_THRESHOLDS.includes(reqWait)) {
+      resolvedWaitTarget = reqWait;
+    } else if (defaultNext) {
+      resolvedWaitTarget = defaultNext;
+    }
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  await db.run(
+    `INSERT INTO land_dao_eligibility_state (
+       parcel_id, last_eligible_count, last_notified_threshold, dismissed_threshold,
+       wait_target_threshold, last_notified_at, dismissed_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(parcel_id) DO UPDATE SET
+       last_eligible_count = excluded.last_eligible_count,
+       dismissed_threshold = excluded.dismissed_threshold,
+       wait_target_threshold = excluded.wait_target_threshold,
+       dismissed_at = excluded.dismissed_at,
+       updated_at = excluded.updated_at`,
+    [
+      pid,
+      progress.eligibleCount,
+      Math.max(Number(existing?.last_notified_threshold || 0), effectiveDismissed),
+      effectiveDismissed,
+      resolvedWaitTarget,
+      String(existing?.last_notified_at || ''),
+      nowIso,
+      nowIso
+    ]
+  );
+
+  // Mark matching DAO eligibility notifications as read for this landholder
+  await db
+    .run(
+      `UPDATE user_notifications
+       SET read_at = ?
+       WHERE user_sub = ? AND parcel_id = ? AND action_type = 'dao_eligibility_prompt' AND read_at = ''`,
+      [nowIso, String(user.id), pid]
+    )
+    .catch(() => {});
+  if (notificationId) {
+    await db
+      .run(
+        `UPDATE user_notifications
+         SET read_at = ?
+         WHERE id = ? AND user_sub = ? AND read_at = ''`,
+        [nowIso, String(notificationId), String(user.id)]
+      )
+      .catch(() => {});
+  }
+
+  const nextReminderThreshold = resolvedWaitTarget || defaultNext;
+  return {
+    ok: true,
+    parcelId: pid,
+    mode: cleanMode,
+    eligibleCount: progress.eligibleCount,
+    dismissedThreshold: effectiveDismissed,
+    waitTargetThreshold: resolvedWaitTarget,
+    nextThreshold: nextReminderThreshold
+  };
+}
+
+/**
+ * Returns rich eligibility preview data for the multi-step DAO conversion wizard.
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ parcelId: string, user: any, onChainConfigured?: boolean }} params
+ */
+export async function getLandDaoEligibilityPreview(
+  db,
+  { parcelId, user, onChainConfigured = false }
+) {
+  if (!user?.id) throw new McpServiceError('Google sign-in required.', 401);
+  const roleCtx = await resolveActorLandRole(db, { parcelId, user });
+  const pid = roleCtx.parcel.parcelId;
+
+  await ensureDaoEligibilityTable(db);
+  const [participants, landMeta, stateRow] = await Promise.all([
+    resolveEligibleDaoParticipants(db, {
+      parcelId: pid,
+      landholderUser: roleCtx.isLandholderPreDao ? user : null,
+      landholderSub: roleCtx.parcel.ownerSub,
+      hydrateLimit: 11
+    }),
+    loadLandConversionContext(db, pid),
+    db
+      .get('SELECT * FROM land_dao_eligibility_state WHERE parcel_id = ?', [pid])
+      .catch(() => null)
+  ]);
+
+  const progress = computeDaoThresholdProgress(participants.length);
+  const custodianPreview = participants.slice(0, 11);
+
+  return {
+    parcelId: pid,
+    displayName: landMeta.displayName,
+    customName: landMeta.customName,
+    curationNote: landMeta.curationNote,
+    active: roleCtx.isDaoActive,
+    canActivateDao: roleCtx.isLandholderPreDao && !roleCtx.isDaoActive,
+    isFrozen: landMeta.isFrozen,
+    hasActiveMarketplaceListing: landMeta.hasActiveMarketplaceListing,
+    activeListingId: landMeta.activeListingId,
+    activeListingPriceEth: landMeta.activeListingPriceEth,
+    pendingProposalsCount: landMeta.pendingProposalsCount,
+    onChainConfigured: Boolean(onChainConfigured),
+    ...progress,
+    presets: Object.values(DAO_QUORUM_PRESETS).map((p) => ({
+      ...p,
+      reached: progress.eligibleCount >= p.memberCap,
+      needed: Math.max(0, p.memberCap - progress.eligibleCount)
+    })),
+    waitOptions: DAO_ELIGIBILITY_THRESHOLDS.filter((t) => t > progress.currentThreshold),
+    custodianPreview,
+    nonSeatedVisitorCount: Math.max(0, participants.length - (progress.highestReachedPreset?.memberCap || 5)),
+    landSettings: roleCtx.landSettings,
+    eligibilityState: {
+      lastNotifiedThreshold: Number(stateRow?.last_notified_threshold || 0),
+      dismissedThreshold: Number(stateRow?.dismissed_threshold || 0),
+      waitTargetThreshold: Number(stateRow?.wait_target_threshold || 0)
+    }
+  };
+}
+
+/**
+ * Lists all owned lands partitioned into eligible (>= 5 unique verified humans),
+ * almost-eligible (< 5), and already-active DAOs for the signed-in user (`/dao` guide page).
+ *
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ user: any, onChainConfigured?: boolean }} params
+ */
+export async function listDaoEligibleLandsForUser(db, { user, onChainConfigured = false }) {
+  if (!user?.id) throw new McpServiceError('Google sign-in required.', 401);
+  const userId = String(user.id).trim();
+
+  const [ownedRows, activeDaoRows] = await Promise.all([
+    db
+      .all(
+        `SELECT DISTINCT p.parcel_id
+         FROM (
+           SELECT parcel_id FROM land_deed_nfts WHERE owner_sub = ?
+           UNION
+           SELECT parcel_id FROM land_steward_state WHERE steward_sub = ? AND status IN ('dormant', 'awakened')
+           UNION
+           SELECT parcel_id FROM land_parcels WHERE first_claimant_sub = ?
+         ) p`,
+        [userId, userId, userId]
+      )
+      .catch(() => []),
+    db
+      .all(
+        `SELECT d.parcel_id, d.preset, d.quorum_threshold, d.member_cap, d.activated_at, m.seat_index,
+                COALESCE(pc.custom_name, '') AS custom_name,
+                COALESCE(pc.curation_note, '') AS curation_note
+         FROM land_dao_members m
+         INNER JOIN land_daos d ON d.parcel_id = m.parcel_id AND d.status = 'active'
+         LEFT JOIN parcel_curations pc ON pc.parcel_id = d.parcel_id
+         WHERE m.user_sub = ? AND m.status = 'active'
+         ORDER BY d.activated_at DESC`,
+        [userId]
+      )
+      .catch(() => [])
+  ]);
+
+  const activeDaoSet = new Set((activeDaoRows || []).map((r) => r.parcel_id));
+  const activeDaoLands = (activeDaoRows || []).map((r) => ({
+    parcelId: r.parcel_id,
+    displayName: resolveLandDisplayName({ customName: r.custom_name || '', parcelId: r.parcel_id }),
+    customName: r.custom_name || '',
+    curationNote: r.curation_note || '',
+    preset: r.preset,
+    quorumThreshold: Number(r.quorum_threshold),
+    memberCap: Number(r.member_cap),
+    seatIndex: Number(r.seat_index),
+    activatedAt: r.activated_at
+  }));
+
+  const eligibleLands = [];
+  const almostEligibleLands = [];
+
+  for (const row of ownedRows || []) {
+    const pid = normalizeParcelId(row?.parcel_id);
+    if (!pid || activeDaoSet.has(pid)) continue;
+    const activeRec = await getActiveLandDaoRecord(db, pid);
+    if (activeRec) continue;
+
+    // Verify caller is still canonical pre-DAO owner (e.g. deed wasn't sold)
+    let roleCtx = null;
+    try {
+      roleCtx = await resolveActorLandRole(db, { parcelId: pid, user });
+    } catch {
+      continue;
+    }
+    if (!roleCtx.isLandholderPreDao || roleCtx.isDaoActive) continue;
+
+    const [participants, landMeta] = await Promise.all([
+      resolveEligibleDaoParticipants(db, {
+        parcelId: pid,
+        landholderUser: user,
+        hydrateLimit: 11
+      }),
+      loadLandConversionContext(db, pid)
+    ]);
+    const progress = computeDaoThresholdProgress(participants.length);
+    const entry = {
+      parcelId: pid,
+      displayName: landMeta.displayName,
+      customName: landMeta.customName,
+      curationNote: landMeta.curationNote,
+      isFrozen: landMeta.isFrozen,
+      hasActiveMarketplaceListing: landMeta.hasActiveMarketplaceListing,
+      activeListingPriceEth: landMeta.activeListingPriceEth,
+      pendingProposalsCount: landMeta.pendingProposalsCount,
+      eligibleCount: progress.eligibleCount,
+      minRequired: DAO_MIN_ELIGIBLE_USERS,
+      neededForMinimum: Math.max(0, DAO_MIN_ELIGIBLE_USERS - progress.eligibleCount),
+      currentThreshold: progress.currentThreshold,
+      nextThreshold: progress.nextThreshold,
+      reachedPresets: progress.reachedPresets.map((p) => p.preset),
+      recommendedPreset: progress.highestReachedPreset?.preset || '3-of-5',
+      custodianPreview: participants.slice(0, 5),
+      onChainConfigured: Boolean(onChainConfigured)
+    };
+    if (progress.isEligible) {
+      eligibleLands.push(entry);
+    } else {
+      almostEligibleLands.push(entry);
+    }
+  }
+
+  eligibleLands.sort(
+    (a, b) =>
+      b.eligibleCount - a.eligibleCount || a.displayName.localeCompare(b.displayName)
+  );
+  almostEligibleLands.sort(
+    (a, b) =>
+      b.eligibleCount - a.eligibleCount || a.displayName.localeCompare(b.displayName)
+  );
+
+  return {
+    eligibleLands,
+    almostEligibleLands,
+    activeDaoLands,
+    summary: {
+      eligibleCount: eligibleLands.length,
+      almostEligibleCount: almostEligibleLands.length,
+      activeDaoCount: activeDaoLands.length,
+      minUsersPerDao: DAO_MIN_ELIGIBLE_USERS,
+      thresholds: [...DAO_ELIGIBILITY_THRESHOLDS]
+    }
+  };
+}
+
+/**
  * Activates a structural Land DAO on a Land (pre-DAO Landholder only).
- * Full delegation: original Landholder becomes an ordinary DAO member.
+ * Full delegation: original Landholder becomes an ordinary Custodian (seat #1).
+ * Irreversible: applies optional final name/description before locking direct edits,
+ * notifies all founding Custodians (seats #1..N) AND all other signed-in eligible visitors.
  */
 export async function activateLandDao(
   db,
@@ -176,6 +987,9 @@ export async function activateLandDao(
     requirePolMajorDecisions = false,
     treasuryContractAddress = '',
     treasuryChainId = DEFAULT_TREASURY_CHAIN_ID,
+    finalCustomName = undefined,
+    finalDescription = undefined,
+    onChainBroadcastFn = null,
     user,
     signerAddress = '',
     isAgentRequest = false,
@@ -213,17 +1027,29 @@ export async function activateLandDao(
     );
   }
 
+  const pid = roleCtx.parcel.parcelId;
+  const landMeta = await loadLandConversionContext(db, pid);
+
+  if (landMeta.hasActiveMarketplaceListing) {
+    throw new McpServiceError(
+      `Cancel the active marketplace listing on "${landMeta.displayName}" before converting it to a permanent Land DAO.`,
+      409,
+      { code: 'MARKETPLACE_LISTING_ACTIVE', listingId: landMeta.activeListingId }
+    );
+  }
+
   const presetCfg = resolveDaoPreset(preset);
-  const candidates = await resolveFirstNChatMembers(db, {
-    parcelId: roleCtx.parcel.parcelId,
+  const allParticipants = await resolveEligibleDaoParticipants(db, {
+    parcelId: pid,
     landholderUser: user,
-    memberCap: presetCfg.memberCap
+    hydrateLimit: presetCfg.memberCap
   });
+  const candidates = allParticipants.slice(0, presetCfg.memberCap);
 
   if (candidates.length < presetCfg.memberCap) {
     const needed = presetCfg.memberCap - candidates.length;
     throw new McpServiceError(
-      `Cannot activate ${presetCfg.preset} DAO yet: found ${candidates.length} distinct Land Chat member(s), need ${presetCfg.memberCap} (${needed} more human chat member(s) required).`,
+      `Cannot activate ${presetCfg.preset} DAO yet: found ${candidates.length} distinct eligible human user(s), need ${presetCfg.memberCap} (${needed} more required).`,
       409,
       {
         code: 'INSUFFICIENT_CHAT_MEMBERS',
@@ -234,12 +1060,93 @@ export async function activateLandDao(
     );
   }
 
+  // Optional atomic final Land name & description edit strictly BEFORE locking under DAO quorum
+  let resolvedName = landMeta.customName;
+  let resolvedDesc = landMeta.curationNote;
+  const wantsNameUpdate = finalCustomName !== undefined && finalCustomName !== null;
+  const wantsDescUpdate = finalDescription !== undefined && finalDescription !== null;
+  const now = new Date().toISOString();
+
+  if (wantsNameUpdate || wantsDescUpdate) {
+    if (wantsNameUpdate) {
+      const rawName = String(finalCustomName).trim();
+      if (rawName) {
+        const titleCheck = validateLandTitle(rawName);
+        if (!titleCheck.ok) {
+          throw new McpServiceError(titleCheck.error || 'Invalid Land name.', 400);
+        }
+        resolvedName = String(titleCheck.normalized || rawName).trim();
+      } else {
+        resolvedName = '';
+      }
+    }
+    if (wantsDescUpdate) {
+      const rawDesc = String(finalDescription).trim();
+      if (rawDesc) {
+        const noteCheck = sanitizeAndValidateText(rawDesc, {
+          fieldLabel: 'Land description',
+          minLen: 0,
+          maxLen: 240,
+          singleLine: false,
+          allowEmpty: true,
+          allowUrls: false
+        });
+        if (!noteCheck.ok) {
+          throw new McpServiceError(noteCheck.error || 'Invalid Land description.', 400);
+        }
+        resolvedDesc = noteCheck.value;
+      } else {
+        resolvedDesc = '';
+      }
+    }
+
+    let prevSlugs = [];
+    try {
+      const parsed = JSON.parse(landMeta.previousSlugsJson || '[]');
+      if (Array.isArray(parsed)) prevSlugs = parsed;
+    } catch {
+      prevSlugs = [];
+    }
+    const oldSlug = landMeta.customName ? slugifyLandTitle(landMeta.customName) : '';
+    const newSlug = resolvedName ? slugifyLandTitle(resolvedName) : '';
+    if (oldSlug && oldSlug !== newSlug && !prevSlugs.includes(oldSlug)) {
+      prevSlugs = [...prevSlugs.slice(-9), oldSlug];
+    }
+
+    const ownerAddr = String(roleCtx.parcel.ownerAddress || user?.wallet_address || '').trim();
+    try {
+      await db.run(
+        `INSERT INTO parcel_curations (
+           parcel_id, owner_sub, owner_address, custom_name, curation_note, previous_slugs_json, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(parcel_id) DO UPDATE SET
+           custom_name = excluded.custom_name,
+           curation_note = excluded.curation_note,
+           previous_slugs_json = excluded.previous_slugs_json,
+           updated_at = excluded.updated_at`,
+        [pid, roleCtx.actorSub, ownerAddr, resolvedName, resolvedDesc, JSON.stringify(prevSlugs), now]
+      );
+    } catch {
+      await db.run(
+        `INSERT INTO parcel_curations (
+           parcel_id, owner_sub, owner_address, custom_name, curation_note, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(parcel_id) DO UPDATE SET
+           custom_name = excluded.custom_name,
+           curation_note = excluded.curation_note,
+           updated_at = excluded.updated_at`,
+        [pid, roleCtx.actorSub, ownerAddr, resolvedName, resolvedDesc, now]
+      );
+    }
+  }
+
+  const finalDisplayName = resolveLandDisplayName({ customName: resolvedName, parcelId: pid });
+
   const cleanTreasuryAddr =
     treasuryContractAddress && ethers.isAddress(treasuryContractAddress)
       ? ethers.getAddress(treasuryContractAddress)
       : '';
   const chainId = Number(treasuryChainId || DEFAULT_TREASURY_CHAIN_ID);
-  const now = new Date().toISOString();
 
   await db.run(
     `INSERT INTO land_daos (
@@ -251,7 +1158,7 @@ export async function activateLandDao(
       activated_at, updated_at
     ) VALUES (?, 'active', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
     [
-      roleCtx.parcel.parcelId,
+      pid,
       presetCfg.preset,
       presetCfg.threshold,
       presetCfg.memberCap,
@@ -274,63 +1181,133 @@ export async function activateLandDao(
       `INSERT INTO land_dao_members (
         id, parcel_id, user_sub, wallet_address, display_name, seat_index, source, status, joined_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
-      [
-        memId,
-        roleCtx.parcel.parcelId,
-        m.userSub,
-        m.walletAddress,
-        m.displayName,
-        m.seatIndex,
-        m.source,
-        now
-      ]
+      [memId, pid, m.userSub, m.walletAddress, m.displayName, m.seatIndex, m.source, now]
     );
   }
 
-  const dao = await getActiveLandDaoRecord(db, roleCtx.parcel.parcelId);
+  // Mark any open DAO eligibility prompt notifications for this parcel as read
+  await db
+    .run(
+      `UPDATE user_notifications
+       SET read_at = ?
+       WHERE parcel_id = ? AND action_type = 'dao_eligibility_prompt' AND read_at = ''`,
+      [now, pid]
+    )
+    .catch(() => {});
 
-  // Notify every new DAO member across surfaces
+  const dao = await getActiveLandDaoRecord(db, pid);
+
+  const onChainActivationCalldata = {
+    contractName: 'GraffilandLandTreasury',
+    method: 'activateLandDao',
+    contractAddress: cleanTreasuryAddr,
+    chainId,
+    args: {
+      parcelIdBytes32: parcelIdToBytes32(pid),
+      members: candidates.map((m) => m.walletAddress).filter(Boolean),
+      threshold: presetCfg.threshold
+    }
+  };
+
+  let onChainStatus = 'queued_calldata';
+  let onChainTxHash = '';
+  if (cleanTreasuryAddr && typeof onChainBroadcastFn === 'function') {
+    try {
+      const txOut = await onChainBroadcastFn(onChainActivationCalldata);
+      if (txOut?.txHash) {
+        onChainStatus = 'anchored';
+        onChainTxHash = String(txOut.txHash);
+      }
+    } catch {
+      onChainStatus = 'queued_calldata';
+    }
+  }
+
+  // 1) Notify every founding Custodian (seats #1..N)
+  let custodiansNotifiedCount = 0;
+  const custodianSubSet = new Set();
   for (const m of candidates) {
-    await createNotification(db, {
+    custodianSubSet.add(m.userSub);
+    const isActivatingHolder = m.userSub === roleCtx.actorSub;
+    const notif = await createNotification(db, {
       userSub: m.userSub,
       category: 'governance_proposals',
-      severity: 'info',
-      title: `Land DAO activated (${presetCfg.preset})`,
-      message: `You are seat #${m.seatIndex} in the ${presetCfg.preset} Land DAO on ${roleCtx.parcel.parcelId}. All settings, Triggers, Links, and treasury spending are now governed by quorum.`,
-      parcelId: roleCtx.parcel.parcelId,
+      severity: 'success',
+      title: isActivatingHolder
+        ? `🏛️ "${finalDisplayName}" is now a ${presetCfg.preset} DAO!`
+        : `👑 You're Custodian #${m.seatIndex} of "${finalDisplayName}" DAO!`,
+      message: isActivatingHolder
+        ? `Irreversible delegation complete. You now hold Custodian seat #${m.seatIndex} (${presetCfg.preset} quorum) on "${finalDisplayName}". All ${candidates.length} founding Custodians and participating visitors have been notified.`
+        : `You were selected as founding Custodian #${m.seatIndex} in the ${presetCfg.preset} Land DAO on "${finalDisplayName}". You can now vote on proposals, Land settings, Triggers, Links, and treasury actions!`,
+      parcelId: pid,
       actionType: 'open_governance_land',
       actionLabel: 'Open Governance',
+      dedupeKey: `dao_custodian:${pid}:${m.userSub}`,
       meta: {
-        parcelId: roleCtx.parcel.parcelId,
+        parcelId: pid,
+        landTitle: finalDisplayName,
         preset: presetCfg.preset,
         seatIndex: m.seatIndex,
+        isCustodian: true,
+        onChainStatus,
+        onChainTxHash,
         surfaces: ['chat', 'in_app', 'paired_agent']
       }
-    }).catch(() => {});
+    }).catch(() => null);
+    if (notif) custodiansNotifiedCount += 1;
     notifyMobileFn?.({
       userId: m.userSub,
       type: 'dao_activated',
-      parcelId: roleCtx.parcel.parcelId,
+      parcelId: pid,
       preset: presetCfg.preset,
-      seatIndex: m.seatIndex
+      seatIndex: m.seatIndex,
+      isCustodian: true
     });
+  }
+
+  // 2) Notify all other signed-in eligible visitors (IRL visits, art contributors, chat members)
+  const nonSeatedVisitors = allParticipants
+    .filter((p) => p?.userSub && !custodianSubSet.has(p.userSub))
+    .slice(0, DAO_MAX_VISITOR_NOTIFS_PER_ACTIVATION);
+
+  let visitorsNotifiedCount = 0;
+  for (const v of nonSeatedVisitors) {
+    const vNotif = await createNotification(db, {
+      userSub: v.userSub,
+      category: 'governance_proposals',
+      severity: 'info',
+      title: `🏛️ "${finalDisplayName}" became a community DAO!`,
+      message: `A land you visited ("${finalDisplayName}") is now permanently governed by a ${presetCfg.preset} DAO (${candidates.length} founding Custodians). You can still visit, chat, and submit proposals for the community to vote on!`,
+      parcelId: pid,
+      actionType: 'open_governance_land',
+      actionLabel: 'View DAO',
+      dedupeKey: `dao_converted:${pid}:${v.userSub}`,
+      meta: {
+        parcelId: pid,
+        landTitle: finalDisplayName,
+        preset: presetCfg.preset,
+        isCustodian: false,
+        onChainStatus,
+        surfaces: ['in_app']
+      }
+    }).catch(() => null);
+    if (vNotif) visitorsNotifiedCount += 1;
   }
 
   return {
     activated: true,
     fullDelegationApplied: true,
+    irreversible: true,
     dao,
-    onChainActivationCalldata: {
-      contractName: 'GraffilandLandTreasury',
-      method: 'activateLandDao',
-      contractAddress: cleanTreasuryAddr,
-      chainId,
-      args: {
-        parcelIdBytes32: parcelIdToBytes32(roleCtx.parcel.parcelId),
-        members: candidates.map((m) => m.walletAddress).filter(Boolean),
-        threshold: presetCfg.threshold
-      }
-    }
+    finalLandName: finalDisplayName,
+    finalCustomName: resolvedName,
+    finalDescription: resolvedDesc,
+    custodiansNotifiedCount,
+    visitorsNotifiedCount,
+    totalEligibleVisitorsCount: allParticipants.length,
+    onChainStatus,
+    onChainTxHash,
+    onChainActivationCalldata
   };
 }
 
@@ -420,15 +1397,21 @@ export async function getLandDao(
     limit: 50
   });
 
-  // Also preview eligible chat members count if DAO is not yet active
+  // Preview eligible human participants (IRL visits, art contributors, chat members) if DAO is not yet active
   let eligibleChatMemberCount = 0;
+  let custodianPreview = [];
+  let thresholdProgress = computeDaoThresholdProgress(0);
+  const landMeta = await loadLandConversionContext(db, roleCtx.parcel.parcelId);
   if (!roleCtx.isDaoActive && user) {
-    const preview = await resolveFirstNChatMembers(db, {
+    const preview = await resolveEligibleDaoParticipants(db, {
       parcelId: roleCtx.parcel.parcelId,
-      landholderUser: user,
-      memberCap: 11
+      landholderUser: roleCtx.isLandholderPreDao ? user : null,
+      landholderSub: roleCtx.parcel.ownerSub,
+      hydrateLimit: 11
     });
     eligibleChatMemberCount = preview.length;
+    custodianPreview = preview.slice(0, 11);
+    thresholdProgress = computeDaoThresholdProgress(preview.length);
   }
 
   // PR4 Desktop DAO Stats: per-member voting participation & primitive totals
@@ -507,6 +1490,16 @@ export async function getLandDao(
         }
       : null,
     eligibleChatMemberCount,
+    eligibleVisitorCount: eligibleChatMemberCount,
+    displayName: landMeta.displayName,
+    customName: landMeta.customName,
+    curationNote: landMeta.curationNote,
+    hasActiveMarketplaceListing: landMeta.hasActiveMarketplaceListing,
+    activeListingPriceEth: landMeta.activeListingPriceEth,
+    isFrozen: landMeta.isFrozen,
+    currentThreshold: thresholdProgress.currentThreshold,
+    nextThreshold: thresholdProgress.nextThreshold,
+    custodianPreview,
     presets: Object.values(DAO_QUORUM_PRESETS),
     dao: roleCtx.dao,
     landSettings: roleCtx.landSettings,

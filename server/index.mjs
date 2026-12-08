@@ -323,6 +323,18 @@ import {
 } from '../shared/catalogSearchService.mjs';
 import { buildViewerDedupKey, recordLandView } from '../shared/landViewService.mjs';
 import {
+  dismissLandDaoEligibilityPrompt,
+  getLandDaoEligibilityPreview,
+  listDaoEligibleLandsForUser,
+  syncUserDaoEligibilityNotifications
+} from '../shared/daoService.mjs';
+import {
+  issueDaoActivationChallenge,
+  resolveTurnstileConfig,
+  verifyDaoActivationCaptcha
+} from '../shared/daoCaptcha.mjs';
+import { resolveActorLandRole } from '../shared/frameworkPermissions.mjs';
+import {
   checkAndConsumeRelayerQuota,
   fetchParcelLandmarkAnchor,
   refundRelayerQuota,
@@ -784,6 +796,10 @@ export function createAppServer(serverOptions = {}) {
         ? 'kubo'
         : 'local-cid',
       googleMapsSearchEnabled: Boolean(String(CONFIG.googleMapsApiKey || '').trim()),
+      turnstileSiteKey: resolveTurnstileConfig(process.env).enabled
+        ? resolveTurnstileConfig(process.env).siteKey
+        : '',
+      daoTreasuryConfigured: Boolean(String(process.env.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '').trim()),
       visitorCountry
     });
   });
@@ -1795,6 +1811,10 @@ export function createAppServer(serverOptions = {}) {
   app.get('/api/notifications', requireAuth, async (req, res) => {
     try {
       await reapAndArchiveExpiredLands(chatDb).catch(() => {});
+      await syncUserDaoEligibilityNotifications(chatDb, {
+        userSub: req.user.id,
+        maxParcels: 20
+      }).catch(() => []);
       const unreadOnlyRaw = String(req.query?.unreadOnly || '').trim().toLowerCase();
       const out = await listUserNotifications(chatDb, req.user.id, {
         limit: req.query?.limit ? Number(req.query.limit) : 40,
@@ -3363,24 +3383,138 @@ export function createAppServer(serverOptions = {}) {
     )
   );
 
+  app.get(
+    '/api/dao/eligible-lands',
+    requireAuth,
+    handleChatRoute((req) =>
+      listDaoEligibleLandsForUser(chatDb, {
+        user: req.user,
+        onChainConfigured: Boolean(String(process.env.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '').trim())
+      })
+    )
+  );
+
+  app.get(
+    '/api/lands/:parcelId/dao/eligibility',
+    requireAuth,
+    handleChatRoute((req) =>
+      getLandDaoEligibilityPreview(chatDb, {
+        parcelId: req.params.parcelId,
+        user: req.user,
+        onChainConfigured: Boolean(String(process.env.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '').trim())
+      })
+    )
+  );
+
+  app.post(
+    '/api/lands/:parcelId/dao/eligibility/dismiss',
+    requireAuth,
+    handleChatRoute((req) =>
+      dismissLandDaoEligibilityPrompt(chatDb, {
+        parcelId: req.params.parcelId,
+        user: req.user,
+        mode: req.body?.mode || 'reject',
+        threshold: Number(req.body?.threshold || 0),
+        waitTargetThreshold: Number(req.body?.waitTargetThreshold || 0),
+        notificationId: String(req.body?.notificationId || '')
+      })
+    )
+  );
+
+  app.post(
+    '/api/lands/:parcelId/dao/challenge',
+    requireAuth,
+    handleChatRoute(async (req) => {
+      const roleCtx = await resolveActorLandRole(chatDb, {
+        parcelId: req.params.parcelId,
+        user: req.user
+      });
+      if (roleCtx.isAgent || !roleCtx.isLandholderPreDao) {
+        throw Object.assign(
+          new Error('Only the human Landholder can request a DAO activation challenge.'),
+          { statusCode: 403 }
+        );
+      }
+      if (roleCtx.isDaoActive) {
+        throw Object.assign(new Error('This Land already has an active DAO.'), { statusCode: 409 });
+      }
+      const tsCfg = resolveTurnstileConfig(process.env);
+      return issueDaoActivationChallenge(chatDb, {
+        parcelId: roleCtx.parcel.parcelId,
+        userSub: req.user.id,
+        turnstileSiteKey: tsCfg.siteKey,
+        turnstileRequired: tsCfg.enabled
+      });
+    })
+  );
+
   app.post(
     '/api/lands/:parcelId/dao/activate',
     requireAuth,
     handleChatRoute(
-      (req) =>
-        activateLandDao(chatDb, {
+      async (req) => {
+        const roleCtx = await resolveActorLandRole(chatDb, {
+          parcelId: req.params.parcelId,
+          user: req.user
+        });
+        if (roleCtx.isAgent || !roleCtx.isLandholderPreDao) {
+          throw Object.assign(
+            new Error('Only the current human Landholder can activate a Land DAO.'),
+            { statusCode: 403 }
+          );
+        }
+        const curRow = await chatDb
+          .get('SELECT custom_name FROM parcel_curations WHERE parcel_id = ?', [roleCtx.parcel.parcelId])
+          .catch(() => null);
+        const tsCfg = resolveTurnstileConfig(process.env);
+        const remoteIp = String(
+          req.headers['cf-connecting-ip'] ||
+            String(req.headers['x-forwarded-for'] || '').split(',')[0] ||
+            req.ip ||
+            ''
+        ).trim();
+        await verifyDaoActivationCaptcha(chatDb, {
+          parcelId: roleCtx.parcel.parcelId,
+          userSub: req.user.id,
+          challengeId: req.body?.challengeId || '',
+          selectedTileIds: req.body?.selectedTileIds || [],
+          mathAnswer: req.body?.mathAnswer ?? '',
+          powNonce: req.body?.powNonce ?? '',
+          confirmPhrase: req.body?.confirmPhrase || '',
+          landDisplayName: String(curRow?.custom_name || '').trim(),
+          turnstileToken: req.body?.turnstileToken || req.body?.['cf-turnstile-response'] || '',
+          turnstileSecret: tsCfg.enabled ? tsCfg.secret : '',
+          turnstileHostnames: tsCfg.hostnames,
+          remoteIp
+        });
+        return activateLandDao(chatDb, {
           parcelId: req.params.parcelId,
           preset: req.body?.preset || '3-of-5',
           requirePresenceChat: Boolean(req.body?.requirePresenceChat),
           requirePresenceProposals: Boolean(req.body?.requirePresenceProposals),
           requirePresenceMajorDecisions: Boolean(req.body?.requirePresenceMajorDecisions),
           requirePolMajorDecisions: Boolean(req.body?.requirePolMajorDecisions),
+          finalCustomName:
+            req.body?.finalCustomName !== undefined
+              ? req.body.finalCustomName
+              : req.body?.customName !== undefined
+              ? req.body.customName
+              : undefined,
+          finalDescription:
+            req.body?.finalDescription !== undefined
+              ? req.body.finalDescription
+              : req.body?.description !== undefined
+              ? req.body.description
+              : req.body?.curationNote !== undefined
+              ? req.body.curationNote
+              : undefined,
           treasuryContractAddress:
             req.body?.treasuryContractAddress || process.env.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '',
           treasuryChainId: req.body?.treasuryChainId,
           user: req.user,
           notifyMobileFn: notifyPairedMobile
-        }),
+        });
+      },
       { abuseScope: 'dao_activate', resourceKey: (req) => req.params.parcelId }
     )
   );

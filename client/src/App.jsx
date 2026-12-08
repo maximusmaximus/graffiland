@@ -48,6 +48,18 @@ import { markWhatsNewReleaseSeen } from './utils/whatsNewSeen.js';
 const DesktopHub = lazy(() => import('./components/DesktopHub.jsx'));
 const MobileStudio = lazy(() => import('./components/MobileStudio.jsx'));
 const WhatsNewPage = lazy(() => import('./components/WhatsNewPage.jsx'));
+const DaoGuidePage = lazy(() => import('./components/DaoGuidePage.jsx'));
+
+export function isDaoGuideLocation(loc = typeof window !== 'undefined' ? window.location : null) {
+  if (!loc) return false;
+  const pathname = String(loc.pathname || '').trim().toLowerCase();
+  return (
+    pathname === '/dao' ||
+    pathname === '/dao/' ||
+    pathname === '/dao-guide' ||
+    pathname === '/dao-guide/'
+  );
+}
 
 export function isWhatsNewLocation(loc = typeof window !== 'undefined' ? window.location : null) {
   if (!loc) return false;
@@ -70,9 +82,11 @@ function isDirectLinkLocation() {
 
 export default function App() {
   const isWhatsNew = useMemo(() => isWhatsNewLocation(), []);
+  const isDaoGuide = useMemo(() => isDaoGuideLocation(), []);
+  const isStandaloneGuide = isWhatsNew || isDaoGuide;
   const [config, setConfig] = useState(null);
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(() => !isWhatsNew);
+  const [loading, setLoading] = useState(() => !isStandaloneGuide);
   const [isMobile, setIsMobile] = useState(() => isMobileDevice());
   const [forcedDesktopExplorer, setForcedDesktopExplorer] = useState(false);
   const wasMobileRef = useRef(isMobile);
@@ -83,7 +97,7 @@ export default function App() {
   );
   const initialDirectLinkRef = useRef(isDirectLinkLocation());
   const [welcomeOpen, setWelcomeOpen] = useState(() => {
-    if (isWhatsNew || initialDirectLinkRef.current || isInAppBrowser()) {
+    if (isStandaloneGuide || initialDirectLinkRef.current || isInAppBrowser()) {
       return false;
     }
     try {
@@ -133,15 +147,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (isWhatsNew) return undefined;
+    if (isStandaloneGuide) return undefined;
     if (effectiveMobile) {
       return installMobileViewportLock();
     }
     return installDesktopMapPinchZoom();
-  }, [effectiveMobile, isWhatsNew]);
+  }, [effectiveMobile, isStandaloneGuide]);
 
   useEffect(() => {
-    if (isWhatsNew) return;
+    if (isStandaloneGuide) return;
     const validIdRe = /^[a-z0-9][a-z0-9_-]{1,47}$/;
     let urlTried = '';
     try {
@@ -225,7 +239,7 @@ export default function App() {
     } catch {
       // ignore
     }
-  }, [isWhatsNew, user?.id]);
+  }, [isStandaloneGuide, user?.id]);
 
   useEffect(() => installWebMcpTools(), []);
 
@@ -301,7 +315,7 @@ export default function App() {
   }, [loading, user, welcomeOpen, directIntroOpen, directIntroTriggered, directLoginOpen]);
 
   useEffect(() => {
-    if (isWhatsNew) return undefined;
+    if (isStandaloneGuide) return undefined;
     let active = true;
     async function boot() {
       try {
@@ -335,7 +349,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [isWhatsNew]);
+  }, [isStandaloneGuide]);
 
   // Keep auth state synchronized if the user signs out in another browser tab
   useEffect(() => {
@@ -460,6 +474,14 @@ export default function App() {
     return (
       <Suspense fallback={lazyFallback}>
         <WhatsNewPage />
+      </Suspense>
+    );
+  }
+
+  if (isDaoGuide) {
+    return (
+      <Suspense fallback={lazyFallback}>
+        <DaoGuidePage user={user} />
       </Suspense>
     );
   }

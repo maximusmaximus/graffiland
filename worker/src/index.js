@@ -300,6 +300,18 @@ import {
 } from '../../shared/mcpService.mjs';
 import { buildViewerDedupKey, recordLandView } from '../../shared/landViewService.mjs';
 import {
+  dismissLandDaoEligibilityPrompt,
+  getLandDaoEligibilityPreview,
+  listDaoEligibleLandsForUser,
+  syncUserDaoEligibilityNotifications
+} from '../../shared/daoService.mjs';
+import {
+  issueDaoActivationChallenge,
+  resolveTurnstileConfig,
+  verifyDaoActivationCaptcha
+} from '../../shared/daoCaptcha.mjs';
+import { resolveActorLandRole } from '../../shared/frameworkPermissions.mjs';
+import {
   b64ToModelBytes,
   CUSTOM_MODEL_MAX_BYTES,
   extractCustomModelInput,
@@ -2181,6 +2193,10 @@ export default {
           },
           ipfsProvider: env.PINATA_JWT ? 'pinata' : 'cloudflare-cid',
           googleMapsSearchEnabled: Boolean(String(env.GOOGLE_MAPS_API_KEY || '').trim()),
+          turnstileSiteKey: resolveTurnstileConfig(env).enabled
+            ? resolveTurnstileConfig(env).siteKey
+            : '',
+          daoTreasuryConfigured: Boolean(String(env?.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '').trim()),
           visitorCountry
         },
         200,
@@ -3034,6 +3050,10 @@ export default {
       if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
       try {
         await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
+        await syncUserDaoEligibilityNotifications(d1Adapter, {
+          userSub: user.id,
+          maxParcels: 20
+        }).catch(() => []);
         const limitParam = url.searchParams.get('limit');
         const unreadOnlyRaw = String(url.searchParams.get('unreadOnly') || '').trim().toLowerCase();
         const out = await listUserNotifications(d1Adapter, user.id, {
@@ -5126,6 +5146,104 @@ export default {
       }
     }
 
+    if (pathname === '/api/dao/eligible-lands' && request.method === 'GET') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const out = await listDaoEligibleLandsForUser(d1Adapter, {
+          user,
+          onChainConfigured: Boolean(String(env?.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '').trim())
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Failed to load eligible DAO lands' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    const landDaoEligMatch = pathname.match(/^\/api\/lands\/([^/]+)\/dao\/eligibility$/);
+    if (landDaoEligMatch && request.method === 'GET') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const parcelId = decodeURIComponent(landDaoEligMatch[1]);
+        const out = await getLandDaoEligibilityPreview(d1Adapter, {
+          parcelId,
+          user,
+          onChainConfigured: Boolean(String(env?.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '').trim())
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Failed to load DAO eligibility preview' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    const landDaoDismissMatch = pathname.match(/^\/api\/lands\/([^/]+)\/dao\/eligibility\/dismiss$/);
+    if (landDaoDismissMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const parcelId = decodeURIComponent(landDaoDismissMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        const out = await dismissLandDaoEligibilityPrompt(d1Adapter, {
+          parcelId,
+          user,
+          mode: body?.mode || 'reject',
+          threshold: Number(body?.threshold || 0),
+          waitTargetThreshold: Number(body?.waitTargetThreshold || 0),
+          notificationId: String(body?.notificationId || '')
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not dismiss DAO eligibility prompt' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    const landDaoChallengeMatch = pathname.match(/^\/api\/lands\/([^/]+)\/dao\/challenge$/);
+    if (landDaoChallengeMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const parcelId = decodeURIComponent(landDaoChallengeMatch[1]);
+        const roleCtx = await resolveActorLandRole(d1Adapter, { parcelId, user });
+        if (roleCtx.isAgent || !roleCtx.isLandholderPreDao) {
+          return jsonResponse(
+            { error: 'Only the human Landholder can request a DAO activation challenge.' },
+            403,
+            request
+          );
+        }
+        if (roleCtx.isDaoActive) {
+          return jsonResponse({ error: 'This Land already has an active DAO.' }, 409, request);
+        }
+        const tsCfg = resolveTurnstileConfig(env);
+        const challenge = await issueDaoActivationChallenge(d1Adapter, {
+          parcelId: roleCtx.parcel.parcelId,
+          userSub: user.id,
+          turnstileSiteKey: tsCfg.siteKey,
+          turnstileRequired: tsCfg.enabled
+        });
+        return jsonResponse(challenge, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Failed to issue verification challenge' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
     const landDaoActivateMatch = pathname.match(/^\/api\/lands\/([^/]+)\/dao\/activate$/);
     if (landDaoActivateMatch && request.method === 'POST') {
       const user = await getAuthUser(request, env, cfg);
@@ -5134,6 +5252,37 @@ export default {
         const parcelId = decodeURIComponent(landDaoActivateMatch[1]);
         const body = await request.json().catch(() => ({}));
         await guardWorkerWrite('dao_activate', { user, resourceKey: parcelId });
+        const roleCtx = await resolveActorLandRole(d1Adapter, { parcelId, user });
+        if (roleCtx.isAgent || !roleCtx.isLandholderPreDao) {
+          return jsonResponse(
+            { error: `Only the current human Landholder can activate a Land DAO.` },
+            403,
+            request
+          );
+        }
+        const curRow = await d1Adapter
+          .get('SELECT custom_name FROM parcel_curations WHERE parcel_id = ?', [roleCtx.parcel.parcelId])
+          .catch(() => null);
+        const tsCfg = resolveTurnstileConfig(env);
+        const remoteIp = String(
+          request.headers.get('cf-connecting-ip') ||
+            request.headers.get('x-forwarded-for')?.split(',')[0] ||
+            ''
+        ).trim();
+        await verifyDaoActivationCaptcha(d1Adapter, {
+          parcelId: roleCtx.parcel.parcelId,
+          userSub: user.id,
+          challengeId: body?.challengeId || '',
+          selectedTileIds: body?.selectedTileIds || [],
+          mathAnswer: body?.mathAnswer ?? '',
+          powNonce: body?.powNonce ?? '',
+          confirmPhrase: body?.confirmPhrase || '',
+          landDisplayName: String(curRow?.custom_name || '').trim(),
+          turnstileToken: body?.turnstileToken || body?.['cf-turnstile-response'] || '',
+          turnstileSecret: tsCfg.enabled ? tsCfg.secret : '',
+          turnstileHostnames: tsCfg.hostnames,
+          remoteIp
+        });
         const out = await activateLandDao(d1Adapter, {
           parcelId,
           preset: body?.preset || '3-of-5',
@@ -5141,6 +5290,20 @@ export default {
           requirePresenceProposals: Boolean(body?.requirePresenceProposals),
           requirePresenceMajorDecisions: Boolean(body?.requirePresenceMajorDecisions),
           requirePolMajorDecisions: Boolean(body?.requirePolMajorDecisions),
+          finalCustomName:
+            body?.finalCustomName !== undefined
+              ? body.finalCustomName
+              : body?.customName !== undefined
+              ? body.customName
+              : undefined,
+          finalDescription:
+            body?.finalDescription !== undefined
+              ? body.finalDescription
+              : body?.description !== undefined
+              ? body.description
+              : body?.curationNote !== undefined
+              ? body.curationNote
+              : undefined,
           treasuryContractAddress:
             body?.treasuryContractAddress || env?.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '',
           treasuryChainId: body?.treasuryChainId,
@@ -7566,6 +7729,42 @@ export default {
               ogImageAlt: "What's New on SPRAY.LAND — visual guide to latest 3D AR, governance, and interactive features",
               targetAppUrl: 'https://new.spray.land/',
               sharePageUrl: 'https://new.spray.land/'
+            });
+            headers.delete('Content-Encoding');
+            headers.delete('Content-Length');
+            headers.delete('Content-Range');
+            headers.delete('ETag');
+            headers.set('Content-Type', 'text/html; charset=utf-8');
+            return new Response(request.method === 'HEAD' ? null : rewritten, {
+              status: 200,
+              headers
+            });
+          }
+          const isDaoGuideReq =
+            pathname === '/dao' ||
+            pathname === '/dao/' ||
+            pathname === '/dao-guide' ||
+            pathname === '/dao-guide/';
+          if (isHtml && isDaoGuideReq) {
+            let fullHtmlRes = assetRes;
+            if (request.method === 'HEAD' || request.headers.has('Range') || assetRes.status === 206) {
+              fullHtmlRes = await env.ASSETS.fetch(
+                new Request(new URL('/', url.origin).toString(), {
+                  method: 'GET',
+                  headers: { Accept: 'text/html,application/xhtml+xml' }
+                })
+              );
+            }
+            const rawHtml = await fullHtmlRes.text();
+            const basePublic = String(cfg.publicUrl || 'https://spray.land').replace(/\/+$/, '');
+            const rewritten = injectOgMetaIntoSpaHtml(rawHtml, {
+              ogTitle: 'Land DAOs on SPRAY.LAND 🏛️',
+              ogDescription:
+                'Turn your AR Land into a permanent, community-governed on-chain DAO with founding Custodians, quorum voting, shared treasury, and IRL presence rules.',
+              ogImageUrl: `${basePublic}/og-image.png`,
+              ogImageAlt: 'SPRAY.LAND Land DAO Guide — community governance, founding Custodians, and on-chain delegation',
+              targetAppUrl: `${basePublic}/dao`,
+              sharePageUrl: `${basePublic}/dao`
             });
             headers.delete('Content-Encoding');
             headers.delete('Content-Length');
