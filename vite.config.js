@@ -34,6 +34,10 @@ export default defineConfig({
     emptyOutDir: true,
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
+      input: {
+        index: path.resolve(__dirname, 'client/index.html'),
+        admin: path.resolve(__dirname, 'client/admin/index.html')
+      },
       output: {
         manualChunks(id) {
           if (id.includes('node_modules/react')) return 'react-vendor';

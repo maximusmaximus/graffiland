@@ -101,7 +101,16 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
           <XeroIcon emoji="🛡️" size={22} />
           <strong>Moderation &amp; Chain Operations</strong>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <a
+            href="https://admin.spray.land"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-xs btn-primary"
+            data-testid="open-god-mode-portal-link"
+          >
+            🛡️ Open God-Mode Portal ↗
+          </a>
           <span className="badge teal">
             Chain: {config?.chain?.network?.name} ({config?.chain?.network?.chainId})
           </span>
