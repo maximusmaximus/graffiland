@@ -1,0 +1,86 @@
+# Refreshes the static outage-proof Status Portal snapshot every 30 minutes
+# and publishes it to:
+#   1) Primary `graffiland` GitHub Pages fallback (https://spray.land/status/)
+#   2) Independent failover mirror GitHub Pages (`maximusmaximus/graffiland-mirror` `gh-pages` branch)
+# Does NOT commit noisy snapshots to `main`.
+name: Refresh GitHub Pages Status Snapshot
+
+on:
+  schedule:
+    - cron: '12,42 * * * *' # Twice hourly UTC (offset from Worker cron :00/:30)
+  workflow_dispatch:
+
+concurrency:
+  group: status-portal-snapshot
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-snapshot:
+    runs-on: ubuntu-latest
+    env:
+      VITE_BASE_PATH: /
+      VITE_API_BASE: https://api.spray.land
+      PUBLIC_URL: https://spray.land
+      FETCH_LIVE_STATUS_SNAPSHOT: '1'
+      MIRROR_REPO_SLUG: ${{ vars.MIRROR_REPO_SLUG || 'maximusmaximus/graffiland-mirror' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Build full dist/ with live Status Portal snapshot
+        run: npm run build:pages
+
+      - name: Upload dist/ artifact for graffiland GitHub Pages
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+      - name: Mirror independent status portal to graffiland-mirror gh-pages
+        if: secrets.MIRROR_REPO_TOKEN != ''
+        env:
+          MIRROR_REPO_TOKEN: ${{ secrets.MIRROR_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          MIRROR_OWNER="${MIRROR_REPO_SLUG%%/*}"
+          MIRROR_NAME="${MIRROR_REPO_SLUG#*/}"
+          rm -rf .mirror-status
+          mkdir -p .mirror-status
+          node scripts/build-status-portal.mjs \
+            --out-dir .mirror-status \
+            --fetch-live \
+            --base-path "/${MIRROR_NAME}/status/" \
+            --public-origin "https://${MIRROR_OWNER}.github.io/${MIRROR_NAME}"
+          cp -f client/public/favicon.svg .mirror-status/favicon.svg || true
+          cp -f client/public/og-image.png .mirror-status/og-image.png || true
+          cat > .mirror-status/index.html <<EOF
+          <!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/${MIRROR_NAME}/status/"><title>SPRAY.LAND Failover Status</title>
+          EOF
+          touch .mirror-status/.nojekyll
+
+          cd .mirror-status
+          git init -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "status: refresh failover portal snapshot ($(date -u +%Y-%m-%dT%H:%MZ))"
+          AUTH_B64=$(printf 'x-access-token:%s' "$MIRROR_REPO_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            push --force "https://github.com/${MIRROR_REPO_SLUG}.git" gh-pages:gh-pages
+
+  deploy-primary-pages:
+    needs: build-snapshot
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

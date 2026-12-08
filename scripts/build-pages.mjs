@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { generateAgentDiscoveryFiles } from './generate-agent-discovery.mjs';
+import { buildStatusPortalFiles } from './build-status-portal.mjs';
 
 const basePath = process.env.VITE_BASE_PATH || '/';
 const apiBase =
@@ -34,6 +35,17 @@ const generatedFiles = await generateAgentDiscoveryFiles({
 });
 if (!generatedFiles.includes('.well-known/agent-skills/index.json')) {
   throw new Error('Pages build verification failed: agent discovery manifests were not generated.');
+}
+
+// Emit static outage-proof Status Portal (/status/*, data/*.json, *.md, feed.xml, badge*.svg)
+const statusBuild = await buildStatusPortalFiles({
+  outDir: path.join(process.cwd(), 'dist'),
+  publicOrigin: publicUrl,
+  apiOrigin: apiBase,
+  fetchLive: process.env.FETCH_LIVE_STATUS_SNAPSHOT === '1'
+});
+if (!statusBuild.written.includes('status/index.html')) {
+  throw new Error('Pages build verification failed: status portal was not generated.');
 }
 
 // Workers Static Assets: hashed Vite bundles are immutable (ignored by GitHub Pages).
