@@ -13,6 +13,144 @@ import { disposeObject3D } from '../components/VoxelEngine3D.js';
 import { getStoredToken } from './api.js';
 import { normalizeMaterialContinuity } from './modelRenderContinuity.js';
 
+// 1x1 opaque white PNG used when legacy GLB/GLTF models reference un-embedded relative
+// external image files (e.g. `Textures/colormap.png`) against a single-asset model endpoint
+// that cannot host loose sibling files — prevents 404 console spam and preserves baseColorFactor.
+export const FALLBACK_WHITE_TEXTURE_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+
+const SINGLE_ASSET_MODEL_BASE_RE =
+  /\/api\/sculptures\/[^/]+\/$|\/api\/media\/|\/api\/ipfs\/|\/api\/staged-blobs\/|\/ipfs\/[^/]+\/$/i;
+const RASTER_TEXTURE_EXT_RE = /\.(?:png|jpe?g|webp|bmp|gif|avif)(?:[?#].*)?$/i;
+
+/**
+ * Rewrites unresolvable relative external raster texture URIs inside standalone GLB/GLTF
+ * archives (such as `Textures/colormap.png` under `/api/sculptures/<id>/`) to a neutral
+ * 1x1 white PNG data URI so Three.js loads cleanly without 404 network errors.
+ */
+export function resolveSafeGltfResourceUrl(rawUrl, basePath = '') {
+  const s = String(rawUrl || '').trim();
+  if (!s) return s;
+  if (/^(?:data:|blob:)/i.test(s)) return s;
+  if (!RASTER_TEXTURE_EXT_RE.test(s)) return s;
+
+  const cleanBase = String(basePath || '').trim();
+  const isSingleAssetBase = !cleanBase || SINGLE_ASSET_MODEL_BASE_RE.test(cleanBase);
+  if (!isSingleAssetBase) return s;
+
+  // Bare relative URI (e.g. `Textures/colormap.png` or `./colormap.png`)
+  if (!/^(?:https?:)?\/\//i.test(s) && !s.startsWith('/')) {
+    return FALLBACK_WHITE_TEXTURE_DATA_URL;
+  }
+  // GLTFLoader pre-joins `basePath + relativeUri` before invoking URLModifier
+  if (cleanBase && s.startsWith(cleanBase)) {
+    const tail = s.slice(cleanBase.length);
+    if (tail && !/^model(?:\.glb)?(?:[?#]|$)/i.test(tail)) {
+      return FALLBACK_WHITE_TEXTURE_DATA_URL;
+    }
+  }
+  return s;
+}
+
+/**
+ * Reusable priority-ordered bounded concurrent task queue for 3D model loading
+ * (e.g. capping simultaneous Mobile AR GLB fetches so dense plazas never saturate
+ * mobile bandwidth or exhaust WebGL memory).
+ */
+export function createPriorityModelLoadQueue({ concurrency = 3 } = {}) {
+  const maxActive = Math.max(1, Math.floor(Number(concurrency) || 3));
+  let activeCount = 0;
+  let seqCounter = 0;
+  let disposed = false;
+  /** @type {Array<{ key: string, priorityTier: number, distanceMeters: number, seq: number, cancelled: boolean, run: () => Promise<any> }>} */
+  const pending = [];
+
+  function sortPending() {
+    if (pending.length <= 1) return;
+    pending.sort((a, b) => {
+      if (a.priorityTier !== b.priorityTier) return a.priorityTier - b.priorityTier;
+      const aDist = Number.isFinite(a.distanceMeters) ? a.distanceMeters : Number.POSITIVE_INFINITY;
+      const bDist = Number.isFinite(b.distanceMeters) ? b.distanceMeters : Number.POSITIVE_INFINITY;
+      if (Math.abs(aDist - bDist) > 0.01) return aDist - bDist;
+      return a.seq - b.seq;
+    });
+  }
+
+  function drain() {
+    sortPending();
+    while (!disposed && activeCount < maxActive && pending.length > 0) {
+      const task = pending.shift();
+      if (!task || task.cancelled) continue;
+      activeCount += 1;
+      Promise.resolve()
+        .then(() => task.run())
+        .catch(() => {})
+        .finally(() => {
+          activeCount = Math.max(0, activeCount - 1);
+          drain();
+        });
+    }
+  }
+
+  return {
+    enqueue({ key = '', priorityTier = 1, distanceMeters = Number.POSITIVE_INFINITY, run }) {
+      if (disposed || typeof run !== 'function') return;
+      const cleanKey = String(key || '');
+      if (cleanKey) {
+        for (let i = pending.length - 1; i >= 0; i -= 1) {
+          if (pending[i].key === cleanKey) {
+            pending[i].cancelled = true;
+            pending.splice(i, 1);
+          }
+        }
+      }
+      seqCounter += 1;
+      pending.push({
+        key: cleanKey,
+        priorityTier: Number(priorityTier ?? 1),
+        distanceMeters: Number(distanceMeters),
+        seq: seqCounter,
+        cancelled: false,
+        run
+      });
+      drain();
+    },
+    cancel(key) {
+      const cleanKey = String(key || '');
+      if (!cleanKey) return false;
+      let removed = false;
+      for (let i = pending.length - 1; i >= 0; i -= 1) {
+        if (pending[i].key === cleanKey) {
+          pending[i].cancelled = true;
+          pending.splice(i, 1);
+          removed = true;
+        }
+      }
+      return removed;
+    },
+    clear() {
+      for (const task of pending) {
+        task.cancelled = true;
+      }
+      pending.length = 0;
+    },
+    dispose() {
+      disposed = true;
+      for (const task of pending) {
+        task.cancelled = true;
+      }
+      pending.length = 0;
+    },
+    getStats() {
+      return {
+        activeCount,
+        queuedCount: pending.length,
+        concurrency: maxActive
+      };
+    }
+  };
+}
+
 let sharedDracoLoader = null;
 function getSharedDracoLoader() {
   if (!sharedDracoLoader) {
@@ -183,7 +321,9 @@ export async function parseCustomModelBytes(
 
   let root;
   if (format === 'glb' || format === 'gltf') {
-    const loader = new GLTFLoader();
+    const loadingManager = new THREE.LoadingManager();
+    loadingManager.setURLModifier((resUrl) => resolveSafeGltfResourceUrl(resUrl, basePath));
+    const loader = new GLTFLoader(loadingManager);
     try {
       loader.setDRACOLoader(getSharedDracoLoader());
     } catch {

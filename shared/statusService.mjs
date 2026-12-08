@@ -328,6 +328,28 @@ function build90DayUptimeBars(probeRows = [], nowIso = new Date().toISOString())
 }
 
 /**
+ * Normalizes a runtime chain network value (string or `{ name, slug, chainId }` object)
+ * into a human-readable label so snapshots never emit `"[object Object]"`.
+ */
+export function normalizeChainNetworkLabel(raw, fallback = 'testnet') {
+  if (!raw) return fallback;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    return trimmed && trimmed !== '[object Object]' ? trimmed : fallback;
+  }
+  if (typeof raw === 'object') {
+    const candidate = raw.name || raw.label || raw.slug || raw.network || raw.id;
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
+    if (Number.isFinite(Number(raw.chainId))) {
+      return `chain-${Number(raw.chainId)}`;
+    }
+  }
+  return fallback;
+}
+
+/**
  * Builds the unified, zero-PII public status snapshot used by `/api/public/status*`,
  * all 4 read-only MCP status tools, Markdown negotiation, Atom RSS feed, OG banners,
  * and the static GitHub Pages Status Portal (`/status/*`).
@@ -726,7 +748,7 @@ export async function buildPublicStatusSnapshot(
       featuresTotal: features.length,
       activeIncidents: overallStatus === 'operational' ? 0 : 1,
       totalProbesRecorded,
-      chainNetwork: String(chainNetwork || 'testnet'),
+      chainNetwork: normalizeChainNetworkLabel(chainNetwork),
       commitSha: String(commitSha || '').slice(0, 12),
       lastProbeAt: latestProbe?.probed_at || nowIso
     },

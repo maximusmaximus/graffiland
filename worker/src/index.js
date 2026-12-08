@@ -183,6 +183,8 @@ import {
   buildSpatialBoundingWhere,
   computeVerticalBounds,
   formatMarketplaceTokenMetadata,
+  parseSculpturePaginationParams,
+  parseSpatialBboxParam,
   serializeSculptureRow
 } from '../../shared/sculpture.mjs';
 import {
@@ -2267,7 +2269,7 @@ export default {
           r2Bucket: env.MEDIA_BUCKET || null,
           publicOrigin: cfg.publicUrl || 'https://spray.land',
           apiOrigin: cfg.apiOrigin || 'https://api.spray.land',
-          chainNetwork: cfg.network || 'testnet',
+          chainNetwork: cfg.network?.name || String(env.ROBINHOOD_NETWORK || 'testnet'),
           ipfsProvider: env.PINATA_JWT ? 'pinata' : 'local-cid'
         });
         const unknownStaticModel =
@@ -2381,7 +2383,7 @@ export default {
           r2Bucket: env.MEDIA_BUCKET || null,
           publicOrigin: cfg.publicUrl || 'https://spray.land',
           apiOrigin: cfg.apiOrigin || 'https://api.spray.land',
-          chainNetwork: cfg.network || 'testnet',
+          chainNetwork: cfg.network?.name || String(env.ROBINHOOD_NETWORK || 'testnet'),
           ipfsProvider: env.PINATA_JWT ? 'pinata' : 'local-cid'
         });
 
@@ -3185,30 +3187,67 @@ export default {
       }
     };
 
-    // List public sculptures
+    // List public sculptures (supports optional `bbox=west,south,east,north`, `limit`, `offset`, `compact=1`)
     if (pathname === '/api/sculptures' && request.method === 'GET') {
       const includeVoxelsParam = url.searchParams.get('includeVoxels');
       const includeVoxels = includeVoxelsParam !== '0' && includeVoxelsParam !== 'false';
+      const compactParam = url.searchParams.get('compact');
+      const compact = compactParam === '1' || compactParam === 'true';
       const parcelFilter = url.searchParams.get('parcel')?.toUpperCase() || '';
+      const rawBbox = url.searchParams.get('bbox');
+      let parsedBbox = null;
+      if (rawBbox !== null && rawBbox.trim() !== '') {
+        parsedBbox = parseSpatialBboxParam(rawBbox);
+        if (!parsedBbox) {
+          return jsonResponse(
+            { error: 'Invalid bbox parameter; expected west,south,east,north' },
+            400,
+            request
+          );
+        }
+      }
       const latParam = url.searchParams.has('lat') ? Number(url.searchParams.get('lat')) : null;
       const lngParam = url.searchParams.has('lng') ? Number(url.searchParams.get('lng')) : null;
       const radiusMeters = url.searchParams.has('radiusMeters')
         ? Math.max(10, Number(url.searchParams.get('radiusMeters')))
         : null;
+      const hasGeoSort = Number.isFinite(latParam) && Number.isFinite(lngParam);
+      const pagination = parseSculpturePaginationParams({
+        limit: url.searchParams.get('limit'),
+        offset: url.searchParams.get('offset')
+      });
 
       const selectSql = buildSculptureSelectSql({ includeVoxels });
       const { whereSql, params } = buildSpatialBoundingWhere({
         lat: latParam,
         lng: lngParam,
         radiusMeters,
-        parcel: parcelFilter
+        parcel: parcelFilter,
+        bbox: parsedBbox
       });
+
+      const useSqlPaging = pagination.hasPagination && !hasGeoSort;
+      const limitClause = useSqlPaging ? ' LIMIT ? OFFSET ?' : '';
+      const queryParams = useSqlPaging
+        ? [...params, pagination.limit, pagination.offset]
+        : params;
+
+      let totalCount = null;
+      if (useSqlPaging) {
+        const countRow = await env.DB.prepare(
+          `SELECT COUNT(*) AS c FROM sculptures s WHERE ${whereSql}`
+        )
+          .bind(...params)
+          .first();
+        totalCount = Number(countRow?.c ?? 0);
+      }
+
       let results = [];
       try {
         const resAll = await env.DB.prepare(
-          `${selectSql} WHERE ${whereSql} ORDER BY s.created_at DESC`
+          `${selectSql} WHERE ${whereSql} ORDER BY s.created_at DESC${limitClause}`
         )
-          .bind(...params)
+          .bind(...queryParams)
           .all();
         results = resAll.results || [];
       } catch (err) {
@@ -3218,15 +3257,15 @@ export default {
           includeExtendedAttribution: false
         });
         const resAll = await env.DB.prepare(
-          `${fallbackSql} WHERE ${whereSql} ORDER BY s.created_at DESC`
+          `${fallbackSql} WHERE ${whereSql} ORDER BY s.created_at DESC${limitClause}`
         )
-          .bind(...params)
+          .bind(...queryParams)
           .all();
         results = resAll.results || [];
       }
-      let items = (results || []).map((r) => serializeSculptureRow(r, { includeVoxels }));
+      let items = (results || []).map((r) => serializeSculptureRow(r, { includeVoxels, compact }));
 
-      if (Number.isFinite(latParam) && Number.isFinite(lngParam)) {
+      if (hasGeoSort) {
         items = items
           .map((item) => ({
             ...item,
@@ -3234,6 +3273,28 @@ export default {
           }))
           .filter((item) => (Number.isFinite(radiusMeters) ? item.distanceMeters <= radiusMeters : true))
           .sort((a, b) => a.distanceMeters - b.distanceMeters);
+        if (pagination.hasPagination) {
+          totalCount = items.length;
+          items = items.slice(pagination.offset, pagination.offset + pagination.limit);
+        }
+      }
+
+      if (pagination.hasPagination) {
+        const total = Number.isFinite(totalCount) ? totalCount : pagination.offset + items.length;
+        const nextOffset = pagination.offset + items.length;
+        const hasMore = nextOffset < total;
+        return jsonResponse(
+          {
+            sculptures: items,
+            total,
+            limit: pagination.limit,
+            offset: pagination.offset,
+            hasMore,
+            nextOffset: hasMore ? nextOffset : null
+          },
+          200,
+          request
+        );
       }
 
       return jsonResponse({ sculptures: items }, 200, request);
