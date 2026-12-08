@@ -1810,15 +1810,30 @@ export function createAppServer(serverOptions = {}) {
 
   app.get('/api/notifications', requireAuth, async (req, res) => {
     try {
-      await reapAndArchiveExpiredLands(chatDb).catch(() => {});
-      await syncUserDaoEligibilityNotifications(chatDb, {
-        userSub: req.user.id,
-        maxParcels: 20
-      }).catch(() => []);
+      const historyRaw = String(req.query?.history || '').trim().toLowerCase();
+      const isHistory = historyRaw === '1' || historyRaw === 'true';
+      if (!isHistory) {
+        await reapAndArchiveExpiredLands(chatDb).catch(() => {});
+        await syncUserDaoEligibilityNotifications(chatDb, {
+          userSub: req.user.id,
+          maxParcels: 20
+        }).catch(() => []);
+      }
       const unreadOnlyRaw = String(req.query?.unreadOnly || '').trim().toLowerCase();
       const out = await listUserNotifications(chatDb, req.user.id, {
         limit: req.query?.limit ? Number(req.query.limit) : 40,
-        unreadOnly: unreadOnlyRaw === '1' || unreadOnlyRaw === 'true'
+        offset: req.query?.offset ? Number(req.query.offset) : 0,
+        unreadOnly: unreadOnlyRaw === '1' || unreadOnlyRaw === 'true',
+        status: typeof req.query?.status === 'string' ? req.query.status : '',
+        category: typeof req.query?.category === 'string' ? req.query.category : '',
+        search:
+          typeof req.query?.q === 'string'
+            ? req.query.q
+            : typeof req.query?.search === 'string'
+              ? req.query.search
+              : '',
+        history: isHistory,
+        includeMintStatus: !isHistory
       });
       res.json(out);
     } catch (err) {

@@ -3049,16 +3049,27 @@ export default {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Authentication required' }, 401, request);
       try {
-        await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
-        await syncUserDaoEligibilityNotifications(d1Adapter, {
-          userSub: user.id,
-          maxParcels: 20
-        }).catch(() => []);
+        const historyRaw = String(url.searchParams.get('history') || '').trim().toLowerCase();
+        const isHistory = historyRaw === '1' || historyRaw === 'true';
+        if (!isHistory) {
+          await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
+          await syncUserDaoEligibilityNotifications(d1Adapter, {
+            userSub: user.id,
+            maxParcels: 20
+          }).catch(() => []);
+        }
         const limitParam = url.searchParams.get('limit');
+        const offsetParam = url.searchParams.get('offset');
         const unreadOnlyRaw = String(url.searchParams.get('unreadOnly') || '').trim().toLowerCase();
         const out = await listUserNotifications(d1Adapter, user.id, {
           limit: limitParam ? Number(limitParam) : 40,
-          unreadOnly: unreadOnlyRaw === '1' || unreadOnlyRaw === 'true'
+          offset: offsetParam ? Number(offsetParam) : 0,
+          unreadOnly: unreadOnlyRaw === '1' || unreadOnlyRaw === 'true',
+          status: url.searchParams.get('status') || '',
+          category: url.searchParams.get('category') || '',
+          search: url.searchParams.get('q') || url.searchParams.get('search') || '',
+          history: isHistory,
+          includeMintStatus: !isHistory
         });
         return jsonResponse(out, 200, request);
       } catch (err) {

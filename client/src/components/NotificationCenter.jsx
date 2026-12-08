@@ -72,6 +72,17 @@ import {
   formatPrivateAgentLabel,
   maskNotificationTextAgentName
 } from '../../../shared/userDisplay.mjs';
+import {
+  formatHistoryTimestamp,
+  getHistoryCategoryBadge,
+  groupNotificationsByDateBucket,
+  HISTORY_FILTER_CHIPS,
+  HISTORY_SWIPE_UP_MIN_PX,
+  isSwipeDownFromHistoryGesture,
+  isSwipeUpToHistoryGesture,
+  matchesNotificationHistoryFilter,
+  resolveHistoryQueryParams
+} from '../utils/notificationHistoryHelpers.js';
 import DaoConversionWizardModal from './DaoConversionWizardModal.jsx';
 import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
@@ -335,6 +346,7 @@ const DEFAULT_PREFS = {
 };
 
 const NOTIF_FETCH_LIMIT = 40;
+const NOTIF_HISTORY_PAGE_SIZE = 40;
 const normalizeNotifTab = (tab) => (tab === 'settings' ? 'settings' : 'inbox');
 
 const NOTIF_CONTEXT_KEY = Symbol.for('sprayland.NotificationContext.v1');
@@ -413,7 +425,32 @@ function useNotificationEngine({
     rawNotificationsRef.current = rawNotifications;
   }, [rawNotifications]);
   const [serverUnreadCount, setServerUnreadCount] = useState(0);
+  const [serverHistoryCount, setServerHistoryCount] = useState(0);
   const [hasFullUnreadPage, setHasFullUnreadPage] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyOpenRef = useRef(false);
+  useEffect(() => {
+    historyOpenRef.current = historyOpen;
+  }, [historyOpen]);
+  const [historyItems, setHistoryItems] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyNextOffset, setHistoryNextOffset] = useState(0);
+  const [historyTotalCount, setHistoryTotalCount] = useState(0);
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyFilter, setHistoryFilter] = useState('all');
+  const [historyPullPx, setHistoryPullPx] = useState(0);
+  const inboxBodyRef = useRef(null);
+  const historyScrollRef = useRef(null);
+  const historySearchInputRef = useRef(null);
+  const historySwipeRef = useRef(null);
+  const historyDownSwipeRef = useRef(null);
+  const historyFetchSeqRef = useRef(0);
+  const historyLoadedOnceRef = useRef(false);
+  const historySearchDebounceRef = useRef(null);
+  const historyDidInitEffectRef = useRef(false);
   const [fetchedPending, setFetchedPending] = useState([]);
   const [fetchedPendingLoaded, setFetchedPendingLoaded] = useState(false);
   const [fetchedGovProposals, setFetchedGovProposals] = useState([]);
@@ -543,6 +580,7 @@ function useNotificationEngine({
     return () => {
       mountedRef.current = false;
       if (settingsNoticeTimerRef.current) clearTimeout(settingsNoticeTimerRef.current);
+      if (historySearchDebounceRef.current) clearTimeout(historySearchDebounceRef.current);
       for (const timerId of timers.values()) {
         clearTimeout(timerId);
       }
@@ -830,7 +868,12 @@ function useNotificationEngine({
 
   const closePopover = useCallback(() => {
     openRef.current = false;
+    historyOpenRef.current = false;
     setOpen(false);
+    setHistoryOpen(false);
+    setHistoryPullPx(0);
+    historySwipeRef.current = null;
+    historyDownSwipeRef.current = null;
     setApprovalNotice(null);
     setApproveAllConfirmOpen(false);
     if (exitingTimersRef.current.size > 0) {
@@ -1075,6 +1118,11 @@ function useNotificationEngine({
           );
         });
         setServerUnreadCount(Math.max(0, reportedUnread));
+        if (Number.isFinite(Number(res?.readCount))) {
+          setServerHistoryCount(Math.max(0, Number(res.readCount)));
+        } else if (Number.isFinite(Number(res?.totalCount))) {
+          setServerHistoryCount(Math.max(0, Number(res.totalCount)));
+        }
         setPreferences(prefs);
         if (res?.mintStatus) setMintStatus(res.mintStatus);
 
@@ -1152,6 +1200,19 @@ function useNotificationEngine({
     initializedRef.current = false;
     toastOfferedForThresholdRef.current = false;
     pushSyncedUserRef.current = '';
+    historyOpenRef.current = false;
+    historyLoadedOnceRef.current = false;
+    historyDidInitEffectRef.current = false;
+    setHistoryOpen(false);
+    setHistoryItems([]);
+    setHistoryError('');
+    setHistoryHasMore(false);
+    setHistoryNextOffset(0);
+    setHistoryTotalCount(0);
+    setServerHistoryCount(0);
+    setHistorySearch('');
+    setHistoryFilter('all');
+    setHistoryPullPx(0);
     setViewedWhileOpenIds(new Set());
     if (!userId) {
       respondedCountRef.current = 0;
@@ -1251,6 +1312,213 @@ function useNotificationEngine({
       .catch(() => {});
   }, [open, activeTab, notifications, pendingById, pendingGovById, user]);
 
+  const loadNotificationHistory = useCallback(
+    async ({ offset = 0, append = false, query = '', filter = 'all' } = {}) => {
+      if (!user) return;
+      const seq = ++historyFetchSeqRef.current;
+      if (append) {
+        setHistoryLoadingMore(true);
+      } else {
+        setHistoryLoading(true);
+      }
+      setHistoryError('');
+      try {
+        const { status, category } = resolveHistoryQueryParams(filter);
+        const res = await api.getNotifications(NOTIF_HISTORY_PAGE_SIZE, {
+          unreadOnly: false,
+          history: true,
+          offset,
+          status,
+          category,
+          search: String(query || '').trim()
+        });
+        if (!mountedRef.current || seq !== historyFetchSeqRef.current) return;
+        const rows = Array.isArray(res?.notifications) ? res.notifications : [];
+        historyLoadedOnceRef.current = true;
+        setHistoryItems((prev) => {
+          if (!append) return rows;
+          const seen = new Set(prev.map((n) => n?.id).filter(Boolean));
+          const merged = [...prev];
+          for (const row of rows) {
+            if (row && (!row.id || !seen.has(row.id))) {
+              if (row.id) seen.add(row.id);
+              merged.push(row);
+            }
+          }
+          return merged;
+        });
+        setHistoryHasMore(Boolean(res?.hasMore));
+        setHistoryNextOffset(
+          Number.isFinite(Number(res?.nextOffset))
+            ? Number(res.nextOffset)
+            : offset + rows.length
+        );
+        if (Number.isFinite(Number(res?.totalCount))) {
+          setHistoryTotalCount(Math.max(0, Number(res.totalCount)));
+        } else if (!append) {
+          setHistoryTotalCount(rows.length);
+        }
+        if (Number.isFinite(Number(res?.readCount))) {
+          setServerHistoryCount(Math.max(0, Number(res.readCount)));
+        }
+      } catch (err) {
+        if (!mountedRef.current || seq !== historyFetchSeqRef.current) return;
+        setHistoryError(
+          isAuthRequiredError(err)
+            ? FRIENDLY_SESSION_EXPIRED_NOTICE
+            : sanitizeApiErrorMessage(err?.message, 'Could not load notification history.')
+        );
+      } finally {
+        if (mountedRef.current && seq === historyFetchSeqRef.current) {
+          setHistoryLoading(false);
+          setHistoryLoadingMore(false);
+        }
+      }
+    },
+    [user]
+  );
+
+  const openNotificationHistory = useCallback(() => {
+    if (!user) return;
+    historySwipeRef.current = null;
+    historyDownSwipeRef.current = null;
+    setHistoryPullPx(0);
+    setActiveTab('inbox');
+    historyOpenRef.current = true;
+    historyDidInitEffectRef.current = false;
+    setHistoryOpen(true);
+    loadNotificationHistory({
+      offset: 0,
+      append: false,
+      query: historySearch,
+      filter: historyFilter
+    });
+  }, [user, loadNotificationHistory, historySearch, historyFilter]);
+
+  const exitNotificationHistory = useCallback(() => {
+    historyOpenRef.current = false;
+    historyDownSwipeRef.current = null;
+    setHistoryOpen(false);
+    setHistoryPullPx(0);
+    setActiveTab('inbox');
+  }, []);
+
+  // Re-query server history when user types a search or picks a filter chip while History is open
+  useEffect(() => {
+    if (!open || !historyOpen || !user) return undefined;
+    if (!historyDidInitEffectRef.current) {
+      historyDidInitEffectRef.current = true;
+      return undefined;
+    }
+    if (historySearchDebounceRef.current) {
+      clearTimeout(historySearchDebounceRef.current);
+    }
+    const delayMs = historySearch.trim() ? 220 : 0;
+    historySearchDebounceRef.current = setTimeout(() => {
+      historySearchDebounceRef.current = null;
+      loadNotificationHistory({
+        offset: 0,
+        append: false,
+        query: historySearch,
+        filter: historyFilter
+      });
+    }, delayMs);
+    return () => {
+      if (historySearchDebounceRef.current) {
+        clearTimeout(historySearchDebounceRef.current);
+        historySearchDebounceRef.current = null;
+      }
+    };
+  }, [open, historyOpen, user, historySearch, historyFilter, loadNotificationHistory]);
+
+  const handleInboxHistoryTouchStart = useCallback((e, { fromHandle = false } = {}) => {
+    if (!user || historyOpenRef.current) return;
+    const touch = e?.touches?.[0] || e?.changedTouches?.[0];
+    if (!touch) return;
+    const bodyEl = inboxBodyRef.current;
+    const atBottom =
+      fromHandle ||
+      !bodyEl ||
+      bodyEl.scrollTop + bodyEl.clientHeight >= bodyEl.scrollHeight - 8;
+    historySwipeRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startedAtBottom: atBottom,
+      fromHandle
+    };
+  }, [user]);
+
+  const handleInboxHistoryTouchMove = useCallback((e) => {
+    const start = historySwipeRef.current;
+    if (!start || !start.startedAtBottom || historyOpenRef.current) return;
+    const touch = e?.touches?.[0] || e?.changedTouches?.[0];
+    if (!touch) return;
+    const dy = start.startY - touch.clientY;
+    const dx = Math.abs(touch.clientX - start.startX);
+    if (dy > 4 && dy >= dx * 1.1) {
+      setHistoryPullPx(Math.min(54, Math.round(dy * 0.65)));
+    } else {
+      setHistoryPullPx(0);
+    }
+  }, []);
+
+  const handleInboxHistoryTouchEnd = useCallback(
+    (e) => {
+      const start = historySwipeRef.current;
+      historySwipeRef.current = null;
+      setHistoryPullPx(0);
+      if (!start || historyOpenRef.current) return;
+      const touch = e?.changedTouches?.[0] || e?.touches?.[0];
+      if (!touch) return;
+      if (
+        isSwipeUpToHistoryGesture({
+          startX: start.startX,
+          startY: start.startY,
+          endX: touch.clientX,
+          endY: touch.clientY,
+          startedAtBottom: start.startedAtBottom
+        })
+      ) {
+        openNotificationHistory();
+      }
+    },
+    [openNotificationHistory]
+  );
+
+  const handleHistoryDownTouchStart = useCallback((e, { fromHeader = false } = {}) => {
+    const touch = e?.touches?.[0] || e?.changedTouches?.[0];
+    if (!touch) return;
+    const scrollEl = historyScrollRef.current;
+    const atTop = fromHeader || !scrollEl || scrollEl.scrollTop <= 4;
+    historyDownSwipeRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startedAtTop: atTop
+    };
+  }, []);
+
+  const handleHistoryDownTouchEnd = useCallback(
+    (e) => {
+      const start = historyDownSwipeRef.current;
+      historyDownSwipeRef.current = null;
+      if (!start) return;
+      const touch = e?.changedTouches?.[0] || e?.touches?.[0];
+      if (!touch) return;
+      if (
+        isSwipeDownFromHistoryGesture({
+          startX: start.startX,
+          startY: start.startY,
+          endX: touch.clientX,
+          endY: touch.clientY,
+          startedAtTop: start.startedAtTop
+        })
+      ) {
+        exitNotificationHistory();
+      }
+    },
+    [exitNotificationHistory]
+  );
+
   useEffect(() => {
     if (!open) return undefined;
     const onDocDown = (e) => {
@@ -1263,6 +1531,10 @@ function useNotificationEngine({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        if (historyOpenRef.current) {
+          exitNotificationHistory();
+          return;
+        }
         closePopover();
       }
     };
@@ -1272,11 +1544,15 @@ function useNotificationEngine({
       document.removeEventListener('pointerdown', onDocDown);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open, closePopover]);
+  }, [open, closePopover, exitNotificationHistory]);
 
   const openNotifications = useCallback(
     (preferredTab = '', anchorEl = null) => {
-      if (preferredTab) setActiveTab(normalizeNotifTab(preferredTab));
+      if (preferredTab) {
+        setActiveTab(normalizeNotifTab(preferredTab));
+        historyOpenRef.current = false;
+        setHistoryOpen(false);
+      }
       if (usePortal) {
         setAnchorStyle(computePortalAnchorStyle(anchorEl, isMobile));
       }
@@ -2351,6 +2627,15 @@ function useNotificationEngine({
       return next;
     });
     setRawNotifications((prev) => prev.filter((n) => n.id !== id));
+    setHistoryItems((prev) => {
+      const removed = prev.find((n) => n?.id === id);
+      if (!removed) return prev;
+      setHistoryTotalCount((c) => Math.max(0, c - 1));
+      if (removed.read) {
+        setServerHistoryCount((c) => Math.max(0, c - 1));
+      }
+      return prev.filter((n) => n?.id !== id);
+    });
     if (target && !target.read && !wasViewedSynced) {
       setServerUnreadCount((c) => Math.max(0, c - 1));
     }
@@ -2371,6 +2656,10 @@ function useNotificationEngine({
         await api.clearNotifications('all');
       }
       setRawNotifications([]);
+      setHistoryItems([]);
+      setHistoryTotalCount(0);
+      setServerHistoryCount(0);
+      setHistoryHasMore(false);
       setServerUnreadCount(0);
       setHasFullUnreadPage(false);
       viewedWhileOpenIdsRef.current.clear();
@@ -3850,13 +4139,387 @@ function useNotificationEngine({
     );
   };
 
+  const formatHistoryItemCopy = useCallback(
+    (rawText, item) =>
+      localizeMetricDimensionsInText(
+        item?.meta?.agentName
+          ? maskNotificationTextAgentName(rawText || '', {
+              rawAgentName: item.meta.agentName,
+              username: user?.username || '',
+              userNumber: user?.userNumber || 0,
+              email: user?.email || '',
+              showAgentNames: liveShowAgentNames,
+              fallback: item.meta?.needsRepair ? 'your paired AI agent' : 'Your paired AI agent'
+            })
+          : String(rawText || ''),
+        unitSystem,
+        { volume: item?.meta?.volume || null, compact: true }
+      ),
+    [user?.username, user?.userNumber, user?.email, liveShowAgentNames, unitSystem]
+  );
+
+  const visibleHistoryItems = useMemo(() => {
+    const cleanQuery = historySearch.trim();
+    return (historyItems || []).filter((item) => {
+      if (!item) return false;
+      const safeItem =
+        !liveShowAgentNames && item.meta?.agentName
+          ? {
+              ...item,
+              title: formatHistoryItemCopy(item.title, item),
+              message: formatHistoryItemCopy(item.message, item),
+              meta: { ...item.meta, agentName: '' }
+            }
+          : item;
+      return matchesNotificationHistoryFilter(safeItem, {
+        filter: historyFilter,
+        query: cleanQuery
+      });
+    });
+  }, [historyItems, historyFilter, historySearch, liveShowAgentNames, formatHistoryItemCopy]);
+
+  const groupedHistory = useMemo(
+    () => groupNotificationsByDateBucket(visibleHistoryItems),
+    [visibleHistoryItems]
+  );
+
+  const renderHistoryView = () => {
+    const hasActiveFilter = historyFilter !== 'all' || Boolean(historySearch.trim());
+    const countLabel = hasActiveFilter
+      ? `${visibleHistoryItems.length} match${visibleHistoryItems.length === 1 ? '' : 'es'}`
+      : historyTotalCount > visibleHistoryItems.length
+        ? `${visibleHistoryItems.length} of ${historyTotalCount}`
+        : `${visibleHistoryItems.length}`;
+
+    return (
+      <div
+        className="notif-history-view"
+        data-testid="notif-history-view"
+        role="region"
+        aria-label="Notification history"
+      >
+        <div
+          className="notif-history-top"
+          onTouchStart={(e) => handleHistoryDownTouchStart(e, { fromHeader: true })}
+          onTouchEnd={handleHistoryDownTouchEnd}
+        >
+          <span className="notif-history-grabber" aria-hidden="true" />
+          <div className="notif-history-bar">
+            <button
+              type="button"
+              className="notif-history-back-btn"
+              data-testid="notif-history-back-btn"
+              aria-label="Back to notifications"
+              onClick={exitNotificationHistory}
+            >
+              <span aria-hidden="true">←</span>
+              <span>Back</span>
+            </button>
+            <div className="notif-history-heading">
+              <XeroIcon emoji="🕘" size={14} alt="" />
+              <strong>History</strong>
+              {historyLoading ? (
+                <SprayCanPendingLoader size={12} />
+              ) : (
+                (historyItems.length > 0 || historyTotalCount > 0) && (
+                  <span className="notif-history-count-pill" data-testid="notif-history-count">
+                    {countLabel}
+                  </span>
+                )
+              )}
+            </div>
+            <span className="notif-history-bar-spacer" aria-hidden="true" />
+          </div>
+
+          <div className="notif-history-search-wrap">
+            <span className="notif-history-search-icon" aria-hidden="true">
+              <XeroIcon emoji="🔍" size={13} alt="" />
+            </span>
+            <input
+              ref={historySearchInputRef}
+              type="search"
+              className="notif-history-search-input"
+              data-testid="notif-history-search-input"
+              value={historySearch}
+              onChange={(e) => setHistorySearch(e.target.value)}
+              placeholder="Search notifications, lands, art…"
+              aria-label="Search notification history"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            {historySearch && (
+              <button
+                type="button"
+                className="notif-history-search-clear"
+                data-testid="notif-history-search-clear-btn"
+                aria-label="Clear search"
+                onClick={() => {
+                  setHistorySearch('');
+                  historySearchInputRef.current?.focus?.();
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+
+          <div
+            className="notif-history-filters"
+            data-testid="notif-history-filters"
+            role="group"
+            aria-label="Filter notification history"
+          >
+            {HISTORY_FILTER_CHIPS.map((chip) => {
+              const active = historyFilter === chip.key;
+              return (
+                <button
+                  key={chip.key}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`notif-history-filter-${chip.key}`}
+                  className={`notif-history-chip ${active ? 'is-active' : ''}`}
+                  onClick={() => setHistoryFilter(chip.key)}
+                >
+                  <XeroIcon emoji={chip.icon} size={12} alt="" />
+                  <span>{chip.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div
+          ref={historyScrollRef}
+          className="notif-history-scroll"
+          data-testid="notif-history-list"
+          onTouchStart={(e) => handleHistoryDownTouchStart(e, { fromHeader: false })}
+          onTouchEnd={handleHistoryDownTouchEnd}
+        >
+          {historyLoading && visibleHistoryItems.length === 0 ? (
+            <div className="notif-history-state" data-testid="notif-history-loading">
+              <SprayCanPendingLoader size={20} label="Loading history…" />
+            </div>
+          ) : historyError && visibleHistoryItems.length === 0 ? (
+            <div className="notif-history-state is-error" role="alert">
+              <div className="notif-empty-icon">⚠️</div>
+              <strong>Couldn’t load history</strong>
+              <p>{historyError}</p>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                onClick={() =>
+                  loadNotificationHistory({
+                    offset: 0,
+                    append: false,
+                    query: historySearch,
+                    filter: historyFilter
+                  })
+                }
+              >
+                Retry
+              </button>
+            </div>
+          ) : visibleHistoryItems.length === 0 ? (
+            <div className="notif-history-state" data-testid="notif-history-empty">
+              <div className="notif-empty-icon">{hasActiveFilter ? '🔍' : '🕘'}</div>
+              <strong>
+                {hasActiveFilter ? 'No matching notifications' : 'No notification history yet'}
+              </strong>
+              <p>
+                {hasActiveFilter
+                  ? 'Try a different keyword or switch your filter back to All.'
+                  : 'Past alerts for art mints, approvals, lands, and DAOs will appear here.'}
+              </p>
+              {hasActiveFilter ? (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  data-testid="notif-history-clear-filters-btn"
+                  onClick={() => {
+                    setHistorySearch('');
+                    setHistoryFilter('all');
+                  }}
+                >
+                  Clear search &amp; filters
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={exitNotificationHistory}
+                >
+                  ← Back to Inbox
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {groupedHistory.map((group) => (
+                <section key={group.key} className="notif-history-group" aria-label={group.label}>
+                  <div className="notif-history-group-label">{group.label}</div>
+                  <div className="notif-history-group-items">
+                    {group.items.map((item) => {
+                      const badge = getHistoryCategoryBadge(item);
+                      const ts = formatHistoryTimestamp(item.createdAt);
+                      const displayTitle = formatHistoryItemCopy(item.title, item);
+                      const displayMsg = formatHistoryItemCopy(item.message, item);
+                      const isUnread = !item.read && !viewedWhileOpenIds.has(item.id);
+                      const parcelId = String(item.parcelId || item.meta?.parcelId || '').trim();
+                      const hideDeletedArt = isDeletedArtworkNotification(item);
+                      const sculptureId = hideDeletedArt
+                        ? ''
+                        : String(item.sculptureId || item.meta?.sculptureId || '').trim();
+                      const parcelHref =
+                        item.meta?.parcelUrl ||
+                        (parcelId ? `?parcel=${encodeURIComponent(parcelId)}` : '');
+                      const artHref = hideDeletedArt
+                        ? ''
+                        : item.meta?.sculptureUrl ||
+                          (sculptureId ? `?sculpture=${encodeURIComponent(sculptureId)}` : '');
+                      const shareLinks = resolveNotificationShareLinks(item, {
+                        artHref,
+                        parcelHref
+                      });
+                      const isDaoGuide =
+                        item.actionType === 'dao_eligibility_prompt' ||
+                        item.actionType === 'open_dao_guide';
+                      const canOpenPrimary = Boolean(
+                        isDaoGuide || parcelId || sculptureId || item.actionType
+                      );
+                      const primaryLabel = isDaoGuide
+                        ? 'DAO Guide'
+                        : compactNotifActionLabel(
+                            item.actionLabel,
+                            sculptureId ? 'Art' : parcelId ? 'Land' : 'Open'
+                          );
+                      return (
+                        <article
+                          key={item.id}
+                          className={`notif-history-card ${isUnread ? 'is-unread' : 'is-read'}`}
+                          data-testid="notif-history-item"
+                          data-read={isUnread ? 'false' : 'true'}
+                        >
+                          <div className="notif-history-card-icon" aria-hidden="true">
+                            <XeroIcon emoji={badge.icon} size={15} alt="" />
+                          </div>
+                          <div className="notif-history-card-body">
+                            <div className="notif-history-card-head">
+                              <strong className="notif-history-card-title">
+                                {isUnread && (
+                                  <span
+                                    className="notif-history-unread-dot"
+                                    aria-label="Unread"
+                                    title="Unread"
+                                  />
+                                )}
+                                <span>{displayTitle || 'Notification'}</span>
+                              </strong>
+                              {ts.short && (
+                                <time
+                                  className="notif-history-card-time"
+                                  dateTime={item.createdAt || undefined}
+                                  title={ts.full || undefined}
+                                >
+                                  {ts.short}
+                                </time>
+                              )}
+                            </div>
+                            {displayMsg && (
+                              <p className="notif-history-card-msg">{displayMsg}</p>
+                            )}
+                            <div className="notif-history-card-foot">
+                              <span className="notif-history-tag">{badge.label}</span>
+                              {item.meta?.landTitle && (
+                                <span className="notif-history-land-pill" title={item.meta.landTitle}>
+                                  {item.meta.landTitle}
+                                </span>
+                              )}
+                              <div className="notif-history-card-actions">
+                                {canOpenPrimary &&
+                                  (isDaoGuide ? (
+                                    <a
+                                      href={
+                                        parcelId
+                                          ? `/dao?land=${encodeURIComponent(parcelId)}`
+                                          : '/dao'
+                                      }
+                                      className="btn btn-xs notif-history-open-btn"
+                                      onClick={() => closePopover()}
+                                    >
+                                      {primaryLabel}
+                                    </a>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="btn btn-xs notif-history-open-btn"
+                                      onClick={() => handleNotificationAction(item)}
+                                    >
+                                      {primaryLabel}
+                                    </button>
+                                  ))}
+                                {shareLinks.primary &&
+                                  renderNotifCopyLinkBtn(
+                                    shareLinks.primary,
+                                    `history:${item.id}`,
+                                    'notif-history-copy-link-btn'
+                                  )}
+                                <button
+                                  type="button"
+                                  className="notif-history-delete-btn"
+                                  data-testid="notif-history-delete-btn"
+                                  aria-label="Delete notification from history"
+                                  title="Delete"
+                                  onClick={(e) => handleDelete(e, item.id)}
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+              {historyHasMore && (
+                <div className="notif-history-more-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline notif-history-more-btn"
+                    data-testid="notif-history-load-more-btn"
+                    disabled={historyLoadingMore}
+                    onClick={() =>
+                      loadNotificationHistory({
+                        offset: historyNextOffset,
+                        append: true,
+                        query: historySearch,
+                        filter: historyFilter
+                      })
+                    }
+                  >
+                    {historyLoadingMore ? (
+                      <SprayCanPendingLoader size={13} label="Loading older…" />
+                    ) : (
+                      'Load older notifications'
+                    )}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const popoverNode =
     open && canShowBell ? (
       <div
         ref={popoverRef}
         className={`notif-popover glass-card ${isMobile ? 'notif-popover-mobile' : ''} ${
           usePortal ? 'notif-popover-portal' : ''
-        }`}
+        } ${historyOpen && activeTab === 'inbox' ? 'is-history-open' : ''}`.trim()}
         style={usePortal && anchorStyle ? anchorStyle : undefined}
         role="dialog"
         aria-label="Notifications"
@@ -3909,7 +4572,10 @@ function useNotificationEngine({
                 data-testid="notif-tab-inbox"
                 className={`notif-tab ${activeTab === 'inbox' ? 'active' : ''}`}
                 title="Inbox"
-                onClick={() => setActiveTab('inbox')}
+                onClick={() => {
+                  setHistoryOpen(false);
+                  setActiveTab('inbox');
+                }}
               >
                 <XeroIcon emoji="📥" size={14} /> <span>Inbox</span>
               </button>
@@ -3922,7 +4588,10 @@ function useNotificationEngine({
                   className={`notif-tab notif-tab-icon-only ${activeTab === 'settings' ? 'active' : ''}`}
                   aria-label="Settings"
                   title="Settings"
-                  onClick={() => setActiveTab('settings')}
+                  onClick={() => {
+                    setHistoryOpen(false);
+                    setActiveTab('settings');
+                  }}
                 >
                   <XeroIcon emoji="⚙️" size={16} alt="Settings" />
                 </button>
@@ -3962,8 +4631,21 @@ function useNotificationEngine({
           </div>
         )}
 
-        {activeTab === 'inbox' ? (
-          <div className="notif-inbox-body">
+        {activeTab === 'inbox' && historyOpen ? (
+          renderHistoryView()
+        ) : activeTab === 'inbox' ? (
+          <>
+          <div
+            ref={inboxBodyRef}
+            className="notif-inbox-body"
+            onTouchStart={(e) => handleInboxHistoryTouchStart(e, { fromHandle: false })}
+            onTouchMove={handleInboxHistoryTouchMove}
+            onTouchEnd={handleInboxHistoryTouchEnd}
+            onTouchCancel={() => {
+              historySwipeRef.current = null;
+              setHistoryPullPx(0);
+            }}
+          >
             <div className="notif-inbox-toolbar">
               <span className="notif-toolbar-meta">
                 {loading ? (
@@ -4304,6 +4986,48 @@ function useNotificationEngine({
               renderNotificationList(displayNotifications)
             )}
           </div>
+          {user && (
+            <button
+              type="button"
+              className={`notif-history-dock-trigger ${
+                historyPullPx >= Math.round(HISTORY_SWIPE_UP_MIN_PX * 0.65) ? 'is-pull-ready' : ''
+              }`.trim()}
+              style={
+                historyPullPx > 0
+                  ? { transform: `translateY(${-Math.min(14, Math.round(historyPullPx * 0.35))}px)` }
+                  : undefined
+              }
+              data-testid="notif-history-trigger"
+              aria-label="Open notification history — click or swipe up"
+              onClick={openNotificationHistory}
+              onTouchStart={(e) => handleInboxHistoryTouchStart(e, { fromHandle: true })}
+              onTouchMove={handleInboxHistoryTouchMove}
+              onTouchEnd={handleInboxHistoryTouchEnd}
+              onTouchCancel={() => {
+                historySwipeRef.current = null;
+                setHistoryPullPx(0);
+              }}
+            >
+              <span className="notif-history-dock-pill" aria-hidden="true" />
+              <span className="notif-history-dock-row">
+                <span className="notif-history-dock-label">
+                  <XeroIcon emoji="🕘" size={14} alt="" />
+                  <span>Notification History</span>
+                  {serverHistoryCount > 0 && (
+                    <span className="notif-history-dock-badge" data-testid="notif-history-dock-count">
+                      {serverHistoryCount > 99 ? '99+' : serverHistoryCount}
+                    </span>
+                  )}
+                </span>
+                <span className="notif-history-dock-hint">
+                  {historyPullPx >= Math.round(HISTORY_SWIPE_UP_MIN_PX * 0.65)
+                    ? 'Release to open ↑'
+                    : 'Swipe up ↑'}
+                </span>
+              </span>
+            </button>
+          )}
+          </>
         ) : (
           <div className="notif-settings-body">
             {settingsSavedNotice && (

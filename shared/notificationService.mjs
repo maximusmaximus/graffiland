@@ -1302,10 +1302,35 @@ export async function reconcileStaleUnreadNotifications(db, userSub, nowMs = Dat
   return 0;
 }
 
+const VALID_HISTORY_CATEGORIES = new Set([
+  'sculpture_on_land',
+  'mint_slots_unlocked',
+  'mint_limit_reached',
+  'land_expiring',
+  'land_activity',
+  'governance_proposals'
+]);
+
+function escapeSqlLikePattern(raw) {
+  return String(raw || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/%/g, '\\%')
+    .replace(/_/g, '\\_');
+}
+
 export async function listUserNotifications(
   db,
   userSub,
-  { limit = 40, includeMintStatus = true, unreadOnly = false } = {}
+  {
+    limit = 40,
+    offset = 0,
+    includeMintStatus = true,
+    unreadOnly = false,
+    status = '',
+    category = '',
+    search = '',
+    history = false
+  } = {}
 ) {
   const cleanSub = String(userSub || '').trim();
   if (!cleanSub) {
@@ -1318,35 +1343,105 @@ export async function listUserNotifications(
     return {
       notifications: [],
       unreadCount: 0,
+      readCount: 0,
+      totalCount: 0,
+      hasMore: false,
+      nextOffset: 0,
       preferences: defaultPrefs,
       pushPrompt: buildPushPromptSummary(),
-      mintStatus: includeMintStatus ? await getUserMintCapacityStatus(db, '') : null
+      mintStatus: includeMintStatus && !history ? await getUserMintCapacityStatus(db, '') : null
     };
   }
 
-  await syncExpiringLandNotifications(db, cleanSub);
-  await syncPairingHealthNotifications(db, cleanSub);
-  await reconcileStaleUnreadNotifications(db, cleanSub);
+  if (!history) {
+    await syncExpiringLandNotifications(db, cleanSub);
+    await syncPairingHealthNotifications(db, cleanSub);
+    await reconcileStaleUnreadNotifications(db, cleanSub);
+  }
 
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || 40));
-  const whereReadClause = unreadOnly ? "AND (read_at IS NULL OR read_at = '')" : '';
+  const safeOffset = Math.max(0, Math.min(5000, Math.floor(Number(offset) || 0)));
+  const cleanStatus = unreadOnly
+    ? 'unread'
+    : String(status || '').trim().toLowerCase();
+  const cleanCategory = String(category || '').trim().toLowerCase();
+  const cleanSearch = String(search || '').trim().slice(0, 120);
+
+  const whereParts = ['user_sub = ?'];
+  const params = [cleanSub];
+
+  if (cleanStatus === 'unread') {
+    whereParts.push("(read_at IS NULL OR read_at = '')");
+  } else if (cleanStatus === 'read') {
+    whereParts.push("(read_at IS NOT NULL AND read_at != '')");
+  }
+
+  if (cleanCategory && cleanCategory !== 'all') {
+    if (cleanCategory === 'slots') {
+      whereParts.push("category IN ('mint_slots_unlocked', 'mint_limit_reached')");
+    } else if (cleanCategory === 'approvals') {
+      whereParts.push(
+        "(action_type IN ('open_land_approval', 'open_governance_proposal') OR dedupe_key LIKE 'sigreq%')"
+      );
+    } else if (cleanCategory === 'dao') {
+      whereParts.push(
+        "(category = 'governance_proposals' OR action_type LIKE 'dao%' OR dedupe_key LIKE 'dao%')"
+      );
+    } else if (VALID_HISTORY_CATEGORIES.has(cleanCategory)) {
+      whereParts.push('category = ?');
+      params.push(cleanCategory);
+    }
+  }
+
+  if (cleanSearch) {
+    const likeParam = `%${escapeSqlLikePattern(cleanSearch.toLowerCase())}%`;
+    whereParts.push(
+      `(LOWER(COALESCE(title, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(message, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(parcel_id, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(sculpture_id, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(meta_json, '')) LIKE ? ESCAPE '\\')`
+    );
+    params.push(likeParam, likeParam, likeParam, likeParam, likeParam);
+  }
+
+  const whereSql = whereParts.join(' AND ');
   const rows = await db
     .all(
       `SELECT * FROM user_notifications
-       WHERE user_sub = ? ${whereReadClause}
-       ORDER BY created_at DESC
-       LIMIT ?`,
-      [cleanSub, safeLimit]
+       WHERE ${whereSql}
+       ORDER BY created_at DESC, id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, safeLimit + 1, safeOffset]
     )
     .catch(() => []);
 
-  const unreadRow = await db
+  const safeRows = Array.isArray(rows) ? rows : [];
+  const hasMore = safeRows.length > safeLimit;
+  const pageRows = hasMore ? safeRows.slice(0, safeLimit) : safeRows;
+
+  const countRow = await db
     .get(
-      `SELECT COUNT(*) AS cnt FROM user_notifications
-       WHERE user_sub = ? AND (read_at IS NULL OR read_at = '')`,
+      `SELECT
+         COALESCE(SUM(CASE WHEN read_at IS NULL OR read_at = '' THEN 1 ELSE 0 END), 0) AS unread_cnt,
+         COALESCE(SUM(CASE WHEN read_at IS NOT NULL AND read_at != '' THEN 1 ELSE 0 END), 0) AS read_cnt,
+         COUNT(*) AS total_cnt
+       FROM user_notifications
+       WHERE user_sub = ?`,
       [cleanSub]
     )
-    .catch(() => ({ cnt: 0 }));
+    .catch(() => ({ unread_cnt: 0, read_cnt: 0, total_cnt: 0 }));
+
+  const unreadCount = Number(countRow?.unread_cnt || 0);
+  const readCount = Number(countRow?.read_cnt || 0);
+  const totalCount = Number(countRow?.total_cnt || 0);
+
+  if (history) {
+    return {
+      notifications: pageRows.map(serializeNotificationRow),
+      unreadCount,
+      readCount,
+      totalCount,
+      hasMore,
+      nextOffset: safeOffset + pageRows.length
+    };
+  }
 
   const preferences = await getNotificationPreferences(db, cleanSub);
   const subCountRow = await db
@@ -1361,8 +1456,12 @@ export async function listUserNotifications(
   const mintStatus = includeMintStatus ? await getUserMintCapacityStatus(db, cleanSub) : null;
 
   return {
-    notifications: (rows || []).map(serializeNotificationRow),
-    unreadCount: Number(unreadRow?.cnt || 0),
+    notifications: pageRows.map(serializeNotificationRow),
+    unreadCount,
+    readCount,
+    totalCount,
+    hasMore,
+    nextOffset: safeOffset + pageRows.length,
     preferences,
     pushPrompt,
     mintStatus
