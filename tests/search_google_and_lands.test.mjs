@@ -7,10 +7,12 @@ import {
   searchVirtualLandsList
 } from '../shared/geocodeService.mjs';
 import {
+  formatSearchItemMetaSubtitle,
   matchesLandFilterQuery,
   matchesSculptureFilterQuery,
   matchVirtualLandsLocally,
   mergeLandAndLocationResults,
+  resolveLandCreatorInfo,
   resolveZoomForSearchCategory
 } from '../client/src/utils/landSearchHelpers.js';
 
@@ -303,5 +305,143 @@ describe('Google Maps APIs + Virtual Land Search', () => {
     );
     assert.equal(resolveZoomForSearchCategory('city'), 12.6);
     assert.equal(resolveZoomForSearchCategory('business'), 17.8);
+  });
+
+  test('resolves creator @username from /api/lands stewardUsername & firstClaimantUsername, respects AI privacy, and backfills during merge', () => {
+    const apiLandsShape = [
+      {
+        parcelId: 'GLAND-9R1652XX',
+        centerLat: 39.730512,
+        centerLng: -121.838988,
+        displayName: 'New button Land',
+        sculptureCount: 2,
+        stewardUsername: 'bigdog',
+        stewardName: '@bigdog',
+        firstClaimantUsername: 'bigdog',
+        collaboratorUsername: 'bigdog',
+        isAiPlaced: false,
+        showAgentName: false,
+        agentName: ''
+      },
+      {
+        parcelId: 'GLAND-DR5REGW3',
+        centerLat: 40.712843,
+        centerLng: -74.006138,
+        customName: 'NEW YORK PINECONE',
+        displayName: 'NEW YORK PINECONE',
+        sculptureCount: 0,
+        firstClaimantUsername: 'keepitsimp',
+        firstClaimantName: '@keepitsimp',
+        isAiPlaced: false
+      },
+      {
+        parcelId: 'GLAND-AI000001',
+        centerLat: 37.7749,
+        centerLng: -122.4194,
+        customName: 'New Cyber Plaza',
+        sculptureCount: 1,
+        collaboratorUsername: 'maximus',
+        isAiPlaced: true,
+        showAgentName: false,
+        agentName: 'SecretBot99'
+      },
+      {
+        parcelId: 'GLAND-AI000002',
+        centerLat: 37.7751,
+        centerLng: -122.419,
+        customName: 'New Open Plaza',
+        sculptureCount: 1,
+        collaboratorUsername: 'maximus',
+        isAiPlaced: true,
+        showAgentName: true,
+        agentName: 'GrokBuilder'
+      }
+    ];
+
+    const hits = matchVirtualLandsLocally(apiLandsShape, { query: 'new', limit: 6 });
+    assert.equal(hits.length, 4);
+
+    const btnLand = hits.find((h) => h.parcelId === 'GLAND-9R1652XX');
+    assert.equal(btnLand.ownerUsername, 'bigdog');
+    assert.equal(btnLand.creatorHandle, '@bigdog');
+    assert.ok(btnLand.subtitle.startsWith('@bigdog · 2 arts · GLAND-9R1652XX'));
+    assert.equal(
+      formatSearchItemMetaSubtitle(btnLand.subtitle, btnLand.creatorHandle),
+      '2 arts · GLAND-9R1652XX'
+    );
+
+    const nyLand = hits.find((h) => h.parcelId === 'GLAND-DR5REGW3');
+    assert.equal(nyLand.ownerUsername, 'keepitsimp');
+    assert.equal(nyLand.creatorHandle, '@keepitsimp');
+    assert.ok(nyLand.subtitle.startsWith('@keepitsimp · Land · GLAND-DR5REGW3'));
+
+    // AI-placed land hides agentName by default and shows primary human @handle
+    const hiddenAi = hits.find((h) => h.parcelId === 'GLAND-AI000001');
+    assert.equal(hiddenAi.isAiPlaced, true);
+    assert.equal(hiddenAi.creatorHandle, '@maximus');
+    assert.equal(hiddenAi.agentName, '');
+    assert.equal(hiddenAi.subtitle.includes('SecretBot99'), false);
+    assert.equal(
+      matchVirtualLandsLocally(apiLandsShape, { query: 'SecretBot99' }).length,
+      0,
+      'Hidden AI agent name must not leak through local search matching'
+    );
+
+    // AI-placed land with showAgentName=true displays the opted-in agent name
+    const openAi = hits.find((h) => h.parcelId === 'GLAND-AI000002');
+    assert.equal(openAi.isAiPlaced, true);
+    assert.equal(openAi.showAgentName, true);
+    assert.equal(openAi.creatorHandle, 'GrokBuilder');
+
+    // Searching by @handle finds lands even without ownerUsername field
+    assert.equal(matchVirtualLandsLocally(apiLandsShape, { query: '@bigdog' })[0]?.parcelId, 'GLAND-9R1652XX');
+    assert.equal(matchVirtualLandsLocally(apiLandsShape, { query: 'keepitsimp' })[0]?.parcelId, 'GLAND-DR5REGW3');
+    assert.equal(matchesLandFilterQuery(apiLandsShape[0], '@bigdog'), true);
+    assert.equal(matchesLandFilterQuery(apiLandsShape[1], 'keepitsimp'), true);
+    assert.equal(matchesLandFilterQuery(apiLandsShape[2], 'SecretBot99'), false);
+
+    // Never leaks email addresses or raw Gmail avatar URLs
+    const leaked = resolveLandCreatorInfo({
+      ownerUsername: 'alice@example.com',
+      stewardAvatar: 'https://lh3.googleusercontent.com/a/secret-photo'
+    });
+    assert.equal(leaked.displayHandle, '');
+    assert.equal(leaked.avatarImage, '');
+
+    // Backend searchVirtualLandsList also handles stewardUsername & firstClaimantUsername
+    const backendHits = searchVirtualLandsList(apiLandsShape.slice(0, 2), { query: 'pinecone' });
+    assert.equal(backendHits.length, 1);
+    assert.equal(backendHits[0].ownerUsername, 'keepitsimp');
+    assert.ok(backendHits[0].subtitle.includes('@keepitsimp'));
+
+    // mergeLandAndLocationResults backfills ownerUsername/creatorHandle when local entry lacked it
+    const merged = mergeLandAndLocationResults(
+      [
+        {
+          id: 'land-GLAND-DR5REGW3',
+          parcelId: 'GLAND-DR5REGW3',
+          isVirtualLand: true,
+          category: 'land',
+          label: 'NEW YORK PINECONE',
+          subtitle: 'Land · GLAND-DR5REGW3',
+          ownerUsername: ''
+        }
+      ],
+      [
+        {
+          id: 'land-GLAND-DR5REGW3',
+          parcelId: 'GLAND-DR5REGW3',
+          isVirtualLand: true,
+          category: 'land',
+          label: 'NEW YORK PINECONE',
+          subtitle: '@keepitsimp · Virtual Land · GLAND-DR5REGW3',
+          ownerUsername: 'keepitsimp'
+        }
+      ]
+    );
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].ownerUsername, 'keepitsimp');
+    assert.equal(merged[0].creatorHandle, '@keepitsimp');
+    assert.equal(merged[0].subtitle, '@keepitsimp · Land · GLAND-DR5REGW3');
   });
 });

@@ -23,9 +23,11 @@ import {
   shouldAutoSwitchNearbyToAll
 } from '../../utils/landMapHelpers.js';
 import {
+  formatSearchItemMetaSubtitle,
   matchesLandFilterQuery,
   matchVirtualLandsLocally,
-  mergeLandAndLocationResults
+  mergeLandAndLocationResults,
+  resolveLandCreatorInfo
 } from '../../utils/landSearchHelpers.js';
 import {
   formatDistance,
@@ -544,21 +546,32 @@ export default function MobileMapSheet({
   };
 
   const quickSuggestLands = useMemo(() => {
-    return (grouped.displayedLands || []).slice(0, 5).map((land) => ({
-      id: `quick-land-${land.parcelId}`,
-      parcelId: land.parcelId,
-      isVirtualLand: true,
-      category: 'land',
-      label: land.displayName || 'Land',
-      subtitle: [
-        isRecentMode && land.recentActivityLabel ? land.recentActivityLabel : '',
-        land.distanceLabel ? `${land.distanceLabel} away` : '',
-        `${(land.sculptures || []).length} art`,
-        land.stewardUsername ? `@${land.stewardUsername}` : ''
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    }));
+    return (grouped.displayedLands || []).slice(0, 5).map((land) => {
+      const creator = resolveLandCreatorInfo(land);
+      const artCount = (land.sculptures || []).length;
+      return {
+        id: `quick-land-${land.parcelId}`,
+        parcelId: land.parcelId,
+        parcel: land,
+        isVirtualLand: true,
+        category: 'land',
+        label: land.displayName || 'Land',
+        ownerUsername: creator.ownerUsername,
+        creatorHandle: creator.displayHandle,
+        creatorAvatar: creator.avatarImage,
+        isAiPlaced: creator.isAiPlaced,
+        showAgentName: creator.showAgentName,
+        agentName: creator.agentName,
+        subtitle: [
+          creator.displayHandle,
+          isRecentMode && land.recentActivityLabel ? land.recentActivityLabel : '',
+          land.distanceLabel ? `${land.distanceLabel} away` : '',
+          `${artCount} ${artCount === 1 ? 'art' : 'arts'}`
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      };
+    });
   }, [grouped.displayedLands, isRecentMode]);
 
   useEffect(() => {
@@ -1178,6 +1191,11 @@ export default function MobileMapSheet({
                 {displayedSearchSuggestions.map((item, idx) => {
                   const isLand = Boolean(item.isVirtualLand || item.category === 'land');
                   const isHighlighted = idx === activeSearchIdx;
+                  const creator = isLand ? resolveLandCreatorInfo(item) : null;
+                  const metaSubtitle =
+                    creator?.displayHandle
+                      ? formatSearchItemMetaSubtitle(item.subtitle, creator.displayHandle)
+                      : item.subtitle;
                   return (
                     <button
                       key={item.id}
@@ -1200,9 +1218,26 @@ export default function MobileMapSheet({
                           {isLand ? 'Land' : item.category}
                         </span>
                       </div>
-                      {item.subtitle && (
-                        <span className="mono" style={{ fontSize: 10, color: 'var(--muted)', textAlign: 'left' }}>
-                          {item.subtitle}
+                      {(creator?.displayHandle || metaSubtitle) && (
+                        <span className="map3d-search-subrow is-compact">
+                          {creator?.displayHandle && (
+                            <UserHandleBadge
+                              username={creator.ownerUsername}
+                              avatarImage={creator.avatarImage}
+                              isAiPlaced={creator.isAiPlaced}
+                              showAgentName={creator.showAgentName}
+                              agentName={creator.agentName}
+                              showCollaboratorInfo={false}
+                              size="xs"
+                              className="map3d-search-creator-badge"
+                            />
+                          )}
+                          {creator?.displayHandle && metaSubtitle && (
+                            <span className="map3d-search-subsep" aria-hidden="true">·</span>
+                          )}
+                          {metaSubtitle && (
+                            <span className="mono map3d-search-subtext">{metaSubtitle}</span>
+                          )}
                         </span>
                       )}
                     </button>
