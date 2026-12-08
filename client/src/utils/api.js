@@ -573,12 +573,22 @@ export const api = {
     if (excludeParcelId) qs.set('excludeParcelId', String(excludeParcelId));
     return request(`/api/lands/check-name?${qs.toString()}`);
   },
-  getNotifications: (limit = 40, { unreadOnly = false } = {}) =>
-    request(
-      `/api/notifications?limit=${encodeURIComponent(String(limit))}${
-        unreadOnly ? '&unreadOnly=1' : ''
-      }`
-    ),
+  getNotifications: (
+    limit = 40,
+    { unreadOnly = false, offset = 0, search = '', category = '', status = '', history = false } = {}
+  ) => {
+    const parts = [`limit=${encodeURIComponent(String(limit))}`];
+    if (unreadOnly) parts.push('unreadOnly=1');
+    if (history) parts.push('history=1');
+    if (Number(offset) > 0) parts.push(`offset=${encodeURIComponent(String(Math.floor(Number(offset))))}`);
+    const cleanStatus = String(status || '').trim();
+    if (cleanStatus && cleanStatus !== 'all') parts.push(`status=${encodeURIComponent(cleanStatus)}`);
+    const cleanCat = String(category || '').trim();
+    if (cleanCat && cleanCat !== 'all') parts.push(`category=${encodeURIComponent(cleanCat)}`);
+    const cleanSearch = String(search || '').trim();
+    if (cleanSearch) parts.push(`q=${encodeURIComponent(cleanSearch)}`);
+    return request(`/api/notifications?${parts.join('&')}`);
+  },
   markNotificationsRead: (payload = { markAll: true }) =>
     request('/api/notifications/read', { method: 'POST', body: JSON.stringify(payload) }),
   updateNotificationPreferences: (patch) =>
