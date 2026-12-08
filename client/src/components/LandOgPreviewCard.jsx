@@ -41,6 +41,7 @@ export default function LandOgPreviewCard({
   sculptures = [],
   isLandOwner = false,
   compact = false,
+  getCurrentCameraAngle = null,
   onOgSettingsUpdated = null,
   onStatusMessage = null
 }) {
@@ -374,6 +375,79 @@ export default function LandOgPreviewCard({
     }
   }
 
+  async function handleCaptureCurrentCameraAngle() {
+    if (!isLandOwner || !parcelId || busy || typeof getCurrentCameraAngle !== 'function') return;
+    const angle = getCurrentCameraAngle();
+    if (
+      !angle ||
+      !Number.isFinite(Number(angle.azimuthDeg)) ||
+      !Number.isFinite(Number(angle.elevationDeg))
+    ) {
+      setErrorMsg('Switch to the 3D land view and rotate to choose a camera angle first.');
+      return;
+    }
+    setBusy('capture-angle');
+    setErrorMsg('');
+    try {
+      const shot = await renderLandOgWebglShot(effectiveParcel, visibleSculptures, {
+        width: RECOMMENDED_OG_DIMENSIONS.width,
+        height: RECOMMENDED_OG_DIMENSIONS.height,
+        force: true,
+        cameraAngle: angle
+      });
+      const canPersistRealShot =
+        Boolean(shot?.isRealWebgl) &&
+        (shot.expectedArtworkCount === 0 || shot.mountedArtworkCount > 0);
+      if (!canPersistRealShot) {
+        setErrorMsg(
+          shot?.isRealWebgl
+            ? '3D artworks are still loading — try capturing again in a moment.'
+            : '3D WebGL capture is unavailable in this browser.'
+        );
+        return;
+      }
+      const composed = await composeBrandedOgPng({
+        backgroundDataUrl: shot.dataUrl || '',
+        mode: 'auto',
+        parcel: effectiveParcel,
+        sculptures: visibleSculptures,
+        unitSystem,
+        width: RECOMMENDED_OG_DIMENSIONS.width,
+        height: RECOMMENDED_OG_DIMENSIONS.height
+      });
+      if (!composed) {
+        setErrorMsg('Could not compose 1200×630 share image from the current angle.');
+        return;
+      }
+      setLocalComposedUrl(composed);
+      autoSyncedKeyRef.current = `${parcelId}:${liveContentSig}`;
+      const res = await api.updateLandOgSettings(parcelId, {
+        autoPreviewDataUrl: composed,
+        contentSig: liveContentSig,
+        ogImageMode: 'auto',
+        ...(ogMode === 'custom' ? { clearCustomImage: true } : {})
+      });
+      if (res?.settings) {
+        setOgMode(normalizeLandOgImageMode(res.settings.ogImageMode));
+        setCustomUrl(res.settings.ogCustomImageUrl || '');
+        setAutoSnapshotUrl(res.settings.ogPreviewImageUrl || composed);
+        setAutoSnapshotSig(res.settings.ogPreviewSig || liveContentSig);
+        onOgSettingsUpdated?.(res.settings);
+      } else {
+        setOgMode('auto');
+        if (ogMode === 'custom') setCustomUrl('');
+        setAutoSnapshotUrl(composed);
+        setAutoSnapshotSig(liveContentSig);
+      }
+      const angleSuffix = angle.label ? ` (${angle.label})` : '';
+      onStatusMessage?.(`Saved 1200×630 share card from current 3D angle${angleSuffix}!`);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not capture current camera angle');
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function handleCopyOgLink() {
     const shareUrl = buildLandOgShareUrl({
       parcelId,
@@ -591,6 +665,29 @@ export default function LandOgPreviewCard({
               </button>
             )}
 
+            {ogMode !== 'logo' && typeof getCurrentCameraAngle === 'function' && (
+              <button
+                type="button"
+                className={`btn btn-xs land-og-capture-angle-btn${busy === 'capture-angle' ? ' is-spray-pending' : ''}`}
+                data-testid="land-og-capture-angle-btn"
+                disabled={Boolean(busy)}
+                onClick={handleCaptureCurrentCameraAngle}
+                title="Capture 1200×630 share card from your current 3D camera angle (still auto-updates when new art is added)"
+              >
+                {busy === 'capture-angle' ? (
+                  <SprayCanPendingLoader
+                    size={13}
+                    label="Capturing…"
+                    testId="land-og-capture-angle-spray-loader"
+                  />
+                ) : (
+                  <>
+                    <XeroIcon emoji="📷" size={12} /> Use Current Angle
+                  </>
+                )}
+              </button>
+            )}
+
             {ogMode === 'auto' && (
               <button
                 type="button"
@@ -598,7 +695,7 @@ export default function LandOgPreviewCard({
                 data-testid="land-og-refresh-btn"
                 disabled={Boolean(busy)}
                 onClick={handleRefreshAutoSnapshot}
-                title="Re-capture a fresh 3D preview now"
+                title="Re-capture a fresh automatic best-angle 3D preview now"
               >
                 {busy === 'refresh' ? (
                   <SprayCanPendingLoader size={13} label="Capturing…" testId="land-og-refresh-spray-loader" />

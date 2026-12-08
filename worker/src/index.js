@@ -56,6 +56,7 @@ import {
 import {
   buildStatusOgMetadata,
   buildStatusSharePageHtml,
+  computeStatusOgContentSig,
   normalizeStatusSection,
   renderStatusOgPng
 } from '../../shared/statusOgRenderer.mjs';
@@ -2167,13 +2168,45 @@ export default {
     }
 
     // Public Status Portal share crawler HTML & live 1200x630 PNG OG banners
+    // Intercepts both `/share/status/*` and `/status/og/*.png` so `spray.land/status/` share cards
+    // always reflect live D1 land/artwork counts, while falling through cleanly to static ASSETS on outage.
     const statusSharePngMatch = pathname.match(/^\/share\/status(?:\/([a-z]+))?\.png$/i);
     const statusShareHtmlMatch = !statusSharePngMatch && pathname.match(/^\/share\/status(?:\/([a-z]+))?\/?$/i);
-    if (isReadMethod && (statusSharePngMatch || statusShareHtmlMatch)) {
+    const statusStaticOgSectionMatch = pathname.match(
+      /^\/status\/og\/(overview|network|models|features|stats|lands|backups)\.png$/i
+    );
+    const statusStaticOgModelMatch =
+      !statusStaticOgSectionMatch && pathname.match(/^\/status\/og\/model-([a-z0-9-]+)\.png$/i);
+    const isStaticStatusOgPng = Boolean(statusStaticOgSectionMatch || statusStaticOgModelMatch);
+    if (
+      isReadMethod &&
+      (statusSharePngMatch || statusShareHtmlMatch || (isStaticStatusOgPng && env?.DB))
+    ) {
       try {
-        const sec = normalizeStatusSection(statusSharePngMatch?.[1] || statusShareHtmlMatch?.[1] || 'overview');
-        const sourceId = String(url.searchParams.get('source') || '').trim().toLowerCase();
-        const featureId = String(url.searchParams.get('feature') || '').trim().toLowerCase();
+        const isPng = Boolean(statusSharePngMatch || isStaticStatusOgPng);
+        const sec = statusStaticOgModelMatch
+          ? 'models'
+          : normalizeStatusSection(
+              statusStaticOgSectionMatch?.[1] ||
+                statusSharePngMatch?.[1] ||
+                statusShareHtmlMatch?.[1] ||
+                'overview'
+            );
+        const sourceId = statusStaticOgModelMatch
+          ? String(statusStaticOgModelMatch[1] || '').trim().toLowerCase()
+          : String(url.searchParams.get('source') || '').trim().toLowerCase();
+        const featureId = isStaticStatusOgPng
+          ? ''
+          : String(url.searchParams.get('feature') || '').trim().toLowerCase();
+        const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
+        const ogCacheKey = new Request(
+          `${url.origin}/__internal_status_og_cache/v2?sec=${encodeURIComponent(sec)}&src=${encodeURIComponent(sourceId)}&feat=${encodeURIComponent(featureId)}&kind=${isPng ? 'png' : 'html'}`,
+          { method: 'GET' }
+        );
+        if (edgeCache && url.searchParams.get('fresh') !== '1') {
+          const hit = await edgeCache.match(ogCacheKey).catch(() => null);
+          if (hit) return hit;
+        }
         const snap = await buildPublicStatusSnapshot(createResilientD1Adapter(env.DB), {
           r2Bucket: env.MEDIA_BUCKET || null,
           publicOrigin: cfg.publicUrl || 'https://spray.land',
@@ -2181,40 +2214,58 @@ export default {
           chainNetwork: cfg.network || 'testnet',
           ipfsProvider: env.PINATA_JWT ? 'pinata' : 'local-cid'
         });
-        if (statusSharePngMatch) {
-          const png = await renderStatusOgPng(snap, {
-            section: sec,
-            sourceId,
-            featureId,
-            publicOrigin: cfg.publicUrl || 'https://spray.land',
-            apiOrigin: cfg.apiOrigin || 'https://api.spray.land'
-          });
-          return new Response(png, {
-            status: 200,
-            headers: {
-              'content-type': 'image/png',
-              'access-control-allow-origin': '*',
-              'cache-control': 'public, max-age=120, stale-while-revalidate=600',
-              'x-content-type-options': 'nosniff'
-            }
-          });
-        }
-        const meta = buildStatusOgMetadata(snap, {
-          section: sec,
-          sourceId,
-          featureId,
-          publicOrigin: cfg.publicUrl || 'https://spray.land',
-          apiOrigin: cfg.apiOrigin || 'https://api.spray.land'
-        });
-        return new Response(buildStatusSharePageHtml(meta), {
-          status: 200,
-          headers: {
-            'content-type': 'text/html; charset=utf-8',
-            'cache-control': 'public, max-age=120, stale-while-revalidate=600'
+        const unknownStaticModel =
+          Boolean(statusStaticOgModelMatch) &&
+          !(snap.models?.sources || []).some((s) => String(s?.id || '').toLowerCase() === sourceId);
+        if (!unknownStaticModel) {
+          let outResp;
+          if (isPng) {
+            const itemKey = sec === 'models' ? sourceId : sec === 'features' ? featureId : '';
+            const sig = computeStatusOgContentSig(snap, sec, itemKey);
+            const png = await renderStatusOgPng(snap, {
+              section: sec,
+              sourceId,
+              featureId,
+              publicOrigin: cfg.publicUrl || 'https://spray.land',
+              apiOrigin: cfg.apiOrigin || 'https://api.spray.land'
+            });
+            outResp = new Response(png, {
+              status: 200,
+              headers: {
+                'content-type': 'image/png',
+                'access-control-allow-origin': '*',
+                'cache-control': 'public, max-age=120, stale-while-revalidate=600',
+                'x-content-type-options': 'nosniff',
+                'x-og-content-sig': sig,
+                'x-og-source': 'live-status-d1'
+              }
+            });
+          } else {
+            const meta = buildStatusOgMetadata(snap, {
+              section: sec,
+              sourceId,
+              featureId,
+              publicOrigin: cfg.publicUrl || 'https://spray.land',
+              apiOrigin: cfg.apiOrigin || 'https://api.spray.land'
+            });
+            outResp = new Response(buildStatusSharePageHtml(meta), {
+              status: 200,
+              headers: {
+                'content-type': 'text/html; charset=utf-8',
+                'cache-control': 'public, max-age=120, stale-while-revalidate=600'
+              }
+            });
           }
-        });
+          if (edgeCache && outResp.status === 200) {
+            ctx?.waitUntil?.(edgeCache.put(ogCacheKey, outResp.clone()).catch(() => {}));
+          }
+          return outResp;
+        }
       } catch (err) {
-        return jsonResponse({ error: err?.message || 'Status OG banner unavailable' }, 500, request);
+        if (!isStaticStatusOgPng) {
+          return jsonResponse({ error: err?.message || 'Status OG banner unavailable' }, 500, request);
+        }
+        // Outage-safe: fall through to pre-rendered static `/status/og/*.png` inside env.ASSETS
       }
     }
 
