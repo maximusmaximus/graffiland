@@ -3807,6 +3807,7 @@ export async function applyPublishOnBehalf(
     paddingFraction: 0.1
   });
 
+  const preferNewLand = Boolean(payload?.preferNewLand);
   const resolvedTarget = await resolveMobilePublishParcel(db, {
     lat: rawLocBundle.lat,
     lng: rawLocBundle.lng,
@@ -3814,17 +3815,24 @@ export async function applyPublishOnBehalf(
     userLng: rawLocBundle.lng,
     defaultParcelId: rawLocBundle.parcelId,
     defaultGeohash: rawLocBundle.geohash,
-    requestedParcelId: payload.targetParcelId || '',
+    requestedParcelId: preferNewLand ? '' : payload?.targetParcelId || '',
+    preferNewLand,
     fittedVolume: provisionalFittedVolume
   });
 
   if (resolvedTarget.blockedOverlap) {
+    const overlapCode =
+      resolvedTarget.reason === 'new_land_overlaps_existing'
+        ? 'new_land_overlaps_existing'
+        : 'footprint_overlap';
     throw new McpServiceError(
       `Cannot mint a new land overlapping "${resolvedTarget.conflictingLandName}". Move inside "${resolvedTarget.conflictingLandName}" to add art to it, or step outside its boundary.`,
       409,
       {
+        code: overlapCode,
         conflictingParcelId: resolvedTarget.conflictingParcelId,
-        conflictingLandName: resolvedTarget.conflictingLandName
+        conflictingLandName: resolvedTarget.conflictingLandName,
+        overlapClearanceMeters: resolvedTarget.overlapClearanceMeters ?? null
       }
     );
   }
@@ -3932,7 +3940,11 @@ export async function applyPublishOnBehalf(
     locBundle.parcelId
   ]);
   const attachingToExistingLand = Boolean(existingParcel || resolvedTarget.matchedExisting);
-  const fittedVolume = attachingToExistingLand ? null : provisionalFittedVolume;
+  const fittedVolume = attachingToExistingLand
+    ? null
+    : effectiveParcelId !== provisionalFittedVolume.parcelId
+    ? { ...provisionalFittedVolume, parcelId: effectiveParcelId }
+    : provisionalFittedVolume;
 
   if (attachingToExistingLand) {
     await db.run(

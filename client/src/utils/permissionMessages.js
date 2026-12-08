@@ -99,7 +99,7 @@ export function describeApiErrorForMobile(err, options = {}) {
   if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('load failed')) {
     return 'No connection. Turn off Airplane Mode or switch Wi-Fi/cellular, then retry.';
   }
-  if (lower.includes('gps') || lower.includes('location')) {
+  if (lower.includes('gps') || (lower.includes('location') && !lower.includes('location jump'))) {
     return describeLocationNeededAction(options);
   }
   if (lower.includes('camera')) {

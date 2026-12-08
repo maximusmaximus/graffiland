@@ -30631,10 +30631,32 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   border: 1px solid rgba(255, 117, 151, 0.45);
 }
 
-.publish-warning-card.is-overlap {
+.publish-warning-card.is-overlap,
+.publish-warning-card.is-preflight {
   color: #ffe399;
   background: rgba(255, 183, 3, 0.12);
   border-color: rgba(255, 209, 102, 0.5);
+}
+
+.publish-warning-card.is-preflight .publish-fit-dims-row {
+  border-color: rgba(255, 209, 102, 0.3);
+  color: rgba(255, 248, 224, 0.95);
+}
+
+.publish-fit-ok-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.1);
+  border: 1px solid rgba(0, 245, 212, 0.34);
+  color: #bffef2;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
 }
 
 .publish-warning-headline {

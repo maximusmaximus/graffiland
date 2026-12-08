@@ -17,10 +17,12 @@ import {
   formatModelPlacementError
 } from '../utils/modelPlacementGate.js';
 import {
+  formatDimensionTriple,
   formatSculptureDimensionTriple,
   formatSmallStepLength,
   useMeasurementUnits
 } from '../utils/measurementUnits.js';
+import { localizePublishErrorText } from '../utils/publishFitFormatting.js';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import Catalog3DSearchBox from './Catalog3DSearchBox.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -178,7 +180,16 @@ export default function AddLandItemModal({
   onOpen2DMap = null,
   onClose
 }) {
-  const { unitSystem } = useMeasurementUnits();
+  const parcelFallbackCoords = useMemo(() => {
+    const lat = Number(
+      parcel?.volume?.centerLat ?? parcel?.centerLat ?? parcel?.bounds?.center?.[0]
+    );
+    const lng = Number(
+      parcel?.volume?.centerLng ?? parcel?.centerLng ?? parcel?.bounds?.center?.[1]
+    );
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  }, [parcel]);
+  const { unitSystem } = useMeasurementUnits(null, parcelFallbackCoords);
   const [itemFormat, setItemFormat] = useState('glb');
   const [itemTitle, setItemTitle] = useState('');
   const [itemDescription, setItemDescription] = useState('');
@@ -465,7 +476,8 @@ export default function AddLandItemModal({
       setStatusIsError(true);
       const formattedErr = formatModelPlacementError(err, {
         itemTitle: itemTitle.trim(),
-        landName: landDisplayName
+        landName: landDisplayName,
+        unitSystem
       });
       if (err?.data?.maxSafeScale !== undefined || err?.data?.canAutoFit) {
         setServerFitHint({
@@ -566,7 +578,8 @@ export default function AddLandItemModal({
       setStatusIsError(true);
       const formattedErr = formatModelPlacementError(err, {
         itemTitle: item.title,
-        landName: landDisplay
+        landName: landDisplay,
+        unitSystem
       });
       if (err?.data?.maxSafeScale !== undefined || err?.data?.canAutoFit) {
         setServerFitHint({
@@ -760,7 +773,13 @@ export default function AddLandItemModal({
           <span>
             <strong>{landDisplayName}</strong>
             {parcel.volume
-              ? ` · ${Math.round(parcel.volume.widthMeters)}×${Math.round(parcel.volume.depthMeters)}×${Math.round(parcel.volume.heightMeters)}m`
+              ? ` · ${formatDimensionTriple(
+                  parcel.volume.widthMeters,
+                  parcel.volume.depthMeters,
+                  parcel.volume.heightMeters,
+                  unitSystem,
+                  { compact: true }
+                )}`
               : ''}
           </span>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1015,7 +1034,7 @@ export default function AddLandItemModal({
             role={statusIsError ? 'alert' : 'status'}
             style={{ marginTop: 8 }}
           >
-            {statusMsg}
+            {statusIsError ? localizePublishErrorText(statusMsg, unitSystem) : statusMsg}
           </div>
         )}
 
@@ -1182,10 +1201,11 @@ export default function AddLandItemModal({
                 )}
                 {((liveLandFit && (!liveLandFit.fits || liveLandFit.strictFits === false)) || serverFitHint) && (() => {
                   const needsFit = Boolean(liveLandFit && (!liveLandFit.fits || liveLandFit.strictFits === false));
-                  const fitMsg =
+                  const rawFitMsg =
                     (needsFit ? liveLandFit.message : '') ||
                     serverFitHint?.message ||
                     'Model does not fit at its current size or position.';
+                  const fitMsg = localizePublishErrorText(rawFitMsg, unitSystem);
                   const autoFitPlan =
                     (needsFit ? liveLandFit.autoFitPlacement : null) ||
                     serverFitHint?.autoFitPlacement ||
@@ -1233,7 +1253,7 @@ export default function AddLandItemModal({
                 })()}
                 {validationState?.status === 'invalid' && (
                   <div className="status-banner status-banner-error" role="alert">
-                    ❌ {validationState.error}
+                    ❌ {localizePublishErrorText(validationState.error, unitSystem)}
                   </div>
                 )}
               </form>

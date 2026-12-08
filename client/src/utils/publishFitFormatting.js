@@ -6,7 +6,16 @@ import {
   resolveLandDisplayName
 } from '../../../shared/landVolume.mjs';
 import {
+  DEFAULT_WALL_MARGIN_METERS,
+  MIN_ARTWORK_SCALE,
+  buildPlacementItemFromSculpture,
+  extractSculptureBaseDimensions,
+  findAutoFitPlacementInParcel,
+  resolveParcelVolumeForPlacement
+} from '../../../shared/sculpturePlacement.mjs';
+import {
   FEET_PER_METER,
+  METERS_PER_MILE,
   formatShortLength,
   localizeMetricDimensionsInText,
   normalizeUnitSystem
@@ -14,6 +23,12 @@ import {
 
 const METRIC_TRIPLE_RE =
   /(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)\s*m(?![A-Za-z²³\d])/g;
+
+const DUAL_FT_METRIC_SPAN_RE =
+  /(\d+(?:\.\d+)?)\s*ft\s*[×x]\s*(\d+(?:\.\d+)?)\s*ft\s*\(\s*(\d+(?:\.\d+)?)\s*m\s*[×x]\s*(\d+(?:\.\d+)?)\s*m\s*\)/gi;
+
+const STANDALONE_KM_RE =
+  /(?<![A-Za-z'’.\d×x])(\d+(?:,\d{3})*(?:\.\d+)?)\s*km(?![A-Za-z²³\d])/gi;
 
 const STANDALONE_METERS_RE =
   /(?<![A-Za-z'’.\d×x])(\d+(?:\.\d+)?)\s*m(?![A-Za-z²³\d])/g;
@@ -103,15 +118,31 @@ export function formatScalePercentLabel(scale) {
 }
 
 /**
- * Converts embedded metric dimension triples (e.g. `1.2×3×5.6m`) and standalone meter
- * measurements inside publish error messages into the user's preferred unit system.
+ * Converts embedded metric dimension triples (e.g. `1.2×3×5.6m`), dual ft/m spans,
+ * kilometers (`km` -> `mi`), and standalone meter measurements inside publish & placement
+ * error messages into the user's preferred unit system.
  */
 export function localizePublishErrorText(text, unitSystem = 'metric') {
   const raw = String(text ?? '').trim();
   if (!raw) return '';
   const sys = normalizeUnitSystem(unitSystem);
-  let out = localizeMetricDimensionsInText(raw, sys, { compact: false });
+  let out = raw.replace(DUAL_FT_METRIC_SPAN_RE, (_match, ftA, ftB, mA, mB) => {
+    if (sys === 'imperial') {
+      return `${formatTrimmedNumber(Number(ftA))}×${formatTrimmedNumber(Number(ftB))} ft`;
+    }
+    return `${formatTrimmedNumber(Number(mA))}×${formatTrimmedNumber(Number(mB))} m`;
+  });
+  out = localizeMetricDimensionsInText(out, sys, { compact: false });
   if (sys === 'imperial') {
+    out = out.replace(STANDALONE_KM_RE, (match, numRaw) => {
+      const km = Number(String(numRaw).replace(/,/g, ''));
+      if (!Number.isFinite(km) || km < 0) return match;
+      const miles = (km * 1000) / METERS_PER_MILE;
+      if (miles >= 10) {
+        return `${Math.round(miles).toLocaleString()} mi`;
+      }
+      return `${formatTrimmedNumber(miles, 1)} mi`;
+    });
     out = out.replace(STANDALONE_METERS_RE, (match, numRaw) => {
       const m = Number(numRaw);
       if (!Number.isFinite(m) || m < 0) return match;
@@ -444,5 +475,168 @@ export function formatPublishOverlapWarning({
     hint: clearanceLabel
       ? `Step back about ${clearanceLabel} to mint your own Land, or add this art to "${name}".`
       : `Step a little further outside its border, or add this art to "${name}".`
+  };
+}
+
+function readMeasuredCatalogBaseSize(placedCatalogItem) {
+  if (!placedCatalogItem || typeof placedCatalogItem !== 'object') return null;
+  const src =
+    placedCatalogItem.baseSize ||
+    placedCatalogItem.stats?.bbox ||
+    placedCatalogItem.meshStats?.bbox ||
+    null;
+  if (!src || typeof src !== 'object') return null;
+  const w = Number(src.width ?? src.x ?? src.widthMeters);
+  const h = Number(src.height ?? src.y ?? src.heightMeters);
+  const d = Number(src.depth ?? src.z ?? src.depthMeters);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || !Number.isFinite(d)) return null;
+  if (w <= 0 || h <= 0 || d <= 0) return null;
+  return { width: w, height: h, depth: d };
+}
+
+/**
+ * Lightweight client-side pre-submit sizing check when adding art to an existing Land.
+ * Returns `null` when minting a new Land, when the target Land lacks volume bounds, or
+ * when the artwork has no measurable bounds yet.
+ */
+export function computePublishPreSubmitFitPreview({
+  targetLand = null,
+  voxels = [],
+  placedCatalogItem = null,
+  modelScaleMultiplier = 1
+} = {}) {
+  if (!targetLand || typeof targetLand !== 'object') return null;
+  const rawVol = targetLand.volume;
+  const volW = Number(rawVol?.widthMeters);
+  const volD = Number(rawVol?.depthMeters);
+  const volH = Number(rawVol?.heightMeters);
+  if (
+    !Number.isFinite(volW) ||
+    !Number.isFinite(volD) ||
+    !Number.isFinite(volH) ||
+    volW <= 0 ||
+    volD <= 0 ||
+    volH <= 0
+  ) {
+    return null;
+  }
+
+  const safeVoxels = Array.isArray(voxels) ? voxels : [];
+  const isCatalog = Boolean(placedCatalogItem);
+  if (!isCatalog && safeVoxels.length === 0) return null;
+
+  let baseDims = null;
+  let currentScale = 1;
+  if (isCatalog) {
+    baseDims = readMeasuredCatalogBaseSize(placedCatalogItem);
+    if (!baseDims) return null;
+    const itemScale = Number(placedCatalogItem.scale);
+    const trScale = Number(modelScaleMultiplier);
+    currentScale =
+      (Number.isFinite(itemScale) && itemScale > 0 ? itemScale : 1) *
+      (Number.isFinite(trScale) && trScale > 0 ? trScale : 1);
+  } else {
+    baseDims = extractSculptureBaseDimensions({ voxels: safeVoxels });
+    if (!baseDims) return null;
+    currentScale = 1;
+  }
+
+  const effW = Number((baseDims.width * currentScale).toFixed(3));
+  const effH = Number((baseDims.height * currentScale).toFixed(3));
+  const effD = Number((baseDims.depth * currentScale).toFixed(3));
+  const margin = DEFAULT_WALL_MARGIN_METERS;
+  const availW = Math.max(0.1, volW - 2 * margin);
+  const availD = Math.max(0.1, volD - 2 * margin);
+  const availH = Math.max(0.1, volH - margin);
+
+  const landName = resolveLandDisplayName(targetLand, { fallback: 'Land' });
+  const parcelId = String(targetLand.parcelId || '').trim();
+  const pieceDimensions = { widthMeters: effW, heightMeters: effH, depthMeters: effD };
+  const parcelDimensions = {
+    widthMeters: Number(volW.toFixed(3)),
+    depthMeters: Number(volD.toFixed(3)),
+    heightMeters: Number(volH.toFixed(3))
+  };
+
+  const exceedsSize =
+    effW > availW + 0.005 || effD > availD + 0.005 || effH > availH + 0.005;
+
+  if (!exceedsSize) {
+    return {
+      status: 'fits',
+      parcelId,
+      landName,
+      pieceDimensions,
+      parcelDimensions
+    };
+  }
+
+  const rawRatio = Math.min(availW / effW, availD / effD, availH / effH);
+  const baseSafeScale = Math.floor(rawRatio * currentScale * 1000) / 1000;
+  let autoFitPlacement = null;
+  const visibleSiblings = Array.isArray(targetLand.sculptures)
+    ? targetLand.sculptures.filter((sc) => sc && !sc.hidden)
+    : [];
+
+  try {
+    const parcelVolume = resolveParcelVolumeForPlacement({ parcel: targetLand });
+    const existingItems = visibleSiblings.map((sc) =>
+      buildPlacementItemFromSculpture(sc, parcelVolume)
+    );
+    const candidate = {
+      id: '__publish_presubmit_candidate__',
+      title: placedCatalogItem?.title || 'Draft art',
+      baseX: 0,
+      baseZ: 0,
+      dx: 0,
+      dy: 0,
+      dz: 0,
+      yaw: 0,
+      pitch: 0,
+      roll: 0,
+      scale: currentScale,
+      baseWidth: baseDims.width,
+      baseHeight: baseDims.height,
+      baseDepth: baseDims.depth
+    };
+    const solved = findAutoFitPlacementInParcel({
+      parcelVolume,
+      candidate,
+      existingItems,
+      allowScaleDown: true,
+      landName
+    });
+    if (solved?.ok && Number(solved.scale) >= MIN_ARTWORK_SCALE) {
+      autoFitPlacement = {
+        ok: true,
+        scaled: true,
+        moved: Boolean(solved.moved || visibleSiblings.length > 0),
+        scale: Number(Number(solved.scale).toFixed(3))
+      };
+    }
+  } catch {
+    autoFitPlacement = null;
+  }
+
+  if (!autoFitPlacement && baseSafeScale >= MIN_ARTWORK_SCALE) {
+    autoFitPlacement = {
+      ok: true,
+      scaled: true,
+      moved: visibleSiblings.length > 0,
+      scale: Number(baseSafeScale.toFixed(3))
+    };
+  }
+
+  const maxSafeScale = autoFitPlacement?.scale ?? Math.max(0, baseSafeScale);
+  return {
+    status: 'too_big',
+    code: 'exceeds_land_bounds',
+    parcelId,
+    landName,
+    pieceDimensions,
+    parcelDimensions,
+    canAutoFit: Boolean(autoFitPlacement?.ok),
+    autoFitPlacement,
+    maxSafeScale
   };
 }

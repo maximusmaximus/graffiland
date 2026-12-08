@@ -901,6 +901,8 @@ export async function createPublishSignatureRequestForMobile(
     anchorOffset: body?.anchorOffset || null,
     paddingFraction: 0.1
   });
+  const preferNewLand = Boolean(body?.preferNewLand);
+  const requestedParcelId = preferNewLand ? '' : body?.targetParcelId || '';
   const resolvedTarget = await resolveMobilePublishParcel(db, {
     lat: locationBundle.lat,
     lng: locationBundle.lng,
@@ -908,16 +910,23 @@ export async function createPublishSignatureRequestForMobile(
     userLng: locationBundle.lng,
     defaultParcelId: locationBundle.parcelId,
     defaultGeohash: locationBundle.geohash,
-    requestedParcelId: body?.targetParcelId || '',
+    requestedParcelId,
+    preferNewLand,
     fittedVolume: provisionalFittedVol
   });
   if (resolvedTarget.blockedOverlap) {
+    const overlapCode =
+      resolvedTarget.reason === 'new_land_overlaps_existing'
+        ? 'new_land_overlaps_existing'
+        : 'footprint_overlap';
     throw new McpServiceError(
       `Cannot mint a new land overlapping "${resolvedTarget.conflictingLandName}". Move inside "${resolvedTarget.conflictingLandName}" to add art to it, or step outside its boundary.`,
       409,
       {
+        code: overlapCode,
         conflictingParcelId: resolvedTarget.conflictingParcelId,
-        conflictingLandName: resolvedTarget.conflictingLandName
+        conflictingLandName: resolvedTarget.conflictingLandName,
+        overlapClearanceMeters: resolvedTarget.overlapClearanceMeters ?? null
       }
     );
   }
@@ -947,7 +956,10 @@ export async function createPublishSignatureRequestForMobile(
       cleanVoxels: validation.cleanVoxels,
       previewDataUrl: String(body?.previewDataUrl || '').slice(0, 450000),
       draftId: body?.draftId || '',
-      targetParcelId: body?.targetParcelId || (resolvedTarget.matchedExisting ? effectiveParcelId : ''),
+      targetParcelId: preferNewLand
+        ? ''
+        : body?.targetParcelId || (resolvedTarget.matchedExisting ? effectiveParcelId : ''),
+      preferNewLand,
       locationBundle: effectiveLocationBundle
     },
     requestedBy: 'mobile',

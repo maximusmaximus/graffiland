@@ -1,6 +1,7 @@
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { computeParcelEdgeDistanceMeters } from './arLandHelpers.js';
 import { formatDistance } from './measurementUnits.js';
+import { localizePublishErrorText } from './publishFitFormatting.js';
 import {
   describeCameraNeededAction,
   describeLocationNeededAction
@@ -326,13 +327,18 @@ export function evaluateDesktopLandModelPlacementGate({
  * feedback explaining why 3D model placement failed and what the user should do next.
  *
  * @param {any} err
- * @param {{ itemTitle?: string, landName?: string }} [context]
+ * @param {{ itemTitle?: string, landName?: string, unitSystem?: 'imperial' | 'metric' | null }} [context]
  */
-export function formatModelPlacementError(err, { itemTitle = '', landName = '' } = {}) {
+export function formatModelPlacementError(
+  err,
+  { itemTitle = '', landName = '', unitSystem = null } = {}
+) {
   const cleanTitle = String(itemTitle || '').trim();
   const cleanLand = String(landName || '').trim();
   const itemLabel = cleanTitle ? `"${cleanTitle}"` : 'this 3D model';
   const landLabel = cleanLand ? `"${cleanLand}"` : 'this land';
+  const localizeIfRequested = (msg) =>
+    unitSystem ? localizePublishErrorText(msg, unitSystem) : msg;
 
   const status = Number(err?.status || err?.data?.status || 0);
   const raw = String(
@@ -394,7 +400,7 @@ export function formatModelPlacementError(err, { itemTitle = '', landName = '' }
 
   if (status === 403 || /\b(forbidden|permission denied|not allowed)\b/i.test(raw)) {
     return raw && !/^(forbidden|error|http\s+\d+)/i.test(raw)
-      ? raw
+      ? localizeIfRequested(raw)
       : `You don't have permission to place ${itemLabel} on ${landLabel}. Try another open land or ask the land owner.`;
   }
 
@@ -402,7 +408,7 @@ export function formatModelPlacementError(err, { itemTitle = '', landName = '' }
     raw &&
     !/^(TypeError|SyntaxError|ReferenceError|RangeError|Error|DOMException|HTTP\s+\d+):/i.test(raw)
   ) {
-    return raw;
+    return localizeIfRequested(raw);
   }
 
   return `Could not place ${itemLabel}${cleanLand ? ` on "${cleanLand}"` : ''}. Check your connection and try again, or pick another 3D model.`;
