@@ -17,6 +17,32 @@ export function closeAllInfoTips(exceptId = '') {
   }
 }
 
+/**
+ * Returns true only when `scrollTarget` is an actual scrollable ancestor containing
+ * `anchorEl` (and NOT inside `panelEl` itself). Prevents unrelated capture-phase scroll
+ * events — such as `DesktopLiveActivityTicker` auto-scrolling every animation frame or
+ * scrolling a sibling pane (e.g. `.gov-main` below `.gov-header`) — from closing an open InfoTip.
+ */
+export function isInfoTipScrollAncestor(scrollTarget, anchorEl, panelEl = null) {
+  if (!scrollTarget || !anchorEl) return false;
+  if (panelEl && typeof scrollTarget.nodeType === 'number' && panelEl.contains(scrollTarget)) {
+    return false;
+  }
+  if (
+    (typeof window !== 'undefined' && scrollTarget === window) ||
+    (typeof document !== 'undefined' &&
+      (scrollTarget === document ||
+        scrollTarget === document.documentElement ||
+        scrollTarget === document.body))
+  ) {
+    return true;
+  }
+  if (typeof scrollTarget.contains === 'function') {
+    return scrollTarget !== anchorEl && scrollTarget.contains(anchorEl);
+  }
+  return false;
+}
+
 function findScrollParent(el) {
   if (!el || typeof window === 'undefined') return null;
   let cur = el.parentElement;
@@ -128,8 +154,21 @@ export default function InfoTip({
       }
     };
 
+    const anchorEl = btnRef.current || panelRef.current;
     const scrollParent = findScrollParent(panelRef.current || btnRef.current);
-    const openScrollTop = scrollParent ? scrollParent.scrollTop : window.scrollY || 0;
+    const openWindowTop = window.scrollY || document.documentElement?.scrollTop || 0;
+    const openWindowLeft = window.scrollX || document.documentElement?.scrollLeft || 0;
+    const ancestorScrollOrigins = new WeakMap();
+    if (anchorEl) {
+      let cur = anchorEl.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        ancestorScrollOrigins.set(cur, {
+          top: Number(cur.scrollTop) || 0,
+          left: Number(cur.scrollLeft) || 0
+        });
+        cur = cur.parentElement;
+      }
+    }
 
     let observer = null;
     if (typeof IntersectionObserver === 'function' && panelRef.current) {
@@ -150,25 +189,81 @@ export default function InfoTip({
 
     const onScroll = (e) => {
       const el = panelRef.current;
-      if (!el) return;
-      if (e?.target && typeof e.target.nodeType === 'number' && el.contains(e.target)) return;
-      const scTarget =
-        e?.target && e.target !== document && e.target !== window && e.target.getBoundingClientRect
-          ? e.target
-          : scrollParent;
+      const anchor = btnRef.current || el;
+      if (!el || !anchor) return;
+
+      const rawTarget = e?.target || window;
+      // Ignore capture-phase scroll events from unrelated elements (e.g. DesktopLiveActivityTicker
+      // auto-scrolling every frame, horizontal carousels, or sibling panes below a fixed header).
+      if (!isInfoTipScrollAncestor(rawTarget, anchor, el)) return;
+
+      const isRootScroll =
+        rawTarget === window ||
+        rawTarget === document ||
+        rawTarget === document.documentElement ||
+        rawTarget === document.body;
+
+      let deltaY = 0;
+      let deltaX = 0;
+      let bounds;
+      if (isRootScroll) {
+        const curTop = window.scrollY || document.documentElement?.scrollTop || 0;
+        const curLeft = window.scrollX || document.documentElement?.scrollLeft || 0;
+        deltaY = Math.abs(curTop - openWindowTop);
+        deltaX = Math.abs(curLeft - openWindowLeft);
+        bounds = {
+          top: 0,
+          bottom: window.innerHeight || 800,
+          left: 0,
+          right: window.innerWidth || 1280
+        };
+      } else {
+        const curTop = Number(rawTarget.scrollTop) || 0;
+        const curLeft = Number(rawTarget.scrollLeft) || 0;
+        const origin = ancestorScrollOrigins.get(rawTarget);
+        if (!origin) {
+          ancestorScrollOrigins.set(rawTarget, { top: curTop, left: curLeft });
+          return;
+        }
+        deltaY = Math.abs(curTop - origin.top);
+        deltaX = Math.abs(curLeft - origin.left);
+        bounds =
+          typeof rawTarget.getBoundingClientRect === 'function'
+            ? rawTarget.getBoundingClientRect()
+            : {
+                top: 0,
+                bottom: window.innerHeight || 800,
+                left: 0,
+                right: window.innerWidth || 1280
+              };
+      }
+
       const rect = el.getBoundingClientRect();
       const btnRect = btnRef.current ? btnRef.current.getBoundingClientRect() : rect;
-      const bounds = scTarget
-        ? scTarget.getBoundingClientRect()
-        : { top: 0, bottom: window.innerHeight || 800 };
+      const hasVerticalRect = rect.height > 0;
+      const hasBtnVerticalRect = btnRect.height > 0;
+      const hasHorizontalRect = rect.width > 0;
 
-      // Close when the item header or unfolded panel scrolls past the visible bounds,
-      // or when the user scrolls well past (>= 140px) the point where they opened it.
-      const scrolledPastTop = rect.bottom <= bounds.top + 8 || btnRect.bottom <= bounds.top + 12;
-      const scrolledPastBottom = rect.top >= bounds.bottom - 8;
-      const curTop = scTarget ? scTarget.scrollTop : window.scrollY || 0;
-      const scrolledPastItem = Math.abs(curTop - openScrollTop) >= 140;
+      // Horizontal-only scroll on an enclosing ancestor: never trip vertical bounds checks;
+      // only dismiss if scrolled horizontally out of view.
+      if (deltaX >= 1 && deltaY < 1) {
+        const scrolledPastHoriz =
+          (hasHorizontalRect &&
+            (rect.right <= bounds.left + 8 || rect.left >= bounds.right - 8)) ||
+          deltaX >= 220;
+        if (scrolledPastHoriz) {
+          setOpen(false);
+        }
+        return;
+      }
 
+      // Vertical scroll (or window scroll whose rect moved outside viewport bounds):
+      // close when the panel/button leaves the enclosing scroll container or moved >= 140px.
+      const scrolledPastTop =
+        (hasVerticalRect && rect.bottom <= bounds.top + 8) ||
+        (hasBtnVerticalRect && btnRect.bottom <= bounds.top + 12);
+      const scrolledPastBottom = hasVerticalRect && rect.top >= bounds.bottom - 8;
+      const scrolledPastItem = deltaY >= 140;
       if (scrolledPastTop || scrolledPastBottom || scrolledPastItem) {
         setOpen(false);
       }

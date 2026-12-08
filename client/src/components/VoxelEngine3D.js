@@ -228,15 +228,96 @@ function getSharedUnitBoxGeo() {
   return sharedUnitBoxGeo;
 }
 
+const DISPOSABLE_TEXTURE_KEYS = [
+  'map',
+  'alphaMap',
+  'aoMap',
+  'bumpMap',
+  'clearcoatMap',
+  'clearcoatNormalMap',
+  'clearcoatRoughnessMap',
+  'displacementMap',
+  'emissiveMap',
+  'gradientMap',
+  'iridescenceMap',
+  'iridescenceThicknessMap',
+  'lightMap',
+  'metalnessMap',
+  'normalMap',
+  'roughnessMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+  'specularColorMap',
+  'specularIntensityMap',
+  'specularMap',
+  'thicknessMap',
+  'transmissionMap',
+  'anisotropyMap'
+];
+
+/**
+ * Recursively disposes geometries, materials, PBR textures, and decoded ImageBitmaps
+ * belonging to a Three.js subtree so evicted off-screen models return GPU VRAM & RAM
+ * cleanly without disturbing shared unit geometry or shared scene environment maps.
+ */
 export function disposeObject3D(root) {
   if (!root) return;
+  const disposedGeos = new Set();
+  const disposedMats = new Set();
+  const disposedTextures = new Set();
+
+  const disposeTexture = (tex) => {
+    if (!tex || !tex.isTexture || disposedTextures.has(tex)) return;
+    if (tex.userData?.__sharedTexture) return;
+    disposedTextures.add(tex);
+    try {
+      if (typeof tex.dispose === 'function') {
+        tex.dispose();
+      }
+    } catch {
+      // ignore disposal error when WebGL context is already lost
+    }
+    try {
+      const img = tex.image;
+      if (
+        img &&
+        typeof ImageBitmap !== 'undefined' &&
+        img instanceof ImageBitmap &&
+        typeof img.close === 'function'
+      ) {
+        img.close();
+      }
+    } catch {
+      // ignore already-closed ImageBitmap
+    }
+  };
+
   root.traverse((obj) => {
-    if (obj.geometry && obj.geometry !== sharedUnitBoxGeo && typeof obj.geometry.dispose === 'function') {
-      obj.geometry.dispose();
+    const geo = obj.geometry;
+    if (
+      geo &&
+      geo !== sharedUnitBoxGeo &&
+      !disposedGeos.has(geo) &&
+      typeof geo.dispose === 'function'
+    ) {
+      disposedGeos.add(geo);
+      geo.dispose();
     }
     const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
     for (const m of mats) {
-      if (m && typeof m.dispose === 'function') {
+      if (!m || disposedMats.has(m)) continue;
+      disposedMats.add(m);
+      for (const key of DISPOSABLE_TEXTURE_KEYS) {
+        if (m[key]) disposeTexture(m[key]);
+      }
+      if (m.uniforms && typeof m.uniforms === 'object') {
+        for (const uniform of Object.values(m.uniforms)) {
+          if (uniform?.value?.isTexture) {
+            disposeTexture(uniform.value);
+          }
+        }
+      }
+      if (typeof m.dispose === 'function') {
         m.dispose();
       }
     }

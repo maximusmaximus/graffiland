@@ -843,6 +843,12 @@ export default function DesktopHub({
     const vZoom = Number(mapViewport?.zoom);
     const hasCoords = Number.isFinite(vLat) && Number.isFinite(vLng);
 
+    const active3dSet = new Set();
+    for (const activeId of active3dLandIds || []) {
+      const up = String(activeId || '').trim().toUpperCase();
+      if (up) active3dSet.add(up);
+    }
+
     const activeSelection = hasCoords
       ? selectDesktopActive3DLands({
           parcels,
@@ -852,9 +858,10 @@ export default function DesktopHub({
           viewZoom: Number.isFinite(vZoom) ? vZoom : 16.5,
           selectedParcelId: selectedLandParcelId,
           selectedSculptureId: selected?.id || '',
+          ...(active3dSet.size > 0 ? { visibleParcelIds: active3dSet } : {}),
           maxActiveLands: DESKTOP_MAP_MAX_ACTIVE_LANDS,
           loadRadiusMeters: DESKTOP_MAP_MODEL_LOAD_RADIUS_METERS,
-          alwaysIncludeClosestArtworkLand: true
+          alwaysIncludeClosestArtworkLand: false
         })
       : { activeParcelIds: new Set(), closestArtworkParcelId: '', zoomedOut: true };
 
@@ -863,16 +870,45 @@ export default function DesktopHub({
       const up = String(activeId || '').trim().toUpperCase();
       if (up) targetParcelIds.add(up);
     }
-    if (activeSelection.closestArtworkParcelId) {
-      targetParcelIds.add(activeSelection.closestArtworkParcelId);
-    } else if (targetParcelIds.size === 0) {
-      const firstArtSc = (sculptures || []).find(
-        (s) => s && !s.hidden && !s.isPendingPreview && s.parcelId
-      );
-      if (firstArtSc?.parcelId) {
-        targetParcelIds.add(String(firstArtSc.parcelId).trim().toUpperCase());
+    if (selectedLandParcelId) {
+      targetParcelIds.add(String(selectedLandParcelId).trim().toUpperCase());
+    }
+    if (selected?.parcelId) {
+      targetParcelIds.add(String(selected.parcelId).trim().toUpperCase());
+    }
+
+    // Reclaim RAM from far-away hydrated voxel arrays when the user browses across many regions
+    if (hasCoords) {
+      let hydratedVoxelCount = 0;
+      const evictIds = new Set();
+      for (const sc of sculptures || []) {
+        if (!sc?.id || !Array.isArray(sc.voxels) || sc.voxels.length === 0) continue;
+        hydratedVoxelCount += 1;
+        if (sc.isPendingPreview || sc.id === selected?.id) continue;
+        const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
+        if (pidUpper && targetParcelIds.has(pidUpper)) continue;
+        const sLat = Number(sc.lat);
+        const sLng = Number(sc.lng);
+        if (!Number.isFinite(sLat) || !Number.isFinite(sLng)) continue;
+        if (haversineMeters(vLat, vLng, sLat, sLng) > 1500) {
+          evictIds.add(sc.id);
+        }
+      }
+      if (hydratedVoxelCount > 36 && evictIds.size > 0) {
+        for (const id of evictIds) {
+          hydratedProximityVoxelIdsRef.current.delete(id);
+        }
+        setSculptures((prev) =>
+          prev.map((sc) => {
+            if (!evictIds.has(sc.id)) return sc;
+            const trimmed = { ...sc };
+            delete trimmed.voxels;
+            return trimmed;
+          })
+        );
       }
     }
+
     if (targetParcelIds.size === 0 && !hasCoords) return undefined;
 
     const neededParcelIds = new Set();
@@ -967,6 +1003,7 @@ export default function DesktopHub({
     sculptures,
     selectedLandParcelId,
     selected?.id,
+    selected?.parcelId,
     active3dLandIds
   ]);
 

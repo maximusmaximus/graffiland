@@ -6,8 +6,10 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import { computeLegacyAutoFitCompensation } from '../../../shared/model3d.mjs';
 import { extractSculptureScale } from '../../../shared/sculpturePlacement.mjs';
+import { disposeObject3D } from '../components/VoxelEngine3D.js';
 import { getStoredToken } from './api.js';
 import { normalizeMaterialContinuity } from './modelRenderContinuity.js';
 
@@ -310,18 +312,55 @@ function decodeBase64ToArrayBuffer(rawBase64) {
   return null;
 }
 
-// Bounded session ArrayBuffer cache + in-flight deduplication so switching between
-// 3D maps, plot showcase, detail viewer, and Mobile AR never re-downloads the same GLB.
-const MODEL_BUFFER_CACHE_MAX_ENTRIES = 16;
-const MODEL_BUFFER_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+// Bounded session ArrayBuffer cache + ref-counted abortable in-flight deduplication so
+// switching between nearby lands, 3D maps, plot showcase, detail viewer, and Mobile AR is
+// instant without re-downloading GLBs, while moving far away or panning past immediately
+// cancels stale downloads and evicts distant ArrayBuffers from browser memory.
+export const MODEL_BUFFER_CACHE_MAX_ENTRIES = 24;
+export const MODEL_BUFFER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const modelBufferCache = new Map();
+/** @type {Map<string, { promise: Promise<{ arrayBuffer: ArrayBuffer, resolvedUrl: string }>, controller: AbortController, activeWaiters: number }>} */
 const modelBufferInFlight = new Map();
 let modelBufferCacheBytes = 0;
 
-function readCachedModelBuffer(cacheKey) {
+function createAbortError(message = 'Model load aborted') {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+export function isModelAbortError(err) {
+  return Boolean(err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'));
+}
+
+function buildModelCacheKey(sculpture, resolveUrlFn = (u) => u) {
+  const cm = sculpture?.customModel || {};
+  const primaryRaw = cm.downloadUrl || cm.modelUrl || sculpture?.modelGlbUrl || '';
+  const primaryUrl = primaryRaw ? resolveUrlFn(primaryRaw) : '';
+  const proxyRaw = cm.proxyUrl || '';
+  const proxyUrl = proxyRaw ? resolveUrlFn(proxyRaw) : '';
+  const cid = String(cm.ipfsCid || sculpture?.ipfs?.modelCid || '').trim();
+  const key = [
+    sculpture?.id || '',
+    sculpture?.currentRev || 1,
+    cid,
+    primaryUrl || proxyUrl
+  ].join('|');
+  return { key: primaryUrl || proxyUrl || cid ? key : '', primaryUrl, proxyUrl, cid };
+}
+
+function readCachedModelBuffer(cacheKey, meta = null) {
   const hit = modelBufferCache.get(cacheKey);
   if (!hit) return null;
-  // Refresh LRU order
+  // Refresh spatial coordinates if newly supplied and refresh LRU order
+  if (meta) {
+    if (Number.isFinite(meta.lat) && Number.isFinite(meta.lng)) {
+      hit.lat = meta.lat;
+      hit.lng = meta.lng;
+    }
+    if (meta.parcelId) hit.parcelId = meta.parcelId;
+  }
+  hit.lastAccessAt = Date.now();
   modelBufferCache.delete(cacheKey);
   modelBufferCache.set(cacheKey, hit);
   // Return a fresh copy so GLTF/Draco worker transfers cannot detach the cached buffer
@@ -331,7 +370,7 @@ function readCachedModelBuffer(cacheKey) {
   };
 }
 
-function writeCachedModelBuffer(cacheKey, arrayBuffer, resolvedUrl) {
+function writeCachedModelBuffer(cacheKey, arrayBuffer, resolvedUrl, meta = null) {
   if (!cacheKey || !arrayBuffer || arrayBuffer.byteLength <= 0) return;
   if (arrayBuffer.byteLength > MODEL_BUFFER_CACHE_MAX_BYTES / 2) return;
   if (modelBufferCache.has(cacheKey)) {
@@ -349,17 +388,149 @@ function writeCachedModelBuffer(cacheKey, arrayBuffer, resolvedUrl) {
     modelBufferCache.delete(oldestKey);
   }
   const stored = arrayBuffer.slice(0);
-  modelBufferCache.set(cacheKey, { arrayBuffer: stored, resolvedUrl });
+  const lat = Number(meta?.lat);
+  const lng = Number(meta?.lng);
+  modelBufferCache.set(cacheKey, {
+    arrayBuffer: stored,
+    resolvedUrl,
+    lat: Number.isFinite(lat) ? lat : null,
+    lng: Number.isFinite(lng) ? lng : null,
+    parcelId: String(meta?.parcelId || '').trim().toUpperCase(),
+    lastAccessAt: Date.now()
+  });
   modelBufferCacheBytes += stored.byteLength;
 }
 
+export function hasCachedCustomModelBuffer(sculpture, resolveUrlFn = (u) => u) {
+  const { key } = buildModelCacheKey(sculpture, resolveUrlFn);
+  return Boolean(key && modelBufferCache.has(key));
+}
+
+export function getCustomModelBufferCacheStats() {
+  return {
+    entries: modelBufferCache.size,
+    bytes: modelBufferCacheBytes,
+    inFlight: modelBufferInFlight.size,
+    maxEntries: MODEL_BUFFER_CACHE_MAX_ENTRIES,
+    maxBytes: MODEL_BUFFER_CACHE_MAX_BYTES
+  };
+}
+
+/**
+ * Releases cached GLB/3D ArrayBuffers belonging to lands far away from the active viewer
+ * so long browsing sessions across multiple cities stay lean on browser memory.
+ */
+export function evictFarCustomModelBuffers({
+  centerLat,
+  centerLng,
+  maxDistanceMeters = 1800,
+  keepParcelIds = null
+} = {}) {
+  const cLat = Number(centerLat);
+  const cLng = Number(centerLng);
+  const maxDist = Number(maxDistanceMeters);
+  if (!Number.isFinite(cLat) || !Number.isFinite(cLng) || !Number.isFinite(maxDist) || maxDist <= 0) {
+    return {
+      evictedCount: 0,
+      evictedBytes: 0,
+      remainingEntries: modelBufferCache.size,
+      remainingBytes: modelBufferCacheBytes
+    };
+  }
+  const keepSet =
+    keepParcelIds instanceof Set
+      ? keepParcelIds
+      : Array.isArray(keepParcelIds)
+        ? new Set(keepParcelIds.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean))
+        : null;
+
+  let evictedCount = 0;
+  let evictedBytes = 0;
+  for (const [key, entry] of Array.from(modelBufferCache.entries())) {
+    if (!entry) continue;
+    if (keepSet && entry.parcelId && keepSet.has(entry.parcelId)) continue;
+    if (!Number.isFinite(entry.lat) || !Number.isFinite(entry.lng)) continue;
+    const dist = haversineMeters(cLat, cLng, entry.lat, entry.lng);
+    if (dist > maxDist) {
+      const sz = entry.arrayBuffer?.byteLength || 0;
+      modelBufferCache.delete(key);
+      modelBufferCacheBytes = Math.max(0, modelBufferCacheBytes - sz);
+      evictedCount += 1;
+      evictedBytes += sz;
+    }
+  }
+  return {
+    evictedCount,
+    evictedBytes,
+    remainingEntries: modelBufferCache.size,
+    remainingBytes: modelBufferCacheBytes
+  };
+}
+
 export function clearCustomModelBufferCache() {
+  for (const inflight of modelBufferInFlight.values()) {
+    try {
+      inflight?.controller?.abort();
+    } catch {
+      // ignore abort failure
+    }
+  }
   modelBufferCache.clear();
   modelBufferInFlight.clear();
   modelBufferCacheBytes = 0;
 }
 
-async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn) {
+function awaitWithRefCountedAbort(entry, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  entry.activeWaiters += 1;
+  let released = false;
+  const release = (wasAborted) => {
+    if (released) return;
+    released = true;
+    entry.activeWaiters = Math.max(0, entry.activeWaiters - 1);
+    if (wasAborted && entry.activeWaiters === 0) {
+      try {
+        entry.controller.abort();
+      } catch {
+        // ignore abort error
+      }
+    }
+  };
+
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      release(true);
+      reject(createAbortError());
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    entry.promise.then(
+      (resolved) => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        if (released) return;
+        release(false);
+        resolve({
+          arrayBuffer: resolved.arrayBuffer.slice(0),
+          resolvedUrl: resolved.resolvedUrl
+        });
+      },
+      (err) => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        if (released) return;
+        release(false);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn, { signal = null } = {}) {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
   const cm = sculpture?.customModel || {};
 
   // Fast path for inline pending preview models (modelBase64 / modelData) — zero network latency
@@ -376,44 +547,38 @@ async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn) {
     }
   }
 
-  const primaryRaw = cm.downloadUrl || cm.modelUrl || sculpture?.modelGlbUrl || '';
-  const primaryUrl = primaryRaw ? resolveUrlFn(primaryRaw) : '';
-  const proxyRaw = cm.proxyUrl || '';
-  const proxyUrl = proxyRaw ? resolveUrlFn(proxyRaw) : '';
+  const { key: cacheKey, primaryUrl, proxyUrl, cid } = buildModelCacheKey(sculpture, resolveUrlFn);
+  const spatialMeta = {
+    lat: Number(sculpture?.lat),
+    lng: Number(sculpture?.lng),
+    parcelId: String(sculpture?.parcelId || '').trim().toUpperCase()
+  };
 
   const candidates = [];
   if (primaryUrl) candidates.push({ url: primaryUrl, auth: false });
   if (proxyUrl) candidates.push({ url: proxyUrl, auth: true });
-  const cid = String(cm.ipfsCid || sculpture?.ipfs?.modelCid || '').trim();
   if (cid && /^[a-zA-Z0-9_-]{16,128}$/.test(cid)) {
     candidates.push({ url: `https://gateway.pinata.cloud/ipfs/${cid}`, auth: false });
     candidates.push({ url: `https://ipfs.filebase.io/ipfs/${cid}`, auth: false });
     candidates.push({ url: `https://dweb.link/ipfs/${cid}`, auth: false });
   }
 
-  const cacheKey = [
-    sculpture?.id || '',
-    sculpture?.currentRev || 1,
-    cid,
-    primaryUrl || proxyUrl
-  ].join('|');
-
   if (cacheKey) {
-    const cached = readCachedModelBuffer(cacheKey);
+    const cached = readCachedModelBuffer(cacheKey, spatialMeta);
     if (cached) return cached;
     const pending = modelBufferInFlight.get(cacheKey);
-    if (pending) {
-      const resolved = await pending;
-      return {
-        arrayBuffer: resolved.arrayBuffer.slice(0),
-        resolvedUrl: resolved.resolvedUrl
-      };
+    if (pending && !pending.controller.signal.aborted) {
+      return awaitWithRefCountedAbort(pending, signal);
     }
   }
 
+  const controller = new AbortController();
   const runFetch = (async () => {
     let lastErr = null;
     for (const candidate of candidates) {
+      if (controller.signal.aborted) {
+        throw createAbortError();
+      }
       try {
         const headers = {};
         if (candidate.auth) {
@@ -422,6 +587,7 @@ async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn) {
         }
         const res = await fetch(candidate.url, {
           mode: 'cors',
+          signal: controller.signal,
           ...(Object.keys(headers).length > 0 ? { headers } : {})
         });
         if (!res.ok) {
@@ -429,15 +595,21 @@ async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn) {
           continue;
         }
         const buf = await res.arrayBuffer();
+        if (controller.signal.aborted) {
+          throw createAbortError();
+        }
         if (!buf || buf.byteLength === 0) {
           lastErr = new Error(`Empty model response from ${candidate.url}`);
           continue;
         }
         if (cacheKey) {
-          writeCachedModelBuffer(cacheKey, buf, candidate.url);
+          writeCachedModelBuffer(cacheKey, buf, candidate.url, spatialMeta);
         }
         return { arrayBuffer: buf, resolvedUrl: candidate.url };
       } catch (err) {
+        if (controller.signal.aborted || isModelAbortError(err)) {
+          throw createAbortError();
+        }
         lastErr = err;
       }
     }
@@ -445,19 +617,40 @@ async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn) {
     throw lastErr || new Error('Could not download 3D model asset.');
   })();
 
+  const entry = { promise: runFetch, controller, activeWaiters: 0 };
   if (cacheKey) {
-    modelBufferInFlight.set(cacheKey, runFetch);
+    modelBufferInFlight.set(cacheKey, entry);
   }
+  // Prevent unhandled rejection if all waiters abort before the fetch settles
+  runFetch.catch(() => {});
   try {
-    const out = await runFetch;
-    return {
-      arrayBuffer: out.arrayBuffer.slice(0),
-      resolvedUrl: out.resolvedUrl
-    };
+    return await awaitWithRefCountedAbort(entry, signal);
   } finally {
-    if (cacheKey) {
+    if (cacheKey && modelBufferInFlight.get(cacheKey) === entry && entry.activeWaiters === 0) {
       modelBufferInFlight.delete(cacheKey);
     }
+  }
+}
+
+/**
+ * Low-cost raw byte prefetch into the bounded ArrayBuffer cache (zero Three.js parsing or
+ * GPU texture upload) so panning into an adjacent land mounts its 3D models immediately.
+ */
+export async function prefetchCustomModelBuffer(
+  sculpture,
+  resolveUrlFn = (u) => u,
+  { signal = null } = {}
+) {
+  const cm = sculpture?.customModel;
+  if (!cm?.format || cm.inlineBase64 || cm.inlineText) return false;
+  if (signal?.aborted) return false;
+  const effectiveResolveUrl = typeof resolveUrlFn === 'function' ? resolveUrlFn : (u) => u;
+  if (hasCachedCustomModelBuffer(sculpture, effectiveResolveUrl)) return true;
+  try {
+    await fetchModelArrayBufferWithFallback(sculpture, effectiveResolveUrl, { signal });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -473,13 +666,26 @@ export async function loadCustomModelObject(
     typeof resolveUrlFn === 'function' ? resolveUrlFn : (u) => u;
   const effectiveOptions =
     resolveUrlFn && typeof resolveUrlFn === 'object' ? resolveUrlFn : options || {};
-  const { maxAnisotropy = 8, applyCustomScale = true, meshStats = undefined } = effectiveOptions;
+  const {
+    maxAnisotropy = 8,
+    applyCustomScale = true,
+    meshStats = undefined,
+    signal = null
+  } = effectiveOptions;
+
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
 
   const format = String(cm.format || '').toLowerCase();
   const { arrayBuffer, resolvedUrl } = await fetchModelArrayBufferWithFallback(
     sculpture,
-    effectiveResolveUrl
+    effectiveResolveUrl,
+    { signal }
   );
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
   const basePath = resolvedUrl.includes('/')
     ? resolvedUrl.slice(0, resolvedUrl.lastIndexOf('/') + 1)
     : '';
@@ -495,6 +701,10 @@ export async function loadCustomModelObject(
     basePath,
     meshStats: meshStats !== undefined ? meshStats : sculpture?.meshStats || null
   });
+  if (signal?.aborted) {
+    if (normalized?.object3d) disposeObject3D(normalized.object3d);
+    throw createAbortError();
+  }
 
   normalized.object3d.traverse((obj) => {
     if (obj.isMesh || obj.isPoints || obj.isLine) {

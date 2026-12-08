@@ -83,10 +83,22 @@ import XeroIcon from './XeroIcon.jsx';
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
 const EMPTY_ARRAY = [];
 
-// Cache reverse-geocoded place summaries & hydrated sculpture voxels across parcel switches
+// Bounded LRU session caches for reverse-geocoded place summaries & hydrated sculpture voxels
+const MAX_PREVIEW_SCULPTURE_CACHE_ENTRIES = 48;
 const reverseGeoCache = new Map();
 const previewSculptureCache = new Map();
 const previewSculptureInFlight = new Set();
+
+function setBoundedMapEntry(cache, key, value, maxEntries) {
+  if (!key) return;
+  if (cache.has(key)) cache.delete(key);
+  while (cache.size >= maxEntries) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
 
 function volumeToFeature(parcel, vol, { isSelected = false } = {}) {
   if (!vol || !Array.isArray(vol.ring) || vol.ring.length < 4) return null;
@@ -857,7 +869,12 @@ export default function LandIsometricPreview({
         .getSculpture(sc.id)
         .then((res) => {
           if (res?.sculpture) {
-            previewSculptureCache.set(sc.id, res.sculpture);
+            setBoundedMapEntry(
+              previewSculptureCache,
+              sc.id,
+              res.sculpture,
+              MAX_PREVIEW_SCULPTURE_CACHE_ENTRIES
+            );
             if (!cancelled) setHydrationVersion((v) => v + 1);
           }
         })
