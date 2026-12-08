@@ -3,6 +3,10 @@ import 'leaflet/dist/leaflet.css';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import {
+  buildShortOgShareVersion,
+  computeLandOgContentSig
+} from '../../../shared/landOgImage.mjs';
+import {
   buildParcelShareUrl,
   resolveLandDisplayName
 } from '../../../shared/landVolume.mjs';
@@ -51,6 +55,7 @@ import {
   formatLeaderPolylinePoints
 } from '../utils/map3dLabelOverlay.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
+import { syncLandOgPreviewIfStale } from '../utils/ogShareComposer.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
 import {
   computeNeighborEdgeArrows,
@@ -723,6 +728,88 @@ export default function PlotVisitView({
     () => Boolean(user && activeParcel && isLandOwnedByUser(activeParcel, { user, ownedParcelIds })),
     [activeParcel, ownedParcelIds, user]
   );
+
+  const liveOgContentSig = useMemo(
+    () =>
+      activeParcel?.parcelId
+        ? computeLandOgContentSig({ parcel: activeParcel, sculptures: visibleSculptures })
+        : '',
+    [activeParcel, visibleSculptures]
+  );
+
+  const liveOgShareVersion = useMemo(
+    () =>
+      buildShortOgShareVersion(
+        liveOgContentSig,
+        activeParcel?.ogPreviewUpdatedAt || activeParcel?.settings?.ogPreviewUpdatedAt || ''
+      ),
+    [activeParcel?.ogPreviewUpdatedAt, activeParcel?.settings?.ogPreviewUpdatedAt, liveOgContentSig]
+  );
+
+  // Eagerly keep the land's 1200x630 best-angle 3D OG snapshot fresh whenever the owner visits,
+  // publishes, approves, moves, edits, or removes artworks — even while Land Details is collapsed.
+  useEffect(() => {
+    if (!isLandOwner || !activeParcel?.parcelId || isPreviewMode || !liveOgContentSig) {
+      return undefined;
+    }
+    const storedSig = String(
+      activeParcel?.ogPreviewSig ?? activeParcel?.settings?.ogPreviewSig ?? ''
+    ).trim();
+    const storedUrl = String(
+      activeParcel?.ogPreviewImageUrl ?? activeParcel?.settings?.ogPreviewImageUrl ?? ''
+    ).trim();
+    if (storedUrl && storedSig === liveOgContentSig) return undefined;
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      syncLandOgPreviewIfStale({
+        parcel: activeParcel,
+        sculptures: visibleSculptures,
+        isLandOwner: true,
+        unitSystem,
+        onOgSettingsUpdated: (updated) => {
+          if (cancelled || !updated) return;
+          setLocalParcel((prev) => {
+            const base = prev || activeParcel;
+            if (!base || base.parcelId !== activeParcel.parcelId) return prev;
+            const merged = {
+              ...base,
+              ogImageMode: updated.ogImageMode,
+              ogCustomImageUrl: updated.ogCustomImageUrl,
+              ogPreviewImageUrl: updated.ogPreviewImageUrl,
+              ogPreviewSig: updated.ogPreviewSig,
+              ogPreviewUpdatedAt: updated.ogPreviewUpdatedAt,
+              settings: {
+                ...(base.settings || {}),
+                ogImageMode: updated.ogImageMode,
+                ogCustomImageUrl: updated.ogCustomImageUrl,
+                ogPreviewImageUrl: updated.ogPreviewImageUrl,
+                ogPreviewSig: updated.ogPreviewSig,
+                ogPreviewUpdatedAt: updated.ogPreviewUpdatedAt
+              }
+            };
+            onPlotUpdated?.({ parcel: merged, sculptures: activeSculptures });
+            return merged;
+          });
+        }
+      });
+    }, 900);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    activeParcel,
+    activeSculptures,
+    isLandOwner,
+    isPreviewMode,
+    liveOgContentSig,
+    onPlotUpdated,
+    unitSystem,
+    visibleSculptures
+  ]);
 
   // Load & poll pending agent/land transactions for this land whenever signed in as the land holder
   const loadOwnerPendingAndPairing = useCallback(async () => {
@@ -2100,7 +2187,8 @@ export default function PlotVisitView({
       buildLandOgShareUrl({
         parcelId: activeParcel.parcelId,
         customName: activeParcel.customName || '',
-        landName: landDisplayName
+        landName: landDisplayName,
+        version: liveOgShareVersion
       }) ||
       buildParcelShareUrl({
         origin: window.location.origin,
@@ -2708,7 +2796,8 @@ export default function PlotVisitView({
                     parcelId: activeParcel.parcelId,
                     customName: activeParcel.customName || '',
                     landName: landDisplayName,
-                    isOwnLand: isLandOwner
+                    isOwnLand: isLandOwner,
+                    version: liveOgShareVersion
                   })}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -3360,7 +3449,8 @@ export default function PlotVisitView({
                                   parcelId: activeParcel.parcelId,
                                   customName: activeParcel.customName || '',
                                   landName: landDisplayName,
-                                  isOwnLand: isLandOwner
+                                  isOwnLand: isLandOwner,
+                                  version: liveOgShareVersion
                                 })}
                                 target="_blank"
                                 rel="noopener noreferrer"

@@ -93,12 +93,20 @@ export function buildSculptureShareUrl(sculptureId) {
   return url.toString();
 }
 
+function sanitizeShareVersion(raw = '') {
+  const clean = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 24);
+  return clean;
+}
+
 /**
  * Builds the dynamic OG share URL for a specific 3D sculpture (backed by Worker/Server
  * `/share/sculpture/:id`) so X, Facebook, Discord & iMessage render its 1200x630 PNG OG image
- * with the centered SPRAY.LAND logotype before redirecting to SPRAY.LAND.
+ * before redirecting to SPRAY.LAND. Pass `version` when sharing live updates to bust X's card cache.
  */
-export function buildSculptureOgShareUrl({ sculptureId = '', apiBase = API_BASE } = {}) {
+export function buildSculptureOgShareUrl({ sculptureId = '', version = '', apiBase = API_BASE } = {}) {
   const cleanId = String(sculptureId || '').trim();
   if (!cleanId) return '';
   const fallbackOrigin =
@@ -106,7 +114,10 @@ export function buildSculptureOgShareUrl({ sculptureId = '', apiBase = API_BASE 
       ? window.location.origin
       : 'https://spray.land';
   const base = String(apiBase || fallbackOrigin).replace(/\/+$/, '');
-  return `${base}/share/sculpture/${encodeURIComponent(cleanId)}`;
+  const cleanV = sanitizeShareVersion(version);
+  return `${base}/share/sculpture/${encodeURIComponent(cleanId)}${
+    cleanV ? `?v=${encodeURIComponent(cleanV)}` : ''
+  }`;
 }
 
 function resolveCleanShareLandName(rawName = '') {
@@ -121,10 +132,11 @@ export function buildShareToXUrl({
   parcelName = '',
   sculptureId = '',
   isOwnLand = false,
+  version = '',
   apiBase = API_BASE
 } = {}) {
   const shareUrl =
-    buildSculptureOgShareUrl({ sculptureId, apiBase }) || buildSculptureShareUrl(sculptureId);
+    buildSculptureOgShareUrl({ sculptureId, version, apiBase }) || buildSculptureShareUrl(sculptureId);
   const cleanTitle = String(title || '3D Sculpture').trim() || '3D Sculpture';
   const rawLand = resolveCleanShareLandName(landName || parcelName || '');
   const hasExplicitParcelName = Boolean(resolveCleanShareLandName(parcelName || ''));
@@ -150,11 +162,13 @@ export function buildShareToXUrl({
 /**
  * Builds the dynamic OG share URL for a land parcel (backed by Worker/Server /share/land/:parcelId
  * so X renders the property's name & custom 1200x630 PNG OG image before redirecting to SPRAY.LAND).
+ * Pass `version` when sharing live updates so X's crawler fetches the latest 3D view immediately.
  */
 export function buildLandOgShareUrl({
   parcelId = '',
   customName = '',
   landName = '',
+  version = '',
   apiBase = API_BASE
 } = {}) {
   const cleanPid = String(parcelId || '').trim().toUpperCase();
@@ -166,8 +180,12 @@ export function buildLandOgShareUrl({
   const base = String(apiBase || fallbackOrigin).replace(/\/+$/, '');
   const cleanName = resolveCleanShareLandName(customName || landName || '');
   const slug = slugifyLandTitle(cleanName);
+  const cleanV = sanitizeShareVersion(version);
+  const params = [];
+  if (slug) params.push(`slug=${encodeURIComponent(slug)}`);
+  if (cleanV) params.push(`v=${encodeURIComponent(cleanV)}`);
   return `${base}/share/land/${encodeURIComponent(cleanPid)}${
-    slug ? `?slug=${encodeURIComponent(slug)}` : ''
+    params.length ? `?${params.join('&')}` : ''
   }`;
 }
 
@@ -180,6 +198,7 @@ export function buildLandShareToXUrl({
   landName = '',
   customName = '',
   isOwnLand = false,
+  version = '',
   apiBase = API_BASE
 } = {}) {
   const namedLand = resolveCleanShareLandName(customName || landName || '');
@@ -187,6 +206,7 @@ export function buildLandShareToXUrl({
     parcelId,
     customName: namedLand,
     landName: namedLand,
+    version,
     apiBase
   });
   const text = isOwnLand

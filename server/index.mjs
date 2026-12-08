@@ -2914,13 +2914,17 @@ export function createAppServer(serverOptions = {}) {
         ogSource = ogMode === 'logo' ? 'brand-logo' : 'dynamic-isometric';
       }
 
+      const isDynamicFallback =
+        ogSource === 'dynamic-isometric' || ogSource === 'dynamic-sculpture';
       return sendRangeAwareOgResponse(req, res, {
         bytes: outBytes,
         contentType: outMime,
         headers: {
-          'Cache-Control': req.query?.v
-            ? 'public, max-age=300'
-            : 'public, max-age=60, must-revalidate',
+          'Cache-Control': isDynamicFallback
+            ? 'public, max-age=30, must-revalidate'
+            : req.query?.v
+              ? 'public, max-age=300'
+              : 'public, max-age=60, must-revalidate',
           'X-Content-Type-Options': 'nosniff',
           'X-OG-Source': ogSource,
           'X-OG-Content-Sig': liveSig
@@ -2953,7 +2957,7 @@ export function createAppServer(serverOptions = {}) {
         bytes: Buffer.from(html, 'utf8'),
         contentType: 'text/html; charset=utf-8',
         headers: {
-          'Cache-Control': 'public, max-age=60'
+          'Cache-Control': 'public, max-age=30, must-revalidate'
         }
       });
     } catch (err) {
@@ -3002,13 +3006,17 @@ export function createAppServer(serverOptions = {}) {
           parcel: parcelObj
         });
       }
+      const isDynamicFallback =
+        ogSource === 'dynamic-isometric' || ogSource === 'dynamic-sculpture';
       return sendRangeAwareOgResponse(req, res, {
         bytes: outBytes,
         contentType: outMime,
         headers: {
-          'Cache-Control': req.query?.v
-            ? 'public, max-age=300'
-            : 'public, max-age=60, must-revalidate',
+          'Cache-Control': isDynamicFallback
+            ? 'public, max-age=30, must-revalidate'
+            : req.query?.v
+              ? 'public, max-age=300'
+              : 'public, max-age=60, must-revalidate',
           'X-Content-Type-Options': 'nosniff',
           'X-OG-Source': ogSource,
           'X-OG-Content-Sig': liveSig
@@ -3051,7 +3059,7 @@ export function createAppServer(serverOptions = {}) {
         bytes: Buffer.from(html, 'utf8'),
         contentType: 'text/html; charset=utf-8',
         headers: {
-          'Cache-Control': 'public, max-age=60'
+          'Cache-Control': 'public, max-age=30, must-revalidate'
         }
       });
     } catch (err) {

@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  OG_IMAGE_HEIGHT,
+  OG_SAFE_ZONES,
+  selectBestSculptureCameraAngle
+} from '../../../shared/landOgImage.mjs';
 import { buildVoxelGroup, disposeObject3D } from '../components/VoxelEngine3D.js';
 import { resolveApiUrl } from './api.js';
 import {
@@ -368,7 +373,10 @@ function getSharedOffscreenContext() {
   }
 }
 
-async function renderOneThumbnail(sc, { width = THUMB_WIDTH, height = THUMB_HEIGHT } = {}) {
+async function renderOneThumbnail(
+  sc,
+  { width = THUMB_WIDTH, height = THUMB_HEIGHT, ogFraming = false } = {}
+) {
   const outW = Math.max(128, Math.min(1200, Math.round(Number(width) || THUMB_WIDTH)));
   const outH = Math.max(128, Math.min(1200, Math.round(Number(height) || THUMB_HEIGHT)));
   activeThumbRenderCount += 1;
@@ -390,6 +398,7 @@ async function renderOneThumbnail(sc, { width = THUMB_WIDTH, height = THUMB_HEIG
   }
 
   let root = null;
+  let stageGroup = null;
   const needsResize = outW !== THUMB_WIDTH || outH !== THUMB_HEIGHT;
   try {
     if (needsResize) {
@@ -423,20 +432,103 @@ async function renderOneThumbnail(sc, { width = THUMB_WIDTH, height = THUMB_HEIG
     box.getSize(size);
     box.getCenter(center);
 
-    // Center object cleanly at origin and fit camera tightly to bounding sphere with crisp margin
+    // Center object cleanly at origin and ground its bottom on a subtle studio ring for OG shots
     root.position.sub(center);
     root.updateMatrixWorld?.(true);
     ctx.scene.add(root);
 
-    const radius = Math.max(0.12, size.length() * 0.5);
+    if (ogFraming) {
+      stageGroup = new THREE.Group();
+      const baseY = -size.y * 0.5 - Math.max(0.01, size.y * 0.015);
+      const discR = Math.max(0.25, Math.hypot(size.x, size.z) * 0.62);
+      const shadowGeo = new THREE.CircleGeometry(discR * 0.86, 36);
+      shadowGeo.rotateX(-Math.PI / 2);
+      const shadowMat = new THREE.MeshBasicMaterial({
+        color: 0x020612,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false
+      });
+      const shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
+      shadowDisc.position.y = baseY;
+      stageGroup.add(shadowDisc);
+
+      const ringGeo = new THREE.RingGeometry(discR * 0.96, discR * 1.01, 48);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x00f5d4,
+        transparent: true,
+        opacity: 0.36,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.position.y = baseY + 0.002;
+      stageGroup.add(ringMesh);
+      ctx.scene.add(stageGroup);
+    }
+
+    // Choose the best 3/4 hero viewing angle based on the sculpture's real silhouette aspect ratio
+    const best = selectBestSculptureCameraAngle({
+      sizeX: size.x,
+      sizeY: size.y,
+      sizeZ: size.z
+    });
+    const azRad = (best.azimuthDeg * Math.PI) / 180;
+    const elRad = (best.elevationDeg * Math.PI) / 180;
+    const dir = new THREE.Vector3(
+      Math.cos(elRad) * Math.sin(azRad),
+      Math.sin(elRad),
+      Math.cos(elRad) * Math.cos(azRad)
+    ).normalize();
+    const fwd = dir.clone().negate();
+    const right = new THREE.Vector3(Math.cos(azRad), 0, -Math.sin(azRad)).normalize();
+    const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+
     const fovRad = (ctx.camera.fov * Math.PI) / 180;
     const aspect = outW / outH;
-    const vDist = radius / Math.sin(fovRad / 2);
-    const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
-    const hDist = radius / Math.sin(hFov / 2);
-    const dist = Math.max(vDist, hDist) * (needsResize ? 1.18 : 1.14);
+    const tanHalfV = Math.tan(fovRad * 0.5);
+    const tanHalfH = tanHalfV * aspect;
 
-    const dir = new THREE.Vector3(0.95, 0.58, 1.05).normalize();
+    const hx = size.x * 0.5;
+    const hy = size.y * 0.5;
+    const hz = size.z * 0.5;
+    const corners = [
+      new THREE.Vector3(-hx, -hy, -hz),
+      new THREE.Vector3(hx, -hy, -hz),
+      new THREE.Vector3(hx, -hy, hz),
+      new THREE.Vector3(-hx, -hy, hz),
+      new THREE.Vector3(-hx, hy, -hz),
+      new THREE.Vector3(hx, hy, -hz),
+      new THREE.Vector3(hx, hy, hz),
+      new THREE.Vector3(-hx, hy, hz)
+    ];
+
+    const topFrac = ogFraming ? (OG_SAFE_ZONES.stageTopY + 10) / OG_IMAGE_HEIGHT : 0.08;
+    const botFrac = ogFraming ? (OG_IMAGE_HEIGHT - OG_SAFE_ZONES.stageBottomY + 10) / OG_IMAGE_HEIGHT : 0.08;
+    const usableHFrac = Math.max(0.42, 1 - topFrac - botFrac);
+    const usableWFrac = ogFraming ? 0.78 : 0.84;
+
+    let dist = Math.max(0.3, size.length() * 0.6);
+    for (const c of corners) {
+      const rx = Math.abs(c.dot(right));
+      const ry = Math.abs(c.dot(up));
+      const towardCam = c.dot(dir);
+      const reqH = towardCam + rx / (tanHalfH * usableWFrac);
+      const reqV = towardCam + ry / (tanHalfV * usableHFrac);
+      if (reqH > dist) dist = reqH;
+      if (reqV > dist) dist = reqV;
+    }
+    dist *= ogFraming ? 1.1 : 1.08;
+
+    if (ogFraming && typeof ctx.camera.setViewOffset === 'function') {
+      const stageMidFrac = (topFrac + (1 - botFrac)) * 0.5;
+      const offsetY = (0.5 - stageMidFrac) * outH;
+      ctx.camera.setViewOffset(outW, outH, 0, offsetY, outW, outH);
+    } else if (typeof ctx.camera.clearViewOffset === 'function') {
+      ctx.camera.clearViewOffset();
+    }
+
     ctx.camera.position.copy(dir.multiplyScalar(dist));
     ctx.camera.near = Math.max(0.01, dist * 0.02);
     ctx.camera.far = Math.max(100, dist * 10);
@@ -452,10 +544,17 @@ async function renderOneThumbnail(sc, { width = THUMB_WIDTH, height = THUMB_HEIG
   } catch {
     return '';
   } finally {
+    if (typeof ctx.camera?.clearViewOffset === 'function') {
+      ctx.camera.clearViewOffset();
+    }
     if (needsResize) {
       ctx.renderer.setSize(THUMB_WIDTH, THUMB_HEIGHT, false);
       ctx.camera.aspect = THUMB_WIDTH / THUMB_HEIGHT;
       ctx.camera.updateProjectionMatrix();
+    }
+    if (stageGroup) {
+      ctx.scene.remove(stageGroup);
+      disposeObject3D(stageGroup);
     }
     if (root) {
       ctx.scene.remove(root);
@@ -471,12 +570,12 @@ async function renderOneThumbnail(sc, { width = THUMB_WIDTH, height = THUMB_HEIG
 /**
  * Renders a native high-resolution widescreen (default 1200x630) 3D studio snapshot of a
  * sculpture (GLB or voxel) for Open Graph social cards so Signal, X & iMessage previews stay
- * razor-sharp with full-body framing and zero upscaling blur.
+ * razor-sharp with best-angled full-body framing inside the unobstructed X.com safe-zone.
  */
 export function renderSculptureOgSnapshot(sc, { width = 1200, height = 630 } = {}) {
   if (!sc || !hasLive3dThumbnailGeometry(sc)) return Promise.resolve('');
   const promise = renderChain
-    .then(() => renderOneThumbnail(sc, { width, height }))
+    .then(() => renderOneThumbnail(sc, { width, height, ogFraming: true }))
     .catch(() => '');
   renderChain = promise.then(
     () => {},

@@ -989,7 +989,8 @@ export default function SculptureModal({
         const composed = await composeCenteredLogoOgPng({
           backgroundDataUrl: rawShot,
           mode: 'auto',
-          fitMode: 'contain'
+          fitMode: 'contain',
+          sculpture
         });
         if (!composed) {
           if (showFeedback) {
@@ -1041,23 +1042,30 @@ export default function SculptureModal({
     });
   }, [canRefreshSculptureOg, captureAndUploadSculptureOgPreview, refreshingOgPreview]);
 
-  // Automatic first-time 3D OG preview backfill: whenever any signed-in user opens a visible
-  // GLB or voxel sculpture that has no stored OG preview yet (e.g., CLI/agent-published GLBs),
-  // render a crisp full-body 3D OG card once so Signal, X & iMessage always show the real model.
+  // Automatic 3D OG preview backfill & owner v2 upgrade:
+  // - Any signed-in user backfills a missing OG preview once (`backfillOnly: !canRefreshSculptureOg`).
+  // - Sculpture/land owners & admins also silently upgrade legacy pre-v2 centered-logo previews
+  //   (`sc-og-<id>` without `-v2-`) to the clean best-angled header layout.
   useEffect(() => {
+    const existingOgUrl = String(sculpture?.ogPreviewUrl || '').trim();
+    const isLegacyV1Preview = Boolean(
+      canRefreshSculptureOg &&
+        existingOgUrl &&
+        /\/sc-og-(?!v2-)/i.test(existingOgUrl)
+    );
     if (
       !user?.id ||
       isPendingPreview ||
       !sculpture?.id ||
       sculpture?.hidden ||
-      sculpture?.ogPreviewUrl ||
+      (existingOgUrl && !isLegacyV1Preview) ||
       !hasLive3dThumbnailGeometry(sculpture)
     ) {
       return undefined;
     }
     const syncKey = `${sculpture.id}:${sculpture.currentRev || 1}:${sculpture.customModel?.format || ''}:${
       Array.isArray(sculpture.voxels) ? sculpture.voxels.length : 0
-    }`;
+    }:${isLegacyV1Preview ? 'v2up' : 'bf'}`;
     if (sculptureOgUploadedRef.current === syncKey) return undefined;
     sculptureOgUploadedRef.current = syncKey;
     let cancelled = false;

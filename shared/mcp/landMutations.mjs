@@ -4821,7 +4821,7 @@ export async function updateSculptureOgPreview(
     const off = await offloadImageFn({
       dataUrl: validDataUrl,
       prefix: 'previews',
-      id: `sc-og-${row.id}`
+      id: `sc-og-v2-${row.id}`
     });
     if (off?.url) storedUrl = off.url;
   }

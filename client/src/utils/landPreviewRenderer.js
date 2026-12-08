@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { computeLandOgContentSig } from '../../../shared/landOgImage.mjs';
+import {
+  computeLandOgContentSig,
+  OG_IMAGE_HEIGHT,
+  OG_SAFE_ZONES,
+  selectBestLandCameraAngle
+} from '../../../shared/landOgImage.mjs';
 import { buildVoxelGroup, disposeObject3D } from '../components/VoxelEngine3D.js';
 import { resolveApiUrl } from './api.js';
 import {
@@ -344,17 +349,133 @@ function getSharedLandContext(width, height) {
   return sharedLandCtx;
 }
 
-async function renderOneLandPreview(land, sculpturesOverride, { width, height }) {
+async function mapWithConcurrency(items, limit, fn) {
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIdx < items.length) {
+        const cur = nextIdx;
+        nextIdx += 1;
+        results[cur] = await fn(items[cur], cur);
+      }
+    })
+  );
+  return results;
+}
+
+function fitPerspectiveCameraToBoxes(
+  camera,
+  boxes,
+  {
+    azimuthDeg,
+    elevationDeg,
+    width,
+    height,
+    ogFraming = false,
+    padding = 0.09,
+    minDist = 2.6
+  }
+) {
+  const union = new THREE.Box3();
+  const corners = [];
+  for (const b of boxes) {
+    if (!b || b.isEmpty()) continue;
+    union.union(b);
+    const { min, max } = b;
+    corners.push(
+      new THREE.Vector3(min.x, min.y, min.z),
+      new THREE.Vector3(max.x, min.y, min.z),
+      new THREE.Vector3(max.x, min.y, max.z),
+      new THREE.Vector3(min.x, min.y, max.z),
+      new THREE.Vector3(min.x, max.y, min.z),
+      new THREE.Vector3(max.x, max.y, min.z),
+      new THREE.Vector3(max.x, max.y, max.z),
+      new THREE.Vector3(min.x, max.y, max.z)
+    );
+  }
+  const center = new THREE.Vector3();
+  if (!union.isEmpty()) {
+    union.getCenter(center);
+  }
+  const target = new THREE.Vector3(center.x, Math.max(0.25, center.y * 0.94), center.z);
+
+  const azRad = (azimuthDeg * Math.PI) / 180;
+  const elRad = (elevationDeg * Math.PI) / 180;
+  const dir = new THREE.Vector3(
+    Math.cos(elRad) * Math.sin(azRad),
+    Math.sin(elRad),
+    Math.cos(elRad) * Math.cos(azRad)
+  ).normalize();
+  const fwd = dir.clone().negate();
+  const right = new THREE.Vector3(Math.cos(azRad), 0, -Math.sin(azRad)).normalize();
+  const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+
+  const fovRad = (camera.fov * Math.PI) / 180;
+  const aspect = Math.max(0.25, width / Math.max(1, height));
+  const tanHalfV = Math.tan(fovRad * 0.5);
+  const tanHalfH = tanHalfV * aspect;
+
+  // When rendering a 1200x630 OG card, fit strictly inside the unobstructed stage
+  // (below the top 118px title/logo header and above X.com's 98px bottom safe-zone)
+  const topFrac = ogFraming ? (OG_SAFE_ZONES.stageTopY + 8) / OG_IMAGE_HEIGHT : padding;
+  const botFrac = ogFraming ? (OG_IMAGE_HEIGHT - OG_SAFE_ZONES.stageBottomY + 6) / OG_IMAGE_HEIGHT : padding;
+  const usableHFrac = Math.max(0.42, 1 - topFrac - botFrac);
+  const usableWFrac = Math.max(0.55, 1 - padding * 2);
+
+  let dist = minDist;
+  for (const pt of corners) {
+    const rel = pt.clone().sub(target);
+    const rx = Math.abs(rel.dot(right));
+    const ry = Math.abs(rel.dot(up));
+    const towardCam = rel.dot(dir);
+    const reqH = towardCam + rx / (tanHalfH * usableWFrac);
+    const reqV = towardCam + ry / (tanHalfV * usableHFrac);
+    if (reqH > dist) dist = reqH;
+    if (reqV > dist) dist = reqV;
+  }
+  dist *= ogFraming ? 1.07 : 1.04;
+
+  if (ogFraming && typeof camera.setViewOffset === 'function') {
+    // Shift optical center slightly so the subject centers inside [topFrac, 1 - botFrac]
+    const stageMidFrac = (topFrac + (1 - botFrac)) * 0.5;
+    const offsetY = (0.5 - stageMidFrac) * height;
+    camera.setViewOffset(width, height, 0, offsetY, width, height);
+  } else if (typeof camera.clearViewOffset === 'function') {
+    camera.clearViewOffset();
+  }
+
+  camera.position.copy(target).addScaledVector(dir, dist);
+  camera.near = Math.max(0.04, dist * 0.01);
+  camera.far = Math.max(300, dist * 14);
+  camera.lookAt(target);
+  camera.updateProjectionMatrix();
+}
+
+async function renderOneLandPreviewDetailed(
+  land,
+  sculpturesOverride,
+  { width, height, ogFraming = false, modelLoadTimeoutMs = 0 }
+) {
   activeLandRenderCount += 1;
   cancelIdleDisposeTimer();
+  const visible = getVisibleSculptures(land, sculpturesOverride).slice(0, MAX_3D_SCULPTURES);
   const ctx = getSharedLandContext(width, height);
   if (!ctx) {
     activeLandRenderCount = Math.max(0, activeLandRenderCount - 1);
-    return buildLandLowAngleSvgDataUrl(land, sculpturesOverride);
+    return {
+      dataUrl: buildLandLowAngleSvgDataUrl(land, sculpturesOverride),
+      mountedArtworkCount: 0,
+      expectedArtworkCount: visible.length,
+      isComplete: visible.length === 0,
+      isRealWebgl: false
+    };
   }
 
   const { widthM, depthM, heightM } = resolveLandMetrics(land);
-  const visible = getVisibleSculptures(land, sculpturesOverride).slice(0, MAX_3D_SCULPTURES);
+  const timeoutMs =
+    Number(modelLoadTimeoutMs) > 0 ? Number(modelLoadTimeoutMs) : ogFraming ? 9000 : 3500;
 
   const root = new THREE.Group();
   try {
@@ -363,25 +484,30 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
       land?.stewardStatus === 'permanent' ||
       Boolean(land?.hadHumanInteraction) ||
       Boolean(land?.landDeed);
-    const accentHex = isFrozen ? 0x7dd3fc : isPermanent ? 0x00f5d4 : 0xf5b841;
+    const accentHex = isFrozen ? 0x7dd3fc : isPermanent ? 0x00f5d4 : 0xff388a;
 
     // Translucent land floor pad
     const floorGeo = new THREE.PlaneGeometry(widthM, depthM);
     floorGeo.rotateX(-Math.PI / 2);
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x0b162d,
-      emissive: accentHex,
-      emissiveIntensity: 0.09,
-      roughness: 0.85,
-      metalness: 0.1
+      color: 0x0b1830,
+      emissive: isFrozen ? 0x38bdf8 : 0x00f5d4,
+      emissiveIntensity: 0.11,
+      roughness: 0.82,
+      metalness: 0.12
     });
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     root.add(floorMesh);
 
-    // Ground grid inside the parcel
+    // Subtle extended horizon ground plane grid for depth on wide OG shots
     const gridSize = Math.max(widthM, depthM);
-    const gridDivs = Math.max(6, Math.min(18, Math.round(gridSize / 2)));
-    const grid = new THREE.GridHelper(gridSize, gridDivs, accentHex, 0x1c3154);
+    const gridDivs = Math.max(6, Math.min(18, Math.round(gridSize / 2.2)));
+    const grid = new THREE.GridHelper(
+      gridSize,
+      gridDivs,
+      isFrozen ? 0x7dd3fc : 0x00f5d4,
+      0x1c355b
+    );
     grid.scale.set(widthM / gridSize, 1, depthM / gridSize);
     grid.position.y = 0.015;
     root.add(grid);
@@ -393,27 +519,21 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
     const edgesMat = new THREE.LineBasicMaterial({
       color: accentHex,
       transparent: true,
-      opacity: 0.52
+      opacity: ogFraming ? 0.62 : 0.52
     });
     const prismLines = new THREE.LineSegments(edgesGeo, edgesMat);
     prismLines.position.y = heightM / 2;
     root.add(prismLines);
 
-    // Load and position up to 12 sculptures inside the land, tracking artwork bounds so the
-    // preview prominently showcases the actual artwork on the land rather than an empty grid.
-    const artGroup = new THREE.Group();
-    root.add(artGroup);
-    let mountedArtworkCount = 0;
-    const palette = [0x00f5d4, 0xff3e7f, 0x00bbf9, 0xffd166, 0x9b5de5, 0x4ade80];
-    for (let i = 0; i < visible.length; i += 1) {
-      const sc = visible[i];
+    // Load up to 12 sculptures concurrently (4 at a time) so multi-GLB lands render swiftly & reliably
+    const loadedEntries = await mapWithConcurrency(visible, 4, async (sc, i) => {
       const pos = computeLocalPlacement(sc, i, visible.length, widthM, depthM);
-      let obj = null;
       const isCustom3d = Boolean(
         (sc.modelType === 'custom-3d' || sc.customModel?.format) && sc.customModel?.format
       );
       const hasVoxels = Array.isArray(sc.voxels) && sc.voxels.length > 0;
-
+      let obj = null;
+      let mounted = false;
       try {
         if (isCustom3d) {
           const loaded = await Promise.race([
@@ -421,20 +541,34 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
               maxAnisotropy: ctx.maxAnisotropy,
               applyCustomScale: false
             }),
-            new Promise((resolve) => setTimeout(() => resolve(null), 3500))
+            new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
           ]);
           if (loaded?.object3d) {
             enforceCrispTexturesAndShading(loaded.object3d, ctx.maxAnisotropy);
             obj = loaded.object3d;
-            mountedArtworkCount += 1;
+            mounted = true;
           }
         } else if (hasVoxels) {
-          obj = buildVoxelGroup(sc.voxels, { simplifyLod: true });
-          if (obj) mountedArtworkCount += 1;
+          obj = buildVoxelGroup(sc.voxels, { simplifyLod: !ogFraming });
+          if (obj) mounted = true;
         }
       } catch {
         obj = null;
       }
+      return { sc, i, pos, obj, mounted };
+    });
+
+    const artGroup = new THREE.Group();
+    root.add(artGroup);
+    let mountedArtworkCount = 0;
+    const angleItems = [];
+    const mountedBoxes = [];
+    const palette = [0x00f5d4, 0xff3e7f, 0x00bbf9, 0xffd166, 0x9b5de5, 0x4ade80];
+
+    for (const entry of loadedEntries) {
+      const { i, pos, mounted } = entry;
+      let { obj } = entry;
+      if (mounted) mountedArtworkCount += 1;
 
       if (!obj) {
         // Stylised glowing pedestal sculpture beacon when full model wasn't loaded
@@ -457,6 +591,12 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
       }
 
       // Normalize pivot so object rests cleanly on its floor offset
+      obj.traverse?.((node) => {
+        if (node?.isInstancedMesh && typeof node.computeBoundingBox === 'function') {
+          node.computeBoundingBox();
+        }
+      });
+      obj.updateMatrixWorld?.(true);
       const rawBox = new THREE.Box3().setFromObject(obj);
       if (!rawBox.isEmpty()) {
         const rawCenter = new THREE.Vector3();
@@ -479,62 +619,109 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
           (pos.roll * Math.PI) / 180
         );
         holder.position.set(pos.dx, pos.dy, pos.dz);
+        holder.updateMatrixWorld(true);
         artGroup.add(holder);
+
+        const worldBox = new THREE.Box3().setFromObject(holder);
+        if (!worldBox.isEmpty()) {
+          const ws = new THREE.Vector3();
+          const wc = new THREE.Vector3();
+          worldBox.getSize(ws);
+          worldBox.getCenter(wc);
+          if (mounted) mountedBoxes.push(worldBox);
+          angleItems.push({
+            x: wc.x,
+            y: worldBox.min.y,
+            z: wc.z,
+            radiusX: Math.max(0.35, ws.x * 0.5),
+            radiusY: Math.max(0.35, ws.y * 0.5),
+            radiusZ: Math.max(0.35, ws.z * 0.5),
+            height: Math.max(0.5, ws.y),
+            yawDeg: pos.yaw || 0
+          });
+
+          // Subtle ground contact shadow disc right beneath each sculpture
+          const shadowR = Math.max(0.4, Math.min(Math.max(widthM, depthM) * 0.28, Math.max(ws.x, ws.z) * 0.62));
+          const shadowGeo = new THREE.CircleGeometry(shadowR, 24);
+          shadowGeo.rotateX(-Math.PI / 2);
+          const shadowMat = new THREE.MeshBasicMaterial({
+            color: 0x02050e,
+            transparent: true,
+            opacity: 0.44,
+            depthWrite: false
+          });
+          const shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
+          shadowDisc.position.set(wc.x, 0.022, wc.z);
+          root.add(shadowDisc);
+        }
       } else {
         artGroup.add(obj);
       }
     }
 
     ctx.scene.add(root);
+    root.updateMatrixWorld(true);
 
-    // Frame directly onto the land's artwork when present so desktop previews clearly show the art
-    const artBox = mountedArtworkCount > 0 ? new THREE.Box3().setFromObject(artGroup) : null;
-    const focusBox = artBox && !artBox.isEmpty() ? artBox : new THREE.Box3().setFromObject(root);
-    const center = new THREE.Vector3();
-    const size = new THREE.Vector3();
-    focusBox.getCenter(center);
-    focusBox.getSize(size);
-    const targetY =
-      mountedArtworkCount > 0
-        ? Math.max(0.35, center.y * 0.92)
-        : Math.min(center.y * 0.72, heightM * 0.38);
-    const target = new THREE.Vector3(center.x, Math.max(0.35, targetY), center.z);
+    // Choose the BEST 3/4 angled shot separating every object cleanly across the wide frame
+    const bestAngle = selectBestLandCameraAngle({
+      widthM,
+      depthM,
+      heightM,
+      items: angleItems
+    });
 
-    const minFrameRadius = mountedArtworkCount > 0 ? 1.35 : 3.5;
-    const radius = Math.max(
-      minFrameRadius,
-      Math.hypot(size.x, size.z, size.y * 0.9) * (mountedArtworkCount > 0 ? 0.64 : 0.54)
-    );
-    const fovRad = (ctx.camera.fov * Math.PI) / 180;
-    const aspect = width / height;
-    const vDist = radius / Math.sin(fovRad / 2);
-    const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
-    const hDist = radius / Math.sin(hFov / 2);
-    const dist = Math.max(vDist, hDist) * (mountedArtworkCount > 0 ? 1.12 : 0.96);
+    // Frame tightly around all actual mounted 3D artworks (+ subtle floor context) so every object pops!
+    const boxesToFit =
+      mountedBoxes.length > 0
+        ? [
+            ...mountedBoxes,
+            (() => {
+              const u = new THREE.Box3();
+              for (const mb of mountedBoxes) u.union(mb);
+              const padX = Math.min(widthM * 0.14, Math.max(1.0, (u.max.x - u.min.x) * 0.14));
+              const padZ = Math.min(depthM * 0.14, Math.max(1.0, (u.max.z - u.min.z) * 0.14));
+              return new THREE.Box3(
+                new THREE.Vector3(Math.max(-widthM * 0.5, u.min.x - padX), 0, Math.max(-depthM * 0.5, u.min.z - padZ)),
+                new THREE.Vector3(Math.min(widthM * 0.5, u.max.x + padX), Math.max(0.5, u.min.y), Math.min(depthM * 0.5, u.max.z + padZ))
+              );
+            })()
+          ]
+        : [new THREE.Box3().setFromObject(root)];
 
-    // Low-angle isometric direction (elevation ~21 deg, azimuth ~38 deg)
-    const elevRad = (21 * Math.PI) / 180;
-    const azimRad = (38 * Math.PI) / 180;
-    const camDir = new THREE.Vector3(
-      Math.cos(elevRad) * Math.sin(azimRad),
-      Math.sin(elevRad),
-      Math.cos(elevRad) * Math.cos(azimRad)
-    ).normalize();
-
-    ctx.camera.position.copy(target).addScaledVector(camDir, dist);
-    ctx.camera.near = Math.max(0.05, dist * 0.01);
-    ctx.camera.far = Math.max(250, dist * 12);
-    ctx.camera.lookAt(target);
-    ctx.camera.updateProjectionMatrix();
+    fitPerspectiveCameraToBoxes(ctx.camera, boxesToFit, {
+      azimuthDeg: bestAngle.azimuthDeg,
+      elevationDeg: bestAngle.elevationDeg,
+      width,
+      height,
+      ogFraming,
+      padding: mountedBoxes.length > 0 ? 0.08 : 0.06,
+      minDist: mountedBoxes.length > 0 ? 2.4 : 5.5
+    });
 
     ctx.renderer.render(ctx.scene, ctx.camera);
     const dataUrl = ctx.renderer.domElement.toDataURL('image/png');
-    return dataUrl && dataUrl.startsWith('data:image/')
-      ? dataUrl
-      : buildLandLowAngleSvgDataUrl(land, sculpturesOverride);
+    const isReal = Boolean(dataUrl && dataUrl.startsWith('data:image/'));
+    return {
+      dataUrl: isReal ? dataUrl : buildLandLowAngleSvgDataUrl(land, sculpturesOverride),
+      mountedArtworkCount,
+      expectedArtworkCount: visible.length,
+      isComplete: visible.length === 0 || mountedArtworkCount >= visible.length,
+      isRealWebgl: isReal,
+      cameraAngle: bestAngle
+    };
   } catch {
-    return buildLandLowAngleSvgDataUrl(land, sculpturesOverride);
+    return {
+      dataUrl: buildLandLowAngleSvgDataUrl(land, sculpturesOverride),
+      mountedArtworkCount: 0,
+      expectedArtworkCount: visible.length,
+      isComplete: false,
+      isRealWebgl: false
+    };
   } finally {
+    if (typeof ctx.camera?.clearViewOffset === 'function') {
+      ctx.camera.clearViewOffset();
+      ctx.camera.updateProjectionMatrix();
+    }
     ctx.scene.remove(root);
     disposeObject3D(root);
     activeLandRenderCount = Math.max(0, activeLandRenderCount - 1);
@@ -545,17 +732,69 @@ async function renderOneLandPreview(land, sculpturesOverride, { width, height })
 }
 
 /**
- * Renders (and caches) a low-angle isometric 3D preview shot of a Land framing its
+ * Renders a native 1200x630 best-angled WebGL 3D showcase shot tailored for Open Graph / X.com
+ * cards (respecting the top header and X.com 98px bottom safe-zone) and returns mount stats so
+ * callers never overwrite R2 with incomplete placeholder beacons when GLBs fail to download.
+ */
+export function renderLandOgWebglShot(
+  land,
+  sculpturesOverride = null,
+  { width = 1200, height = 630, force = false } = {}
+) {
+  if (!land) {
+    return Promise.resolve({
+      dataUrl: '',
+      mountedArtworkCount: 0,
+      expectedArtworkCount: 0,
+      isComplete: false,
+      isRealWebgl: false
+    });
+  }
+  const key = `${getLandPreviewSignature(land, sculpturesOverride, { width, height })}|og`;
+  const promise = renderChain
+    .then(() =>
+      renderOneLandPreviewDetailed(land, sculpturesOverride, {
+        width,
+        height,
+        ogFraming: true,
+        modelLoadTimeoutMs: force ? 12000 : 9000
+      })
+    )
+    .then((result) => {
+      if (result?.dataUrl && result.isRealWebgl && result.isComplete) {
+        setCacheEntry(key, result.dataUrl);
+      }
+      return result;
+    })
+    .catch(() => ({
+      dataUrl: buildLandLowAngleSvgDataUrl(land, sculpturesOverride),
+      mountedArtworkCount: 0,
+      expectedArtworkCount: getVisibleSculptures(land, sculpturesOverride).length,
+      isComplete: false,
+      isRealWebgl: false
+    }));
+
+  renderChain = promise.then(
+    () => {},
+    () => {}
+  );
+  return promise;
+}
+
+/**
+ * Renders (and caches) a best-angled 3D preview shot of a Land framing its
  * boundary prism and sculptures. Uses one queued shared offscreen WebGL context so scrolling
  * many land cards never exhausts GPU contexts.
  */
 export function renderLandIsometricPreview(
   land,
   sculpturesOverride = null,
-  { width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT, force = false } = {}
+  { width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT, force = false, ogFraming = false } = {}
 ) {
   if (!land) return Promise.resolve('');
-  const key = getLandPreviewSignature(land, sculpturesOverride, { width, height });
+  const useOgFraming = Boolean(ogFraming || (width >= 1000 && height >= 520));
+  const baseKey = getLandPreviewSignature(land, sculpturesOverride, { width, height });
+  const key = baseKey ? (useOgFraming ? `${baseKey}|og` : baseKey) : '';
   if (!key) return Promise.resolve('');
 
   if (!force) {
@@ -565,9 +804,18 @@ export function renderLandIsometricPreview(
   }
 
   const promise = renderChain
-    .then(() => renderOneLandPreview(land, sculpturesOverride, { width, height }))
-    .then((dataUrl) => {
-      if (dataUrl) setCacheEntry(key, dataUrl);
+    .then(() =>
+      renderOneLandPreviewDetailed(land, sculpturesOverride, {
+        width,
+        height,
+        ogFraming: useOgFraming
+      })
+    )
+    .then((result) => {
+      const dataUrl = result?.dataUrl || '';
+      if (dataUrl && (!useOgFraming || result?.isComplete)) {
+        setCacheEntry(key, dataUrl);
+      }
       return dataUrl;
     })
     .catch(() => buildLandLowAngleSvgDataUrl(land, sculpturesOverride))
