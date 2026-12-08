@@ -227,6 +227,9 @@ function IsometricFallbackBlueprint({
     w: fallbackLabelW,
     h: 20
   };
+  const fallbackHasPendingPreview = (sculptures || []).some(
+    (sc) => sc && !sc.hidden && sc.isPendingPreview
+  );
   const fallbackCallouts = computeSideArtworkCallouts({
     sculptures,
     volume,
@@ -240,6 +243,7 @@ function IsometricFallbackBlueprint({
     gapPx: 6,
     avoidRects: [fallbackLabelRect],
     hasPendingQuickActions: Boolean(onApprovePendingPreview || onRejectPendingPreview),
+    hideShareButtons: fallbackHasPendingPreview,
     projectScreenPt: (_lng, _lat, _alt, _sc, idx, total) => {
       const frac = total <= 1 ? 0 : idx / (total - 1) - 0.5;
       return {
@@ -377,7 +381,12 @@ function IsometricFallbackBlueprint({
           onMouseDown={(e) => e.stopPropagation()}
         >
           {fallbackCallouts.map((c) => {
-            const sizeClass = c.sizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm';
+            const sizeClass =
+              c.sizeTier === 'preview-lg'
+                ? 'is-callout-lg is-callout-preview-lg'
+                : c.sizeTier === 'large'
+                  ? 'is-callout-lg'
+                  : 'is-callout-sm';
             const isCopied = copiedSculptureId === c.sculptureId;
             const pendingReqId = c.isPendingPreview
               ? String(
@@ -394,7 +403,9 @@ function IsometricFallbackBlueprint({
             return (
             <div
               key={c.sculptureId}
-              className={`plot-iso-artwork-callout is-${c.side} ${sizeClass} ${
+              className={`plot-iso-artwork-callout is-${c.side} ${
+                c.side === 'center' ? 'is-svg-fallback' : ''
+              } ${sizeClass} ${
                 c.isPendingPreview ? 'is-pending-preview' : ''
               } ${isPendingRejecting ? 'is-pending-rejecting' : ''} ${
                 isPendingApproving ? 'is-pending-approving' : ''
@@ -408,7 +419,7 @@ function IsometricFallbackBlueprint({
               }
               data-pending-slow={isPendingSlow ? '1' : undefined}
               style={{
-                left: c.side === 'left' ? 8 : undefined,
+                left: c.side === 'center' ? '50%' : c.side === 'left' ? 8 : undefined,
                 right: c.side === 'right' ? 8 : undefined,
                 width: c.width ? `${c.width}px` : undefined,
                 top: `${Math.round((c.y / 220) * 100)}%`
@@ -479,21 +490,23 @@ function IsometricFallbackBlueprint({
                   >
                     <XeroIcon emoji="👀" size={c.sizeTier === 'large' ? 13 : 11} />
                   </button>
-                  <button
-                    type="button"
-                    className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                    data-testid="plot-artwork-label-copy-btn"
-                    data-sculpture-id={c.sculptureId}
-                    data-share-url={c.shareUrl || c.sculptureUrl}
-                    aria-label={`Copy share link for ${c.title}`}
-                    title={isCopied ? 'Copied share link!' : `Share link for "${c.title}"`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCopySculptureLink?.(c.sculpture);
-                    }}
-                  >
-                    {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
-                  </button>
+                  {!fallbackHasPendingPreview && (
+                    <button
+                      type="button"
+                      className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                      data-testid="plot-artwork-label-copy-btn"
+                      data-sculpture-id={c.sculptureId}
+                      data-share-url={c.shareUrl || c.sculptureUrl}
+                      aria-label={`Copy share link for ${c.title}`}
+                      title={isCopied ? 'Copied share link!' : `Share link for "${c.title}"`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCopySculptureLink?.(c.sculpture);
+                      }}
+                    >
+                      {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
+                    </button>
+                  )}
                   <a
                     href={c.sculptureUrl}
                     className="plot-iso-callout-open-btn"
@@ -1102,6 +1115,9 @@ export default function LandIsometricPreview({
       ctx.restore();
       return measured;
     };
+    const previewHasPending = (previewSculptures || []).some(
+      (sc) => sc && !sc.hidden && sc.isPendingPreview
+    );
     const allSideCallouts = computeSideArtworkCallouts({
       sculptures: previewSculptures,
       volume: curVol,
@@ -1116,6 +1132,7 @@ export default function LandIsometricPreview({
       gapPx: 6,
       avoidRects: [...reservedRects, ...placedRects],
       hasPendingQuickActions: hasPendingQuickActionsRef.current,
+      hideShareButtons: previewHasPending,
       measureText: measureCalloutText,
       projectObjectBounds: (sc) => projectPreviewObjectBounds(sc),
       getSculptureTransform: (id) => threeLayerRef.current?.getTransform?.(id) || null,
@@ -1145,8 +1162,16 @@ export default function LandIsometricPreview({
         el.dataset.calloutSize = c.sizeTier || 'compact';
         el.classList.toggle('is-left', c.side === 'left');
         el.classList.toggle('is-right', c.side === 'right');
-        el.classList.toggle('is-callout-lg', c.sizeTier === 'large');
-        el.classList.toggle('is-callout-sm', c.sizeTier !== 'large');
+        el.classList.toggle('is-center', c.side === 'center');
+        el.classList.toggle(
+          'is-callout-lg',
+          c.sizeTier === 'large' || c.sizeTier === 'preview-lg'
+        );
+        el.classList.toggle('is-callout-preview-lg', c.sizeTier === 'preview-lg');
+        el.classList.toggle(
+          'is-callout-sm',
+          c.sizeTier !== 'large' && c.sizeTier !== 'preview-lg'
+        );
       }
     }
     for (const [id, el] of calloutBtnMapRef.current.entries()) {
@@ -2267,12 +2292,16 @@ export default function LandIsometricPreview({
                   const visiblePreviewScs = hydratedPreviewSculptures.filter(
                     (sc) => sc && !sc.hidden && sc.id
                   );
-                  const previewSizeTier =
+                  const basePreviewSizeTier =
                     visiblePreviewScs.length < ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE
                       ? 'large'
                       : 'compact';
+                  const hasAnyPendingPreview = visiblePreviewScs.some((s) =>
+                    Boolean(s?.isPendingPreview)
+                  );
                   return visiblePreviewScs.map((sc) => {
                     const isPendingPreview = Boolean(sc.isPendingPreview);
+                    const previewSizeTier = isPendingPreview ? 'preview-lg' : basePreviewSizeTier;
                     const sculptureUrl = isPendingPreview
                       ? ''
                       : buildSculptureShareUrl(sc.id) || `?sculpture=${encodeURIComponent(String(sc.id))}`;
@@ -2299,7 +2328,11 @@ export default function LandIsometricPreview({
                           else calloutBtnMapRef.current.delete(sc.id);
                         }}
                         className={`plot-iso-artwork-callout ${
-                          previewSizeTier === 'large' ? 'is-callout-lg' : 'is-callout-sm'
+                          previewSizeTier === 'preview-lg'
+                            ? 'is-callout-lg is-callout-preview-lg is-center'
+                            : previewSizeTier === 'large'
+                              ? 'is-callout-lg'
+                              : 'is-callout-sm'
                         } ${isPendingPreview ? 'is-pending-preview' : ''} ${
                           isPendingRejecting ? 'is-pending-rejecting' : ''
                         } ${isPendingApproving ? 'is-pending-approving' : ''} ${
@@ -2378,25 +2411,27 @@ export default function LandIsometricPreview({
                             >
                               <XeroIcon emoji="👀" size={previewSizeTier === 'large' ? 13 : 11} />
                             </button>
-                            <button
-                              type="button"
-                              className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                              data-testid="plot-artwork-label-copy-btn"
-                              data-sculpture-id={sc.id}
-                              data-share-url={shareUrl}
-                              aria-label={`Copy share link for ${sc.title || '3D Artwork'}`}
-                              title={
-                                isCopied
-                                  ? 'Copied share link!'
-                                  : `Share link for "${sc.title || '3D Artwork'}"`
-                              }
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleCopyPreviewSculptureLink(sc);
-                              }}
-                            >
-                              {isCopied ? '✓' : <CopyLinkIcon size={previewSizeTier === 'large' ? 15 : 13} />}
-                            </button>
+                            {!hasAnyPendingPreview && (
+                              <button
+                                type="button"
+                                className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
+                                data-testid="plot-artwork-label-copy-btn"
+                                data-sculpture-id={sc.id}
+                                data-share-url={shareUrl}
+                                aria-label={`Copy share link for ${sc.title || '3D Artwork'}`}
+                                title={
+                                  isCopied
+                                    ? 'Copied share link!'
+                                    : `Share link for "${sc.title || '3D Artwork'}"`
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCopyPreviewSculptureLink(sc);
+                                }}
+                              >
+                                {isCopied ? '✓' : <CopyLinkIcon size={previewSizeTier === 'large' ? 15 : 13} />}
+                              </button>
+                            )}
                             <a
                               href={sculptureUrl}
                               className="plot-iso-callout-open-btn"

@@ -5209,6 +5209,33 @@ export default function DesktopHub({
                 createdSculpture,
                 ...prev.filter((s) => s?.id !== createdSculpture.id)
               ]);
+              if (!createdSculpture.isPendingPreview) {
+                const mintedPid = String(
+                  createdSculpture.parcelId || activeAddItemParcel?.parcelId || ''
+                )
+                  .trim()
+                  .toUpperCase();
+                if (mintedPid) {
+                  setVisitedParcel((prev) => {
+                    const curPid = String(prev?.parcel?.parcelId || '').trim().toUpperCase();
+                    if (!prev || curPid !== mintedPid) return prev;
+                    const landTitle =
+                      prev.parcel?.customName || prev.parcel?.parcelId || 'Land';
+                    return {
+                      ...prev,
+                      approvalNotice: {
+                        id: `plot-minted:${createdSculpture.id}:${Date.now()}`,
+                        parcelId: prev.parcel.parcelId,
+                        sculptureId: createdSculpture.id,
+                        title: createdSculpture.title || '3D Model',
+                        landTitle,
+                        message: `Minted "${createdSculpture.title || '3D Model'}" — now live on "${landTitle}".`,
+                        ts: Date.now()
+                      }
+                    };
+                  });
+                }
+              }
               setAddItemParcelId('');
               openSculpture(createdSculpture);
             }

@@ -3457,11 +3457,15 @@ export default function MapView3D({
 
     if (artLayer) {
       const parcelArtworkCounts = new Map();
+      const pendingPreviewParcelIds = new Set();
       for (const sc of sculptures || []) {
         if (!sc?.id || sc.hidden) continue;
         const pidKey = String(sc.parcelId || '').trim().toUpperCase();
         if (pidKey) {
           parcelArtworkCounts.set(pidKey, (parcelArtworkCounts.get(pidKey) || 0) + 1);
+          if (sc.isPendingPreview) {
+            pendingPreviewParcelIds.add(pidKey);
+          }
         }
       }
       for (const sc of sculptures || []) {
@@ -3709,35 +3713,37 @@ export default function MapView3D({
           });
           actionsWrap.appendChild(detailsBtn);
 
-          const shareUrl =
-            buildSculptureOgShareUrl({ sculptureId: sc.id }) || buildSculptureShareUrl(sc.id);
-          const copyBtn = document.createElement('button');
-          copyBtn.type = 'button';
-          copyBtn.className = 'map3d-artwork-action-btn';
-          copyBtn.dataset.testid = 'map3d-artwork-copy-btn';
-          copyBtn.dataset.sculptureId = sc.id;
-          if (shareUrl) copyBtn.dataset.shareUrl = shareUrl;
-          copyBtn.setAttribute('aria-label', `Copy share link for ${sc.title || 'artwork'}`);
-          copyBtn.title = `Share link for "${sc.title || '3D Artwork'}"`;
-          const linkIconSize = isLargeCallout ? 16 : 14;
-          copyBtn.innerHTML = buildCopyLinkIconSvgHtml(linkIconSize);
-          copyBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-          copyBtn.addEventListener('click', async (ev) => {
-            ev.stopPropagation();
-            if (typeof onCopySculptureLinkRef.current === 'function') {
-              onCopySculptureLinkRef.current(sc);
-            } else if (shareUrl) {
-              await copyToClipboard(shareUrl);
-              notifySettingsSaved(`Copied share link for "${sc.title || '3D Artwork'}"`);
-            }
-            copyBtn.textContent = '✓';
-            copyBtn.classList.add('is-copied');
-            setTimeout(() => {
-              copyBtn.innerHTML = buildCopyLinkIconSvgHtml(linkIconSize);
-              copyBtn.classList.remove('is-copied');
-            }, 1600);
-          });
-          actionsWrap.appendChild(copyBtn);
+          if (!pidUpper || !pendingPreviewParcelIds.has(pidUpper)) {
+            const shareUrl =
+              buildSculptureOgShareUrl({ sculptureId: sc.id }) || buildSculptureShareUrl(sc.id);
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'map3d-artwork-action-btn';
+            copyBtn.dataset.testid = 'map3d-artwork-copy-btn';
+            copyBtn.dataset.sculptureId = sc.id;
+            if (shareUrl) copyBtn.dataset.shareUrl = shareUrl;
+            copyBtn.setAttribute('aria-label', `Copy share link for ${sc.title || 'artwork'}`);
+            copyBtn.title = `Share link for "${sc.title || '3D Artwork'}"`;
+            const linkIconSize = isLargeCallout ? 16 : 14;
+            copyBtn.innerHTML = buildCopyLinkIconSvgHtml(linkIconSize);
+            copyBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+            copyBtn.addEventListener('click', async (ev) => {
+              ev.stopPropagation();
+              if (typeof onCopySculptureLinkRef.current === 'function') {
+                onCopySculptureLinkRef.current(sc);
+              } else if (shareUrl) {
+                await copyToClipboard(shareUrl);
+                notifySettingsSaved(`Copied share link for "${sc.title || '3D Artwork'}"`);
+              }
+              copyBtn.textContent = '✓';
+              copyBtn.classList.add('is-copied');
+              setTimeout(() => {
+                copyBtn.innerHTML = buildCopyLinkIconSvgHtml(linkIconSize);
+                copyBtn.classList.remove('is-copied');
+              }, 1600);
+            });
+            actionsWrap.appendChild(copyBtn);
+          }
 
           el.appendChild(actionsWrap);
         }
@@ -3877,10 +3883,15 @@ export default function MapView3D({
 
     const ownedSet = new Set((ownedParcelIds || []).map((id) => String(id).toUpperCase()));
     const sculptureCountByParcel = new Map();
+    const pendingPreviewParcelIds = new Set();
     for (const sc of sculptures || []) {
-      if (!sc || sc.hidden || sc.isPendingPreview) continue;
+      if (!sc || sc.hidden) continue;
       const scPid = String(sc.parcelId || '').toUpperCase();
       if (!scPid) continue;
+      if (sc.isPendingPreview) {
+        pendingPreviewParcelIds.add(scPid);
+        continue;
+      }
       sculptureCountByParcel.set(scPid, (sculptureCountByParcel.get(scPid) || 0) + 1);
     }
 
@@ -4162,11 +4173,19 @@ export default function MapView3D({
         });
       }
 
+      const parcelInPreviewMode = pendingPreviewParcelIds.has(pid);
+      if (parcelInPreviewMode) {
+        labelPill.classList.add('is-preview-mode');
+        labelPill.dataset.previewMode = 'true';
+      }
       const pillChildren = [badge];
       if (detailsBtn) pillChildren.push(detailsBtn);
       if (searchAddBtn) pillChildren.push(searchAddBtn);
       if (navLink) pillChildren.push(navLink);
-      pillChildren.push(qrBtn, shareBtn, xShareLink);
+      pillChildren.push(qrBtn);
+      if (!parcelInPreviewMode) {
+        pillChildren.push(shareBtn, xShareLink);
+      }
       labelPill.append(...pillChildren);
       wrap.appendChild(labelPill);
       wrap.style.display = 'none';

@@ -52,30 +52,48 @@ export function estimateCalloutTextWidthPx(title, fontSizePx = 10.5, measureText
  */
 export function resolveArtworkCalloutSizing({
   objectCount = 1,
-  viewportWidth = 400
+  viewportWidth = 400,
+  isPendingPreview = false
 } = {}) {
   const count = Math.max(0, Number(objectCount) || 0);
   const isNarrow = Number(viewportWidth) < 520;
+  if (isPendingPreview) {
+    return {
+      sizeTier: 'preview-lg',
+      isLarge: true,
+      isPreviewLarge: true,
+      fontSizePx: isNarrow ? 14.5 : 15,
+      labelHeight: isNarrow ? 40 : 42,
+      actionBtnPx: isNarrow ? 34 : 36,
+      textPadX: isNarrow ? 22 : 24,
+      borderChromePx: 6,
+      previewBadgePx: isNarrow ? 82 : 86
+    };
+  }
   const isLarge = count > 0 && count < ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE;
   if (isLarge) {
     return {
       sizeTier: 'large',
       isLarge: true,
+      isPreviewLarge: false,
       fontSizePx: isNarrow ? 12.5 : 13,
       labelHeight: isNarrow ? 32 : 34,
       actionBtnPx: isNarrow ? 28 : 30,
       textPadX: isNarrow ? 18 : 20,
-      borderChromePx: 6
+      borderChromePx: 6,
+      previewBadgePx: 0
     };
   }
   return {
     sizeTier: 'compact',
     isLarge: false,
+    isPreviewLarge: false,
     fontSizePx: isNarrow ? 9.5 : 10.5,
     labelHeight: isNarrow ? 26 : 28,
     actionBtnPx: isNarrow ? 22 : 26,
     textPadX: isNarrow ? 10 : 14,
-    borderChromePx: 4
+    borderChromePx: 4,
+    previewBadgePx: 0
   };
 }
 
@@ -1707,7 +1725,9 @@ export function computeSideArtworkCallouts({
   boxGapPx = 20,
   avoidRects = [],
   avoidObjects = true,
-  hasPendingQuickActions = false
+  hasPendingQuickActions = false,
+  hideShareButtons = false,
+  centerPendingPreviews = true
 } = {}) {
   const visible = (sculptures || []).filter((sc) => sc && !sc.hidden && sc.id);
   if (visible.length === 0 || viewportWidth <= 0 || viewportHeight <= 0) return [];
@@ -1716,6 +1736,11 @@ export function computeSideArtworkCallouts({
   const sizing = resolveArtworkCalloutSizing({
     objectCount: visible.length,
     viewportWidth
+  });
+  const previewSizing = resolveArtworkCalloutSizing({
+    objectCount: visible.length,
+    viewportWidth,
+    isPendingPreview: true
   });
   const labelHeight =
     callerLabelHeight !== null &&
@@ -1726,6 +1751,8 @@ export function computeSideArtworkCallouts({
         ? Math.max(Number(callerLabelHeight), sizing.labelHeight)
         : Math.min(Number(callerLabelHeight), sizing.labelHeight)
       : sizing.labelHeight;
+  const previewLabelHeight = Math.max(previewSizing.labelHeight, labelHeight + 6);
+  const getItemSizing = (item) => (item?.isPendingPreview ? previewSizing : sizing);
   const minTextFloorPx = sizing.isLarge
     ? isNarrow
       ? 48
@@ -1735,12 +1762,19 @@ export function computeSideArtworkCallouts({
       : 48;
   const elbowStub = isNarrow ? 8 : dockOutsideBox && landBox ? Math.max(8, Math.round(boxGapPx * 0.45)) : 16;
   const getItemChromePx = (item) => {
-    const previewPad = item?.isPendingPreview ? 48 : 0;
-    // Non-pending models include Details (👀) + Share Link (🔗) + Open (↗);
+    const itemSizing = getItemSizing(item);
+    const previewPad = item?.isPendingPreview ? itemSizing.previewBadgePx || 82 : 0;
+    // Non-pending models include Details (👀) + optional Share Link (🔗) + Open (↗);
     // pending previews include Open Preview (👁️), plus Approve (✅) + Reject (❌) when quick actions are enabled.
-    const builtInActionCount = item?.isPendingPreview ? (hasPendingQuickActions ? 3 : 1) : 3;
+    const builtInActionCount = item?.isPendingPreview
+      ? hasPendingQuickActions
+        ? 3
+        : 1
+      : hideShareButtons
+        ? 2
+        : 3;
     const baseChromePx =
-      sizing.textPadX + sizing.borderChromePx + builtInActionCount * sizing.actionBtnPx;
+      itemSizing.textPadX + itemSizing.borderChromePx + builtInActionCount * itemSizing.actionBtnPx;
     const extraChrome =
       !item?.isPendingPreview && typeof getExtraChromePx === 'function'
         ? Math.max(0, Number(getExtraChromePx(item?.sculpture, item)) || 0)
@@ -1748,13 +1782,15 @@ export function computeSideArtworkCallouts({
     return baseChromePx + previewPad + extraChrome;
   };
   const computeCalloutMetrics = (item, maxAllowed, hardCap) => {
+    const itemSizing = getItemSizing(item);
     const titleStr = String(item?.title || '');
     const chromePx = getItemChromePx(item);
-    const fullTitlePx = estimateCalloutTextWidthPx(titleStr, sizing.fontSizePx, measureText);
+    const fullTitlePx = estimateCalloutTextWidthPx(titleStr, itemSizing.fontSizePx, measureText);
+    const itemMinFloor = item?.isPendingPreview ? (isNarrow ? 64 : 84) : minTextFloorPx;
     // Fit snugly to actual title text; if clamping is required, preserve >= 50% of title text
     const minVisibleTitlePx = Math.min(
       fullTitlePx,
-      Math.max(Math.ceil(fullTitlePx * 0.5), Math.min(fullTitlePx, minTextFloorPx))
+      Math.max(Math.ceil(fullTitlePx * 0.5), Math.min(fullTitlePx, itemMinFloor))
     );
     const minNeededWidth = minVisibleTitlePx + chromePx;
     const desiredWidth = fullTitlePx + chromePx;
@@ -1864,6 +1900,7 @@ export function computeSideArtworkCallouts({
       ? ''
       : buildSculptureOgShareUrl({ sculptureId: sc.id }) || sculptureUrl;
 
+    const itemSizing = isPendingPreview ? previewSizing : sizing;
     const baseItem = {
       sculpture: sc,
       sculptureId: String(sc.id),
@@ -1873,8 +1910,8 @@ export function computeSideArtworkCallouts({
       subtitle,
       sculptureUrl,
       shareUrl,
-      sizeTier: sizing.sizeTier,
-      fontSizePx: sizing.fontSizePx,
+      sizeTier: itemSizing.sizeTier,
+      fontSizePx: itemSizing.fontSizePx,
       lat,
       lng,
       alt: targetAlt,
@@ -1931,6 +1968,13 @@ export function computeSideArtworkCallouts({
     };
   });
 
+  const centerItems = centerPendingPreviews
+    ? projected.filter((item) => item.isPendingPreview)
+    : [];
+  const sideProjected = centerPendingPreviews
+    ? projected.filter((item) => !item.isPendingPreview)
+    : projected;
+
   const leftItems = [];
   const rightItems = [];
 
@@ -1938,7 +1982,7 @@ export function computeSideArtworkCallouts({
     // Route each artwork tag to the CLOSEST side of the projected land box so lines enter cleanly
     const availH = Math.max(labelHeight, viewportHeight - topInsetPx - bottomInsetPx);
     const maxPerCol = Math.max(1, Math.floor((availH + gapPx) / (labelHeight + gapPx)));
-    const scored = projected.map((item) => {
+    const scored = sideProjected.map((item) => {
       const span = getHorizontalSpanForBand(landBox, item.targetY - 2, item.targetY + 2) || {
         leftX: landBox.minX,
         rightX: landBox.maxX
@@ -1977,7 +2021,7 @@ export function computeSideArtworkCallouts({
     rightItems.push(...unwrappedRight);
   } else {
     // Sort left-to-right by projected X so splitting into left & right columns avoids crossing pointers
-    const byX = [...projected].sort((a, b) => a.targetX - b.targetX || a.targetY - b.targetY);
+    const byX = [...sideProjected].sort((a, b) => a.targetX - b.targetX || a.targetY - b.targetY);
     if (byX.length === 1) {
       if (byX[0].targetX < viewportWidth * 0.45) {
         leftItems.push(byX[0]);
@@ -2360,7 +2404,157 @@ export function computeSideArtworkCallouts({
     });
   };
 
-  const combinedCallouts = [...placeColumn(leftItems, 'left'), ...placeColumn(rightItems, 'right')];
+  const placeCenteredPreviews = (items) => {
+    if (!items.length) return [];
+    const sorted = [...items].sort((a, b) => a.targetY - b.targetY || a.targetX - b.targetX);
+    const itemH = previewLabelHeight;
+    const minTop = topInsetPx;
+    const maxBottom = Math.max(minTop + itemH, viewportHeight - bottomInsetPx);
+    const maxTop = Math.max(minTop, maxBottom - itemH);
+    const hardCenterCap = Math.max(120, viewportWidth - marginPx * 2);
+    const maxCenterWidth = Math.min(hardCenterCap, isNarrow ? 360 : 460);
+    const placed = [];
+
+    for (let i = 0; i < sorted.length; i += 1) {
+      const item = sorted[i];
+      const metrics = computeCalloutMetrics(item, maxCenterWidth, hardCenterCap);
+      const itemWidth = metrics.width;
+      const x = Math.round(
+        Math.max(marginPx, Math.min(viewportWidth - marginPx - itemWidth, (viewportWidth - itemWidth) / 2))
+      );
+      const hardBlockers = [
+        ...normalizedAvoidRects,
+        ...placedAllRects,
+        ...placed.map((p) => ({ x: p.x, y: p.y, w: p.width, h: itemH }))
+      ];
+      const prevBottomY = i > 0 ? placed[i - 1].y + itemH + gapPx : null;
+      const landBottomY =
+        landBox && Number.isFinite(Number(landBox.maxY)) ? Number(landBox.maxY) + 10 : null;
+      const objBottomY = objectsBandRect ? objectsBandRect.y + objectsBandRect.h + gapPx + 6 : null;
+      const idealBelowY =
+        prevBottomY !== null
+          ? prevBottomY
+          : landBottomY !== null && landBottomY <= maxTop
+            ? Math.max(landBottomY, objBottomY ?? landBottomY)
+            : objBottomY !== null
+              ? objBottomY
+              : item.targetY + 28;
+      const clampedIdealY = Math.max(minTop, Math.min(maxTop, idealBelowY));
+
+      let y = null;
+      // Tier 1: Prefer clear space below (or above) both land cube and objects when room allows
+      if (landBox && landBottomY !== null) {
+        const landBand = {
+          x: landBox.minX,
+          y: landBox.minY,
+          w: Math.max(1, landBox.maxX - landBox.minX),
+          h: Math.max(1, landBox.maxY - landBox.minY)
+        };
+        const tier1Blockers = objectsBandRect
+          ? [...hardBlockers, landBand, objectsBandRect]
+          : [...hardBlockers, landBand];
+        y = findCollisionFreeVerticalY({
+          idealY: clampedIdealY,
+          x,
+          w: itemWidth,
+          h: itemH,
+          minTop,
+          maxTop,
+          blockers: tier1Blockers,
+          gapPx,
+          strict: true
+        });
+      }
+      // Tier 2: Clear strictly outside interior 3D objects
+      if (y === null && avoidObjects && objectsBandRect) {
+        y = findCollisionFreeVerticalY({
+          idealY: Math.max(minTop, Math.min(maxTop, objBottomY ?? clampedIdealY)),
+          x,
+          w: itemWidth,
+          h: itemH,
+          minTop,
+          maxTop,
+          blockers: [...hardBlockers, objectsBandRect],
+          gapPx,
+          strict: true
+        });
+      }
+      // Tier 3: Fallback avoiding HUD / land label / sibling pills
+      if (y === null) {
+        y = findCollisionFreeVerticalY({
+          idealY: clampedIdealY,
+          x,
+          w: itemWidth,
+          h: itemH,
+          minTop,
+          maxTop,
+          blockers: hardBlockers,
+          gapPx
+        });
+      }
+
+      const rx = Math.round(x);
+      const ry = Math.round(y);
+      placed.push({
+        ...item,
+        side: 'center',
+        sizeTier: previewSizing.sizeTier,
+        fontSizePx: previewSizing.fontSizePx,
+        x: rx,
+        y: ry,
+        width: itemWidth,
+        height: itemH,
+        titleOverflowPx: metrics.titleOverflowPx,
+        visibleTitleRatio: metrics.visibleTitleRatio
+      });
+    }
+
+    return placed.map((item) => {
+      const rx = item.x;
+      const ry = item.y;
+      placedAllRects.push({ x: rx, y: ry, w: item.width, h: itemH });
+
+      const pillStrictlyBelow = ry - 4 > item.targetY;
+      const pillStrictlyAbove = ry + itemH + 4 < item.targetY;
+      let fromX;
+      let fromY;
+      if (pillStrictlyBelow || pillStrictlyAbove) {
+        fromX = Math.max(rx + 14, Math.min(rx + item.width - 14, item.targetX));
+        fromY = pillStrictlyBelow ? ry : ry + itemH;
+      } else {
+        fromX = item.targetX < rx + item.width / 2 ? rx : rx + item.width;
+        fromY = ry + itemH / 2;
+      }
+      const elbowX = fromX;
+      const elbowY = fromY;
+      const boxEntry = landBox
+        ? findBoxEntryPoint(
+            landBox,
+            { x: fromX, y: fromY },
+            { x: elbowX, y: elbowY },
+            { x: item.targetX, y: item.targetY }
+          )
+        : null;
+
+      return {
+        ...item,
+        fromX: Math.round(fromX),
+        fromY: Math.round(fromY),
+        elbowX: Math.round(elbowX),
+        elbowY: Math.round(elbowY),
+        targetX: Math.round(item.targetX),
+        targetY: Math.round(item.targetY),
+        boxEntry,
+        fadeInsideBox: Boolean(landBox)
+      };
+    });
+  };
+
+  const combinedCallouts = [
+    ...placeCenteredPreviews(centerItems),
+    ...placeColumn(leftItems, 'left'),
+    ...placeColumn(rightItems, 'right')
+  ];
   if (combinedCallouts.length === 0) return combinedCallouts;
 
   // Post-placement pass: route every leader polyline strictly clear of ALL floating land labels,
