@@ -54,6 +54,12 @@ import {
   renderStatusMarkdown
 } from '../../shared/statusService.mjs';
 import {
+  buildStatusOgMetadata,
+  buildStatusSharePageHtml,
+  normalizeStatusSection,
+  renderStatusOgPng
+} from '../../shared/statusOgRenderer.mjs';
+import {
   clearUserNotifications,
   deleteNotification,
   getUserMintCapacityStatus,
@@ -2155,6 +2161,58 @@ export default {
         );
       } catch (err) {
         return jsonResponse({ ok: false, error: err?.message || 'D1 check failed' }, 500, request);
+      }
+    }
+
+    // Public Status Portal share crawler HTML & live 1200x630 PNG OG banners
+    const statusSharePngMatch = pathname.match(/^\/share\/status(?:\/([a-z]+))?\.png$/i);
+    const statusShareHtmlMatch = !statusSharePngMatch && pathname.match(/^\/share\/status(?:\/([a-z]+))?\/?$/i);
+    if (isReadMethod && (statusSharePngMatch || statusShareHtmlMatch)) {
+      try {
+        const sec = normalizeStatusSection(statusSharePngMatch?.[1] || statusShareHtmlMatch?.[1] || 'overview');
+        const sourceId = String(url.searchParams.get('source') || '').trim().toLowerCase();
+        const featureId = String(url.searchParams.get('feature') || '').trim().toLowerCase();
+        const snap = await buildPublicStatusSnapshot(d1Adapter, {
+          r2Bucket: env.MEDIA_BUCKET || null,
+          publicOrigin: cfg.publicUrl || 'https://spray.land',
+          apiOrigin: cfg.apiOrigin || 'https://api.spray.land',
+          chainNetwork: cfg.network || 'testnet',
+          ipfsProvider: env.PINATA_JWT ? 'pinata' : 'local-cid'
+        });
+        if (statusSharePngMatch) {
+          const png = await renderStatusOgPng(snap, {
+            section: sec,
+            sourceId,
+            featureId,
+            publicOrigin: cfg.publicUrl || 'https://spray.land',
+            apiOrigin: cfg.apiOrigin || 'https://api.spray.land'
+          });
+          return new Response(png, {
+            status: 200,
+            headers: {
+              'content-type': 'image/png',
+              'access-control-allow-origin': '*',
+              'cache-control': 'public, max-age=120, stale-while-revalidate=600',
+              'x-content-type-options': 'nosniff'
+            }
+          });
+        }
+        const meta = buildStatusOgMetadata(snap, {
+          section: sec,
+          sourceId,
+          featureId,
+          publicOrigin: cfg.publicUrl || 'https://spray.land',
+          apiOrigin: cfg.apiOrigin || 'https://api.spray.land'
+        });
+        return new Response(buildStatusSharePageHtml(meta), {
+          status: 200,
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            'cache-control': 'public, max-age=120, stale-while-revalidate=600'
+          }
+        });
+      } catch (err) {
+        return jsonResponse({ error: err?.message || 'Status OG banner unavailable' }, 500, request);
       }
     }
 

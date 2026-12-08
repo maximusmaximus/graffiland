@@ -34,6 +34,10 @@ import {
   renderStatusBadgeSvg,
   renderStatusMarkdown
 } from '../shared/statusService.mjs';
+import {
+  computeStatusOgContentSig,
+  renderStatusOgPng
+} from '../shared/statusOgRenderer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -125,16 +129,6 @@ function escHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function fnv1aHex(str) {
-  let h = 0x811c9dc5;
-  const s = String(str || '');
-  for (let i = 0; i < s.length; i += 1) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16).padStart(8, '0');
 }
 
 function writeUtf8Lf(filePath, content) {
@@ -632,11 +626,35 @@ export async function buildStatusPortalFiles({
     tone: snapshot.backups?.health === 'healthy' ? 'ok' : 'warn'
   }));
 
-  // Emit 7 static HTML routes with full OG/Twitter/JSON-LD/alternate-md tags
-  const ogSig = fnv1aHex(
-    `${ov.overallStatus}:${ov.uptime90dPct}:${snapshot.stats?.lands}:${snapshot.stats?.activeSculptures}:${snapshot.models?.totalAssetsIndexed}:${snapshot.generatedAt?.slice(0, 13)}`
-  );
+  // Emit 1200x630 PNG Open Graph banners (7 section routes + 8 per-library model cards)
+  const ogDir = path.join(statusDir, 'og');
+  fs.mkdirSync(ogDir, { recursive: true });
   for (const r of STATUS_ROUTES) {
+    const pngBytes = await renderStatusOgPng(snapshot, {
+      section: r.id,
+      publicOrigin,
+      apiOrigin
+    });
+    fs.writeFileSync(path.join(ogDir, r.ogFile), pngBytes);
+    written.push(`status/og/${r.ogFile}`);
+  }
+  for (const src of snapshot.models?.sources || []) {
+    if (!src?.id) continue;
+    const pngBytes = await renderStatusOgPng(snapshot, {
+      section: 'models',
+      sourceId: src.id,
+      publicOrigin,
+      apiOrigin
+    });
+    const fname = `model-${src.id}.png`;
+    fs.writeFileSync(path.join(ogDir, fname), pngBytes);
+    written.push(`status/og/${fname}`);
+  }
+
+  // Emit 7 static HTML routes with full OG/Twitter/JSON-LD/alternate-md tags
+  const ogSig = computeStatusOgContentSig(snapshot, 'overview');
+  for (const r of STATUS_ROUTES) {
+    const routeSig = computeStatusOgContentSig(snapshot, r.id);
     const ogPngPath = path.join(statusDir, 'og', r.ogFile);
     const html = renderStaticRouteHtml({
       route: r,
@@ -644,7 +662,7 @@ export async function buildStatusPortalFiles({
       publicOrigin,
       apiOrigin,
       statusBasePath,
-      ogSig,
+      ogSig: routeSig,
       ogImageExists: fs.existsSync(ogPngPath)
     });
     const relHtml = r.relDir ? `${r.relDir}/index.html` : 'index.html';

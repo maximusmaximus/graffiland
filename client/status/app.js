@@ -135,8 +135,15 @@ function sectionUrl(secId, queryOrHash = '') {
 
 function canonicalShareUrl(secId, extraParams = {}) {
   const s = SECTIONS.find((x) => x.id === secId) || SECTIONS[0];
-  const sig = fnv1aShort(`${secId}:${state.data?.generatedAt || ''}:${state.data?.overview?.overallStatus || ''}`);
-  const u = new URL(`${PUBLIC_ORIGIN}/status/${s.path}`);
+  const sig = fnv1aShort(
+    `${secId}:${extraParams.source || extraParams.feature || ''}:${state.data?.generatedAt || ''}:${state.data?.overview?.overallStatus || ''}`
+  );
+  // Item-specific shares (model library or feature) use the dynamic OG crawler endpoint so
+  // X/Discord/Slack render a bespoke 1200x630 PNG card and redirect humans straight to the anchor.
+  const hasItem = Boolean(extraParams.source || extraParams.feature);
+  const u = hasItem
+    ? new URL(`${API_ORIGIN}/share/status/${s.id}`)
+    : new URL(`${PUBLIC_ORIGIN}/status/${s.path}`);
   for (const [k, v] of Object.entries(extraParams)) {
     if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, String(v));
   }
