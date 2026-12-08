@@ -3782,10 +3782,13 @@ export default function MobileStudio({
     await executePublishFlow({ autoFit: false });
   };
 
-  const handleAutoFitAndMoveForPublish = async ({ submitAfter = true } = {}) => {
+  const handleAutoFitAndMoveForPublish = async ({
+    submitAfter = true,
+    plan: planOverride = null
+  } = {}) => {
     if (publishInFlightRef.current) return;
     const placedCat = placedCatalogItemRef.current;
-    const plan = publishFitIssue?.autoFitPlacement || null;
+    const plan = planOverride || publishFitIssue?.autoFitPlacement || null;
     const colliders = collectPlacedItemColliders(nearbyGroupRef.current, {
       excludeSculptureId: editingSculptureIdRef.current || ''
     });
@@ -3868,7 +3871,11 @@ export default function MobileStudio({
     if (submitAfter) {
       await executePublishFlow({ autoFit: true });
     } else {
-      showTemporaryHint('✨ Moved to an open spot inside the land without affecting existing art!');
+      showTemporaryHint(
+        plan?.scaled
+          ? '✨ Resized to fit inside the Land without affecting existing art!'
+          : '✨ Moved to an open spot inside the Land without affecting existing art!'
+      );
     }
   };
 
@@ -3947,7 +3954,43 @@ export default function MobileStudio({
         copied
       });
     } catch (err) {
-      setPublishError(err.message || 'Could not create agent publish prompt');
+      const errCode = String(err?.data?.code || '').trim();
+      if (
+        err?.status === 409 &&
+        (errCode === 'new_land_overlaps_existing' ||
+          errCode === 'footprint_overlap' ||
+          Boolean(err?.data?.conflictingParcelId))
+      ) {
+        const conflictPid = String(err?.data?.conflictingParcelId || '').trim();
+        const conflictName =
+          String(err?.data?.conflictingLandName || '').trim() || 'Nearby Land';
+        const knownLand = conflictPid
+          ? (ar.allLandsSorted || []).find(
+              (l) => String(l?.parcelId || '').trim().toUpperCase() === conflictPid.toUpperCase()
+            )
+          : null;
+        if (conflictPid) {
+          setServerConflictLand(
+            knownLand || {
+              parcelId: conflictPid,
+              displayName: conflictName
+            }
+          );
+        }
+        setPublishOverlapIssue({
+          code: errCode || 'new_land_overlaps_existing',
+          conflictingParcelId: conflictPid,
+          conflictingLandName: conflictName,
+          overlapClearanceMeters: Number.isFinite(Number(err?.data?.overlapClearanceMeters))
+            ? Number(err.data.overlapClearanceMeters)
+            : null,
+          message: err?.data?.error || err?.message || ''
+        });
+        setPublishFitIssue(null);
+        setPublishError('');
+      } else {
+        setPublishError(err?.data?.error || err?.message || 'Could not create agent publish prompt');
+      }
     } finally {
       setPublishing(false);
     }
@@ -5694,6 +5737,7 @@ export default function MobileStudio({
           isMobile={true}
           voxels={brush.voxels}
           placedCatalogItem={placedCatalogItem}
+          artTransformScale={brush.artTransform?.scale || 1}
           artPreviewUrl={publishPreviewUrl}
           polStats={pol.polStats}
           location={pol.location}

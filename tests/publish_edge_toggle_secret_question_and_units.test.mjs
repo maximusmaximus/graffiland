@@ -13,13 +13,17 @@ import {
   resolveMobilePublishParcel
 } from '../shared/landVolume.mjs';
 import {
+  computePublishPreSubmitFitPreview,
   formatEdgeDistanceLabel,
   formatPublishFitWarning,
   formatPublishOverlapWarning,
   localizePublishErrorText,
   resolvePublishEdgeLandState
 } from '../client/src/utils/publishFitFormatting.js';
+import { formatModelPlacementError } from '../client/src/utils/modelPlacementGate.js';
+import { describeApiErrorForMobile } from '../client/src/utils/permissionMessages.js';
 import { UNIT_PREFERENCE_STORAGE_KEY } from '../client/src/utils/measurementUnits.js';
+import { applyPublishOnBehalf } from '../shared/mcp/landMutations.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -640,5 +644,345 @@ describe('PublishSculptureModal UI (edge toggle, secret spot gating, region unit
     assert.equal(switched.length, 1);
     assert.equal(switched[0].conflictingParcelId, 'GLAND-9Q8YYK8Q');
     cleanup();
+  });
+
+  test('pre-submit sizing check previews oversized & fitting art before submit and vanishes in Mint New Land mode', () => {
+    globalThis.localStorage.setItem(UNIT_PREFERENCE_STORAGE_KEY, 'auto');
+    const targetLand = {
+      parcelId: 'GLAND-9Q8YYK8Q',
+      displayName: 'Twin Palms',
+      edgeDistanceMetersExact: 1.5,
+      volume: {
+        centerLat: 37.77492,
+        centerLng: -122.41942,
+        widthMeters: 2.94,
+        depthMeters: 2.04,
+        heightMeters: 2.21
+      },
+      sculptures: []
+    };
+    const bigVoxels = [
+      { x: -0.6, y: 0, z: -2.8, color: '#00f5d4' },
+      { x: 0.6, y: 3.0, z: 2.8, color: '#00f5d4' }
+    ];
+    const smallVoxels = [
+      { x: -0.2, y: 0, z: -0.2, color: '#00f5d4' },
+      { x: 0.2, y: 0.5, z: 0.2, color: '#00f5d4' }
+    ];
+
+    const calls = [];
+    // Incomplete form (no title) -> button resizes without submitting
+    const incompleteView = RTL.render(
+      React.createElement(
+        PublishSculptureModal,
+        makeBaseProps({
+          activeTargetLand: targetLand,
+          edgeNearbyLands: [targetLand],
+          publishLandMode: 'existing',
+          voxels: bigVoxels,
+          title: '',
+          onAutoFitAndMove: (opts) => calls.push(opts)
+        })
+      )
+    );
+    const warn = incompleteView.getByTestId('publish-presubmit-fit-warning');
+    assert.match(warn.textContent, /Too big for "Twin Palms"/);
+    assert.match(incompleteView.getByTestId('publish-presubmit-fit-dims').textContent, /ft/);
+    assert.doesNotMatch(warn.textContent, /\d\s*m\b/);
+    const resizeBtn = incompleteView.getByTestId('publish-presubmit-autofit-btn');
+    assert.match(resizeBtn.textContent, /Resize to \d+% \(0\.\d+×\) to Fit/);
+    RTL.fireEvent.click(resizeBtn);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].submitAfter, false);
+    assert.equal(calls[0].plan?.scaled, true);
+    assert.ok(calls[0].plan?.scale > 0 && calls[0].plan?.scale < 0.5);
+    cleanup();
+
+    // Complete form -> button auto-fits & submits; switching to Mint New Land hides warning
+    const readyCalls = [];
+    function ToggleHarness() {
+      const [mode, setMode] = React.useState('existing');
+      return React.createElement(
+        PublishSculptureModal,
+        makeBaseProps({
+          activeTargetLand: mode === 'existing' ? targetLand : null,
+          edgeNearbyLands: [targetLand],
+          publishLandMode: mode,
+          onChangePublishLandMode: setMode,
+          voxels: bigVoxels,
+          title: 'PIZZA',
+          description: 'Large slice',
+          termsAccepted: true,
+          onAutoFitAndMove: (opts) => readyCalls.push(opts)
+        })
+      );
+    }
+    const readyView = RTL.render(React.createElement(ToggleHarness));
+    const autoFitPubBtn = readyView.getByTestId('publish-presubmit-autofit-btn');
+    assert.match(autoFitPubBtn.textContent, /Auto-Fit \(0\.\d+×\) & Publish/);
+    RTL.fireEvent.click(autoFitPubBtn);
+    assert.equal(readyCalls.length, 1);
+    assert.equal(readyCalls[0].submitAfter, true);
+
+    RTL.fireEvent.click(readyView.getByTestId('publish-mode-new-btn'));
+    assert.equal(Boolean(readyView.queryByTestId('publish-presubmit-fit-warning')), false);
+    assert.equal(Boolean(readyView.queryByTestId('publish-presubmit-fit-ok')), false);
+    cleanup();
+
+    // Small sculpture -> compact "Fits inside Twin Palms" pill in ft
+    const okView = RTL.render(
+      React.createElement(
+        PublishSculptureModal,
+        makeBaseProps({
+          activeTargetLand: targetLand,
+          publishLandMode: 'existing',
+          voxels: smallVoxels
+        })
+      )
+    );
+    const okPill = okView.getByTestId('publish-presubmit-fit-ok');
+    assert.match(okPill.textContent, /Fits inside Twin Palms/);
+    assert.match(okPill.textContent, /ft/);
+    cleanup();
+  });
+
+  test('AddLandItemModal localizes land dimensions and placement errors using parcel region/settings', async () => {
+    const { default: AddLandItemModal } = await loadJsxModule(
+      'client/src/components/AddLandItemModal.jsx'
+    );
+    globalThis.localStorage.setItem(UNIT_PREFERENCE_STORAGE_KEY, 'auto');
+    const usParcel = {
+      parcelId: 'GLAND-9Q8YYK8Q',
+      displayName: 'Twin Palms',
+      centerLat: 37.77492,
+      centerLng: -122.41942,
+      volume: {
+        centerLat: 37.77492,
+        centerLng: -122.41942,
+        widthMeters: 10,
+        depthMeters: 10,
+        heightMeters: 10
+      }
+    };
+    const impView = RTL.render(
+      React.createElement(AddLandItemModal, {
+        parcel: usParcel,
+        existingSculptures: [],
+        user: { id: 'u1', walletAddress: '0x66E681150eEf6AC5AAe1edc9EDc5133eC38e0Fe5' },
+        onClose: () => {}
+      })
+    );
+    const metaStripImp = impView.container.querySelector('.add-item-meta-strip');
+    assert.ok(metaStripImp);
+    assert.match(metaStripImp.textContent, /33×33×33ft/);
+    assert.doesNotMatch(metaStripImp.textContent, /10×10×10m/);
+    cleanup();
+
+    globalThis.localStorage.setItem(UNIT_PREFERENCE_STORAGE_KEY, 'metric');
+    const metView = RTL.render(
+      React.createElement(AddLandItemModal, {
+        parcel: usParcel,
+        existingSculptures: [],
+        user: { id: 'u1', walletAddress: '0x66E681150eEf6AC5AAe1edc9EDc5133eC38e0Fe5' },
+        onClose: () => {}
+      })
+    );
+    const metaStripMet = metView.container.querySelector('.add-item-meta-strip');
+    assert.match(metaStripMet.textContent, /10×10×10m/);
+    cleanup();
+  });
+});
+
+describe('Follow-up: km/m localization, catalog scale preview & paired AI-agent preferNewLand', () => {
+  test('localizePublishErrorText converts km -> mi, dual ft/m spans, and preserves travel-jump error in describeApiErrorForMobile', () => {
+    const travelErr =
+      'Location jump too fast since your last publish (420 km). Publish again from your current location later.';
+    assert.equal(describeApiErrorForMobile(new Error(travelErr)), travelErr);
+    assert.match(localizePublishErrorText(travelErr, 'imperial'), /\(261 mi\)/);
+    assert.match(localizePublishErrorText(travelErr, 'metric'), /\(420 km\)/);
+    assert.match(localizePublishErrorText('Moved 5 km away.', 'imperial'), /3\.1 mi/);
+
+    const dualSpan = 'Human voxel sculptures cannot exceed 40ft x 40ft (12.2m x 12.2m).';
+    assert.equal(
+      localizePublishErrorText(dualSpan, 'imperial'),
+      'Human voxel sculptures cannot exceed 40×40 ft.'
+    );
+    assert.equal(
+      localizePublishErrorText(dualSpan, 'metric'),
+      'Human voxel sculptures cannot exceed 12×12 m.'
+    );
+
+    const modelErr = formatModelPlacementError(
+      new Error('Travel check paused: moved 12 km (45 m offset).'),
+      { itemTitle: 'Frog', landName: 'Twin Palms', unitSystem: 'imperial' }
+    );
+    assert.match(modelErr, /7\.5 mi/);
+    assert.match(modelErr, /148 ft/);
+    assert.doesNotMatch(modelErr, /\d\s*(?:km|m)\b/);
+
+    const catPreview = computePublishPreSubmitFitPreview({
+      targetLand: {
+        parcelId: 'GLAND-TP',
+        displayName: 'Twin Palms',
+        volume: { widthMeters: 3, depthMeters: 3, heightMeters: 3 }
+      },
+      placedCatalogItem: {
+        title: 'Giant Frog',
+        baseSize: { width: 2, height: 2, depth: 2 },
+        scale: 1
+      },
+      modelScaleMultiplier: 2
+    });
+    assert.equal(catPreview.status, 'too_big');
+    assert.equal(catPreview.pieceDimensions.widthMeters, 4);
+    assert.ok(catPreview.autoFitPlacement?.scale > 0 && catPreview.autoFitPlacement?.scale < 1.5);
+  });
+
+  test('applyPublishOnBehalf honors preferNewLand=true (distinct 10-char parcelId + synced land_volumes, and 409 overlap code)', async () => {
+    const baseLat = 37.77492;
+    const baseLng = -122.41942;
+    const shifted = offsetLatLngByLocalXZ(baseLat, baseLng, 6.0, 0);
+    const gh8 = encodeGeohash(shifted.lat, shifted.lng, 8);
+    const existingPid = `GLAND-${gh8.toUpperCase()}`;
+    const existingRow = makeMockParcelRow({
+      parcelId: existingPid,
+      geohash: gh8,
+      lat: baseLat,
+      lng: baseLng
+    });
+
+    const inserts = [];
+    let insertedSculpture = null;
+    const mockDb = {
+      all: async () => [existingRow],
+      get: async (sql) => {
+        if (/FROM sculptures/i.test(String(sql))) return insertedSculpture;
+        return null;
+      },
+      run: async (sql, params) => {
+        const cleanSql = String(sql);
+        const safeParams = Array.isArray(params) ? params : [];
+        inserts.push({ sql: cleanSql, params: safeParams });
+        if (/INSERT INTO sculptures/i.test(cleanSql)) {
+          insertedSculpture = {
+            id: safeParams[0],
+            title: safeParams[1],
+            description: safeParams[2],
+            parcel_id: safeParams[12],
+            geohash: safeParams[13],
+            lat: safeParams[7],
+            lng: safeParams[8],
+            voxels_json: '[]',
+            voxel_count: 2,
+            pol_json: '{}',
+            hidden: 0,
+            created_at: new Date().toISOString()
+          };
+        }
+        return { changes: 1 };
+      }
+    };
+
+    const result = await applyPublishOnBehalf(mockDb, {
+      ownerUser: { id: 'u1', email: 'u1@example.com', username: 'artist' },
+      ownerAddress: '0x66E681150eEf6AC5AAe1edc9EDc5133eC38e0Fe5',
+      payload: {
+        title: 'Edge Agent Art',
+        description: 'Minted via paired agent',
+        cleanVoxels: [
+          { x: -0.2, y: 0, z: -0.2, color: '#00f5d4' },
+          { x: 0.2, y: 0.4, z: 0.2, color: '#00f5d4' }
+        ],
+        targetParcelId: existingPid,
+        preferNewLand: true,
+        locationBundle: {
+          lat: shifted.lat,
+          lng: shifted.lng,
+          altitude: 10,
+          accuracy: 3,
+          heading: 0,
+          parcelId: existingPid,
+          geohash: gh8,
+          parcelBytes32: `0x${'11'.repeat(32)}`,
+          parcelBounds: { center: [shifted.lat, shifted.lng] },
+          score: 95,
+          proofHash: `0x${'22'.repeat(32)}`
+        }
+      },
+      pinSculptureFn: async () => ({
+        metadataUri: 'ipfs://meta',
+        metadataCid: 'bafymeta',
+        modelCid: 'bafymodel',
+        imageCid: 'bafyimg',
+        gatewayUrl: 'https://ipfs.example/meta'
+      }),
+      mintSculptureFn: async () => ({
+        chainId: 46630,
+        chainName: 'Robinhood Testnet',
+        contractAddress: '0x0000000000000000000000000000000000000002',
+        tokenId: '42',
+        txHash: `0x${'33'.repeat(32)}`,
+        simulated: true,
+        royaltyBps: 500,
+        royaltyReceiver: '0x66E681150eEf6AC5AAe1edc9EDc5133eC38e0Fe5'
+      })
+    });
+
+    const parcelInsert = inserts.find((q) => /INSERT INTO land_parcels/i.test(q.sql));
+    const volInsert = inserts.find((q) => /INSERT OR IGNORE INTO land_volumes/i.test(q.sql));
+    assert.ok(parcelInsert, 'expected new land_parcels insert');
+    assert.ok(volInsert, 'expected synced land_volumes insert');
+    const newParcelId = parcelInsert.params[0];
+    assert.notEqual(newParcelId, existingPid);
+    assert.match(newParcelId, /^GLAND-[0-9A-Z]{10}$/);
+    assert.equal(volInsert.params[0], newParcelId, 'land_volumes.parcel_id must match new 10-char parcelId');
+    assert.equal(result.addedToExistingLand, false);
+
+    // Overlapping footprint with preferNewLand=true throws structured 409 new_land_overlaps_existing
+    const closeShift = offsetLatLngByLocalXZ(baseLat, baseLng, 2.2, 0);
+    await assert.rejects(
+      () =>
+        applyPublishOnBehalf(mockDb, {
+          ownerUser: { id: 'u1', email: 'u1@example.com' },
+          ownerAddress: '0x66E681150eEf6AC5AAe1edc9EDc5133eC38e0Fe5',
+          payload: {
+            title: 'Too Close Art',
+            description: 'Overlaps edge',
+            cleanVoxels: [
+              { x: -1.5, y: 0, z: -0.6, color: '#00f5d4' },
+              { x: 1.5, y: 2.0, z: 0.6, color: '#00f5d4' }
+            ],
+            preferNewLand: true,
+            locationBundle: {
+              lat: closeShift.lat,
+              lng: closeShift.lng,
+              parcelId: existingPid,
+              geohash: gh8,
+              parcelBytes32: `0x${'11'.repeat(32)}`,
+              parcelBounds: { center: [closeShift.lat, closeShift.lng] },
+              score: 95,
+              proofHash: `0x${'22'.repeat(32)}`
+            }
+          },
+          pinSculptureFn: async () => {
+            throw new Error('should not pin on overlap');
+          },
+          mintSculptureFn: async () => {
+            throw new Error('should not mint on overlap');
+          }
+        }),
+      (err) => {
+        assert.equal(err?.statusCode, 409);
+        assert.equal(err?.extra?.code, 'new_land_overlaps_existing');
+        assert.equal(err?.extra?.conflictingParcelId, existingPid);
+        assert.equal(err?.extra?.conflictingLandName, 'Twin Palms');
+        assert.ok(Number(err?.extra?.overlapClearanceMeters) >= 0.5);
+        return true;
+      }
+    );
+
+    const sigSrc = fs.readFileSync(path.join(ROOT, 'shared/mcp/signatureService.mjs'), 'utf8');
+    assert.match(sigSrc, /const preferNewLand = Boolean\(body\?\.preferNewLand\);/);
+    assert.match(sigSrc, /preferNewLand,\s*\r?\n\s*locationBundle: effectiveLocationBundle/);
   });
 });

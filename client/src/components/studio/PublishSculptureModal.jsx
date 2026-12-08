@@ -19,10 +19,13 @@ import { useActionCooldown } from '../../utils/abusePow.js';
 import { isLandOwnedByUser } from '../../utils/landMapHelpers.js';
 import { formatShortLength, useMeasurementUnits } from '../../utils/measurementUnits.js';
 import {
+  computePublishPreSubmitFitPreview,
+  formatCleanDimensionTriple,
   formatEdgeDistanceLabel,
   formatPublishFitWarning,
   formatPublishOverlapWarning,
   formatScaleFactor,
+  formatScalePercentLabel,
   localizePublishErrorText
 } from '../../utils/publishFitFormatting.js';
 import { resolvePublishedShareTarget } from '../../utils/publishedShareHelpers.js';
@@ -48,6 +51,7 @@ export default function PublishSculptureModal({
   user,
   voxels,
   placedCatalogItem = null,
+  artTransformScale = 1,
   artPreviewUrl = '',
   polStats,
   location,
@@ -153,6 +157,43 @@ export default function PublishSculptureModal({
       ? formatEdgeDistanceLabel(selectedEdgeLand.edgeDistanceMetersExact, unitSystem)
       : '';
   const targetLandFrozen = Boolean(effectiveTargetLand?.isFrozen);
+  const preSubmitFitPreview = useMemo(() => {
+    if (
+      mintReceipt ||
+      !isAddingToExistingLand ||
+      targetLandFrozen ||
+      !hasPublishableArt ||
+      publishFitIssue ||
+      publishOverlapIssue
+    ) {
+      return null;
+    }
+    return computePublishPreSubmitFitPreview({
+      targetLand: effectiveTargetLand,
+      voxels: safeVoxels,
+      placedCatalogItem,
+      modelScaleMultiplier: artTransformScale
+    });
+  }, [
+    mintReceipt,
+    isAddingToExistingLand,
+    targetLandFrozen,
+    hasPublishableArt,
+    publishFitIssue,
+    publishOverlapIssue,
+    effectiveTargetLand,
+    safeVoxels,
+    placedCatalogItem,
+    artTransformScale
+  ]);
+  const isFormReadyToSubmit = Boolean(
+    user &&
+      hasPublishableArt &&
+      !targetLandFrozen &&
+      String(title || '').trim() &&
+      String(description || '').trim() &&
+      termsAccepted
+  );
   const publishCooldown = useActionCooldown('publish');
   const landCreateCooldown = useActionCooldown('land_create');
   const activePublishCooldown =
@@ -1592,6 +1633,94 @@ export default function PublishSculptureModal({
                 /is too large for\s+"|extends outside the boundary/i.test(String(publishError || ''));
 
               if (!activeFitIssue && (!publishError || isLegacyResizeTextInNewMode)) {
+                if (preSubmitFitPreview?.status === 'too_big') {
+                  const previewWarning = formatPublishFitWarning({
+                    publishFitIssue: preSubmitFitPreview,
+                    targetLandName,
+                    unitSystem,
+                    isEdgeMode: hasEdgeToggle
+                  });
+                  const previewScale = preSubmitFitPreview.autoFitPlacement?.scale;
+                  const previewScaleFactor = previewScale ? formatScaleFactor(previewScale) : '';
+                  const previewScalePct = previewScale ? formatScalePercentLabel(previewScale) : '';
+                  const submitOnClick = isFormReadyToSubmit && !activePublishCooldown.active;
+                  return (
+                    <div
+                      role="status"
+                      data-testid="publish-presubmit-fit-warning"
+                      className="publish-warning-card is-preflight"
+                    >
+                      <div className="publish-warning-headline">
+                        <XeroIcon emoji="⚠️" size={15} />
+                        <span>{previewWarning.headline}</span>
+                      </div>
+                      {previewWarning.dimsLine && (
+                        <div className="publish-fit-dims-row" data-testid="publish-presubmit-fit-dims">
+                          {previewWarning.dimsLine}
+                        </div>
+                      )}
+                      <div className="publish-warning-hint">{previewWarning.hint}</div>
+                      {preSubmitFitPreview.canAutoFit && typeof onAutoFitAndMove === 'function' && (
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            data-testid="publish-presubmit-autofit-btn"
+                            disabled={publishing}
+                            style={{ flex: '1 1 200px', fontSize: 12, padding: '8px 12px' }}
+                            onClick={() =>
+                              onAutoFitAndMove({
+                                submitAfter: submitOnClick,
+                                plan: preSubmitFitPreview.autoFitPlacement
+                              })
+                            }
+                          >
+                            {publishing ? (
+                              <SprayCanPendingLoader
+                                size={16}
+                                label="Auto-Fitting & Publishing…"
+                                testId="publish-autofit-spray-loader"
+                              />
+                            ) : submitOnClick ? (
+                              <>
+                                <XeroIcon emoji="✨" size={14} />{' '}
+                                {previewScaleFactor
+                                  ? `Auto-Fit (${previewScaleFactor}×) & Publish`
+                                  : 'Auto-Fit & Publish'}
+                              </>
+                            ) : (
+                              <>
+                                <XeroIcon emoji="✨" size={14} />{' '}
+                                {previewScalePct
+                                  ? `Resize to ${previewScalePct} to Fit`
+                                  : 'Resize to Fit'}
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+                if (preSubmitFitPreview?.status === 'fits') {
+                  const pieceDimsLabel = formatCleanDimensionTriple(
+                    preSubmitFitPreview.pieceDimensions,
+                    unitSystem
+                  );
+                  return (
+                    <div
+                      role="status"
+                      data-testid="publish-presubmit-fit-ok"
+                      className="publish-fit-ok-pill"
+                    >
+                      <XeroIcon emoji="✅" size={13} />
+                      <span>
+                        Fits inside {targetLandName || 'this Land'}
+                        {pieceDimsLabel ? ` · ${pieceDimsLabel}` : ''}
+                      </span>
+                    </div>
+                  );
+                }
                 return null;
               }
 
