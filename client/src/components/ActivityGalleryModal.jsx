@@ -5,6 +5,7 @@ import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
 import InfoTip from './InfoTip.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const GALLERY_FILTERS = [
@@ -199,6 +200,7 @@ export default function ActivityGalleryModal({
       >
         <div className="gov-header">
           <div className="gov-header-title">
+            {!isMobile && <DesktopWindowControls compact viewLabel="Activities & Games" />}
             <XeroIcon emoji="🎮" size={19} />
             <h2>Activities &amp; Games</h2>
             <InfoTip title="Activity / Game Layer" mode="popover" align="left">

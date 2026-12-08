@@ -7,6 +7,7 @@ import BrandLogo from './BrandLogo.jsx';
 import InfoTip from './InfoTip.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
+import { DesktopWindowControls, useDesktopWindow } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const REASON_FILTERS = [
@@ -42,6 +43,7 @@ export default function LandArchiveModal({
   onJumpToLocation = null,
   onClose
 }) {
+  const desktopWin = useDesktopWindow();
   const isMobileView = Boolean(isMobile || isMobileDevice());
   const { unitSystem } = useMeasurementUnits();
   const [archives, setArchives] = useState([]);
@@ -89,12 +91,13 @@ export default function LandArchiveModal({
   }, [reasonFilter, loadArchives, searchQuery]);
 
   useEffect(() => {
+    if (desktopWin?.isMinimized) return undefined;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') onClose?.();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [desktopWin?.isMinimized, onClose]);
 
   async function handleCopyLink(id = '') {
     const ok = await copyToClipboard(buildArchiveShareUrl(id));
@@ -112,6 +115,7 @@ export default function LandArchiveModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
+          <DesktopWindowControls compact viewLabel="Land Archive" />
           <h2 className="modal-title" style={{ gap: 10 }}>
             <BrandLogo variant="lockup" height={28} />
             <span className="badge teal">Archive</span>

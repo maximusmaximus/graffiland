@@ -5,6 +5,7 @@ import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
 import InfoTip from './InfoTip.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const CATEGORY_OPTIONS = [
@@ -325,6 +326,7 @@ export default function ActivityBuilderModal({
       >
         <div className="gov-header">
           <div className="gov-header-title">
+            {!isMobile && <DesktopWindowControls compact viewLabel="Activity Builder" />}
             <XeroIcon emoji="🛠️" size={18} />
             <h2>Activity Builder</h2>
             <InfoTip title="Visual + Declarative Activity Builder" mode="popover" align="left">

@@ -36,6 +36,7 @@ import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 function detectInitialViewportTab() {
@@ -324,6 +325,7 @@ export default function InfoTermsModal({
       <div className="modal-card info-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="info-modal-top">
           <div className="modal-header info-modal-header">
+            <DesktopWindowControls compact viewLabel="Guide & Terms" />
             <h2 className="modal-title" style={{ gap: 8 }}>
               <BrandLogo variant="lockup" height={26} />
               <span className="badge teal">Guide &amp; Terms</span>

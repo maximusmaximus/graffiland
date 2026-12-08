@@ -6,6 +6,7 @@ import {
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 export default function TitleLandModal({
@@ -63,6 +64,7 @@ export default function TitleLandModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
+          <DesktopWindowControls compact viewLabel={currentLandName || 'Title Land'} />
           <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <XeroIcon emoji="🏷️" size={20} />
             <span>{mode === 'draft' ? 'Title Your Land Plot' : `Rename "${currentLandName}"`}</span>

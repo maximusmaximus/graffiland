@@ -34367,3 +34367,436 @@ body.is-whats-new-page {
     max-width: 96px;
   }
 }
+
+/* ================= Desktop View Window Controls (Top-Left) & Bottom Dock ================= */
+:root[data-desktop-dock-open='true'] {
+  --desktop-dock-h: 56px;
+}
+
+.desktop-shell.has-window-dock {
+  --desktop-dock-h: 56px;
+}
+
+.desktop-shell.has-window-dock .desktop-main {
+  padding-bottom: calc(14px + var(--desktop-dock-h, 56px));
+}
+
+.desktop-win-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  margin-right: 4px;
+  align-self: center;
+}
+
+.modal-header > .desktop-win-controls {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.sculpture-modal-header > .desktop-win-controls,
+.info-modal-header > .desktop-win-controls,
+.land-mgmt-modal-header > .desktop-win-controls,
+.plot-visit-shell.is-desktop .plot-visit-header-top > .desktop-win-controls {
+  align-self: center;
+  margin-top: 0;
+}
+
+.desktop-nearby-header .desktop-win-controls.is-sidebar-controls {
+  align-self: center;
+  margin: 0 2px 5px 0;
+}
+
+.pair-modal-title-wrap {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.desktop-win-btn {
+  min-width: 32px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 27, 46, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(226, 236, 255, 0.86);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    color 140ms ease,
+    transform 120ms ease;
+}
+
+.desktop-win-controls.is-compact .desktop-win-btn {
+  min-width: 28px;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  border-radius: 9px;
+}
+
+.desktop-win-btn:hover {
+  color: #ffffff;
+}
+
+.desktop-win-btn.is-minimize:hover {
+  border-color: rgba(255, 209, 102, 0.68);
+  background: rgba(255, 209, 102, 0.15);
+  color: #ffd166;
+}
+
+.desktop-win-btn.is-expand:hover,
+.desktop-win-btn.is-expand.is-active {
+  border-color: rgba(0, 245, 212, 0.75);
+  background: rgba(0, 245, 212, 0.17);
+  color: var(--accent, #00f5d4);
+}
+
+.desktop-win-btn:active {
+  transform: scale(0.94);
+}
+
+.desktop-win-btn:focus-visible {
+  outline: 2px solid var(--accent, #00f5d4);
+  outline-offset: 2px;
+}
+
+.desktop-win-icon-svg {
+  display: block;
+  pointer-events: none;
+}
+
+/* Slot wrapper keeps minimized views mounted (preserving state) while hiding fixed backdrops */
+.desktop-win-slot {
+  display: contents;
+}
+
+.desktop-win-slot.is-minimized,
+.desktop-snapshot-modal-backdrop.is-desktop-win-minimized {
+  display: none !important;
+}
+
+.desktop-win-slot > .modal-backdrop,
+.desktop-win-slot > .plot-visit-shell.is-desktop {
+  z-index: var(--desktop-win-z, 2000);
+}
+
+/* Reserve clean breathing room above the bottom dock whenever >=1 view is minimized */
+.desktop-shell.has-window-dock .desktop-win-slot > .modal-backdrop,
+:root[data-desktop-dock-open='true'] .desktop-snapshot-modal-backdrop {
+  padding-bottom: calc(14px + var(--desktop-dock-h, 56px));
+}
+
+.desktop-shell.has-window-dock .desktop-win-slot > .modal-backdrop > .modal-card,
+.desktop-shell.has-window-dock .desktop-win-slot > .modal-backdrop > .modal-sheet,
+:root[data-desktop-dock-open='true'] .desktop-snapshot-modal-card {
+  max-height: calc(100dvh - 28px - var(--desktop-dock-h, 56px));
+}
+
+.desktop-shell.has-window-dock
+  .desktop-win-slot:not(.is-compact-floating)
+  > .plot-visit-shell.is-desktop {
+  bottom: var(--desktop-dock-h, 56px);
+}
+
+/* Expanded desktop modal / sheet state */
+.desktop-win-slot.is-expanded > .modal-backdrop,
+.desktop-snapshot-modal-backdrop.is-desktop-win-expanded {
+  padding: 10px 10px calc(10px + var(--desktop-dock-h, 0px)) !important;
+}
+
+.desktop-win-slot.is-expanded > .modal-backdrop > .modal-card,
+.desktop-win-slot.is-expanded > .modal-backdrop > .modal-sheet,
+.desktop-snapshot-modal-card.is-desktop-win-expanded {
+  width: calc(100vw - 20px) !important;
+  max-width: none !important;
+  height: calc(100dvh - 20px - var(--desktop-dock-h, 0px)) !important;
+  max-height: calc(100dvh - 20px - var(--desktop-dock-h, 0px)) !important;
+  border-radius: 14px !important;
+  transition:
+    width 180ms ease,
+    height 180ms ease,
+    max-width 180ms ease,
+    max-height 180ms ease,
+    border-radius 180ms ease;
+}
+
+.desktop-win-slot.is-expanded > .modal-backdrop > .modal-card.info-modal-card {
+  display: flex;
+  flex-direction: column;
+}
+
+/* PlotVisitView defaults full-screen on desktop; clicking Restore shrinks into a floating window */
+.desktop-win-slot.is-compact-floating > .plot-visit-shell.is-desktop {
+  inset: 22px auto auto 50% !important;
+  transform: translateX(-50%);
+  width: min(1120px, calc(100vw - 56px));
+  height: calc(86dvh - var(--desktop-dock-h, 0px));
+  max-height: calc(100dvh - 44px - var(--desktop-dock-h, 0px));
+  border-radius: 18px;
+  border: 1px solid rgba(0, 245, 212, 0.34);
+  box-shadow:
+    0 28px 80px rgba(0, 0, 0, 0.78),
+    0 0 0 100vmax rgba(4, 6, 12, 0.56);
+}
+
+/* Desktop right-side browse sidebar minimize & expand states */
+.desktop-map-layout.is-sidebar-minimized {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.desktop-map-layout.is-sidebar-minimized > .desktop-nearby-panel {
+  display: none !important;
+}
+
+.desktop-map-layout.is-sidebar-expanded {
+  grid-template-columns: 0px minmax(0, 1fr);
+  gap: 0;
+}
+
+.desktop-map-layout.is-sidebar-expanded > .desktop-map-stage {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.desktop-map-layout.is-sidebar-expanded > .desktop-nearby-panel {
+  width: 100%;
+  max-width: none;
+}
+
+.desktop-nearby-panel.is-expanded > .desktop-nearby-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  align-content: start;
+  gap: 10px;
+}
+
+.desktop-nearby-panel.is-expanded > .desktop-nearby-list > .desktop-gallery-load-more-wrap,
+.desktop-nearby-panel.is-expanded > .desktop-nearby-list > [data-testid='desktop-sidebar-show-more-btn'] {
+  grid-column: 1 / -1;
+}
+
+/* Bottom Dock Taskbar (visible whenever >=1 desktop view is minimized) */
+@keyframes desktopDockSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.desktop-window-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10460;
+  height: 56px;
+  padding: 6px 14px calc(6px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.desktop-window-dock-inner {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(1320px, calc(100vw - 24px));
+  height: 44px;
+  padding: 4px 8px;
+  border-radius: 14px;
+  background: rgba(9, 13, 24, 0.93);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 245, 212, 0.28);
+  box-shadow:
+    0 14px 40px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  animation: desktopDockSlideUp 170ms cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+
+.desktop-window-dock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--muted, #9aa8c7);
+  white-space: nowrap;
+  border-right: 1px solid rgba(255, 255, 255, 0.1);
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.desktop-window-dock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent, #00f5d4);
+  box-shadow: 0 0 8px rgba(0, 245, 212, 0.8);
+}
+
+.desktop-window-dock-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.desktop-window-dock-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.desktop-dock-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  max-width: 215px;
+  padding: 0 4px 0 2px;
+  border-radius: 10px;
+  background: rgba(20, 28, 48, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  color: #dce6f9;
+  flex-shrink: 0;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.desktop-dock-tab.is-minimized:hover {
+  border-color: rgba(0, 245, 212, 0.5);
+  background: rgba(28, 39, 64, 0.96);
+}
+
+.desktop-dock-tab.is-active {
+  background: rgba(0, 245, 212, 0.16);
+  border-color: rgba(0, 245, 212, 0.68);
+  color: #f0fffc;
+  box-shadow: 0 0 14px rgba(0, 245, 212, 0.18);
+}
+
+.desktop-dock-tab-main {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 8px;
+  min-width: 0;
+  cursor: pointer;
+  font-family: inherit;
+  border-radius: 8px;
+}
+
+.desktop-dock-tab-main:focus-visible,
+.desktop-dock-tab-close:focus-visible,
+.desktop-dock-clear-btn:focus-visible {
+  outline: 2px solid var(--accent, #00f5d4);
+  outline-offset: 1px;
+}
+
+.desktop-dock-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.desktop-dock-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.desktop-dock-tab-pip {
+  font-size: 10px;
+  color: var(--accent, #00f5d4);
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.desktop-dock-tab-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: rgba(203, 213, 225, 0.68);
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background 130ms ease,
+    color 130ms ease;
+}
+
+.desktop-dock-tab-close:hover {
+  background: rgba(255, 77, 109, 0.22);
+  color: #ff758f;
+}
+
+.desktop-dock-clear-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted, #9aa8c7);
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    border-color 130ms ease,
+    color 130ms ease,
+    background 130ms ease;
+}
+
+.desktop-dock-clear-btn:hover {
+  border-color: rgba(255, 77, 109, 0.55);
+  background: rgba(255, 77, 109, 0.14);
+  color: #ff99ac;
+}
+
+@media (max-width: 720px) {
+  .desktop-window-dock-badge {
+    display: none;
+  }
+}
