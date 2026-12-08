@@ -42,6 +42,8 @@ import {
   copyToClipboard
 } from '../utils/clipboard.js';
 import {
+  formatStaleSignatureClearedMessage,
+  isStaleResolvedSignatureError,
   notifyPendingRequestResolved,
   subscribePendingRequestResolved
 } from '../utils/pendingRequestSync.js';
@@ -1870,11 +1872,30 @@ function useNotificationEngine({
       ).trim();
       const executedNotifId = String(signRes?.notification?.id || '').trim();
 
+      const supersededIds = Array.isArray(signRes?.supersededRequestIds)
+        ? signRes.supersededRequestIds
+        : Array.isArray(signRes?.result?.supersededRequestIds)
+        ? signRes.result.supersededRequestIds
+        : [];
+      const clearedReqIdSet = new Set([
+        requestId,
+        ...supersededIds.map((id) => String(id || '').trim()).filter(Boolean)
+      ]);
+      const supersededNotifIds = (rawNotificationsRef.current || [])
+        .filter(
+          (n) =>
+            n?.id &&
+            !n.isSyntheticPending &&
+            n.meta?.requestId &&
+            clearedReqIdSet.has(n.meta.requestId)
+        )
+        .map((n) => n.id);
+
       cancelRetryNotification(`approve:${requestId}`);
       trackNotificationResponse(item?.id || `pending-notif:${requestId}`);
       scheduleItemExit({ item, requestId, outcome: 'approved' });
-      setResolvedRequestIds((prev) => new Set([...prev, requestId]));
-      setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
+      setResolvedRequestIds((prev) => new Set([...prev, ...clearedReqIdSet]));
+      setFetchedPending((prev) => prev.filter((r) => !clearedReqIdSet.has(r.id)));
       const hadUnsyncedPersistedUnread = Boolean(
         item?.id &&
           !item.isSyntheticPending &&
@@ -1887,29 +1908,37 @@ function useNotificationEngine({
           syncedReadIdsRef.current.add(item.id);
         }
       }
+      for (const sid of supersededNotifIds) {
+        viewedWhileOpenIdsRef.current.delete(sid);
+        syncedReadIdsRef.current.add(sid);
+      }
       if (executedNotifId) {
         syncedReadIdsRef.current.add(executedNotifId);
       }
       rawNotificationsRef.current = (rawNotificationsRef.current || []).filter(
         (n) =>
           n.id !== item?.id &&
-          n.meta?.requestId !== requestId &&
+          !clearedReqIdSet.has(n.meta?.requestId) &&
           (!executedNotifId || n.id !== executedNotifId)
       );
       setRawNotifications((prev) =>
         prev.filter(
           (n) =>
             n.id !== item?.id &&
-            n.meta?.requestId !== requestId &&
+            !clearedReqIdSet.has(n.meta?.requestId) &&
             (!executedNotifId || n.id !== executedNotifId)
         )
       );
       if (hadUnsyncedPersistedUnread) {
         setServerUnreadCount((c) => Math.max(0, c - 1));
       }
-      const readIdsToMark = [];
-      if (item?.id && !item.isSyntheticPending) readIdsToMark.push(item.id);
-      if (executedNotifId) readIdsToMark.push(executedNotifId);
+      const readIdsToMark = Array.from(
+        new Set([
+          ...(item?.id && !item.isSyntheticPending ? [item.id] : []),
+          ...supersededNotifIds,
+          ...(executedNotifId ? [executedNotifId] : [])
+        ])
+      );
       if (readIdsToMark.length > 0) {
         api
           .markNotificationsRead({ ids: readIdsToMark })
@@ -1922,15 +1951,44 @@ function useNotificationEngine({
           .catch(() => {});
       }
 
+      const resolvedAction = String(
+        signRes?.request?.action || reqObj?.action || item?.meta?.action || ''
+      )
+        .trim()
+        .toLowerCase();
+      const isDeleteOrErase =
+        resolvedAction === 'delete_sculpture' ||
+        resolvedAction === 'remove_sculpture' ||
+        resolvedAction === 'erase_land';
+      const isMintAction =
+        !resolvedAction ||
+        resolvedAction === 'create_sculpture' ||
+        resolvedAction === 'publish_sculpture';
       const title =
         reqObj?.summaryTitle ||
         String(item?.title || 'Land Transaction').replace(/^✍️\s*Approval needed:\s*/i, '');
       const quotedTitle = title.includes('"') ? title : `"${title}"`;
       const fitSuffix = signRes?.autoFittedScale ? ` (auto-fitted to ${signRes.autoFittedScale}×)` : '';
       const landSuffix = targetLandTitle ? ` on "${targetLandTitle}"` : '';
-      const msg = `Approved & minted ${quotedTitle}${fitSuffix}${landSuffix}!`;
+      const alreadyRemoved = Boolean(
+        signRes?.result?.alreadyDeleted || signRes?.result?.alreadyErased
+      );
+      const msg = isDeleteOrErase
+        ? alreadyRemoved
+          ? `Already removed — cleared ${quotedTitle}${landSuffix}.`
+          : `Approved ${quotedTitle}${landSuffix}!`
+        : isMintAction
+        ? `Approved & minted ${quotedTitle}${fitSuffix}${landSuffix}!`
+        : `Approved ${quotedTitle}${fitSuffix}${landSuffix}!`;
+      const toastTitle = isDeleteOrErase
+        ? resolvedAction === 'erase_land'
+          ? 'Land Erased'
+          : 'Artwork Removed'
+        : isMintAction
+        ? 'Model Approved & Live'
+        : 'Request Approved';
       const remainingPendingCount = (actionablePendingApprovalsRef.current || []).filter(
-        (entry) => String(entry?.requestId || '') !== String(requestId)
+        (entry) => !clearedReqIdSet.has(String(entry?.requestId || ''))
       ).length;
       if (!suppressNotice) {
         setApprovalNotice({
@@ -1958,7 +2016,7 @@ function useNotificationEngine({
           : null;
         const singleCopyActions = buildApprovalToastCopyActions([
           {
-            action: reqObj?.action || item?.meta?.action || '',
+            action: resolvedAction,
             parcelId: targetParcelId,
             landTitle: targetLandTitle,
             sculptureId: targetSculptureId,
@@ -1968,7 +2026,7 @@ function useNotificationEngine({
         notifySettingsSaved(
           msg,
           {
-            title: 'Model Approved & Live',
+            title: toastTitle,
             durationMs: 7000,
             ...(goLandItem && onAction
               ? {
@@ -1992,11 +2050,13 @@ function useNotificationEngine({
         parcelId: targetParcelId,
         sculptureId: targetSculptureId,
         notificationId: executedNotifId || '',
+        supersededRequestIds: supersededIds,
         result: signRes
       });
       onApprovalResolved?.({
         type: 'approved',
         requestId,
+        supersededRequestIds: supersededIds,
         parcelId: targetParcelId,
         landTitle: targetLandTitle,
         sculptureId: targetSculptureId,
@@ -2010,11 +2070,54 @@ function useNotificationEngine({
       return {
         ok: true,
         requestId,
+        supersededRequestIds: supersededIds,
         parcelId: targetParcelId,
         landTitle: targetLandTitle,
         sculptureId: targetSculptureId
       };
     } catch (err) {
+      if (isStaleResolvedSignatureError(err)) {
+        const clearedMsg = formatStaleSignatureClearedMessage(err);
+        cancelRetryNotification(`approve:${requestId}`);
+        trackNotificationResponse(item?.id || `pending-notif:${requestId}`);
+        scheduleItemExit({ item, requestId, outcome: 'rejected' });
+        setResolvedRequestIds((prev) => new Set([...prev, requestId]));
+        setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
+        rawNotificationsRef.current = (rawNotificationsRef.current || []).filter(
+          (n) => n.id !== item?.id && n.meta?.requestId !== requestId
+        );
+        setRawNotifications((prev) =>
+          prev.filter((n) => n.id !== item?.id && n.meta?.requestId !== requestId)
+        );
+        if (item?.id && !item.isSyntheticPending) {
+          syncedReadIdsRef.current.add(item.id);
+          api
+            .markNotificationsRead({ ids: [item.id] })
+            .then((res) => {
+              if (!mountedRef.current) return;
+              if (Number.isFinite(Number(res?.unreadCount))) {
+                setServerUnreadCount(Math.max(0, Number(res.unreadCount)));
+              }
+            })
+            .catch(() => {});
+        }
+        notifyPendingRequestResolved({
+          requestId,
+          outcome: 'rejected',
+          parcelId: reqObj?.parcelId || item?.parcelId || ''
+        });
+        if (!suppressNotice) {
+          setApprovalNotice({
+            text: clearedMsg,
+            parcelId: '',
+            landTitle: '',
+            sculptureId: '',
+            isApproved: false
+          });
+          notifySettingsSaved(clearedMsg);
+        }
+        return { ok: true, staleCleared: true, requestId };
+      }
       const authExpired = isAuthRequiredError(err);
       const errMsg = authExpired
         ? FRIENDLY_SESSION_EXPIRED_NOTICE
@@ -2104,12 +2207,22 @@ function useNotificationEngine({
 
     const succeededIds = [];
     const failedEntries = [];
+    const skippedSupersededIds = new Set();
     const approvedByReqId = new Map();
     let lastTarget = { parcelId: '', landTitle: '', sculptureId: '' };
 
     try {
       for (let i = 0; i < queue.length; i += 1) {
         const entry = queue[i];
+        if (skippedSupersededIds.has(String(entry.requestId || ''))) {
+          succeededIds.push(entry.requestId);
+          setApproveAllState((prev) => ({
+            ...prev,
+            completed: prev.completed + 1,
+            succeeded: prev.succeeded + 1
+          }));
+          continue;
+        }
         const cleanTitle =
           entry.reqObj?.summaryTitle ||
           String(entry.item?.title || 'Pending item').replace(/^✍️\s*Approval needed:\s*/i, '');
@@ -2125,6 +2238,9 @@ function useNotificationEngine({
           retryTransientOnce: true
         });
         if (res.ok) {
+          for (const supId of res.supersededRequestIds || []) {
+            if (supId) skippedSupersededIds.add(String(supId));
+          }
           succeededIds.push(entry.requestId);
           approvedByReqId.set(entry.requestId, {
             action: entry.reqObj?.action || entry.item?.meta?.action || '',
@@ -2378,6 +2494,45 @@ function useNotificationEngine({
         parcelId: reqObj?.parcelId || item?.parcelId || ''
       });
     } catch (err) {
+      if (isStaleResolvedSignatureError(err)) {
+        const clearedMsg = formatStaleSignatureClearedMessage(err);
+        trackNotificationResponse(item?.id || `pending-notif:${requestId}`);
+        scheduleItemExit({ item, requestId, outcome: 'rejected' });
+        setResolvedRequestIds((prev) => new Set([...prev, requestId]));
+        setFetchedPending((prev) => prev.filter((r) => r.id !== requestId));
+        rawNotificationsRef.current = (rawNotificationsRef.current || []).filter(
+          (n) => n.id !== item?.id && n.meta?.requestId !== requestId
+        );
+        setRawNotifications((prev) =>
+          prev.filter((n) => n.id !== item?.id && n.meta?.requestId !== requestId)
+        );
+        if (item?.id && !item.isSyntheticPending) {
+          syncedReadIdsRef.current.add(item.id);
+          api
+            .markNotificationsRead({ ids: [item.id] })
+            .then((res) => {
+              if (!mountedRef.current) return;
+              if (Number.isFinite(Number(res?.unreadCount))) {
+                setServerUnreadCount(Math.max(0, Number(res.unreadCount)));
+              }
+            })
+            .catch(() => {});
+        }
+        setApprovalNotice({
+          text: clearedMsg,
+          parcelId: '',
+          landTitle: '',
+          sculptureId: '',
+          isApproved: false
+        });
+        notifySettingsSaved(clearedMsg);
+        notifyPendingRequestResolved({
+          requestId,
+          outcome: 'rejected',
+          parcelId: reqObj?.parcelId || item?.parcelId || ''
+        });
+        return;
+      }
       const authExpired = isAuthRequiredError(err);
       const errMsg = authExpired
         ? FRIENDLY_SESSION_EXPIRED_NOTICE

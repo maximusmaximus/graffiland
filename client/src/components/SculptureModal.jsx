@@ -45,7 +45,11 @@ import {
   buildSculptureShareUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
-import { notifyPendingRequestResolved } from '../utils/pendingRequestSync.js';
+import {
+  formatStaleSignatureClearedMessage,
+  isStaleResolvedSignatureError,
+  notifyPendingRequestResolved
+} from '../utils/pendingRequestSync.js';
 import {
   computeMobileStageCollapse,
   shouldShowModelView3dMap
@@ -2512,6 +2516,17 @@ export default function SculptureModal({
         onSelectParcel(res?.result?.parcel || { parcelId: targetParcelId });
       }
     } catch (err) {
+      if (isStaleResolvedSignatureError(err)) {
+        const clearedMsg = formatStaleSignatureClearedMessage(err);
+        notifyPendingRequestResolved({
+          requestId: reqObj.id,
+          outcome: 'rejected',
+          parcelId: String(reqObj.parcelId || sculpture?.parcelId || '').trim()
+        });
+        notifySettingsSaved(clearedMsg);
+        onClose?.();
+        return;
+      }
       const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
       setLocalPendingError({
         message: err?.message || 'Could not approve transaction.',
@@ -2549,6 +2564,17 @@ export default function SculptureModal({
       notifySettingsSaved(`Rejected "${sculpture.title || 'Sculpture'}".`);
       onClose?.();
     } catch (err) {
+      if (isStaleResolvedSignatureError(err)) {
+        const clearedMsg = formatStaleSignatureClearedMessage(err);
+        notifyPendingRequestResolved({
+          requestId: reqObj.id,
+          outcome: 'rejected',
+          parcelId: String(reqObj.parcelId || sculpture?.parcelId || '').trim()
+        });
+        notifySettingsSaved(clearedMsg);
+        onClose?.();
+        return;
+      }
       setLocalPendingError({
         message: err?.message || 'Could not reject transaction.',
         code: '',

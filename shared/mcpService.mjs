@@ -906,7 +906,10 @@ export async function handleMcpJsonRpc(
         action: 'delete_sculpture',
         parcelId: scRow.parcel_id,
         sculptureId: scRow.id,
-        payload: { sculptureId: scRow.id },
+        payload: {
+          sculptureId: scRow.id,
+          ...(String(scRow.title || '').trim() ? { title: String(scRow.title).trim() } : {})
+        },
         signature: args.signature || '',
         auth: args.auth || null,
         txHash: args.txHash || '',

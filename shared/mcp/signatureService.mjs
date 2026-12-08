@@ -39,6 +39,7 @@ import {
   applyUpdateSculpture,
   preflightCreateSculptureOnLand,
   preflightUpdateSculpture,
+  supersedePendingRequestsForDeletedSculptures,
   updateLandSettings
 } from './landMutations.mjs';
 import { updateLandVolume } from '../agentQuestService.mjs';
@@ -278,9 +279,10 @@ export function describeSignatureAction({
     };
   }
   if (action === 'delete_sculpture') {
+    const cleanTitle = clip(p.title || '', 48);
     return {
-      summaryTitle: 'Delete Artwork',
-      summaryDescription: `Permanently hide/remove artwork ${sculptureId ? `(${sculptureId.slice(0, 8)}…) ` : ''}from ${target}.`
+      summaryTitle: cleanTitle ? `Delete "${cleanTitle}"` : 'Delete Artwork',
+      summaryDescription: `Permanently hide/remove ${cleanTitle ? `"${cleanTitle}" ` : 'artwork '}${sculptureId ? `(${sculptureId.slice(0, 8)}…) ` : ''}from ${target}.`
     };
   }
   if (action === 'update_parcel') {
@@ -443,6 +445,56 @@ export async function enqueueSignatureRequest(
     stagedBlobStore = null
   }
 ) {
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const cleanParcelId = normalizeParcelId(parcelId);
+  const cleanSculptureId = String(sculptureId || '').trim();
+
+  // Deduplicate active pending destructive requests (delete_sculpture per sculptureId,
+  // erase_land per parcelId) so retrying agents never flood the owner with duplicate cards
+  // whose siblings fail with 404 once the first approval executes.
+  if (!customRequestId && ownerUser?.id) {
+    if (action === 'delete_sculpture' && cleanSculptureId) {
+      const activeDup = await db
+        .get(
+          `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name
+           FROM land_signature_requests sr
+           LEFT JOIN parcel_curations pc ON pc.parcel_id = sr.parcel_id
+           WHERE sr.owner_sub = ?
+             AND sr.action = 'delete_sculpture'
+             AND sr.sculpture_id = ?
+             AND sr.status = 'pending'
+             AND sr.expires_at > ?
+           ORDER BY sr.created_at DESC
+           LIMIT 1`,
+          [ownerUser.id, cleanSculptureId, createdAt]
+        )
+        .catch(() => null);
+      if (activeDup) {
+        return { ...formatSignatureRequestRow(activeDup), deduplicated: true };
+      }
+    } else if (action === 'erase_land' && cleanParcelId) {
+      const activeDup = await db
+        .get(
+          `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name
+           FROM land_signature_requests sr
+           LEFT JOIN parcel_curations pc ON pc.parcel_id = sr.parcel_id
+           WHERE sr.owner_sub = ?
+             AND sr.action = 'erase_land'
+             AND sr.parcel_id = ?
+             AND sr.status = 'pending'
+             AND sr.expires_at > ?
+           ORDER BY sr.created_at DESC
+           LIMIT 1`,
+          [ownerUser.id, cleanParcelId, createdAt]
+        )
+        .catch(() => null);
+      if (activeDup) {
+        return { ...formatSignatureRequestRow(activeDup), deduplicated: true };
+      }
+    }
+  }
+
   const requestId = customRequestId
     ? String(customRequestId).trim().slice(0, 96)
     : `sigreq_${globalThis.crypto.randomUUID()}`;
@@ -453,8 +505,6 @@ export async function enqueueSignatureRequest(
     throw new McpServiceError(`Duplicate signature requestId (${requestId}).`, 409);
   }
   const nonce = generateRandomNonceHex(12);
-  const now = new Date();
-  const createdAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + 60 * 60 * 1000).toISOString();
   const payloadHash = hashPayloadCanonical(payload);
   const canonicalMessage =
@@ -676,17 +726,40 @@ export async function executeValidatedSignatureRow(
       emitMetadataUpdateFn: safeEmitMetadataUpdateFn
     });
   } else if (reqRow.action === 'delete_sculpture') {
-    const perm = await checkSculptureOrLandOwnership(db, {
-      sculptureId: reqRow.sculpture_id,
-      user: ownerUser,
-      signerAddress
-    });
-    result = await applyDeleteSculpture(db, {
-      sculptureRow: perm.row,
-      actorSub: ownerUser?.id || '',
-      ownerAddress: reqRow.owner_address,
-      isAdmin: Boolean(ownerUser?.is_admin)
-    });
+    let perm = null;
+    try {
+      perm = await checkSculptureOrLandOwnership(db, {
+        sculptureId: reqRow.sculpture_id,
+        user: ownerUser,
+        signerAddress,
+        allowHidden: true
+      });
+    } catch (err) {
+      if (Number(err?.statusCode) === 404) {
+        const supersededRequestIds = await supersedePendingRequestsForDeletedSculptures(db, {
+          sculptureIds: [reqRow.sculpture_id],
+          excludeRequestId: reqRow.id
+        });
+        result = {
+          deleted: true,
+          alreadyDeleted: true,
+          sculptureId: reqRow.sculpture_id || '',
+          parcelId: reqRow.parcel_id || '',
+          ...(supersededRequestIds.length > 0 ? { supersededRequestIds } : {})
+        };
+      } else {
+        throw err;
+      }
+    }
+    if (perm) {
+      result = await applyDeleteSculpture(db, {
+        sculptureRow: perm.row,
+        actorSub: ownerUser?.id || '',
+        ownerAddress: reqRow.owner_address,
+        isAdmin: Boolean(ownerUser?.is_admin),
+        excludeRequestId: reqRow.id
+      });
+    }
   } else if (reqRow.action === 'set_sculpture_visibility') {
     const perm = await checkSculptureOrLandOwnership(db, {
       sculptureId: reqRow.sculpture_id,
@@ -728,17 +801,42 @@ export async function executeValidatedSignatureRow(
       txHash: txHash || ethers.keccak256(ethers.toUtf8Bytes(`${reqRow.id}:${signature || signerAddress}`))
     });
   } else if (reqRow.action === 'erase_land') {
-    const parcelCtx = await checkParcelOwnership(db, {
-      parcelId: reqRow.parcel_id,
-      user: ownerUser,
-      signerAddress
-    });
-    result = await applyEraseLand(db, {
-      parcelCtx,
-      ownerAddress: reqRow.owner_address,
-      reason: payload.reason || '',
-      viaAgent: true
-    });
+    let parcelCtx = null;
+    try {
+      parcelCtx = await checkParcelOwnership(db, {
+        parcelId: reqRow.parcel_id,
+        user: ownerUser,
+        signerAddress
+      });
+    } catch (err) {
+      if (Number(err?.statusCode) === 404) {
+        const supersededRequestIds = await supersedePendingRequestsForDeletedSculptures(db, {
+          parcelId: reqRow.parcel_id,
+          eraseWholeLand: true,
+          excludeRequestId: reqRow.id
+        });
+        result = {
+          erased: true,
+          alreadyErased: true,
+          parcelId: reqRow.parcel_id || '',
+          erasedSculptureCount: 0,
+          preservedHumanWorks: 0,
+          reason: payload.reason || 'Already erased',
+          ...(supersededRequestIds.length > 0 ? { supersededRequestIds } : {})
+        };
+      } else {
+        throw err;
+      }
+    }
+    if (parcelCtx) {
+      result = await applyEraseLand(db, {
+        parcelCtx,
+        ownerAddress: reqRow.owner_address,
+        reason: payload.reason || '',
+        viaAgent: true,
+        excludeRequestId: reqRow.id
+      });
+    }
   } else if (reqRow.action === 'publish_sculpture') {
     result = await applyPublishOnBehalf(db, {
       ownerUser,
@@ -831,10 +929,17 @@ export async function executeValidatedSignatureRow(
       result
     }).catch(() => null);
   }
+  // Mark sigreq notification read across any user_sub (handles wallet-matched approvals)
+  await markPendingApprovalNotificationRead(db, { requestId: reqRow.id }).catch(() => {});
+
+  const supersededRequestIds = Array.isArray(result?.supersededRequestIds)
+    ? result.supersededRequestIds
+    : [];
   return {
     ok: true,
     request: formattedRequest,
     result,
+    ...(supersededRequestIds.length > 0 ? { supersededRequestIds } : {}),
     ...(executedNotification ? { notification: executedNotification } : {})
   };
 }
@@ -983,20 +1088,87 @@ export async function createPublishSignatureRequestForMobile(
 
 export async function listPendingSignaturesForUser(
   db,
-  { user, includeHistory = false, historyLimit = 30 }
+  { user, includeHistory = false, historyLimit = 30, pendingLimit = 50 }
 ) {
   if (!user) throw new McpServiceError('Google sign-in required.', 401);
   const wallets = resolveUserWalletAddresses(user);
+  const nowIso = new Date().toISOString();
+  const safePendingLimit = Math.max(1, Math.min(100, Number(pendingLimit) || 50));
+
+  const partitionAndSupersedeOrphans = async (rows) => {
+    const orphanIds = [];
+    const keptRows = [];
+    for (const r of rows || []) {
+      const isPendingRow = r?.status === 'pending' && !(new Date(r.expires_at).getTime() < Date.now());
+      const hasJoinMeta = r && Object.prototype.hasOwnProperty.call(r, 'sculpture_hidden');
+      const isOrphanDelete = Boolean(
+        isPendingRow &&
+          hasJoinMeta &&
+          r.action === 'delete_sculpture' &&
+          r.sculpture_id &&
+          r.live_sculpture_id &&
+          Number(r.sculpture_hidden || 0) === 1
+      );
+      const isOrphanErase = Boolean(
+        isPendingRow &&
+          hasJoinMeta &&
+          r.action === 'erase_land' &&
+          r.parcel_id &&
+          !r.live_parcel_id &&
+          Number(r.hidden_parcel_sculptures || 0) > 0
+      );
+      if (isOrphanDelete || isOrphanErase) {
+        orphanIds.push(String(r.id));
+        keptRows.push({ ...r, status: 'superseded', updated_at: nowIso });
+      } else {
+        keptRows.push(r);
+      }
+    }
+    if (orphanIds.length > 0 && typeof db.run === 'function') {
+      for (let i = 0; i < orphanIds.length; i += 40) {
+        const chunk = orphanIds.slice(i, i + 40);
+        const ph = chunk.map(() => '?').join(', ');
+        await db
+          .run(
+            `UPDATE land_signature_requests
+             SET status = 'superseded', updated_at = ?
+             WHERE id IN (${ph}) AND status = 'pending'`,
+            [nowIso, ...chunk]
+          )
+          .catch(() => {});
+        await db
+          .run(
+            `UPDATE user_notifications
+             SET read_at = ?
+             WHERE dedupe_key IN (${ph}) AND (read_at IS NULL OR read_at = '')`,
+            [nowIso, ...chunk.map((id) => `sigreq:${id}`)]
+          )
+          .catch(() => {});
+      }
+    }
+    return keptRows;
+  };
 
   if (includeHistory) {
     const safeLimit = Math.max(1, Math.min(100, Number(historyLimit) || 30));
-    const fetchLimit = safeLimit + 25;
+    const fetchLimit = safeLimit + safePendingLimit;
     const allRows =
       wallets.length > 0
         ? await db.all(
-            `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name
+            `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name,
+                    s.id AS live_sculpture_id, s.hidden AS sculpture_hidden,
+                    lp.parcel_id AS live_parcel_id,
+                    CASE
+                      WHEN sr.status = 'pending' AND sr.action = 'erase_land' AND lp.parcel_id IS NULL THEN (
+                        SELECT COUNT(*) FROM sculptures sx
+                        WHERE sx.parcel_id = sr.parcel_id AND sx.hidden = 1
+                      )
+                      ELSE 0
+                    END AS hidden_parcel_sculptures
              FROM land_signature_requests sr
              LEFT JOIN parcel_curations pc ON pc.parcel_id = sr.parcel_id
+             LEFT JOIN sculptures s ON s.id = sr.sculpture_id
+             LEFT JOIN land_parcels lp ON lp.parcel_id = sr.parcel_id
              WHERE sr.id IN (
                SELECT id FROM (
                  SELECT id FROM land_signature_requests
@@ -1014,18 +1186,32 @@ export async function listPendingSignaturesForUser(
             [user.id, fetchLimit, ...wallets, fetchLimit, fetchLimit]
           )
         : await db.all(
-            `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name
+            `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name,
+                    s.id AS live_sculpture_id, s.hidden AS sculpture_hidden,
+                    lp.parcel_id AS live_parcel_id,
+                    CASE
+                      WHEN sr.status = 'pending' AND sr.action = 'erase_land' AND lp.parcel_id IS NULL THEN (
+                        SELECT COUNT(*) FROM sculptures sx
+                        WHERE sx.parcel_id = sr.parcel_id AND sx.hidden = 1
+                      )
+                      ELSE 0
+                    END AS hidden_parcel_sculptures
              FROM land_signature_requests sr
              LEFT JOIN parcel_curations pc ON pc.parcel_id = sr.parcel_id
+             LEFT JOIN sculptures s ON s.id = sr.sculpture_id
+             LEFT JOIN land_parcels lp ON lp.parcel_id = sr.parcel_id
              WHERE sr.owner_sub = ?
              ORDER BY sr.updated_at DESC, sr.created_at DESC LIMIT ?`,
             [user.id, fetchLimit]
           );
-    const formatted = (allRows || []).map(formatSignatureRequestRow);
-    const pending = formatted.filter((r) => r.status === 'pending').slice(0, 25);
+    const cleanedRows = await partitionAndSupersedeOrphans(allRows);
+    const formatted = cleanedRows.map(formatSignatureRequestRow);
+    const allPending = formatted.filter((r) => r.status === 'pending');
+    const pending = allPending.slice(0, safePendingLimit);
     const history = formatted.filter((r) => r.status !== 'pending').slice(0, safeLimit);
     return {
       requests: pending,
+      totalPendingCount: allPending.length,
       history
     };
   }
@@ -1033,31 +1219,59 @@ export async function listPendingSignaturesForUser(
   const rows =
     wallets.length > 0
       ? await db.all(
-          `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name
+          `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name,
+                  s.id AS live_sculpture_id, s.hidden AS sculpture_hidden,
+                  lp.parcel_id AS live_parcel_id,
+                  CASE
+                    WHEN sr.action = 'erase_land' AND lp.parcel_id IS NULL THEN (
+                      SELECT COUNT(*) FROM sculptures sx
+                      WHERE sx.parcel_id = sr.parcel_id AND sx.hidden = 1
+                    )
+                    ELSE 0
+                  END AS hidden_parcel_sculptures
            FROM land_signature_requests sr
            LEFT JOIN parcel_curations pc ON pc.parcel_id = sr.parcel_id
+           LEFT JOIN sculptures s ON s.id = sr.sculpture_id
+           LEFT JOIN land_parcels lp ON lp.parcel_id = sr.parcel_id
            WHERE sr.id IN (
              SELECT id FROM land_signature_requests
-             WHERE owner_sub = ? AND status = 'pending'
+             WHERE owner_sub = ? AND status = 'pending' AND expires_at > ?
              UNION
              SELECT id FROM land_signature_requests
-             WHERE LOWER(owner_address) IN (${wallets.map(() => '?').join(', ')}) AND status = 'pending'
+             WHERE LOWER(owner_address) IN (${wallets.map(() => '?').join(', ')}) AND status = 'pending' AND expires_at > ?
            )
-           ORDER BY sr.created_at DESC LIMIT 25`,
-          [user.id, ...wallets]
+           ORDER BY sr.created_at DESC LIMIT ?`,
+          [user.id, nowIso, ...wallets, nowIso, safePendingLimit + 1]
         )
       : await db.all(
-          `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name
+          `SELECT sr.*, COALESCE(pc.custom_name, '') AS parcel_custom_name,
+                  s.id AS live_sculpture_id, s.hidden AS sculpture_hidden,
+                  lp.parcel_id AS live_parcel_id,
+                  CASE
+                    WHEN sr.action = 'erase_land' AND lp.parcel_id IS NULL THEN (
+                      SELECT COUNT(*) FROM sculptures sx
+                      WHERE sx.parcel_id = sr.parcel_id AND sx.hidden = 1
+                    )
+                    ELSE 0
+                  END AS hidden_parcel_sculptures
            FROM land_signature_requests sr
            LEFT JOIN parcel_curations pc ON pc.parcel_id = sr.parcel_id
-           WHERE sr.owner_sub = ? AND sr.status = 'pending'
-           ORDER BY sr.created_at DESC LIMIT 25`,
-          [user.id]
+           LEFT JOIN sculptures s ON s.id = sr.sculpture_id
+           LEFT JOIN land_parcels lp ON lp.parcel_id = sr.parcel_id
+           WHERE sr.owner_sub = ? AND sr.status = 'pending' AND sr.expires_at > ?
+           ORDER BY sr.created_at DESC LIMIT ?`,
+          [user.id, nowIso, safePendingLimit + 1]
         );
+  const cleanedRows = await partitionAndSupersedeOrphans(rows);
+  const livePending = cleanedRows
+    .map(formatSignatureRequestRow)
+    .filter((r) => r.status === 'pending');
+  const hasMore = livePending.length > safePendingLimit;
+  const requests = hasMore ? livePending.slice(0, safePendingLimit) : livePending;
   return {
-    requests: (rows || [])
-      .map(formatSignatureRequestRow)
-      .filter((r) => r.status === 'pending')
+    requests,
+    hasMore,
+    totalPendingCount: livePending.length
   };
 }
 
@@ -1169,10 +1383,24 @@ export async function signRequestByMobile(
     throw new McpServiceError('Only the property owner can sign this request.', 403);
   }
   if (row.status !== 'pending') {
-    throw new McpServiceError(`Signature request is already ${row.status}.`, 409);
+    await markPendingApprovalNotificationRead(db, { requestId }).catch(() => {});
+    throw new McpServiceError(`Signature request is already ${row.status}.`, 409, {
+      code: 'signature_request_already_resolved',
+      requestStatus: row.status
+    });
   }
   if (new Date(row.expires_at).getTime() < Date.now()) {
-    throw new McpServiceError('Signature request has expired.', 410);
+    await db
+      .run(
+        `UPDATE land_signature_requests SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'pending'`,
+        [new Date().toISOString(), requestId]
+      )
+      .catch(() => {});
+    await markPendingApprovalNotificationRead(db, { requestId }).catch(() => {});
+    throw new McpServiceError('Signature request has expired.', 410, {
+      code: 'signature_request_expired',
+      requestStatus: 'expired'
+    });
   }
 
   let effectiveRow = row;
@@ -1337,10 +1565,24 @@ export async function signRequestByAgent(
     throw new McpServiceError('Signature request does not belong to paired owner.', 403);
   }
   if (row.status !== 'pending') {
-    throw new McpServiceError(`Signature request is already ${row.status}.`, 409);
+    await markPendingApprovalNotificationRead(db, { requestId }).catch(() => {});
+    throw new McpServiceError(`Signature request is already ${row.status}.`, 409, {
+      code: 'signature_request_already_resolved',
+      requestStatus: row.status
+    });
   }
   if (new Date(row.expires_at).getTime() < Date.now()) {
-    throw new McpServiceError('Signature request has expired.', 410);
+    await db
+      .run(
+        `UPDATE land_signature_requests SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'pending'`,
+        [new Date().toISOString(), requestId]
+      )
+      .catch(() => {});
+    await markPendingApprovalNotificationRead(db, { requestId }).catch(() => {});
+    throw new McpServiceError('Signature request has expired.', 410, {
+      code: 'signature_request_expired',
+      requestStatus: 'expired'
+    });
   }
   if (
     (row.action === 'transfer_land_deed' || row.action === 'list_land_for_sale') &&
@@ -1403,8 +1645,22 @@ export async function rejectSignatureRequest(db, { requestId, user, stagedBlobSt
     throw new McpServiceError('Only the property owner can reject this request.', 403);
   }
   if (row.status !== 'pending') {
-    throw new McpServiceError(`Signature request is already ${row.status}.`, 409);
+    await markPendingApprovalNotificationRead(db, { requestId }).catch(() => {});
+    if (
+      row.status === 'rejected' ||
+      row.status === 'expired' ||
+      row.status === 'superseded'
+    ) {
+      return { ok: true, alreadyResolved: true, request: formatSignatureRequestRow(row) };
+    }
+    throw new McpServiceError(`Signature request is already ${row.status}.`, 409, {
+      code: 'signature_request_already_resolved',
+      requestStatus: row.status
+    });
   }
+  const nowIso = new Date().toISOString();
+  const isExpired = new Date(row.expires_at).getTime() < Date.now();
+  const nextStatus = isExpired ? 'expired' : 'rejected';
   const rawPayload = JSON.parse(row.payload_json || '{}');
   const stagedBlobKey = String(rawPayload?._stagedBlobKey || '').trim();
   const compactedPayloadJson = JSON.stringify(
@@ -1412,19 +1668,22 @@ export async function rejectSignatureRequest(db, { requestId, user, stagedBlobSt
   );
   await db.run(
     `UPDATE land_signature_requests
-     SET status = 'rejected', payload_json = ?, updated_at = ?
+     SET status = ?, payload_json = ?, updated_at = ?
      WHERE id = ?`,
-    [compactedPayloadJson, new Date().toISOString(), requestId]
+    [nextStatus, compactedPayloadJson, nowIso, requestId]
   );
   await markPendingApprovalNotificationRead(db, {
-    userSub: row.owner_sub || user.id,
     requestId
   });
   if (stagedBlobKey && stagedBlobStore && typeof stagedBlobStore.delete === 'function') {
     await stagedBlobStore.delete(stagedBlobKey).catch(() => {});
   }
   const updated = await db.get('SELECT * FROM land_signature_requests WHERE id = ?', [requestId]);
-  return { ok: true, request: formatSignatureRequestRow(updated) };
+  return {
+    ok: true,
+    ...(isExpired ? { alreadyResolved: true } : {}),
+    request: formatSignatureRequestRow(updated)
+  };
 }
 
 export async function compactSignatureRequestsMaintenance(
@@ -1444,6 +1703,31 @@ export async function compactSignatureRequestsMaintenance(
   } catch {
     expiredMarked = 0;
   }
+
+  await db
+    .run(
+      `UPDATE land_signature_requests
+       SET status = 'superseded', updated_at = ?
+       WHERE status = 'pending'
+         AND action = 'delete_sculpture'
+         AND sculpture_id != ''
+         AND sculpture_id IN (SELECT id FROM sculptures WHERE hidden = 1)`,
+      [nowIso]
+    )
+    .catch(() => {});
+
+  await db
+    .run(
+      `UPDATE land_signature_requests
+       SET status = 'superseded', updated_at = ?
+       WHERE status = 'pending'
+         AND action = 'erase_land'
+         AND parcel_id != ''
+         AND parcel_id NOT IN (SELECT parcel_id FROM land_parcels)
+         AND parcel_id IN (SELECT DISTINCT parcel_id FROM sculptures WHERE hidden = 1)`,
+      [nowIso]
+    )
+    .catch(() => {});
 
   await db
     .run(
@@ -1721,6 +2005,17 @@ export async function handlePairedLandMutationViaMcp(
     return {
       status: 'executed_by_agent',
       ...execOut
+    };
+  }
+
+  if (reqObj?.deduplicated) {
+    return {
+      status: 'pending_mobile_signature',
+      requiresMobileSignature: true,
+      deduplicated: true,
+      message:
+        'An active approval request for this exact action is already pending for the land holder (approve directly on the land page, Mobile HUD, or supply owner EIP-191 signature).',
+      request: reqObj
     };
   }
 

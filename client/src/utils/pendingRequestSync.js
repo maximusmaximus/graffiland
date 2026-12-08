@@ -23,16 +23,18 @@ export function notifyPendingRequestResolved({
   parcelId = '',
   sculptureId = '',
   notificationId = '',
+  supersededRequestIds = [],
   result = null
 } = {}) {
   const cleanId = String(requestId || '').trim();
   if (!cleanId || typeof window === 'undefined') return false;
   try {
+    const normalizedOutcome = outcome === 'approved' ? 'approved' : 'rejected';
     window.dispatchEvent(
       new window.CustomEvent(PENDING_REQUEST_RESOLVED_EVENT, {
         detail: {
           requestId: cleanId,
-          outcome: outcome === 'approved' ? 'approved' : 'rejected',
+          outcome: normalizedOutcome,
           parcelId: String(parcelId || '').trim(),
           sculptureId: String(sculptureId || '').trim(),
           notificationId: String(notificationId || '').trim(),
@@ -40,10 +42,82 @@ export function notifyPendingRequestResolved({
         }
       })
     );
+    const extras = Array.isArray(supersededRequestIds)
+      ? supersededRequestIds
+      : Array.isArray(result?.supersededRequestIds)
+      ? result.supersededRequestIds
+      : Array.isArray(result?.result?.supersededRequestIds)
+      ? result.result.supersededRequestIds
+      : [];
+    for (const rawExtra of extras) {
+      const extraId = String(rawExtra || '').trim();
+      if (!extraId || extraId === cleanId) continue;
+      window.dispatchEvent(
+        new window.CustomEvent(PENDING_REQUEST_RESOLVED_EVENT, {
+          detail: {
+            requestId: extraId,
+            outcome: 'rejected',
+            parcelId: String(parcelId || '').trim(),
+            sculptureId: String(sculptureId || '').trim(),
+            notificationId: '',
+            result: null
+          }
+        })
+      );
+    }
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * Returns `true` when an approve/reject API error means the signature request is no longer
+ * pending (already expired, already executed/rejected/superseded, or deleted) so UI surfaces
+ * should dismiss the stale card instead of trapping the user behind a Retry loop.
+ */
+export function isStaleResolvedSignatureError(err) {
+  if (!err) return false;
+  const status = Number(err?.status || err?.statusCode || err?.data?.status || 0);
+  const code = String(err?.data?.code || err?.code || '').trim().toLowerCase();
+  const msg = String(err?.data?.error || err?.message || '').trim().toLowerCase();
+  if (
+    code === 'signature_request_expired' ||
+    code === 'signature_request_already_resolved'
+  ) {
+    return true;
+  }
+  if (status === 410) return true;
+  if (status === 404 && /signature request not found/.test(msg)) return true;
+  if (
+    status === 409 &&
+    /signature request is already (executed|rejected|expired|superseded|approved)/.test(msg)
+  ) {
+    return true;
+  }
+  return (
+    /signature request has expired/.test(msg) ||
+    /signature request is already (executed|rejected|expired|superseded|approved)/.test(msg)
+  );
+}
+
+export function formatStaleSignatureClearedMessage(err) {
+  const code = String(err?.data?.code || err?.code || '').trim().toLowerCase();
+  const reqStatus = String(err?.data?.requestStatus || '').trim().toLowerCase();
+  const msg = String(err?.data?.error || err?.message || '').trim().toLowerCase();
+  if (code === 'signature_request_expired' || reqStatus === 'expired' || /expired/.test(msg)) {
+    return 'Request already expired — cleared from your inbox.';
+  }
+  if (reqStatus === 'executed' || /already executed/.test(msg)) {
+    return 'Request was already approved — cleared from your inbox.';
+  }
+  if (reqStatus === 'superseded' || /already superseded/.test(msg)) {
+    return 'Duplicate request already handled — cleared from your inbox.';
+  }
+  if (reqStatus === 'rejected' || /already rejected/.test(msg)) {
+    return 'Request was already rejected — cleared from your inbox.';
+  }
+  return 'Request is no longer pending — cleared from your inbox.';
 }
 
 export function subscribePendingRequestResolved(listener) {

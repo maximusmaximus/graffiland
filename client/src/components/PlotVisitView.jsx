@@ -60,6 +60,8 @@ import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import { formatPrivateAgentLabel } from '../../../shared/userDisplay.mjs';
 import { buildPendingPreviewSculptures } from '../utils/pendingApprovalPreview.js';
 import {
+  formatStaleSignatureClearedMessage,
+  isStaleResolvedSignatureError,
   notifyPendingRequestResolved,
   startSlowPendingTimer,
   subscribePendingRequestResolved
@@ -917,6 +919,22 @@ export default function PlotVisitView({
       loadOwnerPendingAndPairing();
     } catch (err) {
       const errMsg = err?.message || 'Could not approve transaction.';
+      if (isStaleResolvedSignatureError(err)) {
+        const clearedMsg = formatStaleSignatureClearedMessage(err);
+        setPendingApprovals((prev) => prev.filter((r) => r.id !== item.id));
+        setSelectedSculptureId((prev) =>
+          prev && (prev === `pending-preview:${item.id}` || prev === item.id) ? '' : prev
+        );
+        notifyPendingRequestResolved({
+          requestId: item.id,
+          outcome: 'rejected',
+          parcelId: activeParcel?.parcelId || item.parcelId || ''
+        });
+        flashStatus(clearedMsg);
+        notifySettingsSaved(clearedMsg);
+        Promise.resolve(loadOwnerPendingAndPairing()).catch(() => {});
+        return;
+      }
       const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
       setApprovalErrors((prev) => ({
         ...prev,
@@ -972,6 +990,22 @@ export default function PlotVisitView({
       notifySettingsSaved(`Rejected "${title}".`);
       Promise.resolve(loadOwnerPendingAndPairing()).catch(() => {});
     } catch (err) {
+      if (isStaleResolvedSignatureError(err)) {
+        const clearedMsg = formatStaleSignatureClearedMessage(err);
+        setPendingApprovals((prev) => prev.filter((r) => r.id !== item.id));
+        setSelectedSculptureId((prev) =>
+          prev && (prev === `pending-preview:${item.id}` || prev === item.id) ? '' : prev
+        );
+        notifyPendingRequestResolved({
+          requestId: item.id,
+          outcome: 'rejected',
+          parcelId: activeParcel?.parcelId || item.parcelId || ''
+        });
+        flashStatus(clearedMsg);
+        notifySettingsSaved(clearedMsg);
+        Promise.resolve(loadOwnerPendingAndPairing()).catch(() => {});
+        return;
+      }
       const errMsg = err?.message || 'Could not reject transaction.';
       flashStatus(errMsg, true);
       notifySettingsSaved(`⚠️ ${errMsg}`, { tone: 'error', durationMs: 5500 });

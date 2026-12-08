@@ -3,6 +3,8 @@ import { api, API_BASE } from '../utils/api.js';
 import { getWsUrl } from '../utils/device.js';
 import { buildApprovalToastCopyActions, copyToClipboard } from '../utils/clipboard.js';
 import {
+  formatStaleSignatureClearedMessage,
+  isStaleResolvedSignatureError,
   notifyPendingRequestResolved,
   startSlowPendingTimer,
   subscribePendingRequestResolved
@@ -692,24 +694,58 @@ export function usePairing({
             reqItem.parcelId ||
             ''
         ).trim();
-        setPendingSignatures((prev) => prev.filter((r) => r?.id !== reqItem.id));
+        const supersededIds = Array.isArray(res?.supersededRequestIds)
+          ? res.supersededRequestIds
+          : Array.isArray(res?.result?.supersededRequestIds)
+          ? res.result.supersededRequestIds
+          : [];
+        const clearedIds = new Set([reqItem.id, ...supersededIds]);
+        setPendingSignatures((prev) => prev.filter((r) => !clearedIds.has(r?.id)));
         notifyPendingRequestResolved({
           requestId: reqItem.id,
           outcome: 'approved',
           parcelId: targetParcelId,
           sculptureId: String(res?.result?.sculpture?.id || reqItem.sculptureId || '').trim(),
           notificationId: String(res?.notification?.id || '').trim(),
+          supersededRequestIds: supersededIds,
           result: res
         });
         refreshPendingSignatures({ includeHistory: true }).catch(() => {});
         onSignatureExecutedRef.current?.(res, reqItem);
+        const resolvedAction = String(res?.request?.action || reqItem?.action || '')
+          .trim()
+          .toLowerCase();
+        const isDeleteOrErase =
+          resolvedAction === 'delete_sculpture' ||
+          resolvedAction === 'remove_sculpture' ||
+          resolvedAction === 'erase_land';
+        const isMintAction =
+          !resolvedAction ||
+          resolvedAction === 'create_sculpture' ||
+          resolvedAction === 'publish_sculpture';
         const label =
           reqItem.summaryTitle ||
           String(reqItem.action || 'land action').replace(/_/g, ' ');
         const landLabel =
           reqItem.landDisplayName || reqItem.parcelName || targetParcelId || 'your land';
         const fitSuffix = res?.autoFittedScale ? ` (auto-fitted to ${res.autoFittedScale}×)` : '';
-        const msg = `Approved & minted ${label}${fitSuffix} on ${landLabel}!`;
+        const alreadyRemoved = Boolean(
+          res?.result?.alreadyDeleted || res?.result?.alreadyErased
+        );
+        const msg = isDeleteOrErase
+          ? alreadyRemoved
+            ? `Already removed — cleared ${label} on ${landLabel}.`
+            : `Approved ${label} on ${landLabel}!`
+          : isMintAction
+          ? `Approved & minted ${label}${fitSuffix} on ${landLabel}!`
+          : `Approved ${label}${fitSuffix} on ${landLabel}!`;
+        const toastTitle = isDeleteOrErase
+          ? resolvedAction === 'erase_land'
+            ? 'Land Erased'
+            : 'Artwork Removed'
+          : isMintAction
+          ? 'Model Approved & Live'
+          : 'Request Approved';
         if (user?.id) {
           const reqIsAi =
             String(reqItem?.agentName || '').trim().toLowerCase() !== 'mobile-delegated-publish' &&
@@ -742,7 +778,7 @@ export function usePairing({
         ]);
         notifySettingsSaved(msg, {
           tone: 'success',
-          title: 'Model Approved & Live',
+          title: toastTitle,
           durationMs: 7000,
           ...(targetParcelId && onNavigateToLandRef.current
             ? {
@@ -758,6 +794,19 @@ export function usePairing({
         showHintRef.current?.(msg);
         return res;
       } catch (err) {
+        if (isStaleResolvedSignatureError(err)) {
+          const clearedMsg = formatStaleSignatureClearedMessage(err);
+          setPendingSignatures((prev) => prev.filter((r) => r?.id !== reqItem.id));
+          notifyPendingRequestResolved({
+            requestId: reqItem.id,
+            outcome: 'rejected',
+            parcelId: reqItem.parcelId || ''
+          });
+          notifySettingsSaved(clearedMsg);
+          showHintRef.current?.(clearedMsg);
+          refreshPendingSignatures({ includeHistory: true }).catch(() => {});
+          return { ok: true, staleCleared: true };
+        }
         const errMsg = err?.message || 'Could not sign request';
         const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
         setPendingSigErrors((prev) => ({
@@ -805,6 +854,15 @@ export function usePairing({
         showHintRef.current?.('Signature request rejected.');
         refreshPendingSignatures({ includeHistory: true }).catch(() => {});
       } catch (err) {
+        if (isStaleResolvedSignatureError(err)) {
+          const clearedMsg = formatStaleSignatureClearedMessage(err);
+          setPendingSignatures((prev) => prev.filter((r) => r?.id !== reqId));
+          notifyPendingRequestResolved({ requestId: reqId, outcome: 'rejected' });
+          notifySettingsSaved(clearedMsg);
+          showHintRef.current?.(clearedMsg);
+          refreshPendingSignatures({ includeHistory: true }).catch(() => {});
+          return;
+        }
         const errMsg = err?.message || 'Could not reject request';
         setPendingSigErrors((prev) => ({
           ...prev,
