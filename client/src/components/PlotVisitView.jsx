@@ -2647,7 +2647,7 @@ export default function PlotVisitView({
                     data-testid="plot-approval-inspect-model-btn"
                     onClick={() => onSelectSculpture(matchedApproved)}
                   >
-                    <XeroIcon emoji="🔍" size={12} /> Inspect Model
+                    <XeroIcon emoji="👀" size={14} /> Inspect Model
                   </button>
                 );
               })()}
