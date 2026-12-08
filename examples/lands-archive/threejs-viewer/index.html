@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SPRAY.LAND — Minimal Three.js Land Viewer</title>
+    <style>
+      body { margin: 0; background: #07090f; color: #f3f6ff; font-family: system-ui, sans-serif; overflow: hidden; }
+      #hud { position: fixed; top: 12px; left: 12px; z-index: 10; background: rgba(12,16,28,0.85); border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; padding: 10px 14px; font-size: 13px; max-width: 340px; }
+      #hud code { color: #00f5d4; }
+    </style>
+  </head>
+  <body>
+    <div id="hud">Loading <code>land.json</code>… Pass <code>?parcel=GLAND-...</code> to load from live API.</div>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+    <script type="module">
+      import * as THREE from 'three';
+      import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+      const params = new URLSearchParams(location.search);
+      const parcelId = params.get('parcel');
+      const dataUrl = params.get('url') || (parcelId
+        ? `https://api.spray.land/api/public/lands/${encodeURIComponent(parcelId)}/export`
+        : '../../catalog/index.json');
+
+      const hud = document.getElementById('hud');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x07090f);
+      const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 500);
+      camera.position.set(16, 14, 16);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(innerWidth, innerHeight);
+      document.body.appendChild(renderer.domElement);
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+
+      scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+      const sun = new THREE.DirectionalLight(0x00f5d4, 1.4);
+      sun.position.set(12, 24, 10);
+      scene.add(sun);
+
+      async function boot() {
+        const res = await fetch(dataUrl);
+        let land = await res.json();
+        if (Array.isArray(land)) {
+          const pick = land.find((l) => l.sculptureCount > 0) || land[0];
+          const detail = await fetch(`../../${pick.bundlePath}`);
+          land = await detail.json();
+        }
+        const { widthMeters: w = 14, depthMeters: d = 14, heightMeters: h = 18 } = land.volume || {};
+        const box = new THREE.BoxGeometry(w, h, d);
+        const wire = new THREE.LineSegments(
+          new THREE.EdgesGeometry(box),
+          new THREE.LineBasicMaterial({ color: 0xffd166 })
+        );
+        wire.position.y = h / 2;
+        scene.add(wire);
+        scene.add(new THREE.GridHelper(Math.max(w, d) * 1.4, 14, 0x00f5d4, 0x1b2440));
+
+        hud.innerHTML = `<strong>${land.name}</strong> (<code>${land.parcelId}</code>)<br/>${w}×${d}×${h}m · ${land.sculptures.length} artworks`;
+
+        const loader = new GLTFLoader();
+        for (const sc of land.sculptures || []) {
+          const ao = sc.anchor || { dx: 0, dy: 0, dz: 0, yaw: 0 };
+          if (sc.model?.modelUrl) {
+            loader.load(
+              sc.model.modelUrl,
+              (gltf) => {
+                const obj = gltf.scene;
+                obj.position.set(ao.dx || 0, ao.dy || 0, ao.dz || 0);
+                obj.rotation.y = ((ao.yaw || 0) * Math.PI) / 180;
+                const s = sc.model.scale || 1;
+                obj.scale.setScalar(s);
+                scene.add(obj);
+              },
+              undefined,
+              () => {}
+            );
+          } else {
+            const marker = new THREE.Mesh(
+              new THREE.BoxGeometry(1, 1, 1),
+              new THREE.MeshStandardMaterial({ color: 0x00f5d4 })
+            );
+            marker.position.set(ao.dx || 0, (ao.dy || 0) + 0.5, ao.dz || 0);
+            scene.add(marker);
+          }
+        }
+      }
+
+      boot().catch((e) => { hud.textContent = `Load error: ${e.message}`; });
+      addEventListener('resize', () => {
+        camera.aspect = innerWidth / innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(innerWidth, innerHeight);
+      });
+      (function loop() {
+        requestAnimationFrame(loop);
+        controls.update();
+        renderer.render(scene, camera);
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,172 @@
+# Nightly Zero-PII Open-Data Virtual Lands Archive Publisher.
+# Exports public Virtual Lands (JSON, GeoJSON, NDJSON, voxel geometry, JSON Schema, examples)
+# into `maximusmaximus/sprayland-lands-archive` and attaches offline `.zip` (data) and `.tar.zst`
+# (user-uploaded custom GLB media) bundles as a GitHub Release whenever content actually changes.
+#
+# Strict Privacy: Only allow-listed public columns are exported; an automated fail-closed
+# Zero-PII gate blocks publication if any email, OAuth subject, private key, or hidden item appears.
+name: Publish Open-Data Lands Archive
+
+on:
+  schedule:
+    - cron: '0 4 * * *' # Daily 04:00 UTC
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: 'Publish GitHub Release even if content SHA is unchanged'
+        required: false
+        default: 'false'
+
+concurrency:
+  group: export-open-lands-archive
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  export-and-publish:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      LANDS_ARCHIVE_REPO: ${{ vars.LANDS_ARCHIVE_REPO || 'maximusmaximus/sprayland-lands-archive' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install zstd, zip & rclone
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd zip rclone
+
+      - run: npm ci --ignore-scripts
+
+      - name: Export zero-PII Open-Data Lands Archive from D1
+        id: export
+        run: |
+          set -euo pipefail
+          rm -rf .lands-out
+          node scripts/export-lands-archive.mjs \
+            --out-dir .lands-out \
+            --archive-repo "$LANDS_ARCHIVE_REPO"
+          DIGEST=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.lands-out/manifest.json','utf8')).contentSha256)")
+          SHORT=$(echo "$DIGEST" | cut -c1-12)
+          LANDS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.lands-out/manifest.json','utf8')).counts.lands)")
+          SCULPS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.lands-out/manifest.json','utf8')).counts.sculptures)")
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "digest_short=$SHORT" >> "$GITHUB_OUTPUT"
+          echo "lands=$LANDS" >> "$GITHUB_OUTPUT"
+          echo "sculptures=$SCULPS" >> "$GITHUB_OUTPUT"
+
+      - name: Publish JSON/GeoJSON/voxels to public sprayland-lands-archive repo
+        if: secrets.LANDS_ARCHIVE_TOKEN != ''
+        id: push
+        env:
+          GH_TOKEN: ${{ secrets.LANDS_ARCHIVE_TOKEN }}
+          FORCE_REL: ${{ github.event.inputs.force_release || 'false' }}
+        run: |
+          set -euo pipefail
+          rm -rf .archive-repo
+          AUTH_B64=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
+            clone --depth 1 "https://github.com/${LANDS_ARCHIVE_REPO}.git" .archive-repo || {
+              mkdir -p .archive-repo
+              git -C .archive-repo init -b main
+              git -C .archive-repo remote add origin "https://github.com/${LANDS_ARCHIVE_REPO}.git"
+            }
+
+          PREV_DIGEST=""
+          if [ -f .archive-repo/manifest.json ]; then
+            PREV_DIGEST=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('.archive-repo/manifest.json','utf8')).contentSha256||'')}catch{}")
+          fi
+
+          if [ "$PREV_DIGEST" = "${{ steps.export.outputs.digest }}" ] && [ "$FORCE_REL" != "true" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Lands archive unchanged (${{ steps.export.outputs.digest_short }}) — skipping commit & release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          find .archive-repo -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -r .lands-out/. .archive-repo/
+
+          git -C .archive-repo config user.name "github-actions[bot]"
+          git -C .archive-repo config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C .archive-repo add -A
+          if ! git -C .archive-repo diff --cached --quiet; then
+            git -C .archive-repo commit -m "data: sync ${{ steps.export.outputs.lands }} lands & ${{ steps.export.outputs.sculptures }} artworks (${{ steps.export.outputs.digest_short }})"
+            git -C .archive-repo -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" push -u origin main
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build offline .zip (data) & .tar.zst (custom GLBs) GitHub Release
+        if: steps.push.outputs.changed == 'true' && secrets.LANDS_ARCHIVE_TOKEN != ''
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.LANDS_ARCHIVE_TOKEN }}
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_S3_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_S3_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: 'true'
+        run: |
+          set -euo pipefail
+          DATE_TAG=$(date -u +%Y-%m-%d)
+          SHORT="${{ steps.export.outputs.digest_short }}"
+          TAG="lands-${DATE_TAG}-${SHORT:0:6}"
+          mkdir -p .rel-assets
+
+          (cd .lands-out && zip -qr "../.rel-assets/sprayland-lands-data-${DATE_TAG}.zip" .)
+          ASSETS=(".rel-assets/sprayland-lands-data-${DATE_TAG}.zip")
+
+          # Optional offline custom GLB tarball when R2 S3 read creds are configured
+          if [ -n "${RCLONE_CONFIG_R2_ACCESS_KEY_ID:-}" ] && [ -n "${RCLONE_CONFIG_R2_SECRET_ACCESS_KEY:-}" ]; then
+            mkdir -p .media-stage
+            node -e "
+              const refs = JSON.parse(require('fs').readFileSync('.lands-out/catalog/custom-media-refs.json','utf8'));
+              require('fs').writeFileSync('.media-keys.txt', refs.map(r => r.r2Key).join('\n') + '\n');
+            "
+            if [ -s .media-keys.txt ]; then
+              rclone copy "r2:graffiland-media" .media-stage --files-from .media-keys.txt --transfers 8 --checkers 16 || true
+              tar -cf - -C .media-stage . | zstd -T0 -9 -o ".rel-assets/sprayland-lands-media-${DATE_TAG}.tar.zst"
+              ASSETS+=(".rel-assets/sprayland-lands-media-${DATE_TAG}.tar.zst")
+            fi
+          fi
+
+          (cd .rel-assets && sha256sum * > SHA256SUMS.txt)
+          ASSETS+=(".rel-assets/SHA256SUMS.txt")
+
+          gh release create "$TAG" "${ASSETS[@]}" \
+            --repo "$LANDS_ARCHIVE_REPO" \
+            --title "SPRAY.LAND Open Lands Archive ${DATE_TAG} (${{ steps.export.outputs.lands }} lands)" \
+            --notes "Automated zero-PII Virtual Lands export. Includes full JSON/GeoJSON/NDJSON/voxel bundle (\`.zip\`) and offline custom GLB media bundle (\`.tar.zst\`, when R2 credentials are present). Content SHA-256: \`${{ steps.export.outputs.digest }}\`."
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish public archive manifest summary to R2 _meta/ for Status Portal
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync(".lands-out/manifest.json", "utf8"));
+            if (process.env.RELEASE_TAG) {
+              m.latestReleaseTag = process.env.RELEASE_TAG;
+              m.latestReleaseUrl = `https://github.com/${m.repository}/releases/tag/${process.env.RELEASE_TAG}`;
+            }
+            fs.writeFileSync("/tmp/lands-archive-manifest-latest.json", JSON.stringify(m, null, 2) + "\n");
+          '
+          npx wrangler r2 object put "graffiland-media/_meta/lands-archive-manifest-latest.json" \
+            --file /tmp/lands-archive-manifest-latest.json \
+            --content-type "application/json" \
+            --remote \
+            --config worker/wrangler.toml
+          rm -f /tmp/lands-archive-manifest-latest.json
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.release_tag || '' }}
+
+      - name: Cleanup scratch directories
+        if: always()
+        run: rm -rf .lands-out .archive-repo .rel-assets .media-stage .media-keys.txt

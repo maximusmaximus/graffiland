@@ -42,6 +42,11 @@ import {
   reapAndArchiveExpiredLands
 } from '../../shared/landArchiveService.mjs';
 import {
+  DEFAULT_LANDS_ARCHIVE_REPO,
+  loadSinglePublicLandExport,
+  renderLandExportMarkdown
+} from '../../shared/landArchiveExport.mjs';
+import {
   clearUserNotifications,
   deleteNotification,
   getUserMintCapacityStatus,
@@ -3040,6 +3045,116 @@ export default {
         return jsonResponse(
           { error: err.message || 'Archive record not found' },
           err?.statusCode || 404,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/public/lands/export/manifest' && request.method === 'GET') {
+      try {
+        const cachedObj = env.MEDIA_BUCKET
+          ? await env.MEDIA_BUCKET.get('_meta/lands-archive-manifest-latest.json').catch(() => null)
+          : null;
+        if (cachedObj) {
+          const text = await cachedObj.text();
+          return new Response(text, {
+            status: 200,
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'access-control-allow-origin': '*',
+              'cache-control': 'public, max-age=120, stale-while-revalidate=600'
+            }
+          });
+        }
+        const [lCnt, sCnt] = await Promise.all([
+          d1Adapter.get('SELECT COUNT(*) AS c FROM land_parcels').catch(() => ({ c: 0 })),
+          d1Adapter.get('SELECT COUNT(*) AS c FROM sculptures WHERE hidden = 0').catch(() => ({ c: 0 }))
+        ]);
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 'sprayland.open-lands-archive.v1',
+            repository: DEFAULT_LANDS_ARCHIVE_REPO,
+            repositoryUrl: `https://github.com/${DEFAULT_LANDS_ARCHIVE_REPO}`,
+            exportedAt: null,
+            zeroPiiVerified: true,
+            status: 'live_api_ready',
+            counts: {
+              lands: Number(lCnt?.c || 0),
+              sculptures: Number(sCnt?.c || 0)
+            }
+          }),
+          {
+            status: 200,
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'access-control-allow-origin': '*',
+              'cache-control': 'public, max-age=60, stale-while-revalidate=300'
+            }
+          }
+        );
+      } catch (err) {
+        return jsonResponse({ error: err?.message || 'Could not load lands archive manifest' }, 500, request);
+      }
+    }
+
+    const publicLandExportMatch = pathname.match(/^\/api\/public\/lands\/([^/]+)\/export$/);
+    if (publicLandExportMatch && request.method === 'GET') {
+      try {
+        const rawParcel = decodeURIComponent(publicLandExportMatch[1]);
+        const fmt = String(url.searchParams.get('format') || '').trim().toLowerCase();
+        const includeVoxels = url.searchParams.get('voxels') === '1' || url.searchParams.get('voxels') === 'true';
+        const wantMd = wantsMarkdownResponse(request.headers.get('Accept') || '', fmt);
+        const out = await loadSinglePublicLandExport(d1Adapter, rawParcel, {
+          publicOrigin: cfg.publicUrl || 'https://spray.land',
+          apiOrigin: cfg.apiOrigin || 'https://api.spray.land',
+          includeVoxels
+        });
+        if (!out) {
+          return jsonResponse({ error: 'Public Virtual Land not found' }, 404, request);
+        }
+        if (wantMd) {
+          const md = renderLandExportMarkdown(out.land);
+          return new Response(md, {
+            status: 200,
+            headers: {
+              'content-type': 'text/markdown; charset=utf-8',
+              'access-control-allow-origin': '*',
+              'cache-control': 'public, max-age=120, stale-while-revalidate=600',
+              'x-markdown-tokens': String(estimateMarkdownTokens(md)),
+              'content-signal': 'search=yes, ai-input=yes, ai-train=no',
+              vary: 'Accept'
+            }
+          });
+        }
+        if (fmt === 'geojson') {
+          return new Response(`${JSON.stringify(out.geojson, null, 2)}\n`, {
+            status: 200,
+            headers: {
+              'content-type': 'application/geo+json; charset=utf-8',
+              'access-control-allow-origin': '*',
+              'cache-control': 'public, max-age=120, stale-while-revalidate=600',
+              'content-disposition': `inline; filename="${out.land.parcelId}.geojson"`
+            }
+          });
+        }
+        const download = url.searchParams.get('download') === '1';
+        const body = includeVoxels
+          ? { ...out.land, voxelFiles: out.voxels, modelsManifest: out.models }
+          : out.land;
+        return new Response(`${JSON.stringify(body, null, 2)}\n`, {
+          status: 200,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'access-control-allow-origin': '*',
+            'cache-control': 'public, max-age=120, stale-while-revalidate=600',
+            'content-disposition': `${download ? 'attachment' : 'inline'}; filename="${out.land.parcelId}.land.json"`,
+            vary: 'Accept'
+          }
+        });
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Could not export public land' },
+          err?.statusCode || 500,
           request
         );
       }

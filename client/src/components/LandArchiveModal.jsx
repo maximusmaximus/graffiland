@@ -149,6 +149,35 @@ export default function LandArchiveModal({
           (even if the agent added 3D models). Any land without an in-person human interaction for{' '}
           <strong>28 consecutive days</strong> is also archived and destroyed so coordinates reopen
           to active builders. Consumed free mint slots without human visitors do not reopen.
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 8,
+              alignItems: 'center',
+              marginTop: 8,
+              paddingTop: 8,
+              borderTop: '1px solid rgba(255, 255, 255, 0.08)'
+            }}
+          >
+            <span style={{ color: 'var(--accent)', fontWeight: 600 }}>Open-Data Export:</span>
+            <a
+              href="/status/lands/"
+              className="btn btn-sm"
+              style={{ textDecoration: 'none', padding: '3px 9px', fontSize: 11.5 }}
+            >
+              Download Live Lands (JSON / GeoJSON)
+            </a>
+            <a
+              href="https://github.com/maximusmaximus/sprayland-lands-archive"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-sm"
+              style={{ textDecoration: 'none', padding: '3px 9px', fontSize: 11.5 }}
+            >
+              GitHub Dataset ↗
+            </a>
+          </div>
         </div>
 
         {/* Summary pills + search */}

@@ -36,6 +36,7 @@
     "dr:verify": "node scripts/dr-bootstrap.mjs --verify-only",
     "dr:bootstrap:dry": "node scripts/dr-bootstrap.mjs --target cf --dry-run",
     "dr:keygen": "node scripts/dr-bootstrap.mjs --keygen-native",
+    "archive:lands": "node scripts/export-lands-archive.mjs",
     "test": "node --test tests/*.test.mjs",
     "test:e2e": "node tests/e2e.playwright.mjs",
     "test:ux": "node --test tests/ui.test.mjs && node tests/e2e.playwright.mjs"
