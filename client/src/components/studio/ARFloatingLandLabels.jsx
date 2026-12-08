@@ -1,5 +1,22 @@
 import React, { useEffect, useMemo } from 'react';
+import { formatVerticalOffsetLabel } from '../../../../shared/altitudeDatum.mjs';
 import { resolveLandColorTheme } from '../../utils/landMapHelpers.js';
+
+function resolveLandFloorBadge(land, landVerticalFramesByParcel, unitSystem) {
+  const pid = land?.parcelId;
+  const frame = pid && landVerticalFramesByParcel ? landVerticalFramesByParcel[pid] : null;
+  const rawDelta =
+    frame && Number.isFinite(Number(frame.totalDeltaY))
+      ? Number(frame.totalDeltaY)
+      : Number.isFinite(Number(land?.verticalDeltaY))
+      ? Number(land.verticalDeltaY)
+      : 0;
+  const fmt = formatVerticalOffsetLabel(rawDelta, unitSystem);
+  if (fmt.relation === 'below' || fmt.relation === 'above') {
+    return fmt;
+  }
+  return null;
+}
 
 /**
  * Floating 3D-tracked land name labels in the live Mobile AR camera view.
@@ -7,13 +24,17 @@ import { resolveLandColorTheme } from '../../utils/landMapHelpers.js';
  *   direct DOM transforms driven by `ARViewportCanvas` (`labelRegistryRef`), with
  *   zero React re-renders per frame.
  * - Keeps the top AR view uncluttered: zero Chat buttons on top labels, and
- *   automatically hides inside-land / top-banner duplicate labels when requested.
+ *   automatically hides same-floor inside-land / top-banner duplicate labels when requested.
+ * - Shows a compact `↓ 1F below` / `↑ 1F above` floor badge whenever a nearby or
+ *   vertically stacked land sits on a different floor than the viewer.
  */
 export default function ARFloatingLandLabels({
   lands = [],
   selectedLandId = '',
   hideInsideLands = false,
   suppressedParcelIds = null,
+  landVerticalFramesByParcel = null,
+  unitSystem = 'imperial',
   labelRegistryRef = null,
   projectedLabels = null,
   onInspectLand = null,
@@ -27,11 +48,15 @@ export default function ARFloatingLandLabels({
         : null;
     return lands.filter((land) => {
       if (!land?.parcelId) return false;
-      if (hideInsideLands && land.isInside) return false;
       if (suppressedSet && suppressedSet.has(land.parcelId)) return false;
+      if (hideInsideLands && land.isInside) {
+        // Keep secondary stacked lands visible when they live on a different floor (e.g. 1F below / 2F above)
+        const stackedBadge = resolveLandFloorBadge(land, landVerticalFramesByParcel, unitSystem);
+        if (!stackedBadge) return false;
+      }
       return true;
     });
-  }, [lands, hideInsideLands, suppressedParcelIds]);
+  }, [lands, hideInsideLands, suppressedParcelIds, landVerticalFramesByParcel, unitSystem]);
 
   const projectedByParcelId = useMemo(() => {
     if (!Array.isArray(projectedLabels)) return null;
@@ -75,11 +100,21 @@ export default function ARFloatingLandLabels({
         {visibleLands.map((land) => {
           if (!land?.parcelId) return null;
           const theme = resolveLandColorTheme({ ...land, frozen: land.isFrozen ?? land.frozen });
-          const color = land.isInside || selectedLandId === land.parcelId
-            ? theme.needsHumanArt
-              ? '#ffb703'
-              : '#ff3e9d'
-            : theme.outerColor || '#00f5d4';
+          const floorBadge = resolveLandFloorBadge(land, landVerticalFramesByParcel, unitSystem);
+          const isBelow = floorBadge?.relation === 'below';
+          const isAbove = floorBadge?.relation === 'above';
+          const color =
+            land.isInside || selectedLandId === land.parcelId
+              ? theme.needsHumanArt
+                ? '#ffb703'
+                : isBelow
+                ? '#66a3e0'
+                : '#ff3e9d'
+              : isBelow
+              ? '#66a3e0'
+              : isAbove
+              ? '#ffc456'
+              : theme.outerColor || '#00f5d4';
           const proj = projectedByParcelId ? projectedByParcelId.get(land.parcelId) : null;
           const showSvg = Boolean(proj?.visible && proj?.showLeader);
 
@@ -117,8 +152,9 @@ export default function ARFloatingLandLabels({
                 x2={proj ? proj.anchorX : 0}
                 y2={proj ? proj.anchorY : 0}
                 stroke={color}
-                strokeOpacity="0.92"
+                strokeOpacity={isBelow ? '0.76' : '0.92'}
                 strokeWidth="1.6"
+                strokeDasharray={isBelow ? '4 3' : undefined}
                 strokeLinecap="round"
               />
               <circle
@@ -140,11 +176,19 @@ export default function ARFloatingLandLabels({
         const displayName = land.displayName || land.customName || 'Land';
         const isInside = Boolean(land.isInside);
         const isSelected = Boolean(selectedLandId && selectedLandId === land.parcelId);
+        const floorBadge = resolveLandFloorBadge(land, landVerticalFramesByParcel, unitSystem);
+        const verticalRelation = floorBadge?.relation || 'same';
         const theme = resolveLandColorTheme({ ...land, frozen: land.isFrozen ?? land.frozen });
         const dotColor = isInside || isSelected
           ? theme.needsHumanArt
             ? '#ffb703'
+            : verticalRelation === 'below'
+            ? '#66a3e0'
             : '#ff3e9d'
+          : verticalRelation === 'below'
+          ? '#66a3e0'
+          : verticalRelation === 'above'
+          ? '#ffc456'
           : theme.outerColor || '#00f5d4';
 
         const proj = projectedByParcelId ? projectedByParcelId.get(land.parcelId) : null;
@@ -168,10 +212,13 @@ export default function ARFloatingLandLabels({
             key={land.parcelId}
             className={`ar-floating-land-pill${isInside ? ' is-inside' : ''}${
               isSelected ? ' is-selected' : ''
+            }${verticalRelation === 'below' ? ' is-below-viewer' : ''}${
+              verticalRelation === 'above' ? ' is-above-viewer' : ''
             }${proj?.mode === 'docked-inside' ? ' is-docked-inside' : ''}`}
             data-testid="ar-floating-land-label"
             data-parcel-id={land.parcelId}
             data-inside={isInside ? 'true' : 'false'}
+            data-vertical-relation={verticalRelation}
             data-tracking-mode={proj?.mode || 'hidden'}
             style={initialStyle}
             ref={(el) => {
@@ -194,8 +241,10 @@ export default function ARFloatingLandLabels({
                 e.stopPropagation();
                 onInspectLand?.(land);
               }}
-              aria-label={`Inspect ${displayName}`}
-              title={`Open ${displayName}`}
+              aria-label={
+                floorBadge ? `Inspect ${displayName} (${floorBadge.fullBadge})` : `Inspect ${displayName}`
+              }
+              title={floorBadge ? `Open ${displayName} · ${floorBadge.fullBadge}` : `Open ${displayName}`}
             >
               <span
                 className="ar-floating-land-dot"
@@ -203,6 +252,15 @@ export default function ARFloatingLandLabels({
                 aria-hidden="true"
               />
               <span className="ar-floating-land-name">{displayName}</span>
+              {floorBadge && (
+                <span
+                  className={`ar-floating-land-floor-badge is-${floorBadge.relation}`}
+                  data-testid="ar-floating-land-floor-badge"
+                  data-vertical-relation={floorBadge.relation}
+                >
+                  {floorBadge.shortBadge}
+                </span>
+              )}
             </button>
             {typeof onOpenLandPreview === 'function' && (
               <button

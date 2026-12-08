@@ -15155,6 +15155,23 @@ html.publish-modal-open .webgl-overlay {
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.58), 0 0 18px rgba(255, 209, 102, 0.28);
 }
 
+.ar-floating-land-pill.is-below-viewer,
+.ar-floating-land-pill.is-above-viewer {
+  max-width: min(304px, calc(100vw - 24px));
+}
+
+.ar-floating-land-pill.is-below-viewer:not(.is-selected) {
+  border-color: rgba(102, 163, 224, 0.86);
+  background: rgba(7, 16, 30, 0.88);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 0 14px rgba(102, 163, 224, 0.24);
+}
+
+.ar-floating-land-pill.is-above-viewer:not(.is-selected) {
+  border-color: rgba(255, 196, 86, 0.86);
+  background: rgba(22, 17, 9, 0.88);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 0 14px rgba(255, 196, 86, 0.22);
+}
+
 .ar-floating-land-name-btn {
   appearance: none;
   border: none;
@@ -15187,6 +15204,31 @@ html.publish-modal-open .webgl-overlay {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.ar-floating-land-floor-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ar-floating-land-floor-badge.is-below {
+  background: rgba(66, 134, 204, 0.28);
+  border: 1px solid rgba(102, 163, 224, 0.72);
+  color: #bfe0ff;
+}
+
+.ar-floating-land-floor-badge.is-above {
+  background: rgba(214, 152, 42, 0.26);
+  border: 1px solid rgba(255, 196, 86, 0.72);
+  color: #ffe6a8;
 }
 
 .ar-floating-land-details-btn {

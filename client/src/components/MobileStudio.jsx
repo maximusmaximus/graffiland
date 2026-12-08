@@ -4723,6 +4723,8 @@ export default function MobileStudio({
                 selectedLandId={ar.activeArLand?.parcelId || ''}
                 hideInsideLands={true}
                 suppressedParcelIds={suppressedParcelIds}
+                landVerticalFramesByParcel={ar.landVerticalFramesByParcel}
+                unitSystem={unitSystem}
                 labelRegistryRef={floatingLabelRegistryRef}
                 onInspectLand={(land) => handleInspectArLand(land, { expandDetails: true })}
                 onOpenLandPreview={openMobileLandFullPreview}
