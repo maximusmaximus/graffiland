@@ -415,8 +415,15 @@ describe('Approval Confirmation Banner & Notification Routing UI (React + jsdom)
     assert.equal(newTab.classList.contains('is-just-approved'), true);
     assert.ok(view.getByTestId('plot-tab-live-badge'));
 
-    // Inspect Model button selects the approved sculpture
-    RTL.fireEvent.click(view.getByTestId('plot-approval-inspect-model-btn'));
+    // Inspect Model button uses the same 👀 eyes icon as model labels and selects the approved sculpture
+    const inspectBtn = view.getByTestId('plot-approval-inspect-model-btn');
+    const inspectImgSrc = inspectBtn.querySelector('img')?.getAttribute('src') || '';
+    const inspectAlt = inspectBtn.querySelector('img')?.getAttribute('alt') || '';
+    assert.ok(
+      inspectImgSrc.includes('1f440') || inspectAlt.includes('👀') || (inspectBtn.textContent || '').includes('👀'),
+      `Inspect Model button should use 👀 emoji matching labels (got src=${inspectImgSrc}, alt=${inspectAlt})`
+    );
+    RTL.fireEvent.click(inspectBtn);
     assert.equal(inspected.length, 1);
     assert.equal(inspected[0].id, 'sc-live-dragon-1');
 
