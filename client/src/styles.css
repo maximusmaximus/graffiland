@@ -7976,6 +7976,11 @@ html.publish-modal-open .webgl-overlay {
   display: none !important;
 }
 
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-pill.has-share-highlight .map3d-land-label-copy-btn.is-share-highlighted,
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-pill.has-share-highlight .map3d-land-label-x-btn.is-share-highlighted {
+  display: inline-flex !important;
+}
+
 .map3d-owned-action-pin.is-compact-name-only .map3d-land-label-pill {
   border-radius: 999px;
   background: rgba(6, 11, 22, 0.92);
@@ -10578,18 +10583,21 @@ html.publish-modal-open .webgl-overlay {
   }
 }
 
-.plot-iso-land-label-pill.has-share-highlight {
+.plot-iso-land-label-pill.has-share-highlight,
+.map3d-land-label-pill.has-share-highlight {
   border-color: rgba(52, 245, 168, 0.94);
   animation: plotSharePillGlow 1.85s ease-in-out infinite;
 }
 
-.plot-iso-land-copy-btn.is-share-highlighted:not(.is-copied) {
+.plot-iso-land-copy-btn.is-share-highlighted:not(.is-copied),
+.map3d-land-label-copy-btn.is-share-highlighted:not(.is-copied) {
   border-left-color: rgba(126, 252, 232, 0.88);
   color: #ffffff;
   animation: plotShareCopyHighlightPulse 1.65s ease-in-out infinite;
 }
 
-.plot-iso-land-x-btn.is-share-highlighted {
+.plot-iso-land-x-btn.is-share-highlighted,
+.map3d-land-label-x-btn.is-share-highlighted {
   border-left-color: rgba(255, 209, 102, 0.88);
   color: #ffffff;
   animation: plotShareXHighlightPulse 1.65s ease-in-out 0.22s infinite;
@@ -10608,22 +10616,28 @@ html.publish-modal-open .webgl-overlay {
 
 @media (prefers-reduced-motion: reduce) {
   .plot-iso-land-label-pill.has-share-highlight,
+  .map3d-land-label-pill.has-share-highlight,
   .plot-iso-land-copy-btn.is-share-highlighted:not(.is-copied),
+  .map3d-land-label-copy-btn.is-share-highlighted:not(.is-copied),
   .plot-iso-land-x-btn.is-share-highlighted,
+  .map3d-land-label-x-btn.is-share-highlighted,
   .plot-visit-header-actions .btn.is-share-highlighted {
     animation: none;
   }
 
-  .plot-iso-land-label-pill.has-share-highlight {
+  .plot-iso-land-label-pill.has-share-highlight,
+  .map3d-land-label-pill.has-share-highlight {
     box-shadow: 0 6px 22px rgba(0, 0, 0, 0.56), 0 0 20px rgba(0, 245, 212, 0.52);
   }
 
-  .plot-iso-land-copy-btn.is-share-highlighted:not(.is-copied) {
+  .plot-iso-land-copy-btn.is-share-highlighted:not(.is-copied),
+  .map3d-land-label-copy-btn.is-share-highlighted:not(.is-copied) {
     background: linear-gradient(135deg, rgba(0, 245, 212, 0.56), rgba(52, 245, 168, 0.44));
     box-shadow: inset 0 0 0 1.5px rgba(126, 252, 232, 0.9);
   }
 
-  .plot-iso-land-x-btn.is-share-highlighted {
+  .plot-iso-land-x-btn.is-share-highlighted,
+  .map3d-land-label-x-btn.is-share-highlighted {
     background: linear-gradient(135deg, rgba(255, 209, 102, 0.48), rgba(0, 245, 212, 0.36));
     box-shadow: inset 0 0 0 1.5px rgba(255, 209, 102, 0.92);
   }

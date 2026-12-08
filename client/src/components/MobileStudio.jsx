@@ -385,6 +385,32 @@ export default function MobileStudio({
   const [publishReturnLabel, setPublishReturnLabel] = useState('Back to Drawing');
   const parcelSculpturesRef = useRef([]);
   const [mintReceipt, setMintReceipt] = useState(null);
+  const [shareHighlightParcelId, setShareHighlightParcelId] = useState('');
+  const shareHighlightTimerRef = useRef(null);
+  const triggerLandShareHighlight = useCallback((parcelId) => {
+    if (shareHighlightTimerRef.current) {
+      clearTimeout(shareHighlightTimerRef.current);
+      shareHighlightTimerRef.current = null;
+    }
+    const cleanPid = String(parcelId || '').trim().toUpperCase();
+    if (!cleanPid) {
+      setShareHighlightParcelId('');
+      return;
+    }
+    setShareHighlightParcelId(cleanPid);
+    shareHighlightTimerRef.current = setTimeout(() => {
+      setShareHighlightParcelId((cur) => (cur === cleanPid ? '' : cur));
+      shareHighlightTimerRef.current = null;
+    }, 28000);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (shareHighlightTimerRef.current) {
+        clearTimeout(shareHighlightTimerRef.current);
+        shareHighlightTimerRef.current = null;
+      }
+    };
+  }, []);
   const [activeQuest, setActiveQuest] = useState(null);
   const [selectedPlinthSlot, setSelectedPlinthSlot] = useState(null);
 
@@ -2504,6 +2530,12 @@ export default function MobileStudio({
       drafts.markDraftPublished(drafts.activeDraftIdRef.current);
       setPublishFitIssue(null);
       setMintReceipt(resultPayload);
+      const publishedParcelId = String(
+        resultPayload?.sculpture?.parcelId || resultPayload?.parcelId || ''
+      ).trim();
+      if (publishedParcelId && !resultPayload?.pendingApproval && !resultPayload?.sculpture?.isPendingPreview) {
+        triggerLandShareHighlight(publishedParcelId);
+      }
       trackTelemetryEvent('land_mint_funnel', {
         step_num: 'mint_confirmed',
         parcel_id: String(resultPayload?.sculpture?.parcelId || resultPayload?.parcelId || '').slice(0, 40),
@@ -2612,6 +2644,7 @@ export default function MobileStudio({
       lands,
       pol,
       refreshSnapshotStatus,
+      triggerLandShareHighlight,
       user?.activeMintRecipient,
       user?.walletAddress
     ]
@@ -3825,6 +3858,7 @@ export default function MobileStudio({
               }
             : outcome.notice;
         dismissMobileOverlaysForNotification({ keepParcelVisit: true });
+        triggerLandShareHighlight(outcome.parcelId);
         navigateToLandById(outcome.parcelId, {
           approvalNotice,
           initialSculpture: outcome.sculpture,
@@ -5585,6 +5619,7 @@ export default function MobileStudio({
           loading={parcelVisit.loading}
           error={parcelVisit.error}
           approvalNotice={parcelVisit.approvalNotice || null}
+          highlightedShareParcelId={shareHighlightParcelId}
           onSelectNeighborParcel={async (neighborParcel) => {
             if (!neighborParcel?.parcelId) return;
             setParcelVisit({
@@ -5768,6 +5803,9 @@ export default function MobileStudio({
               setAddItemParcelId('');
               setNightViewPlacementNotice(null);
               if (createdSculpture?.id) {
+                if (!createdSculpture.isPendingPreview) {
+                  triggerLandShareHighlight(createdSculpture.parcelId || pidUpper);
+                }
                 ar.setMapSelectedSculpture(createdSculpture);
               }
               if (parcelVisit?.parcel?.parcelId?.toUpperCase() === pidUpper) {
@@ -5855,6 +5893,7 @@ export default function MobileStudio({
           pendingActionSlowId={pairing.pendingSigSlowId}
           mapSelectedSculpture={ar.mapSelectedSculpture}
           selectedParcelId={ar.mapSelectedParcelId}
+          shareHighlightParcelId={shareHighlightParcelId}
           focusParcelTick={ar.mapFocusParcelTick}
           initialDimensionMode={ar.mapInitialDimensionMode}
           initialListTab={ar.mapInitialListTab}
@@ -6063,6 +6102,7 @@ export default function MobileStudio({
               });
               if (outcome.parcelId) {
                 dismissMobileOverlaysForNotification({ keepParcelVisit: true });
+                triggerLandShareHighlight(outcome.parcelId);
                 navigateToLandById(outcome.parcelId, {
                   approvalNotice: outcome.notice,
                   initialSculpture: outcome.sculpture,
