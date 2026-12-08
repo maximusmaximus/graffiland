@@ -96,6 +96,19 @@ import {
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
 import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js';
+import {
+  SIDEBAR_WINDOW_ID,
+  createInitialDesktopWindowState,
+  focusWindow,
+  isWindowExpanded,
+  isWindowMinimized,
+  minimizeWindow,
+  pruneClosedWindows,
+  setWindowExpanded,
+  shouldShowDesktopDock,
+  toggleDockTab,
+  toggleExpandWindow
+} from '../utils/desktopWindowState.js';
 import AddLandItemModal from './AddLandItemModal.jsx';
 import AdminPanel from './AdminPanel.jsx';
 import BrandLogo from './BrandLogo.jsx';
@@ -104,6 +117,13 @@ import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import DesktopCameraSnapshotModal from './DesktopCameraSnapshotModal.jsx';
 import DesktopLiveActivityTicker from './DesktopLiveActivityTicker.jsx';
 import DesktopLandBuilderPanel from './DesktopLandBuilderPanel.jsx';
+import {
+  DesktopWindowControls,
+  DesktopWindowDock,
+  DesktopWindowProvider,
+  DesktopWindowSlot,
+  scheduleViewportResizeEvent
+} from './DesktopWindowManager.jsx';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
 import InfoTermsModal from './InfoTermsModal.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -508,17 +528,40 @@ export default function DesktopHub({
     });
   }, []);
 
+  const [desktopWinState, setDesktopWinState] = useState(() => createInitialDesktopWindowState());
+  const desktopWinStateRef = useRef(desktopWinState);
+  desktopWinStateRef.current = desktopWinState;
+  const isWinMinimizedNow = useCallback(
+    (id) => isWindowMinimized(desktopWinStateRef.current, id),
+    []
+  );
+  const minimizeDesktopWin = useCallback((id) => {
+    setDesktopWinState((prev) => minimizeWindow(prev, id));
+  }, []);
+  const restoreDesktopWin = useCallback((id) => {
+    setDesktopWinState((prev) => focusWindow(prev, id));
+  }, []);
+  const toggleExpandDesktopWin = useCallback((id, defaultExpanded = false) => {
+    setDesktopWinState((prev) => toggleExpandWindow(prev, id, defaultExpanded));
+  }, []);
+  const setExpandedDesktopWin = useCallback((id, expanded) => {
+    setDesktopWinState((prev) => setWindowExpanded(prev, id, expanded));
+  }, []);
+
   const desktopMapRenderPaused = Boolean(
-    selected ||
-      visitedParcel ||
-      landManageOpen ||
-      profileHandle ||
-      pairOpen ||
-      infoOpen ||
-      archiveOpen ||
-      snapshotHubOpen ||
-      addItemParcelId ||
-      adminOpen
+    (selected && !isWindowMinimized(desktopWinState, 'sculpture')) ||
+      (visitedParcel && !isWindowMinimized(desktopWinState, 'plot')) ||
+      (landManageOpen && !isWindowMinimized(desktopWinState, 'land-manage')) ||
+      (profileHandle && !isWindowMinimized(desktopWinState, 'profile')) ||
+      (pairOpen && !isWindowMinimized(desktopWinState, 'pair')) ||
+      (infoOpen && !isWindowMinimized(desktopWinState, 'info')) ||
+      (archiveOpen && !isWindowMinimized(desktopWinState, 'archive')) ||
+      (snapshotHubOpen && !isWindowMinimized(desktopWinState, 'snapshots')) ||
+      (addItemParcelId && !isWindowMinimized(desktopWinState, 'add-item')) ||
+      (adminOpen && !isWindowMinimized(desktopWinState, 'admin')) ||
+      (governanceOpen && !isWindowMinimized(desktopWinState, 'governance')) ||
+      (activitiesOpen && !isWindowMinimized(desktopWinState, 'activities')) ||
+      (activityBuilderOpen && !isWindowMinimized(desktopWinState, 'activity-builder'))
   );
 
   const activeView = selected
@@ -1432,10 +1475,11 @@ export default function DesktopHub({
 
   function openSculpture(sc) {
     if (!sc) return;
-    setPairOpen(false);
-    setInfoOpen(false);
+    if (!isWinMinimizedNow('pair')) setPairOpen(false);
+    if (!isWinMinimizedNow('info')) setInfoOpen(false);
     focusLandForSculpture(sc);
     setSelected(sc);
+    restoreDesktopWin('sculpture');
     if (sc.isPendingPreview) return;
     setLastSculpture(sc);
     const landName = getLiveLandName(sc);
@@ -1788,28 +1832,32 @@ export default function DesktopHub({
   }
 
   function openPairModal() {
-    setSelected(null);
-    setInfoOpen(false);
+    if (!isWinMinimizedNow('sculpture')) setSelected(null);
+    if (!isWinMinimizedNow('info')) setInfoOpen(false);
     setAgentPairExpanded(true);
     setPairOpen(true);
+    restoreDesktopWin('pair');
   }
 
   function openInfoModal() {
-    setSelected(null);
-    setPairOpen(false);
+    if (!isWinMinimizedNow('sculpture')) setSelected(null);
+    if (!isWinMinimizedNow('pair')) setPairOpen(false);
     setInfoInitialTab('guide');
     setInfoInitialViewport('');
     setInfoOpen(true);
+    restoreDesktopWin('info');
   }
 
   function openMintLandMode() {
     setSidebarTab('land');
     resumeDrawAfterDeleteRef.current = true;
     setDrawMode(true);
+    restoreDesktopWin(SIDEBAR_WINDOW_ID);
   }
 
   function switchSidebarTab(nextTab) {
     setSidebarTab(nextTab);
+    restoreDesktopWin(SIDEBAR_WINDOW_ID);
     if (nextTab === 'land') {
       resumeDrawAfterDeleteRef.current = true;
       setDrawMode(true);
@@ -1822,6 +1870,7 @@ export default function DesktopHub({
   function selectNearbyCategory(nextCategory) {
     setNearbyCategory(nextCategory === 'land' ? 'land' : 'sculptures');
     setSidebarTab('list');
+    restoreDesktopWin(SIDEBAR_WINDOW_ID);
     resumeDrawAfterDeleteRef.current = false;
     setDrawMode(false);
   }
@@ -1909,9 +1958,10 @@ export default function DesktopHub({
       parcelId: resolvedLand.parcelId,
       linkLabel: 'Land'
     });
-    setPairOpen(false);
-    setInfoOpen(false);
-    setSelected(null);
+    if (!isWinMinimizedNow('pair')) setPairOpen(false);
+    if (!isWinMinimizedNow('info')) setInfoOpen(false);
+    if (!isWinMinimizedNow('sculpture')) setSelected(null);
+    restoreDesktopWin('plot');
     const initialSculptures = mergeApprovedSculptureIntoList(
       Array.isArray(resolvedLand.sculptures) ? resolvedLand.sculptures : [],
       initialSculpture
@@ -1980,6 +2030,7 @@ export default function DesktopHub({
     setGovernanceTab(tab);
     setGovernanceProposalId(proposalId || '');
     setGovernanceOpen(true);
+    restoreDesktopWin('governance');
   }
 
   async function handleNotificationAction(item) {
@@ -3613,6 +3664,276 @@ export default function DesktopHub({
     []
   );
 
+  const sidebarWindowMeta =
+    sidebarTab === 'land'
+      ? { emoji: '🏗️', title: 'Mint Land' }
+      : sidebarTab === 'market'
+      ? { emoji: '🛒', title: 'Market' }
+      : sidebarTab === 'gallery'
+      ? { emoji: '🎨', title: 'Gallery' }
+      : sidebarTab === 'leaders'
+      ? { emoji: '🏆', title: 'Leaderboard' }
+      : nearbyCategory === 'sculptures'
+      ? { emoji: '🗿', title: 'Sculptures' }
+      : { emoji: '🗺️', title: 'Land' };
+
+  const visitedLandWindowTitle = visitedParcel?.parcel
+    ? resolveLandDisplayName(visitedParcel.parcel, { defaultName: 'Land' })
+    : 'Land Visit';
+  const addItemLandWindowTitle = activeAddItemParcel
+    ? resolveLandDisplayName(activeAddItemParcel, { defaultName: 'Land' })
+    : 'Land';
+  const titleModalWindowLabel = titleModalTarget?.parcel
+    ? titleModalTarget.mode === 'draft'
+      ? 'Title Land'
+      : `Rename ${resolveLandDisplayName(titleModalTarget.parcel, { defaultName: 'Land' })}`
+    : 'Title Land';
+
+  const closeSelectedSculptureModal = () => {
+    const shouldReturnToNotifs = Boolean(selected?.returnToNotificationsOnClose);
+    setSelected(null);
+    refreshData();
+    refreshMyLands();
+    refreshVisitedParcelDetail();
+    if (shouldReturnToNotifs && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
+      );
+    }
+  };
+
+  const desktopOpenWindows = [
+    {
+      id: SIDEBAR_WINDOW_ID,
+      title: sidebarWindowMeta.title,
+      emoji: sidebarWindowMeta.emoji,
+      isSidebar: true,
+      canClose: false,
+      blocksMap: false
+    },
+    ...(pairOpen
+      ? [
+          {
+            id: 'pair',
+            title: 'Pairing',
+            emoji: '🔗',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => setPairOpen(false)
+          }
+        ]
+      : []),
+    ...(adminOpen && user?.isAdmin
+      ? [
+          {
+            id: 'admin',
+            title: 'Admin Moderation',
+            emoji: '🛡️',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => setAdminOpen(false)
+          }
+        ]
+      : []),
+    ...(visitedParcel
+      ? [
+          {
+            id: 'plot',
+            title: visitedLandWindowTitle,
+            emoji: '🗺️',
+            defaultExpanded: true,
+            canClose: true,
+            blocksMap: true,
+            onClose: () => {
+              setPlotActiveTarget(null);
+              setVisitedParcel(null);
+            }
+          }
+        ]
+      : []),
+    ...(selected
+      ? [
+          {
+            id: 'sculpture',
+            title: selected.title || 'Sculpture',
+            emoji: '🧊',
+            canClose: true,
+            blocksMap: true,
+            onClose: closeSelectedSculptureModal
+          }
+        ]
+      : []),
+    ...(activeAddItemParcel
+      ? [
+          {
+            id: 'add-item',
+            title: `Add to ${addItemLandWindowTitle}`,
+            emoji: '➕',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => setAddItemParcelId('')
+          }
+        ]
+      : []),
+    ...(titleModalTarget?.parcel
+      ? [
+          {
+            id: 'title-land',
+            title: titleModalWindowLabel,
+            emoji: '🏷️',
+            canClose: true,
+            blocksMap: false,
+            onClose: () => setTitleModalTarget(null)
+          }
+        ]
+      : []),
+    ...(landManageOpen && user
+      ? [
+          {
+            id: 'land-manage',
+            title: landManageSingleOnly ? 'Manage Land' : 'Land Management',
+            emoji: landManageSingleOnly ? '⚙️' : '🗺️',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => {
+              setLandManageOpen(false);
+              setLandManageSingleOnly(false);
+              setLandManageHideWallet(false);
+            }
+          }
+        ]
+      : []),
+    ...(governanceOpen
+      ? [
+          {
+            id: 'governance',
+            title: 'Governance',
+            emoji: '🏛️',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => setGovernanceOpen(false)
+          }
+        ]
+      : []),
+    ...(activitiesOpen
+      ? [
+          {
+            id: 'activities',
+            title: 'Activities',
+            emoji: '🎮',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => setActivitiesOpen(false)
+          }
+        ]
+      : []),
+    ...(activityBuilderOpen
+      ? [
+          {
+            id: 'activity-builder',
+            title: 'Activity Builder',
+            emoji: '🛠️',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => setActivityBuilderOpen(false)
+          }
+        ]
+      : []),
+    ...(profileHandle
+      ? [
+          {
+            id: 'profile',
+            title: `@${profileHandle}`,
+            emoji: '👤',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => setProfileHandle('')
+          }
+        ]
+      : []),
+    ...(snapshotHubOpen && snapshotEligible
+      ? [
+          {
+            id: 'snapshots',
+            title: 'Camera Snapshots',
+            emoji: '📸',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => setSnapshotHubOpen(false)
+          }
+        ]
+      : []),
+    ...(infoOpen
+      ? [
+          {
+            id: 'info',
+            title: 'Guide & Terms',
+            emoji: '📘',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => {
+              setInfoOpen(false);
+              setInfoInitialTab('guide');
+              setInfoInitialViewport('');
+            }
+          }
+        ]
+      : []),
+    ...(archiveOpen
+      ? [
+          {
+            id: 'archive',
+            title: 'Land Archive',
+            emoji: '📦',
+            canClose: true,
+            blocksMap: true,
+            onClose: () => {
+              setArchiveOpen(false);
+              setArchiveInitialId('');
+            }
+          }
+        ]
+      : [])
+  ];
+
+  const desktopOpenWindowKey = desktopOpenWindows.map((w) => w.id).join(',');
+  const prevOpenWindowIdsRef = useRef([]);
+  useEffect(() => {
+    const openIds = desktopOpenWindowKey ? desktopOpenWindowKey.split(',') : [];
+    const prevSet = new Set(prevOpenWindowIdsRef.current);
+    const newlyOpened = openIds.filter((id) => id !== SIDEBAR_WINDOW_ID && !prevSet.has(id));
+    prevOpenWindowIdsRef.current = openIds;
+
+    setDesktopWinState((prev) => {
+      let next = pruneClosedWindows(prev, openIds);
+      for (const id of newlyOpened) {
+        next = focusWindow(next, id);
+      }
+      return next;
+    });
+  }, [desktopOpenWindowKey]);
+
+  const sidebarMinimized = isWindowMinimized(desktopWinState, SIDEBAR_WINDOW_ID);
+  const sidebarExpanded = isWindowExpanded(desktopWinState, SIDEBAR_WINDOW_ID, false);
+  const desktopDockVisible = shouldShowDesktopDock(desktopWinState, desktopOpenWindows);
+
+  useEffect(() => {
+    scheduleViewportResizeEvent();
+  }, [sidebarMinimized, sidebarExpanded, desktopDockVisible]);
+
+  const handleToggleDockTab = (id) => {
+    setDesktopWinState((prev) => toggleDockTab(prev, id, desktopOpenWindows));
+  };
+
+  const handleCloseAllDockedModals = () => {
+    const snapshot = desktopWinStateRef.current;
+    for (const w of desktopOpenWindows) {
+      if (w.canClose && isWindowMinimized(snapshot, w.id)) {
+        w.onClose?.();
+      }
+    }
+  };
+
   return (
     <NotificationProvider
       user={user}
@@ -3628,7 +3949,20 @@ export default function DesktopHub({
       }}
       onAction={handleNotificationAction}
     >
-    <div className="desktop-shell">
+    <DesktopWindowProvider
+      state={desktopWinState}
+      openWindows={desktopOpenWindows}
+      onMinimize={minimizeDesktopWin}
+      onRestore={restoreDesktopWin}
+      onToggleExpand={toggleExpandDesktopWin}
+      onSetExpanded={setExpandedDesktopWin}
+      onToggleDockTab={handleToggleDockTab}
+      onCloseAllDockedModals={handleCloseAllDockedModals}
+    >
+    <div
+      className={`desktop-shell ${desktopDockVisible ? 'has-window-dock' : ''}`.trim()}
+      data-desktop-dock-visible={desktopDockVisible ? 'true' : 'false'}
+    >
       <header className="desktop-nav">
         <div className="brand">
           <BrandLogo variant="mark" height={40} className="desktop-nav-brand-mark" />
@@ -3754,6 +4088,7 @@ export default function DesktopHub({
                 setLandManageSingleOnly(false);
                 setLandManageHideWallet(false);
                 setLandManageOpen(true);
+                restoreDesktopWin('land-manage');
               }}
               title="Manage owned lands, IRL contributors, 3D models & agent permissions"
             >
@@ -3793,7 +4128,10 @@ export default function DesktopHub({
             <button
               type="button"
               className="btn"
-              onClick={() => setAdminOpen(true)}
+              onClick={() => {
+                setAdminOpen(true);
+                restoreDesktopWin('admin');
+              }}
               title="Admin Moderation"
             >
               <XeroIcon emoji="🛡️" size={15} /> Admin
@@ -3806,6 +4144,7 @@ export default function DesktopHub({
             onClick={() => {
               setActivityTargetParcelId(governanceParcelId || landManageParcelId || '');
               setActivitiesOpen(true);
+              restoreDesktopWin('activities');
             }}
             aria-label="Activities and Games Gallery"
             title="Playable Activities, Starter Gallery & Visual Activity Builder"
@@ -3838,7 +4177,10 @@ export default function DesktopHub({
               type="button"
               className="btn"
               data-testid="desktop-profile-btn"
-              onClick={() => setProfileHandle(user.username || user.id)}
+              onClick={() => {
+                setProfileHandle(user.username || user.id);
+                restoreDesktopWin('profile');
+              }}
               title="Open your public profile, edit @username, bio, icon & header banner"
             >
               <UserHandleBadge user={user} fallback="Creator" size="sm" />
@@ -3852,7 +4194,14 @@ export default function DesktopHub({
       </header>
 
       <main className="desktop-main">
-        <div className="desktop-map-layout">
+        <div
+          className={`desktop-map-layout ${
+            sidebarMinimized ? 'is-sidebar-minimized' : ''
+          } ${sidebarExpanded && !sidebarMinimized ? 'is-sidebar-expanded' : ''}`.trim()}
+          data-testid="desktop-map-layout"
+          data-sidebar-minimized={sidebarMinimized ? 'true' : 'false'}
+          data-sidebar-expanded={sidebarExpanded ? 'true' : 'false'}
+        >
           <div className="desktop-map-stage">
             <MapView3D
               sculptures={mapViewSculptures}
@@ -3950,18 +4299,36 @@ export default function DesktopHub({
                 snapshotEligible && Number(snapshotStatus?.readySnapshotCount || 0) > 1
               }
               cameraSnapshotCount={Number(snapshotStatus?.readySnapshotCount || 0)}
-              onOpenCameraSnapshots={() => setSnapshotHubOpen(true)}
+              onOpenCameraSnapshots={() => {
+                setSnapshotHubOpen(true);
+                restoreDesktopWin('snapshots');
+              }}
               renderPaused={desktopMapRenderPaused}
               onActive3DLandsChange={handleActive3DLandsChange}
             />
           </div>
 
           <aside
-            className="card desktop-nearby-panel"
+            className={`card desktop-nearby-panel ${
+              sidebarMinimized ? 'is-minimized' : ''
+            } ${sidebarExpanded && !sidebarMinimized ? 'is-expanded' : ''}`.trim()}
             aria-label={nearbyCategory === 'land' ? 'Land' : 'Sculptures'}
+            data-testid="desktop-nearby-panel"
             data-nearby-category={nearbyCategory}
+            data-window-minimized={sidebarMinimized ? 'true' : 'false'}
+            data-window-expanded={sidebarExpanded ? 'true' : 'false'}
           >
             <div className="desktop-nearby-header">
+              <DesktopWindowControls
+                compact
+                className="is-sidebar-controls"
+                viewLabel={sidebarWindowMeta.title}
+                minimizeTestId="desktop-win-minimize-sidebar"
+                expandTestId="desktop-win-expand-sidebar"
+                isExpandedOverride={sidebarExpanded}
+                onMinimizeOverride={() => minimizeDesktopWin(SIDEBAR_WINDOW_ID)}
+                onToggleExpandOverride={() => toggleExpandDesktopWin(SIDEBAR_WINDOW_ID, false)}
+              />
               <div
                 className="desktop-nearby-category-tabs"
                 role="tablist"
@@ -4796,6 +5163,7 @@ export default function DesktopHub({
       </main>
 
       {pairOpen && (
+        <DesktopWindowSlot id="pair" title="Pairing">
         <div className="modal-backdrop" onClick={() => setPairOpen(false)}>
           <div
             className="modal-card wide pair-hub-modal"
@@ -4803,7 +5171,8 @@ export default function DesktopHub({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
-              <div>
+              <DesktopWindowControls viewLabel="Pairing" />
+              <div className="pair-modal-title-wrap">
                 <h2 className="modal-title">
                   <XeroIcon emoji="🔗" size={22} /> Pairing
                 </h2>
@@ -5051,12 +5420,15 @@ export default function DesktopHub({
             </div>
           </div>
         </div>
+        </DesktopWindowSlot>
       )}
 
       {adminOpen && user?.isAdmin && (
+        <DesktopWindowSlot id="admin" title="Admin Moderation">
         <div className="modal-backdrop" onClick={() => setAdminOpen(false)}>
           <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
+              <DesktopWindowControls viewLabel="Admin Moderation" />
               <h2 className="modal-title">
                 <XeroIcon emoji="🛡️" size={20} /> Admin Moderation
               </h2>
@@ -5078,9 +5450,17 @@ export default function DesktopHub({
             />
           </div>
         </div>
+        </DesktopWindowSlot>
       )}
 
       {visitedParcel && (
+        <DesktopWindowSlot
+          id="plot"
+          title={visitedLandWindowTitle}
+          defaultExpanded
+          isPlotOverlay
+          baseZIndex={2050}
+        >
         <PlotVisitView
           variant="desktop"
           parcel={visitedParcel.parcel}
@@ -5158,9 +5538,11 @@ export default function DesktopHub({
             setVisitedParcel(null);
           }}
         />
+        </DesktopWindowSlot>
       )}
 
       {selected && (
+        <DesktopWindowSlot id="sculpture" title={selected.title || 'Sculpture'}>
         <SculptureModal
           sculpture={selected}
           user={user}
@@ -5247,22 +5629,13 @@ export default function DesktopHub({
               ? previewApprovalErrors?.[selected.pendingRequestId] || null
               : null
           }
-          onClose={() => {
-            const shouldReturnToNotifs = Boolean(selected?.returnToNotificationsOnClose);
-            setSelected(null);
-            refreshData();
-            refreshMyLands();
-            refreshVisitedParcelDetail();
-            if (shouldReturnToNotifs && typeof window !== 'undefined') {
-              window.dispatchEvent(
-                new window.CustomEvent('sprayland:open-notifications', { detail: { tab: 'inbox' } })
-              );
-            }
-          }}
+          onClose={closeSelectedSculptureModal}
         />
+        </DesktopWindowSlot>
       )}
 
       {activeAddItemParcel && (
+        <DesktopWindowSlot id="add-item" title={`Add to ${addItemLandWindowTitle}`}>
         <AddLandItemModal
           parcel={activeAddItemParcel}
           existingSculptures={activeAddItemSculptures}
@@ -5320,9 +5693,11 @@ export default function DesktopHub({
           onRequestLogin={() => setLoginOpen(true)}
           onClose={() => setAddItemParcelId('')}
         />
+        </DesktopWindowSlot>
       )}
 
       {titleModalTarget?.parcel && (
+        <DesktopWindowSlot id="title-land" title={titleModalWindowLabel}>
         <TitleLandModal
           mode={titleModalTarget.mode}
           parcel={titleModalTarget.parcel}
@@ -5356,9 +5731,14 @@ export default function DesktopHub({
           }
           onClose={() => setTitleModalTarget(null)}
         />
+        </DesktopWindowSlot>
       )}
 
       {landManageOpen && user && (
+        <DesktopWindowSlot
+          id="land-manage"
+          title={landManageSingleOnly ? 'Manage Land' : 'Land Management'}
+        >
         <LandManagementModal
           key={`${landManageParcelId || 'all'}:${landManageSingleOnly ? 'single' : 'all'}`}
           user={user}
@@ -5392,9 +5772,11 @@ export default function DesktopHub({
             setLandManageHideWallet(false);
           }}
         />
+        </DesktopWindowSlot>
       )}
 
       {governanceOpen && (
+        <DesktopWindowSlot id="governance" title="Governance" baseZIndex={10420}>
         <GovernancePanel
           open={governanceOpen}
           user={user}
@@ -5436,9 +5818,11 @@ export default function DesktopHub({
           }}
           onClose={() => setGovernanceOpen(false)}
         />
+        </DesktopWindowSlot>
       )}
 
       {activitiesOpen && (
+        <DesktopWindowSlot id="activities" title="Activities" baseZIndex={10420}>
         <ActivityGalleryModal
           open={activitiesOpen}
           parcelId={activityTargetParcelId}
@@ -5464,9 +5848,11 @@ export default function DesktopHub({
           }}
           onClose={() => setActivitiesOpen(false)}
         />
+        </DesktopWindowSlot>
       )}
 
       {activityBuilderOpen && (
+        <DesktopWindowSlot id="activity-builder" title="Activity Builder" baseZIndex={10420}>
         <ActivityBuilderModal
           open={activityBuilderOpen}
           initialParcelId={activityTargetParcelId}
@@ -5480,9 +5866,11 @@ export default function DesktopHub({
           }}
           onClose={() => setActivityBuilderOpen(false)}
         />
+        </DesktopWindowSlot>
       )}
 
       {profileHandle && (
+        <DesktopWindowSlot id="profile" title={`@${profileHandle}`} baseZIndex={2600}>
         <ProfileModal
           handle={profileHandle}
           user={user}
@@ -5549,8 +5937,10 @@ export default function DesktopHub({
           viewerSnapshotEligible={snapshotEligible}
           onClose={() => setProfileHandle('')}
         />
+        </DesktopWindowSlot>
       )}
 
+      <DesktopWindowSlot id="snapshots" title="Camera Snapshots" portaled>
       <DesktopCameraSnapshotModal
         open={Boolean(snapshotHubOpen && snapshotEligible)}
         user={user}
@@ -5560,9 +5950,15 @@ export default function DesktopHub({
         onStatusUpdate={(next) => {
           if (next) setSnapshotStatus(next);
         }}
-        onOpenProfile={() => user && setProfileHandle(user.username || user.id)}
+        onOpenProfile={() => {
+          if (user) {
+            setProfileHandle(user.username || user.id);
+            restoreDesktopWin('profile');
+          }
+        }}
         onClose={() => setSnapshotHubOpen(false)}
       />
+      </DesktopWindowSlot>
 
       <SnapshotLightboxModal
         open={Boolean(activeNotifSnapshot)}
@@ -5581,6 +5977,7 @@ export default function DesktopHub({
       />
 
       {infoOpen && (
+        <DesktopWindowSlot id="info" title="Guide & Terms">
         <InfoTermsModal
           config={config}
           user={user}
@@ -5616,9 +6013,11 @@ export default function DesktopHub({
             setInfoInitialViewport('');
           }}
         />
+        </DesktopWindowSlot>
       )}
 
       {archiveOpen && (
+        <DesktopWindowSlot id="archive" title="Land Archive">
         <LandArchiveModal
           initialArchiveId={archiveInitialId}
           onJumpToLocation={(lat, lng, label) => {
@@ -5637,6 +6036,7 @@ export default function DesktopHub({
             setArchiveInitialId('');
           }}
         />
+        </DesktopWindowSlot>
       )}
 
       {deleteConfirmSculpture && (
@@ -5665,7 +6065,9 @@ export default function DesktopHub({
           onClose={() => setLoginOpen(false)}
         />
       )}
+      <DesktopWindowDock />
     </div>
+    </DesktopWindowProvider>
     </NotificationProvider>
   );
 }

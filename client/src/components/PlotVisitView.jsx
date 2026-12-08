@@ -84,6 +84,7 @@ import SculptureThumbnail from './SculptureThumbnail.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XLogoIcon from './XLogoIcon.jsx';
+import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 import MobileIsometricMap from './studio/MobileIsometricMap.jsx';
 
@@ -2668,6 +2669,7 @@ export default function PlotVisitView({
       {/* Top Bar: Single-line Land Name (fades into top-right actions if long), flush top-right buttons, and full-width metadata tags row */}
       <header className="mobile-parcel-header plot-visit-header" data-testid="plot-visit-header">
         <div className="plot-visit-header-top" data-testid="plot-visit-header-top">
+          {isDesktop && <DesktopWindowControls compact viewLabel={landDisplayName} />}
           <div className="plot-visit-header-main">
             <h1
               ref={headerTitleRef}

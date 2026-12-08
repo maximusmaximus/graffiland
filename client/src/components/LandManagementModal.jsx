@@ -49,6 +49,7 @@ import SculptureRevisionsPanel from './SculptureRevisionsPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const ENV_TIER_LABELS = {
@@ -1068,6 +1069,9 @@ export default function LandManagementModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header land-mgmt-modal-header">
+          <DesktopWindowControls
+            viewLabel={singleLandOnly ? 'Manage Land' : 'Land Management'}
+          />
           <h2
             className="modal-title land-mgmt-modal-title"
             data-testid="land-mgmt-modal-title"

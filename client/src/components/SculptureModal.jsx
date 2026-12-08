@@ -120,6 +120,7 @@ import PrimitivesPanel from './PrimitivesPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import { DesktopWindowControls, useDesktopWindow } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 async function switchOrAddRobinhoodNetwork(eth, chainInfo) {
@@ -187,6 +188,9 @@ export default function SculptureModal({
   isMobile = false,
   onClose
 }) {
+  const desktopWin = useDesktopWindow();
+  const desktopWinMinimizedRef = useRef(false);
+  desktopWinMinimizedRef.current = Boolean(desktopWin?.isMinimized);
   const [sculpture, setSculpture] = useState(initialSculpture);
   const isPendingPreview = Boolean(sculpture?.isPendingPreview);
   const [localPendingBusy, setLocalPendingBusy] = useState(false);
@@ -1426,7 +1430,7 @@ export default function SculptureModal({
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const onKeyDown = (e) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || desktopWinMinimizedRef.current) return;
       const key = String(e.key || '').toLowerCase();
       const mod = Boolean(e.metaKey || e.ctrlKey);
 
@@ -2818,6 +2822,12 @@ export default function SculptureModal({
 
   const headerBarNode = (
     <div className="modal-header sculpture-modal-header" data-testid="sculpture-modal-header">
+      {!isMobile && (
+        <DesktopWindowControls
+          compact
+          viewLabel={editTitle || sculpture.title || 'Sculpture'}
+        />
+      )}
       <div className="sculpture-modal-title-group">
         <h2 className="modal-title">
           {isPendingPreview ? (

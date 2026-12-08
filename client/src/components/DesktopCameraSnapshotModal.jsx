@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { DesktopWindowControls, useDesktopWindow } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 import { createPortal } from 'react-dom';
 import { api } from '../utils/api.js';
@@ -32,6 +33,7 @@ export default function DesktopCameraSnapshotModal({
   onOpenProfile = null,
   onClose = null
 }) {
+  const desktopWin = useDesktopWindow();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [snapshots, setSnapshots] = useState([]);
@@ -111,7 +113,7 @@ export default function DesktopCameraSnapshotModal({
   );
 
   useEffect(() => {
-    if (!open || typeof window === 'undefined') return undefined;
+    if (!open || desktopWin?.isMinimized || typeof window === 'undefined') return undefined;
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return;
       if (activeSnapshotId) return;
@@ -127,7 +129,7 @@ export default function DesktopCameraSnapshotModal({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, activeSnapshotId, onClose]);
+  }, [open, desktopWin?.isMinimized, activeSnapshotId, onClose]);
 
   const handleReorderSnapshots = useCallback(
     async (orderedIds, optimisticList) => {
@@ -189,8 +191,12 @@ export default function DesktopCameraSnapshotModal({
   const modalNode = (
     <>
       <div
-        className="modal-backdrop desktop-snapshot-modal-backdrop"
+        className={`modal-backdrop desktop-snapshot-modal-backdrop ${
+          desktopWin?.isMinimized ? 'is-desktop-win-minimized' : ''
+        } ${desktopWin?.isExpanded ? 'is-desktop-win-expanded' : ''}`.trim()}
         data-testid="desktop-camera-snapshot-backdrop"
+        data-window-minimized={desktopWin?.isMinimized ? 'true' : 'false'}
+        data-window-expanded={desktopWin?.isExpanded ? 'true' : 'false'}
         role="dialog"
         aria-modal="true"
         aria-label="Camera Snapshot Mode"
@@ -199,12 +205,15 @@ export default function DesktopCameraSnapshotModal({
         }}
       >
         <div
-          className="modal-card desktop-snapshot-modal-card"
+          className={`modal-card desktop-snapshot-modal-card ${
+            desktopWin?.isExpanded ? 'is-desktop-win-expanded' : ''
+          }`.trim()}
           data-testid="desktop-camera-snapshot-modal"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="desktop-snapshot-modal-head">
             <div className="desktop-snapshot-modal-title-group">
+              <DesktopWindowControls compact viewLabel="Camera Snapshot Mode" />
               <span className="desktop-snapshot-modal-icon-badge" aria-hidden="true">
                 <SnapshotCameraIcon size={18} />
               </span>

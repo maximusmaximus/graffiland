@@ -9,6 +9,7 @@ import CopyLinkIcon from './CopyLinkIcon.jsx';
 import DaoStatsPanel from './DaoStatsPanel.jsx';
 import InfoTip from './InfoTip.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import { DesktopWindowControls, useDesktopWindow } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const INITIAL_LANDS_VISIBLE = 24;
@@ -171,6 +172,7 @@ export default function GovernancePanel({
       ? initialTab
       : 'lands'
   );
+  const desktopWin = useDesktopWindow();
   const [isExpanded, setIsExpanded] = useState(false);
   const [governedLands, setGovernedLands] = useState([]);
   const [landsSearch, setLandsSearch] = useState('');
@@ -228,13 +230,13 @@ export default function GovernancePanel({
   }, [initialProposalId, open]);
 
   useEffect(() => {
-    if (!open || typeof window === 'undefined') return undefined;
+    if (!open || desktopWin?.isMinimized || typeof window === 'undefined') return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape') onClose?.();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, desktopWin?.isMinimized, onClose]);
 
   useEffect(() => {
     setVisibleLandsCount(INITIAL_LANDS_VISIBLE);
@@ -569,7 +571,7 @@ export default function GovernancePanel({
         { defaultName: selectedLand.parcelId }
       )
     : selectedParcelId;
-  const expandedDesktop = !isMobile && isExpanded;
+  const expandedDesktop = !isMobile && (desktopWin ? desktopWin.isExpanded : isExpanded);
 
   return (
     <div
@@ -593,6 +595,26 @@ export default function GovernancePanel({
         {/* Header */}
         <div className="gov-header">
           <div className="gov-header-title">
+            {!isMobile && (
+              <div className="gov-inline-group">
+                <DesktopWindowControls
+                  compact
+                  viewLabel="Governance"
+                  expandTestId="governance-expand-btn"
+                  showMinimize={Boolean(desktopWin)}
+                  isExpandedOverride={expandedDesktop}
+                  onToggleExpandOverride={() => {
+                    triggerHaptic('tap');
+                    if (desktopWin) desktopWin.toggleExpand();
+                    else setIsExpanded((prev) => !prev);
+                  }}
+                />
+                <InfoTip title="Full-Screen View" mode="popover" align="left">
+                  Minimize Governance to the bottom dock or expand to full screen on desktop so you
+                  can browse more lands, proposals, and DAO tables side-by-side at once.
+                </InfoTip>
+              </div>
+            )}
             <XeroIcon emoji="🏛️" size={20} />
             <h2>Governance</h2>
             {pendingTotal > 0 && (
@@ -625,36 +647,6 @@ export default function GovernancePanel({
                 <InfoTip title="Activities & Games" mode="popover" align="right">
                   Open the playable Activities Gallery and Builder to launch hunts, interactive
                   games, or quests directly on your lands.
-                </InfoTip>
-              </div>
-            )}
-            {!isMobile && (
-              <div className="gov-inline-group">
-                <button
-                  type="button"
-                  className={`btn btn-sm gov-expand-btn ${expandedDesktop ? 'is-active' : ''}`}
-                  data-testid="governance-expand-btn"
-                  aria-pressed={expandedDesktop}
-                  aria-label={
-                    expandedDesktop
-                      ? 'Restore compact Governance window'
-                      : 'Expand Governance to full screen'
-                  }
-                  title={
-                    expandedDesktop
-                      ? 'Restore compact window'
-                      : 'Expand Governance to full screen'
-                  }
-                  onClick={() => {
-                    triggerHaptic('tap');
-                    setIsExpanded((prev) => !prev);
-                  }}
-                >
-                  <XeroIcon emoji={expandedDesktop ? '↙️' : '↗️'} size={15} />
-                </button>
-                <InfoTip title="Full-Screen View" mode="popover" align="right">
-                  Toggle full-screen mode on desktop so you can browse more lands, proposals, and
-                  DAO tables side-by-side at once.
                 </InfoTip>
               </div>
             )}

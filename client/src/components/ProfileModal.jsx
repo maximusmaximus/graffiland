@@ -56,6 +56,7 @@ import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
 import SnapshotScrubBar from './SnapshotScrubBar.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 function formatMonthYear(iso) {
@@ -1015,6 +1016,9 @@ export default function ProfileModal({
     >
       <div className="modal-card profile-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header" style={{ marginBottom: 10 }}>
+          <DesktopWindowControls
+            viewLabel={profile?.username ? `Profile @${profile.username}` : 'Profile'}
+          />
           <h2 className="modal-title">
             <UserHandleBadge
               user={profile || (isOwnTarget ? user : null)}

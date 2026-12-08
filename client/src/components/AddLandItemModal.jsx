@@ -30,6 +30,7 @@ import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import CopyLinkIcon from './CopyLinkIcon.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const SUPPORTED_ITEM_TYPES = [
@@ -734,6 +735,7 @@ export default function AddLandItemModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
+          <DesktopWindowControls viewLabel={`Add 3D Item to ${landDisplayName}`} />
           <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <span className="add-item-plus-badge">+</span>
             <span>Add 3D Item to {landDisplayName}</span>
