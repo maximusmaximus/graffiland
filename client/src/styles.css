@@ -9143,29 +9143,60 @@ html.publish-modal-open .webgl-overlay {
 
 .mobile-parcel-header {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 6px 6px 8px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(10, 15, 28, 0.96);
+  overflow: visible;
+}
+
+.plot-visit-header-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  position: relative;
 }
 
 .plot-visit-header-main {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 5px 8px;
+  flex-wrap: nowrap;
   min-width: 0;
+  min-height: 32px;
   flex: 1 1 auto;
+  position: relative;
+  z-index: 1;
 }
 
 .plot-visit-title-tags {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 5px;
+  flex-wrap: nowrap;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 4px;
+}
+
+.plot-visit-title-tags::-webkit-scrollbar {
+  display: none;
+}
+
+.plot-visit-title-tags .badge {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .plot-views-counter {
@@ -9252,8 +9283,13 @@ html.publish-modal-open .webgl-overlay {
 .plot-visit-header-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  align-self: flex-start;
+  justify-content: flex-end;
+  gap: 5px;
   flex-shrink: 0;
+  margin-left: auto;
+  position: relative;
+  z-index: 2;
 }
 
 .plot-info-popover-content {
@@ -9287,9 +9323,55 @@ html.publish-modal-open .webgl-overlay {
 
 .mobile-parcel-title {
   margin: 0;
+  padding: 0;
   font-size: 17px;
   font-weight: 800;
   line-height: 1.2;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+}
+
+.mobile-parcel-title.is-title-faded {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0%,
+    #000 calc(100% - min(36px, 38%)),
+    rgba(0, 0, 0, 0.35) calc(100% - min(12px, 14%)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 0%,
+    #000 calc(100% - min(36px, 38%)),
+    rgba(0, 0, 0, 0.35) calc(100% - min(12px, 14%)),
+    transparent 100%
+  );
+}
+
+@media (max-width: 420px) {
+  .plot-visit-header .plot-visit-title-tags {
+    gap: 4px;
+  }
+
+  .plot-visit-header .plot-visit-title-tags .badge {
+    padding: 2px 7px;
+  }
+
+  .plot-visit-header .plot-views-counter {
+    padding: 2px 7px;
+    font-size: 10px;
+    gap: 4px;
+  }
+}
+
+@media (max-width: 360px) {
+  .plot-visit-header .plot-visit-header-actions {
+    gap: 4px;
+  }
 }
 
 .mobile-parcel-map-frame {
@@ -9571,6 +9653,11 @@ html.publish-modal-open .webgl-overlay {
 
 .plot-visit-header {
   flex-shrink: 0;
+  overflow: visible;
+}
+
+.plot-visit-shell.is-desktop .plot-visit-header {
+  padding: 7px 8px 8px 14px;
 }
 
 .plot-visit-subhead {
@@ -9875,12 +9962,13 @@ html.publish-modal-open .webgl-overlay {
   position: relative;
   z-index: 1150;
   margin: max(8px, env(safe-area-inset-top)) 10px 0;
-  padding: 8px 11px;
+  padding: 6px 6px 8px 11px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(8, 14, 28, 0.78);
   backdrop-filter: blur(12px);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  overflow: visible;
 }
 
 .plot-visit-shell.is-mobile.is-clean-fullscreen .plot-visit-drawer-wrap {

@@ -204,6 +204,8 @@ export default function PlotVisitView({
   const [desktopSplitDragging, setDesktopSplitDragging] = useState(false);
   const desktopShellRef = useRef(null);
   const stageWrapRef = useRef(null);
+  const headerTitleRef = useRef(null);
+  const [titleOverflowing, setTitleOverflowing] = useState(false);
   const desktopDragCleanupRef = useRef(null);
   const [cleanChromeInsets, setCleanChromeInsets] = useState({ topPx: null, bottomPx: null });
   const [focusParcelTick, setFocusParcelTick] = useState(0);
@@ -2371,6 +2373,63 @@ export default function PlotVisitView({
     !user && activeParcel && !loading && !error && !loginBannerDismissed
   );
 
+  // Detect when the single-line Land title exceeds the space beside the top-right
+  // action buttons so CSS mask-image fades only overflowing titles into the button area.
+  const syncTitleOverflow = useCallback(() => {
+    const el = headerTitleRef.current;
+    if (!el) return;
+    const isOverflowing = el.scrollWidth > el.clientWidth + 1;
+    setTitleOverflowing((prev) => (prev === isOverflowing ? prev : isOverflowing));
+  }, []);
+
+  const hasHeaderUser = Boolean(user);
+  useEffect(() => {
+    let active = true;
+    const run = () => {
+      if (active) syncTitleOverflow();
+    };
+    run();
+    const rafId =
+      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(run)
+        : 0;
+    const titleEl = headerTitleRef.current;
+    const rowEl = titleEl?.closest?.('.plot-visit-header-top') || null;
+    let ro = null;
+    if (typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(run);
+      if (titleEl) ro.observe(titleEl);
+      if (rowEl && rowEl !== titleEl) ro.observe(rowEl);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', run);
+    }
+    const fontsReady =
+      typeof document !== 'undefined' && document.fonts && typeof document.fonts.ready?.then === 'function'
+        ? document.fonts.ready
+        : null;
+    if (fontsReady) {
+      fontsReady.then(run).catch(() => {});
+    }
+    return () => {
+      active = false;
+      if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      ro?.disconnect?.();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', run);
+      }
+    };
+  }, [
+    syncTitleOverflow,
+    landDisplayName,
+    loading,
+    isDesktop,
+    activeParcel?.parcelId,
+    hasHeaderUser
+  ]);
+
   // Measure the live rendered bottom edge of the floating top Land header + any visible banner
   // and the floating bottom selector drawer so the map toolbar buttons always sit cleanly below
   // the header card (even when the title/badges wrap onto 2-4 rows) and the 3D Land camera +
@@ -2499,122 +2558,131 @@ export default function PlotVisitView({
       data-selected-target={selectedTarget}
       data-fullscreen-map={isCleanFullscreenMobile || isMapFull ? 'true' : 'false'}
     >
-      {/* Top Bar: Land Name, Status Tag, In-Person & Page Views Counter, Share, and Close */}
+      {/* Top Bar: Single-line Land Name (fades into top-right actions if long), flush top-right buttons, and full-width metadata tags row */}
       <header className="mobile-parcel-header plot-visit-header" data-testid="plot-visit-header">
-        <div className="plot-visit-header-main">
-          <h1 className="mobile-parcel-title">
-            {loading ? 'Loading Land…' : landDisplayName}
-          </h1>
-          {activeParcel && (
-            <div className="plot-visit-title-tags">
-              <span
-                className={`badge ${isFrozen ? 'badge-error' : 'teal'}`}
-                data-testid="plot-status-badge"
-                style={{ fontSize: 10, flexShrink: 0 }}
-              >
-                {isFrozen ? '❄️ Frozen' : '✅ Open'}
-              </span>
-              {!isFrozen && requiresApproval && (
-                <span
-                  className="badge gold"
-                  data-testid="plot-approval-required-badge"
-                  style={{ fontSize: 10, flexShrink: 0 }}
-                  title="The land holder enabled Require Approval — guest submissions wait for owner approval"
-                >
-                  🛡️ Approval Required
-                </span>
-              )}
-              {activeParcel.landDeed?.tokenId ? (
-                <span
-                  className="badge teal mono"
-                  data-testid="plot-land-deed-badge"
-                  style={{ fontSize: 10, flexShrink: 0 }}
-                  title={`Permanent ERC-721 Land Deed NFT #${activeParcel.landDeed.tokenId}`}
-                >
-                  🏷️ Deed #{activeParcel.landDeed.tokenId}
-                </span>
-              ) : null}
-              {activeParcel.activeLandListing ? (
+        <div className="plot-visit-header-top" data-testid="plot-visit-header-top">
+          <div className="plot-visit-header-main">
+            <h1
+              ref={headerTitleRef}
+              className={`mobile-parcel-title ${titleOverflowing ? 'is-title-faded' : ''}`.trim()}
+              data-testid="plot-visit-title"
+              data-title-overflow={titleOverflowing ? 'true' : 'false'}
+              title={loading ? undefined : landDisplayName}
+            >
+              {loading ? 'Loading Land…' : landDisplayName}
+            </h1>
+          </div>
+
+          <div className="plot-visit-header-actions" data-testid="plot-visit-header-actions">
+            <GlobalNotificationBell compact testId="plot-visit-notif-bell-btn" />
+            {activeParcel && (
+              <>
                 <button
                   type="button"
-                  className="badge gold mono"
-                  data-testid="plot-land-forsale-badge"
-                  style={{ fontSize: 10, flexShrink: 0, cursor: 'pointer', border: 'none' }}
-                  title={`Land Deed listed for ${activeParcel.activeLandListing.priceEth} ETH — tap to inspect`}
-                  onClick={() => {
-                    setSelectedTarget('land');
-                    setSelectedSculptureId('');
-                    setDetailsExpanded(true);
-                  }}
+                  className="btn btn-sm"
+                  data-testid="plot-share-btn"
+                  aria-label="Copy parcel share link"
+                  title="Copy share link"
+                  onClick={handleCopyShareLink}
                 >
-                  💎 {activeParcel.activeLandListing.priceEth} ETH
+                  <XeroIcon emoji="🔗" size={16} />
                 </button>
-              ) : null}
-              <span
-                className="plot-views-counter mono"
-                data-testid="plot-views-counter"
-                aria-label={`${inPersonViewsCount} in-person views, ${pageViewsCount} page views`}
-                title={`${inPersonViewsCount} in-person views · ${pageViewsCount} page views`}
-              >
-                <span className="plot-views-item is-irl" data-testid="plot-in-person-views">
-                  <XeroIcon emoji="🚶" size={11} />
-                  <strong>{formatCompactViewCount(inPersonViewsCount)}</strong>
-                  <span>IRL</span>
-                </span>
-                <span className="plot-views-dot" aria-hidden="true">·</span>
-                <span className="plot-views-item is-page" data-testid="plot-page-views">
-                  <XeroIcon emoji="👁️" size={11} />
-                  <strong>{formatCompactViewCount(pageViewsCount)}</strong>
-                  <span>views</span>
-                </span>
-              </span>
-            </div>
-          )}
+                <a
+                  href={buildLandShareToXUrl({
+                    parcelId: activeParcel.parcelId,
+                    customName: activeParcel.customName || '',
+                    landName: landDisplayName,
+                    isOwnLand: isLandOwner
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-sm plot-share-x-btn"
+                  data-testid="plot-share-x-btn"
+                  aria-label={`Share ${landDisplayName} on X`}
+                  title={`Share ${landDisplayName} on X (Twitter)`}
+                >
+                  <XLogoIcon size={14} />
+                </a>
+              </>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm is-red-close-btn"
+              data-testid="plot-close-btn"
+              aria-label={isDesktop ? 'Close land view' : 'Close parcel visit view'}
+              title="Close"
+              onClick={onClose}
+            >
+              <XeroIcon emoji="❌" size={14} />
+            </button>
+          </div>
         </div>
 
-        <div className="plot-visit-header-actions">
-          <GlobalNotificationBell compact testId="plot-visit-notif-bell-btn" />
-          {activeParcel && (
-            <>
+        {activeParcel && (
+          <div className="plot-visit-title-tags" data-testid="plot-visit-title-tags">
+            <span
+              className={`badge ${isFrozen ? 'badge-error' : 'teal'}`}
+              data-testid="plot-status-badge"
+              style={{ fontSize: 10, flexShrink: 0 }}
+            >
+              {isFrozen ? '❄️ Frozen' : '✅ Open'}
+            </span>
+            {!isFrozen && requiresApproval && (
+              <span
+                className="badge gold"
+                data-testid="plot-approval-required-badge"
+                style={{ fontSize: 10, flexShrink: 0 }}
+                title="The land holder enabled Require Approval — guest submissions wait for owner approval"
+              >
+                🛡️ Approval Required
+              </span>
+            )}
+            {activeParcel.landDeed?.tokenId ? (
+              <span
+                className="badge teal mono"
+                data-testid="plot-land-deed-badge"
+                style={{ fontSize: 10, flexShrink: 0 }}
+                title={`Permanent ERC-721 Land Deed NFT #${activeParcel.landDeed.tokenId}`}
+              >
+                🏷️ Deed #{activeParcel.landDeed.tokenId}
+              </span>
+            ) : null}
+            {activeParcel.activeLandListing ? (
               <button
                 type="button"
-                className="btn btn-sm"
-                data-testid="plot-share-btn"
-                aria-label="Copy parcel share link"
-                title="Copy share link"
-                onClick={handleCopyShareLink}
+                className="badge gold mono"
+                data-testid="plot-land-forsale-badge"
+                style={{ fontSize: 10, flexShrink: 0, cursor: 'pointer', border: 'none' }}
+                title={`Land Deed listed for ${activeParcel.activeLandListing.priceEth} ETH — tap to inspect`}
+                onClick={() => {
+                  setSelectedTarget('land');
+                  setSelectedSculptureId('');
+                  setDetailsExpanded(true);
+                }}
               >
-                <XeroIcon emoji="🔗" size={16} />
+                💎 {activeParcel.activeLandListing.priceEth} ETH
               </button>
-              <a
-                href={buildLandShareToXUrl({
-                  parcelId: activeParcel.parcelId,
-                  customName: activeParcel.customName || '',
-                  landName: landDisplayName,
-                  isOwnLand: isLandOwner
-                })}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-sm plot-share-x-btn"
-                data-testid="plot-share-x-btn"
-                aria-label={`Share ${landDisplayName} on X`}
-                title={`Share ${landDisplayName} on X (Twitter)`}
-              >
-                <XLogoIcon size={14} />
-              </a>
-            </>
-          )}
-          <button
-            type="button"
-            className="btn btn-sm is-red-close-btn"
-            data-testid="plot-close-btn"
-            aria-label={isDesktop ? 'Close land view' : 'Close parcel visit view'}
-            title="Close"
-            onClick={onClose}
-          >
-            <XeroIcon emoji="❌" size={14} />
-          </button>
-        </div>
+            ) : null}
+            <span
+              className="plot-views-counter mono"
+              data-testid="plot-views-counter"
+              aria-label={`${inPersonViewsCount} in-person views, ${pageViewsCount} page views`}
+              title={`${inPersonViewsCount} in-person views · ${pageViewsCount} page views`}
+            >
+              <span className="plot-views-item is-irl" data-testid="plot-in-person-views">
+                <XeroIcon emoji="🚶" size={11} />
+                <strong>{formatCompactViewCount(inPersonViewsCount)}</strong>
+                <span>IRL</span>
+              </span>
+              <span className="plot-views-dot" aria-hidden="true">·</span>
+              <span className="plot-views-item is-page" data-testid="plot-page-views">
+                <XeroIcon emoji="👁️" size={11} />
+                <strong>{formatCompactViewCount(pageViewsCount)}</strong>
+                <span>views</span>
+              </span>
+            </span>
+          </div>
+        )}
       </header>
 
       {approvalBanner?.message && (
