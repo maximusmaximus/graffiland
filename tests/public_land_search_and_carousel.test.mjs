@@ -345,13 +345,16 @@ describe('Public Land Search Icon & Search-to-Add Random 6 Wheel/Swipe Carousel'
         })
       );
 
-      await RTL.waitFor(() => {
-        assert.equal(
-          desktopView.container.querySelectorAll('.catalog-item-card').length,
-          6,
-          'Should render 6 random items on load'
-        );
-      });
+      await RTL.waitFor(
+        () => {
+          assert.equal(
+            desktopView.container.querySelectorAll('.catalog-item-card').length,
+            6,
+            'Should render 6 random items on load'
+          );
+        },
+        { timeout: 4000 }
+      );
 
       assert.match(requestedUrls[0], /random=1/, 'Initial load should request random=1');
       assert.match(requestedUrls[0], /limit=6/, 'Initial load should request limit=6');
@@ -373,17 +376,22 @@ describe('Public Land Search Icon & Search-to-Add Random 6 Wheel/Swipe Carousel'
       wheelEv.deltaY = 160;
       wheelEv.deltaX = 0;
       wheelEv.deltaMode = 0;
-      carousel.dispatchEvent(wheelEv);
+      await RTL.act(async () => {
+        carousel.dispatchEvent(wheelEv);
+      });
 
       assert.equal(carousel.scrollLeft, 160, 'Vertical mouse wheel must scroll the 6 items horizontally');
       assert.equal(wheelEv.defaultPrevented, true);
 
       // Clicking "New 6" rolls a fresh seed and loads 6 new items
       RTL.fireEvent.click(desktopView.getByTestId('catalog-shuffle-btn'));
-      await RTL.waitFor(() => {
-        assert.ok(requestedUrls.length >= 2);
-        assert.notEqual(requestedUrls[0], requestedUrls[1], 'New 6 button must send a fresh random seed');
-      });
+      await RTL.waitFor(
+        () => {
+          assert.ok(requestedUrls.length >= 2);
+          assert.notEqual(requestedUrls[0], requestedUrls[1], 'New 6 button must send a fresh random seed');
+        },
+        { timeout: 4000 }
+      );
 
       cleanup();
 

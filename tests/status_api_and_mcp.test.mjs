@@ -284,6 +284,30 @@ describe('Public Status API, Probe History, MCP Status Tools & Discovery', () =>
     const rBadge = await worker.fetch(new Request('https://spray.land/status/badge.svg'), env, ctx);
     assert.equal(rBadge.status, 200);
     assert.match(rBadge.headers.get('content-type') || '', /image\/svg\+xml/);
+    assert.equal(rBadge.headers.get('x-status-source'), 'live-status-d1');
+
+    // Named /status/badge-<metric>.svg & /api/public/status/badge-<metric>.svg serve live D1 shields
+    const namedBadgeChecks = [
+      { url: 'https://spray.land/status/badge-lands.svg', expectLabel: 'virtual lands', expectVal: '>1<' },
+      { url: 'https://spray.land/status/badge-artworks.svg', expectLabel: '3D artworks', expectVal: />[0-9]+</ },
+      { url: 'https://spray.land/status/badge-uptime.svg', expectLabel: 'uptime 90d', expectVal: /%/ },
+      { url: 'https://spray.land/status/badge-models.svg', expectLabel: '3D models', expectVal: /[0-9],[0-9]{3}/ },
+      { url: 'https://spray.land/status/badge-backup.svg', expectLabel: 'DR backup', expectVal: /svg/ },
+      { url: 'https://api.spray.land/api/public/status/badge-lands.svg', expectLabel: 'virtual lands', expectVal: '>1<' }
+    ];
+    for (const check of namedBadgeChecks) {
+      const rNamed = await worker.fetch(new Request(check.url), env, ctx);
+      assert.equal(rNamed.status, 200, check.url);
+      assert.match(rNamed.headers.get('content-type') || '', /image\/svg\+xml/, check.url);
+      assert.equal(rNamed.headers.get('x-status-source'), 'live-status-d1', check.url);
+      const svg = await rNamed.text();
+      assert.ok(svg.includes(check.expectLabel), `${check.url} should include label ${check.expectLabel}`);
+      if (typeof check.expectVal === 'string') {
+        assert.ok(svg.includes(check.expectVal), `${check.url} should include ${check.expectVal}`);
+      } else {
+        assert.match(svg, check.expectVal, check.url);
+      }
+    }
 
     const rFeed = await worker.fetch(new Request('https://spray.land/status/feed.xml'), env, ctx);
     assert.equal(rFeed.status, 200);
@@ -362,7 +386,7 @@ describe('Public Status API, Probe History, MCP Status Tools & Discovery', () =>
     );
     assert.equal(rUnknownModel.headers.get('x-static-fallback'), '/status/og/model-nonexistent999.png');
 
-    // Missing DB binding falls through directly to pre-rendered static env.ASSETS PNG
+    // Missing DB binding falls through directly to pre-rendered static env.ASSETS PNG & SVG badges
     const rNoDbFallback = await worker.fetch(
       new Request('https://spray.land/status/og/overview.png'),
       { ...envWithAssets, DB: null },
@@ -370,6 +394,14 @@ describe('Public Status API, Probe History, MCP Status Tools & Discovery', () =>
     );
     assert.equal(rNoDbFallback.status, 200);
     assert.equal(rNoDbFallback.headers.get('x-static-fallback'), '/status/og/overview.png');
+
+    const rNoDbBadgeFallback = await worker.fetch(
+      new Request('https://spray.land/status/badge-lands.svg'),
+      { ...envWithAssets, DB: null },
+      ctx
+    );
+    assert.equal(rNoDbBadgeFallback.status, 200);
+    assert.equal(rNoDbBadgeFallback.headers.get('x-static-fallback'), '/status/badge-lands.svg');
 
     // Simulated D1 query outage still returns a valid 200 image/png without 500ing
     const envOutage = {

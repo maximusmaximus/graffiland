@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, API_BASE } from '../utils/api.js';
 import { requestGlbThumbnail } from '../utils/catalogThumbnailRenderer.js';
 import InfoTip from './InfoTip.jsx';
@@ -227,8 +227,10 @@ export default function Catalog3DSearchBox({
     }
   }, [items.length]);
 
-  // Desktop mouse wheel -> smooth horizontal scroll across the catalog cards
-  useEffect(() => {
+  // Desktop mouse wheel -> smooth horizontal scroll across the catalog cards.
+  // Attached via useLayoutEffect so the non-passive listener is active synchronously as soon as
+  // the carousel enters the DOM (no post-commit passive-effect gap).
+  useLayoutEffect(() => {
     const el = carouselRef.current;
     if (!el) return undefined;
 

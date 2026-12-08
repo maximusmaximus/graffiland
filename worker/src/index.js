@@ -2273,13 +2273,26 @@ export default {
     const statusApiMatch = pathname.match(/^\/api\/public\/status(?:\/([a-z]+))?\/?$/i);
     const statusMdPageMatch = pathname.match(/^\/status(?:\/(network|models|features|stats|lands|backups))?\/?$/i);
     const isStatusFeed = pathname === '/status/feed.xml' || pathname === '/api/public/status/feed.xml';
-    const isStatusBadge = pathname === '/status/badge.svg' || pathname === '/api/public/status/badge.svg';
+    const statusBadgeMatch = pathname.match(
+      /^\/(?:api\/public\/)?status\/badge(?:-(uptime|lands|artworks|models|backup))?\.svg$/i
+    );
+    const isStatusBadge = Boolean(statusBadgeMatch);
+    const isStaticStatusBadgePath = isStatusBadge && pathname.startsWith('/status/');
+    const badgeMetric = isStatusBadge
+      ? String(statusBadgeMatch?.[1] || url.searchParams.get('metric') || 'status').toLowerCase()
+      : String(url.searchParams.get('metric') || '').toLowerCase();
     const wantStatusPageMd =
       statusMdPageMatch &&
       isReadMethod &&
       wantsMarkdownResponse(request.headers.get('Accept') || '', url.searchParams.get('format') || '');
 
-    if (isReadMethod && (statusApiMatch || isStatusFeed || isStatusBadge || wantStatusPageMd)) {
+    if (
+      isReadMethod &&
+      (statusApiMatch ||
+        isStatusFeed ||
+        (isStatusBadge && (!isStaticStatusBadgePath || env?.DB)) ||
+        wantStatusPageMd)
+    ) {
       try {
         const sectionRaw = String(
           statusApiMatch?.[1] || statusMdPageMatch?.[1] || 'overview'
@@ -2300,7 +2313,7 @@ export default {
 
         const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
         const cacheKey = new Request(
-          `${url.origin}/__internal_status_cache/v1?sec=${sectionRaw}&feed=${isStatusFeed ? 1 : 0}&badge=${isStatusBadge ? 1 : 0}&metric=${encodeURIComponent(url.searchParams.get('metric') || '')}&md=${wantStatusPageMd || wantsMarkdownResponse(request.headers.get('Accept') || '', url.searchParams.get('format') || '') ? 1 : 0}`,
+          `${url.origin}/__internal_status_cache/v1?sec=${sectionRaw}&feed=${isStatusFeed ? 1 : 0}&badge=${isStatusBadge ? 1 : 0}&metric=${encodeURIComponent(badgeMetric)}&md=${wantStatusPageMd || wantsMarkdownResponse(request.headers.get('Accept') || '', url.searchParams.get('format') || '') ? 1 : 0}`,
           { method: 'GET' }
         );
         if (edgeCache && url.searchParams.get('fresh') !== '1') {
@@ -2333,7 +2346,6 @@ export default {
             }
           });
         } else if (isStatusBadge) {
-          const metric = String(url.searchParams.get('metric') || 'status').toLowerCase();
           let badgeOpts = {
             label: 'SPRAY.LAND',
             value: snap.overview.overallStatus,
@@ -2344,23 +2356,24 @@ export default {
                 ? 'warn'
                 : 'ok'
           };
-          if (metric === 'uptime') {
+          if (badgeMetric === 'uptime') {
             badgeOpts = { label: 'uptime 90d', value: `${snap.overview.uptime90dPct}%`, tone: 'ok' };
-          } else if (metric === 'lands') {
+          } else if (badgeMetric === 'lands') {
             badgeOpts = { label: 'virtual lands', value: `${snap.stats.lands}`, tone: 'ok' };
-          } else if (metric === 'artworks') {
+          } else if (badgeMetric === 'artworks') {
             badgeOpts = { label: '3D artworks', value: `${snap.stats.activeSculptures}`, tone: 'pink' };
-          } else if (metric === 'models') {
+          } else if (badgeMetric === 'models') {
             badgeOpts = {
               label: '3D models',
               value: `${snap.models.totalAssetsIndexed.toLocaleString('en-US')}`,
               tone: 'ok'
             };
-          } else if (metric === 'backup') {
+          } else if (badgeMetric === 'backup') {
+            const bkHealth = String(snap.backups?.health || 'ready');
             badgeOpts = {
               label: 'DR backup',
-              value: snap.backups.health === 'healthy' ? 'verified' : snap.backups.health.replace(/_/g, ' '),
-              tone: snap.backups.health === 'healthy' ? 'ok' : 'warn'
+              value: bkHealth === 'healthy' ? 'verified' : bkHealth.replace(/_/g, ' '),
+              tone: bkHealth === 'healthy' ? 'ok' : 'warn'
             };
           }
           outResp = new Response(renderStatusBadgeSvg(badgeOpts), {
@@ -2368,7 +2381,9 @@ export default {
             headers: {
               'content-type': 'image/svg+xml; charset=utf-8',
               'access-control-allow-origin': '*',
-              'cache-control': 'public, max-age=120, stale-while-revalidate=600'
+              'cache-control': 'public, max-age=120, stale-while-revalidate=600',
+              'x-content-type-options': 'nosniff',
+              'x-status-source': 'live-status-d1'
             }
           });
         } else if (
@@ -2427,7 +2442,10 @@ export default {
         }
         return outResp;
       } catch (err) {
-        return jsonResponse({ error: err?.message || 'Status snapshot unavailable' }, 500, request);
+        if (!isStaticStatusBadgePath) {
+          return jsonResponse({ error: err?.message || 'Status snapshot unavailable' }, 500, request);
+        }
+        // Outage-safe: fall through to pre-rendered static `/status/badge*.svg` inside env.ASSETS
       }
     }
 
