@@ -1068,6 +1068,105 @@ export function computeClosestVerticalBarFade(
   return { multipliers, fadeWeights, closestIndex };
 }
 
+function pointToRectDistancePx(px, py, rect) {
+  const rx0 = Number(rect?.x);
+  const ry0 = Number(rect?.y);
+  const rw = Number(rect?.w);
+  const rh = Number(rect?.h);
+  if (!Number.isFinite(rx0) || !Number.isFinite(ry0) || !Number.isFinite(rw) || !Number.isFinite(rh) || rw <= 0 || rh <= 0) {
+    return Infinity;
+  }
+  const rx1 = rx0 + rw;
+  const ry1 = ry0 + rh;
+  const dx = px < rx0 ? rx0 - px : px > rx1 ? px - rx1 : 0;
+  const dy = py < ry0 ? ry0 - py : py > ry1 ? py - ry1 : 0;
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * Computes per-corner alpha multipliers for the prism's top diamond rim so the closest
+ * front top corner smoothly softens ONLY when a tall 3D model's projected screen bounds
+ * pass behind or very near that front corner joint. Short/grounded models keep a crisp
+ * 100% top rim.
+ */
+export function computeFrontTopCornerFade(
+  top,
+  closestVertFade,
+  modelScreenRects = null,
+  { frontTopCornerAlpha = 0.36, padPx = 8, featherPx = 18 } = {}
+) {
+  const neutral = {
+    cornerMultipliers: [1, 1, 1, 1],
+    overlapWeight: 0,
+    cornerIndex: -1
+  };
+  if (
+    !Array.isArray(top) ||
+    top.length < 4 ||
+    !closestVertFade ||
+    !Array.isArray(closestVertFade.fadeWeights) ||
+    !Array.isArray(modelScreenRects) ||
+    modelScreenRects.length === 0
+  ) {
+    return neutral;
+  }
+  const ci = Number(closestVertFade.closestIndex);
+  if (!Number.isInteger(ci) || ci < 0 || ci > 3) return neutral;
+  const fw = Math.max(0, Math.min(1, Number(closestVertFade.fadeWeights[ci]) || 0));
+  if (fw <= 0.15) return neutral;
+
+  const pCorner = top[ci];
+  const pPrev = top[(ci + 3) % 4];
+  const pNext = top[(ci + 1) % 4];
+  if (
+    !Number.isFinite(Number(pCorner?.x)) ||
+    !Number.isFinite(Number(pCorner?.y)) ||
+    !Number.isFinite(Number(pPrev?.x)) ||
+    !Number.isFinite(Number(pPrev?.y)) ||
+    !Number.isFinite(Number(pNext?.x)) ||
+    !Number.isFinite(Number(pNext?.y))
+  ) {
+    return neutral;
+  }
+
+  // Sample the front top corner vertex and inner near-half along both incident top rim edges
+  const samples = [
+    { x: Number(pCorner.x), y: Number(pCorner.y) },
+    { x: (Number(pCorner.x) * 3 + Number(pPrev.x)) * 0.25, y: (Number(pCorner.y) * 3 + Number(pPrev.y)) * 0.25 },
+    { x: (Number(pCorner.x) + Number(pPrev.x)) * 0.5, y: (Number(pCorner.y) + Number(pPrev.y)) * 0.5 },
+    { x: (Number(pCorner.x) * 3 + Number(pNext.x)) * 0.25, y: (Number(pCorner.y) * 3 + Number(pNext.y)) * 0.25 },
+    { x: (Number(pCorner.x) + Number(pNext.x)) * 0.5, y: (Number(pCorner.y) + Number(pNext.y)) * 0.5 }
+  ];
+
+  let minDist = Infinity;
+  for (const rect of modelScreenRects) {
+    for (const s of samples) {
+      const d = pointToRectDistancePx(s.x, s.y, rect);
+      if (d < minDist) minDist = d;
+      if (minDist === 0) break;
+    }
+    if (minDist === 0) break;
+  }
+  const safePad = Math.max(0, Number(padPx) || 0);
+  const safeFeather = Math.max(1, Number(featherPx) || 18);
+  if (!Number.isFinite(minDist) || minDist >= safePad + safeFeather) {
+    return neutral;
+  }
+
+  const rawOverlap =
+    minDist <= safePad ? 1 : Math.max(0, 1 - (minDist - safePad) / safeFeather);
+  const overlapWeight = Number((rawOverlap * fw).toFixed(4));
+  const targetAlpha = Math.max(0.15, Math.min(0.92, Number(frontTopCornerAlpha) || 0.36));
+  const cornerMultipliers = [1, 1, 1, 1];
+  cornerMultipliers[ci] = Number((1 - (1 - targetAlpha) * overlapWeight).toFixed(4));
+
+  return {
+    cornerMultipliers,
+    overlapWeight,
+    cornerIndex: ci
+  };
+}
+
 /**
  * Draws a 3D prism wireframe on Canvas2D with smooth camera-depth fading so the boundary
  * lines closest to the user are crisp and lines on the opposite side of the figure are
@@ -1089,6 +1188,8 @@ export function drawDepthFadedPrismEdges(
     fadeOccludedBottom = true,
     fadeClosestVerticalEdge = false,
     closestVerticalAlpha = 0.18,
+    modelScreenRects = null,
+    frontTopCornerAlpha = 0.36,
     viewportWidth = 0,
     viewportHeight = 0,
     fadeNearWhenUncontained = true,
@@ -1111,14 +1212,23 @@ export function drawDepthFadedPrismEdges(
         closestVerticalAlpha
       })
     : null;
+  const frontTopCornerFade =
+    closestVertFade && Array.isArray(modelScreenRects) && modelScreenRects.length > 0
+      ? computeFrontTopCornerFade(geom.top, closestVertFade, modelScreenRects, {
+          frontTopCornerAlpha
+        })
+      : null;
   const rawEdges = includeBottomEdges
     ? fade.edges
     : fade.edges.filter((edge) => edge.kind !== 'bottom');
 
   const styledEdges = rawEdges.map((edge) => {
     let alphaMul = 1;
+    let alphaMulA = 1;
+    let alphaMulB = 1;
     let tier = 2; // 0 = occluded bottom/back, 1 = visible bottom/vertical, 2 = top rim
     let frontVertFadeWeight = 0;
+    let frontTopSoftenWeight = 0;
     if (visibility?.is3DProjected) {
       if (edge.kind === 'bottom') {
         const vis = visibility.bottomEdgeVisibility[edge.index] ?? 1;
@@ -1142,12 +1252,23 @@ export function drawDepthFadedPrismEdges(
         tier = Math.min(tier, 0.4);
       }
     }
+    if (frontTopCornerFade && frontTopCornerFade.overlapWeight > 0 && edge.kind === 'top') {
+      const nextIdx = (edge.index + 1) % 4;
+      alphaMulA = frontTopCornerFade.cornerMultipliers[edge.index] ?? 1;
+      alphaMulB = frontTopCornerFade.cornerMultipliers[nextIdx] ?? 1;
+      if (alphaMulA < 0.999 || alphaMulB < 0.999) {
+        frontTopSoftenWeight = frontTopCornerFade.overlapWeight;
+      }
+    }
+    const effAlphaA = edge.alphaA * alphaMul * alphaMulA;
+    const effAlphaB = edge.alphaB * alphaMul * alphaMulB;
     return {
       ...edge,
-      effAlphaA: edge.alphaA * alphaMul,
-      effAlphaB: edge.alphaB * alphaMul,
-      effAvgAlpha: edge.avgAlpha * alphaMul,
+      effAlphaA,
+      effAlphaB,
+      effAvgAlpha: (effAlphaA + effAlphaB) * 0.5,
       frontVertFadeWeight,
+      frontTopSoftenWeight,
       tier
     };
   });
@@ -1191,6 +1312,7 @@ export function drawDepthFadedPrismEdges(
 
       for (const edge of tierEdges) {
         const fvWeight = Number(edge.frontVertFadeWeight || 0);
+        const ftWeight = Number(edge.frontTopSoftenWeight || 0);
         if (skipWhenOccluded && fvWeight > 0.35) {
           // Omit heavy dark halo behind the faded front vertical bar so no dark seam cuts through models
           continue;
@@ -1205,7 +1327,8 @@ export function drawDepthFadedPrismEdges(
         const closeBlurDamp =
           closeFadeStrength > 0 ? 1 - closeFadeStrength * 0.55 * (1 - edge.depthT) : 1;
         const frontVertBlurDamp = fvWeight > 0 ? 1 - fvWeight * 0.82 : 1;
-        const blurDamp = closeBlurDamp * frontVertBlurDamp;
+        const frontTopBlurDamp = ftWeight > 0 ? 1 - ftWeight * 0.52 : 1;
+        const blurDamp = closeBlurDamp * frontVertBlurDamp * frontTopBlurDamp;
         const frontVertWidthScale = fvWeight > 0 ? 1 - fvWeight * 0.28 : 1;
         const baseLineWidth = scaleWidthByDepth
           ? Math.max(0.75, width * depthWeight * frontVertWidthScale)
