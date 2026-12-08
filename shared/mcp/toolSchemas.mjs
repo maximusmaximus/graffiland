@@ -998,5 +998,71 @@ export const MCP_TOOLS = [
         difficulty: { type: 'string', enum: ['simple', 'medium', 'advanced'] }
       }
     }
+  },
+  {
+    name: 'get_network_status',
+    description:
+      'Read live public SPRAY.LAND network status (zero-auth, zero-PII): overall operational state, 90-day uptime percentage, per-component latency & health (SPA, Worker API, D1, R2, IPFS/Pinata, Durable Object WS, Robinhood RPC, relayer, Web Push, MCP), recent incidents, and outage-proof static fallback URLs.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeHistory: {
+          type: 'boolean',
+          description: 'When true, include 90-day daily uptime strip and recent latency probe series (default false for compact responses).'
+        }
+      }
+    }
+  },
+  {
+    name: 'get_model_catalog_status',
+    description:
+      'Read live status, latency, asset counts, licenses, pinned Git commit SHAs, and usage totals for all 8 built-in 3D model libraries (Kenney, Quaternius, NASA, KayKit, Babylon, Khronos, Pixels Atlas, XeroEmoji Pile — 13,700+ models) plus the custom GLB / Draco / IPFS pipeline.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source: {
+          type: 'string',
+          description: 'Optional library filter (kenney, quaternius, nasa, kaykit, babylon, khronos, pixels, xeroemoji).'
+        }
+      }
+    }
+  },
+  {
+    name: 'get_feature_status',
+    description:
+      'Read the declarative SPRAY.LAND feature status matrix (26 spatial, AR, social, Web3, governance, and agentic features) with live computed operational/beta/degraded status and platform support tags.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: {
+          type: 'string',
+          enum: ['spatial_ar', 'lands_social', 'web3_governance', 'agentic_mcp'],
+          description: 'Optional category filter.'
+        },
+        status: {
+          type: 'string',
+          enum: ['operational', 'beta', 'degraded', 'outage'],
+          description: 'Optional status filter.'
+        }
+      }
+    }
+  },
+  {
+    name: 'get_global_stats',
+    description:
+      'Read privacy-safe global SPRAY.LAND world & user statistics (total Virtual Lands, active 3D artworks, creators, verified agents, views, countries, voxels, weekly growth, anonymized geohash clusters), plus latest Open-Data Lands Archive download URLs and 3-2-1-1-0 DR backup / restore drill freshness.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeTopLands: {
+          type: 'boolean',
+          description: 'Include top 25 public Virtual Lands with direct 3D view & JSON/GeoJSON export links (default true).'
+        },
+        includeBackups: {
+          type: 'boolean',
+          description: 'Include zero-PII DR backup & weekly restore drill metadata (default true).'
+        }
+      }
+    }
   }
 ];

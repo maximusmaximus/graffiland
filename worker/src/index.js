@@ -47,6 +47,13 @@ import {
   renderLandExportMarkdown
 } from '../../shared/landArchiveExport.mjs';
 import {
+  buildPublicStatusSnapshot,
+  recordScheduledStatusProbe,
+  renderStatusAtomFeed,
+  renderStatusBadgeSvg,
+  renderStatusMarkdown
+} from '../../shared/statusService.mjs';
+import {
   clearUserNotifications,
   deleteNotification,
   getUserMintCapacityStatus,
@@ -2148,6 +2155,168 @@ export default {
         );
       } catch (err) {
         return jsonResponse({ ok: false, error: err?.message || 'D1 check failed' }, 500, request);
+      }
+    }
+
+    // Public Status Portal API, Atom feed, SVG badges & LLM Markdown negotiation (zero-PII, cached 60s)
+    const statusApiMatch = pathname.match(/^\/api\/public\/status(?:\/([a-z]+))?\/?$/i);
+    const statusMdPageMatch = pathname.match(/^\/status(?:\/(network|models|features|stats|lands|backups))?\/?$/i);
+    const isStatusFeed = pathname === '/status/feed.xml' || pathname === '/api/public/status/feed.xml';
+    const isStatusBadge = pathname === '/status/badge.svg' || pathname === '/api/public/status/badge.svg';
+    const wantStatusPageMd =
+      statusMdPageMatch &&
+      isReadMethod &&
+      wantsMarkdownResponse(request.headers.get('Accept') || '', url.searchParams.get('format') || '');
+
+    if (isReadMethod && (statusApiMatch || isStatusFeed || isStatusBadge || wantStatusPageMd)) {
+      try {
+        const sectionRaw = String(
+          statusApiMatch?.[1] || statusMdPageMatch?.[1] || 'overview'
+        ).toLowerCase();
+        const allowedSections = new Set([
+          'overview',
+          'network',
+          'models',
+          'features',
+          'stats',
+          'lands',
+          'backups',
+          'history'
+        ]);
+        if (statusApiMatch?.[1] && !allowedSections.has(sectionRaw)) {
+          return jsonResponse({ error: `Unknown status section "${sectionRaw}"` }, 404, request);
+        }
+
+        const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
+        const cacheKey = new Request(
+          `${url.origin}/__internal_status_cache/v1?sec=${sectionRaw}&feed=${isStatusFeed ? 1 : 0}&badge=${isStatusBadge ? 1 : 0}&metric=${encodeURIComponent(url.searchParams.get('metric') || '')}&md=${wantStatusPageMd || wantsMarkdownResponse(request.headers.get('Accept') || '', url.searchParams.get('format') || '') ? 1 : 0}`,
+          { method: 'GET' }
+        );
+        if (edgeCache && url.searchParams.get('fresh') !== '1') {
+          const hit = await edgeCache.match(cacheKey).catch(() => null);
+          if (hit) return hit;
+        }
+
+        const snap = await buildPublicStatusSnapshot(d1Adapter, {
+          r2Bucket: env.MEDIA_BUCKET || null,
+          publicOrigin: cfg.publicUrl || 'https://spray.land',
+          apiOrigin: cfg.apiOrigin || 'https://api.spray.land',
+          chainNetwork: cfg.network || 'testnet',
+          ipfsProvider: env.PINATA_JWT ? 'pinata' : 'local-cid'
+        });
+
+        let outResp;
+        const linkHdr = buildDiscoveryLinkHeader({
+          publicOrigin: cfg.publicUrl || 'https://spray.land',
+          apiOrigin: cfg.apiOrigin || 'https://api.spray.land'
+        });
+
+        if (isStatusFeed) {
+          outResp = new Response(renderStatusAtomFeed(snap), {
+            status: 200,
+            headers: {
+              'content-type': 'application/atom+xml; charset=utf-8',
+              'access-control-allow-origin': '*',
+              'cache-control': 'public, max-age=120, stale-while-revalidate=600',
+              link: linkHdr
+            }
+          });
+        } else if (isStatusBadge) {
+          const metric = String(url.searchParams.get('metric') || 'status').toLowerCase();
+          let badgeOpts = {
+            label: 'SPRAY.LAND',
+            value: snap.overview.overallStatus,
+            tone:
+              snap.overview.overallStatus === 'outage'
+                ? 'outage'
+                : snap.overview.overallStatus === 'degraded'
+                ? 'warn'
+                : 'ok'
+          };
+          if (metric === 'uptime') {
+            badgeOpts = { label: 'uptime 90d', value: `${snap.overview.uptime90dPct}%`, tone: 'ok' };
+          } else if (metric === 'lands') {
+            badgeOpts = { label: 'virtual lands', value: `${snap.stats.lands}`, tone: 'ok' };
+          } else if (metric === 'artworks') {
+            badgeOpts = { label: '3D artworks', value: `${snap.stats.activeSculptures}`, tone: 'pink' };
+          } else if (metric === 'models') {
+            badgeOpts = {
+              label: '3D models',
+              value: `${snap.models.totalAssetsIndexed.toLocaleString('en-US')}`,
+              tone: 'ok'
+            };
+          } else if (metric === 'backup') {
+            badgeOpts = {
+              label: 'DR backup',
+              value: snap.backups.health === 'healthy' ? 'verified' : snap.backups.health.replace(/_/g, ' '),
+              tone: snap.backups.health === 'healthy' ? 'ok' : 'warn'
+            };
+          }
+          outResp = new Response(renderStatusBadgeSvg(badgeOpts), {
+            status: 200,
+            headers: {
+              'content-type': 'image/svg+xml; charset=utf-8',
+              'access-control-allow-origin': '*',
+              'cache-control': 'public, max-age=120, stale-while-revalidate=600'
+            }
+          });
+        } else if (
+          wantStatusPageMd ||
+          wantsMarkdownResponse(request.headers.get('Accept') || '', url.searchParams.get('format') || '')
+        ) {
+          const md = renderStatusMarkdown(snap, sectionRaw === 'history' ? 'network' : sectionRaw);
+          outResp = new Response(md, {
+            status: 200,
+            headers: {
+              'content-type': 'text/markdown; charset=utf-8',
+              'access-control-allow-origin': '*',
+              'cache-control': 'public, max-age=60, stale-while-revalidate=300',
+              'x-markdown-tokens': String(estimateMarkdownTokens(md)),
+              'content-signal': 'search=yes, ai-input=yes, ai-train=no',
+              link: linkHdr,
+              vary: 'Accept'
+            }
+          });
+        } else {
+          const sectionPayload =
+            sectionRaw === 'overview'
+              ? snap
+              : sectionRaw === 'lands'
+              ? { schemaVersion: snap.schemaVersion, generatedAt: snap.generatedAt, landsArchive: snap.landsArchive }
+              : sectionRaw === 'history'
+              ? {
+                  schemaVersion: snap.schemaVersion,
+                  generatedAt: snap.generatedAt,
+                  uptime90dPct: snap.overview.uptime90dPct,
+                  uptimeDays90: snap.network.uptimeDays90,
+                  latencySeries: snap.network.latencySeries,
+                  weeklyGrowth: snap.stats.weeklyGrowth
+                }
+              : {
+                  schemaVersion: snap.schemaVersion,
+                  generatedAt: snap.generatedAt,
+                  overview: snap.overview,
+                  [sectionRaw]: snap[sectionRaw]
+                };
+          outResp = new Response(`${JSON.stringify(sectionPayload)}\n`, {
+            status: 200,
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'access-control-allow-origin': '*',
+              'cache-control': 'public, max-age=60, stale-while-revalidate=300',
+              'content-signal': 'search=yes, ai-input=yes, ai-train=no',
+              link: linkHdr,
+              vary: 'Accept'
+            }
+          });
+        }
+
+        if (edgeCache && outResp.status === 200) {
+          ctx?.waitUntil?.(edgeCache.put(cacheKey, outResp.clone()).catch(() => {}));
+        }
+        return outResp;
+      } catch (err) {
+        return jsonResponse({ error: err?.message || 'Status snapshot unavailable' }, 500, request);
       }
     }
 
@@ -8091,6 +8260,11 @@ export default {
     await pruneExpiredAbuseRecords(d1Adapter).catch(() => {});
     await pruneExpiredPublishIdempotencyKeys(d1Adapter).catch(() => {});
     await compactSignatureRequestsMaintenance(d1Adapter, { stagedBlobStore }).catch(() => {});
+    await recordScheduledStatusProbe(d1Adapter, {
+      publicOrigin: String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, ''),
+      chainRpcUrl: String(env.ROBINHOOD_TESTNET_RPC || ''),
+      probeExternalModels: true
+    }).catch(() => {});
     await pruneExpiredStagedBlobs(env, { maxDeletes: 100 }).catch(() => {});
     const workerOrigin = String(
       env.WORKER_ORIGIN || 'https://graffiland-api.maxinfeld-artshow.workers.dev'

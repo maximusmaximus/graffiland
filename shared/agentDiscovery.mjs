@@ -142,6 +142,7 @@ export function buildRobotsTxt({
     'User-agent: *',
     `Content-Signal: ${contentSignal}`,
     'Allow: /',
+    'Allow: /status/',
     'Allow: /llms.txt',
     'Allow: /llms-full.txt',
     'Allow: /primitives.md',
@@ -180,6 +181,13 @@ export function buildSitemapXml({
   const pub = stripTrailingSlash(publicOrigin, DEFAULT_PUBLIC_ORIGIN);
   const entries = [
     { loc: `${pub}/`, changefreq: 'hourly', priority: '1.0', lastmod: nowIso },
+    { loc: `${pub}/status/`, changefreq: 'hourly', priority: '0.9', lastmod: nowIso },
+    { loc: `${pub}/status/network/`, changefreq: 'hourly', priority: '0.8', lastmod: nowIso },
+    { loc: `${pub}/status/models/`, changefreq: 'daily', priority: '0.8', lastmod: nowIso },
+    { loc: `${pub}/status/features/`, changefreq: 'weekly', priority: '0.8', lastmod: nowIso },
+    { loc: `${pub}/status/stats/`, changefreq: 'hourly', priority: '0.8', lastmod: nowIso },
+    { loc: `${pub}/status/lands/`, changefreq: 'daily', priority: '0.8', lastmod: nowIso },
+    { loc: `${pub}/status/backups/`, changefreq: 'daily', priority: '0.7', lastmod: nowIso },
     { loc: `${pub}/?archive=1`, changefreq: 'daily', priority: '0.6', lastmod: nowIso },
     { loc: `${pub}/llms.txt`, changefreq: 'daily', priority: '0.9', lastmod: nowIso },
     { loc: `${pub}/llms-full.txt`, changefreq: 'daily', priority: '0.8', lastmod: nowIso },
@@ -573,6 +581,48 @@ export function buildOpenApiSpec({
           operationId: 'getHealth',
           summary: 'Service and database health probe',
           responses: { 200: { description: 'Healthy service status JSON' } }
+        }
+      },
+      '/api/public/status': {
+        get: {
+          operationId: 'getPublicStatus',
+          summary:
+            'Zero-PII live platform status snapshot (network uptime, all 8 3D catalog model libraries, 26 feature statuses, global world stats, open lands archive links, and 3-2-1-1-0 DR backup freshness). Supports Accept: text/markdown.',
+          parameters: [
+            {
+              name: 'format',
+              in: 'query',
+              schema: { type: 'string', enum: ['json', 'md'] }
+            }
+          ],
+          responses: { 200: { description: 'Public status snapshot JSON or Markdown' } }
+        }
+      },
+      '/api/public/status/{section}': {
+        get: {
+          operationId: 'getPublicStatusSection',
+          summary: 'Filtered public status section (network, models, features, stats, lands, backups, history)',
+          parameters: [
+            {
+              name: 'section',
+              in: 'path',
+              required: true,
+              schema: { type: 'string', enum: ['network', 'models', 'features', 'stats', 'lands', 'backups', 'history'] }
+            }
+          ],
+          responses: { 200: { description: 'Section status payload' } }
+        }
+      },
+      '/api/public/lands/{parcelId}/export': {
+        get: {
+          operationId: 'exportPublicLand',
+          summary: 'Download a single zero-PII Virtual Land bundle as JSON, RFC 7946 GeoJSON (?format=geojson), or LLM Markdown (Accept: text/markdown)',
+          parameters: [
+            { name: 'parcelId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'format', in: 'query', schema: { type: 'string', enum: ['json', 'geojson', 'md'] } },
+            { name: 'voxels', in: 'query', schema: { type: 'string', enum: ['0', '1'] } }
+          ],
+          responses: { 200: { description: 'Zero-PII Virtual Land bundle' }, 404: { description: 'Land not found' } }
         }
       },
       '/api/config': {
@@ -1100,6 +1150,36 @@ description: Manage Virtual Land name, 3D volume bounds, freeze controls, artwor
 ## Agentic Land Chat
 - Call MCP \`land_chat\` to inspect access or post on lands where \`chatAllowAgents\` is enabled and your identity meets the land's \`chatAccessMode\`.
 - Full documentation: \`${publicOrigin}/llms-full.txt\`.
+`
+  },
+  {
+    name: 'sprayland-status-and-archive',
+    description:
+      'Query live SPRAY.LAND network uptime, 3D model catalog health (8 libraries / 13,700+ models), feature status, global stats, DR backup verification, and download zero-PII Open-Data Virtual Land bundles.',
+    buildContent: ({ publicOrigin, apiOrigin }) => `---
+name: sprayland-status-and-archive
+description: Query live SPRAY.LAND network uptime, 3D model catalog health (8 libraries / 13,700+ models), feature status, global stats, DR backup verification, and download zero-PII Open-Data Virtual Land bundles.
+---
+
+# Query SPRAY.LAND Status & Open-Data Lands Archive
+
+## Live Public Endpoints (Zero Auth, Zero PII, CORS enabled)
+- **Full JSON snapshot**: \`GET ${apiOrigin}/api/public/status\`
+- **Filtered sections**: \`GET ${apiOrigin}/api/public/status/{network|models|features|stats|lands|backups|history}\`
+- **Outage-proof static fallback** (served from GitHub Pages even if the edge API is unreachable): \`GET ${publicOrigin}/status/data/status.json\`
+- **LLM Markdown negotiation**: send \`Accept: text/markdown\` (or \`?format=md\`) to \`${publicOrigin}/status/\` or any \`/status/{section}/\` route (includes \`X-Markdown-Tokens\`).
+- **Atom RSS feed**: \`${publicOrigin}/status/feed.xml\`
+- **SVG Status Badge**: \`${publicOrigin}/status/badge.svg\`
+
+## Zero-Auth Public MCP Tools (\`POST ${apiOrigin}/api/mcp\`)
+1. \`get_network_status\` — overall operational state, 90d uptime %, component latencies, incidents.
+2. \`get_model_catalog_status\` — health, latency, asset counts, licenses & pinned SHAs for all 8 built-in 3D libraries + custom GLB pipeline.
+3. \`get_feature_status\` — declarative 26-feature matrix filterable by \`category\` and \`status\`.
+4. \`get_global_stats\` — privacy-safe global stats, weekly growth, open-data download URLs, and 3-2-1-1-0 DR backup / restore drill freshness.
+
+## Open-Data Virtual Lands Archive (Download & Extend)
+- **Public GitHub dataset**: \`https://github.com/maximusmaximus/sprayland-lands-archive\` (JSON, RFC 7946 GeoJSON, NDJSON, voxel geometry, JSON Schema, plus offline custom GLB \`.tar.zst\` in GitHub Releases).
+- **Single-land live export**: \`GET ${apiOrigin}/api/public/lands/<PARCEL_ID>/export\` (\`?format=json|geojson|md\`, \`?voxels=1\`, or \`Accept: text/markdown\`).
 `
   }
 ];

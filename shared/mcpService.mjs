@@ -16,6 +16,7 @@ import {
   scoutLands
 } from './agentQuestService.mjs';
 import { listArchivedLands } from './landArchiveService.mjs';
+import { buildPublicStatusSnapshot } from './statusService.mjs';
 import {
   buyLandDeed,
   getLandDeedSummary,
@@ -306,9 +307,31 @@ export async function handleMcpJsonRpc(
   const effectiveCode =
     pairingCode || params?.pairingCode || params?.arguments?.pairingCode || '';
 
+  const PUBLIC_STATUS_TOOLS = new Set([
+    'get_network_status',
+    'get_model_catalog_status',
+    'get_feature_status',
+    'get_global_stats'
+  ]);
+  const isAnonymousPublicStatusCall =
+    !effectiveCode &&
+    !callerUser &&
+    method === 'tools/call' &&
+    PUBLIC_STATUS_TOOLS.has(String(params?.name || ''));
+
   let pairing;
   let ownerUser;
-  if (!effectiveCode && callerUser?.actorType === 'agent') {
+  if (isAnonymousPublicStatusCall) {
+    ownerUser = null;
+    pairing = {
+      code: 'PUBLIC-STATUS-READ',
+      ownerAddress: '',
+      mcpActive: true,
+      keyConnected: false,
+      agentName: 'Anonymous Status Reader',
+      agentAddress: ''
+    };
+  } else if (!effectiveCode && callerUser?.actorType === 'agent') {
     ownerUser = callerUser;
     pairing = {
       code: 'DIRECT-AGENT-WALLET',
@@ -422,6 +445,81 @@ export async function handleMcpJsonRpc(
 
     if (toolName === 'get_spec') {
       toolResult = buildAgentSpec(apiOrigin);
+    } else if (
+      toolName === 'get_network_status' ||
+      toolName === 'get_model_catalog_status' ||
+      toolName === 'get_feature_status' ||
+      toolName === 'get_global_stats'
+    ) {
+      const snap = await buildPublicStatusSnapshot(db, {
+        r2Bucket: abuseEnv?.MEDIA_BUCKET || null,
+        publicOrigin: String(abuseEnv?.PUBLIC_URL || 'https://spray.land'),
+        apiOrigin: apiOrigin || String(abuseEnv?.API_ORIGIN || 'https://api.spray.land'),
+        chainNetwork: String(abuseEnv?.ROBINHOOD_NETWORK || 'testnet')
+      });
+      if (toolName === 'get_network_status') {
+        const includeHistory = Boolean(args?.includeHistory);
+        toolResult = {
+          schemaVersion: snap.schemaVersion,
+          generatedAt: snap.generatedAt,
+          overview: snap.overview,
+          components: snap.network.components,
+          incidents: snap.network.incidents,
+          recentErrorSummary: snap.network.recentErrorSummary,
+          ...(includeHistory
+            ? {
+                uptimeDays90: snap.network.uptimeDays90,
+                latencySeries: snap.network.latencySeries
+              }
+            : {}),
+          discovery: snap.discovery
+        };
+      } else if (toolName === 'get_model_catalog_status') {
+        const filterSrc = String(args?.source || '').trim().toLowerCase();
+        const sources = filterSrc
+          ? snap.models.sources.filter((s) => s.id === filterSrc)
+          : snap.models.sources;
+        toolResult = {
+          schemaVersion: snap.schemaVersion,
+          generatedAt: snap.generatedAt,
+          totalAssetsIndexed: snap.models.totalAssetsIndexed,
+          pinnedManifestAssets: snap.models.pinnedManifestAssets,
+          manifestGeneratedAt: snap.models.manifestGeneratedAt,
+          sources,
+          customPipeline: snap.models.customPipeline,
+          discovery: snap.discovery
+        };
+      } else if (toolName === 'get_feature_status') {
+        const catFilter = String(args?.category || '').trim().toLowerCase();
+        const stFilter = String(args?.status || '').trim().toLowerCase();
+        const items = snap.features.items.filter(
+          (f) => (!catFilter || f.category === catFilter) && (!stFilter || f.status === stFilter)
+        );
+        toolResult = {
+          schemaVersion: snap.schemaVersion,
+          generatedAt: snap.generatedAt,
+          categories: snap.features.categories,
+          counts: snap.features.counts,
+          items
+        };
+      } else {
+        const includeTopLands = args?.includeTopLands !== false;
+        const includeBackups = args?.includeBackups !== false;
+        const statsOut = { ...snap.stats };
+        if (!includeTopLands) delete statsOut.topPublicLands;
+        toolResult = {
+          schemaVersion: snap.schemaVersion,
+          generatedAt: snap.generatedAt,
+          zeroPiiVerified: true,
+          stats: statsOut,
+          landsArchive: {
+            ...snap.landsArchive,
+            featuredLands: includeTopLands ? snap.landsArchive.featuredLands : undefined
+          },
+          ...(includeBackups ? { backups: snap.backups } : {}),
+          discovery: snap.discovery
+        };
+      }
     } else if (toolName === 'get_my_profile') {
       const publicOrigin = 'https://spray.land';
       const detail = await getPublicProfile(db, {
