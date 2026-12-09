@@ -331,6 +331,11 @@ describe('X Share Own-Land Copy & Removal of Unclaimed/Unnamed/Claimed Land Labe
       dom.window.removeEventListener('sprayland:open-share-hub', onShareHub);
       RTL.cleanup();
     } finally {
+      try {
+        RTL.cleanup();
+      } catch {
+        // ignore cleanup errors
+      }
       fs.rmSync(outTmpDir, { recursive: true, force: true });
       for (const [k, v] of Object.entries(prevGlobals)) {
         Object.defineProperty(globalThis, k, { value: v, configurable: true });
