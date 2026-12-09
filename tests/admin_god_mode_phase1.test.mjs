@@ -21,7 +21,7 @@ import {
   verifyAdminStepUpToken,
   verifyCloudflareAccessJwt
 } from '../shared/adminSecurity.mjs';
-import { ADMIN_OPS_MCP_TOOLS } from '../shared/adminMcpService.mjs';
+import { ADMIN_OPS_MCP_TOOLS, handleAdminOpsMcpJsonRpc } from '../shared/adminMcpService.mjs';
 import { signJwt } from '../worker/src/crypto.js';
 import worker from '../worker/src/index.js';
 
@@ -967,6 +967,281 @@ describe('Phase 1 God-Mode Admin Portal (Zero Trust, RBAC, Step-Up, Audit Chain,
       ]) {
         assert.ok(modActions.includes(expected), `expected ${expected} in ${modActions}`);
       }
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  test('9. Admin-only private comments & profile metadata persist for Users & Lands, stay hidden from non-admins/Ops MCP, and audit cleanly', async () => {
+    const h = createTempWorkerEnv({ ADMIN_EMAILS: 'ops@spray.land' });
+    try {
+      seedUser(h.raw, {
+        id: 'u-ops',
+        email: 'ops@spray.land',
+        username: 'opslead',
+        userNumber: 1,
+        isAdmin: 1,
+        wallet: '0x1111111111111111111111111111111111111111'
+      });
+      seedUser(h.raw, {
+        id: 'u-bob',
+        email: 'bob@spray.land',
+        username: 'bobcreator',
+        userNumber: 2,
+        isAdmin: 0,
+        wallet: '0x2222222222222222222222222222222222222222'
+      });
+      seedUser(h.raw, {
+        id: 'u-analyst',
+        email: 'analyst@spray.land',
+        username: 'analyst1',
+        userNumber: 3,
+        isAdmin: 1,
+        wallet: '0x3333333333333333333333333333333333333333'
+      });
+      h.raw
+        .prepare(
+          `INSERT INTO admin_role_assignments (id, user_id, role_slug, granted_by, reason, expires_at, revoked_at, revoked_by, created_at)
+           VALUES ('arole-an-1', 'u-analyst', 'analyst_readonly', 'u-ops', 'Test analyst', '', '', '', ?)`
+        )
+        .run(new Date().toISOString());
+
+      const opsToken = await signJwt(
+        { sub: 'u-ops', email: 'ops@spray.land', isAdmin: true },
+        h.sessionSecret
+      );
+      const bobToken = await signJwt(
+        { sub: 'u-bob', email: 'bob@spray.land', isAdmin: false },
+        h.sessionSecret
+      );
+      const analystToken = await signJwt(
+        { sub: 'u-analyst', email: 'analyst@spray.land', isAdmin: true },
+        h.sessionSecret
+      );
+      const opsHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${opsToken}` };
+
+      // Claim a land for bob so we can comment on it too
+      const rClaim = await worker.fetch(
+        new Request('https://api.spray.land/api/lands/claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobToken}` },
+          body: JSON.stringify({ lat: 37.7755, lng: -122.4185, customName: 'Bob Corner' })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rClaim.status, 201);
+      const claimBody = await rClaim.json();
+      const parcelId = claimBody?.parcel?.parcelId || claimBody?.parcelId;
+      assert.ok(parcelId);
+
+      // 1) Non-admin & analyst_readonly cannot post admin comments (403)
+      const rBobNote = await worker.fetch(
+        new Request('https://admin.spray.land/api/admin/v2/notes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bobToken}` },
+          body: JSON.stringify({ targetType: 'user', targetId: 'u-bob', body: 'Sneaky' })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rBobNote.status, 403);
+
+      const rAnalystWrite = await worker.fetch(
+        new Request('https://admin.spray.land/api/admin/v2/notes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${analystToken}` },
+          body: JSON.stringify({ targetType: 'user', targetId: 'u-bob', body: 'Readonly cannot write' })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rAnalystWrite.status, 403);
+
+      // 2) Admin posts private comments on both user and land + updates admin profile metadata
+      const rUserNote = await worker.fetch(
+        new Request('https://admin.spray.land/api/admin/v2/notes', {
+          method: 'POST',
+          headers: opsHeaders,
+          body: JSON.stringify({
+            targetType: 'user',
+            targetId: 'u-bob',
+            category: 'vip',
+            severity: 'info',
+            body: 'SECRET_STAFF_NOTE_USER_ONLY',
+            tags: 'vip, creator-council',
+            pinned: true
+          })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rUserNote.status, 201);
+      const userNote = (await rUserNote.json()).note;
+      assert.equal(userNote.pinned, true);
+
+      const rLandNote = await worker.fetch(
+        new Request('https://admin.spray.land/api/admin/v2/notes', {
+          method: 'POST',
+          headers: opsHeaders,
+          body: JSON.stringify({
+            targetType: 'land',
+            targetId: parcelId,
+            category: 'watch',
+            severity: 'warn',
+            body: 'SECRET_STAFF_NOTE_LAND_ONLY'
+          })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rLandNote.status, 201);
+      const landNote = (await rLandNote.json()).note;
+
+      const rMeta = await worker.fetch(
+        new Request('https://admin.spray.land/api/admin/v2/profile-meta', {
+          method: 'PUT',
+          headers: opsHeaders,
+          body: JSON.stringify({
+            targetType: 'user',
+            targetId: 'u-bob',
+            flagStatus: 'vip',
+            tags: ['vip', 'verified'],
+            internalSummary: 'Top community builder'
+          })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rMeta.status, 200);
+
+      // 3) Admin User 360 & Land 360 include private notes + metadata
+      const rU360 = await worker.fetch(
+        new Request('https://admin.spray.land/api/admin/v2/users/u-bob', {
+          headers: { Authorization: `Bearer ${opsToken}` }
+        }),
+        h.env,
+        h.ctx
+      );
+      const u360 = await rU360.json();
+      assert.equal(u360.adminMeta.flagStatus, 'vip');
+      assert.equal(u360.internalNotes.length, 1);
+      assert.equal(u360.internalNotes[0].body, 'SECRET_STAFF_NOTE_USER_ONLY');
+
+      const rL360 = await worker.fetch(
+        new Request(`https://admin.spray.land/api/admin/v2/lands/${encodeURIComponent(parcelId)}`, {
+          headers: { Authorization: `Bearer ${opsToken}` }
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rL360.status, 200);
+      const l360 = await rL360.json();
+      assert.equal(l360.internalNotes.length, 1);
+      assert.equal(l360.internalNotes[0].body, 'SECRET_STAFF_NOTE_LAND_ONLY');
+
+      // 4) Public endpoints (/api/auth/me, /api/lands) NEVER expose private admin notes
+      const rMePub = await worker.fetch(
+        new Request('https://api.spray.land/api/auth/me', {
+          headers: { Authorization: `Bearer ${bobToken}` }
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.ok(!(await rMePub.text()).includes('SECRET_STAFF_NOTE'));
+
+      const rLandsPub = await worker.fetch(new Request('https://api.spray.land/api/lands'), h.env, h.ctx);
+      assert.ok(!(await rLandsPub.text()).includes('SECRET_STAFF_NOTE'));
+
+      // 4b) Read-only Ops MCP bots NEVER receive private admin notes or admin-only profile flags
+      const svcCtx = {
+        actorId: 'svc:test-bot.access',
+        actorEmail: '',
+        actorType: 'service_token',
+        actorRole: 'ops_mcp_readonly',
+        accessMode: 'cf_access_service_token'
+      };
+      const mcpUser = await handleAdminOpsMcpJsonRpc(
+        h.adapter,
+        { jsonrpc: '2.0', id: 101, method: 'tools/call', params: { name: 'admin_user_summary', arguments: { userId: 'u-bob' } } },
+        svcCtx
+      );
+      const mcpUsers = await handleAdminOpsMcpJsonRpc(
+        h.adapter,
+        { jsonrpc: '2.0', id: 102, method: 'tools/call', params: { name: 'admin_search_users', arguments: { query: 'bob', limit: 10 } } },
+        svcCtx
+      );
+      const mcpLands = await handleAdminOpsMcpJsonRpc(
+        h.adapter,
+        { jsonrpc: '2.0', id: 103, method: 'tools/call', params: { name: 'admin_search_lands', arguments: { query: parcelId, limit: 10 } } },
+        svcCtx
+      );
+      const mcpAudit = await handleAdminOpsMcpJsonRpc(
+        h.adapter,
+        { jsonrpc: '2.0', id: 104, method: 'tools/call', params: { name: 'admin_audit_log_tail', arguments: { limit: 20, verifyChain: true } } },
+        svcCtx
+      );
+      const mcpBlob = JSON.stringify({ mcpUser, mcpUsers, mcpLands, mcpAudit });
+      assert.ok(!mcpBlob.includes('SECRET_STAFF_NOTE'), 'Ops MCP must never leak private staff notes');
+      assert.ok(!mcpBlob.includes('Top community builder'), 'Ops MCP must never leak internal summary');
+      assert.equal(mcpUser.result?.structuredContent?.internalNotes, undefined);
+      assert.equal(mcpUser.result?.structuredContent?.adminMeta, undefined);
+      assert.equal(mcpUsers.result?.structuredContent?.users?.[0]?.notesCount, undefined);
+      assert.equal(mcpLands.result?.structuredContent?.lands?.[0]?.notesCount, undefined);
+
+      // 4c) Also verify non-admin cannot read /api/admin/v2/notes or /api/admin/v2/lands/:parcelId
+      const rBobReadNotes = await worker.fetch(
+        new Request('https://admin.spray.land/api/admin/v2/notes?targetType=user&targetId=u-bob', {
+          headers: { Authorization: `Bearer ${bobToken}` }
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rBobReadNotes.status, 403);
+      const rBobReadLand = await worker.fetch(
+        new Request(`https://admin.spray.land/api/admin/v2/lands/${encodeURIComponent(parcelId)}`, {
+          headers: { Authorization: `Bearer ${bobToken}` }
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rBobReadLand.status, 403);
+
+      // 5) Edit & soft-delete note + verify SHA-256 audit chain remains intact
+      const rPatch = await worker.fetch(
+        new Request(`https://admin.spray.land/api/admin/v2/notes/${encodeURIComponent(landNote.id)}`, {
+          method: 'PATCH',
+          headers: opsHeaders,
+          body: JSON.stringify({ body: 'Updated land watch note', pinned: true })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rPatch.status, 200);
+      assert.equal((await rPatch.json()).note.pinned, true);
+
+      const rDel = await worker.fetch(
+        new Request(`https://admin.spray.land/api/admin/v2/notes/${encodeURIComponent(landNote.id)}`, {
+          method: 'DELETE',
+          headers: opsHeaders
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rDel.status, 200);
+
+      const rAfterDel = await worker.fetch(
+        new Request(`https://admin.spray.land/api/admin/v2/lands/${encodeURIComponent(parcelId)}`, {
+          headers: { Authorization: `Bearer ${opsToken}` }
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal((await rAfterDel.json()).internalNotes.length, 0);
+
+      await h.ctx.flush();
+      const chain = await verifyAdminAuditChain(h.adapter, { limit: 100 });
+      assert.equal(chain.ok, true);
     } finally {
       h.cleanup();
     }

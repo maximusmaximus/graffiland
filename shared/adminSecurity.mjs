@@ -52,7 +52,8 @@ export const ADMIN_ROLE_DEFINITIONS = Object.freeze({
       'admin:schema:read',
       'admin:audit:read',
       'admin:ops_mcp:read',
-      'admin:flags:kill_switch'
+      'admin:flags:kill_switch',
+      'admin:notes:write'
     ])
   },
   feature_manager: {
@@ -66,7 +67,8 @@ export const ADMIN_ROLE_DEFINITIONS = Object.freeze({
       'admin:actions:read',
       'admin:flags:read',
       'admin:flags:write',
-      'admin:groups:write'
+      'admin:groups:write',
+      'admin:notes:write'
     ])
   },
   trust_safety: {
@@ -82,7 +84,8 @@ export const ADMIN_ROLE_DEFINITIONS = Object.freeze({
       'admin:moderate',
       'admin:agents:read',
       'admin:actions:read',
-      'admin:audit:read'
+      'admin:audit:read',
+      'admin:notes:write'
     ])
   },
   analyst_readonly: {
@@ -112,7 +115,8 @@ export const ADMIN_ROLE_DEFINITIONS = Object.freeze({
       'admin:lands:read',
       'admin:moderate:clear',
       'admin:queue:rescue',
-      'admin:actions:read'
+      'admin:actions:read',
+      'admin:notes:write'
     ])
   }
 });

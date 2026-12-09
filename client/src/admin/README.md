@@ -6,7 +6,7 @@
 - 🔌 **Read-Only Ops MCP**: `POST https://api.spray.land/api/admin/mcp` *(JSON-RPC 2.0 · protocol `2025-03-26`)*
 - 📖 **Operator Setup & Full Feature Guide**: [`docs/ADMIN_PORTAL_SETUP.md`](../../../docs/ADMIN_PORTAL_SETUP.md)
 - 🏠 **Root Project README**: [`README.md`](../../../README.md)
-- 📦 **Schema Version**: `sprayland.admin.v1` · **Migration**: `worker/migrations/0027_admin_god_mode.sql`
+- 📦 **Schema Version**: `sprayland.admin.v1` · **Migrations**: `worker/migrations/0027_admin_god_mode.sql`, `worker/migrations/0028_admin_internal_notes.sql`
 - 🚦 **Release Status**: **Phase 1 Live** *(Phases 2–4 queued on top of this core)*
 
 ---
@@ -39,7 +39,9 @@
 | 📦 **Vite Entrypoint** | `client/admin/index.html` → `dist/admin/index.html` *(isolated chunk)* |
 | 🔗 **API Routing Mode** | Same-origin relative paths (`ADMIN_API_BASE = ''`) — deliberately ignores `VITE_API_BASE` |
 | 🧭 **UI Sections (Tabs)** | **8 tabs**: ⚡ Overview · 👤 Users 360° · 🗺️ Lands & Moderation *(4 subtabs)* · 🤖 AI Agents & MCP · 📡 Action Stream · 🗄️ Schema Vault · 🔐 RBAC & Audit Log · 📖 Operator Guide |
-| ℹ️ **Section Info Boxes** | Built into every tab, subtab, drawer & auth gate (`AdminInfoBox.jsx`); toggled via top-bar button & persisted in `localStorage` (`sprayland_admin_info_boxes`) |
+| ℹ️ **Inline `"i"` Popovers & Info Boxes** | Portal-mounted, viewport-clamped `"i"` icon popovers beside every heading, KPI, control, and Ops MCP item (`AdminInfoDot.jsx`, stay-open until dismissed) + optional global `ℹ️ Boxes: OFF/ON` banners (`AdminInfoBox.jsx`) |
+| 🛒 **Entity Links & AI Prompt Cart** | Every `@username`, email, `0x` wallet, `GLAND-*` land, land name, agent name, `GLP-*` code, artwork, ID, hash & Ops MCP tool is hyperlinked (`AdminEntityLink.jsx`); clicking stages it in the persistent `🛒 Cart` to compile copy-ready AI agent prompts (`AdminCartDrawer.jsx`) |
+| 💬 **Admin-Only Profiles & Notes** | 3-tab **User 360°** & **Land 360°** drawers with D1-persisted private admin comments (categories, severities, tags, pinning, edit, soft-delete) & status flags (`0028_admin_internal_notes.sql`) — strictly hidden from public APIs & Ops MCP bots |
 | ⌨️ **Shortcuts** | `Ctrl+K` / `Cmd+K` Global Command Palette · `Esc` closes palette & User 360° drawer |
 | 📱 **Mobile Support** | Responsive breakpoint `≤ 900px` switches sidebar to bottom emergency nav bar |
 | ⏱️ **Auto-Refresh** | `10s`, `30s` *(default)*, or `Paused` on **Overview** and **Action Stream** |
@@ -48,10 +50,10 @@
 | 🔑 **Step-Up Elevation** | WebAuthn ES256 Passkey (`rpId: spray.land`), `3 min` challenge TTL, `10 min` opaque `stp_...` token (SHA-256 hashed in D1, `sessionStorage`-only in browser) |
 | 🔒 **Blocked Secret Columns** | **26 exact column names** + **8 substring patterns** scrubbed recursively (`maxDepth = 8`, cycle-safe) — even for `super_admin` |
 | ⛓️ **Audit Log Integrity** | Append-only SHA-256 hash chain over **18 canonical pipe-delimited fields** starting at `GENESIS` |
-| 🗄️ **D1 Schema Additions** | **5 new tables** (`0027_admin_god_mode.sql`) across **82 total D1 tables** classified into **11 domains** |
+| 🗄️ **D1 Schema Additions** | **7 admin tables** (`0027_admin_god_mode.sql` + `0028_admin_internal_notes.sql`) across **84 total D1 tables** classified into **11 domains** |
 | 🔥 **Event Retention** | **30 days** hot in D1 `user_action_events` *(+30 day outage buffer = 60 days max when Cloudflare Basin is enabled)* |
-| 🔌 **Ops MCP Server** | `sprayland-admin-ops-mcp` v`1.0.0` · **7 strictly read-only, PII-redacted tools** |
-| 🌐 **Admin HTTP Endpoints** | **21** `/api/admin/v2/*` routes + **1** `/api/admin/mcp` route + **7** upgraded legacy `/api/admin/*` routes |
+| 🔌 **Ops MCP Server** | `sprayland-admin-ops-mcp` v`1.0.0` · **7 strictly read-only, PII-redacted tools** *(excludes private admin notes)* |
+| 🌐 **Admin HTTP Endpoints** | **27** `/api/admin/v2/*` routes + **1** `/api/admin/mcp` route + **7** upgraded legacy `/api/admin/*` routes |
 
 ---
 
@@ -71,7 +73,7 @@ flowchart LR
   end
 
   subgraph Data["💾 Storage & Analytics"]
-    D1["Cloudflare D1 (SQLite)\n82 Tables · 5 Admin Tables"]
+    D1["Cloudflare D1 (SQLite)\n84 Tables · 7 Admin Tables"]
     R2["Cloudflare R2\n(MEDIA_BUCKET · OG Caches)"]
     Basin["Cloudflare Basin Pipeline\n→ R2 Apache Iceberg (Optional)"]
   end
@@ -92,18 +94,25 @@ flowchart LR
 | :--- | :--- |
 | `client/admin/index.html` | Isolated HTML shell (`noindex, nofollow, noarchive, nosnippet`, `referrer=no-referrer`, Audiowide/Inter/JetBrains Mono fonts) |
 | `client/src/admin/main.jsx` | Standalone React 19 entrypoint mounting `#admin-root` |
-| `client/src/admin/AdminPortalApp.jsx` | Main 8-tab God-Mode console, Auth Gate, Command Palette (`Ctrl+K`), Passkey Step-Up timer, User 360° drawer |
-| `client/src/admin/AdminInfoBox.jsx` | Reusable, tone-coded, expandable `<aside role="note">` info box component for every section |
+| `client/src/admin/AdminPortalApp.jsx` | Main 8-tab God-Mode console, Auth Gate, Command Palette (`Ctrl+K`), Passkey Step-Up timer, global `🛒 Cart` state & drawers |
+| `client/src/admin/AdminInfoDot.jsx` | Portal-mounted (`createPortal`), viewport-clamped circular `"i"` button & stay-open popover with copyable code snippets |
+| `client/src/admin/AdminEntityLink.jsx` | Hyperlinked entity token (`@username`, `0x` wallet, `GLAND-*`, agent, `GLP-*`, artwork, hash, tool) that toggles items into the AI Prompt Cart |
+| `client/src/admin/AdminCartDrawer.jsx` | Slide-over **🛒 Agent Cart & Prompt Compiler** drawer (per-item notes, 6 presets, 3 modes, PII mask, optional private notes, JSON bundle export) |
+| `client/src/admin/AdminProfileDrawers.jsx` | 3-tab **User 360°** & **Land 360°** profile drawers with editable admin status flags, tags, summaries & private internal staff comments |
+| `client/src/admin/adminPromptCompiler.js` | Persistent cart store (`sprayland_admin_agent_cart_v1`), prompt templates, JSON-RPC 2.0 snippet generator, PII masking & token estimator |
+| `client/src/admin/adminOpsMcpInfo.js` | Deep `"i"` popover specs for all 7 `🔌 Read-Only Ops MCP Server` tools, security spec pills, error codes, and UI element tips |
+| `client/src/admin/AdminInfoBox.jsx` | Reusable, tone-coded, expandable `<aside role="note">` optional section info-box banner (`ℹ️ Boxes: OFF/ON`) |
 | `client/src/admin/AdminGuideTab.jsx` | Embedded interactive, searchable **📖 Operator Guide** tab with live session status strip & 1-click tab jumps |
-| `client/src/admin/adminGuideContent.js` | Single source of truth for section info-box copy, 6-role breakdown cards, and 11 guide chapters |
-| `client/src/admin/adminApi.js` | Same-origin `fetch` client, `sessionStorage` token helpers, WebAuthn assertion flow, CSV blob downloader |
-| `client/src/admin/admin.css` | Standalone dark-neon glass design system (`#050811` base, responsive `≤ 900px` mobile bar, info-box & guide styles) |
+| `client/src/admin/adminGuideContent.js` | Single source of truth for section info-box copy, 6-role breakdown cards, and guide chapters |
+| `client/src/admin/adminApi.js` | Same-origin `fetch` client, `sessionStorage` token helpers, WebAuthn assertion flow, notes/profile-meta API & CSV downloader |
+| `client/src/admin/admin.css` | Standalone dark-neon glass design system (`#050811` base, responsive `≤ 900px` mobile bar, popovers, cart, notes & guide styles) |
 | `client/src/components/AdminPanel.jsx` | Lightweight inline moderation panel inside desktop `spray.land` (kept bundle-isolated from `client/src/admin/`) |
 | `shared/adminSecurity.mjs` | Zero-Node-builtin security library: RBAC matrix, column denylist, PII masking, CSV escaper, RS256 JWKS verifier, step-up sessions, SHA-256 audit chain, Basin exporter |
-| `shared/adminService.mjs` | Zero-Node-builtin domain queries: Overview KPIs, Users 360°, Lands & freeze, signature queue rescue, Agents, Action Stream, RBAC grant/revoke, D1 schema inventory |
-| `shared/adminMcpService.mjs` | Strictly read-only JSON-RPC 2.0 handler & schemas for the 7 Ops MCP tools |
+| `shared/adminService.mjs` | Zero-Node-builtin domain queries: Overview KPIs, Users 360°, Lands 360° & freeze, internal admin notes/metadata CRUD, queue rescue, Agents, Action Stream, RBAC, D1 schema |
+| `shared/adminMcpService.mjs` | Strictly read-only JSON-RPC 2.0 handler & schemas for the 7 Ops MCP tools *(private admin notes strictly excluded)* |
 | `worker/src/index.js` | Edge asset isolation, strict CSP headers, unified `requireAdminRequest` guard, `/api/admin/v2/*`, `/api/admin/mcp`, and legacy `/api/admin/*` routes |
-| `worker/migrations/0027_admin_god_mode.sql` | Additive zero-downtime migration creating the 5 admin tables, seeding 6 system roles, and backfilling non-dev legacy admins |
+| `worker/migrations/0027_admin_god_mode.sql` | Additive zero-downtime migration creating the 5 core admin tables, seeding 6 system roles, and backfilling non-dev legacy admins |
+| `worker/migrations/0028_admin_internal_notes.sql` | Additive zero-downtime migration creating `admin_internal_notes` (soft-deletable private comments) & `admin_profile_metadata` (flags/tags/summary) |
 | `tests/admin_god_mode_phase1.test.mjs` | End-to-end backend/Worker security suite (fail-closed allowlist, denylist, CSV escaping, RS256 JWT, RBAC, step-up, audit chain, Ops MCP, Basin flush) |
 | `tests/admin_info_boxes_and_guide.test.mjs` | JSDOM UI & documentation integrity tests verifying section info boxes, toggle persistence, interactive guide, and inline `AdminPanel` boxes |
 | `docs/ADMIN_PORTAL_SETUP.md` | Full operator setup runbook, walkthrough, incident playbooks, and troubleshooting guide |
@@ -150,11 +159,11 @@ Defined in `shared/adminSecurity.mjs` (`ADMIN_ROLE_DEFINITIONS`) and seeded into
 | Role Slug | Rank | Label | Seeded Permission Strings |
 | :--- | :---: | :--- | :--- |
 | `super_admin` | `100` | 👑 Super Admin (God Mode) | `*` *(full access + RBAC grant/revoke with Passkey step-up)* |
-| `ops_admin` | `80` | ⚙️ Operations Admin | `admin:read`, `admin:users:read`, `admin:lands:read`, `admin:lands:write`, `admin:moderate`, `admin:queue:rescue`, `admin:media:offload`, `admin:agents:read`, `admin:actions:read`, `admin:schema:read`, `admin:audit:read`, `admin:ops_mcp:read`, `admin:flags:kill_switch` |
-| `feature_manager` | `60` | 🚩 Feature Manager | `admin:read`, `admin:users:read`, `admin:actions:read`, `admin:flags:read`, `admin:flags:write`, `admin:groups:write` |
-| `trust_safety` | `55` | 🛡️ Trust & Safety | `admin:read`, `admin:users:read`, `admin:lands:read`, `admin:lands:write`, `admin:moderate`, `admin:agents:read`, `admin:actions:read`, `admin:audit:read` |
-| `analyst_readonly` | `40` | 📊 Analyst (Read-Only) | `admin:read`, `admin:users:read_redacted`, `admin:lands:read`, `admin:agents:read`, `admin:actions:read`, `admin:schema:read`, `admin:ops_mcp:read` |
-| `support_agent` | `30` | 🎧 Support Agent | `admin:read`, `admin:users:read`, `admin:lands:read`, `admin:moderate:clear`, `admin:queue:rescue`, `admin:actions:read` |
+| `ops_admin` | `80` | ⚙️ Operations Admin | `admin:read`, `admin:users:read`, `admin:lands:read`, `admin:lands:write`, `admin:moderate`, `admin:notes:write`, `admin:queue:rescue`, `admin:media:offload`, `admin:agents:read`, `admin:actions:read`, `admin:schema:read`, `admin:audit:read`, `admin:ops_mcp:read`, `admin:flags:kill_switch` |
+| `feature_manager` | `60` | 🚩 Feature Manager | `admin:read`, `admin:users:read`, `admin:notes:write`, `admin:actions:read`, `admin:flags:read`, `admin:flags:write`, `admin:groups:write` |
+| `trust_safety` | `55` | 🛡️ Trust & Safety | `admin:read`, `admin:users:read`, `admin:lands:read`, `admin:lands:write`, `admin:moderate`, `admin:notes:write`, `admin:agents:read`, `admin:actions:read`, `admin:audit:read` |
+| `analyst_readonly` | `40` | 📊 Analyst (Read-Only) | `admin:read`, `admin:users:read_redacted`, `admin:lands:read`, `admin:agents:read`, `admin:actions:read`, `admin:schema:read`, `admin:ops_mcp:read` *(read-only: cannot post notes)* |
+| `support_agent` | `30` | 🎧 Support Agent | `admin:read`, `admin:users:read`, `admin:lands:read`, `admin:notes:write`, `admin:moderate:clear`, `admin:queue:rescue`, `admin:actions:read` |
 
 ---
 
@@ -224,6 +233,8 @@ seq|prev_hash|created_at|actor_user_id|actor_email|actor_type|actor_role|access_
 | `export:user_actions_csv` | Unified action stream downloaded as CSV *(with `row_count`)* |
 | `basin:manual_flush` | Manual 500-row flush pushed to Cloudflare Basin pipeline |
 | `rbac:grant_role` / `rbac:revoke_role` | Admin RBAC role granted or revoked *(always includes `step_up_id`)* |
+| `note:create` / `note:update` / `note:delete` | Private admin-only comment added, edited/pinned, or soft-deleted on a user or land |
+| `profile_meta:update` | Admin-only status flag, tags, or internal summary updated on a user or land |
 | `ops_mcp:<toolName>` | Every `tools/call` invocation on `POST /api/admin/mcp` |
 
 ---
@@ -241,7 +252,13 @@ seq|prev_hash|created_at|actor_user_id|actor_email|actor_type|actor_role|access_
 | `GET` | `/api/admin/v2/overview` | `admin:read` | — | KPIs, security posture, 24h top actions, 14d funnel, health, 8 latest audit rows |
 | `GET` | `/api/admin/v2/users` | `admin:users:read_redacted` | — | `?q=&filter=all\|humans\|admins\|agents\|passkeys\|muted&limit=40&offset=0&redact=1` *(max `150`)* |
 | `GET` | `/api/admin/v2/users/:userId` | `admin:users:read_redacted` | — | `?redact=1` — unredacted views audit `user:view_360` |
-| `GET` | `/api/admin/v2/lands` | `admin:lands:read` | — | `?q=&filter=all\|frozen\|pending_queue\|has_hidden&limit=40&offset=0` |
+| `GET` | `/api/admin/v2/lands` | `admin:lands:read` | — | `?q=&filter=all\|frozen\|pending_queue\|has_hidden&limit=40&offset=0` *(includes `notesCount` & `flagStatus`)* |
+| `GET` | `/api/admin/v2/lands/:parcelId` | `admin:lands:read` | — | Full Land 360° dossier + volume, settings, artworks, queue, actions, `adminMeta` & `internalNotes` |
+| `GET` | `/api/admin/v2/notes` | `admin:read` | — | `?targetType=user\|land&targetId=&limit=80` — private admin-only comments *(pinned first)* |
+| `POST` | `/api/admin/v2/notes` | `admin:notes:write` | — | Body: `{ targetType, targetId, category, severity, body, tags?, pinned? }` *(max 2,000 chars)* |
+| `PATCH` | `/api/admin/v2/notes/:noteId` | `admin:notes:write` | — | Edit note body/category/severity/tags or toggle `pinned` *(author or `admin:moderate`)* |
+| `DELETE` | `/api/admin/v2/notes/:noteId` | `admin:notes:write` | — | Soft-deletes note (`deleted_at` / `deleted_by`) & audits `note:delete` |
+| `PUT` | `/api/admin/v2/profile-meta` | `admin:notes:write` | — | Body: `{ targetType, targetId, flagStatus, tags?, internalSummary? }` *(max 500 chars)* |
 | `POST` | `/api/admin/v2/lands/:parcelId/freeze` | `admin:lands:write` | — | Body: `{ frozen: boolean, reason?: string }` *(reason max 240 chars)* |
 | `POST` | `/api/admin/v2/lands/:parcelId/purge-og` | `admin:lands:write` | — | Invalidates parcel OG image cache at Cloudflare edge |
 | `GET` | `/api/admin/v2/queue/signatures` | `admin:lands:read` | — | `?status=pending\|cancelled\|executed\|rejected\|all&parcelId=&limit=80` |
@@ -310,7 +327,7 @@ seq|prev_hash|created_at|actor_user_id|actor_email|actor_type|actor_role|access_
 
 ## 🗄️ D1 Database Schema & Domain Inventory
 
-Added by **`worker/migrations/0027_admin_god_mode.sql`** (idempotent, zero-downtime):
+Added by **`worker/migrations/0027_admin_god_mode.sql`** and **`worker/migrations/0028_admin_internal_notes.sql`** (idempotent, zero-downtime):
 
 | Table | Primary Key | Key Columns & Purpose | Indexes |
 | :--- | :--- | :--- | :--- |
@@ -319,8 +336,10 @@ Added by **`worker/migrations/0027_admin_god_mode.sql`** (idempotent, zero-downt
 | `admin_step_up_sessions` | `id` (`stepup_...`) | `token_hash` *(UNIQUE SHA-256)*, `user_id`, `credential_id`, `scope`, `expires_at`, `revoked_at`, `created_at` | `idx_admin_step_up_user_exp` |
 | `admin_audit_log` | `id` (`aud_...`) | `seq`, `actor_user_id`, `actor_email`, `actor_type`, `actor_role`, `access_mode`, `step_up_id`, `action`, `target_type`, `target_id`, `reason`, `status`, `before_json`, `after_json`, `meta_json`, `row_count`, `ip_hash`, `cf_colo`, `prev_hash`, `entry_hash`, `created_at` | `idx_admin_audit_created`, `idx_admin_audit_actor`, `idx_admin_audit_action`, `idx_admin_audit_target` |
 | `user_action_events` | `id` (`act_...`) | `ts_ms`, `user_id`, `agent_id`, `actor_label`, `actor_type`, `session_id`, `action`, `category`, `parcel_id`, `sculpture_id`, `status`, `latency_ms`, `device_class`, `country`, `cf_colo`, `geohash_6`, `meta_json`, `basin_exported_at`, `created_at` | `idx_user_action_events_ts`, `_user_ts`, `_parcel_ts`, `_cat_ts`, `_basin` |
+| `admin_internal_notes` | `id` (`anote_...`) | `target_type` (`user`\|`land`), `target_id`, `author_user_id`, `author_email`, `author_label`, `category`, `severity`, `body`, `tags_json`, `pinned`, `deleted_at`, `deleted_by`, `created_at`, `updated_at` — private admin-only comments | `idx_admin_notes_target`, `idx_admin_notes_author` |
+| `admin_profile_metadata` | `(target_type, target_id)` | `flag_status`, `tags_json`, `internal_summary`, `updated_by`, `updated_by_label`, `updated_at` — admin-only status flags & tags | `idx_admin_profile_meta_flag` |
 
-### 🗂️ 11 Auto-Classified Schema Domains (`82` total tables in `worker/schema.sql`)
+### 🗂️ 11 Auto-Classified Schema Domains (`84` total tables in `worker/schema.sql`)
 `Admin, RBAC & Audit` · `Abuse & Security` · `Identity & Users` · `AI Agents & MCP` · `Governance & DAOs` · `Commerce & Deeds` · `Social & Chat` · `3D Artworks & Media` · `Interactive Primitives` · `Lands & Spatial` · `Telemetry & Ops` *(fallback: `Other`)*.
 
 ---

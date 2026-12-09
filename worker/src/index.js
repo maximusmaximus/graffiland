@@ -395,9 +395,13 @@ import {
 import {
   adminCancelSignatureRequest,
   adminSetLandFreeze,
+  createAdminInternalNote,
+  deleteAdminInternalNote,
+  getAdminLand360,
   getAdminOverviewStats,
   getAdminUser360,
   grantAdminRole,
+  listAdminInternalNotes,
   listAdminRolesAndAssignments,
   listAdminSignatureQueue,
   listSchemaTableInventory,
@@ -405,7 +409,9 @@ import {
   revokeAdminRole,
   searchAdminAgents,
   searchAdminLands,
-  searchAdminUsers
+  searchAdminUsers,
+  updateAdminInternalNote,
+  upsertAdminProfileMeta
 } from '../../shared/adminService.mjs';
 import {
   ADMIN_OPS_MCP_TOOLS,
@@ -8227,7 +8233,8 @@ export default {
           filter: String(url.searchParams.get('filter') || 'all'),
           limit: Number(url.searchParams.get('limit') || 40),
           offset: Number(url.searchParams.get('offset') || 0),
-          redactPii
+          redactPii,
+          includeInternalMeta: true
         });
         return jsonResponse(scrubForbiddenAdminFields(out), 200, request);
       }
@@ -8239,7 +8246,11 @@ export default {
         const targetUserId = decodeURIComponent(adminUserMatch[1]);
         const canSeeFull = hasAdminPermission(adm.rbac.permissions, 'admin:users:read');
         const redactPii = !canSeeFull || url.searchParams.get('redact') === '1';
-        const dossier = await getAdminUser360(d1Adapter, targetUserId, { redactPii, cfg });
+        const dossier = await getAdminUser360(d1Adapter, targetUserId, {
+          redactPii,
+          includeInternalNotes: true,
+          cfg
+        });
         if (!dossier) return jsonResponse({ error: 'User not found' }, 404, request);
         if (!redactPii) {
           ctx?.waitUntil?.(
@@ -8261,9 +8272,175 @@ export default {
           query: String(url.searchParams.get('q') || ''),
           filter: String(url.searchParams.get('filter') || 'all'),
           limit: Number(url.searchParams.get('limit') || 40),
-          offset: Number(url.searchParams.get('offset') || 0)
+          offset: Number(url.searchParams.get('offset') || 0),
+          includeInternalMeta: true
         });
         return jsonResponse(out, 200, request);
+      }
+
+      const adminLandMatch = pathname.match(/^\/api\/admin\/v2\/lands\/([^/]+)$/);
+      if (adminLandMatch && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:lands:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const parcelId = decodeURIComponent(adminLandMatch[1]);
+        const canSeeFull = hasAdminPermission(adm.rbac.permissions, 'admin:users:read');
+        const redactPii = !canSeeFull || url.searchParams.get('redact') === '1';
+        const dossier = await getAdminLand360(d1Adapter, parcelId, {
+          redactPii,
+          includeInternalNotes: true
+        });
+        if (!dossier) return jsonResponse({ error: 'Land not found' }, 404, request);
+        return jsonResponse(dossier, 200, request);
+      }
+
+      // Admin-only private internal comments & profile metadata (strictly invisible to users & Ops MCP)
+      if (pathname === '/api/admin/v2/notes' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const canSeeFull = hasAdminPermission(adm.rbac.permissions, 'admin:users:read');
+          const redactPii = !canSeeFull || url.searchParams.get('redact') === '1';
+          const notes = await listAdminInternalNotes(d1Adapter, {
+            targetType: String(url.searchParams.get('targetType') || ''),
+            targetId: String(url.searchParams.get('targetId') || ''),
+            limit: Number(url.searchParams.get('limit') || 80),
+            redactPii
+          });
+          return jsonResponse({ notes }, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not load admin notes' },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      if (pathname === '/api/admin/v2/notes' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:notes:write');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const note = await createAdminInternalNote(d1Adapter, {
+            targetType: String(body?.targetType || ''),
+            targetId: String(body?.targetId || ''),
+            category: String(body?.category || 'general'),
+            severity: String(body?.severity || 'info'),
+            body: String(body?.body || ''),
+            tags: body?.tags || [],
+            pinned: Boolean(body?.pinned),
+            author: {
+              id: adm.user.id,
+              email: adm.user.email || '',
+              username: adm.user.username || '',
+              role: adm.rbac.primaryRole || 'admin'
+            }
+          });
+          await logAdminAudit(adm, {
+            action: 'note:create',
+            targetType: note.targetType,
+            targetId: note.targetId,
+            reason: `[${note.category}/${note.severity}] private admin note (${note.body.length} chars)`,
+            after: { noteId: note.id, category: note.category, severity: note.severity, pinned: note.pinned }
+          });
+          return jsonResponse({ ok: true, note }, 201, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not save admin note' },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      const adminNoteMatch = pathname.match(/^\/api\/admin\/v2\/notes\/([^/]+)$/);
+      if (adminNoteMatch && request.method === 'PATCH') {
+        const adm = await requireAdminRequest('admin:notes:write');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const noteId = decodeURIComponent(adminNoteMatch[1]);
+          const body = await request.json().catch(() => ({}));
+          const canModAll = hasAdminPermission(adm.rbac.permissions, 'admin:moderate');
+          const note = await updateAdminInternalNote(d1Adapter, {
+            noteId,
+            body: body?.body,
+            category: body?.category,
+            severity: body?.severity,
+            tags: body?.tags,
+            pinned: body?.pinned,
+            editor: { id: adm.user.id, email: adm.user.email || '' },
+            canModerateAll: canModAll
+          });
+          await logAdminAudit(adm, {
+            action: 'note:update',
+            targetType: note.targetType,
+            targetId: note.targetId,
+            after: { noteId: note.id, category: note.category, severity: note.severity, pinned: note.pinned }
+          });
+          return jsonResponse({ ok: true, note }, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not update admin note' },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      if (adminNoteMatch && request.method === 'DELETE') {
+        const adm = await requireAdminRequest('admin:notes:write');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const noteId = decodeURIComponent(adminNoteMatch[1]);
+          const canModAll = hasAdminPermission(adm.rbac.permissions, 'admin:moderate');
+          const out = await deleteAdminInternalNote(d1Adapter, {
+            noteId,
+            actor: { id: adm.user.id, email: adm.user.email || '' },
+            canModerateAll: canModAll
+          });
+          await logAdminAudit(adm, {
+            action: 'note:delete',
+            targetType: out.targetType,
+            targetId: out.targetId,
+            after: { noteId: out.id }
+          });
+          return jsonResponse(out, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not delete admin note' },
+            err?.statusCode || 400,
+            request
+          );
+        }
+      }
+
+      if (pathname === '/api/admin/v2/profile-meta' && request.method === 'PUT') {
+        const adm = await requireAdminRequest('admin:notes:write');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const meta = await upsertAdminProfileMeta(d1Adapter, {
+            targetType: String(body?.targetType || ''),
+            targetId: String(body?.targetId || ''),
+            flagStatus: String(body?.flagStatus || 'normal'),
+            tags: body?.tags || [],
+            internalSummary: String(body?.internalSummary || ''),
+            updatedBy: adm.user.username ? `@${adm.user.username}` : adm.user.email || adm.user.id
+          });
+          await logAdminAudit(adm, {
+            action: 'profile_meta:update',
+            targetType: meta.targetType,
+            targetId: meta.targetId,
+            after: { flagStatus: meta.flagStatus, tags: meta.tags }
+          });
+          return jsonResponse({ ok: true, meta }, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not update profile metadata' },
+            err?.statusCode || 400,
+            request
+          );
+        }
       }
 
       const landFreezeMatch = pathname.match(/^\/api\/admin\/v2\/lands\/([^/]+)\/freeze$/);

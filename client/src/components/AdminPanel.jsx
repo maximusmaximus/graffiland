@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { formatCooldownDuration } from '../../../shared/abuseGuard.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
+import InfoTip from './InfoTip.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -177,6 +178,11 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <XeroIcon emoji="🛡️" size={22} />
           <strong>Moderation &amp; Chain Operations</strong>
+          <InfoTip title="Inline Moderation Shortcut vs. God-Mode Portal">
+            Fast inline triage inside spray.land. Open <code>admin.spray.land</code> for Users 360°,
+            Land 360°, private admin-only comments, Operator Agent Cart &amp; Prompt Compiler, Ops
+            MCP specs, Schema Vault, RBAC, and the SHA-256 audit chain.
+          </InfoTip>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <button
@@ -227,8 +233,12 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
       {metrics && (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <strong style={{ fontSize: 13 }}>
+            <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <XeroIcon emoji="📡" size={14} /> Operational Telemetry &amp; Quota Health
+              <InfoTip title="Operational Telemetry & Quota Health">
+                Tracks today&apos;s gas-free relayer mint count, Pinata IPFS 24h failures, rate-limit
+                trips, and total sculptures / revisions / ORB landmark packs.
+              </InfoTip>
             </strong>
             <span className={`badge ${metrics.status === 'degraded' || metrics.recentAlerts?.length ? 'gold' : 'teal'}`}>
               {metrics.status === 'degraded'
@@ -298,8 +308,13 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
           style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <strong style={{ fontSize: 13 }}>
+            <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <XeroIcon emoji="📊" size={14} /> Client Sensor &amp; Activation Funnel ({metrics.clientTelemetry.windowDays || 14}d)
+              <InfoTip title="Client Sensor & Activation Funnel">
+                Privacy-safe 14-day mobile AR rollup (zero PII, zero camera frames, 6-char ≈100m
+                geohashes) showing calibration lock %, median lock time, first stroke → mint
+                conversion, blocking-sensor drop-off, and top &ldquo;i&rdquo; help taps.
+              </InfoTip>
             </strong>
             <span className="badge teal">
               {metrics.clientTelemetry.totalSessions || 0} sessions · {metrics.clientTelemetry.totalEvents || 0} events
@@ -379,8 +394,13 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
           style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <strong style={{ fontSize: 13 }}>
+            <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <XeroIcon emoji="🛡️" size={14} /> Abuse Guard &amp; Progressive Slowdown
+              <InfoTip title="Progressive Slowdown & Mutes">
+                L1 Cooldown starts at 3 strikes (5s→3m backoff), L2 Micro-PoW at 15, L3 Cooling Box
+                at 30; strikes decay −1 every 30 min. Clear Strikes unblocks false positives; Mute
+                24h locks for 24h (+5 strikes) and suppresses the live ticker.
+              </InfoTip>
             </strong>
             <span
               className={`badge ${
@@ -526,6 +546,17 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
       </div>
 
       <div className="card" style={{ overflowX: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <XeroIcon emoji="🗿" size={14} /> 3D Artwork Moderation Queue
+            <InfoTip title="3D Artwork Moderation Queue">
+              Click any title to inspect in 3D, check its Proof-of-Location (PoL) score out of 100,
+              enter an audit reason, and Hide or Unhide. Hiding suppresses the item from public
+              feeds &amp; purges OG previews without altering the on-chain NFT.
+            </InfoTip>
+          </strong>
+          <span className="badge">{items.length} items</span>
+        </div>
         <PanelInfoBox
           id="queue"
           emoji="🗿"

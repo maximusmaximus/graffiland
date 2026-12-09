@@ -64,7 +64,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Frontend UI** | React 19, Vite 6, Three.js (`0.174`), MapLibre GL 3D, Leaflet, XeroEmoji | `client/src/App.jsx`, `MobileStudio.jsx`, `DesktopHub.jsx`, `MapView3D.jsx`, `SculptureModal.jsx` |
 | **AR, Computer Vision & Sensor Fusion** | WebXR `immersive-ar` (`dom-overlay`), Web Worker ORB (`FAST` + `rBRIEF-256`), WMM-2025 True North + Gyro/Compass Fusion, Gyro-Compensated Visual Odometry, Live PMREM Reflections, Foreground Occlusion | `client/src/utils/arCalibrationManager.js`, `arSensorFusion.js`, `arSpatialDrawTracker.js`, `webxrArSession.js`, `client/src/workers/orbWorker.js`, `ProofOfLocation.js`, `ForegroundOcclusion.js` |
-| **Edge Backend & Local Dev** | Cloudflare Workers (`nodejs_compat`), D1 SQLite (82 tables), R2 Object Storage, KV, `PairCoordinator` Durable Object; standalone Node/Express + `node:sqlite` + `ws` for local HTTPS dev | `worker/src/index.js`, `worker/src/mediaStore.js`, `worker/schema.sql`, `server/index.mjs`, `server/db.mjs` |
+| **Edge Backend & Local Dev** | Cloudflare Workers (`nodejs_compat`), D1 SQLite (84 tables), R2 Object Storage, KV, `PairCoordinator` Durable Object; standalone Node/Express + `node:sqlite` + `ws` for local HTTPS dev | `worker/src/index.js`, `worker/src/mediaStore.js`, `worker/schema.sql`, `server/index.mjs`, `server/db.mjs` |
 | **Shared Domain Services** | Pure zero-Node-builtin ESM modules shared identically by Worker & Express | `shared/mcpService.mjs`, `shared/agentDiscovery.mjs`, `shared/agentQuestService.mjs`, `shared/landmarkService.mjs`, `shared/telemetryService.mjs`, `shared/sculpturePlacement.mjs`, `shared/chatService.mjs`, `shared/pinService.mjs` |
 | **Agent Tooling & Discovery** | HTTP JSON-RPC MCP (`/api/mcp`), Stdio MCP binary (`npx graffiland-mcp`), Autonomous CLI (`npx graffiland`), WebMCP (`navigator.modelContext`), RFC 9727 / SEP-2127 / A2A / Skills Index, Markdown content negotiation | `bin/graffiland-mcp.mjs`, `bin/graffiland.mjs`, `shared/mcp/toolSchemas.mjs`, `client/src/utils/webMcpBridge.js`, `scripts/generate-agent-discovery.mjs` |
 | **Smart Contracts** | Solidity + OpenZeppelin (`ERC-721`, `ERC-2981`, `ERC-4906`, `EIP-7572`) on Robinhood Chain Testnet (`46630`) / Mainnet (`4663`) | `contracts/GraffilandNFT.sol`, `GraffilandLandDeed.sol`, `GraffilandMarketplace.sol`, `GraffilandRoyaltyRouter.sol` |
@@ -387,8 +387,8 @@ SPRAY.LAND ships a dedicated, isolated **Phase 1 God-Mode Admin Portal** (`clien
 | **🔑 Passkey Step-Up** | WebAuthn ES256 (`rpId: spray.land`), `10 min` opaque `stp_...` token (`sessionStorage`-only, SHA-256 hash in D1), enforces `428 STEP_UP_REQUIRED` on RBAC grant/revoke |
 | **🔒 Zero-Exposure Vault** | **26 exact secret columns** + **8 substring patterns** (`encrypted_wallet_json`, private keys, challenges, `token_hash`) stripped recursively — even for `super_admin` |
 | **⛓️ Audit Chain & CSV** | Append-only SHA-256 hash-chained `admin_audit_log` (18 canonical fields from `GENESIS`) + in-app verifier + RFC 4180 formula-injection-safe CSV exports |
-| **🧭 8 Built-In Sections** | ⚡ Overview & Pulse · 👤 Users 360° *(+ PII mask & slide-over drawer)* · 🗺️ Lands & Moderation *(Lands / Queue Rescue / 3D Art / Abuse)* · 🤖 AI Agents & MCP · 📡 Action Stream *(30d D1 + Basin hook)* · 🗄️ Schema Vault *(82 tables)* · 🔐 RBAC & Audit Log · 📖 Interactive Operator Guide — all with toggleable **ℹ️ section info boxes** |
-| **🔌 Read-Only Ops MCP** | `POST https://api.spray.land/api/admin/mcp` (JSON-RPC 2.0) — **7 strictly read-only, PII-redacted, hash-chain audited tools** gated behind Cloudflare Access Service Auth tokens |
+| **🧭 8 Built-In Sections** | ⚡ Overview & Pulse · 👤 Users 360° *(+ PII mask, 3-tab profile & private admin notes)* · 🗺️ Lands & Moderation *(Lands + Land 360° notes / Queue Rescue / 3D Art / Abuse)* · 🤖 AI Agents & MCP *(rich `"i"` specs on every Ops MCP tool)* · 📡 Action Stream *(30d D1 + Basin)* · 🗄️ Schema Vault *(84 tables)* · 🔐 RBAC & Audit Log · 📖 Interactive Operator Guide — plus universal hyperlinked entity tokens, **🛒 Agent Cart & Prompt Compiler**, and `"i"` popovers |
+| **🔌 Read-Only Ops MCP** | `POST https://api.spray.land/api/admin/mcp` (JSON-RPC 2.0) — **7 strictly read-only, PII-redacted, hash-chain audited tools** *(excludes private admin notes)* gated behind Cloudflare Access Service Auth tokens |
 
 ---
 
@@ -398,7 +398,7 @@ SPRAY.LAND ships a dedicated, isolated **Phase 1 God-Mode Admin Portal** (`clien
 | Path | Purpose |
 | :--- | :--- |
 | `client/` | React 19 + Three.js + MapLibre GL + Vite frontend (`App.jsx`, `MobileStudio.jsx`, `DesktopHub.jsx`, `studio/*`, `hooks/*`, `utils/*`, `workers/orbWorker.js`, and isolated `admin/` portal) |
-| `worker/` | Cloudflare Worker API (`src/index.js`, `src/crypto.js`, `src/mediaStore.js`), `PairCoordinator` Durable Object, `wrangler.toml`, `schema.sql`, and additive D1 `migrations/0002..0027` |
+| `worker/` | Cloudflare Worker API (`src/index.js`, `src/crypto.js`, `src/mediaStore.js`), `PairCoordinator` Durable Object, `wrangler.toml`, `schema.sql`, and additive D1 `migrations/0002..0028` |
 | `server/` | Standalone Node/Express + `node:sqlite` + WebSocket server for local HTTPS development |
 | `shared/` | Pure ESM domain services (MCP, Agent Discovery, Triggers, Links, Transport, Consensus Keys, Land DAO, Proposal Queues, Activity Builder & Templates, Quests, Landmarks, Telemetry, Placement, Chat, Pins, Passkeys, Marketplace) |
 | `bin/` | `graffiland-mcp.mjs` (Stdio MCP server) and `graffiland.mjs` (Autonomous Agent CLI) |

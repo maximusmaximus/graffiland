@@ -154,8 +154,9 @@ When you open `https://admin.spray.land` (or `https://localhost:5173/admin/` loc
 | **`🔍 Jump to @user, GLAND-*, tab…`** | Opens the **Global Command Palette** to search users, lands, and jump to any tab. | Press **`Ctrl+K`** *(Windows/Linux)* or **`Cmd+K`** *(Mac)* anywhere; **`Esc`** closes it. |
 | **`● CF Access Verified`** / **`○ Pending`** | Live edge-security badge showing whether Cloudflare Access RS256 JWT validation is active. | **Teal** = full Zero Trust live. **Gold** = session auth only (add Access secrets). |
 | **Role Pill** *(e.g. `super_admin`)* | Shows your highest-ranking active RBAC role. | If you have multiple roles, permissions stack additively. |
+| **`🛒 Cart (N)`** | Opens the **Operator Agent Cart & Prompt Compiler** drawer with all hyperlinked entities you've clicked. | Click any underlined `@username`, `0x` wallet, `GLAND-*`, land name, agent name, `GLP-*`, artwork, ID, hash, or Ops MCP tool to add/remove it! |
 | **`🔑 Elevate Passkey`** / **`🔓 Elevated 9:42`** | Starts or shows remaining time on your 10-minute hardware Passkey step-up session. | Click the **green countdown button** anytime to lock elevation early! |
-| **`ℹ️ Info: ON / OFF`** | Shows or hides the **section info boxes** across **every** tab, subtab, and drawer. | Defaults to **ON** and remembers your choice in `localStorage`. |
+| **`ℹ️ Boxes: OFF / ON`** | Optional toggle to expand or collapse inline section info banners globally. | Compact circular **`i`** popovers stay visible next to **every** heading, KPI, control, and Ops MCP tool even when `Boxes: OFF`. |
 | **`Live 10s / 30s / Paused`** | Sets automatic background polling interval for **⚡ Overview** and **📡 Action Stream**. | Switch to **`Paused`** while reading fast-moving JSON rows. |
 | **`↻ Refresh`** | Immediately reloads data for whichever tab you're currently viewing. | Never affects unsaved text inside filter boxes. |
 
@@ -163,11 +164,10 @@ When you open `https://admin.spray.land` (or `https://localhost:5173/admin/` loc
 - **Desktop (`> 900px`)**: Sticky left navigation rail showing all **8 tabs** + a live pink counter badge on **🗺️ Lands & Moderation** whenever pending signature requests `> 0`. Footer includes your `@handle`, role, access mode, quick links to **`App ↗`** & **`Status ↗`**, and **`Sign out`**.
 - **Mobile (`≤ 900px`)**: Left rail automatically collapses into a thumb-friendly **scrollable bottom navigation bar** so you can check alerts, mute a spammer, hide abusive art, or rescue a stuck bell right from your phone.
 
-### ℹ️ How Section Info Boxes Work
-Every major card and subtab displays a color-coded **info box** directly below its heading:
-- Shows an **emoji icon**, **plain-English title**, **required RBAC permission pill (`🔐`)**, **1-sentence summary**, and quick **emoji chips**.
-- Click **`▾ Specs`** inside any box to reveal deeper technical notes and exact HTTP endpoint paths.
-- Click **`📖 Guide`** inside any box to jump straight to that topic inside the embedded **📖 Operator Guide** tab!
+### ℹ️ Compact `"i"` Popovers & 🛒 Universal Entity Hyperlinks
+- **Compact `"i"` Popovers**: Every major section heading, KPI label, top-bar control, toolbar action, role card, and **`🔌 Read-Only Ops MCP Server`** concept/tool carries a crisp circular **`i`** button. Popovers stay open while you read (and clamp cleanly inside the viewport), include copyable JSON-RPC 2.0 snippets on every Ops MCP tool, and close on `✕`, outside click, or `Escape`.
+- **🛒 Click-to-Stage Entity Links & AI Prompt Compiler**: Every `@username`, email, `0x` wallet, `GLAND-*` parcel, land name, agent name, owner, `GLP-*` code, sculpture title/ID, signature request ID, audit `#seq`/hash, D1 table name, and Ops MCP tool name is hyperlinked. Clicking adds/removes it from your persistent **🛒 Agent Cart** (`localStorage`). Inside **🛒 Cart**, add per-item context notes, pick a task preset (`Investigate`, `Trust & Safety`, `Land Rescue`, `Agent Audit`, `Analytics`, `Custom`), select a target format (`Ops MCP`, `Worldbuilding MCP`, or `Plain Briefing`), toggle **🙈 Mask PII** or **🔒 Include Admin-Only Notes**, and click **`📋 Copy AI Prompt`** or **`📦 Copy JSON Bundle`**.
+- **🔒 Private Admin-Only Profile Comments (`0028_admin_internal_notes.sql`)**: Both **👤 User 360°** and **🗺️ Land 360°** drawers include 3 tabs (`📋 Profile/Parcel & Assets`, `💬 Admin Notes`, `📡 Activity`) plus editable admin-only status flags (`normal / vip / verified_creator / watch / restricted / escalated`), tags, and pinned summaries. Notes support categories, severities (`info / warn / critical`), tags, pinning, inline editing, and soft-deletion — strictly invisible to regular users, public APIs, and Ops MCP bots, with every write recorded in `admin_audit_log`.
 
 ---
 

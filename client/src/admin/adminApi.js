@@ -233,6 +233,8 @@ export const adminApi = {
     if (offset) p.set('offset', String(offset));
     return adminFetch(`/api/admin/v2/lands?${p.toString()}`);
   },
+  getLand360: (parcelId, { redact = false } = {}) =>
+    adminFetch(`/api/admin/v2/lands/${encodeURIComponent(parcelId)}${redact ? '?redact=1' : ''}`),
   setLandFreeze: (parcelId, frozen, reason = '') =>
     adminFetch(`/api/admin/v2/lands/${encodeURIComponent(parcelId)}/freeze`, {
       method: 'POST',
@@ -240,6 +242,21 @@ export const adminApi = {
     }),
   purgeLandOg: (parcelId) =>
     adminFetch(`/api/admin/v2/lands/${encodeURIComponent(parcelId)}/purge-og`, { method: 'POST' }),
+  listNotes: ({ targetType, targetId, limit = 80, redact = false }) => {
+    const p = new URLSearchParams({ targetType, targetId, limit: String(limit) });
+    if (redact) p.set('redact', '1');
+    return adminFetch(`/api/admin/v2/notes?${p.toString()}`);
+  },
+  createNote: (payload) => adminFetch('/api/admin/v2/notes', { method: 'POST', body: payload }),
+  updateNote: (noteId, payload) =>
+    adminFetch(`/api/admin/v2/notes/${encodeURIComponent(noteId)}`, {
+      method: 'PATCH',
+      body: payload
+    }),
+  deleteNote: (noteId) =>
+    adminFetch(`/api/admin/v2/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' }),
+  updateProfileMeta: (payload) =>
+    adminFetch('/api/admin/v2/profile-meta', { method: 'PUT', body: payload }),
   listSculptures: () => adminFetch('/api/admin/sculptures'),
   setSculptureVisibility: (id, hidden, reason = '') =>
     adminFetch(`/api/admin/sculptures/${encodeURIComponent(id)}/visibility`, {

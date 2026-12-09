@@ -22,15 +22,77 @@ function buildAdminFetchMock({
   authenticated = true,
   role = 'super_admin',
   permissions = ['*'],
-  onRevoke = null
+  onRevoke = null,
+  onCreateNote = null,
+  onUpdateMeta = null
 } = {}) {
+  const createdNotes = [];
   return async (url, opts = {}) => {
     const u = String(url);
+    const method = String(opts?.method || 'GET').toUpperCase();
     if (u.endsWith('/api/config')) {
       return jsonRes({ allowDevGoogleAuth: true, googleClientId: '' });
     }
     if (!authenticated) {
       return jsonRes({ error: 'Google sign-in required' }, 401);
+    }
+    if (u.includes('/api/admin/v2/notes') && method === 'POST') {
+      const parsed = opts?.body ? JSON.parse(opts.body) : {};
+      const note = {
+        id: `anote_${createdNotes.length + 1}`,
+        targetType: parsed.targetType,
+        targetId: parsed.targetId,
+        category: parsed.category || 'general',
+        severity: parsed.severity || 'info',
+        body: parsed.body || '',
+        tags: [],
+        pinned: Boolean(parsed.pinned),
+        authorUserId: 'u-admin',
+        authorLabel: '@opslead',
+        authorRole: role,
+        createdAt: '2026-12-08T18:00:00.000Z'
+      };
+      createdNotes.push(note);
+      onCreateNote?.(note);
+      return jsonRes({ ok: true, note }, 201);
+    }
+    if (u.includes('/api/admin/v2/notes') && method === 'GET') {
+      return jsonRes({ notes: createdNotes });
+    }
+    if (u.includes('/api/admin/v2/profile-meta') && method === 'PUT') {
+      const parsed = opts?.body ? JSON.parse(opts.body) : {};
+      onUpdateMeta?.(parsed);
+      return jsonRes({
+        ok: true,
+        meta: { ...parsed, updatedBy: '@opslead', updatedAt: '2026-12-08T18:00:00.000Z' }
+      });
+    }
+    if (u.includes('/api/admin/v2/lands/GLAND-')) {
+      return jsonRes({
+        redacted: false,
+        land: {
+          parcelId: 'GLAND-TEST0001',
+          displayName: 'Neon Plaza',
+          geohash: '9q8yyk',
+          centerLat: 37.7749,
+          centerLng: -122.4194,
+          ownerSub: 'u-1',
+          ownerHandle: '@alice',
+          ownerWallet: '0x1111111111111111111111111111111111111111',
+          pageViews: 320,
+          inPersonViews: 14,
+          frozen: false,
+          chatAccessMode: 'open',
+          publicEditMode: 'proposal_required',
+          ogImageMode: 'auto'
+        },
+        sculptures: [],
+        signatureRequests: [],
+        recentActions: [],
+        adminMeta: { flagStatus: 'normal', tags: [], internalSummary: '' },
+        internalNotes: createdNotes.filter((n) => n.targetType === 'land'),
+        notesCount: createdNotes.filter((n) => n.targetType === 'land').length
+      });
     }
     if (u.includes('/api/admin/v2/me')) {
       return jsonRes({
@@ -163,7 +225,26 @@ function buildAdminFetchMock({
       });
     }
     if (u.includes('/api/admin/v2/lands')) {
-      return jsonRes({ total: 0, lands: [] });
+      return jsonRes({
+        total: 1,
+        lands: [
+          {
+            parcelId: 'GLAND-TEST0001',
+            displayName: 'Neon Plaza',
+            geohash: '9q8yyk',
+            ownerSub: 'u-1',
+            ownerHandle: '@alice',
+            liveSculptures: 3,
+            hiddenSculptures: 0,
+            pendingRequests: 0,
+            pageViews: 320,
+            inPersonViews: 14,
+            frozen: false,
+            notesCount: 0,
+            flagStatus: 'normal'
+          }
+        ]
+      });
     }
     if (u.includes('/api/admin/v2/queue/signatures')) {
       return jsonRes({ requests: [] });
@@ -378,46 +459,43 @@ describe('Admin Portal Section Info Boxes, Interactive Guide & Spec Docs', () =>
     dom?.window?.close?.();
   });
 
-  test('1. Auth gate displays section info box with expandable specs', async () => {
+  test('1. Auth gate displays compact "i" popover with specs & optional expanded box', async () => {
     dom.window.localStorage.clear();
     globalThis.fetch = buildAdminFetchMock({ authenticated: false });
     const { default: AdminPortalApp } = await loadJsxModule('client/src/admin/AdminPortalApp.jsx');
     const view = RTL.render(React.createElement(AdminPortalApp));
-    const gateInfo = await view.findByTestId('admin-info-authGate');
-    assert.ok(gateInfo.textContent.includes('How Admin Sign-In Works'));
-
-    const specsBtn = RTL.within(gateInfo).getByRole('button', { name: /Specs/i });
-    RTL.fireEvent.click(specsBtn);
-    assert.ok(gateInfo.textContent.includes('IDENTITY_MISMATCH'));
+    const gateDot = await view.findByTestId('admin-idot-authGate');
+    RTL.fireEvent.click(gateDot);
+    const pop = await view.findByTestId('admin-idot-authGate-popover');
+    assert.ok(pop.textContent.includes('How Admin Sign-In Works'));
+    assert.ok(pop.textContent.includes('IDENTITY_MISMATCH'));
     view.unmount();
   });
 
-  test('2. Every AdminPortalApp tab, subtab, and User 360 drawer displays info boxes & top-bar toggle persists', async () => {
+  test('2. Compact "i" popovers, expandable Boxes toggle, Ops MCP deep "i" docs, Guide & Autonomous Stewards', async () => {
     dom.window.localStorage.clear();
     globalThis.fetch = buildAdminFetchMock({ authenticated: true });
     const { default: AdminPortalApp } = await loadJsxModule('client/src/admin/AdminPortalApp.jsx');
     const view = RTL.render(React.createElement(AdminPortalApp));
 
-    // Overview tab info boxes (clientTelemetry renders once /overview resolves)
+    await view.findByTestId('admin-portal-shell');
+    await view.findByTestId('admin-overview-kpis');
+
+    // By default, compact "i" mode keeps inline section boxes collapsed while "i" dots are live
+    const toggleBtn = view.getByTestId('admin-info-toggle-btn');
+    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(view.queryByTestId('admin-info-overviewKpis'), null);
+
+    // Toggle inline Boxes ON -> expands all section info boxes & persists preference
+    RTL.fireEvent.click(toggleBtn);
+    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(dom.window.localStorage.getItem('sprayland_admin_info_boxes'), '1');
     await view.findByTestId('admin-info-overviewKpis');
     await view.findByTestId('admin-info-clientTelemetry');
     assert.ok(view.getByTestId('admin-info-securityPosture'));
     assert.ok(view.getByTestId('admin-info-topActions'));
     assert.ok(view.getByTestId('admin-info-recentAudit'));
     assert.ok(view.getByTestId('admin-info-roadmap'));
-
-    // Toggle info boxes OFF -> hides boxes & persists preference
-    const toggleBtn = view.getByTestId('admin-info-toggle-btn');
-    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'true');
-    RTL.fireEvent.click(toggleBtn);
-    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
-    assert.equal(dom.window.localStorage.getItem('sprayland_admin_info_boxes'), '0');
-    assert.equal(view.queryByTestId('admin-info-overviewKpis'), null);
-
-    // Toggle back ON
-    RTL.fireEvent.click(toggleBtn);
-    assert.equal(dom.window.localStorage.getItem('sprayland_admin_info_boxes'), '1');
-    assert.ok(view.getByTestId('admin-info-overviewKpis'));
 
     // Users 360 + slide-over drawer
     RTL.fireEvent.click(view.getByTestId('admin-nav-users'));
@@ -438,14 +516,27 @@ describe('Admin Portal Section Info Boxes, Interactive Guide & Spec Docs', () =>
     RTL.fireEvent.click(view.getByRole('button', { name: /Abuse & Mutes/i }));
     await view.findByTestId('admin-info-abuseSubtab');
 
-    // Agents (includes Autonomous EIP-191 Stewards), Action Stream, Schema Vault, RBAC & Audit Log
+    // Agents: Ops MCP deep "i" popovers + Autonomous Stewards table
     RTL.fireEvent.click(view.getByTestId('admin-nav-agents'));
-    await view.findByTestId('admin-info-opsMcp');
+    await view.findByTestId('admin-ops-mcp-spec-bar');
+    assert.ok(view.getByTestId('admin-info-opsMcp'));
     assert.ok(view.getByTestId('admin-info-pairedAgents'));
     assert.ok(view.getByTestId('admin-info-autonomousStewards'));
     const stewardRow = await view.findByTestId('admin-steward-row-agent:0xabc123');
     assert.ok(stewardRow.textContent.includes('PlazaBot'));
     assert.ok(stewardRow.textContent.includes('2 / 5'));
+
+    // Click an Ops MCP tool "i" dot -> displays schema params & JSON-RPC snippet
+    const toolDot = view.getByTestId('admin-idot-mcp-tool-admin_user_summary');
+    RTL.fireEvent.click(toolDot);
+    const toolPop = await view.findByTestId('admin-idot-mcp-tool-admin_user_summary-popover');
+    assert.ok(toolPop.textContent.includes('userId'));
+    assert.ok(toolPop.textContent.includes('tools/call'));
+
+    // Click Ops MCP redaction chip "i" dot -> replaces open popover cleanly
+    RTL.fireEvent.click(view.getByTestId('admin-idot-ops-mcp-redaction'));
+    const redPop = await view.findByTestId('admin-idot-ops-mcp-redaction-popover');
+    assert.ok(redPop.textContent.includes('admin_internal_notes'));
 
     RTL.fireEvent.click(view.getByTestId('admin-nav-actions'));
     await view.findByTestId('admin-info-actionStream');
@@ -559,7 +650,7 @@ describe('Admin Portal Section Info Boxes, Interactive Guide & Spec Docs', () =>
 
     // Abuse subtab renders summary KPIs, decayed L2 badge, ticker Suppressed, and Clear button!
     RTL.fireEvent.click(modView.getByTestId('admin-nav-lands'));
-    await modView.findByTestId('admin-info-landsOpsHeader');
+    await modView.findByTestId('admin-land-row-GLAND-TEST0001');
     RTL.fireEvent.click(modView.getByRole('button', { name: /Abuse & Mutes/i }));
     await modView.findByTestId('admin-abuse-summary-kpis');
     const lvlBadge = await modView.findByTestId('admin-v2-abuse-level-user:u-spam');
@@ -573,7 +664,7 @@ describe('Admin Portal Section Info Boxes, Interactive Guide & Spec Docs', () =>
     RTL.fireEvent.click(modView.getByTestId('admin-nav-users'));
     const uRow = await modView.findByTestId('admin-user-row-u-1');
     RTL.fireEvent.click(uRow);
-    await modView.findByTestId('admin-info-user360Drawer');
+    await modView.findByTestId('admin-user-360-drawer');
     assert.ok(modView.getByRole('button', { name: /Clear Strikes/i }));
     modView.unmount();
 
@@ -597,5 +688,84 @@ describe('Admin Portal Section Info Boxes, Interactive Guide & Spec Docs', () =>
     assert.equal(revokedPayloads[0].reason, 'Rotated off weekend on-call');
     await RTL.waitFor(() => assert.equal(revInput.value, ''));
     supView.unmount();
+  });
+
+  test('6. Clicking hyperlinked entities loads Agent Cart, compiles AI prompt, and saves User/Land private admin notes', async () => {
+    dom.window.localStorage.clear();
+    const postedNotes = [];
+    const savedMetas = [];
+    globalThis.fetch = buildAdminFetchMock({
+      authenticated: true,
+      role: 'super_admin',
+      permissions: ['*'],
+      onCreateNote: (n) => postedNotes.push(n),
+      onUpdateMeta: (m) => savedMetas.push(m)
+    });
+    const { default: AdminPortalApp } = await loadJsxModule('client/src/admin/AdminPortalApp.jsx');
+    const view = RTL.render(React.createElement(AdminPortalApp));
+    await view.findByTestId('admin-portal-shell');
+    assert.equal(view.getByTestId('admin-cart-count').textContent, '0');
+
+    // Stage @alice and her wallet from Users tab via EntityLink clicks
+    RTL.fireEvent.click(view.getByTestId('admin-nav-users'));
+    const aliceLink = await view.findByTestId('adm-elink-user-u-1');
+    RTL.fireEvent.click(aliceLink);
+    assert.equal(view.getByTestId('admin-cart-count').textContent, '1');
+
+    // Stage Neon Plaza (GLAND-TEST0001) from Lands tab
+    RTL.fireEvent.click(view.getByTestId('admin-nav-lands'));
+    const landRow = await view.findByTestId('admin-land-row-GLAND-TEST0001');
+    const landLink = RTL.within(landRow).getAllByTestId('adm-elink-land-GLAND-TEST0001')[0];
+    RTL.fireEvent.click(landLink);
+    assert.equal(view.getByTestId('admin-cart-count').textContent, '2');
+
+    // Open Land 360° drawer -> post a private admin comment on the land
+    RTL.fireEvent.click(view.getByTestId('admin-land-notes-btn-GLAND-TEST0001'));
+    await view.findByTestId('admin-land-360-drawer');
+    RTL.fireEvent.click(view.getByTestId('land-drawer-tab-notes'));
+    const landNoteBody = await view.findByTestId('admin-note-body-land');
+    RTL.fireEvent.change(landNoteBody, { target: { value: 'Featured plaza — do not auto-archive' } });
+    RTL.fireEvent.click(view.getByTestId('admin-note-pin-land'));
+    RTL.fireEvent.click(view.getByTestId('admin-note-submit-land'));
+    await RTL.waitFor(() => assert.equal(postedNotes.length, 1));
+    assert.equal(postedNotes[0].targetType, 'land');
+    assert.equal(postedNotes[0].targetId, 'GLAND-TEST0001');
+    assert.equal(postedNotes[0].pinned, true);
+    RTL.fireEvent.click(view.getByRole('button', { name: /Close/i }));
+
+    // Open User 360° drawer -> update private admin status flag & post a user comment
+    RTL.fireEvent.click(view.getByTestId('admin-nav-users'));
+    const userRow = await view.findByTestId('admin-user-row-u-1');
+    RTL.fireEvent.click(userRow);
+    await view.findByTestId('admin-user-360-drawer');
+    RTL.fireEvent.click(view.getByTestId('admin-meta-edit-btn-user'));
+    RTL.fireEvent.change(view.getByTestId('admin-meta-flag-select-user'), { target: { value: 'vip' } });
+    RTL.fireEvent.click(view.getByRole('button', { name: /Save Status/i }));
+    await RTL.waitFor(() => assert.equal(savedMetas.length, 1));
+    assert.equal(savedMetas[0].flagStatus, 'vip');
+
+    RTL.fireEvent.click(view.getByTestId('user-drawer-tab-notes'));
+    const userNoteBody = await view.findByTestId('admin-note-body-user');
+    RTL.fireEvent.change(userNoteBody, { target: { value: 'Verified beta creator — fast-track support' } });
+    RTL.fireEvent.click(view.getByTestId('admin-note-submit-user'));
+    await RTL.waitFor(() => assert.equal(postedNotes.length, 2));
+    assert.equal(postedNotes[1].targetType, 'user');
+    RTL.fireEvent.click(view.getByRole('button', { name: /Close/i }));
+
+    // Open Agent Cart & verify compiled AI prompt contains both staged entities + pre-filled Ops MCP calls
+    RTL.fireEvent.click(view.getByTestId('admin-cart-btn'));
+    await view.findByTestId('admin-cart-drawer');
+    const promptEl = view.getByTestId('admin-cart-prompt-output');
+    assert.ok(promptEl.value.includes('@alice'));
+    assert.ok(promptEl.value.includes('GLAND-TEST0001'));
+    assert.ok(promptEl.value.includes('admin_user_summary'));
+    assert.ok(promptEl.value.includes('admin_search_lands'));
+
+    // Toggle PII masking inside Cart -> masks alice@spray.land
+    RTL.fireEvent.click(view.getByTestId('admin-cart-redact-toggle'));
+    assert.ok(promptEl.value.includes('al***@spray.land'));
+    assert.ok(!promptEl.value.includes('alice@spray.land'));
+
+    view.unmount();
   });
 });

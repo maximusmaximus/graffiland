@@ -1,8 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatCooldownDuration } from '../../../shared/abuseGuard.mjs';
 import { hasAdminPermission } from '../../../shared/adminSecurity.mjs';
+import AdminCartDrawer from './AdminCartDrawer.jsx';
+import EntityLink from './AdminEntityLink.jsx';
 import AdminGuideTab from './AdminGuideTab.jsx';
 import AdminInfoBox from './AdminInfoBox.jsx';
+import AdminInfoDot from './AdminInfoDot.jsx';
+import {
+  ELEMENT_INFO_TIPS,
+  OPS_MCP_INFO_ITEMS,
+  OPS_MCP_TOOL_DOCS
+} from './adminOpsMcpInfo.js';
+import {
+  LandProfileDrawer,
+  PROFILE_FLAG_META,
+  UserProfileDrawer
+} from './AdminProfileDrawers.jsx';
+import {
+  loadAdminCart,
+  normalizeCartItem,
+  saveAdminCart
+} from './adminPromptCompiler.js';
 import {
   adminApi,
   clearAdminStepUpToken,
@@ -15,10 +33,9 @@ const INFO_BOX_PREF_KEY = 'sprayland_admin_info_boxes';
 
 function readInfoBoxPref() {
   try {
-    const raw = window.localStorage.getItem(INFO_BOX_PREF_KEY);
-    return raw === '0' ? false : true;
+    return window.localStorage.getItem(INFO_BOX_PREF_KEY) === '1';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -83,6 +100,12 @@ export default function AdminPortalApp() {
   const [userRedact, setUserRedact] = useState(false);
   const [selectedUser360, setSelectedUser360] = useState(null);
   const [user360Loading, setUser360Loading] = useState(false);
+  const [selectedLand360, setSelectedLand360] = useState(null);
+  const [land360Loading, setLand360Loading] = useState(false);
+
+  // Operator Agent Cart & Prompt Compiler
+  const [cartItems, setCartItems] = useState(loadAdminCart);
+  const [cartOpen, setCartOpen] = useState(false);
 
   const [opsSubtab, setOpsSubtab] = useState('lands'); // lands | queue | sculptures | abuse
   const [landsData, setLandsData] = useState({ total: 0, lands: [] });
@@ -144,6 +167,54 @@ export default function AdminPortalApp() {
     setGuideFocusSection(sectionId);
     setTab('guide');
   }, []);
+
+  const cartKeys = useMemo(() => new Set(cartItems.map((it) => it.key)), [cartItems]);
+
+  const toggleCartItem = useCallback(
+    (raw) => {
+      const normalized = normalizeCartItem(raw);
+      if (!normalized) return;
+      let added = true;
+      setCartItems((prev) => {
+        const exists = prev.some((it) => it.key === normalized.key);
+        added = !exists;
+        const next = exists
+          ? prev.filter((it) => it.key !== normalized.key)
+          : [normalized, ...prev];
+        saveAdminCart(next);
+        return next;
+      });
+      flash(
+        added
+          ? `🛒 Added "${normalized.label}" to Agent Cart.`
+          : `Removed "${normalized.label}" from Agent Cart.`,
+        added ? 'ok' : 'warn'
+      );
+    },
+    [flash]
+  );
+
+  const removeCartItem = useCallback((key) => {
+    setCartItems((prev) => {
+      const next = prev.filter((it) => it.key !== key);
+      saveAdminCart(next);
+      return next;
+    });
+  }, []);
+
+  const updateCartItemNote = useCallback((key, note) => {
+    setCartItems((prev) => {
+      const next = prev.map((it) => (it.key === key ? { ...it, note } : it));
+      saveAdminCart(next);
+      return next;
+    });
+  }, []);
+
+  const clearCart = useCallback(() => {
+    setCartItems([]);
+    saveAdminCart([]);
+    flash('Cleared Agent Cart.', 'warn');
+  }, [flash]);
 
   const loadSession = useCallback(async () => {
     setAuthLoading(true);
@@ -242,7 +313,9 @@ export default function AdminPortalApp() {
         setCmdOpen((v) => !v);
       } else if (ev.key === 'Escape') {
         setCmdOpen(false);
+        setCartOpen(false);
         setSelectedUser360(null);
+        setSelectedLand360(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -361,6 +434,7 @@ export default function AdminPortalApp() {
   const can = useCallback((p) => hasAdminPermission(perms, p), [perms]);
 
   async function openUser360(userId) {
+    setSelectedLand360(null);
     setUser360Loading(true);
     try {
       const dossier = await adminApi.getUser360(userId, { redact: userRedact });
@@ -369,6 +443,21 @@ export default function AdminPortalApp() {
       flash(err?.message || 'Could not load user dossier', 'err');
     } finally {
       setUser360Loading(false);
+    }
+  }
+
+  async function openLand360(parcelId) {
+    const pid = String(parcelId || '').trim().toUpperCase();
+    if (!pid) return;
+    setSelectedUser360(null);
+    setLand360Loading(true);
+    try {
+      const dossier = await adminApi.getLand360(pid, { redact: userRedact });
+      setSelectedLand360(dossier);
+    } catch (err) {
+      flash(err?.message || 'Could not load land dossier', 'err');
+    } finally {
+      setLand360Loading(false);
     }
   }
 
@@ -490,15 +579,18 @@ export default function AdminPortalApp() {
     return (
       <div className="adm-auth-gate" data-testid="admin-auth-gate">
         <div style={{ fontSize: 32 }}>🛡️</div>
-        <div className="display" style={{ fontSize: 19 }}>
-          SPRAY.LAND <span style={{ color: 'var(--accent)' }}>GOD MODE</span>
+        <div className="display" style={{ fontSize: 19, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+          <span>
+            SPRAY.LAND <span style={{ color: 'var(--accent)' }}>GOD MODE</span>
+          </span>
+          <AdminInfoDot sectionKey="authGate" />
         </div>
         <p style={{ margin: 0, color: 'var(--muted)', fontSize: 12.5 }}>
           Isolated operator console (<code>admin.spray.land</code>). Protected by Cloudflare Access,
           fail-closed RBAC, and Passkey step-up authentication.
         </p>
         <div style={{ textAlign: 'left' }}>
-          <AdminInfoBox sectionKey="authGate" compact />
+          <AdminInfoBox sectionKey="authGate" visible={showInfoBoxes} compact />
         </div>
         {authError && (
           <div className="adm-banner err" role="alert" style={{ textAlign: 'left' }}>
@@ -613,42 +705,72 @@ export default function AdminPortalApp() {
             </button>
             <span className={`adm-pill ${me.security?.cfAccessVerified ? 'teal' : 'gold'}`}>
               {me.security?.cfAccessVerified ? '● CF Access Verified' : '○ CF Access Pending Setup'}
+              <AdminInfoDot
+                {...ELEMENT_INFO_TIPS.topbarAccess}
+                size="xs"
+                onOpenGuide={openGuideSection}
+              />
             </span>
             <span className="adm-pill pink mono">{me.rbac?.primaryRole}</span>
           </div>
           <div className="adm-topbar-right">
-            {stepUpRem > 0 ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               <button
                 type="button"
-                className="adm-btn sm primary mono"
-                data-testid="admin-stepup-active-btn"
-                onClick={handleLockStepUp}
-                title="Click to lock elevated Passkey session early"
+                className={`adm-btn sm ${cartItems.length > 0 ? 'primary' : ''}`}
+                data-testid="admin-cart-btn"
+                onClick={() => setCartOpen(true)}
+                title="Open Operator Agent Cart & Prompt Compiler"
               >
-                🔓 Elevated {fmtCountdown(stepUpRem)}
+                🛒 Cart
+                <span className="adm-cart-count mono" data-testid="admin-cart-count">
+                  {cartItems.length}
+                </span>
               </button>
-            ) : (
+              <AdminInfoDot {...ELEMENT_INFO_TIPS.topbarCart} size="xs" />
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              {stepUpRem > 0 ? (
+                <button
+                  type="button"
+                  className="adm-btn sm primary mono"
+                  data-testid="admin-stepup-active-btn"
+                  onClick={handleLockStepUp}
+                  title="Click to lock elevated Passkey session early"
+                >
+                  🔓 Elevated {fmtCountdown(stepUpRem)}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="adm-btn sm gold"
+                  data-testid="admin-stepup-btn"
+                  disabled={stepUpBusy}
+                  onClick={handleElevatePasskey}
+                  title="Verify hardware Passkey for sensitive RBAC & export actions (10 min)"
+                >
+                  {stepUpBusy ? 'Waiting for Passkey…' : '🔑 Elevate Passkey'}
+                </button>
+              )}
+              <AdminInfoDot
+                {...ELEMENT_INFO_TIPS.topbarStepUp}
+                size="xs"
+                onOpenGuide={openGuideSection}
+              />
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               <button
                 type="button"
-                className="adm-btn sm gold"
-                data-testid="admin-stepup-btn"
-                disabled={stepUpBusy}
-                onClick={handleElevatePasskey}
-                title="Verify hardware Passkey for sensitive RBAC & export actions (10 min)"
+                className={`adm-btn sm ${showInfoBoxes ? 'primary' : ''}`}
+                data-testid="admin-info-toggle-btn"
+                aria-pressed={showInfoBoxes}
+                onClick={toggleInfoBoxes}
+                title="Expand or collapse inline section info banners (compact 'i' dots always stay available)"
               >
-                {stepUpBusy ? 'Waiting for Passkey…' : '🔑 Elevate Passkey'}
+                ℹ️ Boxes: {showInfoBoxes ? 'ON' : 'OFF'}
               </button>
-            )}
-            <button
-              type="button"
-              className={`adm-btn sm ${showInfoBoxes ? 'primary' : ''}`}
-              data-testid="admin-info-toggle-btn"
-              aria-pressed={showInfoBoxes}
-              onClick={toggleInfoBoxes}
-              title="Show or hide section explanation info boxes across all admin tabs"
-            >
-              ℹ️ Info: {showInfoBoxes ? 'ON' : 'OFF'}
-            </button>
+              <AdminInfoDot {...ELEMENT_INFO_TIPS.topbarInfoExpand} size="xs" />
+            </span>
             <select
               className="adm-select"
               aria-label="Auto-refresh interval"
@@ -702,42 +824,54 @@ export default function AdminPortalApp() {
 
               <div className="adm-kpi-grid" data-testid="admin-overview-kpis">
                 <div className="adm-kpi" style={{ '--kpi-color': 'var(--accent)' }}>
-                  <span className="adm-kpi-label">Total Users</span>
+                  <span className="adm-kpi-label">
+                    Total Users <AdminInfoDot {...ELEMENT_INFO_TIPS.kpiUsers} size="xs" />
+                  </span>
                   <span className="adm-kpi-val">{fmtNum(overview?.kpis?.humanUsers)}</span>
                   <span className="adm-kpi-sub">
                     +{fmtNum(overview?.kpis?.newUsers24h)} (24h) · {fmtNum(overview?.kpis?.activeLogins24h)} active
                   </span>
                 </div>
                 <div className="adm-kpi" style={{ '--kpi-color': 'var(--blue)' }}>
-                  <span className="adm-kpi-label">3D Virtual Lands</span>
+                  <span className="adm-kpi-label">
+                    3D Virtual Lands <AdminInfoDot {...ELEMENT_INFO_TIPS.kpiLands} size="xs" />
+                  </span>
                   <span className="adm-kpi-val">{fmtNum(overview?.kpis?.totalLands)}</span>
                   <span className="adm-kpi-sub">
                     {fmtNum(overview?.kpis?.frozenLands)} frozen · {fmtNum(overview?.kpis?.totalPageViews)} views
                   </span>
                 </div>
                 <div className="adm-kpi" style={{ '--kpi-color': 'var(--pink)' }}>
-                  <span className="adm-kpi-label">Live 3D Artworks</span>
+                  <span className="adm-kpi-label">
+                    Live 3D Artworks <AdminInfoDot {...ELEMENT_INFO_TIPS.kpiArt} size="xs" />
+                  </span>
                   <span className="adm-kpi-val">{fmtNum(overview?.kpis?.totalSculptures)}</span>
                   <span className="adm-kpi-sub">
                     +{fmtNum(overview?.kpis?.newSculptures24h)} (24h) · {fmtNum(overview?.kpis?.hiddenSculptures)} hidden
                   </span>
                 </div>
                 <div className="adm-kpi" style={{ '--kpi-color': 'var(--gold)' }}>
-                  <span className="adm-kpi-label">Pending Queue</span>
+                  <span className="adm-kpi-label">
+                    Pending Queue <AdminInfoDot {...ELEMENT_INFO_TIPS.kpiQueue} size="xs" />
+                  </span>
                   <span className="adm-kpi-val">{fmtNum(overview?.kpis?.pendingSignatures)}</span>
                   <span className="adm-kpi-sub">
                     {fmtNum(overview?.kpis?.stalePendingSignatures)} expired · {fmtNum(overview?.kpis?.connectedPairings)} agents
                   </span>
                 </div>
                 <div className="adm-kpi" style={{ '--kpi-color': 'var(--danger)' }}>
-                  <span className="adm-kpi-label">Abuse &amp; Mutes</span>
+                  <span className="adm-kpi-label">
+                    Abuse &amp; Mutes <AdminInfoDot {...ELEMENT_INFO_TIPS.kpiAbuse} size="xs" />
+                  </span>
                   <span className="adm-kpi-val">{fmtNum(overview?.kpis?.activeMutes)}</span>
                   <span className="adm-kpi-sub">
                     {fmtNum(overview?.kpis?.activeAbuseStrikes)} actors w/ strikes
                   </span>
                 </div>
                 <div className="adm-kpi" style={{ '--kpi-color': 'var(--ok)' }}>
-                  <span className="adm-kpi-label">Actions (24h)</span>
+                  <span className="adm-kpi-label">
+                    Actions (24h) <AdminInfoDot {...ELEMENT_INFO_TIPS.kpiActions} size="xs" />
+                  </span>
                   <span className="adm-kpi-val">{fmtNum(overview?.kpis?.actions24h)}</span>
                   <span className="adm-kpi-sub">
                     {fmtNum(overview?.kpis?.d1TableCount)} D1 tables · {fmtNum(overview?.kpis?.auditEntries)} audit rows
@@ -748,7 +882,14 @@ export default function AdminPortalApp() {
               <div className="adm-grid-2">
                 <section className="adm-card">
                   <div className="adm-card-head">
-                    <h2 className="adm-card-title">🔐 Security &amp; Infra Posture</h2>
+                    <h2 className="adm-card-title">
+                      🔐 Security &amp; Infra Posture
+                      <AdminInfoDot
+                        sectionKey="securityPosture"
+                        size="xs"
+                        onOpenGuide={openGuideSection}
+                      />
+                    </h2>
                     <span className={`adm-pill ${overview?.posture?.auditChainOk ? 'teal' : 'danger'}`}>
                       {overview?.posture?.auditChainOk
                         ? `Audit Chain OK (${overview?.posture?.auditChainChecked})`
@@ -805,7 +946,10 @@ export default function AdminPortalApp() {
 
                 <section className="adm-card">
                   <div className="adm-card-head">
-                    <h2 className="adm-card-title">📊 Top Actions (Last 24h)</h2>
+                    <h2 className="adm-card-title">
+                      📊 Top Actions (Last 24h)
+                      <AdminInfoDot sectionKey="topActions" size="xs" onOpenGuide={openGuideSection} />
+                    </h2>
                     <button type="button" className="adm-btn sm" onClick={() => setTab('actions')}>
                       Open Stream →
                     </button>
@@ -835,7 +979,18 @@ export default function AdminPortalApp() {
                           {overview.topActions24h.map((a) => (
                             <tr key={`${a.category}:${a.action}`}>
                               <td><span className="adm-pill blue">{a.category}</span></td>
-                              <td className="mono">{a.action}</td>
+                              <td>
+                                <EntityLink
+                                  type="code"
+                                  id={a.action}
+                                  label={a.action}
+                                  sublabel={`category: ${a.category} (${fmtNum(a.count)} in 24h)`}
+                                  sourceTab="overview"
+                                  mono
+                                  cartKeys={cartKeys}
+                                  onToggleCart={toggleCartItem}
+                                />
+                              </td>
                               <td className="mono" style={{ fontWeight: 700 }}>{fmtNum(a.count)}</td>
                             </tr>
                           ))}
@@ -849,7 +1004,14 @@ export default function AdminPortalApp() {
               {overview?.clientTelemetry && (
                 <section className="adm-card">
                   <div className="adm-card-head">
-                    <h2 className="adm-card-title">📱 AR Sensor &amp; Micro-Funnel Health (14d)</h2>
+                    <h2 className="adm-card-title">
+                      📱 AR Sensor &amp; Micro-Funnel Health (14d)
+                      <AdminInfoDot
+                        sectionKey="clientTelemetry"
+                        size="xs"
+                        onOpenGuide={openGuideSection}
+                      />
+                    </h2>
                     <span className="adm-pill teal mono">
                       {fmtNum(overview.clientTelemetry.totals?.totalSessions)} sessions
                     </span>
@@ -893,7 +1055,10 @@ export default function AdminPortalApp() {
 
               <section className="adm-card">
                 <div className="adm-card-head">
-                  <h2 className="adm-card-title">🧾 Recent Admin Audit Log</h2>
+                  <h2 className="adm-card-title">
+                    🧾 Recent Admin Audit Log
+                    <AdminInfoDot sectionKey="recentAudit" size="xs" onOpenGuide={openGuideSection} />
+                  </h2>
                   <button type="button" className="adm-btn sm" onClick={() => setTab('access')}>
                     View Full Chain →
                   </button>
@@ -917,16 +1082,85 @@ export default function AdminPortalApp() {
                       </tr>
                     </thead>
                     <tbody>
-                      {(overview?.recentAudit || []).map((e) => (
-                        <tr key={e.id}>
-                          <td className="mono">{e.seq}</td>
-                          <td className="mono">{fmtTime(e.createdAt)}</td>
-                          <td className="mono">{e.actorEmail || e.actorUserId}</td>
-                          <td className="mono">{e.action}</td>
-                          <td className="mono">{e.targetId || e.targetType || '—'}</td>
-                          <td>{e.reason || '—'}</td>
-                        </tr>
-                      ))}
+                      {(overview?.recentAudit || []).map((e) => {
+                        const targetIsLand = /^GLAND-/i.test(String(e.targetId || ''));
+                        const targetType = targetIsLand
+                          ? 'land'
+                          : e.targetType === 'user'
+                            ? 'user'
+                            : e.targetType === 'mcp_tool'
+                              ? 'tool'
+                              : e.targetType === 'sculpture'
+                                ? 'sculpture'
+                                : 'code';
+                        return (
+                          <tr key={e.id}>
+                            <td>
+                              <EntityLink
+                                type="code"
+                                id={`audit#${e.seq}`}
+                                label={`#${e.seq}`}
+                                sublabel={e.action}
+                                sourceTab="overview"
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            </td>
+                            <td className="mono">{fmtTime(e.createdAt)}</td>
+                            <td>
+                              <EntityLink
+                                type="user"
+                                id={e.actorUserId || e.actorEmail}
+                                label={e.actorEmail || e.actorUserId}
+                                sublabel={`audit actor · ${e.action}`}
+                                sourceTab="overview"
+                                meta={{ userId: e.actorUserId }}
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                                onInspect={e.actorUserId ? () => openUser360(e.actorUserId) : null}
+                              />
+                            </td>
+                            <td>
+                              <EntityLink
+                                type="code"
+                                id={e.action}
+                                label={e.action}
+                                sourceTab="overview"
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            </td>
+                            <td>
+                              {e.targetId ? (
+                                <EntityLink
+                                  type={targetType}
+                                  id={e.targetId}
+                                  label={e.targetId}
+                                  sublabel={e.targetType || ''}
+                                  sourceTab="overview"
+                                  meta={targetIsLand ? { parcelId: e.targetId } : undefined}
+                                  mono
+                                  cartKeys={cartKeys}
+                                  onToggleCart={toggleCartItem}
+                                  onInspect={
+                                    targetIsLand
+                                      ? () => openLand360(e.targetId)
+                                      : e.targetType === 'user'
+                                        ? () => openUser360(e.targetId)
+                                        : null
+                                  }
+                                />
+                              ) : (
+                                e.targetType || '—'
+                              )}
+                            </td>
+                            <td>{e.reason || '—'}</td>
+                          </tr>
+                        );
+                      })}
                       {(overview?.recentAudit || []).length === 0 && (
                         <tr>
                           <td colSpan={6} style={{ color: 'var(--muted)' }}>
@@ -972,6 +1206,7 @@ export default function AdminPortalApp() {
               <div className="adm-card-head">
                 <h2 className="adm-card-title">
                   👤 Users 360° <span className="adm-pill mono">{fmtNum(usersData.total)}</span>
+                  <AdminInfoDot sectionKey="usersDirectory" size="xs" onOpenGuide={openGuideSection} />
                 </h2>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                   <input
@@ -981,6 +1216,7 @@ export default function AdminPortalApp() {
                     onChange={(e) => setUserRedact(e.target.checked)}
                   />
                   Mask PII (screen-share safe)
+                  <AdminInfoDot {...ELEMENT_INFO_TIPS.maskPii} size="xs" />
                 </label>
               </div>
               <AdminInfoBox
@@ -1012,66 +1248,133 @@ export default function AdminPortalApp() {
                   <thead>
                     <tr>
                       <th>#</th>
-                      <th>User</th>
+                      <th>User &amp; Wallet</th>
                       <th>Email</th>
                       <th>Roles</th>
                       <th>Lands / Art</th>
                       <th>Agents / Queue</th>
                       <th>Passkeys</th>
                       <th>Strikes</th>
+                      <th>Notes / Flag</th>
                       <th>Last Login</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {usersData.users.map((u) => (
-                      <tr
-                        key={u.id}
-                        className="is-clickable"
-                        data-testid={`admin-user-row-${u.id}`}
-                        onClick={() => openUser360(u.id)}
-                      >
-                        <td className="mono">{u.userNumber || '—'}</td>
-                        <td>
-                          <strong>{u.displayName}</strong>
-                          <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                            {u.walletAddress}
-                          </div>
-                        </td>
-                        <td className="mono">{u.email || '—'}</td>
-                        <td>
-                          {u.roles.length > 0 ? (
-                            u.roles.map((r) => (
-                              <span key={r} className="adm-pill pink mono" style={{ marginRight: 4 }}>
-                                {r}
-                              </span>
-                            ))
-                          ) : u.isAdmin ? (
-                            <span className="adm-pill gold mono">legacy_admin</span>
-                          ) : u.isAgent ? (
-                            <span className="adm-pill blue">agent</span>
-                          ) : (
-                            <span style={{ color: 'var(--muted)' }}>user</span>
-                          )}
-                        </td>
-                        <td className="mono">
-                          {u.landsCount} / {u.sculpturesCount}
-                        </td>
-                        <td className="mono">
-                          {u.activeAgentsCount} / {u.pendingSigCount}
-                        </td>
-                        <td className="mono">{u.passkeyCount > 0 ? `🔑 ${u.passkeyCount}` : '0'}</td>
-                        <td>
-                          {u.isMuted ? (
-                            <span className="adm-pill danger">MUTED ({u.strikes})</span>
-                          ) : u.strikes > 0 ? (
-                            <span className="adm-pill gold">{u.strikes}</span>
-                          ) : (
-                            '0'
-                          )}
-                        </td>
-                        <td className="mono">{fmtTime(u.lastLoginAt)}</td>
-                      </tr>
-                    ))}
+                    {usersData.users.map((u) => {
+                      const flag = PROFILE_FLAG_META[u.flagStatus] || PROFILE_FLAG_META.normal;
+                      return (
+                        <tr
+                          key={u.id}
+                          className="is-clickable"
+                          data-testid={`admin-user-row-${u.id}`}
+                          onClick={() => openUser360(u.id)}
+                        >
+                          <td className="mono">{u.userNumber || '—'}</td>
+                          <td>
+                            <div>
+                              <EntityLink
+                                type={u.isAgent ? 'agent' : 'user'}
+                                id={u.id}
+                                label={u.displayName}
+                                sublabel={u.email || u.walletAddress || ''}
+                                sourceTab="users"
+                                meta={{ userId: u.id, walletAddress: u.walletAddress }}
+                                bold
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                                onInspect={() => openUser360(u.id)}
+                                inspectTitle={`Open User 360° profile & notes for ${u.displayName}`}
+                              />
+                            </div>
+                            {u.walletAddress && (
+                              <div style={{ fontSize: 10.5, marginTop: 2 }}>
+                                <EntityLink
+                                  type="wallet"
+                                  id={u.walletAddress}
+                                  label={u.walletAddress}
+                                  sublabel={`wallet of ${u.displayName}`}
+                                  sourceTab="users"
+                                  meta={{ userId: u.id }}
+                                  mono
+                                  truncate={18}
+                                  cartKeys={cartKeys}
+                                  onToggleCart={toggleCartItem}
+                                />
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            {u.email ? (
+                              <EntityLink
+                                type="user"
+                                id={u.email}
+                                label={u.email}
+                                sublabel={u.displayName}
+                                sourceTab="users"
+                                meta={{ userId: u.id }}
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td>
+                            {u.roles.length > 0 ? (
+                              u.roles.map((r) => (
+                                <span key={r} className="adm-pill pink mono" style={{ marginRight: 4 }}>
+                                  {r}
+                                </span>
+                              ))
+                            ) : u.isAdmin ? (
+                              <span className="adm-pill gold mono">legacy_admin</span>
+                            ) : u.isAgent ? (
+                              <span className="adm-pill blue">agent</span>
+                            ) : (
+                              <span style={{ color: 'var(--muted)' }}>user</span>
+                            )}
+                          </td>
+                          <td className="mono">
+                            {u.landsCount} / {u.sculpturesCount}
+                          </td>
+                          <td className="mono">
+                            {u.activeAgentsCount} / {u.pendingSigCount}
+                          </td>
+                          <td className="mono">{u.passkeyCount > 0 ? `🔑 ${u.passkeyCount}` : '0'}</td>
+                          <td>
+                            {u.isMuted ? (
+                              <span className="adm-pill danger">MUTED ({u.strikes})</span>
+                            ) : u.strikes > 0 ? (
+                              <span className="adm-pill gold">{u.strikes}</span>
+                            ) : (
+                              '0'
+                            )}
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                              {u.flagStatus && u.flagStatus !== 'normal' && (
+                                <span className={`adm-pill ${flag.tone}`} style={{ fontSize: 10 }}>
+                                  {flag.emoji} {flag.label}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                className={`adm-btn sm ${(u.notesCount || 0) > 0 ? 'primary' : ''}`}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  openUser360(u.id);
+                                }}
+                                title="Open User 360° profile & private admin comments"
+                              >
+                                💬 {u.notesCount || 0}
+                              </button>
+                            </div>
+                          </td>
+                          <td className="mono">{fmtTime(u.lastLoginAt)}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1082,7 +1385,7 @@ export default function AdminPortalApp() {
           {tab === 'lands' && (
             <section className="adm-card">
               <div className="adm-card-head">
-                <div className="adm-subtabs">
+                <div className="adm-subtabs" style={{ alignItems: 'center' }}>
                   {[
                     ['lands', '🗺️ Lands'],
                     ['queue', '🧯 Pending Queue Rescue'],
@@ -1098,22 +1401,38 @@ export default function AdminPortalApp() {
                       {label}
                     </button>
                   ))}
+                  <AdminInfoDot
+                    sectionKey={
+                      opsSubtab === 'queue'
+                        ? 'queueSubtab'
+                        : opsSubtab === 'sculptures'
+                          ? 'sculpturesSubtab'
+                          : opsSubtab === 'abuse'
+                            ? 'abuseSubtab'
+                            : 'landsSubtab'
+                    }
+                    size="xs"
+                    onOpenGuide={openGuideSection}
+                  />
                 </div>
                 {can('admin:media:offload') && (
-                  <button
-                    type="button"
-                    className="adm-btn sm gold"
-                    disabled={busyKey === 'offload'}
-                    onClick={() =>
-                      runAction(
-                        'offload',
-                        () => adminApi.offloadMediaBatch(25),
-                        'R2 media offload & staged blob prune batch finished.'
-                      )
-                    }
-                  >
-                    {busyKey === 'offload' ? 'Offloading…' : '☁️ Run R2 Offload Batch'}
-                  </button>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <button
+                      type="button"
+                      className="adm-btn sm gold"
+                      disabled={busyKey === 'offload'}
+                      onClick={() =>
+                        runAction(
+                          'offload',
+                          () => adminApi.offloadMediaBatch(25),
+                          'R2 media offload & staged blob prune batch finished.'
+                        )
+                      }
+                    >
+                      {busyKey === 'offload' ? 'Offloading…' : '☁️ Run R2 Offload Batch'}
+                    </button>
+                    <AdminInfoDot {...ELEMENT_INFO_TIPS.r2Offload} size="xs" />
+                  </span>
                 )}
               </div>
 
@@ -1124,12 +1443,16 @@ export default function AdminPortalApp() {
                 onOpenGuide={openGuideSection}
               />
 
-              <input
-                className="adm-input"
-                placeholder="Optional audit reason for next freeze / hide / cancel / mute action…"
-                value={reasonDraft}
-                onChange={(e) => setReasonDraft(e.target.value)}
-              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input
+                  className="adm-input"
+                  style={{ flex: 1 }}
+                  placeholder="Optional audit reason for next freeze / hide / cancel / mute action…"
+                  value={reasonDraft}
+                  onChange={(e) => setReasonDraft(e.target.value)}
+                />
+                <AdminInfoDot {...ELEMENT_INFO_TIPS.sharedReason} size="xs" />
+              </div>
 
               {opsSubtab === 'lands' && (
                 <>
@@ -1167,91 +1490,170 @@ export default function AdminPortalApp() {
                           <th>Art (Live/Hidden)</th>
                           <th>Pending</th>
                           <th>Views / IRL</th>
+                          <th>Notes / Flag</th>
                           <th>State</th>
                           <th>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {landsData.lands.map((l) => (
-                          <tr key={l.parcelId}>
-                            <td>
-                              <strong>{l.displayName}</strong>
-                              <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                                {l.parcelId} · {l.geohash}
-                              </div>
-                            </td>
-                            <td className="mono">{l.ownerHandle}</td>
-                            <td className="mono">
-                              {l.liveSculptures} / {l.hiddenSculptures}
-                            </td>
-                            <td className="mono">
-                              {l.pendingRequests > 0 ? (
-                                <span className="adm-pill gold">{l.pendingRequests}</span>
-                              ) : (
-                                '0'
-                              )}
-                            </td>
-                            <td className="mono">
-                              {fmtNum(l.pageViews)} / {fmtNum(l.inPersonViews)}
-                            </td>
-                            <td>
-                              {l.frozen ? (
-                                <span className="adm-pill blue">FROZEN</span>
-                              ) : (
-                                <span className="adm-pill teal">OPEN</span>
-                              )}
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                                {can('admin:lands:write') && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className="adm-btn sm"
-                                      disabled={busyKey === `frz:${l.parcelId}`}
-                                      onClick={() =>
-                                        runAction(
-                                          `frz:${l.parcelId}`,
-                                          () =>
-                                            adminApi.setLandFreeze(
-                                              l.parcelId,
-                                              !l.frozen,
-                                              reasonDraft || (l.frozen ? 'Unfrozen in Admin Console' : 'Frozen in Admin Console')
-                                            ),
-                                          `${l.frozen ? 'Unfroze' : 'Froze'} ${l.parcelId}`
-                                        )
-                                      }
-                                    >
-                                      {l.frozen ? 'Unfreeze' : 'Freeze'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="adm-btn sm"
-                                      disabled={busyKey === `og:${l.parcelId}`}
-                                      onClick={() =>
-                                        runAction(
-                                          `og:${l.parcelId}`,
-                                          () => adminApi.purgeLandOg(l.parcelId),
-                                          `Purged OG cache for ${l.parcelId}`
-                                        )
-                                      }
-                                    >
-                                      Purge OG
-                                    </button>
-                                  </>
+                        {landsData.lands.map((l) => {
+                          const lFlag = PROFILE_FLAG_META[l.flagStatus] || PROFILE_FLAG_META.normal;
+                          return (
+                            <tr
+                              key={l.parcelId}
+                              className="is-clickable"
+                              data-testid={`admin-land-row-${l.parcelId}`}
+                              onClick={() => openLand360(l.parcelId)}
+                            >
+                              <td>
+                                <div>
+                                  <EntityLink
+                                    type="land"
+                                    id={l.parcelId}
+                                    label={l.displayName}
+                                    sublabel={`${l.parcelId} · owner ${l.ownerHandle}`}
+                                    sourceTab="lands"
+                                    meta={{ parcelId: l.parcelId, ownerSub: l.ownerSub }}
+                                    bold
+                                    cartKeys={cartKeys}
+                                    onToggleCart={toggleCartItem}
+                                    onInspect={() => openLand360(l.parcelId)}
+                                    inspectTitle={`Open Land 360° & admin notes for ${l.displayName}`}
+                                  />
+                                </div>
+                                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', fontSize: 10.5, marginTop: 2 }}>
+                                  <EntityLink
+                                    type="land"
+                                    id={l.parcelId}
+                                    label={l.parcelId}
+                                    sublabel={l.displayName}
+                                    sourceTab="lands"
+                                    mono
+                                    cartKeys={cartKeys}
+                                    onToggleCart={toggleCartItem}
+                                  />
+                                  {l.geohash && (
+                                    <EntityLink
+                                      type="code"
+                                      id={l.geohash}
+                                      label={l.geohash}
+                                      sublabel={`geohash of ${l.parcelId}`}
+                                      sourceTab="lands"
+                                      mono
+                                      cartKeys={cartKeys}
+                                      onToggleCart={toggleCartItem}
+                                    />
+                                  )}
+                                </div>
+                              </td>
+                              <td>
+                                <EntityLink
+                                  type="user"
+                                  id={l.ownerSub || l.ownerHandle}
+                                  label={l.ownerHandle}
+                                  sublabel={`owner of ${l.displayName} (${l.parcelId})`}
+                                  sourceTab="lands"
+                                  meta={{ userId: l.ownerSub, parcelId: l.parcelId }}
+                                  mono
+                                  cartKeys={cartKeys}
+                                  onToggleCart={toggleCartItem}
+                                  onInspect={l.ownerSub ? () => openUser360(l.ownerSub) : null}
+                                  inspectTitle={`Open User 360° profile for ${l.ownerHandle}`}
+                                />
+                              </td>
+                              <td className="mono">
+                                {l.liveSculptures} / {l.hiddenSculptures}
+                              </td>
+                              <td className="mono">
+                                {l.pendingRequests > 0 ? (
+                                  <span className="adm-pill gold">{l.pendingRequests}</span>
+                                ) : (
+                                  '0'
                                 )}
-                                <a
-                                  className="adm-btn sm"
-                                  href={`https://spray.land/?parcel=${encodeURIComponent(l.parcelId)}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  Open ↗
-                                </a>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                              </td>
+                              <td className="mono">
+                                {fmtNum(l.pageViews)} / {fmtNum(l.inPersonViews)}
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                                  {l.flagStatus && l.flagStatus !== 'normal' && (
+                                    <span className={`adm-pill ${lFlag.tone}`} style={{ fontSize: 10 }}>
+                                      {lFlag.emoji} {lFlag.label}
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className={`adm-btn sm ${(l.notesCount || 0) > 0 ? 'primary' : ''}`}
+                                    data-testid={`admin-land-notes-btn-${l.parcelId}`}
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      openLand360(l.parcelId);
+                                    }}
+                                    title="Open Land 360° & private admin comments"
+                                  >
+                                    💬 {l.notesCount || 0}
+                                  </button>
+                                </div>
+                              </td>
+                              <td>
+                                {l.frozen ? (
+                                  <span className="adm-pill blue">FROZEN</span>
+                                ) : (
+                                  <span className="adm-pill teal">OPEN</span>
+                                )}
+                              </td>
+                              <td onClick={(ev) => ev.stopPropagation()}>
+                                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                                  {can('admin:lands:write') && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="adm-btn sm"
+                                        disabled={busyKey === `frz:${l.parcelId}`}
+                                        onClick={() =>
+                                          runAction(
+                                            `frz:${l.parcelId}`,
+                                            () =>
+                                              adminApi.setLandFreeze(
+                                                l.parcelId,
+                                                !l.frozen,
+                                                reasonDraft || (l.frozen ? 'Unfrozen in Admin Console' : 'Frozen in Admin Console')
+                                              ),
+                                            `${l.frozen ? 'Unfroze' : 'Froze'} ${l.parcelId}`
+                                          )
+                                        }
+                                      >
+                                        {l.frozen ? 'Unfreeze' : 'Freeze'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="adm-btn sm"
+                                        disabled={busyKey === `og:${l.parcelId}`}
+                                        onClick={() =>
+                                          runAction(
+                                            `og:${l.parcelId}`,
+                                            () => adminApi.purgeLandOg(l.parcelId),
+                                            `Purged OG cache for ${l.parcelId}`
+                                          )
+                                        }
+                                      >
+                                        Purge OG
+                                      </button>
+                                    </>
+                                  )}
+                                  <a
+                                    className="adm-btn sm"
+                                    href={`https://spray.land/?parcel=${encodeURIComponent(l.parcelId)}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                  >
+                                    Open ↗
+                                  </a>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1294,18 +1696,71 @@ export default function AdminPortalApp() {
                         {queueData.requests.map((r) => (
                           <tr key={r.id}>
                             <td>
-                              <span className="mono">{r.action}</span>
-                              <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                                {r.id.slice(0, 18)}…
+                              <EntityLink
+                                type="code"
+                                id={r.action}
+                                label={r.action}
+                                sublabel={`sig request ${r.id}`}
+                                sourceTab="queue"
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                              <div style={{ fontSize: 10, marginTop: 2 }}>
+                                <EntityLink
+                                  type="code"
+                                  id={r.id}
+                                  label={r.id}
+                                  sublabel={`signature request (${r.status})`}
+                                  sourceTab="queue"
+                                  meta={{ parcelId: r.parcelId }}
+                                  mono
+                                  truncate={18}
+                                  cartKeys={cartKeys}
+                                  onToggleCart={toggleCartItem}
+                                />
                               </div>
                             </td>
                             <td>
-                              <strong>{r.landName}</strong>
-                              <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                                {r.ownerHandle}
+                              <EntityLink
+                                type="land"
+                                id={r.parcelId || r.landName}
+                                label={r.landName || r.parcelId}
+                                sublabel={r.parcelId}
+                                sourceTab="queue"
+                                meta={{ parcelId: r.parcelId }}
+                                bold
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                                onInspect={r.parcelId ? () => openLand360(r.parcelId) : null}
+                              />
+                              <div style={{ fontSize: 10.5, marginTop: 2 }}>
+                                <EntityLink
+                                  type="user"
+                                  id={r.ownerSub || r.ownerHandle}
+                                  label={r.ownerHandle}
+                                  sublabel={`owner of ${r.landName || r.parcelId}`}
+                                  sourceTab="queue"
+                                  meta={{ userId: r.ownerSub }}
+                                  mono
+                                  cartKeys={cartKeys}
+                                  onToggleCart={toggleCartItem}
+                                  onInspect={r.ownerSub ? () => openUser360(r.ownerSub) : null}
+                                />
                               </div>
                             </td>
-                            <td className="mono">{r.agentName || r.requestedBy}</td>
+                            <td>
+                              <EntityLink
+                                type="agent"
+                                id={r.agentName || r.requestedBy}
+                                label={r.agentName || r.requestedBy}
+                                sublabel={`requested ${r.action}`}
+                                sourceTab="queue"
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            </td>
                             <td>
                               <span className={`adm-pill ${r.status === 'pending' ? 'gold' : 'teal'}`}>
                                 {r.status}
@@ -1385,13 +1840,58 @@ export default function AdminPortalApp() {
                         {filteredSculptures.slice(0, 120).map((sc) => (
                           <tr key={sc.id}>
                             <td>
-                              <strong>{sc.title}</strong>
-                              <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                                {sc.id}
+                              <EntityLink
+                                type="sculpture"
+                                id={sc.id}
+                                label={sc.title}
+                                sublabel={`${sc.parcelId} · by ${sc.creatorName || 'creator'}`}
+                                sourceTab="sculptures"
+                                meta={{ parcelId: sc.parcelId }}
+                                bold
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                              <div style={{ fontSize: 10, marginTop: 2 }}>
+                                <EntityLink
+                                  type="code"
+                                  id={sc.id}
+                                  label={sc.id}
+                                  sublabel={sc.title}
+                                  sourceTab="sculptures"
+                                  mono
+                                  truncate={22}
+                                  cartKeys={cartKeys}
+                                  onToggleCart={toggleCartItem}
+                                />
                               </div>
                             </td>
-                            <td className="mono">{sc.parcelId}</td>
-                            <td className="mono">{sc.creatorName}</td>
+                            <td>
+                              <EntityLink
+                                type="land"
+                                id={sc.parcelId}
+                                label={sc.parcelId}
+                                sourceTab="sculptures"
+                                meta={{ parcelId: sc.parcelId }}
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                                onInspect={sc.parcelId ? () => openLand360(sc.parcelId) : null}
+                              />
+                            </td>
+                            <td>
+                              <EntityLink
+                                type="user"
+                                id={sc.creatorSub || sc.creatorName}
+                                label={sc.creatorName || sc.creatorSub || '—'}
+                                sublabel={sc.creatorEmail || ''}
+                                sourceTab="sculptures"
+                                meta={{ userId: sc.creatorSub }}
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                                onInspect={sc.creatorSub ? () => openUser360(sc.creatorSub) : null}
+                              />
+                            </td>
                             <td className="mono">{sc.polScore ?? '—'}</td>
                             <td>
                               {sc.hidden ? (
@@ -1497,9 +1997,32 @@ export default function AdminPortalApp() {
                             level >= 3 ? 'danger' : level === 2 ? 'gold' : level === 1 ? 'teal' : '';
                           return (
                             <tr key={a.actorKey} data-testid={`admin-v2-abuse-row-${a.actorKey}`}>
-                              <td className="mono">
-                                <strong>{a.username ? `@${a.username}` : a.actorKey}</strong>
-                                <div style={{ fontSize: 10, color: 'var(--muted)' }}>{a.actorKey}</div>
+                              <td>
+                                <EntityLink
+                                  type={a.actorType === 'agent' ? 'agent' : 'user'}
+                                  id={a.userId || a.actorKey}
+                                  label={a.username ? `@${a.username}` : a.actorKey}
+                                  sublabel={`L${level} · ${effStrikes} strikes (${a.lastScope || 'api'})`}
+                                  sourceTab="abuse"
+                                  meta={{ userId: a.userId, actorKey: a.actorKey }}
+                                  bold
+                                  mono
+                                  cartKeys={cartKeys}
+                                  onToggleCart={toggleCartItem}
+                                  onInspect={a.userId ? () => openUser360(a.userId) : null}
+                                />
+                                <div style={{ fontSize: 10, marginTop: 2 }}>
+                                  <EntityLink
+                                    type="code"
+                                    id={a.actorKey}
+                                    label={a.actorKey}
+                                    sublabel="abuse actorKey"
+                                    sourceTab="abuse"
+                                    mono
+                                    cartKeys={cartKeys}
+                                    onToggleCart={toggleCartItem}
+                                  />
+                                </div>
                               </td>
                               <td className="mono">
                                 <span
@@ -1606,11 +2129,22 @@ export default function AdminPortalApp() {
           {/* 4. AI AGENTS & OPS MCP */}
           {tab === 'agents' && (
             <>
-              <section className="adm-card">
+              <section className="adm-card" data-testid="admin-ops-mcp-card">
                 <div className="adm-card-head">
-                  <h2 className="adm-card-title">🔌 Read-Only Ops MCP Server</h2>
+                  <h2 className="adm-card-title">
+                    🔌 Read-Only Ops MCP Server
+                    <AdminInfoDot
+                      {...OPS_MCP_INFO_ITEMS.serverHeader}
+                      onOpenGuide={openGuideSection}
+                    />
+                  </h2>
                   <span className={`adm-pill ${me.runtime?.opsMcpConfigured ? 'teal' : 'gold'}`}>
                     {me.runtime?.opsMcpConfigured ? 'Active · Service Auth' : 'Disabled until CF Access set'}
+                    <AdminInfoDot
+                      {...OPS_MCP_INFO_ITEMS.statusBadge}
+                      size="xs"
+                      onOpenGuide={openGuideSection}
+                    />
                   </span>
                 </div>
                 <AdminInfoBox
@@ -1618,15 +2152,131 @@ export default function AdminPortalApp() {
                   visible={showInfoBoxes}
                   onOpenGuide={openGuideSection}
                 />
-                <div className="adm-kpi-grid">
-                  {(me.opsMcpTools || []).map((t) => (
-                    <div key={t.name} className="adm-kpi" style={{ '--kpi-color': 'var(--blue)' }}>
-                      <span className="mono" style={{ fontSize: 11.5, color: 'var(--accent)' }}>
-                        {t.name}
-                      </span>
-                      <span style={{ fontSize: 11, color: 'var(--muted)' }}>{t.description}</span>
-                    </div>
-                  ))}
+
+                {/* Compact spec pill bar where every concept carries its own rich "i" popover */}
+                <div className="adm-mcp-spec-bar" data-testid="admin-ops-mcp-spec-bar">
+                  <span className="adm-pill teal mono">
+                    🌐{' '}
+                    <EntityLink
+                      type="code"
+                      id="https://api.spray.land/api/admin/mcp"
+                      label="POST /api/admin/mcp"
+                      sublabel="Read-Only Ops MCP JSON-RPC 2.0 endpoint"
+                      sourceTab="agents"
+                      mono
+                      cartKeys={cartKeys}
+                      onToggleCart={toggleCartItem}
+                    />
+                    <AdminInfoDot
+                      {...OPS_MCP_INFO_ITEMS.endpointChip}
+                      size="xs"
+                      onOpenGuide={openGuideSection}
+                    />
+                  </span>
+                  <span className="adm-pill gold">
+                    🪪 Service Auth Headers
+                    <AdminInfoDot
+                      {...OPS_MCP_INFO_ITEMS.serviceAuthChip}
+                      size="xs"
+                      onOpenGuide={openGuideSection}
+                    />
+                  </span>
+                  <span className="adm-pill">
+                    📌 Token Pinning
+                    <AdminInfoDot
+                      {...OPS_MCP_INFO_ITEMS.tokenPinningChip}
+                      size="xs"
+                      onOpenGuide={openGuideSection}
+                    />
+                  </span>
+                  <span className="adm-pill pink">
+                    🙈 PII &amp; Vault Redaction
+                    <AdminInfoDot
+                      {...OPS_MCP_INFO_ITEMS.redactionChip}
+                      size="xs"
+                      onOpenGuide={openGuideSection}
+                    />
+                  </span>
+                  <span className="adm-pill teal">
+                    ⛓️ SHA-256 Audited
+                    <AdminInfoDot
+                      {...OPS_MCP_INFO_ITEMS.auditChip}
+                      size="xs"
+                      onOpenGuide={openGuideSection}
+                    />
+                  </span>
+                  <span className="adm-pill danger">
+                    🧯 Error Codes
+                    <AdminInfoDot
+                      {...OPS_MCP_INFO_ITEMS.errorCodesChip}
+                      size="xs"
+                      onOpenGuide={openGuideSection}
+                    />
+                  </span>
+                  <span className="adm-pill blue">
+                    🔀 Ops vs Public MCP
+                    <AdminInfoDot
+                      {...OPS_MCP_INFO_ITEMS.publicVsOpsChip}
+                      size="xs"
+                      onOpenGuide={openGuideSection}
+                    />
+                  </span>
+                </div>
+
+                <div className="adm-mcp-tools-grid">
+                  {(me.opsMcpTools || []).map((t) => {
+                    const doc = OPS_MCP_TOOL_DOCS[t.name] || {};
+                    return (
+                      <div
+                        key={t.name}
+                        className="adm-kpi adm-mcp-tool-card"
+                        style={{ '--kpi-color': 'var(--blue)' }}
+                      >
+                        <div className="adm-card-head" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                          <EntityLink
+                            type="tool"
+                            id={t.name}
+                            label={t.name}
+                            sublabel={t.description}
+                            sourceTab="agents"
+                            mono
+                            bold
+                            cartKeys={cartKeys}
+                            onToggleCart={toggleCartItem}
+                          />
+                          <AdminInfoDot
+                            id={`mcp-tool-${t.name}`}
+                            testId={`admin-idot-mcp-tool-${t.name}`}
+                            icon={doc.icon || '🔌'}
+                            tone={doc.tone || 'blue'}
+                            size="xs"
+                            title={t.name}
+                            permission="CF Access Service Auth · readOnlyHint: true"
+                            endpoint={`POST https://api.spray.land/api/admin/mcp → ${t.name}`}
+                            summary={t.description}
+                            chips={['👀 Read-only', '🙈 PII redacted', '⛓️ ops_mcp:* audited']}
+                            bullets={[
+                              ...(doc.whenToUse ? [`🎯 When to use: ${doc.whenToUse}`] : []),
+                              ...(doc.returns ? [`📦 Returns: ${doc.returns}`] : []),
+                              ...(Array.isArray(doc.params)
+                                ? doc.params.map((p) => `⚙️ Param — ${p}`)
+                                : []),
+                              '🔒 Notes exclusion: Private admin-only comments are never returned.'
+                            ]}
+                            codeSnippet={
+                              doc.example ? JSON.stringify(doc.example, null, 2) : ''
+                            }
+                            copyLabel="Copy JSON-RPC"
+                            guideSection="agents"
+                            onOpenGuide={openGuideSection}
+                          />
+                        </div>
+                        <span className="adm-kpi-sub" style={{ fontSize: 10.5 }}>
+                          {doc.icon || '👀'} Read-only · click name to add to Cart · tap <code>i</code> for schema
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
 
@@ -1635,6 +2285,7 @@ export default function AdminPortalApp() {
                   <h2 className="adm-card-title">
                     🤖 Paired AI Agents (GLP-*){' '}
                     <span className="adm-pill mono">{fmtNum((agentsData.pairings || []).length)}</span>
+                    <AdminInfoDot sectionKey="pairedAgents" size="xs" onOpenGuide={openGuideSection} />
                   </h2>
                   <input
                     className="adm-input"
@@ -1653,7 +2304,17 @@ export default function AdminPortalApp() {
                   <table className="adm-table">
                     <thead>
                       <tr>
-                        <th>Code</th>
+                        <th>
+                          Code{' '}
+                          <AdminInfoDot
+                            id="pairing-code-col"
+                            icon="🔗"
+                            tone="teal"
+                            size="xs"
+                            title="GLP-* Pairing Code"
+                            summary="Robust code generated by a human property owner to connect a personal AI assistant via POST /api/mcp/pairings/connect and header X-Graffiland-Pairing-Code. Click any code to add it to your Agent Cart."
+                          />
+                        </th>
                         <th>Agent Name</th>
                         <th>Owner</th>
                         <th>Status</th>
@@ -1663,9 +2324,49 @@ export default function AdminPortalApp() {
                     <tbody>
                       {(agentsData.pairings || []).map((p) => (
                         <tr key={p.code}>
-                          <td className="mono">{p.code}</td>
-                          <td>{p.agentName || '—'}</td>
-                          <td className="mono">{p.ownerHandle}</td>
+                          <td>
+                            <EntityLink
+                              type="code"
+                              id={p.code}
+                              label={p.code}
+                              sublabel={`pairing (${p.status}) · owner ${p.ownerHandle}`}
+                              sourceTab="agents"
+                              meta={{ code: p.code, ownerSub: p.ownerSub }}
+                              mono
+                              cartKeys={cartKeys}
+                              onToggleCart={toggleCartItem}
+                            />
+                          </td>
+                          <td>
+                            {p.agentName ? (
+                              <EntityLink
+                                type="agent"
+                                id={p.agentName}
+                                label={p.agentName}
+                                sublabel={`${p.code} · owner ${p.ownerHandle}`}
+                                sourceTab="agents"
+                                meta={{ code: p.code, ownerSub: p.ownerSub }}
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td>
+                            <EntityLink
+                              type="user"
+                              id={p.ownerSub || p.ownerHandle}
+                              label={p.ownerHandle}
+                              sublabel={`owner of pairing ${p.code}`}
+                              sourceTab="agents"
+                              meta={{ userId: p.ownerSub }}
+                              mono
+                              cartKeys={cartKeys}
+                              onToggleCart={toggleCartItem}
+                              onInspect={p.ownerSub ? () => openUser360(p.ownerSub) : null}
+                            />
+                          </td>
                           <td>
                             <span className={`adm-pill ${p.status === 'connected' ? 'teal' : 'gold'}`}>
                               {p.status}
@@ -1691,10 +2392,13 @@ export default function AdminPortalApp() {
                   <h2 className="adm-card-title">
                     🏛️ Autonomous EIP-191 Land Stewards{' '}
                     <span className="adm-pill mono">{fmtNum((agentsData.accounts || []).length)}</span>
+                    <AdminInfoDot
+                      sectionKey="autonomousStewards"
+                      size="xs"
+                      onOpenGuide={openGuideSection}
+                    />
                   </h2>
-                  <span className="adm-pill blue">
-                    Shares filter above
-                  </span>
+                  <span className="adm-pill blue">Shares filter above</span>
                 </div>
                 <AdminInfoBox
                   sectionKey="autonomousStewards"
@@ -1709,7 +2413,9 @@ export default function AdminPortalApp() {
                         <th>Steward</th>
                         <th>Framework</th>
                         <th>Wallet</th>
-                        <th>Slots</th>
+                        <th>
+                          Slots <AdminInfoDot {...ELEMENT_INFO_TIPS.stewardSlots} size="xs" />
+                        </th>
                         <th>Awakened</th>
                         <th>XP / Rep</th>
                         <th>Status</th>
@@ -1720,16 +2426,49 @@ export default function AdminPortalApp() {
                       {(agentsData.accounts || []).map((acc) => (
                         <tr key={acc.agentId} data-testid={`admin-steward-row-${acc.agentId}`}>
                           <td>
-                            <strong>{acc.name || 'Autonomous Steward'}</strong>
-                            <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                              {acc.agentId}
+                            <EntityLink
+                              type="agent"
+                              id={acc.agentId}
+                              label={acc.name || 'Autonomous Steward'}
+                              sublabel={`${acc.framework || 'custom'} · ${acc.usedSlots}/${acc.maxSlots} slots`}
+                              sourceTab="agents"
+                              meta={{ agentId: acc.agentId, walletAddress: acc.walletAddress }}
+                              bold
+                              cartKeys={cartKeys}
+                              onToggleCart={toggleCartItem}
+                            />
+                            <div style={{ fontSize: 10, marginTop: 2 }}>
+                              <EntityLink
+                                type="code"
+                                id={acc.agentId}
+                                label={acc.agentId}
+                                sublabel={acc.name || 'Autonomous Steward'}
+                                sourceTab="agents"
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
                             </div>
                           </td>
                           <td>
                             <span className="adm-pill blue mono">{acc.framework || 'custom'}</span>
                           </td>
-                          <td className="mono" style={{ fontSize: 11 }}>
-                            {acc.walletAddress || '—'}
+                          <td style={{ fontSize: 11 }}>
+                            {acc.walletAddress ? (
+                              <EntityLink
+                                type="wallet"
+                                id={acc.walletAddress}
+                                label={acc.walletAddress}
+                                sublabel={`wallet of ${acc.name || acc.agentId}`}
+                                sourceTab="agents"
+                                mono
+                                truncate={16}
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            ) : (
+                              '—'
+                            )}
                           </td>
                           <td className="mono">
                             {fmtNum(acc.usedSlots)} / {fmtNum(acc.maxSlots)}
@@ -1769,42 +2508,49 @@ export default function AdminPortalApp() {
                 <h2 className="adm-card-title">
                   📡 Unified User &amp; Agent Action Stream{' '}
                   <span className="adm-pill mono">{fmtNum(actionsData.total)}</span>
+                  <AdminInfoDot sectionKey="actionStream" size="xs" onOpenGuide={openGuideSection} />
                 </h2>
                 <div className="adm-toolbar">
                   {can('admin:media:offload') && me.runtime?.basinConfigured && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="adm-btn sm primary"
+                        disabled={busyKey === 'basin'}
+                        onClick={() =>
+                          runAction(
+                            'basin',
+                            () => adminApi.flushBasin(),
+                            (r) => `Flushed ${r?.exported || 0} events to Cloudflare Basin pipeline.`
+                          )
+                        }
+                      >
+                        🌊 Flush to Basin
+                      </button>
+                      <AdminInfoDot {...ELEMENT_INFO_TIPS.basinFlush} size="xs" />
+                    </span>
+                  )}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                     <button
                       type="button"
-                      className="adm-btn sm primary"
-                      disabled={busyKey === 'basin'}
+                      className="adm-btn sm"
                       onClick={() =>
-                        runAction(
-                          'basin',
-                          () => adminApi.flushBasin(),
-                          (r) => `Flushed ${r?.exported || 0} events to Cloudflare Basin pipeline.`
-                        )
+                        adminApi
+                          .exportActionsCsv({
+                            category: actCategory,
+                            action: actSearch,
+                            status: actStatus,
+                            parcelId: actParcel,
+                            sinceHours: actHours
+                          })
+                          .then(() => flash('Exported formula-safe CSV (logged in audit trail).'))
+                          .catch((e) => flash(e.message, 'err'))
                       }
                     >
-                      🌊 Flush to Basin
+                      ⬇ Export CSV
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="adm-btn sm"
-                    onClick={() =>
-                      adminApi
-                        .exportActionsCsv({
-                          category: actCategory,
-                          action: actSearch,
-                          status: actStatus,
-                          parcelId: actParcel,
-                          sinceHours: actHours
-                        })
-                        .then(() => flash('Exported formula-safe CSV (logged in audit trail).'))
-                        .catch((e) => flash(e.message, 'err'))
-                    }
-                  >
-                    ⬇ Export CSV
-                  </button>
+                    <AdminInfoDot {...ELEMENT_INFO_TIPS.csvExport} size="xs" />
+                  </span>
                 </div>
               </div>
               <AdminInfoBox
@@ -1884,9 +2630,50 @@ export default function AdminPortalApp() {
                         >
                           <td className="mono">{fmtTime(ev.createdAt)}</td>
                           <td><span className="adm-pill blue">{ev.category}</span></td>
-                          <td className="mono">{ev.action}</td>
-                          <td className="mono">{ev.actorLabel || ev.userId || ev.agentId || '—'}</td>
-                          <td className="mono">{ev.parcelId || '—'}</td>
+                          <td>
+                            <EntityLink
+                              type="code"
+                              id={ev.action}
+                              label={ev.action}
+                              sublabel={`${ev.category} · ${ev.status}`}
+                              sourceTab="actions"
+                              meta={{ parcelId: ev.parcelId }}
+                              mono
+                              cartKeys={cartKeys}
+                              onToggleCart={toggleCartItem}
+                            />
+                          </td>
+                          <td>
+                            <EntityLink
+                              type={ev.actorType === 'agent' ? 'agent' : 'user'}
+                              id={ev.userId || ev.agentId || ev.actorLabel}
+                              label={ev.actorLabel || ev.userId || ev.agentId || '—'}
+                              sublabel={`${ev.actorType || 'user'} · ${ev.action}`}
+                              sourceTab="actions"
+                              meta={{ userId: ev.userId, agentId: ev.agentId }}
+                              mono
+                              cartKeys={cartKeys}
+                              onToggleCart={toggleCartItem}
+                              onInspect={ev.userId ? () => openUser360(ev.userId) : null}
+                            />
+                          </td>
+                          <td>
+                            {ev.parcelId ? (
+                              <EntityLink
+                                type="land"
+                                id={ev.parcelId}
+                                label={ev.parcelId}
+                                sourceTab="actions"
+                                meta={{ parcelId: ev.parcelId }}
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                                onInspect={() => openLand360(ev.parcelId)}
+                              />
+                            ) : (
+                              '—'
+                            )}
+                          </td>
                           <td className="mono">{[ev.country, ev.cfColo].filter(Boolean).join('/') || '—'}</td>
                           <td>
                             <span className={`adm-pill ${ev.status === 'ok' ? 'teal' : 'danger'}`}>
@@ -1930,6 +2717,7 @@ export default function AdminPortalApp() {
                       </span>
                     </>
                   )}
+                  <AdminInfoDot sectionKey="schemaVault" size="xs" onOpenGuide={openGuideSection} />
                 </h2>
                 <input
                   className="adm-input"
@@ -1963,7 +2751,19 @@ export default function AdminPortalApp() {
                             setSelectedTable((cur) => (cur === t.name ? null : t.name))
                           }
                         >
-                          <td className="mono" style={{ fontWeight: 600 }}>{t.name}</td>
+                          <td>
+                            <EntityLink
+                              type="code"
+                              id={t.name}
+                              label={t.name}
+                              sublabel={`D1 table (${t.domain} · ${fmtNum(t.rowCount)} rows)`}
+                              sourceTab="schema"
+                              mono
+                              bold
+                              cartKeys={cartKeys}
+                              onToggleCart={toggleCartItem}
+                            />
+                          </td>
                           <td><span className="adm-pill blue">{t.domain}</span></td>
                           <td className="mono">{fmtNum(t.rowCount)}</td>
                           <td className="mono">{t.columnCount}</td>
@@ -2014,7 +2814,14 @@ export default function AdminPortalApp() {
               <div className="adm-grid-2">
                 <section className="adm-card">
                   <div className="adm-card-head">
-                    <h2 className="adm-card-title">👥 RBAC Role Assignments</h2>
+                    <h2 className="adm-card-title">
+                      👥 RBAC Role Assignments
+                      <AdminInfoDot
+                        sectionKey="rbacAssignments"
+                        size="xs"
+                        onOpenGuide={openGuideSection}
+                      />
+                    </h2>
                     <span className="adm-pill gold">Requires Passkey Step-Up</span>
                   </div>
                   <AdminInfoBox
@@ -2070,7 +2877,7 @@ export default function AdminPortalApp() {
                         value={grantReason}
                         onChange={(e) => setGrantReason(e.target.value)}
                       />
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                         <select
                           className="adm-select"
                           style={{ flex: 1 }}
@@ -2083,6 +2890,7 @@ export default function AdminPortalApp() {
                           <option value="168">JIT 7 days</option>
                           <option value="720">JIT 30 days</option>
                         </select>
+                        <AdminInfoDot {...ELEMENT_INFO_TIPS.jitExpiry} size="xs" />
                         <button
                           type="submit"
                           className="adm-btn primary"
@@ -2094,13 +2902,17 @@ export default function AdminPortalApp() {
                     </form>
                   )}
                   {isSuperAdmin && (
-                    <input
-                      className="adm-input"
-                      data-testid="admin-rbac-revoke-reason"
-                      placeholder="Optional audit reason for next role revoke (e.g. rotated off on-call)…"
-                      value={rbacRevokeReason}
-                      onChange={(e) => setRbacRevokeReason(e.target.value)}
-                    />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input
+                        className="adm-input"
+                        style={{ flex: 1 }}
+                        data-testid="admin-rbac-revoke-reason"
+                        placeholder="Optional audit reason for next role revoke (e.g. rotated off on-call)…"
+                        value={rbacRevokeReason}
+                        onChange={(e) => setRbacRevokeReason(e.target.value)}
+                      />
+                      <AdminInfoDot {...ELEMENT_INFO_TIPS.revokeReason} size="xs" />
+                    </div>
                   )}
                   <div className="adm-table-wrap">
                     <table className="adm-table">
@@ -2116,10 +2928,32 @@ export default function AdminPortalApp() {
                       <tbody>
                         {rbacData.assignments.map((a) => (
                           <tr key={a.id}>
-                            <td className="mono">
-                              {a.username ? `@${a.username}` : a.email || a.userId}
+                            <td>
+                              <EntityLink
+                                type="user"
+                                id={a.userId || a.email}
+                                label={a.username ? `@${a.username}` : a.email || a.userId}
+                                sublabel={`role: ${a.roleSlug} (${a.status})`}
+                                sourceTab="access"
+                                meta={{ userId: a.userId }}
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                                onInspect={a.userId ? () => openUser360(a.userId) : null}
+                              />
                             </td>
-                            <td><span className="adm-pill pink mono">{a.roleSlug}</span></td>
+                            <td>
+                              <EntityLink
+                                type="code"
+                                id={a.roleSlug}
+                                label={a.roleSlug}
+                                sublabel={`RBAC assignment ${a.id}`}
+                                sourceTab="access"
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            </td>
                             <td className="mono">
                               <span
                                 className={`adm-pill ${
@@ -2134,7 +2968,18 @@ export default function AdminPortalApp() {
                               </span>
                               {a.expiresAt ? ` · ${fmtTime(a.expiresAt)}` : ''}
                             </td>
-                            <td className="mono">{a.grantedBy}</td>
+                            <td>
+                              <EntityLink
+                                type="user"
+                                id={a.grantedBy}
+                                label={a.grantedBy}
+                                sublabel="RBAC grantor"
+                                sourceTab="access"
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            </td>
                             <td>
                               {isSuperAdmin && a.status === 'active' && (
                                 <button
@@ -2167,7 +3012,10 @@ export default function AdminPortalApp() {
 
                 <section className="adm-card">
                   <div className="adm-card-head">
-                    <h2 className="adm-card-title">📋 Least-Privilege Role Matrix</h2>
+                    <h2 className="adm-card-title">
+                      📋 Least-Privilege Role Matrix
+                      <AdminInfoDot sectionKey="roleMatrix" size="xs" onOpenGuide={openGuideSection} />
+                    </h2>
                   </div>
                   <AdminInfoBox
                     sectionKey="roleMatrix"
@@ -2186,14 +3034,35 @@ export default function AdminPortalApp() {
                           background: 'rgba(5,10,20,0.6)'
                         }}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                          <strong>{r.label}</strong>
-                          <span className="mono" style={{ fontSize: 10.5, color: 'var(--accent)' }}>
-                            {r.slug}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
-                          {r.description}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            {r.label}
+                            <AdminInfoDot
+                              id={`role-${r.slug}`}
+                              icon="🎭"
+                              tone="pink"
+                              size="xs"
+                              title={`${r.label} (${r.slug})`}
+                              summary={r.description}
+                              bullets={
+                                Array.isArray(r.permissions) && r.permissions.length > 0
+                                  ? [`Permissions (${r.permissions.length}): ${r.permissions.join(', ')}`]
+                                  : []
+                              }
+                              guideSection="access"
+                              onOpenGuide={openGuideSection}
+                            />
+                          </strong>
+                          <EntityLink
+                            type="code"
+                            id={r.slug}
+                            label={r.slug}
+                            sublabel={r.label}
+                            sourceTab="access"
+                            mono
+                            cartKeys={cartKeys}
+                            onToggleCart={toggleCartItem}
+                          />
                         </div>
                       </div>
                     ))}
@@ -2206,41 +3075,48 @@ export default function AdminPortalApp() {
                   <h2 className="adm-card-title">
                     ⛓️ Tamper-Evident Audit Log{' '}
                     <span className="adm-pill mono">{fmtNum(auditData.total)}</span>
+                    <AdminInfoDot sectionKey="auditLog" size="xs" onOpenGuide={openGuideSection} />
                   </h2>
                   <div className="adm-toolbar">
-                    <button
-                      type="button"
-                      className="adm-btn sm primary"
-                      data-testid="admin-verify-chain-btn"
-                      onClick={async () => {
-                        const res = await adminApi.verifyAuditChain(500).catch((e) => {
-                          flash(e.message, 'err');
-                          return null;
-                        });
-                        if (res?.integrity) {
-                          setChainResult(res.integrity);
-                          flash(
-                            res.integrity.ok
-                              ? `SHA-256 chain verified intact across ${res.integrity.checked} entries.`
-                              : `Chain integrity failure at seq #${res.integrity.brokenAtSeq}: ${res.integrity.brokenReason}`,
-                            res.integrity.ok ? 'ok' : 'err'
-                          );
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="adm-btn sm primary"
+                        data-testid="admin-verify-chain-btn"
+                        onClick={async () => {
+                          const res = await adminApi.verifyAuditChain(500).catch((e) => {
+                            flash(e.message, 'err');
+                            return null;
+                          });
+                          if (res?.integrity) {
+                            setChainResult(res.integrity);
+                            flash(
+                              res.integrity.ok
+                                ? `SHA-256 chain verified intact across ${res.integrity.checked} entries.`
+                                : `Chain integrity failure at seq #${res.integrity.brokenAtSeq}: ${res.integrity.brokenReason}`,
+                              res.integrity.ok ? 'ok' : 'err'
+                            );
+                          }
+                        }}
+                      >
+                        ✓ Verify Hash Chain
+                      </button>
+                      <AdminInfoDot {...ELEMENT_INFO_TIPS.verifyChain} size="xs" />
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="adm-btn sm"
+                        onClick={() =>
+                          adminApi
+                            .exportAuditCsv({ action: auditActionFilter, actor: auditActorFilter })
+                            .catch((e) => flash(e.message, 'err'))
                         }
-                      }}
-                    >
-                      ✓ Verify Hash Chain
-                    </button>
-                    <button
-                      type="button"
-                      className="adm-btn sm"
-                      onClick={() =>
-                        adminApi
-                          .exportAuditCsv({ action: auditActionFilter, actor: auditActorFilter })
-                          .catch((e) => flash(e.message, 'err'))
-                      }
-                    >
-                      ⬇ Export CSV
-                    </button>
+                      >
+                        ⬇ Export CSV
+                      </button>
+                      <AdminInfoDot {...ELEMENT_INFO_TIPS.csvExport} size="xs" />
+                    </span>
                   </div>
                 </div>
                 <AdminInfoBox
@@ -2285,25 +3161,106 @@ export default function AdminPortalApp() {
                       </tr>
                     </thead>
                     <tbody>
-                      {auditData.entries.map((e) => (
-                        <tr key={e.id}>
-                          <td className="mono">{e.seq}</td>
-                          <td className="mono">{fmtTime(e.createdAt)}</td>
-                          <td className="mono">
-                            {e.actorEmail || e.actorUserId}
-                            <div style={{ fontSize: 10, color: 'var(--muted)' }}>
-                              {e.actorRole} · {e.accessMode}
-                              {e.stepUpId ? ' · 🔑 step-up' : ''}
-                            </div>
-                          </td>
-                          <td className="mono">{e.action}</td>
-                          <td className="mono">{e.targetId || e.targetType || '—'}</td>
-                          <td>{e.reason || '—'}</td>
-                          <td className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                            {String(e.entryHash).slice(0, 12)}…
-                          </td>
-                        </tr>
-                      ))}
+                      {auditData.entries.map((e) => {
+                        const targetIsLand = /^GLAND-/i.test(String(e.targetId || ''));
+                        const targetType = targetIsLand
+                          ? 'land'
+                          : e.targetType === 'user'
+                            ? 'user'
+                            : e.targetType === 'mcp_tool'
+                              ? 'tool'
+                              : e.targetType === 'sculpture'
+                                ? 'sculpture'
+                                : 'code';
+                        return (
+                          <tr key={e.id}>
+                            <td>
+                              <EntityLink
+                                type="code"
+                                id={`audit#${e.seq}`}
+                                label={`#${e.seq}`}
+                                sublabel={e.action}
+                                sourceTab="access"
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            </td>
+                            <td className="mono">{fmtTime(e.createdAt)}</td>
+                            <td>
+                              <EntityLink
+                                type={e.actorType === 'service_token' ? 'agent' : 'user'}
+                                id={e.actorUserId || e.actorEmail}
+                                label={e.actorEmail || e.actorUserId}
+                                sublabel={`${e.actorRole} · ${e.accessMode}`}
+                                sourceTab="access"
+                                meta={{ userId: e.actorUserId }}
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                                onInspect={
+                                  e.actorType !== 'service_token' && e.actorUserId
+                                    ? () => openUser360(e.actorUserId)
+                                    : null
+                                }
+                              />
+                              <div style={{ fontSize: 10, color: 'var(--muted)' }} className="mono">
+                                {e.actorRole} · {e.accessMode}
+                                {e.stepUpId ? ' · 🔑 step-up' : ''}
+                              </div>
+                            </td>
+                            <td>
+                              <EntityLink
+                                type="code"
+                                id={e.action}
+                                label={e.action}
+                                sourceTab="access"
+                                mono
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            </td>
+                            <td>
+                              {e.targetId ? (
+                                <EntityLink
+                                  type={targetType}
+                                  id={e.targetId}
+                                  label={e.targetId}
+                                  sublabel={e.targetType || ''}
+                                  sourceTab="access"
+                                  meta={targetIsLand ? { parcelId: e.targetId } : undefined}
+                                  mono
+                                  cartKeys={cartKeys}
+                                  onToggleCart={toggleCartItem}
+                                  onInspect={
+                                    targetIsLand
+                                      ? () => openLand360(e.targetId)
+                                      : e.targetType === 'user'
+                                        ? () => openUser360(e.targetId)
+                                        : null
+                                  }
+                                />
+                              ) : (
+                                e.targetType || '—'
+                              )}
+                            </td>
+                            <td>{e.reason || '—'}</td>
+                            <td>
+                              <EntityLink
+                                type="code"
+                                id={String(e.entryHash || '')}
+                                label={String(e.entryHash || '')}
+                                sublabel={`audit #${e.seq} SHA-256 hash`}
+                                sourceTab="access"
+                                mono
+                                truncate={12}
+                                cartKeys={cartKeys}
+                                onToggleCart={toggleCartItem}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2342,187 +3299,96 @@ export default function AdminPortalApp() {
         ))}
       </nav>
 
-      {/* User 360° Slide-Over Drawer */}
-      {(selectedUser360 || user360Loading) && (
-        <div
-          className="adm-drawer-backdrop"
-          onClick={() => setSelectedUser360(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="User 360 detail drawer"
-        >
-          <div className="adm-drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="adm-card-head">
-              <div>
-                <h2 className="adm-card-title" style={{ fontSize: 16 }}>
-                  {user360Loading ? 'Loading dossier…' : selectedUser360?.user?.displayName}
-                </h2>
-                {selectedUser360 && (
-                  <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    {selectedUser360.user.email} · #{selectedUser360.user.userNumber} ·{' '}
-                    {selectedUser360.user.id}
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                className="adm-btn sm"
-                onClick={() => setSelectedUser360(null)}
-              >
-                ✕ Close
-              </button>
-            </div>
-            {selectedUser360 && (
-              <>
-                <AdminInfoBox
-                  sectionKey="user360Drawer"
-                  visible={showInfoBoxes}
-                  compact
-                  onOpenGuide={(sec) => {
-                    setSelectedUser360(null);
-                    openGuideSection(sec);
-                  }}
-                />
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <span className="adm-pill mono">Wallet: {selectedUser360.user.walletAddress}</span>
-                  <span className="adm-pill teal mono">
-                    🔑 {selectedUser360.passkeys.length} Passkey(s)
-                  </span>
-                  {selectedUser360.rbac.roles.map((r) => (
-                    <span key={r} className="adm-pill pink mono">{r}</span>
-                  ))}
-                  {can('admin:moderate') && (
-                    <button
-                      type="button"
-                      className="adm-btn sm danger"
-                      onClick={() =>
-                        runAction(
-                          `dmute:${selectedUser360.user.id}`,
-                          () =>
-                            adminApi.muteAbuseActor(`user:${selectedUser360.user.id}`, {
-                              durationHours: 24,
-                              suppressTicker: true,
-                              addStrikes: 5,
-                              note: 'Muted from User 360 drawer'
-                            }),
-                          `Muted ${selectedUser360.user.displayName} for 24h`
-                        ).then(() => openUser360(selectedUser360.user.id))
-                      }
-                    >
-                      Mute 24h
-                    </button>
-                  )}
-                  {can('admin:moderate:clear') && selectedUser360.abuseStrikes.length > 0 && (
-                    <button
-                      type="button"
-                      className="adm-btn sm primary"
-                      onClick={() =>
-                        runAction(
-                          `dclr:${selectedUser360.user.id}`,
-                          () =>
-                            adminApi.clearAbuseActor(
-                              selectedUser360.abuseStrikes[0].actor_key,
-                              'Cleared from User 360 drawer'
-                            ),
-                          `Cleared strikes for ${selectedUser360.user.displayName}`
-                        ).then(() => openUser360(selectedUser360.user.id))
-                      }
-                    >
-                      Clear Strikes
-                    </button>
-                  )}
-                </div>
+      {/* User 360° Profile & Private Admin Notes Drawer */}
+      <UserProfileDrawer
+        dossier={selectedUser360}
+        loading={user360Loading}
+        currentUserId={me.user?.id || ''}
+        can={can}
+        showInfoBoxes={showInfoBoxes}
+        cartKeys={cartKeys}
+        onToggleCart={toggleCartItem}
+        onClose={() => setSelectedUser360(null)}
+        onOpenGuide={openGuideSection}
+        onOpenLand={openLand360}
+        onMuteUser={(u) =>
+          runAction(
+            `dmute:${u.id}`,
+            () =>
+              adminApi.muteAbuseActor(`user:${u.id}`, {
+                durationHours: 24,
+                suppressTicker: true,
+                addStrikes: 5,
+                note: 'Muted from User 360 drawer'
+              }),
+            `Muted ${u.displayName} for 24h`
+          ).then(() => openUser360(u.id))
+        }
+        onClearStrikes={(u, actorKey) =>
+          runAction(
+            `dclr:${u.id}`,
+            () => adminApi.clearAbuseActor(actorKey, 'Cleared from User 360 drawer'),
+            `Cleared strikes for ${u.displayName}`
+          ).then(() => openUser360(u.id))
+        }
+        onUpdateDossier={(updater) => {
+          setSelectedUser360(updater);
+          loadActiveTab();
+        }}
+        onFlash={flash}
+      />
 
-                <div className="adm-kpi-grid">
-                  <div className="adm-kpi">
-                    <span className="adm-kpi-label">Lands</span>
-                    <span className="adm-kpi-val" style={{ fontSize: 18 }}>
-                      {selectedUser360.lands.length}
-                    </span>
-                  </div>
-                  <div className="adm-kpi" style={{ '--kpi-color': 'var(--pink)' }}>
-                    <span className="adm-kpi-label">Artworks</span>
-                    <span className="adm-kpi-val" style={{ fontSize: 18 }}>
-                      {selectedUser360.sculptures.length}
-                    </span>
-                  </div>
-                  <div className="adm-kpi" style={{ '--kpi-color': 'var(--blue)' }}>
-                    <span className="adm-kpi-label">AI Pairings</span>
-                    <span className="adm-kpi-val" style={{ fontSize: 18 }}>
-                      {selectedUser360.pairings.length}
-                    </span>
-                  </div>
-                  <div className="adm-kpi" style={{ '--kpi-color': 'var(--gold)' }}>
-                    <span className="adm-kpi-label">Tried Features</span>
-                    <span className="adm-kpi-val" style={{ fontSize: 18 }}>
-                      {selectedUser360.triedFeatures.length}
-                    </span>
-                  </div>
-                </div>
+      {/* Land 360° Profile & Private Admin Notes Drawer */}
+      <LandProfileDrawer
+        dossier={selectedLand360}
+        loading={land360Loading}
+        currentUserId={me.user?.id || ''}
+        can={can}
+        cartKeys={cartKeys}
+        onToggleCart={toggleCartItem}
+        onClose={() => setSelectedLand360(null)}
+        onOpenUser={openUser360}
+        onToggleFreeze={(l) =>
+          runAction(
+            `dfrz:${l.parcelId}`,
+            () =>
+              adminApi.setLandFreeze(
+                l.parcelId,
+                !l.frozen,
+                reasonDraft || (l.frozen ? 'Unfrozen in Land 360 drawer' : 'Frozen in Land 360 drawer')
+              ),
+            `${l.frozen ? 'Unfroze' : 'Froze'} ${l.parcelId}`
+          ).then(() => openLand360(l.parcelId))
+        }
+        onPurgeOg={(parcelId) =>
+          runAction(
+            `dog:${parcelId}`,
+            () => adminApi.purgeLandOg(parcelId),
+            `Purged OG cache for ${parcelId}`
+          )
+        }
+        onUpdateDossier={(updater) => {
+          setSelectedLand360(updater);
+          loadActiveTab();
+        }}
+        onFlash={flash}
+      />
 
-                <div className="adm-card">
-                  <h3 className="adm-card-title">🗺️ Owned Lands ({selectedUser360.lands.length})</h3>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {selectedUser360.lands.map((l) => (
-                      <a
-                        key={l.parcelId}
-                        className="adm-btn sm"
-                        href={`https://spray.land/?parcel=${encodeURIComponent(l.parcelId)}`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {l.name} ({l.sculptureCount}) ↗
-                      </a>
-                    ))}
-                    {selectedUser360.lands.length === 0 && (
-                      <span style={{ color: 'var(--muted)', fontSize: 12 }}>None</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="adm-card">
-                  <h3 className="adm-card-title">
-                    📡 Recent Actions ({selectedUser360.recentActions.length})
-                  </h3>
-                  <div className="adm-table-wrap">
-                    <table className="adm-table">
-                      <thead>
-                        <tr>
-                          <th>UTC</th>
-                          <th>Action</th>
-                          <th>Land</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedUser360.recentActions.slice(0, 25).map((a) => (
-                          <tr key={a.id}>
-                            <td className="mono">{fmtTime(a.createdAt)}</td>
-                            <td className="mono">{a.action}</td>
-                            <td className="mono">{a.parcelId || '—'}</td>
-                            <td>
-                              <span className={`adm-pill ${a.status === 'ok' ? 'teal' : 'danger'}`}>
-                                {a.status}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                        {selectedUser360.recentActions.length === 0 && (
-                          <tr>
-                            <td colSpan={4} style={{ color: 'var(--muted)' }}>
-                              No recorded action events yet.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
+      {/* Operator Agent Cart & AI Prompt Compiler Drawer */}
+      <AdminCartDrawer
+        open={cartOpen}
+        items={cartItems}
+        canSeeFullPii={can('admin:users:read')}
+        defaultRedactPii={userRedact}
+        operatorLabel={me.user?.username ? `@${me.user.username}` : me.user?.email || ''}
+        onClose={() => setCartOpen(false)}
+        onRemoveItem={removeCartItem}
+        onUpdateItemNote={updateCartItemNote}
+        onClearCart={clearCart}
+        onInspectUser={openUser360}
+        onInspectLand={openLand360}
+        onFlash={flash}
+      />
 
       {/* Ctrl+K Global Command Palette */}
       {cmdOpen && (

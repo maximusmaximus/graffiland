@@ -492,9 +492,10 @@ export const ADMIN_GUIDE_SECTIONS = Object.freeze([
         heading: '🎛️ Top-Bar Buttons Explained',
         items: [
           '🔍 Command Palette (Ctrl+K / Cmd+K): Fuzzy-jump to any tab, search @users, emails, or GLAND-* parcels from anywhere. Press Esc to close.',
+          '🛒 Agent Cart & Prompt Compiler: Click ANY underlined @username, email, 0x wallet, GLAND-* land, agent name, GLP-* code, artwork, ID, hash, or Ops MCP tool across any table to add it to your cart. Open 🛒 Cart in the top bar to attach notes, pick a task preset, toggle PII masking or private admin notes, and copy a compiled AI agent prompt (or JSON bundle).',
           '● CF Access Badge: Teal = RS256 Cloudflare Access JWT verified at the edge. Gold = running on session auth only until Worker secrets are set.',
           '🔑 Elevate Passkey: Unlocks a 10-minute hardware WebAuthn session (rpId: spray.land) for sensitive actions like RBAC grants/revokes. Click the active timer to lock early.',
-          'ℹ️ Info Boxes Toggle: Turns section explanation boxes ON (default) or OFF (compact mode) across every tab and saves your preference locally.',
+          'ℹ️ Compact "i" Icons & Boxes Toggle: Click any circular "i" icon next to a heading, KPI, control, or Ops MCP tool for instant stay-open specs & copyable JSON-RPC snippets. Use "ℹ️ Boxes: OFF / ON" in the top bar to expand or collapse inline section banners globally.',
           'Live 10s / 30s / Paused + ↻ Refresh: Controls background auto-polling on Overview & Action Stream, or forces an instant reload on any tab.'
         ]
       },
@@ -562,9 +563,11 @@ export const ADMIN_GUIDE_SECTIONS = Object.freeze([
         ]
       },
       {
-        heading: '🔎 User 360° Slide-Over Drawer',
+        heading: '🔎 User 360° & 🗺️ Land 360° Profiles + 🔒 Private Admin Notes',
         items: [
-          'Click any user row to open their dossier: full identity header, wallet, passkey count, RBAC roles, quick Mute 24h / Clear Strikes buttons, 4 KPI cards (Lands, Artworks, AI Pairings, Tried Features), clickable Owned Lands pills, and 25 most recent action events.',
+          'Click any user row (or 💬 badge / 🔎 peek icon) to open their 3-tab User 360° profile: 📋 Profile & Assets (bio, payout wallet, passkeys, lands, artworks, GLP-* pairings, tried features), 💬 Admin Notes, and 📡 Activity.',
+          'Click any land row (or 💬 badge / 🔎 peek icon) to open the 3-tab Land 360° profile: 📋 Parcel & Assets (owner, volume, chat/edit/OG settings, artworks, freeze/purge controls), 💬 Admin Notes, and 📡 Activity.',
+          '🔒 Private Admin-Only Comments & Status Flags (normal / vip / verified_creator / watch / restricted / escalated): stored in D1 (`0028_admin_internal_notes.sql`), strictly invisible to regular users, public APIs, AND read-only Ops MCP bot tokens. Supports categories, severities, tags, pinning, inline edit, and soft-delete (all hash-chain audited).',
           'Compliance note: Viewing an unredacted User 360° dossier automatically logs a user:view_360 event to admin_audit_log.'
         ]
       }
