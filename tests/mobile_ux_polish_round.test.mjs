@@ -410,8 +410,11 @@ describe('Mobile UX polish round: Slow Down in Notifications, Tool Drawer Pairin
         'Saving art view must not display the block count badge'
       );
 
-      // Passkey + info tip must sit further down — AFTER Title and Description inputs
+      // Passkey + info tip live inside the collapsible Security fold-down AFTER Title and Description inputs
       const descInput = view.container.querySelector('textarea');
+      const securityToggle = view.getByTestId('publish-security-toggle');
+      assert.equal(securityToggle.getAttribute('aria-expanded'), 'false');
+      RTL.fireEvent.click(securityToggle);
       const passkeyGroup = view.getByTestId('publish-passkey-group');
       assert.ok(descInput && passkeyGroup);
       assert.ok(

@@ -31,6 +31,7 @@ import { notifySettingsSaved } from '../../utils/toastNotice.js';
 import { EmojiInput } from '../EmojiField.jsx';
 import ShareIcon from '../ShareIcon.jsx';
 import InfoTip from '../InfoTip.jsx';
+import ScrollEdgeFade, { useScrollEdgeFade } from '../ScrollEdgeFade.jsx';
 import SculptureThumbnail from '../SculptureThumbnail.jsx';
 import UserHandleBadge from '../UserHandleBadge.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
@@ -111,6 +112,11 @@ export default function ARLandInspectorPanel({
       }
     };
   }, []);
+
+  const inspectorScroll = useScrollEdgeFade(
+    [land?.parcelId, isExpanded, land?.sculptures?.length || 0, isRenaming, visitLockNotice],
+    { enabled: Boolean(land && isExpanded) }
+  );
 
   if (!land) return null;
 
@@ -444,16 +450,21 @@ export default function ARLandInspectorPanel({
 
   return (
     <section
-      className="ar-land-inspector is-expanded hud-interactive"
+      ref={inspectorScroll.ref}
+      className="ar-land-inspector is-expanded hud-interactive has-scroll-edge-fade"
       role="dialog"
       aria-label={`Land details for ${displayName}`}
       data-testid="ar-land-inspector"
       data-expanded="true"
       data-parcel-id={land.parcelId}
       data-owned={land.isOwned ? 'true' : 'false'}
+      data-has-scroll-top={inspectorScroll.edges.top ? 'true' : 'false'}
+      data-has-scroll-bottom={inspectorScroll.edges.bottom ? 'true' : 'false'}
+      onScroll={inspectorScroll.onScroll}
       onPointerDown={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
     >
+      <ScrollEdgeFade position="top" visible={inspectorScroll.edges.top} />
       {/* ZONE 1: IDENTITY & READ-ONLY LAND INFO */}
       <div className="ar-land-info-section" data-testid="ar-land-info-section">
         <div className="ar-land-inspector-top">
@@ -951,9 +962,12 @@ export default function ARLandInspectorPanel({
                 <SculptureThumbnail
                   sculpture={sc}
                   variant="square"
-                  size={40}
+                  size={58}
                   hideBadge
-                  className="ar-land-sc-thumb"
+                  allowWebgl
+                  preferDirectPreview
+                  hydrateOnVisible
+                  className="ar-land-sc-thumb is-zoomed-preview"
                   testId="ar-land-sculpture-square-thumb"
                 />
                 <div className="ar-land-sc-info">
@@ -998,6 +1012,7 @@ export default function ARLandInspectorPanel({
           </div>
         </div>
       )}
+      <ScrollEdgeFade position="bottom" visible={inspectorScroll.edges.bottom} />
     </section>
   );
 }

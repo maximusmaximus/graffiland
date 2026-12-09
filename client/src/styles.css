@@ -23023,7 +23023,11 @@ button.user-handle-badge:hover .user-handle-text {
   flex-shrink: 0;
 }
 
-.gallery-thumb-frame.is-square,
+.gallery-thumb-frame.is-square {
+  aspect-ratio: 1 / 1;
+  min-height: 0;
+}
+
 .desktop-gallery-card .gallery-thumb-frame {
   aspect-ratio: 1 / 1;
   min-height: 96px;
@@ -38254,4 +38258,603 @@ body.is-whats-new-page {
 .share-hub-og-sync-pill.is-synced {
   border-color: rgba(0, 245, 212, 0.62);
   color: var(--accent, #00f5d4);
+}
+
+/* ================= SCROLL-EDGE TRANSPARENT-TO-BLACK DEPTH GRADIENTS ================= */
+
+.has-scroll-edge-fade {
+  --scroll-fade-h: 36px;
+  --scroll-fade-pad-top: 0px;
+  --scroll-fade-pad-bottom: 0px;
+  --scroll-fade-pad-x: 0px;
+  --scroll-fade-gap: 0px;
+}
+
+.ar-land-inspector.has-scroll-edge-fade {
+  --scroll-fade-pad-top: 12px;
+  --scroll-fade-pad-bottom: 12px;
+  --scroll-fade-pad-x: 13px;
+  --scroll-fade-gap: 9px;
+}
+
+.plot-visit-body.has-scroll-edge-fade {
+  --scroll-fade-pad-top: 12px;
+  --scroll-fade-pad-bottom: 14px;
+  --scroll-fade-pad-x: 14px;
+  --scroll-fade-gap: 12px;
+}
+
+.publish-modal-card.has-scroll-edge-fade {
+  --scroll-fade-pad-top: 16px;
+  --scroll-fade-pad-bottom: 16px;
+  --scroll-fade-pad-x: 16px;
+  --scroll-fade-gap: 0px;
+}
+
+.profile-modal-body.has-scroll-edge-fade {
+  --scroll-fade-pad-top: 0px;
+  --scroll-fade-pad-bottom: 16px;
+  --scroll-fade-pad-x: 0px;
+  --scroll-fade-gap: 0px;
+}
+
+.has-scroll-edge-fade.is-pseudo-scroll-fade::before,
+.has-scroll-edge-fade.is-pseudo-scroll-fade::after {
+  content: '';
+  display: block;
+  position: sticky;
+  left: 0;
+  right: 0;
+  height: var(--scroll-fade-h, 36px);
+  flex: 0 0 auto;
+  pointer-events: none;
+  z-index: 14;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.has-scroll-edge-fade.is-pseudo-scroll-fade::before {
+  top: 0;
+  margin-bottom: calc(var(--scroll-fade-h, 36px) * -1);
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.94) 0%,
+    rgba(0, 0, 0, 0.62) 48%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.has-scroll-edge-fade.is-pseudo-scroll-fade::after {
+  bottom: calc(var(--scroll-fade-pad-bottom, 0px) * -1);
+  margin-top: calc(var(--scroll-fade-h, 36px) * -1 + var(--scroll-fade-pad-bottom, 0px));
+  margin-bottom: calc(var(--scroll-fade-pad-bottom, 0px) * -1);
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.94) 0%,
+    rgba(0, 0, 0, 0.62) 48%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.has-scroll-edge-fade.is-pseudo-scroll-fade[data-has-scroll-top='true']::before,
+.has-scroll-edge-fade.is-pseudo-scroll-fade[data-has-scroll-bottom='true']::after {
+  opacity: 1;
+}
+
+.scroll-edge-fade {
+  position: sticky;
+  left: 0;
+  right: 0;
+  height: var(--scroll-fade-h, 36px);
+  flex: 0 0 auto;
+  pointer-events: none;
+  z-index: 14;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.scroll-edge-fade.is-visible {
+  opacity: 1;
+}
+
+.scroll-edge-fade.is-top {
+  top: calc(var(--scroll-fade-pad-top, 0px) * -1);
+  margin: calc(var(--scroll-fade-pad-top, 0px) * -1)
+    calc(var(--scroll-fade-pad-x, 0px) * -1)
+    calc(var(--scroll-fade-h, 36px) * -1 + var(--scroll-fade-pad-top, 0px) - var(--scroll-fade-gap, 0px));
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.94) 0%,
+    rgba(0, 0, 0, 0.62) 48%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.scroll-edge-fade.is-bottom {
+  bottom: calc(var(--scroll-fade-pad-bottom, 0px) * -1);
+  margin: calc(var(--scroll-fade-h, 36px) * -1 + var(--scroll-fade-pad-bottom, 0px) - var(--scroll-fade-gap, 0px))
+    calc(var(--scroll-fade-pad-x, 0px) * -1)
+    calc(var(--scroll-fade-pad-bottom, 0px) * -1);
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.94) 0%,
+    rgba(0, 0, 0, 0.62) 48%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+/* ================= PUBLISH MODAL: SECURITY FOLD-DOWN & COMPACT ACTION ROW ================= */
+
+.publish-security-disclosure {
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(10, 16, 30, 0.62);
+  overflow: visible;
+}
+
+.publish-security-toggle {
+  width: 100%;
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted, #9fb0cc);
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.publish-security-toggle:hover {
+  color: #f1f5f9;
+}
+
+.publish-security-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #cbd5e1;
+}
+
+.publish-security-toggle-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--muted, #9fb0cc);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.publish-security-caret {
+  margin-left: 2px;
+  font-size: 11px;
+  color: var(--accent, #00f5d4);
+}
+
+.publish-security-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  padding: 0 10px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding-top: 7px;
+  overflow-x: auto;
+}
+
+.publish-wallet-row.is-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 11px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  white-space: nowrap;
+}
+
+.publish-passkey-row.is-compact {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+}
+
+.publish-passkey-compact-btn {
+  font-size: 10.5px !important;
+  padding: 4px 8px !important;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.publish-primary-actions-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  flex-wrap: nowrap;
+  width: 100%;
+}
+
+.publish-submit-inline-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 10px 10px !important;
+  font-size: 12.5px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.publish-submit-inline-btn .publish-btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.publish-agent-prompt-inline-btn {
+  flex: 0 1 auto;
+  padding: 10px 10px !important;
+  font-size: 12px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.publish-save-draft-icon-btn {
+  flex: 0 0 42px;
+  width: 42px;
+  min-width: 42px;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.publish-secondary-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+/* ================= 65VW DRAW TARGET, PENCIL 10X & EXPERIMENTAL SPRAYCAN ================= */
+
+.reticle.is-tool-circle {
+  width: 65vw;
+  max-width: 65vw;
+  min-width: 65vw;
+  border-radius: 26px;
+}
+
+.reticle.is-tool-circle.is-painting {
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--reticle-color, #00f5d4) 8%, transparent) 0%,
+    transparent 72%
+  );
+}
+
+.reticle.is-tool-circle.is-tool-spraycan .tool-reticle-ring {
+  border-style: solid;
+  border-width: 2.25px;
+}
+
+.tool-reticle-spraycan-max-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1.4px dashed color-mix(in srgb, var(--reticle-color, #00f5d4) 52%, #ffd166 48%);
+  pointer-events: none;
+  opacity: 0.72;
+}
+
+.tool-reticle-inner-block.is-spraycan-nib {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--reticle-color, #00f5d4) 42%, transparent);
+  border: 1.5px solid var(--reticle-color, #00f5d4);
+  transform: rotate(-38deg);
+  pointer-events: none;
+}
+
+.tool-reticle-unlock-dot {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  background: rgba(11, 18, 34, 0.9);
+  border: 1.4px solid rgba(148, 163, 184, 0.7);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.tool-experimental-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ffe58f;
+  background: rgba(255, 209, 102, 0.16);
+  border: 1px solid rgba(255, 209, 102, 0.52);
+  margin-left: 4px;
+  line-height: 1.35;
+}
+
+.key-slot-icon {
+  position: relative;
+}
+
+.key-slot-exp-tag {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 7.5px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  line-height: 13px;
+  color: #141004;
+  background: linear-gradient(135deg, #ffd166, #ff9f43);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.key-slot-btn.is-center.tool-spraycan .key-slot-icon {
+  border-color: #ffd166;
+  background: linear-gradient(145deg, rgba(0, 245, 212, 0.22), rgba(255, 209, 102, 0.24));
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45), 0 0 22px rgba(255, 209, 102, 0.3);
+}
+
+.spraycan-taper-quick-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 209, 102, 0.45);
+  background: rgba(9, 15, 28, 0.86);
+  color: #f8fafc;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  margin-left: 6px;
+}
+
+.spraycan-taper-preview-wedge {
+  width: 24px;
+  height: 8px;
+  background: linear-gradient(90deg, #00f5d4, #ffd166);
+  clip-path: polygon(0 38%, 100% 0%, 100% 100%, 0 62%);
+  border-radius: 2px;
+}
+
+.spraycan-taper-visual {
+  width: 100%;
+  height: 26px;
+  border-radius: 8px;
+  background: rgba(5, 10, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 2px 6px;
+  margin-bottom: 8px;
+}
+
+.spraycan-taper-visual svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.spraycan-dual-size-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.spraycan-size-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.spraycan-size-field .brush-opt-mini-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+}
+
+.spraycan-size-field input[type='range'],
+.pencil-size-slider-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent, #00f5d4);
+  cursor: pointer;
+}
+
+.spraycan-px-chips {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.spraycan-px-chip {
+  padding: 2px 6px !important;
+  font-size: 10px !important;
+  min-width: 22px;
+  justify-content: center;
+}
+
+.brush-size-grid.is-pencil-extended {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.brush-size-grid.is-pencil-extended .brush-size-pill {
+  padding: 6px 3px;
+  min-width: 0;
+}
+
+.pencil-size-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+}
+
+/* ================= CRISP ZOOMED-IN LAND DETAILS MODEL PREVIEWS ================= */
+
+.plot-selector-pill {
+  min-height: 34px;
+  padding: 3px 10px 3px 5px;
+  line-height: 1.2;
+}
+
+.plot-selector-pill[data-testid='plot-tab-land'] {
+  padding-left: 11px;
+}
+
+.plot-tab-square-thumb {
+  width: 26px !important;
+  height: 26px !important;
+  min-width: 26px !important;
+  min-height: 26px !important;
+  border-radius: 6px !important;
+  border-color: rgba(0, 245, 212, 0.36) !important;
+}
+
+.ar-land-sc-thumb {
+  width: 58px !important;
+  height: 58px !important;
+  min-width: 58px !important;
+  min-height: 58px !important;
+  border-radius: 11px !important;
+}
+
+.plot-artwork-detail-thumb {
+  width: 84px !important;
+  height: 84px !important;
+  min-width: 84px !important;
+  min-height: 84px !important;
+  border-radius: 12px !important;
+}
+
+.gallery-thumb-frame.is-zoomed-preview .gallery-thumb-img,
+.gallery-thumb-frame.is-zoomed-preview .gallery-thumb-svg {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform: scale(1.1);
+}
+
+.plot-details-art-section {
+  width: 100%;
+}
+
+.plot-details-art-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 9px;
+}
+
+.plot-details-art-card {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid rgba(0, 245, 212, 0.24);
+  background: rgba(11, 18, 34, 0.86);
+  color: #e2e8f0;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  min-width: 0;
+  transition: border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+}
+
+.plot-details-art-card:hover {
+  border-color: rgba(0, 245, 212, 0.65);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+}
+
+.plot-details-art-card.is-pending-preview {
+  border-style: dashed;
+  border-color: rgba(255, 209, 102, 0.72);
+}
+
+.plot-details-art-card.is-hidden-art {
+  opacity: 0.72;
+}
+
+.plot-details-art-thumb-wrap {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, rgba(24, 40, 74, 0.96), rgba(6, 10, 20, 0.99));
+}
+
+.plot-details-art-card-thumb {
+  width: 100%;
+  height: 100%;
+  min-height: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+}
+
+.plot-details-art-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px 8px;
+  min-width: 0;
+}
+
+.plot-details-art-card-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plot-details-art-card-meta {
+  font-size: 10px;
+  color: var(--muted, #94a3b8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

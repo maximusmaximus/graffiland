@@ -34,6 +34,7 @@ import BarcodeIcon from '../BarcodeIcon.jsx';
 import ShareIcon from '../ShareIcon.jsx';
 import EthAddressBadge from '../EthAddressBadge.jsx';
 import InfoTip from '../InfoTip.jsx';
+import ScrollEdgeFade, { useScrollEdgeFade } from '../ScrollEdgeFade.jsx';
 import InstagramIcon from '../InstagramIcon.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
@@ -230,6 +231,19 @@ export default function PublishSculptureModal({
   viewportRef.current = viewport;
   const modalCardRef = useRef(null);
   const titleInputRef = useRef(null);
+  const [securityExpanded, setSecurityExpanded] = useState(false);
+  const modalScroll = useScrollEdgeFade([
+    mintReceipt?.sculpture?.id || '',
+    secretQuestionEnabled,
+    securityExpanded,
+    publishError,
+    agentPublishPrompt?.requestId || '',
+    mcpPairingsState.mcpActive
+  ]);
+  const bindModalCardRef = (node) => {
+    modalCardRef.current = node;
+    modalScroll.ref.current = node;
+  };
 
   const mintReceiptId = String(mintReceipt?.sculpture?.id || mintReceipt?.mint?.tokenId || '');
   useEffect(() => {
@@ -743,11 +757,15 @@ export default function PublishSculptureModal({
         {...backdropCloseProps}
       >
         <div
-          ref={modalCardRef}
-          className="modal-card publish-modal-card"
+          ref={bindModalCardRef}
+          className="modal-card publish-modal-card has-scroll-edge-fade"
+          data-has-scroll-top={modalScroll.edges.top ? 'true' : 'false'}
+          data-has-scroll-bottom={modalScroll.edges.bottom ? 'true' : 'false'}
+          onScroll={modalScroll.onScroll}
           onClick={(e) => e.stopPropagation()}
           onFocusCapture={handleCardFocusCapture}
         >
+        <ScrollEdgeFade position="top" visible={modalScroll.edges.top} />
         <div className="modal-header publish-modal-header">
           <div
             className="modal-header-actions publish-modal-top-left-actions"
@@ -1519,64 +1537,103 @@ export default function PublishSculptureModal({
               </div>
             )}
 
-            {user && recipientWallet && (
-              <div className="publish-wallet-row">
-                <span className="publish-field-label-group" style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  <span>Wallet</span>
-                  <InfoTip title="Artwork Recipient Wallet">
-                    Minted artwork recipient wallet on Robinhood Chain. Tap the copy icon to copy
-                    the full wallet address.
-                  </InfoTip>
-                </span>
-                <EthAddressBadge
-                  address={recipientWallet}
-                  testId="publish-recipient-wallet"
-                  copyTestId="publish-wallet-copy-btn"
-                  onCopied={(ok) => onShowHint?.(ok ? 'Copied wallet address!' : 'Copy unavailable')}
-                />
-              </div>
-            )}
-
-            {user && isWebAuthnSupported() && (
-              <div className="publish-passkey-row">
-                <span
-                  className="publish-passkey-group"
-                  data-testid="publish-passkey-group"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            {user && (recipientWallet || isWebAuthnSupported()) && (
+              <div
+                className={`publish-security-disclosure ${securityExpanded ? 'is-open' : ''}`.trim()}
+                data-testid="publish-security-disclosure"
+              >
+                <button
+                  type="button"
+                  className="publish-security-toggle"
+                  data-testid="publish-security-toggle"
+                  aria-expanded={securityExpanded}
+                  onClick={() => setSecurityExpanded((open) => !open)}
                 >
-                  <button
-                    type="button"
-                    className="btn"
-                    data-testid="publish-passkey-btn"
-                    style={{ fontSize: 11.5, padding: '5px 11px' }}
-                    disabled={passkeyBusy}
-                    onClick={async () => {
-                      setPublishError('');
-                      try {
-                        await onEnrollPasskey();
-                      } catch (err) {
-                        setPublishError(err.message || 'Passkey registration failed');
-                      }
-                    }}
-                  >
-                    <XeroIcon emoji="🛡️" size={12} />{' '}
-                    {passkeyCount > 0 ? `Passkey (${passkeyCount})` : 'Add Passkey'}
-                  </button>
-                  <InfoTip title="Why & How Passkeys Are Used" mode="inline">
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      <div>
-                        <strong>Why:</strong> Locks your embedded SPRAY.LAND wallet with your
-                        device&apos;s Face ID, fingerprint, or PIN so nobody else can export your
-                        private key or move your art even if they access your account.
+                  <span className="publish-security-toggle-left">
+                    <XeroIcon emoji="🛡️" size={12} />
+                    <span>Security</span>
+                  </span>
+                  <span className="publish-security-toggle-meta mono">
+                    {!securityExpanded && recipientWallet
+                      ? `${recipientWallet.slice(0, 6)}…${recipientWallet.slice(-4)}`
+                      : ''}
+                    {!securityExpanded && recipientWallet && isWebAuthnSupported() ? ' · ' : ''}
+                    {!securityExpanded && isWebAuthnSupported()
+                      ? passkeyCount > 0
+                        ? `${passkeyCount} passkey${passkeyCount === 1 ? '' : 's'}`
+                        : 'No passkey'
+                      : ''}
+                    <span className="publish-security-caret" aria-hidden="true">
+                      {securityExpanded ? '▾' : '▸'}
+                    </span>
+                  </span>
+                </button>
+                {securityExpanded && (
+                  <div className="publish-security-row" data-testid="publish-security-row">
+                    {recipientWallet && (
+                      <div className="publish-wallet-row is-compact">
+                        <span className="publish-field-label-group">
+                          <span>Wallet</span>
+                          <InfoTip title="Artwork Recipient Wallet">
+                            Minted artwork recipient wallet on Robinhood Chain. Tap the copy icon to
+                            copy the full wallet address.
+                          </InfoTip>
+                        </span>
+                        <EthAddressBadge
+                          address={recipientWallet}
+                          testId="publish-recipient-wallet"
+                          copyTestId="publish-wallet-copy-btn"
+                          onCopied={(ok) =>
+                            onShowHint?.(ok ? 'Copied wallet address!' : 'Copy unavailable')
+                          }
+                        />
                       </div>
-                      <div>
-                        <strong>How:</strong> Tap <strong>Passkey</strong> to link this device
-                        (you can add multiple devices as backups). You&apos;ll only be prompted
-                        when exporting your wallet key or confirming protected wallet actions.
+                    )}
+                    {isWebAuthnSupported() && (
+                      <div className="publish-passkey-row is-compact">
+                        <span
+                          className="publish-passkey-group"
+                          data-testid="publish-passkey-group"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        >
+                          <button
+                            type="button"
+                            className="btn publish-passkey-compact-btn"
+                            data-testid="publish-passkey-btn"
+                            disabled={passkeyBusy}
+                            onClick={async () => {
+                              setPublishError('');
+                              try {
+                                await onEnrollPasskey();
+                              } catch (err) {
+                                setPublishError(err.message || 'Passkey registration failed');
+                              }
+                            }}
+                          >
+                            <XeroIcon emoji="🛡️" size={11} />{' '}
+                            {passkeyCount > 0 ? `Passkey (${passkeyCount})` : 'Add Passkey'}
+                          </button>
+                          <InfoTip title="Why & How Passkeys Are Used" mode="popover" align="right">
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <div>
+                                <strong>Why:</strong> Locks your embedded SPRAY.LAND wallet with
+                                your device&apos;s Face ID, fingerprint, or PIN so nobody else can
+                                export your private key or move your art even if they access your
+                                account.
+                              </div>
+                              <div>
+                                <strong>How:</strong> Tap <strong>Passkey</strong> to link this
+                                device (you can add multiple devices as backups). You&apos;ll only
+                                be prompted when exporting your wallet key or confirming protected
+                                wallet actions.
+                              </div>
+                            </div>
+                          </InfoTip>
+                        </span>
                       </div>
-                    </div>
-                  </InfoTip>
-                </span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1918,21 +1975,28 @@ export default function PublishSculptureModal({
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="publish-primary-actions-row" data-testid="publish-primary-actions-row">
               {!user && typeof onRequestLogin === 'function' ? (
                 <button
                   type="button"
-                  className="btn btn-primary"
-                  style={{ flex: '1 1 180px' }}
+                  className="btn btn-primary publish-submit-inline-btn"
+                  data-testid="publish-submit-btn"
+                  aria-label="Sign in with Google to Publish"
                   onClick={onRequestLogin}
                 >
-                  <XeroIcon emoji="🔐" size={16} /> Sign in with Google to Publish
+                  <XeroIcon emoji="🔐" size={15} />
+                  <span className="publish-btn-label">Sign in to Publish</span>
                 </button>
               ) : (
                 <button
                   type="submit"
-                  className="btn btn-pink"
-                  style={{ flex: '1 1 180px' }}
+                  className="btn btn-pink publish-submit-inline-btn"
+                  data-testid="publish-submit-btn"
+                  aria-label={
+                    !publishing && !activePublishCooldown.active && !targetLandFrozen && effectiveTargetLand
+                      ? `Add Art to ${targetLandName}`
+                      : undefined
+                  }
                   disabled={
                     publishing ||
                     !hasPublishableArt ||
@@ -1941,7 +2005,7 @@ export default function PublishSculptureModal({
                   }
                 >
                   {publishing ? (
-                    <SprayCanPendingLoader size={16} label="Publishing…" testId="publish-submit-spray-loader" />
+                    <SprayCanPendingLoader size={15} label="Publishing…" testId="publish-submit-spray-loader" />
                   ) : (
                     <>
                       <XeroIcon
@@ -1954,17 +2018,19 @@ export default function PublishSculptureModal({
                             ? '🌱'
                             : '🚀'
                         }
-                        size={16}
+                        size={15}
                       />
-                      {activePublishCooldown.active
-                        ? `Please wait ${activePublishCooldown.formatted}`
-                        : targetLandFrozen
-                        ? 'Land Frozen'
-                        : effectiveTargetLand
-                        ? `Add Art to ${targetLandName}`
-                        : hasEdgeToggle
-                        ? 'Sign & Mint New Land'
-                        : 'Sign & Publish'}
+                      <span className="publish-btn-label">
+                        {activePublishCooldown.active
+                          ? `Wait ${activePublishCooldown.formatted}`
+                          : targetLandFrozen
+                          ? 'Land Frozen'
+                          : effectiveTargetLand
+                          ? `Add to ${targetLandName}`
+                          : hasEdgeToggle
+                          ? 'Publish & Mint'
+                          : 'Publish'}
+                      </span>
                     </>
                   )}
                 </button>
@@ -1972,32 +2038,51 @@ export default function PublishSculptureModal({
               {mcpPairingsState.mcpActive && (
                 <button
                   type="button"
-                  className="btn btn-primary"
-                  style={{ flex: '1 1 180px' }}
+                  className="btn btn-primary publish-agent-prompt-inline-btn"
+                  data-testid="publish-agent-prompt-btn"
+                  aria-label="Copy Agent Prompt"
+                  title="Copy Agent Publish Prompt"
                   disabled={publishing || !hasPublishableArt || targetLandFrozen}
                   onClick={onCopyAgentPublishPrompt}
                 >
-                  <XeroIcon emoji="🤖" size={15} /> Copy Agent Publish Prompt
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                  <span>Agent Prompt</span>
                 </button>
               )}
               <button
                 type="button"
-                className="btn"
+                className="btn publish-save-draft-icon-btn"
+                data-testid="publish-save-draft-btn"
+                aria-label="Save Draft"
+                title="Save Draft"
                 disabled={publishing || draftsBusy || (!hasPublishableArt && !title.trim() && !description.trim())}
                 onClick={() => onManualSaveDraft({ closePublish: true })}
               >
                 {draftsBusy ? (
-                  <SprayCanPendingLoader size={15} label="Saving…" testId="publish-save-draft-spray-loader" />
+                  <SprayCanPendingLoader size={15} label="" testId="publish-save-draft-spray-loader" />
                 ) : (
-                  <>
-                    <XeroIcon emoji="💾" size={15} />
-                    <span>Save Draft</span>
-                  </>
+                  <XeroIcon emoji="💾" size={16} />
                 )}
               </button>
+            </div>
+
+            <div className="publish-secondary-actions-row">
               <button
                 type="button"
-                className="btn"
+                className="btn publish-return-btn"
                 data-testid="publish-return-prev-btn"
                 disabled={publishing}
                 onClick={onClose}
@@ -2058,6 +2143,7 @@ export default function PublishSculptureModal({
             )}
           </form>
         )}
+        <ScrollEdgeFade position="bottom" visible={modalScroll.edges.bottom} />
       </div>
     </div>
     </>

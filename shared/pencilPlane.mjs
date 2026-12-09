@@ -28,6 +28,63 @@ function normalize3(v, fallback = { x: 0, y: 1, z: 0 }) {
   };
 }
 
+const CARDINAL_PLANE_LABELS = Object.freeze({
+  top: 'Top Plane',
+  bottom: 'Bottom Plane',
+  right: 'Right Wall',
+  left: 'Left Wall',
+  front: 'Front Wall',
+  back: 'Back Wall'
+});
+
+/**
+ * Resolves a human-readable plane label for any outward block face normal (`±X`, `±Y`, `±Z`).
+ */
+export function describePencilFacePlane(normal, face = '') {
+  const key = String(face || '').trim().toLowerCase();
+  if (key && CARDINAL_PLANE_LABELS[key]) return CARDINAL_PLANE_LABELS[key];
+  const n = normalize3(normal, { x: 0, y: 1, z: 0 });
+  if (Math.abs(n.y) >= Math.abs(n.x) && Math.abs(n.y) >= Math.abs(n.z)) {
+    return n.y >= 0 ? 'Top Plane' : 'Bottom Plane';
+  }
+  if (Math.abs(n.x) >= Math.abs(n.z)) {
+    return n.x >= 0 ? 'Right Wall' : 'Left Wall';
+  }
+  return n.z >= 0 ? 'Front Wall' : 'Back Wall';
+}
+
+/**
+ * Builds a locked Pencil surface anchor flush with an outward face of an existing block so
+ * selecting any 6-direction stacking preview immediately transitions drawing onto that plane.
+ */
+export function buildPencilPlaneAnchorFromFace({
+  parentVoxel,
+  normal,
+  face = '',
+  step = VOXEL_STEP,
+  depthM = 1.8
+} = {}) {
+  if (!parentVoxel || !Number.isFinite(Number(parentVoxel.x))) return null;
+  const n = normalize3(normal, { x: 0, y: 1, z: 0 });
+  const parentScale = normalizeBlockScale(parentVoxel.scale ?? 1);
+  const parentHalf = (step * parentScale) * 0.5;
+  const clampedDepth = Number(Math.max(0.45, Math.min(12, Number(depthM) || 1.8)).toFixed(2));
+  return {
+    x: roundCoord3(Number(parentVoxel.x) + n.x * parentHalf),
+    y: roundCoord3(Number(parentVoxel.y) + n.y * parentHalf),
+    z: roundCoord3(Number(parentVoxel.z) + n.z * parentHalf),
+    nx: roundCoord3(n.x),
+    ny: roundCoord3(n.y),
+    nz: roundCoord3(n.z),
+    depthM: clampedDepth,
+    label: describePencilFacePlane(n, face),
+    face: String(face || ''),
+    source: 'voxel',
+    sharpnessScore: 1,
+    locked: true
+  };
+}
+
 /**
  * Builds an orthonormal single-plane coordinate frame for Pencil drawing from a locked surface anchor.
  *

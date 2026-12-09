@@ -222,8 +222,13 @@ export default function SculptureThumbnail({
   const isoCubes = useMemo(() => {
     if (thumbUrl || effectiveSculpture?.modelType === 'custom-3d') return [];
     if (!Array.isArray(effectiveSculpture?.voxels) || effectiveSculpture.voxels.length === 0) return [];
-    return projectVoxelsToIsoCubes(effectiveSculpture.voxels, { width: svgW, height: svgH, maxCubes: 160 });
-  }, [thumbUrl, effectiveSculpture, svgW, svgH]);
+    return projectVoxelsToIsoCubes(effectiveSculpture.voxels, {
+      width: svgW,
+      height: svgH,
+      maxCubes: 160,
+      marginFraction: isSquare ? 0.07 : 0.12
+    });
+  }, [thumbUrl, effectiveSculpture, svgW, svgH, isSquare]);
 
   const formatTag =
     badgeLabel ||
@@ -245,7 +250,13 @@ export default function SculptureThumbnail({
   const isLoadingPreview = Boolean(!thumbUrl && isoCubes.length === 0 && (hydrating || renderingLive3d));
   const frameStyle =
     isSquare && Number(size) > 0
-      ? { width: Number(size), height: Number(size), flexShrink: 0 }
+      ? {
+          width: Number(size),
+          height: Number(size),
+          minWidth: Number(size),
+          minHeight: Number(size),
+          flexShrink: 0
+        }
       : undefined;
 
   return (

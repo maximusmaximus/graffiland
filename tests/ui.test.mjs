@@ -4711,14 +4711,23 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       await RTL.act(async () => {
         hookApi.selectKeyTool('pencil');
       });
+      // Unlocked Pencil exposes outward 6-direction face attach preview + plane anchor
+      const attachTarget = hookApi.computeTargetVoxel();
+      assert.ok(attachTarget);
+      assert.equal(attachTarget.action, 'add');
+      assert.deepEqual({ x: attachTarget.x, y: attachTarget.y, z: attachTarget.z }, { x: 0, y: 0, z: 0.45 });
+      assert.ok(attachTarget.attachAnchor && attachTarget.attachAnchor.nz > 0.9);
+      assert.equal(attachTarget.nearbySlots.length, 5);
+
+      // Locked on-plane Pencil replaces color/material in place and updates Three.js mesh material!
+      await RTL.act(async () => {
+        hookApi.setSurfaceAnchor({ x: 0, y: 0, z: 0.375, nx: 0, ny: 0, nz: 1, depthM: 1.8, locked: true, label: 'Front Wall' });
+      });
       const replaceTarget = hookApi.computeTargetVoxel();
       assert.ok(replaceTarget);
       assert.equal(replaceTarget.action, 'replace');
       assert.equal(replaceTarget.replaceExisting, true);
       assert.deepEqual({ x: replaceTarget.x, y: replaceTarget.y, z: replaceTarget.z }, { x: 0, y: 0, z: 0.4 });
-      assert.equal(replaceTarget.nearbySlots.length, 6);
-
-      // Apply Pencil replace -> replaces color/material in place and updates Three.js mesh material!
       const oldMeshMat = draftGroup.children[0].material;
       await RTL.act(async () => {
         hookApi.applyVoxelAction(replaceTarget);
@@ -4728,7 +4737,10 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       assert.equal(hookApi.voxels[0].material, 'neon');
       assert.notEqual(draftGroup.children[0].material, oldMeshMat);
 
-      // Move phone UP slightly to aim above the block at (0, 0.05, 0.4) -> selects open top space!
+      // Unlock and move phone UP slightly to aim above the block at (0, 0.05, 0.4) -> selects open top space!
+      await RTL.act(async () => {
+        hookApi.setSurfaceAnchor(null);
+      });
       camera.lookAt(0, 0.05, 0.4);
       camera.updateMatrixWorld(true);
       const stackTarget = hookApi.computeTargetVoxel();

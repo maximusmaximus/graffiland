@@ -611,6 +611,48 @@ export function resolveArLandVerticalFrame({
 }
 
 /**
+ * Shows the top-right AR `Floor` offset button only when we can credibly deduce that the
+ * user is above ground / land-base level (confident datum-matched GPS altitude with
+ * `autoDeltaY <= -minAboveGroundMeters`), or when the user already has an active non-zero
+ * manual floor offset so they can always step or reset back to ground level.
+ *
+ * Note: `resolveArLandVerticalFrame` defines `rawDiff = landAltMsl - viewerAltMsl`, so a
+ * viewer standing upstairs above the ground-level land base has a *negative* `autoDeltaY`.
+ *
+ * @param {{
+ *   activeLandVerticalFrame?: any,
+ *   hasStepHandler?: boolean,
+ *   parcelId?: string,
+ *   minAboveGroundMeters?: number
+ * }} options
+ * @returns {boolean}
+ */
+export function shouldShowFloorElevationButton({
+  activeLandVerticalFrame = null,
+  hasStepHandler = true,
+  parcelId = '',
+  minAboveGroundMeters = VERTICAL_RELATION_THRESHOLD_METERS
+} = {}) {
+  if (!hasStepHandler || !parcelId || !activeLandVerticalFrame) return false;
+  const manualDeltaY = Number(activeLandVerticalFrame.manualDeltaY || 0);
+  if (Number.isFinite(manualDeltaY) && Math.abs(manualDeltaY) >= 0.25) {
+    return true;
+  }
+  const threshold = Math.max(0.8, Number(minAboveGroundMeters) || VERTICAL_RELATION_THRESHOLD_METERS);
+  const confidenceOk = Boolean(
+    activeLandVerticalFrame.confidenceOk && activeLandVerticalFrame.datumCompatible
+  );
+  const source = String(activeLandVerticalFrame.source || 'same-plane');
+  const autoDeltaY = Number(activeLandVerticalFrame.autoDeltaY || 0);
+  return (
+    confidenceOk &&
+    source === 'gps-auto' &&
+    Number.isFinite(autoDeltaY) &&
+    autoDeltaY <= -threshold
+  );
+}
+
+/**
  * Computes a safe vertical AR placement offset (in meters) for a nearby sculpture.
  *
  * When a unified `landFloorY` (from `resolveArLandVerticalFrame`) is supplied, BOTH

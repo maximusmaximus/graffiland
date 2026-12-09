@@ -58,7 +58,7 @@ export function sanitizeVoxels(
       const rx = Math.round(x * 1000) / 1000;
       const ry = Math.round(y * 1000) / 1000;
       const rz = Math.round(z * 1000) / 1000;
-      const clampedScale = Math.min(2, Math.max(0.25, Number.isFinite(scale) ? scale : 1));
+      const clampedScale = Math.min(10, Math.max(0.25, Number.isFinite(scale) ? scale : 1));
       const halfExtent = (VOXEL_STEP * clampedScale) * 0.5;
       if (rx < minX) minX = rx;
       if (ry < minY) minY = ry;
