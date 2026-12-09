@@ -412,9 +412,9 @@ describe('UI Toolbar & Module Cleanup (Copy Icons, Save 3D Volume, Refresh, Top 
       );
       await new Promise((r) => setTimeout(r, 30));
     });
-    const profCopy = profView.getByTestId('copy-profile-link-btn');
-    assert.ok(profCopy.closest('.modal-header'));
-    assert.equal((profCopy.textContent || '').trim(), '');
+    // Duplicate clipboard icon removed from Profile header; single unified Share button opens Share hub
+    assert.equal(profView.queryByTestId('copy-profile-link-btn'), null);
+    assert.ok(profView.getByTestId('profile-share-btn'));
     assert.equal(profView.container.textContent.includes('Copy Public Profile Link'), false);
     cleanup();
 
