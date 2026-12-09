@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { copyToClipboard } from '../utils/clipboard.js';
+import { resolveApiUrl } from '../utils/api.js';
 import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import {
   buildAnySiteShareLinks,
@@ -37,6 +38,7 @@ export default function SnapshotLightboxModal({
   canDelete = false,
   onSelectSnapshot = null,
   onDeleteSnapshot = null,
+  onVisitLand = null,
   onShowHint = null,
   onClose = null
 }) {
@@ -135,9 +137,14 @@ export default function SnapshotLightboxModal({
     else notifySettingsSaved(msg, { tone });
   };
 
+  const resolvedImageUrl =
+    typeof snapshot.imageUrl === 'string' && snapshot.imageUrl.startsWith('/api/')
+      ? resolveApiUrl(snapshot.imageUrl) || snapshot.imageUrl
+      : snapshot.imageUrl;
+
   const composeExportBlob = async () => {
     const composed = await renderBrandedSnapshotBlob({
-      imageUrl: snapshot.imageUrl,
+      imageUrl: resolvedImageUrl,
       shareUrl,
       qrDataUrl
     });
@@ -243,7 +250,7 @@ export default function SnapshotLightboxModal({
       >
         {/* Full-bleed captured camera view image */}
         <img
-          src={snapshot.imageUrl}
+          src={resolvedImageUrl}
           alt={subjectLabel}
           className="snapshot-lightbox-image"
           data-testid="snapshot-lightbox-image"
@@ -441,12 +448,29 @@ export default function SnapshotLightboxModal({
           </div>
         )}
 
-        {/* Bottom-Right Floating Icon Controls: Share, Download, Delete */}
+        {/* Bottom-Right Floating Icon Controls: Visit Land, Share, Download, Delete */}
         <div
           className="snapshot-lightbox-actions"
           data-testid="snapshot-lightbox-actions"
           onClick={(e) => e.stopPropagation()}
         >
+          {typeof onVisitLand === 'function' && snapshot.parcelId && (
+            <button
+              type="button"
+              className="snapshot-lightbox-visit-btn"
+              data-testid="snapshot-lightbox-visit-land-btn"
+              aria-label={`Visit ${snapshot.landName || 'Land'}`}
+              title={`Visit ${snapshot.landName || 'Land'}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onVisitLand(snapshot);
+              }}
+            >
+              <span aria-hidden="true">📍</span>
+              <span>Visit Land</span>
+            </button>
+          )}
+
           <button
             type="button"
             className={`snapshot-lightbox-icon-btn ${shareMenuOpen ? 'is-active' : ''}`}

@@ -138,6 +138,12 @@ export async function ensureCameraSnapshotSchema(db) {
       updated_at TEXT NOT NULL
     )`
   );
+  await db
+    .run(
+      `CREATE INDEX IF NOT EXISTS idx_camera_snapshots_public_feed
+       ON camera_snapshots (deleted, status, created_at DESC)`
+    )
+    .catch(() => {});
 }
 
 /**
@@ -1072,6 +1078,122 @@ export async function listUserSnapshots(
     )
     .catch(() => []);
   return (rows || []).map((r) => serializeSnapshotRow(r, { publicUrl }));
+}
+
+/**
+ * Lists finalized (`status = 'ready'`, opted-in, non-deleted) public Camera Snapshots across
+ * creators whose profile is public, newest first, for the masonry Gallery feed.
+ * Never returns pending_opt_in snapshots, deleted items, private-profile owners, emails, or wallets.
+ */
+export async function listPublicSnapshots(
+  db,
+  { publicUrl = 'https://spray.land', limit = 60, offset = 0, parcelId = '' } = /** @type {any} */ ({})
+) {
+  await ensureCameraSnapshotSchema(db);
+  const safeLimit = Math.max(1, Math.min(120, Number(limit) || 60));
+  const safeOffset = Math.max(0, Number(offset) || 0);
+  const cleanParcel = normalizeParcelId(parcelId);
+  const parcelClause = cleanParcel ? 'AND UPPER(s.parcel_id) = ?' : '';
+  const filterParams = cleanParcel ? [cleanParcel] : [];
+
+  let rows = [];
+  let countRow = null;
+  try {
+    [rows, countRow] = await Promise.all([
+      db.all(
+        `SELECT s.*,
+                u.username AS owner_username,
+                u.avatar_image AS owner_avatar_image,
+                pc.custom_name AS live_land_name
+         FROM camera_snapshots s
+         LEFT JOIN users u ON u.id = s.user_sub
+         LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
+         WHERE s.deleted = 0
+           AND s.status = 'ready'
+           AND (COALESCE(s.thumb_url, '') != '' OR COALESCE(s.image_url, '') != '')
+           AND (u.id IS NULL OR u.profile_public IS NULL OR u.profile_public != 0)
+           ${parcelClause}
+         ORDER BY s.created_at DESC, s.id DESC
+         LIMIT ? OFFSET ?`,
+        [...filterParams, safeLimit, safeOffset]
+      ),
+      db.get(
+        `SELECT COUNT(*) AS cnt
+         FROM camera_snapshots s
+         LEFT JOIN users u ON u.id = s.user_sub
+         WHERE s.deleted = 0
+           AND s.status = 'ready'
+           AND (COALESCE(s.thumb_url, '') != '' OR COALESCE(s.image_url, '') != '')
+           AND (u.id IS NULL OR u.profile_public IS NULL OR u.profile_public != 0)
+           ${parcelClause}`,
+        filterParams
+      )
+    ]);
+  } catch (err) {
+    if (!/no such (table|column)/i.test(String(err?.message || ''))) throw err;
+    [rows, countRow] = await Promise.all([
+      db.all(
+        `SELECT s.*
+         FROM camera_snapshots s
+         WHERE s.deleted = 0
+           AND s.status = 'ready'
+           AND (COALESCE(s.thumb_url, '') != '' OR COALESCE(s.image_url, '') != '')
+           ${parcelClause}
+         ORDER BY s.created_at DESC, s.id DESC
+         LIMIT ? OFFSET ?`,
+        [...filterParams, safeLimit, safeOffset]
+      ),
+      db.get(
+        `SELECT COUNT(*) AS cnt
+         FROM camera_snapshots s
+         WHERE s.deleted = 0
+           AND s.status = 'ready'
+           AND (COALESCE(s.thumb_url, '') != '' OR COALESCE(s.image_url, '') != '')
+           ${parcelClause}`,
+        filterParams
+      )
+    ]);
+  }
+
+  const snapshots = (rows || []).map((row) => {
+    const rawHandle = String(row.owner_username || row.username || '').trim();
+    const safeUsername =
+      rawHandle && !rawHandle.includes('@')
+        ? rawHandle
+        : resolvePublicUserHandle({ username: rawHandle }, { fallback: 'creator', includeAt: false }).replace(
+            /^@+/,
+            ''
+          );
+    const liveLandName = resolveLandDisplayName(
+      {
+        customName: row.live_land_name || '',
+        placeName: row.land_name || '',
+        firstSculptureTitle: row.model_name || ''
+      },
+      { defaultName: 'Land' }
+    );
+    const serialized = serializeSnapshotRow(
+      {
+        ...row,
+        username: safeUsername,
+        land_name: liveLandName
+      },
+      { publicUrl }
+    );
+    return {
+      ...serialized,
+      avatarImage: String(row.owner_avatar_image || '')
+    };
+  });
+
+  const total = Math.max(safeOffset + snapshots.length, Number(countRow?.cnt || 0));
+  const nextOffset = safeOffset + snapshots.length;
+  return {
+    snapshots,
+    total,
+    hasMore: nextOffset < total,
+    nextOffset
+  };
 }
 
 export async function getSnapshotById(

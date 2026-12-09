@@ -198,6 +198,7 @@ import {
   deleteUserSnapshot,
   getSnapshotById,
   getSnapshotEligibilityStatus,
+  listPublicSnapshots,
   listUserSnapshots,
   optInAndSignSnapshotTerms,
   recordSnapshotArtCreated,
@@ -2421,6 +2422,25 @@ export function createAppServer(serverOptions = {}) {
       return res.status(201).json(out);
     } catch (err) {
       return sendWriteError(req, res, err, 'Could not save snapshot', 'social_write');
+    }
+  });
+
+  app.get('/api/snapshots/public', async (req, res) => {
+    try {
+      const publicOrigin = `${req.protocol}://${req.get('host')}`;
+      const limit = Number(req.query?.limit || 60);
+      const offset = Number(req.query?.offset || 0);
+      const parcelId = String(req.query?.parcelId || '').trim();
+      const out = await listPublicSnapshots(chatDb, {
+        publicUrl: publicOrigin,
+        limit,
+        offset,
+        parcelId
+      });
+      res.set('Cache-Control', 'public, max-age=30');
+      return res.json(out);
+    } catch (err) {
+      return res.status(err?.statusCode || 400).json({ error: err.message || 'Could not load public snapshots' });
     }
   });
 
