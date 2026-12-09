@@ -110,14 +110,23 @@ import {
   colorWithAlpha,
   compute3DLandDistanceFade,
   computeGizmoDepthProfile,
+  computeHomeView4BlockOutlineState,
   computeOverviewVisualScale,
   DEFAULT_3D_DISTANCE_FADE,
   drawDepthFadedPrismEdges,
+  HOME_VIEW_THIN_OUTLINE_FLOOR_WIDTH,
   OVERVIEW_VISUAL_BOOST_MAX_ZOOM,
   resolveMapFadeFocusOrigin,
   resolveZoomAware3DFadeBounds,
   scaleVolumeForOverview
 } from '../utils/prismDepthFade.js';
+import {
+  getDefaultHomeCameraAngles,
+  isSameHomeCameraView,
+  normalizePinnedHomeView,
+  resolveActiveHomeViewState,
+  resolveHomeViewTarget
+} from '../utils/pinnedHomeView.js';
 import {
   formatSearchItemMetaSubtitle,
   matchSculpturesLocally,
@@ -644,6 +653,11 @@ export default function MapView3D({
   viewMode = 'isometric',
   autoSwitchedHint = false,
   userLocation = null,
+  pinnedHomeView = null,
+  homeResetTick = 0,
+  onGoHome = null,
+  onPinHomeView = null,
+  onClearSelectionForHome = null,
   focusArea: _focusArea = false,
   selectedSculptureId = '',
   selectedParcelId = '',
@@ -698,9 +712,20 @@ export default function MapView3D({
   const fallbackAppliedRef = useRef(false);
   const initialViewModeRef = useRef(viewMode);
   const firstViewModeSyncRef = useRef(true);
+  const currentViewModeRef = useRef(viewMode);
+  currentViewModeRef.current = viewMode;
+  const lastSyncedViewModeRef = useRef(viewMode);
+  const suppressNextViewModeEaseRef = useRef(false);
 
-  const initPitchVal = viewMode === 'isometric' ? 52 : viewMode === '3d' ? 56 : 0;
-  const initBearingVal = viewMode === 'isometric' ? -45 : viewMode === '3d' ? -35 : 0;
+  const defaultInitAngles = getDefaultHomeCameraAngles(viewMode);
+  const initPitchVal =
+    viewMode !== '2d' && initialView?.pitch !== undefined && initialView?.pitch !== null && Number.isFinite(Number(initialView.pitch))
+      ? Number(initialView.pitch)
+      : defaultInitAngles.pitch;
+  const initBearingVal =
+    viewMode !== '2d' && initialView?.bearing !== undefined && initialView?.bearing !== null && Number.isFinite(Number(initialView.bearing))
+      ? Number(initialView.bearing)
+      : defaultInitAngles.bearing;
   const [pitchDeg, setPitchDeg] = useState(initPitchVal);
   const [bearingDeg, setBearingDeg] = useState(initBearingVal);
   // 3D buildings & terrain are enabled automatically in 3D/isometric; 3D buildings turn off in 2D
@@ -754,7 +779,13 @@ export default function MapView3D({
   const [searchResults, setSearchResults] = useState([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeSearchIdx, setActiveSearchIdx] = useState(-1);
-  const [liveCamera, setLiveCamera] = useState({ lat: null, lng: null, zoom: null });
+  const [liveCamera, setLiveCamera] = useState({
+    lat: null,
+    lng: null,
+    zoom: null,
+    pitch: null,
+    bearing: null
+  });
   const [isGizmoDragging, setIsGizmoDragging] = useState(false);
   const isGizmoDraggingRef = useRef(false);
   isGizmoDraggingRef.current = isGizmoDragging;
@@ -762,7 +793,17 @@ export default function MapView3D({
   const skipNextAutoSearchRef = useRef(false);
   const pendingFocusTargetRef = useRef(null);
   const parcelFloorFadeRef = useRef(new Map());
+  const parcelFloorOutlineRef = useRef(new Map());
+  const parcelFloorThinRef = useRef(new Map());
   const parcelFloorMintLitRef = useRef(new Map());
+  const pinnedHomeViewRef = useRef(pinnedHomeView);
+  pinnedHomeViewRef.current = pinnedHomeView;
+  const initialHomeViewRef = useRef(null);
+  const lastHomeResetTickRef = useRef(homeResetTick);
+  const onGoHomeRef = useRef(onGoHome);
+  const onPinHomeViewRef = useRef(onPinHomeView);
+  const onClearSelectionForHomeRef = useRef(onClearSelectionForHome);
+  const handleFitClosestLandsRef = useRef(null);
   const lastDraftAutoFitRef = useRef({ id: '', width: 0, depth: 0, height: 0, baseAlt: 0 });
   const appliedDraftPaddingRef = useRef(false);
 
@@ -950,6 +991,13 @@ export default function MapView3D({
       : undefined;
     const map = mapRef.current;
     userAdjustedRef.current = true;
+    if (
+      focusTarget.skipViewModeEase &&
+      ((focusTarget.viewMode && focusTarget.viewMode !== lastSyncedViewModeRef.current) ||
+        currentViewModeRef.current !== lastSyncedViewModeRef.current)
+    ) {
+      suppressNextViewModeEaseRef.current = true;
+    }
     const camOpts = {
       center: [targetLng, targetLat],
       zoom: targetZoom,
@@ -966,10 +1014,24 @@ export default function MapView3D({
     } else {
       map.flyTo({
         ...camOpts,
-        duration: 550
+        duration: focusTarget.isHome ? 620 : 550
       });
     }
   }, [focusTarget]);
+  useEffect(() => {
+    onGoHomeRef.current = onGoHome;
+  }, [onGoHome]);
+  useEffect(() => {
+    onPinHomeViewRef.current = onPinHomeView;
+  }, [onPinHomeView]);
+  useEffect(() => {
+    onClearSelectionForHomeRef.current = onClearSelectionForHome;
+  }, [onClearSelectionForHome]);
+  useEffect(() => {
+    if (homeResetTick === lastHomeResetTickRef.current) return;
+    lastHomeResetTickRef.current = homeResetTick;
+    handleFitClosestLandsRef.current?.();
+  }, [homeResetTick]);
   useEffect(() => {
     onViewportChangeRef.current = onViewportChange;
   }, [onViewportChange]);
@@ -1089,6 +1151,18 @@ export default function MapView3D({
         ? Number(focusAnchorPt.depth)
         : 0;
 
+    const hasActiveDrafts = (draftsRef.current || []).length > 0;
+    const homeViewState = resolveActiveHomeViewState({
+      mapCenter: mapCenterCoords,
+      mapPitch,
+      pinnedHomeView: pinnedHomeViewRef.current,
+      userLocation: userCoords,
+      initialHomeView: initialHomeViewRef.current,
+      selectedParcelId: selectedPidUpper,
+      drawMode: drawModeRef.current,
+      hasActiveDrafts
+    });
+
     const projectedParcels = [];
     const parcelFadeMap = new Map();
     const culledParcelsForFade = [];
@@ -1103,6 +1177,9 @@ export default function MapView3D({
       const pidRaw = String(p?.parcelId || '');
       const pidUpper = pidRaw.toUpperCase();
       const isSelectedParcel = Boolean(selectedPidUpper && pidUpper === selectedPidUpper);
+      const halfFootprintRaw =
+        Math.min(Number(vol.widthMeters || 0), Number(vol.depthMeters || 0)) * 0.5;
+      const halfFootprint = Number.isFinite(halfFootprintRaw) ? halfFootprintRaw : 0;
       let distanceMeters = null;
       if (
         fadeFocusOrigin &&
@@ -1115,9 +1192,22 @@ export default function MapView3D({
           Number(vol.centerLat),
           Number(vol.centerLng)
         );
-        const halfFootprint =
-          Math.min(Number(vol.widthMeters || 0), Number(vol.depthMeters || 0)) * 0.5;
-        distanceMeters = Math.max(0, rawDist - (Number.isFinite(halfFootprint) ? halfFootprint : 0));
+        distanceMeters = Math.max(0, rawDist - halfFootprint);
+      }
+      let homeDistanceMeters = null;
+      if (
+        homeViewState.active &&
+        homeViewState.anchor &&
+        Number.isFinite(Number(vol.centerLat)) &&
+        Number.isFinite(Number(vol.centerLng))
+      ) {
+        const rawHomeDist = haversineMeters(
+          homeViewState.anchor.lat,
+          homeViewState.anchor.lng,
+          Number(vol.centerLat),
+          Number(vol.centerLng)
+        );
+        homeDistanceMeters = Math.max(0, rawHomeDist - halfFootprint);
       }
       const overviewScale = computeOverviewVisualScale({
         zoom: mapZoom,
@@ -1138,8 +1228,22 @@ export default function MapView3D({
             isSelected: isSelectedParcel
           });
           const culledAlpha = distanceMeters !== null ? culledFade.landAlpha : isSelectedParcel ? 1 : 0;
+          const culledHomeOutline = computeHomeView4BlockOutlineState({
+            baseFade: { ...culledFade, landAlpha: culledAlpha },
+            homeDistanceMeters,
+            pitchDeg: mapPitch,
+            isSelected: isSelectedParcel,
+            isHomeView: homeViewState.active,
+            blockFullMeters: zoomFadeBounds.blockFullMeters
+          });
           if (pidUpper) parcelFadeMap.set(pidUpper, culledAlpha);
-          culledParcelsForFade.push({ pidRaw, pidUpper, alpha: culledAlpha });
+          culledParcelsForFade.push({
+            pidRaw,
+            pidUpper,
+            alpha: culledAlpha,
+            outlineAlpha: culledHomeOutline.outlineAlpha,
+            isThinOutline: culledHomeOutline.isThinOutline ? 1 : 0
+          });
         }
         continue;
       }
@@ -1186,6 +1290,14 @@ export default function MapView3D({
               isFocused: true
             }
           : rawDistFade;
+      const homeOutline = computeHomeView4BlockOutlineState({
+        baseFade: distFade,
+        homeDistanceMeters,
+        pitchDeg: mapPitch,
+        isSelected: isSelectedParcel,
+        isHomeView: homeViewState.active,
+        blockFullMeters: zoomFadeBounds.blockFullMeters
+      });
       projectedParcels.push({
         pid: pidUpper,
         pidRaw,
@@ -1197,7 +1309,8 @@ export default function MapView3D({
         innerColor,
         isSelectedParcel,
         isInViewport,
-        distFade
+        distFade,
+        homeOutline
       });
     }
     if (threeLayerRef.current && mapCenterCoords) {
@@ -1215,8 +1328,8 @@ export default function MapView3D({
     }
     const otherLandAlpha = isMintLandViewRef.current ? OTHER_LANDS_MINT_OPACITY : 1;
     const isSoloInView = visibleOnScreenParcelIds.length === 1;
-    const hasActiveDrafts = (draftsRef.current || []).length > 0;
     const litMintParcelIds = new Set();
+    let thinOutlineCount = 0;
     projectedParcels.sort((a, b) => (b.geom.avgDepth || 0) - (a.geom.avgDepth || 0));
     const canSetFeatureState =
       Boolean(styleReadyRef.current) &&
@@ -1255,21 +1368,38 @@ export default function MapView3D({
         litMintParcelIds.add(item.pid);
       }
       const landFadeAlpha = isLitHeroParcel ? 1 : item.distFade?.landAlpha ?? 1;
+      const outlineAlpha = isLitHeroParcel
+        ? 1
+        : item.homeOutline?.outlineAlpha ?? landFadeAlpha;
+      const isThinOutline = Boolean(!isLitHeroParcel && item.homeOutline?.isThinOutline);
+      const isThinOutlineFlag = isThinOutline ? 1 : 0;
       const isMintLitFlag = isLitHeroParcel || (isMintLandViewRef.current && mintHighlight.isLit) ? 1 : 0;
       if (item.pid) parcelFadeMap.set(item.pid, landFadeAlpha);
       if (item.pidRaw) projectedPidSet.add(item.pidRaw);
       if (canSetFeatureState && item.pidRaw) {
         const prevFade = parcelFloorFadeRef.current.get(item.pidRaw);
+        const prevOutline = parcelFloorOutlineRef.current.get(item.pidRaw);
+        const prevThin = parcelFloorThinRef.current.get(item.pidRaw);
         const prevMintLit = parcelFloorMintLitRef.current.get(item.pidRaw);
         if (
           prevFade === undefined ||
           Math.abs(prevFade - landFadeAlpha) >= 0.015 ||
+          prevOutline === undefined ||
+          Math.abs(prevOutline - outlineAlpha) >= 0.015 ||
+          prevThin !== isThinOutlineFlag ||
           prevMintLit !== isMintLitFlag
         ) {
           parcelFloorFadeRef.current.set(item.pidRaw, landFadeAlpha);
+          parcelFloorOutlineRef.current.set(item.pidRaw, outlineAlpha);
+          parcelFloorThinRef.current.set(item.pidRaw, isThinOutlineFlag);
           parcelFloorMintLitRef.current.set(item.pidRaw, isMintLitFlag);
           try {
-            map.setFeatureState({ source: 'owned-lands', id: item.pidRaw }, { fadeAlpha: landFadeAlpha, isMintLit: isMintLitFlag });
+            map.setFeatureState({ source: 'owned-lands', id: item.pidRaw }, {
+              fadeAlpha: landFadeAlpha,
+              outlineAlpha,
+              isThinOutline: isThinOutlineFlag,
+              isMintLit: isMintLitFlag
+            });
           } catch {
             // ignore while style/source reloads
           }
@@ -1279,17 +1409,20 @@ export default function MapView3D({
       const isOverviewBoosted = (item.overviewScale || 1) > 1.05;
       if (
         (mapPitch >= 2 || isElevated || isOverviewBoosted) &&
-        landFadeAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha
+        outlineAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha
       ) {
         if (item.isInViewport && item.pid) {
           shownOnScreenParcelIds.add(item.pid);
+          if (isThinOutline) thinOutlineCount += 1;
         }
-        ctx.globalAlpha = mintHighlight.opacity * landFadeAlpha;
+        ctx.globalAlpha = mintHighlight.opacity * outlineAlpha;
         drawGlowingPrism(ctx, item.geom, {
           outerColor: isLitHeroParcel ? '#ffd166' : item.outerColor,
           innerColor: isLitHeroParcel ? '#fff7d6' : item.innerColor,
-          lineWidth: isLitHeroParcel ? 2.8 : 1.8,
-          glowBlur: (isLitHeroParcel ? 22 : 10) * landFadeAlpha,
+          lineWidth: isLitHeroParcel ? 2.8 : item.homeOutline?.lineWidth ?? 1.8,
+          glowBlur: isLitHeroParcel
+            ? 22
+            : item.homeOutline?.glowBlur ?? 10 * landFadeAlpha,
           includeBottomEdges: isLitHeroParcel || isElevated || isOverviewBoosted,
           litHighlight: isLitHeroParcel,
           viewportWidth: w,
@@ -1299,6 +1432,10 @@ export default function MapView3D({
         });
       }
       if (item.pid) {
+        const mergedLabelAlpha = Math.max(
+          item.distFade?.labelAlpha ?? 1,
+          item.homeOutline?.labelAlpha ?? 0
+        );
         parcelGeomMap.set(item.pid, {
           vol: item.vol,
           renderVol: item.renderVol,
@@ -1308,24 +1445,51 @@ export default function MapView3D({
           innerColor: isLitHeroParcel ? '#fff7d6' : item.innerColor,
           distFade: isLitHeroParcel
             ? { ...(item.distFade || {}), landAlpha: 1, labelAlpha: 1, labelScale: 1, isFocused: true }
-            : item.distFade,
+            : { ...(item.distFade || {}), labelAlpha: mergedLabelAlpha },
+          homeOutline: item.homeOutline,
+          outlineAlpha,
+          isThinOutline,
+          within4Blocks: Boolean(item.homeOutline?.within4Blocks),
           isLitHeroParcel,
           isMintLit: Boolean(isMintLandViewRef.current && mintHighlight.isLit)
         });
       }
     }
+    if (stageRef.current) {
+      stageRef.current.setAttribute('data-home-view', homeViewState.active ? 'true' : 'false');
+      stageRef.current.setAttribute('data-home-view-anchor', homeViewState.anchor?.source || '');
+      stageRef.current.setAttribute('data-thin-outline-count', String(thinOutlineCount));
+    }
     if (canSetFeatureState && mapPitch >= 2) {
       for (const culled of culledParcelsForFade) {
         if (culled.pidUpper) parcelFadeMap.set(culled.pidUpper, culled.alpha);
+        const culledOutline = culled.outlineAlpha ?? culled.alpha;
+        const culledThin = culled.isThinOutline ? 1 : 0;
         const prevFade = parcelFloorFadeRef.current.get(culled.pidRaw);
+        const prevOutline = parcelFloorOutlineRef.current.get(culled.pidRaw);
+        const prevThin = parcelFloorThinRef.current.get(culled.pidRaw);
         const prevMintLit = parcelFloorMintLitRef.current.get(culled.pidRaw);
-        if (prevFade === undefined || Math.abs(prevFade - culled.alpha) >= 0.015 || prevMintLit !== 0) {
+        if (
+          prevFade === undefined ||
+          Math.abs(prevFade - culled.alpha) >= 0.015 ||
+          prevOutline === undefined ||
+          Math.abs(prevOutline - culledOutline) >= 0.015 ||
+          prevThin !== culledThin ||
+          prevMintLit !== 0
+        ) {
           parcelFloorFadeRef.current.set(culled.pidRaw, culled.alpha);
+          parcelFloorOutlineRef.current.set(culled.pidRaw, culledOutline);
+          parcelFloorThinRef.current.set(culled.pidRaw, culledThin);
           parcelFloorMintLitRef.current.set(culled.pidRaw, 0);
           try {
             map.setFeatureState(
               { source: 'owned-lands', id: culled.pidRaw },
-              { fadeAlpha: culled.alpha, isMintLit: 0 }
+              {
+                fadeAlpha: culled.alpha,
+                outlineAlpha: culledOutline,
+                isThinOutline: culledThin,
+                isMintLit: 0
+              }
             );
           } catch {
             // ignore while style/source reloads
@@ -1336,14 +1500,21 @@ export default function MapView3D({
     if (canSetFeatureState && mapPitch < 2) {
       for (const [fid, prevFade] of parcelFloorFadeRef.current.entries()) {
         const isLit2d = selectedPidUpper && String(fid).toUpperCase() === selectedPidUpper ? 1 : 0;
+        const prevOutline = parcelFloorOutlineRef.current.get(fid);
+        const prevThin = parcelFloorThinRef.current.get(fid);
         const prevMintLit = parcelFloorMintLitRef.current.get(fid);
-        if (!projectedPidSet.has(fid) && (prevFade !== 1 || prevMintLit !== isLit2d)) {
+        if (
+          !projectedPidSet.has(fid) &&
+          (prevFade !== 1 || prevOutline !== 1 || prevThin !== 0 || prevMintLit !== isLit2d)
+        ) {
           parcelFloorFadeRef.current.set(fid, 1);
+          parcelFloorOutlineRef.current.set(fid, 1);
+          parcelFloorThinRef.current.set(fid, 0);
           parcelFloorMintLitRef.current.set(fid, isLit2d);
           try {
             map.setFeatureState(
               { source: 'owned-lands', id: fid },
-              { fadeAlpha: 1, isMintLit: isLit2d }
+              { fadeAlpha: 1, outlineAlpha: 1, isThinOutline: 0, isMintLit: isLit2d }
             );
           } catch {
             // ignore while style/source reloads
@@ -1640,10 +1811,15 @@ export default function MapView3D({
         isFocused: true
       };
       const rawFadeAlpha = isFocusedPin || isCloseUpInView ? 1 : distFade.labelAlpha;
+      const isThinOutlinePin = Boolean(!isFocusedPin && entry.isThinOutline);
+      const isWithin4BlocksPin = Boolean(entry.within4Blocks);
       if (rawFadeAlpha <= DEFAULT_3D_DISTANCE_FADE.minVisibleLabelAlpha) {
         el.style.display = 'none';
         el.style.opacity = '0';
         el.style.pointerEvents = 'none';
+        el.classList.remove('is-thin-outline');
+        el.dataset.thinOutline = 'false';
+        el.dataset.within4Blocks = 'false';
         el.dataset.distanceFocus = 'hidden';
         continue;
       }
@@ -1652,7 +1828,11 @@ export default function MapView3D({
       // the targeted/selected or solo land expands its full clear label & action buttons in view.
       const isCompactNameOnly = !isFocusedPin;
       // Keep distant visible land names crisp & legible so angled labels stay easy to read & click
-      const labelFadeAlpha = isFocusedPin ? 1 : Math.max(0.84, rawFadeAlpha);
+      const labelFadeAlpha = isFocusedPin
+        ? 1
+        : isThinOutlinePin
+        ? Math.max(0.76, rawFadeAlpha)
+        : Math.max(0.84, rawFadeAlpha);
       const labelScale = isFocusedPin ? 1 : Math.max(0.9, distFade.labelScale || 1);
       const labelBlurPx = 0;
 
@@ -1660,10 +1840,13 @@ export default function MapView3D({
       el.classList.toggle('is-focused', isFocusedPin);
       el.classList.toggle('is-mint-lit', isMintLitPin);
       el.classList.toggle('is-compact-name-only', isCompactNameOnly);
+      el.classList.toggle('is-thin-outline', isThinOutlinePin);
       el.classList.toggle('is-distance-faded', !(isFocusedPin || isCloseUpInView || distFade.isFocused));
       el.dataset.focused = isFocusedPin ? 'true' : 'false';
       el.dataset.mintLit = isMintLitPin ? 'true' : 'false';
       el.dataset.compactNameOnly = isCompactNameOnly ? 'true' : 'false';
+      el.dataset.thinOutline = isThinOutlinePin ? 'true' : 'false';
+      el.dataset.within4Blocks = isWithin4BlocksPin ? 'true' : 'false';
       el.style.opacity = String(Number(labelFadeAlpha.toFixed(3)));
       el.style.filter = labelBlurPx > 0.05 ? `blur(${labelBlurPx}px)` : '';
       el.style.pointerEvents = '';
@@ -1716,7 +1899,8 @@ export default function MapView3D({
         marginPx: 12
       });
 
-      if (!isFocusedPin && placement?.hasOverlap && placedLandLabelCount >= 6) {
+      const maxOverlapLabels = isWithin4BlocksPin && homeViewState.active ? 18 : 6;
+      if (!isFocusedPin && placement?.hasOverlap && placedLandLabelCount >= maxOverlapLabels) {
         el.style.display = 'none';
         el.style.opacity = '0';
         el.style.pointerEvents = 'none';
@@ -2497,6 +2681,8 @@ export default function MapView3D({
     if (ownedSrc && typeof ownedSrc.setData === 'function') {
       ownedSrc.setData({ type: 'FeatureCollection', features: ownedFeatures });
       parcelFloorFadeRef.current.clear();
+      parcelFloorOutlineRef.current.clear();
+      parcelFloorThinRef.current.clear();
       parcelFloorMintLitRef.current.clear();
     }
     const draftSrc = map.getSource('draft-lands');
@@ -2546,6 +2732,8 @@ export default function MapView3D({
 
     try {
       parcelFloorFadeRef.current.clear();
+      parcelFloorOutlineRef.current.clear();
+      parcelFloorThinRef.current.clear();
       parcelFloorMintLitRef.current.clear();
       const otherAlphaScale = isMintLandViewRef.current ? OTHER_LANDS_MINT_OPACITY : 1;
       if (!map.getSource('owned-lands')) {
@@ -2611,6 +2799,8 @@ export default function MapView3D({
               'case',
               ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
               3.2,
+              ['==', ['coalesce', ['feature-state', 'isThinOutline'], 0], 1],
+              HOME_VIEW_THIN_OUTLINE_FLOOR_WIDTH,
               2.4
             ],
             'line-opacity': [
@@ -2621,7 +2811,7 @@ export default function MapView3D({
                 1,
                 Number((0.92 * otherAlphaScale).toFixed(4))
               ],
-              ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+              ['coalesce', ['feature-state', 'outlineAlpha'], ['feature-state', 'fadeAlpha'], 1]
             ]
           }
         });
@@ -2762,8 +2952,19 @@ export default function MapView3D({
       : [-122.4194, 37.7749];
 
     const initMode = initialViewModeRef.current;
-    const initPitch = initMode === 'isometric' ? 52 : initMode === '3d' ? 56 : 0;
-    const initBearing = initMode === 'isometric' ? -45 : initMode === '3d' ? -35 : 0;
+    const initDefaults = getDefaultHomeCameraAngles(initMode);
+    const hasSavedPitch =
+      initMode !== '2d' &&
+      saved?.pitch !== undefined &&
+      saved?.pitch !== null &&
+      Number.isFinite(Number(saved.pitch));
+    const hasSavedBearing =
+      initMode !== '2d' &&
+      saved?.bearing !== undefined &&
+      saved?.bearing !== null &&
+      Number.isFinite(Number(saved.bearing));
+    const initPitch = hasSavedPitch ? Number(saved.pitch) : initDefaults.pitch;
+    const initBearing = hasSavedBearing ? Number(saved.bearing) : initDefaults.bearing;
     const startZoom = hasSaved
       ? Number(saved.zoom)
       : initMode === 'isometric'
@@ -2847,12 +3048,26 @@ export default function MapView3D({
       const z = Number(map.getZoom().toFixed(2));
       const lat = Number(c.lat.toFixed(6));
       const lng = Number(c.lng.toFixed(6));
-      setLiveCamera({ lat, lng, zoom: z });
+      const pitch = Number(map.getPitch().toFixed(1));
+      const bearing = normalizeRotationDeg(map.getBearing());
+      setLiveCamera({ lat, lng, zoom: z, pitch, bearing });
+      if (!initialHomeViewRef.current && !pinnedHomeViewRef.current) {
+        initialHomeViewRef.current = normalizePinnedHomeView({
+          lat,
+          lng,
+          zoom: z,
+          pitch,
+          bearing,
+          viewMode: currentViewModeRef.current,
+          source: 'initial'
+        });
+      }
       onViewportChangeRef.current?.({
         lat,
         lng,
         zoom: z,
-        bearing: normalizeRotationDeg(map.getBearing())
+        pitch,
+        bearing
       });
     };
 
@@ -2915,7 +3130,9 @@ export default function MapView3D({
       const z = Number(map.getZoom().toFixed(2));
       const lat = Number(c.lat.toFixed(6));
       const lng = Number(c.lng.toFixed(6));
-      setLiveCamera({ lat, lng, zoom: z });
+      const pitch = Number(map.getPitch().toFixed(1));
+      const bearing = normalizeRotationDeg(map.getBearing());
+      setLiveCamera({ lat, lng, zoom: z, pitch, bearing });
       const { visibleParcelIds, prefetchParcelIds } = collectVisibleParcelIdsFromBounds(
         map,
         parcelsRef.current
@@ -2931,7 +3148,8 @@ export default function MapView3D({
         lat,
         lng,
         zoom: z,
-        bearing: normalizeRotationDeg(map.getBearing()),
+        pitch,
+        bearing,
         userInitiated: wasUserInitiated
       });
     };
@@ -3090,7 +3308,7 @@ export default function MapView3D({
               1,
               Number((0.92 * otherAlphaScale).toFixed(4))
             ],
-            ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+            ['coalesce', ['feature-state', 'outlineAlpha'], ['feature-state', 'fadeAlpha'], 1]
           ]);
         }
         if (map.getLayer('owned-lands-floor-core')) {
@@ -3290,12 +3508,21 @@ export default function MapView3D({
     drawWireframes();
   }, [selectedParcelId, drawWireframes]);
 
+  useEffect(() => {
+    drawWireframes();
+  }, [pinnedHomeView, drawWireframes]);
+
   // Respond cleanly to parent viewMode switches ('2d' | '3d' | 'isometric')
   useEffect(() => {
+    lastSyncedViewModeRef.current = viewMode;
     const map = mapRef.current;
     if (!map) return;
     if (firstViewModeSyncRef.current) {
       firstViewModeSyncRef.current = false;
+      return;
+    }
+    if (suppressNextViewModeEaseRef.current) {
+      suppressNextViewModeEaseRef.current = false;
       return;
     }
     const hostCanvas = map.getCanvas?.();
@@ -3447,6 +3674,18 @@ export default function MapView3D({
         bearing: map.getBearing(),
         pitch: map.getPitch()
       });
+      if (!pinnedHomeViewRef.current && typeof map.getCenter === 'function') {
+        const fittedCenter = map.getCenter();
+        initialHomeViewRef.current = normalizePinnedHomeView({
+          lat: fittedCenter?.lat,
+          lng: fittedCenter?.lng,
+          zoom: map.getZoom?.(),
+          pitch: map.getPitch?.(),
+          bearing: map.getBearing?.(),
+          viewMode: currentViewModeRef.current,
+          source: 'initial'
+        });
+      }
       drawWireframes();
       return;
     }
@@ -5739,12 +5978,81 @@ export default function MapView3D({
     return { permanent, needsHumanArt };
   }, [parcels]);
 
+  handleFitClosestLandsRef.current = handleFitClosestLands;
+
   function handleCenterOnUser() {
     const map = mapRef.current;
     if (!map || !userLocation) return;
     userAdjustedRef.current = true;
-    map.flyTo({ center: [Number(userLocation.lng), Number(userLocation.lat)], zoom: 17, duration: 750 });
+    onClearSelectionForHomeRef.current?.();
+    const defaults = getDefaultHomeCameraAngles(viewMode);
+    map.flyTo({
+      center: [Number(userLocation.lng), Number(userLocation.lat)],
+      zoom: defaults.zoom,
+      pitch: defaults.pitch,
+      bearing: defaults.bearing,
+      duration: 650
+    });
   }
+
+  function handleGoHomeClick() {
+    if (typeof onGoHomeRef.current === 'function') {
+      onGoHomeRef.current();
+      return;
+    }
+    const map = mapRef.current;
+    if (!map) return;
+    onClearSelectionForHomeRef.current?.();
+    const target = resolveHomeViewTarget({
+      pinnedHomeView: pinnedHomeViewRef.current,
+      userLocation: userLocationRef.current,
+      initialHomeView: initialHomeViewRef.current,
+      viewMode
+    });
+    if (!target) {
+      handleFitClosestLands();
+      return;
+    }
+    userAdjustedRef.current = true;
+    if (target.viewMode && target.viewMode !== viewMode) {
+      suppressNextViewModeEaseRef.current = true;
+      onViewModeChangeRef.current?.(target.viewMode);
+    }
+    map.flyTo({
+      center: [target.lng, target.lat],
+      zoom: target.zoom,
+      pitch: target.pitch,
+      bearing: target.bearing,
+      duration: 620
+    });
+  }
+
+  function handlePinHomeClick() {
+    const map = mapRef.current;
+    let snapshot = null;
+    if (map && typeof map.getCenter === 'function') {
+      const c = map.getCenter();
+      snapshot = {
+        lat: Number(c.lat.toFixed(6)),
+        lng: Number(c.lng.toFixed(6)),
+        zoom: Number(map.getZoom().toFixed(2)),
+        pitch: Number(map.getPitch().toFixed(1)),
+        bearing: normalizeRotationDeg(map.getBearing()),
+        viewMode
+      };
+    } else if (Number.isFinite(Number(liveCamera.lat)) && Number.isFinite(Number(liveCamera.lng))) {
+      snapshot = { ...liveCamera, viewMode };
+    }
+    onPinHomeViewRef.current?.(snapshot);
+  }
+
+  const isAtPinnedHome = useMemo(() => {
+    if (!pinnedHomeView) return false;
+    if (!Number.isFinite(Number(liveCamera.lat)) || !Number.isFinite(Number(liveCamera.lng))) {
+      return false;
+    }
+    return isSameHomeCameraView({ ...liveCamera, viewMode }, pinnedHomeView);
+  }, [pinnedHomeView, liveCamera, viewMode]);
 
   const isSearchPopupVisible = Boolean(
     searchOpen && (searchResults.length > 0 || Boolean(searchError))
@@ -5755,6 +6063,7 @@ export default function MapView3D({
       ref={stageRef}
       className="map3d-stage"
       data-search-open={isSearchPopupVisible ? 'true' : 'false'}
+      data-has-pinned-home={pinnedHomeView ? 'true' : 'false'}
       data-view-mode={viewMode}
       data-show-buildings={showBuildings ? 'on' : 'off'}
       data-show-terrain={showTerrain ? 'on' : 'off'}
@@ -6038,6 +6347,47 @@ export default function MapView3D({
                 <XeroIcon emoji="🗺️" size={12} /> Fit Lands
               </button>
             )}
+            <button
+              type="button"
+              className={`btn is-square-icon ${pinnedHomeView ? 'is-home-pinned' : ''}`}
+              data-testid="map3d-home-btn"
+              aria-label={pinnedHomeView ? 'Go to pinned Home view' : 'Go to Home view'}
+              title={
+                pinnedHomeView
+                  ? 'Go to your pinned Home view'
+                  : 'Go to Home view (your location / default framing)'
+              }
+              onClick={handleGoHomeClick}
+            >
+              <XeroIcon emoji="🏠" size={15} />
+            </button>
+            {typeof onPinHomeView === 'function' && (
+              <button
+                type="button"
+                className={`btn is-square-icon ${pinnedHomeView ? 'is-home-pinned' : ''} ${
+                  isAtPinnedHome ? 'is-at-pinned-home' : ''
+                }`}
+                data-testid="map3d-pin-home-btn"
+                aria-pressed={Boolean(pinnedHomeView)}
+                aria-label={
+                  isAtPinnedHome
+                    ? 'Unpin Home view'
+                    : pinnedHomeView
+                    ? 'Update pinned Home view to current camera'
+                    : 'Pin current camera view as Home'
+                }
+                title={
+                  isAtPinnedHome
+                    ? 'Pinned as your Home view — click to unpin'
+                    : pinnedHomeView
+                    ? 'Update pinned Home view to this exact angle & zoom'
+                    : 'Pin this exact angle & zoom as your Home view'
+                }
+                onClick={handlePinHomeClick}
+              >
+                <XeroIcon emoji="📌" size={14} />
+              </button>
+            )}
             {userLocation && (
               <button
                 type="button"
@@ -6057,9 +6407,11 @@ export default function MapView3D({
               rotate &amp; tilt the 3D map around it (hold <strong>Shift+drag</strong> to pan). Drag{' '}
               <strong>corner balls</strong> to scale, <strong>side bars</strong> to stretch an edge,{' '}
               <strong>vertical gold bars</strong> to rotate, or the <strong>center ↕ orb</strong> to
-              pull height up/down. <strong>Neon Pink</strong> lands are permanent;{' '}
-              <strong>Amber</strong> lands need a human to place IRL AR artwork before their timer
-              expires.
+              pull height up/down. Click <strong>📌</strong> to pin your current view as Home and{' '}
+              <strong>🏠</strong> (or the top-left logo) to jump right back; lands within 4 blocks
+              of Home always keep thin outlines and labels. <strong>Neon Pink</strong> lands are
+              permanent; <strong>Amber</strong> lands need a human to place IRL AR artwork before
+              their timer expires.
             </InfoTip>
           </div>
         </div>

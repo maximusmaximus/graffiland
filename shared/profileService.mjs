@@ -20,6 +20,15 @@ import {
   resolveActorAttribution,
   sanitizeAgentDisplayName
 } from './userDisplay.mjs';
+import {
+  parseStoredPinnedHomeView,
+  serializePinnedHomeView
+} from './pinnedHomeView.mjs';
+
+function isMissingPinnedHomeColumnError(err) {
+  const msg = String(err?.message || '');
+  return /(no such column|has no column named)[^\n]*pinned_home_view_json/i.test(msg);
+}
 
 const TRIED_FEATURE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
 const MAX_TRIED_FEATURE_IDS_PER_WRITE = 50;
@@ -221,10 +230,53 @@ export async function checkUsernameAvailability(db, { username = '', excludeUser
 }
 
 /**
+ * Persist or clear an authenticated user's private pinned Home map camera view (`users.pinned_home_view_json`).
+ * Never exposed on public profile endpoints. Gracefully degrades with `synced: false` if a rolling deploy
+ * hits a DB before migration 0028 completes.
+ *
+ * @param {any} db
+ * @param {{ user?: any, pinnedHomeView?: any }} [params]
+ */
+export async function updateUserPinnedHomeView(db, { user = null, pinnedHomeView = null } = {}) {
+  if (!user?.id) {
+    throw makeError('Authentication required.', 401);
+  }
+  const currentRow = await db.get('SELECT * FROM users WHERE id = ?', [user.id]);
+  if (!currentRow) {
+    throw makeError('Account not found.', 404);
+  }
+  const serialized = serializePinnedHomeView(pinnedHomeView);
+  if (!serialized.ok) {
+    throw makeError(serialized.error, 400);
+  }
+  let synced = true;
+  try {
+    await db.run('UPDATE users SET pinned_home_view_json = ? WHERE id = ?', [
+      serialized.json,
+      user.id
+    ]);
+  } catch (err) {
+    if (isMissingPinnedHomeColumnError(err)) {
+      synced = false;
+    } else {
+      throw err;
+    }
+  }
+  const updated = synced
+    ? (await db.get('SELECT * FROM users WHERE id = ?', [user.id])) || currentRow
+    : { ...currentRow, pinned_home_view_json: serialized.json };
+  return {
+    user: updated,
+    pinnedHomeView: synced ? parseStoredPinnedHomeView(updated.pinned_home_view_json) : serialized.value,
+    synced
+  };
+}
+
+/**
  * Update an authenticated user's unique username, bio, custom bio image (avatar), and/or profile header.
  * Enforces format rules + case-insensitive uniqueness across all accounts + strict raster image validation.
  * @param {any} db
- * @param {{ user?: any, username?: string, bio?: string, avatarImage?: string, headerImage?: string, profilePublic?: boolean, showAgentNames?: boolean, strictAbuseGuard?: boolean, env?: any }} [params]
+ * @param {{ user?: any, username?: string, bio?: string, avatarImage?: string, headerImage?: string, profilePublic?: boolean, showAgentNames?: boolean, pinnedHomeView?: any, strictAbuseGuard?: boolean, env?: any }} [params]
  */
 export async function updateUserProfile(
   db,
@@ -236,6 +288,7 @@ export async function updateUserProfile(
     headerImage,
     profilePublic,
     showAgentNames,
+    pinnedHomeView,
     strictAbuseGuard,
     env
   } = {}
@@ -296,7 +349,12 @@ export async function updateUserProfile(
       }
     }
     nextUsername = check.username;
-  } else if (!nextUsername && profilePublic === undefined && showAgentNames === undefined) {
+  } else if (
+    !nextUsername &&
+    profilePublic === undefined &&
+    showAgentNames === undefined &&
+    pinnedHomeView === undefined
+  ) {
     throw makeError('Username is required to complete onboarding.', 400);
   }
 
@@ -339,6 +397,15 @@ export async function updateUserProfile(
   const currentShowAgentNames = Number(currentRow.show_agent_names || 0) === 1 ? 1 : 0;
   const nextShowAgentNames =
     typeof showAgentNames === 'boolean' ? (showAgentNames ? 1 : 0) : currentShowAgentNames;
+
+  let nextPinnedHomeJson = undefined;
+  if (pinnedHomeView !== undefined) {
+    const serializedHome = serializePinnedHomeView(pinnedHomeView);
+    if (!serializedHome.ok) {
+      throw makeError(serializedHome.error, 400);
+    }
+    nextPinnedHomeJson = serializedHome.json;
+  }
 
   const ensuredUserNumber = await ensureUserNumber(db, currentRow);
 
@@ -401,6 +468,19 @@ export async function updateUserProfile(
       throw makeError(`@${nextUsername} is already taken. Choose a different username.`, 409);
     } else {
       throw err;
+    }
+  }
+
+  if (nextPinnedHomeJson !== undefined) {
+    try {
+      await db.run('UPDATE users SET pinned_home_view_json = ? WHERE id = ?', [
+        nextPinnedHomeJson,
+        user.id
+      ]);
+    } catch (err) {
+      if (!isMissingPinnedHomeColumnError(err)) {
+        throw err;
+      }
     }
   }
 

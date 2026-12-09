@@ -2869,6 +2869,36 @@ html.publish-modal-open .webgl-overlay {
   object-fit: contain;
 }
 
+.desktop-nav .desktop-brand-home-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.desktop-nav .desktop-brand-home-btn:hover {
+  transform: scale(1.05);
+  filter: drop-shadow(0 0 8px rgba(0, 245, 212, 0.42));
+}
+
+.desktop-nav .desktop-brand-home-btn:active {
+  transform: scale(0.97);
+}
+
+.desktop-nav .desktop-brand-home-btn:focus-visible {
+  outline: 2px solid #00f5d4;
+  outline-offset: 2px;
+}
+
 .desktop-nav-actions {
   flex: 0 0 auto;
   display: flex;
@@ -3389,6 +3419,17 @@ html.publish-modal-open .webgl-overlay {
   border-radius: 10px;
   font-size: 16px;
   flex: 0 0 auto;
+}
+
+.map-recenter-fab.is-home-pinned {
+  border-color: rgba(0, 245, 212, 0.72);
+  background: rgba(6, 32, 40, 0.92);
+}
+
+.map-recenter-fab.is-at-pinned-home {
+  border-color: rgba(255, 209, 102, 0.88);
+  background: rgba(34, 26, 8, 0.94);
+  box-shadow: 0 0 10px rgba(255, 209, 102, 0.34);
 }
 
 .map-mode-toggle-fab {
@@ -6390,6 +6431,17 @@ html.publish-modal-open .webgl-overlay {
   font-size: 16px;
 }
 
+.map3d-floating-toolbar .btn.is-home-pinned {
+  border-color: rgba(0, 245, 212, 0.56);
+  background: rgba(0, 245, 212, 0.12);
+}
+
+.map3d-floating-toolbar .btn.is-at-pinned-home {
+  border-color: rgba(255, 209, 102, 0.78);
+  background: rgba(255, 209, 102, 0.16);
+  box-shadow: 0 0 10px rgba(255, 209, 102, 0.28);
+}
+
 .map-container.is-draw-mode,
 .map-container.is-draw-mode canvas {
   cursor: crosshair !important;
@@ -8092,6 +8144,14 @@ html.publish-modal-open .webgl-overlay {
   box-shadow:
     0 4px 16px rgba(0, 0, 0, 0.65),
     0 0 14px color-mix(in srgb, var(--land-tag-accent, #00f5d4) 48%, transparent);
+}
+
+.map3d-owned-action-pin.is-thin-outline .map3d-land-label-pill {
+  border-width: 1px;
+  background: rgba(6, 11, 22, 0.86);
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.5),
+    0 0 5px color-mix(in srgb, var(--land-tag-accent, #00f5d4) 22%, transparent);
 }
 
 .map3d-owned-plus-btn {

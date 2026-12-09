@@ -88,14 +88,23 @@ import {
 } from '../../utils/neighborEdgeArrows.js';
 import {
   compute3DLandDistanceFade,
+  computeHomeView4BlockOutlineState,
   computeOverviewVisualScale,
   DEFAULT_3D_DISTANCE_FADE,
   drawDepthFadedPrismEdges,
+  HOME_VIEW_THIN_OUTLINE_FLOOR_WIDTH,
   OVERVIEW_VISUAL_BOOST_MAX_ZOOM,
   resolveMapFadeFocusOrigin,
   resolveZoomAware3DFadeBounds,
   scaleVolumeForOverview
 } from '../../utils/prismDepthFade.js';
+import {
+  getDefaultHomeCameraAngles,
+  isSameHomeCameraView,
+  normalizePinnedHomeView,
+  resolveActiveHomeViewState,
+  resolveHomeViewTarget
+} from '../../utils/pinnedHomeView.js';
 import { collectProjectedBuildingOccluders } from '../../utils/buildingWireframeFade.js';
 import { resolveZoomForSearchCategory } from '../../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../../utils/sculpture3dGeoJson.js';
@@ -997,6 +1006,10 @@ export default function MobileIsometricMap({
   parcels = [],
   sculptures = [],
   userLocation = null,
+  pinnedHomeView = null,
+  onGoHome = null,
+  onPinHomeView = null,
+  onClearSelectionForHome = null,
   selectedParcelId = '',
   selectedSculptureId = '',
   highlightedSculptureId = '',
@@ -1083,10 +1096,18 @@ export default function MobileIsometricMap({
   const styleReadyRef = useRef(false);
   const fallbackAppliedRef = useRef(false);
   const parcelFloorFadeRef = useRef(new Map());
+  const parcelFloorOutlineRef = useRef(new Map());
+  const parcelFloorThinRef = useRef(new Map());
   const lastSearchFocusTsRef = useRef(0);
   const isFullExpandedRef = useRef(Boolean(isFullExpanded));
   const isDesktopRef = useRef(Boolean(isDesktop));
   const initialViewRef = useRef(initialView);
+  const pinnedHomeViewRef = useRef(pinnedHomeView);
+  pinnedHomeViewRef.current = pinnedHomeView;
+  const initialHomeViewRef = useRef(null);
+  const onGoHomeRef = useRef(onGoHome);
+  const onPinHomeViewRef = useRef(onPinHomeView);
+  const onClearSelectionForHomeRef = useRef(onClearSelectionForHome);
   const onViewportChangeRef = useRef(onViewportChange);
   const lastHandledFocusTickRef = useRef(focusParcelTick);
   const lastHandledSculptureFocusTickRef = useRef(focusSculptureTick);
@@ -1134,6 +1155,23 @@ export default function MobileIsometricMap({
   useEffect(() => {
     onViewportChangeRef.current = onViewportChange;
   }, [onViewportChange]);
+  useEffect(() => {
+    onGoHomeRef.current = onGoHome;
+  }, [onGoHome]);
+  useEffect(() => {
+    onPinHomeViewRef.current = onPinHomeView;
+  }, [onPinHomeView]);
+  useEffect(() => {
+    onClearSelectionForHomeRef.current = onClearSelectionForHome;
+  }, [onClearSelectionForHome]);
+
+  const [liveCamera, setLiveCamera] = useState({
+    lat: null,
+    lng: null,
+    zoom: null,
+    pitch: null,
+    bearing: null
+  });
 
   const [webglAvailable, setWebglAvailable] = useState(() => hasWebGLSupport());
   const [webglLost, setWebglLost] = useState(false);
@@ -1515,12 +1553,28 @@ export default function MobileIsometricMap({
             viewportHeight: h
           })
         : [];
+    const mobileHomeViewState =
+      !showcaseModeRef.current && !primary?.parcel
+        ? resolveActiveHomeViewState({
+            mapCenter: mapCenterCoords,
+            mapPitch,
+            pinnedHomeView: pinnedHomeViewRef.current,
+            userLocation: userCoords,
+            initialHomeView: initialHomeViewRef.current || initialViewRef.current,
+            selectedParcelId: '',
+            drawMode: false,
+            hasActiveDrafts: false
+          })
+        : { active: false, anchor: null };
     if (showOtherLands) {
       const projectedOthers = [];
       for (const other of otherEntriesRef.current || []) {
         if (!other?.volume) continue;
         const otherPid = other.parcel?.parcelId || other.volume?.parcelId || '';
         const otherPidUpper = String(otherPid || '').toUpperCase();
+        const halfFootprintRaw =
+          Math.min(Number(other.volume.widthMeters || 0), Number(other.volume.depthMeters || 0)) * 0.5;
+        const halfFootprint = Number.isFinite(halfFootprintRaw) ? halfFootprintRaw : 0;
         let distanceMeters = null;
         if (
           fadeFocusOrigin &&
@@ -1533,9 +1587,22 @@ export default function MobileIsometricMap({
             Number(other.volume.centerLat),
             Number(other.volume.centerLng)
           );
-          const halfFootprint =
-            Math.min(Number(other.volume.widthMeters || 0), Number(other.volume.depthMeters || 0)) * 0.5;
-          distanceMeters = Math.max(0, rawDist - (Number.isFinite(halfFootprint) ? halfFootprint : 0));
+          distanceMeters = Math.max(0, rawDist - halfFootprint);
+        }
+        let homeDistanceMeters = null;
+        if (
+          mobileHomeViewState.active &&
+          mobileHomeViewState.anchor &&
+          Number.isFinite(Number(other.volume.centerLat)) &&
+          Number.isFinite(Number(other.volume.centerLng))
+        ) {
+          const rawHomeDist = haversineMeters(
+            mobileHomeViewState.anchor.lat,
+            mobileHomeViewState.anchor.lng,
+            Number(other.volume.centerLat),
+            Number(other.volume.centerLng)
+          );
+          homeDistanceMeters = Math.max(0, rawHomeDist - halfFootprint);
         }
         const otherOverviewScale = !showcaseModeRef.current
           ? computeOverviewVisualScale({
@@ -1561,13 +1628,40 @@ export default function MobileIsometricMap({
               isSelected: false
             });
             const culledAlpha = distanceMeters !== null ? culledFade.landAlpha : 0;
+            const culledHomeOutline = computeHomeView4BlockOutlineState({
+              baseFade: { ...culledFade, landAlpha: culledAlpha },
+              homeDistanceMeters,
+              pitchDeg: mapPitch,
+              isSelected: false,
+              isHomeView: mobileHomeViewState.active,
+              blockFullMeters: zoomFadeBounds.blockFullMeters
+            });
+            const culledOutlineAlpha = culledHomeOutline.outlineAlpha;
+            const culledThinFlag = culledHomeOutline.isThinOutline ? 1 : 0;
             if (otherPidUpper) parcelFadeMap.set(otherPidUpper, culledAlpha);
             if (canSetFeatureState) {
               const prevFade = parcelFloorFadeRef.current.get(otherPid);
-              if (prevFade === undefined || Math.abs(prevFade - culledAlpha) >= 0.015) {
+              const prevOutline = parcelFloorOutlineRef.current.get(otherPid);
+              const prevThin = parcelFloorThinRef.current.get(otherPid);
+              if (
+                prevFade === undefined ||
+                Math.abs(prevFade - culledAlpha) >= 0.015 ||
+                prevOutline === undefined ||
+                Math.abs(prevOutline - culledOutlineAlpha) >= 0.015 ||
+                prevThin !== culledThinFlag
+              ) {
                 parcelFloorFadeRef.current.set(otherPid, culledAlpha);
+                parcelFloorOutlineRef.current.set(otherPid, culledOutlineAlpha);
+                parcelFloorThinRef.current.set(otherPid, culledThinFlag);
                 try {
-                  map.setFeatureState({ source: 'mobile-iso-lands', id: otherPid }, { fadeAlpha: culledAlpha });
+                  map.setFeatureState(
+                    { source: 'mobile-iso-lands', id: otherPid },
+                    {
+                      fadeAlpha: culledAlpha,
+                      outlineAlpha: culledOutlineAlpha,
+                      isThinOutline: culledThinFlag
+                    }
+                  );
                 } catch {
                   // ignore while style reloads
                 }
@@ -1608,6 +1702,14 @@ export default function MobileIsometricMap({
                 isFocused: true
               }
             : rawDistFade;
+        const homeOutline = computeHomeView4BlockOutlineState({
+          baseFade: distFade,
+          homeDistanceMeters,
+          pitchDeg: mapPitch,
+          isSelected: false,
+          isHomeView: mobileHomeViewState.active,
+          blockFullMeters: zoomFadeBounds.blockFullMeters
+        });
         projectedOthers.push({
           other,
           otherPid,
@@ -1617,7 +1719,8 @@ export default function MobileIsometricMap({
           otherOuter,
           otherInner,
           isInViewport,
-          distFade
+          distFade,
+          homeOutline
         });
       }
       // Draw farther lands first so closer boundaries stay crisp in front
@@ -1631,16 +1734,34 @@ export default function MobileIsometricMap({
         otherOuter,
         otherInner,
         isInViewport,
-        distFade
+        distFade,
+        homeOutline
       } of projectedOthers) {
         const landAlpha = distFade?.landAlpha ?? 1;
+        const outlineAlpha = homeOutline?.outlineAlpha ?? landAlpha;
+        const isThinOutline = Boolean(homeOutline?.isThinOutline);
+        const isThinOutlineFlag = isThinOutline ? 1 : 0;
         if (otherPidUpper) parcelFadeMap.set(otherPidUpper, landAlpha);
         if (canSetFeatureState && otherPid) {
           const prevFade = parcelFloorFadeRef.current.get(otherPid);
-          if (prevFade === undefined || Math.abs(prevFade - landAlpha) >= 0.015) {
+          const prevOutline = parcelFloorOutlineRef.current.get(otherPid);
+          const prevThin = parcelFloorThinRef.current.get(otherPid);
+          if (
+            prevFade === undefined ||
+            Math.abs(prevFade - landAlpha) >= 0.015 ||
+            prevOutline === undefined ||
+            Math.abs(prevOutline - outlineAlpha) >= 0.015 ||
+            prevThin !== isThinOutlineFlag
+          ) {
             parcelFloorFadeRef.current.set(otherPid, landAlpha);
+            parcelFloorOutlineRef.current.set(otherPid, outlineAlpha);
+            parcelFloorThinRef.current.set(otherPid, isThinOutlineFlag);
             try {
-              map.setFeatureState({ source: 'mobile-iso-lands', id: otherPid }, { fadeAlpha: landAlpha });
+              map.setFeatureState({ source: 'mobile-iso-lands', id: otherPid }, {
+                fadeAlpha: landAlpha,
+                outlineAlpha,
+                isThinOutline: isThinOutlineFlag
+              });
             } catch {
               // ignore while style reloads
             }
@@ -1650,7 +1771,7 @@ export default function MobileIsometricMap({
         const isOverviewBoosted = (otherOverviewScale || 1) > 1.05;
         if (
           (mapPitch >= 2 || isElevated || isOverviewBoosted) &&
-          landAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha
+          outlineAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha
         ) {
           if (isInViewport && otherPidUpper) {
             shownOnScreenParcelIds.add(otherPidUpper);
@@ -1665,12 +1786,14 @@ export default function MobileIsometricMap({
             }
           }
           ctx.save();
-          ctx.globalAlpha = landAlpha;
+          ctx.globalAlpha = outlineAlpha;
           drawMobilePrismWireframe(ctx, otherGeom, {
             outerColor: otherOuter,
             innerColor: otherInner,
-            lineWidth: isOverviewBoosted ? 1.75 : 1.5,
-            glowBlur: (isOverviewBoosted ? 10 : 8) * landAlpha,
+            lineWidth: isOverviewBoosted ? 1.75 : isThinOutline ? homeOutline.lineWidth : 1.5,
+            glowBlur: isThinOutline
+              ? homeOutline.glowBlur
+              : (isOverviewBoosted ? 10 : 8) * landAlpha,
             dashed: false,
             includeBottomEdges: isElevated || isOverviewBoosted,
             viewportWidth: w,
@@ -1680,7 +1803,7 @@ export default function MobileIsometricMap({
           });
           ctx.restore();
         }
-        const labelAlpha = distFade?.labelAlpha ?? 1;
+        const labelAlpha = Math.max(distFade?.labelAlpha ?? 1, homeOutline?.labelAlpha ?? 0);
         if (!isDesktopRef.current && labelAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLabelAlpha) {
           const tc = otherGeom.topCenter;
           const screenDist =
@@ -1711,10 +1834,21 @@ export default function MobileIsometricMap({
       const primaryPid = primary.parcel?.parcelId || primary.volume?.parcelId || '';
       const primaryPidUpper = String(primaryPid || '').toUpperCase();
       if (primaryPidUpper) parcelFadeMap.set(primaryPidUpper, 1);
-      if (canSetFeatureState && primaryPid && parcelFloorFadeRef.current.get(primaryPid) !== 1) {
+      if (
+        canSetFeatureState &&
+        primaryPid &&
+        (parcelFloorFadeRef.current.get(primaryPid) !== 1 ||
+          parcelFloorOutlineRef.current.get(primaryPid) !== 1 ||
+          parcelFloorThinRef.current.get(primaryPid) !== 0)
+      ) {
         parcelFloorFadeRef.current.set(primaryPid, 1);
+        parcelFloorOutlineRef.current.set(primaryPid, 1);
+        parcelFloorThinRef.current.set(primaryPid, 0);
         try {
-          map.setFeatureState({ source: 'mobile-iso-lands', id: primaryPid }, { fadeAlpha: 1 });
+          map.setFeatureState(
+            { source: 'mobile-iso-lands', id: primaryPid },
+            { fadeAlpha: 1, outlineAlpha: 1, isThinOutline: 0 }
+          );
         } catch {
           // ignore while style reloads
         }
@@ -2457,6 +2591,8 @@ export default function MobileIsometricMap({
     if (landSrc && typeof landSrc.setData === 'function') {
       landSrc.setData({ type: 'FeatureCollection', features: landFeatures });
       parcelFloorFadeRef.current.clear();
+      parcelFloorOutlineRef.current.clear();
+      parcelFloorThinRef.current.clear();
     }
 
     const scSrc = map.getSource('mobile-iso-sculptures');
@@ -2773,6 +2909,8 @@ export default function MobileIsometricMap({
 
       try {
         parcelFloorFadeRef.current.clear();
+        parcelFloorOutlineRef.current.clear();
+        parcelFloorThinRef.current.clear();
         if (!map.getSource('mobile-iso-lands')) {
           map.addSource('mobile-iso-lands', {
             type: 'geojson',
@@ -2817,8 +2955,19 @@ export default function MobileIsometricMap({
             source: 'mobile-iso-lands',
             paint: {
               'line-color': ['get', 'color'],
-              'line-width': ['case', ['==', ['get', 'isSelected'], 1], 2.6, 1.8],
-              'line-opacity': ['*', 0.94, ['coalesce', ['feature-state', 'fadeAlpha'], 1]]
+              'line-width': [
+                'case',
+                ['==', ['get', 'isSelected'], 1],
+                2.6,
+                ['==', ['coalesce', ['feature-state', 'isThinOutline'], 0], 1],
+                HOME_VIEW_THIN_OUTLINE_FLOOR_WIDTH,
+                1.8
+              ],
+              'line-opacity': [
+                '*',
+                0.94,
+                ['coalesce', ['feature-state', 'outlineAlpha'], ['feature-state', 'fadeAlpha'], 1]
+              ]
             }
           });
         }
@@ -3306,6 +3455,29 @@ export default function MobileIsometricMap({
               animate: false
             });
           }
+          const loadedCenter = map.getCenter?.();
+          if (
+            loadedCenter &&
+            Number.isFinite(Number(loadedCenter.lat)) &&
+            Number.isFinite(Number(loadedCenter.lng))
+          ) {
+            const loadedSnap = {
+              lat: Number(loadedCenter.lat.toFixed(6)),
+              lng: Number(loadedCenter.lng.toFixed(6)),
+              zoom: Number((map.getZoom?.() ?? 16.5).toFixed(2)),
+              pitch: Number((map.getPitch?.() ?? 52).toFixed(1)),
+              bearing: Number((map.getBearing?.() ?? -45).toFixed(1))
+            };
+            lastCameraViewRef.current = loadedSnap;
+            setLiveCamera(loadedSnap);
+            if (!initialHomeViewRef.current && !pinnedHomeViewRef.current) {
+              initialHomeViewRef.current = normalizePinnedHomeView({
+                ...loadedSnap,
+                viewMode: '3d',
+                source: 'initial'
+              });
+            }
+          }
         });
 
         map.on('error', (ev) => {
@@ -3363,6 +3535,7 @@ export default function MobileIsometricMap({
               userInitiated: wasUserInitiated
             };
             lastCameraViewRef.current = vp;
+            setLiveCamera({ lat: vp.lat, lng: vp.lng, zoom: vp.zoom, pitch: vp.pitch, bearing: vp.bearing });
             onViewportChangeRef.current?.(vp);
           }
           drawWireframes();
@@ -3802,6 +3975,10 @@ export default function MobileIsometricMap({
     });
   }
 
+  useEffect(() => {
+    drawWireframes();
+  }, [pinnedHomeView, drawWireframes]);
+
   function handleCenterMe() {
     const map = mapRef.current;
     if (
@@ -3811,20 +3988,95 @@ export default function MobileIsometricMap({
     ) {
       return;
     }
+    onClearSelectionForHomeRef.current?.();
     userMovedRef.current = true;
     userDraggedRef.current = false;
     userMovePendingRef.current = false;
     beginSuppressMove(560);
     if (map) {
+      const defaults = getDefaultHomeCameraAngles('3d');
       map.easeTo({
         center: [Number(userLocation.lng), Number(userLocation.lat)],
-        zoom: 18,
-        pitch: 55,
+        zoom: defaults.zoom,
+        pitch: defaults.pitch,
+        bearing: defaults.bearing,
         duration: 520,
         essential: true
       });
     }
   }
+
+  function handleGoHomeClick() {
+    try {
+      mapRef.current?.stop?.();
+    } catch {
+      // ignore
+    }
+    onClearSelectionForHomeRef.current?.();
+    const target = resolveHomeViewTarget({
+      pinnedHomeView: pinnedHomeViewRef.current,
+      userLocation,
+      initialHomeView: initialHomeViewRef.current || initialViewRef.current,
+      viewMode: '3d'
+    });
+    if (typeof onGoHomeRef.current === 'function') {
+      const handled = onGoHomeRef.current(target);
+      if (handled === true) return;
+    }
+    const map = mapRef.current;
+    if (!target) {
+      handleFitLand();
+      return;
+    }
+    if (target.viewMode === '2d' && typeof onToggle2DRef.current === 'function') {
+      onToggle2DRef.current();
+      return;
+    }
+    userMovedRef.current = true;
+    userDraggedRef.current = false;
+    userMovePendingRef.current = false;
+    beginSuppressMove(650);
+    if (map) {
+      map.easeTo({
+        center: [target.lng, target.lat],
+        zoom: target.zoom,
+        pitch: target.pitch,
+        bearing: target.bearing,
+        duration: 580,
+        essential: true
+      });
+    }
+  }
+
+  function handlePinHomeClick() {
+    const map = mapRef.current;
+    let snapshot = null;
+    if (map && typeof map.getCenter === 'function') {
+      const c = map.getCenter();
+      if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
+        snapshot = {
+          lat: Number(c.lat.toFixed(6)),
+          lng: Number(c.lng.toFixed(6)),
+          zoom: Number(map.getZoom().toFixed(2)),
+          pitch: Number(map.getPitch().toFixed(1)),
+          bearing: Number(map.getBearing().toFixed(1)),
+          viewMode: '3d'
+        };
+      }
+    } else if (lastCameraViewRef.current) {
+      snapshot = { ...lastCameraViewRef.current, viewMode: '3d' };
+    }
+    onPinHomeViewRef.current?.(snapshot);
+  }
+
+  const isAtPinnedHome = useMemo(() => {
+    if (!pinnedHomeView) return false;
+    if (!Number.isFinite(Number(liveCamera.lat)) || !Number.isFinite(Number(liveCamera.lng))) {
+      return false;
+    }
+    const compareMode = pinnedHomeView.viewMode === '2d' ? '3d' : pinnedHomeView.viewMode;
+    return isSameHomeCameraView({ ...liveCamera, viewMode: compareMode }, pinnedHomeView);
+  }, [pinnedHomeView, liveCamera]);
 
   const stopMapGestureLeak = (e) => {
     e.stopPropagation();
@@ -3948,6 +4200,7 @@ export default function MobileIsometricMap({
       } ${hideControls ? 'is-controls-hidden' : ''}`.trim()}
       data-testid="mobile-iso-3d-map"
       data-map-mode="3d"
+      data-has-pinned-home={pinnedHomeView ? 'true' : 'false'}
       data-hide-controls={hideControls ? 'true' : 'false'}
       data-labels-visible={effectiveShowLabels ? 'true' : 'false'}
       data-free-nav={isFullExpanded ? 'true' : 'false'}
@@ -4559,6 +4812,51 @@ export default function MobileIsometricMap({
             <XeroIcon emoji="🎯" size={16} /> Fit
           </button>
         )}
+        {!showcaseMode && (typeof onGoHome === 'function' || pinnedHomeView || userLocation) && (
+          <button
+            type="button"
+            className={`btn map-recenter-fab is-square-icon ${
+              pinnedHomeView ? 'is-home-pinned' : ''
+            }`.trim()}
+            data-testid="mobile-map-home-btn"
+            aria-label={pinnedHomeView ? 'Go to pinned Home view' : 'Go to Home view'}
+            title={
+              pinnedHomeView
+                ? 'Go to your pinned Home view'
+                : 'Go to Home view (your location / default framing)'
+            }
+            onClick={handleGoHomeClick}
+          >
+            <XeroIcon emoji="🏠" size={16} />
+          </button>
+        )}
+        {!showcaseMode && typeof onPinHomeView === 'function' && (
+          <button
+            type="button"
+            className={`btn map-recenter-fab is-square-icon ${
+              pinnedHomeView ? 'is-home-pinned' : ''
+            } ${isAtPinnedHome ? 'is-at-pinned-home' : ''}`.trim()}
+            data-testid="mobile-map-pin-home-btn"
+            aria-pressed={Boolean(pinnedHomeView)}
+            aria-label={
+              isAtPinnedHome
+                ? 'Unpin Home view'
+                : pinnedHomeView
+                ? 'Update pinned Home view'
+                : 'Pin current view as Home'
+            }
+            title={
+              isAtPinnedHome
+                ? 'Pinned as your Home view — tap to unpin'
+                : pinnedHomeView
+                ? 'Update pinned Home view to this exact angle & zoom'
+                : 'Pin this exact angle & zoom as your Home view'
+            }
+            onClick={handlePinHomeClick}
+          >
+            <XeroIcon emoji="📌" size={15} />
+          </button>
+        )}
         {userLocation && (
           <button
             type="button"
@@ -4597,8 +4895,10 @@ export default function MobileIsometricMap({
         <span className="land-preview-map-info" data-testid="mobile-iso-map-info">
           <InfoTip title="How to Navigate This Map" mode="popover" align="right">
             Drag to rotate or pan, scroll/pinch to zoom, tap <strong>🎯 Fit</strong> to re-center,{' '}
-            <strong>📍</strong> to jump to your location, <strong>↕️</strong> to expand the map, or{' '}
-            <strong>🗺️ 2D</strong> to switch to top-down view. <strong>Neon Pink</strong> lands are
+            <strong>📌</strong> to pin your Home view, <strong>🏠</strong> to return Home (lands
+            within 4 blocks keep thin outlines &amp; labels), <strong>📍</strong> to jump to your
+            location, <strong>↕️</strong> to expand the map, or <strong>🗺️ 2D</strong> to switch
+            to top-down view. <strong>Neon Pink</strong> lands are
             permanent; <strong>Amber</strong> lands need a human to place IRL AR artwork before
             their timer expires.
           </InfoTip>

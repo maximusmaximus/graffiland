@@ -115,8 +115,10 @@ import {
   checkUsernameAvailability,
   getPublicProfile,
   recordUserTriedFeatures,
+  updateUserPinnedHomeView,
   updateUserProfile
 } from '../shared/profileService.mjs';
+import { parseStoredPinnedHomeView } from '../shared/pinnedHomeView.mjs';
 import {
   createMarketplaceListing,
   executeMarketplacePurchase,
@@ -973,6 +975,10 @@ export function createAppServer(serverOptions = {}) {
           typeof req.body?.profilePublic === 'boolean' ? req.body.profilePublic : undefined,
         showAgentNames:
           typeof req.body?.showAgentNames === 'boolean' ? req.body.showAgentNames : undefined,
+        pinnedHomeView:
+          req.body && Object.prototype.hasOwnProperty.call(req.body, 'pinnedHomeView')
+            ? req.body.pinnedHomeView
+            : undefined,
         strictAbuseGuard: abuseStrictOverride
       });
       const origin = `${req.protocol}://${req.get('host')}`;
@@ -992,6 +998,48 @@ export function createAppServer(serverOptions = {}) {
   };
   app.patch('/api/profile', requireAuth, handleProfileSave);
   app.post('/api/profile', requireAuth, handleProfileSave);
+
+  app.get('/api/profile/home-view', requireAuth, (req, res) => {
+    res.json({ pinnedHomeView: parseStoredPinnedHomeView(req.user?.pinned_home_view_json) });
+  });
+
+  const handleSavePinnedHomeView = async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const candidate = Object.prototype.hasOwnProperty.call(body, 'pinnedHomeView')
+        ? body.pinnedHomeView
+        : body;
+      const result = await updateUserPinnedHomeView(chatDb, {
+        user: req.user,
+        pinnedHomeView: candidate
+      });
+      res.json({
+        pinnedHomeView: result.pinnedHomeView,
+        synced: result.synced,
+        user: sanitizeUser(result.user)
+      });
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to save pinned Home view' });
+    }
+  };
+  app.put('/api/profile/home-view', requireAuth, handleSavePinnedHomeView);
+  app.patch('/api/profile/home-view', requireAuth, handleSavePinnedHomeView);
+
+  app.delete('/api/profile/home-view', requireAuth, async (req, res) => {
+    try {
+      const result = await updateUserPinnedHomeView(chatDb, {
+        user: req.user,
+        pinnedHomeView: null
+      });
+      res.json({
+        pinnedHomeView: null,
+        synced: result.synced,
+        user: sanitizeUser(result.user)
+      });
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to clear pinned Home view' });
+    }
+  });
 
   app.post('/api/profile/tried-features', requireAuth, async (req, res) => {
     try {

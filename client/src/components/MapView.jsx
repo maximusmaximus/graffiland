@@ -1,6 +1,6 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import xeroemoji from 'xeroemoji';
 import {
   buildParcelShareUrl,
@@ -36,6 +36,12 @@ import {
 } from '../utils/neighborEdgeArrows.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
+import {
+  DEFAULT_HOME_2D_ZOOM,
+  isSameHomeCameraView,
+  normalizePinnedHomeView,
+  resolveHomeViewTarget
+} from '../utils/pinnedHomeView.js';
 import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
 import { buildCopyLinkIconSvgHtml } from './CopyLinkIcon.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -57,6 +63,10 @@ export default function MapView({
   sculptures = [],
   parcels = [],
   userLocation = null,
+  pinnedHomeView = null,
+  onGoHome = null,
+  onPinHomeView = null,
+  onClearSelectionForHome = null,
   focusArea = false,
   areaRadiusMeters = 5000,
   compact = false,
@@ -99,6 +109,18 @@ export default function MapView({
   const lastSearchFocusTsRef = useRef(0);
   const initialViewRef = useRef(initialView);
   const initialUserLocationRef = useRef(userLocation);
+  const pinnedHomeViewRef = useRef(pinnedHomeView);
+  pinnedHomeViewRef.current = pinnedHomeView;
+  const initialHomeViewRef = useRef(null);
+  const onGoHomeRef = useRef(onGoHome);
+  onGoHomeRef.current = onGoHome;
+  const onPinHomeViewRef = useRef(onPinHomeView);
+  onPinHomeViewRef.current = onPinHomeView;
+  const onClearSelectionForHomeRef = useRef(onClearSelectionForHome);
+  onClearSelectionForHomeRef.current = onClearSelectionForHome;
+  const onToggle3DRef = useRef(onToggle3D);
+  onToggle3DRef.current = onToggle3D;
+  const [liveCamera, setLiveCamera] = useState({ lat: null, lng: null, zoom: null });
   const onViewportChangeRef = useRef(onViewportChange);
   const onSelectParcelRef = useRef(onSelectParcel);
   const onOpenLandPreviewRef = useRef(onOpenLandPreview);
@@ -445,12 +467,29 @@ export default function MapView({
     const emitViewport = () => {
       const wasUserInitiated = userMovePendingRef.current;
       userMovePendingRef.current = false;
-      if (suppressViewSaveRef.current && !wasUserInitiated) return;
       const c = map.getCenter();
+      const lat = Number(c.lat.toFixed(6));
+      const lng = Number(c.lng.toFixed(6));
+      const zoom = Number(map.getZoom().toFixed(2));
+      setLiveCamera({ lat, lng, zoom });
+      if (!initialHomeViewRef.current && !pinnedHomeViewRef.current) {
+        initialHomeViewRef.current = normalizePinnedHomeView({
+          lat,
+          lng,
+          zoom,
+          pitch: 0,
+          bearing: 0,
+          viewMode: '2d',
+          source: 'initial'
+        });
+      }
+      if (suppressViewSaveRef.current && !wasUserInitiated) return;
       onViewportChangeRef.current?.({
-        lat: Number(c.lat.toFixed(6)),
-        lng: Number(c.lng.toFixed(6)),
+        lat,
+        lng,
         zoom: map.getZoom(),
+        pitch: 0,
+        bearing: 0,
         userInitiated: wasUserInitiated
       });
     };
@@ -464,6 +503,28 @@ export default function MapView({
     const layer = L.layerGroup().addTo(map);
     mapRef.current = map;
     layerRef.current = layer;
+    try {
+      const initC = map.getCenter();
+      if (initC && Number.isFinite(initC.lat) && Number.isFinite(initC.lng)) {
+        const initLat = Number(initC.lat.toFixed(6));
+        const initLng = Number(initC.lng.toFixed(6));
+        const initZoom = Number(map.getZoom().toFixed(2));
+        setLiveCamera({ lat: initLat, lng: initLng, zoom: initZoom });
+        if (!initialHomeViewRef.current && !pinnedHomeViewRef.current) {
+          initialHomeViewRef.current = normalizePinnedHomeView({
+            lat: initLat,
+            lng: initLng,
+            zoom: initZoom,
+            pitch: 0,
+            bearing: 0,
+            viewMode: '2d',
+            source: 'initial'
+          });
+        }
+      }
+    } catch {
+      // ignore if map not ready in jsdom
+    }
     const unregisterPinchZoom = registerDesktopZoomableMap({
       id: 'map-view-2d',
       getContainer: () => stageRef.current || mapHostRef.current,
@@ -1247,13 +1308,88 @@ export default function MapView({
       Number.isFinite(Number(userLocation.lat)) &&
       Number.isFinite(Number(userLocation.lng))
     ) {
+      onClearSelectionForHomeRef.current?.();
       userAdjustedViewRef.current = true;
       userDraggedRef.current = false;
       userMovePendingRef.current = false;
       beginSuppressAutoView(340);
-      map.setView([Number(userLocation.lat), Number(userLocation.lng)], 15);
+      map.setView([Number(userLocation.lat), Number(userLocation.lng)], DEFAULT_HOME_2D_ZOOM);
     }
   }
+
+  function handleGoHomeClick() {
+    onClearSelectionForHomeRef.current?.();
+    const target = resolveHomeViewTarget({
+      pinnedHomeView: pinnedHomeViewRef.current,
+      userLocation,
+      initialHomeView: initialHomeViewRef.current || initialViewRef.current,
+      viewMode: '2d'
+    });
+    if (typeof onGoHomeRef.current === 'function') {
+      const handled = onGoHomeRef.current(target);
+      if (handled === true) return;
+    }
+    if (!target) {
+      fitClosestLands();
+      return;
+    }
+    if (
+      (target.viewMode === '3d' || target.viewMode === 'isometric') &&
+      typeof onToggle3DRef.current === 'function'
+    ) {
+      onToggle3DRef.current();
+      return;
+    }
+    const map = mapRef.current;
+    userAdjustedViewRef.current = true;
+    userDraggedRef.current = false;
+    userMovePendingRef.current = false;
+    beginSuppressAutoView(380);
+    if (map) {
+      map.setView([target.lat, target.lng], target.zoom || DEFAULT_HOME_2D_ZOOM, {
+        animate: true
+      });
+    }
+  }
+
+  function handlePinHomeClick() {
+    const map = mapRef.current;
+    let snapshot = null;
+    if (map && typeof map.getCenter === 'function') {
+      const c = map.getCenter();
+      if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
+        snapshot = {
+          lat: Number(c.lat.toFixed(6)),
+          lng: Number(c.lng.toFixed(6)),
+          zoom: Number(map.getZoom().toFixed(2)),
+          pitch: 0,
+          bearing: 0,
+          viewMode: '2d'
+        };
+      }
+    } else if (Number.isFinite(Number(liveCamera.lat)) && Number.isFinite(Number(liveCamera.lng))) {
+      snapshot = {
+        lat: liveCamera.lat,
+        lng: liveCamera.lng,
+        zoom: liveCamera.zoom || DEFAULT_HOME_2D_ZOOM,
+        pitch: 0,
+        bearing: 0,
+        viewMode: '2d'
+      };
+    }
+    onPinHomeViewRef.current?.(snapshot);
+  }
+
+  const isAtPinnedHome = useMemo(() => {
+    if (!pinnedHomeView || pinnedHomeView.viewMode !== '2d') return false;
+    if (!Number.isFinite(Number(liveCamera.lat)) || !Number.isFinite(Number(liveCamera.lng))) {
+      return false;
+    }
+    return isSameHomeCameraView(
+      { ...liveCamera, pitch: 0, bearing: 0, viewMode: '2d' },
+      pinnedHomeView
+    );
+  }, [pinnedHomeView, liveCamera]);
 
   function fitAllSculptures() {
     const map = mapRef.current;
@@ -1316,6 +1452,7 @@ export default function MapView({
           effectiveShowLabels ? '' : 'is-labels-hidden'
         }`.trim()}
         data-map-mode="2d"
+        data-has-pinned-home={pinnedHomeView ? 'true' : 'false'}
         data-map-theme={mapTheme}
         data-labels-visible={effectiveShowLabels ? 'true' : 'false'}
       >
@@ -1328,7 +1465,13 @@ export default function MapView({
         )}
         {compact &&
           !hideFloatingButtons &&
-          (onToggle3D || onToggleFullMap || parcels.length > 0 || userLocation) && (
+          (onToggle3D ||
+            onToggleFullMap ||
+            parcels.length > 0 ||
+            userLocation ||
+            typeof onGoHome === 'function' ||
+            typeof onPinHomeView === 'function' ||
+            Boolean(pinnedHomeView)) && (
           <div
             className="map-compact-fab-row"
             onPointerDown={(e) => e.stopPropagation()}
@@ -1356,6 +1499,51 @@ export default function MapView({
                 title="Zoom to fit closest lands perimeter"
               >
                 <XeroIcon emoji="🗺️" size={13} /> Fit<span className="map-fab-label-extra"> Lands</span>
+              </button>
+            )}
+            {(typeof onGoHome === 'function' || pinnedHomeView || userLocation) && (
+              <button
+                type="button"
+                className={`btn map-recenter-fab is-square-icon ${
+                  pinnedHomeView ? 'is-home-pinned' : ''
+                }`.trim()}
+                data-testid="mobile-map-home-btn"
+                onClick={handleGoHomeClick}
+                aria-label={pinnedHomeView ? 'Go to pinned Home view' : 'Go to Home view'}
+                title={
+                  pinnedHomeView
+                    ? 'Go to your pinned Home view'
+                    : 'Go to Home view (your location / default framing)'
+                }
+              >
+                <XeroIcon emoji="🏠" size={15} />
+              </button>
+            )}
+            {typeof onPinHomeView === 'function' && (
+              <button
+                type="button"
+                className={`btn map-recenter-fab is-square-icon ${
+                  pinnedHomeView ? 'is-home-pinned' : ''
+                } ${isAtPinnedHome ? 'is-at-pinned-home' : ''}`.trim()}
+                data-testid="mobile-map-pin-home-btn"
+                aria-pressed={Boolean(pinnedHomeView)}
+                onClick={handlePinHomeClick}
+                aria-label={
+                  isAtPinnedHome
+                    ? 'Unpin Home view'
+                    : pinnedHomeView
+                    ? 'Update pinned Home view'
+                    : 'Pin current view as Home'
+                }
+                title={
+                  isAtPinnedHome
+                    ? 'Pinned as your Home view — tap to unpin'
+                    : pinnedHomeView
+                    ? 'Update pinned Home view to this 2D view & zoom'
+                    : 'Pin this 2D view & zoom as your Home view'
+                }
+              >
+                <XeroIcon emoji="📌" size={14} />
               </button>
             )}
             {userLocation && (
@@ -1395,8 +1583,9 @@ export default function MapView({
             )}
             <span className="land-preview-map-info" data-testid="mobile-2d-map-info">
               <InfoTip title="How to Navigate This Map" mode="popover" align="right">
-                Drag to pan, pinch to zoom, tap any land to focus it, tap <strong>🧊 3D</strong>{' '}
-                for 3D buildings &amp; prisms, or <strong>🔍</strong> on open lands to add 3D items.
+                Drag to pan, pinch to zoom, tap any land to focus it, tap <strong>📌</strong> to
+                pin your Home view, <strong>🏠</strong> to return Home, <strong>🧊 3D</strong> for
+                3D buildings &amp; prisms, or <strong>🔍</strong> on open lands to add 3D items.
               </InfoTip>
             </span>
           </div>
