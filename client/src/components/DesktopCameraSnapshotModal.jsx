@@ -12,6 +12,7 @@ import { SnapshotCameraIcon } from './SnapshotActionIcons.jsx';
 import SnapshotInfoTipContent from './SnapshotInfoTipContent.jsx';
 import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
 import SnapshotScrubBar from './SnapshotScrubBar.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 
 /**
  * Dedicated Desktop Camera Snapshot Hub opened from the bottom-left Camera shortcut icon
@@ -268,7 +269,13 @@ export default function DesktopCameraSnapshotModal({
             )}
 
             {loading && snapshots.length === 0 ? (
-              <div className="desktop-snapshot-loading mono">Loading your Camera Snapshots…</div>
+              <div className="desktop-snapshot-loading mono">
+                <SprayCanPendingLoader
+                  size={22}
+                  label="Loading your Camera Snapshots…"
+                  testId="desktop-snapshots-spray-loader"
+                />
+              </div>
             ) : (
               <SnapshotScrubBar
                 snapshots={snapshots}

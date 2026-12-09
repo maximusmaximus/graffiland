@@ -644,7 +644,13 @@ export default function PublishSculptureModal({
                     data-testid="publish-art-preview-img"
                   />
                 ) : (
-                  <div className="publish-art-preview-loading mono">Loading 3D preview…</div>
+                  <div className="publish-art-preview-loading mono">
+                    <SprayCanPendingLoader
+                      size={22}
+                      label="Loading 3D preview…"
+                      testId="publish-preview-spray-loader"
+                    />
+                  </div>
                 )
               }
             >
@@ -2010,7 +2016,11 @@ export default function PublishSculptureModal({
               <div className="card" style={{ padding: 10, fontSize: 12, borderColor: 'rgba(0, 245, 212, 0.45)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                   <strong style={{ color: 'var(--accent)' }}>
-                    ⏳ Waiting for Agent ({agentPublishPrompt.requestId.slice(0, 10)}…)
+                    <SprayCanPendingLoader
+                      size={14}
+                      label={`Waiting for Agent (${agentPublishPrompt.requestId.slice(0, 10)}…)`}
+                      testId="publish-agent-wait-spray-loader"
+                    />
                   </strong>
                   <button
                     type="button"

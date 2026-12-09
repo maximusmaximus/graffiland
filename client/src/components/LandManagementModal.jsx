@@ -1158,7 +1158,11 @@ export default function LandManagementModal({
 
         {loading ? (
           <div style={{ padding: 20, textAlign: 'center', fontSize: 13, color: 'var(--muted)' }}>
-            <XeroIcon emoji="⏳" size={18} /> Loading your lands…
+            <SprayCanPendingLoader
+              size={22}
+              label="Loading your lands…"
+              testId="land-mgmt-loading-spray-loader"
+            />
           </div>
         ) : !workspace?.parcels?.length ? (
           <div className="card" style={{ padding: 16, textAlign: 'center', fontSize: 13 }}>

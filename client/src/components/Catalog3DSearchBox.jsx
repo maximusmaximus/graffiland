@@ -64,19 +64,27 @@ function detectTouchPointer(compactProp) {
 }
 
 function CatalogItemThumb({ item, onThumbReady = null }) {
-  const [glbThumb, setGlbThumb] = useState(null);
+  const needsGlbThumb = Boolean(item && !item.previewImageUrl && item.modelUrl);
+  const [thumbState, setThumbState] = useState(() => ({
+    url: null,
+    pending: needsGlbThumb,
+    itemId: item?.id || ''
+  }));
   const meta = SOURCE_META[item?.source] || SOURCE_META.kenney;
 
   useEffect(() => {
     if (!item || item.previewImageUrl || !item.modelUrl) return undefined;
     let active = true;
     const req = requestGlbThumbnail(resolveFetchableModelUrl(item.modelUrl));
-    req.promise.then((dataUrl) => {
-      if (active && dataUrl) {
-        setGlbThumb(dataUrl);
-        onThumbReady?.(item.id, dataUrl);
-      }
-    });
+    req.promise
+      .then((dataUrl) => {
+        if (!active) return;
+        setThumbState({ url: dataUrl || null, pending: false, itemId: item.id });
+        if (dataUrl) onThumbReady?.(item.id, dataUrl);
+      })
+      .catch(() => {
+        if (active) setThumbState({ url: null, pending: false, itemId: item.id });
+      });
     return () => {
       active = false;
       req.cancel();
@@ -93,6 +101,8 @@ function CatalogItemThumb({ item, onThumbReady = null }) {
       />
     );
   }
+  const isCurrent = thumbState.itemId === (item?.id || '');
+  const glbThumb = isCurrent ? thumbState.url : null;
   if (glbThumb) {
     return (
       <img
@@ -100,6 +110,15 @@ function CatalogItemThumb({ item, onThumbReady = null }) {
         alt={item.title}
         className="catalog-card-thumb-img is-glb"
       />
+    );
+  }
+  const isThumbLoading = needsGlbThumb && (!isCurrent || thumbState.pending);
+  if (isThumbLoading) {
+    return (
+      <div className="catalog-card-thumb-placeholder is-loading" aria-hidden="true">
+        <SprayCanPendingLoader size={22} testId="catalog-thumb-spray-loader" />
+        <span className="mono">.GLB</span>
+      </div>
     );
   }
   return (
@@ -429,13 +448,19 @@ export default function Catalog3DSearchBox({
           </button>
           <button
             type="button"
-            className="btn btn-xs catalog-shuffle-btn"
+            className={`btn btn-xs catalog-shuffle-btn${loading && items.length > 0 ? ' is-spray-pending' : ''}`}
             data-testid="catalog-shuffle-btn"
             disabled={loading}
             title={`Load ${limit} fresh random 3D items`}
             onClick={handleShuffleFresh}
           >
-            <XeroIcon emoji="🎲" size={12} /> New {limit}
+            {loading && items.length > 0 ? (
+              <SprayCanPendingLoader size={13} label="Loading…" testId="catalog-reload-spray-loader" />
+            ) : (
+              <>
+                <XeroIcon emoji="🎲" size={12} /> New {limit}
+              </>
+            )}
           </button>
           {totalMatches > 0 && (
             <span className="badge mono" style={{ fontSize: 10 }}>
@@ -574,7 +599,7 @@ export default function Catalog3DSearchBox({
       {loading && items.length === 0 ? (
         <div className="catalog-search-empty" role="status">
           <SprayCanPendingLoader
-            size={18}
+            size={22}
             label={`Loading ${limit} fresh 3D items across 8 open 3D repositories & My Models…`}
             testId="catalog-search-spray-loader"
           />
@@ -729,14 +754,14 @@ export default function Catalog3DSearchBox({
           </div>
           <button
             type="button"
-            className="btn btn-sm btn-primary"
+            className={`btn btn-sm btn-primary${placingId === selectedItem.id || busy ? ' is-spray-pending' : ''}`}
             data-testid="catalog-place-selected-btn"
             disabled={isActionBusy || disabled}
             title={disabled && disabledReason ? disabledReason : `Place ${selectedItem.title}`}
             onClick={() => handlePlaceSelected(selectedItem)}
           >
-            {placingId === selectedItem.id ? (
-              <SprayCanPendingLoader size={15} label="Loading 3D…" testId="catalog-place-spray-loader" />
+            {placingId === selectedItem.id || busy ? (
+              <SprayCanPendingLoader size={16} label="Loading 3D…" testId="catalog-place-spray-loader" />
             ) : (
               actionLabel
             )}

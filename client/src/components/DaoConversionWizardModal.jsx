@@ -635,14 +635,20 @@ export default function DaoConversionWizardModal({
                   </div>
                   <button
                     type="button"
-                    className="btn btn-outline btn-sm dao-wizard-full-btn"
+                    className={`btn btn-outline btn-sm dao-wizard-full-btn${busy === 'wait' ? ' is-spray-pending' : ''}`}
                     data-testid="dao-wizard-wait-btn"
                     disabled={busy !== '' || !waitTarget}
                     onClick={() => handleDismissOrWait('wait')}
                   >
-                    {busy === 'wait'
-                      ? '⏳ Saving reminder…'
-                      : `⏳ Wait & Remind Me at ${waitTarget} Users`}
+                    {busy === 'wait' ? (
+                      <SprayCanPendingLoader
+                        size={15}
+                        label="Saving reminder…"
+                        testId="dao-wait-save-spray-loader"
+                      />
+                    ) : (
+                      `⏳ Wait & Remind Me at ${waitTarget} Users`
+                    )}
                   </button>
                 </div>
               )}
@@ -843,11 +849,17 @@ export default function DaoConversionWizardModal({
                 <>
                   {/* Proof-of-Work indicator */}
                   <div className={`dao-pow-pill ${powReady ? 'is-ready' : ''}`} data-testid="dao-captcha-pow-status">
-                    {powReady
-                      ? '✅ Cryptographic Proof-of-Work stamp verified'
-                      : powSolving
-                      ? '⏳ Solving SHA-256 Proof-of-Work stamp…'
-                      : '🛡️ Proof-of-Work pending'}
+                    {powReady ? (
+                      '✅ Cryptographic Proof-of-Work stamp verified'
+                    ) : powSolving ? (
+                      <SprayCanPendingLoader
+                        size={14}
+                        label="Solving SHA-256 Proof-of-Work stamp…"
+                        testId="dao-pow-spray-loader"
+                      />
+                    ) : (
+                      '🛡️ Proof-of-Work pending'
+                    )}
                   </div>
 
                   {/* Optional Cloudflare Turnstile widget */}

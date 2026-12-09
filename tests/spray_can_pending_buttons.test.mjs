@@ -16,6 +16,7 @@ describe('Inline Spray-Paint Pending Loader on Pressed & Waiting Action Buttons'
   let cleanup;
   let outTmpDir;
   let SculptureModal;
+  let Catalog3DSearchBox;
 
   async function loadJsxModule(relPath) {
     const absIn = path.join(ROOT, relPath);
@@ -87,6 +88,9 @@ describe('Inline Spray-Paint Pending Loader on Pressed & Waiting Action Buttons'
     RTL = await import('@testing-library/react');
     cleanup = RTL.cleanup;
     ({ default: SculptureModal } = await loadJsxModule('client/src/components/SculptureModal.jsx'));
+    ({ default: Catalog3DSearchBox } = await loadJsxModule(
+      'client/src/components/Catalog3DSearchBox.jsx'
+    ));
   });
 
   afterEach(() => {
@@ -353,6 +357,10 @@ describe('Inline Spray-Paint Pending Loader on Pressed & Waiting Action Buttons'
       'client/src/components/studio/ARLandInspectorPanel.jsx',
       'client/src/components/studio/InstagramStoryShareModal.jsx',
       'client/src/components/studio/MobileMapSheet.jsx',
+      'client/src/components/DaoConversionWizardModal.jsx',
+      'client/src/components/DesktopCameraSnapshotModal.jsx',
+      'client/src/components/PairWorkbench3D.jsx',
+      'client/src/components/studio/ARViewportCanvas.jsx',
       'client/src/components/studio/SceneCoverageWidget.jsx'
     ];
 
@@ -363,6 +371,128 @@ describe('Inline Spray-Paint Pending Loader on Pressed & Waiting Action Buttons'
         /<SprayCanPendingLoader\b/,
         `${rel} must render <SprayCanPendingLoader> on its pending waiting actions`
       );
+    }
+
+    // Regression guard: active loading/waiting states in client/src/components must never regress to ⏳
+    const forbiddenHourglassRe =
+      /⏳\s*(Loading|Saving|Solving|Unlocking|Auto-wrapping|Locking|Waiting for Agent)/i;
+    const walk = (dir) => {
+      const out = [];
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) out.push(...walk(full));
+        else if (/\.(jsx?|tsx?)$/.test(ent.name)) out.push(full);
+      }
+      return out;
+    };
+    for (const fp of walk(path.join(ROOT, 'client/src/components'))) {
+      const text = fs.readFileSync(fp, 'utf8');
+      assert.doesNotMatch(
+        text,
+        forbiddenHourglassRe,
+        `${path.relative(ROOT, fp)} contains an hourglass ⏳ loading string — use <SprayCanPendingLoader> instead`
+      );
+      assert.doesNotMatch(
+        text,
+        /<XeroIcon\s+emoji="⏳"[^>]*\/>\s*(Loading|Unlocking|Auto-wrapping)/i,
+        `${path.relative(ROOT, fp)} uses <XeroIcon emoji="⏳" /> for loading — use <SprayCanPendingLoader> instead`
+      );
+    }
+  });
+
+  test('5. Catalog3DSearchBox always renders animated SprayCanPendingLoader on initial load, New 6 shuffle, place click, and external busy prop', async () => {
+    const origFetch = globalThis.fetch;
+    const pendingFetches = [];
+    const dolphinItem = {
+      id: 'quaternius-dolphin',
+      title: 'Dolphin',
+      source: 'quaternius',
+      sourceName: 'Quaternius (CC0)',
+      modelUrl: 'https://assets.spray.land/quaternius/dolphin.glb',
+      previewImageUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      usageCount: 0
+    };
+    const flushFetches = () => {
+      while (pendingFetches.length > 0) {
+        pendingFetches.shift()();
+      }
+    };
+    globalThis.fetch = () =>
+      new Promise((resolve) => {
+        pendingFetches.push(() =>
+          resolve(
+            new Response(
+              JSON.stringify({ ok: true, items: [dolphinItem], total: 1, myModelsCount: 0 }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            )
+          )
+        );
+      });
+
+    try {
+      let resolvePlace;
+      const onPlaceItem = () =>
+        new Promise((resolve) => {
+          resolvePlace = resolve;
+        });
+
+      const view = RTL.render(
+        React.createElement(Catalog3DSearchBox, {
+          actionLabel: '+ Place on Land',
+          onPlaceItem
+        })
+      );
+
+      // Initial empty load uses animated spray-can loader (no ⏳)
+      const initLoader = await view.findByTestId('catalog-search-spray-loader');
+      assert.equal(initLoader.getAttribute('data-spray-can-only'), 'true');
+      assert.ok(!view.container.textContent.includes('⏳'));
+
+      await RTL.waitFor(() => assert.ok(pendingFetches.length > 0));
+      flushFetches();
+      const card = await view.findByTestId('catalog-item-card-quaternius-dolphin');
+
+      // Reload / shuffle while items exist shows animated spray-can loader on New 6 button
+      const shuffleBtn = view.getByTestId('catalog-shuffle-btn');
+      RTL.fireEvent.click(shuffleBtn);
+      await RTL.waitFor(() => {
+        assertAnimatedSprayCanInside(shuffleBtn, 'catalog-reload-spray-loader', 'Loading…');
+      });
+      await RTL.waitFor(() => assert.ok(pendingFetches.length > 0));
+      flushFetches();
+      await RTL.waitFor(() => {
+        assert.equal(shuffleBtn.disabled, false);
+      });
+
+      // Select Dolphin and click "+ Place on Land" -> animated spray can inside button
+      RTL.fireEvent.click(card);
+      const placeBtn = await view.findByTestId('catalog-place-selected-btn');
+      RTL.fireEvent.click(placeBtn);
+      await RTL.waitFor(() => {
+        assertAnimatedSprayCanInside(placeBtn, 'catalog-place-spray-loader', 'Loading 3D…');
+      });
+      assert.ok(!placeBtn.textContent.includes('⏳'));
+
+      resolvePlace();
+      await RTL.waitFor(() => {
+        assert.equal(Boolean(view.queryByTestId('catalog-place-selected-btn')), false);
+      });
+
+      // Re-select Dolphin and verify external parent `busy={true}` also shows animated spray can
+      RTL.fireEvent.click(view.getByTestId('catalog-item-card-quaternius-dolphin'));
+      const placeBtn2 = await view.findByTestId('catalog-place-selected-btn');
+      view.rerender(
+        React.createElement(Catalog3DSearchBox, {
+          actionLabel: '+ Place on Land',
+          busy: true,
+          onPlaceItem
+        })
+      );
+      assertAnimatedSprayCanInside(placeBtn2, 'catalog-place-spray-loader', 'Loading 3D…');
+      view.unmount();
+    } finally {
+      flushFetches();
+      globalThis.fetch = origFetch;
     }
   });
 });

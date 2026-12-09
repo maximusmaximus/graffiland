@@ -1352,7 +1352,7 @@ export default function SculptureChatDrawer({
               </div>
             ) : loading ? (
               <div className="chat-board-empty-card" data-testid="chat-loading-card">
-                <XeroIcon emoji="⏳" size={22} />
+                <SprayCanPendingLoader size={28} testId="chat-loading-spray-loader" />
                 <p>Loading Chat…</p>
               </div>
             ) : !entered && errorMsg ? (
@@ -1664,7 +1664,7 @@ export default function SculptureChatDrawer({
 
                 {pendingGrants.length > 0 && (
                   <div className="chat-board-pending-strip">
-                    <XeroIcon emoji="⏳" size={12} /> Auto-wrapping key for {pendingGrants.length}{' '}
+                    <SprayCanPendingLoader size={13} testId="chat-autowrap-spray-loader" /> Auto-wrapping key for {pendingGrants.length}{' '}
                     nearby verified visitor{pendingGrants.length === 1 ? '' : 's'}…
                   </div>
                 )}
