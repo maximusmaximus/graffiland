@@ -1,4 +1,5 @@
 import {
+  computeDynamicWeightedScore,
   getAllProfileFeatureMilestones,
   getCatalogMetadata
 } from './featureCatalog.mjs';
@@ -263,6 +264,43 @@ export function buildPublicProfileUrl({ origin = '', pathname = '/', username = 
 }
 
 /**
+ * Build a shareable public URL targeting a specific scored AI agent on a user's public profile
+ * (`?u=<username>&agent=<agentKey>`). Never accepts or embeds raw `GLP-...` pairing codes.
+ * @param {{ origin?: string, pathname?: string, username?: string, agentKey?: string }} [options]
+ * @returns {string}
+ */
+export function buildPublicAgentRatingUrl({
+  origin = '',
+  pathname = '/',
+  username = '',
+  agentKey = ''
+} = {}) {
+  const baseUrl = buildPublicProfileUrl({ origin, pathname, username });
+  if (!baseUrl) return '';
+  const cleanKey = String(agentKey || '').trim();
+  if (!cleanKey || /^glp-/i.test(cleanKey) || !/^[a-z0-9_-]{4,48}$/i.test(cleanKey)) {
+    return baseUrl;
+  }
+  return `${baseUrl}&agent=${encodeURIComponent(cleanKey)}`;
+}
+
+/**
+ * Extract an optional selected agent public key from URL query params (`?agent=`).
+ * @param {string} search
+ * @returns {string}
+ */
+export function parseAgentParamFromLocation(search = '') {
+  try {
+    const sp = new URLSearchParams(String(search || ''));
+    const raw = String(sp.get('agent') || '').trim();
+    if (!raw || /^glp-/i.test(raw) || !/^[a-z0-9_-]{4,48}$/i.test(raw)) return '';
+    return raw;
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Extract a requested public profile handle from URL query params (`?u=` or `?profile=`).
  * @param {string} search
  * @returns {string}
@@ -464,7 +502,7 @@ export function computeProfileFeatureScore({
 } = {}) {
   const milestones = Array.isArray(extraMilestones)
     ? getAllProfileFeatureMilestones(extraMilestones)
-    : PROFILE_FEATURE_MILESTONES;
+    : getAllProfileFeatureMilestones();
   const safeLands = Array.isArray(lands) ? lands : [];
   const safeSculptures = Array.isArray(sculptures) ? sculptures : [];
   const safeListings = Array.isArray(listings) ? listings : [];
@@ -603,51 +641,33 @@ export function computeProfileFeatureScore({
     )
   };
 
-  let earnedWeight = 0;
-  let totalWeight = 0;
-  const completed = [];
-  const nextToTry = [];
-  for (const item of milestones) {
-    const w = Number.isFinite(Number(item.weight)) && Number(item.weight) > 0 ? Number(item.weight) : 1;
-    totalWeight += w;
+  const weighted = computeDynamicWeightedScore(milestones, (item) => {
     const idLower = String(item.id || '').toLowerCase();
-    const isDone = Boolean(
+    const requiredVersion = Math.max(1, Math.floor(Number(item.version || 1)));
+    const versionTag = `${idLower}@v${requiredVersion}`;
+    const hasCurrentVersionTag = triedFeatureIds.has(versionTag);
+    const hasBaseDone = Boolean(
       item.isAutoRelease
-        ? triedFeatureIds.has(idLower) || hasActionMatching(new RegExp(`\\b${idLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'))
+        ? triedFeatureIds.has(idLower) ||
+            hasActionMatching(
+              new RegExp(`\\b${idLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
+            )
         : checks[item.id]
     );
-    if (isDone) {
-      earnedWeight += w;
-      completed.push(item);
-    } else {
-      nextToTry.push(item);
+    if (requiredVersion > 1) {
+      const canSatisfyVersion = item.isAutoRelease
+        ? hasCurrentVersionTag
+        : hasBaseDone && hasCurrentVersionTag;
+      if (canSatisfyVersion) return { done: true, completedVersion: requiredVersion };
+      if (hasBaseDone) return { done: true, completedVersion: 1 };
+      return false;
     }
-  }
-
-  // Strictly reach 100 ONLY when every single active feature is completed, so adding a new
-  // feature ALWAYS pulls an existing 100/100 user below 100 until they try it!
-  let score = 0;
-  if (milestones.length > 0 && totalWeight > 0) {
-    if (completed.length === milestones.length) {
-      score = 100;
-    } else {
-      score = Math.min(99, Math.max(0, Math.round((earnedWeight / totalWeight) * 100)));
-    }
-  }
-
-  // Surface newly launched features first in "nextToTry" so users see fresh things immediately
-  const orderedNext = [...nextToTry].sort((a, b) => Number(Boolean(b.isNew)) - Number(Boolean(a.isNew)));
-  const newUncompletedCount = orderedNext.filter((item) => Boolean(item.isNew)).length;
+    return hasBaseDone || hasCurrentVersionTag;
+  });
   const meta = getCatalogMetadata();
 
   return {
-    score,
-    maxScore: 100,
-    completedCount: completed.length,
-    totalFeatures: milestones.length,
-    newUncompletedCount,
-    completed,
-    nextToTry: orderedNext,
+    ...weighted,
     lastUpdated: meta.latestCommitDate || ''
   };
 }

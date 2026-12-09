@@ -534,6 +534,96 @@ export function allocateMilestonePoints(items) {
 }
 
 /**
+ * Shared dynamic 0–100 Feature Rating scorer used by both human profiles and AI agents.
+ * - Normalizes every active item's weight across the full catalog (so adding a new feature
+ *   automatically pulls prior scores down until the user or agent uses it).
+ * - Supports per-feature `version` (default `1`): bumping an item's `version` moves older
+ *   completions back into `nextToTry` with `needsRevisit: true` until completed on the new version.
+ * - Strictly reaches `100` ONLY when every active feature is completed at its latest version.
+ *
+ * @param {readonly any[]} items
+ * @param {(item: any) => boolean | { done?: boolean, completedVersion?: number, count?: number, firstUsedAt?: string, lastUsedAt?: string }} evaluateFn
+ */
+export function computeDynamicWeightedScore(items, evaluateFn) {
+  const allocated = allocateMilestonePoints(items);
+  let earnedWeight = 0;
+  let totalWeight = 0;
+  const completed = [];
+  const nextToTry = [];
+
+  for (const item of allocated) {
+    const wRaw = Number(item?.weight);
+    const w = Number.isFinite(wRaw) && wRaw > 0 ? wRaw : 1;
+    const requiredVersion = Math.max(1, Math.floor(Number(item?.version || 1)));
+    totalWeight += w;
+
+    const rawEval = typeof evaluateFn === 'function' ? evaluateFn(item) : false;
+    const evalObj =
+      rawEval && typeof rawEval === 'object'
+        ? rawEval
+        : { done: Boolean(rawEval), completedVersion: rawEval ? requiredVersion : 0 };
+    const hadPriorCompletion = Boolean(evalObj.done);
+    const completedVersion = Number.isFinite(Number(evalObj.completedVersion))
+      ? Number(evalObj.completedVersion)
+      : hadPriorCompletion
+      ? 1
+      : 0;
+    const isUpToDate = hadPriorCompletion && completedVersion >= requiredVersion;
+    const needsRevisit = hadPriorCompletion && completedVersion < requiredVersion;
+    const enriched = {
+      ...item,
+      version: requiredVersion,
+      completedVersion,
+      needsRevisit,
+      count: Math.max(0, Math.floor(Number(evalObj.count || (hadPriorCompletion ? 1 : 0)))),
+      ...(evalObj.firstUsedAt ? { firstUsedAt: String(evalObj.firstUsedAt) } : {}),
+      ...(evalObj.lastUsedAt ? { lastUsedAt: String(evalObj.lastUsedAt) } : {})
+    };
+
+    if (isUpToDate) {
+      earnedWeight += w;
+      completed.push(enriched);
+    } else {
+      nextToTry.push(enriched);
+    }
+  }
+
+  let score = 0;
+  let exactPercent = 0;
+  if (allocated.length > 0 && totalWeight > 0) {
+    exactPercent = Number(((earnedWeight / totalWeight) * 100).toFixed(1));
+    if (completed.length === allocated.length) {
+      score = 100;
+      exactPercent = 100;
+    } else {
+      score = Math.min(99, Math.max(0, Math.round((earnedWeight / totalWeight) * 100)));
+    }
+  }
+
+  const orderedNext = [...nextToTry].sort(
+    (a, b) =>
+      Number(Boolean(b.needsRevisit)) - Number(Boolean(a.needsRevisit)) ||
+      Number(Boolean(b.isNew)) - Number(Boolean(a.isNew))
+  );
+  const newUncompletedCount = orderedNext.filter((item) => Boolean(item.isNew) && !item.needsRevisit).length;
+  const updatedUncompletedCount = orderedNext.filter((item) => Boolean(item.needsRevisit)).length;
+
+  return {
+    score,
+    exactPercent,
+    maxScore: 100,
+    completedCount: completed.length,
+    totalFeatures: allocated.length,
+    earnedWeight,
+    totalWeight,
+    newUncompletedCount,
+    updatedUncompletedCount,
+    completed,
+    nextToTry: orderedNext
+  };
+}
+
+/**
  * Returns every active Feature Rating milestone (core + governance + interactive +
  * any newly merged auto-discovered milestones from GENERATED_CHANGELOG), summing to 100 points.
  * @param {readonly any[]} [extraAutoMilestones]
@@ -635,7 +725,7 @@ export function buildWhatsNewUrl({
     new Set(
       (Array.isArray(completedIds) ? completedIds : [])
         .map((id) => String(id || '').trim())
-        .filter((id) => /^[a-z0-9_-]{2,48}$/i.test(id))
+        .filter((id) => /^[a-z0-9_-]{2,48}(?:@v[1-9]\d{0,2})?$/i.test(id))
     )
   );
   const hashParams = new URLSearchParams();
@@ -675,7 +765,11 @@ export function buildAppFeatureClickthroughUrl(
   const safePath = String(ctaPath || '/').startsWith('/') ? String(ctaPath || '/') : `/${ctaPath}`;
   try {
     const u = new URL(safePath, base);
-    if (markTriedId && /^[a-z0-9_-]{2,48}$/i.test(markTriedId) && !u.searchParams.has('tried')) {
+    if (
+      markTriedId &&
+      /^[a-z0-9_-]{2,48}(?:@v[1-9]\d{0,2})?$/i.test(markTriedId) &&
+      !u.searchParams.has('tried')
+    ) {
       u.searchParams.set('tried', markTriedId);
     }
     return u.toString();

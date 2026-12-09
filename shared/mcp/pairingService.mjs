@@ -93,11 +93,12 @@ export async function createMcpPairing(
 export async function listMcpPairings(db, { user }) {
   if (!user) throw new McpServiceError('Google sign-in required.', 401);
   const rows = await db.all(
-    'SELECT * FROM mcp_pairings WHERE owner_sub = ? ORDER BY created_at DESC LIMIT 15',
+    'SELECT * FROM mcp_pairings WHERE owner_sub = ? ORDER BY created_at DESC LIMIT 30',
     [user.id]
   );
   const pairings = (rows || []).map(formatPairingRow);
-  const activePairing = pairings.find((p) => p.status === 'connected') || null;
+  const activePairings = pairings.filter((p) => p.status === 'connected');
+  const activePairing = activePairings[0] || null;
   const latestPairing = pairings[0] || null;
   const nowMs = Date.now();
   const activeExpMs = activePairing ? Date.parse(String(activePairing.expiresAt || '')) : NaN;
@@ -114,8 +115,10 @@ export async function listMcpPairings(db, { user }) {
   );
   const repairReason = needsRepair ? latestPairing.status : expiringSoon ? 'expiring_soon' : '';
   return {
-    mcpActive: Boolean(activePairing),
+    mcpActive: activePairings.length > 0,
     activePairing,
+    activePairings,
+    activePairingsCount: activePairings.length,
     latestPairing,
     needsRepair,
     expiringSoon,
@@ -232,8 +235,26 @@ export async function disconnectMcpPairing(db, { pairingCode, user }) {
     [now, norm]
   );
   const updated = await db.get('SELECT * FROM mcp_pairings WHERE code = ?', [norm]);
-  return { ok: true, mcpActive: false, pairing: formatPairingRow(updated) };
+  const ownerRows = await db
+    .all('SELECT * FROM mcp_pairings WHERE owner_sub = ? ORDER BY created_at DESC LIMIT 30', [
+      user.id
+    ])
+    .catch(() => []);
+  const remainingActive = (ownerRows || [])
+    .map(formatPairingRow)
+    .filter((p) => p && p.status === 'connected');
+  return {
+    ok: true,
+    revoked: true,
+    revokedCode: norm,
+    mcpActive: remainingActive.length > 0,
+    activePairing: remainingActive[0] || null,
+    activePairingsCount: remainingActive.length,
+    pairing: formatPairingRow(updated)
+  };
 }
+
+export const revokeMcpPairing = disconnectMcpPairing;
 
 export async function requireActiveMcpPairing(db, { pairingCode, callerUser = null }) {
   const norm = normalizePairingCode(pairingCode);

@@ -308,7 +308,7 @@ export function humanizeCommitRecord(commit, baselinePr = BASELINE_PR) {
 
 export function buildGeneratedChangelogFromCommits(
   commits,
-  { baselinePr = BASELINE_PR, generatedAt = '', maxAutoMilestones = 12, maxAutoEntries = 40 } = {}
+  { baselinePr = BASELINE_PR, generatedAt = '', maxAutoMilestones = 250, maxAutoEntries = 60 } = {}
 ) {
   const autoEntries = [];
   const autoMilestones = [];
@@ -344,7 +344,7 @@ export function buildGeneratedChangelogFromCommits(
   };
 }
 
-function readGitCommits(cwd = ROOT, limit = 80) {
+function readGitCommits(cwd = ROOT, limit = 400) {
   try {
     const raw = execSync(
       `git log --first-parent -n ${limit} --format=%H%x1f%cs%x1f%s`,
@@ -388,7 +388,7 @@ export function renderGeneratedChangelogModule(payload) {
 function runCli() {
   const args = new Set(process.argv.slice(2));
   const shouldWrite = args.has('--write') || !args.has('--check');
-  const commits = readGitCommits(ROOT, 80);
+  const commits = readGitCommits(ROOT, 400);
   // Stop strictly at the first commit belonging to BASELINE_PR or older
   const recentCommits = [];
   for (const c of commits) {

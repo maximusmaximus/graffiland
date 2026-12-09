@@ -25,6 +25,7 @@ import InfoTip from '../InfoTip.jsx';
 import NotificationModelPreview3D from '../NotificationModelPreview3D.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import SupportedAgentLinks from '../SupportedAgentLinks.jsx';
+import McpPairingCodesList from '../McpPairingCodesList.jsx';
 import UserHandleBadge from '../UserHandleBadge.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 import DesktopQrScanner from './DesktopQrScanner.jsx';
@@ -1116,6 +1117,17 @@ export default function MobilePairApprovalDropdown({
                 >
                   🤖 Agent Guide
                 </button>
+                {activeMcpCode && typeof onCreateMcpPairing === 'function' && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    data-testid="mobile-dropdown-new-mcp-code-btn"
+                    disabled={mcpPairBusy}
+                    onClick={() => onCreateMcpPairing?.()}
+                  >
+                    🔑 + New Code
+                  </button>
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
@@ -1143,6 +1155,16 @@ export default function MobilePairApprovalDropdown({
                   </button>
                 )}
               </div>
+
+              <McpPairingCodesList
+                pairings={mcpPairingsState?.pairings || []}
+                busy={mcpPairBusy}
+                compact
+                onCopyCode={(code, ok) =>
+                  flashCopy(ok ? `✅ Copied ${code}` : 'Copy failed.')
+                }
+                onRevokeCode={(code) => onDisconnectMcpPairing?.(code)}
+              />
 
               {(copyStatus || mcpPairNotice) && (
                 <div className="mono" style={{ fontSize: 11, color: 'var(--accent)', marginTop: 4 }}>

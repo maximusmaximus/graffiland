@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
-import { buildWhatsNewUrl } from '../../../shared/featureCatalog.mjs';
+import { buildWhatsNewUrl, WHATS_NEW_CATEGORIES } from '../../../shared/featureCatalog.mjs';
 import { markWhatsNewReleaseSeen } from '../utils/whatsNewSeen.js';
 import {
   buildParcelShareUrl,
@@ -14,6 +14,7 @@ import {
   findHeaderPreset,
   formatUserNumber,
   normalizeUsername,
+  parseAgentParamFromLocation,
   validateBio,
   validateProfileImage,
   validateUsername
@@ -49,6 +50,9 @@ import {
   recordUserAction,
   subscribeUserHistory
 } from '../utils/userHistory.js';
+import AgentFeatureRatingsSection, {
+  FeatureRatingDetailPanel
+} from './AgentFeatureRatingsSection.jsx';
 import ArTrackingSettings from './ArTrackingSettings.jsx';
 import BrandLogo from './BrandLogo.jsx';
 import { EmojiTextarea } from './EmojiField.jsx';
@@ -144,6 +148,10 @@ export default function ProfileModal({
   const [saving, setSaving] = useState(false);
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const [agentNamePrefBusy, setAgentNamePrefBusy] = useState(false);
+  const [humanRatingExpanded, setHumanRatingExpanded] = useState(false);
+  const [initialAgentKey] = useState(() =>
+    typeof window !== 'undefined' ? parseAgentParamFromLocation(window.location.search) : ''
+  );
   const [telemetryEnabled, setTelemetryEnabled] = useState(() => !isTelemetryOptedOut());
 
   useEffect(() => {
@@ -2253,6 +2261,24 @@ export default function ProfileModal({
                       ✨ {featureRating.newUncompletedCount} new
                     </a>
                   )}
+                  <button
+                    type="button"
+                    className="profile-feature-rating-toggle"
+                    data-testid="profile-feature-rating-toggle"
+                    aria-expanded={humanRatingExpanded}
+                    aria-label={
+                      humanRatingExpanded
+                        ? 'Collapse feature rating breakdown'
+                        : 'Expand feature rating breakdown'
+                    }
+                    title={humanRatingExpanded ? 'Hide breakdown' : 'View breakdown'}
+                    onClick={() => setHumanRatingExpanded((prev) => !prev)}
+                  >
+                    <span className="mono">
+                      {featureRating.completedCount}/{featureRating.totalFeatures}
+                    </span>
+                    <span aria-hidden="true">{humanRatingExpanded ? '▴' : '▾'}</span>
+                  </button>
                 </div>
                 <div className="profile-feature-rating-track" aria-hidden="true">
                   <div
@@ -2261,6 +2287,42 @@ export default function ProfileModal({
                   />
                 </div>
               </div>
+
+              {humanRatingExpanded && (
+                <FeatureRatingDetailPanel
+                  testId="profile-human-rating-panel"
+                  title="Feature Rating"
+                  subtitle={`${featureRating.completedCount}/${featureRating.totalFeatures} features completed`}
+                  rating={featureRating}
+                  categories={WHATS_NEW_CATEGORIES}
+                  isPublic={Boolean(isProfilePublic && publicProfileUrl)}
+                  shareUrl={publicProfileUrl}
+                  shareTitle={`@${profile.username || 'creator'} · ${featureRating.score}/100`}
+                  shareSubtitle={`SPRAY.LAND Feature Rating (${featureRating.completedCount}/${featureRating.totalFeatures} features)`}
+                  shareUsername={profile.username || ''}
+                  sharePreviewImageUrl={profile.headerImage || profile.avatarImage || ''}
+                  copyTestId="profile-human-rating-copy-btn"
+                  shareTestId="profile-human-rating-share-btn"
+                  footerNote={`Weighted dynamically across all ${featureRating.totalFeatures} active SPRAY.LAND features. Adding or updating features adjusts this score until you try them.`}
+                  onClose={() => setHumanRatingExpanded(false)}
+                />
+              )}
+
+              <AgentFeatureRatingsSection
+                agents={data?.agents || []}
+                summary={data?.agentSummary || null}
+                isOwner={isOwner}
+                isPublic={Boolean(isProfilePublic && publicProfileUrl)}
+                showAgentNames={showAgentNames}
+                username={profile.username || ''}
+                previewImageUrl={profile.headerImage || profile.avatarImage || ''}
+                origin={origin}
+                pathname={pathname}
+                initialSelectedAgentKey={initialAgentKey}
+                accountType={profile.accountType || 'human'}
+                onToggleShowAgentNames={isOwner ? handleToggleShowAgentNames : null}
+                agentNamePrefBusy={agentNamePrefBusy}
+              />
             </section>
 
             {/* Owner Land Capacity & 3D Plot Limits Card (unified starter slots + plot size caps) */}

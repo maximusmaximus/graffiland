@@ -97,6 +97,10 @@ import {
   renderSculptureOgPng
 } from '../shared/landOgImage.mjs';
 import {
+  isValidPublicAgentKey,
+  renderAgentRatingOgPng
+} from '../shared/agentRatingOgRenderer.mjs';
+import {
   buildObjectFittedLandVolume,
   centerVoxelsHorizontally,
   offsetLatLngByLocalXZ,
@@ -1050,6 +1054,38 @@ export function createAppServer(serverOptions = {}) {
       res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to clear share history' });
     }
   });
+
+  const handleAgentRatingOgPng = async (req, res) => {
+    try {
+      const handle = decodeURIComponent(req.params.handle || '').trim();
+      const agentKey = decodeURIComponent(req.params.agentKey || '').trim();
+      if (!handle || !isValidPublicAgentKey(agentKey)) {
+        return res.status(404).end();
+      }
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const pub = await getPublicProfile(chatDb, {
+        identifier: handle,
+        origin,
+        pathname: '/',
+        viewerUserId: ''
+      });
+      if (!pub || pub.isPrivate) return res.status(404).end();
+      const agent = (pub.agents || []).find((a) => a.agentKey === agentKey);
+      if (!agent) return res.status(404).end();
+      const png = await renderAgentRatingOgPng({
+        username: pub.profile?.username || handle,
+        agent
+      });
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120');
+      res.setHeader('Content-Length', String(png.byteLength));
+      return res.status(200).send(Buffer.from(png));
+    } catch {
+      return res.status(404).end();
+    }
+  };
+  app.get('/api/profiles/:handle/agents/:agentKey/og.png', handleAgentRatingOgPng);
+  app.get('/share/agent/:handle/:agentKey.png', handleAgentRatingOgPng);
 
   app.get('/api/profiles/:handle', async (req, res) => {
     try {
@@ -2712,13 +2748,12 @@ export function createAppServer(serverOptions = {}) {
     }
   });
 
-  app.post(
-    '/api/mcp/pairings/:code/disconnect',
-    requireAuth,
-    handleChatRoute((req) =>
-      disconnectMcpPairing(chatDb, { pairingCode: req.params.code, user: req.user })
-    )
+  const handleRevokeMcpPairing = handleChatRoute((req) =>
+    disconnectMcpPairing(chatDb, { pairingCode: req.params.code, user: req.user })
   );
+  app.post('/api/mcp/pairings/:code/disconnect', requireAuth, handleRevokeMcpPairing);
+  app.post('/api/mcp/pairings/:code/revoke', requireAuth, handleRevokeMcpPairing);
+  app.delete('/api/mcp/pairings/:code', requireAuth, handleRevokeMcpPairing);
 
   app.post('/api/mcp', async (req, res) => {
     const id = req.body?.id ?? null;

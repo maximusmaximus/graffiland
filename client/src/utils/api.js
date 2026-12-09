@@ -396,6 +396,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({})
     }),
+  revokeMcpPairing: (code) =>
+    request(`/api/mcp/pairings/${encodeURIComponent(code)}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({})
+    }),
   updateSculpture: (id, payload) =>
     request(`/api/sculptures/${encodeURIComponent(id)}`, {
       method: 'PUT',

@@ -2,6 +2,7 @@ import {
   isStrictAbuseGuardActive,
   USERNAME_CHANGE_COOLDOWN_DAYS
 } from './abuseGuard.mjs';
+import { listAgentFeatureRatingsForUser } from './agentFeatureService.mjs';
 import {
   getSnapshotEligibilityStatus,
   listUserSnapshots
@@ -21,7 +22,7 @@ import {
   sanitizeAgentDisplayName
 } from './userDisplay.mjs';
 
-const TRIED_FEATURE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
+const TRIED_FEATURE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,47}(?:@v[1-9]\d{0,2})?$/;
 const MAX_TRIED_FEATURE_IDS_PER_WRITE = 50;
 const MAX_TRIED_FEATURE_IDS_READ = 200;
 
@@ -584,6 +585,8 @@ export async function getPublicProfile(
       listings: [],
       quests: [],
       actions: [],
+      agents: [],
+      agentSummary: { totalAgents: 0, connectedAgents: 0, highestScore: 0, totalCatalogFeatures: 0 },
       snapshots: [],
       snapshotStatus: null
     };
@@ -1179,7 +1182,8 @@ export async function getPublicProfile(
     transportRow,
     chatMsgRow,
     pushPrefRow,
-    triedFeatureIds
+    triedFeatureIds,
+    agentRatingsBundle
   ] = await Promise.all([
     isViewerOwner
       ? getSnapshotEligibilityStatus(db, {
@@ -1277,7 +1281,18 @@ export async function getPublicProfile(
           )
           .catch(() => ({ cnt: 0 }))
       : Promise.resolve({ cnt: 0 }),
-    listUserTriedFeatures(db, userId)
+    listUserTriedFeatures(db, userId),
+    listAgentFeatureRatingsForUser(db, {
+      ownerSub: userId,
+      ownerEmail: userRow.email || '',
+      accountType,
+      isViewerOwner,
+      showAgentNames,
+      origin,
+      pathname,
+      publicHandle,
+      isProfilePublic
+    })
   ]);
 
   const irlVisitedParcelSet = new Set();
@@ -1354,6 +1369,13 @@ export async function getPublicProfile(
       totalXp
     },
     triedFeatureIds: Array.isArray(triedFeatureIds) ? triedFeatureIds : [],
+    agents: Array.isArray(agentRatingsBundle?.agents) ? agentRatingsBundle.agents : [],
+    agentSummary: agentRatingsBundle?.summary || {
+      totalAgents: 0,
+      connectedAgents: 0,
+      highestScore: 0,
+      totalCatalogFeatures: 0
+    },
     lands: ownedLands,
     sculptures,
     listings,

@@ -116,6 +116,7 @@ import AddLandItemModal from './AddLandItemModal.jsx';
 import AdminPanel from './AdminPanel.jsx';
 import BrandLogo from './BrandLogo.jsx';
 import ShareIcon from './ShareIcon.jsx';
+import McpPairingCodesList from './McpPairingCodesList.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import DesktopCameraSnapshotModal from './DesktopCameraSnapshotModal.jsx';
 import DesktopGalleryMasonry, {
@@ -5799,7 +5800,9 @@ export default function DesktopHub({
                           <div className="pair-agent-status-row">
                             <span className={`badge ${mcpState.mcpActive ? 'teal' : ''}`}>
                               {mcpState.mcpActive
-                                ? mcpState.activePairing?.keyConnected
+                                ? Number(mcpState.activePairingsCount || 0) > 1
+                                  ? `🟢 ${mcpState.activePairingsCount} Agents Connected`
+                                  : mcpState.activePairing?.keyConnected
                                   ? '🟢 Agent Connected'
                                   : 'Waiting for Agent'
                                 : 'Not Connected'}
@@ -5809,11 +5812,17 @@ export default function DesktopHub({
                                 type="button"
                                 className="btn btn-xs btn-danger"
                                 onClick={async () => {
-                                  await api.disconnectMcpPairing(mcpState.activePairing.code);
+                                  const targetCode = mcpState.activePairing.code;
+                                  const res = await api.revokeMcpPairing(targetCode);
                                   const updated = await api.listMcpPairings();
                                   setMcpState(updated);
                                   setAgentPairPromptPreview('');
-                                  setMcpNotice('Disconnected agent.');
+                                  const rem = Number(res?.activePairingsCount || 0);
+                                  setMcpNotice(
+                                    rem > 0
+                                      ? `Revoked ${targetCode} (${rem} other agent${rem === 1 ? '' : 's'} still connected).`
+                                      : `Revoked ${targetCode}.`
+                                  );
                                 }}
                               >
                                 Disconnect
@@ -5821,6 +5830,27 @@ export default function DesktopHub({
                             )}
                           </div>
                         </div>
+
+                        <McpPairingCodesList
+                          pairings={mcpState.pairings || []}
+                          onCopyCode={(code, ok) =>
+                            setMcpNotice(ok ? `Copied agent code ${code}.` : 'Copy failed.')
+                          }
+                          onRevokeCode={async (code) => {
+                            const res = await api.revokeMcpPairing(code);
+                            const updated = await api.listMcpPairings();
+                            setMcpState(updated);
+                            if (agentPairPromptPreview.includes(code)) {
+                              setAgentPairPromptPreview('');
+                            }
+                            const rem = Number(res?.activePairingsCount || 0);
+                            setMcpNotice(
+                              rem > 0
+                                ? `Revoked ${code} (${rem} other agent${rem === 1 ? '' : 's'} still connected).`
+                                : `Revoked ${code}.`
+                            );
+                          }}
+                        />
 
                         <ol className="pair-quick-steps">
                           <li><strong>Click New Code &amp; Copy Instructions</strong> above.</li>

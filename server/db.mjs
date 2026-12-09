@@ -1543,6 +1543,23 @@ export function getDb() {
 
     CREATE INDEX IF NOT EXISTS idx_user_share_history_user
       ON user_share_history (user_sub, shared_at_ms DESC);
+
+    CREATE TABLE IF NOT EXISTS agent_feature_usage (
+      owner_sub TEXT NOT NULL,
+      agent_key TEXT NOT NULL,
+      pairing_code TEXT NOT NULL DEFAULT '',
+      agent_name TEXT NOT NULL DEFAULT '',
+      agent_address TEXT NOT NULL DEFAULT '',
+      tool_name TEXT NOT NULL,
+      tool_version INTEGER NOT NULL DEFAULT 1,
+      call_count INTEGER NOT NULL DEFAULT 1,
+      first_used_at TEXT NOT NULL,
+      last_used_at TEXT NOT NULL,
+      PRIMARY KEY (owner_sub, agent_key, tool_name)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_agent_feature_usage_owner
+      ON agent_feature_usage (owner_sub, last_used_at DESC);
   `);
 
   try {

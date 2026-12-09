@@ -1,5 +1,6 @@
 import { buildAgentSpec } from './agentService.mjs';
 import { getAgentProfile } from './agentAuthService.mjs';
+import { recordAgentFeatureUsage } from './agentFeatureService.mjs';
 import { enforceAbuseGuard, recordPolicyViolationStrike } from './abuseGuard.mjs';
 import {
   claimClueUnlockedGrant,
@@ -1648,6 +1649,16 @@ export async function handleMcpJsonRpc(
         });
       }
       throw err;
+    }
+
+    if (ownerUser && pairing && !isAnonymousPublicStatusCall) {
+      await recordAgentFeatureUsage(db, {
+        ownerSub: ownerUser.id,
+        pairingCode: pairing.code,
+        agentName: pairing.agentName,
+        agentAddress: pairing.agentAddress,
+        toolName
+      }).catch(() => {});
     }
 
     return {
