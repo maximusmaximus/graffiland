@@ -7,6 +7,7 @@ import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import {
   SHARE_HISTORY_UPDATED_EVENT,
   SHARE_HUB_OPEN_EVENT,
+  applyShareUrlVersion,
   buildStandardPlatformShareLinks,
   clearAccountShareHistory,
   clearShareHistory,
@@ -85,6 +86,10 @@ export default function ShareHubModal({
   const [qrSvgMarkup, setQrSvgMarkup] = useState('');
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [statusNote, setStatusNote] = useState('');
+  const [ogSyncState, setOgSyncState] = useState('idle'); // 'idle' | 'syncing' | 'synced'
+  const [syncedOgOverride, setSyncedOgOverride] = useState(null);
+  const syncedOgRef = useRef(null);
+  const ogSyncPromiseRef = useRef(null);
   const [history, setHistory] = useState(() => loadShareHistory());
   const [accountSynced, setAccountSynced] = useState(false);
   const historyEpochRef = useRef(0);
@@ -165,8 +170,141 @@ export default function ShareHubModal({
     setImgFailed(false);
     setCopiedState('');
     setStatusNote('');
+    setOgSyncState('idle');
+    setSyncedOgOverride(null);
+    syncedOgRef.current = null;
+    ogSyncPromiseRef.current = null;
     setHistory(loadShareHistory());
   }, [activeTarget]);
+
+  // For Land shares opened by a signed-in user, eagerly ensure the server holds the fresh v2
+  // 1200x630 WebGL 3D shot (owner refresh or atomic viewer backfill) before posting to X.
+  useEffect(() => {
+    if (!activeTarget || activeTarget.kind !== 'land' || !activeTarget.parcelId || !userId) {
+      return undefined;
+    }
+    const targetPid = String(activeTarget.parcelId).trim().toUpperCase();
+    const baseShareUrl = String(activeTarget.shareUrl || '').trim();
+    const isOwn = Boolean(activeTarget.isOwnLand);
+    let cancelled = false;
+
+    const run = async () => {
+      try {
+        const [ogMetaMod, composerMod] = await Promise.all([
+          import('../../../shared/landOgImage.mjs'),
+          import('../utils/ogShareComposer.js')
+        ]);
+        if (cancelled) return null;
+        const {
+          buildShortOgShareVersion,
+          computeLandOgContentSig,
+          isLandSculptureListReadyForOg,
+          normalizeLandOgImageMode
+        } = ogMetaMod;
+        const { getCachedLandOgComposition, syncLandOgPreviewIfStale } = composerMod;
+
+        let parcelObj = activeTarget.parcel || null;
+        let scList = Array.isArray(activeTarget.sculptures)
+          ? activeTarget.sculptures
+          : Array.isArray(parcelObj?.sculptures)
+            ? parcelObj.sculptures
+            : [];
+
+        if (
+          (!parcelObj || !isLandSculptureListReadyForOg(parcelObj, scList)) &&
+          typeof effectiveApi?.getLandDetail === 'function'
+        ) {
+          const detail = await effectiveApi.getLandDetail(targetPid).catch(() => null);
+          if (cancelled) return null;
+          if (detail?.parcel?.parcelId) {
+            parcelObj = detail.parcel;
+            scList = Array.isArray(detail.sculptures)
+              ? detail.sculptures
+              : detail.parcel.sculptures || [];
+          }
+        }
+        if (!parcelObj || cancelled) return null;
+        const mode = normalizeLandOgImageMode(
+          parcelObj.ogImageMode ?? parcelObj.settings?.ogImageMode ?? 'auto'
+        );
+        if (mode !== 'auto') return null;
+
+        const visible = (scList || []).filter((s) => s && !s.hidden);
+        if (!isLandSculptureListReadyForOg(parcelObj, visible)) return null;
+        const liveSig = computeLandOgContentSig({ parcel: parcelObj, sculptures: visible });
+        const storedUrl = String(
+          parcelObj.ogPreviewImageUrl ?? parcelObj.settings?.ogPreviewImageUrl ?? ''
+        ).trim();
+        const storedSig = String(
+          parcelObj.ogPreviewSig ?? parcelObj.settings?.ogPreviewSig ?? ''
+        ).trim();
+
+        const applySynced = (previewUrl, updatedAt) => {
+          const nextVer = buildShortOgShareVersion(liveSig, updatedAt || '');
+          const nextShareUrl = nextVer ? applyShareUrlVersion(baseShareUrl, nextVer) : baseShareUrl;
+          const nextOverride = { previewUrl, shareUrl: nextShareUrl };
+          syncedOgRef.current = nextOverride;
+          if (!cancelled) {
+            setSyncedOgOverride(nextOverride);
+            setImgFailed(false);
+            setOgSyncState('synced');
+          }
+          return nextOverride;
+        };
+
+        if (storedUrl && storedSig && storedSig === liveSig) {
+          const cached = getCachedLandOgComposition(targetPid, liveSig);
+          const stamp = parcelObj.ogPreviewUpdatedAt || parcelObj.settings?.ogPreviewUpdatedAt || '';
+          const nextVer = buildShortOgShareVersion(liveSig, stamp);
+          const nextShareUrl = nextVer ? applyShareUrlVersion(baseShareUrl, nextVer) : baseShareUrl;
+          if (cached?.composed || nextShareUrl !== baseShareUrl) {
+            applySynced(cached?.composed || storedUrl, stamp);
+          }
+          return null;
+        }
+
+        const cached = getCachedLandOgComposition(targetPid, liveSig);
+        if (cached?.settings?.ogPreviewSig === liveSig) {
+          return applySynced(
+            cached.composed || cached.settings.ogPreviewImageUrl || '',
+            cached.settings.ogPreviewUpdatedAt
+          );
+        }
+
+        if (!cancelled) setOgSyncState('syncing');
+        const res = await syncLandOgPreviewIfStale({
+          parcel: parcelObj,
+          sculptures: visible,
+          isLandOwner: isOwn,
+          allowBackfill: !isOwn && Boolean(userId),
+          apiClient: apiClient || null
+        });
+        if (cancelled) return null;
+        if (res?.settings && (res.settings.ogPreviewSig === liveSig || res.settings.ogPreviewImageUrl)) {
+          return applySynced(
+            res.composed || res.settings.ogPreviewImageUrl || '',
+            res.settings.ogPreviewUpdatedAt
+          );
+        }
+        setOgSyncState('idle');
+        return null;
+      } catch {
+        if (!cancelled) setOgSyncState('idle');
+        return null;
+      }
+    };
+
+    const task = run();
+    ogSyncPromiseRef.current = task;
+    task.finally(() => {
+      if (ogSyncPromiseRef.current === task) {
+        ogSyncPromiseRef.current = null;
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTarget, userId, effectiveApi, apiClient]);
 
   // Easy exit: Escape key closes ONLY ShareHubModal without closing underlying views
   useEffect(() => {
@@ -182,7 +320,23 @@ export default function ShareHubModal({
   }, [activeTarget, handleClose]);
 
   // Lazily generate Level-H branded QR code SVG when QR or Instagram tab is selected
-  const shareUrl = activeTarget?.shareUrl || '';
+  const shareUrl = syncedOgOverride?.shareUrl || activeTarget?.shareUrl || '';
+  const effectivePreviewImageUrl =
+    syncedOgOverride?.previewUrl || activeTarget?.previewImageUrl || '';
+
+  const awaitFreshShareUrl = useCallback(
+    async (timeoutMs = 4500) => {
+      const pending = ogSyncPromiseRef.current;
+      if (pending) {
+        await Promise.race([
+          pending.catch(() => null),
+          new Promise((resolve) => setTimeout(resolve, timeoutMs))
+        ]);
+      }
+      return syncedOgRef.current?.shareUrl || activeTarget?.shareUrl || '';
+    },
+    [activeTarget?.shareUrl]
+  );
   useEffect(() => {
     if (!activeTarget || !shareUrl) {
       setQrSvgUrl('');
@@ -217,12 +371,12 @@ export default function ShareHubModal({
     () =>
       activeTarget
         ? buildStandardPlatformShareLinks({
-            shareUrl: activeTarget.shareUrl,
+            shareUrl,
             title: activeTarget.title,
             caption: captionDraft || activeTarget.caption
           })
         : [],
-    [activeTarget, captionDraft]
+    [activeTarget, shareUrl, captionDraft]
   );
 
   const currentPlatform = useMemo(
@@ -244,7 +398,11 @@ export default function ShareHubModal({
   const markShared = useCallback(
     (platformId, noteText = '') => {
       if (!activeTarget) return;
-      const updated = recordSharedItem(activeTarget, platformId);
+      const effectiveEntry = {
+        ...activeTarget,
+        shareUrl: syncedOgRef.current?.shareUrl || activeTarget.shareUrl
+      };
+      const updated = recordSharedItem(effectiveEntry, platformId);
       setHistory(updated);
       if (userId && updated[0]) {
         const epoch = historyEpochRef.current;
@@ -267,7 +425,8 @@ export default function ShareHubModal({
 
   const handleCopyLink = async () => {
     if (!shareUrl) return;
-    const ok = await copyToClipboard(shareUrl);
+    const latestUrl = await awaitFreshShareUrl();
+    const ok = await copyToClipboard(latestUrl || shareUrl);
     if (ok) {
       setCopiedState('link');
       setTimeout(() => setCopiedState((cur) => (cur === 'link' ? '' : cur)), 1800);
@@ -278,7 +437,8 @@ export default function ShareHubModal({
   };
 
   const handleCopyCaption = async () => {
-    const text = `${(captionDraft || activeTarget?.caption || '').trim()} ${shareUrl}`.trim();
+    const latestUrl = await awaitFreshShareUrl();
+    const text = `${(captionDraft || activeTarget?.caption || '').trim()} ${latestUrl || shareUrl}`.trim();
     if (!text) return;
     const ok = await copyToClipboard(text);
     if (ok) {
@@ -291,10 +451,11 @@ export default function ShareHubModal({
   const handleNativeShare = async () => {
     if (!supportsNativeShare || !activeTarget) return;
     try {
+      const latestUrl = await awaitFreshShareUrl();
       await navigator.share({
         title: activeTarget.title,
         text: captionDraft || activeTarget.caption,
-        url: activeTarget.shareUrl
+        url: latestUrl || shareUrl
       });
       markShared('native', 'Shared!');
     } catch {
@@ -303,10 +464,11 @@ export default function ShareHubModal({
   };
 
   const handleDownloadPreviewImage = async () => {
-    if (!activeTarget?.previewImageUrl) return;
+    const imgSrc = effectivePreviewImageUrl;
+    if (!imgSrc) return;
     setDownloadBusy(true);
     try {
-      const resp = await fetch(activeTarget.previewImageUrl);
+      const resp = await fetch(imgSrc);
       if (!resp.ok) throw new Error('preview fetch failed');
       const blob = await resp.blob();
       const objUrl = URL.createObjectURL(blob);
@@ -319,11 +481,44 @@ export default function ShareHubModal({
       setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
       markShared('instagram', 'Preview image saved — ready for Instagram!');
     } catch {
-      window.open(activeTarget.previewImageUrl, '_blank', 'noopener,noreferrer');
+      window.open(imgSrc, '_blank', 'noopener,noreferrer');
       markShared('instagram', 'Opened preview image in a new tab to save.');
     } finally {
       setDownloadBusy(false);
     }
+  };
+
+  const handleLaunchSocialPost = async (e) => {
+    if (!currentPlatform || !activeTarget) return;
+    if (!ogSyncPromiseRef.current) {
+      markShared(currentPlatform.id, `Opened ${currentPlatform.fullLabel} share`);
+      return;
+    }
+    e.preventDefault();
+    let pendingWin = null;
+    try {
+      pendingWin = window.open('', '_blank');
+      if (pendingWin) pendingWin.opener = null;
+    } catch {
+      pendingWin = null;
+    }
+    const latestUrl = await awaitFreshShareUrl();
+    const rebuilt = buildStandardPlatformShareLinks({
+      shareUrl: latestUrl || shareUrl,
+      title: activeTarget.title,
+      caption: captionDraft || activeTarget.caption
+    }).find((p) => p.id === currentPlatform.id);
+    const finalHref = rebuilt?.href || currentPlatform.href;
+    if (pendingWin && !pendingWin.closed) {
+      try {
+        pendingWin.location.href = finalHref;
+      } catch {
+        window.open(finalHref, '_blank', 'noopener,noreferrer');
+      }
+    } else {
+      window.open(finalHref, '_blank', 'noopener,noreferrer');
+    }
+    markShared(currentPlatform.id, `Opened ${currentPlatform.fullLabel} share`);
   };
 
   const handleDownloadQrSvg = () => {
@@ -485,9 +680,9 @@ export default function ShareHubModal({
               <div className="share-hub-insta-stage" data-testid="share-hub-insta-stage">
                 <div className="share-hub-insta-card">
                   <div className="share-hub-insta-media">
-                    {activeTarget.previewImageUrl && !imgFailed ? (
+                    {effectivePreviewImageUrl && !imgFailed ? (
                       <img
-                        src={activeTarget.previewImageUrl}
+                        src={effectivePreviewImageUrl}
                         alt={`Instagram preview for ${activeTarget.title}`}
                         onError={() => setImgFailed(true)}
                       />
@@ -512,9 +707,9 @@ export default function ShareHubModal({
             ) : (
               <div className="share-hub-og-card" data-testid="share-hub-og-preview">
                 <div className="share-hub-og-media">
-                  {activeTarget.previewImageUrl && !imgFailed ? (
+                  {effectivePreviewImageUrl && !imgFailed ? (
                     <img
-                      src={activeTarget.previewImageUrl}
+                      src={effectivePreviewImageUrl}
                       alt={`Share preview for ${activeTarget.title}`}
                       onError={() => setImgFailed(true)}
                     />
@@ -522,6 +717,16 @@ export default function ShareHubModal({
                     <div className="share-hub-preview-fallback">
                       <BrandLogo variant="lockup" height={34} decorative />
                     </div>
+                  )}
+                  {ogSyncState !== 'idle' && (
+                    <span
+                      className={`share-hub-og-sync-pill mono is-${ogSyncState}`}
+                      data-testid="share-hub-og-sync-pill"
+                    >
+                      {ogSyncState === 'syncing'
+                        ? '⏳ Syncing live 3D card…'
+                        : '✓ Live 3D card synced'}
+                    </span>
                   )}
                 </div>
                 <div className="share-hub-og-meta">
@@ -662,10 +867,14 @@ export default function ShareHubModal({
                       rel="noopener noreferrer"
                       className="btn btn-sm btn-primary share-hub-primary-cta"
                       data-testid="share-hub-post-btn"
-                      onClick={() => markShared(currentPlatform.id, `Opened ${currentPlatform.fullLabel} share`)}
+                      onClick={handleLaunchSocialPost}
                     >
                       {renderPlatformGlyph(currentPlatform.id)}
-                      <span>{currentPlatform.ctaLabel} ↗</span>
+                      <span>
+                        {ogSyncState === 'syncing'
+                          ? `Syncing & ${currentPlatform.ctaLabel} ↗`
+                          : `${currentPlatform.ctaLabel} ↗`}
+                      </span>
                     </a>
                     <button
                       type="button"

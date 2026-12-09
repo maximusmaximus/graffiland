@@ -13,8 +13,10 @@ import {
 
 export { isLandSculptureListReadyForOg };
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
-import { api, API_BASE } from './api.js';
+import { api, API_BASE, getStoredToken } from './api.js';
 import { renderLandOgWebglShot } from './landPreviewRenderer.js';
+
+export const LAND_OG_SYNCED_EVENT = 'sprayland:land-og-synced';
 
 export const RECOMMENDED_OG_DIMENSIONS = {
   width: OG_IMAGE_WIDTH,
@@ -25,6 +27,56 @@ export const RECOMMENDED_OG_DIMENSIONS = {
 let cachedLogoImgPromise = null;
 const syncedLandOgKeys = new Set();
 const inflightLandOgSyncs = new Map();
+const cachedLandOgCompositions = new Map();
+const MAX_CACHED_OG_COMPOSITIONS = 16;
+
+function rememberLandOgComposition(syncKey, entry) {
+  if (!syncKey || !entry) return;
+  if (cachedLandOgCompositions.has(syncKey)) {
+    cachedLandOgCompositions.delete(syncKey);
+  }
+  cachedLandOgCompositions.set(syncKey, entry);
+  while (cachedLandOgCompositions.size > MAX_CACHED_OG_COMPOSITIONS) {
+    const oldestKey = cachedLandOgCompositions.keys().next().value;
+    cachedLandOgCompositions.delete(oldestKey);
+  }
+}
+
+export function getCachedLandOgComposition(parcelId = '', liveSig = '') {
+  const pid = String(parcelId || '').trim().toUpperCase();
+  const sig = String(liveSig || '').trim();
+  if (!pid || !sig) return null;
+  return cachedLandOgCompositions.get(`${pid}:${sig}`) || null;
+}
+
+export function recordSyncedLandOgComposition(parcelId = '', liveSig = '', entry = null) {
+  const pid = String(parcelId || '').trim().toUpperCase();
+  const sig = String(liveSig || '').trim();
+  if (!pid || !sig || !entry) return;
+  const syncKey = `${pid}:${sig}`;
+  syncedLandOgKeys.add(syncKey);
+  rememberLandOgComposition(syncKey, { ...entry, liveSig: sig });
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    const EventCtor = window.CustomEvent || window.Event;
+    if (typeof EventCtor === 'function') {
+      try {
+        window.dispatchEvent(
+          new EventCtor(LAND_OG_SYNCED_EVENT, {
+            detail: { parcelId: pid, liveSig: sig, ...entry }
+          })
+        );
+      } catch {
+        // ignore restricted environments
+      }
+    }
+  }
+}
+
+export function clearLandOgSyncCacheForTests() {
+  syncedLandOgKeys.clear();
+  inflightLandOgSyncs.clear();
+  cachedLandOgCompositions.clear();
+}
 
 function loadImage(src) {
   if (typeof Image === 'undefined' || !src) return Promise.resolve(null);
@@ -591,26 +643,42 @@ export const composeCenteredLogoOgPng = composeBrandedOgPng;
 
 /**
  * Silently captures a best-angled 1200x630 WebGL 3D shot for a Land and persists it via
- * `api.updateLandOgSettings` whenever the land holder views or modifies a land whose stored
- * `ogPreviewSig` does not match the live `ogContentSig`.
+ * `api.updateLandOgSettings` whenever the stored `ogPreviewSig` does not match the live
+ * `ogContentSig`.
  *
  * Strictly safe:
- *  - No-ops for non-owners or when `ogImageMode !== 'auto'` (never touches custom uploads or logo-off).
+ *  - Land owners may refresh stale auto captures (and force-regenerate).
+ *  - Signed-in non-owner viewers (`allowBackfill: true`) may perform a race-safe `backfillOnly: true`
+ *    upload ONLY when `shot.isComplete` is true (every visible artwork mounted cleanly in WebGL).
+ *  - No-ops when signed out without `isLandOwner`, or when `ogImageMode !== 'auto'`
+ *    (never touches custom uploads or logo-off privacy settings).
  *  - No-ops in non-WebGL / JSDOM environments so SVG placeholders never overwrite real renders.
  *  - No-ops if `parcel.sculptureCount > 0` while `sculptures` haven't loaded yet.
- *  - No-ops if a populated land fails to mount any real 3D geometry (e.g. offline GLB fetch).
- *  - Deduplicates per `${parcelId}:${liveSig}` across the entire session.
+ *  - Deduplicates per `${parcelId}:${liveSig}` across the entire session so PlotVisitView,
+ *    LandOgPreviewCard, and ShareHubModal share a single WebGL render and upload.
  */
 export async function syncLandOgPreviewIfStale({
   parcel,
   sculptures = [],
   isLandOwner = false,
+  allowBackfill = false,
   unitSystem = 'imperial',
   force = false,
+  apiClient = null,
+  renderShotFn = null,
+  composeFn = null,
   onOgSettingsUpdated = null
 } = {}) {
   const parcelId = String(parcel?.parcelId || '').trim();
-  if (!isLandOwner || !parcelId) return null;
+  let hasAuthToken = false;
+  try {
+    hasAuthToken = typeof localStorage !== 'undefined' && Boolean(getStoredToken());
+  } catch {
+    hasAuthToken = false;
+  }
+  const canBackfill = Boolean(!isLandOwner && allowBackfill && (apiClient || hasAuthToken));
+  if ((!isLandOwner && !canBackfill) || !parcelId) return null;
+  const allowForce = Boolean(force && isLandOwner);
   const mode = normalizeLandOgImageMode(
     parcel?.ogImageMode ?? parcel?.settings?.ogImageMode ?? 'auto'
   );
@@ -626,26 +694,35 @@ export async function syncLandOgPreviewIfStale({
     parcel?.ogPreviewSig ?? parcel?.settings?.ogPreviewSig ?? ''
   ).trim();
 
-  if (!force && storedUrl && storedSig && storedSig === liveSig) {
+  if (!allowForce && storedUrl && storedSig && storedSig === liveSig) {
     return null;
   }
 
   const syncKey = `${parcelId.toUpperCase()}:${liveSig}`;
-  if (!force && syncedLandOgKeys.has(syncKey)) return null;
-  if (!force && inflightLandOgSyncs.has(syncKey)) return inflightLandOgSyncs.get(syncKey);
+  if (!allowForce && cachedLandOgCompositions.has(syncKey)) {
+    return cachedLandOgCompositions.get(syncKey);
+  }
+  if (!allowForce && syncedLandOgKeys.has(syncKey)) return null;
+  if (!allowForce && inflightLandOgSyncs.has(syncKey)) return inflightLandOgSyncs.get(syncKey);
+
+  const effectiveApi = apiClient || api;
+  const effectiveRenderShot = renderShotFn || renderLandOgWebglShot;
+  const effectiveCompose = composeFn || composeBrandedOgPng;
 
   const task = (async () => {
     try {
-      const shot = await renderLandOgWebglShot(parcel, visible, {
+      const shot = await effectiveRenderShot(parcel, visible, {
         width: RECOMMENDED_OG_DIMENSIONS.width,
         height: RECOMMENDED_OG_DIMENSIONS.height,
-        force
+        force: allowForce
       });
       if (!shot?.isRealWebgl || !shot.dataUrl) return null;
       // Never poison R2 with fallback beacons when actual 3D artworks failed to load
       if (shot.expectedArtworkCount > 0 && shot.mountedArtworkCount === 0) return null;
+      // Non-owner backfill locks in the signature for other visitors, so require every artwork to load
+      if (canBackfill && shot.expectedArtworkCount > 0 && !shot.isComplete) return null;
 
-      const composed = await composeBrandedOgPng({
+      const composed = await effectiveCompose({
         backgroundDataUrl: shot.dataUrl,
         mode: 'auto',
         parcel,
@@ -656,20 +733,32 @@ export async function syncLandOgPreviewIfStale({
       });
       if (!composed) return null;
 
-      // Only cache partial-load uploads if at least every artwork loaded; otherwise allow retry later
-      if (shot.isComplete) {
-        syncedLandOgKeys.add(syncKey);
-      }
-      const res = await api.updateLandOgSettings(parcelId, {
+      const res = await effectiveApi.updateLandOgSettings(parcelId, {
         autoPreviewDataUrl: composed,
         contentSig: liveSig,
-        ...(force ? { ogImageMode: 'auto' } : {})
+        ...(canBackfill ? { backfillOnly: true } : {}),
+        ...(allowForce ? { ogImageMode: 'auto' } : {})
       });
+      const result = {
+        composed,
+        settings: res?.settings || null,
+        liveSig,
+        shot,
+        backfilled: Boolean(res?.backfilled)
+      };
       if (res?.settings) {
+        if (shot.isComplete || !shot.expectedArtworkCount) {
+          recordSyncedLandOgComposition(parcelId, liveSig, result);
+        }
         onOgSettingsUpdated?.(res.settings, composed);
       }
-      return { composed, settings: res?.settings || null, liveSig, shot };
-    } catch {
+      return result;
+    } catch (err) {
+      const status = err?.status ?? err?.statusCode;
+      if (canBackfill && (status === 403 || status === 409)) {
+        // Another viewer already synced this liveSig or owner switched away from auto mode
+        syncedLandOgKeys.add(syncKey);
+      }
       return null;
     } finally {
       inflightLandOgSyncs.delete(syncKey);

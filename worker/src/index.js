@@ -82,6 +82,7 @@ import {
   buildRangeAwareResponsePayload,
   buildSculptureOgMetadata,
   buildSculptureSharePageHtml,
+  canServeStaleRealLandPreview,
   computeLandOgContentSig,
   computeSculptureOgContentSig,
   decodeOgImageDataUrl,
@@ -5211,6 +5212,23 @@ export default {
           outMime = stored.mime || 'image/png';
           ogSource = 'auto-3d-fresh';
         }
+      } else if (
+        canServeStaleRealLandPreview({
+          ogMode,
+          autoUrl,
+          autoSig,
+          liveSig,
+          sculptures: parcelSculptures
+        })
+      ) {
+        // Prefer the previously captured real 3D mesh render over a generic diamond beacon
+        // (only when visible artwork count matches and >=1 custom-3D mesh has no inline voxels).
+        const stored = await readStoredOgImageBytes(autoUrl);
+        if (stored?.bytes?.length) {
+          outBytes = stored.bytes;
+          outMime = stored.mime || 'image/png';
+          ogSource = 'auto-3d-stale-mesh';
+        }
       }
 
       if (!outBytes) {
@@ -5224,16 +5242,22 @@ export default {
                 !s.hidden &&
                 s.id &&
                 !(Array.isArray(s.voxels) && s.voxels.length > 0) &&
-                s.previewDataUrl &&
-                !String(s.previewDataUrl).startsWith('data:')
+                ((s.previewDataUrl && !String(s.previewDataUrl).startsWith('data:')) ||
+                  (s.ogPreviewUrl && !String(s.ogPreviewUrl).startsWith('data:')))
             )
             .slice(0, 5);
           if (thumbCandidates.length > 0) {
             await Promise.allSettled(
               thumbCandidates.map(async (s) => {
-                const stored = await readStoredOgImageBytes(s.previewDataUrl);
-                if (stored?.bytes?.length && stored.mime === 'image/png') {
-                  previewImagesById[s.id] = stored.bytes;
+                const candidates = [s.previewDataUrl, s.ogPreviewUrl].filter(
+                  (u) => u && !String(u).startsWith('data:')
+                );
+                for (const candidateUrl of candidates) {
+                  const stored = await readStoredOgImageBytes(candidateUrl);
+                  if (stored?.bytes?.length && stored.mime === 'image/png') {
+                    previewImagesById[s.id] = stored.bytes;
+                    break;
+                  }
                 }
               })
             );
@@ -5249,7 +5273,7 @@ export default {
       }
 
       const cacheControl =
-        ogSource === 'dynamic-isometric'
+        ogSource === 'dynamic-isometric' || ogSource === 'auto-3d-stale-mesh'
           ? 'public, max-age=30, s-maxage=45, must-revalidate'
           : hasVersion
             ? 'public, max-age=300, s-maxage=900'
@@ -5555,6 +5579,12 @@ export default {
             actorKey: `user:${user.id}`,
             scope: 'land_og',
             content: body.customImageDataUrl
+          });
+        } else if (body?.backfillOnly && typeof body?.autoPreviewDataUrl === 'string' && body.autoPreviewDataUrl) {
+          await checkOrRecordMediaUploadDedupe(d1Adapter, {
+            actorKey: `user:${user.id}`,
+            scope: 'land_og_backfill',
+            content: body.autoPreviewDataUrl
           });
         }
         const out = await updateLandOgSettings(d1Adapter, {

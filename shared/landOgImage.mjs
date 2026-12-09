@@ -143,6 +143,156 @@ export function buildShortOgShareVersion(contentSig = '', updatedAt = '') {
 }
 
 /**
+ * Parses the visible artwork count embedded in a deterministic auto Land OG content signature
+ * (`auto-3-...` or `v2-auto-3-...`). Returns `null` when the signature does not match.
+ */
+export function extractOgSigArtworkCount(sig = '') {
+  const m = String(sig || '')
+    .trim()
+    .match(/^(?:v\d+-)?auto-(\d+)-/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+/**
+ * Returns `true` when at least one visible sculpture on a parcel is a custom-3D mesh without
+ * inline voxel cubes (which the server's pure-JS fallback can otherwise only sketch as a beacon).
+ */
+export function hasCustomMeshWithoutVoxels(sculptures = []) {
+  if (!Array.isArray(sculptures) || sculptures.length === 0) return false;
+  return sculptures.some(
+    (s) =>
+      s &&
+      !s.hidden &&
+      !(Array.isArray(s.voxels) && s.voxels.length > 0) &&
+      (s.modelType === 'custom-3d' || Number(s.voxelCount || 0) === 0)
+  );
+}
+
+/**
+ * Allows serving a previously stored real WebGL `auto` capture as a short-TTL fallback while a
+ * fresh signature capture is pending ONLY when:
+ *  - The land is in `auto` mode and has a stored preview URL + signature differing from `liveSig`.
+ *  - Stored and live signatures contain the EXACT same non-zero artwork count (so empty `auto-0`
+ *    captures or pre-addition shots never hide new/removed art).
+ *  - At least one visible artwork is a custom-3D mesh without voxels (so real rendered 3D geometry
+ *    wins over a generic diamond beacon until the refreshed v2 shot uploads).
+ */
+export function canServeStaleRealLandPreview({
+  ogMode = 'auto',
+  autoUrl = '',
+  autoSig = '',
+  liveSig = '',
+  sculptures = []
+} = {}) {
+  if (normalizeLandOgImageMode(ogMode) !== 'auto') return false;
+  const cleanUrl = String(autoUrl || '').trim();
+  const cleanAutoSig = String(autoSig || '').trim();
+  const cleanLiveSig = String(liveSig || '').trim();
+  if (!cleanUrl || !cleanAutoSig || !cleanLiveSig || cleanAutoSig === cleanLiveSig) return false;
+  const oldCount = extractOgSigArtworkCount(cleanAutoSig);
+  const newCount = extractOgSigArtworkCount(cleanLiveSig);
+  if (oldCount === null || newCount === null || oldCount < 1 || oldCount !== newCount) {
+    return false;
+  }
+  return hasCustomMeshWithoutVoxels(sculptures);
+}
+
+/**
+ * Checks pixel width & height from PNG, JPEG, or WebP headers without external decoders.
+ */
+export function parseOgImageDimensions(bytes, mime = '') {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 24) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const cleanMime = String(mime || '').toLowerCase();
+
+  // PNG: 8-byte signature + IHDR length + 'IHDR' + width (4) + height (4)
+  if (
+    (cleanMime === 'image/png' || !cleanMime) &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[12] === 0x49 &&
+    bytes[13] === 0x48 &&
+    bytes[14] === 0x44 &&
+    bytes[15] === 0x52
+  ) {
+    const width = view.getUint32(16, false);
+    const height = view.getUint32(20, false);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+
+  // JPEG: SOI (FF D8) followed by marker segments until SOF0..SOF3/SOF5..SOF7/SOF9..SOF11/SOF13..SOF15
+  if ((cleanMime === 'image/jpeg' || !cleanMime) && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let off = 2;
+    while (off + 4 < bytes.length) {
+      if (bytes[off] !== 0xff) {
+        off += 1;
+        continue;
+      }
+      while (off < bytes.length && bytes[off] === 0xff) off += 1;
+      if (off >= bytes.length) break;
+      const marker = bytes[off];
+      off += 1;
+      if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        continue;
+      }
+      if (off + 2 > bytes.length) break;
+      const segLen = view.getUint16(off, false);
+      if (segLen < 2 || off + segLen > bytes.length) break;
+      const isSof =
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf);
+      if (isSof && segLen >= 7) {
+        const height = view.getUint16(off + 3, false);
+        const width = view.getUint16(off + 5, false);
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      off += segLen;
+    }
+    return null;
+  }
+
+  // WebP: RIFF....WEBP + VP8X / VP8  / VP8L chunk
+  if (
+    (cleanMime === 'image/webp' || !cleanMime) &&
+    bytes.length >= 30 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (chunk === 'VP8X') {
+      const width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      return { width, height };
+    }
+    if (chunk === 'VP8 ' && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+      const width = view.getUint16(26, true) & 0x3fff;
+      const height = view.getUint16(28, true) & 0x3fff;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === 'VP8L' && bytes[20] === 0x2f) {
+      const bits = view.getUint32(21, true);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >>> 14) & 0x3fff) + 1;
+      return { width, height };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Checks whether a parcel's sculpture array is complete enough for auto-uploading an OG snapshot
  * (blocks the `auto-0` race where a populated parcel with `sculptureCount > 0` briefly passes `[]`
  * before `/api/lands/:id` finishes loading).
@@ -3067,14 +3217,27 @@ export function buildLandOgMetadata({
   const ogVersion = updatedStamp ? `${contentSig}-${updatedStamp}` : contentSig;
   const ogImageUrl = `${cleanApiOrigin}/api/og/land/${encodeURIComponent(cleanPid)}.png?v=${encodeURIComponent(ogVersion)}`;
   const ogMode = normalizeLandOgImageMode(parcel?.ogImageMode ?? parcel?.settings?.ogImageMode);
+  const storedAutoUrl = String(
+    parcel?.ogPreviewImageUrl ?? parcel?.settings?.ogPreviewImageUrl ?? ''
+  ).trim();
   const storedAutoSig = String(parcel?.ogPreviewSig ?? parcel?.settings?.ogPreviewSig ?? '').trim();
+  const isFreshAuto = Boolean(ogMode === 'auto' && storedAutoUrl && storedAutoSig && storedAutoSig === contentSig);
+  const isStaleMeshAuto =
+    !isFreshAuto &&
+    canServeStaleRealLandPreview({
+      ogMode,
+      autoUrl: storedAutoUrl,
+      autoSig: storedAutoSig,
+      liveSig: contentSig,
+      sculptures: visibleObjects
+    });
   const storedPreviewUrl =
     ogMode === 'custom'
       ? parcel?.ogCustomImageUrl ?? parcel?.settings?.ogCustomImageUrl
-      : ogMode === 'auto' && storedAutoSig && storedAutoSig === contentSig
-        ? parcel?.ogPreviewImageUrl ?? parcel?.settings?.ogPreviewImageUrl
+      : isFreshAuto || isStaleMeshAuto
+        ? storedAutoUrl
         : '';
-  // When no fresh auto snapshot matches contentSig, server outputs PNG (`renderLandOgPng`)
+  // When no stored auto snapshot will be served, server outputs PNG (`renderLandOgPng`)
   const ogImageMime = storedPreviewUrl ? detectOgImageMime(storedPreviewUrl) : 'image/png';
 
   const ogTitle = `${landName} — View & Build in 3D on SPRAY.LAND`;

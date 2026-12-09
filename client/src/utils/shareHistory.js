@@ -117,6 +117,22 @@ export function buildDefaultShareCaption({
   return `Check out ${cleanTitle} on SPRAY.LAND!`;
 }
 
+export function applyShareUrlVersion(rawUrl = '', version = '') {
+  const cleanUrl = String(rawUrl || '').trim();
+  const cleanV = String(version || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 24);
+  if (!cleanUrl || !cleanV) return cleanUrl;
+  try {
+    const parsed = new URL(cleanUrl);
+    parsed.searchParams.set('v', cleanV);
+    return parsed.toString();
+  } catch {
+    return cleanUrl;
+  }
+}
+
 export function normalizeShareHubPayload(raw = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const kind = VALID_KINDS.has(raw.kind) ? raw.kind : 'page';
@@ -210,6 +226,9 @@ export function normalizeShareHubPayload(raw = {}) {
     caption,
     isOwnLand: Boolean(raw.isOwnLand),
     version,
+    apiBase,
+    parcel: raw.parcel && typeof raw.parcel === 'object' ? raw.parcel : null,
+    sculptures: Array.isArray(raw.sculptures) ? raw.sculptures : null,
     initialPlatform,
     onOpenInstaStory: typeof raw.onOpenInstaStory === 'function' ? raw.onOpenInstaStory : null,
     onOpenQrModal: typeof raw.onOpenQrModal === 'function' ? raw.onOpenQrModal : null,
@@ -370,6 +389,8 @@ export function recordSharedItem(entry = {}, platform = 'copy') {
   const prevPlatforms = Array.isArray(prevMatch?.platforms) ? prevMatch.platforms : [];
   const mergedPlatforms = [cleanPlatform, ...prevPlatforms.filter((p) => p !== cleanPlatform)].slice(0, 6);
 
+  const rawPreview = String(entry.previewImageUrl || '').trim();
+  const safePreview = rawPreview && !rawPreview.startsWith('data:') ? rawPreview : '';
   const nextEntry = {
     id: prevMatch?.id || key,
     kind: VALID_KINDS.has(entry.kind) ? entry.kind : prevMatch?.kind || 'page',
@@ -379,7 +400,7 @@ export function recordSharedItem(entry = {}, platform = 'copy') {
     parcelId: String(entry.parcelId || prevMatch?.parcelId || '').trim().toUpperCase(),
     sculptureId: String(entry.sculptureId || prevMatch?.sculptureId || '').trim(),
     shareUrl: cleanUrl,
-    previewImageUrl: String(entry.previewImageUrl || prevMatch?.previewImageUrl || '').trim(),
+    previewImageUrl: safePreview || prevMatch?.previewImageUrl || '',
     lastPlatform: cleanPlatform,
     platforms: mergedPlatforms,
     sharedAt: Number(entry.sharedAt) || Date.now()
