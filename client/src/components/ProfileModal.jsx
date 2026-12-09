@@ -33,7 +33,12 @@ import {
   prepareProfileImageFile,
   prepareProfileImageFromUrl
 } from '../utils/profileImageHelper.js';
-import { useMeasurementUnits } from '../utils/measurementUnits.js';
+import {
+  formatArea,
+  formatShortLength,
+  formatVolume,
+  useMeasurementUnits
+} from '../utils/measurementUnits.js';
 import { isTelemetryOptedOut, setTelemetryOptedOut } from '../utils/clientTelemetry.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
@@ -316,10 +321,18 @@ export default function ProfileModal({
     };
   }, [isOwner, data?.mintStatus, notifCtx?.mintStatus]);
 
+  const landLimits = useMemo(
+    () => ({
+      ...LAND_VOLUME_LIMITS,
+      ...(config?.landVolumeLimits || config?.policy?.landVolumeLimits || {})
+    }),
+    [config]
+  );
+
   const mintAllowance = useMemo(() => {
     if (!isOwner) return null;
     const src = data?.mintStatus || notifCtx?.mintStatus || fallbackMintStatus || null;
-    const defaultMax = LAND_VOLUME_LIMITS.starterFreeHumanClaims;
+    const defaultMax = landLimits.starterFreeHumanClaims;
     if (src) {
       const maxSlots = Math.max(1, Number(src.maxSlots ?? defaultMax));
       const remainingSlots = Math.max(0, Number(src.remainingSlots ?? 0));
@@ -359,7 +372,7 @@ export default function ProfileModal({
       canMintDesktop: remainingSlots > 0,
       usedPct: Math.min(100, Math.round((Math.min(usedSlots, defaultMax) / defaultMax) * 100))
     };
-  }, [isOwner, data?.mintStatus, notifCtx?.mintStatus, fallbackMintStatus, lands]);
+  }, [isOwner, data?.mintStatus, notifCtx?.mintStatus, fallbackMintStatus, lands, landLimits.starterFreeHumanClaims]);
   const userRef = useRef(user);
   useEffect(() => {
     userRef.current = user;
@@ -1391,6 +1404,8 @@ export default function ProfileModal({
                       </InfoTip>
                     </div>
 
+                    <div className="profile-settings-group-label">Privacy &amp; Account</div>
+
                     <div
                       className="unit-setting-card profile-public-setting-card"
                       data-testid="profile-public-setting"
@@ -1488,6 +1503,8 @@ export default function ProfileModal({
                       </div>
                     )}
 
+                    <div className="profile-settings-group-label">Preferences &amp; AR</div>
+
                     <MeasurementUnitSetting />
 
                     <ArTrackingSettings
@@ -1528,6 +1545,8 @@ export default function ProfileModal({
                         </button>
                       </div>
                     </div>
+
+                    <div className="profile-settings-group-label">Connected Agents</div>
 
                     <div className="profile-settings-agent-note" data-testid="profile-agent-sync-note">
                       <XeroIcon emoji="🤖" size={13} />
@@ -2105,104 +2124,112 @@ export default function ProfileModal({
               </form>
             )}
 
-            {/* Dynamic Feature Rating (X / 100) — "i" opens https://new.spray.land visual changelog in a new tab */}
-            <div
-              className="profile-feature-rating-bar"
-              data-testid="profile-feature-rating"
-              data-feature-score={featureRating.score}
-              data-feature-completed={featureRating.completedCount}
-              data-feature-total={featureRating.totalFeatures}
+            {/* Organized Overview Card: KPI Stats + Feature Rating */}
+            <section
+              className="card profile-overview-card"
+              data-testid="profile-overview-card"
+              aria-label="Creator overview and stats"
             >
-              <div className="profile-feature-rating-left">
-                <XeroIcon emoji="⭐" size={14} />
-                <span className="profile-feature-rating-label">Feature Rating</span>
-                <strong className="profile-feature-rating-score mono" data-testid="profile-feature-score-value">
-                  {featureRating.score}/100
-                </strong>
-                <a
-                  href={whatsNewUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="info-tip-btn profile-feature-info-link"
-                  data-testid="profile-feature-info-link"
-                  onClick={() => markWhatsNewReleaseSeen()}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) markWhatsNewReleaseSeen();
-                  }}
-                  aria-label="Open What's New feature changelog & checklist in a new tab"
-                  title="See all new features & what to try next (opens new.spray.land in a new tab)"
+              <div className="profile-section-eyebrow">Overview</div>
+              <div className="profile-stats-grid" data-testid="profile-stats-grid">
+                <div className="profile-stat-box">
+                  <div className="profile-stat-val mono">{stats.landCount}</div>
+                  <div className="profile-stat-lbl">Lands</div>
+                </div>
+                <div className="profile-stat-box">
+                  <div className="profile-stat-val mono">{stats.sculptureCount}</div>
+                  <div className="profile-stat-lbl">Sculptures</div>
+                </div>
+                <div className="profile-stat-box">
+                  <div className="profile-stat-val mono">{Number(stats.totalBlocks || 0).toLocaleString()}</div>
+                  <div className="profile-stat-lbl">3D Blocks</div>
+                </div>
+                <div
+                  className="profile-stat-box"
+                  data-testid="profile-stat-lands-visited-irl"
+                  title="Distinct Lands visited in person (IRL)"
                 >
-                  i
-                </a>
-                {featureRating.newUncompletedCount > 0 && (
+                  <div className="profile-stat-val mono" data-testid="profile-stat-lands-visited-irl-val">
+                    {Number(stats.landsVisitedIrl || 0).toLocaleString()}
+                  </div>
+                  <div className="profile-stat-lbl">Lands Visited IRL</div>
+                </div>
+                <div className="profile-stat-box" data-testid="profile-stat-actions">
+                  <div className="profile-stat-val mono">
+                    {isOwner ? Math.max(Number(stats.actionCount || 0), combinedActions.length) : stats.actionCount}
+                  </div>
+                  <div className="profile-stat-lbl">Actions</div>
+                </div>
+              </div>
+
+              {/* Dynamic Feature Rating (X / 100) — "i" opens https://new.spray.land visual changelog in a new tab */}
+              <div
+                className="profile-feature-rating-bar is-integrated"
+                data-testid="profile-feature-rating"
+                data-feature-score={featureRating.score}
+                data-feature-completed={featureRating.completedCount}
+                data-feature-total={featureRating.totalFeatures}
+              >
+                <div className="profile-feature-rating-left">
+                  <XeroIcon emoji="⭐" size={14} />
+                  <span className="profile-feature-rating-label">Feature Rating</span>
+                  <strong className="profile-feature-rating-score mono" data-testid="profile-feature-score-value">
+                    {featureRating.score}/100
+                  </strong>
                   <a
                     href={whatsNewUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="profile-feature-new-pill"
-                    data-testid="profile-feature-new-pill"
+                    className="info-tip-btn profile-feature-info-link"
+                    data-testid="profile-feature-info-link"
                     onClick={() => markWhatsNewReleaseSeen()}
                     onAuxClick={(e) => {
                       if (e.button === 1) markWhatsNewReleaseSeen();
                     }}
-                    title="New features available to try — click to view changelog"
+                    aria-label="Open What's New feature changelog & checklist in a new tab"
+                    title="See all new features & what to try next (opens new.spray.land in a new tab)"
                   >
-                    ✨ {featureRating.newUncompletedCount} new
+                    i
                   </a>
-                )}
-              </div>
-              <div className="profile-feature-rating-track" aria-hidden="true">
-                <div
-                  className="profile-feature-rating-fill"
-                  style={{ width: `${featureRating.score}%` }}
-                />
-              </div>
-            </div>
-
-            {/* Stats Row */}
-            <div className="profile-stats-grid" data-testid="profile-stats-grid">
-              <div className="profile-stat-box">
-                <div className="profile-stat-val">{stats.landCount}</div>
-                <div className="profile-stat-lbl">Lands</div>
-              </div>
-              <div className="profile-stat-box">
-                <div className="profile-stat-val">{stats.sculptureCount}</div>
-                <div className="profile-stat-lbl">Sculptures</div>
-              </div>
-              <div className="profile-stat-box">
-                <div className="profile-stat-val">{Number(stats.totalBlocks || 0).toLocaleString()}</div>
-                <div className="profile-stat-lbl">3D Blocks</div>
-              </div>
-              <div
-                className="profile-stat-box"
-                data-testid="profile-stat-lands-visited-irl"
-                title="Distinct Lands visited in person (IRL)"
-              >
-                <div className="profile-stat-val" data-testid="profile-stat-lands-visited-irl-val">
-                  {Number(stats.landsVisitedIrl || 0).toLocaleString()}
+                  {featureRating.newUncompletedCount > 0 && (
+                    <a
+                      href={whatsNewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="profile-feature-new-pill"
+                      data-testid="profile-feature-new-pill"
+                      onClick={() => markWhatsNewReleaseSeen()}
+                      onAuxClick={(e) => {
+                        if (e.button === 1) markWhatsNewReleaseSeen();
+                      }}
+                      title="New features available to try — click to view changelog"
+                    >
+                      ✨ {featureRating.newUncompletedCount} new
+                    </a>
+                  )}
                 </div>
-                <div className="profile-stat-lbl">Lands Visited IRL</div>
-              </div>
-              <div className="profile-stat-box" data-testid="profile-stat-actions">
-                <div className="profile-stat-val">
-                  {isOwner ? Math.max(Number(stats.actionCount || 0), combinedActions.length) : stats.actionCount}
+                <div className="profile-feature-rating-track" aria-hidden="true">
+                  <div
+                    className="profile-feature-rating-fill"
+                    style={{ width: `${featureRating.score}%` }}
+                  />
                 </div>
-                <div className="profile-stat-lbl">Actions</div>
               </div>
-            </div>
+            </section>
 
-            {/* Owner Land Mint Allowance Card (organized slot breakdown + "i" details) */}
+            {/* Owner Land Capacity & 3D Plot Limits Card (unified starter slots + plot size caps) */}
             {isOwner && mintAllowance && (
-              <div
+              <section
                 className={`card profile-mint-card ${
                   mintAllowance.canMintDesktop ? 'is-open' : 'is-full'
                 }`}
                 data-testid="profile-mint-allowance"
+                aria-label="Land capacity and 3D plot limits"
               >
                 <div className="profile-mint-head">
                   <div className="profile-mint-title-row">
                     <span className="profile-mint-title">
-                      <XeroIcon emoji="🏗️" size={14} /> Land Mints Allowed
+                      <XeroIcon emoji="🏗️" size={14} /> Land Capacity &amp; Limits
                     </span>
                     <InfoTip title="How Land Mint Allowances Work" mode="inline">
                       <div className="profile-mint-tip-body">
@@ -2260,14 +2287,24 @@ export default function ProfileModal({
                       </div>
                     </InfoTip>
                   </div>
-                  <span
-                    className={`profile-mint-pill mono ${
-                      mintAllowance.canMintDesktop ? 'is-open' : 'is-full'
-                    }`}
-                    data-testid="profile-mint-status-pill"
-                  >
-                    {mintAllowance.remainingSlots} / {mintAllowance.maxSlots} open
-                  </span>
+                  <div className="profile-mint-pill-group">
+                    <span
+                      className={`profile-mint-used-pill mono ${
+                        mintAllowance.canMintDesktop ? '' : 'is-full'
+                      }`.trim()}
+                      data-testid="land-mint-capacity-badge"
+                    >
+                      {mintAllowance.usedSlots}/{mintAllowance.maxSlots} starter slots used
+                    </span>
+                    <span
+                      className={`profile-mint-pill mono ${
+                        mintAllowance.canMintDesktop ? 'is-open' : 'is-full'
+                      }`}
+                      data-testid="profile-mint-status-pill"
+                    >
+                      {mintAllowance.remainingSlots} / {mintAllowance.maxSlots} open
+                    </span>
+                  </div>
                 </div>
 
                 <div
@@ -2301,11 +2338,69 @@ export default function ProfileModal({
                     >
                       {mintAllowance.unbuiltCount}
                     </div>
-                    <div className="profile-mint-metric-lbl">Need Human Art</div>
+                    <div className="profile-mint-metric-lbl">
+                      Need Human Art
+                      {mintAllowance.forfeitedSlots > 0
+                        ? ` · ${mintAllowance.forfeitedSlots} expired`
+                        : ''}
+                    </div>
                   </div>
                   <div className="profile-mint-metric">
                     <div className="profile-mint-metric-val">Unlimited</div>
                     <div className="profile-mint-metric-lbl">Mobile AR Mints</div>
+                  </div>
+                </div>
+
+                {/* 3D Plot Size & Claim Limits (moved from Desktop Land Builder sidebar) */}
+                <div className="profile-limits-block" data-testid="land-limits-card">
+                  <div className="profile-limits-head">
+                    <span className="profile-section-eyebrow">3D Plot Limits</span>
+                    <InfoTip title="3D Land Limits & Rules" align="right" mode="inline">
+                      <div className="profile-mint-tip-body">
+                        <div>
+                          <strong>Width / Depth:</strong>{' '}
+                          {formatShortLength(landLimits.minWidthMeters, unitSystem, { decimals: 0 })}–
+                          {formatShortLength(landLimits.maxWidthMeters, unitSystem, { decimals: 0 })} (max{' '}
+                          {formatArea(landLimits.maxFootprintAreaSqM, unitSystem)})
+                        </div>
+                        <div>
+                          <strong>Height (Z):</strong>{' '}
+                          {formatShortLength(landLimits.minHeightMeters, unitSystem, { decimals: 0 })}–
+                          {formatShortLength(landLimits.maxHeightMeters, unitSystem, { decimals: 0 })} (max{' '}
+                          {formatVolume(landLimits.maxVolumeCubicM, unitSystem)})
+                        </div>
+                        <div>
+                          <strong>Rotation:</strong> {landLimits.rotationMinDeg}°–
+                          {landLimits.rotationMaxDeg}° · <strong>Batch:</strong> up to{' '}
+                          {landLimits.maxSelectionBatch} plots
+                        </div>
+                        <div>
+                          Humans get {landLimits.starterFreeHumanClaims} free starter Desktop lands.
+                          Build a sculpture on one to unlock another Desktop slot, or sculpt IRL on
+                          mobile anytime!
+                        </div>
+                      </div>
+                    </InfoTip>
+                  </div>
+                  <div className="profile-limits-grid">
+                    <div className="profile-limit-tile">
+                      <div className="profile-limit-val mono">
+                        {formatArea(landLimits.maxFootprintAreaSqM, unitSystem)}
+                      </div>
+                      <div className="profile-limit-lbl">Max Footprint</div>
+                    </div>
+                    <div className="profile-limit-tile">
+                      <div className="profile-limit-val mono">
+                        {formatVolume(landLimits.maxVolumeCubicM, unitSystem)}
+                      </div>
+                      <div className="profile-limit-lbl">Max Volume</div>
+                    </div>
+                    <div className="profile-limit-tile">
+                      <div className="profile-limit-val mono">
+                        {landLimits.starterFreeHumanClaims}{' '}
+                      </div>
+                      <div className="profile-limit-lbl">free human claims</div>
+                    </div>
                   </div>
                 </div>
 
@@ -2337,7 +2432,7 @@ export default function ProfileModal({
                     </button>
                   )}
                 </div>
-              </div>
+              </section>
             )}
 
             {/* Camera Snapshots Scrub Bar (hidden completely until user has visited lands & made art on land) */}

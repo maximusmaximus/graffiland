@@ -549,6 +549,9 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
     const { default: DesktopLandBuilderPanel } = await loadJsxModule(
       'client/src/components/DesktopLandBuilderPanel.jsx'
     );
+    const { default: ProfileModal } = await loadJsxModule(
+      'client/src/components/ProfileModal.jsx'
+    );
     const { default: StudioDockDrawer } = await loadJsxModule(
       'client/src/components/studio/StudioDockDrawer.jsx'
     );
@@ -595,6 +598,20 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
             onMintDraft: () => {},
             onMintAll: () => {},
             user: { id: 'u1', name: 'Tester' }
+          }),
+          React.createElement(ProfileModal, {
+            handle: 'tester',
+            user: { id: 'u1', username: 'tester', name: 'Tester' },
+            fetchProfileFn: async () => ({
+              profile: { id: 'u1', username: 'tester', displayName: '@tester', profilePublic: true },
+              stats: { landCount: 1, sculptureCount: 0, totalBlocks: 0, actionCount: 1 },
+              mintStatus: { usedSlots: 15, maxSlots: 21, remainingSlots: 6, forfeitedSlots: 0, unbuiltParcels: [] },
+              lands: [],
+              sculptures: [],
+              listings: [],
+              actions: []
+            }),
+            onClose: () => {}
           }),
           React.createElement(StudioDockDrawer, {
             dockOpen: true,
@@ -653,9 +670,11 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
     try {
       // Imperial mode (e.g. US user even when inspecting a Paris draft!)
       const impView = renderUnitSuite('imperial');
-      const impLimits = impView.getByTestId('land-limits-card').textContent;
+      const impLimitsEl = await impView.findByTestId('land-limits-card');
+      const impLimits = impLimitsEl.textContent;
       assert.ok(impLimits.includes('53,820 ft²'), `Expected imperial area limit, got: ${impLimits}`);
       assert.ok(impLimits.includes('17,657,333 ft³'), `Expected imperial volume limit, got: ${impLimits}`);
+      assert.equal(impView.getByTestId('land-mint-capacity-badge').textContent.trim(), '15/21 starter slots used');
       RTL.fireEvent.click(impView.getByTestId('land-sliders-toggle'));
       assert.ok(impView.getByLabelText('Width (ft)'));
       assert.ok(impView.getByLabelText('Depth (ft)'));
@@ -669,7 +688,8 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
 
       // Metric mode (e.g. EU / DE / JP user)
       const metView = renderUnitSuite('metric');
-      const metLimits = metView.getByTestId('land-limits-card').textContent;
+      const metLimitsEl = await metView.findByTestId('land-limits-card');
+      const metLimits = metLimitsEl.textContent;
       assert.ok(metLimits.includes('5,000 m²'), `Expected metric area limit, got: ${metLimits}`);
       assert.ok(metLimits.includes('500,000 m³'), `Expected metric volume limit, got: ${metLimits}`);
       RTL.fireEvent.click(metView.getByTestId('land-sliders-toggle'));

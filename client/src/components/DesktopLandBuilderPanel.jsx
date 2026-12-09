@@ -659,47 +659,6 @@ export function DesktopLandBuilderPanel({
           </div>
         )}
 
-      <div className="land-limits-compact" data-testid="land-limits-card">
-        <span className="mono">
-          Limits: <b>{formatArea(limits.maxFootprintAreaSqM, unitSystem)}</b> ·{' '}
-          <b>{formatVolume(limits.maxVolumeCubicM, unitSystem)}</b> ·{' '}
-          <b>{limits.starterFreeHumanClaims} free human claims</b>
-        </span>
-        {user &&
-          mintStatus &&
-          Number.isFinite(Number(mintStatus.usedSlots)) &&
-          Number.isFinite(Number(mintStatus.maxSlots)) && (
-            <span
-              className={`land-limits-slot-pill ${
-                Number(mintStatus.remainingSlots ?? 0) === 0 ? 'is-full' : ''
-              }`}
-              data-testid="land-mint-capacity-badge"
-            >
-              {mintStatus.usedSlots}/{mintStatus.maxSlots} starter slots used
-            </span>
-          )}
-        <InfoTip title="3D Land Limits & Rules" align="right">
-          <div>
-            Width / Depth: {formatShortLength(limits.minWidthMeters, unitSystem, { decimals: 0 })}–
-            {formatShortLength(limits.maxWidthMeters, unitSystem, { decimals: 0 })} (max{' '}
-            {formatArea(limits.maxFootprintAreaSqM, unitSystem)})
-          </div>
-          <div>
-            Height (Z): {formatShortLength(limits.minHeightMeters, unitSystem, { decimals: 0 })}–
-            {formatShortLength(limits.maxHeightMeters, unitSystem, { decimals: 0 })} (max{' '}
-            {formatVolume(limits.maxVolumeCubicM, unitSystem)})
-          </div>
-          <div>
-            Rotation: {limits.rotationMinDeg}°–{limits.rotationMaxDeg}° · Batch: up to{' '}
-            {limits.maxSelectionBatch} plots
-          </div>
-          <div>
-            Humans get {limits.starterFreeHumanClaims} free starter Desktop lands. Build a sculpture
-            on one to unlock another Desktop slot, or sculpt IRL on mobile anytime!
-          </div>
-        </InfoTip>
-      </div>
-
       {/* Anti-Spam / Rate-Limit Cooldown Alert Card (distinct from 21-slot starter limit) */}
       {mintLimitError && isRateLimitAlert && (() => {
         const slotUsed =

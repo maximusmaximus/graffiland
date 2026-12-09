@@ -306,8 +306,9 @@ describe('DesktopLandBuilderPanel cooldown vs starter-limit UI alerts', () => {
       })
     );
 
-    const badge = view.getByTestId('land-mint-capacity-badge');
-    assert.ok(badge.textContent.includes('3/21 starter slots used'));
+    // Static limits badge moved to User Profile; cooldown alert card preserves live true slot breakdown
+    assert.equal(view.queryByTestId('land-limits-card'), null);
+    assert.equal(view.queryByTestId('land-mint-capacity-badge'), null);
 
     const cooldownCard = view.getByTestId('mint-cooldown-notification');
     assert.ok(cooldownCard.textContent.includes('Anti-Spam Cooldown'));
