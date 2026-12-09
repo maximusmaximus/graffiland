@@ -16,13 +16,12 @@ import { buildSelectionUrlAndTitle } from '../utils/appUrlSync.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import {
   buildLandOgShareUrl,
-  buildLandShareToXUrl,
   buildSculptureOgShareUrl,
   buildApprovalToastCopyActions,
   buildSculptureShareUrl,
-  buildShareToXUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
+import { openShareHub } from '../utils/shareHistory.js';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import {
   buildLandChatLockNoticeOptions,
@@ -76,7 +75,6 @@ import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { recordUserAction } from '../utils/userHistory.js';
 import BarcodeIcon from './BarcodeIcon.jsx';
-import CopyLinkIcon from './CopyLinkIcon.jsx';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -87,9 +85,9 @@ import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import PreviewCalloutActions from './PreviewCalloutActions.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
+import ShareIcon from './ShareIcon.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
-import XLogoIcon from './XLogoIcon.jsx';
 import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 import MobileIsometricMap from './studio/MobileIsometricMap.jsx';
@@ -233,7 +231,7 @@ export default function PlotVisitView({
   // Inline land management states
   const [editingLand, setEditingLand] = useState(false);
   const [landNameDraft, setLandNameDraft] = useState('');
-  const [labelLinkCopied, setLabelLinkCopied] = useState(false);
+  const [, setLabelLinkCopied] = useState(false);
   const [qrPopupParcel, setQrPopupParcel] = useState(null);
   const labelLinkCopyTimerRef = useRef(null);
   const autoDirectedParcelRef = useRef('');
@@ -2774,49 +2772,44 @@ export default function PlotVisitView({
           <div className="plot-visit-header-actions" data-testid="plot-visit-header-actions">
             <GlobalNotificationBell compact testId="plot-visit-notif-bell-btn" />
             {activeParcel && !isPreviewMode && (
-              <>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${
-                    highlightLandShareButtons ? 'is-share-highlighted' : ''
-                  }`.trim()}
-                  data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
-                  aria-label="Copy parcel share link"
-                  title={
-                    highlightLandShareButtons
-                      ? `Model is live! Copy share link for ${landDisplayName}`
-                      : 'Copy share link'
-                  }
-                  onClick={handleCopyShareLink}
-                  data-testid="plot-share-btn"
-                >
-                  <XeroIcon emoji="🔗" size={16} />
-                </button>
-                <a
-                  href={buildLandShareToXUrl({
+              <button
+                type="button"
+                className={`btn btn-sm plot-share-hub-btn ${
+                  highlightLandShareButtons ? 'is-share-highlighted' : ''
+                }`.trim()}
+                data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
+                aria-label={`Share ${landDisplayName}`}
+                title={
+                  highlightLandShareButtons
+                    ? `Model is live! Share ${landDisplayName}`
+                    : `Share ${landDisplayName} (link, X, Instagram, QR & more)`
+                }
+                onClick={() => {
+                  const ogUrl = buildLandOgShareUrl({
                     parcelId: activeParcel.parcelId,
                     customName: activeParcel.customName || '',
                     landName: landDisplayName,
-                    isOwnLand: isLandOwner,
                     version: liveOgShareVersion
-                  })}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={`btn btn-sm plot-share-x-btn ${
-                    highlightLandShareButtons ? 'is-share-highlighted' : ''
-                  }`.trim()}
-                  data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
-                  aria-label={`Share ${landDisplayName} on X`}
-                  title={
-                    highlightLandShareButtons
-                      ? `Model is live! Share ${landDisplayName} on X (Twitter)`
-                      : `Share ${landDisplayName} on X (Twitter)`
-                  }
-                  data-testid="plot-share-x-btn"
-                >
-                  <XLogoIcon size={14} />
-                </a>
-              </>
+                  });
+                  const opened = openShareHub({
+                    kind: 'land',
+                    parcelId: activeParcel.parcelId,
+                    parcel: activeParcel,
+                    title: landDisplayName,
+                    landName: landDisplayName,
+                    subtitle: activeParcel.parcelId,
+                    shareUrl: ogUrl,
+                    previewImageUrl: activeParcel.ogPreviewImageUrl || '',
+                    isOwnLand: isLandOwner,
+                    version: liveOgShareVersion,
+                    onOpenQrModal: () => setQrPopupParcel(activeParcel)
+                  });
+                  if (!opened) handleCopyShareLink();
+                }}
+                data-testid="plot-share-btn"
+              >
+                <ShareIcon size={16} />
+              </button>
             )}
             <button
               type="button"
@@ -3294,183 +3287,158 @@ export default function PlotVisitView({
                           transform: 'translateX(-50%)'
                         }}
                       >
-                        {isLandOwner && (
+                        <div className="map3d-land-label-pill-anchor">
                           <div
-                            className="plot-iso-land-owner-row"
-                            data-testid="plot-land-owner-actions"
-                            onClick={(e) => e.stopPropagation()}
+                            className={`plot-iso-land-label-pill is-focused ${
+                              selectedTarget === 'land' ? 'is-selected' : ''
+                            } ${
+                              activeTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
+                            } ${isEmptyLand ? 'is-empty-land' : ''} ${
+                              isPreviewMode ? 'is-preview-mode' : ''
+                            } ${highlightLandShareButtons ? 'has-share-highlight' : ''}`.trim()}
+                            data-focused="true"
+                            data-empty-land={isEmptyLand ? 'true' : 'false'}
+                            data-land-lifecycle={activeTheme.status}
+                            data-preview-mode={isPreviewMode ? 'true' : undefined}
+                            data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
                           >
-                            {onOpenAddLandItem && (
+                            <button
+                              type="button"
+                              className={`plot-iso-land-label-btn ${
+                                selectedTarget === 'land' ? 'is-selected' : ''
+                              }`}
+                              data-testid="plot-land-label"
+                              onClick={handleSelectLandTarget}
+                              title={`Center ${landDisplayName}`}
+                            >
+                              <span className="plot-iso-land-dot" aria-hidden="true" />
+                              <span className="plot-iso-land-label-text">
+                                <span className="plot-iso-land-name">{landDisplayName}</span>
+                              </span>
+                            </button>
+                            {canOpenPlotChat && (
                               <button
                                 type="button"
-                                className={`map3d-owned-plus-btn ${isFrozen ? 'is-frozen' : ''}`}
-                                data-testid="plot-land-label-owner-add-btn"
-                                aria-label={`Add 3D item to ${landDisplayName}`}
-                                title={`Add 3D item to ${landDisplayName}`}
+                                className="plot-iso-land-chat-btn"
+                                data-testid="plot-land-label-chat-btn"
+                                aria-label={
+                                  isDesktop
+                                    ? `Enter Land Chat for ${landDisplayName}`
+                                    : `Enter Chat for ${landDisplayName}`
+                                }
+                                title={
+                                  isDesktop
+                                    ? `Enter Land Chat for ${landDisplayName}`
+                                    : `Enter Chat for ${landDisplayName}`
+                                }
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  onOpenAddLandItem(activeParcel.parcelId);
+                                  onOpenLandChat(plotChatLand, plotChatTarget);
                                 }}
                               >
-                                {isFrozen ? '+ ❄️' : '+'}
+                                <XeroIcon emoji="💬" size={19} />
+                              </button>
+                            )}
+                            {canShowDirections && (
+                              <a
+                                href={directionsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="plot-iso-land-nav-btn"
+                                data-testid="plot-land-label-nav-btn"
+                                aria-label={`Navigate to ${landDisplayName}`}
+                                title={`Navigate to ${landDisplayName}`}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <XeroIcon emoji="🧭" size={18} />
+                              </a>
+                            )}
+                            {isLandOwner && (
+                              <button
+                                type="button"
+                                className="plot-iso-land-edit-btn"
+                                data-testid="plot-land-label-owner-rename-btn"
+                                aria-label={`Rename or edit ${landDisplayName}`}
+                                title={`Rename or edit ${landDisplayName}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOwnerRenameShortcut();
+                                }}
+                              >
+                                ✎
                               </button>
                             )}
                             <button
                               type="button"
-                              className="map3d-owned-mini-btn"
-                              data-testid="plot-land-label-owner-rename-btn"
-                              aria-label={`Rename or edit ${landDisplayName}`}
-                              title={`Rename or edit ${landDisplayName}`}
+                              className="plot-iso-land-qr-btn"
+                              data-testid="plot-land-label-qr-btn"
+                              aria-label={`Scan QR code for mobile directions to ${landDisplayName}`}
+                              title={`Scan QR code on mobile camera for directions to ${landDisplayName}`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleOwnerRenameShortcut();
+                                setQrPopupParcel(activeParcel);
                               }}
                             >
-                              ✎
+                              <BarcodeIcon size={19} />
                             </button>
+                            {!isPreviewMode && (
+                              <button
+                                type="button"
+                                className={`plot-iso-land-share-btn ${
+                                  highlightLandShareButtons ? 'is-share-highlighted' : ''
+                                }`.trim()}
+                                data-testid="plot-land-label-share-btn"
+                                data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
+                                aria-label={`Share ${landDisplayName}`}
+                                title={
+                                  highlightLandShareButtons
+                                    ? `Model is live! Share ${landDisplayName}`
+                                    : `Share ${landDisplayName} (link, X, Instagram, QR & more)`
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const ogUrl = buildLandOgShareUrl({
+                                    parcelId: activeParcel.parcelId,
+                                    customName: activeParcel.customName || '',
+                                    landName: landDisplayName,
+                                    version: liveOgShareVersion
+                                  });
+                                  const opened = openShareHub({
+                                    kind: 'land',
+                                    parcelId: activeParcel.parcelId,
+                                    parcel: activeParcel,
+                                    title: landDisplayName,
+                                    landName: landDisplayName,
+                                    subtitle: activeParcel.parcelId,
+                                    shareUrl: ogUrl,
+                                    previewImageUrl: activeParcel.ogPreviewImageUrl || '',
+                                    isOwnLand: isLandOwner,
+                                    version: liveOgShareVersion,
+                                    onOpenQrModal: () => setQrPopupParcel(activeParcel)
+                                  });
+                                  if (!opened) handleCopyShareLink();
+                                }}
+                              >
+                                <ShareIcon size={17} />
+                              </button>
+                            )}
                           </div>
-                        )}
-                        <div
-                          className={`plot-iso-land-label-pill is-focused ${
-                            selectedTarget === 'land' ? 'is-selected' : ''
-                          } ${
-                            activeTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
-                          } ${isEmptyLand ? 'is-empty-land' : ''} ${
-                            isPreviewMode ? 'is-preview-mode' : ''
-                          } ${highlightLandShareButtons ? 'has-share-highlight' : ''}`.trim()}
-                          data-focused="true"
-                          data-empty-land={isEmptyLand ? 'true' : 'false'}
-                          data-land-lifecycle={activeTheme.status}
-                          data-preview-mode={isPreviewMode ? 'true' : undefined}
-                          data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
-                        >
-                          <button
-                            type="button"
-                            className={`plot-iso-land-label-btn ${
-                              selectedTarget === 'land' ? 'is-selected' : ''
-                            }`}
-                            data-testid="plot-land-label"
-                            onClick={handleSelectLandTarget}
-                            title={`Center ${landDisplayName}`}
-                          >
-                            <span className="plot-iso-land-dot" aria-hidden="true" />
-                            <span className="plot-iso-land-label-text">
-                              <span className="plot-iso-land-name">{landDisplayName}</span>
-                            </span>
-                          </button>
-                          {canOpenPlotChat && (
-                            <button
-                              type="button"
-                              className="plot-iso-land-chat-btn"
-                              data-testid="plot-land-label-chat-btn"
-                              aria-label={
-                                isDesktop
-                                  ? `Enter Land Chat for ${landDisplayName}`
-                                  : `Enter Chat for ${landDisplayName}`
-                              }
-                              title={
-                                isDesktop
-                                  ? `Enter Land Chat for ${landDisplayName}`
-                                  : `Enter Chat for ${landDisplayName}`
-                              }
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenLandChat(plotChatLand, plotChatTarget);
-                              }}
-                            >
-                              <XeroIcon emoji="💬" size={19} />
-                            </button>
-                          )}
                           {onOpenAddLandItem && (
                             <button
                               type="button"
-                              className="plot-iso-land-search-btn"
-                              data-testid="plot-land-label-search-add-btn"
-                              aria-label={`Search and add 3D models to ${landDisplayName}`}
-                              title={`Search & add 3D models to ${landDisplayName}`}
+                              className={`map3d-owned-plus-btn map3d-land-label-corner-plus ${
+                                isFrozen ? 'is-frozen' : ''
+                              } ${isLandOwner ? '' : 'is-public'}`.trim()}
+                              data-testid="plot-land-label-owner-add-btn"
+                              aria-label={`Add 3D model to ${landDisplayName}`}
+                              title={`Add 3D model to ${landDisplayName}`}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onOpenAddLandItem(activeParcel.parcelId);
                               }}
                             >
-                              <XeroIcon emoji="🔍" size={19} />
+                              {isFrozen ? '+❄️' : '+'}
                             </button>
-                          )}
-                          {canShowDirections && (
-                            <a
-                              href={directionsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="plot-iso-land-nav-btn"
-                              data-testid="plot-land-label-nav-btn"
-                              aria-label={`Navigate to ${landDisplayName}`}
-                              title={`Navigate to ${landDisplayName}`}
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <XeroIcon emoji="🧭" size={18} />
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            className="plot-iso-land-qr-btn"
-                            data-testid="plot-land-label-qr-btn"
-                            aria-label={`Scan QR code for mobile directions to ${landDisplayName}`}
-                            title={`Scan QR code on mobile camera for directions to ${landDisplayName}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setQrPopupParcel(activeParcel);
-                            }}
-                          >
-                            <BarcodeIcon size={19} />
-                          </button>
-                          {!isPreviewMode && (
-                            <>
-                              <button
-                                type="button"
-                                className={`plot-iso-land-copy-btn ${labelLinkCopied ? 'is-copied' : ''} ${
-                                  highlightLandShareButtons ? 'is-share-highlighted' : ''
-                                }`.trim()}
-                                data-testid="plot-land-label-copy-btn"
-                                data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
-                                aria-label={`Copy share link for ${landDisplayName}`}
-                                title={
-                                  highlightLandShareButtons
-                                    ? `Model is live! Copy share link for ${landDisplayName}`
-                                    : `Copy share link for ${landDisplayName}`
-                                }
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleCopyShareLink();
-                                }}
-                              >
-                                {labelLinkCopied ? '✓' : <CopyLinkIcon size={19} />}
-                              </button>
-                              <a
-                                href={buildLandShareToXUrl({
-                                  parcelId: activeParcel.parcelId,
-                                  customName: activeParcel.customName || '',
-                                  landName: landDisplayName,
-                                  isOwnLand: isLandOwner,
-                                  version: liveOgShareVersion
-                                })}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className={`plot-iso-land-x-btn ${
-                                  highlightLandShareButtons ? 'is-share-highlighted' : ''
-                                }`.trim()}
-                                data-testid="plot-land-label-x-btn"
-                                data-share-highlighted={highlightLandShareButtons ? 'true' : undefined}
-                                aria-label={`Share ${landDisplayName} on X`}
-                                title={
-                                  highlightLandShareButtons
-                                    ? `Model is live! Share ${landDisplayName} on X (Twitter)`
-                                    : `Share ${landDisplayName} on X (Twitter)`
-                                }
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <XLogoIcon size={16} />
-                              </a>
-                            </>
                           )}
                         </div>
                       </div>
@@ -3654,19 +3622,26 @@ export default function PlotVisitView({
                             <button
                               type="button"
                               className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                              data-testid="plot-artwork-label-copy-btn"
+                              data-testid="plot-artwork-label-share-btn"
                               data-sculpture-id={c.sculptureId}
                               data-share-url={c.shareUrl || c.sculptureUrl}
-                              aria-label={`Copy share link for ${c.title}`}
-                              title={
-                                isCopied ? 'Copied share link!' : `Share link for "${c.title}"`
-                              }
+                              aria-label={`Share ${c.title}`}
+                              title={`Share "${c.title}"`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleCopyLabelArtworkLink(c.sculpture);
+                                const opened = openShareHub({
+                                  kind: 'sculpture',
+                                  sculptureId: c.sculptureId,
+                                  parcelId: activeParcel?.parcelId || '',
+                                  title: c.title || '3D Artwork',
+                                  landName: landDisplayName,
+                                  shareUrl: c.shareUrl || c.sculptureUrl,
+                                  isOwnLand: isLandOwner
+                                });
+                                if (!opened) handleCopyLabelArtworkLink(c.sculpture);
                               }}
                             >
-                              {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
+                              <ShareIcon size={c.sizeTier === 'large' ? 14 : 12} />
                             </button>
                           )}
                           <a
@@ -4234,39 +4209,31 @@ export default function PlotVisitView({
                         <button
                           type="button"
                           className="btn btn-sm"
-                          data-testid="plot-artwork-copy-link-btn"
-                          title={`Copy share link for "${selectedArtwork.title}"`}
-                          aria-label={`Copy share link for "${selectedArtwork.title}"`}
+                          data-testid="plot-artwork-share-btn"
+                          title={`Share "${selectedArtwork.title}"`}
+                          aria-label={`Share "${selectedArtwork.title}"`}
                           onClick={async () => {
                             const url =
                               buildSculptureOgShareUrl({ sculptureId: selectedArtwork.id }) ||
                               buildSculptureShareUrl(selectedArtwork.id);
-                            const ok = await copyToClipboard(url);
-                            flashStatus(ok ? `Copied social share link for "${selectedArtwork.title}"!` : url);
+                            const opened = openShareHub({
+                              kind: 'sculpture',
+                              sculptureId: selectedArtwork.id,
+                              parcelId: activeParcel?.parcelId || '',
+                              title: selectedArtwork.title || '3D Artwork',
+                              landName: landDisplayName,
+                              subtitle: landDisplayName,
+                              shareUrl: url,
+                              isOwnLand: isLandOwner
+                            });
+                            if (!opened) {
+                              const ok = await copyToClipboard(url);
+                              flashStatus(ok ? `Copied social share link for "${selectedArtwork.title}"!` : url);
+                            }
                           }}
                         >
-                          <XeroIcon
-                            emoji="🔗"
-                            size={16}
-                            alt={`Copy share link for "${selectedArtwork.title}"`}
-                          />
+                          <ShareIcon size={14} /> Share
                         </button>
-                        <a
-                          className="btn btn-sm plot-share-x-btn"
-                          data-testid="plot-artwork-share-x-btn"
-                          href={buildShareToXUrl({
-                            title: selectedArtwork.title,
-                            landName: landDisplayName,
-                            parcelName: activeParcel?.customName || '',
-                            sculptureId: selectedArtwork.id,
-                            isOwnLand: isLandOwner
-                          })}
-                          target="_blank"
-                          rel="noreferrer"
-                          title={`Share "${selectedArtwork.title}" on X`}
-                        >
-                          𝕏 Share
-                        </a>
                         {(() => {
                           const links = getSculptureChainLinks(selectedArtwork, config);
                           return links.txUrl ? (
@@ -4976,6 +4943,39 @@ export default function PlotVisitView({
                               </span>
                             </span>
                           )}
+                          {!isPreviewMode && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              data-testid="plot-details-share-btn"
+                              aria-label={`Share ${landDisplayName}`}
+                              title={`Share ${landDisplayName} (link, X, Instagram, QR & more)`}
+                              onClick={() => {
+                                const ogUrl = buildLandOgShareUrl({
+                                  parcelId: activeParcel.parcelId,
+                                  customName: activeParcel.customName || '',
+                                  landName: landDisplayName,
+                                  version: liveOgShareVersion
+                                });
+                                const opened = openShareHub({
+                                  kind: 'land',
+                                  parcelId: activeParcel.parcelId,
+                                  parcel: activeParcel,
+                                  title: landDisplayName,
+                                  landName: landDisplayName,
+                                  subtitle: activeParcel.parcelId,
+                                  shareUrl: ogUrl,
+                                  previewImageUrl: activeParcel.ogPreviewImageUrl || '',
+                                  isOwnLand: isLandOwner,
+                                  version: liveOgShareVersion,
+                                  onOpenQrModal: () => setQrPopupParcel(activeParcel)
+                                });
+                                if (!opened) handleCopyShareLink();
+                              }}
+                            >
+                              <ShareIcon size={14} /> Share
+                            </button>
+                          )}
                           {!isLandOwner && !isFrozen && user && onOpenAddLandItem && (
                             <button
                               type="button"
@@ -4989,55 +4989,7 @@ export default function PlotVisitView({
                         </div>
                       )}
 
-                      {/* Actual Open Graph Social Share Preview (X.com / Facebook) + Owner Controls */}
-                      <LandOgPreviewCard
-                        parcel={activeParcel}
-                        sculptures={activeSculptures}
-                        isLandOwner={isLandOwner}
-                        getCurrentCameraAngle={
-                          mapDimensionMode === '3d'
-                            ? () => {
-                                const vp = sharedViewportRef.current;
-                                const has3dPose =
-                                  vp &&
-                                  ((vp.bearing !== null &&
-                                    vp.bearing !== undefined &&
-                                    Number.isFinite(Number(vp.bearing))) ||
-                                    (vp.pitch !== null &&
-                                      vp.pitch !== undefined &&
-                                      Number.isFinite(Number(vp.pitch))));
-                                return mapViewportToOgCameraAngle(
-                                  has3dPose ? vp : { bearing: -34, pitch: 60 },
-                                  activeParcel
-                                );
-                              }
-                            : null
-                        }
-                        onOgSettingsUpdated={(updated) => {
-                          if (!updated) return;
-                          const mergedParcel = {
-                            ...activeParcel,
-                            ogImageMode: updated.ogImageMode,
-                            ogCustomImageUrl: updated.ogCustomImageUrl,
-                            ogPreviewImageUrl: updated.ogPreviewImageUrl,
-                            ogPreviewSig: updated.ogPreviewSig,
-                            ogPreviewUpdatedAt: updated.ogPreviewUpdatedAt,
-                            settings: {
-                              ...(activeParcel.settings || {}),
-                              ogImageMode: updated.ogImageMode,
-                              ogCustomImageUrl: updated.ogCustomImageUrl,
-                              ogPreviewImageUrl: updated.ogPreviewImageUrl,
-                              ogPreviewSig: updated.ogPreviewSig,
-                              ogPreviewUpdatedAt: updated.ogPreviewUpdatedAt
-                            }
-                          };
-                          setLocalParcel(mergedParcel);
-                          onPlotUpdated?.({ parcel: mergedParcel, sculptures: activeSculptures });
-                        }}
-                        onStatusMessage={(msg) => flashStatus(msg)}
-                      />
-
-                      {/* Logged-In Land Management Controls */}
+                      {/* Logged-In Land Management Controls (promoted above collapsible Share Preview for cleaner hierarchy) */}
                       {isLandOwner && (
                         <div className="card plot-mgmt-section" data-testid="plot-land-management">
                           <div className="plot-mgmt-header">
@@ -5199,30 +5151,94 @@ export default function PlotVisitView({
                         </div>
                       )}
 
-                      {/* Artworks Directory on This Plot */}
-                      {activeSculptures.length > 0 && (
-                        <div className="mobile-parcel-art-section">
-                          <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
-                            3D Artworks Here ({activeSculptures.length}) — tap any label or artwork to inspect
+                      {/* Collapsible Open Graph Social Share Preview + Owner Image Controls */}
+                      <details
+                        className="plot-og-collapsible"
+                        data-testid="plot-og-collapsible"
+                      >
+                        <summary className="plot-og-collapsible-summary">
+                          <span className="plot-og-collapsible-title">
+                            <XeroIcon emoji="🖼️" size={14} />
+                            <strong>Social Share Preview</strong>
+                            <span className="badge teal" style={{ fontSize: 9.5 }}>
+                              {isLandOwner ? 'Customize & Share' : '1200×630 Card'}
+                            </span>
+                          </span>
+                          <span className="plot-og-collapsible-caret mono" aria-hidden="true">
+                            ▾
+                          </span>
+                        </summary>
+                        <div className="plot-og-collapsible-body">
+                          <LandOgPreviewCard
+                            parcel={activeParcel}
+                            sculptures={activeSculptures}
+                            isLandOwner={isLandOwner}
+                            getCurrentCameraAngle={
+                              mapDimensionMode === '3d'
+                                ? () => {
+                                    const vp = sharedViewportRef.current;
+                                    const has3dPose =
+                                      vp &&
+                                      ((vp.bearing !== null &&
+                                        vp.bearing !== undefined &&
+                                        Number.isFinite(Number(vp.bearing))) ||
+                                        (vp.pitch !== null &&
+                                          vp.pitch !== undefined &&
+                                          Number.isFinite(Number(vp.pitch))));
+                                    return mapViewportToOgCameraAngle(
+                                      has3dPose ? vp : { bearing: -34, pitch: 60 },
+                                      activeParcel
+                                    );
+                                  }
+                                : null
+                            }
+                            onOgSettingsUpdated={(updated) => {
+                              if (!updated) return;
+                              const mergedParcel = {
+                                ...activeParcel,
+                                ogImageMode: updated.ogImageMode,
+                                ogCustomImageUrl: updated.ogCustomImageUrl,
+                                ogPreviewImageUrl: updated.ogPreviewImageUrl,
+                                ogPreviewSig: updated.ogPreviewSig,
+                                ogPreviewUpdatedAt: updated.ogPreviewUpdatedAt,
+                                settings: {
+                                  ...(activeParcel.settings || {}),
+                                  ogImageMode: updated.ogImageMode,
+                                  ogCustomImageUrl: updated.ogCustomImageUrl,
+                                  ogPreviewImageUrl: updated.ogPreviewImageUrl,
+                                  ogPreviewSig: updated.ogPreviewSig,
+                                  ogPreviewUpdatedAt: updated.ogPreviewUpdatedAt
+                                }
+                              };
+                              setLocalParcel(mergedParcel);
+                              onPlotUpdated?.({ parcel: mergedParcel, sculptures: activeSculptures });
+                            }}
+                            onStatusMessage={(msg) => flashStatus(msg)}
+                          />
+                        </div>
+                      </details>
+
+                      {/* Signed-out prompt explaining what signing in unlocks on this shared land view */}
+                      {!user && onRequestLogin && (
+                        <div
+                          className="card sculpture-guest-signin-bar plot-guest-signin-bar"
+                          data-testid="plot-guest-signin-bar"
+                        >
+                          <div className="sculpture-guest-signin-copy">
+                            <strong>
+                              <XeroIcon emoji="🔐" size={14} /> Sign in to contribute &amp; interact
+                            </strong>
+                            <span>
+                              Sign in to add 3D models, join Land Chat, or customize and manage lands you own.
+                            </span>
                           </div>
-                          <div className="mobile-parcel-art-strip">
-                            {activeSculptures.map((sc) => (
-                              <button
-                                key={sc.id}
-                                type="button"
-                                className={`mobile-parcel-art-chip ${
-                                  selectedSculptureId === sc.id ? 'is-selected' : ''
-                                }`}
-                                onClick={() => handleSelectArtworkTarget(sc)}
-                              >
-                                <strong>
-                                  {sc.hidden ? '🙈 ' : ''}
-                                  {sc.title}
-                                </strong>
-                                <span className="mono">{formatSculptureAssetMeta(sc)}</span>
-                              </button>
-                            ))}
-                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary"
+                            onClick={onRequestLogin}
+                          >
+                            Sign In
+                          </button>
                         </div>
                       )}
                     </div>

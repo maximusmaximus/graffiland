@@ -118,6 +118,11 @@ import {
   updateUserProfile
 } from '../shared/profileService.mjs';
 import {
+  deleteUserShareHistory,
+  listUserShareHistory,
+  upsertUserShareHistory
+} from '../shared/shareHistoryService.mjs';
+import {
   createMarketplaceListing,
   executeMarketplacePurchase,
   getEconomySplitsSummary,
@@ -1007,6 +1012,42 @@ export function createAppServer(serverOptions = {}) {
       res.json(result);
     } catch (err) {
       res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to save tried features' });
+    }
+  });
+
+  app.get('/api/profile/share-history', requireAuth, async (req, res) => {
+    try {
+      const items = await listUserShareHistory(chatDb, req.user.id);
+      res.json({ ok: true, items });
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to load share history' });
+    }
+  });
+
+  app.post('/api/profile/share-history', requireAuth, async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const result = await upsertUserShareHistory(chatDb, {
+        userSub: req.user.id,
+        item: body.item && typeof body.item === 'object' ? body.item : null,
+        items: Array.isArray(body.items) ? body.items : []
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to sync share history' });
+    }
+  });
+
+  app.delete('/api/profile/share-history', requireAuth, async (req, res) => {
+    try {
+      const id = typeof req.query?.id === 'string' ? req.query.id : '';
+      const result = await deleteUserShareHistory(chatDb, {
+        userSub: req.user.id,
+        id
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to clear share history' });
     }
   });
 

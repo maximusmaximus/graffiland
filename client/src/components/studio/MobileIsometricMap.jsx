@@ -12,11 +12,11 @@ import {
 import { api, resolveApiUrl } from '../../utils/api.js';
 import {
   buildLandOgShareUrl,
-  buildLandShareToXUrl,
   buildSculptureOgShareUrl,
   buildSculptureShareUrl,
   copyToClipboard
 } from '../../utils/clipboard.js';
+import { openShareHub } from '../../utils/shareHistory.js';
 import { notifySettingsSaved } from '../../utils/toastNotice.js';
 import {
   registerDesktopZoomableMap,
@@ -104,15 +104,14 @@ import {
   useMeasurementUnits
 } from '../../utils/measurementUnits.js';
 import BarcodeIcon from '../BarcodeIcon.jsx';
-import CopyLinkIcon from '../CopyLinkIcon.jsx';
 import InfoTip from '../InfoTip.jsx';
 import LandQrCodePopover from '../LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from '../NeighborEdgeArrowsOverlay.jsx';
 import ScrollingCalloutTitle from '../ScrollingCalloutTitle.jsx';
 import MapLabelsToggleSwitch from '../MapLabelsToggleSwitch.jsx';
 import PreviewCalloutActions from '../PreviewCalloutActions.jsx';
+import ShareIcon from '../ShareIcon.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
-import XLogoIcon from '../XLogoIcon.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
@@ -217,7 +216,7 @@ function MobileIsoSvgFallback({
   hideLabelShareButtons = false,
   highlightLandShareButtons = false,
   landSelected = false,
-  landLabelCopied = false,
+  landLabelCopied: _landLabelCopied = false,
   onSelectLand = null,
   onSelectParcel = null,
   onOpenLandPreview = null,
@@ -578,11 +577,12 @@ function MobileIsoSvgFallback({
                     primaryEntry.volume?.centerLng ?? primaryEntry.parcel?.centerLng
                   )
                 : '';
-            const showOwnerRow = Boolean(
-              showcaseMode &&
-                isPrimaryLandOwner &&
-                (typeof onOpenAddLandItem === 'function' ||
-                  typeof onRenamePrimaryLand === 'function')
+            const showCornerPlus = Boolean(
+              typeof onOpenAddLandItem === 'function' &&
+                ((showcaseMode && isPrimaryLandOwner) || canShowAddBtn)
+            );
+            const showInlineEdit = Boolean(
+              showcaseMode && isPrimaryLandOwner && typeof onRenamePrimaryLand === 'function'
             );
             return (
               <div
@@ -590,192 +590,161 @@ function MobileIsoSvgFallback({
                 data-land-label-pinned={!isDesktop ? 'top' : undefined}
                 style={{ left: '50%', top: 10, transform: 'translateX(-50%)' }}
               >
-                {showOwnerRow && (
+                <div className="map3d-land-label-pill-anchor">
                   <div
-                    className="plot-iso-land-owner-row"
-                    data-testid="plot-land-owner-actions"
-                    onClick={(e) => e.stopPropagation()}
+                    className={`plot-iso-land-label-pill is-focused ${landSelected ? 'is-selected' : ''} ${
+                      primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
+                    } ${isEmptyLand ? 'is-empty-land' : ''} ${
+                      showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
+                    } ${suppressShareButtons ? 'is-preview-mode' : ''} ${
+                      shouldHighlightLandShare ? 'has-share-highlight' : ''
+                    }`.trim()}
+                    data-focused="true"
+                    data-empty-land={isEmptyLand ? 'true' : 'false'}
+                    data-land-lifecycle={primaryTheme.status}
+                    data-preview-mode={suppressShareButtons ? 'true' : undefined}
+                    data-share-highlighted={shouldHighlightLandShare ? 'true' : undefined}
                   >
-                    {typeof onOpenAddLandItem === 'function' && (
-                      <button
-                        type="button"
-                        className={`map3d-owned-plus-btn ${
-                          primaryEntry.parcel?.frozen ? 'is-frozen' : ''
-                        }`}
-                        data-testid="plot-land-label-owner-add-btn"
-                        aria-label={`Add 3D item to ${landName}`}
-                        title={`Add 3D item to ${landName}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenAddLandItem(primaryEntry.parcel.parcelId);
-                        }}
-                      >
-                        {primaryEntry.parcel?.frozen ? '+ ❄️' : '+'}
-                      </button>
-                    )}
-                    {typeof onRenamePrimaryLand === 'function' && (
-                      <button
-                        type="button"
-                        className="map3d-owned-mini-btn"
-                        data-testid="plot-land-label-owner-rename-btn"
-                        aria-label={`Rename or edit ${landName}`}
-                        title={`Rename or edit ${landName}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onRenamePrimaryLand(primaryEntry.parcel);
-                        }}
-                      >
-                        ✎
-                      </button>
-                    )}
+                  <button
+                    type="button"
+                    className={`plot-iso-land-label-btn ${landSelected ? 'is-selected' : ''}`}
+                    data-testid="plot-land-label"
+                    onClick={() => (onSelectLand || onSelectParcel)?.(primaryEntry.parcel)}
+                    title={`Center ${landName}`}
+                  >
+                    <span className="plot-iso-land-dot" aria-hidden="true" />
+                    <span className="plot-iso-land-label-text">
+                      <span className="plot-iso-land-name">{landName}</span>
+                    </span>
+                  </button>
+                  {!showcaseMode && typeof onOpenLandPreview === 'function' && (
+                    <button
+                      type="button"
+                      className="plot-iso-land-details-btn"
+                      data-testid="plot-land-label-details-btn"
+                      aria-label={`Details — open full preview for ${landName}`}
+                      title={`Open full preview & details for ${landName}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenLandPreview(primaryEntry.parcel);
+                      }}
+                    >
+                      Details
+                    </button>
+                  )}
+                  {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
+                    <button
+                      type="button"
+                      className="plot-iso-land-chat-btn"
+                      data-testid="plot-land-label-chat-btn"
+                      aria-label={`Enter Chat for ${landName}`}
+                      title={`Enter Chat for ${landName}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenLandChat(primaryEntry.parcel);
+                      }}
+                    >
+                      <XeroIcon emoji="💬" size={16} />
+                    </button>
+                  )}
+                  {navUrl && (
+                    <a
+                      href={navUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="plot-iso-land-nav-btn"
+                      data-testid="plot-land-label-nav-btn"
+                      aria-label={`Navigate to ${landName}`}
+                      title={`Navigate to ${landName}`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <XeroIcon emoji="🧭" size={15} />
+                    </a>
+                  )}
+                  {showInlineEdit && (
+                    <button
+                      type="button"
+                      className="plot-iso-land-edit-btn"
+                      data-testid="plot-land-label-owner-rename-btn"
+                      aria-label={`Rename or edit ${landName}`}
+                      title={`Rename or edit ${landName}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRenamePrimaryLand(primaryEntry.parcel);
+                      }}
+                    >
+                      ✎
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="plot-iso-land-qr-btn"
+                    data-testid="plot-land-label-qr-btn"
+                    aria-label={`Scan QR code for mobile directions to ${landName}`}
+                    title={`Scan QR code on mobile camera for directions to ${landName}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenLandQr?.(primaryEntry.parcel);
+                    }}
+                  >
+                    <BarcodeIcon size={15} />
+                  </button>
+                  {!suppressShareButtons && (
+                    <button
+                      type="button"
+                      className={`plot-iso-land-share-btn ${
+                        shouldHighlightLandShare ? 'is-share-highlighted' : ''
+                      }`.trim()}
+                      data-testid="plot-land-label-share-btn"
+                      data-share-highlighted={shouldHighlightLandShare ? 'true' : undefined}
+                      aria-label={`Share ${landName}`}
+                      title={
+                        shouldHighlightLandShare
+                          ? `Model is live! Share ${landName}`
+                          : `Share ${landName} (link, X, Instagram, QR & more)`
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const ogUrl = buildLandOgShareUrl({
+                          parcelId: primaryEntry.parcel.parcelId,
+                          customName: primaryEntry.parcel.customName || '',
+                          landName
+                        });
+                        const opened = openShareHub({
+                          kind: 'land',
+                          parcelId: primaryEntry.parcel.parcelId,
+                          parcel: primaryEntry.parcel,
+                          title: landName,
+                          landName,
+                          subtitle: primaryEntry.parcel.parcelId,
+                          shareUrl: ogUrl,
+                          isOwnLand: isPrimaryLandOwner,
+                          onOpenQrModal: () => onOpenLandQr?.(primaryEntry.parcel)
+                        });
+                        if (!opened) onCopyLandShareLink?.(primaryEntry.parcel);
+                      }}
+                    >
+                      <ShareIcon size={15} />
+                    </button>
+                  )}
                   </div>
-                )}
-                <div
-                  className={`plot-iso-land-label-pill is-focused ${landSelected ? 'is-selected' : ''} ${
-                    primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
-                  } ${isEmptyLand ? 'is-empty-land' : ''} ${
-                    showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
-                  } ${suppressShareButtons ? 'is-preview-mode' : ''} ${
-                    shouldHighlightLandShare ? 'has-share-highlight' : ''
-                  }`.trim()}
-                  data-focused="true"
-                  data-empty-land={isEmptyLand ? 'true' : 'false'}
-                  data-land-lifecycle={primaryTheme.status}
-                  data-preview-mode={suppressShareButtons ? 'true' : undefined}
-                  data-share-highlighted={shouldHighlightLandShare ? 'true' : undefined}
-                >
-                <button
-                  type="button"
-                  className={`plot-iso-land-label-btn ${landSelected ? 'is-selected' : ''}`}
-                  data-testid="plot-land-label"
-                  onClick={() => (onSelectLand || onSelectParcel)?.(primaryEntry.parcel)}
-                  title={`Center ${landName}`}
-                >
-                  <span className="plot-iso-land-dot" aria-hidden="true" />
-                  <span className="plot-iso-land-label-text">
-                    <span className="plot-iso-land-name">{landName}</span>
-                  </span>
-                </button>
-                {!showcaseMode && typeof onOpenLandPreview === 'function' && (
-                  <button
-                    type="button"
-                    className="plot-iso-land-details-btn"
-                    data-testid="plot-land-label-details-btn"
-                    aria-label={`Details — open full preview for ${landName}`}
-                    title={`Open full preview & details for ${landName}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenLandPreview(primaryEntry.parcel);
-                    }}
-                  >
-                    Details
-                  </button>
-                )}
-                {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
-                  <button
-                    type="button"
-                    className="plot-iso-land-chat-btn"
-                    data-testid="plot-land-label-chat-btn"
-                    aria-label={`Enter Chat for ${landName}`}
-                    title={`Enter Chat for ${landName}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenLandChat(primaryEntry.parcel);
-                    }}
-                  >
-                    <XeroIcon emoji="💬" size={16} />
-                  </button>
-                )}
-                {canShowAddBtn && (
-                  <button
-                    type="button"
-                    className="plot-iso-land-search-btn"
-                    data-testid="plot-land-label-search-add-btn"
-                    aria-label={`Search and add 3D models to ${landName}`}
-                    title={`Search & add 3D models to ${landName}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenAddLandItem(primaryEntry.parcel.parcelId);
-                    }}
-                  >
-                    <XeroIcon emoji="🔍" size={16} />
-                  </button>
-                )}
-                {navUrl && (
-                  <a
-                    href={navUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="plot-iso-land-nav-btn"
-                    data-testid="plot-land-label-nav-btn"
-                    aria-label={`Navigate to ${landName}`}
-                    title={`Navigate to ${landName}`}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <XeroIcon emoji="🧭" size={15} />
-                  </a>
-                )}
-                <button
-                  type="button"
-                  className="plot-iso-land-qr-btn"
-                  data-testid="plot-land-label-qr-btn"
-                  aria-label={`Scan QR code for mobile directions to ${landName}`}
-                  title={`Scan QR code on mobile camera for directions to ${landName}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenLandQr?.(primaryEntry.parcel);
-                  }}
-                >
-                  <BarcodeIcon size={15} />
-                </button>
-                {!suppressShareButtons && (
-                  <button
-                    type="button"
-                    className={`plot-iso-land-copy-btn ${landLabelCopied ? 'is-copied' : ''} ${
-                      shouldHighlightLandShare ? 'is-share-highlighted' : ''
-                    }`.trim()}
-                    data-testid="plot-land-label-copy-btn"
-                    data-share-highlighted={shouldHighlightLandShare ? 'true' : undefined}
-                    aria-label={`Copy share link for ${landName}`}
-                    title={
-                      shouldHighlightLandShare
-                        ? `Model is live! Copy share link for ${landName}`
-                        : `Copy share link for ${landName}`
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCopyLandShareLink?.(primaryEntry.parcel);
-                    }}
-                  >
-                    {landLabelCopied ? '✓' : <CopyLinkIcon size={19} />}
-                  </button>
-                )}
-                {!suppressShareButtons && showcaseMode && (
-                  <a
-                    href={buildLandShareToXUrl({
-                      parcelId: primaryEntry.parcel.parcelId,
-                      customName: primaryEntry.parcel.customName || '',
-                      landName,
-                      isOwnLand: isPrimaryLandOwner
-                    })}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`plot-iso-land-x-btn ${
-                      shouldHighlightLandShare ? 'is-share-highlighted' : ''
-                    }`.trim()}
-                    data-testid="plot-land-label-x-btn"
-                    data-share-highlighted={shouldHighlightLandShare ? 'true' : undefined}
-                    aria-label={`Share ${landName} on X`}
-                    title={
-                      shouldHighlightLandShare
-                        ? `Model is live! Share ${landName} on X (Twitter)`
-                        : `Share ${landName} on X (Twitter)`
-                    }
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <XLogoIcon size={13} />
-                  </a>
-                )}
+                  {showCornerPlus && (
+                    <button
+                      type="button"
+                      className={`map3d-owned-plus-btn map3d-land-label-corner-plus ${
+                        primaryEntry.parcel?.frozen ? 'is-frozen' : ''
+                      } ${isPrimaryLandOwner ? '' : 'is-public'}`.trim()}
+                      data-testid="plot-land-label-owner-add-btn"
+                      aria-label={`Add 3D model to ${landName}`}
+                      title={`Add 3D model to ${landName}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenAddLandItem(primaryEntry.parcel.parcelId);
+                      }}
+                    >
+                      {primaryEntry.parcel?.frozen ? '+❄️' : '+'}
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -944,17 +913,26 @@ function MobileIsoSvgFallback({
                     <button
                       type="button"
                       className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                      data-testid="plot-artwork-label-copy-btn"
+                      data-testid="plot-artwork-label-share-btn"
                       data-sculpture-id={c.sculptureId}
                       data-share-url={c.shareUrl || c.sculptureUrl}
-                      aria-label={`Copy share link for ${c.title}`}
-                      title={isCopied ? 'Copied share link!' : `Share link for "${c.title}"`}
+                      aria-label={`Share ${c.title}`}
+                      title={`Share "${c.title}"`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleShareSculpture(c.sculpture);
+                        const opened = openShareHub({
+                          kind: 'sculpture',
+                          sculptureId: c.sculptureId,
+                          parcelId: c.sculpture?.parcelId || primaryEntry?.parcel?.parcelId || '',
+                          title: c.title || '3D Artwork',
+                          landName: c.sculpture?.parcelName || '',
+                          shareUrl: c.shareUrl || c.sculptureUrl,
+                          isOwnLand: isPrimaryLandOwner
+                        });
+                        if (!opened) handleShareSculpture(c.sculpture);
                       }}
                     >
-                      {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
+                      <ShareIcon size={c.sizeTier === 'large' ? 14 : 12} />
                     </button>
                   )}
                   <a
@@ -3981,11 +3959,12 @@ export default function MobileIsometricMap({
             >
               {primaryEntry && (() => {
                 const primaryTheme = resolveLandColorTheme(primaryEntry.parcel);
-                const showOwnerRow = Boolean(
-                  showcaseMode &&
-                    isPrimaryLandOwner &&
-                    (typeof onOpenAddLandItem === 'function' ||
-                      typeof onRenamePrimaryLand === 'function')
+                const showCornerPlus = Boolean(
+                  typeof onOpenAddLandItem === 'function' &&
+                    ((showcaseMode && isPrimaryLandOwner) || canShowPrimaryAddBtn)
+                );
+                const showInlineEdit = Boolean(
+                  showcaseMode && isPrimaryLandOwner && typeof onRenamePrimaryLand === 'function'
                 );
                 return (
                 <div
@@ -3994,192 +3973,161 @@ export default function MobileIsometricMap({
                   data-parcel-id={primaryEntry.parcel?.parcelId || undefined}
                   style={{ display: 'none', transform: 'translateX(-50%)' }}
                 >
-                  {showOwnerRow && (
+                  <div className="map3d-land-label-pill-anchor">
                     <div
-                      className="plot-iso-land-owner-row"
-                      data-testid="plot-land-owner-actions"
-                      onClick={(e) => e.stopPropagation()}
+                      className={`plot-iso-land-label-pill is-focused ${landSelected ? 'is-selected' : ''} ${
+                        primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
+                      } ${isEmptyPrimaryLand ? 'is-empty-land' : ''} ${
+                        showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
+                      } ${suppressLabelShareButtons ? 'is-preview-mode' : ''} ${
+                        shouldHighlightPrimaryLandShare ? 'has-share-highlight' : ''
+                      }`.trim()}
+                      data-focused="true"
+                      data-empty-land={isEmptyPrimaryLand ? 'true' : 'false'}
+                      data-land-lifecycle={primaryTheme.status}
+                      data-preview-mode={suppressLabelShareButtons ? 'true' : undefined}
+                      data-share-highlighted={shouldHighlightPrimaryLandShare ? 'true' : undefined}
                     >
-                      {typeof onOpenAddLandItem === 'function' && (
-                        <button
-                          type="button"
-                          className={`map3d-owned-plus-btn ${
-                            primaryEntry.parcel?.frozen ? 'is-frozen' : ''
-                          }`}
-                          data-testid="plot-land-label-owner-add-btn"
-                          aria-label={`Add 3D item to ${primaryLandLabel}`}
-                          title={`Add 3D item to ${primaryLandLabel}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenAddLandItem(primaryEntry.parcel.parcelId);
-                          }}
-                        >
-                          {primaryEntry.parcel?.frozen ? '+ ❄️' : '+'}
-                        </button>
-                      )}
-                      {typeof onRenamePrimaryLand === 'function' && (
-                        <button
-                          type="button"
-                          className="map3d-owned-mini-btn"
-                          data-testid="plot-land-label-owner-rename-btn"
-                          aria-label={`Rename or edit ${primaryLandLabel}`}
-                          title={`Rename or edit ${primaryLandLabel}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRenamePrimaryLand(primaryEntry.parcel);
-                          }}
-                        >
-                          ✎
-                        </button>
-                      )}
+                    <button
+                      type="button"
+                      className={`plot-iso-land-label-btn ${landSelected ? 'is-selected' : ''}`}
+                      data-testid="plot-land-label"
+                      onClick={() => (onSelectLand || onSelectParcel)?.(primaryEntry.parcel)}
+                      title={`Center ${primaryLandLabel}`}
+                    >
+                      <span className="plot-iso-land-dot" aria-hidden="true" />
+                      <span className="plot-iso-land-label-text">
+                        <span className="plot-iso-land-name">{primaryLandLabel}</span>
+                      </span>
+                    </button>
+                    {!showcaseMode && typeof onOpenLandPreview === 'function' && (
+                      <button
+                        type="button"
+                        className="plot-iso-land-details-btn"
+                        data-testid="plot-land-label-details-btn"
+                        aria-label={`Details — open full preview for ${primaryLandLabel}`}
+                        title={`Open full preview & details for ${primaryLandLabel}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenLandPreview(primaryEntry.parcel);
+                        }}
+                      >
+                        Details
+                      </button>
+                    )}
+                    {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
+                      <button
+                        type="button"
+                        className="plot-iso-land-chat-btn"
+                        data-testid="plot-land-label-chat-btn"
+                        aria-label={`Enter Chat for ${primaryLandLabel}`}
+                        title={`Enter Chat for ${primaryLandLabel}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenLandChat(primaryEntry.parcel);
+                        }}
+                      >
+                        <XeroIcon emoji="💬" size={15} />
+                      </button>
+                    )}
+                    {showcaseMode && primaryLandNavUrl && (
+                      <a
+                        href={primaryLandNavUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="plot-iso-land-nav-btn"
+                        data-testid="plot-land-label-nav-btn"
+                        aria-label={`Navigate to ${primaryLandLabel}`}
+                        title={`Navigate to ${primaryLandLabel}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <XeroIcon emoji="🧭" size={15} />
+                      </a>
+                    )}
+                    {showInlineEdit && (
+                      <button
+                        type="button"
+                        className="plot-iso-land-edit-btn"
+                        data-testid="plot-land-label-owner-rename-btn"
+                        aria-label={`Rename or edit ${primaryLandLabel}`}
+                        title={`Rename or edit ${primaryLandLabel}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRenamePrimaryLand(primaryEntry.parcel);
+                        }}
+                      >
+                        ✎
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="plot-iso-land-qr-btn"
+                      data-testid="plot-land-label-qr-btn"
+                      aria-label={`Scan QR code for mobile directions to ${primaryLandLabel}`}
+                      title={`Scan QR code on mobile camera for directions to ${primaryLandLabel}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setQrPopupParcel(primaryEntry.parcel);
+                      }}
+                    >
+                      <BarcodeIcon size={15} />
+                    </button>
+                    {!suppressLabelShareButtons && (
+                      <button
+                        type="button"
+                        className={`plot-iso-land-share-btn ${
+                          shouldHighlightPrimaryLandShare ? 'is-share-highlighted' : ''
+                        }`.trim()}
+                        data-testid="plot-land-label-share-btn"
+                        data-share-highlighted={shouldHighlightPrimaryLandShare ? 'true' : undefined}
+                        aria-label={`Share ${primaryLandLabel}`}
+                        title={
+                          shouldHighlightPrimaryLandShare
+                            ? `Model is live! Share ${primaryLandLabel}`
+                            : `Share ${primaryLandLabel} (link, X, Instagram, QR & more)`
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const ogUrl = buildLandOgShareUrl({
+                            parcelId: primaryEntry.parcel.parcelId,
+                            customName: primaryEntry.parcel.customName || '',
+                            landName: primaryLandLabel
+                          });
+                          const opened = openShareHub({
+                            kind: 'land',
+                            parcelId: primaryEntry.parcel.parcelId,
+                            parcel: primaryEntry.parcel,
+                            title: primaryLandLabel,
+                            landName: primaryLandLabel,
+                            subtitle: primaryEntry.parcel.parcelId,
+                            shareUrl: ogUrl,
+                            isOwnLand: isPrimaryLandOwner,
+                            onOpenQrModal: () => setQrPopupParcel(primaryEntry.parcel)
+                          });
+                          if (!opened) handleCopyPrimaryLandLink(primaryEntry.parcel);
+                        }}
+                      >
+                        <ShareIcon size={15} />
+                      </button>
+                    )}
                     </div>
-                  )}
-                  <div
-                    className={`plot-iso-land-label-pill is-focused ${landSelected ? 'is-selected' : ''} ${
-                      primaryTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
-                    } ${isEmptyPrimaryLand ? 'is-empty-land' : ''} ${
-                      showcaseMode ? 'is-showcase-pill' : 'is-map-sheet-pill'
-                    } ${suppressLabelShareButtons ? 'is-preview-mode' : ''} ${
-                      shouldHighlightPrimaryLandShare ? 'has-share-highlight' : ''
-                    }`.trim()}
-                    data-focused="true"
-                    data-empty-land={isEmptyPrimaryLand ? 'true' : 'false'}
-                    data-land-lifecycle={primaryTheme.status}
-                    data-preview-mode={suppressLabelShareButtons ? 'true' : undefined}
-                    data-share-highlighted={shouldHighlightPrimaryLandShare ? 'true' : undefined}
-                  >
-                  <button
-                    type="button"
-                    className={`plot-iso-land-label-btn ${landSelected ? 'is-selected' : ''}`}
-                    data-testid="plot-land-label"
-                    onClick={() => (onSelectLand || onSelectParcel)?.(primaryEntry.parcel)}
-                    title={`Center ${primaryLandLabel}`}
-                  >
-                    <span className="plot-iso-land-dot" aria-hidden="true" />
-                    <span className="plot-iso-land-label-text">
-                      <span className="plot-iso-land-name">{primaryLandLabel}</span>
-                    </span>
-                  </button>
-                  {!showcaseMode && typeof onOpenLandPreview === 'function' && (
-                    <button
-                      type="button"
-                      className="plot-iso-land-details-btn"
-                      data-testid="plot-land-label-details-btn"
-                      aria-label={`Details — open full preview for ${primaryLandLabel}`}
-                      title={`Open full preview & details for ${primaryLandLabel}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenLandPreview(primaryEntry.parcel);
-                      }}
-                    >
-                      Details
-                    </button>
-                  )}
-                  {canChatOnPrimaryLand && typeof onOpenLandChat === 'function' && (
-                    <button
-                      type="button"
-                      className="plot-iso-land-chat-btn"
-                      data-testid="plot-land-label-chat-btn"
-                      aria-label={`Enter Chat for ${primaryLandLabel}`}
-                      title={`Enter Chat for ${primaryLandLabel}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenLandChat(primaryEntry.parcel);
-                      }}
-                    >
-                      <XeroIcon emoji="💬" size={15} />
-                    </button>
-                  )}
-                  {canShowPrimaryAddBtn && (
-                    <button
-                      type="button"
-                      className="plot-iso-land-search-btn"
-                      data-testid="plot-land-label-search-add-btn"
-                      aria-label={`Search and add 3D models to ${primaryLandLabel}`}
-                      title={`Search & add 3D models to ${primaryLandLabel}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenAddLandItem(primaryEntry.parcel.parcelId);
-                      }}
-                    >
-                      <XeroIcon emoji="🔍" size={15} />
-                    </button>
-                  )}
-                  {showcaseMode && primaryLandNavUrl && (
-                    <a
-                      href={primaryLandNavUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="plot-iso-land-nav-btn"
-                      data-testid="plot-land-label-nav-btn"
-                      aria-label={`Navigate to ${primaryLandLabel}`}
-                      title={`Navigate to ${primaryLandLabel}`}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <XeroIcon emoji="🧭" size={15} />
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    className="plot-iso-land-qr-btn"
-                    data-testid="plot-land-label-qr-btn"
-                    aria-label={`Scan QR code for mobile directions to ${primaryLandLabel}`}
-                    title={`Scan QR code on mobile camera for directions to ${primaryLandLabel}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setQrPopupParcel(primaryEntry.parcel);
-                    }}
-                  >
-                    <BarcodeIcon size={15} />
-                  </button>
-                  {!suppressLabelShareButtons && (
-                    <button
-                      type="button"
-                      className={`plot-iso-land-copy-btn ${landLabelCopied ? 'is-copied' : ''} ${
-                        shouldHighlightPrimaryLandShare ? 'is-share-highlighted' : ''
-                      }`.trim()}
-                      data-testid="plot-land-label-copy-btn"
-                      data-share-highlighted={shouldHighlightPrimaryLandShare ? 'true' : undefined}
-                      aria-label={`Copy share link for ${primaryLandLabel}`}
-                      title={
-                        shouldHighlightPrimaryLandShare
-                          ? `Model is live! Copy share link for ${primaryLandLabel}`
-                          : `Copy share link for ${primaryLandLabel}`
-                      }
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCopyPrimaryLandLink(primaryEntry.parcel);
-                      }}
-                    >
-                      {landLabelCopied ? '✓' : <CopyLinkIcon size={15} />}
-                    </button>
-                  )}
-                  {!suppressLabelShareButtons && showcaseMode && (
-                    <a
-                      href={buildLandShareToXUrl({
-                        parcelId: primaryEntry.parcel.parcelId,
-                        customName: primaryEntry.parcel.customName || '',
-                        landName: primaryLandLabel,
-                        isOwnLand: isPrimaryLandOwner
-                      })}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`plot-iso-land-x-btn ${
-                        shouldHighlightPrimaryLandShare ? 'is-share-highlighted' : ''
-                      }`.trim()}
-                      data-testid="plot-land-label-x-btn"
-                      data-share-highlighted={shouldHighlightPrimaryLandShare ? 'true' : undefined}
-                      aria-label={`Share ${primaryLandLabel} on X`}
-                      title={
-                        shouldHighlightPrimaryLandShare
-                          ? `Model is live! Share ${primaryLandLabel} on X (Twitter)`
-                          : `Share ${primaryLandLabel} on X (Twitter)`
-                      }
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <XLogoIcon size={13} />
-                    </a>
-                  )}
+                    {showCornerPlus && (
+                      <button
+                        type="button"
+                        className={`map3d-owned-plus-btn map3d-land-label-corner-plus ${
+                          primaryEntry.parcel?.frozen ? 'is-frozen' : ''
+                        } ${isPrimaryLandOwner ? '' : 'is-public'}`.trim()}
+                        data-testid="plot-land-label-owner-add-btn"
+                        aria-label={`Add 3D model to ${primaryLandLabel}`}
+                        title={`Add 3D model to ${primaryLandLabel}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenAddLandItem(primaryEntry.parcel.parcelId);
+                        }}
+                      >
+                        {primaryEntry.parcel?.frozen ? '+❄️' : '+'}
+                      </button>
+                    )}
                   </div>
                 </div>
                 );
@@ -4353,21 +4301,26 @@ export default function MobileIsometricMap({
                           <button
                             type="button"
                             className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                            data-testid="plot-artwork-label-copy-btn"
+                            data-testid="plot-artwork-label-share-btn"
                             data-sculpture-id={sc.id}
                             data-share-url={shareUrl}
-                            aria-label={`Copy share link for ${sc.title || '3D Artwork'}`}
-                            title={
-                              isCopied
-                                ? 'Copied share link!'
-                                : `Share link for "${sc.title || '3D Artwork'}"`
-                            }
+                            aria-label={`Share ${sc.title || '3D Artwork'}`}
+                            title={`Share "${sc.title || '3D Artwork'}"`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleShareSculpture(sc);
+                              const opened = openShareHub({
+                                kind: 'sculpture',
+                                sculptureId: sc.id,
+                                parcelId: sc.parcelId || primaryEntry?.parcel?.parcelId || '',
+                                title: sc.title || '3D Artwork',
+                                landName: primaryLandLabel || sc.parcelName || '',
+                                shareUrl,
+                                isOwnLand: isPrimaryLandOwner
+                              });
+                              if (!opened) handleShareSculpture(sc);
                             }}
                           >
-                            {isCopied ? '✓' : <CopyLinkIcon size={calloutSizeTier === 'large' ? 15 : 13} />}
+                            <ShareIcon size={calloutSizeTier === 'large' ? 14 : 12} />
                           </button>
                         )}
                         <a

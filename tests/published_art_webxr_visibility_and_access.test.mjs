@@ -267,14 +267,10 @@ describe('Published Art WebXR #root Portal Visibility, Post-Publish Top-Scroll &
     cleanup();
   });
 
-  test('4. SculptureOverviewPanel & SculptureModal expose Barcode QR, Instagram Story & Published Art showcase right next to X Share', async () => {
+  test('4. SculptureOverviewPanel omits removed Published Art button while SculptureModal puts X, QR, Instagram & unified Share at top right', async () => {
     const { default: SculptureOverviewPanel } = await loadJsxModule(
       'client/src/components/sculpture/SculptureOverviewPanel.jsx'
     );
-
-    let qrOpened = 0;
-    let instaOpened = 0;
-    let showcaseOpened = 0;
 
     const view = RTL.render(
       React.createElement(SculptureOverviewPanel, {
@@ -284,36 +280,26 @@ describe('Published Art WebXR #root Portal Visibility, Post-Publish Top-Scroll &
           parcelId: 'GLAND-9R16561P',
           parcelName: 'Twin Palms'
         },
-        scLandDisplayName: 'Twin Palms',
-        onOpenQrShare: () => {
-          qrOpened += 1;
-        },
-        onOpenInstaStory: () => {
-          instaOpened += 1;
-        },
-        onOpenPublishedArt: () => {
-          showcaseOpened += 1;
-        }
+        scLandDisplayName: 'Twin Palms'
       })
     );
 
-    RTL.fireEvent.click(view.getByTestId('overview-share-qr-btn'));
-    RTL.fireEvent.click(view.getByTestId('overview-share-insta-btn'));
-    RTL.fireEvent.click(view.getByTestId('overview-published-art-btn'));
-
-    assert.equal(qrOpened, 1);
-    assert.equal(instaOpened, 1);
-    assert.equal(showcaseOpened, 1);
+    assert.equal(view.queryByTestId('overview-published-art-btn'), null);
+    assert.equal(view.queryByTestId('overview-share-qr-btn'), null);
+    assert.equal(view.queryByTestId('overview-share-insta-btn'), null);
     cleanup();
 
-    // Verify source wiring in SculptureModal and CSS guards
+    // Verify source wiring in SculptureModal (no Published Art showcase; quick top-right X/QR/Insta + Share Hub)
     const scModalSrc = fs.readFileSync(
       path.join(ROOT, 'client/src/components/SculptureModal.jsx'),
       'utf8'
     );
-    assert.ok(scModalSrc.includes('onOpenPublishedArt={'));
-    assert.ok(scModalSrc.includes('<PublishSculptureModal'));
-    assert.ok(scModalSrc.includes('elevated={true}'));
+    assert.equal(scModalSrc.includes('onOpenPublishedArt={'), false);
+    assert.equal(scModalSrc.includes('<PublishSculptureModal'), false);
+    assert.ok(scModalSrc.includes('data-testid="sculpture-header-x-btn"'));
+    assert.ok(scModalSrc.includes('data-testid="sculpture-header-qr-btn"'));
+    assert.ok(scModalSrc.includes('data-testid="sculpture-header-insta-btn"'));
+    assert.ok(scModalSrc.includes('data-testid="sculpture-header-share-btn"'));
 
     const notifSrc = fs.readFileSync(
       path.join(ROOT, 'client/src/components/NotificationCenter.jsx'),

@@ -166,13 +166,12 @@ describe('Preview mode centered enlarged label, hidden share buttons until minte
     assert.match(actionsSrc, /data-testid="plot-preview-open-btn"[\s\S]{0,480}<XeroIcon emoji="👀"/);
     assert.doesNotMatch(actionsSrc, />\s*👁️\s*</);
 
-    // 3D World Map hides share/X during preview mode and highlights minted land pin's share/X
+    // 3D World Map hides unified share button during preview mode and highlights minted land pin's share button
     assert.match(map3dSrc, /pendingPreviewParcelIds/);
     assert.match(map3dSrc, /shareHighlightParcelId\s*=\s*''/);
-    assert.match(map3dSrc, /if \(!parcelInPreviewMode\)\s*\{\s*pillChildren\.push\(shareBtn, xShareLink\);/);
+    assert.match(map3dSrc, /if \(!parcelInPreviewMode\)\s*\{\s*pillChildren\.push\(shareBtn\);/);
     assert.match(map3dSrc, /if \(!pidUpper \|\| !pendingPreviewParcelIds\.has\(pidUpper\)\)/);
     assert.match(map3dSrc, /shareBtn\.classList\.add\('is-share-highlighted'\)/);
-    assert.match(map3dSrc, /xShareLink\.classList\.add\('is-share-highlighted'\)/);
     assert.match(map3dSrc, /\[parcels, sculptures, ownedParcelIds, shareHighlightParcelId, drawWireframes\]/);
 
     // DesktopHub & MobileStudio propagate 28s post-mint highlight into MapView3D, MobileMapSheet & PlotVisitView
@@ -407,12 +406,12 @@ describe('Preview mode centered enlarged label, hidden share buttons until minte
         'Floating land label copy/share button must stay hidden during preview mode'
       );
       assert.equal(
-        view.queryByTestId('plot-land-label-x-btn'),
+        view.queryByTestId('plot-land-label-share-btn'),
         null,
-        'Floating land label X.com button must stay hidden during preview mode'
+        'Floating land label unified Share button must stay hidden during preview mode'
       );
       assert.equal(
-        view.queryByTestId('plot-artwork-label-copy-btn'),
+        view.queryByTestId('plot-artwork-label-share-btn'),
         null,
         'Floating artwork label share buttons must stay hidden during preview mode'
       );
@@ -421,43 +420,32 @@ describe('Preview mode centered enlarged label, hidden share buttons until minte
         null,
         'Top-right header Share button must also stay hidden during preview mode'
       );
-      assert.equal(
-        view.queryByTestId('plot-share-x-btn'),
-        null,
-        'Top-right header X.com button must also stay hidden during preview mode'
-      );
 
       // 2) Approve / mint the preview model directly from its quick-approve button
       RTL.fireEvent.click(view.getByTestId('plot-preview-label-approve-btn'));
 
       await RTL.waitFor(() => {
         assert.equal(Boolean(view.queryByTestId('plot-preview-label')), false);
-        const copyBtn = view.getByTestId('plot-land-label-copy-btn');
-        const xBtn = view.getByTestId('plot-land-label-x-btn');
-        assert.equal(copyBtn.getAttribute('data-share-highlighted'), 'true');
-        assert.equal(xBtn.getAttribute('data-share-highlighted'), 'true');
-        assert.ok(copyBtn.classList.contains('is-share-highlighted'));
-        assert.ok(xBtn.classList.contains('is-share-highlighted'));
-        assert.match(copyBtn.getAttribute('title') || '', /Model is live!/i);
-        assert.match(xBtn.getAttribute('title') || '', /Model is live!/i);
+        const shareBtn = view.getByTestId('plot-land-label-share-btn');
+        assert.equal(shareBtn.getAttribute('data-share-highlighted'), 'true');
+        assert.ok(shareBtn.classList.contains('is-share-highlighted'));
+        assert.match(shareBtn.getAttribute('title') || '', /Model is live!/i);
       });
 
       const landPill = view.getByTestId('plot-land-label').closest('.plot-iso-land-label-pill');
       assert.ok(landPill?.classList.contains('has-share-highlight'));
       assert.equal(view.getByTestId('plot-share-btn').getAttribute('data-share-highlighted'), 'true');
-      assert.equal(view.getByTestId('plot-share-x-btn').getAttribute('data-share-highlighted'), 'true');
       assert.ok(
-        view.getAllByTestId('plot-artwork-label-copy-btn').length >= 1,
+        view.getAllByTestId('plot-artwork-label-share-btn').length >= 1,
         'Artwork label share buttons should reappear once minted'
       );
 
-      // Dismissing the confirmation banner keeps the Share & X highlight encouraging sharing
+      // Dismissing the confirmation banner keeps the Share highlight encouraging sharing
       const dismissBtn = view.queryByTestId('plot-approval-confirmed-dismiss-btn');
       if (dismissBtn) {
         RTL.fireEvent.click(dismissBtn);
       }
-      assert.equal(view.getByTestId('plot-land-label-copy-btn').getAttribute('data-share-highlighted'), 'true');
-      assert.equal(view.getByTestId('plot-land-label-x-btn').getAttribute('data-share-highlighted'), 'true');
+      assert.equal(view.getByTestId('plot-land-label-share-btn').getAttribute('data-share-highlighted'), 'true');
 
       // 3) Switching to a DIFFERENT land clears the highlight so only the minted land glows
       view.rerender(
@@ -473,8 +461,7 @@ describe('Preview mode centered enlarged label, hidden share buttons until minte
       await RTL.waitFor(() => {
         assert.ok(view.getByTestId('plot-land-label').textContent.includes('PINE RIDGE'));
       });
-      assert.equal(view.getByTestId('plot-land-label-copy-btn').getAttribute('data-share-highlighted'), null);
-      assert.equal(view.getByTestId('plot-land-label-x-btn').getAttribute('data-share-highlighted'), null);
+      assert.equal(view.getByTestId('plot-land-label-share-btn').getAttribute('data-share-highlighted'), null);
       assert.equal(view.getByTestId('plot-share-btn').getAttribute('data-share-highlighted'), null);
 
       // 4) External highlightedShareParcelId (e.g. from AR publish flow) lights up matching land immediately
@@ -489,10 +476,8 @@ describe('Preview mode centered enlarged label, hidden share buttons until minte
           onClose: () => {}
         })
       );
-      assert.equal(view.getByTestId('plot-land-label-copy-btn').getAttribute('data-share-highlighted'), 'true');
-      assert.equal(view.getByTestId('plot-land-label-x-btn').getAttribute('data-share-highlighted'), 'true');
+      assert.equal(view.getByTestId('plot-land-label-share-btn').getAttribute('data-share-highlighted'), 'true');
       assert.equal(view.getByTestId('plot-share-btn').getAttribute('data-share-highlighted'), 'true');
-      assert.equal(view.getByTestId('plot-share-x-btn').getAttribute('data-share-highlighted'), 'true');
 
       view.unmount();
     });

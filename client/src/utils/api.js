@@ -242,6 +242,22 @@ export const api = {
         source
       })
     }),
+  getShareHistory: () => request('/api/profile/share-history'),
+  syncShareHistory: ({ item = null, items = [] } = {}) =>
+    request('/api/profile/share-history', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(item ? { item } : {}),
+        ...(Array.isArray(items) && items.length ? { items } : {})
+      })
+    }),
+  deleteShareHistory: (id = '') =>
+    request(
+      id
+        ? `/api/profile/share-history?id=${encodeURIComponent(String(id))}`
+        : '/api/profile/share-history',
+      { method: 'DELETE' }
+    ),
   getPublicProfile: (handle) =>
     request(`/api/profiles/${encodeURIComponent(String(handle || ''))}`),
   setPayoutAddress: (address, proof = {}) =>

@@ -448,12 +448,19 @@ describe('AR HUD Cleanup, Land-Style 3D Gizmo Bars, Profile Settings Gear & Pair
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    // Copy Link button works and copies the public ?u= URL
-    const shareCopyBtn = view.getByTestId('profile-share-copy-btn');
-    await RTL.act(async () => {
-      RTL.fireEvent.click(shareCopyBtn);
-    });
-    assert.match(String(globalThis.__lastCopiedText || ''), /\?u=gear_artist/);
+    // Unified Share button opens Share Hub with the public ?u= URL
+    const shareCopyBtn = view.getByTestId('profile-share-btn');
+    const profHubEvents = [];
+    const onProfHub = (ev) => profHubEvents.push(ev.detail);
+    globalThis.window.addEventListener('sprayland:open-share-hub', onProfHub);
+    try {
+      await RTL.act(async () => {
+        RTL.fireEvent.click(shareCopyBtn);
+      });
+    } finally {
+      globalThis.window.removeEventListener('sprayland:open-share-hub', onProfHub);
+    }
+    assert.match(String(profHubEvents.at(-1)?.shareUrl || globalThis.__lastCopiedText || ''), /\?u=gear_artist/);
 
     // "i" tooltip in profile documents paired agent profile updates
     RTL.fireEvent.click(

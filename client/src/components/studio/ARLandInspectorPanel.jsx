@@ -8,7 +8,8 @@ import {
   resolveLandDisplayName
 } from '../../../../shared/landVolume.mjs';
 import { api } from '../../utils/api.js';
-import { copyToClipboard } from '../../utils/clipboard.js';
+import { buildLandOgShareUrl, copyToClipboard } from '../../utils/clipboard.js';
+import { openShareHub } from '../../utils/shareHistory.js';
 import { dispatchErrorResolveAction } from '../../utils/errorResolution.js';
 import {
   buildLandChatLockNoticeOptions,
@@ -28,7 +29,7 @@ import { useMeasurementUnits } from '../../utils/measurementUnits.js';
 import { isWithinDirectionsRange } from '../../utils/landDirectionsQr.js';
 import { notifySettingsSaved } from '../../utils/toastNotice.js';
 import { EmojiInput } from '../EmojiField.jsx';
-import CopyLinkIcon from '../CopyLinkIcon.jsx';
+import ShareIcon from '../ShareIcon.jsx';
 import InfoTip from '../InfoTip.jsx';
 import SculptureThumbnail from '../SculptureThumbnail.jsx';
 import UserHandleBadge from '../UserHandleBadge.jsx';
@@ -279,15 +280,31 @@ export default function ARLandInspectorPanel({
   }
 
   async function handleCopyShare() {
-    const shareUrl = buildParcelShareUrl({
-      origin: typeof window !== 'undefined' ? window.location.origin : '',
-      pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+    const cleanName = localDisplayName || land.customName || '';
+    const shareUrl =
+      buildLandOgShareUrl({
+        parcelId: land.parcelId,
+        customName: cleanName,
+        landName: displayName
+      }) ||
+      buildParcelShareUrl({
+        origin: typeof window !== 'undefined' ? window.location.origin : '',
+        pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+        parcelId: land.parcelId,
+        customName: cleanName,
+        compact: true
+      });
+    const opened = openShareHub({
+      kind: 'land',
       parcelId: land.parcelId,
-      customName: localDisplayName || land.customName || '',
-      compact: true
+      title: displayName,
+      landName: displayName,
+      shareUrl
     });
-    const ok = await copyToClipboard(shareUrl);
-    onShowHint?.(ok ? `Copied share link for ${displayName}!` : 'Copy unavailable');
+    if (!opened) {
+      const ok = await copyToClipboard(shareUrl);
+      onShowHint?.(ok ? `Copied share link for ${displayName}!` : 'Copy unavailable');
+    }
   }
 
   const proximityText = land.isInside
@@ -495,10 +512,10 @@ export default function ARLandInspectorPanel({
               className="btn btn-xs ar-land-copy-icon-btn"
               data-testid="ar-land-copy-link-btn"
               onClick={handleCopyShare}
-              aria-label={`Copy share link for ${displayName}`}
-              title={`Copy share link for ${displayName}`}
+              aria-label={`Share ${displayName}`}
+              title={`Share ${displayName} (link, X, Instagram, QR & more)`}
             >
-              <CopyLinkIcon size={18} />
+              <ShareIcon size={18} />
             </button>
             <button
               type="button"

@@ -434,19 +434,20 @@ describe('Mobile ?land= Deep Link, Full-Screen Map, Guest vs Owner Labels, Login
       assert.match(loginBanner.textContent || '', /Sign in to edit/i);
       assert.ok(view.getByTestId('plot-login-edit-btn'));
 
-      // Logged-out visitor STILL gets magnifying glass 🔍, Copy, and Share to X on the land label
+      // Logged-out visitor gets top-right (+) add badge & unified Share button (no magnifying glass or rename pencil)
       assert.ok(view.getByTestId('plot-land-label'));
-      assert.ok(view.getByTestId('plot-land-label-search-add-btn'));
-      assert.ok(view.getByTestId('plot-land-label-copy-btn'));
-      assert.ok(view.getByTestId('plot-land-label-x-btn'));
+      assert.equal(view.queryByTestId('plot-land-label-search-add-btn'), null);
+      assert.ok(view.getByTestId('plot-land-label-owner-add-btn'));
+      assert.ok(view.getByTestId('plot-land-label-share-btn'));
+      assert.equal(view.queryByTestId('plot-land-label-x-btn'), null);
       assert.equal(
-        view.queryByTestId('plot-land-owner-actions'),
+        view.queryByTestId('plot-land-label-owner-rename-btn'),
         null,
-        'Logged-out visitors must not see owner-only + / rename buttons'
+        'Logged-out visitors must not see owner-only rename pencil button'
       );
 
-      // Tapping magnifying glass 🔍 while logged out opens 3D catalog/inspect modal with Sign In prompt
-      RTL.fireEvent.click(view.getByTestId('plot-land-label-search-add-btn'));
+      // Tapping top-right (+) button while logged out opens 3D catalog/inspect modal with Sign In prompt
+      RTL.fireEvent.click(view.getByTestId('plot-land-label-owner-add-btn'));
       await RTL.waitFor(() => {
         assert.ok(view.getByTestId('add-item-modal-card'));
       });
@@ -457,7 +458,7 @@ describe('Mobile ?land= Deep Link, Full-Screen Map, Guest vs Owner Labels, Login
       RTL.fireEvent.click(view.getByTestId('plot-login-edit-dismiss-btn'));
       assert.equal(view.queryByTestId('plot-login-edit-banner'), null);
 
-      // Simulate owner signing in -> stays on the exact land view and unlocks ALL owner labels!
+      // Simulate owner signing in -> stays on the exact land view and unlocks inline ✎ rename pencil right before QR!
       view.rerender(
         React.createElement(MobileStudio, {
           config: { policy: {} },
@@ -469,14 +470,12 @@ describe('Mobile ?land= Deep Link, Full-Screen Map, Guest vs Owner Labels, Login
       );
 
       await RTL.waitFor(() => {
-        assert.ok(view.getByTestId('plot-land-owner-actions'));
         assert.ok(view.getByTestId('plot-land-label-owner-add-btn'));
         assert.ok(view.getByTestId('plot-land-label-owner-rename-btn'));
       });
       assert.equal(view.queryByTestId('plot-login-edit-banner'), null);
-      assert.ok(view.getByTestId('plot-land-label-search-add-btn'));
-      assert.ok(view.getByTestId('plot-land-label-copy-btn'));
-      assert.ok(view.getByTestId('plot-land-label-x-btn'));
+      assert.equal(view.queryByTestId('plot-land-label-search-add-btn'), null);
+      assert.ok(view.getByTestId('plot-land-label-share-btn'));
 
       // Owner taps ✎ rename button on land label -> edits name -> live-updates label + browser URL slug!
       RTL.fireEvent.click(view.getByTestId('plot-land-label-owner-rename-btn'));

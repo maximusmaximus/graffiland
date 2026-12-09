@@ -8,9 +8,10 @@ import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
 import {
   buildLandOgShareUrl,
-  buildLandShareToXUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
+import { openShareHub } from '../utils/shareHistory.js';
+import ShareIcon from './ShareIcon.jsx';
 import {
   buildLandLowAngleSvgDataUrl,
   renderLandOgWebglShot
@@ -509,30 +510,35 @@ export default function LandOgPreviewCard({
         <div className="land-og-preview-share-actions">
           <button
             type="button"
-            className={`btn btn-xs notif-copy-link-btn ${copied ? 'is-copy-confirmed' : ''}`}
-            data-testid="land-og-copy-share-btn"
-            onClick={handleCopyOgLink}
-            aria-label="Copy social share link with dynamic preview"
-            title={copied ? 'Copied!' : 'Copy social share link with dynamic preview'}
+            className={`btn btn-xs ${copied ? 'is-copy-confirmed' : ''}`}
+            data-testid="land-og-share-btn"
+            onClick={() => {
+              const shareUrl = buildLandOgShareUrl({
+                parcelId,
+                customName: parcel?.customName || landDisplayName,
+                landName: landDisplayName,
+                version: ogMeta.shareVersion
+              });
+              const opened = openShareHub({
+                kind: 'land',
+                parcelId,
+                parcel,
+                title: landDisplayName,
+                landName: landDisplayName,
+                subtitle: parcelId,
+                shareUrl,
+                previewImageUrl: displaySrc || parcel?.ogPreviewImageUrl || '',
+                isOwnLand: Boolean(isLandOwner),
+                version: ogMeta.shareVersion
+              });
+              if (!opened) handleCopyOgLink();
+            }}
+            aria-label={`Share ${landDisplayName}`}
+            title={`Share ${landDisplayName} (link, X, Instagram, QR & more)`}
           >
-            {copied ? '✓' : <XeroIcon emoji="🔗" size={13} alt="Copy social share link" />}
+            <ShareIcon size={13} />
+            <span>Share</span>
           </button>
-          <a
-            href={buildLandShareToXUrl({
-              parcelId,
-              customName: parcel?.customName || landDisplayName,
-              landName: landDisplayName,
-              isOwnLand: Boolean(isLandOwner),
-              version: ogMeta.shareVersion
-            })}
-            target="_blank"
-            rel="noreferrer"
-            className="btn btn-xs plot-share-x-btn"
-            data-testid="land-og-share-x-btn"
-            title={`Share ${landDisplayName} on X with live OG card`}
-          >
-            𝕏 Post
-          </a>
         </div>
       </div>
 

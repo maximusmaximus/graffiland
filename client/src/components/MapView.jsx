@@ -6,7 +6,8 @@ import {
   buildParcelShareUrl,
   resolveLandDisplayName
 } from '../../../shared/landVolume.mjs';
-import { copyToClipboard } from '../utils/clipboard.js';
+import { buildLandOgShareUrl, copyToClipboard } from '../utils/clipboard.js';
+import { openShareHub } from '../utils/shareHistory.js';
 import {
   registerDesktopZoomableMap,
   zoomLeafletByDelta
@@ -37,7 +38,7 @@ import {
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
 import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
-import { buildCopyLinkIconSvgHtml } from './CopyLinkIcon.jsx';
+import { buildShareIconSvgHtml } from './ShareIcon.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import MapLabelsToggleSwitch from './MapLabelsToggleSwitch.jsx';
@@ -780,8 +781,8 @@ export default function MapView({
           ? 'is-dormant'
           : '';
         const compactCls = isCompactUnselected ? 'is-compact-name-only' : '';
-        const copyIconHtml = buildCopyLinkIconSvgHtml(18);
-        const idleCopyHtml = `${copyIconHtml}${isEmptyLand ? ' Copy' : ''}`;
+        const shareIconHtml = buildShareIconSvgHtml(18);
+        const idleCopyHtml = shareIconHtml;
         const canPublicAdd = isLandPubliclyAddable(p) && Boolean(onAdd3DItemForParcelRef.current);
         const searchIconUrl = xeroemoji.get('🔍')?.svgUrl || '';
         const searchIconHtml = searchIconUrl
@@ -823,9 +824,9 @@ export default function MapView({
             landLabelTitle
           )}"><span class="map-land-simple-label-text">${statusDotHtml}${labelTextInnerHtml}</span>${detailsBtnHtml}${searchBtnHtml}${qrBtnHtml}<button type="button" class="map-land-label-copy-btn" data-testid="map-land-copy-btn" data-parcel-id="${escapeHtml(
             p.parcelId
-          )}" aria-label="Copy share link for ${escapeHtml(
+          )}" aria-label="Share ${escapeHtml(
             landTitle
-          )}" title="Copy share link">${idleCopyHtml}</button></span>`,
+          )}" title="Share (link, X, Instagram, QR &amp; more)">${idleCopyHtml}</button></span>`,
           iconSize: null
         });
         const labelMarker = L.marker([northLat, pLng], {
@@ -854,13 +855,27 @@ export default function MapView({
           const copyBtn = ev?.originalEvent?.target?.closest?.('.map-land-label-copy-btn');
           if (copyBtn) {
             ev.originalEvent?.stopPropagation?.();
-            const shareUrl = buildParcelShareUrl({
-              origin: typeof window !== 'undefined' ? window.location.origin : 'https://spray.land',
-              pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+            const shareUrl =
+              buildLandOgShareUrl({
+                parcelId: p.parcelId,
+                customName: p.customName || '',
+                landName: landTitle
+              }) ||
+              buildParcelShareUrl({
+                origin: typeof window !== 'undefined' ? window.location.origin : 'https://spray.land',
+                pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+                parcelId: p.parcelId,
+                customName: p.customName || '',
+                compact: true
+              });
+            const opened = openShareHub({
+              kind: 'land',
               parcelId: p.parcelId,
-              customName: p.customName || '',
-              compact: true
+              title: landTitle,
+              landName: landTitle,
+              shareUrl
             });
+            if (opened) return;
             const ok = await copyToClipboard(shareUrl);
             if (ok) {
               copyBtn.textContent = isEmptyLand ? '✓ Copied' : '✓';

@@ -636,9 +636,10 @@ describe('Copy-link emoji buttons, one-word labels, and red ❌ close icons', ()
     assert.deepEqual(badFiles, [], `Found non-red emoji="✕" icons in: ${badFiles.join(', ')}`);
 
     const plotSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/PlotVisitView.jsx'), 'utf8');
-    assert.match(plotSrc, /data-testid="plot-share-x-btn"[\s\S]{0,200}<XLogoIcon/);
-    assert.match(plotSrc, /data-testid="plot-share-btn"[\s\S]{0,200}<XeroIcon emoji="🔗"/);
+    assert.match(plotSrc, /data-testid="plot-share-btn"[\s\S]{0,200}<ShareIcon/);
     assert.match(plotSrc, /is-red-close-btn[\s\S]{0,200}data-testid="plot-close-btn"[\s\S]{0,200}<XeroIcon emoji="❌"/);
+    const shareHubSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/ShareHubModal.jsx'), 'utf8');
+    assert.match(shareHubSrc, /<XLogoIcon/);
 
     const landMgmtSrc = fs.readFileSync(
       path.join(ROOT, 'client/src/components/LandManagementModal.jsx'),

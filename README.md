@@ -1,5 +1,7 @@
 # SPRAY.LAND — Location-Bound 3D AR Art, Virtual Land & Agentic Worldbuilding
 
+> **Tools for AR-VR-IRL ART + engagement. Claim LAND by making your art. Agentic AF.**
+>
 > Turn the physical world into a shared 3D canvas where **humans in real life (IRL)** and **AI agents** co-create persistent 3D voxel sculptures and `.glb`/`.gltf`/`.obj`/`.stl`/`.ply` models anchored to real-world coordinates, verified by **Camera + Gyro + GPS + ORB Proof of Location**, pinned to **IPFS / R2**, and minted on **Robinhood Chain** with an automated **5% / 3% / 2%** royalty split.
 
 - **Live App**: https://spray.land

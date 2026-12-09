@@ -35602,3 +35602,860 @@ body.is-whats-new-page {
 .desktop-dock-tab.is-drop-after::after {
   right: -5px;
 }
+
+
+/* ---------- Combined 2D Map (left ~2/3) + 3D Land View (right ~1/3) in SculptureModal ---------- */
+.sculpture-large-art-3d-map-wrap.has-combined-2d-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  gap: 0;
+  overflow: hidden;
+}
+
+.sculpture-large-art-3d-map-wrap.has-combined-2d-map .mini-land-map-wrap.is-stage-docked {
+  margin: 0;
+  border: none;
+  border-right: 1px solid rgba(0, 245, 212, 0.28);
+  border-radius: 0;
+  height: 100%;
+  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sculpture-large-art-3d-map-wrap.has-combined-2d-map .mini-land-map-wrap.is-stage-docked .mini-land-map-stage,
+.sculpture-large-art-3d-map-wrap.has-combined-2d-map .mini-land-map-wrap.is-stage-docked .mini-land-map {
+  width: 100%;
+  height: 100%;
+  min-height: 96px;
+  border-radius: 0;
+}
+
+.sculpture-land-3d-pane {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 96px;
+  overflow: hidden;
+}
+
+.sculpture-large-art-3d-map-wrap.has-combined-2d-map .sculpture-land-3d-pane .mobile-iso-map-root,
+.sculpture-large-art-3d-map-wrap.has-combined-2d-map .sculpture-land-3d-pane .mobile-iso-map-stage {
+  border-radius: 0 !important;
+}
+
+.sculpture-overview-panel.is-map-docked .sculpture-panel-header {
+  margin-bottom: 6px;
+}
+
+@media (max-width: 639px) {
+  .sculpture-large-art-3d-map-wrap.has-combined-2d-map {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  }
+}
+
+/* ---------- Signed-Out Shared View Top-Right Quick Share & Sign-In Gate ---------- */
+.sculpture-header-quick-share-btn,
+.sculpture-header-share-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  min-height: 32px;
+  padding: 5px 8px;
+}
+
+.sculpture-header-share-btn {
+  border-color: rgba(0, 245, 212, 0.42);
+  color: #8bfdf0;
+}
+
+.sculpture-header-share-btn:hover {
+  background: rgba(0, 245, 212, 0.16);
+  border-color: rgba(0, 245, 212, 0.72);
+}
+
+.sculpture-header-quick-share-btn.is-instagram {
+  border-color: rgba(241, 91, 181, 0.4);
+  color: #ffc2e2;
+}
+
+.sculpture-guest-signin-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: linear-gradient(160deg, rgba(16, 27, 49, 0.92), rgba(9, 15, 28, 0.96));
+  border: 1px solid rgba(0, 245, 212, 0.28);
+}
+
+.sculpture-guest-signin-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sculpture-guest-signin-copy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #effbff;
+}
+
+.sculpture-guest-signin-copy span {
+  font-size: 12px;
+  line-height: 1.42;
+  color: rgba(206, 224, 245, 0.84);
+}
+
+.plot-guest-signin-bar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+/* ---------- Map Land Label: Top-Right Corner (+), Inline Pencil Before QR, Unified Share Icon ---------- */
+.map3d-land-label-pill-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.map3d-land-label-corner-plus {
+  position: absolute;
+  top: -13px;
+  right: -11px;
+  z-index: 6;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.94);
+  background: linear-gradient(135deg, #00f5d4 0%, #00bbf9 100%);
+  color: #04131d;
+  font-size: 17px;
+  font-weight: 900;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 3px 12px rgba(0, 245, 212, 0.45), 0 2px 6px rgba(0, 0, 0, 0.65);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.map3d-land-label-corner-plus:hover {
+  transform: scale(1.12);
+  box-shadow: 0 4px 16px rgba(0, 245, 212, 0.65), 0 2px 8px rgba(0, 0, 0, 0.72);
+}
+
+.map3d-land-label-corner-plus.is-frozen {
+  font-size: 11px;
+  width: auto;
+  padding: 0 6px;
+  background: linear-gradient(135deg, #64b5f6, #1976d2);
+  color: #ffffff;
+}
+
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-corner-plus,
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-edit-btn,
+.map3d-owned-action-pin.is-compact-name-only .map3d-land-label-share-btn {
+  display: none !important;
+}
+
+.map3d-owned-action-pin.is-compact-name-only
+  .map3d-land-label-pill.has-share-highlight
+  .map3d-land-label-share-btn.is-share-highlighted {
+  display: inline-flex !important;
+}
+
+.map3d-land-label-edit-btn,
+.plot-iso-land-edit-btn {
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f3f6ff;
+  min-width: 34px;
+  min-height: 32px;
+  padding: 6px 9px;
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.map3d-land-label-edit-btn:hover,
+.plot-iso-land-edit-btn:hover {
+  background: rgba(255, 209, 102, 0.22);
+  color: #ffe28a;
+}
+
+.map3d-land-label-share-btn,
+.plot-iso-land-share-btn {
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 245, 212, 0.16);
+  color: #8bfdf0;
+  min-width: 38px;
+  min-height: 32px;
+  padding: 6px 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.map3d-land-label-share-btn:hover,
+.plot-iso-land-share-btn:hover {
+  background: rgba(0, 245, 212, 0.3);
+  color: #ffffff;
+}
+
+.map3d-land-label-share-btn.is-share-highlighted,
+.plot-iso-land-share-btn.is-share-highlighted,
+.plot-share-hub-btn.is-share-highlighted {
+  background: rgba(0, 245, 212, 0.34);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1.5px rgba(0, 245, 212, 0.85), 0 0 14px rgba(0, 245, 212, 0.45);
+}
+
+/* ---------- PlotVisitView Collapsible Share Preview in Organized Details Drawer ---------- */
+.plot-og-collapsible {
+  border-radius: 12px;
+  border: 1px solid rgba(0, 245, 212, 0.2);
+  background: rgba(9, 15, 28, 0.72);
+  overflow: hidden;
+}
+
+.plot-og-collapsible-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12.5px;
+  color: #e6f4ff;
+}
+
+.plot-og-collapsible-summary::-webkit-details-marker {
+  display: none;
+}
+
+.plot-og-collapsible-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.plot-og-collapsible-caret {
+  font-size: 12px;
+  color: rgba(186, 214, 240, 0.75);
+  transition: transform 160ms ease;
+}
+
+.plot-og-collapsible[open] .plot-og-collapsible-caret {
+  transform: rotate(180deg);
+}
+
+.plot-og-collapsible-body {
+  padding: 0 10px 10px;
+}
+
+.plot-og-collapsible-body .land-og-preview-card {
+  margin: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+
+/* ---------- Unified Share Hub Modal ---------- */
+.share-hub-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(4, 8, 18, 0.76);
+  backdrop-filter: blur(8px);
+}
+
+.share-hub-card {
+  width: min(520px, 100%);
+  max-height: min(90dvh, 780px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #0d1629 0%, #070c17 100%);
+  border: 1px solid rgba(0, 245, 212, 0.34);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+  overflow: hidden;
+  color: #eaf6ff;
+}
+
+.share-hub-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 15px 11px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.share-hub-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.share-hub-icon-pill {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(0, 245, 212, 0.14);
+  border: 1px solid rgba(0, 245, 212, 0.38);
+  color: #6fffe9;
+}
+
+.share-hub-title-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.share-hub-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.share-hub-title {
+  font-size: 14.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-hub-kind-badge {
+  font-size: 9.5px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.share-hub-subtitle {
+  font-size: 11px;
+  color: rgba(180, 206, 232, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-hub-platforms {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 15px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.share-hub-platform-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 24, 44, 0.85);
+  color: rgba(226, 240, 255, 0.86);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.share-hub-platform-chip:hover {
+  border-color: rgba(0, 245, 212, 0.5);
+  color: #ffffff;
+}
+
+.share-hub-platform-chip.is-active {
+  background: rgba(0, 245, 212, 0.2);
+  border-color: #00f5d4;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(0, 245, 212, 0.24);
+}
+
+.share-hub-platform-chip.is-instagram.is-active {
+  background: linear-gradient(135deg, rgba(245, 133, 41, 0.28), rgba(221, 42, 123, 0.34), rgba(129, 52, 175, 0.3));
+  border-color: #f15bb5;
+  box-shadow: 0 0 12px rgba(241, 91, 181, 0.3);
+}
+
+.share-hub-letter-glyph {
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.share-hub-body {
+  padding: 12px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.share-hub-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.share-hub-step-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(214, 236, 255, 0.9);
+}
+
+.share-hub-step-num {
+  width: 19px;
+  height: 19px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.2);
+  border: 1px solid rgba(0, 245, 212, 0.55);
+  color: #8bfdf0;
+  font-size: 10.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.share-hub-og-card {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #060a14;
+}
+
+.share-hub-og-media {
+  width: 100%;
+  aspect-ratio: 1200 / 630;
+  max-height: 198px;
+  background: radial-gradient(circle at 50% 45%, rgba(16, 30, 58, 0.96), #060a14 76%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.share-hub-og-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.share-hub-preview-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.share-hub-og-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 10px;
+  background: rgba(12, 20, 36, 0.94);
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.share-hub-og-host {
+  font-size: 10px;
+  color: rgba(164, 194, 224, 0.72);
+}
+
+.share-hub-og-title {
+  font-size: 12.5px;
+  color: #f3f9ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-hub-insta-stage {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0;
+}
+
+.share-hub-insta-card {
+  width: 164px;
+  aspect-ratio: 9 / 16;
+  max-height: 224px;
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(165deg, #161f3b 0%, #090e1d 68%, #1d1030 100%);
+  border: 1.5px solid rgba(241, 91, 181, 0.55);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+}
+
+.share-hub-insta-media {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.share-hub-insta-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.share-hub-insta-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 8px;
+  background: rgba(6, 10, 20, 0.92);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.share-hub-insta-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.share-hub-insta-brand strong {
+  font-size: 10.5px;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-hub-insta-brand span {
+  font-size: 8.5px;
+  color: rgba(186, 212, 236, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-hub-insta-qr {
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+  background: #ffffff;
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.share-hub-qr-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(10, 18, 34, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.share-hub-qr-box {
+  position: relative;
+  width: 136px;
+  height: 136px;
+  border-radius: 12px;
+  background: #ffffff;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.share-hub-qr-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.share-hub-qr-logo {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #060a14;
+  border: 2px solid #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.share-hub-qr-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.share-hub-qr-meta span {
+  font-size: 11px;
+  color: rgba(176, 206, 236, 0.75);
+}
+
+.share-hub-link-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.share-hub-url-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  padding: 7px 10px;
+}
+
+.share-hub-caption-input {
+  font-size: 12px;
+  line-height: 1.38;
+  resize: vertical;
+  min-height: 48px;
+}
+
+.share-hub-steps-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: rgba(196, 218, 240, 0.84);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.share-hub-cta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding-top: 2px;
+}
+
+.share-hub-primary-cta,
+.share-hub-insta-launch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.share-hub-status {
+  font-size: 11px;
+  color: #5efce8;
+}
+
+.share-hub-history {
+  padding: 10px 15px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(5, 9, 18, 0.82);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.share-hub-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.share-hub-history-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(176, 204, 232, 0.72);
+}
+
+.share-hub-history-synced {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #5eead4;
+  background: rgba(0, 245, 212, 0.12);
+  border: 1px solid rgba(0, 245, 212, 0.28);
+}
+
+.share-hub-history-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-hub-text-btn {
+  border: none;
+  background: transparent;
+  color: rgba(182, 208, 235, 0.68);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.share-hub-text-btn:hover {
+  color: #ff7aa2;
+}
+
+.share-hub-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 112px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.share-hub-history-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 6px;
+  border-radius: 8px;
+  background: rgba(14, 22, 40, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.share-hub-history-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #e6f4ff;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  cursor: pointer;
+  text-align: left;
+  font-size: 11.5px;
+}
+
+.share-hub-history-select:hover .share-hub-history-title {
+  color: #79ffec;
+}
+
+.share-hub-history-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-hub-history-pill {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.14);
+  color: #8bfdf0;
+  flex-shrink: 0;
+}
+
+.share-hub-history-time {
+  font-size: 9.5px;
+  color: rgba(164, 192, 220, 0.62);
+  flex-shrink: 0;
+}
+
+.share-hub-history-copy {
+  flex-shrink: 0;
+  min-width: 44px;
+  font-size: 10.5px;
+}
+
+.share-hub-history-empty {
+  margin: 0;
+  font-size: 11px;
+  color: rgba(164, 192, 220, 0.6);
+}
+
+@media (max-width: 540px) {
+  .share-hub-backdrop {
+    padding: 8px;
+    align-items: flex-end;
+  }
+
+  .share-hub-card {
+    max-height: 92dvh;
+    border-radius: 18px 18px 12px 12px;
+  }
+
+  .share-hub-qr-stage {
+    flex-direction: column;
+    gap: 8px;
+    text-align: center;
+  }
+}

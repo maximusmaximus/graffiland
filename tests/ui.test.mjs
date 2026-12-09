@@ -402,7 +402,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.ok(view.getByTestId('brand-logo-lockup'));
     assert.ok(
       view.getByText(
-        /Make art in 3D in the real world — make your own land and help develop others/i
+        /Tools for AR-VR-IRL ART \+ engagement\. Claim LAND by making your art\. Agentic AF\./i
       )
     );
     // Open clickable "i" tooltip on a feature chip
@@ -463,7 +463,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.ok(view.getByTestId('welcome-free-land-banner').textContent.includes('MINT FREE LAND by making art!'));
     assert.ok(
       view.getByTestId('welcome-hero-tagline').textContent.includes(
-        'Make art in 3D in the real world — make your own land and help develop others.'
+        'Tools for AR-VR-IRL ART + engagement. Claim LAND by making your art. Agentic AF.'
       )
     );
     assert.ok(
@@ -3200,8 +3200,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.equal(guestView.queryByTestId('plot-land-label-nav-btn'), null);
     const artworkCallouts = guestView.getAllByTestId('plot-artwork-label');
     assert.equal(artworkCallouts.length, 2);
-    // Every non-pending model label includes a Share Link button for all users, and <3 objects scales one size up
-    assert.equal(guestView.getAllByTestId('plot-artwork-label-copy-btn').length, 2);
+    // Every non-pending model label includes a unified Share button for all users, and <3 objects scales one size up
+    assert.equal(guestView.getAllByTestId('plot-artwork-label-share-btn').length, 2);
     assert.equal(
       artworkCallouts[0].closest('.plot-iso-artwork-callout')?.getAttribute('data-callout-size'),
       'large'
@@ -3252,28 +3252,31 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
         onClose: () => {}
       })
     );
-    const labelCopyBtn = emptyLandView.getByTestId('plot-land-label-copy-btn');
+    const labelShareBtn = emptyLandView.getByTestId('plot-land-label-share-btn');
     assert.equal(
-      labelCopyBtn.textContent.trim(),
+      labelShareBtn.textContent.trim(),
       '',
-      `Expected empty minted land top label copy button to be icon-only, got: "${labelCopyBtn.textContent}"`
+      `Expected empty minted land top label share button to be icon-only, got: "${labelShareBtn.textContent}"`
     );
     assert.ok(
-      labelCopyBtn.querySelector('svg'),
-      'Expected link icon SVG inside empty land label copy button'
+      labelShareBtn.querySelector('svg'),
+      'Expected share icon SVG inside empty land label share button'
     );
-    await RTL.act(async () => {
-      RTL.fireEvent.click(labelCopyBtn);
-    });
-    assert.equal(copiedEmptyLinks.length, 1);
+    const sharedPayloads = [];
+    const onShareOpen = (ev) => sharedPayloads.push(ev.detail);
+    globalThis.window.addEventListener('sprayland:open-share-hub', onShareOpen);
+    try {
+      await RTL.act(async () => {
+        RTL.fireEvent.click(labelShareBtn);
+      });
+    } finally {
+      globalThis.window.removeEventListener('sprayland:open-share-hub', onShareOpen);
+    }
+    assert.equal(sharedPayloads.length, 1);
+    const emittedUrl = String(sharedPayloads[0]?.shareUrl || '');
     assert.ok(
-      copiedEmptyLinks[0].includes('voyage') || copiedEmptyLinks[0].includes('GLAND-9R1652RD'),
-      `Expected copied share URL to point to the parcel, got: ${copiedEmptyLinks[0]}`
-    );
-    assert.equal(
-      labelCopyBtn.textContent.trim(),
-      '✓',
-      `Expected label copy button to show ✓ confirmation, got: "${labelCopyBtn.textContent}"`
+      emittedUrl.includes('voyage') || emittedUrl.includes('GLAND-9R1652RD'),
+      `Expected Share Hub URL to point to the parcel, got: ${emittedUrl}`
     );
     cleanup();
 
@@ -8031,15 +8034,15 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
         onClose: () => {}
       })
     );
-    const shareIcon = mapView.getByTestId('land-card-share-btn').querySelector('svg.copy-link-svg-icon');
+    const shareIcon = mapView.getByTestId('land-card-share-btn').querySelector('svg.share-node-icon');
     const gearIcon = mapView.getByTestId('land-manage-gear-btn').querySelector('img');
-    assert.ok(shareIcon, 'Expected vector CopyLinkIcon SVG on land copy-link button');
-    assert.ok(Number(shareIcon.getAttribute('width')) >= 16, `Expected upsized copy icon >=16px, got ${shareIcon.getAttribute('width')}`);
+    assert.ok(shareIcon, 'Expected vector ShareIcon SVG on land share button');
+    assert.ok(Number(shareIcon.getAttribute('width')) >= 16, `Expected upsized share icon >=16px, got ${shareIcon.getAttribute('width')}`);
     assert.ok(gearIcon && String(gearIcon.getAttribute('src') || '').includes('2699'), 'Expected gear icon on land manage button');
     assert.ok(Number(gearIcon.getAttribute('width')) >= 16, `Expected upsized gear icon >=16px, got ${gearIcon.getAttribute('width')}`);
     cleanup();
 
-    // 2) ARLandInspectorPanel: copy link uses crisp vector CopyLinkIcon SVG & gear icon (2699) one size up (>= 18px)
+    // 2) ARLandInspectorPanel: share button uses crisp vector ShareIcon SVG & gear icon (2699) one size up (>= 18px)
     const arView = RTL.render(
       React.createElement(ARLandInspectorPanel, {
         land: ownedParcel,
@@ -8047,9 +8050,9 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
         onClose: () => {}
       })
     );
-    const arCopyIcon = arView.getByTestId('ar-land-copy-link-btn').querySelector('svg.copy-link-svg-icon');
+    const arCopyIcon = arView.getByTestId('ar-land-copy-link-btn').querySelector('svg.share-node-icon');
     const arGearIcon = arView.getByTestId('ar-land-manage-btn').querySelector('img');
-    assert.ok(arCopyIcon, 'Expected vector CopyLinkIcon SVG on AR land copy-link button');
+    assert.ok(arCopyIcon, 'Expected vector ShareIcon SVG on AR land share button');
     assert.ok(Number(arCopyIcon.getAttribute('width')) >= 18);
     assert.ok(arGearIcon && String(arGearIcon.getAttribute('src') || '').includes('2699'));
     assert.ok(Number(arGearIcon.getAttribute('width')) >= 18);

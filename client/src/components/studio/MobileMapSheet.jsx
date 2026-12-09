@@ -38,8 +38,9 @@ import {
 } from '../../utils/measurementUnits.js';
 import { isWithinDirectionsRange } from '../../utils/landDirectionsQr.js';
 import { buildPendingPreviewSculptures } from '../../utils/pendingApprovalPreview.js';
+import { openShareHub } from '../../utils/shareHistory.js';
 import { EmojiInput } from '../EmojiField.jsx';
-import CopyLinkIcon from '../CopyLinkIcon.jsx';
+import ShareIcon from '../ShareIcon.jsx';
 import LandCardBackground from '../LandCardBackground.jsx';
 import MapView from '../MapView.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
@@ -818,6 +819,14 @@ export default function MobileMapSheet({
         customName: land.customName || '',
         compact: true
       });
+    const opened = openShareHub({
+      kind: 'land',
+      parcelId: land.parcelId,
+      title: land.displayName || land.customName || land.parcelId,
+      landName: land.displayName || land.customName || '',
+      shareUrl
+    });
+    if (opened) return true;
     const ok = await copyToClipboard(shareUrl);
     onShowHint?.(ok ? `Copied share link for ${land.displayName}!` : 'Copy unavailable');
     return ok;
@@ -1486,10 +1495,10 @@ export default function MobileMapSheet({
               className="btn btn-xs"
               data-testid="mobile-map-dock-copy-btn"
               onClick={() => handleCopyLandShare(focusedLand)}
-              aria-label={`Copy share link for ${focusedLand.displayName}`}
-              title="Copy land link"
+              aria-label={`Share ${focusedLand.displayName}`}
+              title="Share land (link, X, Instagram, QR & more)"
             >
-              <CopyLinkIcon size={16} />
+              <ShareIcon size={16} />
             </button>
             {focusedLandOwned && onManageLand && (
               <button
@@ -1717,18 +1726,28 @@ export default function MobileMapSheet({
                       <button
                         type="button"
                         className="btn btn-xs mobile-land-share-btn"
-                        title="Copy object link"
-                        aria-label={`Copy share link for ${sc.title}`}
+                        title="Share artwork (link, X, Instagram, QR & more)"
+                        aria-label={`Share ${sc.title}`}
                         onClick={async (e) => {
                           e.stopPropagation();
-                          const ok = await copyToClipboard(
+                          const scUrl =
                             buildSculptureOgShareUrl({ sculptureId: sc.id }) ||
-                              buildSculptureShareUrl(sc.id)
-                          );
-                          onShowHint?.(ok ? 'Copied social share link with OG preview!' : 'Copy unavailable');
+                            buildSculptureShareUrl(sc.id);
+                          const opened = openShareHub({
+                            kind: 'sculpture',
+                            sculptureId: sc.id,
+                            parcelId: sc.parcelId || '',
+                            title: sc.title || '3D Artwork',
+                            landName: sc.parcelName || sc.landDisplayName || '',
+                            shareUrl: scUrl
+                          });
+                          if (!opened) {
+                            const ok = await copyToClipboard(scUrl);
+                            onShowHint?.(ok ? 'Copied social share link with OG preview!' : 'Copy unavailable');
+                          }
                         }}
                       >
-                        <CopyLinkIcon size={18} />
+                        <ShareIcon size={18} />
                       </button>
                     </div>
                   </div>
@@ -1938,10 +1957,10 @@ export default function MobileMapSheet({
                         className="btn btn-xs mobile-land-share-btn"
                         data-testid="land-card-share-btn"
                         onClick={() => handleCopyLandShare(land)}
-                        aria-label={`Copy share link for ${land.displayName}`}
-                        title="Copy land link"
+                        aria-label={`Share ${land.displayName}`}
+                        title="Share land (link, X, Instagram, QR & more)"
                       >
-                        <CopyLinkIcon size={18} />
+                        <ShareIcon size={18} />
                       </button>
                     </div>
                   </div>
@@ -2318,22 +2337,32 @@ export default function MobileMapSheet({
                                     <button
                                       type="button"
                                       className="btn btn-xs mobile-land-share-btn"
-                                      title="Copy sculpture link"
-                                      aria-label={`Copy share link for ${sc.title}`}
+                                      title="Share sculpture (link, X, Instagram, QR & more)"
+                                      aria-label={`Share ${sc.title}`}
                                       onClick={async (e) => {
                                         e.stopPropagation();
-                                        const ok = await copyToClipboard(
+                                        const scUrl =
                                           buildSculptureOgShareUrl({ sculptureId: sc.id }) ||
-                                            buildSculptureShareUrl(sc.id)
-                                        );
-                                        onShowHint?.(
-                                          ok
-                                            ? 'Copied social share link with OG preview!'
-                                            : 'Copy unavailable'
-                                        );
+                                          buildSculptureShareUrl(sc.id);
+                                        const opened = openShareHub({
+                                          kind: 'sculpture',
+                                          sculptureId: sc.id,
+                                          parcelId: land.parcelId || sc.parcelId || '',
+                                          title: sc.title || '3D Artwork',
+                                          landName: land.displayName || land.customName || '',
+                                          shareUrl: scUrl
+                                        });
+                                        if (!opened) {
+                                          const ok = await copyToClipboard(scUrl);
+                                          onShowHint?.(
+                                            ok
+                                              ? 'Copied social share link with OG preview!'
+                                              : 'Copy unavailable'
+                                          );
+                                        }
                                       }}
                                     >
-                                      <CopyLinkIcon size={18} />
+                                      <ShareIcon size={18} />
                                     </button>
                                   </div>
                                 </div>

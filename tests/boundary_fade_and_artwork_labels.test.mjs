@@ -477,12 +477,17 @@ describe('Depth-Faded 3D Boundaries (>=25% Far-Side Fade Across MapLibre, Viewer
     assert.match(map3dSrc, /isCloseUpInView/);
     assert.match(map3dSrc, /planAngledLandLabelPlacement/);
 
-    // Copy Link buttons use crisp custom vector CopyLinkIcon SVG across viewports
+    // All 2D & 3D viewport share buttons use crisp custom vector ShareIcon SVG
+    const shareIconSrc = fs.readFileSync(
+      path.join(process.cwd(), 'client/src/components/ShareIcon.jsx'),
+      'utf8'
+    );
     assert.match(copyIconSrc, /copy-link-svg-icon/);
-    assert.match(map3dSrc, /buildCopyLinkIconSvgHtml/);
-    assert.match(map2dSrc, /buildCopyLinkIconSvgHtml/);
-    assert.match(mobIsoSrc, /<CopyLinkIcon/);
-    assert.match(viewerSrc, /<CopyLinkIcon/);
+    assert.match(shareIconSrc, /buildShareIconSvgHtml/);
+    assert.match(map3dSrc, /buildShareIconSvgHtml/);
+    assert.match(map2dSrc, /buildShareIconSvgHtml/);
+    assert.match(mobIsoSrc, /<ShareIcon/);
+    assert.match(viewerSrc, /<ShareIcon/);
 
     // 3D viewport buttons stay clearly sized & visible across desktop & touch viewports
     assert.match(css, /\.map-recenter-fab\s*\{[\s\S]*?height:\s*38px;[\s\S]*?min-width:\s*38px;/);
