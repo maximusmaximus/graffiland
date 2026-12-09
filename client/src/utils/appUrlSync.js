@@ -7,9 +7,10 @@
  * from the address bar or reloading always links directly to the active target.
  */
 
+import { BRAND_APP_TITLE } from '../../../shared/constants.mjs';
 import { resolveLandDisplayName, slugifyLandTitle } from '../../../shared/landVolume.mjs';
 
-export const DEFAULT_APP_TITLE = 'SPRAY.LAND — Make 3D Art in the Real World';
+export const DEFAULT_APP_TITLE = BRAND_APP_TITLE;
 
 const SELECTION_QUERY_KEYS = [
   'parcel',

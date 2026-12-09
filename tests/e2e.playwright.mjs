@@ -191,7 +191,11 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     const introCardText = await page.locator('.welcome-overlay-card').textContent();
     assert.equal(/welcome/i.test(introCardText || ''), false, 'Intro card should not say Welcome');
     assert.ok((introCardText || '').includes('icon can give you info about how something works'));
-    assert.ok((introCardText || '').includes('Make art in 3D in the real world'));
+    assert.ok(
+      (introCardText || '').includes(
+        'Tools for AR-VR-IRL ART + engagement. Claim LAND by making your art. Agentic AF.'
+      )
+    );
     assert.ok((introCardText || '').includes('Make art on the land in person IRL, and invite others.'));
     assert.ok((introCardText || '').includes('Invite your agents to add art to the land.'));
     const initialLs = await page.evaluate(() =>
@@ -350,7 +354,11 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
 
     const bodyText = await page.textContent('body');
     assert.equal(bodyText.includes('Desktop Map Explorer'), false);
-    assert.ok(bodyText.includes('Make art in 3D in the real world — make your own land and help develop others.'));
+    assert.ok(
+      bodyText.includes(
+        'Tools for AR-VR-IRL ART + engagement. Claim LAND by making your art. Agentic AF.'
+      )
+    );
     // Desktop defaults to Land folder tab (larger, emoji icons, no "Around You")
     assert.equal(await page.getByTestId('desktop-nearby-tab-land').getAttribute('aria-selected'), 'true');
     assert.equal(await page.getByTestId('desktop-nearby-tab-sculptures').getAttribute('aria-selected'), 'false');

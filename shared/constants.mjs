@@ -1,3 +1,7 @@
+export const BRAND_TAGLINE =
+  'Tools for AR-VR-IRL ART + engagement. Claim LAND by making your art. Agentic AF.';
+export const BRAND_APP_TITLE = 'SPRAY.LAND — Tools for AR-VR-IRL ART + engagement';
+
 export const VOXEL_RESOLUTION_SCALE = 4;
 export const VOXEL_STEP = 0.05; // 4x resolution vs original 0.2m block size
 export const AREA_LIMIT_BLOCKS = 10000; // 10000 x 10000 x 10000 blocks max area per axis
