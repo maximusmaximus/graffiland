@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AGENT_FEATURE_CATEGORIES } from '../../../shared/agentFeatureCatalog.mjs';
+import {
+  AGENT_FEATURE_CATEGORIES,
+  buildAgentRatingOgImageUrl,
+  formatUnusedAgentFeaturesPrompt
+} from '../../../shared/agentFeatureCatalog.mjs';
 import { buildPublicAgentRatingUrl } from '../../../shared/profileRules.mjs';
+import { API_BASE } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { openShareHub } from '../utils/shareHistory.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
@@ -36,17 +41,25 @@ export function FeatureRatingDetailPanel({
   copyTestId = 'feature-rating-copy-btn',
   shareTestId = 'feature-rating-share-btn',
   showToolNames = false,
+  buildUnusedCopyText = null,
+  unusedCopyTestId = '',
   footerNote = '',
   onClose
 }) {
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'todo' | 'done'
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [copied, setCopied] = useState(false);
+  const [copiedUnused, setCopiedUnused] = useState(false);
+  const [copiedToolName, setCopiedToolName] = useState('');
   const copyTimerRef = useRef(null);
+  const unusedTimerRef = useRef(null);
+  const toolTimerRef = useRef(null);
 
   useEffect(
     () => () => {
       clearTimeout(copyTimerRef.current);
+      clearTimeout(unusedTimerRef.current);
+      clearTimeout(toolTimerRef.current);
     },
     []
   );
@@ -89,18 +102,51 @@ export function FeatureRatingDetailPanel({
     return out;
   }, [categories, completed, nextToTry]);
 
-  const visibleTodo = useMemo(() => {
-    if (statusFilter === 'done') return [];
+  const scopedTodo = useMemo(() => {
     return categoryFilter === 'all'
       ? nextToTry
       : nextToTry.filter((item) => item.category === categoryFilter);
-  }, [statusFilter, categoryFilter, nextToTry]);
+  }, [categoryFilter, nextToTry]);
+  const visibleTodo = statusFilter === 'done' ? [] : scopedTodo;
+  const activeCategoryLabel = useMemo(() => {
+    if (categoryFilter === 'all') return '';
+    return availableCategories.find((c) => c.id === categoryFilter)?.label || categoryFilter;
+  }, [availableCategories, categoryFilter]);
+  const handleCopyUnused = async () => {
+    if (typeof buildUnusedCopyText !== 'function' || scopedTodo.length === 0) return;
+    const text = buildUnusedCopyText(scopedTodo, activeCategoryLabel);
+    if (!text) return;
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedUnused(true);
+      notifySettingsSaved(
+        `Copied ${scopedTodo.length} unused feature${scopedTodo.length === 1 ? '' : 's'} for your agent.`
+      );
+      clearTimeout(unusedTimerRef.current);
+      unusedTimerRef.current = setTimeout(() => setCopiedUnused(false), 1800);
+    }
+  };
+  const handleCopyToolChip = async (toolName) => {
+    if (!toolName) return;
+    const ok = await copyToClipboard(toolName);
+    if (ok) {
+      setCopiedToolName(toolName);
+      clearTimeout(toolTimerRef.current);
+      toolTimerRef.current = setTimeout(() => setCopiedToolName(''), 1400);
+    }
+  };
   const visibleDone = useMemo(() => {
     if (statusFilter === 'todo') return [];
     return categoryFilter === 'all'
       ? completed
       : completed.filter((item) => item.category === categoryFilter);
   }, [statusFilter, categoryFilter, completed]);
+
+  const selectCategoryFilter = (nextCat) => {
+    setCategoryFilter(nextCat);
+    clearTimeout(unusedTimerRef.current);
+    setCopiedUnused(false);
+  };
 
   if (!rating) return null;
   const canShare = Boolean(isPublic && shareUrl);
@@ -150,7 +196,15 @@ export function FeatureRatingDetailPanel({
             <span aria-hidden="true">{item.emoji || '✨'}</span> {item.label}
           </span>
           {showToolNames && item.toolName && (
-            <code className="frd-tool-code">{item.toolName}</code>
+            <button
+              type="button"
+              className="frd-tool-code frd-tool-code-btn mono"
+              aria-label={`Copy MCP tool name ${item.toolName}`}
+              title={`Click to copy ${item.toolName}`}
+              onClick={() => handleCopyToolChip(item.toolName)}
+            >
+              {copiedToolName === item.toolName ? `✓ ${item.toolName}` : item.toolName}
+            </button>
           )}
           {item.needsRevisit && !isDone && (
             <span className="frd-tag is-updated">Updated v{item.version}</span>
@@ -256,6 +310,18 @@ export function FeatureRatingDetailPanel({
             </button>
           ))}
         </div>
+        {typeof buildUnusedCopyText === 'function' && scopedTodo.length > 0 && (
+          <button
+            type="button"
+            className={`frd-copy-unused-btn ${copiedUnused ? 'is-copy-confirmed' : ''}`.trim()}
+            data-testid={unusedCopyTestId || `${testId}-copy-unused-btn`}
+            aria-label={`Copy ${scopedTodo.length} unused features for ${title}`}
+            title="Copy unused MCP features as a ready-to-paste prompt for your agent"
+            onClick={handleCopyUnused}
+          >
+            {copiedUnused ? '✓ Copied' : `📋 Copy Unused (${scopedTodo.length})`}
+          </button>
+        )}
       </div>
 
       {availableCategories.length > 1 && (
@@ -265,7 +331,7 @@ export function FeatureRatingDetailPanel({
             role="tab"
             aria-selected={categoryFilter === 'all'}
             className={`frd-cat-pill ${categoryFilter === 'all' ? 'is-active' : ''}`.trim()}
-            onClick={() => setCategoryFilter('all')}
+            onClick={() => selectCategoryFilter('all')}
           >
             All
           </button>
@@ -276,7 +342,7 @@ export function FeatureRatingDetailPanel({
               role="tab"
               aria-selected={categoryFilter === cat.id}
               className={`frd-cat-pill ${categoryFilter === cat.id ? 'is-active' : ''}`.trim()}
-              onClick={() => setCategoryFilter(cat.id)}
+              onClick={() => selectCategoryFilter(cat.id)}
             >
               <span aria-hidden="true">{cat.emoji}</span> {cat.label}{' '}
               <span className="mono">{cat.done}/{cat.total}</span>
@@ -317,7 +383,9 @@ export default function AgentFeatureRatingsSection({
   origin = '',
   pathname = '/',
   initialSelectedAgentKey = '',
-  accountType = 'human'
+  accountType = 'human',
+  onToggleShowAgentNames = null,
+  agentNamePrefBusy = false
 }) {
   const safeAgents = useMemo(() => (Array.isArray(agents) ? agents.filter((a) => a?.agentKey) : []), [agents]);
   const [listExpanded, setListExpanded] = useState(() =>
@@ -394,8 +462,21 @@ export default function AgentFeatureRatingsSection({
         <div className="profile-agents-list" data-testid="profile-agents-list">
           {hasHiddenPublicNames && (
             <div className="profile-agents-privacy-hint">
-              Public visitors see generic labels (e.g. &ldquo;AI Agent #1&rdquo;). Turn on{' '}
-              <strong>Show Agent Names</strong> in ⚙️ Settings to share agent nicknames publicly.
+              <span>
+                Public visitors see generic labels (e.g. &ldquo;AI Agent #1&rdquo;) until{' '}
+                <strong>Show Agent Names</strong> is enabled.
+              </span>
+              {typeof onToggleShowAgentNames === 'function' && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline profile-agents-show-names-btn"
+                  data-testid="profile-agents-show-names-toggle"
+                  disabled={agentNamePrefBusy}
+                  onClick={onToggleShowAgentNames}
+                >
+                  {agentNamePrefBusy ? 'Saving…' : 'Show Agent Names'}
+                </button>
+              )}
             </div>
           )}
           {safeAgents.map((agent) => {
@@ -478,9 +559,26 @@ export default function AgentFeatureRatingsSection({
                     shareTitle={`${agent.displayName} · ${score}/100`}
                     shareSubtitle={`AI Agent Feature Rating on @${username || 'creator'} (${completedCount}/${totalFeatures} features)`}
                     shareUsername={username}
-                    sharePreviewImageUrl={previewImageUrl}
+                    sharePreviewImageUrl={
+                      (isPublic &&
+                        username &&
+                        buildAgentRatingOgImageUrl({
+                          apiOrigin: API_BASE || origin,
+                          username,
+                          agentKey: agent.agentKey
+                        })) ||
+                      previewImageUrl
+                    }
                     copyTestId={`agent-rating-copy-btn-${agent.agentKey}`}
                     shareTestId={`agent-rating-share-btn-${agent.agentKey}`}
+                    unusedCopyTestId={`agent-rating-copy-unused-btn-${agent.agentKey}`}
+                    buildUnusedCopyText={(items, categoryLabel) =>
+                      formatUnusedAgentFeaturesPrompt(agent, {
+                        items,
+                        categoryLabel,
+                        apiOrigin: API_BASE || origin || 'https://api.spray.land'
+                      })
+                    }
                     showToolNames
                     footerNote={`Weighted dynamically across all ${totalFeatures} live MCP features. Whenever new features are added or updated, scores scale down until this agent uses them.`}
                     onClose={() => setSelectedKey('')}

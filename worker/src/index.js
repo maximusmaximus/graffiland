@@ -105,7 +105,16 @@ import {
   renderLandOgPng,
   renderSculptureOgPng
 } from '../../shared/landOgImage.mjs';
-import { validateProfileImage } from '../../shared/profileRules.mjs';
+import {
+  buildAgentRatingOgMetadata,
+  isValidPublicAgentKey,
+  renderAgentRatingOgPng
+} from '../../shared/agentRatingOgRenderer.mjs';
+import {
+  parseAgentParamFromLocation,
+  parseProfileParamFromLocation,
+  validateProfileImage
+} from '../../shared/profileRules.mjs';
 import {
   createWorkerStagedBlobStore,
   getIpfsObjectFromMedia,
@@ -3042,6 +3051,65 @@ export default {
         return jsonResponse({ user: sanitizeUser(updated), ...pub, mintStatus }, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Failed to save profile', { user, scope: 'profile_update' });
+      }
+    }
+
+    const agentRatingOgMatch =
+      pathname.match(/^\/api\/profiles\/([^/]+)\/agents\/([^/]+)\/og\.png$/i) ||
+      pathname.match(/^\/share\/agent\/([^/]+)\/([^/]+)\.png$/i);
+    if (agentRatingOgMatch && isReadMethod) {
+      const handle = decodeURIComponent(agentRatingOgMatch[1] || '').trim();
+      const agentKey = decodeURIComponent(agentRatingOgMatch[2] || '').trim();
+      if (!handle || !isValidPublicAgentKey(agentKey)) {
+        return new Response('Not found', { status: 404 });
+      }
+      try {
+        const cacheKey = `${url.origin}/__internal_agent_og_cache/v1?u=${encodeURIComponent(handle.toLowerCase())}&a=${encodeURIComponent(agentKey)}&v=${encodeURIComponent(url.searchParams.get('v') || '')}`;
+        const cached = await matchOgEdgeCache(cacheKey);
+        if (cached) {
+          return new Response(request.method === 'HEAD' ? null : cached.bytes, {
+            status: 200,
+            headers: {
+              'Content-Type': 'image/png',
+              'Cache-Control': 'public, max-age=60, s-maxage=120',
+              'Content-Length': String(cached.bytes.byteLength),
+              'X-OG-Cache': 'HIT'
+            }
+          });
+        }
+        const pub = await getPublicProfile(d1Adapter, {
+          identifier: handle,
+          origin: discoveryOrigin,
+          pathname: '/',
+          viewerUserId: ''
+        });
+        if (!pub || pub.isPrivate) {
+          return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+        }
+        const agent = (pub.agents || []).find((a) => a.agentKey === agentKey);
+        if (!agent) {
+          return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+        }
+        const png = await renderAgentRatingOgPng({
+          username: pub.profile?.username || handle,
+          agent
+        });
+        storeOgEdgeCache(cacheKey, {
+          bytes: png,
+          contentType: 'image/png',
+          cacheControl: 'public, max-age=60, s-maxage=120'
+        });
+        return new Response(request.method === 'HEAD' ? null : png, {
+          status: 200,
+          headers: {
+            'Content-Type': 'image/png',
+            'Cache-Control': 'public, max-age=60, s-maxage=120',
+            'Content-Length': String(png.byteLength),
+            'X-OG-Cache': 'MISS'
+          }
+        });
+      } catch {
+        return new Response('Not found', { status: 404 });
       }
     }
 
@@ -9515,11 +9583,13 @@ export default {
                 url.searchParams.get('l') ||
                 (pathLandMatch ? decodeURIComponent(pathLandMatch[1]) : '')
             ).trim();
-            if (qSculpture || qParcel) {
+            const qUser = parseProfileParamFromLocation(url.search);
+            const qAgent = qUser ? parseAgentParamFromLocation(url.search) : '';
+            if (qSculpture || qParcel || (qUser && qAgent)) {
               const spaCacheKeyUrl = buildSpaOgCacheKey(
                 url.origin,
-                qSculpture ? 'sculpture' : 'parcel',
-                qSculpture || qParcel,
+                qSculpture ? 'sculpture' : qParcel ? 'parcel' : 'agent-rating',
+                qSculpture || qParcel || `${qUser.toLowerCase()}__${qAgent}`,
                 assetRes.headers.get('ETag') || ''
               );
               headers.delete('Content-Encoding');
@@ -9566,6 +9636,29 @@ export default {
                   apiOrigin: discoveryApiOrigin,
                   publicUrl: url.origin
                 });
+              } else if (qUser && qAgent) {
+                try {
+                  const pub = await getPublicProfile(d1Adapter, {
+                    identifier: qUser,
+                    origin: url.origin,
+                    pathname: '/',
+                    viewerUserId: ''
+                  });
+                  const matchedAgent =
+                    pub && !pub.isPrivate
+                      ? (pub.agents || []).find((a) => a.agentKey === qAgent) || null
+                      : null;
+                  if (matchedAgent) {
+                    dynamicOgMeta = buildAgentRatingOgMetadata({
+                      username: pub.profile?.username || qUser,
+                      agent: matchedAgent,
+                      publicUrl: url.origin,
+                      apiOrigin: discoveryApiOrigin
+                    });
+                  }
+                } catch {
+                  dynamicOgMeta = null;
+                }
               }
               if (dynamicOgMeta) {
                 let fullHtmlRes = assetRes;

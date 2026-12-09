@@ -189,6 +189,21 @@ export function PairDesktopMcpModal({
                 >
                   📋 Copy MCP JSON
                 </button>
+                {typeof onCreateMcpPairing === 'function' && (
+                  <button
+                    type="button"
+                    className={`btn btn-outline btn-sm${mcpPairBusy ? ' is-spray-pending' : ''}`}
+                    data-testid="mobile-modal-new-mcp-code-btn"
+                    disabled={mcpPairBusy}
+                    onClick={onCreateMcpPairing}
+                  >
+                    {mcpPairBusy ? (
+                      <SprayCanPendingLoader size={13} label="Generating…" />
+                    ) : (
+                      '+ New Code'
+                    )}
+                  </button>
+                )}
                 {mcpPairingsState.activePairing && (
                   <button
                     type="button"

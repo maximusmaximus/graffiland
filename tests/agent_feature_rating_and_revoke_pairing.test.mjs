@@ -9,12 +9,18 @@ import { JSDOM } from 'jsdom';
 
 import {
   AGENT_TOOL_METADATA,
+  buildAgentRatingOgImageUrl,
   computeAgentFeatureScore,
   computePublicAgentKey,
+  formatUnusedAgentFeaturesPrompt,
   getAllAgentFeatureMilestones
 } from '../shared/agentFeatureCatalog.mjs';
+import {
+  buildAgentRatingOgMetadata,
+  renderAgentRatingOgPng
+} from '../shared/agentRatingOgRenderer.mjs';
 import { buildLlmsTxt } from '../shared/agentService.mjs';
-import { allocateMilestonePoints } from '../shared/featureCatalog.mjs';
+import { allocateMilestonePoints, buildWhatsNewUrl } from '../shared/featureCatalog.mjs';
 import { MCP_TOOLS } from '../shared/mcp/toolSchemas.mjs';
 import { buildPrimitivesSpecMarkdown } from '../shared/primitivesSpec.mjs';
 import {
@@ -22,6 +28,7 @@ import {
   computeProfileFeatureScore,
   parseAgentParamFromLocation
 } from '../shared/profileRules.mjs';
+import { normalizeTriedFeatureIds } from '../shared/profileService.mjs';
 import { buildGeneratedChangelogFromCommits } from '../scripts/sync-feature-changelog.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -605,5 +612,214 @@ describe('Dynamic AI Agent Feature Rating (0–100), Multi-Agent Pairing & Singl
     assert.match(toolingDoc, /Dynamic AI Agent Feature Rating/);
     assert.match(buildLlmsTxt('https://api.spray.land'), /Dynamic AI Agent Feature Rating/);
     assert.match(buildPrimitivesSpecMarkdown(), /Dynamic Feature Ratings \(0–100\)/);
+  });
+
+  test('4. Follow-ups: @vN tried-feature sync, Copy Unused prompt & chip copy, inline Show Agent Names toggle, mobile + New Code buttons & dynamic 1200x630 OG PNG cards', async () => {
+    // 4a) Versioned @vN tags accepted cleanly and invalid variants dropped
+    assert.deepEqual(
+      normalizeTriedFeatureIds([
+        'FEAT_PR_500@V2',
+        'feat_pr_500@v2',
+        'own_land@v10',
+        'bad@v0',
+        'bad@',
+        'bad@abc',
+        '../escape@v2',
+        'x@v2'
+      ]),
+      ['feat_pr_500@v2', 'own_land@v10']
+    );
+    const wnUrl = buildWhatsNewUrl({
+      hostname: 'spray.land',
+      score: 88,
+      completedIds: ['own_land', 'feat_pr_500@v2', 'bad@v0']
+    });
+    assert.ok(decodeURIComponent(wnUrl).includes('feat_pr_500@v2'));
+    assert.equal(wnUrl.includes('bad@v0'), false);
+
+    // 4b) Unused agent feature prompt formatter excludes already-used tools and respects category label
+    const sampleRating = computeAgentFeatureScore({
+      usedTools: { get_spec: { version: 1, count: 1 }, search_3d_catalog: { version: 1, count: 2 } },
+      tools: MCP_TOOLS.map((t) => (t.name === 'get_spec' ? { ...t, version: 2 } : t))
+    });
+    const sampleAgent = {
+      agentKey: 'ag_abcdef0123456789',
+      displayName: 'Clawndo',
+      status: 'connected',
+      isConnected: true,
+      lastActiveAt: '2026-12-09T12:00:00.000Z',
+      rating: sampleRating
+    };
+    const promptAll = formatUnusedAgentFeaturesPrompt(sampleAgent, {
+      apiOrigin: 'https://api.spray.land'
+    });
+    assert.ok(promptAll.includes('Clawndo'));
+    assert.ok(promptAll.includes('POST https://api.spray.land/api/mcp'));
+    assert.ok(promptAll.includes('`get_spec`'));
+    assert.ok(promptAll.includes('[Updated v2]'));
+    assert.equal(promptAll.includes('`search_3d_catalog`'), false);
+
+    // 4c) Dynamic 1200x630 PNG OG banner renderer & metadata builder
+    assert.equal(
+      buildAgentRatingOgImageUrl({
+        apiOrigin: 'https://api.spray.land',
+        username: 'alice',
+        agentKey: 'GLP-1111-2222-3333-4444'
+      }),
+      ''
+    );
+    const ogMeta = buildAgentRatingOgMetadata({
+      username: 'alice',
+      agent: sampleAgent,
+      publicUrl: 'https://spray.land',
+      apiOrigin: 'https://api.spray.land'
+    });
+    assert.ok(ogMeta.ogTitle.includes('Clawndo'));
+    assert.ok(ogMeta.ogTitle.includes(`${sampleRating.score}/100`));
+    assert.match(ogMeta.ogImageUrl, /^https:\/\/api\.spray\.land\/api\/profiles\/alice\/agents\/ag_abcdef0123456789\/og\.png\?v=v1-/);
+    assert.equal(ogMeta.targetAppUrl, 'https://spray.land/?u=alice&agent=ag_abcdef0123456789');
+
+    const pngBytes = await renderAgentRatingOgPng({ username: 'alice', agent: sampleAgent });
+    assert.equal(pngBytes[0], 137);
+    assert.equal(pngBytes[1], 80); // P
+    assert.equal(pngBytes[2], 78); // N
+    assert.equal(pngBytes[3], 71); // G
+    const dv = new DataView(pngBytes.buffer, pngBytes.byteOffset, pngBytes.byteLength);
+    assert.equal(dv.getUint32(16, false), 1200);
+    assert.equal(dv.getUint32(20, false), 630);
+    assert.ok(pngBytes.byteLength > 2500);
+
+    // 4d) Live Express HTTP OG endpoint returns 200 image/png publicly and 404 when private or raw GLP key
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graffiland-ag-og-'));
+    const prevDb = process.env.GRAFFILAND_DB_PATH;
+    process.env.GRAFFILAND_DB_PATH = path.join(tmpDir, 'test.sqlite');
+    const { getDb } = await import('../server/db.mjs');
+    const { connectMcpPairing, createMcpPairing } = await import('../shared/mcpService.mjs');
+    const { getPublicProfile } = await import('../shared/profileService.mjs');
+    const { createAppServer } = await import('../server/index.mjs');
+    const { server } = createAppServer();
+    const rawDb = getDb();
+    const db = createSqliteAdapter(rawDb);
+    const nowIso = new Date().toISOString();
+    try {
+      const owner = {
+        id: 'u-og-owner',
+        email: 'og@spray.land',
+        name: 'OGAlice',
+        username: 'ogalice',
+        wallet_address: '0x3333333333333333333333333333333333333333'
+      };
+      rawDb
+        .prepare(
+          `INSERT OR REPLACE INTO users (
+            id, email, name, username, wallet_address, encrypted_wallet_json,
+            profile_public, show_agent_names, created_at, last_login_at
+          ) VALUES (?, ?, ?, ?, ?, '{}', 1, 1, ?, ?)`
+        )
+        .run(owner.id, owner.email, owner.name, owner.username, owner.wallet_address, nowIso, nowIso);
+      const p = await createMcpPairing(db, { user: owner });
+      await connectMcpPairing(db, { pairingCode: p.pairing.code, agentName: 'Clawndo' });
+      const pub = await getPublicProfile(db, { identifier: 'ogalice', origin: 'https://spray.land' });
+      const agentKey = pub.agents[0].agentKey;
+
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+      const okRes = await origFetch(`${baseUrl}/api/profiles/ogalice/agents/${agentKey}/og.png`);
+      assert.equal(okRes.status, 200);
+      assert.equal(okRes.headers.get('content-type'), 'image/png');
+      const okBuf = new Uint8Array(await okRes.arrayBuffer());
+      assert.equal(new DataView(okBuf.buffer).getUint32(16, false), 1200);
+
+      const glpRes = await origFetch(`${baseUrl}/api/profiles/ogalice/agents/${p.pairing.code}/og.png`);
+      assert.equal(glpRes.status, 404);
+
+      rawDb.prepare('UPDATE users SET profile_public = 0 WHERE id = ?').run(owner.id);
+      const privRes = await origFetch(`${baseUrl}/api/profiles/ogalice/agents/${agentKey}/og.png`);
+      assert.equal(privRes.status, 404);
+    } finally {
+      server.closeAllConnections?.();
+      if (server.listening) await new Promise((resolve) => server.close(resolve));
+      if (prevDb === undefined) delete process.env.GRAFFILAND_DB_PATH;
+      else process.env.GRAFFILAND_DB_PATH = prevDb;
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // ignore open SQLite handle on Windows
+      }
+    }
+
+    // 4e) UI: Copy Unused (respecting active category), click-to-copy tool chip, and inline Show Agent Names toggle
+    const copied = [];
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      value: {
+        writeText: async (txt) => {
+          copied.push(txt);
+        }
+      },
+      configurable: true
+    });
+    const { default: AgentFeatureRatingsSection } = await loadJsxModule(
+      'client/src/components/AgentFeatureRatingsSection.jsx'
+    );
+    let toggledNames = 0;
+    const view = RTL.render(
+      React.createElement(AgentFeatureRatingsSection, {
+        agents: [{ ...sampleAgent, isNameHiddenPublicly: true }],
+        isOwner: true,
+        isPublic: true,
+        showAgentNames: false,
+        username: 'alice',
+        initialSelectedAgentKey: sampleAgent.agentKey,
+        onToggleShowAgentNames: () => {
+          toggledNames += 1;
+        }
+      })
+    );
+    const toggleNamesBtn = view.getByTestId('profile-agents-show-names-toggle');
+    RTL.fireEvent.click(toggleNamesBtn);
+    assert.equal(toggledNames, 1);
+
+    const copyUnusedBtn = view.getByTestId(`agent-rating-copy-unused-btn-${sampleAgent.agentKey}`);
+    assert.ok(copyUnusedBtn.textContent.includes(`Copy Unused (${sampleRating.nextToTry.length})`));
+    await RTL.act(async () => {
+      RTL.fireEvent.click(copyUnusedBtn);
+    });
+    assert.ok(copied[0].includes('`create_trigger`'));
+    assert.equal(copied[0].includes('`search_3d_catalog`'), false);
+
+    // Filter to Status category -> Copy Unused updates to that category's 4 unused tools
+    const statusTab = view.getByRole('tab', { name: /Status/i });
+    RTL.fireEvent.click(statusTab);
+    assert.ok(copyUnusedBtn.textContent.includes('Copy Unused (4)'));
+    await RTL.act(async () => {
+      RTL.fireEvent.click(copyUnusedBtn);
+    });
+    assert.ok(copied[1].includes('Unused Status MCP features'));
+    assert.ok(copied[1].includes('`get_network_status`'));
+    assert.equal(copied[1].includes('`create_trigger`'), false);
+
+    // Clicking an individual tool_name chip copies just that tool name
+    const toolChip = view.getByRole('button', { name: 'Copy MCP tool name get_network_status' });
+    await RTL.act(async () => {
+      RTL.fireEvent.click(toolChip);
+    });
+    assert.equal(copied[2], 'get_network_status');
+    view.unmount();
+
+    // 4f) Mobile + New Code buttons & Worker dynamic OG injection wiring
+    const agentPairModalSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/studio/AgentPairModals.jsx'),
+      'utf8'
+    );
+    assert.match(agentPairModalSrc, /data-testid="mobile-modal-new-mcp-code-btn"/);
+    const mobileDropdownSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/studio/MobilePairApprovalDropdown.jsx'),
+      'utf8'
+    );
+    assert.match(mobileDropdownSrc, /data-testid="mobile-dropdown-new-mcp-code-btn"/);
+    const workerSrc = fs.readFileSync(path.join(ROOT, 'worker/src/index.js'), 'utf8');
+    assert.match(workerSrc, /renderAgentRatingOgPng\(/);
+    assert.match(workerSrc, /buildAgentRatingOgMetadata\(/);
   });
 });

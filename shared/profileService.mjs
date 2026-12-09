@@ -22,7 +22,7 @@ import {
   sanitizeAgentDisplayName
 } from './userDisplay.mjs';
 
-const TRIED_FEATURE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
+const TRIED_FEATURE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,47}(?:@v[1-9]\d{0,2})?$/;
 const MAX_TRIED_FEATURE_IDS_PER_WRITE = 50;
 const MAX_TRIED_FEATURE_IDS_READ = 200;
 

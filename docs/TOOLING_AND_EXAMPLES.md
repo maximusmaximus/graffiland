@@ -257,4 +257,7 @@ curl -sS -X POST https://api.spray.land/api/mcp/pairings/GLP-XXXX-XXXX-XXXX-XXXX
 
 # Inspect a public profile together with its per-agent dynamic Feature Ratings (`agents[]`)
 curl -sS "https://api.spray.land/api/profiles/<username>"
+
+# Fetch the dynamic 1200x630 PNG Open Graph preview card for a public agent rating
+curl -sS -o agent-card.png "https://api.spray.land/api/profiles/<username>/agents/<agentKey>/og.png"
 ```

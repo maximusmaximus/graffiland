@@ -121,7 +121,7 @@ function decodeBase64ToBytes(b64) {
 let decodedBrandAssetsPromise = null;
 
 /** @returns {Promise<DecodedStatusBrandAssets>} */
-async function getDecodedBrandAssets() {
+export async function getDecodedBrandAssets() {
   if (!decodedBrandAssetsPromise) {
     decodedBrandAssetsPromise = (async () => {
       const [lockupFiltered, titleAlpha, metaAlpha] = await Promise.all([
@@ -178,7 +178,7 @@ async function getDecodedBrandAssets() {
  * @param {number} height
  * @param {Uint8Array} rgb
  */
-async function encodeRgbPng(width, height, rgb) {
+export async function encodeRgbPng(width, height, rgb) {
   const stride = width * 3;
   const raw = new Uint8Array(height * (1 + stride));
   for (let y = 0; y < height; y += 1) {
@@ -221,7 +221,7 @@ async function encodeRgbPng(width, height, rgb) {
  * @param {string} raw
  * @param {Record<string, number[]>} glyphs
  */
-function sanitizeAtlasText(raw, glyphs) {
+export function sanitizeAtlasText(raw, glyphs) {
   const normalized = String(raw || '')
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/[\u2018\u2019]/g, "'")

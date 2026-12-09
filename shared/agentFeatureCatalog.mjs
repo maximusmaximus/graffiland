@@ -474,3 +474,68 @@ export async function computePublicAgentKey(opts) {
     .join('');
   return `${id.isDirectWallet ? 'agw' : 'ag'}_${hex}`;
 }
+
+/**
+ * Builds the dynamic 1200×630 PNG Open Graph card URL for a scored AI agent on a public profile.
+ * Strictly blocks raw `GLP-...` pairing codes.
+ * @param {{ apiOrigin?: string, username?: string, agentKey?: string }} [opts]
+ * @returns {string}
+ */
+export function buildAgentRatingOgImageUrl({ apiOrigin = '', username = '', agentKey = '' } = {}) {
+  const handle = String(username || '').trim().replace(/^@+/, '').toLowerCase();
+  const key = String(agentKey || '').trim();
+  if (!handle || !key || /^glp-/i.test(key) || !/^[a-z0-9_-]{4,48}$/i.test(key)) return '';
+  const pathStr = `/api/profiles/${encodeURIComponent(handle)}/agents/${encodeURIComponent(key)}/og.png`;
+  const base = String(apiOrigin || '').replace(/\/+$/, '');
+  return base ? `${base}${pathStr}` : pathStr;
+}
+
+/**
+ * Formats an agent's unused (or updated) MCP features as a crisp, ready-to-paste markdown
+ * checklist so owners can copy and hand it straight to their connected AI agent.
+ * Never embeds raw pairing codes or private owner fields.
+ * @param {{ displayName?: string, rating?: any }} agent
+ * @param {{ items?: readonly any[] | null, categoryLabel?: string, apiOrigin?: string, sig?: string }} [opts]
+ * @returns {string}
+ */
+export function formatUnusedAgentFeaturesPrompt(
+  agent,
+  { items = null, categoryLabel = '', apiOrigin = 'https://api.spray.land' } = {}
+) {
+  const rating = agent?.rating || {};
+  const list = Array.isArray(items)
+    ? items
+    : Array.isArray(rating.nextToTry)
+    ? rating.nextToTry
+    : [];
+  const name = String(agent?.displayName || 'AI Agent').trim() || 'AI Agent';
+  const score = Number(rating.score || 0);
+  const completedCount = Number(rating.completedCount || 0);
+  const totalFeatures = Number(rating.totalFeatures || list.length);
+  if (list.length === 0) {
+    return `${name} has completed all ${totalFeatures}/${totalFeatures} SPRAY.LAND MCP features (${score}/100)!`;
+  }
+  const cleanApi = String(apiOrigin || 'https://api.spray.land').replace(/\/+$/, '');
+  const cleanCat = String(categoryLabel || '').trim();
+  const header = cleanCat && cleanCat.toLowerCase() !== 'all'
+    ? `SPRAY.LAND — Unused ${cleanCat} MCP features for ${name} (${score}/100 · ${completedCount}/${totalFeatures} completed)`
+    : `SPRAY.LAND — Unused MCP features for ${name} (${score}/100 · ${completedCount}/${totalFeatures} completed)`;
+  const lines = [
+    header,
+    `Try any of these ${list.length} MCP tool${list.length === 1 ? '' : 's'} via POST ${cleanApi}/api/mcp (JSON-RPC 2.0 tools/call):`,
+    ''
+  ];
+  for (const item of list) {
+    const tool = String(item?.toolName || item?.id || '').trim();
+    const label = String(item?.label || tool).trim();
+    const tag = item?.needsRevisit
+      ? ` [Updated v${Math.max(1, Number(item.version || 1))}]`
+      : item?.isNew
+      ? ' [New]'
+      : '';
+    const pts = Number(item?.points || 0) > 0 ? ` (+${item.points} pt)` : '';
+    const tip = String(item?.tip || '').trim();
+    lines.push(`- \`${tool}\` — ${label}${pts}${tag}${tip ? `: ${tip}` : ''}`);
+  }
+  return lines.join('\n');
+}

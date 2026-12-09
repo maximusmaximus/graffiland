@@ -1117,6 +1117,17 @@ export default function MobilePairApprovalDropdown({
                 >
                   🤖 Agent Guide
                 </button>
+                {activeMcpCode && typeof onCreateMcpPairing === 'function' && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    data-testid="mobile-dropdown-new-mcp-code-btn"
+                    disabled={mcpPairBusy}
+                    onClick={() => onCreateMcpPairing?.()}
+                  >
+                    🔑 + New Code
+                  </button>
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>

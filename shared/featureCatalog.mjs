@@ -725,7 +725,7 @@ export function buildWhatsNewUrl({
     new Set(
       (Array.isArray(completedIds) ? completedIds : [])
         .map((id) => String(id || '').trim())
-        .filter((id) => /^[a-z0-9_-]{2,48}$/i.test(id))
+        .filter((id) => /^[a-z0-9_-]{2,48}(?:@v[1-9]\d{0,2})?$/i.test(id))
     )
   );
   const hashParams = new URLSearchParams();
@@ -765,7 +765,11 @@ export function buildAppFeatureClickthroughUrl(
   const safePath = String(ctaPath || '/').startsWith('/') ? String(ctaPath || '/') : `/${ctaPath}`;
   try {
     const u = new URL(safePath, base);
-    if (markTriedId && /^[a-z0-9_-]{2,48}$/i.test(markTriedId) && !u.searchParams.has('tried')) {
+    if (
+      markTriedId &&
+      /^[a-z0-9_-]{2,48}(?:@v[1-9]\d{0,2})?$/i.test(markTriedId) &&
+      !u.searchParams.has('tried')
+    ) {
       u.searchParams.set('tried', markTriedId);
     }
     return u.toString();

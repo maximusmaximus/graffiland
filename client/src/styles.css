@@ -32566,12 +32566,58 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
 }
 
 .profile-agents-privacy-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   font-size: 10.5px;
   line-height: 1.35;
-  color: rgba(210, 228, 244, 0.74);
-  padding: 5px 8px;
+  color: rgba(210, 228, 244, 0.78);
+  padding: 6px 8px;
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.04);
+}
+
+.profile-agents-show-names-btn {
+  flex: 0 0 auto;
+  font-size: 10px;
+  padding: 2px 8px;
+  border-color: rgba(0, 245, 212, 0.42);
+  color: #00f5d4;
+}
+
+.profile-agents-show-names-btn:hover:not(:disabled) {
+  background: rgba(0, 245, 212, 0.14);
+  color: #ffffff;
+}
+
+.frd-copy-unused-btn {
+  border: 1px solid rgba(0, 245, 212, 0.42);
+  background: rgba(0, 245, 212, 0.11);
+  color: #00f5d4;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.frd-copy-unused-btn:hover {
+  background: rgba(0, 245, 212, 0.22);
+  color: #ffffff;
+}
+
+.frd-tool-code-btn {
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.frd-tool-code-btn:hover {
+  border-color: rgba(147, 197, 253, 0.55);
+  color: #ffffff;
 }
 
 .profile-agent-card {
@@ -32748,6 +32794,7 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .frd-seg {

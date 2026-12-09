@@ -2320,6 +2320,8 @@ export default function ProfileModal({
                 pathname={pathname}
                 initialSelectedAgentKey={initialAgentKey}
                 accountType={profile.accountType || 'human'}
+                onToggleShowAgentNames={isOwner ? handleToggleShowAgentNames : null}
+                agentNamePrefBusy={agentNamePrefBusy}
               />
             </section>
 
