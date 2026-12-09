@@ -3,8 +3,13 @@
 #   1. Serialized concurrency (never races two production deploys).
 #   2. Runs full lint + typecheck + tests before touching production.
 #   3. Applies additive D1 schema migrations safely before code traffic shifts.
-#   4. Uploads an immutable Cloudflare Worker version (with Static Assets) WITHOUT shifting 100% traffic yet.
-#   5. Runs gradual canary rollout (10% -> smoke check -> 50% -> smoke check -> 100%) with automatic rollback on failure.
+#   4. Uploads an immutable Cloudflare Worker version (with Static Assets) WITHOUT shifting live traffic until upload succeeds.
+#   5. Promotes the uploaded version atomically straight to 100% (no non-sticky 10/90 or 50/50 percentage
+#      splits across incompatible Vite hashed asset manifests, which previously caused cross-version misses)
+#      and verifies every referenced JS/CSS bundle + 404 no-store missing-asset probes, rolling back
+#      atomically to the prior 100% version if verification fails.
+#      (If Cloudflare emits a Version Preview URL in the future once Durable Objects are decoupled from
+#      this Worker, it is also pre-flight checked automatically before traffic promotion.)
 #   6. Syncs the GitHub Pages origin fallback after Worker promotion succeeds.
 #
 # Required Repository Secrets:
@@ -119,11 +124,13 @@ jobs:
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0026_status_probe_history.sql --yes
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0027_admin_god_mode.sql --yes
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0028_user_share_history.sql --yes
+          retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0029_public_snapshot_gallery_index.sql --yes
 
       - name: Upload immutable Worker + Static Assets version
         id: upload
         run: |
           VERSION_ID=""
+          PREVIEW_URL=""
           TMP_OUT=$(mktemp)
           for attempt in 1 2 3 4; do
             set +e
@@ -133,6 +140,7 @@ jobs:
             cat "$TMP_OUT"
             if [ "$STATUS" -eq 0 ]; then
               VERSION_ID=$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$TMP_OUT" | tail -n 1 || true)
+              PREVIEW_URL=$(grep -iE 'Version Preview URL:' "$TMP_OUT" | grep -oE 'https://[^[:space:]]+' | tail -n 1 || true)
               if [ -n "$VERSION_ID" ]; then
                 break
               fi
@@ -149,42 +157,63 @@ jobs:
             exit 1
           fi
           echo "version_id=$VERSION_ID" >> "$GITHUB_OUTPUT"
+          echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
 
-      - name: Canary 10% -> Smoke Check -> 50% -> Smoke Check -> 100% (Auto-Rollback on Failure)
+      - name: Atomic 100% Promote -> Smoke & Asset Integrity Check (Auto-Rollback on Failure)
         run: |
           NEW_VER="${{ steps.upload.outputs.version_id }}"
+          PREVIEW_URL="${{ steps.upload.outputs.preview_url }}"
           PREV_VER=$(npx wrangler deployments list --config worker/wrangler.toml --json 2>/dev/null | node -e "
             const fs = require('fs');
             try {
               const data = JSON.parse(fs.readFileSync(0, 'utf8'));
-              const latest = Array.isArray(data) ? data[data.length - 1] : null;
-              const ver = latest?.versions?.[0]?.version_id || '';
-              process.stdout.write(ver);
+              const list = Array.isArray(data) ? data : (data?.deployments || []);
+              const latest = list[list.length - 1];
+              const versions = Array.isArray(latest?.versions) ? [...latest.versions] : [];
+              versions.sort((a, b) => Number(b?.percentage || 0) - Number(a?.percentage || 0));
+              process.stdout.write(versions[0]?.version_id || '');
             } catch {}
           ")
 
           rollback() {
-            echo "::error::Canary verification failed — rolling back immediately!"
-            npx wrangler rollback --config worker/wrangler.toml --yes || true
+            echo "::error::Deployment verification failed — rolling back immediately!"
+            if [ -n "$PREV_VER" ] && [ "$PREV_VER" != "$NEW_VER" ]; then
+              echo "Restoring prior version $PREV_VER atomically to 100%..."
+              npx wrangler versions deploy "${PREV_VER}@100" --config worker/wrangler.toml --yes || npx wrangler rollback --config worker/wrangler.toml --yes || true
+            else
+              npx wrangler rollback --config worker/wrangler.toml --yes || true
+            fi
             exit 1
           }
 
-          if [ -n "$PREV_VER" ] && [ "$PREV_VER" != "$NEW_VER" ]; then
-            echo "Shifting 10% canary traffic to $NEW_VER (90% remains on $PREV_VER)..."
-            npx wrangler versions deploy "${NEW_VER}@10" "${PREV_VER}@90" --config worker/wrangler.toml --yes || rollback
-            sleep 10
-            node scripts/smoke-check-prod.mjs --url https://spray.land --api https://api.spray.land || rollback
-
-            echo "Shifting 50% canary traffic to $NEW_VER..."
-            npx wrangler versions deploy "${NEW_VER}@50" "${PREV_VER}@50" --config worker/wrangler.toml --yes || rollback
-            sleep 10
-            node scripts/smoke-check-prod.mjs --url https://spray.land --api https://api.spray.land || rollback
+          if [ -n "$PREVIEW_URL" ]; then
+            echo "Pre-flighting API health on isolated Version Preview URL: $PREVIEW_URL"
+            curl -fsS --max-time 12 "${PREVIEW_URL%/}/api/health" | grep -q '"ok":true' || {
+              echo "::error::Isolated preview health check failed before shifting any live traffic!"
+              exit 1
+            }
           fi
 
-          echo "Promoting $NEW_VER to 100% production traffic..."
+          # Intentionally atomic (never 10/90 or 50/50): Cloudflare percentage splits are per-request
+          # (non-sticky), so splitting across two Vite hashed asset manifests causes cross-version skew.
+          echo "Atomically promoting $NEW_VER to 100% production traffic (previous=${PREV_VER:-none})..."
           npx wrangler versions deploy "${NEW_VER}@100" --config worker/wrangler.toml --yes || rollback
           sleep 5
-          node scripts/smoke-check-prod.mjs --url https://spray.land --api https://api.spray.land || rollback
+
+          SMOKE_OK=0
+          for attempt in 1 2 3; do
+            if node scripts/smoke-check-prod.mjs --url https://spray.land --api https://api.spray.land; then
+              SMOKE_OK=1
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::Post-promote smoke check failed (attempt $attempt/3); retrying after brief edge propagation wait..."
+              sleep 4
+            fi
+          done
+          if [ "$SMOKE_OK" -ne 1 ]; then
+            rollback
+          fi
 
       - name: Upload built dist/ artifact for GitHub Pages fallback sync
         uses: actions/upload-pages-artifact@v5

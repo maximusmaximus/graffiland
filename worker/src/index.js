@@ -1,4 +1,15 @@
 import { ethers } from 'ethers';
+import {
+  buildMissingAssetResponse,
+  buildSpaOgCacheKey,
+  HTML_SHELL_CACHE_CONTROL,
+  IMMUTABLE_ASSET_CACHE_CONTROL,
+  isImmutableBundlePath,
+  isStaticAssetPath,
+  NO_STORE_MISS_HEADERS,
+  SERVICE_WORKER_CACHE_CONTROL,
+  shouldRejectStaticAssetResponse
+} from './staticAssets.js';
 import { CID } from 'multiformats/cid';
 import * as raw from 'multiformats/codecs/raw';
 import { sha256 } from 'multiformats/hashes/sha2';
@@ -9324,6 +9335,7 @@ export default {
             const adminHeaders = new Headers(adminRes.headers);
             adminHeaders.set('Content-Type', 'text/html; charset=utf-8');
             adminHeaders.set('Cache-Control', 'no-store, max-age=0');
+            adminHeaders.set('CDN-Cache-Control', 'no-store');
             adminHeaders.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
             adminHeaders.set('X-Frame-Options', 'DENY');
             adminHeaders.set('X-Content-Type-Options', 'nosniff');
@@ -9339,27 +9351,46 @@ export default {
             });
           }
 
-          const assetRes = await env.ASSETS.fetch(request);
+          let assetRes = await env.ASSETS.fetch(request);
+          const staticAssetRequest = isStaticAssetPath(pathname);
+          // Never answer missing static assets (/assets/*, /draco/*, /.well-known/*, *.js, *.css,
+          // *.json, ...) with a soft-404 HTML page or an immutable cache header.
+          if (staticAssetRequest) {
+            if (shouldRejectStaticAssetResponse(pathname, assetRes)) {
+              return buildMissingAssetResponse(pathname, request, corsHeaders(request));
+            }
+          } else if (assetRes.status === 404) {
+            // Explicit SPA fallback because wrangler.toml uses `not_found_handling = "none"`.
+            // Fetch "/" (not "/index.html") to avoid html_handling="auto-trailing-slash" 307s.
+            assetRes = await env.ASSETS.fetch(
+              new Request(new URL('/', url.origin).toString(), {
+                method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+                headers: { Accept: 'text/html,application/xhtml+xml' }
+              })
+            );
+          }
           const headers = new Headers(assetRes.headers);
           const isHtml = (headers.get('Content-Type') || '').toLowerCase().includes('text/html');
-          // Never answer machine-readable paths (/.well-known/*, *.json, *.txt, ...) with the SPA
-          // shell: agents must see a real 404 instead of a soft-404 HTML page.
-          const lastSegment = pathname.split('/').pop() || '';
-          const looksLikeFile = /\.[a-z0-9]+$/i.test(lastSegment) && !/\.html?$/i.test(lastSegment);
-          if (isHtml && (pathname.startsWith('/.well-known/') || looksLikeFile)) {
-            return jsonResponse({ error: 'Not found' }, 404, request);
-          }
           if (isHtml) {
             applyFrontendDiscoveryHeaders(headers, {
               publicOrigin: url.origin,
               apiOrigin: discoveryApiOrigin,
               contentSignal
             });
-            headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+            headers.set('Cache-Control', HTML_SHELL_CACHE_CONTROL);
+            headers.set('CDN-Cache-Control', 'no-store');
           } else if (pathname === '/sw.js') {
             headers.set('Content-Type', 'application/javascript; charset=utf-8');
-            headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+            headers.set('Cache-Control', SERVICE_WORKER_CACHE_CONTROL);
+            headers.set('CDN-Cache-Control', 'no-store');
             headers.set('Service-Worker-Allowed', '/');
+          } else if (
+            isImmutableBundlePath(pathname) &&
+            assetRes.status === 200 &&
+            !headers.has('Cache-Control')
+          ) {
+            headers.set('Cache-Control', IMMUTABLE_ASSET_CACHE_CONTROL);
+            headers.set('X-Content-Type-Options', 'nosniff');
           }
           for (const [k, v] of Object.entries(buildWebBotAuthHeaders(request, webBotAuthVerdict))) {
             headers.set(k, v);
@@ -9455,11 +9486,12 @@ export default {
                 (pathLandMatch ? decodeURIComponent(pathLandMatch[1]) : '')
             ).trim();
             if (qSculpture || qParcel) {
-              const spaCacheKeyUrl = `${url.origin}/__og_spa__/${
-                qSculpture
-                  ? `sculpture/${encodeURIComponent(qSculpture)}`
-                  : `parcel/${encodeURIComponent(qParcel)}`
-              }`;
+              const spaCacheKeyUrl = buildSpaOgCacheKey(
+                url.origin,
+                qSculpture ? 'sculpture' : 'parcel',
+                qSculpture || qParcel,
+                assetRes.headers.get('ETag') || ''
+              );
               headers.delete('Content-Encoding');
               headers.delete('Content-Length');
               headers.delete('Content-Range');
@@ -9580,7 +9612,12 @@ export default {
       }
     }
 
-    return jsonResponse({ error: 'Not found' }, 404, request);
+    return jsonResponse(
+      { error: 'Not found' },
+      404,
+      request,
+      isStaticAssetPath(pathname) ? NO_STORE_MISS_HEADERS : {}
+    );
     } catch (err) {
       if (err?.statusCode === 503 || isTransientD1OverloadError(err)) {
         const busyErr = err?.statusCode === 503 ? err : createFriendlyD1BusyError(err);

@@ -79,6 +79,76 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      (function () {
+        var KEY = 'sprayland_chunk_skew_reload_ts';
+        var DRAFT = 'graffiland_local_draft';
+        var COOLDOWN = 60000;
+        function hasDraft() {
+          try {
+            var d = JSON.parse(localStorage.getItem(DRAFT) || 'null');
+            return !!(d && Array.isArray(d.voxels) && d.voxels.length > 0);
+          } catch (_) {
+            return false;
+          }
+        }
+        function showFallback() {
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#060a14;color:#e6f1ff;font-family:system-ui,-apple-system,sans-serif;padding:24px;text-align:center">' +
+            '<div style="max-width:400px;border:1px solid rgba(0,245,212,.35);border-radius:16px;padding:24px;background:rgba(10,16,30,.92)">' +
+            '<h1 style="margin:0 0 8px;font-size:20px;letter-spacing:.04em">SPRAY.LAND updated</h1>' +
+            '<p style="margin:0 0 18px;font-size:14px;color:#9fb3cc;line-height:1.45">A newer version just went live. Tap below to load the latest app.</p>' +
+            '<button type="button" id="sprayland-boot-reload-btn" style="background:#00f5d4;color:#041019;border:0;border-radius:10px;padding:10px 18px;font-weight:700;font-size:14px;cursor:pointer">Reload SPRAY.LAND</button>' +
+            '</div></div>';
+          var btn = document.getElementById('sprayland-boot-reload-btn');
+          if (btn) {
+            btn.onclick = function () {
+              try {
+                var u = new URL(location.href);
+                u.searchParams.set('_v', String(Date.now()));
+                location.replace(u.toString());
+              } catch (_) {
+                location.reload();
+              }
+            };
+          }
+        }
+        window.addEventListener(
+          'error',
+          function (ev) {
+            var el = ev && ev.target;
+            if (!el || (el.tagName !== 'SCRIPT' && !(el.tagName === 'LINK' && el.rel === 'stylesheet'))) return;
+            var src = el.src || el.href || '';
+            if (src.indexOf('/assets/') === -1) return;
+            var root = document.getElementById('root');
+            if (root && root.childElementCount > 0) return;
+            if (hasDraft()) return;
+            var now = Date.now();
+            var last = 0;
+            try {
+              last = Number(sessionStorage.getItem(KEY) || 0);
+            } catch (_) {}
+            if (last > 0 && now - last < COOLDOWN) {
+              setTimeout(showFallback, 300);
+              return;
+            }
+            try {
+              sessionStorage.setItem(KEY, String(now));
+            } catch (_) {}
+            try {
+              var u = new URL(location.href);
+              u.searchParams.set('_v', String(now));
+              location.replace(u.toString());
+            } catch (_) {
+              location.reload();
+            }
+          },
+          true
+        );
+      })();
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

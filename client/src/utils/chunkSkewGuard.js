@@ -1,15 +1,80 @@
 /**
- * Draft-safe client skew protection for Vite dynamic import chunks (`vite:preloadError`).
+ * Draft-safe client skew protection for Vite dynamic import chunks (`vite:preloadError`
+ * and rejected dynamic-import module promises).
  *
  * When a new frontend version deploys while a user has an older tab open, lazy-loaded
- * hashed JS/CSS chunks may no longer exist. This guard reloads cleanly ONCE per cooldown
- * window so the browser picks up the new manifest — while NEVER wiping an active unsaved
- * local AR voxel drawing draft and NEVER causing an infinite reload loop.
+ * hashed JS/CSS chunks may no longer exist. This guard performs a cache-busted reload
+ * cleanly ONCE per cooldown window so the browser picks up the fresh HTML manifest —
+ * while NEVER wiping an active unsaved local AR voxel drawing draft and NEVER causing
+ * an infinite reload loop.
  */
 
 export const CHUNK_SKEW_RELOAD_KEY = 'sprayland_chunk_skew_reload_ts';
 export const CHUNK_SKEW_COOLDOWN_MS = 60_000;
+export const CHUNK_SKEW_QUERY_PARAM = '_v';
 const LOCAL_DRAFT_STORAGE_KEY = 'graffiland_local_draft';
+
+const CHUNK_SKEW_ERROR_PATTERNS = [
+  /failed to fetch dynamically imported module/i,
+  /importing a module script failed/i,
+  /error loading dynamically imported module/i,
+  /unable to preload css/i,
+  /expected a javascript-or-wasm module script/i,
+  /failed to load module script/i,
+  /chunkloaderror/i
+];
+
+export function isChunkSkewError(reason) {
+  if (!reason) return false;
+  const name = typeof reason === 'object' ? String(reason.name || '') : '';
+  const message =
+    typeof reason === 'string'
+      ? reason
+      : typeof reason === 'object'
+        ? String(reason.message || '')
+        : '';
+  const combined = `${name} ${message}`.trim();
+  if (!combined) return false;
+  return CHUNK_SKEW_ERROR_PATTERNS.some((pattern) => pattern.test(combined));
+}
+
+export function buildCacheBustedReloadUrl(href, now = Date.now()) {
+  const parsed = new URL(String(href));
+  parsed.searchParams.set(CHUNK_SKEW_QUERY_PARAM, String(now));
+  return parsed.toString();
+}
+
+export function stripCacheBustReloadParam(targetWindow = globalThis.window) {
+  try {
+    const href = targetWindow?.location?.href;
+    if (!href || typeof targetWindow?.history?.replaceState !== 'function') return false;
+    const parsed = new URL(href);
+    if (!parsed.searchParams.has(CHUNK_SKEW_QUERY_PARAM)) return false;
+    parsed.searchParams.delete(CHUNK_SKEW_QUERY_PARAM);
+    targetWindow.history.replaceState(
+      targetWindow.history.state,
+      '',
+      `${parsed.pathname}${parsed.search}${parsed.hash}`
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function defaultCacheBustReload(now) {
+  const loc = globalThis.window?.location;
+  if (!loc) return;
+  try {
+    if (typeof loc.replace === 'function' && loc.href) {
+      loc.replace(buildCacheBustedReloadUrl(loc.href, now));
+      return;
+    }
+  } catch {
+    // fall through to standard reload
+  }
+  loc.reload?.();
+}
 
 export function hasActiveUnsavedLocalDraft(storage = globalThis.localStorage) {
   if (!storage || typeof storage.getItem !== 'function') return false;
@@ -29,7 +94,7 @@ export function handleVitePreloadError(
     now = Date.now(),
     sessionStorageImpl = globalThis.sessionStorage,
     localStorageImpl = globalThis.localStorage,
-    reloadFn = () => globalThis.window?.location?.reload?.()
+    reloadFn = () => defaultCacheBustReload(now)
   } = {}
 ) {
   if (hasActiveUnsavedLocalDraft(localStorageImpl)) {
@@ -59,13 +124,22 @@ export function handleVitePreloadError(
   return { action: 'reloaded' };
 }
 
-export function installChunkSkewReloadGuard(targetWindow = globalThis.window) {
+export function installChunkSkewReloadGuard(targetWindow = globalThis.window, options = {}) {
   if (!targetWindow || typeof targetWindow.addEventListener !== 'function') {
     return () => {};
   }
-  const listener = (event) => {
-    handleVitePreloadError(event);
+  stripCacheBustReloadParam(targetWindow);
+  const preloadListener = (event) => {
+    handleVitePreloadError(event, options);
   };
-  targetWindow.addEventListener('vite:preloadError', listener);
-  return () => targetWindow.removeEventListener('vite:preloadError', listener);
+  const rejectionListener = (event) => {
+    if (!isChunkSkewError(event?.reason)) return;
+    handleVitePreloadError(event, options);
+  };
+  targetWindow.addEventListener('vite:preloadError', preloadListener);
+  targetWindow.addEventListener('unhandledrejection', rejectionListener);
+  return () => {
+    targetWindow.removeEventListener('vite:preloadError', preloadListener);
+    targetWindow.removeEventListener('unhandledrejection', rejectionListener);
+  };
 }
