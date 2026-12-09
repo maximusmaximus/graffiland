@@ -87,17 +87,20 @@ export function isTruncatedPngDataUrl(raw) {
 }
 
 export function resolveDirectPreviewUrl(sc) {
-  const raw = String(sc?.previewDataUrl || '').trim();
-  if (!raw) return '';
-  if (raw.startsWith('data:image/')) {
-    if (isTruncatedPngDataUrl(raw)) return '';
-    return raw;
-  }
-  if (raw.startsWith('https://') || raw.startsWith('http://')) {
-    return raw;
-  }
-  if (raw.startsWith('/')) {
-    return resolveApiUrl(raw) || raw;
+  const candidates = [sc?.previewDataUrl, sc?.ogPreviewUrl];
+  for (const candidate of candidates) {
+    const raw = String(candidate || '').trim();
+    if (!raw) continue;
+    if (raw.startsWith('data:image/')) {
+      if (isTruncatedPngDataUrl(raw)) continue;
+      return raw;
+    }
+    if (raw.startsWith('https://') || raw.startsWith('http://')) {
+      return raw;
+    }
+    if (raw.startsWith('/')) {
+      return resolveApiUrl(raw) || raw;
+    }
   }
   return '';
 }

@@ -57,6 +57,7 @@ import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
 import { GlobalNotificationBell, useNotificationCenter } from './NotificationCenter.jsx';
 import PairWorkbench3D from './PairWorkbench3D.jsx';
+import ProfileMediaLightbox from './ProfileMediaLightbox.jsx';
 import ProfileObjectAngleEditor from './ProfileObjectAngleEditor.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
@@ -185,6 +186,16 @@ export default function ProfileModal({
   const [saveError, setSaveError] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
+  const [expandedMedia, setExpandedMedia] = useState(null);
+  const [hydratedPickerSculptures, setHydratedPickerSculptures] = useState({});
+
+  const handleHydratedPickerSculpture = useCallback((full) => {
+    if (!full?.id) return;
+    setHydratedPickerSculptures((prev) => {
+      if (prev[full.id] === full) return prev;
+      return { ...prev, [full.id]: full };
+    });
+  }, []);
 
   const avatarFileInputRef = useRef(null);
   const headerFileInputRef = useRef(null);
@@ -1054,6 +1065,85 @@ export default function ProfileModal({
       : rawHeaderBgUrl;
   const userNumberLabel =
     profile?.userNumberLabel || formatUserNumber(profile?.userNumber || user?.userNumber || 0);
+  const lightboxHandleLabel = displayUsername
+    ? `@${displayUsername}`
+    : profile?.displayName || '';
+
+  useEffect(() => {
+    setExpandedMedia(null);
+  }, [profile?.id, profile?.username]);
+
+  const openMediaLightbox = useCallback(
+    (kind) => {
+      if (kind === 'header') {
+        setExpandedMedia({
+          kind: 'header',
+          imageUrl: headerBgImageUrl || '',
+          preset: headerBgImageUrl ? null : headerPreset,
+          handleLabel: lightboxHandleLabel
+        });
+        return;
+      }
+      setExpandedMedia({
+        kind: 'avatar',
+        imageUrl: liveAvatarSrc || '',
+        monogram,
+        handleLabel: lightboxHandleLabel
+      });
+    },
+    [headerBgImageUrl, headerPreset, liveAvatarSrc, monogram, lightboxHandleLabel]
+  );
+
+  function renderProfileObjectPicker(kind, emptyCopy) {
+    const isHeader = kind === 'header';
+    const pickerTestId = isHeader ? 'profile-header-objects-picker' : 'profile-avatar-objects-picker';
+    const cardPrefix = isHeader ? 'profile-header-pick-object-' : 'profile-avatar-pick-object-';
+    return (
+      <div className="profile-media-picker-panel" data-testid={pickerTestId}>
+        {sculptures.length === 0 ? (
+          <div className="profile-media-empty">{emptyCopy}</div>
+        ) : (
+          <div className="profile-media-picker-grid">
+            {sculptures.map((sc) => {
+              const hydrated = hydratedPickerSculptures[sc.id];
+              const resolvedSc = hydrated ? { ...sc, ...hydrated } : sc;
+              const isActive =
+                active3dEditor?.kind === kind && active3dEditor?.sculpture?.id === sc.id;
+              return (
+                <button
+                  key={sc.id}
+                  type="button"
+                  className={`profile-media-pick-card ${isActive ? 'is-active' : ''}`}
+                  data-testid={`${cardPrefix}${sc.id}`}
+                  onClick={() => setActive3dEditor({ kind, sculpture: resolvedSc })}
+                >
+                  <div className="profile-media-pick-thumb">
+                    <SculptureThumbnail
+                      sculpture={resolvedSc}
+                      variant="square"
+                      allowWebgl
+                      preferDirectPreview
+                      hydrateOnVisible
+                      onHydrated={handleHydratedPickerSculpture}
+                    />
+                  </div>
+                  <span className="profile-media-pick-name">{sc.title || '3D Object'}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {active3dEditor?.kind === kind && active3dEditor.sculpture && (
+          <ProfileObjectAngleEditor
+            sculpture={active3dEditor.sculpture}
+            targetKind={kind}
+            onApplyImage={(dataUrl) => handleApplyRendered3dImage(dataUrl, kind)}
+            onCancel={() => setActive3dEditor(null)}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -1076,6 +1166,12 @@ export default function ProfileModal({
               avatarImage={liveAvatarSrc || (isOwnTarget ? user?.avatarImage || '' : '')}
               fallback="Profile"
               size="md"
+              onAvatarClick={
+                profile && !isLockedPrivate ? () => openMediaLightbox('avatar') : null
+              }
+              avatarAriaLabel="View profile image larger"
+              avatarTitle="Click to view profile image larger"
+              avatarTestId="profile-header-mini-avatar-btn"
             />
           </h2>
           <div className="profile-modal-header-actions">
@@ -1168,10 +1264,20 @@ export default function ProfileModal({
             {/* Clean Public Profile Banner & Identity Card */}
             <div className="card profile-hero-card">
               <div
-                className="profile-public-banner"
+                className="profile-public-banner is-expandable"
                 data-testid="public-profile-banner"
                 data-header-preset={headerPreset ? headerPreset.id : 'custom'}
                 style={headerPreset ? { background: headerPreset.background } : undefined}
+                onClick={(e) => {
+                  if (
+                    e.target?.closest?.(
+                      'button, a, input, textarea, select, [role="button"], .profile-banner-avatar-wrap, .eth-address-badge, .info-tip-wrap'
+                    )
+                  ) {
+                    return;
+                  }
+                  openMediaLightbox('header');
+                }}
               >
                 {headerBgImageUrl && (
                   <img
@@ -1183,6 +1289,17 @@ export default function ProfileModal({
                 )}
                 <div className="profile-banner-grid-overlay" aria-hidden="true" />
                 <div className="profile-banner-scrim" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="profile-banner-expand-hit"
+                  data-testid="profile-banner-expand-btn"
+                  aria-label="View profile banner larger"
+                  title="Click to view banner larger"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openMediaLightbox('header');
+                  }}
+                />
 
                 {/* Top Row: Role Badge + User Number Pill */}
                 <div className="profile-banner-top">
@@ -1207,7 +1324,10 @@ export default function ProfileModal({
                         className={`profile-banner-add-plus-btn${mediaBusy === 'header' ? ' is-spray-pending' : ''}`}
                         data-testid="profile-add-header-btn"
                         disabled={Boolean(mediaBusy)}
-                        onClick={() => openEditMode('header')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditMode('header');
+                        }}
                         title="Add a custom header banner image"
                       >
                         {mediaBusy === 'header' ? (
@@ -1225,7 +1345,10 @@ export default function ProfileModal({
                         type="button"
                         className={`profile-banner-edit-chip${mediaBusy === 'header' ? ' is-spray-pending' : ''}`}
                         disabled={Boolean(mediaBusy)}
-                        onClick={() => headerFileInputRef.current?.click()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          headerFileInputRef.current?.click();
+                        }}
                         title="Upload a custom profile header background"
                       >
                         {mediaBusy === 'header' ? (
@@ -1243,7 +1366,17 @@ export default function ProfileModal({
                 {/* Bottom Row: Profile Icon (Bio Image) + Username & Identity */}
                 <div className="profile-banner-bottom">
                   <div className="profile-banner-avatar-wrap">
-                    <div className="profile-avatar profile-banner-avatar">
+                    <button
+                      type="button"
+                      className="profile-avatar profile-banner-avatar is-expandable"
+                      data-testid="profile-avatar-expand-btn"
+                      aria-label="View profile image larger"
+                      title="Click to view profile image larger"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openMediaLightbox('avatar');
+                      }}
+                    >
                       {liveAvatarSrc ? (
                         <img
                           src={liveAvatarSrc}
@@ -1265,7 +1398,7 @@ export default function ProfileModal({
                           <span className="profile-default-emblem-monogram">{monogram}</span>
                         </div>
                       )}
-                    </div>
+                    </button>
                     {isOwner && !editing && !hasCustomAvatar && (
                       <button
                         type="button"
@@ -1274,7 +1407,10 @@ export default function ProfileModal({
                         aria-label="Add bio image"
                         title="Add your profile bio image"
                         disabled={Boolean(mediaBusy)}
-                        onClick={() => openEditMode('avatar')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditMode('avatar');
+                        }}
                       >
                         +
                       </button>
@@ -1286,7 +1422,10 @@ export default function ProfileModal({
                         aria-label="Upload bio image"
                         title="Change bio image"
                         disabled={Boolean(mediaBusy)}
-                        onClick={() => avatarFileInputRef.current?.click()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          avatarFileInputRef.current?.click();
+                        }}
                       >
                         <XeroIcon emoji="📷" size={11} />
                       </button>
@@ -1649,7 +1788,10 @@ export default function ProfileModal({
                         type="button"
                         className={`btn btn-xs btn-primary${mediaBusy === 'avatar' ? ' is-spray-pending' : ''}`}
                         disabled={Boolean(mediaBusy)}
-                        onClick={() => avatarFileInputRef.current?.click()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          avatarFileInputRef.current?.click();
+                        }}
                       >
                         {mediaBusy === 'avatar' ? (
                           <SprayCanPendingLoader size={13} label="Optimizing…" />
@@ -1731,44 +1873,11 @@ export default function ProfileModal({
                     />
                   )}
 
-                  {avatarMediaTab === 'objects' && (
-                    <div className="profile-media-picker-panel" data-testid="profile-avatar-objects-picker">
-                      {sculptures.length === 0 ? (
-                        <div className="profile-media-empty">
-                          Place a 3D artwork or model in the world first to render it here in HD!
-                        </div>
-                      ) : (
-                        <div className="profile-media-picker-grid">
-                          {sculptures.map((sc) => {
-                            const isActive =
-                              active3dEditor?.kind === 'avatar' && active3dEditor?.sculpture?.id === sc.id;
-                            return (
-                              <button
-                                key={sc.id}
-                                type="button"
-                                className={`profile-media-pick-card ${isActive ? 'is-active' : ''}`}
-                                data-testid={`profile-avatar-pick-object-${sc.id}`}
-                                onClick={() => setActive3dEditor({ kind: 'avatar', sculpture: sc })}
-                              >
-                                <div className="profile-media-pick-thumb">
-                                  <SculptureThumbnail sculpture={sc} allowWebgl={false} />
-                                </div>
-                                <span className="profile-media-pick-name">{sc.title || '3D Object'}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                      {active3dEditor?.kind === 'avatar' && active3dEditor.sculpture && (
-                        <ProfileObjectAngleEditor
-                          sculpture={active3dEditor.sculpture}
-                          targetKind="avatar"
-                          onApplyImage={(dataUrl) => handleApplyRendered3dImage(dataUrl, 'avatar')}
-                          onCancel={() => setActive3dEditor(null)}
-                        />
-                      )}
-                    </div>
-                  )}
+                  {avatarMediaTab === 'objects' &&
+                    renderProfileObjectPicker(
+                      'avatar',
+                      'Place a 3D artwork or model in the world first to render it here in HD!'
+                    )}
 
                   {avatarMediaTab === 'snapshots' && (
                     <div className="profile-media-picker-panel" data-testid="profile-avatar-snapshots-picker">
@@ -1791,7 +1900,12 @@ export default function ProfileModal({
                                 onClick={() => handleSelectSnapshotForProfile(snap, 'avatar')}
                               >
                                 <div className="profile-media-pick-thumb">
-                                  <img src={src} alt={snap.modelName || snap.landName || 'Snapshot'} />
+                                  <img
+                                    src={src}
+                                    alt={snap.modelName || snap.landName || 'Snapshot'}
+                                    loading="lazy"
+                                    decoding="async"
+                                  />
                                 </div>
                                 <span className="profile-media-pick-name">
                                   {snap.modelName || snap.landName || 'Snapshot'}
@@ -1827,7 +1941,10 @@ export default function ProfileModal({
                         type="button"
                         className={`btn btn-xs btn-primary${mediaBusy === 'header' ? ' is-spray-pending' : ''}`}
                         disabled={Boolean(mediaBusy)}
-                        onClick={() => headerFileInputRef.current?.click()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          headerFileInputRef.current?.click();
+                        }}
                       >
                         {mediaBusy === 'header' ? (
                           <SprayCanPendingLoader size={13} label="Optimizing…" />
@@ -1943,44 +2060,11 @@ export default function ProfileModal({
                     </>
                   )}
 
-                  {headerMediaTab === 'objects' && (
-                    <div className="profile-media-picker-panel" data-testid="profile-header-objects-picker">
-                      {sculptures.length === 0 ? (
-                        <div className="profile-media-empty">
-                          Place a 3D artwork or model in the world first to frame &amp; render it as an HD banner!
-                        </div>
-                      ) : (
-                        <div className="profile-media-picker-grid">
-                          {sculptures.map((sc) => {
-                            const isActive =
-                              active3dEditor?.kind === 'header' && active3dEditor?.sculpture?.id === sc.id;
-                            return (
-                              <button
-                                key={sc.id}
-                                type="button"
-                                className={`profile-media-pick-card ${isActive ? 'is-active' : ''}`}
-                                data-testid={`profile-header-pick-object-${sc.id}`}
-                                onClick={() => setActive3dEditor({ kind: 'header', sculpture: sc })}
-                              >
-                                <div className="profile-media-pick-thumb">
-                                  <SculptureThumbnail sculpture={sc} allowWebgl={false} />
-                                </div>
-                                <span className="profile-media-pick-name">{sc.title || '3D Object'}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                      {active3dEditor?.kind === 'header' && active3dEditor.sculpture && (
-                        <ProfileObjectAngleEditor
-                          sculpture={active3dEditor.sculpture}
-                          targetKind="header"
-                          onApplyImage={(dataUrl) => handleApplyRendered3dImage(dataUrl, 'header')}
-                          onCancel={() => setActive3dEditor(null)}
-                        />
-                      )}
-                    </div>
-                  )}
+                  {headerMediaTab === 'objects' &&
+                    renderProfileObjectPicker(
+                      'header',
+                      'Place a 3D artwork or model in the world first to frame & render it as an HD banner!'
+                    )}
 
                   {headerMediaTab === 'snapshots' && (
                     <div className="profile-media-picker-panel" data-testid="profile-header-snapshots-picker">
@@ -2003,7 +2087,12 @@ export default function ProfileModal({
                                 onClick={() => handleSelectSnapshotForProfile(snap, 'header')}
                               >
                                 <div className="profile-media-pick-thumb">
-                                  <img src={src} alt={snap.modelName || snap.landName || 'Snapshot'} />
+                                  <img
+                                    src={src}
+                                    alt={snap.modelName || snap.landName || 'Snapshot'}
+                                    loading="lazy"
+                                    decoding="async"
+                                  />
                                 </div>
                                 <span className="profile-media-pick-name">
                                   {snap.modelName || snap.landName || 'Snapshot'}
@@ -3164,6 +3253,11 @@ export default function ProfileModal({
         onDeleteSnapshot={handleDeleteSnapshot}
         onShowHint={onShowHint}
         onClose={() => setActiveSnapshotId('')}
+      />
+
+      <ProfileMediaLightbox
+        media={expandedMedia}
+        onClose={() => setExpandedMedia(null)}
       />
     </div>
   );

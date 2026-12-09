@@ -743,7 +743,9 @@ export async function getPublicProfile(
               m.model_format AS model_format, m.byte_length AS model_bytes,
               m.model_url AS model_url, m.model_cid AS model_cid,
               m.gateway_url AS model_gateway_url, m.scale AS model_scale,
-              m.rotation_y AS model_rotation_y
+              m.rotation_y AS model_rotation_y,
+              CASE WHEN LENGTH(COALESCE(s.preview_data_url, '')) <= 2048 THEN COALESCE(s.preview_data_url, '') ELSE '' END AS preview_data_url,
+              CASE WHEN LENGTH(COALESCE(s.og_preview_url, '')) <= 2048 THEN COALESCE(s.og_preview_url, '') ELSE '' END AS og_preview_url
        FROM sculptures s
        LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
        LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
@@ -764,7 +766,8 @@ export async function getPublicProfile(
                 m.model_format AS model_format, m.byte_length AS model_bytes,
                 m.model_url AS model_url, m.model_cid AS model_cid,
                 m.gateway_url AS model_gateway_url, m.scale AS model_scale,
-                m.rotation_y AS model_rotation_y
+                m.rotation_y AS model_rotation_y,
+                CASE WHEN LENGTH(COALESCE(s.preview_data_url, '')) <= 2048 THEN COALESCE(s.preview_data_url, '') ELSE '' END AS preview_data_url
          FROM sculptures s
          LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
          LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
@@ -852,17 +855,28 @@ export async function getPublicProfile(
       lat: Number(r.lat),
       lng: Number(r.lng),
       voxelCount: Number(r.voxel_count || 0),
+      previewDataUrl: String(r.preview_data_url || '').trim(),
+      ogPreviewUrl: String(r.og_preview_url || '').trim(),
       modelType: r.model_format ? 'custom-3d' : 'voxel',
       customModel: r.model_format
-        ? {
-            format: r.model_format,
-            byteLength: Number(r.model_bytes || 0),
-            downloadUrl: r.model_gateway_url || r.model_url || '',
-            proxyUrl: `/api/sculptures/${encodeURIComponent(r.id)}/model`,
-            ipfsCid: r.model_cid || '',
-            scale: Number.isFinite(Number(r.model_scale)) && Number(r.model_scale) > 0 ? Number(r.model_scale) : 1,
-            rotationY: Number.isFinite(Number(r.model_rotation_y)) ? Number(r.model_rotation_y) : 0
-          }
+        ? (() => {
+            const cidPrefix = r.model_cid ? `?cid=${encodeURIComponent(String(r.model_cid).slice(0, 16))}` : '';
+            const proxyUrl = `/api/sculptures/${encodeURIComponent(r.id)}/model${cidPrefix}`;
+            // Prefer the CORS-enabled cached API proxy for IPFS-backed assets so profile thumbnails
+            // render reliably without waiting on or tripping public IPFS gateway rate limits.
+            const downloadUrl = r.model_cid
+              ? proxyUrl
+              : r.model_url || r.model_gateway_url || proxyUrl;
+            return {
+              format: r.model_format,
+              byteLength: Number(r.model_bytes || 0),
+              downloadUrl,
+              proxyUrl,
+              ipfsCid: r.model_cid || '',
+              scale: Number.isFinite(Number(r.model_scale)) && Number(r.model_scale) > 0 ? Number(r.model_scale) : 1,
+              rotationY: Number.isFinite(Number(r.model_rotation_y)) ? Number(r.model_rotation_y) : 0
+            };
+          })()
         : null,
       polScore: Number(r.pol_score || 0),
       layerRole: r.layer_role || 'artist_work',
