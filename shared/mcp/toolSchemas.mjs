@@ -658,6 +658,58 @@ export const MCP_TOOLS = [
     }
   },
   {
+    name: 'update_trigger',
+    description:
+      'Modify or propose changes to an existing Trigger by ID (partial patch; omit unlockSecret to keep existing secret hash). AI agents always queue an update_trigger proposal in the typed trigger approval queue.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        triggerId: { type: 'string' },
+        sculptureId: { type: 'string', description: 'Optional Sculpture ID binding on the same Land.' },
+        triggerType: {
+          type: 'string',
+          enum: ['press_tap', 'move_drag', 'proximity_enter', 'chat_command']
+        },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        isHidden: { type: 'boolean', description: 'Hide from public visitors until unlocked; setting false clears stored secret hash.' },
+        unlockMode: { type: 'string', enum: ['none', 'chat_command', 'key', 'physical_key'] },
+        unlockSecret: { type: 'string', description: 'Optional new secret phrase/key (stored as SHA-256 hash only; omit to preserve existing secret).' },
+        unlockHint: { type: 'string' },
+        chatCommand: { type: 'string' },
+        proximityRadiusM: { type: 'number', description: 'Radius in meters for proximity_enter (0.5–50m).' },
+        actionType: {
+          type: 'string',
+          enum: ['notify', 'reveal_hidden', 'open_link', 'transport', 'reward', 'webhook_event', 'custom']
+        },
+        actionPayload: { type: 'object' },
+        physicsMeta: { type: 'object' },
+        cooldownSec: { type: 'number' },
+        signerAddress: { type: 'string' },
+        lat: { type: 'number' },
+        lng: { type: 'number' },
+        accuracy: { type: 'number' }
+      },
+      required: ['triggerId']
+    }
+  },
+  {
+    name: 'delete_trigger',
+    description:
+      'Remove (soft-disable) or propose removal of an existing Trigger by ID, unbinding any hidden Surface Links referencing it. AI agents always queue a delete_trigger proposal in the typed trigger approval queue.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        triggerId: { type: 'string' },
+        signerAddress: { type: 'string' },
+        lat: { type: 'number' },
+        lng: { type: 'number' },
+        accuracy: { type: 'number' }
+      },
+      required: ['triggerId']
+    }
+  },
+  {
     name: 'create_link',
     description:
       'Attach or propose a bidirectional Link (pull/send/bidirectional) on a surface or shape of a Land or Sculpture. Supports web, land, sculpture, app, transport, and media/old_medium links with platform-cached low-res previews (R2 MEDIA_BUCKET, <=150 KB, <=512px) and creator/app-defined fullResPolicy. AI agents route to approval queue.',
@@ -704,6 +756,45 @@ export const MCP_TOOLS = [
         unlockedTriggerIds: { type: 'array', items: { type: 'string' } }
       },
       required: ['parcelId']
+    }
+  },
+  {
+    name: 'update_link',
+    description:
+      'Modify or propose changes to an existing Surface Link by ID (partial patch; preserves existing low-res preview unless previewDataUrl or removePreview is supplied). AI agents always queue an update_link proposal in the typed link approval queue.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        linkId: { type: 'string' },
+        sculptureId: { type: 'string' },
+        linkType: {
+          type: 'string',
+          enum: ['land', 'sculpture', 'web', 'media', 'old_medium', 'app', 'transport']
+        },
+        direction: { type: 'string', enum: ['pull', 'send', 'bidirectional'] },
+        title: { type: 'string' },
+        description: { type: 'string' },
+        targetUrl: { type: 'string', description: 'Safe https:// URL (private/local hosts rejected).' },
+        targetParcelId: { type: 'string' },
+        targetSculptureId: { type: 'string' },
+        surfaceAttachment: {
+          type: 'object',
+          description: 'Partial or full surface attachment metadata (merged with existing values).'
+        },
+        isHidden: { type: 'boolean' },
+        unlockTriggerId: { type: 'string' },
+        previewDataUrl: { type: 'string', description: 'Optional replacement base64 WebP/JPEG/PNG/GIF low-res thumbnail (<=150 KB).' },
+        previewWidth: { type: 'number', description: 'Thumbnail width in px (<=512).' },
+        previewHeight: { type: 'number', description: 'Thumbnail height in px (<=512).' },
+        removePreview: { type: 'boolean', description: 'Set true to remove the existing preview image.' },
+        fullResPolicy: { type: 'string', enum: ['creator_url', 'linked_app', 'on_land_unlock'] },
+        fullResUrl: { type: 'string' },
+        signerAddress: { type: 'string' },
+        lat: { type: 'number' },
+        lng: { type: 'number' },
+        accuracy: { type: 'number' }
+      },
+      required: ['linkId']
     }
   },
   {

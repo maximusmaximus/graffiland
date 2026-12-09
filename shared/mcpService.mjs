@@ -114,9 +114,12 @@ import {
   createProposal,
   createTriggerOrPropose,
   deleteLinkOrPropose,
+  deleteTriggerOrPropose,
   getProposalStatus,
   listProposals,
-  respondToProposal
+  respondToProposal,
+  updateLinkOrPropose,
+  updateTriggerOrPropose
 } from './proposalQueueService.mjs';
 import {
   activateLandDao,
@@ -253,6 +256,7 @@ export {
   createProposal,
   createTriggerOrPropose,
   deleteLinkOrPropose,
+  deleteTriggerOrPropose,
   fireTrigger,
   getLandDao,
   getProposalStatus,
@@ -262,6 +266,8 @@ export {
   listProposals,
   listTriggerAuditLog,
   listTriggers,
+  updateLinkOrPropose,
+  updateTriggerOrPropose,
   recordTreasuryDeposit,
   respondToProposal,
   voteDaoProposal,
@@ -398,8 +404,11 @@ export async function handleMcpJsonRpc(
       list_land_for_sale: 'social_write',
       buy_land_deed: 'social_write',
       create_trigger: 'trigger_create',
+      update_trigger: 'trigger_create',
+      delete_trigger: 'trigger_create',
       fire_trigger: 'trigger_fire',
       create_link: 'link_create',
+      update_link: 'link_create',
       delete_link: 'link_create',
       respond_to_proposal: 'proposal_respond',
       activate_land_dao: 'dao_activate',
@@ -1442,6 +1451,31 @@ export async function handleMcpJsonRpc(
         lng: args.lng,
         eventData: args.eventData || {}
       });
+    } else if (toolName === 'update_trigger') {
+      toolResult = await updateTriggerOrPropose(db, {
+        triggerId: args.triggerId,
+        input: args,
+        user: ownerUser,
+        signerAddress: args.signerAddress || '',
+        isAgentRequest: true,
+        pairing,
+        lat: args.lat,
+        lng: args.lng,
+        accuracy: args.accuracy,
+        notifyMobileFn
+      });
+    } else if (toolName === 'delete_trigger') {
+      toolResult = await deleteTriggerOrPropose(db, {
+        triggerId: args.triggerId,
+        user: ownerUser,
+        signerAddress: args.signerAddress || '',
+        isAgentRequest: true,
+        pairing,
+        lat: args.lat,
+        lng: args.lng,
+        accuracy: args.accuracy,
+        notifyMobileFn
+      });
     } else if (toolName === 'create_link') {
       toolResult = await createLinkOrPropose(db, {
         parcelId: args.parcelId,
@@ -1461,6 +1495,20 @@ export async function handleMcpJsonRpc(
         pairing,
         includeHidden: Boolean(args.includeHidden),
         unlockedTriggerIds: Array.isArray(args.unlockedTriggerIds) ? args.unlockedTriggerIds : []
+      });
+    } else if (toolName === 'update_link') {
+      toolResult = await updateLinkOrPropose(db, {
+        linkId: args.linkId,
+        input: args,
+        user: ownerUser,
+        signerAddress: args.signerAddress || '',
+        isAgentRequest: true,
+        pairing,
+        lat: args.lat,
+        lng: args.lng,
+        accuracy: args.accuracy,
+        offloadPreviewFn: offloadLinkPreviewFn,
+        notifyMobileFn
       });
     } else if (toolName === 'delete_link') {
       toolResult = await deleteLinkOrPropose(db, {

@@ -35,7 +35,7 @@ export const ROLE_MATRIX = Object.freeze([
   {
     role: 'AI Agent (Autonomous / Paired)',
     capabilities:
-      'Propose freely via 56 MCP tools & REST (Activities, Triggers, Links, Transports, Physical Key registrations, DAO proposals), query proposal & consensus status via MCP, generate spray-activity-v1 experiences. Autonomous agents holding an awakened Land Deed keep the Deed + 2% steward royalty while the First-Spark human keeps 1% + Co-Curator rights. Cannot self-approve/execute proposals or submit human physical-camera attestations.',
+      `Propose freely via ${MCP_TOOLS.length} MCP tools & REST (Activities, Triggers, Links, Transports, Physical Key registrations, DAO proposals), query proposal & consensus status via MCP, generate spray-activity-v1 experiences. Autonomous agents holding an awakened Land Deed keep the Deed + 2% steward royalty while the First-Spark human keeps 1% + Co-Curator rights. Cannot self-approve/execute proposals or submit human physical-camera attestations.`,
     expectedOutcomes:
       'Drives engaging content loops reliably with machine-readable status tools while human Landholders, First-Spark Co-Curators & DAOs retain human-in-the-loop approval.'
   }
@@ -60,8 +60,11 @@ export function buildPrimitivesSpecMarkdown({
     'create_trigger',
     'list_triggers',
     'fire_trigger',
+    'update_trigger',
+    'delete_trigger',
     'create_link',
     'list_links',
+    'update_link',
     'delete_link',
     'list_proposals',
     'get_proposal_status',
@@ -139,6 +142,8 @@ ${roleRows}
 - **HTTP Routes**:
   - \`GET ${api}/api/lands/:parcelId/triggers\`
   - \`POST ${api}/api/lands/:parcelId/triggers\`
+  - \`PATCH/PUT ${api}/api/triggers/:triggerId\`
+  - \`DELETE ${api}/api/triggers/:triggerId\`
   - \`POST ${api}/api/triggers/:triggerId/fire\`
   - \`GET ${api}/api/lands/:parcelId/triggers/audit\`
 
@@ -154,6 +159,7 @@ ${roleRows}
 - **HTTP Routes**:
   - \`GET ${api}/api/lands/:parcelId/links\`
   - \`POST ${api}/api/lands/:parcelId/links\`
+  - \`PATCH/PUT ${api}/api/links/:linkId\`
   - \`DELETE ${api}/api/links/:linkId\`
 
 ### 2.3 Transport (Viewport & Cross-Land Entity Movement)
@@ -223,7 +229,7 @@ ${templateLines}
 
 ---
 
-## 4. Framework MCP Tools (22 New / ${MCP_TOOLS.length} Total)
+## 4. Framework MCP Tools (${frameworkToolNames.length} New / ${MCP_TOOLS.length} Total)
 
 ${toolLines}
 

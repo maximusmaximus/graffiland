@@ -811,6 +811,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
+  updateTrigger: (triggerId, payload = {}) =>
+    request(`/api/triggers/${encodeURIComponent(triggerId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }),
+  deleteTrigger: (triggerId, payload = {}) =>
+    request(`/api/triggers/${encodeURIComponent(triggerId)}`, {
+      method: 'DELETE',
+      body: JSON.stringify(payload)
+    }),
   fireTrigger: (triggerId, payload = {}) =>
     request(`/api/triggers/${encodeURIComponent(triggerId)}/fire`, {
       method: 'POST',
@@ -819,6 +829,7 @@ export const api = {
   listTriggerAudit: (parcelId, params = {}) => {
     const qs = new URLSearchParams();
     if (params.triggerId) qs.set('triggerId', String(params.triggerId));
+    if (params.sculptureId) qs.set('sculptureId', String(params.sculptureId));
     if (params.limit) qs.set('limit', String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request(`/api/lands/${encodeURIComponent(parcelId)}/triggers/audit${suffix}`);
@@ -836,6 +847,11 @@ export const api = {
   createLink: (parcelId, payload = {}) =>
     request(`/api/lands/${encodeURIComponent(parcelId)}/links`, {
       method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  updateLink: (linkId, payload = {}) =>
+    request(`/api/links/${encodeURIComponent(linkId)}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload)
     }),
   deleteLink: (linkId, payload = {}) =>
