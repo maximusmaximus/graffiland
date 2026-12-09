@@ -595,8 +595,9 @@ describe('Paired AI Agent Attribution, Collaborator Info, History & Zero Email-P
       assert.ok(infoBtn, 'Collaborator "i" InfoTip button must render');
       RTL.fireEvent.click(infoBtn);
       assert.equal(clicked, 0, 'Clicking "i" must not bubble into badge onClick');
-      assert.match(view.container.textContent, /human collaborator/i);
-      assert.match(view.container.textContent, /@bigdog/);
+      const collabTipText = view.getByRole('tooltip').textContent;
+      assert.match(collabTipText, /human collaborator/i);
+      assert.match(collabTipText, /@bigdog/);
     } finally {
       RTL.cleanup();
     }
@@ -618,8 +619,9 @@ describe('Paired AI Agent Attribution, Collaborator Info, History & Zero Email-P
       assert.match(viewOn.getByTestId('user-handle-badge').textContent, /SPRAY\.LAND Land3000/);
       const infoBtn = viewOn.getByTestId('user-handle-collab-info').querySelector('button');
       RTL.fireEvent.click(infoBtn);
-      assert.match(viewOn.container.textContent, /@bigdog/);
-      assert.match(viewOn.container.textContent, /primary account holder/i);
+      const collabTipOnText = viewOn.getByRole('tooltip').textContent;
+      assert.match(collabTipOnText, /@bigdog/);
+      assert.match(collabTipOnText, /primary account holder/i);
     } finally {
       RTL.cleanup();
     }

@@ -714,7 +714,7 @@ describe('WebXR Camera Fix, Cross-Device E2EE Chat Fix, Stable AR + Right Mode T
     let revealedCryptoInfo = false;
     for (const btn of infoButtons) {
       RTL.fireEvent.click(btn);
-      if (newLandView.getByTestId('publish-sculpture-modal').textContent.includes('PBKDF2')) {
+      if (newLandView.baseElement.textContent.includes('PBKDF2')) {
         revealedCryptoInfo = true;
         break;
       }

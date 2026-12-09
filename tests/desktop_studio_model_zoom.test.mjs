@@ -253,20 +253,26 @@ describe('SculptureModal Split Studio & Corner Stats UI (jsdom + Testing Library
         'Scale/Dimensions/Yaw numbers must stay hidden on the top-left overlay'
       );
 
-      // Valuable model stats & live transform numbers live inside the top-right "i" Model Stats popover
+      // Valuable model stats & live transform numbers live inside the top-right "i" Model Stats popover (portaled to overlay root)
       const topRight = view.getByTestId('sculpture-viewer-corner-tr');
       const statsInfoBtn = topRight.querySelector('.info-tip-btn');
       assert.ok(statsInfoBtn, 'Top-right corner stats must expose an "i" button');
       RTL.fireEvent.click(statsInfoBtn);
-      assert.match(topRight.textContent, /GLB/);
-      assert.match(topRight.textContent, /37,342 tris/);
-      assert.match(topRight.textContent, /PoL 95\/100/);
-      assert.match(topRight.textContent, /5% Fee/);
-      assert.match(topRight.textContent, /v3/);
-      assert.match(topRight.textContent, /Height:/);
-      assert.match(topRight.textContent, /Yaw 160°/);
-      assert.ok(topRight.querySelector('[data-testid="sculpture-vertical-height-badge"]'));
-      assert.ok(topRight.querySelector('[data-testid="sculpture-corner-transform-pill"]'));
+      const statsTipId = statsInfoBtn.getAttribute('aria-controls');
+      const statsTip =
+        (statsTipId ? view.baseElement.ownerDocument.getElementById(statsTipId) : null) ||
+        view.getByRole('tooltip');
+      assert.equal(statsTip.getAttribute('data-infotip-portaled'), 'true');
+      assert.ok(statsTip.classList.contains('from-viewer-stats-info-tip'));
+      assert.match(statsTip.textContent, /GLB/);
+      assert.match(statsTip.textContent, /37,342 tris/);
+      assert.match(statsTip.textContent, /PoL 95\/100/);
+      assert.match(statsTip.textContent, /5% Fee/);
+      assert.match(statsTip.textContent, /v3/);
+      assert.match(statsTip.textContent, /Height:/);
+      assert.match(statsTip.textContent, /Yaw 160°/);
+      assert.ok(statsTip.querySelector('[data-testid="sculpture-vertical-height-badge"]'));
+      assert.ok(statsTip.querySelector('[data-testid="sculpture-corner-transform-pill"]'));
 
       // Clicking Fit Land switches cameraFocus -> land; clicking Focus Model zooms back into model
       RTL.fireEvent.click(view.getByTestId('sculpture-fit-land-btn'));

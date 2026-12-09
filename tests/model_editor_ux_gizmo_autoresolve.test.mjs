@@ -597,7 +597,7 @@ describe('SculptureModal Complete Editor UX (All 8 User Requirements)', () => {
       assert.ok(mapInfoBtn);
       RTL.fireEvent.click(mapInfoBtn);
       assert.ok(view.getByTestId('mini-land-map-gps').textContent.includes('39.73885'));
-      assert.ok(mapInfoCorner.textContent.includes('Twin Palms'));
+      assert.ok(view.getByRole('tooltip').textContent.includes('Twin Palms'));
 
       // Req 2: Metadata & Transfer minimized by default; top Tx button hidden
       assert.equal(view.queryByTestId('overview-tx-btn'), null);

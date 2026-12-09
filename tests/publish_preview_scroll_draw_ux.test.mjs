@@ -194,9 +194,10 @@ describe('Publish Thumb-Through Preview, :tm: + OBEY Emojis, Save Camera Fix, Mo
       const secretInfoBtn = secretSection.querySelector('button[aria-expanded]');
       assert.ok(secretInfoBtn, 'Expected "i" InfoTip next to Secret Spot Question toggle');
       RTL.fireEvent.click(secretInfoBtn);
+      const secretTipText = view.getByRole('tooltip').textContent;
       assert.ok(
-        view.container.textContent.includes('IRL Chat') &&
-          view.container.textContent.includes('never sent to our servers'),
+        secretTipText.includes('IRL Chat') &&
+          secretTipText.includes('never sent to our servers'),
         'Secret Spot Question "i" must explain solo IRL Chat unlock in clear simple terms'
       );
 
@@ -218,10 +219,11 @@ describe('Publish Thumb-Through Preview, :tm: + OBEY Emojis, Save Camera Fix, Mo
       const passkeyInfoBtn = passkeyGroup.querySelector('button[aria-expanded]');
       assert.ok(passkeyInfoBtn, 'Expected "i" InfoTip right next to Passkey button');
       RTL.fireEvent.click(passkeyInfoBtn);
+      const passkeyTipText = view.getByRole('tooltip').textContent;
       assert.ok(
-        view.container.textContent.includes('Face ID') &&
-          view.container.textContent.includes('Why:') &&
-          view.container.textContent.includes('How:'),
+        passkeyTipText.includes('Face ID') &&
+          passkeyTipText.includes('Why:') &&
+          passkeyTipText.includes('How:'),
         'Passkey "i" must explain why and how Passkeys are used'
       );
 

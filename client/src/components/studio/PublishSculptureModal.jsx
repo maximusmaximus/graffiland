@@ -88,7 +88,7 @@ export default function PublishSculptureModal({
   onSwitchToConflictLand = null,
   onAutoFitAndMove = null,
   mintReceipt,
-  mcpPairingsState,
+  mcpPairingsState = { mcpActive: false, activePairing: null, pairings: [] },
   agentPublishPrompt,
   draftsBusy,
   draftStatusText,

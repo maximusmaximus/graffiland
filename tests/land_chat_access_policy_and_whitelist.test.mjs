@@ -684,7 +684,7 @@ describe('Land Chat Access Policy & Whitelist UI (React + jsdom)', () => {
     assert.equal(guestBtn.getAttribute('data-locked'), 'true');
     const guestInfo = guestView.getByTestId('ar-land-chat-lock-info');
     RTL.fireEvent.click(guestInfo.querySelector('.info-tip-btn'));
-    assert.match(guestInfo.textContent, /restricted to the land holder and contributors/i);
+    assert.match(guestView.getByRole('tooltip').textContent, /restricted to the land holder and contributors/i);
     cleanup();
 
     // Default ('open' — Everyone On Site Google Login) unlocks non-contributor signed-in visitor!
@@ -719,7 +719,7 @@ describe('Land Chat Access Policy & Whitelist UI (React + jsdom)', () => {
     assert.equal(wlContribView.getByTestId('ar-land-chat-btn').getAttribute('data-locked'), 'true');
     const wlInfo = wlContribView.getByTestId('ar-land-chat-lock-info');
     RTL.fireEvent.click(wlInfo.querySelector('.info-tip-btn'));
-    assert.match(wlInfo.textContent, /whitelist-only/i);
+    assert.match(wlContribView.getByRole('tooltip').textContent, /whitelist-only/i);
     cleanup();
 
     const wlVipView = RTL.render(
@@ -751,7 +751,7 @@ describe('Land Chat Access Policy & Whitelist UI (React + jsdom)', () => {
     assert.equal(offView.getByTestId('ar-land-chat-btn').getAttribute('data-locked'), 'true');
     const offInfo = offView.getByTestId('ar-land-chat-lock-info');
     RTL.fireEvent.click(offInfo.querySelector('.info-tip-btn'));
-    assert.match(offInfo.textContent, /turned off/i);
+    assert.match(offView.getByRole('tooltip').textContent, /turned off/i);
     assert.equal(
       buildLiveLandChatNotification({ ...baseLand, chatAccessMode: 'off' }, { userId: 'u-owner' }),
       null

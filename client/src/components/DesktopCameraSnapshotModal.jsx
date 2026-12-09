@@ -119,7 +119,7 @@ export default function DesktopCameraSnapshotModal({
       if (activeSnapshotId) return;
       if (
         typeof document !== 'undefined' &&
-        document.querySelector('.desktop-snapshot-modal-card .info-tip-popover')
+        document.querySelector('.info-tip-popover, .desktop-snapshot-modal-card [data-info-tip-mode]')
       ) {
         return;
       }

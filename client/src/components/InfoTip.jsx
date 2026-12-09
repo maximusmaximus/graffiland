@@ -1,10 +1,13 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { trackTelemetryEvent } from '../utils/clientTelemetry.js';
+import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import {
   classifyContainerAxis,
   computeClampedPopoverLayout,
   computeInlineContainmentGuard,
   computePopoverVerticalFlip,
+  computePortaledPopoverPosition,
   findContainmentBounds,
   findVerticalContainmentBounds
 } from '../utils/viewportClamp.js';
@@ -199,21 +202,29 @@ export default function InfoTip({
   className = ''
 }) {
   const [open, setOpen] = useState(false);
-  const [popoverLayout, setPopoverLayout] = useState({ shiftX: 0, maxWidth: null, flipUp: false });
+  const [popoverLayout, setPopoverLayout] = useState({
+    top: null,
+    left: null,
+    shiftX: 0,
+    maxWidth: null,
+    flipUp: false
+  });
   const [inlineGuard, setInlineGuard] = useState({ needsClamp: false, shiftX: 0, maxWidth: null });
   const wrapRef = useRef(null);
   const btnRef = useRef(null);
   const panelRef = useRef(null);
+  const repositionRef = useRef(null);
   const wasVisibleRef = useRef(false);
   const tipId = useId();
   const isInline = mode !== 'popover';
 
   // Clamp BOTH popover & inline InfoTips strictly inside enclosing modal & viewport bounds,
-  // and stamp axis-aware host attributes synchronously before paint so vertical flex columns
-  // never explode sideways or stretch to 100% height.
+  // stamp axis-aware host attributes for inline tips before paint, and position portaled
+  // fixed popovers relative to the anchor button so overflow:hidden parents never clip them.
   useLayoutEffect(() => {
     if (!open || !panelRef.current || typeof window === 'undefined') {
-      setPopoverLayout({ shiftX: 0, maxWidth: null, flipUp: false });
+      repositionRef.current = null;
+      setPopoverLayout({ top: null, left: null, shiftX: 0, maxWidth: null, flipUp: false });
       setInlineGuard({ needsClamp: false, shiftX: 0, maxWidth: null });
       return undefined;
     }
@@ -235,8 +246,8 @@ export default function InfoTip({
       el.style.transform = prevTransform;
       if (!rect || rect.width <= 0) return;
 
-      const bounds = findContainmentBounds(el, { margin: 10 });
       if (isInline) {
+        const bounds = findContainmentBounds(el, { margin: 10 });
         const next = computeInlineContainmentGuard({ panelRect: rect, bounds });
         setInlineGuard((prev) =>
           prev.needsClamp === next.needsClamp &&
@@ -246,16 +257,46 @@ export default function InfoTip({
             : next
         );
       } else {
-        const horiz = computeClampedPopoverLayout({ panelRect: rect, bounds });
-        const vBounds = findVerticalContainmentBounds(btnRef.current || el, { margin: 10 });
+        const anchor = btnRef.current || wrapRef.current || el;
         const btnRect = btnRef.current ? btnRef.current.getBoundingClientRect() : null;
-        const flipUp = computePopoverVerticalFlip({
-          btnRect,
-          panelRect: rect,
-          bounds: vBounds
+        const hasRealAnchorRect = Boolean(
+          btnRect &&
+            (btnRect.width > 0 || btnRect.height > 0 || btnRect.top > 0 || btnRect.left > 0)
+        );
+        const bounds = findContainmentBounds(anchor, {
+          margin: 10,
+          ignoreOverflowClip: true
         });
-        const next = { ...horiz, flipUp };
+        const vBounds = findVerticalContainmentBounds(anchor, {
+          margin: 10,
+          ignoreOverflowClip: true
+        });
+
+        let next;
+        if (hasRealAnchorRect) {
+          const pos = computePortaledPopoverPosition({
+            btnRect,
+            panelRect: rect,
+            align,
+            bounds,
+            vBounds,
+            gap: 7
+          });
+          next = { top: pos.top, left: pos.left, shiftX: 0, maxWidth: pos.maxWidth, flipUp: pos.flipUp };
+        } else {
+          // Synthetic unit-test DOM where only the popover rect is mocked (anchor rect is 0x0)
+          const horiz = computeClampedPopoverLayout({ panelRect: rect, bounds });
+          const flipUp = computePopoverVerticalFlip({
+            btnRect,
+            panelRect: rect,
+            bounds: vBounds
+          });
+          next = { top: null, left: null, shiftX: horiz.shiftX, maxWidth: horiz.maxWidth, flipUp };
+        }
+
         setPopoverLayout((prev) =>
+          prev.top === next.top &&
+          prev.left === next.left &&
           prev.shiftX === next.shiftX &&
           prev.maxWidth === next.maxWidth &&
           prev.flipUp === next.flipUp
@@ -265,14 +306,16 @@ export default function InfoTip({
       }
     };
 
+    repositionRef.current = measure;
     measure();
     window.addEventListener('resize', measure, { passive: true });
     return () => {
+      repositionRef.current = null;
       window.removeEventListener('resize', measure);
       releaseAxes?.();
       releaseAxes = null;
     };
-  }, [open, isInline]);
+  }, [open, isInline, align]);
 
   useEffect(() => {
     if (!open) {
@@ -304,7 +347,11 @@ export default function InfoTip({
     };
 
     const anchorEl = btnRef.current || panelRef.current;
-    const scrollParent = findScrollParent(panelRef.current || btnRef.current);
+    // Portaled popovers live inside #root (outside scrolling containers), so always resolve
+    // scrollParent & IntersectionObserver against the anchor button for popovers.
+    const scrollParent = findScrollParent(
+      isInline ? panelRef.current || btnRef.current : btnRef.current || panelRef.current
+    );
     const openWindowTop = window.scrollY || document.documentElement?.scrollTop || 0;
     const openWindowLeft = window.scrollX || document.documentElement?.scrollLeft || 0;
     const ancestorScrollOrigins = new WeakMap();
@@ -320,7 +367,8 @@ export default function InfoTip({
     }
 
     let observer = null;
-    if (typeof IntersectionObserver === 'function' && panelRef.current) {
+    const observedTarget = isInline ? panelRef.current : btnRef.current || panelRef.current;
+    if (typeof IntersectionObserver === 'function' && observedTarget) {
       observer = new IntersectionObserver(
         (entries) => {
           const entry = entries[0];
@@ -333,7 +381,7 @@ export default function InfoTip({
         },
         { root: scrollParent || null, threshold: [0, 0.08, 0.12] }
       );
-      observer.observe(panelRef.current);
+      observer.observe(observedTarget);
     }
 
     const onScroll = (e) => {
@@ -402,6 +450,8 @@ export default function InfoTip({
           deltaX >= 220;
         if (scrolledPastHoriz) {
           setOpen(false);
+        } else if (!isInline) {
+          repositionRef.current?.();
         }
         return;
       }
@@ -409,12 +459,18 @@ export default function InfoTip({
       // Vertical scroll (or window scroll whose rect moved outside viewport bounds):
       // close when the panel/button leaves the enclosing scroll container or moved >= 140px.
       const scrolledPastTop =
-        (hasVerticalRect && rect.bottom <= bounds.top + 8) ||
-        (hasBtnVerticalRect && btnRect.bottom <= bounds.top + 12);
-      const scrolledPastBottom = hasVerticalRect && rect.top >= bounds.bottom - 8;
+        (isInline && hasVerticalRect && rect.bottom <= bounds.top + 8) ||
+        (hasBtnVerticalRect && btnRect.bottom <= bounds.top + 12) ||
+        (!isInline && !hasBtnVerticalRect && hasVerticalRect && rect.bottom <= bounds.top + 8);
+      const scrolledPastBottom =
+        (isInline && hasVerticalRect && rect.top >= bounds.bottom - 8) ||
+        (hasBtnVerticalRect && btnRect.top >= bounds.bottom - 12) ||
+        (!isInline && !hasBtnVerticalRect && hasVerticalRect && rect.top >= bounds.bottom - 8);
       const scrolledPastItem = deltaY >= 140;
       if (scrolledPastTop || scrolledPastBottom || scrolledPastItem) {
         setOpen(false);
+      } else if (!isInline) {
+        repositionRef.current?.();
       }
     };
 
@@ -431,7 +487,7 @@ export default function InfoTip({
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open, tipId]);
+  }, [open, tipId, isInline]);
 
   const toggleOpen = (e) => {
     e.preventDefault();
@@ -508,6 +564,56 @@ export default function InfoTip({
     );
   }
 
+  const portalRoot = open ? getOverlayPortalRoot() : null;
+  const variantClasses = String(className || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((tok) => `from-${tok}`)
+    .join(' ');
+  const isFixedPositioned = popoverLayout.top !== null && popoverLayout.left !== null;
+
+  const popoverNode = open ? (
+    <div
+      ref={panelRef}
+      id={tipId}
+      role="tooltip"
+      data-info-tip-mode="popover"
+      data-infotip-portaled={portalRoot ? 'true' : 'false'}
+      className={[
+        'info-tip-popover',
+        `align-${align}`,
+        portalRoot ? 'is-portaled' : '',
+        popoverLayout.flipUp ? 'is-flipped-up' : '',
+        variantClasses
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={{
+        ...(isFixedPositioned
+          ? { top: `${popoverLayout.top}px`, left: `${popoverLayout.left}px`, right: 'auto', bottom: 'auto' }
+          : {}),
+        ...(popoverLayout.maxWidth ? { maxWidth: `${popoverLayout.maxWidth}px` } : {}),
+        ...(popoverLayout.shiftX ? { transform: `translateX(${popoverLayout.shiftX}px)` } : {})
+      }}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="info-tip-header">
+        <strong>{title}</strong>
+        <button
+          type="button"
+          className="info-tip-close"
+          aria-label={`Close ${title} tooltip`}
+          onClick={handleCloseClick}
+        >
+          ✕
+        </button>
+      </div>
+      <div className="info-tip-body">{children}</div>
+    </div>
+  ) : null;
+
   return (
     <span
       ref={wrapRef}
@@ -527,34 +633,7 @@ export default function InfoTip({
       >
         i
       </button>
-      {open && (
-        <div
-          ref={panelRef}
-          id={tipId}
-          role="tooltip"
-          data-info-tip-mode="popover"
-          className={`info-tip-popover align-${align}${popoverLayout.flipUp ? ' is-flipped-up' : ''}`}
-          style={{
-            ...(popoverLayout.maxWidth ? { maxWidth: `${popoverLayout.maxWidth}px` } : {}),
-            ...(popoverLayout.shiftX
-              ? { transform: `translateX(${popoverLayout.shiftX}px)` }
-              : {})
-          }}
-        >
-          <div className="info-tip-header">
-            <strong>{title}</strong>
-            <button
-              type="button"
-              className="info-tip-close"
-              aria-label={`Close ${title} tooltip`}
-              onClick={handleCloseClick}
-            >
-              ✕
-            </button>
-          </div>
-          <div className="info-tip-body">{children}</div>
-        </div>
-      )}
+      {popoverNode ? (portalRoot ? createPortal(popoverNode, portalRoot) : popoverNode) : null}
     </span>
   );
 }

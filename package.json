@@ -39,6 +39,7 @@
     "archive:lands": "node scripts/export-lands-archive.mjs",
     "verify:og": "node scripts/verify-og-tags.mjs --dist dist",
     "test": "node --test tests/*.test.mjs",
+    "test:infotip-e2e": "node --test --test-timeout=120000 tests/viewport_overflow.playwright.test.mjs",
     "test:e2e": "node tests/e2e.playwright.mjs",
     "test:ux": "node --test tests/ui.test.mjs && node tests/e2e.playwright.mjs"
   },

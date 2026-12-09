@@ -10,10 +10,40 @@ import { chromium } from 'playwright-core';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 
-const hasChrome = fs.existsSync(CHROME_PATH);
+function resolveChromeExecutable() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  try {
+    const pwPath = chromium.executablePath();
+    if (pwPath && fs.existsSync(pwPath)) return pwPath;
+  } catch {
+    // ignore when playwright browser is not downloaded
+  }
+  return '';
+}
+
+const CHROME_PATH = resolveChromeExecutable();
+const hasChrome = Boolean(CHROME_PATH);
 const hasDist = fs.existsSync(path.join(ROOT, 'dist', 'index.html'));
+const requireInCi = process.env.CI_REQUIRE_PLAYWRIGHT_OVERFLOW === '1';
+
+if (requireInCi && (!hasChrome || !hasDist)) {
+  throw new Error(
+    `Playwright InfoTip CI audit requires both Chrome and built dist/: hasChrome=${hasChrome} (${CHROME_PATH || 'none'}), hasDist=${hasDist}`
+  );
+}
 
 /**
  * Audits the currently rendered page in real Chromium for any element, form field,
@@ -75,10 +105,14 @@ async function auditViewportContainment(page, contextLabel) {
       if (el.closest('.catalog-results-carousel')) continue;
 
       const r = el.getBoundingClientRect();
-      const dialog = el.closest('.modal-card, .spray-guide-card, [role="dialog"]');
-      const bounds = dialog
-        ? dialog.getBoundingClientRect()
-        : { left: 0, right: vw };
+      const anchorBtn =
+        el.getAttribute('data-infotip-portaled') === 'true' && el.id
+          ? document.querySelector(`button[aria-controls="${CSS.escape(el.id)}"]`)
+          : null;
+      const dialog = (anchorBtn || el).closest('.modal-card, .spray-guide-card, [role="dialog"]');
+      const dialogRect = dialog ? dialog.getBoundingClientRect() : null;
+      const bounds =
+        dialogRect && dialogRect.width >= 240 ? dialogRect : { left: 0, right: vw };
 
       if (r.right > bounds.right + 2 || r.left < bounds.left - 2 || r.right > vw + 2 || r.left < -2) {
         const snippet = String(el.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.className)
@@ -142,11 +176,17 @@ async function auditAllInfoTipsInScope(page, scopeSelector, contextLabel) {
       }
       // Check if an enclosing vertical flex column spawned sideways wrapping or clipped children horizontally
       const colParent = btnEl.closest('.land-builder-panel, .desktop-nearby-panel, .modal-card');
+      const isPortaled = tipEl.getAttribute('data-infotip-portaled') === 'true';
       if (colParent) {
         const cr = colParent.getBoundingClientRect();
-        if (tr.left < cr.left - 4 || tr.right > cr.right + 4) {
+        if (!isPortaled && (tr.left < cr.left - 4 || tr.right > cr.right + 4)) {
           issues.push(
             `Tooltip "${tipLabel}" escaped container bounds [${Math.round(cr.left)}, ${Math.round(cr.right)}]: [${Math.round(tr.left)}, ${Math.round(tr.right)}]`
+          );
+        }
+        if (isPortaled && (tr.left < -2 || tr.right > window.innerWidth + 2 || tr.top < -2 || tr.bottom > window.innerHeight + 2)) {
+          issues.push(
+            `Portaled tooltip "${tipLabel}" clipped viewport [0..${window.innerWidth} x 0..${window.innerHeight}]: [${Math.round(tr.left)}, ${Math.round(tr.top)}, ${Math.round(tr.right)}, ${Math.round(tr.bottom)}]`
           );
         }
         const hostRow = btnEl.closest('.land-limits-compact, .land-builder-actions, .land-section-header');
@@ -315,13 +355,14 @@ describe(
       browser = await chromium.launch({
         executablePath: CHROME_PATH,
         headless: true,
-        args: ['--no-sandbox', '--disable-gpu']
+        args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage']
       });
     });
 
     after(async () => {
       await browser?.close?.();
       if (srv) {
+        srv.closeAllConnections?.();
         await new Promise((resolve) => srv.close(resolve));
       }
       try {

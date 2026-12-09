@@ -273,7 +273,10 @@ describe('Label Fit, Land Lifecycle Colors, Esc Draft Removal & Timer/Map InfoTi
         .querySelector('button.info-tip-btn');
       assert.ok(timerInfoBtn, 'Expected "i" button right next to countdown badge');
       RTL.fireEvent.click(timerInfoBtn);
-      const timerPanel = view.container.querySelector('[role="tooltip"]');
+      const timerPanelId = timerInfoBtn.getAttribute('aria-controls');
+      const timerPanel =
+        (timerPanelId ? dom.window.document.getElementById(timerPanelId) : null) ||
+        view.queryByRole('tooltip');
       assert.ok(timerPanel, 'Expected timer InfoTip panel to open');
       const timerText = timerPanel.textContent || '';
       assert.match(timerText, /What This Countdown Means/i);
@@ -290,8 +293,11 @@ describe('Label Fit, Land Lifecycle Colors, Esc Draft Removal & Timer/Map InfoTi
       const mapInfoBtn = mapInfoWrap.querySelector('button.info-tip-btn');
       assert.ok(mapInfoBtn);
       RTL.fireEvent.click(mapInfoBtn);
-      const mapPanel = mapInfoWrap.querySelector('[role="tooltip"]');
-      assert.ok(mapPanel, 'Expected map navigation InfoTip panel to open inside map');
+      const mapPanelId = mapInfoBtn.getAttribute('aria-controls');
+      const mapPanel =
+        (mapPanelId ? dom.window.document.getElementById(mapPanelId) : null) ||
+        view.queryByRole('tooltip');
+      assert.ok(mapPanel, 'Expected map navigation InfoTip panel to open (linked via aria-controls)');
       assert.match(mapPanel.textContent || '', /How to Navigate This Map/i);
       assert.match(mapPanel.textContent || '', /Iso/i);
       assert.match(mapPanel.textContent || '', /Neon Pink/i);

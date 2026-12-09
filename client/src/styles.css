@@ -2497,8 +2497,12 @@ html.publish-modal-open .webgl-overlay {
   align-items: center;
 }
 
-.calibration-info-tip .info-tip-popover {
+.calibration-info-tip .info-tip-popover,
+.info-tip-popover.from-calibration-info-tip {
   width: min(268px, calc(100vw - 36px));
+}
+
+.calibration-info-tip .info-tip-popover:not(.is-portaled) {
   z-index: 60;
 }
 
@@ -7578,6 +7582,19 @@ html.publish-modal-open .webgl-overlay {
 .info-tip-popover.is-flipped-up {
   top: auto;
   bottom: calc(100% + 7px);
+}
+
+/* Portaled popovers escape overflow:hidden / backdrop-filter ancestors cleanly and sit
+   above modals (<=12000) while remaining beneath toasts (12500) and splash overlay. */
+.info-tip-popover.is-portaled {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  right: auto;
+  bottom: auto;
+  z-index: 12400;
+  max-height: min(70vh, 420px);
+  overflow-y: auto;
 }
 
 .info-tip-header {
@@ -23179,10 +23196,14 @@ html.mobile-portrait-locked .mobile-map-sheet {
   backdrop-filter: blur(8px);
 }
 
-.viewer-stats-info-tip .info-tip-popover {
+.viewer-stats-info-tip .info-tip-popover,
+.info-tip-popover.from-viewer-stats-info-tip {
   width: min(320px, calc(100vw - 40px));
   max-height: min(300px, 58vh);
   overflow-y: auto;
+}
+
+.viewer-stats-info-tip .info-tip-popover:not(.is-portaled) {
   z-index: 95;
 }
 
