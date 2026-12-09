@@ -392,9 +392,9 @@ describe('DesktopWindowManager React rendering & mobile isolation', () => {
 
     // Verify top-left controls are rendered BEFORE title elements in modal headers
     const profileSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/ProfileModal.jsx'), 'utf8');
-    assert.ok(
-      profileSrc.indexOf('<DesktopWindowControls') < profileSrc.indexOf('<h2 className="modal-title">')
-    );
+    const profileCtrlIdx = profileSrc.indexOf('<DesktopWindowControls');
+    const profileTitleIdx = profileSrc.indexOf('<h2 className="modal-title');
+    assert.ok(profileCtrlIdx >= 0 && profileTitleIdx > profileCtrlIdx);
 
     // Verify portaled DesktopCameraSnapshotModal handles minimized & expanded classes directly
     const snapSrc = fs.readFileSync(
