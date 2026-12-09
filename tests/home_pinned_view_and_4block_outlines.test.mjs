@@ -984,5 +984,126 @@ describe('Pinned Home View & 4-Block Thin Land Outlines + Labels', () => {
     assert.match(workerSrc, /pinnedHomeView:\s*parseStoredPinnedHomeView\(row\.pinned_home_view_json\)/);
     assert.match(mobileSheetSrc, /onGoHome=\{handleMobileGoHome\}/);
     assert.match(mobileSheetSrc, /onPinHomeView=\{handleMobilePinHomeView\}/);
+    assert.match(
+      mobileSheetSrc,
+      /<MapView[\s\S]*?pinnedHomeView=\{pinnedHomeView\}[\s\S]*?onGoHome=\{handleMobileGoHome\}[\s\S]*?onPinHomeView=\{handleMobilePinHomeView\}/
+    );
+    assert.match(mobileSheetSrc, /target\.viewMode === '2d' && mapDimensionMode !== '2d'/);
+    assert.match(
+      mobileSheetSrc,
+      /\(target\.viewMode === '3d' \|\| target\.viewMode === 'isometric'\) &&\s*mapDimensionMode === '2d'/
+    );
+  });
+
+  test('12. Compact 2D MapView renders icon-only square Home & Pin Home FABs, fires callbacks, and respects hideFloatingButtons', async () => {
+    const { default: MapView } = await loadJsxModule('client/src/components/MapView.jsx');
+    const goHomeTargets = [];
+    let pinHomeCalls = 0;
+    let clearSelCalls = 0;
+
+    const parcelA = {
+      parcelId: 'GLAND-2D1',
+      customName: 'HANDS Land',
+      centerLat: 39.7285,
+      centerLng: -121.8375,
+      volume: {
+        centerLat: 39.7285,
+        centerLng: -121.8375,
+        widthMeters: 20,
+        depthMeters: 20,
+        heightMeters: 12,
+        rotationDeg: 0
+      }
+    };
+    const pinned2d = {
+      lat: 39.7285,
+      lng: -121.8375,
+      zoom: 16.25,
+      pitch: 0,
+      bearing: 0,
+      viewMode: '2d',
+      source: 'pinned'
+    };
+
+    const view = RTL.render(
+      React.createElement(MapView, {
+        parcels: [parcelA],
+        sculptures: [],
+        userLocation: { lat: 39.7285, lng: -121.8375 },
+        compact: true,
+        pinnedHomeView: pinned2d,
+        onGoHome: (target) => {
+          goHomeTargets.push(target);
+          return true;
+        },
+        onPinHomeView: () => {
+          pinHomeCalls += 1;
+        },
+        onClearSelectionForHome: () => {
+          clearSelCalls += 1;
+        },
+        onToggle3D: () => {}
+      })
+    );
+
+    const container = view.container.querySelector('.map-container');
+    assert.equal(container?.getAttribute('data-map-mode'), '2d');
+    assert.equal(container?.getAttribute('data-has-pinned-home'), 'true');
+
+    const homeBtn = view.getByTestId('mobile-map-home-btn');
+    const pinBtn = view.getByTestId('mobile-map-pin-home-btn');
+    const meBtn = view.getByTestId('mobile-map-me-btn');
+    for (const btn of [homeBtn, pinBtn, meBtn]) {
+      assert.ok(btn.className.includes('map-recenter-fab'));
+      assert.ok(btn.className.includes('is-square-icon'));
+      assert.equal((btn.textContent || '').trim(), '');
+    }
+    assert.ok(homeBtn.className.includes('is-home-pinned'));
+    assert.ok(pinBtn.className.includes('is-home-pinned'));
+    assert.equal(pinBtn.getAttribute('aria-pressed'), 'true');
+
+    RTL.fireEvent.click(homeBtn);
+    RTL.fireEvent.click(pinBtn);
+    assert.equal(goHomeTargets.length, 1);
+    assert.equal(goHomeTargets[0].source, 'pinned');
+    assert.equal(goHomeTargets[0].viewMode, '2d');
+    assert.equal(goHomeTargets[0].lat, 39.7285);
+    assert.equal(clearSelCalls, 1);
+    assert.equal(pinHomeCalls, 1);
+    view.unmount();
+
+    // Hidden when hideFloatingButtons is true
+    const hiddenView = RTL.render(
+      React.createElement(MapView, {
+        parcels: [parcelA],
+        sculptures: [],
+        userLocation: { lat: 39.7285, lng: -121.8375 },
+        compact: true,
+        hideFloatingButtons: true,
+        pinnedHomeView: pinned2d,
+        onGoHome: () => {},
+        onPinHomeView: () => {}
+      })
+    );
+    assert.equal(hiddenView.queryByTestId('mobile-map-home-btn'), null);
+    assert.equal(hiddenView.queryByTestId('mobile-map-pin-home-btn'), null);
+    hiddenView.unmount();
+
+    // Without onPinHomeView, mobile-map-pin-home-btn is omitted
+    const plainView = RTL.render(
+      React.createElement(MapView, {
+        parcels: [parcelA],
+        sculptures: [],
+        userLocation: { lat: 39.7285, lng: -121.8375 },
+        compact: true
+      })
+    );
+    assert.equal(
+      plainView.container.querySelector('.map-container')?.getAttribute('data-has-pinned-home'),
+      'false'
+    );
+    assert.equal(plainView.queryByTestId('mobile-map-pin-home-btn'), null);
+    assert.ok(plainView.getByTestId('mobile-map-home-btn'));
+    plainView.unmount();
   });
 });

@@ -191,13 +191,30 @@ export default function MobileMapSheet({
       sharedFullViewportRef.current = {
         lat: Number(target.lat),
         lng: Number(target.lng),
-        zoom: Number(target.zoom || 16.5),
-        pitch: Number.isFinite(Number(target.pitch)) ? Number(target.pitch) : 52,
-        bearing: Number.isFinite(Number(target.bearing)) ? Number(target.bearing) : -45
+        zoom: Number(target.zoom || (target.viewMode === '2d' ? 16 : 16.5)),
+        pitch:
+          target.viewMode === '2d'
+            ? 0
+            : Number.isFinite(Number(target.pitch))
+            ? Number(target.pitch)
+            : 52,
+        bearing:
+          target.viewMode === '2d'
+            ? 0
+            : Number.isFinite(Number(target.bearing))
+            ? Number(target.bearing)
+            : -45
       };
       userDraggedMapRef.current = true;
-      if (target.viewMode === '2d') {
+      if (target.viewMode === '2d' && mapDimensionMode !== '2d') {
         setMapDimensionMode('2d');
+        return true;
+      }
+      if (
+        (target.viewMode === '3d' || target.viewMode === 'isometric') &&
+        mapDimensionMode === '2d'
+      ) {
+        setMapDimensionMode('3d');
         return true;
       }
     }
@@ -1549,6 +1566,10 @@ export default function MobileMapSheet({
             sculptures={mapDisplaySculptures}
             parcels={filteredMapLands}
             userLocation={location}
+            pinnedHomeView={pinnedHomeView}
+            onGoHome={handleMobileGoHome}
+            onPinHomeView={handleMobilePinHomeView}
+            onClearSelectionForHome={() => setLocalSelectedParcelId('')}
             focusArea={effectiveFilterMode === 'nearby' && !grouped.autoFallbackToAll}
             areaRadiusMeters={5000}
             selectedSculptureId={mapSelectedSculpture?.id || ''}
@@ -1556,7 +1577,11 @@ export default function MobileMapSheet({
             focusParcelTick={focusParcelTick + localFocusTick}
             resetViewTick={mapResetViewTick}
             initialView={
-              isFullMap || userDraggedMapRef.current ? sharedFullViewportRef.current : null
+              isFullMap || userDraggedMapRef.current
+                ? sharedFullViewportRef.current
+                : !effectiveSelectedParcelId && pinnedHomeView
+                ? pinnedHomeView
+                : null
             }
             searchFocusLocation={searchFocusLocation}
             onViewportChange={handleMapViewportChange}
