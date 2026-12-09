@@ -670,12 +670,64 @@ describe('Viewport Overflow & InfoTip Containment Guards (App-Wide)', () => {
     }
 
     assert.ok(
-      testedTitles.includes('Info: 3D Land Limits & Rules'),
-      `Expected "Info: 3D Land Limits & Rules" to be tested, saw: ${testedTitles.join(', ')}`
-    );
-    assert.ok(
       testedTitles.includes('Info: On-Map 3D Controls'),
       `Expected "Info: On-Map 3D Controls" to be tested, saw: ${testedTitles.join(', ')}`
+    );
+    assert.equal(
+      builderPanel.querySelector('[data-testid="land-limits-card"]'),
+      null,
+      'Static 3D land limits card should live in User Profile instead of DesktopLandBuilderPanel'
+    );
+    cleanup();
+
+    // Verify the moved "3D Land Limits & Rules" & "How Land Mint Allowances Work" InfoTips inside ProfileModal
+    const { default: ProfileModal } = await loadJsxModule('client/src/components/ProfileModal.jsx');
+    let profileView;
+    await RTL.act(async () => {
+      profileView = RTL.render(
+        React.createElement(ProfileModal, {
+          handle: 'tester',
+          user: { id: 'u-1', username: 'tester' },
+          fetchProfileFn: async () => ({
+            profile: { id: 'u-1', username: 'tester', displayName: '@tester', profilePublic: true },
+            stats: { landCount: 15, sculptureCount: 3, totalBlocks: 120, landsVisitedIrl: 2, actionCount: 18 },
+            mintStatus: { usedSlots: 15, maxSlots: 21, remainingSlots: 6, forfeitedSlots: 0, unbuiltParcels: [] },
+            lands: [],
+            sculptures: [],
+            listings: [],
+            actions: []
+          }),
+          onClose: () => {}
+        })
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    const mintCard = profileView.getByTestId('profile-mint-allowance');
+    mintCard.style.display = 'flex';
+    mintCard.style.flexDirection = 'column';
+    const profileTips = [...mintCard.querySelectorAll('button.info-tip-btn')];
+    const profileTipLabels = [];
+    for (const btn of profileTips) {
+      const label = btn.getAttribute('aria-label') || '';
+      profileTipLabels.push(label);
+      RTL.fireEvent.click(btn);
+      const tooltip = profileView.getByRole('tooltip');
+      assert.ok((tooltip.textContent || '').trim().length > 15);
+      assert.equal(
+        mintCard.getAttribute('data-infotip-row-group'),
+        null,
+        `Opening "${label}" must NEVER set data-infotip-row-group on vertical .profile-mint-card`
+      );
+      RTL.fireEvent.click(tooltip.querySelector('button.info-tip-close'));
+      assert.equal(profileView.queryByRole('tooltip'), null);
+    }
+    assert.ok(
+      profileTipLabels.includes('Info: 3D Land Limits & Rules'),
+      `Expected "Info: 3D Land Limits & Rules" inside ProfileModal, saw: ${profileTipLabels.join(', ')}`
+    );
+    assert.ok(
+      profileTipLabels.includes('Info: How Land Mint Allowances Work'),
+      `Expected "Info: How Land Mint Allowances Work" inside ProfileModal, saw: ${profileTipLabels.join(', ')}`
     );
     cleanup();
   });

@@ -760,11 +760,9 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       })
     );
 
-    // 1) Limits, no pre-mint Copy Parcel Link, and no Title button next to Mint This Land
-    const limitsCard = view.getByTestId('land-limits-card');
-    assert.match(limitsCard.textContent, /5,000 m²|53,820 ft²/);
-    assert.match(limitsCard.textContent, /500,000 m³|17,657,333 ft³/);
-    assert.ok(limitsCard.textContent.includes('21 free human claims'));
+    // 1) Limits card moved to User Profile (not cluttering Desktop Land sidebar); no pre-mint Copy Parcel Link or Title button
+    assert.equal(view.queryByTestId('land-limits-card'), null);
+    assert.equal(view.queryByTestId('land-mint-capacity-badge'), null);
     assert.equal(view.queryByRole('button', { name: /Copy Parcel Link/i }), null);
     assert.equal(view.queryByRole('button', { name: /🏷️ Title/i }), null);
 
@@ -8556,14 +8554,28 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     await RTL.waitFor(() => {
       assert.ok(view.getByTestId('profile-mint-allowance'));
     });
+    assert.ok(view.getByTestId('profile-overview-card'));
+    assert.equal(view.getByTestId('land-mint-capacity-badge').textContent.trim(), '2/21 starter slots used');
     assert.equal(view.getByTestId('profile-mint-status-pill').textContent.trim(), '19 / 21 open');
     assert.equal(view.getByTestId('profile-mint-remaining-val').textContent.trim(), '19');
     assert.equal(view.getByTestId('profile-mint-unbuilt-val').textContent.trim(), '2');
+    const limitsCard = view.getByTestId('land-limits-card');
+    assert.match(limitsCard.textContent, /5,000 m²|53,820 ft²/);
+    assert.match(limitsCard.textContent, /500,000 m³|17,657,333 ft³/);
+    assert.match(limitsCard.textContent, /21\s*free human claims/i);
     assert.ok(
       view
         .getByTestId('profile-mint-summary')
         .textContent.includes('mint 19 more Desktop lands before needing human AR art')
     );
+
+    // 3D Plot Limits "i" InfoTip exposes dimension/rotation/batch rules cleanly inside Profile
+    RTL.fireEvent.click(view.getByRole('button', { name: /Info: 3D Land Limits & Rules/i }));
+    await RTL.waitFor(() => {
+      assert.ok(view.getByText(/Batch:/i));
+      assert.ok(view.getByText(/Rotation:/i));
+    });
+    RTL.fireEvent.click(view.getByRole('button', { name: /Close 3D Land Limits & Rules tooltip/i }));
 
     // Extra details & unbuilt lands live cleanly inside the "i" InfoTip
     assert.equal(Boolean(view.queryByText(/28 days/i)), false);
