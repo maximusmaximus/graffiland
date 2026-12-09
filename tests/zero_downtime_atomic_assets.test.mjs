@@ -228,8 +228,21 @@ describe('Zero-downtime atomic asset routing and anti-cache-poisoning', () => {
       validateAssetResponse('/assets/index-ABC123.js', {
         status: 200,
         contentType: 'text/javascript; charset=utf-8',
-        bodyPrefix: 'import "./react-vendor-DEF456.js";'
+        cacheControl: 'public, max-age=31536000, immutable',
+        bodyPrefix: 'import "./react-vendor-DEF456.js";',
+        requireImmutable: true
       })
+    );
+    assert.throws(
+      () =>
+        validateAssetResponse('/assets/index-ABC123.js', {
+          status: 200,
+          contentType: 'text/javascript; charset=utf-8',
+          cacheControl: 'public, max-age=0',
+          bodyPrefix: 'import "./react-vendor-DEF456.js";',
+          requireImmutable: true
+        }),
+      /immutable/
     );
     assert.throws(
       () =>
@@ -361,13 +374,20 @@ describe('Zero-downtime atomic asset routing and anti-cache-poisoning', () => {
 
   test('wrangler.toml, build-pages.mjs, cd-canary.yml, and index.html enforce atomic zero-downtime deploys', () => {
     const wrangler = readRepo('worker/wrangler.toml');
-    assert.match(wrangler, /not_found_handling\s*=\s*"none"/);
-    assert.doesNotMatch(wrangler, /not_found_handling\s*=\s*"single-page-application"/);
+    const wranglerActive = wrangler
+      .split(/\r?\n/)
+      .filter((line) => !line.trimStart().startsWith('#'))
+      .join('\n');
+    assert.match(wranglerActive, /not_found_handling\s*=\s*"none"/);
+    assert.doesNotMatch(wranglerActive, /not_found_handling\s*=\s*"single-page-application"/);
+    assert.match(wranglerActive, /run_worker_first\s*=\s*true/);
+    assert.doesNotMatch(wranglerActive, /!\/assets\/\*/);
 
     const buildPages = readRepo('scripts/build-pages.mjs');
     assert.match(buildPages, /extractAssetPathsFromHtml/);
     assert.match(buildPages, /CDN-Cache-Control:\s*no-store/);
     assert.match(buildPages, /references missing file/);
+    assert.doesNotMatch(buildPages, /'\s+Cache-Control:\s*public,\s*max-age=31536000,\s*immutable'/);
 
     const cd = readRepo('.github/workflows/cd-canary.yml');
     assert.match(cd, /0029_public_snapshot_gallery_index\.sql/);

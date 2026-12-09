@@ -51,8 +51,12 @@ export function extractAssetPathsFromHtml(html) {
  * Assert a referenced static bundle returned HTTP 200 with a truthful MIME type
  * (never a soft-404 HTML page disguised as JS or CSS).
  */
-export function validateAssetResponse(assetPath, { status, contentType, bodyPrefix = '' }) {
+export function validateAssetResponse(
+  assetPath,
+  { status, contentType, cacheControl = '', bodyPrefix = '', requireImmutable = false }
+) {
   const ct = String(contentType || '').toLowerCase();
+  const cc = String(cacheControl || '').toLowerCase();
   const trimmed = String(bodyPrefix || '').trimStart().toLowerCase();
   if (status !== 200) {
     throw new Error(`${assetPath}: expected HTTP 200, got ${status}`);
@@ -68,6 +72,9 @@ export function validateAssetResponse(assetPath, { status, contentType, bodyPref
   }
   if (/\.wasm$/i.test(assetPath) && !ct.includes('application/wasm')) {
     throw new Error(`${assetPath}: expected application/wasm Content-Type, got "${contentType || ''}"`);
+  }
+  if (requireImmutable && !cc.includes('immutable')) {
+    throw new Error(`${assetPath}: expected immutable Cache-Control on HTTP 200 bundle, got "${cacheControl || ''}"`);
   }
 }
 
@@ -150,7 +157,9 @@ export async function runSmokeChecks({ url, api, timeoutMs = 12000 }) {
             validateAssetResponse(assetPath, {
               status: res.status,
               contentType: res.headers.get('content-type'),
-              bodyPrefix: text.slice(0, 128)
+              cacheControl: res.headers.get('cache-control'),
+              bodyPrefix: text.slice(0, 128),
+              requireImmutable: true
             });
           })
         );
@@ -208,7 +217,11 @@ export async function runSmokeChecks({ url, api, timeoutMs = 12000 }) {
         if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
         const json = JSON.parse(text);
         if (!json?.chain || !json?.policy) throw new Error('Config missing chain/policy');
-        return `${res.status} network=${json.chain.network} (${elapsedMs}ms)`;
+        const networkLabel =
+          typeof json.chain.network === 'object' && json.chain.network !== null
+            ? json.chain.network.name || json.chain.network.id || 'configured'
+            : json.chain.network;
+        return `${res.status} network=${networkLabel} (${elapsedMs}ms)`;
       }
     },
     {
