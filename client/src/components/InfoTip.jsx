@@ -1,12 +1,136 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { trackTelemetryEvent } from '../utils/clientTelemetry.js';
 import {
+  classifyContainerAxis,
   computeClampedPopoverLayout,
   computeInlineContainmentGuard,
-  findContainmentBounds
+  computePopoverVerticalFlip,
+  findContainmentBounds,
+  findVerticalContainmentBounds
 } from '../utils/viewportClamp.js';
 
 const tipCloseHandlers = new Map();
+const attrRefCounts = new WeakMap();
+
+const EXCLUDED_ROW_GROUP_SELECTOR =
+  '.modal-card, .modal-backdrop, .desktop-shell, .desktop-map-layout, .desktop-nav, body, html';
+const EXCLUDED_ROW_ITEM_SELECTOR =
+  '.modal-title, .modal-header, .modal-card, .modal-backdrop, .desktop-shell, .desktop-map-layout, .desktop-nav, .desktop-nearby-panel, .desktop-map-stage, body, html';
+
+function retainDataAttr(el, attr, value) {
+  if (!el || typeof el.setAttribute !== 'function') return () => {};
+  let map = attrRefCounts.get(el);
+  if (!map) {
+    map = new Map();
+    attrRefCounts.set(el, map);
+  }
+  const prev = map.get(attr) || 0;
+  map.set(attr, prev + 1);
+  el.setAttribute(attr, value);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const curMap = attrRefCounts.get(el);
+    const cur = (curMap?.get(attr) || 1) - 1;
+    if (cur <= 0) {
+      curMap?.delete(attr);
+      try {
+        el.removeAttribute(attr);
+      } catch {
+        // ignore detached node errors
+      }
+    } else {
+      curMap.set(attr, cur);
+    }
+  };
+}
+
+function findLayoutAncestor(el) {
+  if (!el || typeof window === 'undefined') return null;
+  let cur = el.parentElement;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    try {
+      const display = String(window.getComputedStyle(cur)?.display || '').trim().toLowerCase();
+      if (display !== 'contents') return cur;
+    } catch {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+/**
+ * Synchronously tags the enclosing layout parent/grandparent of an open inline InfoTip
+ * according to their ACTUAL computed CSS layout axis (`row` vs `col` vs `grid` vs `block`).
+ *
+ * Crucially:
+ * - Horizontal flex rows wrap cleanly and let narrow inline items widen across the row.
+ * - Vertical flex columns (`flex-direction: column`) NEVER receive `flex-wrap: wrap`
+ *   and their children NEVER receive `flex: 1 1 100%` (which means `height: 100%` on a
+ *   column axis and previously shoved cards sideways into a second column!).
+ */
+export function applyInfoTipAxisAttributes(wrapEl) {
+  if (!wrapEl || typeof window === 'undefined') return () => {};
+  const layoutParent = findLayoutAncestor(wrapEl);
+  if (!layoutParent) return () => {};
+
+  const cleanups = [];
+  let parentAxis = 'block';
+  try {
+    parentAxis = classifyContainerAxis(window.getComputedStyle(layoutParent));
+  } catch {
+    parentAxis = 'block';
+  }
+
+  const hostToken =
+    parentAxis === 'flex-row'
+      ? 'row'
+      : parentAxis === 'flex-col'
+        ? 'col'
+        : parentAxis === 'grid'
+          ? 'grid'
+          : 'block';
+  cleanups.push(retainDataAttr(layoutParent, 'data-infotip-host', hostToken));
+
+  const layoutGrandparent = findLayoutAncestor(layoutParent);
+  if (layoutGrandparent) {
+    let grandAxis = 'block';
+    try {
+      grandAxis = classifyContainerAxis(window.getComputedStyle(layoutGrandparent));
+    } catch {
+      grandAxis = 'block';
+    }
+    if (grandAxis === 'flex-row') {
+      let skipGroup = false;
+      let skipItem = false;
+      try {
+        skipGroup =
+          typeof layoutGrandparent.matches === 'function' &&
+          layoutGrandparent.matches(EXCLUDED_ROW_GROUP_SELECTOR);
+        skipItem =
+          typeof layoutParent.matches === 'function' &&
+          layoutParent.matches(EXCLUDED_ROW_ITEM_SELECTOR);
+      } catch {
+        skipGroup = false;
+        skipItem = false;
+      }
+      if (!skipGroup) {
+        cleanups.push(retainDataAttr(layoutGrandparent, 'data-infotip-row-group', '1'));
+      }
+      if (!skipItem) {
+        cleanups.push(retainDataAttr(layoutParent, 'data-infotip-row-item', '1'));
+      }
+    }
+  }
+
+  return () => {
+    for (let i = cleanups.length - 1; i >= 0; i -= 1) {
+      cleanups[i]();
+    }
+  };
+}
 
 /**
  * Close any currently unfolded or open InfoTip across the page.
@@ -75,24 +199,33 @@ export default function InfoTip({
   className = ''
 }) {
   const [open, setOpen] = useState(false);
-  const [popoverLayout, setPopoverLayout] = useState({ shiftX: 0, maxWidth: null });
+  const [popoverLayout, setPopoverLayout] = useState({ shiftX: 0, maxWidth: null, flipUp: false });
   const [inlineGuard, setInlineGuard] = useState({ needsClamp: false, shiftX: 0, maxWidth: null });
+  const wrapRef = useRef(null);
   const btnRef = useRef(null);
   const panelRef = useRef(null);
   const wasVisibleRef = useRef(false);
   const tipId = useId();
   const isInline = mode !== 'popover';
 
-  // Clamp BOTH popover & inline InfoTips strictly inside enclosing modal & viewport bounds
-  // so no tooltip or unfolded card can ever clip off-screen or create horizontal scrollbars.
+  // Clamp BOTH popover & inline InfoTips strictly inside enclosing modal & viewport bounds,
+  // and stamp axis-aware host attributes synchronously before paint so vertical flex columns
+  // never explode sideways or stretch to 100% height.
   useLayoutEffect(() => {
     if (!open || !panelRef.current || typeof window === 'undefined') {
-      setPopoverLayout({ shiftX: 0, maxWidth: null });
+      setPopoverLayout({ shiftX: 0, maxWidth: null, flipUp: false });
       setInlineGuard({ needsClamp: false, shiftX: 0, maxWidth: null });
       return undefined;
     }
 
+    let releaseAxes = null;
+    const syncAxes = () => {
+      releaseAxes?.();
+      releaseAxes = isInline ? applyInfoTipAxisAttributes(wrapRef.current) : null;
+    };
+
     const measure = () => {
+      syncAxes();
       const el = panelRef.current;
       if (!el) return;
       // Temporarily reset any prior inline transform before measuring natural layout rect
@@ -113,16 +246,32 @@ export default function InfoTip({
             : next
         );
       } else {
-        const next = computeClampedPopoverLayout({ panelRect: rect, bounds });
+        const horiz = computeClampedPopoverLayout({ panelRect: rect, bounds });
+        const vBounds = findVerticalContainmentBounds(btnRef.current || el, { margin: 10 });
+        const btnRect = btnRef.current ? btnRef.current.getBoundingClientRect() : null;
+        const flipUp = computePopoverVerticalFlip({
+          btnRect,
+          panelRect: rect,
+          bounds: vBounds
+        });
+        const next = { ...horiz, flipUp };
         setPopoverLayout((prev) =>
-          prev.shiftX === next.shiftX && prev.maxWidth === next.maxWidth ? prev : next
+          prev.shiftX === next.shiftX &&
+          prev.maxWidth === next.maxWidth &&
+          prev.flipUp === next.flipUp
+            ? prev
+            : next
         );
       }
     };
 
     measure();
     window.addEventListener('resize', measure, { passive: true });
-    return () => window.removeEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+      releaseAxes?.();
+      releaseAxes = null;
+    };
   }, [open, isInline]);
 
   useEffect(() => {
@@ -285,6 +434,7 @@ export default function InfoTip({
   }, [open, tipId]);
 
   const toggleOpen = (e) => {
+    e.preventDefault();
     e.stopPropagation();
     const next = !open;
     if (next) {
@@ -296,9 +446,16 @@ export default function InfoTip({
     setOpen(next);
   };
 
+  const handleCloseClick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setOpen(false);
+  };
+
   if (isInline) {
     return (
       <span
+        ref={wrapRef}
         className={`info-tip-wrap is-inline ${className}`}
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
@@ -339,7 +496,7 @@ export default function InfoTip({
                 type="button"
                 className="info-tip-close"
                 aria-label={`Close ${title} tooltip`}
-                onClick={() => setOpen(false)}
+                onClick={handleCloseClick}
               >
                 ✕
               </button>
@@ -353,6 +510,7 @@ export default function InfoTip({
 
   return (
     <span
+      ref={wrapRef}
       className={`info-tip-wrap ${className}`}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
@@ -375,7 +533,7 @@ export default function InfoTip({
           id={tipId}
           role="tooltip"
           data-info-tip-mode="popover"
-          className={`info-tip-popover align-${align}`}
+          className={`info-tip-popover align-${align}${popoverLayout.flipUp ? ' is-flipped-up' : ''}`}
           style={{
             ...(popoverLayout.maxWidth ? { maxWidth: `${popoverLayout.maxWidth}px` } : {}),
             ...(popoverLayout.shiftX
@@ -389,7 +547,7 @@ export default function InfoTip({
               type="button"
               className="info-tip-close"
               aria-label={`Close ${title} tooltip`}
-              onClick={() => setOpen(false)}
+              onClick={handleCloseClick}
             >
               ✕
             </button>

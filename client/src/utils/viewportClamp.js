@@ -5,7 +5,96 @@
  */
 
 const BOUNDING_CONTAINER_SELECTOR =
-  '.modal-card, .profile-modal-body, .desktop-side-panel, .spray-guide-card, .direct-link-intro-card, .welcome-card, .chat-drawer, .mobile-map-sheet, [role="dialog"]';
+  '.modal-card, .profile-modal-body, .desktop-side-panel, .desktop-nearby-panel, .desktop-nearby-list, .land-builder-panel, .land-editor-card, .plot-details-drawer, .gov-main, .spray-guide-card, .direct-link-intro-card, .welcome-card, .chat-drawer, .mobile-map-sheet, [role="dialog"]';
+
+/**
+ * Classifies a container's computed CSS layout axis so InfoTip only applies
+ * row-wrapping (`flex-wrap: wrap` / `flex: 1 1 100%`) to horizontal flex rows
+ * and NEVER explodes vertical (`flex-direction: column`) containers sideways
+ * or stretches items to 100% height.
+ *
+ * @param {{ display?: string, flexDirection?: string } | CSSStyleDeclaration | null} style
+ * @returns {'flex-row' | 'flex-col' | 'grid' | 'block'}
+ */
+export function classifyContainerAxis(style) {
+  const display = String(style?.display || '').trim().toLowerCase();
+  if (display === 'flex' || display === 'inline-flex') {
+    const dir = String(style?.flexDirection || 'row').trim().toLowerCase();
+    return dir.startsWith('column') ? 'flex-col' : 'flex-row';
+  }
+  if (display === 'grid' || display === 'inline-grid') {
+    return 'grid';
+  }
+  return 'block';
+}
+
+/**
+ * Finds enclosing vertical bounds `[top, bottom]` for popover vertical flip checks.
+ *
+ * @param {Element | null} el
+ * @param {{ margin?: number, viewportHeight?: number }} [options]
+ * @returns {{ top: number, bottom: number }}
+ */
+export function findVerticalContainmentBounds(el, { margin = 10, viewportHeight } = {}) {
+  const vh =
+    Number.isFinite(Number(viewportHeight)) && Number(viewportHeight) > 0
+      ? Number(viewportHeight)
+      : typeof window !== 'undefined'
+        ? Number(window.innerHeight || 0)
+        : 0;
+
+  let top = margin;
+  let bottom = vh > margin * 2 ? vh - margin : Math.max(vh, 320);
+
+  if (!el || typeof window === 'undefined' || typeof el.getBoundingClientRect !== 'function') {
+    return { top, bottom };
+  }
+
+  let cur = el.parentElement;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    try {
+      const style = window.getComputedStyle(cur);
+      const oy = String(style?.overflowY || style?.overflow || '').toLowerCase();
+      if (/(hidden|clip|auto|scroll)/.test(oy)) {
+        const rect = cur.getBoundingClientRect();
+        if (rect && rect.height > 0) {
+          top = Math.max(top, rect.top + 6);
+          bottom = Math.min(bottom, rect.bottom - 6);
+        }
+      }
+    } catch {
+      // Ignore restricted DOM environments
+    }
+    cur = cur.parentElement;
+  }
+
+  if (bottom <= top + 80) {
+    top = margin;
+    bottom = Math.max(top + 120, vh > margin * 2 ? vh - margin : 320);
+  }
+
+  return { top: Math.round(top), bottom: Math.round(bottom) };
+}
+
+/**
+ * Returns true when a downward popover would clip past the bottom boundary AND
+ * there is enough room above the anchor button to flip upward cleanly.
+ *
+ * @param {{
+ *   btnRect: { top: number, bottom: number },
+ *   panelRect: { height: number },
+ *   bounds: { top: number, bottom: number },
+ *   gap?: number
+ * }} params
+ */
+export function computePopoverVerticalFlip({ btnRect, panelRect, bounds, gap = 7 }) {
+  if (!btnRect || !panelRect || !bounds) return false;
+  const h = Number(panelRect.height || 0);
+  if (!(h > 0) || !(bounds.bottom > bounds.top)) return false;
+  const bottomIfDown = Number(btnRect.bottom || 0) + gap + h;
+  const topIfUp = Number(btnRect.top || 0) - gap - h;
+  return bottomIfDown > bounds.bottom + 2 && topIfUp >= bounds.top - 2;
+}
 
 /**
  * Finds the tightest horizontal bounds `[left, right]` enclosing `el` by intersecting

@@ -1486,9 +1486,9 @@ export default function LandManagementModal({
 
                   {/* 1B) Land Chat Access Policy Sub-Panel */}
                   <div className="land-mgmt-chat-policy-box" data-testid="land-chat-policy-box">
-                    <label className="land-name-field land-mgmt-chat-name-field">
+                    <div className="land-name-field land-mgmt-chat-name-field">
                       <span className="land-mgmt-heading">
-                        <span>Chat Name</span>
+                        <label htmlFor="land-chat-name-input">Chat Name</label>
                         <InfoTip title="Custom Chat Name">
                           Optional custom name shown beneath your Land name in Chat. Leave blank to
                           use the default (
@@ -1508,6 +1508,7 @@ export default function LandManagementModal({
                         </InfoTip>
                       </span>
                       <EmojiInput
+                        id="land-chat-name-input"
                         className="input"
                         aria-label="Chat Name"
                         data-testid="land-chat-name-input"
@@ -1525,7 +1526,7 @@ export default function LandManagementModal({
                           ''
                         )}
                       />
-                    </label>
+                    </div>
                     <div className="land-mgmt-chat-policy-row">
                       <div className="land-mgmt-heading">
                         <XeroIcon emoji="💬" size={14} />
