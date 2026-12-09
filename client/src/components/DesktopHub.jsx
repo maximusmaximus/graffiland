@@ -398,6 +398,7 @@ export default function DesktopHub({
   const [profileHandle, setProfileHandle] = useState(() =>
     parseProfileParamFromLocation(typeof window !== 'undefined' ? window.location.search : '')
   );
+  const [profileInitialSection, setProfileInitialSection] = useState('');
   const [landManageOpen, setLandManageOpen] = useState(false);
   const [landManageParcelId, setLandManageParcelId] = useState('');
   const [landManageSingleOnly, setLandManageSingleOnly] = useState(false);
@@ -4470,6 +4471,7 @@ export default function DesktopHub({
               className="btn"
               data-testid="desktop-profile-btn"
               onClick={() => {
+                setProfileInitialSection('');
                 setProfileHandle(user.username || user.id);
                 restoreDesktopWin('profile');
               }}
@@ -4899,6 +4901,15 @@ export default function DesktopHub({
                   setLandManageParcelId(pid || '');
                   setLandManageOpen(true);
                 }}
+                onOpenProfileLimits={
+                  user
+                    ? () => {
+                        setProfileInitialSection('limits');
+                        setProfileHandle(user.username || user.id);
+                        restoreDesktopWin('profile');
+                      }
+                    : null
+                }
                 mintLimitError={mintLimitError}
                 mintStatus={myLands?.mintStatus || null}
                 onDismissMintLimitError={() => setMintLimitError(null)}
@@ -6189,6 +6200,7 @@ export default function DesktopHub({
           handle={profileHandle}
           user={user}
           config={config}
+          initialSection={profileInitialSection}
           onUserUpdate={(nextUser) => {
             if (
               profileHandle &&
@@ -6249,7 +6261,10 @@ export default function DesktopHub({
             setProfileHandle('');
           }}
           viewerSnapshotEligible={snapshotEligible}
-          onClose={() => setProfileHandle('')}
+          onClose={() => {
+            setProfileHandle('');
+            setProfileInitialSection('');
+          }}
         />
         </DesktopWindowSlot>
       )}

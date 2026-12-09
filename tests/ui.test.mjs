@@ -730,6 +730,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
 
     const updates = [];
     const minted = [];
+    let profileLimitsOpened = 0;
     const view = RTL.render(
       React.createElement(DesktopLandBuilderPanel, {
         draftParcels: [p1, p2],
@@ -745,6 +746,10 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
         onClearDrafts: () => {},
         onMintDraft: (draft) => minted.push(draft.parcelId),
         onMintAll: () => {},
+        mintStatus: { usedSlots: 15, maxSlots: 21, remainingSlots: 6 },
+        onOpenProfileLimits: () => {
+          profileLimitsOpened += 1;
+        },
         mintLimitError: {
           usedSlots: 21,
           maxSlots: 21,
@@ -760,9 +765,15 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       })
     );
 
-    // 1) Limits card moved to User Profile (not cluttering Desktop Land sidebar); no pre-mint Copy Parcel Link or Title button
+    // 1) Limits card moved to User Profile (not cluttering Desktop Land sidebar); shortcut sits cleanly inside On-Map 3D Controls "(i)"
     assert.equal(view.queryByTestId('land-limits-card'), null);
     assert.equal(view.queryByTestId('land-mint-capacity-badge'), null);
+    RTL.fireEvent.click(view.getByRole('button', { name: 'Info: On-Map 3D Controls' }));
+    const controlsTip = view.getByRole('tooltip');
+    assert.match(controlsTip.textContent, /15\/21 starter slots used/);
+    RTL.fireEvent.click(view.getByTestId('land-builder-profile-limits-btn'));
+    assert.equal(profileLimitsOpened, 1);
+    assert.equal(view.queryByRole('tooltip'), null);
     assert.equal(view.queryByRole('button', { name: /Copy Parcel Link/i }), null);
     assert.equal(view.queryByRole('button', { name: /🏷️ Title/i }), null);
 
@@ -8542,6 +8553,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       React.createElement(ProfileModal, {
         handle: 'bigdog',
         user: ownerUser,
+        initialSection: 'limits',
         fetchProfileFn: async () => ownerProfilePayload,
         onOpenLand: (land) => openedLands.push(land),
         onOpenMintGuide: () => {
@@ -8554,6 +8566,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     await RTL.waitFor(() => {
       assert.ok(view.getByTestId('profile-mint-allowance'));
     });
+    assert.ok(view.getByTestId('profile-mint-allowance').classList.contains('is-section-focus'));
     assert.ok(view.getByTestId('profile-overview-card'));
     assert.equal(view.getByTestId('land-mint-capacity-badge').textContent.trim(), '2/21 starter slots used');
     assert.equal(view.getByTestId('profile-mint-status-pill').textContent.trim(), '19 / 21 open');
@@ -8594,6 +8607,24 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     // Optional Mint Land shortcut works cleanly
     RTL.fireEvent.click(view.getByTestId('profile-mint-guide-btn'));
     assert.equal(mintGuideOpened, true);
+
+    // Overview KPI boxes jump directly to Lands, Sculptures, and Actions tabs
+    const sculpturesStat = view.getByTestId('profile-stat-sculptures');
+    const actionsStat = view.getByTestId('profile-stat-actions');
+    const landsStat = view.getByTestId('profile-stat-lands');
+    assert.equal(landsStat.getAttribute('aria-pressed'), 'true');
+    RTL.fireEvent.click(sculpturesStat);
+    assert.equal(sculpturesStat.getAttribute('aria-pressed'), 'true');
+    assert.ok(view.getByTestId('profile-sculptures-list'));
+    RTL.fireEvent.click(actionsStat);
+    assert.equal(actionsStat.getAttribute('aria-pressed'), 'true');
+    assert.ok(view.getByTestId('profile-actions-list'));
+    RTL.fireEvent.click(landsStat);
+    assert.equal(landsStat.getAttribute('aria-pressed'), 'true');
+    assert.ok(view.getByTestId('profile-lands-list'));
+
+    // No duplicate copy-link icon in header
+    assert.equal(view.queryByTestId('copy-profile-link-btn'), null);
     cleanup();
 
     // Viewing someone else's public profile does NOT show private mint allowance card

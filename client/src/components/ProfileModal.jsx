@@ -78,6 +78,7 @@ export default function ProfileModal({
   user = null,
   config = null,
   initialEditing = false,
+  initialSection = '',
   onUserUpdate = null,
   onSelectSculpture = null,
   onOpenLand = null,
@@ -187,6 +188,22 @@ export default function ProfileModal({
 
   const avatarFileInputRef = useRef(null);
   const headerFileInputRef = useRef(null);
+  const tabsRef = useRef(null);
+  const mintCardRef = useRef(null);
+  const scrolledInitialSectionRef = useRef('');
+  const [limitsHighlight, setLimitsHighlight] = useState(false);
+
+  const jumpToProfileTab = useCallback((tabKey) => {
+    setActiveTab(tabKey);
+    const el = tabsRef.current;
+    if (el && typeof el.scrollIntoView === 'function') {
+      try {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch {
+        el.scrollIntoView();
+      }
+    }
+  }, []);
 
   const profile = data?.profile || null;
   const stats = useMemo(
@@ -377,6 +394,24 @@ export default function ProfileModal({
   useEffect(() => {
     userRef.current = user;
   }, [user]);
+
+  useEffect(() => {
+    if (initialSection !== 'limits' || loading || !isOwner || !mintAllowance) return undefined;
+    const key = `${targetHandle}:limits`;
+    if (scrolledInitialSectionRef.current === key) return undefined;
+    scrolledInitialSectionRef.current = key;
+    const el = mintCardRef.current;
+    if (el && typeof el.scrollIntoView === 'function') {
+      try {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch {
+        el.scrollIntoView();
+      }
+    }
+    setLimitsHighlight(true);
+    const t = setTimeout(() => setLimitsHighlight(false), 1600);
+    return () => clearTimeout(t);
+  }, [initialSection, loading, isOwner, mintAllowance, targetHandle]);
 
   useEffect(() => subscribeUserHistory(() => setHistoryTick((n) => n + 1)), []);
 
@@ -1030,11 +1065,11 @@ export default function ProfileModal({
       onClick={onClose}
     >
       <div className="modal-card profile-modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header" style={{ marginBottom: 10 }}>
+        <div className="modal-header profile-modal-header" style={{ marginBottom: 10 }}>
           <DesktopWindowControls
             viewLabel={profile?.username ? `Profile @${profile.username}` : 'Profile'}
           />
-          <h2 className="modal-title">
+          <h2 className="modal-title profile-modal-title">
             <UserHandleBadge
               user={profile || (isOwnTarget ? user : null)}
               username={displayUsername || (isOwnTarget ? user?.username || '' : '')}
@@ -1043,20 +1078,8 @@ export default function ProfileModal({
               size="md"
             />
           </h2>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div className="profile-modal-header-actions">
             <GlobalNotificationBell compact testId="profile-modal-notif-bell-btn" />
-            {publicProfileUrl && (
-              <button
-                type="button"
-                className={`btn btn-sm ${copiedKey === 'profile' ? 'is-copy-confirmed' : ''}`}
-                data-testid="copy-profile-link-btn"
-                aria-label="Copy public profile link"
-                title="Copy public profile link"
-                onClick={() => handleCopyUrl('profile', publicProfileUrl, 'public profile link')}
-              >
-                {copiedKey === 'profile' ? '✓' : <XeroIcon emoji="📋" size={16} />}
-              </button>
-            )}
             {isOwner && (
               <button
                 type="button"
@@ -1073,12 +1096,14 @@ export default function ProfileModal({
             {isOwner && !editing && (
               <button
                 type="button"
-                className="btn btn-sm btn-primary"
+                className="btn btn-sm btn-primary profile-edit-header-btn"
                 onClick={() => openEditMode()}
                 data-testid="profile-edit-btn"
+                aria-label="Edit profile"
                 title="Edit Profile"
               >
-                <XeroIcon emoji="✏️" size={13} /> Edit
+                <XeroIcon emoji="✏️" size={13} />
+                <span className="profile-edit-btn-label">Edit</span>
               </button>
             )}
             <button
@@ -2132,14 +2157,28 @@ export default function ProfileModal({
             >
               <div className="profile-section-eyebrow">Overview</div>
               <div className="profile-stats-grid" data-testid="profile-stats-grid">
-                <div className="profile-stat-box">
+                <button
+                  type="button"
+                  className={`profile-stat-box is-interactive ${activeTab === 'lands' ? 'is-active-tab' : ''}`.trim()}
+                  data-testid="profile-stat-lands"
+                  aria-pressed={activeTab === 'lands'}
+                  title="Jump to Lands tab"
+                  onClick={() => jumpToProfileTab('lands')}
+                >
                   <div className="profile-stat-val mono">{stats.landCount}</div>
                   <div className="profile-stat-lbl">Lands</div>
-                </div>
-                <div className="profile-stat-box">
+                </button>
+                <button
+                  type="button"
+                  className={`profile-stat-box is-interactive ${activeTab === 'sculptures' ? 'is-active-tab' : ''}`.trim()}
+                  data-testid="profile-stat-sculptures"
+                  aria-pressed={activeTab === 'sculptures'}
+                  title="Jump to Sculptures tab"
+                  onClick={() => jumpToProfileTab('sculptures')}
+                >
                   <div className="profile-stat-val mono">{stats.sculptureCount}</div>
                   <div className="profile-stat-lbl">Sculptures</div>
-                </div>
+                </button>
                 <div className="profile-stat-box">
                   <div className="profile-stat-val mono">{Number(stats.totalBlocks || 0).toLocaleString()}</div>
                   <div className="profile-stat-lbl">3D Blocks</div>
@@ -2154,12 +2193,19 @@ export default function ProfileModal({
                   </div>
                   <div className="profile-stat-lbl">Lands Visited IRL</div>
                 </div>
-                <div className="profile-stat-box" data-testid="profile-stat-actions">
+                <button
+                  type="button"
+                  className={`profile-stat-box is-interactive ${activeTab === 'actions' ? 'is-active-tab' : ''}`.trim()}
+                  data-testid="profile-stat-actions"
+                  aria-pressed={activeTab === 'actions'}
+                  title={isOwner ? 'Jump to Actions & History tab' : 'Jump to Actions tab'}
+                  onClick={() => jumpToProfileTab('actions')}
+                >
                   <div className="profile-stat-val mono">
                     {isOwner ? Math.max(Number(stats.actionCount || 0), combinedActions.length) : stats.actionCount}
                   </div>
                   <div className="profile-stat-lbl">Actions</div>
-                </div>
+                </button>
               </div>
 
               {/* Dynamic Feature Rating (X / 100) — "i" opens https://new.spray.land visual changelog in a new tab */}
@@ -2220,9 +2266,10 @@ export default function ProfileModal({
             {/* Owner Land Capacity & 3D Plot Limits Card (unified starter slots + plot size caps) */}
             {isOwner && mintAllowance && (
               <section
+                ref={mintCardRef}
                 className={`card profile-mint-card ${
                   mintAllowance.canMintDesktop ? 'is-open' : 'is-full'
-                }`}
+                }${limitsHighlight ? ' is-section-focus' : ''}`}
                 data-testid="profile-mint-allowance"
                 aria-label="Land capacity and 3D plot limits"
               >
@@ -2448,7 +2495,7 @@ export default function ProfileModal({
             )}
 
             {/* Public & Owner Content Tabs */}
-            <div className="profile-tabs" role="tablist" aria-label="Profile content">
+            <div ref={tabsRef} className="profile-tabs" role="tablist" aria-label="Profile content">
               <button
                 type="button"
                 role="tab"

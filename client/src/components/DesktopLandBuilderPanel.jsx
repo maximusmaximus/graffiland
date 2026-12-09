@@ -22,7 +22,7 @@ import {
   useMeasurementUnits
 } from '../utils/measurementUnits.js';
 import { EmojiInput } from './EmojiField.jsx';
-import InfoTip from './InfoTip.jsx';
+import InfoTip, { closeAllInfoTips } from './InfoTip.jsx';
 import ShareIcon from './ShareIcon.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -124,6 +124,7 @@ export function DesktopLandBuilderPanel({
   onCopyOwnedShareLink = null,
   onToggleFreezeParcel = null,
   onOpenLandManagement = null,
+  onOpenProfileLimits = null,
   mintLimitError = null,
   mintStatus = null,
   onDismissMintLimitError = null,
@@ -581,12 +582,36 @@ export function DesktopLandBuilderPanel({
           </button>
         )}
         <InfoTip title="On-Map 3D Controls" align="right">
-          Hover a plot to select it. Drag <strong>corner balls</strong> to scale, drag{' '}
-          <strong>side bars</strong> to stretch an edge, drag <strong>top rim bars</strong> up/down
-          for height, hold &amp; move <strong>vertical corner bars</strong> to rotate, or drag the{' '}
-          <strong>center</strong> to move. Shortcuts: <strong>Ctrl/Cmd+Z</strong> undo,{' '}
-          <strong>Esc</strong> or <strong>Delete</strong> removes an unminted plot,{' '}
-          <strong>Ctrl/Cmd+C</strong> &amp; <strong>Ctrl/Cmd+V</strong> duplicate.
+          <div>
+            Hover a plot to select it. Drag <strong>corner balls</strong> to scale, drag{' '}
+            <strong>side bars</strong> to stretch an edge, drag <strong>top rim bars</strong> up/down
+            for height, hold &amp; move <strong>vertical corner bars</strong> to rotate, or drag the{' '}
+            <strong>center</strong> to move. Shortcuts: <strong>Ctrl/Cmd+Z</strong> undo,{' '}
+            <strong>Esc</strong> or <strong>Delete</strong> removes an unminted plot,{' '}
+            <strong>Ctrl/Cmd+C</strong> &amp; <strong>Ctrl/Cmd+V</strong> duplicate.
+          </div>
+          {user && typeof onOpenProfileLimits === 'function' && (
+            <div className="land-controls-tip-limits-row">
+              {mintStatus &&
+                Number.isFinite(Number(mintStatus.usedSlots)) &&
+                Number.isFinite(Number(mintStatus.maxSlots)) && (
+                  <span className="mono land-controls-tip-slots">
+                    {mintStatus.usedSlots}/{mintStatus.maxSlots} starter slots used
+                  </span>
+                )}
+              <button
+                type="button"
+                className="land-controls-tip-profile-link"
+                data-testid="land-builder-profile-limits-btn"
+                onClick={() => {
+                  closeAllInfoTips();
+                  onOpenProfileLimits();
+                }}
+              >
+                View slot &amp; 3D limits in Profile →
+              </button>
+            </div>
+          )}
         </InfoTip>
       </div>
 

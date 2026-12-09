@@ -14346,6 +14346,71 @@ html.publish-modal-open .webgl-overlay {
   flex-direction: column;
 }
 
+.profile-modal-header {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.profile-modal-header > .desktop-win-controls {
+  align-self: center;
+  margin-top: 0;
+}
+
+.profile-modal-title {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  flex-wrap: nowrap;
+}
+
+.profile-modal-title .user-handle-badge,
+.profile-modal-title .user-handle-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-modal-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+@media (max-width: 560px) {
+  .profile-modal-header {
+    gap: 6px;
+  }
+
+  .profile-modal-header > .desktop-win-controls {
+    display: none;
+  }
+
+  .profile-modal-header-actions {
+    gap: 5px;
+  }
+
+  .profile-modal-header-actions > .btn {
+    padding: 6px 8px;
+    min-width: 32px;
+    min-height: 32px;
+  }
+}
+
+@media (max-width: 480px) {
+  .profile-edit-btn-label {
+    display: none;
+  }
+
+  .profile-edit-header-btn {
+    gap: 0;
+    padding: 6px 9px;
+  }
+}
+
 .profile-modal-body {
   display: flex;
   flex-direction: column;
@@ -14883,12 +14948,50 @@ html.publish-modal-open .webgl-overlay {
   border: 1px solid rgba(255, 255, 255, 0.075);
   text-align: center;
   min-width: 0;
-  transition: border-color 140ms ease, background 140ms ease;
+  font: inherit;
+  color: inherit;
+  transition: border-color 140ms ease, background 140ms ease, transform 120ms ease, box-shadow 140ms ease;
 }
 
-.profile-stat-box:hover {
-  background: rgba(255, 255, 255, 0.055);
-  border-color: rgba(255, 255, 255, 0.14);
+button.profile-stat-box.is-interactive {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  cursor: pointer;
+}
+
+button.profile-stat-box.is-interactive:hover {
+  background: rgba(0, 245, 212, 0.08);
+  border-color: rgba(0, 245, 212, 0.36);
+  transform: translateY(-1px);
+}
+
+button.profile-stat-box.is-interactive:active {
+  transform: translateY(0);
+}
+
+button.profile-stat-box.is-interactive:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button.profile-stat-box.is-interactive.is-active-tab {
+  background: rgba(0, 245, 212, 0.1);
+  border-color: rgba(0, 245, 212, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(0, 245, 212, 0.14);
+}
+
+button.profile-stat-box.is-interactive.is-active-tab .profile-stat-lbl {
+  color: #8cf8e8;
+}
+
+.profile-stat-box:not(.is-interactive):hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
 }
 
 .profile-stat-val {
@@ -14930,6 +15033,46 @@ html.publish-modal-open .webgl-overlay {
 .profile-mint-card.is-full {
   border-color: rgba(255, 209, 102, 0.36);
   background: linear-gradient(155deg, rgba(255, 209, 102, 0.085), rgba(10, 15, 28, 0.88));
+}
+
+.profile-mint-card.is-section-focus {
+  border-color: rgba(0, 245, 212, 0.82);
+  box-shadow: 0 0 0 3px rgba(0, 245, 212, 0.24), 0 8px 24px rgba(0, 245, 212, 0.14);
+  transition: box-shadow 260ms ease, border-color 260ms ease;
+}
+
+.land-controls-tip-limits-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.land-controls-tip-slots {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.land-controls-tip-profile-link {
+  appearance: none;
+  background: rgba(0, 245, 212, 0.12);
+  border: 1px solid rgba(0, 245, 212, 0.36);
+  color: #8cf8e8;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.land-controls-tip-profile-link:hover {
+  background: rgba(0, 245, 212, 0.22);
+  border-color: rgba(0, 245, 212, 0.62);
 }
 
 .profile-mint-head {
