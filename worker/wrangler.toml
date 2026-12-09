@@ -23,7 +23,11 @@ routes = [
 [assets]
 directory = "../dist"
 binding = "ASSETS"
-not_found_handling = "single-page-application"
+# Never serve index.html (HTTP 200 text/html) for missing /assets/* or /draco/* URLs — paired with
+# dist/_headers immutable caching, that poisoned edge PoPs and browsers for 1 year during deploys.
+# With "none", existing hashed assets still bypass the Worker directly at edge speed while misses
+# fall through into worker/src/index.js (404 no-store for assets; explicit "/" shell for SPA routes).
+not_found_handling = "none"
 html_handling = "auto-trailing-slash"
 run_worker_first = ["/*", "!/assets/*", "!/draco/*"]
 

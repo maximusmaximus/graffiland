@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 /**
- * Synthetic end-to-end production & canary smoke verifier for SPRAY.LAND.
+ * Synthetic end-to-end production & deploy smoke verifier for SPRAY.LAND.
  *
- * Exits 0 only if every critical frontend, API, 3D catalog, D1 read, telemetry,
- * and agent-discovery route responds healthy within timeout. Used both after
- * manual deploys and as the automated canary rollback gate in CD workflows.
+ * Exits 0 only if every critical frontend shell, referenced Vite JS/CSS bundle,
+ * anti-cache-poisoning 404 no-store check, canonical apex redirect, API, 3D catalog,
+ * D1 read, telemetry, and agent-discovery route responds healthy within timeout.
  *
  * Usage:
  *   node scripts/smoke-check-prod.mjs --url https://spray.land --api https://api.spray.land
  */
 
-function parseArgs(argv) {
+import { pathToFileURL } from 'node:url';
+
+export function parseArgs(argv) {
   const out = {
     url: 'https://spray.land',
     api: 'https://api.spray.land',
@@ -31,6 +33,67 @@ function parseArgs(argv) {
   return out;
 }
 
+/**
+ * Extract unique local `/assets/...` (and `/draco/...`) JS/CSS references emitted by Vite.
+ */
+export function extractAssetPathsFromHtml(html) {
+  const src = String(html || '');
+  const found = new Set();
+  const attrRe = /\b(?:src|href)\s*=\s*["'](\/(?:assets|draco)\/[^"'?#\s]+)(?:[?#][^"']*)?["']/gi;
+  let match;
+  while ((match = attrRe.exec(src)) !== null) {
+    found.add(match[1]);
+  }
+  return Array.from(found);
+}
+
+/**
+ * Assert a referenced static bundle returned HTTP 200 with a truthful MIME type
+ * (never a soft-404 HTML page disguised as JS or CSS).
+ */
+export function validateAssetResponse(assetPath, { status, contentType, bodyPrefix = '' }) {
+  const ct = String(contentType || '').toLowerCase();
+  const trimmed = String(bodyPrefix || '').trimStart().toLowerCase();
+  if (status !== 200) {
+    throw new Error(`${assetPath}: expected HTTP 200, got ${status}`);
+  }
+  if (ct.includes('text/html') || trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+    throw new Error(`${assetPath}: served HTML instead of asset bundle (Content-Type="${contentType || ''}")`);
+  }
+  if (/\.(?:m?js)$/i.test(assetPath) && !/(?:javascript|ecmascript)/i.test(ct)) {
+    throw new Error(`${assetPath}: expected JavaScript Content-Type, got "${contentType || ''}"`);
+  }
+  if (/\.css$/i.test(assetPath) && !ct.includes('text/css')) {
+    throw new Error(`${assetPath}: expected text/css Content-Type, got "${contentType || ''}"`);
+  }
+  if (/\.wasm$/i.test(assetPath) && !ct.includes('application/wasm')) {
+    throw new Error(`${assetPath}: expected application/wasm Content-Type, got "${contentType || ''}"`);
+  }
+}
+
+/**
+ * Assert a missing `/assets/*` or `/draco/*` path returns a strict non-cacheable 404
+ * so neither Cloudflare edge PoPs nor browsers can ever be poisoned across deploys.
+ */
+export function validateMissingAssetResponse(probePath, { status, contentType, cacheControl }) {
+  const ct = String(contentType || '').toLowerCase();
+  const cc = String(cacheControl || '').toLowerCase();
+  if (status !== 404) {
+    throw new Error(
+      `${probePath}: expected HTTP 404 for missing asset, got ${status} (ct="${contentType || ''}", cc="${cacheControl || ''}")`
+    );
+  }
+  if (ct.includes('text/html')) {
+    throw new Error(`${probePath}: missing asset returned text/html soft-404`);
+  }
+  if (cc.includes('immutable') || cc.includes('31536000')) {
+    throw new Error(`${probePath}: missing asset returned long-lived immutable Cache-Control="${cacheControl || ''}"`);
+  }
+  if (!cc.includes('no-store')) {
+    throw new Error(`${probePath}: missing asset Cache-Control must include no-store, got "${cacheControl || ''}"`);
+  }
+}
+
 async function timedFetch(url, options = {}, timeoutMs = 12000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -44,20 +107,88 @@ async function timedFetch(url, options = {}, timeoutMs = 12000) {
   }
 }
 
-async function main() {
-  const { url, api, timeoutMs } = parseArgs(process.argv);
+export async function runSmokeChecks({ url, api, timeoutMs = 12000 }) {
   console.log(`Running SPRAY.LAND smoke checks (web=${url}, api=${api}, timeout=${timeoutMs}ms)`);
+
+  let shellHtml = '';
+  const probeNonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
   const checks = [
     {
       name: 'Frontend HTML Shell (GET /)',
       run: async () => {
-        const { res, text, elapsedMs } = await timedFetch(`${url}/`, {}, timeoutMs);
+        const { res, text, elapsedMs } = await timedFetch(
+          `${url}/`,
+          { headers: { 'Cache-Control': 'no-cache' } },
+          timeoutMs
+        );
         if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+        const ct = String(res.headers.get('content-type') || '').toLowerCase();
+        if (!ct.includes('text/html')) throw new Error(`Expected text/html, got "${ct}"`);
+        const cc = String(res.headers.get('cache-control') || '').toLowerCase();
+        if (cc.includes('immutable')) throw new Error(`HTML shell must never be immutable (cc="${cc}")`);
         if (!text.includes('id="root"') && !text.includes('SPRAY.LAND')) {
           throw new Error('HTML missing #root / SPRAY.LAND shell');
         }
-        return `${res.status} (${elapsedMs}ms)`;
+        shellHtml = text;
+        return `${res.status} bytes=${text.length} cc="${cc || 'none'}" (${elapsedMs}ms)`;
+      }
+    },
+    {
+      name: 'Referenced Vite JS/CSS Bundles (MIME & Integrity)',
+      run: async () => {
+        const assetPaths = extractAssetPathsFromHtml(shellHtml);
+        const jsCount = assetPaths.filter((p) => /\.(?:m?js)$/i.test(p)).length;
+        const cssCount = assetPaths.filter((p) => /\.css$/i.test(p)).length;
+        if (jsCount === 0 || cssCount === 0) {
+          throw new Error(`Expected >=1 JS and >=1 CSS asset in HTML shell, found js=${jsCount} css=${cssCount}`);
+        }
+        const started = Date.now();
+        await Promise.all(
+          assetPaths.map(async (assetPath) => {
+            const { res, text } = await timedFetch(`${url}${assetPath}`, {}, timeoutMs);
+            validateAssetResponse(assetPath, {
+              status: res.status,
+              contentType: res.headers.get('content-type'),
+              bodyPrefix: text.slice(0, 128)
+            });
+          })
+        );
+        return `${assetPaths.length} verified (js=${jsCount}, css=${cssCount}, ${Date.now() - started}ms)`;
+      }
+    },
+    {
+      name: 'Missing Static Assets Fail Closed (404 no-store, Anti-Poisoning)',
+      run: async () => {
+        const probes = [
+          `/assets/__smoke_missing_${probeNonce}.js`,
+          `/assets/__smoke_missing_${probeNonce}.css`,
+          `/draco/__smoke_missing_${probeNonce}.wasm`
+        ];
+        const started = Date.now();
+        await Promise.all(
+          probes.map(async (probePath) => {
+            const { res } = await timedFetch(`${url}${probePath}`, {}, timeoutMs);
+            validateMissingAssetResponse(probePath, {
+              status: res.status,
+              contentType: res.headers.get('content-type'),
+              cacheControl: res.headers.get('cache-control')
+            });
+          })
+        );
+        return `${probes.length}/3 returned 404 no-store (${Date.now() - started}ms)`;
+      }
+    },
+    {
+      name: 'SPA Deep Link Route (GET /dao)',
+      run: async () => {
+        const { res, text, elapsedMs } = await timedFetch(`${url}/dao`, {}, timeoutMs);
+        if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+        const ct = String(res.headers.get('content-type') || '').toLowerCase();
+        if (!ct.includes('text/html') || !text.includes('id="root"')) {
+          throw new Error(`Expected SPA HTML shell on /dao, got ct="${ct}"`);
+        }
+        return `${res.status} text/html (${elapsedMs}ms)`;
       }
     },
     {
@@ -127,6 +258,20 @@ async function main() {
       }
     },
     {
+      name: 'Public Gallery Snapshots (GET /api/snapshots/public?limit=4)',
+      run: async () => {
+        const { res, text, elapsedMs } = await timedFetch(
+          `${api}/api/snapshots/public?limit=4`,
+          {},
+          timeoutMs
+        );
+        if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+        const json = JSON.parse(text);
+        if (!Array.isArray(json?.snapshots)) throw new Error('Expected snapshots array');
+        return `${res.status} snapshots=${json.snapshots.length} (${elapsedMs}ms)`;
+      }
+    },
+    {
       name: 'Client Telemetry Ingestion (POST /api/telemetry/batch)',
       run: async () => {
         const { res, text, elapsedMs } = await timedFetch(
@@ -171,6 +316,24 @@ async function main() {
     }
   ];
 
+  if (url === 'https://spray.land') {
+    checks.splice(4, 0, {
+      name: 'Canonical Apex Redirect (GET https://www.spray.land/)',
+      run: async () => {
+        const { res, elapsedMs } = await timedFetch(
+          'https://www.spray.land/',
+          { redirect: 'manual' },
+          timeoutMs
+        );
+        const location = String(res.headers.get('location') || '');
+        if (res.status !== 301 || !location.startsWith('https://spray.land/')) {
+          throw new Error(`Expected 301 -> https://spray.land/, got ${res.status} -> "${location}"`);
+        }
+        return `${res.status} -> ${location} (${elapsedMs}ms)`;
+      }
+    });
+  }
+
   let failures = 0;
   for (const check of checks) {
     try {
@@ -184,12 +347,22 @@ async function main() {
 
   if (failures > 0) {
     console.error(`\nSmoke verification FAILED (${failures}/${checks.length} failed).`);
-    process.exit(1);
+    return false;
   }
   console.log(`\nSmoke verification PASSED (${checks.length}/${checks.length} healthy).`);
+  return true;
 }
 
-main().catch((err) => {
-  console.error('Smoke check crashed:', err?.message || err);
-  process.exit(1);
-});
+const isMainModule =
+  Boolean(process.argv[1]) && pathToFileURL(process.argv[1]).href === import.meta.url;
+
+if (isMainModule) {
+  runSmokeChecks(parseArgs(process.argv))
+    .then((ok) => {
+      if (!ok) process.exit(1);
+    })
+    .catch((err) => {
+      console.error('Smoke check crashed:', err?.message || err);
+      process.exit(1);
+    });
+}

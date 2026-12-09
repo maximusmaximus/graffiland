@@ -39,6 +39,12 @@ export default defineConfig({
         admin: path.resolve(__dirname, 'client/admin/index.html')
       },
       output: {
+        // One-time `-r2-` filename epoch rotates every emitted `/assets/*` URL simultaneously so
+        // browsers or edge caches that stored a 1-year immutable HTML soft-404 under a previous
+        // split-canary hash automatically fetch clean bundles on the very next normal page load.
+        entryFileNames: 'assets/[name]-r2-[hash].js',
+        chunkFileNames: 'assets/[name]-r2-[hash].js',
+        assetFileNames: 'assets/[name]-r2-[hash][extname]',
         manualChunks(id) {
           if (id.includes('node_modules/react')) return 'react-vendor';
           if (id.includes('node_modules/xeroemoji')) return 'xeroemoji';
