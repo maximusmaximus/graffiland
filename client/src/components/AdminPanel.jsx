@@ -3,6 +3,7 @@ import { formatCooldownDuration } from '../../../shared/abuseGuard.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
 import InfoTip from './InfoTip.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -567,7 +568,13 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
           chips={['📍 PoL 0–100 score', '🔒 Soft-hide (reversible)', '🧹 Auto-purges OG cache']}
         />
         {loading ? (
-          <div style={{ padding: 20, color: 'var(--muted)' }}>Loading moderation queue...</div>
+          <div style={{ padding: 20, color: 'var(--muted)' }}>
+            <SprayCanPendingLoader
+              size={20}
+              label="Loading moderation queue…"
+              testId="admin-panel-loading-spray-loader"
+            />
+          </div>
         ) : items.length === 0 ? (
           <div style={{ padding: 20, color: 'var(--muted)' }}>No sculptures submitted yet.</div>
         ) : (

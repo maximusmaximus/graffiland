@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatCooldownDuration } from '../../../shared/abuseGuard.mjs';
 import { hasAdminPermission } from '../../../shared/adminSecurity.mjs';
+import SprayCanPendingLoader from '../components/SprayCanPendingLoader.jsx';
 import AdminCartDrawer from './AdminCartDrawer.jsx';
 import EntityLink from './AdminEntityLink.jsx';
 import AdminGuideTab from './AdminGuideTab.jsx';
@@ -100,8 +101,10 @@ export default function AdminPortalApp() {
   const [userRedact, setUserRedact] = useState(false);
   const [selectedUser360, setSelectedUser360] = useState(null);
   const [user360Loading, setUser360Loading] = useState(false);
+  const [user360TabState, setUser360TabState] = useState({ tab: 'overview', seq: 0 });
   const [selectedLand360, setSelectedLand360] = useState(null);
   const [land360Loading, setLand360Loading] = useState(false);
+  const [land360TabState, setLand360TabState] = useState({ tab: 'overview', seq: 0 });
 
   // Operator Agent Cart & Prompt Compiler
   const [cartItems, setCartItems] = useState(loadAdminCart);
@@ -433,8 +436,9 @@ export default function AdminPortalApp() {
   const isSuperAdmin = perms.has('*');
   const can = useCallback((p) => hasAdminPermission(perms, p), [perms]);
 
-  async function openUser360(userId) {
+  async function openUser360(userId, { tab = 'overview' } = {}) {
     setSelectedLand360(null);
+    setUser360TabState((prev) => ({ tab, seq: prev.seq + 1 }));
     setUser360Loading(true);
     try {
       const dossier = await adminApi.getUser360(userId, { redact: userRedact });
@@ -446,10 +450,11 @@ export default function AdminPortalApp() {
     }
   }
 
-  async function openLand360(parcelId) {
+  async function openLand360(parcelId, { tab = 'overview' } = {}) {
     const pid = String(parcelId || '').trim().toUpperCase();
     if (!pid) return;
     setSelectedUser360(null);
+    setLand360TabState((prev) => ({ tab, seq: prev.seq + 1 }));
     setLand360Loading(true);
     try {
       const dossier = await adminApi.getLand360(pid, { redact: userRedact });
@@ -567,6 +572,7 @@ export default function AdminPortalApp() {
   if (authLoading) {
     return (
       <div className="adm-auth-gate" data-testid="admin-loading">
+        <SprayCanPendingLoader size={42} testId="admin-auth-spray-loader" />
         <div className="display" style={{ fontSize: 18 }}>
           SPRAY.LAND <span style={{ color: 'var(--accent)' }}>ADMIN</span>
         </div>
@@ -743,13 +749,17 @@ export default function AdminPortalApp() {
               ) : (
                 <button
                   type="button"
-                  className="adm-btn sm gold"
+                  className={`adm-btn sm gold${stepUpBusy ? ' is-spray-pending' : ''}`}
                   data-testid="admin-stepup-btn"
                   disabled={stepUpBusy}
                   onClick={handleElevatePasskey}
                   title="Verify hardware Passkey for sensitive RBAC & export actions (10 min)"
                 >
-                  {stepUpBusy ? 'Waiting for Passkey…' : '🔑 Elevate Passkey'}
+                  {stepUpBusy ? (
+                    <SprayCanPendingLoader size={13} label="Waiting for Passkey…" testId="admin-stepup-spray-loader" />
+                  ) : (
+                    '🔑 Elevate Passkey'
+                  )}
                 </button>
               )}
               <AdminInfoDot
@@ -1361,11 +1371,12 @@ export default function AdminPortalApp() {
                               <button
                                 type="button"
                                 className={`adm-btn sm ${(u.notesCount || 0) > 0 ? 'primary' : ''}`}
+                                data-testid={`admin-user-notes-btn-${u.id}`}
                                 onClick={(ev) => {
                                   ev.stopPropagation();
-                                  openUser360(u.id);
+                                  openUser360(u.id, { tab: 'notes' });
                                 }}
-                                title="Open User 360° profile & private admin comments"
+                                title="Jump straight to private admin comments on this user"
                               >
                                 💬 {u.notesCount || 0}
                               </button>
@@ -1429,7 +1440,11 @@ export default function AdminPortalApp() {
                         )
                       }
                     >
-                      {busyKey === 'offload' ? 'Offloading…' : '☁️ Run R2 Offload Batch'}
+                      {busyKey === 'offload' ? (
+                        <SprayCanPendingLoader size={13} label="Offloading…" testId="admin-offload-spray-loader" />
+                      ) : (
+                        '☁️ Run R2 Offload Batch'
+                      )}
                     </button>
                     <AdminInfoDot {...ELEMENT_INFO_TIPS.r2Offload} size="xs" />
                   </span>
@@ -1587,9 +1602,9 @@ export default function AdminPortalApp() {
                                     data-testid={`admin-land-notes-btn-${l.parcelId}`}
                                     onClick={(ev) => {
                                       ev.stopPropagation();
-                                      openLand360(l.parcelId);
+                                      openLand360(l.parcelId, { tab: 'notes' });
                                     }}
-                                    title="Open Land 360° & private admin comments"
+                                    title="Jump straight to private admin comments on this land"
                                   >
                                     💬 {l.notesCount || 0}
                                   </button>
@@ -2515,7 +2530,7 @@ export default function AdminPortalApp() {
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       <button
                         type="button"
-                        className="adm-btn sm primary"
+                        className={`adm-btn sm primary${busyKey === 'basin' ? ' is-spray-pending' : ''}`}
                         disabled={busyKey === 'basin'}
                         onClick={() =>
                           runAction(
@@ -2525,7 +2540,11 @@ export default function AdminPortalApp() {
                           )
                         }
                       >
-                        🌊 Flush to Basin
+                        {busyKey === 'basin' ? (
+                          <SprayCanPendingLoader size={13} label="Flushing…" testId="admin-basin-spray-loader" />
+                        ) : (
+                          '🌊 Flush to Basin'
+                        )}
                       </button>
                       <AdminInfoDot {...ELEMENT_INFO_TIPS.basinFlush} size="xs" />
                     </span>
@@ -2893,10 +2912,14 @@ export default function AdminPortalApp() {
                         <AdminInfoDot {...ELEMENT_INFO_TIPS.jitExpiry} size="xs" />
                         <button
                           type="submit"
-                          className="adm-btn primary"
+                          className={`adm-btn primary${busyKey === 'grant-role' ? ' is-spray-pending' : ''}`}
                           disabled={busyKey === 'grant-role'}
                         >
-                          Grant
+                          {busyKey === 'grant-role' ? (
+                            <SprayCanPendingLoader size={13} label="Granting…" testId="admin-grant-spray-loader" />
+                          ) : (
+                            'Grant'
+                          )}
                         </button>
                       </div>
                     </form>
@@ -3303,6 +3326,8 @@ export default function AdminPortalApp() {
       <UserProfileDrawer
         dossier={selectedUser360}
         loading={user360Loading}
+        initialSubtab={user360TabState.tab}
+        openSeq={user360TabState.seq}
         currentUserId={me.user?.id || ''}
         can={can}
         showInfoBoxes={showInfoBoxes}
@@ -3342,12 +3367,15 @@ export default function AdminPortalApp() {
       <LandProfileDrawer
         dossier={selectedLand360}
         loading={land360Loading}
+        initialSubtab={land360TabState.tab}
+        openSeq={land360TabState.seq}
         currentUserId={me.user?.id || ''}
         can={can}
         cartKeys={cartKeys}
         onToggleCart={toggleCartItem}
         onClose={() => setSelectedLand360(null)}
         onOpenUser={openUser360}
+        onOpenLand={openLand360}
         onToggleFreeze={(l) =>
           runAction(
             `dfrz:${l.parcelId}`,

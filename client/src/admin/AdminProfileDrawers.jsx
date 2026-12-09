@@ -1,9 +1,127 @@
 import React, { useState } from 'react';
+import SprayCanPendingLoader from '../components/SprayCanPendingLoader.jsx';
 import { adminApi } from './adminApi.js';
 import EntityLink from './AdminEntityLink.jsx';
 import AdminInfoBox from './AdminInfoBox.jsx';
 import AdminInfoDot from './AdminInfoDot.jsx';
 import { ELEMENT_INFO_TIPS } from './adminOpsMcpInfo.js';
+
+const NOTE_ENTITY_RE =
+  /([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|GLAND-[A-Za-z0-9_-]{3,24}|GLP-[A-Za-z0-9-]{3,16}|0x[a-fA-F0-9]{40}|0x[a-fA-F0-9]{4,10}…[a-fA-F0-9]{4}|@[A-Za-z0-9_][A-Za-z0-9_.-]{1,31})/g;
+
+/**
+ * Splits private admin note text so inline GLAND-*, GLP-*, 0x wallets, emails,
+ * and @handles render as clickable EntityLinks that load into the Agent Cart
+ * (with optional 🔎 peek for lands).
+ */
+export function renderLinkedNoteBody(
+  text,
+  { cartKeys, onToggleCart, onOpenLand } = {}
+) {
+  const src = String(text || '');
+  if (!src) return null;
+  const out = [];
+  let lastIdx = 0;
+  NOTE_ENTITY_RE.lastIndex = 0;
+  let m;
+  let keyIdx = 0;
+  while ((m = NOTE_ENTITY_RE.exec(src)) !== null) {
+    let raw = m[0];
+    const start = m.index;
+    let trailing = '';
+    // Keep sentence-ending punctuation outside @handles or emails
+    while (raw.length > 2 && /[.,;:!?)]$/.test(raw)) {
+      trailing = raw.slice(-1) + trailing;
+      raw = raw.slice(0, -1);
+    }
+    if (start > lastIdx) {
+      out.push(src.slice(lastIdx, start));
+    }
+    const upper = raw.toUpperCase();
+    if (upper.startsWith('GLAND-')) {
+      out.push(
+        <EntityLink
+          key={`ne-${keyIdx++}`}
+          type="land"
+          id={upper}
+          label={upper}
+          sublabel="mentioned in admin note"
+          sourceTab="admin-note"
+          mono
+          cartKeys={cartKeys}
+          onToggleCart={onToggleCart}
+          onInspect={onOpenLand ? () => onOpenLand(upper) : null}
+          inspectTitle={`Open Land 360° & notes for ${upper}`}
+        />
+      );
+    } else if (upper.startsWith('GLP-')) {
+      out.push(
+        <EntityLink
+          key={`ne-${keyIdx++}`}
+          type="agent"
+          id={upper}
+          label={upper}
+          sublabel="pairing code in admin note"
+          sourceTab="admin-note"
+          mono
+          cartKeys={cartKeys}
+          onToggleCart={onToggleCart}
+        />
+      );
+    } else if (raw.startsWith('0x') || raw.startsWith('0X')) {
+      const shortLbl = raw.length > 16 ? `${raw.slice(0, 6)}…${raw.slice(-4)}` : raw;
+      out.push(
+        <EntityLink
+          key={`ne-${keyIdx++}`}
+          type="wallet"
+          id={raw}
+          label={shortLbl}
+          sublabel={raw}
+          sourceTab="admin-note"
+          mono
+          cartKeys={cartKeys}
+          onToggleCart={onToggleCart}
+        />
+      );
+    } else if (raw.startsWith('@')) {
+      out.push(
+        <EntityLink
+          key={`ne-${keyIdx++}`}
+          type="user"
+          id={raw}
+          label={raw}
+          sublabel="mentioned in admin note"
+          sourceTab="admin-note"
+          mono
+          cartKeys={cartKeys}
+          onToggleCart={onToggleCart}
+        />
+      );
+    } else if (raw.includes('@')) {
+      out.push(
+        <EntityLink
+          key={`ne-${keyIdx++}`}
+          type="email"
+          id={raw}
+          label={raw}
+          sublabel="mentioned in admin note"
+          sourceTab="admin-note"
+          mono
+          cartKeys={cartKeys}
+          onToggleCart={onToggleCart}
+        />
+      );
+    } else {
+      out.push(raw);
+    }
+    if (trailing) out.push(trailing);
+    lastIdx = m.index + m[0].length;
+  }
+  if (lastIdx < src.length) {
+    out.push(src.slice(lastIdx));
+  }
+  return out;
+}
 
 export const PROFILE_FLAG_META = Object.freeze({
   normal: { label: 'Normal', emoji: '⚪', tone: '' },
@@ -186,8 +304,16 @@ function AdminProfileMetaCard({
             onChange={(ev) => setSummary(ev.target.value)}
           />
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-            <button type="submit" className="adm-btn sm primary" disabled={saving}>
-              {saving ? 'Saving…' : '💾 Save Status'}
+            <button
+              type="submit"
+              className={`adm-btn sm primary${saving ? ' is-spray-pending' : ''}`}
+              disabled={saving}
+            >
+              {saving ? (
+                <SprayCanPendingLoader size={13} label="Saving…" testId={`admin-meta-save-spray-${targetType}`} />
+              ) : (
+                '💾 Save Status'
+              )}
             </button>
           </div>
         </form>
@@ -208,6 +334,7 @@ export function AdminNotesPanel({
   canModerateAll = false,
   cartKeys,
   onToggleCart,
+  onOpenLand = null,
   onNotesChange,
   onFlash
 }) {
@@ -378,11 +505,15 @@ export function AdminNotesPanel({
             </label>
             <button
               type="submit"
-              className="adm-btn sm primary"
+              className={`adm-btn sm primary${busy ? ' is-spray-pending' : ''}`}
               data-testid={`admin-note-submit-${targetType}`}
               disabled={busy || !body.trim()}
             >
-              {busy ? 'Posting…' : '💬 Post Note'}
+              {busy ? (
+                <SprayCanPendingLoader size={13} label="Posting…" testId={`admin-note-post-spray-${targetType}`} />
+              ) : (
+                '💬 Post Note'
+              )}
             </button>
           </div>
           <div style={{ fontSize: 10, color: 'var(--muted)', textAlign: 'right' }} className="mono">
@@ -497,7 +628,9 @@ export function AdminNotesPanel({
               </div>
 
               {!isEditing ? (
-                <p className="adm-note-body">{n.body}</p>
+                <p className="adm-note-body">
+                  {renderLinkedNoteBody(n.body, { cartKeys, onToggleCart, onOpenLand })}
+                </p>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
                   <div style={{ display: 'flex', gap: 6 }}>
@@ -581,6 +714,7 @@ export function UserProfileDrawer({
   dossier,
   loading,
   initialSubtab = 'overview',
+  openSeq = 0,
   currentUserId,
   can,
   showInfoBoxes,
@@ -594,7 +728,7 @@ export function UserProfileDrawer({
   onUpdateDossier,
   onFlash
 }) {
-  const currentUserKey = dossier?.user?.id ? `${dossier.user.id}:${initialSubtab}` : '';
+  const currentUserKey = dossier?.user?.id ? `${dossier.user.id}:${initialSubtab}:${openSeq}` : '';
   const [trackedKey, setTrackedKey] = useState(currentUserKey);
   const [subtab, setSubtab] = useState(initialSubtab || 'overview'); // overview | notes | activity
   if (currentUserKey !== trackedKey) {
@@ -620,7 +754,7 @@ export function UserProfileDrawer({
           <div style={{ minWidth: 0 }}>
             <h2 className="adm-card-title" style={{ fontSize: 16 }}>
               {loading ? (
-                'Loading dossier…'
+                <SprayCanPendingLoader size={18} label="Loading dossier…" testId="admin-user-dossier-spray-loader" />
               ) : (
                 <>
                   <span>👤</span>
@@ -1012,6 +1146,7 @@ export function UserProfileDrawer({
                 canModerateAll={can('admin:moderate')}
                 cartKeys={cartKeys}
                 onToggleCart={onToggleCart}
+                onOpenLand={onOpenLand}
                 onNotesChange={(nextNotes) =>
                   onUpdateDossier?.((prev) =>
                     prev ? { ...prev, internalNotes: nextNotes, notesCount: nextNotes.length } : prev
@@ -1089,18 +1224,20 @@ export function LandProfileDrawer({
   dossier,
   loading,
   initialSubtab = 'overview',
+  openSeq = 0,
   currentUserId,
   can,
   cartKeys,
   onToggleCart,
   onClose,
   onOpenUser,
+  onOpenLand = null,
   onToggleFreeze,
   onPurgeOg,
   onUpdateDossier,
   onFlash
 }) {
-  const currentLandKey = dossier?.land?.parcelId ? `${dossier.land.parcelId}:${initialSubtab}` : '';
+  const currentLandKey = dossier?.land?.parcelId ? `${dossier.land.parcelId}:${initialSubtab}:${openSeq}` : '';
   const [trackedKey, setTrackedKey] = useState(currentLandKey);
   const [subtab, setSubtab] = useState(initialSubtab || 'overview'); // overview | notes | activity
   if (currentLandKey !== trackedKey) {
@@ -1129,7 +1266,7 @@ export function LandProfileDrawer({
           <div style={{ minWidth: 0 }}>
             <h2 className="adm-card-title" style={{ fontSize: 16 }}>
               {loading ? (
-                'Loading land dossier…'
+                <SprayCanPendingLoader size={18} label="Loading land dossier…" testId="admin-land-dossier-spray-loader" />
               ) : (
                 <>
                   <span>🗺️</span>
@@ -1413,6 +1550,7 @@ export function LandProfileDrawer({
                 canModerateAll={can('admin:moderate')}
                 cartKeys={cartKeys}
                 onToggleCart={onToggleCart}
+                onOpenLand={onOpenLand}
                 onNotesChange={(nextNotes) =>
                   onUpdateDossier?.((prev) =>
                     prev ? { ...prev, internalNotes: nextNotes, notesCount: nextNotes.length } : prev

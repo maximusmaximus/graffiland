@@ -719,22 +719,44 @@ describe('Admin Portal Section Info Boxes, Interactive Guide & Spec Docs', () =>
     RTL.fireEvent.click(landLink);
     assert.equal(view.getByTestId('admin-cart-count').textContent, '2');
 
-    // Open Land 360° drawer -> post a private admin comment on the land
+    // Open Land 360° via 💬 count button -> jumps STRAIGHT onto Admin Notes tab (no manual tab click!)
     RTL.fireEvent.click(view.getByTestId('admin-land-notes-btn-GLAND-TEST0001'));
     await view.findByTestId('admin-land-360-drawer');
-    RTL.fireEvent.click(view.getByTestId('land-drawer-tab-notes'));
     const landNoteBody = await view.findByTestId('admin-note-body-land');
-    RTL.fireEvent.change(landNoteBody, { target: { value: 'Featured plaza — do not auto-archive' } });
+    RTL.fireEvent.change(landNoteBody, {
+      target: {
+        value:
+          'Featured plaza — linked with GLAND-NEXT999, GLP-8Z2Q, 0xAbCd1234567890aBcDeF1234567890aBcDeF5678 and @modhelper.'
+      }
+    });
     RTL.fireEvent.click(view.getByTestId('admin-note-pin-land'));
     RTL.fireEvent.click(view.getByTestId('admin-note-submit-land'));
     await RTL.waitFor(() => assert.equal(postedNotes.length, 1));
     assert.equal(postedNotes[0].targetType, 'land');
     assert.equal(postedNotes[0].targetId, 'GLAND-TEST0001');
     assert.equal(postedNotes[0].pinned, true);
+
+    // Inline entities inside the rendered note body are auto-hyperlinked & clickable into Cart
+    const drawerEl = view.getByTestId('admin-land-360-drawer');
+    const inlineLandLink = await RTL.within(drawerEl).findByTestId('adm-elink-land-GLAND-NEXT999');
+    assert.ok(RTL.within(drawerEl).getByTestId('adm-elink-agent-GLP-8Z2Q'));
+    assert.ok(
+      RTL.within(drawerEl).getByTestId('adm-elink-wallet-0xAbCd1234567890aBcDeF1234567890aBcDeF5678')
+    );
+    assert.ok(RTL.within(drawerEl).getByTestId('adm-elink-user-@modhelper'));
+    RTL.fireEvent.click(inlineLandLink);
+    assert.equal(view.getByTestId('admin-cart-count').textContent, '3');
     RTL.fireEvent.click(view.getByRole('button', { name: /Close/i }));
 
-    // Open User 360° drawer -> update private admin status flag & post a user comment
+    // Open User 360° drawer via 💬 count button -> jumps STRAIGHT onto Admin Notes tab
     RTL.fireEvent.click(view.getByTestId('admin-nav-users'));
+    const userNotesBtn = await view.findByTestId('admin-user-notes-btn-u-1');
+    RTL.fireEvent.click(userNotesBtn);
+    await view.findByTestId('admin-user-360-drawer');
+    await view.findByTestId('admin-note-body-user');
+    RTL.fireEvent.click(view.getByRole('button', { name: /Close/i }));
+
+    // Open User 360° drawer via row click -> opens Profile & Assets -> update flag & post comment
     const userRow = await view.findByTestId('admin-user-row-u-1');
     RTL.fireEvent.click(userRow);
     await view.findByTestId('admin-user-360-drawer');
@@ -765,6 +787,19 @@ describe('Admin Portal Section Info Boxes, Interactive Guide & Spec Docs', () =>
     RTL.fireEvent.click(view.getByTestId('admin-cart-redact-toggle'));
     assert.ok(promptEl.value.includes('al***@spray.land'));
     assert.ok(!promptEl.value.includes('alice@spray.land'));
+
+    // Verify SprayCanPendingLoader is wired into AdminPortalApp & inline AdminPanel (still isolated!)
+    const adminPortalSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/admin/AdminPortalApp.jsx'),
+      'utf8'
+    );
+    const adminPanelSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/AdminPanel.jsx'),
+      'utf8'
+    );
+    assert.match(adminPortalSrc, /admin-auth-spray-loader/);
+    assert.match(adminPanelSrc, /admin-panel-loading-spray-loader/);
+    assert.doesNotMatch(adminPanelSrc, /from\s+['"]\.\.\/admin\//);
 
     view.unmount();
   });

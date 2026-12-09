@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import SprayCanPendingLoader from '../components/SprayCanPendingLoader.jsx';
 import { adminApi } from './adminApi.js';
 import AdminInfoDot from './AdminInfoDot.jsx';
 import { ELEMENT_INFO_TIPS } from './adminOpsMcpInfo.js';
@@ -399,7 +400,14 @@ export default function AdminCartDrawer({
                   setIsEdited(false);
                 }}
               />
-              🔒 Include Admin-Only Notes {notesLoading ? '(loading…)' : ''}
+              🔒 Include Admin-Only Notes{' '}
+              {notesLoading && (
+                <SprayCanPendingLoader
+                  size={13}
+                  label="Loading…"
+                  testId="admin-cart-notes-spray-loader"
+                />
+              )}
             </label>
           </div>
 
