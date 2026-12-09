@@ -5,7 +5,7 @@ The isolated admin portal is served from **`https://admin.spray.land`** (built i
 ## 1. Custom Domain Binding (`admin.spray.land`)
 `worker/wrangler.toml` declares `{ pattern = "admin.spray.land", custom_domain = true }`.
 - Because `cd-canary.yml` promotes via `wrangler versions deploy`, verify in **Cloudflare Dashboard → Workers & Pages → `graffiland-api` → Settings → Domains & Routes** that `admin.spray.land` is attached (add it once if not auto-created, or run a single `npx wrangler deploy --config worker/wrangler.toml`).
-- Until DNS propagates, the exact same hardened, `noindex` bundle is also reachable at `https://spray.land/admin/`.
+- The console lives at `https://admin.spray.land` and calls its API on that same origin (`/api/config`, `/api/auth/google`, `/api/admin/v2/*`), so the Cloudflare Access login covers both the page and every API call. The read-only Ops MCP for agents stays on `https://api.spray.land/api/admin/mcp`.
 
 ## 2. Fail-Closed Operator Allowlist (`ADMIN_EMAILS`)
 The hardcoded default `ADMIN_EMAILS` fallback has been removed from `worker/src/index.js`.

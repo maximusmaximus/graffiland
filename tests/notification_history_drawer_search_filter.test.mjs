@@ -360,7 +360,7 @@ describe('NotificationCenter UI: Bottom History Trigger, Swipe Up, Search, Filte
     const now = Date.now();
     const startOfToday = new Date(now);
     startOfToday.setHours(0, 0, 0, 0);
-    const todayItemMs = Math.max(startOfToday.getTime(), now - 20 * 60_000);
+    const todayIso = new Date(Math.max(startOfToday.getTime(), now - 20 * 60_000)).toISOString();
     const deletedIds = [];
     const historyUrls = [];
 
@@ -376,7 +376,7 @@ describe('NotificationCenter UI: Bottom History Trigger, Swipe Up, Search, Filte
         actionLabel: 'Art',
         meta: { landTitle: 'The Butterscotch Giant', agentName: 'SecretBot99' },
         read: true,
-        createdAt: new Date(todayItemMs).toISOString()
+        createdAt: todayIso
       },
       {
         id: 'h-dao-1',

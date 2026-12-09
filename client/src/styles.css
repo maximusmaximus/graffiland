@@ -4170,6 +4170,13 @@ html.publish-modal-open .webgl-overlay {
   padding: 24px;
 }
 
+.app-boot-loading-fallback .land-models-loading-text {
+  text-shadow:
+    1px 1px 0px rgba(0, 0, 0, 0.98),
+    2px 2px 0px rgba(0, 0, 0, 0.94),
+    0px 3px 1px rgba(0, 0, 0, 0.72);
+}
+
 .land-models-loading-center {
   position: absolute;
   left: 50%;
@@ -7949,6 +7956,14 @@ html.publish-modal-open .webgl-overlay {
   gap: 8px;
   flex-wrap: wrap;
   padding-top: 2px;
+}
+
+.info-guide-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* Compact Land Builder & Map Gizmo / Dynamic Search Extras */
@@ -22286,7 +22301,7 @@ button.user-handle-badge:hover .user-handle-text {
   }
 }
 
-/* ---------- Kinetic Site Launch Splash (Logo Mark Shrink-Behind + Wordmark + 1s Fadeout) ---------- */
+/* ---------- Kinetic Site Launch Splash (Sub-Second Viewport Zoom + Sharp Text Shadow + Spray Can Focus + Fadeout) ---------- */
 .launch-splash-overlay {
   position: fixed;
   inset: 0;
@@ -22298,12 +22313,52 @@ button.user-handle-badge:hover .user-handle-text {
   pointer-events: none;
   background: radial-gradient(circle at 50% 48%, rgba(15, 24, 46, 0.98) 0%, #060a14 72%);
   opacity: 1;
-  transition: opacity var(--launch-fadeout-ms, 1000ms) cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity var(--launch-fadeout-ms, 380ms) cubic-bezier(0.4, 0, 0.2, 1);
   will-change: opacity;
 }
 
 .launch-splash-overlay.is-phase-fadeout {
   opacity: 0;
+}
+
+.launch-splash-skip-hint {
+  position: fixed;
+  left: 50%;
+  bottom: max(22px, env(safe-area-inset-bottom, 18px));
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(226, 244, 255, 0.62);
+  text-shadow:
+    1px 1px 0px rgba(0, 0, 0, 0.95),
+    2px 2px 0px rgba(0, 0, 0, 0.85);
+  background: rgba(6, 10, 20, 0.42);
+  border: 1px solid rgba(148, 197, 232, 0.16);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 160ms ease-out,
+    visibility 160ms ease-out;
+}
+
+.launch-splash-skip-hint.is-visible {
+  opacity: 0.68;
+  visibility: visible;
+  transition-delay: 280ms, 280ms;
+}
+
+.launch-splash-overlay.is-can-focused .launch-splash-skip-hint,
+.launch-splash-overlay.is-phase-fadeout .launch-splash-skip-hint,
+.launch-splash-overlay.is-skipped .launch-splash-skip-hint {
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0ms, 0ms;
 }
 
 .launch-splash-aura {
@@ -22319,13 +22374,12 @@ button.user-handle-badge:hover .user-handle-text {
     rgba(6, 10, 20, 0) 74%
   );
   filter: blur(22px);
-  animation: launchAuraPulse 860ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  transition: opacity 280ms ease-out;
+  animation: launchAuraPulse var(--launch-intro-ms, 740ms) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
 }
 
-.launch-splash-overlay.is-phase-settle .launch-splash-aura,
-.launch-splash-overlay.is-phase-fadeout .launch-splash-aura {
-  opacity: 0.18;
+.launch-splash-overlay.is-can-focused .launch-splash-aura {
+  animation: launchAuraRecede 280ms ease-out forwards;
 }
 
 .launch-splash-stage {
@@ -22333,16 +22387,18 @@ button.user-handle-badge:hover .user-handle-text {
   display: grid;
   place-items: center;
   width: min(540px, 92vw);
-  height: min(320px, 52dvh);
+  height: min(340px, 54dvh);
+  overflow: visible;
+  perspective: 1000px;
   transition:
-    opacity var(--launch-fadeout-ms, 1000ms) cubic-bezier(0.4, 0, 0.2, 1),
-    transform var(--launch-fadeout-ms, 1000ms) cubic-bezier(0.4, 0, 0.2, 1);
+    opacity var(--launch-fadeout-ms, 380ms) cubic-bezier(0.4, 0, 0.2, 1),
+    transform var(--launch-fadeout-ms, 380ms) cubic-bezier(0.4, 0, 0.2, 1);
   will-change: transform, opacity;
 }
 
 .launch-splash-overlay.is-phase-fadeout .launch-splash-stage {
   opacity: 0;
-  transform: scale(1.045);
+  transform: scale(1.04);
 }
 
 .launch-splash-sparks {
@@ -22351,11 +22407,12 @@ button.user-handle-badge:hover .user-handle-text {
   display: grid;
   place-items: center;
   z-index: 0;
-  transition: opacity 240ms ease-out;
+  pointer-events: none;
+  transition: opacity 180ms ease-out;
 }
 
 .launch-splash-overlay.is-phase-settle .launch-splash-sparks,
-.launch-splash-overlay.is-phase-fadeout .launch-splash-sparks {
+.launch-splash-overlay.is-can-focused .launch-splash-sparks {
   opacity: 0;
 }
 
@@ -22365,9 +22422,9 @@ button.user-handle-badge:hover .user-handle-text {
   height: var(--spark-size, 9px);
   border-radius: 3px;
   background: var(--spark-color, #00f5d4);
-  box-shadow: 0 0 12px var(--spark-color, #00f5d4);
+  box-shadow: 0 0 10px var(--spark-color, #00f5d4);
   opacity: 0;
-  animation: launchSparkBurst 760ms cubic-bezier(0.16, 1, 0.3, 1) var(--spark-delay, 80ms) forwards;
+  animation: launchSparkBurst 480ms cubic-bezier(0.16, 1, 0.3, 1) var(--spark-delay, 260ms) forwards;
 }
 
 .launch-splash-mark-layer {
@@ -22377,14 +22434,20 @@ button.user-handle-badge:hover .user-handle-text {
   display: flex;
   align-items: center;
   justify-content: center;
-  animation: launchMarkShrinkBehind 840ms cubic-bezier(0.22, 1.12, 0.36, 1) forwards;
+  animation: launchMarkZoomIn var(--launch-intro-ms, 740ms) cubic-bezier(0.22, 0.9, 0.32, 1) forwards;
   will-change: transform, opacity, filter;
 }
 
+.launch-splash-overlay.is-can-focused .launch-splash-mark-layer {
+  z-index: 3;
+  animation: launchMarkComeForward var(--launch-can-focus-ms, 780ms) cubic-bezier(0.18, 0.96, 0.28, 1) forwards;
+}
+
 .launch-splash-mark-img {
-  width: clamp(114px, 28vw, 176px) !important;
-  height: clamp(114px, 28vw, 176px) !important;
+  width: clamp(168px, 42vw, 280px) !important;
+  height: clamp(168px, 42vw, 280px) !important;
   object-fit: contain;
+  image-rendering: -webkit-optimize-contrast;
 }
 
 .launch-splash-wordmark-layer {
@@ -22394,74 +22457,172 @@ button.user-handle-badge:hover .user-handle-text {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 14px;
+  padding: 12px 20px;
   overflow: hidden;
   border-radius: 12px;
-  animation: launchWordmarkReveal 560ms cubic-bezier(0.22, 1.16, 0.36, 1) 240ms both;
-  will-change: transform, opacity, filter;
+  animation: launchWordmarkZoomIn var(--launch-intro-ms, 740ms) cubic-bezier(0.22, 0.9, 0.32, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.launch-splash-overlay.is-can-focused .launch-splash-wordmark-layer {
+  animation: launchWordmarkExit 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .launch-splash-wordmark-img {
-  height: clamp(30px, 7.8vw, 56px) !important;
+  height: clamp(32px, 8vw, 58px) !important;
   width: auto !important;
   max-width: 84vw;
   object-fit: contain;
+  /* Crisp, sharp few-pixel hard drop shadow around the SVG letterforms */
+  filter:
+    drop-shadow(1px 1px 0px rgba(0, 0, 0, 0.98))
+    drop-shadow(2px 2px 0px rgba(0, 0, 0, 0.96))
+    drop-shadow(3px 3px 0px rgba(3, 6, 14, 0.95))
+    drop-shadow(0px 4px 1px rgba(0, 0, 0, 0.72));
 }
 
 .launch-splash-wordmark-sheen {
   position: absolute;
   inset: 0;
+  pointer-events: none;
   background: linear-gradient(
     112deg,
     transparent 24%,
-    rgba(0, 245, 212, 0.36) 47%,
-    rgba(255, 255, 255, 0.55) 50%,
-    rgba(255, 62, 127, 0.28) 54%,
+    rgba(0, 245, 212, 0.3) 47%,
+    rgba(255, 255, 255, 0.48) 50%,
+    rgba(255, 62, 127, 0.24) 54%,
     transparent 76%
   );
   transform: translateX(-130%);
   mix-blend-mode: screen;
-  animation: launchWordmarkSheen 620ms ease-out 420ms forwards;
+  animation: launchWordmarkSheen 420ms ease-out 440ms forwards;
 }
 
-@keyframes launchMarkShrinkBehind {
+.launch-splash-overlay.is-can-focused .launch-splash-wordmark-sheen {
+  opacity: 0;
+}
+
+@keyframes launchMarkZoomIn {
   0% {
-    transform: scale(2.15) rotate(-6deg);
-    opacity: 0.96;
-    filter: drop-shadow(0 0 42px rgba(0, 245, 212, 0.58));
+    transform: translate3d(0, 0, 0) scale(6.8) rotate(-4deg);
+    opacity: 0;
+    filter:
+      contrast(1)
+      saturate(1.05)
+      brightness(1)
+      drop-shadow(0px 0px 0px rgba(0, 0, 0, 0))
+      drop-shadow(0 0 0px rgba(0, 0, 0, 0))
+      drop-shadow(0 0 36px rgba(0, 245, 212, 0.45))
+      blur(0px);
   }
-  28% {
-    transform: scale(2.24) rotate(2deg);
-    opacity: 1;
-    filter: drop-shadow(0 0 54px rgba(255, 62, 127, 0.48));
+  16% {
+    opacity: 0.9;
   }
-  72% {
-    transform: scale(0.91) rotate(-1deg);
-    opacity: 0.42;
-    filter: drop-shadow(0 0 24px rgba(0, 245, 212, 0.34)) blur(0.6px);
+  76% {
+    transform: translate3d(0, 0, 0) scale(0.61) rotate(0.5deg);
+    opacity: 0.4;
+    filter:
+      contrast(0.94)
+      saturate(0.9)
+      brightness(0.98)
+      drop-shadow(0px 0px 0px rgba(0, 0, 0, 0))
+      drop-shadow(0 6px 14px rgba(0, 0, 0, 0.3))
+      drop-shadow(0 0 20px rgba(0, 245, 212, 0.24))
+      blur(0.8px);
   }
   100% {
-    transform: scale(0.98) rotate(0deg);
-    opacity: 0.24;
-    filter: drop-shadow(0 0 20px rgba(0, 245, 212, 0.26)) blur(1.2px);
+    transform: translate3d(0, 0, 0) scale(0.64) rotate(0deg);
+    opacity: 0.34;
+    filter:
+      contrast(0.92)
+      saturate(0.86)
+      brightness(0.96)
+      drop-shadow(0px 0px 0px rgba(0, 0, 0, 0))
+      drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35))
+      drop-shadow(0 0 18px rgba(0, 245, 212, 0.22))
+      blur(1.2px);
   }
 }
 
-@keyframes launchWordmarkReveal {
+@keyframes launchMarkComeForward {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.64) rotate(0deg);
+    opacity: 0.34;
+    filter:
+      contrast(0.92)
+      saturate(0.86)
+      brightness(0.96)
+      drop-shadow(0px 0px 0px rgba(0, 0, 0, 0))
+      drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35))
+      drop-shadow(0 0 18px rgba(0, 245, 212, 0.22))
+      blur(1.2px);
+  }
+  44% {
+    transform: translate3d(0, 0, 0) scale(1.035) rotate(0deg);
+    opacity: 1;
+    filter:
+      contrast(1.28)
+      saturate(1.24)
+      brightness(1.06)
+      drop-shadow(2px 3px 0px rgba(0, 0, 0, 0.96))
+      drop-shadow(0 16px 28px rgba(0, 0, 0, 0.86))
+      drop-shadow(0 0 16px rgba(0, 245, 212, 0.32))
+      blur(0px);
+  }
+  58% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    opacity: 1;
+    filter:
+      contrast(1.28)
+      saturate(1.24)
+      brightness(1.06)
+      drop-shadow(2px 3px 0px rgba(0, 0, 0, 0.96))
+      drop-shadow(0 14px 24px rgba(0, 0, 0, 0.84))
+      drop-shadow(0 0 14px rgba(0, 245, 212, 0.28))
+      blur(0px);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    opacity: 1;
+    filter:
+      contrast(1.28)
+      saturate(1.24)
+      brightness(1.06)
+      drop-shadow(2px 3px 0px rgba(0, 0, 0, 0.96))
+      drop-shadow(0 14px 24px rgba(0, 0, 0, 0.84))
+      drop-shadow(0 0 14px rgba(0, 245, 212, 0.28))
+      blur(0px);
+  }
+}
+
+@keyframes launchWordmarkZoomIn {
   0% {
     opacity: 0;
-    transform: scale(0.82) translateY(12px);
-    filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.4));
+    transform: translate3d(0, 0, 0) scale(5.8);
   }
-  68% {
+  18% {
     opacity: 1;
-    transform: scale(1.045) translateY(-2px);
-    filter: drop-shadow(0 0 28px rgba(0, 245, 212, 0.52));
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(0.985);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translateY(0);
-    filter: drop-shadow(0 10px 28px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 18px rgba(0, 245, 212, 0.34));
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes launchWordmarkExit {
+  0% {
+    opacity: 1;
+    visibility: visible;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+    transform: translate3d(0, 0, 0) scale(0.92);
   }
 }
 
@@ -22471,9 +22632,9 @@ button.user-handle-badge:hover .user-handle-text {
     transform: translate3d(0, 0, 0) scale(0.3) rotate(0deg);
   }
   26% {
-    opacity: 0.95;
+    opacity: 0.92;
     transform: translate3d(calc(var(--spark-dx) * 0.48), calc(var(--spark-dy) * 0.48), 0)
-      scale(1.15) rotate(var(--spark-rot));
+      scale(1.12) rotate(var(--spark-rot));
   }
   100% {
     opacity: 0;
@@ -22484,16 +22645,27 @@ button.user-handle-badge:hover .user-handle-text {
 
 @keyframes launchAuraPulse {
   0% {
-    opacity: 0.25;
-    transform: scale(0.68);
+    opacity: 0.18;
+    transform: scale(1.35);
   }
-  42% {
-    opacity: 0.95;
-    transform: scale(1.12);
+  58% {
+    opacity: 0.62;
+    transform: scale(0.96);
   }
   100% {
-    opacity: 0.45;
-    transform: scale(0.92);
+    opacity: 0.34;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes launchAuraRecede {
+  0% {
+    opacity: 0.34;
+    transform: scale(0.9);
+  }
+  100% {
+    opacity: 0.14;
+    transform: scale(0.76);
   }
 }
 
@@ -22503,6 +22675,95 @@ button.user-handle-badge:hover .user-handle-text {
   }
   100% {
     transform: translateX(130%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .launch-splash-sparks,
+  .launch-splash-wordmark-sheen {
+    display: none;
+  }
+
+  .launch-splash-mark-layer {
+    animation-name: launchMarkZoomInReduced;
+  }
+
+  .launch-splash-overlay.is-can-focused .launch-splash-mark-layer {
+    animation-name: launchMarkComeForwardReduced;
+  }
+
+  .launch-splash-wordmark-layer {
+    animation-name: launchWordmarkZoomInReduced;
+  }
+
+  .launch-splash-overlay.is-can-focused .launch-splash-wordmark-layer {
+    animation-name: launchWordmarkExitReduced;
+  }
+
+  .launch-splash-overlay.is-phase-fadeout .launch-splash-stage {
+    transform: none;
+  }
+}
+
+@keyframes launchMarkZoomInReduced {
+  0% {
+    transform: scale(0.68);
+    opacity: 0;
+    filter: blur(0.8px);
+  }
+  100% {
+    transform: scale(0.64);
+    opacity: 0.34;
+    filter: blur(0.8px);
+  }
+}
+
+@keyframes launchMarkComeForwardReduced {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.34;
+    filter:
+      contrast(0.94)
+      saturate(0.9)
+      brightness(0.98)
+      drop-shadow(0px 0px 0px rgba(0, 0, 0, 0))
+      drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35))
+      blur(0.8px);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+    filter:
+      contrast(1.28)
+      saturate(1.24)
+      brightness(1.06)
+      drop-shadow(2px 3px 0px rgba(0, 0, 0, 0.96))
+      drop-shadow(0 14px 24px rgba(0, 0, 0, 0.84))
+      blur(0px);
+  }
+}
+
+@keyframes launchWordmarkZoomInReduced {
+  0% {
+    opacity: 0;
+    transform: none;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes launchWordmarkExitReduced {
+  0% {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+    transform: none;
   }
 }
 
