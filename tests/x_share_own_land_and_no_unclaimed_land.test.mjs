@@ -219,9 +219,11 @@ describe('X Share Own-Land Copy & Removal of Unclaimed/Unnamed/Claimed Land Labe
     globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
 
     const outTmpDir = fs.mkdtempSync(path.join(ROOT, 'node_modules', '.cache-xshare-test-'));
+    let rtlCleanup = null;
     try {
       const React = (await import('react')).default;
       const RTL = await import('@testing-library/react');
+      rtlCleanup = RTL.cleanup;
       const outFile = path.join(outTmpDir, 'PublishSculptureModal.mjs');
       await esbuild.build({
         entryPoints: [path.join(ROOT, 'client/src/components/studio/PublishSculptureModal.jsx')],
@@ -332,7 +334,7 @@ describe('X Share Own-Land Copy & Removal of Unclaimed/Unnamed/Claimed Land Labe
       RTL.cleanup();
     } finally {
       try {
-        RTL.cleanup();
+        rtlCleanup?.();
       } catch {
         // ignore cleanup errors
       }
