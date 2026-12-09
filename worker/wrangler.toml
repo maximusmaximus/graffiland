@@ -52,6 +52,12 @@ id = "11c207aac8364895a0e5d927738a75c7"
 binding = "MEDIA_BUCKET"
 bucket_name = "graffiland-media"
 
+# Dedicated 14-day TTL archive for prior-release content-hashed Vite bundles so open browser tabs
+# can lazily fetch retired chunks across atomic deploys without reloading or polluting DR media backups.
+[[r2_buckets]]
+binding = "SITE_ASSETS_BUCKET"
+bucket_name = "graffiland-site-assets"
+
 [[durable_objects.bindings]]
 name = "PAIR_COORDINATOR"
 class_name = "PairCoordinator"

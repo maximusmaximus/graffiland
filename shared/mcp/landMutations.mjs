@@ -5011,6 +5011,122 @@ export async function updateSculptureOgPreview(
   };
 }
 
+const MAX_SCULPTURE_THUMBNAIL_BYTES = 350 * 1024;
+const MIN_SCULPTURE_THUMBNAIL_DIM = 32;
+const MAX_SCULPTURE_THUMBNAIL_DIM = 512;
+
+/**
+ * Race-safe, strictly backfill-only uploader for a sculpture's compact square raster thumbnail
+ * (`sculptures.preview_data_url`). Restricted to the sculpture creator, land owner, or admin so
+ * untrusted viewers cannot spoof another artist's preview, and NEVER touches `og_preview_url`
+ * (reserved for native 1200×630 widescreen social share cards) or overwrites an existing preview.
+ */
+export async function backfillSculptureThumbnailPreview(
+  db,
+  { sculptureId, user, previewDataUrl, offloadImageFn = null }
+) {
+  if (!user) throw new McpServiceError('Google sign-in required.', 401);
+  const cleanId = String(sculptureId || '').trim();
+  if (!cleanId) throw new McpServiceError('Sculpture ID is required.', 400);
+
+  const row = await db.get('SELECT * FROM sculptures WHERE id = ?', [cleanId]);
+  if (!row) {
+    throw new McpServiceError('Sculpture not found.', 404);
+  }
+
+  const isPlatformAdmin = Boolean(user?.is_admin || user?.isAdmin);
+  const isCreatorMatch = Boolean(
+    user?.id && row.creator_sub && String(row.creator_sub) === String(user.id)
+  );
+  let isAuthorized = isPlatformAdmin || isCreatorMatch;
+  if (!isAuthorized) {
+    try {
+      await checkSculptureOrLandOwnership(db, {
+        sculptureId: cleanId,
+        user,
+        allowHidden: true
+      });
+      isAuthorized = true;
+    } catch (err) {
+      const errStatus = err?.statusCode ?? err?.status;
+      if (errStatus !== 403) throw err;
+      isAuthorized = false;
+    }
+  }
+  if (!isAuthorized) {
+    if (row.hidden) {
+      throw new McpServiceError('Sculpture not found.', 404);
+    }
+    throw new McpServiceError(
+      'Only the sculpture owner, land owner, or an admin can save a sculpture thumbnail preview.',
+      403
+    );
+  }
+
+  const existingPreviewUrl = String(row.preview_data_url || '').trim();
+  if (existingPreviewUrl) {
+    return {
+      ok: true,
+      sculptureId: row.id,
+      previewDataUrl: existingPreviewUrl,
+      backfilled: false,
+      alreadyPopulated: true
+    };
+  }
+
+  const cleanDataUrl = String(previewDataUrl || '').trim();
+  const decoded = decodeOgImageDataUrl(cleanDataUrl, { maxBytes: MAX_SCULPTURE_THUMBNAIL_BYTES });
+  if (!decoded) {
+    throw new McpServiceError(
+      'Invalid sculpture thumbnail preview. Provide a PNG, JPEG, or WebP data URL under 350 KB.',
+      400
+    );
+  }
+  const dims = parseOgImageDimensions(decoded.bytes, decoded.mime);
+  if (
+    !dims ||
+    dims.width < MIN_SCULPTURE_THUMBNAIL_DIM ||
+    dims.height < MIN_SCULPTURE_THUMBNAIL_DIM ||
+    dims.width > MAX_SCULPTURE_THUMBNAIL_DIM ||
+    dims.height > MAX_SCULPTURE_THUMBNAIL_DIM
+  ) {
+    throw new McpServiceError(
+      `Sculpture thumbnail dimensions must be between ${MIN_SCULPTURE_THUMBNAIL_DIM}×${MIN_SCULPTURE_THUMBNAIL_DIM} and ${MAX_SCULPTURE_THUMBNAIL_DIM}×${MAX_SCULPTURE_THUMBNAIL_DIM} px.`,
+      400
+    );
+  }
+
+  let storedUrl = cleanDataUrl;
+  if (typeof offloadImageFn === 'function') {
+    const off = await offloadImageFn({
+      dataUrl: cleanDataUrl,
+      prefix: 'previews',
+      id: `sc-thumb-${row.id}`,
+      maxBytes: MAX_SCULPTURE_THUMBNAIL_BYTES
+    });
+    if (off?.url) storedUrl = off.url;
+  }
+
+  await db.run(
+    `UPDATE sculptures
+        SET preview_data_url = ?
+      WHERE id = ?
+        AND (preview_data_url IS NULL OR preview_data_url = '')`,
+    [storedUrl, row.id]
+  );
+  const updatedRow = await db
+    .get('SELECT preview_data_url FROM sculptures WHERE id = ?', [row.id])
+    .catch(() => null);
+  const finalUrl = String(updatedRow?.preview_data_url || storedUrl).trim();
+  return {
+    ok: true,
+    sculptureId: row.id,
+    previewDataUrl: finalUrl,
+    backfilled: finalUrl === storedUrl,
+    alreadyPopulated: finalUrl !== storedUrl
+  };
+}
+
 export async function listLandChatWhitelist(db, { parcelId, user }) {
   if (!user) throw new McpServiceError('Google sign-in required.', 401);
   const parcelCtx = await checkParcelOwnership(db, { parcelId, user });
