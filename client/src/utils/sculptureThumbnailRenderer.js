@@ -507,12 +507,12 @@ async function renderOneThumbnail(
       new THREE.Vector3(-hx, hy, hz)
     ];
 
-    const topFrac = ogFraming ? (OG_SAFE_ZONES.stageTopY + 10) / OG_IMAGE_HEIGHT : 0.08;
-    const botFrac = ogFraming ? (OG_IMAGE_HEIGHT - OG_SAFE_ZONES.stageBottomY + 10) / OG_IMAGE_HEIGHT : 0.08;
+    const topFrac = ogFraming ? (OG_SAFE_ZONES.stageTopY + 10) / OG_IMAGE_HEIGHT : 0.04;
+    const botFrac = ogFraming ? (OG_IMAGE_HEIGHT - OG_SAFE_ZONES.stageBottomY + 10) / OG_IMAGE_HEIGHT : 0.04;
     const usableHFrac = Math.max(0.42, 1 - topFrac - botFrac);
-    const usableWFrac = ogFraming ? 0.78 : 0.84;
+    const usableWFrac = ogFraming ? 0.78 : 0.92;
 
-    let dist = Math.max(0.3, size.length() * 0.6);
+    let dist = Math.max(0.24, size.length() * 0.55);
     for (const c of corners) {
       const rx = Math.abs(c.dot(right));
       const ry = Math.abs(c.dot(up));
@@ -522,7 +522,7 @@ async function renderOneThumbnail(
       if (reqH > dist) dist = reqH;
       if (reqV > dist) dist = reqV;
     }
-    dist *= ogFraming ? 1.1 : 1.08;
+    dist *= ogFraming ? 1.1 : 0.96;
 
     if (ogFraming && typeof ctx.camera.setViewOffset === 'function') {
       const stageMidFrac = (topFrac + (1 - botFrac)) * 0.5;

@@ -406,7 +406,7 @@ export function computeObjectVoxelBoundsMeters(voxels = []) {
     const z = Number(v?.z);
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
     const rawScale = Number(v?.scale);
-    const scale = Number.isFinite(rawScale) && rawScale > 0 ? Math.max(0.25, Math.min(8, rawScale)) : 1;
+    const scale = Number.isFinite(rawScale) && rawScale > 0 ? Math.max(0.25, Math.min(10, rawScale)) : 1;
     const half = (VOXEL_STEP * scale) / 2;
     if (x - half < minX) minX = x - half;
     if (x + half > maxX) maxX = x + half;

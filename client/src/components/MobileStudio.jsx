@@ -128,7 +128,6 @@ import MobileCatalogSearchModal from './studio/MobileCatalogSearchModal.jsx';
 import MobileMapSheet from './studio/MobileMapSheet.jsx';
 import MobileParcelVisitView from './studio/MobileParcelVisitView.jsx';
 import OutsideLandConfirmBanner from './studio/OutsideLandConfirmBanner.jsx';
-import PencilPlaneBar from './studio/PencilPlaneBar.jsx';
 import PublishSculptureModal from './studio/PublishSculptureModal.jsx';
 import SceneCoverageWidget from './studio/SceneCoverageWidget.jsx';
 import SprayBrushIntroModal from './studio/SprayBrushIntroModal.jsx';
@@ -4933,8 +4932,18 @@ export default function MobileStudio({
         onSetCenterSurface={(opts) => brush.selectSurfaceAtScreenPoint(undefined, undefined, opts)}
         onUnlockCenterSurface={() => brush.unlockSurfaceAnchor()}
         onDrawAtCenter={brush.drawAtCenter}
+        onStartCenterToolHold={(holdTool, pointerId) =>
+          brush.startContinuousHoldTool(holdTool, { pointerId })
+        }
         onStartCenterBrushHold={(pointerId) => brush.startContinuousHoldTool('brush', { pointerId })}
         onStopCenterBrushHold={brush.stopBrushPainting}
+        spraycanStartPx={brush.spraycanStartPx}
+        spraycanEndPx={brush.spraycanEndPx}
+        spraycanProgress={brush.spraycanProgress}
+        spraycanStartPxRef={brush.spraycanStartPxRef}
+        spraycanEndPxRef={brush.spraycanEndPxRef}
+        spraycanStrokeDistRef={brush.spraycanStrokeDistRef}
+        onSpraycanProgressChange={brush.setSpraycanProgress}
         snapshotEligibleRef={snapshotEligibleRef}
         nearbyCameraLandRef={nearbyCameraLandRef}
         activeLandVerticalRef={activeLandVerticalRef}
@@ -5285,6 +5294,9 @@ export default function MobileStudio({
             onKeyPointerMove={brush.handleKeyPointerMove}
             onKeyPointerUp={brush.handleKeyPointerUp}
             onKeyPointerCancel={brush.handleKeyPointerCancel}
+            spraycanStartPx={brush.spraycanStartPx}
+            spraycanEndPx={brush.spraycanEndPx}
+            onOpenPaletteOptions={() => setDockOpen((v) => !v)}
           />
         )}
 
@@ -5421,19 +5433,6 @@ export default function MobileStudio({
             />
           )}
 
-        {canShowDrawTools &&
-          brush.mode === 'draw' &&
-          brush.tool === 'pencil' &&
-          !isInteractingWithLand &&
-          !hasFullscreenOverlay && (
-            <PencilPlaneBar
-              surfaceAnchor={brush.surfaceAnchor}
-              awaitingPlaneSwitch={brush.awaitingPlaneSwitch}
-              onLockCurrentPlane={() => brush.selectSurfaceAtScreenPoint()}
-              onSwitchPlane={() => brush.unlockSurfaceAnchor({ forPlaneSwitch: true })}
-            />
-          )}
-
         {canShowDrawTools && !isInteractingWithLand && (
           <StudioDockDrawer
             dockOpen={dockOpen}
@@ -5443,6 +5442,10 @@ export default function MobileStudio({
             onOpenBrushGuide={() => setSprayBrushGuideOpen(true)}
             blockSize={brush.blockSize}
             setBlockSize={brush.setBlockSize}
+            spraycanStartPx={brush.spraycanStartPx}
+            setSpraycanStartPx={brush.setSpraycanStartPx}
+            spraycanEndPx={brush.spraycanEndPx}
+            setSpraycanEndPx={brush.setSpraycanEndPx}
             color={brush.color}
             setColor={brush.setColor}
             material={brush.material}

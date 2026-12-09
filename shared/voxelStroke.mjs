@@ -4,12 +4,192 @@ import {
   VOXEL_STEP
 } from './constants.mjs';
 
+export const MIN_BLOCK_SCALE = 0.25;
+export const MAX_BLOCK_SCALE = 10;
+
 export const BLOCK_SIZE_PRESETS = Object.freeze([
   { id: 's', label: 'S', scale: 0.5, hint: 'Fine · 0.5×' },
   { id: 'm', label: 'M', scale: 1, hint: 'Standard · 1×' },
   { id: 'l', label: 'L', scale: 1.5, hint: 'Large · 1.5×' },
   { id: 'xl', label: 'XL', scale: 2, hint: 'Chunky · 2×' }
 ]);
+
+export const PENCIL_BLOCK_SIZE_PRESETS = Object.freeze([
+  ...BLOCK_SIZE_PRESETS,
+  { id: '3x', label: '3×', scale: 3, hint: 'Bold · 3×' },
+  { id: '4x', label: '4×', scale: 4, hint: 'Wide · 4×' },
+  { id: '6x', label: '6×', scale: 6, hint: 'Mega · 6×' },
+  { id: '8x', label: '8×', scale: 8, hint: 'Giant · 8×' },
+  { id: '10x', label: '10×', scale: 10, hint: 'Max · 10×' }
+]);
+
+export function getBlockSizePresetsForTool(tool = 'brush') {
+  const clean = String(tool || '').trim().toLowerCase();
+  if (clean === 'pencil' || clean === 'pen') {
+    return PENCIL_BLOCK_SIZE_PRESETS;
+  }
+  return BLOCK_SIZE_PRESETS;
+}
+
+export function formatBlockSizeLabel(rawScale = 1) {
+  const s = normalizeBlockScale(rawScale);
+  const hit = PENCIL_BLOCK_SIZE_PRESETS.find((p) => Math.abs(p.scale - s) < 0.05);
+  if (hit) return hit.label;
+  const rounded = Number(s.toFixed(1));
+  return `${Number.isInteger(rounded) ? rounded : rounded}×`;
+}
+
+export const MIN_SPRAYCAN_PX = 1;
+export const MAX_SPRAYCAN_PX = 12;
+export const DEFAULT_SPRAYCAN_START_PX = 1;
+export const DEFAULT_SPRAYCAN_END_PX = 6;
+export const DEFAULT_SPRAYCAN_RAMP_METERS = 1.05;
+export const SPRAYCAN_VOXEL_SCALE = 0.5;
+export const SPRAYCAN_PIXEL_PRESETS = Object.freeze([1, 2, 3, 4, 6, 8, 10, 12]);
+
+/**
+ * Normalizes the two Spraycan calligraphy nib pixel sizes and identifies the ordered
+ * `(smallPx, bigPx)` pair so every stroke tapers smoothly from small to big.
+ */
+export function normalizeSpraycanSizes(
+  rawStartPx = DEFAULT_SPRAYCAN_START_PX,
+  rawEndPx = DEFAULT_SPRAYCAN_END_PX
+) {
+  const clampPx = (val, fallback) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(MIN_SPRAYCAN_PX, Math.min(MAX_SPRAYCAN_PX, Math.round(n)));
+  };
+  const startPx = clampPx(rawStartPx, DEFAULT_SPRAYCAN_START_PX);
+  const endPx = clampPx(rawEndPx, DEFAULT_SPRAYCAN_END_PX);
+  return {
+    startPx,
+    endPx,
+    smallPx: Math.min(startPx, endPx),
+    bigPx: Math.max(startPx, endPx)
+  };
+}
+
+/**
+ * Computes the tapered calligraphy width (in nib pixels) at `strokeDistanceM` along a line,
+ * smoothly interpolating from the smaller selected pixel size to the larger pixel size.
+ */
+export function computeSpraycanStrokeWidthPx({
+  strokeDistanceM = 0,
+  rampDistanceM = DEFAULT_SPRAYCAN_RAMP_METERS,
+  startPx = DEFAULT_SPRAYCAN_START_PX,
+  endPx = DEFAULT_SPRAYCAN_END_PX
+} = {}) {
+  const { smallPx, bigPx } = normalizeSpraycanSizes(startPx, endPx);
+  const safeRamp = Math.max(0.15, Number(rampDistanceM) || DEFAULT_SPRAYCAN_RAMP_METERS);
+  const dist = Math.max(0, Number(strokeDistanceM) || 0);
+  const linearT = Math.min(1, dist / safeRamp);
+  // Smoothstep curve for graceful calligraphic swell from start size to end size
+  const easedT = linearT * linearT * (3 - 2 * linearT);
+  return {
+    widthPx: Number((smallPx + (bigPx - smallPx) * easedT).toFixed(3)),
+    progress: Number(easedT.toFixed(4)),
+    smallPx,
+    bigPx
+  };
+}
+
+/**
+ * Stamps a calligraphic 3D Spraycan ribbon segment with slight 3D thickness (`thicknessLayers`),
+ * tapering smoothly from the smaller selected pixel size at stroke start to the larger size as
+ * the stroke extends. Outputs standard face-compatible `{ action: 'add', x, y, z, scale }` voxels.
+ */
+export function buildCalligraphySpraycanStamp({
+  center,
+  prevCenter = null,
+  startDistanceM = 0,
+  rampDistanceM = DEFAULT_SPRAYCAN_RAMP_METERS,
+  startPx = DEFAULT_SPRAYCAN_START_PX,
+  endPx = DEFAULT_SPRAYCAN_END_PX,
+  nibAxis = { x: 0.788, y: 0.616, z: 0 },
+  depthAxis = { x: 0, y: 0, z: 1 },
+  thicknessLayers = 2,
+  step = VOXEL_STEP,
+  voxelScale = SPRAYCAN_VOXEL_SCALE,
+  maxVoxels = 220
+} = {}) {
+  if (!center || !Number.isFinite(Number(center.x))) {
+    return { path: [], endDistanceM: Math.max(0, Number(startDistanceM) || 0), progress: 0 };
+  }
+  const vScale = normalizeBlockScale(voxelScale);
+  const cellStep = getVoxelCellStep(step, vScale);
+  const normVec = (v, fb) => {
+    const len = Math.hypot(Number(v?.x) || 0, Number(v?.y) || 0, Number(v?.z) || 0);
+    if (len < 1e-6) return fb;
+    return {
+      x: (Number(v.x) || 0) / len,
+      y: (Number(v.y) || 0) / len,
+      z: (Number(v.z) || 0) / len
+    };
+  };
+  const nib = normVec(nibAxis, { x: 0.788, y: 0.616, z: 0 });
+  const depth = normVec(depthAxis, { x: 0, y: 0, z: 1 });
+  const layers = Math.max(1, Math.min(3, Math.round(Number(thicknessLayers) || 2)));
+  const budget = Math.max(8, Math.round(Number(maxVoxels) || 220));
+
+  const p0 =
+    prevCenter && Number.isFinite(Number(prevCenter.x))
+      ? { x: Number(prevCenter.x), y: Number(prevCenter.y), z: Number(prevCenter.z) }
+      : { x: Number(center.x), y: Number(center.y), z: Number(center.z) };
+  const p1 = { x: Number(center.x), y: Number(center.y), z: Number(center.z) };
+  const segLen = Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
+  const baseDist = Math.max(0, Number(startDistanceM) || 0);
+  const samples = Math.max(1, Math.min(28, Math.ceil(segLen / (cellStep * 0.78))));
+
+  const seen = new Set();
+  const path = [];
+  let lastProgress = 0;
+
+  for (let s = prevCenter ? 1 : 0; s <= samples && path.length < budget; s += 1) {
+    const frac = samples > 0 ? s / samples : 1;
+    const sx = p0.x + (p1.x - p0.x) * frac;
+    const sy = p0.y + (p1.y - p0.y) * frac;
+    const sz = p0.z + (p1.z - p0.z) * frac;
+    const curDist = baseDist + segLen * frac;
+    const taper = computeSpraycanStrokeWidthPx({
+      strokeDistanceM: curDist,
+      rampDistanceM,
+      startPx,
+      endPx
+    });
+    lastProgress = taper.progress;
+    const nibCount = Math.max(MIN_SPRAYCAN_PX, Math.min(MAX_SPRAYCAN_PX, Math.round(taper.widthPx)));
+    const halfNib = (nibCount - 1) * 0.5;
+    const halfDepth = (layers - 1) * 0.5;
+
+    for (let i = 0; i < nibCount && path.length < budget; i += 1) {
+      const alongNib = (i - halfNib) * cellStep;
+      for (let d = 0; d < layers && path.length < budget; d += 1) {
+        const alongDepth = (d - halfDepth) * cellStep;
+        const vx = snapToVoxelLattice(sx + nib.x * alongNib + depth.x * alongDepth, step, vScale);
+        const vy = snapToVoxelLattice(sy + nib.y * alongNib + depth.y * alongDepth, step, vScale);
+        const vz = snapToVoxelLattice(sz + nib.z * alongNib + depth.z * alongDepth, step, vScale);
+        const k = coordBucketKey(vx, vy, vz);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        path.push({
+          action: 'add',
+          x: vx,
+          y: vy,
+          z: vz,
+          scale: vScale
+        });
+      }
+    }
+  }
+
+  return {
+    path,
+    endDistanceM: Number((baseDist + segLen).toFixed(4)),
+    progress: lastProgress,
+    lastPoint: { x: p1.x, y: p1.y, z: p1.z, scale: vScale }
+  };
+}
 
 export const STANDARD_COLOR_PRESETS = Object.freeze([
   { name: 'Red', hex: '#ef4444' },
@@ -26,10 +206,11 @@ export const STANDARD_COLOR_PRESETS = Object.freeze([
   { name: 'Black', hex: '#1e293b' }
 ]);
 
-export function normalizeBlockScale(rawScale = 1) {
+export function normalizeBlockScale(rawScale = 1, { maxScale = MAX_BLOCK_SCALE } = {}) {
   const n = Number(rawScale);
   if (!Number.isFinite(n)) return 1;
-  return Math.max(0.25, Math.min(2, Math.round(n * 100) / 100));
+  const hi = Math.max(MIN_BLOCK_SCALE, Math.min(MAX_BLOCK_SCALE, Number(maxScale) || MAX_BLOCK_SCALE));
+  return Math.max(MIN_BLOCK_SCALE, Math.min(hi, Math.round(n * 100) / 100));
 }
 
 export function roundCoord3(val) {
@@ -346,6 +527,9 @@ export function computeAdjacentCandidateSlots(
         z: cz,
         scale: activeScale,
         face: dir.face,
+        nx: dir.nx,
+        ny: dir.ny,
+        nz: dir.nz,
         parentVoxel: v
       });
     }
@@ -459,6 +643,9 @@ export function findBestAdjacentVoxelSlot({
           z: cz,
           scale: activeScale,
           face: dir.face,
+          nx: dir.nx,
+          ny: dir.ny,
+          nz: dir.nz,
           parentVoxel: v,
           perpDist,
           rayDistance: t

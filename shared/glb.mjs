@@ -162,7 +162,7 @@ export function buildSculptureGlb(voxels = [], meta = {}) {
       const vx = Number(v.x || 0) - cx;
       const vy = Number(v.y || 0) - cy;
       const vz = Number(v.z || 0) - cz;
-      const half = BASE_HALF * Math.max(0.25, Math.min(3, Number(v.scale ?? 1)));
+      const half = BASE_HALF * Math.max(0.25, Math.min(10, Number(v.scale ?? 1)));
 
       for (const face of CUBE_FACES) {
         const baseVertex = vCursor;

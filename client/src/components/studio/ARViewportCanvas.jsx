@@ -12,9 +12,15 @@ import {
   buildConnectedVoxelPath,
   buildSmoothSplineVoxelPath,
   getVoxelCellStep,
+  buildCalligraphySpraycanStamp,
   normalizeBlockScale,
-  snapPointToVoxelLattice
+  snapPointToVoxelLattice,
+  SPRAYCAN_VOXEL_SCALE
 } from '../../../../shared/voxelStroke.mjs';
+import {
+  buildLockedPlaneFrame,
+  projectPointOntoLockedPlane
+} from '../../../../shared/pencilPlane.mjs';
 import SceneErrorBoundary from '../SceneErrorBoundary.jsx';
 import {
   createLiveEnvUpdater,
@@ -178,8 +184,16 @@ function ARViewportCanvasInner({
   onSetCenterSurface = null,
   onUnlockCenterSurface = null,
   onDrawAtCenter = null,
+  onStartCenterToolHold = null,
   onStartCenterBrushHold = null,
   onStopCenterBrushHold = null,
+  spraycanStartPx = 1,
+  spraycanEndPx = 6,
+  spraycanProgress = 0,
+  spraycanStartPxRef = null,
+  spraycanEndPxRef = null,
+  spraycanStrokeDistRef = null,
+  onSpraycanProgressChange = null,
   onRequestContextRecover = null,
   snapshotEligibleRef = null,
   nearbyCameraLandRef = null,
@@ -202,6 +216,8 @@ function ARViewportCanvasInner({
   onAutoSnapshotCaptureRef.current = onAutoSnapshotCapture;
   const onVerticalLookCueChangeRef = useRef(onVerticalLookCueChange);
   onVerticalLookCueChangeRef.current = onVerticalLookCueChange;
+  const onSpraycanProgressChangeRef = useRef(onSpraycanProgressChange);
+  onSpraycanProgressChangeRef.current = onSpraycanProgressChange;
   const prevVerticalLookCueRef = useRef('');
   const webxrActivePropRef = useRef(Boolean(webxrActive));
   webxrActivePropRef.current = Boolean(webxrActive);
@@ -635,6 +651,7 @@ function ARViewportCanvasInner({
     let lastFrameAt = performance.now();
     let spraySmoothPos = null;
     let prevSprayPitchRad = null;
+    let lastReportedSprayProgress = -1;
     let strokeControlPos = null;
     let lastWsPush = 0;
     let lastEnvPush = 0;
@@ -944,14 +961,25 @@ function ARViewportCanvasInner({
         }
       }
 
-      if (!paintingRef.current || toolRef.current !== 'brush' || isSidePeeking) {
+      if (
+        !paintingRef.current ||
+        (toolRef.current !== 'brush' && toolRef.current !== 'spraycan') ||
+        isSidePeeking
+      ) {
         spraySmoothPos = null;
         strokeControlPos = null;
         prevSprayPitchRad = null;
+        lastReportedSprayProgress = -1;
       }
 
       if (showCursor && !isSidePeeking) {
-        const curBlockScale = normalizeBlockScale(blockSizeRef?.current ?? 1);
+        const isPencilTool = toolRef.current === 'pencil' || toolRef.current === 'pen';
+        const isSpraycanTool = toolRef.current === 'spraycan';
+        const curBlockScale = isSpraycanTool
+          ? SPRAYCAN_VOXEL_SCALE
+          : isPencilTool
+          ? normalizeBlockScale(blockSizeRef?.current ?? 1)
+          : normalizeBlockScale(blockSizeRef?.current ?? 1, { maxScale: 2 });
         const curCellStep = getVoxelCellStep(VOXEL_STEP, curBlockScale);
         const target = computeTargetVoxel(paintingRef.current);
         latestTarget = target;
@@ -961,7 +989,7 @@ function ARViewportCanvasInner({
           target &&
           Array.isArray(target.nearbySlots) &&
           target.nearbySlots.length > 0 &&
-          (toolRef.current === 'pencil' || toolRef.current === 'stack')
+          (isPencilTool || toolRef.current === 'stack')
         ) {
           neighborSlotMat.color.set(colorRef.current);
           const count = Math.min(neighborSlotPool.length, target.nearbySlots.length);
@@ -1001,7 +1029,8 @@ function ARViewportCanvasInner({
             originStatusRef.current.originBlocked ? 0xff3e7f : colorRef.current
           );
         } else if (target && target.action === 'add') {
-          const isActiveSprayBrush = paintingRef.current && toolRef.current === 'brush';
+          const isActiveSprayBrush =
+            paintingRef.current && (toolRef.current === 'brush' || isSpraycanTool);
           let strokeTarget = target;
 
           if (isActiveSprayBrush) {
@@ -1068,7 +1097,134 @@ function ARViewportCanvasInner({
             originStatusRef.current.originBlocked ? 0xff3e7f : colorRef.current
           );
 
-          if (paintingRef.current && (toolRef.current === 'brush' || toolRef.current === 'stack')) {
+          if (paintingRef.current && isSpraycanTool && spraySmoothPos) {
+            const placedColliders = getActivePlacedItemColliders ? getActivePlacedItemColliders() : [];
+            const prevPt = lastPaintPosRef.current;
+            const moveDist = prevPt
+              ? Math.hypot(
+                  spraySmoothPos.x - prevPt.x,
+                  spraySmoothPos.y - prevPt.y,
+                  spraySmoothPos.z - prevPt.z
+                )
+              : Infinity;
+            if (!prevPt || moveDist >= curCellStep * 0.45) {
+              const nibAxis = {
+                x: sprayRightVec.x * 0.788 + sprayUpVec.x * 0.616,
+                y: sprayRightVec.y * 0.788 + sprayUpVec.y * 0.616,
+                z: sprayRightVec.z * 0.788 + sprayUpVec.z * 0.616
+              };
+              const lockedAnchor = surfaceAnchorRef.current?.locked ? surfaceAnchorRef.current : null;
+              const depthAxis = lockedAnchor
+                ? {
+                    x: Number(lockedAnchor.nx || -sprayFwdVec.x),
+                    y: Number(lockedAnchor.ny || -sprayFwdVec.y),
+                    z: Number(lockedAnchor.nz || -sprayFwdVec.z)
+                  }
+                : { x: -sprayFwdVec.x, y: -sprayFwdVec.y, z: -sprayFwdVec.z };
+              const startDist = Number(spraycanStrokeDistRef?.current || 0);
+              const stamp = buildCalligraphySpraycanStamp({
+                center: spraySmoothPos,
+                prevCenter: prevPt,
+                startDistanceM: startDist,
+                startPx: Number(spraycanStartPxRef?.current ?? 1),
+                endPx: Number(spraycanEndPxRef?.current ?? 6),
+                nibAxis,
+                depthAxis,
+                thicknessLayers: 2,
+                step: VOXEL_STEP,
+                voxelScale: SPRAYCAN_VOXEL_SCALE
+              });
+              if (spraycanStrokeDistRef) {
+                spraycanStrokeDistRef.current = stamp.endDistanceM;
+              }
+              if (
+                typeof onSpraycanProgressChangeRef.current === 'function' &&
+                Math.abs(stamp.progress - lastReportedSprayProgress) >= 0.04
+              ) {
+                lastReportedSprayProgress = stamp.progress;
+                onSpraycanProgressChangeRef.current(stamp.progress);
+              }
+              const filtered = filterStrokeAgainstPlacedItems({
+                prevPoint: prevPt,
+                pathPoints: stamp.path,
+                voxelStep: VOXEL_STEP,
+                rayOrigin: camera.position,
+                colliders: placedColliders
+              });
+              if (filtered.allowed.length > 0) {
+                lastPaintPosRef.current = filtered.blocked ? null : stamp.lastPoint;
+                lastStackAtRef.current = now;
+                applyVoxelBatch(filtered.allowed);
+              }
+              if (filtered.blocked) {
+                lastPaintPosRef.current = null;
+                spraySmoothPos = null;
+                notifyBlockedByPlacedItem?.(filtered.blockedBy);
+              }
+            }
+          } else if (paintingRef.current && isPencilTool && surfaceAnchorRef.current?.locked) {
+            const planeFrame = buildLockedPlaneFrame(surfaceAnchorRef.current, {
+              step: VOXEL_STEP,
+              blockScale: curBlockScale
+            });
+            const prev = lastPaintPosRef.current;
+            const moveDist = prev
+              ? Math.hypot(
+                  strokeTarget.x - prev.x,
+                  strokeTarget.y - prev.y,
+                  strokeTarget.z - prev.z
+                )
+              : Infinity;
+            if (planeFrame && (!prev || moveDist >= curCellStep * 0.45)) {
+              const stepCount = prev
+                ? Math.max(1, Math.min(20, Math.ceil(moveDist / (curCellStep * 0.6))))
+                : 1;
+              const planePoints = [];
+              const seenPlaneKeys = new Set();
+              for (let s = prev ? 1 : 0; s <= stepCount; s += 1) {
+                const frac = stepCount > 0 ? s / stepCount : 1;
+                const sample = prev
+                  ? {
+                      x: prev.x + (strokeTarget.x - prev.x) * frac,
+                      y: prev.y + (strokeTarget.y - prev.y) * frac,
+                      z: prev.z + (strokeTarget.z - prev.z) * frac
+                    }
+                  : strokeTarget;
+                const projected = projectPointOntoLockedPlane(sample, planeFrame);
+                if (!projected) continue;
+                const pk = `${projected.uIndex},${projected.vIndex}`;
+                if (seenPlaneKeys.has(pk)) continue;
+                seenPlaneKeys.add(pk);
+                planePoints.push({
+                  action: 'add',
+                  x: projected.x,
+                  y: projected.y,
+                  z: projected.z,
+                  scale: curBlockScale
+                });
+              }
+              const placedColliders = getActivePlacedItemColliders ? getActivePlacedItemColliders() : [];
+              const filtered = filterStrokeAgainstPlacedItems({
+                prevPoint: prev,
+                pathPoints: planePoints,
+                voxelStep: VOXEL_STEP,
+                rayOrigin: camera.position,
+                colliders: placedColliders
+              });
+              if (filtered.allowed.length > 0) {
+                const tail = filtered.allowed[filtered.allowed.length - 1];
+                lastPaintPosRef.current = filtered.blocked
+                  ? null
+                  : { x: tail.x, y: tail.y, z: tail.z };
+                lastStackAtRef.current = now;
+                applyVoxelBatch(filtered.allowed);
+              }
+              if (filtered.blocked) {
+                lastPaintPosRef.current = null;
+                notifyBlockedByPlacedItem?.(filtered.blockedBy);
+              }
+            }
+          } else if (paintingRef.current && (toolRef.current === 'brush' || toolRef.current === 'stack')) {
             const prev = lastPaintPosRef.current;
             const selfStackBlocked =
               toolRef.current === 'stack' &&
@@ -2242,6 +2398,9 @@ function ARViewportCanvasInner({
     arTargetedIdRef,
     atmosphericTintRef,
     blockSizeRef,
+    spraycanStartPxRef,
+    spraycanEndPxRef,
+    spraycanStrokeDistRef,
     cameraRef,
     canvasHostRef,
     colorRef,
@@ -2477,6 +2636,9 @@ function ARViewportCanvasInner({
             <ToolCenterReticle
               tool={tool}
               blockSize={blockSize}
+              spraycanStartPx={spraycanStartPx}
+              spraycanEndPx={spraycanEndPx}
+              spraycanProgress={spraycanProgress}
               color={color}
               reachMeters={reachMeters}
               surfaceAnchor={surfaceAnchor}
@@ -2485,6 +2647,7 @@ function ARViewportCanvasInner({
               onSetCenterSurface={onSetCenterSurface}
               onUnlockCenterSurface={onUnlockCenterSurface}
               onDrawAtCenter={onDrawAtCenter}
+              onStartCenterToolHold={onStartCenterToolHold}
               onStartCenterBrushHold={onStartCenterBrushHold}
               onStopCenterBrushHold={onStopCenterBrushHold}
             />

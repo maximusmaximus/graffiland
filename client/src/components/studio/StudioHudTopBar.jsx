@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { buildWhatsNewUrl } from '../../../../shared/featureCatalog.mjs';
 import { formatVerticalOffsetLabel } from '../../../../shared/altitudeDatum.mjs';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
+import { shouldShowFloorElevationButton } from '../../utils/arLandHelpers.js';
 import { dispatchErrorResolveAction } from '../../utils/errorResolution.js';
 import {
   buildLandChatLockNoticeOptions,
@@ -146,6 +147,17 @@ export default function StudioHudTopBar({
     setPairHubTab(openPairHubSignal.tab === 'pending' ? 'pending' : 'pair');
     setPairHubOpen(true);
   }, [openPairHubSignal]);
+
+  useEffect(() => {
+    const canShowFloor = shouldShowFloorElevationButton({
+      activeLandVerticalFrame,
+      hasStepHandler: Boolean(onStepLandFloor),
+      parcelId: nearbyCameraLand?.parcelId
+    });
+    if (!canShowFloor) {
+      setFloorStepperOpen(false);
+    }
+  }, [activeLandVerticalFrame, onStepLandFloor, nearbyCameraLand?.parcelId]);
 
   const needsRepairAlert = Boolean(
     repairNotice || mcpPairingsState?.needsRepair || mcpPairingsState?.expiringSoon
@@ -552,7 +564,11 @@ export default function StudioHudTopBar({
             const vSource = activeLandVerticalFrame?.source || 'same-plane';
             const vFmt = formatVerticalOffsetLabel(vDeltaY, unitSystem);
             const hasFloorOffset = vSource !== 'same-plane' && Math.abs(vDeltaY) >= 0.25;
-            const showFloorControl = Boolean(onStepLandFloor && nearbyCameraLand?.parcelId);
+            const showFloorControl = shouldShowFloorElevationButton({
+              activeLandVerticalFrame,
+              hasStepHandler: Boolean(onStepLandFloor),
+              parcelId: nearbyCameraLand?.parcelId
+            });
             const fineStepM = unitSystem === 'metric' ? 0.5 : 0.3048;
             const fineDownLabel = unitSystem === 'metric' ? '−0.5m' : '−1ft';
             const fineUpLabel = unitSystem === 'metric' ? '+0.5m' : '+1ft';

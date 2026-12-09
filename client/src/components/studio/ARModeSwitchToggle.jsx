@@ -1,10 +1,12 @@
 import React from 'react';
 import { SnapshotCameraIcon } from '../SnapshotActionIcons.jsx';
 import XeroIcon from '../XeroIcon.jsx';
+import SpraycanIcon from './SpraycanIcon.jsx';
 
 const TOOL_META = {
   brush: { emoji: '🖌️', label: 'Brush' },
   pencil: { emoji: '✏️', label: 'Pencil' },
+  spraycan: { emoji: '💨', label: 'Spray', experimental: true },
   erase: { emoji: '🧽', label: 'Erase' },
   transform: { emoji: '✅', label: 'Scale' },
   stack: { emoji: '🧱', label: 'Stack' },
@@ -65,7 +67,11 @@ export default function ARModeSwitchToggle({
         }}
       >
         <span className="ar-mode-switch-icon" aria-hidden="true">
-          <XeroIcon emoji={toolMeta.emoji} size={24} />
+          {toolMeta.id === 'spraycan' ? (
+            <SpraycanIcon size={24} />
+          ) : (
+            <XeroIcon emoji={toolMeta.emoji} size={24} />
+          )}
         </span>
         <span className="ar-mode-switch-label">{toolMeta.label}</span>
       </button>

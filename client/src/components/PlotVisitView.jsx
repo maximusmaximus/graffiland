@@ -85,7 +85,9 @@ import LandOgPreviewCard from './LandOgPreviewCard.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import MapLabelsToggleSwitch from './MapLabelsToggleSwitch.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
+import { enqueueSculptureThumbnailBackfill } from '../utils/thumbnailBackfillQueue.js';
 import PreviewCalloutActions from './PreviewCalloutActions.jsx';
+import ScrollEdgeFade, { useScrollEdgeFade } from './ScrollEdgeFade.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import ShareIcon from './ShareIcon.jsx';
@@ -649,9 +651,25 @@ export default function PlotVisitView({
     () =>
       buildPendingPreviewSculptures(pendingApprovals, {
         parcels: stageParcels,
-        existingSculptures: activeSculptures
+        existingSculptures: activeSculptures,
+        currentUser: user
       }),
-    [pendingApprovals, stageParcels, activeSculptures]
+    [pendingApprovals, stageParcels, activeSculptures, user]
+  );
+
+  const detailsBodyScroll = useScrollEdgeFade(
+    [
+      detailsExpanded,
+      selectedTarget,
+      selectedSculptureId,
+      activeParcel?.parcelId,
+      activeSculptures.length,
+      pendingPreviewSculptures.length,
+      editingLand,
+      editingArtworkId,
+      expandedApprovalId
+    ],
+    { enabled: Boolean(detailsExpanded && !isMapFull) }
   );
 
   const mapDisplaySculptures = useMemo(
@@ -3930,9 +3948,17 @@ export default function PlotVisitView({
                         <SculptureThumbnail
                           sculpture={sc}
                           variant="square"
-                          size={20}
+                          size={26}
                           hideBadge
-                          className="plot-tab-square-thumb"
+                          allowWebgl
+                          preferDirectPreview
+                          hydrateOnVisible
+                          onLiveRendered={
+                            isLandOwner && !sc.previewDataUrl
+                              ? (url) => enqueueSculptureThumbnailBackfill(sc.id, url)
+                              : null
+                          }
+                          className="plot-tab-square-thumb is-zoomed-preview"
                           testId="plot-tab-sculpture-thumb"
                         />
                         <span>
@@ -3967,6 +3993,17 @@ export default function PlotVisitView({
                           handleSelectArtworkTarget(sc);
                         }}
                       >
+                        <SculptureThumbnail
+                          sculpture={sc}
+                          variant="square"
+                          size={26}
+                          hideBadge
+                          allowWebgl
+                          preferDirectPreview
+                          hydrateOnVisible
+                          className="plot-tab-square-thumb is-zoomed-preview"
+                          testId="plot-tab-preview-thumb"
+                        />
                         <span className="map-preview-pill">Preview</span>
                         <span>{sc.title || 'Pending Artwork'}</span>
                       </button>
@@ -4008,12 +4045,17 @@ export default function PlotVisitView({
 
               {detailsExpanded && (
                 <div
-                  className="mobile-parcel-body plot-visit-body"
+                  ref={detailsBodyScroll.ref}
+                  className="mobile-parcel-body plot-visit-body has-scroll-edge-fade"
+                  data-has-scroll-top={detailsBodyScroll.edges.top ? 'true' : 'false'}
+                  data-has-scroll-bottom={detailsBodyScroll.edges.bottom ? 'true' : 'false'}
                   onScroll={(e) => {
+                    detailsBodyScroll.onScroll(e);
                     if (isDesktop) return;
                     setDetailsScrolled((e.currentTarget.scrollTop || 0) > 18);
                   }}
                 >
+                  <ScrollEdgeFade position="top" visible={detailsBodyScroll.edges.top} />
                   {selectedTarget === 'artwork' && selectedArtwork?.isPendingPreview ? (
                     /* ================= PENDING PREVIEW SCULPTURE APPROVAL ================= */
                     (() => {
@@ -4026,7 +4068,19 @@ export default function PlotVisitView({
                       return (
                         <div className="plot-detail-card" data-testid="plot-preview-artwork-details">
                           <div className="plot-detail-head">
-                            <div style={{ minWidth: 0 }}>
+                            <div className="plot-artwork-head-left">
+                              <SculptureThumbnail
+                                sculpture={selectedArtwork}
+                                variant="square"
+                                size={84}
+                                hideBadge
+                                allowWebgl
+                                preferDirectPreview
+                                hydrateOnVisible
+                                className="plot-artwork-detail-thumb is-zoomed-preview"
+                                testId="plot-preview-square-thumb"
+                              />
+                              <div style={{ minWidth: 0 }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                 <span className="map-preview-pill">Preview</span>
                                 <h2 className="plot-detail-title">{selectedArtwork.title}</h2>
@@ -4062,6 +4116,7 @@ export default function PlotVisitView({
                                   </span>
                                 )}
                               </div>
+                            </div>
                             </div>
                           </div>
 
@@ -4150,9 +4205,17 @@ export default function PlotVisitView({
                           <SculptureThumbnail
                             sculpture={selectedArtwork}
                             variant="square"
-                            size={56}
+                            size={84}
                             hideBadge
-                            className="plot-artwork-detail-thumb"
+                            allowWebgl
+                            preferDirectPreview
+                            hydrateOnVisible
+                            onLiveRendered={
+                              isLandOwner && !selectedArtwork.previewDataUrl
+                                ? (url) => enqueueSculptureThumbnailBackfill(selectedArtwork.id, url)
+                                : null
+                            }
+                            className="plot-artwork-detail-thumb is-zoomed-preview"
                             testId="plot-artwork-square-thumb"
                           />
                           <div style={{ minWidth: 0 }}>
@@ -4659,6 +4722,90 @@ export default function PlotVisitView({
 
                       {activeParcel.description && (
                         <p className="mobile-parcel-desc">{activeParcel.description}</p>
+                      )}
+
+                      {(activeSculptures.length > 0 || pendingPreviewSculptures.length > 0) && (
+                        <div
+                          className="plot-details-art-section"
+                          data-testid="plot-details-artworks-grid"
+                          aria-label="Models on this land"
+                        >
+                          <div className="plot-details-art-grid">
+                            {activeSculptures.map((sc) => (
+                              <button
+                                key={sc.id}
+                                type="button"
+                                className={`plot-details-art-card${sc.hidden ? ' is-hidden-art' : ''}`}
+                                data-testid="plot-details-art-card"
+                                data-sculpture-id={sc.id}
+                                onClick={() => handleSelectArtworkTarget(sc)}
+                              >
+                                <div className="plot-details-art-thumb-wrap">
+                                  <SculptureThumbnail
+                                    sculpture={sc}
+                                    variant="square"
+                                    allowWebgl
+                                    preferDirectPreview
+                                    hydrateOnVisible
+                                    onLiveRendered={
+                                      isLandOwner && !sc.previewDataUrl
+                                        ? (url) => enqueueSculptureThumbnailBackfill(sc.id, url)
+                                        : null
+                                    }
+                                    className="plot-details-art-card-thumb is-zoomed-preview"
+                                    testId="plot-details-art-card-thumb"
+                                  />
+                                </div>
+                                <div className="plot-details-art-card-body">
+                                  <span className="plot-details-art-card-title">
+                                    {sc.hidden ? '🙈 ' : ''}
+                                    {sc.title || '3D Artwork'}
+                                  </span>
+                                  <span className="plot-details-art-card-meta mono">
+                                    {formatSculptureAssetMeta(sc)}
+                                  </span>
+                                </div>
+                              </button>
+                            ))}
+                            {pendingPreviewSculptures.map((sc) => (
+                              <button
+                                key={sc.id}
+                                type="button"
+                                className="plot-details-art-card is-pending-preview"
+                                data-testid="plot-details-art-card-preview"
+                                data-sculpture-id={sc.id}
+                                onClick={() => {
+                                  if (typeof onSelectSculpture === 'function') {
+                                    onSelectSculpture(sc);
+                                    return;
+                                  }
+                                  handleSelectArtworkTarget(sc);
+                                }}
+                              >
+                                <div className="plot-details-art-thumb-wrap">
+                                  <SculptureThumbnail
+                                    sculpture={sc}
+                                    variant="square"
+                                    badgeLabel="PREVIEW"
+                                    allowWebgl
+                                    preferDirectPreview
+                                    hydrateOnVisible
+                                    className="plot-details-art-card-thumb is-zoomed-preview"
+                                    testId="plot-details-art-card-thumb"
+                                  />
+                                </div>
+                                <div className="plot-details-art-card-body">
+                                  <span className="plot-details-art-card-title">
+                                    {sc.title || 'Pending Artwork'}
+                                  </span>
+                                  <span className="plot-details-art-card-meta mono">
+                                    Pending approval
+                                  </span>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       )}
 
                       <div className="plot-author-meta-row" data-testid="plot-author-meta-row">
@@ -5320,6 +5467,7 @@ export default function PlotVisitView({
                       )}
                     </div>
                   )}
+                  <ScrollEdgeFade position="bottom" visible={detailsBodyScroll.edges.bottom} />
                 </div>
               )}
             </div>

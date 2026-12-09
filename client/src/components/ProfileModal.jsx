@@ -54,6 +54,7 @@ import BrandLogo from './BrandLogo.jsx';
 import { EmojiTextarea } from './EmojiField.jsx';
 import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
+import ScrollEdgeFade, { useScrollEdgeFade } from './ScrollEdgeFade.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
 import { GlobalNotificationBell, useNotificationCenter } from './NotificationCenter.jsx';
 import PairWorkbench3D from './PairWorkbench3D.jsx';
@@ -201,6 +202,7 @@ export default function ProfileModal({
   }, []);
 
   const avatarFileInputRef = useRef(null);
+  const profileBodyScroll = useScrollEdgeFade([targetHandle, loading, activeTab, editing, settingsOpen]);
   const headerFileInputRef = useRef(null);
   const tabsRef = useRef(null);
   const mintCardRef = useRef(null);
@@ -1344,7 +1346,14 @@ export default function ProfileModal({
             </p>
           </div>
         ) : (
-          <div className="profile-modal-body">
+          <div
+            ref={profileBodyScroll.ref}
+            className="profile-modal-body has-scroll-edge-fade"
+            data-has-scroll-top={profileBodyScroll.edges.top ? 'true' : 'false'}
+            data-has-scroll-bottom={profileBodyScroll.edges.bottom ? 'true' : 'false'}
+            onScroll={profileBodyScroll.onScroll}
+          >
+            <ScrollEdgeFade position="top" visible={profileBodyScroll.edges.top} />
             {/* Hidden file inputs always mounted for owner so banner/avatar + buttons work immediately */}
             {isOwner && (
               <>
@@ -3361,6 +3370,7 @@ export default function ProfileModal({
                 />
               </section>
             )}
+            <ScrollEdgeFade position="bottom" visible={profileBodyScroll.edges.bottom} />
           </div>
         )}
       </div>

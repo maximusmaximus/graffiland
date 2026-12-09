@@ -8,7 +8,9 @@ import {
   subscribeToolUsage
 } from '../../utils/toolUsageOrder.js';
 import { formatSmallStepLength, useMeasurementUnits } from '../../utils/measurementUnits.js';
+import { normalizeSpraycanSizes } from '../../../../shared/voxelStroke.mjs';
 import XeroIcon from '../XeroIcon.jsx';
+import SpraycanIcon from './SpraycanIcon.jsx';
 
 export default function ToolCarouselBar({
   activeKeyTool,
@@ -36,7 +38,10 @@ export default function ToolCarouselBar({
   onKeyPointerDown,
   onKeyPointerMove,
   onKeyPointerUp,
-  onKeyPointerCancel
+  onKeyPointerCancel,
+  spraycanStartPx = 1,
+  spraycanEndPx = 6,
+  onOpenPaletteOptions = null
 }) {
   const { unitSystem } = useMeasurementUnits();
   const [storedUsageCounts, setStoredUsageCounts] = useState(() => loadToolUsageCounts());
@@ -114,6 +119,14 @@ export default function ToolCarouselBar({
           <div className={`key-tool-caption ${activeUnavailable ? 'is-unavailable' : ''}`}>
             <XeroIcon emoji={activeUnavailable ? '🔒' : '🔑'} size={12} />
             <span>{activeItem.label}</span>
+            {activeItem.experimental && (
+              <span
+                className="tool-experimental-badge"
+                data-testid="tool-caption-experimental-badge"
+              >
+                {activeItem.badge || 'Experimental'}
+              </span>
+            )}
             <span className="key-tool-hint">
               {activeUnavailable
                 ? '· Tap for fix'
@@ -124,6 +137,25 @@ export default function ToolCarouselBar({
                 : '· Arrows / Swipe'}
             </span>
           </div>
+          {activeItem.id === 'spraycan' && typeof onOpenPaletteOptions === 'function' && (() => {
+            const sizes = normalizeSpraycanSizes(spraycanStartPx, spraycanEndPx);
+            return (
+              <button
+                type="button"
+                className="spraycan-taper-quick-pill hud-interactive"
+                data-testid="spraycan-taper-quick-pill"
+                aria-label={`Spraycan calligraphy taper ${sizes.smallPx}px to ${sizes.bigPx}px — tap to adjust`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenPaletteOptions();
+                }}
+              >
+                <span className="spraycan-taper-preview-wedge" aria-hidden="true" />
+                <span className="mono">{sizes.smallPx}px → {sizes.bigPx}px</span>
+              </button>
+            );
+          })()}
         </div>
         <div className="key-carousel-row">
           {!canTouch && (
@@ -185,7 +217,19 @@ export default function ToolCarouselBar({
                   title={isUnavailable ? itemAvail.reason : item.hint}
                 >
                   <span className="key-slot-icon" aria-hidden="true">
-                    <XeroIcon emoji={item.emoji} size={isCenterSlot ? 25 : 21} />
+                    {item.id === 'spraycan' ? (
+                      <SpraycanIcon size={isCenterSlot ? 24 : 20} />
+                    ) : (
+                      <XeroIcon emoji={item.emoji} size={isCenterSlot ? 25 : 21} />
+                    )}
+                    {item.experimental && (
+                      <span
+                        className="key-slot-exp-tag"
+                        data-testid={`tool-slot-exp-${item.id}`}
+                      >
+                        EXP
+                      </span>
+                    )}
                   </span>
                   <span
                     className={`key-slot-label ${isCenterSlot ? 'is-center' : 'is-faded'}`}

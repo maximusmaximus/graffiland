@@ -136,15 +136,15 @@ describe('Center Tool & Block-Diameter Reticle Circle (Brush & Pencil)', () => {
     let holdStartCalls = 0;
     let holdStopCalls = 0;
 
-    // 2a) Non-brush/pencil tools keep standard passive .reticle
-    const stackView = RTL.render(
+    // 2a) Non-drawing modes (e.g. preview) keep standard passive .reticle
+    const previewView = RTL.render(
       React.createElement(ToolCenterReticle, {
-        tool: 'stack',
+        tool: 'preview',
         blockSize: 1
       })
     );
-    assert.equal(stackView.queryByTestId('tool-center-reticle'), null);
-    assert.ok(stackView.container.querySelector('.reticle'));
+    assert.equal(previewView.queryByTestId('tool-center-reticle'), null);
+    assert.ok(previewView.container.querySelector('.reticle'));
     cleanup();
 
     // 2b) Unlocked Brush -> click & hold locks surface and immediately starts drawing at that location

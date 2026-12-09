@@ -1,23 +1,32 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { triggerHaptic } from '../../utils/haptics.js';
-import { computeCenterToolReticleMetrics } from '../../utils/toolReticleSizing.js';
+import {
+  computeCenterToolReticleMetrics,
+  DRAW_TOOL_TARGET_VIEWPORT_WIDTH_VW,
+  isInteractiveDrawTool
+} from '../../utils/toolReticleSizing.js';
 
 export const RETICLE_HOLD_LOCK_DRAW_MS = 180;
 const POINTER_CLICK_DEDUPE_MS = 400;
 
 /**
- * Interactive center-screen reticle circle for Brush and Pencil tools.
+ * Interactive centered 65vw target zone & live tool-diameter reticle circle for all
+ * active drawing tools (Brush, Pencil, future Pen, experimental calligraphy Spraycan,
+ * Stack, and Eraser).
  *
- * - Renders a center circle dynamically sized to the selected tool (Brush vs Pencil)
- *   and block size (S / M / L / XL) at the active surface or reach depth.
- * - Click & hold on the circle locks the drawing surface at that center location and
- *   immediately draws (continuous spray for Brush, block placement for Pencil).
- * - While locked, holding the circle again draws on that locked surface; clicking/tapping
- *   the circle again unlocks it so the user can move and lock a new location.
+ * - Target hit area spans 65% of the viewport width (`65vw`) centered away from left/right HUD rails.
+ * - Inner visual circle scales dynamically to the selected tool and block size (up to 10× for Pencil),
+ *   or visualizes the Spraycan dual-size start→end calligraphy taper.
+ * - Pencil / Pen plane lock UX lives cleanly on this center icon (no floating Switch Plane popup):
+ *   tap while unlocked to pick/lock the previewed face or surface plane, hold to draw continuously
+ *   strictly along that last selected plane, and tap the locked icon anytime to unlock & relock.
  */
 export default function ToolCenterReticle({
   tool = 'brush',
   blockSize = 1,
+  spraycanStartPx = 1,
+  spraycanEndPx = 6,
+  spraycanProgress = 0,
   color = '#00f5d4',
   reachMeters = 1.8,
   surfaceAnchor = null,
@@ -26,17 +35,20 @@ export default function ToolCenterReticle({
   onSetCenterSurface = null,
   onUnlockCenterSurface = null,
   onDrawAtCenter = null,
+  onStartCenterToolHold = null,
   onStartCenterBrushHold = null,
   onStopCenterBrushHold = null
 }) {
-  const [viewportH, setViewportH] = useState(() =>
-    typeof window !== 'undefined' ? window.innerHeight || 844 : 844
+  const [viewportSize, setViewportSize] = useState(() =>
+    typeof window !== 'undefined'
+      ? { w: window.innerWidth || 390, h: window.innerHeight || 844 }
+      : { w: 390, h: 844 }
   );
 
   const holdTimerRef = useRef(null);
   const activePointerIdRef = useRef(null);
   const holdTriggeredRef = useRef(false);
-  const holdingBrushSprayRef = useRef(false);
+  const holdingContinuousRef = useRef(false);
   const wasLockedOnDownRef = useRef(false);
   const lastPointerHandledAtRef = useRef(0);
 
@@ -49,40 +61,50 @@ export default function ToolCenterReticle({
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const syncH = () => setViewportH(window.innerHeight || 844);
+    const syncSize = () =>
+      setViewportSize({
+        w: window.innerWidth || 390,
+        h: window.innerHeight || 844
+      });
     const handleWindowBlur = () => {
       clearHoldTimer();
       activePointerIdRef.current = null;
       holdTriggeredRef.current = false;
-      if (holdingBrushSprayRef.current) {
-        holdingBrushSprayRef.current = false;
+      if (holdingContinuousRef.current) {
+        holdingContinuousRef.current = false;
         onStopCenterBrushHold?.();
       }
     };
-    window.addEventListener('resize', syncH, { passive: true });
+    window.addEventListener('resize', syncSize, { passive: true });
     window.addEventListener('blur', handleWindowBlur);
     return () => {
-      window.removeEventListener('resize', syncH);
+      window.removeEventListener('resize', syncSize);
       window.removeEventListener('blur', handleWindowBlur);
     };
   }, [onStopCenterBrushHold]);
 
-  // Clean up timers & active hold spray on unmount or tool switch
+  // Clean up timers & active hold stroke on unmount or tool switch
   useEffect(() => {
     return () => {
       clearHoldTimer();
       activePointerIdRef.current = null;
       holdTriggeredRef.current = false;
-      if (holdingBrushSprayRef.current) {
-        holdingBrushSprayRef.current = false;
+      if (holdingContinuousRef.current) {
+        holdingContinuousRef.current = false;
         onStopCenterBrushHold?.();
       }
     };
   }, [tool, onStopCenterBrushHold]);
 
-  if (tool !== 'brush' && tool !== 'pencil') {
+  const normalizedTool = String(tool || '').trim().toLowerCase();
+  if (!isInteractiveDrawTool(normalizedTool)) {
     return <div className="reticle" />;
   }
+
+  const isPencil = normalizedTool === 'pencil' || normalizedTool === 'pen';
+  const isSpraycan = normalizedTool === 'spraycan';
+  const isBrush = normalizedTool === 'brush';
+  const isDirectActionTool = normalizedTool === 'erase' || normalizedTool === 'stack';
 
   const isSurfaceLocked = Boolean(surfaceAnchor?.locked);
   const activeDepthM =
@@ -91,23 +113,35 @@ export default function ToolCenterReticle({
       : Number(reachMeters) || 1.8;
 
   const metrics = computeCenterToolReticleMetrics({
-    tool,
+    tool: normalizedTool,
     blockSize,
+    spraycanStartPx,
+    spraycanEndPx,
+    spraycanProgress,
     depthMeters: activeDepthM,
     vFovDeg,
-    viewportHeightPx: viewportH
+    viewportHeightPx: viewportSize.h,
+    viewportWidthPx: viewportSize.w
   });
+
+  const hitHeightPx = Math.max(
+    96,
+    Math.min(
+      280,
+      Math.max(metrics.diameterPx + 42, Math.round(metrics.hitWidthPx * 0.68))
+    )
+  );
 
   const handlePointerDown = (e) => {
     if (e.button && e.button !== 0) return;
     e.stopPropagation();
-    // Ignore secondary multi-touch pointers while a primary hold/tap owns the circle
+    // Ignore secondary multi-touch pointers while a primary hold/tap owns the draw zone
     if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
       return;
     }
     activePointerIdRef.current = e.pointerId;
     holdTriggeredRef.current = false;
-    holdingBrushSprayRef.current = false;
+    holdingContinuousRef.current = false;
     wasLockedOnDownRef.current = isSurfaceLocked;
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -121,7 +155,7 @@ export default function ToolCenterReticle({
       if (activePointerIdRef.current === null) return;
       holdTriggeredRef.current = true;
 
-      if (!wasLockedOnDownRef.current) {
+      if (!isDirectActionTool && !wasLockedOnDownRef.current) {
         const lockedResult = onSetCenterSurface?.({ silent: true });
         if (lockedResult === null || lockedResult === false) {
           return;
@@ -129,9 +163,27 @@ export default function ToolCenterReticle({
       }
 
       triggerHaptic('reticleLock');
-      if (tool === 'brush') {
-        holdingBrushSprayRef.current = true;
-        onStartCenterBrushHold?.(activePointerIdRef.current);
+      if (isBrush) {
+        holdingContinuousRef.current = true;
+        if (typeof onStartCenterToolHold === 'function') {
+          onStartCenterToolHold('brush', activePointerIdRef.current);
+        } else {
+          onStartCenterBrushHold?.(activePointerIdRef.current);
+        }
+      } else if (isSpraycan) {
+        holdingContinuousRef.current = true;
+        if (typeof onStartCenterToolHold === 'function') {
+          onStartCenterToolHold('spraycan', activePointerIdRef.current);
+        } else {
+          onStartCenterBrushHold?.(activePointerIdRef.current);
+        }
+      } else if (isPencil || isDirectActionTool) {
+        if (typeof onStartCenterToolHold === 'function') {
+          holdingContinuousRef.current = true;
+          onStartCenterToolHold(normalizedTool, activePointerIdRef.current);
+        } else {
+          onDrawAtCenter?.();
+        }
       } else {
         onDrawAtCenter?.();
       }
@@ -157,8 +209,8 @@ export default function ToolCenterReticle({
     const wasHold = holdTriggeredRef.current;
     holdTriggeredRef.current = false;
 
-    if (holdingBrushSprayRef.current) {
-      holdingBrushSprayRef.current = false;
+    if (holdingContinuousRef.current) {
+      holdingContinuousRef.current = false;
       onStopCenterBrushHold?.();
       return;
     }
@@ -167,14 +219,19 @@ export default function ToolCenterReticle({
       return;
     }
 
-    // Quick click/tap: if already locked -> unlock so user can change draw location;
-    // if unlocked -> lock at current center location (and place block on Pencil).
+    if (isDirectActionTool) {
+      onDrawAtCenter?.();
+      return;
+    }
+
+    // Quick click/tap: if already locked -> unlock so user can pick any direction/plane;
+    // if unlocked -> lock at current center surface/face (and place block on Pencil/Pen).
     if (wasLockedOnDownRef.current) {
       navigator.vibrate?.(6);
       onUnlockCenterSurface?.();
     } else {
       const lockedResult = onSetCenterSurface?.();
-      if (lockedResult !== null && lockedResult !== false && tool === 'pencil') {
+      if (lockedResult !== null && lockedResult !== false && isPencil) {
         onDrawAtCenter?.();
       }
     }
@@ -189,8 +246,8 @@ export default function ToolCenterReticle({
     activePointerIdRef.current = null;
     holdTriggeredRef.current = false;
     lastPointerHandledAtRef.current = performance.now();
-    if (holdingBrushSprayRef.current) {
-      holdingBrushSprayRef.current = false;
+    if (holdingContinuousRef.current) {
+      holdingContinuousRef.current = false;
       onStopCenterBrushHold?.();
     }
   };
@@ -200,43 +257,82 @@ export default function ToolCenterReticle({
     if (performance.now() - lastPointerHandledAtRef.current < POINTER_CLICK_DEDUPE_MS) {
       return;
     }
+    if (isDirectActionTool) {
+      onDrawAtCenter?.();
+      return;
+    }
     if (isSurfaceLocked) {
       onUnlockCenterSurface?.();
     } else {
       const lockedResult = onSetCenterSurface?.();
-      if (lockedResult !== null && lockedResult !== false && tool === 'pencil') {
+      if (lockedResult !== null && lockedResult !== false && isPencil) {
         onDrawAtCenter?.();
       }
     }
   };
 
-  const isPencil = tool === 'pencil';
-  const ariaLabel = isSurfaceLocked
-    ? isPencil
-      ? `Plane locked (${surfaceAnchor?.label || 'Plane'}, Pencil size ${metrics.sizePresetLabel}) — all pixels stay on this plane; hold to draw or tap to switch plane`
-      : `Location locked (Brush, size ${metrics.sizePresetLabel}) — hold to draw here or click to change location`
-    : isPencil
-      ? `Tap or hold circle to lock a single drawing plane (Pencil, size ${metrics.sizePresetLabel})`
-      : `Hold circle to lock and draw here (Brush, size ${metrics.sizePresetLabel})`;
+  const planeShortLabel = String(surfaceAnchor?.label || 'Plane')
+    .replace(/\s*\/\s*Surface$/i, '')
+    .trim();
+
+  const ariaLabel = isSpraycan
+    ? isSurfaceLocked
+      ? `Experimental Spraycan (${metrics.sizePresetLabel}) locked — hold center target area to spray tapered 3D calligraphy or tap to unlock`
+      : `Experimental Spraycan (${metrics.sizePresetLabel}) — hold center target area to lock and spray tapered 3D calligraphy`
+    : normalizedTool === 'erase'
+      ? 'Eraser target area (65% viewport width) — tap or hold to erase blocks'
+      : normalizedTool === 'stack'
+        ? 'Stack target area (65% viewport width) — tap or hold to attach blocks onto faces'
+        : isSurfaceLocked
+          ? isPencil
+            ? `Plane locked (${planeShortLabel}, Pencil size ${metrics.sizePresetLabel}) — hold to draw continuously on this plane or tap lock icon to unlock and pick any face direction`
+            : `Location locked (Brush, size ${metrics.sizePresetLabel}) — hold to draw here or click to change location`
+          : isPencil
+            ? `Plane unlocked (Pencil, size ${metrics.sizePresetLabel}) — aim at any block face or surface, then tap or hold to lock and draw`
+            : `Hold circle to lock and draw here (Brush, size ${metrics.sizePresetLabel})`;
+
+  const captionText = isSpraycan
+    ? isSurfaceLocked
+      ? `EXP · ${metrics.sizePresetLabel} · Hold spray · Tap 🔒`
+      : `EXP · ${metrics.sizePresetLabel} · Hold to spray`
+    : normalizedTool === 'erase'
+      ? 'Erase · Tap or hold block'
+      : normalizedTool === 'stack'
+        ? `${metrics.sizePresetLabel} · Tap or hold to stack`
+        : isSurfaceLocked
+          ? isPencil
+            ? `${metrics.sizePresetLabel} · ${planeShortLabel} · Hold draw · Tap 🔒`
+            : `${metrics.sizePresetLabel} · Hold draw · Tap to move`
+          : isPencil
+            ? `${metrics.sizePresetLabel} · Tap face/surface to lock plane`
+            : `${metrics.sizePresetLabel} · Hold to lock & draw`;
+
+  const ringColor = normalizedTool === 'erase' ? '#ff3e7f' : color || '#00f5d4';
 
   return (
     <button
       type="button"
-      className={`reticle is-tool-circle is-tool-${tool} ${
-        isSurfaceLocked ? 'is-surface-set is-surface-locked' : 'needs-surface'
+      className={`reticle is-tool-circle is-tool-${normalizedTool} ${
+        !isDirectActionTool
+          ? isSurfaceLocked
+            ? 'is-surface-set is-surface-locked'
+            : 'needs-surface'
+          : 'is-direct-draw-tool'
       } ${painting ? 'is-painting' : ''}`}
       data-testid="tool-center-reticle"
-      data-tool={tool}
+      data-tool={normalizedTool}
       data-block-size={String(metrics.blockScale)}
       data-size-label={metrics.sizePresetLabel}
       data-diameter-px={String(metrics.diameterPx)}
       data-block-diameter-px={String(metrics.blockDiameterPx)}
+      data-target-width-vw={String(DRAW_TOOL_TARGET_VIEWPORT_WIDTH_VW)}
+      data-target-width-px={String(metrics.hitWidthPx)}
       data-surface-set={isSurfaceLocked ? 'true' : 'false'}
       data-surface-locked={isSurfaceLocked ? 'true' : 'false'}
       style={{
-        width: `${metrics.hitDiameterPx}px`,
-        height: `${metrics.hitDiameterPx}px`,
-        '--reticle-color': color || '#00f5d4'
+        width: `${DRAW_TOOL_TARGET_VIEWPORT_WIDTH_VW}vw`,
+        height: `${hitHeightPx}px`,
+        '--reticle-color': ringColor
       }}
       aria-label={ariaLabel}
       title={ariaLabel}
@@ -255,7 +351,17 @@ export default function ToolCenterReticle({
         }}
         aria-hidden="true"
       >
-        {isSurfaceLocked && (
+        {isSpraycan && metrics.endDiameterPx > metrics.diameterPx && (
+          <span
+            className="tool-reticle-spraycan-max-ring"
+            data-testid="spraycan-max-ring"
+            style={{
+              width: `${metrics.endDiameterPx}px`,
+              height: `${metrics.endDiameterPx}px`
+            }}
+          />
+        )}
+        {!isDirectActionTool && isSurfaceLocked && (
           <span
             className="tool-reticle-lock-dot"
             data-testid="tool-reticle-lock-dot"
@@ -264,12 +370,29 @@ export default function ToolCenterReticle({
             🔒
           </span>
         )}
-        {tool === 'brush' ? (
+        {isPencil && !isSurfaceLocked && (
+          <span
+            className="tool-reticle-unlock-dot"
+            data-testid="tool-reticle-unlock-dot"
+            aria-hidden="true"
+          >
+            🔓
+          </span>
+        )}
+        {isBrush ? (
           <span
             className="tool-reticle-inner-block is-brush-core"
             style={{
               width: `${metrics.blockDiameterPx}px`,
               height: `${metrics.blockDiameterPx}px`
+            }}
+          />
+        ) : isSpraycan ? (
+          <span
+            className="tool-reticle-inner-block is-spraycan-nib"
+            style={{
+              width: `${Math.max(16, metrics.blockDiameterPx)}px`,
+              height: `${Math.max(6, Math.round(metrics.blockDiameterPx * 0.28))}px`
             }}
           />
         ) : (
@@ -289,13 +412,7 @@ export default function ToolCenterReticle({
           data-testid="tool-reticle-caption"
           aria-hidden="true"
         >
-          {isSurfaceLocked
-            ? isPencil
-              ? `${metrics.sizePresetLabel} · Locked plane · Tap to switch`
-              : `${metrics.sizePresetLabel} · Hold draw · Tap to move`
-            : isPencil
-              ? `${metrics.sizePresetLabel} · Tap/hold to lock plane`
-              : `${metrics.sizePresetLabel} · Hold to lock & draw`}
+          {captionText}
         </span>
       )}
     </button>

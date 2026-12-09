@@ -16,19 +16,27 @@ import {
 } from '../utils/measurementUnits.js';
 import {
   buildLockedPlaneFrame,
+  buildPencilPlaneAnchorFromFace,
   computeLockedPlaneNeighborSlots,
+  describePencilFacePlane,
   findVoxelAtLockedPlaneCell,
   isVoxelOnLockedPlane,
   projectRayOntoLockedPlane
 } from '../../../shared/pencilPlane.mjs';
 import {
+  buildCalligraphySpraycanStamp,
   computeAdjacentCandidateSlots,
   computeMaxHumanDrawScale,
+  DEFAULT_SPRAYCAN_END_PX,
+  DEFAULT_SPRAYCAN_START_PX,
   findBestAdjacentVoxelSlot,
   getVoxelCellStep,
   measureVoxelHorizontalFootprint,
   normalizeBlockScale,
-  snapToVoxelLattice
+  normalizeSpraycanSizes,
+  roundCoord3,
+  snapToVoxelLattice,
+  SPRAYCAN_VOXEL_SCALE
 } from '../../../shared/voxelStroke.mjs';
 import {
   createVoxelMaterial,
@@ -68,7 +76,15 @@ import { recordToolUsage } from '../utils/toolUsageOrder.js';
 
 export const KEY_TOOLS = [
   { id: 'brush', emoji: '🖌️', label: 'Brush', hint: 'Hold & sweep phone like a spray can' },
-  { id: 'pencil', emoji: '✏️', label: 'Pencil', hint: 'Draw pixels on one locked plane (switch planes anytime)' },
+  { id: 'pencil', emoji: '✏️', label: 'Pencil', hint: 'Draw & stack up to 10× blocks on any face plane' },
+  {
+    id: 'spraycan',
+    emoji: '💨',
+    label: 'Spraycan',
+    badge: 'Experimental',
+    experimental: true,
+    hint: 'Experimental · Calligraphy 3D tapered ribbon (hold center circle)'
+  },
   { id: 'erase', emoji: '🧽', label: 'Erase', hint: 'Tap or hold blocks to erase' },
   { id: 'transform', emoji: '✅', label: 'Lock & Scale', hint: '2-finger rotate, scale & position in 3D' },
   { id: 'stack', emoji: '🧱', label: 'Stack', hint: 'Hold to stack onto block faces' },
@@ -190,6 +206,33 @@ export function useVoxelBrush({
     setBlockSizeState((prev) =>
       normalizeBlockScale(typeof nextVal === 'function' ? nextVal(prev) : nextVal)
     );
+  }, []);
+  const initialSpraySizes = normalizeSpraycanSizes(
+    initialDraft.spraycanStartPx ?? DEFAULT_SPRAYCAN_START_PX,
+    initialDraft.spraycanEndPx ?? DEFAULT_SPRAYCAN_END_PX
+  );
+  const [spraycanStartPx, setSpraycanStartPxState] = useState(initialSpraySizes.startPx);
+  const [spraycanEndPx, setSpraycanEndPxState] = useState(initialSpraySizes.endPx);
+  const [spraycanProgress, setSpraycanProgress] = useState(0);
+  const spraycanStartPxRef = useRef(initialSpraySizes.startPx);
+  const spraycanEndPxRef = useRef(initialSpraySizes.endPx);
+  const spraycanStrokeDistRef = useRef(0);
+  const selectSurfaceAtScreenPointRef = useRef(null);
+  const setSpraycanStartPx = useCallback((nextVal) => {
+    setSpraycanStartPxState((prev) => {
+      const raw = typeof nextVal === 'function' ? nextVal(prev) : nextVal;
+      const norm = normalizeSpraycanSizes(raw, spraycanEndPxRef.current).startPx;
+      spraycanStartPxRef.current = norm;
+      return norm;
+    });
+  }, []);
+  const setSpraycanEndPx = useCallback((nextVal) => {
+    setSpraycanEndPxState((prev) => {
+      const raw = typeof nextVal === 'function' ? nextVal(prev) : nextVal;
+      const norm = normalizeSpraycanSizes(spraycanStartPxRef.current, raw).endPx;
+      spraycanEndPxRef.current = norm;
+      return norm;
+    });
   }, []);
   const [material, setMaterial] = useState(
     initialDraft.material === 'neon' || initialDraft.material === 'glass'
@@ -475,6 +518,11 @@ export function useVoxelBrush({
         reason: modelBlocked ? modelBlockedMsg : calBlocked ? calMsg : originBlocked ? originMsg : '',
         needsCalibration: !modelBlocked && calBlocked
       },
+      spraycan: {
+        usable: !calBlocked && !originBlocked && !modelBlocked,
+        reason: modelBlocked ? modelBlockedMsg : calBlocked ? calMsg : originBlocked ? originMsg : '',
+        needsCalibration: !modelBlocked && calBlocked
+      },
       stack: {
         usable: !calBlocked && !originBlocked && !modelBlocked && hasVoxels,
         reason: modelBlocked
@@ -699,7 +747,13 @@ export function useVoxelBrush({
       const draftGroup = draftGroupRef.current;
       if (!cam) return null;
 
-      const activeScale = normalizeBlockScale(blockSizeRef.current);
+      const isPencilLike = toolRef.current === 'pencil' || toolRef.current === 'pen';
+      const isSpraycan = toolRef.current === 'spraycan';
+      const activeScale = isSpraycan
+        ? SPRAYCAN_VOXEL_SCALE
+        : isPencilLike
+        ? normalizeBlockScale(blockSizeRef.current)
+        : normalizeBlockScale(blockSizeRef.current, { maxScale: 2 });
       const cellStep = getVoxelCellStep(VOXEL_STEP, activeScale);
 
       let origin = cam.position.clone();
@@ -749,7 +803,7 @@ export function useVoxelBrush({
       // Single-plane Pencil mode: whenever a plane is locked (`surfaceAnchor.locked`),
       // ALL Pencil pixels (additions and replacements) remain strictly on that selected plane.
       const lockedPlaneAnchor = surfaceAnchorRef.current?.locked ? surfaceAnchorRef.current : null;
-      if (toolRef.current === 'pencil' && lockedPlaneAnchor) {
+      if (isPencilLike && lockedPlaneAnchor) {
         const planeFrame = buildLockedPlaneFrame(lockedPlaneAnchor, {
           step: VOXEL_STEP,
           blockScale: activeScale
@@ -842,7 +896,7 @@ export function useVoxelBrush({
       if (
         toolRef.current === 'stack' ||
         toolRef.current === 'erase' ||
-        toolRef.current === 'pencil'
+        isPencilLike
       ) {
         const raycaster = new THREE.Raycaster(origin, dir, 0.1, 14);
         const targets = draftGroup ? draftGroup.children : [];
@@ -873,20 +927,47 @@ export function useVoxelBrush({
           if (toolRef.current === 'erase') {
             return { action: 'erase', voxel: hitVoxel };
           }
-          if (toolRef.current === 'pencil' && hitVoxel) {
+          if (isPencilLike && hitVoxel && hit.face?.normal) {
+            const worldNormal = hit.face.normal
+              .clone()
+              .transformDirection(hit.object.matrixWorld)
+              .normalize();
+            const stepOut = VOXEL_STEP * (((hitVoxel?.scale ?? 1) + activeScale) * 0.5);
+            const attachPos = {
+              x: roundCoord3(Number(hitVoxel.x) + worldNormal.x * stepOut),
+              y: roundCoord3(Number(hitVoxel.y) + worldNormal.y * stepOut),
+              z: roundCoord3(Number(hitVoxel.z) + worldNormal.z * stepOut)
+            };
+            const attachAnchor = buildPencilPlaneAnchorFromFace({
+              parentVoxel: hitVoxel,
+              normal: worldNormal,
+              step: VOXEL_STEP,
+              depthM: hit.distance
+            });
             const nearbySlots = computeAdjacentCandidateSlots(voxelsRef.current || [], {
               step: VOXEL_STEP,
               blockScale: activeScale,
               aroundVoxel: hitVoxel
-            });
+            }).filter(
+              (s) =>
+                Math.hypot(s.x - attachPos.x, s.y - attachPos.y, s.z - attachPos.z) >
+                cellStep * 0.25
+            );
             return guardAgainstPlacedItems({
-              action: 'replace',
-              replaceExisting: true,
-              replacedVoxel: hitVoxel,
-              x: hitVoxel.x,
-              y: hitVoxel.y,
-              z: hitVoxel.z,
+              action: 'add',
+              x: attachPos.x,
+              y: attachPos.y,
+              z: attachPos.z,
               scale: activeScale,
+              stackedFrom: { x: hitVoxel.x, y: hitVoxel.y, z: hitVoxel.z },
+              attachFace: attachAnchor?.face || '',
+              attachNormal: {
+                x: roundCoord3(worldNormal.x),
+                y: roundCoord3(worldNormal.y),
+                z: roundCoord3(worldNormal.z)
+              },
+              attachAnchor,
+              planeLabel: attachAnchor?.label || 'Sculpture Face',
               nearbySlots
             });
           }
@@ -922,7 +1003,7 @@ export function useVoxelBrush({
         // When moving phone up or sideways around existing blocks, magnetically select
         // the closest open face-adjacent space so drawing & stacking around blocks is effortless.
         if (
-          (toolRef.current === 'pencil' || toolRef.current === 'stack') &&
+          (isPencilLike || toolRef.current === 'stack') &&
           (voxelsRef.current?.length || 0) > 0
         ) {
           const adjSlot = findBestAdjacentVoxelSlot({
@@ -934,6 +1015,20 @@ export function useVoxelBrush({
             maxDistance: 12
           });
           if (adjSlot) {
+            const attachNormal = {
+              x: Number(adjSlot.nx || 0),
+              y: Number(adjSlot.ny || 0),
+              z: Number(adjSlot.nz || 0)
+            };
+            const attachAnchor = isPencilLike
+              ? buildPencilPlaneAnchorFromFace({
+                  parentVoxel: adjSlot.parentVoxel,
+                  normal: attachNormal,
+                  face: adjSlot.face,
+                  step: VOXEL_STEP,
+                  depthM: adjSlot.rayDistance
+                })
+              : null;
             return guardAgainstPlacedItems({
               action: 'add',
               x: adjSlot.x,
@@ -942,6 +1037,10 @@ export function useVoxelBrush({
               scale: activeScale,
               adjacentTo: adjSlot.parentVoxel,
               adjacentFace: adjSlot.face,
+              attachFace: adjSlot.face,
+              attachNormal,
+              attachAnchor,
+              planeLabel: attachAnchor?.label || '',
               nearbySlots: adjSlot.nearbySlots || []
             });
           }
@@ -1504,7 +1603,7 @@ export function useVoxelBrush({
       }
       if (target.action === 'off_plane') {
         showTemporaryHint(
-          `Aim at your locked ${target.planeLabel || 'plane'} or tap Switch Plane to draw on another surface.`
+          `Aim at your locked ${target.planeLabel || 'plane'} or tap the center lock icon to unlock and pick another plane.`
         );
         return;
       }
@@ -1650,6 +1749,8 @@ export function useVoxelBrush({
     holdPointerIdRef.current = null;
     activeStrokeSnapshotRef.current = null;
     strokeDeviceOriginRef.current = null;
+    spraycanStrokeDistRef.current = 0;
+    setSpraycanProgress(0);
     if (sidePeekRef.current.active || Math.abs(sidePeekRef.current.currentYawRad) > 0.004) {
       sidePeekRef.current.active = false;
       sidePeekRef.current.pointerId = null;
@@ -2274,8 +2375,21 @@ export function useVoxelBrush({
       if (holdTool === 'brush' && onFirstBrushUseRef.current?.()) {
         return;
       }
-      if ((holdTool === 'brush' || holdTool === 'stack') && !assertOriginUnblockedForPaint()) {
+      if (
+        (holdTool === 'brush' ||
+          holdTool === 'pencil' ||
+          holdTool === 'pen' ||
+          holdTool === 'spraycan' ||
+          holdTool === 'stack') &&
+        !assertOriginUnblockedForPaint()
+      ) {
         return;
+      }
+      if ((holdTool === 'pencil' || holdTool === 'pen') && !surfaceAnchorRef.current?.locked) {
+        const lockedPlane = selectSurfaceAtScreenPointRef.current?.(undefined, undefined, {
+          silent: true
+        });
+        if (!lockedPlane) return;
       }
       if (modeRef.current === 'transform') {
         commitTransformAndExit('draw', holdTool);
@@ -2289,6 +2403,8 @@ export function useVoxelBrush({
       holdPointerIdRef.current =
         opts && opts.pointerId !== undefined && opts.pointerId !== null ? opts.pointerId : null;
       activeStrokeSnapshotRef.current = voxelsRef.current || [];
+      spraycanStrokeDistRef.current = 0;
+      setSpraycanProgress(0);
       const camPos = cameraRef?.current?.position;
       strokeDeviceOriginRef.current =
         camPos && Number.isFinite(Number(camPos.x))
@@ -2296,7 +2412,7 @@ export function useVoxelBrush({
           : null;
       setPainting(true);
       setToolHolding(true);
-      if (holdTool === 'brush') {
+      if (holdTool === 'brush' || holdTool === 'spraycan') {
         triggerHaptic('brushStart');
       }
       const t = computeTargetVoxel(true);
@@ -2308,6 +2424,42 @@ export function useVoxelBrush({
           reason: t.blockedReason || 'overlap',
           title: t.blockedByTitle || 'existing art'
         });
+      } else if (holdTool === 'spraycan' && t && (t.action === 'add' || t.action === 'replace')) {
+        const cam = cameraRef?.current;
+        const rightV = new THREE.Vector3(1, 0, 0);
+        const upV = new THREE.Vector3(0, 1, 0);
+        const fwdV = new THREE.Vector3(0, 0, -1);
+        if (cam?.quaternion) {
+          rightV.applyQuaternion(cam.quaternion).normalize();
+          upV.applyQuaternion(cam.quaternion).normalize();
+          fwdV.applyQuaternion(cam.quaternion).normalize();
+        }
+        const nibAxis = rightV.clone().multiplyScalar(0.788).addScaledVector(upV, 0.616).normalize();
+        const depthAxis = surfaceAnchorRef.current?.locked
+          ? {
+              x: Number(surfaceAnchorRef.current.nx || -fwdV.x),
+              y: Number(surfaceAnchorRef.current.ny || -fwdV.y),
+              z: Number(surfaceAnchorRef.current.nz || -fwdV.z)
+            }
+          : { x: -fwdV.x, y: -fwdV.y, z: -fwdV.z };
+        const centerPt = t.rawPoint || t;
+        const stamp = buildCalligraphySpraycanStamp({
+          center: centerPt,
+          prevCenter: null,
+          startDistanceM: 0,
+          startPx: spraycanStartPxRef.current,
+          endPx: spraycanEndPxRef.current,
+          nibAxis: { x: nibAxis.x, y: nibAxis.y, z: nibAxis.z },
+          depthAxis,
+          thicknessLayers: 2,
+          step: VOXEL_STEP,
+          voxelScale: SPRAYCAN_VOXEL_SCALE
+        });
+        lastPaintPosRef.current = stamp.lastPoint || { x: centerPt.x, y: centerPt.y, z: centerPt.z };
+        lastStackAtRef.current = performance.now();
+        if (stamp.path.length > 0) {
+          applyVoxelBatch(stamp.path);
+        }
       } else if (t && (t.action === 'add' || t.action === 'replace')) {
         lastPaintPosRef.current = { x: t.x, y: t.y, z: t.z };
         lastStackAtRef.current = performance.now();
@@ -2369,7 +2521,14 @@ export function useVoxelBrush({
         enterTransformMode();
         return;
       }
-      if (toolId === 'brush' || toolId === 'pencil' || toolId === 'stack' || toolId === 'erase') {
+      if (
+        toolId === 'brush' ||
+        toolId === 'pencil' ||
+        toolId === 'pen' ||
+        toolId === 'spraycan' ||
+        toolId === 'stack' ||
+        toolId === 'erase'
+      ) {
         const prevTool = toolRef.current;
         if (modeRef.current === 'transform') {
           commitTransformAndExit('draw', toolId);
@@ -2451,6 +2610,8 @@ export function useVoxelBrush({
     } else if (
       curTool === 'brush' ||
       curTool === 'pencil' ||
+      curTool === 'pen' ||
+      curTool === 'spraycan' ||
       curTool === 'stack' ||
       curTool === 'erase'
     ) {
@@ -2458,7 +2619,11 @@ export function useVoxelBrush({
         return;
       }
       if (
-        (curTool === 'brush' || curTool === 'pencil' || curTool === 'stack') &&
+        (curTool === 'brush' ||
+          curTool === 'pencil' ||
+          curTool === 'pen' ||
+          curTool === 'spraycan' ||
+          curTool === 'stack') &&
         !assertOriginUnblockedForPaint()
       ) {
         return;
@@ -2560,18 +2725,21 @@ export function useVoxelBrush({
       const curTool = activeKeyToolRef.current;
       if (
         targetRel === 0 &&
-        (curTool === 'brush' || curTool === 'stack' || curTool === 'pencil' || curTool === 'erase')
+        (curTool === 'brush' ||
+          curTool === 'spraycan' ||
+          curTool === 'stack' ||
+          curTool === 'pencil' ||
+          curTool === 'pen' ||
+          curTool === 'erase')
       ) {
         setToolHolding(true);
-        if (curTool === 'brush' || curTool === 'stack' || curTool === 'erase') {
-          const holdDelayMs = curTool === 'brush' ? 75 : 135;
-          paintHoldTimerRef.current = setTimeout(() => {
-            if (!keyGestureRef.current.active || keyGestureRef.current.swiped) return;
-            keyGestureRef.current.holdStarted = true;
-            recordToolUsage(curTool);
-            startContinuousHoldTool(curTool, { pointerId: keyGestureRef.current.pointerId });
-          }, holdDelayMs);
-        }
+        const holdDelayMs = curTool === 'brush' || curTool === 'spraycan' ? 75 : 145;
+        paintHoldTimerRef.current = setTimeout(() => {
+          if (!keyGestureRef.current.active || keyGestureRef.current.swiped) return;
+          keyGestureRef.current.holdStarted = true;
+          recordToolUsage(curTool);
+          startContinuousHoldTool(curTool, { pointerId: keyGestureRef.current.pointerId });
+        }, holdDelayMs);
       }
     },
     [startContinuousHoldTool, stopBrushPainting]
@@ -2749,6 +2917,7 @@ export function useVoxelBrush({
             ? origin.clone().addScaledVector(dir, depthM)
             : hit.point;
         const roundedDepth = Number(depthM.toFixed(2));
+        const facePlaneLabel = describePencilFacePlane(worldNormal);
         const nextAnchor = {
           x: anchorPt.x,
           y: anchorPt.y,
@@ -2757,7 +2926,7 @@ export function useVoxelBrush({
           ny: worldNormal.y,
           nz: worldNormal.z,
           depthM: roundedDepth,
-          label: 'Sculpture Face',
+          label: facePlaneLabel,
           source: 'voxel',
           sharpnessScore: 1,
           locked: true
@@ -2777,12 +2946,53 @@ export function useVoxelBrush({
             compact: true
           });
           showTemporaryHint(
-            toolRef.current === 'pencil'
-              ? `Pencil locked to Sculpture Face plane (${depthLabel}) — pixels stay on this plane`
-              : `Locked to sculpture face (${depthLabel})`
+            toolRef.current === 'pencil' || toolRef.current === 'pen'
+              ? `Pencil locked to ${facePlaneLabel} (${depthLabel}) — hold to draw on this plane`
+              : `Locked to ${facePlaneLabel} (${depthLabel})`
           );
         }
         return nextAnchor;
+      }
+
+      if (
+        (toolRef.current === 'pencil' || toolRef.current === 'pen') &&
+        (voxelsRef.current?.length || 0) > 0
+      ) {
+        const activePencilScale = normalizeBlockScale(blockSizeRef.current);
+        const adjSlot = findBestAdjacentVoxelSlot({
+          rayOrigin: origin,
+          rayDir: dir,
+          voxels: voxelsRef.current,
+          step: VOXEL_STEP,
+          blockScale: activePencilScale,
+          maxDistance: 12
+        });
+        if (adjSlot) {
+          const nextAnchor = buildPencilPlaneAnchorFromFace({
+            parentVoxel: adjSlot.parentVoxel,
+            normal: { x: adjSlot.nx, y: adjSlot.ny, z: adjSlot.nz },
+            face: adjSlot.face,
+            step: VOXEL_STEP,
+            depthM: adjSlot.rayDistance
+          });
+          if (nextAnchor) {
+            reachRef.current = nextAnchor.depthM;
+            setReachMeters(nextAnchor.depthM);
+            surfaceAnchorRef.current = nextAnchor;
+            setSurfaceAnchor(nextAnchor);
+            awaitingPlaneSwitchRef.current = false;
+            setAwaitingPlaneSwitch(false);
+            if (!lastDrawAtRef.current) {
+              markDrawActivity({ preserveTimestamp: true, forceState: true });
+            }
+            if (!silent) {
+              showTemporaryHint(
+                `Pencil locked to ${nextAnchor.label} — hold to draw on this plane`
+              );
+            }
+            return nextAnchor;
+          }
+        }
       }
 
       const patch = polRef.current?.analyzeSurfacePatch?.(normX, normY);
@@ -2869,6 +3079,7 @@ export function useVoxelBrush({
       showTemporaryHint
     ]
   );
+  selectSurfaceAtScreenPointRef.current = selectSurfaceAtScreenPoint;
 
   const seedVoxelAtAnchor = useCallback(() => {
     if (!surfaceAnchor) return;
@@ -2890,20 +3101,28 @@ export function useVoxelBrush({
   }, [applyVoxelBatch, assertOriginUnblockedForPaint, ensureToolUsable, surfaceAnchor]);
 
   const drawAtCenter = useCallback(() => {
-    const curTool = toolRef.current === 'pencil' ? 'pencil' : 'brush';
+    const rawTool = toolRef.current;
+    const curTool =
+      rawTool === 'pencil' ||
+      rawTool === 'pen' ||
+      rawTool === 'spraycan' ||
+      rawTool === 'erase' ||
+      rawTool === 'stack'
+        ? rawTool
+        : 'brush';
     if (!ensureToolUsable(curTool)) return false;
-    if (!assertOriginUnblockedForPaint()) return false;
+    if (curTool !== 'erase' && !assertOriginUnblockedForPaint()) return false;
     if (modeRef.current === 'transform') {
       commitTransformAndExit('draw', curTool);
     } else if (modeRef.current !== 'draw') {
       setMode('draw');
       modeRef.current = 'draw';
     }
-    if (curTool === 'pencil' && !surfaceAnchorRef.current?.locked) {
+    if ((curTool === 'pencil' || curTool === 'pen') && !surfaceAnchorRef.current?.locked) {
       const lockedPlane = selectSurfaceAtScreenPoint(undefined, undefined, { silent: false });
       if (!lockedPlane) return false;
     }
-    const target = computeTargetVoxel(false, null);
+    const target = computeTargetVoxel(curTool === 'erase', null);
     if (!target) return false;
     applyVoxelAction(target);
     return true;
@@ -2966,22 +3185,31 @@ export function useVoxelBrush({
       dragStartRef.current = { x: e.clientX, y: e.clientY };
       tapStartRef.current = { x: e.clientX, y: e.clientY, t: performance.now() };
 
-      // Spray-can feel: when calibrated & gyro is active in Brush mode, holding thumb anywhere on
-      // the live camera screen starts fluid continuous spraying until finger lifts!
+      // Spray-can & Pencil continuous hold inside the centered 65% viewport-width target band
+      const hostRect = canvasHostRef.current?.getBoundingClientRect?.();
+      const insideCenterBand =
+        !hostRect ||
+        hostRect.width <= 0 ||
+        Math.abs((e.clientX - hostRect.left) / hostRect.width - 0.5) <= 0.325;
       if (
         calibrationReadyRef.current &&
         modeRef.current === 'draw' &&
-        toolRef.current === 'brush' &&
+        (toolRef.current === 'brush' ||
+          toolRef.current === 'spraycan' ||
+          toolRef.current === 'pencil' ||
+          toolRef.current === 'pen') &&
+        insideCenterBand &&
         !isInteractingWithLandRef?.current &&
         (rawOrientationRef.current || webxrActiveRef?.current) &&
         activeCanvasPointersRef.current.size === 1
       ) {
+        const activeHoldTool = toolRef.current;
         if (canvasSprayTimerRef.current) clearTimeout(canvasSprayTimerRef.current);
         canvasSprayTimerRef.current = setTimeout(() => {
           canvasSprayTimerRef.current = null;
           if (!tapStartRef.current || activeCanvasPointersRef.current.size !== 1) return;
           canvasSprayingRef.current = true;
-          startContinuousHoldTool('brush', { pointerId: e.pointerId });
+          startContinuousHoldTool(activeHoldTool, { pointerId: e.pointerId });
         }, 115);
       }
     },
@@ -3170,7 +3398,7 @@ export function useVoxelBrush({
             const tapTarget = computeTargetVoxel(false, { clientX: e.clientX, clientY: e.clientY });
             if (tapTarget?.action === 'off_plane') {
               showTemporaryHint(
-                `Aim at your locked ${tapTarget.planeLabel || 'plane'} or tap Switch Plane to draw on another surface.`
+                `Aim at your locked ${tapTarget.planeLabel || 'plane'} or tap the center lock icon to unlock and pick another plane.`
               );
             } else if (tapTarget?.action === 'blocked') {
               notifyBlockedByPlacedItem({
@@ -3350,6 +3578,15 @@ export function useVoxelBrush({
     handleKeyPointerCancel,
     selectSurfaceAtScreenPoint,
     unlockSurfaceAnchor,
+    spraycanStartPx,
+    setSpraycanStartPx,
+    spraycanEndPx,
+    setSpraycanEndPx,
+    spraycanStartPxRef,
+    spraycanEndPxRef,
+    spraycanStrokeDistRef,
+    spraycanProgress,
+    setSpraycanProgress,
     seedVoxelAtAnchor,
     drawAtCenter,
     handleCanvasPointerDown,
