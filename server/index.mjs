@@ -278,6 +278,8 @@ import {
   createProposal,
   createTriggerOrPropose,
   deleteLinkOrPropose,
+  deleteTriggerOrPropose,
+  updateTriggerOrPropose,
   fireTrigger,
   getLandDao,
   getProposalStatus,
@@ -3267,6 +3269,43 @@ export function createAppServer(serverOptions = {}) {
           eventData: req.body?.eventData || {}
         }),
       { abuseScope: 'trigger_fire', resourceKey: (req) => req.params.id }
+    )
+  );
+
+  const handleUpdateTrigger = handleChatRoute(
+    (req) =>
+      updateTriggerOrPropose(chatDb, {
+        triggerId: req.params.id,
+        input: req.body || {},
+        user: req.user,
+        signerAddress: req.body?.signerAddress || '',
+        asProposal: Boolean(req.body?.asProposal),
+        lat: req.body?.lat,
+        lng: req.body?.lng,
+        accuracy: req.body?.accuracy,
+        notifyMobileFn: notifyPairedMobile
+      }),
+    { abuseScope: 'trigger_create', resourceKey: (req) => req.params.id }
+  );
+  app.patch('/api/triggers/:id', requireAuth, handleUpdateTrigger);
+  app.put('/api/triggers/:id', requireAuth, handleUpdateTrigger);
+
+  app.delete(
+    '/api/triggers/:id',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        deleteTriggerOrPropose(chatDb, {
+          triggerId: req.params.id,
+          user: req.user,
+          signerAddress: req.body?.signerAddress || '',
+          asProposal: Boolean(req.body?.asProposal),
+          lat: req.body?.lat,
+          lng: req.body?.lng,
+          accuracy: req.body?.accuracy,
+          notifyMobileFn: notifyPairedMobile
+        }),
+      { abuseScope: 'trigger_create', resourceKey: (req) => req.params.id }
     )
   );
 

@@ -11,6 +11,7 @@ import { ethers } from 'ethers';
 import { sanitizeAndValidateText } from './textGuard.mjs';
 import { McpServiceError, normalizeParcelId } from './mcp/helpers.mjs';
 import { buildTriggerCreationMessage } from './daoTreasuryCrypto.mjs';
+import { validateSafeLinkUrl } from './linkService.mjs';
 import {
   generateFrameworkId,
   haversineDistanceMeters,
@@ -81,6 +82,7 @@ export function serializeTriggerRow(row, { includeSecretMeta = false } = {}) {
     isHidden: Boolean(row.is_hidden),
     unlockMode: row.unlock_mode || 'none',
     unlockHint: row.unlock_hint || '',
+    hasUnlockSecret: includeSecretMeta ? Boolean(row.unlock_secret_hash) : false,
     chatCommand: row.is_hidden && !includeSecretMeta ? '' : row.chat_command || '',
     proximityRadiusM: Number(row.proximity_radius_m || 4),
     actionType: row.action_type || 'notify',
@@ -100,11 +102,19 @@ export function serializeTriggerRow(row, { includeSecretMeta = false } = {}) {
 }
 
 /**
- * Validates and normalizes trigger creation input (used both for direct creation & proposals).
+ * Validates and normalizes trigger creation/update input (used for direct writes & proposals).
  * @param {import('./types.d.ts').DbAdapter} db
- * @param {{ parcelId: string, input?: Record<string, any> }} params
+ * @param {{ parcelId: string, input?: Record<string, any>, allowExistingSecretHash?: boolean, existingSecretHash?: string }} params
  */
-export async function validateTriggerInput(db, { parcelId, input = /** @type {Record<string, any>} */ ({}) }) {
+export async function validateTriggerInput(
+  db,
+  {
+    parcelId,
+    input = /** @type {Record<string, any>} */ ({}),
+    allowExistingSecretHash = false,
+    existingSecretHash = ''
+  }
+) {
   const cleanParcelId = normalizeParcelId(parcelId);
   const triggerType = normalizeTriggerType(input.triggerType ?? input.trigger_type);
 
@@ -175,12 +185,19 @@ export async function validateTriggerInput(db, { parcelId, input = /** @type {Re
   }
 
   const unlockSecretRaw = String(input.unlockSecret ?? input.unlock_secret ?? '').trim();
-  if (isHidden && unlockModeRaw === 'key' && !unlockSecretRaw) {
+  const canKeepExistingSecret = Boolean(allowExistingSecretHash && existingSecretHash);
+  if (isHidden && unlockModeRaw === 'key' && !unlockSecretRaw && !canKeepExistingSecret) {
     throw new McpServiceError('Hidden key-locked triggers require an unlockSecret.', 400);
   }
   const secretSource =
     unlockSecretRaw || (isHidden && unlockModeRaw === 'chat_command' ? chatCommand : '');
-  const unlockSecretHash = secretSource ? await sha256Hex(secretSource.toLowerCase()) : '';
+  const unlockSecretHash = !isHidden
+    ? ''
+    : secretSource
+      ? await sha256Hex(secretSource.toLowerCase())
+      : canKeepExistingSecret
+        ? String(existingSecretHash)
+        : '';
 
   let unlockHint = '';
   if (input.unlockHint ?? input.unlock_hint) {
@@ -210,12 +227,47 @@ export async function validateTriggerInput(db, { parcelId, input = /** @type {Re
     );
   }
 
-  const actionPayload =
-    input.actionPayload && typeof input.actionPayload === 'object'
-      ? input.actionPayload
-      : input.action_payload && typeof input.action_payload === 'object'
-        ? input.action_payload
+  const rawActionPayload =
+    input.actionPayload && typeof input.actionPayload === 'object' && !Array.isArray(input.actionPayload)
+      ? { ...input.actionPayload }
+      : input.action_payload &&
+          typeof input.action_payload === 'object' &&
+          !Array.isArray(input.action_payload)
+        ? { ...input.action_payload }
         : {};
+  const rawActionUrl = rawActionPayload.url ?? rawActionPayload.targetUrl;
+  if (rawActionUrl !== undefined && String(rawActionUrl || '').trim()) {
+    const safeUrl = validateSafeLinkUrl(String(rawActionUrl), { allowEmpty: false });
+    rawActionPayload.url = safeUrl;
+    delete rawActionPayload.targetUrl;
+  } else if (rawActionUrl !== undefined) {
+    delete rawActionPayload.url;
+    delete rawActionPayload.targetUrl;
+  }
+  if (rawActionPayload.message !== undefined && String(rawActionPayload.message || '').trim()) {
+    const msgCheck = sanitizeAndValidateText(rawActionPayload.message, {
+      fieldLabel: 'Trigger message',
+      minLen: 1,
+      maxLen: 240,
+      singleLine: false,
+      allowEmpty: true,
+      allowUrls: false
+    });
+    if (!msgCheck.ok) {
+      throw new McpServiceError(msgCheck.error, 400, {
+        policyViolation: Boolean(msgCheck.policyViolation)
+      });
+    }
+    rawActionPayload.message = msgCheck.value;
+  } else if (rawActionPayload.message !== undefined) {
+    delete rawActionPayload.message;
+  }
+  if (rawActionPayload.linkId !== undefined) {
+    const cleanLinkId = String(rawActionPayload.linkId || '').trim().slice(0, 80);
+    if (cleanLinkId) rawActionPayload.linkId = cleanLinkId;
+    else delete rawActionPayload.linkId;
+  }
+  const actionPayload = rawActionPayload;
   const actionPayloadJson = JSON.stringify(actionPayload);
   if (actionPayloadJson.length > 8192) {
     throw new McpServiceError('actionPayload exceeds maximum size (8 KB).', 400);
@@ -368,6 +420,221 @@ export async function insertTriggerRecord(
 
   const row = await db.get('SELECT * FROM land_triggers WHERE id = ?', [id]);
   return serializeTriggerRow(row, { includeSecretMeta: true });
+}
+
+/**
+ * Merges a partial patch onto an existing `land_triggers` row for re-validation.
+ * Preserves existing fields when omitted and preserves `unlock_secret_hash` unless replaced or un-hidden.
+ * @param {any} existingRow
+ * @param {Record<string, any>} [patch]
+ */
+export function mergeTriggerPatchInput(existingRow, patch = {}) {
+  const isHiddenNext =
+    patch.isHidden !== undefined
+      ? Boolean(patch.isHidden)
+      : patch.is_hidden !== undefined
+        ? Boolean(patch.is_hidden)
+        : Boolean(existingRow.is_hidden);
+  const triggerTypeNext = patch.triggerType ?? patch.trigger_type ?? existingRow.trigger_type;
+  const existingUnlockMode = existingRow.unlock_mode || (existingRow.is_hidden ? 'key' : 'none');
+  const unlockModeNext = !isHiddenNext
+    ? 'none'
+    : patch.unlockMode ??
+      patch.unlock_mode ??
+      (existingUnlockMode !== 'none'
+        ? existingUnlockMode
+        : triggerTypeNext === 'chat_command'
+          ? 'chat_command'
+          : 'key');
+
+  return {
+    sculptureId:
+      patch.sculptureId !== undefined
+        ? patch.sculptureId
+        : patch.sculpture_id !== undefined
+          ? patch.sculpture_id
+          : existingRow.sculpture_id || '',
+    triggerType: triggerTypeNext,
+    name: patch.name !== undefined ? patch.name : existingRow.name,
+    description: patch.description !== undefined ? patch.description : existingRow.description || '',
+    isHidden: isHiddenNext,
+    unlockMode: unlockModeNext,
+    unlockSecret: patch.unlockSecret ?? patch.unlock_secret ?? '',
+    unlockHint: !isHiddenNext
+      ? ''
+      : patch.unlockHint !== undefined
+        ? patch.unlockHint
+        : patch.unlock_hint !== undefined
+          ? patch.unlock_hint
+          : existingRow.unlock_hint || '',
+    chatCommand:
+      patch.chatCommand !== undefined
+        ? patch.chatCommand
+        : patch.chat_command !== undefined
+          ? patch.chat_command
+          : existingRow.chat_command || '',
+    proximityRadiusM:
+      patch.proximityRadiusM ?? patch.proximity_radius_m ?? Number(existingRow.proximity_radius_m || 4),
+    actionType: patch.actionType ?? patch.action_type ?? existingRow.action_type,
+    actionPayload:
+      patch.actionPayload !== undefined
+        ? patch.actionPayload
+        : patch.action_payload !== undefined
+          ? patch.action_payload
+          : parseJsonSafe(existingRow.action_payload_json, {}),
+    physicsMeta:
+      patch.physicsMeta !== undefined
+        ? patch.physicsMeta
+        : patch.physics_meta !== undefined
+          ? patch.physics_meta
+          : parseJsonSafe(existingRow.physics_meta_json, {}),
+    cooldownSec: patch.cooldownSec ?? patch.cooldown_sec ?? Number(existingRow.cooldown_sec || 0)
+  };
+}
+
+/**
+ * Updates an active Trigger in place (preserving `fire_count`, `last_fired_at`, and audit trail).
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ triggerId: string, validated: any, actorSub?: string, actorRole?: string, actorAddress?: string }} params
+ */
+export async function updateTriggerRecord(
+  db,
+  { triggerId, validated, actorSub = '', actorRole = 'landholder', actorAddress = '' }
+) {
+  const cleanId = String(triggerId || '').trim();
+  const existing = await db.get('SELECT * FROM land_triggers WHERE id = ? AND enabled = 1', [cleanId]);
+  if (!existing) {
+    throw new McpServiceError('Trigger not found.', 404);
+  }
+  const now = new Date().toISOString();
+  const changedFields = [];
+  if (existing.name !== validated.name) changedFields.push('name');
+  if ((existing.description || '') !== validated.description) changedFields.push('description');
+  if (existing.trigger_type !== validated.triggerType) changedFields.push('triggerType');
+  if (existing.action_type !== validated.actionType) changedFields.push('actionType');
+  if (Boolean(existing.is_hidden) !== Boolean(validated.isHidden)) changedFields.push('isHidden');
+  if ((existing.unlock_mode || 'none') !== validated.unlockMode) changedFields.push('unlockMode');
+  if ((existing.unlock_secret_hash || '') !== validated.unlockSecretHash) {
+    changedFields.push('unlockSecret');
+  }
+  if ((existing.unlock_hint || '') !== validated.unlockHint) changedFields.push('unlockHint');
+  if ((existing.chat_command || '') !== validated.chatCommand) changedFields.push('chatCommand');
+  if (Number(existing.proximity_radius_m || 4) !== Number(validated.proximityRadiusM)) {
+    changedFields.push('proximityRadiusM');
+  }
+  if (Number(existing.cooldown_sec || 0) !== Number(validated.cooldownSec)) {
+    changedFields.push('cooldownSec');
+  }
+  if ((existing.action_payload_json || '{}') !== validated.actionPayloadJson) {
+    changedFields.push('actionPayload');
+  }
+  if ((existing.physics_meta_json || '{}') !== validated.physicsMetaJson) {
+    changedFields.push('physicsMeta');
+  }
+
+  await db.run(
+    `UPDATE land_triggers
+     SET sculpture_id = ?, target_type = ?, trigger_type = ?, name = ?, description = ?,
+         is_hidden = ?, unlock_mode = ?, unlock_secret_hash = ?, unlock_hint = ?, chat_command = ?,
+         proximity_radius_m = ?, action_type = ?, action_payload_json = ?, physics_meta_json = ?,
+         cooldown_sec = ?, updated_at = ?
+     WHERE id = ?`,
+    [
+      validated.sculptureId,
+      validated.targetType,
+      validated.triggerType,
+      validated.name,
+      validated.description,
+      validated.isHidden ? 1 : 0,
+      validated.unlockMode,
+      validated.unlockSecretHash,
+      validated.unlockHint,
+      validated.chatCommand,
+      validated.proximityRadiusM,
+      validated.actionType,
+      validated.actionPayloadJson,
+      validated.physicsMetaJson,
+      validated.cooldownSec,
+      now,
+      cleanId
+    ]
+  );
+
+  await recordTriggerAudit(db, {
+    triggerId: cleanId,
+    parcelId: existing.parcel_id,
+    eventType: 'updated',
+    actorSub,
+    actorRole,
+    actorAddress,
+    detail: {
+      changedFields,
+      triggerType: validated.triggerType,
+      actionType: validated.actionType,
+      isHidden: validated.isHidden
+    }
+  });
+
+  const updated = await db.get('SELECT * FROM land_triggers WHERE id = ?', [cleanId]);
+  return serializeTriggerRow(updated, { includeSecretMeta: true });
+}
+
+/**
+ * Soft-deletes (disables) a Trigger, unbinds any active hidden links pointing to it,
+ * and records a `'deleted'` audit log entry.
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ triggerId: string, actorSub?: string, actorRole?: string, actorAddress?: string }} params
+ */
+export async function disableTriggerRecord(
+  db,
+  { triggerId, actorSub = '', actorRole = 'landholder', actorAddress = '' }
+) {
+  const cleanId = String(triggerId || '').trim();
+  const existing = await db.get('SELECT * FROM land_triggers WHERE id = ? AND enabled = 1', [cleanId]);
+  if (!existing) {
+    throw new McpServiceError('Trigger not found.', 404);
+  }
+  const now = new Date().toISOString();
+  await db.run('UPDATE land_triggers SET enabled = 0, updated_at = ? WHERE id = ?', [now, cleanId]);
+
+  let unboundLinks = 0;
+  try {
+    const boundRows = await db.all(
+      'SELECT id FROM entity_links WHERE unlock_trigger_id = ? AND enabled = 1',
+      [cleanId]
+    );
+    unboundLinks = Array.isArray(boundRows) ? boundRows.length : 0;
+    if (unboundLinks > 0) {
+      await db.run(
+        "UPDATE entity_links SET unlock_trigger_id = '', updated_at = ? WHERE unlock_trigger_id = ? AND enabled = 1",
+        [now, cleanId]
+      );
+    }
+  } catch {
+    unboundLinks = 0;
+  }
+
+  await recordTriggerAudit(db, {
+    triggerId: cleanId,
+    parcelId: existing.parcel_id,
+    eventType: 'deleted',
+    actorSub,
+    actorRole,
+    actorAddress,
+    detail: {
+      name: existing.name,
+      triggerType: existing.trigger_type,
+      actionType: existing.action_type,
+      unboundLinks
+    }
+  });
+
+  return {
+    deleted: true,
+    triggerId: cleanId,
+    parcelId: existing.parcel_id,
+    unboundLinks
+  };
 }
 
 export async function recordTriggerAudit(

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../utils/api.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
@@ -10,57 +10,14 @@ import ConsensusKeyModal from './ConsensusKeyModal.jsx';
 import ActivityGalleryModal from './ActivityGalleryModal.jsx';
 import ActivityBuilderModal from './ActivityBuilderModal.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
-
-const TRIGGER_LABELS = {
-  press_tap: '👆 Press / Tap',
-  move_drag: '✋ Move / Drag',
-  proximity_enter: '📍 Proximity',
-  chat_command: '💬 Chat Command'
-};
-
-const LINK_DIR_LABELS = {
-  bidirectional: '⇄ Pull & Send',
-  pull: '↙ Pull',
-  send: '↗ Send'
-};
-
-const FACE_OPTIONS = ['front', 'back', 'north', 'south', 'east', 'west', 'top', 'surface'];
-
-/**
- * Downscales an uploaded image File to <= 512px max dimension and <= 150 KB JPEG/WebP
- * matching the platform Media Link low-res preview contract (Decision A2).
- */
-async function downscaleMediaPreviewFile(file) {
-  const dataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Could not read image file'));
-    reader.readAsDataURL(file);
-  });
-  if (typeof document === 'undefined' || typeof Image === 'undefined') {
-    return { dataUrl, width: 256, height: 256 };
-  }
-  const img = await new Promise((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Unsupported image format'));
-    el.src = dataUrl;
-  });
-  const scale = Math.min(1, 512 / Math.max(img.width || 1, img.height || 1));
-  const width = Math.max(1, Math.round((img.width || 256) * scale));
-  const height = Math.max(1, Math.round((img.height || 256) * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return { dataUrl, width, height };
-  ctx.drawImage(img, 0, 0, width, height);
-  let out = canvas.toDataURL('image/webp', 0.78);
-  if (!out.startsWith('data:image/webp') || out.length > 195_000) {
-    out = canvas.toDataURL('image/jpeg', 0.72);
-  }
-  return { dataUrl: out, width, height };
-}
+import TriggerForm from './primitives/TriggerForm.jsx';
+import TriggerItemCard from './primitives/TriggerItemCard.jsx';
+import LinkForm from './primitives/LinkForm.jsx';
+import LinkItemCard from './primitives/LinkItemCard.jsx';
+import {
+  formatTriggerFireOutcome,
+  triggerDraftToPayload
+} from './primitives/primitivesConstants.js';
 
 /**
  * Swappable Triggers & Surface Links panel usable on both Lands (LandManagementModal)
@@ -82,15 +39,24 @@ export default function PrimitivesPanel({
   const [links, setLinks] = useState([]);
   const [hiddenLinkCount, setHiddenLinkCount] = useState(0);
   const [unlockedTriggerIds, setUnlockedTriggerIds] = useState([]);
+  const unlockedTriggerIdsRef = useRef(unlockedTriggerIds);
+  unlockedTriggerIdsRef.current = unlockedTriggerIds;
   const [role, setRole] = useState('other_human');
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(null); // { text: string, actionUrl?: string }
   const [errorMsg, setErrorMsg] = useState('');
 
+  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'triggers' | 'links'
+  const [filterQuery, setFilterQuery] = useState('');
   const [unlockInput, setUnlockInput] = useState('');
   const [showAddTrigger, setShowAddTrigger] = useState(false);
   const [showAddLink, setShowAddLink] = useState(false);
+  const [linkPreset, setLinkPreset] = useState(null);
+  const [editingTriggerId, setEditingTriggerId] = useState('');
+  const [confirmDeleteTriggerId, setConfirmDeleteTriggerId] = useState('');
+  const [confirmDeleteLinkId, setConfirmDeleteLinkId] = useState('');
+
   const [previewMediaLink, setPreviewMediaLink] = useState(null);
   const [transportOpen, setTransportOpen] = useState(false);
   const [consensusOpen, setConsensusOpen] = useState(false);
@@ -98,35 +64,12 @@ export default function PrimitivesPanel({
   const [builderOpen, setBuilderOpen] = useState(false);
   const [builderTemplate, setBuilderTemplate] = useState(null);
 
-  // Add Trigger form
-  const [trgType, setTrgType] = useState('press_tap');
-  const [trgName, setTrgName] = useState('');
-  const [trgDesc, setTrgDesc] = useState('');
-  const [trgHidden, setTrgHidden] = useState(false);
-  const [trgChatCmd, setTrgChatCmd] = useState('');
-  const [trgUnlockSecret, setTrgUnlockSecret] = useState('');
-  const [trgUnlockHint, setTrgUnlockHint] = useState('');
-  const [trgRadiusM, setTrgRadiusM] = useState(4);
-  const [trgActionType, setTrgActionType] = useState('notify');
-
-  // Add Link form
-  const [lnkType, setLnkType] = useState('web');
-  const [lnkDir, setLnkDir] = useState('bidirectional');
-  const [lnkTitle, setLnkTitle] = useState('');
-  const [lnkUrl, setLnkUrl] = useState('');
-  const [lnkTargetParcel, setLnkTargetParcel] = useState('');
-  const [lnkFace, setLnkFace] = useState('front');
-  const [lnkHidden, setLnkHidden] = useState(false);
-  const [lnkUnlockTriggerId, setLnkUnlockTriggerId] = useState('');
-  const [lnkFullResPolicy, setLnkFullResPolicy] = useState('creator_url');
-  const [lnkPreview, setLnkPreview] = useState(null);
-
   const loadPrimitives = useCallback(
     async (extraSecret = '', extraUnlockedIds = null) => {
       if (!parcelId) return;
       setLoading(true);
       try {
-        const idsToUse = extraUnlockedIds || unlockedTriggerIds;
+        const idsToUse = extraUnlockedIds || unlockedTriggerIdsRef.current;
         const [trgRes, lnkRes] = await Promise.all([
           api.listTriggers(parcelId, {
             sculptureId,
@@ -150,19 +93,33 @@ export default function PrimitivesPanel({
         setLoading(false);
       }
     },
-    [parcelId, sculptureId, unlockedTriggerIds]
+    [parcelId, sculptureId]
   );
 
   useEffect(() => {
     if (parcelId) loadPrimitives();
   }, [parcelId, sculptureId, loadPrimitives]);
 
+  const showNotice = (text, actionUrl = '') => {
+    setNotice(text ? { text, actionUrl } : null);
+    if (text) notifySettingsSaved(text);
+  };
+
+  const resetInlineModes = () => {
+    setShowAddTrigger(false);
+    setShowAddLink(false);
+    setLinkPreset(null);
+    setEditingTriggerId('');
+    setConfirmDeleteTriggerId('');
+    setConfirmDeleteLinkId('');
+  };
+
   const handleFireTrigger = async (trg) => {
     if (!trg?.id || busy) return;
     triggerHaptic('tap');
     setBusy(`fire:${trg.id}`);
     setErrorMsg('');
-    setNotice('');
+    setNotice(null);
     try {
       const res = await api.fireTrigger(trg.id, {
         chatCommand: trg.triggerType === 'chat_command' ? trg.chatCommand || unlockInput : unlockInput,
@@ -174,15 +131,8 @@ export default function PrimitivesPanel({
       triggerHaptic('success');
       const nextUnlocked = Array.from(new Set([...unlockedTriggerIds, trg.id]));
       setUnlockedTriggerIds(nextUnlocked);
-      const revealedCount = Array.isArray(res?.outcome?.revealedLinks)
-        ? res.outcome.revealedLinks.length
-        : 0;
-      const msg =
-        revealedCount > 0
-          ? `Triggered "${trg.name}" — unlocked ${revealedCount} hidden Link${revealedCount === 1 ? '' : 's'}!`
-          : `Triggered "${trg.name}" (${res?.outcome?.actionType || 'ok'})`;
-      setNotice(msg);
-      notifySettingsSaved(msg);
+      const formatted = formatTriggerFireOutcome(trg, res, links);
+      showNotice(formatted.text, formatted.actionUrl);
       await loadPrimitives(unlockInput, nextUnlocked);
     } catch (err) {
       setErrorMsg(err?.message || 'Could not fire Trigger.');
@@ -191,43 +141,23 @@ export default function PrimitivesPanel({
     }
   };
 
-  const handleCreateTrigger = async (e) => {
-    e.preventDefault();
-    if (!parcelId || !trgName.trim()) return;
+  const handleCreateTrigger = async (draft) => {
+    if (!parcelId || !draft?.name?.trim()) return;
     triggerHaptic('tap');
     setBusy('create_trigger');
     setErrorMsg('');
-    setNotice('');
+    setNotice(null);
     try {
-      const res = await api.createTrigger(parcelId, {
-        sculptureId: sculptureId || undefined,
-        triggerType: trgType,
-        name: trgName.trim(),
-        description: trgDesc.trim(),
-        isHidden: trgHidden,
-        unlockMode: trgHidden ? (trgType === 'chat_command' ? 'chat_command' : 'key') : 'none',
-        chatCommand: trgType === 'chat_command' ? trgChatCmd.trim() : '',
-        unlockSecret: trgHidden ? trgUnlockSecret.trim() || trgChatCmd.trim() : '',
-        unlockHint: trgHidden ? trgUnlockHint.trim() : '',
-        proximityRadiusM: Number(trgRadiusM || 4),
-        actionType: trgActionType,
-        ...(userLocation?.lat != null && userLocation?.lng != null
-          ? { lat: userLocation.lat, lng: userLocation.lng }
-          : {})
-      });
+      const payload = triggerDraftToPayload(draft, { sculptureId, userLocation });
+      const res = await api.createTrigger(parcelId, payload);
       triggerHaptic('success');
       const msg =
         res?.status === 'pending_approval'
-          ? `Trigger "${trgName.trim()}" submitted to the Trigger proposal queue!`
-          : `Trigger "${trgName.trim()}" added!`;
-      setNotice(msg);
-      notifySettingsSaved(msg);
-      setTrgName('');
-      setTrgDesc('');
-      setTrgChatCmd('');
-      setTrgUnlockSecret('');
-      setTrgUnlockHint('');
+          ? `Trigger "${payload.name}" submitted to the Trigger proposal queue!`
+          : `Trigger "${payload.name}" added!`;
+      showNotice(msg);
       setShowAddTrigger(false);
+      if (activeTab === 'links') setActiveTab('all');
       await loadPrimitives();
       onChanged?.();
     } catch (err) {
@@ -237,30 +167,91 @@ export default function PrimitivesPanel({
     }
   };
 
-  const handleCreateLink = async (e) => {
-    e.preventDefault();
-    if (!parcelId || !lnkTitle.trim()) return;
+  const handleUpdateTrigger = async (trigger, draft) => {
+    if (!trigger?.id || !draft?.name?.trim()) return;
+    triggerHaptic('tap');
+    setBusy(`edit_trg:${trigger.id}`);
+    setErrorMsg('');
+    setNotice(null);
+    try {
+      const payload = triggerDraftToPayload(draft, {
+        sculptureId: trigger.sculptureId || sculptureId,
+        userLocation
+      });
+      const res = await api.updateTrigger(trigger.id, payload);
+      triggerHaptic('success');
+      const msg =
+        res?.status === 'pending_approval'
+          ? `Edit for "${payload.name}" submitted to the Trigger proposal queue!`
+          : `Updated trigger "${payload.name}".`;
+      showNotice(msg);
+      setEditingTriggerId('');
+      await loadPrimitives();
+      onChanged?.();
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not update Trigger.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleDeleteTrigger = async (trigger) => {
+    if (!trigger?.id || busy) return;
+    triggerHaptic('tap');
+    setBusy(`del_trg:${trigger.id}`);
+    setErrorMsg('');
+    setNotice(null);
+    try {
+      const res = await api.deleteTrigger(trigger.id, {
+        ...(userLocation?.lat != null && userLocation?.lng != null
+          ? { lat: userLocation.lat, lng: userLocation.lng }
+          : {})
+      });
+      triggerHaptic('success');
+      const unboundNote =
+        Number(res?.unboundLinks || 0) > 0
+          ? ` (${res.unboundLinks} hidden link${res.unboundLinks === 1 ? '' : 's'} unbound)`
+          : '';
+      const msg =
+        res?.status === 'pending_approval'
+          ? `Removal of "${trigger.name}" submitted to the Trigger proposal queue.`
+          : `Deleted trigger "${trigger.name}"${unboundNote}.`;
+      showNotice(msg);
+      setConfirmDeleteTriggerId('');
+      if (editingTriggerId === trigger.id) setEditingTriggerId('');
+      await loadPrimitives();
+      onChanged?.();
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not delete Trigger.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleCreateLink = async (draft) => {
+    if (!parcelId || !draft?.title?.trim()) return;
     triggerHaptic('tap');
     setBusy('create_link');
     setErrorMsg('');
-    setNotice('');
+    setNotice(null);
     try {
+      const cleanTitle = draft.title.trim();
       const res = await api.createLink(parcelId, {
         sculptureId: sculptureId || undefined,
-        linkType: lnkType,
-        direction: lnkDir,
-        title: lnkTitle.trim(),
-        targetUrl: lnkUrl.trim(),
-        targetParcelId: lnkTargetParcel.trim(),
-        surfaceAttachment: { face: lnkFace, shapeAnchor: sculptureId ? 'object' : 'land' },
-        isHidden: lnkHidden,
-        unlockTriggerId: lnkUnlockTriggerId,
-        fullResPolicy: lnkFullResPolicy,
-        ...(lnkPreview
+        linkType: draft.linkType,
+        direction: draft.direction,
+        title: cleanTitle,
+        targetUrl: draft.targetUrl.trim(),
+        targetParcelId: draft.targetParcelId.trim(),
+        surfaceAttachment: { face: draft.face, shapeAnchor: sculptureId ? 'object' : 'land' },
+        isHidden: draft.isHidden,
+        unlockTriggerId: draft.unlockTriggerId,
+        fullResPolicy: draft.fullResPolicy,
+        ...(draft.preview
           ? {
-              previewDataUrl: lnkPreview.dataUrl,
-              previewWidth: lnkPreview.width,
-              previewHeight: lnkPreview.height
+              previewDataUrl: draft.preview.dataUrl,
+              previewWidth: draft.preview.width,
+              previewHeight: draft.preview.height
             }
           : {}),
         ...(userLocation?.lat != null && userLocation?.lng != null
@@ -270,15 +261,12 @@ export default function PrimitivesPanel({
       triggerHaptic('success');
       const msg =
         res?.status === 'pending_approval'
-          ? `Link "${lnkTitle.trim()}" submitted to the Link proposal queue!`
-          : `Link "${lnkTitle.trim()}" attached to ${lnkFace} surface!`;
-      setNotice(msg);
-      notifySettingsSaved(msg);
-      setLnkTitle('');
-      setLnkUrl('');
-      setLnkTargetParcel('');
-      setLnkPreview(null);
+          ? `Link "${cleanTitle}" submitted to the Link proposal queue!`
+          : `Link "${cleanTitle}" attached to ${draft.face} surface!`;
+      showNotice(msg);
       setShowAddLink(false);
+      setLinkPreset(null);
+      if (activeTab === 'triggers') setActiveTab('all');
       await loadPrimitives();
       onChanged?.();
     } catch (err) {
@@ -293,15 +281,19 @@ export default function PrimitivesPanel({
     triggerHaptic('tap');
     setBusy(`del:${link.id}`);
     setErrorMsg('');
-    setNotice('');
+    setNotice(null);
     try {
-      const res = await api.deleteLink(link.id);
+      const res = await api.deleteLink(link.id, {
+        ...(userLocation?.lat != null && userLocation?.lng != null
+          ? { lat: userLocation.lat, lng: userLocation.lng }
+          : {})
+      });
       const msg =
         res?.status === 'pending_approval'
           ? `Removal of "${link.title}" sent to Link proposal queue.`
           : `Removed Link "${link.title}".`;
-      setNotice(msg);
-      notifySettingsSaved(msg);
+      showNotice(msg);
+      setConfirmDeleteLinkId('');
       await loadPrimitives();
       onChanged?.();
     } catch (err) {
@@ -311,20 +303,74 @@ export default function PrimitivesPanel({
     }
   };
 
-  const handlePreviewFileChange = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleAttachHiddenLinkForTrigger = (trg) => {
+    triggerHaptic('tap');
+    resetInlineModes();
+    setLinkPreset({ isHidden: true, unlockTriggerId: trg.id, title: trg.name || '' });
+    setShowAddLink(true);
+  };
+
+  const handleTeleportLink = async (l) => {
+    triggerHaptic('tap');
     try {
-      const scaled = await downscaleMediaPreviewFile(file);
-      setLnkPreview(scaled);
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not process preview image.');
+      const dest = await api.resolveViewportTransport({
+        linkId: l.id,
+        targetParcelId: l.targetParcelId,
+        sourceParcelId: parcelId
+      });
+      onFocusParcel?.(dest.targetParcelId, dest);
+    } catch {
+      onFocusParcel?.(l.targetParcelId);
     }
   };
+
+  const triggerById = useMemo(() => {
+    const map = new Map();
+    for (const t of triggers) {
+      if (t?.id) map.set(t.id, t);
+    }
+    return map;
+  }, [triggers]);
+
+  const boundHiddenLinksByTriggerId = useMemo(() => {
+    const map = new Map();
+    for (const l of links) {
+      if (l?.unlockTriggerId) {
+        const list = map.get(l.unlockTriggerId) || [];
+        list.push(l);
+        map.set(l.unlockTriggerId, list);
+      }
+    }
+    return map;
+  }, [links]);
+
+  const normalizedQuery = filterQuery.trim().toLowerCase();
+  const filteredTriggers = useMemo(() => {
+    if (!normalizedQuery) return triggers;
+    return triggers.filter((t) =>
+      `${t.name || ''} ${t.description || ''} ${t.triggerType || ''} ${t.actionType || ''} ${t.chatCommand || ''}`
+        .toLowerCase()
+        .includes(normalizedQuery)
+    );
+  }, [triggers, normalizedQuery]);
+
+  const filteredLinks = useMemo(() => {
+    if (!normalizedQuery) return links;
+    return links.filter((l) =>
+      `${l.title || ''} ${l.targetUrl || ''} ${l.targetParcelId || ''} ${l.linkType || ''} ${l.surfaceAttachment?.face || ''}`
+        .toLowerCase()
+        .includes(normalizedQuery)
+    );
+  }, [links, normalizedQuery]);
 
   if (!parcelId) return null;
 
   const isProposalRole = role !== 'landholder';
+  const totalCount = triggers.length + links.length;
+  const showTriggersSection =
+    (activeTab === 'all' || activeTab === 'triggers') && filteredTriggers.length > 0;
+  const showLinksSection =
+    (activeTab === 'all' || activeTab === 'links') && filteredLinks.length > 0;
 
   return (
     <section
@@ -339,11 +385,11 @@ export default function PrimitivesPanel({
             Triggers ({triggers.length}) &amp; Links ({links.length})
           </strong>
           <InfoTip title="Triggers & Surface Links">
-            <strong>Triggers</strong> react to taps, drags, entering proximity, or chat commands
-            (including Hidden Triggers unlocked by a secret phrase or key). <strong>Links</strong>{' '}
-            attach to any surface of a Land or 3D Object to pull/send data, link media previews
-            (cached up to 512px / 150 KB), or connect Lands. Non-owners &amp; DAO members submit
-            changes into typed approval queues.
+            <strong>Triggers</strong> react to taps, drags, entering proximity, or chat commands —
+            you can edit or remove them anytime. <strong>Links</strong> attach to any surface of a
+            Land or 3D Object to pull/send data, link media previews (cached up to 512px / 150 KB),
+            or connect Lands. Non-owners &amp; DAO members submit changes into typed approval
+            queues.
           </InfoTip>
         </div>
         <div className="prim-header-actions">
@@ -400,24 +446,28 @@ export default function PrimitivesPanel({
             <>
               <button
                 type="button"
-                className="btn btn-xs btn-outline"
+                className={`btn btn-xs ${showAddTrigger ? 'btn-primary' : 'btn-outline'}`}
                 data-testid="prim-toggle-add-trigger-btn"
+                aria-expanded={showAddTrigger}
                 onClick={() => {
                   triggerHaptic('tap');
-                  setShowAddTrigger((v) => !v);
-                  setShowAddLink(false);
+                  const next = !showAddTrigger;
+                  resetInlineModes();
+                  setShowAddTrigger(next);
                 }}
               >
                 {showAddTrigger ? 'Close' : '+ Trigger'}
               </button>
               <button
                 type="button"
-                className="btn btn-xs btn-outline"
+                className={`btn btn-xs ${showAddLink ? 'btn-primary' : 'btn-outline'}`}
                 data-testid="prim-toggle-add-link-btn"
+                aria-expanded={showAddLink}
                 onClick={() => {
                   triggerHaptic('tap');
-                  setShowAddLink((v) => !v);
-                  setShowAddTrigger(false);
+                  const next = !showAddLink;
+                  resetInlineModes();
+                  setShowAddLink(next);
                 }}
               >
                 {showAddLink ? 'Close' : '+ Link'}
@@ -428,13 +478,42 @@ export default function PrimitivesPanel({
       </div>
 
       {errorMsg && (
-        <div className="status-banner status-banner-error" role="alert">
-          ⚠️ {errorMsg}
+        <div className="status-banner status-banner-error prim-banner" role="alert">
+          <span>⚠️ {errorMsg}</span>
+          <button
+            type="button"
+            className="prim-banner-dismiss"
+            aria-label="Dismiss error"
+            onClick={() => setErrorMsg('')}
+          >
+            ✕
+          </button>
         </div>
       )}
       {notice && (
-        <div className="status-banner status-banner-ok" role="status">
-          ✅ {notice}
+        <div className="status-banner status-banner-ok prim-banner" role="status">
+          <span>✅ {notice.text}</span>
+          <div className="prim-banner-actions">
+            {notice.actionUrl && (
+              <a
+                className="btn btn-xs btn-primary"
+                href={notice.actionUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="prim-notice-open-link"
+              >
+                Open Link ↗
+              </a>
+            )}
+            <button
+              type="button"
+              className="prim-banner-dismiss"
+              aria-label="Dismiss notice"
+              onClick={() => setNotice(null)}
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 
@@ -443,7 +522,9 @@ export default function PrimitivesPanel({
         <div className="prim-hidden-bar">
           <span className="prim-hidden-label">
             🕵️ {hiddenTriggerCount} hidden Trigger{hiddenTriggerCount === 1 ? '' : 's'}
-            {hiddenLinkCount > 0 ? ` · ${hiddenLinkCount} hidden Link${hiddenLinkCount === 1 ? '' : 's'}` : ''}
+            {hiddenLinkCount > 0
+              ? ` · ${hiddenLinkCount} hidden Link${hiddenLinkCount === 1 ? '' : 's'}`
+              : ''}
           </span>
           <div className="prim-unlock-row">
             <input
@@ -463,408 +544,161 @@ export default function PrimitivesPanel({
         </div>
       )}
 
-      {/* Add Trigger Form (Progressive Disclosure) */}
+      {/* Add Trigger Form */}
       {showAddTrigger && user && (
-        <form className="prim-form" data-testid="prim-add-trigger-form" onSubmit={handleCreateTrigger}>
-          <div className="prim-form-title">
-            <strong>{isProposalRole ? 'Propose Trigger' : 'Add Trigger'}</strong>
-            <span className="prim-role-note">
-              {isProposalRole ? 'Routes to Trigger queue for approval' : 'Activates immediately'}
-            </span>
-          </div>
-          <div className="prim-form-grid">
-            <select
-              className="input"
-              aria-label="Trigger type"
-              value={trgType}
-              onChange={(e) => setTrgType(e.target.value)}
-            >
-              <option value="press_tap">👆 Press / Tap</option>
-              <option value="move_drag">✋ Move / Drag</option>
-              <option value="proximity_enter">📍 Proximity / Enter</option>
-              <option value="chat_command">💬 Chat Command</option>
-            </select>
-            <select
-              className="input"
-              aria-label="Trigger action"
-              value={trgActionType}
-              onChange={(e) => setTrgActionType(e.target.value)}
-            >
-              <option value="notify">Show Notice</option>
-              <option value="reveal_hidden">Reveal Hidden Links</option>
-              <option value="open_link">Open Link</option>
-              <option value="reward">Reward / Faucet</option>
-            </select>
-          </div>
-          <input
-            className="input"
-            maxLength={80}
-            placeholder="Trigger name (e.g. Secret Doorbell)"
-            data-testid="prim-trigger-name-input"
-            value={trgName}
-            onChange={(e) => setTrgName(e.target.value)}
-            required
-          />
-          <input
-            className="input"
-            maxLength={240}
-            placeholder="Optional description"
-            value={trgDesc}
-            onChange={(e) => setTrgDesc(e.target.value)}
-          />
-          {trgType === 'chat_command' && (
-            <input
-              className="input mono"
-              placeholder="Chat command (e.g. /open)"
-              value={trgChatCmd}
-              onChange={(e) => setTrgChatCmd(e.target.value)}
-              required
-            />
-          )}
-          {trgType === 'proximity_enter' && (
-            <label className="prim-inline-field">
-              <span>Trigger radius (meters)</span>
-              <input
-                type="number"
-                className="input"
-                min={0.5}
-                max={50}
-                step={0.5}
-                value={trgRadiusM}
-                onChange={(e) => setTrgRadiusM(Number(e.target.value || 4))}
-              />
-            </label>
-          )}
-          <label className="gov-check-row">
-            <input
-              type="checkbox"
-              checked={trgHidden}
-              onChange={(e) => setTrgHidden(e.target.checked)}
-            />
-            <span>Hidden Trigger (unlocked via chat command or secret key)</span>
-          </label>
-          {trgHidden && (
-            <div className="prim-form-grid">
-              <input
-                className="input"
-                placeholder="Secret phrase or key"
-                value={trgUnlockSecret}
-                onChange={(e) => setTrgUnlockSecret(e.target.value)}
-              />
-              <input
-                className="input"
-                placeholder="Public clue / hint (optional)"
-                value={trgUnlockHint}
-                onChange={(e) => setTrgUnlockHint(e.target.value)}
-              />
-            </div>
-          )}
-          <button
-            type="submit"
-            className={`btn btn-primary btn-sm${busy === 'create_trigger' ? ' is-spray-pending' : ''}`}
-            data-testid="prim-trigger-submit-btn"
-            disabled={busy !== ''}
-          >
-            {busy === 'create_trigger' ? (
-              <SprayCanPendingLoader size={14} label="Saving…" testId="primitives-save-spray-loader" />
-            ) : isProposalRole ? (
-              'Submit Trigger Proposal'
-            ) : (
-              'Save Trigger'
-            )}
-          </button>
-        </form>
+        <TriggerForm
+          mode="create"
+          links={links}
+          isProposalRole={isProposalRole}
+          busy={busy === 'create_trigger'}
+          disabled={busy !== '' && busy !== 'create_trigger'}
+          onSubmit={handleCreateTrigger}
+          onCancel={() => setShowAddTrigger(false)}
+        />
       )}
 
-      {/* Add Link Form (Progressive Disclosure) */}
+      {/* Add Link Form */}
       {showAddLink && user && (
-        <form className="prim-form" data-testid="prim-add-link-form" onSubmit={handleCreateLink}>
-          <div className="prim-form-title">
-            <strong>{isProposalRole ? 'Propose Surface Link' : 'Attach Surface Link'}</strong>
-            <span className="prim-role-note">
-              {isProposalRole ? 'Routes to Link queue for approval' : 'Attaches immediately'}
-            </span>
-          </div>
-          <div className="prim-form-grid">
-            <select
-              className="input"
-              aria-label="Link type"
-              value={lnkType}
-              onChange={(e) => setLnkType(e.target.value)}
-            >
-              <option value="web">🌐 Web Link</option>
-              <option value="media">🖼️ Media (Low-Res Preview)</option>
-              <option value="old_medium">🎞️ Old Medium / Archive</option>
-              <option value="land">🗺️ Another Land</option>
-              <option value="app">📱 Linked App</option>
-              <option value="transport">🌀 Transport Link</option>
-            </select>
-            <select
-              className="input"
-              aria-label="Link direction"
-              value={lnkDir}
-              onChange={(e) => setLnkDir(e.target.value)}
-            >
-              <option value="bidirectional">⇄ Bidirectional</option>
-              <option value="pull">↙ Pull</option>
-              <option value="send">↗ Send</option>
-            </select>
-          </div>
-          <div className="prim-form-grid">
-            <input
-              className="input"
-              maxLength={80}
-              placeholder="Link title"
-              data-testid="prim-link-title-input"
-              value={lnkTitle}
-              onChange={(e) => setLnkTitle(e.target.value)}
-              required
-            />
-            <select
-              className="input"
-              aria-label="Surface face"
-              value={lnkFace}
-              onChange={(e) => setLnkFace(e.target.value)}
-            >
-              {FACE_OPTIONS.map((f) => (
-                <option key={f} value={f}>
-                  Surface: {f}
-                </option>
-              ))}
-            </select>
-          </div>
-          {lnkType === 'land' || lnkType === 'transport' ? (
-            <input
-              className="input mono"
-              placeholder="Target Land ID (e.g. GLAND-9Q9P1)"
-              value={lnkTargetParcel}
-              onChange={(e) => setLnkTargetParcel(e.target.value)}
-            />
-          ) : null}
-          <input
-            className="input"
-            type="url"
-            placeholder="https:// destination URL"
-            data-testid="prim-link-url-input"
-            value={lnkUrl}
-            onChange={(e) => setLnkUrl(e.target.value)}
-            required={lnkType !== 'land' && lnkType !== 'transport'}
-          />
-          {(lnkType === 'media' || lnkType === 'old_medium') && (
-            <div className="prim-media-box">
-              <label className="prim-inline-field">
-                <span>Low-res preview image (auto-resized ≤512px / 150 KB)</span>
-                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handlePreviewFileChange} />
-              </label>
-              {lnkPreview && (
-                <img
-                  src={lnkPreview.dataUrl}
-                  alt="Low-res media preview"
-                  className="prim-thumb-preview"
-                />
-              )}
-              <select
-                className="input"
-                aria-label="Higher-resolution viewing policy"
-                value={lnkFullResPolicy}
-                onChange={(e) => setLnkFullResPolicy(e.target.value)}
-              >
-                <option value="creator_url">Full-res via Creator URL</option>
-                <option value="linked_app">Full-res via Linked App</option>
-                <option value="on_land_unlock">Full-res unlocked On-Land</option>
-              </select>
-            </div>
-          )}
-          <label className="gov-check-row">
-            <input
-              type="checkbox"
-              checked={lnkHidden}
-              onChange={(e) => setLnkHidden(e.target.checked)}
-            />
-            <span>Hidden Link (revealed when a Trigger fires)</span>
-          </label>
-          {lnkHidden && triggers.length > 0 && (
-            <select
-              className="input"
-              value={lnkUnlockTriggerId}
-              onChange={(e) => setLnkUnlockTriggerId(e.target.value)}
-            >
-              <option value="">Optional: bind unlock to a Trigger…</option>
-              {triggers.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} ({t.triggerType})
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="submit"
-            className={`btn btn-primary btn-sm${busy === 'create_link' ? ' is-spray-pending' : ''}`}
-            data-testid="prim-link-submit-btn"
-            disabled={busy !== ''}
-          >
-            {busy === 'create_link' ? (
-              <SprayCanPendingLoader size={15} label="Attaching…" />
-            ) : isProposalRole ? (
-              'Submit Link Proposal'
-            ) : (
-              'Attach Link'
-            )}
-          </button>
-        </form>
+        <LinkForm
+          triggers={triggers}
+          preset={linkPreset}
+          isProposalRole={isProposalRole}
+          busy={busy === 'create_link'}
+          disabled={busy !== '' && busy !== 'create_link'}
+          onSubmit={handleCreateLink}
+          onCancel={() => {
+            setShowAddLink(false);
+            setLinkPreset(null);
+          }}
+          onError={setErrorMsg}
+        />
       )}
 
-      {/* Active Triggers List */}
+      {/* Segmented filter tabs + search when managing multiple items */}
+      {totalCount > 0 && (triggers.length > 0 && links.length > 0 || totalCount >= 4) && (
+        <div className="prim-toolbar" data-testid="prim-filter-toolbar">
+          <div className="prim-tabs" role="tablist" aria-label="Filter Triggers and Links">
+            {[
+              { id: 'all', label: `All (${totalCount})` },
+              { id: 'triggers', label: `Triggers (${triggers.length})` },
+              { id: 'links', label: `Links (${links.length})` }
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                data-testid={`prim-tab-${tab.id}`}
+                className={`prim-tab ${activeTab === tab.id ? 'is-active' : ''}`.trim()}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {totalCount >= 4 && (
+            <input
+              type="search"
+              className="input prim-search-input"
+              placeholder="Filter…"
+              aria-label="Filter triggers and links"
+              data-testid="prim-filter-input"
+              value={filterQuery}
+              onChange={(e) => setFilterQuery(e.target.value)}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Active Triggers & Links Lists */}
       {loading && triggers.length === 0 && links.length === 0 ? (
-        <div className="prim-muted">Loading Triggers &amp; Links…</div>
+        <div className="prim-muted prim-loading-row">
+          <SprayCanPendingLoader size={14} label="Loading Triggers & Links…" />
+        </div>
       ) : (
         <div className="prim-lists">
-          {triggers.length > 0 && (
+          {showTriggersSection && (
             <div className="prim-group">
-              <div className="prim-group-label">Triggers</div>
-              {triggers.map((t) => (
-                <div key={t.id} className="prim-item-row" data-testid={`prim-trigger-row-${t.id}`}>
-                  <div className="prim-item-info">
-                    <div className="prim-item-title">
-                      <span>{t.name}</span>
-                      <span className="prim-chip">
-                        {TRIGGER_LABELS[t.triggerType] || t.triggerType}
-                      </span>
-                      {t.isHidden && <span className="prim-chip is-hidden">🕵️ Hidden</span>}
-                    </div>
-                    {t.description && <div className="prim-item-desc">{t.description}</div>}
-                    <div className="prim-item-meta mono">
-                      Action: {t.actionType} · Fired {t.fireCount}×
-                      {t.chatCommand ? ` · ${t.chatCommand}` : ''}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className={`btn btn-xs btn-primary${busy === `fire:${t.id}` ? ' is-spray-pending' : ''}`}
-                    data-testid={`prim-fire-trigger-${t.id}`}
-                    disabled={busy !== ''}
-                    onClick={() => handleFireTrigger(t)}
-                  >
-                    {busy === `fire:${t.id}` ? (
-                      <SprayCanPendingLoader size={13} />
-                    ) : (
-                      '⚡ Fire'
-                    )}
-                  </button>
-                </div>
+              <div className="prim-group-label">
+                <span>Triggers</span>
+                <span className="prim-group-count">{filteredTriggers.length}</span>
+              </div>
+              {filteredTriggers.map((t) => (
+                <TriggerItemCard
+                  key={t.id}
+                  trigger={t}
+                  links={links}
+                  boundHiddenLinks={boundHiddenLinksByTriggerId.get(t.id) || []}
+                  canManage={Boolean(user)}
+                  isProposalRole={isProposalRole}
+                  isEditing={editingTriggerId === t.id}
+                  isConfirmingDelete={confirmDeleteTriggerId === t.id}
+                  busyKey={busy}
+                  onFire={handleFireTrigger}
+                  onStartEdit={(trg) => {
+                    triggerHaptic('tap');
+                    resetInlineModes();
+                    setEditingTriggerId(trg.id);
+                  }}
+                  onCancelEdit={() => setEditingTriggerId('')}
+                  onSaveEdit={handleUpdateTrigger}
+                  onRequestDelete={(trg) => {
+                    triggerHaptic('tap');
+                    setEditingTriggerId('');
+                    setConfirmDeleteLinkId('');
+                    setConfirmDeleteTriggerId((prev) => (prev === trg.id ? '' : trg.id));
+                  }}
+                  onCancelDelete={() => setConfirmDeleteTriggerId('')}
+                  onConfirmDelete={handleDeleteTrigger}
+                  onAttachHiddenLink={handleAttachHiddenLinkForTrigger}
+                />
               ))}
             </div>
           )}
 
-          {links.length > 0 && (
+          {showLinksSection && (
             <div className="prim-group">
-              <div className="prim-group-label">Surface Links</div>
-              {links.map((l) => (
-                <div key={l.id} className="prim-item-row" data-testid={`prim-link-row-${l.id}`}>
-                  {l.media?.previewUrl && (
-                    <button
-                      type="button"
-                      className="prim-link-thumb-btn"
-                      aria-label={`Preview media ${l.title}`}
-                      data-testid={`prim-media-preview-trigger-${l.id}`}
-                      onClick={() => {
-                        triggerHaptic('tap');
-                        setPreviewMediaLink(l);
-                      }}
-                    >
-                      <img
-                        src={l.media.previewUrl}
-                        alt={l.title}
-                        className="prim-link-thumb"
-                      />
-                    </button>
-                  )}
-                  <div className="prim-item-info">
-                    <div className="prim-item-title">
-                      <span>{l.title}</span>
-                      <span className="prim-chip">{l.linkType}</span>
-                      <span className="prim-chip">
-                        {LINK_DIR_LABELS[l.direction] || l.direction}
-                      </span>
-                      {l.surfaceAttachment?.face && (
-                        <span className="prim-chip">◻ {l.surfaceAttachment.face}</span>
-                      )}
-                    </div>
-                    {l.targetParcelId && (
-                      <div className="prim-item-meta mono">Target Land: {l.targetParcelId}</div>
-                    )}
-                    {l.media?.fullResPolicy && (l.linkType === 'media' || l.linkType === 'old_medium') && (
-                      <div className="prim-item-meta">
-                        Full-res policy: {l.media.fullResPolicy.replace(/_/g, ' ')}
-                      </div>
-                    )}
-                  </div>
-                  <div className="prim-item-actions">
-                    {(l.linkType === 'media' || l.linkType === 'old_medium') && (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-primary"
-                        data-testid={`prim-media-preview-btn-${l.id}`}
-                        onClick={() => {
-                          triggerHaptic('tap');
-                          setPreviewMediaLink(l);
-                        }}
-                      >
-                        Preview
-                      </button>
-                    )}
-                    {l.targetParcelId && onFocusParcel && (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-primary"
-                        data-testid={`prim-teleport-link-${l.id}`}
-                        onClick={async () => {
-                          triggerHaptic('tap');
-                          try {
-                            const dest = await api.resolveViewportTransport({
-                              linkId: l.id,
-                              targetParcelId: l.targetParcelId,
-                              sourceParcelId: parcelId
-                            });
-                            onFocusParcel(dest.targetParcelId, dest);
-                          } catch {
-                            onFocusParcel(l.targetParcelId);
-                          }
-                        }}
-                      >
-                        🚀 Go
-                      </button>
-                    )}
-                    {l.targetUrl && l.linkType !== 'media' && l.linkType !== 'old_medium' && (
-                      <a
-                        className="btn btn-xs btn-outline"
-                        href={l.targetUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Open ↗
-                      </a>
-                    )}
-                    {user && (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-danger"
-                        disabled={busy !== ''}
-                        aria-label={`Remove link ${l.title}`}
-                        onClick={() => handleDeleteLink(l)}
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
-                </div>
+              <div className="prim-group-label">
+                <span>Surface Links</span>
+                <span className="prim-group-count">{filteredLinks.length}</span>
+              </div>
+              {filteredLinks.map((l) => (
+                <LinkItemCard
+                  key={l.id}
+                  link={l}
+                  boundTrigger={l.unlockTriggerId ? triggerById.get(l.unlockTriggerId) || null : null}
+                  canManage={Boolean(user)}
+                  isProposalRole={isProposalRole}
+                  isConfirmingDelete={confirmDeleteLinkId === l.id}
+                  busyKey={busy}
+                  onPreviewMedia={(item) => {
+                    triggerHaptic('tap');
+                    setPreviewMediaLink(item);
+                  }}
+                  onTeleport={onFocusParcel ? handleTeleportLink : null}
+                  onRequestDelete={(item) => {
+                    triggerHaptic('tap');
+                    setConfirmDeleteTriggerId('');
+                    setConfirmDeleteLinkId((prev) => (prev === item.id ? '' : item.id));
+                  }}
+                  onCancelDelete={() => setConfirmDeleteLinkId('')}
+                  onConfirmDelete={handleDeleteLink}
+                />
               ))}
             </div>
           )}
 
-          {triggers.length === 0 && links.length === 0 && (
+          {totalCount === 0 && (
+            <div className="prim-muted">No Triggers or Surface Links attached yet.</div>
+          )}
+
+          {totalCount > 0 && !showTriggersSection && !showLinksSection && (
             <div className="prim-muted">
-              No Triggers or Surface Links attached yet.
+              {normalizedQuery
+                ? `No matches for "${filterQuery.trim()}".`
+                : activeTab === 'triggers'
+                  ? 'No Triggers attached yet.'
+                  : 'No Surface Links attached yet.'}
             </div>
           )}
         </div>

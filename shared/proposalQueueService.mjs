@@ -27,7 +27,10 @@ import {
   verifyLandPresence
 } from './frameworkPermissions.mjs';
 import {
+  disableTriggerRecord,
   insertTriggerRecord,
+  mergeTriggerPatchInput,
+  updateTriggerRecord,
   validateTriggerInput,
   verifyTriggerCreationSignature
 } from './triggerService.mjs';
@@ -677,6 +680,177 @@ export async function createLinkOrPropose(
 }
 
 /**
+ * Unified Trigger update entry point:
+ * - Pre-DAO Landholder (or trigger creator on an `open_direct` Land with public triggers enabled): updates directly.
+ * - DAO Member / Other Human / AI Agent: routes into the typed `trigger` proposal queue.
+ */
+export async function updateTriggerOrPropose(
+  db,
+  {
+    triggerId,
+    input = {},
+    user,
+    signerAddress = '',
+    isAgentRequest = false,
+    pairing = null,
+    asProposal = false,
+    lat = null,
+    lng = null,
+    accuracy = null,
+    notifyMobileFn = null
+  }
+) {
+  if (!user) throw new McpServiceError('Authentication required to modify a Trigger.', 401);
+  const cleanId = String(triggerId || '').trim();
+  const existing = await db.get('SELECT * FROM land_triggers WHERE id = ? AND enabled = 1', [cleanId]);
+  if (!existing) throw new McpServiceError('Trigger not found.', 404);
+
+  const roleCtx = await resolveActorLandRole(db, {
+    parcelId: existing.parcel_id,
+    user,
+    signerAddress,
+    isAgentRequest,
+    pairing
+  });
+
+  const mergedInput = mergeTriggerPatchInput(existing, input || {});
+  const validated = await validateTriggerInput(db, {
+    parcelId: roleCtx.parcel.parcelId,
+    input: mergedInput,
+    allowExistingSecretHash: true,
+    existingSecretHash: String(existing.unlock_secret_hash || '')
+  });
+
+  const isOwnOpenDirect = Boolean(
+    !roleCtx.isDaoActive &&
+      !roleCtx.isAgent &&
+      existing.created_by_sub &&
+      existing.created_by_sub === roleCtx.actorSub &&
+      roleCtx.landSettings.publicEditMode === 'open_direct' &&
+      roleCtx.landSettings.allowPublicTriggers
+  );
+  const canDirect = !asProposal && (roleCtx.canExecuteDirectly || isOwnOpenDirect);
+
+  if (canDirect) {
+    const trigger = await updateTriggerRecord(db, {
+      triggerId: existing.id,
+      validated,
+      actorSub: roleCtx.actorSub,
+      actorRole: roleCtx.role,
+      actorAddress: signerAddress || roleCtx.actorAddress
+    });
+    return { status: 'updated', executedDirectly: true, trigger };
+  }
+
+  return createProposal(db, {
+    parcelId: existing.parcel_id,
+    sculptureId: validated.sculptureId || existing.sculpture_id || '',
+    queueType: 'trigger',
+    action: 'update_trigger',
+    title: `Update Trigger: ${validated.name}`,
+    summary: `Modify Trigger ${existing.id} ("${existing.name}" -> "${validated.name}", ${validated.triggerType} / ${validated.actionType}) on ${existing.parcel_id}.`,
+    payload: {
+      triggerId: existing.id,
+      triggerInput: {
+        name: validated.name,
+        description: validated.description,
+        triggerType: validated.triggerType,
+        sculptureId: validated.sculptureId,
+        isHidden: validated.isHidden,
+        unlockMode: validated.unlockMode,
+        chatCommand: validated.chatCommand,
+        unlockHint: validated.unlockHint,
+        proximityRadiusM: validated.proximityRadiusM,
+        actionType: validated.actionType,
+        actionPayload: validated.actionPayload,
+        physicsMeta: validated.physicsMeta,
+        cooldownSec: validated.cooldownSec
+      },
+      // Persist pre-hashed secret so plaintext never sits in proposal_queues
+      unlockSecretHash: validated.unlockSecretHash
+    },
+    user,
+    signerAddress: signerAddress || roleCtx.actorAddress,
+    isAgentRequest,
+    pairing,
+    lat,
+    lng,
+    accuracy,
+    notifyMobileFn
+  });
+}
+
+/**
+ * Unified Trigger deletion entry point:
+ * - Pre-DAO Landholder (or trigger creator on an `open_direct` Land with public triggers enabled): disables directly.
+ * - DAO Member / Other Human / AI Agent: routes into the typed `trigger` proposal queue.
+ */
+export async function deleteTriggerOrPropose(
+  db,
+  {
+    triggerId,
+    user,
+    signerAddress = '',
+    isAgentRequest = false,
+    pairing = null,
+    asProposal = false,
+    lat = null,
+    lng = null,
+    accuracy = null,
+    notifyMobileFn = null
+  }
+) {
+  if (!user) throw new McpServiceError('Authentication required to delete a Trigger.', 401);
+  const cleanId = String(triggerId || '').trim();
+  const existing = await db.get('SELECT * FROM land_triggers WHERE id = ? AND enabled = 1', [cleanId]);
+  if (!existing) throw new McpServiceError('Trigger not found.', 404);
+
+  const roleCtx = await resolveActorLandRole(db, {
+    parcelId: existing.parcel_id,
+    user,
+    signerAddress,
+    isAgentRequest,
+    pairing
+  });
+
+  const isOwnOpenDirect = Boolean(
+    !roleCtx.isDaoActive &&
+      !roleCtx.isAgent &&
+      existing.created_by_sub &&
+      existing.created_by_sub === roleCtx.actorSub &&
+      roleCtx.landSettings.publicEditMode === 'open_direct' &&
+      roleCtx.landSettings.allowPublicTriggers
+  );
+  if (!asProposal && (roleCtx.canExecuteDirectly || isOwnOpenDirect)) {
+    const res = await disableTriggerRecord(db, {
+      triggerId: existing.id,
+      actorSub: roleCtx.actorSub,
+      actorRole: roleCtx.role,
+      actorAddress: signerAddress || roleCtx.actorAddress
+    });
+    return { status: 'deleted', executedDirectly: true, ...res };
+  }
+
+  return createProposal(db, {
+    parcelId: existing.parcel_id,
+    sculptureId: existing.sculpture_id || '',
+    queueType: 'trigger',
+    action: 'delete_trigger',
+    title: `Remove Trigger: ${existing.name}`,
+    summary: `Disable Trigger ${existing.id} ("${existing.name}") on ${existing.parcel_id}.`,
+    payload: { triggerId: existing.id },
+    user,
+    signerAddress: signerAddress || roleCtx.actorAddress,
+    isAgentRequest,
+    pairing,
+    lat,
+    lng,
+    accuracy,
+    notifyMobileFn
+  });
+}
+
+/**
  * Unified Link deletion entry point (pre-DAO Landholder deletes directly; DAO/Agents propose).
  */
 export async function deleteLinkOrPropose(
@@ -912,6 +1086,42 @@ async function executeAcceptedProposal(
       creatorSignerAddress: row.proposer_address || ''
     });
     return { executed: true, action, trigger };
+  }
+
+  if (action === 'update_trigger') {
+    const targetId = String(payload.triggerId || '').trim();
+    const existing = await db.get('SELECT * FROM land_triggers WHERE id = ? AND enabled = 1', [targetId]);
+    if (!existing) {
+      throw new McpServiceError('Trigger not found or already deleted.', 404);
+    }
+    const merged = mergeTriggerPatchInput(existing, payload.triggerInput || payload);
+    const validated = await validateTriggerInput(db, {
+      parcelId: row.parcel_id,
+      input: merged,
+      allowExistingSecretHash: true,
+      existingSecretHash: String(payload.unlockSecretHash || existing.unlock_secret_hash || '')
+    });
+    if (payload.unlockSecretHash && validated.isHidden) {
+      validated.unlockSecretHash = String(payload.unlockSecretHash);
+    }
+    const trigger = await updateTriggerRecord(db, {
+      triggerId: targetId,
+      validated,
+      actorSub: row.proposer_sub,
+      actorRole: row.proposer_role,
+      actorAddress: row.proposer_address || ''
+    });
+    return { executed: true, action, trigger };
+  }
+
+  if (action === 'delete_trigger') {
+    const res = await disableTriggerRecord(db, {
+      triggerId: payload.triggerId,
+      actorSub: row.proposer_sub,
+      actorRole: row.proposer_role,
+      actorAddress: row.proposer_address || ''
+    });
+    return { executed: true, action, ...res };
   }
 
   if (action === 'create_link') {

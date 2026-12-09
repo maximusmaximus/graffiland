@@ -293,6 +293,8 @@ import {
   createProposal,
   createTriggerOrPropose,
   deleteLinkOrPropose,
+  deleteTriggerOrPropose,
+  updateTriggerOrPropose,
   fireTrigger,
   getLandDao,
   getProposalStatus,
@@ -5608,6 +5610,51 @@ export default {
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Trigger execution failed', { user, scope: 'trigger_fire' });
+      }
+    }
+
+    const mutateTriggerMatch = pathname.match(/^\/api\/triggers\/([^/]+)$/);
+    if (
+      mutateTriggerMatch &&
+      (request.method === 'PATCH' || request.method === 'PUT' || request.method === 'DELETE')
+    ) {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const triggerId = decodeURIComponent(mutateTriggerMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('trigger_create', { user, resourceKey: triggerId });
+        if (request.method === 'DELETE') {
+          const out = await deleteTriggerOrPropose(d1Adapter, {
+            triggerId,
+            user,
+            signerAddress: body?.signerAddress || '',
+            asProposal: Boolean(body?.asProposal),
+            lat: body?.lat,
+            lng: body?.lng,
+            accuracy: body?.accuracy,
+            notifyMobileFn: notifyWorkerMobile
+          });
+          return jsonResponse(out, 200, request);
+        }
+        const out = await updateTriggerOrPropose(d1Adapter, {
+          triggerId,
+          input: body,
+          user,
+          signerAddress: body?.signerAddress || '',
+          asProposal: Boolean(body?.asProposal),
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          notifyMobileFn: notifyWorkerMobile
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(
+          err,
+          request.method === 'DELETE' ? 'Trigger removal failed' : 'Trigger update failed',
+          { user, scope: 'trigger_create' }
+        );
       }
     }
 

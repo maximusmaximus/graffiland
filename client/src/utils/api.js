@@ -795,6 +795,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
+  updateTrigger: (triggerId, payload = {}) =>
+    request(`/api/triggers/${encodeURIComponent(triggerId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }),
+  deleteTrigger: (triggerId, payload = {}) =>
+    request(`/api/triggers/${encodeURIComponent(triggerId)}`, {
+      method: 'DELETE',
+      body: JSON.stringify(payload)
+    }),
   fireTrigger: (triggerId, payload = {}) =>
     request(`/api/triggers/${encodeURIComponent(triggerId)}/fire`, {
       method: 'POST',

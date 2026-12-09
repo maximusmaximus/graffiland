@@ -114,9 +114,11 @@ import {
   createProposal,
   createTriggerOrPropose,
   deleteLinkOrPropose,
+  deleteTriggerOrPropose,
   getProposalStatus,
   listProposals,
-  respondToProposal
+  respondToProposal,
+  updateTriggerOrPropose
 } from './proposalQueueService.mjs';
 import {
   activateLandDao,
@@ -253,6 +255,7 @@ export {
   createProposal,
   createTriggerOrPropose,
   deleteLinkOrPropose,
+  deleteTriggerOrPropose,
   fireTrigger,
   getLandDao,
   getProposalStatus,
@@ -262,6 +265,7 @@ export {
   listProposals,
   listTriggerAuditLog,
   listTriggers,
+  updateTriggerOrPropose,
   recordTreasuryDeposit,
   respondToProposal,
   voteDaoProposal,
