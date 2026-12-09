@@ -5,7 +5,7 @@ import {
   normalizeLandOgImageMode
 } from '../../../shared/landOgImage.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
-import { api } from '../utils/api.js';
+import { api, getStoredToken } from '../utils/api.js';
 import {
   buildLandOgShareUrl,
   copyToClipboard
@@ -21,8 +21,10 @@ import {
   buildLandOgImageUrl,
   composeBrandedOgPng,
   isLandSculptureListReadyForOg,
+  LAND_OG_SYNCED_EVENT,
   readImageFileAsDataUrl,
-  RECOMMENDED_OG_DIMENSIONS
+  RECOMMENDED_OG_DIMENSIONS,
+  recordSyncedLandOgComposition
 } from '../utils/ogShareComposer.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import BrandLogo from './BrandLogo.jsx';
@@ -184,25 +186,50 @@ export default function LandOgPreviewCard({
       if (cancelled) return;
       if (composed) setLocalComposedUrl(composed);
 
-      // Persist fresh WebGL 3D snapshot when Land Holder opens Land Details so X/Signal stay current
+      // Persist fresh WebGL 3D snapshot when Land Holder — or any signed-in viewer with a complete
+      // render (race-safe backfillOnly) — views a stale auto preview so X/Signal match the real art.
       const canPersistRealShot =
         Boolean(shot?.isRealWebgl) &&
         (shot.expectedArtworkCount === 0 || shot.mountedArtworkCount > 0);
+      let hasViewerToken = false;
+      try {
+        hasViewerToken = typeof localStorage !== 'undefined' && Boolean(getStoredToken());
+      } catch {
+        hasViewerToken = false;
+      }
+      const canBackfillAsViewer =
+        !isLandOwner &&
+        hasViewerToken &&
+        (shot.expectedArtworkCount === 0 || Boolean(shot?.isComplete));
       const syncKey = `${parcelId}:${liveContentSig}`;
-      if (isLandOwner && composed && canPersistRealShot && autoSyncedKeyRef.current !== syncKey) {
+      if (
+        (isLandOwner || canBackfillAsViewer) &&
+        composed &&
+        canPersistRealShot &&
+        autoSyncedKeyRef.current !== syncKey
+      ) {
         autoSyncedKeyRef.current = syncKey;
         try {
           const res = await api.updateLandOgSettings(parcelId, {
             autoPreviewDataUrl: composed,
-            contentSig: liveContentSig
+            contentSig: liveContentSig,
+            ...(canBackfillAsViewer ? { backfillOnly: true } : {})
           });
-          if (!cancelled && res?.settings) {
-            setAutoSnapshotUrl(res.settings.ogPreviewImageUrl || composed);
-            setAutoSnapshotSig(res.settings.ogPreviewSig || liveContentSig);
-            onOgSettingsUpdated?.(res.settings);
+          if (res?.settings) {
+            if (shot.isComplete || !shot.expectedArtworkCount) {
+              recordSyncedLandOgComposition(parcelId, liveContentSig, {
+                composed,
+                settings: res.settings
+              });
+            }
+            if (!cancelled) {
+              setAutoSnapshotUrl(res.settings.ogPreviewImageUrl || composed);
+              setAutoSnapshotSig(res.settings.ogPreviewSig || liveContentSig);
+              onOgSettingsUpdated?.(res.settings);
+            }
           }
         } catch {
-          // Non-fatal: server dynamically renders fresh best-angled PNG as fallback
+          // Non-fatal: server serves matching-count real capture or dynamic PNG fallback
         }
       }
     }
@@ -223,6 +250,26 @@ export default function LandOgPreviewCard({
     unitSystem,
     onOgSettingsUpdated
   ]);
+
+  useEffect(() => {
+    if (!parcelId || typeof window === 'undefined') return undefined;
+    const targetPid = String(parcelId).trim().toUpperCase();
+    const onSynced = (ev) => {
+      const detail = ev?.detail;
+      if (!detail || String(detail.parcelId || '').toUpperCase() !== targetPid) return;
+      if (detail.settings?.ogPreviewImageUrl) {
+        setAutoSnapshotUrl(detail.settings.ogPreviewImageUrl);
+      }
+      if (detail.settings?.ogPreviewSig) {
+        setAutoSnapshotSig(detail.settings.ogPreviewSig);
+      }
+      if (detail.composed) {
+        setLocalComposedUrl(detail.composed);
+      }
+    };
+    window.addEventListener(LAND_OG_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(LAND_OG_SYNCED_EVENT, onSynced);
+  }, [parcelId]);
 
   async function handleTogglePreviewEnabled(enabled) {
     if (!isLandOwner || !parcelId || busy) return;
@@ -519,15 +566,22 @@ export default function LandOgPreviewCard({
                 landName: landDisplayName,
                 version: ogMeta.shareVersion
               });
+              const syncedPreviewUrl =
+                ogMode === 'custom'
+                  ? customUrl
+                  : ogMode === 'auto' && isAutoFresh
+                    ? displaySrc || autoSnapshotUrl
+                    : '';
               const opened = openShareHub({
                 kind: 'land',
                 parcelId,
-                parcel,
+                parcel: effectiveParcel,
+                sculptures: visibleSculptures,
                 title: landDisplayName,
                 landName: landDisplayName,
                 subtitle: parcelId,
                 shareUrl,
-                previewImageUrl: displaySrc || parcel?.ogPreviewImageUrl || '',
+                previewImageUrl: syncedPreviewUrl,
                 isOwnLand: Boolean(isLandOwner),
                 version: ogMeta.shareVersion
               });

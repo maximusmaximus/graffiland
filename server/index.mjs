@@ -87,6 +87,7 @@ import {
   buildLandSharePageHtml,
   buildRangeAwareResponsePayload,
   buildSculptureSharePageHtml,
+  canServeStaleRealLandPreview,
   computeLandOgContentSig,
   computeSculptureOgContentSig,
   decodeOgImageDataUrl,
@@ -3011,6 +3012,21 @@ export function createAppServer(serverOptions = {}) {
           outMime = stored.mime || 'image/png';
           ogSource = 'auto-3d-fresh';
         }
+      } else if (
+        canServeStaleRealLandPreview({
+          ogMode,
+          autoUrl,
+          autoSig,
+          liveSig,
+          sculptures: parcelSculptures
+        })
+      ) {
+        const stored = decodeOgImageDataUrl(autoUrl);
+        if (stored?.bytes?.length) {
+          outBytes = stored.bytes;
+          outMime = stored.mime || 'image/png';
+          ogSource = 'auto-3d-stale-mesh';
+        }
       }
 
       if (!outBytes) {
@@ -3023,7 +3039,9 @@ export function createAppServer(serverOptions = {}) {
       }
 
       const isDynamicFallback =
-        ogSource === 'dynamic-isometric' || ogSource === 'dynamic-sculpture';
+        ogSource === 'dynamic-isometric' ||
+        ogSource === 'dynamic-sculpture' ||
+        ogSource === 'auto-3d-stale-mesh';
       return sendRangeAwareOgResponse(req, res, {
         bytes: outBytes,
         contentType: outMime,
@@ -3242,6 +3260,16 @@ export function createAppServer(serverOptions = {}) {
             actorKey: `user:${req.user.id}`,
             scope: 'land_og',
             content: req.body.customImageDataUrl
+          });
+        } else if (
+          req.body?.backfillOnly &&
+          typeof req.body?.autoPreviewDataUrl === 'string' &&
+          req.body.autoPreviewDataUrl
+        ) {
+          await checkOrRecordMediaUploadDedupe(chatDb, {
+            actorKey: `user:${req.user.id}`,
+            scope: 'land_og_backfill',
+            content: req.body.autoPreviewDataUrl
           });
         }
         return updateLandOgSettings(chatDb, {

@@ -55,7 +55,10 @@ import {
   formatLeaderPolylinePoints
 } from '../utils/map3dLabelOverlay.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
-import { syncLandOgPreviewIfStale } from '../utils/ogShareComposer.js';
+import {
+  LAND_OG_SYNCED_EVENT,
+  syncLandOgPreviewIfStale
+} from '../utils/ogShareComposer.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
 import {
   computeNeighborEdgeArrows,
@@ -745,10 +748,12 @@ export default function PlotVisitView({
     [activeParcel?.ogPreviewUpdatedAt, activeParcel?.settings?.ogPreviewUpdatedAt, liveOgContentSig]
   );
 
-  // Eagerly keep the land's 1200x630 best-angle 3D OG snapshot fresh whenever the owner visits,
-  // publishes, approves, moves, edits, or removes artworks — even while Land Details is collapsed.
+  // Eagerly keep the land's 1200x630 best-angle 3D OG snapshot fresh whenever the owner — or
+  // any signed-in visitor (atomic backfillOnly when stale/missing and 100% of models loaded) —
+  // visits a land, so X/Signal cards always match the real 3D artwork.
+  const canBackfillViewerOg = Boolean(!isLandOwner && user?.id);
   useEffect(() => {
-    if (!isLandOwner || !activeParcel?.parcelId || isPreviewMode || !liveOgContentSig) {
+    if ((!isLandOwner && !canBackfillViewerOg) || !activeParcel?.parcelId || isPreviewMode || !liveOgContentSig) {
       return undefined;
     }
     const storedSig = String(
@@ -765,7 +770,8 @@ export default function PlotVisitView({
       syncLandOgPreviewIfStale({
         parcel: activeParcel,
         sculptures: visibleSculptures,
-        isLandOwner: true,
+        isLandOwner: Boolean(isLandOwner),
+        allowBackfill: canBackfillViewerOg,
         unitSystem,
         onOgSettingsUpdated: (updated) => {
           if (cancelled || !updated) return;
@@ -802,6 +808,7 @@ export default function PlotVisitView({
   }, [
     activeParcel,
     activeSculptures,
+    canBackfillViewerOg,
     isLandOwner,
     isPreviewMode,
     liveOgContentSig,
@@ -809,6 +816,43 @@ export default function PlotVisitView({
     unitSystem,
     visibleSculptures
   ]);
+
+  useEffect(() => {
+    const pid = String(activeParcel?.parcelId || '').trim().toUpperCase();
+    if (!pid || typeof window === 'undefined') return undefined;
+    const onSynced = (ev) => {
+      const updated = ev?.detail?.settings;
+      if (!updated || String(ev?.detail?.parcelId || '').toUpperCase() !== pid) return;
+      setLocalParcel((prev) => {
+        const base = prev || activeParcel;
+        if (!base || String(base.parcelId || '').toUpperCase() !== pid) return prev;
+        if (
+          base.ogPreviewSig === updated.ogPreviewSig &&
+          base.ogPreviewImageUrl === updated.ogPreviewImageUrl
+        ) {
+          return prev;
+        }
+        return {
+          ...base,
+          ogImageMode: updated.ogImageMode ?? base.ogImageMode,
+          ogCustomImageUrl: updated.ogCustomImageUrl ?? base.ogCustomImageUrl,
+          ogPreviewImageUrl: updated.ogPreviewImageUrl ?? base.ogPreviewImageUrl,
+          ogPreviewSig: updated.ogPreviewSig ?? base.ogPreviewSig,
+          ogPreviewUpdatedAt: updated.ogPreviewUpdatedAt ?? base.ogPreviewUpdatedAt,
+          settings: {
+            ...(base.settings || {}),
+            ogImageMode: updated.ogImageMode ?? base.settings?.ogImageMode,
+            ogCustomImageUrl: updated.ogCustomImageUrl ?? base.settings?.ogCustomImageUrl,
+            ogPreviewImageUrl: updated.ogPreviewImageUrl ?? base.settings?.ogPreviewImageUrl,
+            ogPreviewSig: updated.ogPreviewSig ?? base.settings?.ogPreviewSig,
+            ogPreviewUpdatedAt: updated.ogPreviewUpdatedAt ?? base.settings?.ogPreviewUpdatedAt
+          }
+        };
+      });
+    };
+    window.addEventListener(LAND_OG_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(LAND_OG_SYNCED_EVENT, onSynced);
+  }, [activeParcel]);
 
   // Load & poll pending agent/land transactions for this land whenever signed in as the land holder
   const loadOwnerPendingAndPairing = useCallback(async () => {
@@ -2791,15 +2835,26 @@ export default function PlotVisitView({
                     landName: landDisplayName,
                     version: liveOgShareVersion
                   });
+                  const isFreshOg = Boolean(
+                    activeParcel.ogPreviewImageUrl &&
+                      activeParcel.ogPreviewSig &&
+                      activeParcel.ogPreviewSig === liveOgContentSig
+                  );
                   const opened = openShareHub({
                     kind: 'land',
                     parcelId: activeParcel.parcelId,
                     parcel: activeParcel,
+                    sculptures: activeSculptures,
                     title: landDisplayName,
                     landName: landDisplayName,
                     subtitle: activeParcel.parcelId,
                     shareUrl: ogUrl,
-                    previewImageUrl: activeParcel.ogPreviewImageUrl || '',
+                    previewImageUrl:
+                      activeParcel.ogImageMode === 'custom'
+                        ? activeParcel.ogCustomImageUrl || ''
+                        : isFreshOg
+                          ? activeParcel.ogPreviewImageUrl
+                          : '',
                     isOwnLand: isLandOwner,
                     version: liveOgShareVersion,
                     onOpenQrModal: () => setQrPopupParcel(activeParcel)
@@ -3403,15 +3458,26 @@ export default function PlotVisitView({
                                     landName: landDisplayName,
                                     version: liveOgShareVersion
                                   });
+                                  const isFreshOg = Boolean(
+                                    activeParcel.ogPreviewImageUrl &&
+                                      activeParcel.ogPreviewSig &&
+                                      activeParcel.ogPreviewSig === liveOgContentSig
+                                  );
                                   const opened = openShareHub({
                                     kind: 'land',
                                     parcelId: activeParcel.parcelId,
                                     parcel: activeParcel,
+                                    sculptures: activeSculptures,
                                     title: landDisplayName,
                                     landName: landDisplayName,
                                     subtitle: activeParcel.parcelId,
                                     shareUrl: ogUrl,
-                                    previewImageUrl: activeParcel.ogPreviewImageUrl || '',
+                                    previewImageUrl:
+                                      activeParcel.ogImageMode === 'custom'
+                                        ? activeParcel.ogCustomImageUrl || ''
+                                        : isFreshOg
+                                          ? activeParcel.ogPreviewImageUrl
+                                          : '',
                                     isOwnLand: isLandOwner,
                                     version: liveOgShareVersion,
                                     onOpenQrModal: () => setQrPopupParcel(activeParcel)
@@ -4957,15 +5023,26 @@ export default function PlotVisitView({
                                   landName: landDisplayName,
                                   version: liveOgShareVersion
                                 });
+                                const isFreshOg = Boolean(
+                                  activeParcel.ogPreviewImageUrl &&
+                                    activeParcel.ogPreviewSig &&
+                                    activeParcel.ogPreviewSig === liveOgContentSig
+                                );
                                 const opened = openShareHub({
                                   kind: 'land',
                                   parcelId: activeParcel.parcelId,
                                   parcel: activeParcel,
+                                  sculptures: activeSculptures,
                                   title: landDisplayName,
                                   landName: landDisplayName,
                                   subtitle: activeParcel.parcelId,
                                   shareUrl: ogUrl,
-                                  previewImageUrl: activeParcel.ogPreviewImageUrl || '',
+                                  previewImageUrl:
+                                    activeParcel.ogImageMode === 'custom'
+                                      ? activeParcel.ogCustomImageUrl || ''
+                                      : isFreshOg
+                                        ? activeParcel.ogPreviewImageUrl
+                                        : '',
                                   isOwnLand: isLandOwner,
                                   version: liveOgShareVersion,
                                   onOpenQrModal: () => setQrPopupParcel(activeParcel)

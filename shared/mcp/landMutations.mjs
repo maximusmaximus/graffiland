@@ -12,7 +12,10 @@ import {
   computeLandOgContentSig,
   decodeOgImageDataUrl,
   DEFAULT_LAND_OG_IMAGE_MODE,
-  normalizeLandOgImageMode
+  normalizeLandOgImageMode,
+  OG_IMAGE_HEIGHT,
+  OG_IMAGE_WIDTH,
+  parseOgImageDimensions
 } from '../landOgImage.mjs';
 import {
   HUMAN_MAX_DRAW_SPAN_FEET,
@@ -4637,19 +4640,162 @@ function assertValidOgDataUrl(raw, label = 'OG preview image') {
 }
 
 /**
- * Land holder endpoint to configure OG/social preview settings for a Virtual Land:
- *  - `ogImageMode`: `'auto'` (low-angle isometric 3D), `'custom'` (uploaded image), or `'logo'` (off -> SPRAY.LAND logo)
- *  - `previewEnabled`: boolean shorthand (`false` -> `'logo'`, `true` -> `'custom'` if custom image else `'auto'`)
- *  - `customImageDataUrl`: base64 PNG/JPEG/WebP uploaded by land holder (offloaded to R2 on Worker)
- *  - `clearCustomImage`: clears stored custom image and falls back to `'auto'`
- *  - `autoPreviewDataUrl` + `contentSig`: fresh 1200×630 3D snapshot with centered logotype
+ * Land OG/social preview settings & safe automatic backfill endpoint for a Virtual Land:
+ *  - Land holders & admins can change `ogImageMode`, `previewEnabled`, `customImageDataUrl`,
+ *    `clearCustomImage`, and force-refresh `autoPreviewDataUrl` + `contentSig`.
+ *  - Any signed-in viewer may perform a race-safe `backfillOnly: true` upload of a freshly
+ *    rendered 1200×630 `autoPreviewDataUrl` ONLY when the parcel is in `auto` mode, the submitted
+ *    `contentSig` matches the authoritative server-computed `liveSig`, and no fresh auto capture
+ *    matching `liveSig` is stored yet — without ever altering ownership, mode, or custom images.
  */
 export async function updateLandOgSettings(
   db,
   { parcelId, user, body = /** @type {any} */ ({}), offloadImageFn = null }
 ) {
   if (!user) throw new McpServiceError('Google sign-in required.', 401);
-  const parcelCtx = await checkParcelOwnership(db, { parcelId, user });
+  const cleanPid = String(parcelId || '').trim().toUpperCase();
+  if (!cleanPid) throw new McpServiceError('Parcel ID is required.', 400);
+
+  const isBackfillOnly = body?.backfillOnly === true;
+  const isPlatformAdmin = Boolean(user?.is_admin || user?.isAdmin);
+  let parcelCtx = null;
+  let isAuthorizedModerator = false;
+  try {
+    parcelCtx = await checkParcelOwnership(db, { parcelId: cleanPid, user });
+    isAuthorizedModerator = true;
+  } catch (err) {
+    const errStatus = err?.statusCode ?? err?.status;
+    if (isPlatformAdmin && errStatus === 403) {
+      parcelCtx = { parcelId: cleanPid, isAdminOverride: true };
+      isAuthorizedModerator = true;
+    } else if (!isBackfillOnly || errStatus !== 403) {
+      throw err;
+    }
+  }
+
+  if (!isAuthorizedModerator) {
+    const touchesOwnerField =
+      body?.ogImageMode !== undefined ||
+      body?.previewEnabled !== undefined ||
+      body?.clearCustomImage === true ||
+      (body?.customImageDataUrl !== undefined &&
+        body?.customImageDataUrl !== null &&
+        body?.customImageDataUrl !== '');
+    const rawAuto =
+      typeof body?.autoPreviewDataUrl === 'string' ? body.autoPreviewDataUrl.trim() : '';
+    if (touchesOwnerField || !rawAuto) {
+      throw new McpServiceError(
+        'Only the land owner can modify OG preview settings.',
+        403
+      );
+    }
+
+    const detail = await getPublicParcelDetail(db, { parcelOrSlug: cleanPid });
+    if (!detail?.parcel?.parcelId) {
+      throw new McpServiceError('Land parcel not found.', 404);
+    }
+    const targetPid = String(detail.parcel.parcelId).trim().toUpperCase();
+    const current = await getLandSettingsInternal(db, targetPid);
+    const currentMode = normalizeLandOgImageMode(current.ogImageMode || DEFAULT_LAND_OG_IMAGE_MODE);
+    if (currentMode !== 'auto') {
+      throw new McpServiceError(
+        'Cannot auto-backfill preview while this land uses a custom or logo-only OG mode.',
+        403
+      );
+    }
+
+    const liveSig = computeLandOgContentSig({
+      parcel: detail.parcel,
+      sculptures: detail.sculptures || []
+    });
+    const submittedSig = String(body?.contentSig || body?.ogPreviewSig || '').trim().slice(0, 96);
+    if (!submittedSig || submittedSig !== liveSig) {
+      throw new McpServiceError(
+        'Preview content signature is stale; reload this land before syncing its 3D preview.',
+        409
+      );
+    }
+    if (current.ogPreviewImageUrl && current.ogPreviewSig === liveSig) {
+      throw new McpServiceError(
+        'Only the land owner or an admin can replace an already-fresh 3D OG preview.',
+        403
+      );
+    }
+
+    const validDataUrl = assertValidOgDataUrl(rawAuto, 'land 3D preview snapshot');
+    const decoded = decodeOgImageDataUrl(validDataUrl, { maxBytes: MAX_OG_IMAGE_BYTES });
+    const dims = decoded ? parseOgImageDimensions(decoded.bytes, decoded.mime) : null;
+    if (!dims || dims.width !== OG_IMAGE_WIDTH || dims.height !== OG_IMAGE_HEIGHT) {
+      throw new McpServiceError(
+        `Auto-backfilled land OG previews must be ${OG_IMAGE_WIDTH}×${OG_IMAGE_HEIGHT} px.`,
+        400
+      );
+    }
+
+    let storedUrl = validDataUrl;
+    if (typeof offloadImageFn === 'function') {
+      const off = await offloadImageFn({
+        dataUrl: validDataUrl,
+        prefix: 'previews',
+        id: `land-og-auto-v2-${targetPid}`
+      });
+      if (off?.url) storedUrl = off.url;
+    }
+
+    const now = new Date().toISOString();
+    const preservedOwnerSub = String(
+      detail.parcel.ownerSub || detail.parcel.stewardSub || current.ownerSub || ''
+    ).trim();
+    const preservedOwnerAddress = String(
+      detail.parcel.ownerAddress || detail.parcel.firstClaimantAddress || current.ownerAddress || ''
+    ).trim();
+
+    await db.run(
+      `INSERT INTO land_settings (
+        parcel_id, owner_sub, owner_address,
+        allow_agent_erase, allow_contributor_edits, freeze_placements, require_approval,
+        chat_access_mode, chat_allow_agents,
+        og_image_mode, og_custom_image_url, og_preview_image_url, og_preview_sig, og_preview_updated_at,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', '', ?, ?, ?, ?)
+      ON CONFLICT(parcel_id) DO UPDATE SET
+        og_preview_image_url = excluded.og_preview_image_url,
+        og_preview_sig = excluded.og_preview_sig,
+        og_preview_updated_at = excluded.og_preview_updated_at,
+        updated_at = excluded.updated_at
+      WHERE COALESCE(land_settings.og_image_mode, 'auto') = 'auto'
+        AND (
+          COALESCE(land_settings.og_preview_image_url, '') = ''
+          OR COALESCE(land_settings.og_preview_sig, '') != excluded.og_preview_sig
+        )`,
+      [
+        targetPid,
+        preservedOwnerSub,
+        preservedOwnerAddress,
+        current.allowAgentErase ? 1 : 0,
+        current.allowContributorEdits ? 1 : 0,
+        current.frozen ? 1 : 0,
+        current.requireApproval ? 1 : 0,
+        current.chatAccessMode,
+        current.chatAllowAgents ? 1 : 0,
+        storedUrl,
+        liveSig,
+        now,
+        now
+      ]
+    );
+
+    const after = await getLandSettingsInternal(db, targetPid);
+    const backfilled = after.ogPreviewSig === liveSig && after.ogPreviewImageUrl === storedUrl;
+    return {
+      ok: true,
+      parcelId: targetPid,
+      backfilled,
+      alreadyPopulated: after.ogPreviewSig === liveSig && !backfilled,
+      settings: after
+    };
+  }
+
   const current = await getLandSettingsInternal(db, parcelCtx.parcelId);
   const now = new Date().toISOString();
   const ownerAddress = resolvePreferredOwnerWallet(user);
@@ -4691,7 +4837,7 @@ export async function updateLandOgSettings(
       const off = await offloadImageFn({
         dataUrl: validDataUrl,
         prefix: 'previews',
-        id: `land-og-auto-${parcelCtx.parcelId}`
+        id: `land-og-auto-v2-${parcelCtx.parcelId}`
       });
       if (off?.url) storedUrl = off.url;
     }
@@ -4718,6 +4864,13 @@ export async function updateLandOgSettings(
     );
   }
 
+  const effectiveOwnerSub = parcelCtx?.isAdminOverride
+    ? current.ownerSub || user.id
+    : user.id;
+  const effectiveOwnerAddress = parcelCtx?.isAdminOverride
+    ? current.ownerAddress || ownerAddress
+    : ownerAddress;
+
   await db.run(
     `INSERT INTO land_settings (
       parcel_id, owner_sub, owner_address,
@@ -4737,8 +4890,8 @@ export async function updateLandOgSettings(
       updated_at = excluded.updated_at`,
     [
       parcelCtx.parcelId,
-      user.id,
-      ownerAddress,
+      effectiveOwnerSub,
+      effectiveOwnerAddress,
       current.allowAgentErase ? 1 : 0,
       current.allowContributorEdits ? 1 : 0,
       current.frozen ? 1 : 0,

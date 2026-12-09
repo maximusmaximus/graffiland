@@ -37894,3 +37894,28 @@ body.is-whats-new-page {
     padding-right: 14px;
   }
 }
+
+/* Live 3D OG preview sync badge inside ShareHubModal */
+.share-hub-og-media {
+  position: relative;
+}
+
+.share-hub-og-sync-pill {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+  background: rgba(6, 12, 24, 0.84);
+  border: 1px solid rgba(255, 209, 102, 0.58);
+  color: #ffd166;
+  pointer-events: none;
+}
+
+.share-hub-og-sync-pill.is-synced {
+  border-color: rgba(0, 245, 212, 0.62);
+  color: var(--accent, #00f5d4);
+}
