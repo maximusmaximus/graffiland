@@ -1,6 +1,7 @@
 import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
 import { formatAgentProfile } from '../../shared/agentAuthService.mjs';
+import { parseStoredPinnedHomeView } from '../../shared/pinnedHomeView.mjs';
 import { CONFIG } from '../config.mjs';
 import { getDb } from '../db.mjs';
 import { createEncryptedWallet } from './wallet.mjs';
@@ -125,6 +126,7 @@ export function sanitizeUser(userRow) {
         ? true
         : Number(userRow.profile_public) !== 0,
     showAgentNames: Number(userRow.show_agent_names || 0) === 1,
+    pinnedHomeView: parseStoredPinnedHomeView(userRow.pinned_home_view_json),
     userNumber,
     walletAddress: userRow.wallet_address,
     customPayoutAddress: userRow.custom_payout_address || '',

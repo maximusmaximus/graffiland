@@ -6104,6 +6104,7 @@ export default function MobileStudio({
       {ar.mapOpen && (
         <MobileMapSheet
           user={user}
+          onUserUpdate={onUserUpdate}
           ownedParcelIds={(lands.myLands?.parcels || []).map((p) => p.parcelId).filter(Boolean)}
           config={config}
           location={pol.location}

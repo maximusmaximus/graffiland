@@ -98,7 +98,13 @@ import {
   resolveZoomAware3DFadeBounds,
   scaleVolumeForOverview
 } from '../../utils/prismDepthFade.js';
-import { resolveActiveHomeViewState } from '../../utils/pinnedHomeView.js';
+import {
+  getDefaultHomeCameraAngles,
+  isSameHomeCameraView,
+  normalizePinnedHomeView,
+  resolveActiveHomeViewState,
+  resolveHomeViewTarget
+} from '../../utils/pinnedHomeView.js';
 import { collectProjectedBuildingOccluders } from '../../utils/buildingWireframeFade.js';
 import { resolveZoomForSearchCategory } from '../../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../../utils/sculpture3dGeoJson.js';
@@ -1000,6 +1006,10 @@ export default function MobileIsometricMap({
   parcels = [],
   sculptures = [],
   userLocation = null,
+  pinnedHomeView = null,
+  onGoHome = null,
+  onPinHomeView = null,
+  onClearSelectionForHome = null,
   selectedParcelId = '',
   selectedSculptureId = '',
   highlightedSculptureId = '',
@@ -1092,6 +1102,12 @@ export default function MobileIsometricMap({
   const isFullExpandedRef = useRef(Boolean(isFullExpanded));
   const isDesktopRef = useRef(Boolean(isDesktop));
   const initialViewRef = useRef(initialView);
+  const pinnedHomeViewRef = useRef(pinnedHomeView);
+  pinnedHomeViewRef.current = pinnedHomeView;
+  const initialHomeViewRef = useRef(null);
+  const onGoHomeRef = useRef(onGoHome);
+  const onPinHomeViewRef = useRef(onPinHomeView);
+  const onClearSelectionForHomeRef = useRef(onClearSelectionForHome);
   const onViewportChangeRef = useRef(onViewportChange);
   const lastHandledFocusTickRef = useRef(focusParcelTick);
   const lastHandledSculptureFocusTickRef = useRef(focusSculptureTick);
@@ -1139,6 +1155,23 @@ export default function MobileIsometricMap({
   useEffect(() => {
     onViewportChangeRef.current = onViewportChange;
   }, [onViewportChange]);
+  useEffect(() => {
+    onGoHomeRef.current = onGoHome;
+  }, [onGoHome]);
+  useEffect(() => {
+    onPinHomeViewRef.current = onPinHomeView;
+  }, [onPinHomeView]);
+  useEffect(() => {
+    onClearSelectionForHomeRef.current = onClearSelectionForHome;
+  }, [onClearSelectionForHome]);
+
+  const [liveCamera, setLiveCamera] = useState({
+    lat: null,
+    lng: null,
+    zoom: null,
+    pitch: null,
+    bearing: null
+  });
 
   const [webglAvailable, setWebglAvailable] = useState(() => hasWebGLSupport());
   const [webglLost, setWebglLost] = useState(false);
@@ -1525,8 +1558,9 @@ export default function MobileIsometricMap({
         ? resolveActiveHomeViewState({
             mapCenter: mapCenterCoords,
             mapPitch,
+            pinnedHomeView: pinnedHomeViewRef.current,
             userLocation: userCoords,
-            initialHomeView: initialViewRef.current,
+            initialHomeView: initialHomeViewRef.current || initialViewRef.current,
             selectedParcelId: '',
             drawMode: false,
             hasActiveDrafts: false
@@ -3421,6 +3455,29 @@ export default function MobileIsometricMap({
               animate: false
             });
           }
+          const loadedCenter = map.getCenter?.();
+          if (
+            loadedCenter &&
+            Number.isFinite(Number(loadedCenter.lat)) &&
+            Number.isFinite(Number(loadedCenter.lng))
+          ) {
+            const loadedSnap = {
+              lat: Number(loadedCenter.lat.toFixed(6)),
+              lng: Number(loadedCenter.lng.toFixed(6)),
+              zoom: Number((map.getZoom?.() ?? 16.5).toFixed(2)),
+              pitch: Number((map.getPitch?.() ?? 52).toFixed(1)),
+              bearing: Number((map.getBearing?.() ?? -45).toFixed(1))
+            };
+            lastCameraViewRef.current = loadedSnap;
+            setLiveCamera(loadedSnap);
+            if (!initialHomeViewRef.current && !pinnedHomeViewRef.current) {
+              initialHomeViewRef.current = normalizePinnedHomeView({
+                ...loadedSnap,
+                viewMode: '3d',
+                source: 'initial'
+              });
+            }
+          }
         });
 
         map.on('error', (ev) => {
@@ -3478,6 +3535,7 @@ export default function MobileIsometricMap({
               userInitiated: wasUserInitiated
             };
             lastCameraViewRef.current = vp;
+            setLiveCamera({ lat: vp.lat, lng: vp.lng, zoom: vp.zoom, pitch: vp.pitch, bearing: vp.bearing });
             onViewportChangeRef.current?.(vp);
           }
           drawWireframes();
@@ -3917,6 +3975,10 @@ export default function MobileIsometricMap({
     });
   }
 
+  useEffect(() => {
+    drawWireframes();
+  }, [pinnedHomeView, drawWireframes]);
+
   function handleCenterMe() {
     const map = mapRef.current;
     if (
@@ -3926,20 +3988,95 @@ export default function MobileIsometricMap({
     ) {
       return;
     }
+    onClearSelectionForHomeRef.current?.();
     userMovedRef.current = true;
     userDraggedRef.current = false;
     userMovePendingRef.current = false;
     beginSuppressMove(560);
     if (map) {
+      const defaults = getDefaultHomeCameraAngles('3d');
       map.easeTo({
         center: [Number(userLocation.lng), Number(userLocation.lat)],
-        zoom: 18,
-        pitch: 55,
+        zoom: defaults.zoom,
+        pitch: defaults.pitch,
+        bearing: defaults.bearing,
         duration: 520,
         essential: true
       });
     }
   }
+
+  function handleGoHomeClick() {
+    try {
+      mapRef.current?.stop?.();
+    } catch {
+      // ignore
+    }
+    onClearSelectionForHomeRef.current?.();
+    const target = resolveHomeViewTarget({
+      pinnedHomeView: pinnedHomeViewRef.current,
+      userLocation,
+      initialHomeView: initialHomeViewRef.current || initialViewRef.current,
+      viewMode: '3d'
+    });
+    if (typeof onGoHomeRef.current === 'function') {
+      const handled = onGoHomeRef.current(target);
+      if (handled === true) return;
+    }
+    const map = mapRef.current;
+    if (!target) {
+      handleFitLand();
+      return;
+    }
+    if (target.viewMode === '2d' && typeof onToggle2DRef.current === 'function') {
+      onToggle2DRef.current();
+      return;
+    }
+    userMovedRef.current = true;
+    userDraggedRef.current = false;
+    userMovePendingRef.current = false;
+    beginSuppressMove(650);
+    if (map) {
+      map.easeTo({
+        center: [target.lng, target.lat],
+        zoom: target.zoom,
+        pitch: target.pitch,
+        bearing: target.bearing,
+        duration: 580,
+        essential: true
+      });
+    }
+  }
+
+  function handlePinHomeClick() {
+    const map = mapRef.current;
+    let snapshot = null;
+    if (map && typeof map.getCenter === 'function') {
+      const c = map.getCenter();
+      if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
+        snapshot = {
+          lat: Number(c.lat.toFixed(6)),
+          lng: Number(c.lng.toFixed(6)),
+          zoom: Number(map.getZoom().toFixed(2)),
+          pitch: Number(map.getPitch().toFixed(1)),
+          bearing: Number(map.getBearing().toFixed(1)),
+          viewMode: '3d'
+        };
+      }
+    } else if (lastCameraViewRef.current) {
+      snapshot = { ...lastCameraViewRef.current, viewMode: '3d' };
+    }
+    onPinHomeViewRef.current?.(snapshot);
+  }
+
+  const isAtPinnedHome = useMemo(() => {
+    if (!pinnedHomeView) return false;
+    if (!Number.isFinite(Number(liveCamera.lat)) || !Number.isFinite(Number(liveCamera.lng))) {
+      return false;
+    }
+    const compareMode = pinnedHomeView.viewMode === '2d' ? '3d' : pinnedHomeView.viewMode;
+    return isSameHomeCameraView({ ...liveCamera, viewMode: compareMode }, pinnedHomeView);
+  }, [pinnedHomeView, liveCamera]);
 
   const stopMapGestureLeak = (e) => {
     e.stopPropagation();
@@ -4063,6 +4200,7 @@ export default function MobileIsometricMap({
       } ${hideControls ? 'is-controls-hidden' : ''}`.trim()}
       data-testid="mobile-iso-3d-map"
       data-map-mode="3d"
+      data-has-pinned-home={pinnedHomeView ? 'true' : 'false'}
       data-hide-controls={hideControls ? 'true' : 'false'}
       data-labels-visible={effectiveShowLabels ? 'true' : 'false'}
       data-free-nav={isFullExpanded ? 'true' : 'false'}
@@ -4674,6 +4812,51 @@ export default function MobileIsometricMap({
             <XeroIcon emoji="🎯" size={16} /> Fit
           </button>
         )}
+        {!showcaseMode && (typeof onGoHome === 'function' || pinnedHomeView || userLocation) && (
+          <button
+            type="button"
+            className={`btn map-recenter-fab is-square-icon ${
+              pinnedHomeView ? 'is-home-pinned' : ''
+            }`.trim()}
+            data-testid="mobile-map-home-btn"
+            aria-label={pinnedHomeView ? 'Go to pinned Home view' : 'Go to Home view'}
+            title={
+              pinnedHomeView
+                ? 'Go to your pinned Home view'
+                : 'Go to Home view (your location / default framing)'
+            }
+            onClick={handleGoHomeClick}
+          >
+            <XeroIcon emoji="🏠" size={16} />
+          </button>
+        )}
+        {!showcaseMode && typeof onPinHomeView === 'function' && (
+          <button
+            type="button"
+            className={`btn map-recenter-fab is-square-icon ${
+              pinnedHomeView ? 'is-home-pinned' : ''
+            } ${isAtPinnedHome ? 'is-at-pinned-home' : ''}`.trim()}
+            data-testid="mobile-map-pin-home-btn"
+            aria-pressed={Boolean(pinnedHomeView)}
+            aria-label={
+              isAtPinnedHome
+                ? 'Unpin Home view'
+                : pinnedHomeView
+                ? 'Update pinned Home view'
+                : 'Pin current view as Home'
+            }
+            title={
+              isAtPinnedHome
+                ? 'Pinned as your Home view — tap to unpin'
+                : pinnedHomeView
+                ? 'Update pinned Home view to this exact angle & zoom'
+                : 'Pin this exact angle & zoom as your Home view'
+            }
+            onClick={handlePinHomeClick}
+          >
+            <XeroIcon emoji="📌" size={15} />
+          </button>
+        )}
         {userLocation && (
           <button
             type="button"
@@ -4712,8 +4895,10 @@ export default function MobileIsometricMap({
         <span className="land-preview-map-info" data-testid="mobile-iso-map-info">
           <InfoTip title="How to Navigate This Map" mode="popover" align="right">
             Drag to rotate or pan, scroll/pinch to zoom, tap <strong>🎯 Fit</strong> to re-center,{' '}
-            <strong>📍</strong> to jump to your location, <strong>↕️</strong> to expand the map, or{' '}
-            <strong>🗺️ 2D</strong> to switch to top-down view. <strong>Neon Pink</strong> lands are
+            <strong>📌</strong> to pin your Home view, <strong>🏠</strong> to return Home (lands
+            within 4 blocks keep thin outlines &amp; labels), <strong>📍</strong> to jump to your
+            location, <strong>↕️</strong> to expand the map, or <strong>🗺️ 2D</strong> to switch
+            to top-down view. <strong>Neon Pink</strong> lands are
             permanent; <strong>Amber</strong> lands need a human to place IRL AR artwork before
             their timer expires.
           </InfoTip>

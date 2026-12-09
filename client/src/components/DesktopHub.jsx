@@ -97,10 +97,14 @@ import {
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
 import {
+  broadcastPinnedHomeView,
+  cachePinnedHomeView,
   clearPinnedHomeView,
   isSameHomeCameraView,
   loadPinnedHomeView,
   normalizePinnedHomeView,
+  PINNED_HOME_VIEW_SYNC_EVENT,
+  reconcilePinnedHomeViewWithUser,
   resolveHomeViewTarget,
   savePinnedHomeView
 } from '../utils/pinnedHomeView.js';
@@ -288,14 +292,94 @@ export default function DesktopHub({
   const drawModeRef = useRef(drawMode);
   drawModeRef.current = drawMode;
   const resumeDrawAfterDeleteRef = useRef(false);
-  const [pinnedHomeView, setPinnedHomeView] = useState(() =>
-    loadPinnedHomeView({ userId: user?.id || '' })
+  const [pinnedHomeView, setPinnedHomeView] = useState(
+    () =>
+      (user?.pinnedHomeView
+        ? normalizePinnedHomeView({ ...user.pinnedHomeView, source: 'pinned' })
+        : null) || loadPinnedHomeView({ userId: user?.id || '' })
   );
   const pinnedHomeViewRef = useRef(pinnedHomeView);
   pinnedHomeViewRef.current = pinnedHomeView;
+  const userMovedMapBeforeHomeHydrateRef = useRef(false);
+  const appliedCloudHomeHydrateKeyRef = useRef('');
+  const pinHomeSyncSeqRef = useRef(0);
+  const onUserUpdateRef = useRef(onUserUpdate);
+  onUserUpdateRef.current = onUserUpdate;
   useEffect(() => {
-    setPinnedHomeView(loadPinnedHomeView({ userId: user?.id || '' }));
-  }, [user?.id]);
+    const onSyncEvent = (ev) => {
+      if (!ev?.detail || !Object.prototype.hasOwnProperty.call(ev.detail, 'pinnedHomeView')) return;
+      const next = ev.detail.pinnedHomeView
+        ? normalizePinnedHomeView({ ...ev.detail.pinnedHomeView, source: 'pinned' })
+        : null;
+      setPinnedHomeView(next);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener(PINNED_HOME_VIEW_SYNC_EVENT, onSyncEvent);
+      return () => window.removeEventListener(PINNED_HOME_VIEW_SYNC_EVENT, onSyncEvent);
+    }
+    return undefined;
+  }, []);
+  const userPinnedHomeSig = user?.pinnedHomeView
+    ? `${user.pinnedHomeView.lat},${user.pinnedHomeView.lng},${user.pinnedHomeView.zoom},${user.pinnedHomeView.pitch},${user.pinnedHomeView.bearing},${user.pinnedHomeView.viewMode},${user.pinnedHomeView.pinnedAt || ''}`
+    : user && Object.prototype.hasOwnProperty.call(user, 'pinnedHomeView')
+    ? 'none'
+    : 'unset';
+  useEffect(() => {
+    const hadLocalPin = Boolean(pinnedHomeViewRef.current);
+    const reconciled = reconcilePinnedHomeViewWithUser(user);
+    setPinnedHomeView(reconciled.view);
+    if (
+      reconciled.hydratedFromServer &&
+      reconciled.view &&
+      !hadLocalPin &&
+      !initialDirectTarget.isDirectLink &&
+      !userMovedMapBeforeHomeHydrateRef.current &&
+      !selectedLandParcelIdRef.current
+    ) {
+      const hydrateKey = `${user?.id || ''}:${userPinnedHomeSig}`;
+      if (appliedCloudHomeHydrateKeyRef.current !== hydrateKey) {
+        appliedCloudHomeHydrateKeyRef.current = hydrateKey;
+        const viewModeWillChange = Boolean(
+          reconciled.view.viewMode && reconciled.view.viewMode !== viewModeRef.current
+        );
+        if (viewModeWillChange) {
+          setViewMode(reconciled.view.viewMode);
+        }
+        setMapFocusTarget({
+          lat: reconciled.view.lat,
+          lng: reconciled.view.lng,
+          zoom: reconciled.view.zoom,
+          pitch: reconciled.view.pitch,
+          bearing: reconciled.view.bearing,
+          viewMode: reconciled.view.viewMode,
+          isHome: true,
+          instant: true,
+          skipViewModeEase: viewModeWillChange,
+          ts: Date.now()
+        });
+      }
+    }
+    if (reconciled.shouldUploadLocal && reconciled.view && user?.id) {
+      const reqSeq = ++pinHomeSyncSeqRef.current;
+      api
+        .savePinnedHomeView(reconciled.view)
+        .then((res) => {
+          if (reqSeq !== pinHomeSyncSeqRef.current) return;
+          if (res?.synced !== false) {
+            const confirmed = cachePinnedHomeView(res?.pinnedHomeView || reconciled.view, {
+              userId: user.id,
+              pendingSync: false
+            });
+            if (confirmed) setPinnedHomeView(confirmed);
+            if (res?.user) onUserUpdateRef.current?.(res.user);
+          }
+        })
+        .catch(() => {
+          // Keep pendingSync locally to retry on next session
+        });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, userPinnedHomeSig]);
   const initialHomeViewRef = useRef(null);
   const [homeResetTick, setHomeResetTick] = useState(0);
   const [viewMode, setViewMode] = useState(() =>
@@ -1650,6 +1734,9 @@ export default function DesktopHub({
   userLocationForFilterRef.current = userLocation;
 
   const handleViewportChange = useCallback((vp) => {
+    if (vp?.userInitiated) {
+      userMovedMapBeforeHomeHydrateRef.current = true;
+    }
     setMapViewport(vp);
     if (!initialHomeViewRef.current && vp && Number.isFinite(Number(vp.lat)) && Number.isFinite(Number(vp.lng))) {
       const captured = normalizePinnedHomeView({
@@ -2365,20 +2452,83 @@ export default function DesktopHub({
       return;
     }
     const existing = pinnedHomeViewRef.current;
+    const uid = user?.id || '';
     if (existing && isSameHomeCameraView(normalized, existing)) {
-      clearPinnedHomeView({ userId: user?.id || '' });
+      clearPinnedHomeView({ userId: uid });
       setPinnedHomeView(null);
-      notifySettingsSaved('📍 Home view unpinned — Home now follows your location.');
+      broadcastPinnedHomeView(null);
+      if (uid) {
+        const reqSeq = ++pinHomeSyncSeqRef.current;
+        notifySettingsSaved('📍 Home view unpinned — syncing across your devices…');
+        api
+          .clearPinnedHomeView()
+          .then((res) => {
+            if (reqSeq !== pinHomeSyncSeqRef.current) return;
+            if (res?.user) {
+              onUserUpdateRef.current?.(res.user);
+              broadcastPinnedHomeView(null, res.user);
+            }
+            if (res?.synced !== false) {
+              notifySettingsSaved('📍 Home view unpinned across your devices.');
+            }
+          })
+          .catch(() => {
+            if (reqSeq !== pinHomeSyncSeqRef.current) return;
+            notifySettingsSaved('📍 Home view unpinned on this device (cloud sync retry pending).', {
+              tone: 'warning'
+            });
+          });
+      } else {
+        notifySettingsSaved('📍 Home view unpinned — Home now follows your location.');
+      }
       return;
     }
-    const saved = savePinnedHomeView(normalized, { userId: user?.id || '' });
+    const saved = savePinnedHomeView(normalized, { userId: uid, pendingSync: true });
     if (saved) {
       setPinnedHomeView(saved);
-      notifySettingsSaved(
-        existing
-          ? '📌 Updated your pinned Home view!'
-          : '📌 Home view pinned! Click 🏠 or the logo anytime to return here.'
-      );
+      broadcastPinnedHomeView(saved);
+      if (uid) {
+        const reqSeq = ++pinHomeSyncSeqRef.current;
+        api
+          .savePinnedHomeView(saved)
+          .then((res) => {
+            if (reqSeq !== pinHomeSyncSeqRef.current) return;
+            if (res?.synced !== false) {
+              const confirmed =
+                cachePinnedHomeView(res?.pinnedHomeView || saved, {
+                  userId: uid,
+                  pendingSync: false
+                }) || saved;
+              setPinnedHomeView(confirmed);
+              if (res?.user) onUserUpdateRef.current?.(res.user);
+              broadcastPinnedHomeView(confirmed, res?.user || null);
+              notifySettingsSaved(
+                existing
+                  ? '📌 Updated & synced your pinned Home view!'
+                  : '📌 Home view pinned & synced across your devices!'
+              );
+            } else {
+              notifySettingsSaved(
+                existing
+                  ? '📌 Updated your pinned Home view on this device!'
+                  : '📌 Home view pinned on this device!'
+              );
+            }
+          })
+          .catch(() => {
+            if (reqSeq !== pinHomeSyncSeqRef.current) return;
+            notifySettingsSaved(
+              '📌 Home view pinned on this device (will sync when connection resumes).',
+              { tone: 'warning' }
+            );
+          });
+      } else {
+        notifySettingsSaved(
+          existing
+            ? '📌 Updated your pinned Home view! Sign in to sync across devices.'
+            : '📌 Home view pinned! Click 🏠 or the logo anytime to return here.'
+        );
+      }
     }
   }
 

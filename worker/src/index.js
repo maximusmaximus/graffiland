@@ -127,8 +127,10 @@ import {
   checkUsernameAvailability,
   getPublicProfile,
   recordUserTriedFeatures,
+  updateUserPinnedHomeView,
   updateUserProfile
 } from '../../shared/profileService.mjs';
+import { parseStoredPinnedHomeView } from '../../shared/pinnedHomeView.mjs';
 import {
   createMarketplaceListing,
   executeMarketplacePurchase,
@@ -807,6 +809,7 @@ function sanitizeUser(row) {
         ? true
         : Number(row.profile_public) !== 0,
     showAgentNames: Number(row.show_agent_names || 0) === 1,
+    pinnedHomeView: parseStoredPinnedHomeView(row.pinned_home_view_json),
     userNumber,
     walletAddress: row.wallet_address,
     customPayoutAddress: row.custom_payout_address || '',
@@ -2827,6 +2830,61 @@ export default {
       }
     }
 
+    if (pathname === '/api/profile/home-view') {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        if (request.method === 'GET') {
+          return jsonResponse(
+            { pinnedHomeView: parseStoredPinnedHomeView(user.pinned_home_view_json) },
+            200,
+            request
+          );
+        }
+        if (request.method === 'PUT' || request.method === 'PATCH') {
+          const body = await request.json().catch(() => ({}));
+          const candidate =
+            body && typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, 'pinnedHomeView')
+              ? body.pinnedHomeView
+              : body;
+          const result = await updateUserPinnedHomeView(d1Adapter, {
+            user,
+            pinnedHomeView: candidate
+          });
+          return jsonResponse(
+            {
+              pinnedHomeView: result.pinnedHomeView,
+              synced: result.synced,
+              user: sanitizeUser(result.user)
+            },
+            200,
+            request
+          );
+        }
+        if (request.method === 'DELETE') {
+          const result = await updateUserPinnedHomeView(d1Adapter, {
+            user,
+            pinnedHomeView: null
+          });
+          return jsonResponse(
+            {
+              pinnedHomeView: null,
+              synced: result.synced,
+              user: sanitizeUser(result.user)
+            },
+            200,
+            request
+          );
+        }
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Failed to update pinned Home view' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
     if (pathname === '/api/profile/tried-features' && request.method === 'POST') {
       try {
         const user = await getAuthUser(request, env, cfg);
@@ -2932,6 +2990,10 @@ export default {
             typeof body?.profilePublic === 'boolean' ? body.profilePublic : undefined,
           showAgentNames:
             typeof body?.showAgentNames === 'boolean' ? body.showAgentNames : undefined,
+          pinnedHomeView:
+            body && Object.prototype.hasOwnProperty.call(body, 'pinnedHomeView')
+              ? body.pinnedHomeView
+              : undefined,
           env
         });
         const [pub, mintStatus] = await Promise.all([

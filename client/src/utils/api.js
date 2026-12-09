@@ -234,6 +234,14 @@ export const api = {
   getMyProfile: () => request('/api/profile/me'),
   updateProfile: (payload) =>
     request('/api/profile', { method: 'PATCH', body: JSON.stringify(payload) }),
+  getPinnedHomeView: () => request('/api/profile/home-view'),
+  savePinnedHomeView: (pinnedHomeView) =>
+    request('/api/profile/home-view', {
+      method: 'PUT',
+      body: JSON.stringify({ pinnedHomeView })
+    }),
+  clearPinnedHomeView: () =>
+    request('/api/profile/home-view', { method: 'DELETE' }),
   recordTriedFeatures: (featureIds, source = 'whats_new') =>
     request('/api/profile/tried-features', {
       method: 'POST',

@@ -3421,6 +3421,17 @@ html.publish-modal-open .webgl-overlay {
   flex: 0 0 auto;
 }
 
+.map-recenter-fab.is-home-pinned {
+  border-color: rgba(0, 245, 212, 0.72);
+  background: rgba(6, 32, 40, 0.92);
+}
+
+.map-recenter-fab.is-at-pinned-home {
+  border-color: rgba(255, 209, 102, 0.88);
+  background: rgba(34, 26, 8, 0.94);
+  box-shadow: 0 0 10px rgba(255, 209, 102, 0.34);
+}
+
 .map-mode-toggle-fab {
   background: linear-gradient(135deg, rgba(6, 26, 36, 0.95), rgba(8, 22, 42, 0.95));
   border-color: rgba(0, 245, 212, 0.92);

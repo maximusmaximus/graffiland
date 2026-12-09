@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,6 +8,7 @@ import esbuild from 'esbuild';
 import { JSDOM } from 'jsdom';
 
 import {
+  cachePinnedHomeView,
   clearPinnedHomeView,
   DEFAULT_HOME_2D_ZOOM,
   DEFAULT_HOME_3D_ZOOM,
@@ -14,11 +16,19 @@ import {
   isSameHomeCameraView,
   loadPinnedHomeView,
   normalizePinnedHomeView,
+  parseStoredPinnedHomeView,
+  pickNewerPinnedHomeView,
   PINNED_HOME_VIEW_STORAGE_KEY,
+  reconcilePinnedHomeViewWithUser,
   resolveActiveHomeViewState,
   resolveHomeViewTarget,
-  savePinnedHomeView
+  savePinnedHomeView,
+  serializePinnedHomeView
 } from '../client/src/utils/pinnedHomeView.js';
+import {
+  updateUserPinnedHomeView,
+  updateUserProfile
+} from '../shared/profileService.mjs';
 import {
   CITY_BLOCK_METERS,
   compute3DLandDistanceFade,
@@ -573,5 +583,406 @@ describe('Pinned Home View & 4-Block Thin Land Outlines + Labels', () => {
     assert.match(css, /\.map3d-floating-toolbar\s+\.btn\.is-home-pinned\s*\{/);
     assert.match(css, /\.map3d-floating-toolbar\s+\.btn\.is-at-pinned-home\s*\{/);
     assert.match(css, /\.map3d-owned-action-pin\.is-thin-outline\s+\.map3d-land-label-pill\s*\{/);
+    assert.match(css, /\.map-recenter-fab\.is-home-pinned\s*\{/);
+    assert.match(css, /\.map-recenter-fab\.is-at-pinned-home\s*\{/);
+  });
+
+  test('8. reconcilePinnedHomeViewWithUser syncs cloud pins, propagates cross-device unpins, and isolates shared browsers', () => {
+    const storage = createMemoryStorage();
+    const remotePin = {
+      lat: 39.7285,
+      lng: -121.8375,
+      zoom: 16.7,
+      pitch: 53,
+      bearing: -42,
+      viewMode: 'isometric',
+      source: 'pinned',
+      pinnedAt: '2026-12-08T12:00:00.000Z'
+    };
+
+    // New device with empty localStorage hydrates from server
+    const hydrated = reconcilePinnedHomeViewWithUser(
+      { id: 'usr_a', pinnedHomeView: remotePin },
+      { storage }
+    );
+    assert.equal(hydrated.hydratedFromServer, true);
+    assert.equal(hydrated.shouldUploadLocal, false);
+    assert.equal(hydrated.view.lat, 39.7285);
+    assert.equal(loadPinnedHomeView({ userId: 'usr_a', storage }).lat, 39.7285);
+
+    // Unpinned on another device (server returns null, local is already synced) -> clears local cache
+    const unpinned = reconcilePinnedHomeViewWithUser(
+      { id: 'usr_a', pinnedHomeView: null },
+      { storage }
+    );
+    assert.equal(unpinned.view, null);
+    assert.equal(unpinned.shouldUploadLocal, false);
+    assert.equal(loadPinnedHomeView({ userId: 'usr_a', storage }), null);
+
+    // Anonymous/pre-login pin (pendingSync, no ownerUserId) uploads when user signs in
+    savePinnedHomeView(
+      { lat: 37.7749, lng: -122.4194, zoom: 16.4, pitch: 50, bearing: -35, viewMode: '3d' },
+      { storage, pendingSync: true }
+    );
+    const uploadPreLogin = reconcilePinnedHomeViewWithUser(
+      { id: 'usr_a', pinnedHomeView: null },
+      { storage }
+    );
+    assert.equal(uploadPreLogin.shouldUploadLocal, true);
+    assert.equal(uploadPreLogin.view.lat, 37.7749);
+
+    // Shared-browser isolation: User A's offline pendingSync pin MUST NEVER upload to User B
+    storage.clear();
+    cachePinnedHomeView(
+      {
+        lat: 39.7285,
+        lng: -121.8375,
+        zoom: 16.5,
+        pitch: 52,
+        bearing: -45,
+        viewMode: 'isometric',
+        pinnedAt: '2026-12-08T18:00:00.000Z'
+      },
+      { userId: 'usr_a', storage, pendingSync: true }
+    );
+    const userBSignIn = reconcilePinnedHomeViewWithUser(
+      { id: 'usr_b', pinnedHomeView: null },
+      { storage }
+    );
+    assert.equal(userBSignIn.shouldUploadLocal, false);
+    assert.equal(userBSignIn.view, null);
+
+    // Same user with newer offline pendingSync pin wins over older remote pin
+    cachePinnedHomeView(
+      {
+        lat: 34.0522,
+        lng: -118.2437,
+        zoom: 16.9,
+        pitch: 55,
+        bearing: 15,
+        viewMode: '3d',
+        pinnedAt: '2026-12-08T20:00:00.000Z'
+      },
+      { userId: 'usr_a', storage, pendingSync: true }
+    );
+    const newerLocal = reconcilePinnedHomeViewWithUser(
+      { id: 'usr_a', pinnedHomeView: remotePin },
+      { storage }
+    );
+    assert.equal(newerLocal.shouldUploadLocal, true);
+    assert.equal(newerLocal.view.lat, 34.0522);
+
+    // pickNewerPinnedHomeView prefers remote on exact timestamp ties
+    const tied = pickNewerPinnedHomeView(
+      { ...remotePin, lat: 40.0 },
+      { ...remotePin, lat: 39.7285 }
+    );
+    assert.equal(tied.lat, 39.7285);
+  });
+
+  test('9. Shared serialize/parse helpers and updateUserPinnedHomeView handle validation and missing-column rolling deploys', async () => {
+    assert.equal(serializePinnedHomeView(null).json, '');
+    assert.equal(serializePinnedHomeView({ lat: 0, lng: 0 }).ok, false);
+    assert.equal(serializePinnedHomeView('not-an-object').ok, false);
+    assert.equal(parseStoredPinnedHomeView('x'.repeat(600)), null);
+    assert.equal(parseStoredPinnedHomeView('{bad'), null);
+
+    const encoded = serializePinnedHomeView({
+      lat: 39.7285,
+      lng: -121.8375,
+      zoom: 16.5,
+      pitch: 52,
+      bearing: -45,
+      viewMode: 'isometric'
+    });
+    assert.equal(encoded.ok, true);
+    assert.equal(parseStoredPinnedHomeView(encoded.json).lat, 39.7285);
+
+    // Missing column in SQLite (`no such column`) or D1 (`has no column named`) degrades gracefully with synced: false
+    for (const errMsg of [
+      'SQLITE_ERROR: no such column: pinned_home_view_json',
+      'D1_ERROR: table users has no column named pinned_home_view_json: SQLITE_ERROR'
+    ]) {
+      const mockDb = {
+        get: async () => ({ id: 'u1', username: 'alice' }),
+        run: async () => {
+          throw new Error(errMsg);
+        }
+      };
+      const res = await updateUserPinnedHomeView(mockDb, {
+        user: { id: 'u1' },
+        pinnedHomeView: { lat: 39.7285, lng: -121.8375, zoom: 16.5, pitch: 52, bearing: -45 }
+      });
+      assert.equal(res.synced, false);
+      assert.equal(res.pinnedHomeView.lat, 39.7285);
+    }
+
+    // updateUserProfile allows updating pinnedHomeView before username onboarding
+    let savedJson = '';
+    const profileDb = {
+      get: async () => ({
+        id: 'u2',
+        username: '',
+        bio: '',
+        avatar_image: '',
+        header_image: '',
+        profile_public: 1,
+        show_agent_names: 0,
+        user_number: 7,
+        pinned_home_view_json: savedJson
+      }),
+      run: async (sql, params) => {
+        if (sql.includes('pinned_home_view_json = ?')) {
+          savedJson = params[0];
+        }
+      }
+    };
+    const updatedRow = await updateUserProfile(profileDb, {
+      user: { id: 'u2' },
+      pinnedHomeView: { lat: 39.7285, lng: -121.8375, zoom: 16.8, pitch: 51, bearing: -40 }
+    });
+    assert.equal(parseStoredPinnedHomeView(updatedRow.pinned_home_view_json).zoom, 16.8);
+  });
+
+  test('10. Express /api/profile/home-view syncs privately per user and NEVER leaks on public /api/profiles/:handle', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graffiland-home-view-api-'));
+    const prevDb = process.env.GRAFFILAND_DB_PATH;
+    process.env.GRAFFILAND_DB_PATH = path.join(tmpDir, 'test.sqlite');
+
+    const { getDb } = await import('../server/db.mjs');
+    const { issueSessionToken } = await import('../server/services/auth.mjs');
+    const { createAppServer } = await import('../server/index.mjs');
+    const { server } = createAppServer();
+    const db = getDb();
+
+    const nowIso = new Date().toISOString();
+    const userId = 'u-home-sync-1';
+    db.prepare(
+      `INSERT OR REPLACE INTO users (id, email, name, username, profile_public, wallet_address, encrypted_wallet_json, created_at, last_login_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`
+    ).run(
+      userId,
+      'homesync@spray.land',
+      'Home Sync',
+      'homesyncer',
+      '0x1111111111111111111111111111111111111111',
+      '{}',
+      nowIso,
+      nowIso
+    );
+    const token = issueSessionToken({
+      id: userId,
+      email: 'homesync@spray.land',
+      wallet_address: '0x1111111111111111111111111111111111111111'
+    });
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    try {
+      // Unauthenticated -> 401
+      const unauth = await fetch(`${baseUrl}/api/profile/home-view`);
+      assert.equal(unauth.status, 401);
+
+      const authHeaders = {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      };
+
+      // Initially null
+      const initialGet = await fetch(`${baseUrl}/api/profile/home-view`, { headers: authHeaders });
+      assert.equal(initialGet.status, 200);
+      assert.equal((await initialGet.json()).pinnedHomeView, null);
+
+      // PUT saves pin & returns sanitized user with pinnedHomeView
+      const putRes = await fetch(`${baseUrl}/api/profile/home-view`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({
+          pinnedHomeView: {
+            lat: 39.728512,
+            lng: -121.837489,
+            zoom: 16.65,
+            pitch: 53.5,
+            bearing: -42.2,
+            viewMode: 'isometric'
+          }
+        })
+      });
+      assert.equal(putRes.status, 200);
+      const putData = await putRes.json();
+      assert.equal(putData.synced, true);
+      assert.equal(putData.pinnedHomeView.lat, 39.728512);
+      assert.equal(putData.pinnedHomeView.pitch, 53.5);
+      assert.equal(putData.user.pinnedHomeView.lng, -121.837489);
+
+      // GET /api/auth/me exposes private pinnedHomeView to owner
+      const meRes = await fetch(`${baseUrl}/api/auth/me`, { headers: authHeaders });
+      assert.equal(meRes.status, 200);
+      const meData = await meRes.json();
+      assert.equal(meData.user.pinnedHomeView.zoom, 16.65);
+
+      // Invalid coords rejected with 400
+      const badRes = await fetch(`${baseUrl}/api/profile/home-view`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({ pinnedHomeView: { lat: 0, lng: 0, zoom: 16 } })
+      });
+      assert.equal(badRes.status, 400);
+
+      // Public profile MUST NEVER expose pinned Home coordinates
+      const pubRes = await fetch(`${baseUrl}/api/profiles/homesyncer`);
+      assert.equal(pubRes.status, 200);
+      const pubText = await pubRes.text();
+      assert.equal(pubText.includes('pinnedHomeView'), false);
+      assert.equal(pubText.includes('pinned_home_view_json'), false);
+      assert.equal(pubText.includes('39.728512'), false);
+      assert.equal(pubText.includes('-121.837489'), false);
+
+      // DELETE clears pin
+      const delRes = await fetch(`${baseUrl}/api/profile/home-view`, {
+        method: 'DELETE',
+        headers: authHeaders
+      });
+      assert.equal(delRes.status, 200);
+      const delData = await delRes.json();
+      assert.equal(delData.pinnedHomeView, null);
+      assert.equal(delData.user.pinnedHomeView, null);
+
+      const afterDel = await fetch(`${baseUrl}/api/profile/home-view`, { headers: authHeaders });
+      assert.equal((await afterDel.json()).pinnedHomeView, null);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      if (prevDb === undefined) delete process.env.GRAFFILAND_DB_PATH;
+      else process.env.GRAFFILAND_DB_PATH = prevDb;
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // Windows SQLite handle may remain open across shared singleton
+      }
+    }
+  });
+
+  test('11. MobileIsometricMap renders icon-only square Home & Pin Home FABs, respects showcaseMode/hideFloatingButtons, and Worker + D1 migration 0028 stay in sync', async () => {
+    const { default: MobileIsometricMap } = await loadJsxModule(
+      'client/src/components/studio/MobileIsometricMap.jsx'
+    );
+    let goHomeCalls = 0;
+    let pinHomeCalls = 0;
+    const parcelA = {
+      parcelId: 'GLAND-M1',
+      customName: 'HANDS Land',
+      centerLat: 39.7285,
+      centerLng: -121.8375,
+      volume: {
+        centerLat: 39.7285,
+        centerLng: -121.8375,
+        widthMeters: 20,
+        depthMeters: 20,
+        heightMeters: 12,
+        rotationDeg: 0
+      }
+    };
+    const pinned = {
+      lat: 39.7285,
+      lng: -121.8375,
+      zoom: 16.5,
+      pitch: 52,
+      bearing: -45,
+      viewMode: '3d',
+      source: 'pinned'
+    };
+
+    const view = RTL.render(
+      React.createElement(MobileIsometricMap, {
+        parcels: [parcelA],
+        sculptures: [],
+        userLocation: { lat: 39.7285, lng: -121.8375 },
+        pinnedHomeView: pinned,
+        onGoHome: () => {
+          goHomeCalls += 1;
+        },
+        onPinHomeView: () => {
+          pinHomeCalls += 1;
+        },
+        onToggle2D: () => {}
+      })
+    );
+    assert.equal(view.getByTestId('mobile-iso-3d-map').getAttribute('data-has-pinned-home'), 'true');
+    const homeBtn = view.getByTestId('mobile-map-home-btn');
+    const pinBtn = view.getByTestId('mobile-map-pin-home-btn');
+    const meBtn = view.getByTestId('mobile-map-me-btn');
+    for (const btn of [homeBtn, pinBtn, meBtn]) {
+      assert.ok(btn.className.includes('map-recenter-fab'));
+      assert.ok(btn.className.includes('is-square-icon'));
+      assert.equal((btn.textContent || '').trim(), '');
+    }
+    assert.ok(homeBtn.className.includes('is-home-pinned'));
+    assert.ok(pinBtn.className.includes('is-home-pinned'));
+    assert.equal(pinBtn.getAttribute('aria-pressed'), 'true');
+
+    RTL.fireEvent.click(homeBtn);
+    RTL.fireEvent.click(pinBtn);
+    assert.equal(goHomeCalls, 1);
+    assert.equal(pinHomeCalls, 1);
+    view.unmount();
+
+    // Hidden in showcaseMode and hideFloatingButtons
+    const showcaseView = RTL.render(
+      React.createElement(MobileIsometricMap, {
+        parcels: [parcelA],
+        sculptures: [],
+        userLocation: { lat: 39.7285, lng: -121.8375 },
+        showcaseMode: true,
+        pinnedHomeView: pinned,
+        onGoHome: () => {},
+        onPinHomeView: () => {}
+      })
+    );
+    assert.equal(showcaseView.queryByTestId('mobile-map-home-btn'), null);
+    assert.equal(showcaseView.queryByTestId('mobile-map-pin-home-btn'), null);
+    showcaseView.unmount();
+
+    const hiddenBtnsView = RTL.render(
+      React.createElement(MobileIsometricMap, {
+        parcels: [parcelA],
+        sculptures: [],
+        userLocation: { lat: 39.7285, lng: -121.8375 },
+        hideFloatingButtons: true,
+        onGoHome: () => {},
+        onPinHomeView: () => {}
+      })
+    );
+    assert.equal(hiddenBtnsView.queryByTestId('mobile-map-home-btn'), null);
+    assert.equal(hiddenBtnsView.queryByTestId('mobile-map-pin-home-btn'), null);
+    hiddenBtnsView.unmount();
+
+    // Migration 0028, schemas, cd-canary.yml, Worker route, and MobileMapSheet parity
+    const migrationSql = fs.readFileSync(
+      path.join(ROOT, 'worker/migrations/0028_user_pinned_home_view.sql'),
+      'utf8'
+    );
+    const workerSchema = fs.readFileSync(path.join(ROOT, 'worker/schema.sql'), 'utf8');
+    const serverDb = fs.readFileSync(path.join(ROOT, 'server/db.mjs'), 'utf8');
+    const cdCanary = fs.readFileSync(path.join(ROOT, '.github/workflows/cd-canary.yml'), 'utf8');
+    const workerSrc = fs.readFileSync(path.join(ROOT, 'worker/src/index.js'), 'utf8');
+    const mobileSheetSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/studio/MobileMapSheet.jsx'),
+      'utf8'
+    );
+
+    assert.match(migrationSql, /ALTER TABLE users ADD COLUMN pinned_home_view_json TEXT NOT NULL DEFAULT '';/);
+    assert.match(workerSchema, /pinned_home_view_json TEXT NOT NULL DEFAULT ''/);
+    assert.match(serverDb, /ALTER TABLE users ADD COLUMN pinned_home_view_json TEXT NOT NULL DEFAULT ''/);
+    assert.match(
+      cdCanary,
+      /run_d1_alter_cmd "ALTER TABLE users ADD COLUMN pinned_home_view_json TEXT NOT NULL DEFAULT '';"/
+    );
+    assert.match(workerSrc, /pathname === '\/api\/profile\/home-view'/);
+    assert.match(workerSrc, /request\.method === 'PUT' \|\| request\.method === 'PATCH'/);
+    assert.match(workerSrc, /request\.method === 'DELETE'/);
+    assert.match(workerSrc, /pinnedHomeView:\s*parseStoredPinnedHomeView\(row\.pinned_home_view_json\)/);
+    assert.match(mobileSheetSrc, /onGoHome=\{handleMobileGoHome\}/);
+    assert.match(mobileSheetSrc, /onPinHomeView=\{handleMobilePinHomeView\}/);
   });
 });

@@ -37,6 +37,17 @@ import {
   useMeasurementUnits
 } from '../../utils/measurementUnits.js';
 import { isWithinDirectionsRange } from '../../utils/landDirectionsQr.js';
+import {
+  broadcastPinnedHomeView,
+  cachePinnedHomeView,
+  clearPinnedHomeView,
+  isSameHomeCameraView,
+  loadPinnedHomeView,
+  normalizePinnedHomeView,
+  PINNED_HOME_VIEW_SYNC_EVENT,
+  reconcilePinnedHomeViewWithUser,
+  savePinnedHomeView
+} from '../../utils/pinnedHomeView.js';
 import { buildPendingPreviewSculptures } from '../../utils/pendingApprovalPreview.js';
 import { EmojiInput } from '../EmojiField.jsx';
 import CopyLinkIcon from '../CopyLinkIcon.jsx';
@@ -51,6 +62,7 @@ import MobileIsometricMap from './MobileIsometricMap.jsx';
 
 export default function MobileMapSheet({
   user = null,
+  onUserUpdate = null,
   ownedParcelIds = [],
   config,
   location,
@@ -118,6 +130,166 @@ export default function MobileMapSheet({
   const sharedFullViewportRef = useRef(null);
   const userDraggedMapRef = useRef(false);
   const mobileSearchBoxRef = useRef(null);
+  const [pinnedHomeView, setPinnedHomeView] = useState(
+    () =>
+      (user?.pinnedHomeView
+        ? normalizePinnedHomeView({ ...user.pinnedHomeView, source: 'pinned' })
+        : null) || loadPinnedHomeView({ userId: user?.id || '' })
+  );
+  const pinnedHomeViewRef = useRef(pinnedHomeView);
+  pinnedHomeViewRef.current = pinnedHomeView;
+  const pinHomeSyncSeqRef = useRef(0);
+  const onUserUpdateRef = useRef(onUserUpdate);
+  onUserUpdateRef.current = onUserUpdate;
+  useEffect(() => {
+    const onSyncEvent = (ev) => {
+      if (!ev?.detail || !Object.prototype.hasOwnProperty.call(ev.detail, 'pinnedHomeView')) return;
+      const next = ev.detail.pinnedHomeView
+        ? normalizePinnedHomeView({ ...ev.detail.pinnedHomeView, source: 'pinned' })
+        : null;
+      setPinnedHomeView(next);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener(PINNED_HOME_VIEW_SYNC_EVENT, onSyncEvent);
+      return () => window.removeEventListener(PINNED_HOME_VIEW_SYNC_EVENT, onSyncEvent);
+    }
+    return undefined;
+  }, []);
+  const userPinnedHomeSig = user?.pinnedHomeView
+    ? `${user.pinnedHomeView.lat},${user.pinnedHomeView.lng},${user.pinnedHomeView.zoom},${user.pinnedHomeView.pitch},${user.pinnedHomeView.bearing},${user.pinnedHomeView.viewMode},${user.pinnedHomeView.pinnedAt || ''}`
+    : user && Object.prototype.hasOwnProperty.call(user, 'pinnedHomeView')
+    ? 'none'
+    : 'unset';
+  useEffect(() => {
+    const reconciled = reconcilePinnedHomeViewWithUser(user);
+    setPinnedHomeView(reconciled.view);
+    if (reconciled.shouldUploadLocal && reconciled.view && user?.id) {
+      const reqSeq = ++pinHomeSyncSeqRef.current;
+      api
+        .savePinnedHomeView(reconciled.view)
+        .then((res) => {
+          if (reqSeq !== pinHomeSyncSeqRef.current) return;
+          if (res?.synced !== false) {
+            const confirmed = cachePinnedHomeView(res?.pinnedHomeView || reconciled.view, {
+              userId: user.id,
+              pendingSync: false
+            });
+            if (confirmed) setPinnedHomeView(confirmed);
+            if (res?.user) onUserUpdateRef.current?.(res.user);
+          }
+        })
+        .catch(() => {
+          // retry on next session
+        });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, userPinnedHomeSig]);
+
+  const handleMobileGoHome = (target = null) => {
+    setLocalSelectedParcelId('');
+    if (target && Number.isFinite(Number(target.lat)) && Number.isFinite(Number(target.lng))) {
+      sharedFullViewportRef.current = {
+        lat: Number(target.lat),
+        lng: Number(target.lng),
+        zoom: Number(target.zoom || 16.5),
+        pitch: Number.isFinite(Number(target.pitch)) ? Number(target.pitch) : 52,
+        bearing: Number.isFinite(Number(target.bearing)) ? Number(target.bearing) : -45
+      };
+      userDraggedMapRef.current = true;
+      if (target.viewMode === '2d') {
+        setMapDimensionMode('2d');
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const handleMobilePinHomeView = (cameraSnapshot = null) => {
+    const rawCandidate = {
+      ...(sharedFullViewportRef.current || {}),
+      ...(cameraSnapshot && typeof cameraSnapshot === 'object' ? cameraSnapshot : {}),
+      viewMode: cameraSnapshot?.viewMode || (mapDimensionMode === '2d' ? '2d' : '3d')
+    };
+    const normalized = normalizePinnedHomeView({ ...rawCandidate, source: 'pinned' });
+    if (!normalized) {
+      onShowHint?.('Wait for the map to finish loading before pinning Home.');
+      return;
+    }
+    const existing = pinnedHomeViewRef.current;
+    const compareCandidate =
+      existing && existing.viewMode === 'isometric' && normalized.viewMode === '3d'
+        ? { ...normalized, viewMode: 'isometric' }
+        : normalized;
+    const uid = user?.id || '';
+    if (existing && isSameHomeCameraView(compareCandidate, existing)) {
+      clearPinnedHomeView({ userId: uid });
+      setPinnedHomeView(null);
+      broadcastPinnedHomeView(null);
+      if (uid) {
+        const reqSeq = ++pinHomeSyncSeqRef.current;
+        onShowHint?.('📍 Home view unpinned — syncing…');
+        api
+          .clearPinnedHomeView()
+          .then((res) => {
+            if (reqSeq !== pinHomeSyncSeqRef.current) return;
+            if (res?.user) {
+              onUserUpdateRef.current?.(res.user);
+              broadcastPinnedHomeView(null, res.user);
+            }
+            if (res?.synced !== false) {
+              onShowHint?.('📍 Home view unpinned across your devices.');
+            }
+          })
+          .catch(() => {
+            if (reqSeq !== pinHomeSyncSeqRef.current) return;
+            onShowHint?.('📍 Home view unpinned on this device.');
+          });
+      } else {
+        onShowHint?.('📍 Home view unpinned.');
+      }
+      return;
+    }
+    const saved = savePinnedHomeView(normalized, { userId: uid, pendingSync: true });
+    if (saved) {
+      setPinnedHomeView(saved);
+      broadcastPinnedHomeView(saved);
+      if (uid) {
+        const reqSeq = ++pinHomeSyncSeqRef.current;
+        api
+          .savePinnedHomeView(saved)
+          .then((res) => {
+            if (reqSeq !== pinHomeSyncSeqRef.current) return;
+            if (res?.synced !== false) {
+              const confirmed =
+                cachePinnedHomeView(res?.pinnedHomeView || saved, {
+                  userId: uid,
+                  pendingSync: false
+                }) || saved;
+              setPinnedHomeView(confirmed);
+              if (res?.user) onUserUpdateRef.current?.(res.user);
+              broadcastPinnedHomeView(confirmed, res?.user || null);
+              onShowHint?.(
+                existing
+                  ? '📌 Updated & synced your pinned Home view!'
+                  : '📌 Home view pinned & synced across your devices!'
+              );
+            } else {
+              onShowHint?.('📌 Home view pinned on this device!');
+            }
+          })
+          .catch(() => {
+            if (reqSeq !== pinHomeSyncSeqRef.current) return;
+            onShowHint?.('📌 Home view pinned on this device (sync pending).');
+          });
+      } else {
+        onShowHint?.(
+          existing
+            ? '📌 Updated pinned Home view! Sign in to sync across devices.'
+            : '📌 Home view pinned! Tap 🏠 anytime to return here.'
+        );
+      }
+    }
+  };
   const mobileSearchTriggerRef = useRef(null);
   const mobileSearchInputRef = useRef(null);
   const mobileSearchSeqRef = useRef(0);
@@ -1308,6 +1480,10 @@ export default function MobileMapSheet({
             parcels={filteredMapLands}
             sculptures={mapDisplaySculptures}
             userLocation={location}
+            pinnedHomeView={pinnedHomeView}
+            onGoHome={handleMobileGoHome}
+            onPinHomeView={handleMobilePinHomeView}
+            onClearSelectionForHome={() => setLocalSelectedParcelId('')}
             selectedParcelId={effectiveSelectedParcelId}
             selectedSculptureId={mapSelectedSculpture?.id || ''}
             highlightLandShareButtons={Boolean(
@@ -1320,7 +1496,11 @@ export default function MobileMapSheet({
             isFullExpanded={isFullMap}
             hideFloatingButtons={searchPopupOpen}
             initialView={
-              isFullMap || userDraggedMapRef.current ? sharedFullViewportRef.current : null
+              isFullMap || userDraggedMapRef.current
+                ? sharedFullViewportRef.current
+                : !effectiveSelectedParcelId && pinnedHomeView
+                ? pinnedHomeView
+                : null
             }
             searchFocusLocation={searchFocusLocation}
             onViewportChange={handleMapViewportChange}
