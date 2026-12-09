@@ -29,3 +29,27 @@ jobs:
       - run: npm run build:pages
       - name: Audit production dependencies for high/critical CVEs
         run: npm audit --omit=dev --audit-level=high
+
+  infotip-chrome-e2e:
+    name: Chromium InfoTip & Viewport Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:pages
+      - name: Ensure Chromium executable is available
+        run: |
+          if [ -x /usr/bin/google-chrome ] || [ -x /usr/bin/chromium ] || [ -x /usr/bin/chromium-browser ]; then
+            echo "Using pre-installed system Chrome/Chromium"
+          else
+            npx playwright-core install chromium --with-deps
+          fi
+      - name: Run Multi-Viewport Overflow & InfoTip Geometry E2E
+        env:
+          CI_REQUIRE_PLAYWRIGHT_OVERFLOW: "1"
+        run: npm run test:infotip-e2e

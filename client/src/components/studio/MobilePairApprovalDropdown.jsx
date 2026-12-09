@@ -200,13 +200,17 @@ export default function MobilePairApprovalDropdown({
     }
     onRefreshSignatures?.({ includeHistory: true });
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
+      if (e.key === 'Escape') {
+        if (document.querySelector('[data-infotip-portaled="true"]')) return;
+        onClose?.();
+      }
     };
     const onOutside = (e) => {
       if (
         panelRef.current &&
         !panelRef.current.contains(e.target) &&
-        !e.target.closest?.('[data-pair-hub-trigger="1"]')
+        !e.target.closest?.('[data-pair-hub-trigger="1"]') &&
+        !e.target.closest?.('[data-infotip-portaled="true"]')
       ) {
         onClose?.();
       }

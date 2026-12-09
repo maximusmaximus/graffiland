@@ -52,7 +52,8 @@ export default function StudioDockDrawer({
       const target = ev.target;
       if (
         (popoverRef.current && popoverRef.current.contains(target)) ||
-        (toggleBtnRef.current && toggleBtnRef.current.contains(target))
+        (toggleBtnRef.current && toggleBtnRef.current.contains(target)) ||
+        target?.closest?.('[data-infotip-portaled="true"]')
       ) {
         return;
       }
@@ -60,6 +61,7 @@ export default function StudioDockDrawer({
     };
     const handleKeyDown = (ev) => {
       if (ev.key === 'Escape') {
+        if (document.querySelector('[data-infotip-portaled="true"]')) return;
         closeKit();
       }
     };

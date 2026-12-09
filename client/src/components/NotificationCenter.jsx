@@ -1564,10 +1564,12 @@ function useNotificationEngine({
       if (containerRef.current && containerRef.current.contains(e.target)) return;
       if (e.target?.closest?.('[data-notif-trigger="1"]')) return;
       if (e.target?.closest?.('[data-testid="desktop-window-dock"]')) return;
+      if (e.target?.closest?.('[data-infotip-portaled="true"]')) return;
       closePopover();
     };
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
+        if (document.querySelector('[data-infotip-portaled="true"]')) return;
         e.preventDefault();
         e.stopPropagation();
         if (historyOpenRef.current) {

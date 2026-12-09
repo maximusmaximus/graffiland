@@ -59,6 +59,7 @@ export default function SnapshotScrubBar({
 
     const handleOutsidePointerDown = (e) => {
       if (rootRef.current && rootRef.current.contains(e.target)) return;
+      if (e.target?.closest?.('[data-infotip-portaled="true"]')) return;
       suppressNextClickRef.current = false;
       setManageMode(false);
       setDraggingId('');
@@ -67,6 +68,7 @@ export default function SnapshotScrubBar({
 
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
+        if (document.querySelector('[data-infotip-portaled="true"]')) return;
         e.preventDefault();
         e.stopPropagation();
         suppressNextClickRef.current = false;

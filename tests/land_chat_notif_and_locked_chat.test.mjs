@@ -313,9 +313,14 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
       .querySelector('.info-tip-btn');
     assert.ok(infoBtn, 'Expected clickable info "i" button next to locked chat alert');
     RTL.fireEvent.click(infoBtn);
-    assert.ok(
-      lockedView.getByTestId('notif-popover').textContent.includes('live mobile AR camera')
-    );
+    const notifTip = lockedView.getByRole('tooltip');
+    assert.ok(notifTip.textContent.includes('live mobile AR camera'));
+    // Interacting with portaled InfoTip or pressing Escape dismisses InfoTip first without closing notif-popover
+    RTL.fireEvent.pointerDown(notifTip);
+    assert.ok(lockedView.queryByTestId('notif-popover'), 'Pointer inside portaled InfoTip must keep notif-popover open');
+    RTL.fireEvent.keyDown(dom.window, { key: 'Escape' });
+    assert.equal(lockedView.queryByRole('tooltip'), null, 'Escape must dismiss portaled InfoTip first');
+    assert.ok(lockedView.queryByTestId('notif-popover'), 'First Escape must keep notif-popover open');
     cleanup();
   });
 
@@ -362,7 +367,7 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
     const farInfoBtn = farInfoWrap.querySelector('.info-tip-btn');
     assert.ok(farInfoBtn, 'Expected "i" info button beside locked Land Chat');
     RTL.fireEvent.click(farInfoBtn);
-    assert.match(farInfoWrap.textContent, /walk within/i);
+    assert.match(farView.getByRole('tooltip').textContent, /walk within/i);
 
     RTL.fireEvent.click(farBtn);
     assert.equal(chatOpened, 0);
@@ -385,7 +390,7 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
     assert.equal(noCamBtn.getAttribute('data-locked'), 'true');
     const noCamInfoWrap = noCamView.getByTestId('ar-land-chat-lock-info');
     RTL.fireEvent.click(noCamInfoWrap.querySelector('.info-tip-btn'));
-    assert.match(noCamInfoWrap.textContent, /live mobile AR camera/i);
+    assert.match(noCamView.getByRole('tooltip').textContent, /live mobile AR camera/i);
     RTL.fireEvent.click(noCamBtn);
     assert.equal(chatOpened, 0);
     cleanup();
@@ -489,7 +494,7 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
     assert.ok(chatBtn.className.includes('is-action-locked'));
     const infoWrap = onLandView.getByTestId('ar-select-land-chat-lock-info');
     RTL.fireEvent.click(infoWrap.querySelector('.info-tip-btn'));
-    assert.match(infoWrap.textContent, /Sign in/i);
+    assert.match(onLandView.getByRole('tooltip').textContent, /Sign in/i);
     RTL.fireEvent.click(chatBtn);
     assert.equal(opened, 0);
     cleanup();
@@ -546,7 +551,7 @@ describe('On-Land Live Chat Bell Notification, Top GPS Tag Removal & Locked Land
     assert.ok(deskChatBtn.textContent.includes('Land Chat (5)'));
     const deskInfoWrap = desktopView.getByTestId('plot-land-chat-lock-info');
     RTL.fireEvent.click(deskInfoWrap.querySelector('.info-tip-btn'));
-    assert.match(deskInfoWrap.textContent, /mobile in-person only/i);
+    assert.match(desktopView.getByRole('tooltip').textContent, /mobile in-person only/i);
     cleanup();
 
     // Mobile view on site with camera + signed in + onOpenLandChat -> unlocked and fires callback

@@ -9,7 +9,8 @@ import {
   classifyContainerAxis,
   computeClampedPopoverLayout,
   computeInlineContainmentGuard,
-  computePopoverVerticalFlip
+  computePopoverVerticalFlip,
+  computePortaledPopoverPosition
 } from '../client/src/utils/viewportClamp.js';
 
 const ROOT = path.resolve(process.cwd());
@@ -44,7 +45,30 @@ describe('Viewport Overflow & InfoTip Containment Guards (App-Wide)', () => {
       platform: 'node',
       packages: 'external',
       jsx: 'automatic',
-      loader: { '.js': 'jsx', '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+      plugins: [
+        {
+          name: 'stub-assets-for-jsdom',
+          setup(build) {
+            build.onResolve({ filter: /\.css$/ }, () => ({
+              path: 'stub.css',
+              namespace: 'stub-css'
+            }));
+            build.onResolve({ filter: /\?url$/ }, () => ({
+              path: 'stub-url',
+              namespace: 'stub-url'
+            }));
+            build.onLoad({ filter: /.*/, namespace: 'stub-css' }, () => ({
+              contents: '',
+              loader: 'js'
+            }));
+            build.onLoad({ filter: /.*/, namespace: 'stub-url' }, () => ({
+              contents: 'export default "";',
+              loader: 'js'
+            }));
+          }
+        }
+      ],
+      loader: { '.js': 'jsx', '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
       outfile: absOut
     });
     return import(`${pathToFileURL(absOut).href}?v=${Date.now()}_${Math.random()}`);
@@ -55,13 +79,51 @@ describe('Viewport Overflow & InfoTip Containment Guards (App-Wide)', () => {
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
       url: 'https://spray.land/'
     });
+    Object.defineProperty(dom.window.navigator, 'clipboard', {
+      value: { writeText: async () => {} },
+      configurable: true
+    });
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: dom.window.navigator,
+      configurable: true
+    });
     globalThis.HTMLElement = dom.window.HTMLElement;
+    globalThis.SVGElement = dom.window.SVGElement;
     globalThis.Node = dom.window.Node;
     globalThis.Element = dom.window.Element;
     globalThis.Event = dom.window.Event;
     globalThis.CustomEvent = dom.window.CustomEvent;
+    globalThis.MouseEvent = dom.window.MouseEvent;
+    globalThis.KeyboardEvent = dom.window.KeyboardEvent;
+    globalThis.localStorage = dom.window.localStorage;
+    globalThis.sessionStorage = dom.window.sessionStorage;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+    globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+    if (!globalThis.ResizeObserver) {
+      globalThis.ResizeObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+    }
+    if (!dom.window.matchMedia) {
+      dom.window.matchMedia = () => ({
+        matches: false,
+        media: '',
+        onchange: null,
+        addListener() {},
+        removeListener() {},
+        addEventListener() {},
+        removeEventListener() {},
+        dispatchEvent() {
+          return false;
+        }
+      });
+    }
+    globalThis.matchMedia = dom.window.matchMedia;
     Object.defineProperty(globalThis.window, 'innerWidth', { value: 390, configurable: true });
     Object.defineProperty(globalThis.window, 'innerHeight', { value: 844, configurable: true });
 
@@ -704,6 +766,324 @@ describe('Viewport Overflow & InfoTip Containment Guards (App-Wide)', () => {
         }
       }
       assert.ok(termsTotal >= 6, `Expected >=6 InfoTips across InfoTermsModal views, got ${termsTotal}`);
+      cleanup();
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  test('7. Portaled mode="popover" InfoTips escape overflow:hidden ancestors, compute clamped fixed coordinates, and stop backdrop clicks', async () => {
+    // Pure coordinate math checks
+    const rightEdge = computePortaledPopoverPosition({
+      btnRect: { left: 360, right: 378, top: 100, bottom: 118, width: 18, height: 18 },
+      panelRect: { width: 295, height: 110 },
+      align: 'left',
+      bounds: { left: 10, right: 380, maxWidth: 370 },
+      vBounds: { top: 10, bottom: 834 }
+    });
+    assert.equal(rightEdge.flipUp, false);
+    assert.equal(rightEdge.top, 125);
+    assert.equal(rightEdge.left, 85);
+    assert.ok(rightEdge.left + 295 <= 380);
+
+    const bottomFlip = computePortaledPopoverPosition({
+      btnRect: { left: 40, right: 58, top: 770, bottom: 788, width: 18, height: 18 },
+      panelRect: { width: 260, height: 140 },
+      align: 'left',
+      bounds: { left: 10, right: 380, maxWidth: 370 },
+      vBounds: { top: 10, bottom: 834 }
+    });
+    assert.equal(bottomFlip.flipUp, true);
+    assert.equal(bottomFlip.top, 623);
+
+    const { default: InfoTip } = await loadJsxModule('client/src/components/InfoTip.jsx');
+    const origRect = globalThis.HTMLElement.prototype.getBoundingClientRect;
+    globalThis.HTMLElement.prototype.getBoundingClientRect = function mockPortalRect() {
+      if (this.classList?.contains('info-tip-btn')) {
+        return { left: 340, right: 358, top: 90, bottom: 108, width: 18, height: 18 };
+      }
+      if (this.getAttribute?.('data-info-tip-mode') === 'popover') {
+        return { left: 0, right: 295, top: 0, bottom: 120, width: 295, height: 120 };
+      }
+      if (this.getAttribute?.('data-testid') === 'clipping-toolbar') {
+        return { left: 300, right: 365, top: 80, bottom: 116, width: 65, height: 36 };
+      }
+      return origRect.call(this);
+    };
+
+    let backdropClicks = 0;
+    try {
+      const view = RTL.render(
+        React.createElement(
+          'div',
+          {
+            'data-testid': 'fake-backdrop',
+            onClick: () => {
+              backdropClicks += 1;
+            }
+          },
+          React.createElement(
+            'div',
+            {
+              'data-testid': 'clipping-toolbar',
+              style: { overflow: 'hidden', width: '65px', height: '36px' }
+            },
+            React.createElement(
+              InfoTip,
+              {
+                title: 'Clipped Toolbar Popover',
+                mode: 'popover',
+                align: 'right',
+                className: 'viewer-stats-info-tip'
+              },
+              'Rendered outside overflow:hidden toolbar'
+            )
+          )
+        )
+      );
+
+      const toolbar = view.getByTestId('clipping-toolbar');
+      RTL.fireEvent.click(view.getByRole('button', { name: 'Info: Clipped Toolbar Popover' }));
+      const pop = view.getByRole('tooltip');
+
+      assert.equal(pop.getAttribute('data-infotip-portaled'), 'true');
+      assert.ok(pop.classList.contains('is-portaled'));
+      assert.ok(pop.classList.contains('from-viewer-stats-info-tip'));
+      assert.equal(
+        toolbar.contains(pop),
+        false,
+        'Portaled popover must NOT render inside the overflow:hidden clipping ancestor'
+      );
+      assert.equal(pop.style.top, '115px');
+      assert.equal(pop.style.left, '63px');
+
+      // Clicking inside the portaled tooltip keeps it open and never bubbles to backdrop
+      RTL.fireEvent.click(pop);
+      assert.equal(backdropClicks, 0);
+      assert.ok(view.queryByRole('tooltip'));
+
+      // Escape dismisses cleanly
+      RTL.fireEvent.keyDown(dom.window, { key: 'Escape' });
+      assert.equal(view.queryByRole('tooltip'), null);
+    } finally {
+      globalThis.HTMLElement.prototype.getBoundingClientRect = origRect;
+      cleanup();
+    }
+  });
+
+  test('8. Live React open/read/close sweeps across GovernancePanel (29), LandManagementModal (19) & PublishSculptureModal (13)', async () => {
+    const assertSweep = (view, scopeLabel) => {
+      const btns = [...view.baseElement.querySelectorAll('button.info-tip-btn')];
+      let tested = 0;
+      for (const btn of btns) {
+        const label = btn.getAttribute('aria-label') || 'unnamed';
+        RTL.fireEvent.click(btn);
+        const tipId = btn.getAttribute('aria-controls');
+        const tooltip =
+          (tipId ? dom.window.document.getElementById(tipId) : null) || view.queryByRole('tooltip');
+        assert.ok(tooltip, `${scopeLabel} -> ${label}: tooltip must open`);
+        assert.equal(btn.getAttribute('aria-expanded'), 'true', `${scopeLabel} -> ${label}`);
+        assert.ok(
+          (tooltip.textContent || '').trim().length > 10,
+          `${scopeLabel} -> ${label}: tooltip must contain readable guidance`
+        );
+        const closeBtn = tooltip.querySelector('button.info-tip-close');
+        assert.ok(closeBtn, `${scopeLabel} -> ${label}: must render close button`);
+        RTL.fireEvent.click(closeBtn);
+        assert.equal(view.queryByRole('tooltip'), null, `${scopeLabel} -> ${label}: must close cleanly`);
+        tested += 1;
+      }
+      return tested;
+    };
+
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/api/governance/lands')) {
+        return new Response(
+          JSON.stringify({
+            lands: [
+              {
+                parcelId: 'GLAND-GOVSWEEP',
+                displayName: 'Civic Plaza',
+                customName: 'Civic Plaza',
+                governanceMode: 'dao',
+                role: 'dao_member',
+                preset: '3-of-5',
+                quorumThreshold: 3,
+                memberCap: 5,
+                seatIndex: 1,
+                pendingProposals: 1
+              }
+            ],
+            totalGovernedLands: 1,
+            totalPendingProposals: 1
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.includes('/api/proposals')) {
+        return new Response(
+          JSON.stringify({
+            proposals: [
+              {
+                id: 'prop_sweep_1',
+                parcelId: 'GLAND-GOVSWEEP',
+                landDisplayName: 'Civic Plaza',
+                queueType: 'trigger',
+                action: 'create_trigger',
+                title: 'Add Welcome Bell',
+                summary: 'Chimes on arrival.',
+                proposerRole: 'ai_agent',
+                proposerName: 'SparkBot',
+                governanceMode: 'dao',
+                requiredApprovals: 3,
+                acceptCount: 1,
+                rejectCount: 0,
+                status: 'pending'
+              }
+            ],
+            total: 1
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.includes('/api/lands/mine')) {
+        return new Response(
+          JSON.stringify({
+            parcels: [
+              {
+                parcelId: 'GLAND-MGMTSWEEP',
+                customName: 'Neon Yard',
+                ownerSub: 'u-sweep-1',
+                isPermanent: true,
+                frozen: false,
+                requireApproval: false,
+                allowContributorEdits: true,
+                allowAgentErase: false,
+                chatAccessMode: 'open',
+                chatAllowAgents: true,
+                volume: {
+                  centerLat: 37.7749,
+                  centerLng: -122.4194,
+                  widthMeters: 16,
+                  depthMeters: 16,
+                  heightMeters: 16
+                },
+                sculptures: []
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.includes('/api/dao/')) {
+        return new Response(
+          JSON.stringify({
+            stats: { treasuryBalance: '0', proposalsTotal: 1, memberCount: 3 },
+            members: [],
+            proposals: []
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ ok: true, notifications: [], history: [], passkeys: [], whitelist: [], items: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    try {
+      // 1) GovernancePanel across its top-level tabs (Lands, Manage, Create, Stats)
+      const { default: GovernancePanel } = await loadJsxModule(
+        'client/src/components/GovernancePanel.jsx'
+      );
+      let govView;
+      await RTL.act(async () => {
+        govView = RTL.render(
+          React.createElement(GovernancePanel, {
+            user: { id: 'u-sweep-1', username: 'sweeper' },
+            initialTab: 'lands',
+            onClose: () => {}
+          })
+        );
+        await new Promise((r) => setTimeout(r, 40));
+      });
+      let govCount = assertSweep(govView, 'GovernancePanel(lands)');
+      for (const tabRe of [/Manage/i, /Create/i, /Stats/i]) {
+        const tabBtn = govView.queryByRole('tab', { name: tabRe }) ||
+          [...govView.baseElement.querySelectorAll('button')].find((b) => tabRe.test(b.textContent || ''));
+        if (tabBtn) {
+          await RTL.act(async () => {
+            RTL.fireEvent.click(tabBtn);
+            await new Promise((r) => setTimeout(r, 25));
+          });
+          govCount += assertSweep(govView, `GovernancePanel(${tabRe.source})`);
+        }
+      }
+      assert.ok(govCount >= 12, `Expected >=12 GovernancePanel InfoTip checks across tabs, got ${govCount}`);
+      cleanup();
+
+      // 2) LandManagementModal (owner view including Custom Chat Name, Security, DAO & Volume tips)
+      const { default: LandManagementModal } = await loadJsxModule(
+        'client/src/components/LandManagementModal.jsx'
+      );
+      let mgmtView;
+      await RTL.act(async () => {
+        mgmtView = RTL.render(
+          React.createElement(LandManagementModal, {
+            user: { id: 'u-sweep-1', username: 'sweeper' },
+            initialParcelId: 'GLAND-MGMTSWEEP',
+            onClose: () => {}
+          })
+        );
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      const mgmtCount = assertSweep(mgmtView, 'LandManagementModal');
+      assert.ok(mgmtCount >= 6, `Expected >=6 LandManagementModal InfoTip checks, got ${mgmtCount}`);
+      cleanup();
+
+      // 3) PublishSculptureModal (pre-mint studio composer + post-mint receipt views)
+      const { default: PublishSculptureModal } = await loadJsxModule(
+        'client/src/components/studio/PublishSculptureModal.jsx'
+      );
+      const preMintView = RTL.render(
+        React.createElement(PublishSculptureModal, {
+          user: { id: 'u-sweep-1', username: 'sweeper' },
+          config: {},
+          voxels: [
+            { x: 0, y: 0, z: 0, color: '#00f5d4' },
+            { x: 0.05, y: 0, z: 0, color: '#ff3e7f' },
+            { x: 0, y: 0.05, z: 0, color: '#ffd166' }
+          ],
+          title: 'Sweep Totem',
+          description: '',
+          location: { lat: 37.7749, lng: -122.4194, altitude: 12 },
+          mcpPairingsState: { mcpActive: true, activePairing: { code: 'PAIR-SWEEP' }, pairings: [] },
+          onClose: () => {}
+        })
+      );
+      let pubCount = assertSweep(preMintView, 'PublishSculptureModal(pre-mint)');
+      cleanup();
+
+      const postMintView = RTL.render(
+        React.createElement(PublishSculptureModal, {
+          user: { id: 'u-sweep-1', username: 'sweeper' },
+          config: {},
+          voxels: [{ x: 0, y: 0, z: 0, color: '#00f5d4' }],
+          title: 'Sweep Totem',
+          mcpPairingsState: { mcpActive: false, activePairing: null, pairings: [] },
+          mintReceipt: {
+            mintedNewLand: true,
+            sculpture: { id: 'sc-sweep-1', title: 'Sweep Totem', parcelId: 'GLAND-PUBSWEEP' },
+            mint: { tokenId: '101', txHash: '0xabc123' },
+            ipfs: { metadataCid: 'bafysweep' }
+          },
+          onClose: () => {}
+        })
+      );
+      pubCount += assertSweep(postMintView, 'PublishSculptureModal(post-mint)');
+      assert.ok(pubCount >= 4, `Expected >=4 PublishSculptureModal InfoTip checks, got ${pubCount}`);
       cleanup();
     } finally {
       globalThis.fetch = prevFetch;
