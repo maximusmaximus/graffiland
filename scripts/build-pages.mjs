@@ -50,18 +50,18 @@ if (!statusBuild.written.includes('status/index.html')) {
 }
 
 // Workers Static Assets response headers (ignored by GitHub Pages).
-// Paired with `not_found_handling = "none"` in worker/wrangler.toml so `/assets/*` and `/draco/*`
-// immutable headers ONLY attach to real HTTP 200 files while missing bundles fall through to the
-// Worker and return `404` with `no-store`.
+// Do NOT put a wildcard `Cache-Control: immutable` on `/assets/*` or `/draco/*` here because
+// Cloudflare applies `_headers` even to asset-layer 404 responses whenever the Worker is skipped.
+// Instead, `worker/wrangler.toml` enables `run_worker_first = true` and `worker/src/index.js` sets
+// status-conditional `Cache-Control: public, max-age=31536000, immutable` strictly on real 200/206/304
+// bundles and `Cache-Control: no-store, no-cache, must-revalidate` on 404 misses.
 fs.writeFileSync(
   path.join(process.cwd(), 'dist', '_headers'),
   [
     '/assets/*',
-    '  Cache-Control: public, max-age=31536000, immutable',
     '  X-Content-Type-Options: nosniff',
     '',
     '/draco/*',
-    '  Cache-Control: public, max-age=31536000, immutable',
     '  X-Content-Type-Options: nosniff',
     '',
     '/sw.js',

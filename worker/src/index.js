@@ -1624,6 +1624,31 @@ export default {
       return fetch(request);
     }
 
+    const isReadMethod = request.method === 'GET' || request.method === 'HEAD';
+
+    // Zero-DB fast path for content-hashed static bundles (/assets/*, /draco/*).
+    // wrangler.toml runs the Worker first so Cloudflare cannot attach a wildcard `immutable`
+    // header onto an unmatched asset-layer 404; only real 200/206/304 non-HTML files are immutable.
+    if (isReadMethod && isImmutableBundlePath(pathname)) {
+      if (!frontendHost || !env?.ASSETS) {
+        return jsonResponse({ error: 'Not found' }, 404, request, NO_STORE_MISS_HEADERS);
+      }
+      const bundleRes = await env.ASSETS.fetch(request);
+      if (shouldRejectStaticAssetResponse(pathname, bundleRes)) {
+        return buildMissingAssetResponse(pathname, request, corsHeaders(request));
+      }
+      const bundleHeaders = new Headers(bundleRes.headers);
+      if (bundleRes.status === 200 || bundleRes.status === 206 || bundleRes.status === 304) {
+        bundleHeaders.set('Cache-Control', IMMUTABLE_ASSET_CACHE_CONTROL);
+        bundleHeaders.set('X-Content-Type-Options', 'nosniff');
+      }
+      return new Response(request.method === 'HEAD' ? null : bundleRes.body, {
+        status: bundleRes.status,
+        statusText: bundleRes.statusText,
+        headers: bundleHeaders
+      });
+    }
+
     // Never sign sessions or encrypt custodial keys with the public dev fallbacks in a deployed
     // Worker: anyone could forge JWTs for any account.
     if (
@@ -1638,7 +1663,6 @@ export default {
     }
 
     // Agent Readiness Discovery, Manifests, Sitemap & Markdown Negotiation (GET + HEAD)
-    const isReadMethod = request.method === 'GET' || request.method === 'HEAD';
     const contentSignal = String(env.CONTENT_SIGNAL || DEFAULT_CONTENT_SIGNAL).trim();
     const discoveryOrigin = url.origin;
     const discoveryApiOrigin = String(env.API_ORIGIN || url.origin).replace(/\/+$/, '');
