@@ -1,7 +1,7 @@
-const RAW_API_BASE =
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE) || '';
-
-export const ADMIN_API_BASE = String(RAW_API_BASE || '').replace(/\/+$/, '');
+// The admin console is served from admin.spray.land (behind Cloudflare Access) and calls its API on
+// that same origin, so the Access session/JWT covers every request. It deliberately ignores
+// VITE_API_BASE (which points the public site at api.spray.land). Vite dev proxies /api locally.
+export const ADMIN_API_BASE = '';
 
 const SESSION_TOKEN_KEY = 'graffiland_token';
 const STEP_UP_TOKEN_KEY = 'sprayland_admin_stepup_token';
