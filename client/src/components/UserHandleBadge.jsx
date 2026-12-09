@@ -34,6 +34,10 @@ export default function UserHandleBadge({
   className = '',
   interactive = false,
   onClick = null,
+  onAvatarClick = null,
+  avatarAriaLabel = '',
+  avatarTitle = '',
+  avatarTestId = '',
   title = ''
 }) {
   const merged = user && typeof user === 'object' ? { ...user } : {};
@@ -82,24 +86,42 @@ export default function UserHandleBadge({
     .filter(Boolean)
     .join(' ');
 
+  const avatarNode = avatarSrc ? (
+    <img
+      src={avatarSrc}
+      alt=""
+      className="user-handle-avatar"
+      loading="lazy"
+      decoding="async"
+    />
+  ) : (
+    <span
+      className="user-handle-avatar-fallback"
+      aria-hidden="true"
+      data-testid={agent ? 'user-handle-ai-pill' : undefined}
+    >
+      {agent ? 'AI' : initial}
+    </span>
+  );
+
   const content = (
     <>
-      {avatarSrc ? (
-        <img
-          src={avatarSrc}
-          alt=""
-          className="user-handle-avatar"
-          loading="lazy"
-          decoding="async"
-        />
-      ) : (
-        <span
-          className="user-handle-avatar-fallback"
-          aria-hidden="true"
-          data-testid={agent ? 'user-handle-ai-pill' : undefined}
+      {onAvatarClick && !onClick ? (
+        <button
+          type="button"
+          className="user-handle-avatar-btn"
+          data-testid={avatarTestId || undefined}
+          aria-label={avatarAriaLabel || `View ${primaryLabel || resolvedHandle}'s profile image`}
+          title={avatarTitle || 'View profile image larger'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onAvatarClick(e);
+          }}
         >
-          {agent ? 'AI' : initial}
-        </span>
+          {avatarNode}
+        </button>
+      ) : (
+        avatarNode
       )}
       {agent && avatarSrc && (
         <span
