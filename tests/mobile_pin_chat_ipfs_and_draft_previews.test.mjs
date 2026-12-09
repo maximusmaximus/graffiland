@@ -440,7 +440,7 @@ describe('Mobile Clean Copy (Pinned Message, No IPFS Links, No "Land Chat"), Des
 
     RTL.fireEvent.click(headerInfoBtn);
     assert.ok(
-      view.container.textContent.includes('Your canvas auto-saves on this device as you work'),
+      view.getByRole('tooltip').textContent.includes('Your canvas auto-saves on this device as you work'),
       'Clicking the top "i" must reveal the Saved Drafts description'
     );
 
