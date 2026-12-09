@@ -5023,7 +5023,9 @@ html.publish-modal-open .webgl-overlay {
 .desktop-nearby-panel > .land-builder-panel {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding-right: 2px;
 }
 
@@ -7116,6 +7118,7 @@ html.publish-modal-open .webgl-overlay {
 
 .land-builder-actions {
   display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
@@ -7416,22 +7419,40 @@ html.publish-modal-open .webgl-overlay {
   display: contents;
 }
 
-/* Systemic InfoTip containment shield: ANY container holding an open inline InfoTip must wrap
-   and stay strictly within its parent bounds — prevents clipped panels in existing & future views */
+/* Systemic InfoTip containment shield (axis-aware):
+   Never force flex-basis: 100% or flex-wrap: wrap unconditionally via :has(), because inside
+   vertical flex columns (flex-direction: column) flex-basis: 100% explodes height to 100%
+   and flex-wrap: wrap wraps sibling cards sideways into a horizontal second column.
+   InfoTip stamps data-infotip-host="row|col|grid|block" and data-infotip-row-group/item
+   synchronously in useLayoutEffect based on actual computed flex-direction. */
 :has(> .info-tip-wrap.is-inline > .info-tip-unfold) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+[data-infotip-host='row'] {
   flex-wrap: wrap !important;
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
 }
 
-:has(> .info-tip-wrap.is-inline > .info-tip-unfold):not(.modal-title):not(.modal-header):not(.modal-card):not(.modal-backdrop):not(body):not(html) {
-  flex: 1 1 100%;
-  width: 100%;
+[data-infotip-host='col'] {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
-:has(> * > .info-tip-wrap.is-inline > .info-tip-unfold):not(.modal-card):not(.modal-backdrop):not(body):not(html) {
+[data-infotip-row-group='1'] {
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+[data-infotip-row-item='1'] {
+  flex: 1 1 100%;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
 }
@@ -7443,7 +7464,8 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .info-tip-unfold {
-  flex: 1 0 100%;
+  flex: 0 0 auto;
+  align-self: stretch;
   display: block;
   width: 100%;
   max-width: 100%;
@@ -7464,6 +7486,22 @@ html.publish-modal-open .webgl-overlay {
   overflow-wrap: anywhere;
   word-break: break-word;
   animation: infoTipUnfold 150ms ease-out;
+}
+
+[data-infotip-host='row'] > .info-tip-wrap.is-inline > .info-tip-unfold {
+  flex: 0 0 100%;
+  width: 100%;
+}
+
+[data-infotip-host='col'] > .info-tip-wrap.is-inline > .info-tip-unfold {
+  flex: 0 0 auto;
+  align-self: stretch;
+  width: 100%;
+}
+
+[data-infotip-host='grid'] > .info-tip-wrap.is-inline > .info-tip-unfold {
+  grid-column: 1 / -1;
+  width: 100%;
 }
 
 @keyframes infoTipUnfold {
@@ -7535,6 +7573,11 @@ html.publish-modal-open .webgl-overlay {
 
 .info-tip-popover.align-right {
   right: 0;
+}
+
+.info-tip-popover.is-flipped-up {
+  top: auto;
+  bottom: calc(100% + 7px);
 }
 
 .info-tip-header {

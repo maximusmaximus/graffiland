@@ -1,4 +1,4 @@
-/* global document, window */
+/* global document, window, CSS */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -40,8 +40,10 @@ async function auditViewportContainment(page, contextLabel) {
       violations.push(`Page horizontal overflow: scrollWidth=${document.documentElement.scrollWidth} > innerWidth=${vw}`);
     }
 
-    // 2. Modal cards & modal scrollable bodies must never spawn horizontal scrollbars or exceed viewport
-    const containers = document.querySelectorAll('.modal-card, .profile-modal-body, .spray-guide-card');
+    // 2. Modal cards, scrollable bodies & desktop sidebars must never spawn horizontal scrollbars or exceed viewport
+    const containers = document.querySelectorAll(
+      '.modal-card, .profile-modal-body, .spray-guide-card, .desktop-nearby-panel, .land-builder-panel, .desktop-nearby-list'
+    );
     for (const box of containers) {
       if (!isVisible(box)) continue;
       const r = box.getBoundingClientRect();
@@ -100,8 +102,11 @@ async function auditViewportContainment(page, contextLabel) {
 }
 
 /**
- * Clicks every visible InfoTip button inside `scopeSelector`, verifies zero horizontal
- * overflow while open, then closes it cleanly.
+ * Clicks every visible InfoTip button inside `scopeSelector`, verifies:
+ *  - zero horizontal overflow while open
+ *  - tooltip opens immediately near its clicked "i" button (no 600px vertical void blowup!)
+ *  - enclosing vertical flex-direction: column container never wraps siblings into a second column
+ *  - closes cleanly
  */
 async function auditAllInfoTipsInScope(page, scopeSelector, contextLabel) {
   const buttons = page.locator(`${scopeSelector} button.info-tip-btn`);
@@ -115,6 +120,58 @@ async function auditAllInfoTipsInScope(page, scopeSelector, contextLabel) {
     const closeBtn = page.locator('.info-tip-close').first();
     await closeBtn.waitFor({ state: 'visible', timeout: 800 }).catch(() => {});
     await auditViewportContainment(page, `${contextLabel} -> ${label}`);
+
+    // Geometry check: tooltip must stay vertically adjacent to its trigger button (no column height blowup
+    // or sideways sibling wrapping inside flex-direction: column containers).
+    const geomIssues = await page.evaluate((tipLabel) => {
+      const issues = [];
+      const btnEl = document.querySelector(`button.info-tip-btn[aria-label="${CSS.escape(tipLabel)}"]`);
+      const tipEl = document.querySelector('[data-info-tip-mode]');
+      if (!btnEl || !tipEl) return issues;
+      const br = btnEl.getBoundingClientRect();
+      const tr = tipEl.getBoundingClientRect();
+      if (tr.height <= 4 || tr.width <= 40) {
+        issues.push(`Tooltip "${tipLabel}" collapsed to ${Math.round(tr.width)}x${Math.round(tr.height)}px`);
+      }
+      const gapBelow = tr.top - br.bottom;
+      const gapAbove = br.top - tr.bottom;
+      if (gapBelow > 240 && gapAbove > 240) {
+        issues.push(
+          `Tooltip "${tipLabel}" detached far from its "i" button (btn bottom=${Math.round(br.bottom)}, tip top=${Math.round(tr.top)})`
+        );
+      }
+      // Check if an enclosing vertical flex column spawned sideways wrapping or clipped children horizontally
+      const colParent = btnEl.closest('.land-builder-panel, .desktop-nearby-panel, .modal-card');
+      if (colParent) {
+        const cr = colParent.getBoundingClientRect();
+        if (tr.left < cr.left - 4 || tr.right > cr.right + 4) {
+          issues.push(
+            `Tooltip "${tipLabel}" escaped container bounds [${Math.round(cr.left)}, ${Math.round(cr.right)}]: [${Math.round(tr.left)}, ${Math.round(tr.right)}]`
+          );
+        }
+        const hostRow = btnEl.closest('.land-limits-compact, .land-builder-actions, .land-section-header');
+        if (hostRow) {
+          const hr = hostRow.getBoundingClientRect();
+          if (hr.left > cr.left + cr.width * 0.45) {
+            issues.push(
+              `Host row for "${tipLabel}" was shoved sideways (host left=${Math.round(hr.left)} vs panel left=${Math.round(cr.left)})`
+            );
+          }
+          if (hr.height > tr.height + 240) {
+            issues.push(
+              `Host row for "${tipLabel}" stretched vertically to ${Math.round(hr.height)}px vs tooltip ${Math.round(tr.height)}px`
+            );
+          }
+        }
+      }
+      return issues;
+    }, label);
+    assert.deepEqual(
+      geomIssues,
+      [],
+      `InfoTip geometry violation in [${contextLabel} -> ${label}]:\n  - ${geomIssues.join('\n  - ')}`
+    );
+
     // Close the opened tip safely without sending an unguarded Escape that could dismiss the modal
     if (await closeBtn.isVisible().catch(() => false)) {
       await closeBtn.click({ force: true, timeout: 2000 }).catch(() => {});
@@ -624,6 +681,28 @@ describe(
               Math.abs(mintDimState.artOpacity - 0.25) < 0.02,
               `${vp.label}: floating artwork labels should be 0.25 opacity (75% transparent), got ${mintDimState.artOpacity}`
             );
+            // Audit EVERY InfoTip inside DesktopLandBuilderPanel ("On-Map 3D Controls", "3D Land Limits & Rules",
+            // "Shape Controls", "Proportional Scale", "Rotate Plot", "3D Height & Volume", "Share & Export Minted Lands")
+            await auditAllInfoTipsInScope(page, '.desktop-nearby-panel', `${vp.label}: Mint Land Sidebar`);
+            const addSquareBtn = page.getByRole('button', { name: /\+ Add Square/i }).first();
+            if (await addSquareBtn.isVisible().catch(() => false)) {
+              await addSquareBtn.click({ force: true });
+              await page.waitForTimeout(180);
+              const manualToggle = page
+                .locator('.land-builder-panel button')
+                .filter({ hasText: /Manual Sliders|Adjust Size/i })
+                .first();
+              if (await manualToggle.isVisible().catch(() => false)) {
+                await manualToggle.click({ force: true });
+                await page.waitForTimeout(120);
+              }
+              await auditAllInfoTipsInScope(
+                page,
+                '.desktop-nearby-panel',
+                `${vp.label}: Mint Land Sidebar (With Draft)`
+              );
+            }
+
             // Exit Mint Land -> verify labels restore back to full opacity (1.0)
             const listBtn = page.getByRole('button', { name: /List/i }).first();
             await listBtn.click();
