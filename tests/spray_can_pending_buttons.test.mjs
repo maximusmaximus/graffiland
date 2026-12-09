@@ -17,6 +17,7 @@ describe('Inline Spray-Paint Pending Loader on Pressed & Waiting Action Buttons'
   let outTmpDir;
   let SculptureModal;
   let Catalog3DSearchBox;
+  let createSprayCanLoaderElement;
 
   async function loadJsxModule(relPath) {
     const absIn = path.join(ROOT, relPath);
@@ -90,6 +91,9 @@ describe('Inline Spray-Paint Pending Loader on Pressed & Waiting Action Buttons'
     ({ default: SculptureModal } = await loadJsxModule('client/src/components/SculptureModal.jsx'));
     ({ default: Catalog3DSearchBox } = await loadJsxModule(
       'client/src/components/Catalog3DSearchBox.jsx'
+    ));
+    ({ createSprayCanLoaderElement } = await loadJsxModule(
+      'client/src/components/SprayCanPendingLoader.jsx'
     ));
   });
 
@@ -397,6 +401,11 @@ describe('Inline Spray-Paint Pending Loader on Pressed & Waiting Action Buttons'
         /<XeroIcon\s+emoji="⏳"[^>]*\/>\s*(Loading|Unlocking|Auto-wrapping)/i,
         `${path.relative(ROOT, fp)} uses <XeroIcon emoji="⏳" /> for loading — use <SprayCanPendingLoader> instead`
       );
+      assert.doesNotMatch(
+        text,
+        /map3d-preview-spinner/,
+        `${path.relative(ROOT, fp)} must use createSprayCanLoaderElement instead of map3d-preview-spinner`
+      );
     }
   });
 
@@ -494,5 +503,21 @@ describe('Inline Spray-Paint Pending Loader on Pressed & Waiting Action Buttons'
       flushFetches();
       globalThis.fetch = origFetch;
     }
+  });
+
+  test('6. createSprayCanLoaderElement builds imperative SVG brand spray-can DOM element for MapView3D labels', () => {
+    const el1 = createSprayCanLoaderElement({ size: 13, testId: 'preview-label-pending-loader' });
+    const el2 = createSprayCanLoaderElement({ size: 22, testId: 'med-loader' });
+    assert.equal(el1.getAttribute('data-testid'), 'preview-label-pending-loader');
+    assert.equal(el1.getAttribute('data-spray-can-only'), 'true');
+    assert.equal(el1.getAttribute('data-size-tier'), 'inline');
+    assert.equal(el2.getAttribute('data-size-tier'), 'medium');
+    assert.ok(el1.querySelector('svg.spray-can-pending-svg'));
+    for (const part of ['motion-lines', 'glint', 'nozzle', 'spark', 'mist', 'puff-1', 'puff-3', 'puff-5']) {
+      assert.ok(el1.querySelector(`[data-spray-part="${part}"]`), `Missing imperative part ${part}`);
+    }
+    const g1 = el1.querySelector('linearGradient')?.getAttribute('id');
+    const g2 = el2.querySelector('linearGradient')?.getAttribute('id');
+    assert.ok(g1 && g2 && g1 !== g2, 'Gradient IDs must be unique per instance');
   });
 });

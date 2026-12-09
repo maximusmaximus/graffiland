@@ -21782,27 +21782,9 @@ button.user-handle-badge:hover .user-handle-text {
   opacity: 0.72;
 }
 
-@keyframes map3dPreviewSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.map3d-preview-spinner {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  border-radius: 999px;
-  border: 2px solid rgba(255, 209, 102, 0.28);
-  border-top-color: #00f5d4;
-  border-right-color: #ff4d6d;
-  animation: map3dPreviewSpin 0.65s linear infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .plot-iso-artwork-callout.is-pending-slow,
-  .map3d-sculpture-marker.is-pending-slow,
-  .map3d-preview-spinner {
+  .map3d-sculpture-marker.is-pending-slow {
     animation: none;
   }
 }

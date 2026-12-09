@@ -133,7 +133,7 @@ import { buildShareIconSvgHtml } from './ShareIcon.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
-import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import SprayCanPendingLoader, { createSprayCanLoaderElement } from './SprayCanPendingLoader.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -3840,13 +3840,16 @@ export default function MapView3D({
       const isShowingSpinner = btn.dataset.showingSpinner === '1';
       if (showSpinner && !isShowingSpinner) {
         btn.textContent = '';
-        const spin = document.createElement('span');
-        spin.className = 'map3d-preview-spinner';
-        spin.dataset.testid = 'preview-label-pending-loader';
-        spin.setAttribute('aria-hidden', 'true');
-        btn.appendChild(spin);
+        const iconPx = Math.max(12, Number(btn.dataset.iconSize) || 13);
+        const canLoader = createSprayCanLoaderElement({
+          size: iconPx,
+          testId: 'preview-label-pending-loader'
+        });
+        btn.classList.add('is-spray-pending');
+        btn.appendChild(canLoader);
         btn.dataset.showingSpinner = '1';
       } else if (!showSpinner && isShowingSpinner) {
+        btn.classList.remove('is-spray-pending');
         btn.textContent = '';
         const iconPx = Number(btn.dataset.iconSize) || 12;
         const svgUrl = xeroemoji.get(emojiChar)?.svgUrl || '';
