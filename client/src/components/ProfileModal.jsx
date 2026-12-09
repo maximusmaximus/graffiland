@@ -21,6 +21,8 @@ import {
 import { api, resolveApiUrl } from '../utils/api.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import { buildSculptureShareUrl, copyToClipboard } from '../utils/clipboard.js';
+import { openShareHub } from '../utils/shareHistory.js';
+import ShareIcon from './ShareIcon.jsx';
 import {
   formatLandDimensions,
   formatLandExpiration,
@@ -1317,32 +1319,31 @@ export default function ProfileModal({
                       className={`btn btn-xs profile-public-link-btn is-icon-only-link ${
                         copiedKey === 'profile-share' ? 'is-copy-confirmed' : ''
                       }`}
-                      data-testid="profile-share-copy-btn"
-                      aria-label="Copy profile link"
-                      title={copiedKey === 'profile-share' ? 'Copied!' : `Copy profile link: ${publicProfileUrl}`}
-                      onClick={() =>
-                        handleCopyUrl('profile-share', publicProfileUrl, 'profile link')
-                      }
+                      data-testid="profile-share-btn"
+                      aria-label="Share profile"
+                      title="Share profile (link, X, Instagram, QR & more)"
+                      onClick={() => {
+                        const opened = openShareHub({
+                          kind: 'profile',
+                          title: `@${profile.username || 'creator'}`,
+                          username: profile.username || '',
+                          subtitle: 'SPRAY.LAND Profile',
+                          shareUrl: publicProfileUrl,
+                          previewImageUrl: profile.headerImage || profile.avatarImage || ''
+                        });
+                        if (!opened) {
+                          handleCopyUrl('profile-share', publicProfileUrl, 'profile link');
+                        }
+                      }}
                     >
                       {copiedKey === 'profile-share' ? (
                         '✓'
                       ) : (
-                        <XeroIcon emoji="🔗" size={13} alt="Copy profile link" />
+                        <>
+                          <ShareIcon size={13} /> Share
+                        </>
                       )}
                     </button>
-                  )}
-                  {publicProfileUrl && (
-                    <a
-                      className="btn btn-xs"
-                      href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(
-                        `Explore @${profile.username}'s 3D Lands & AR sculptures on SPRAY.LAND!`
-                      )}&url=${encodeURIComponent(publicProfileUrl)}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      title="Share profile to X"
-                    >
-                      𝕏
-                    </a>
                   )}
                   <InfoTip title="Share Profile & Paired Agent Updates">
                     {isProfilePublic ? (

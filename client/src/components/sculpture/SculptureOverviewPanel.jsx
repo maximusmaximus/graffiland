@@ -1,21 +1,20 @@
 import React, { useState } from 'react';
-import { buildShareToXUrl } from '../../utils/clipboard.js';
 import { formatShortLength } from '../../utils/measurementUnits.js';
-import BarcodeIcon from '../BarcodeIcon.jsx';
 import InfoTip from '../InfoTip.jsx';
-import InstagramIcon from '../InstagramIcon.jsx';
+import ShareIcon from '../ShareIcon.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 /**
  * First panel on screen ("Overview", formerly "Location & Land").
- * Shows quick actions, the oriented land mini-map, concise location summary,
- * and a "More" toggle that smoothly unfolds the rest of the stats under the map.
+ * Shows quick Navigate (plus optional unified Share trigger when not rendered in modal header),
+ * the oriented 2D land mini-map (unless docked side-by-side in the left stage), concise location
+ * summary, and a "More" toggle that smoothly unfolds the rest of the stats under the map.
  */
 export default function SculptureOverviewPanel({
   sculpture,
   scLandDisplayName = 'Land',
-  isOwnLand = false,
   hasCoords = false,
+  hideMap = false,
   landMapHostRef,
   miniMapBoundary,
   geo = {},
@@ -26,16 +25,15 @@ export default function SculptureOverviewPanel({
   distanceLabel = '',
   showResetOriginButton = false,
   onResetOverviewMap = null,
-  onOpenQrShare = null,
-  onOpenInstaStory = null,
-  onOpenPublishedArt = null
+  onOpenShareHub = null
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
 
   return (
     <section
-      className="card sculpture-panel sculpture-overview-panel"
+      className={`card sculpture-panel sculpture-overview-panel${hideMap ? ' is-map-docked' : ''}`}
       data-testid="sculpture-overview-panel"
+      data-map-docked={hideMap ? 'true' : 'false'}
       aria-label="Overview"
     >
       <div className="sculpture-panel-header">
@@ -46,75 +44,37 @@ export default function SculptureOverviewPanel({
             {scLandDisplayName}
           </span>
         </div>
-        <div className="sculpture-quick-actions-row">
-          {googleMapsUrl && (
-            <a
-              className="btn btn-xs btn-primary"
-              href={googleMapsUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <XeroIcon emoji="🧭" size={12} />
-              <span>Navigate{distanceLabel ? ` · ${distanceLabel}` : ''}</span>
-            </a>
-          )}
-          <a
-            className="btn btn-xs"
-            href={buildShareToXUrl({
-              title: sculpture.title,
-              landName: scLandDisplayName,
-              parcelName: sculpture.parcelName || '',
-              parcelId: sculpture.parcelId,
-              sculptureId: sculpture.id,
-              isOwnLand
-            })}
-            target="_blank"
-            rel="noreferrer"
-            title="Share this Land sculpture to X"
-          >
-            𝕏 Share
-          </a>
-          {typeof onOpenQrShare === 'function' && (
-            <button
-              type="button"
-              className="btn btn-xs"
-              data-testid="overview-share-qr-btn"
-              aria-label="Show QR code to share"
-              title="Show QR code to share"
-              onClick={onOpenQrShare}
-            >
-              <BarcodeIcon size={13} />
-            </button>
-          )}
-          {typeof onOpenInstaStory === 'function' && (
-            <button
-              type="button"
-              className="btn btn-xs is-instagram"
-              data-testid="overview-share-insta-btn"
-              aria-label="Share to Instagram Story"
-              title="Share to Instagram Story"
-              onClick={onOpenInstaStory}
-            >
-              <InstagramIcon size={13} />
-            </button>
-          )}
-          {typeof onOpenPublishedArt === 'function' && (
-            <button
-              type="button"
-              className="btn btn-xs"
-              data-testid="overview-published-art-btn"
-              aria-label="Open Published Art showcase"
-              title="Open Published Art showcase"
-              onClick={onOpenPublishedArt}
-            >
-              <XeroIcon emoji="🎊" size={12} />
-              <span>Published Art</span>
-            </button>
-          )}
-        </div>
+        {(googleMapsUrl || typeof onOpenShareHub === 'function') && (
+          <div className="sculpture-quick-actions-row">
+            {googleMapsUrl && (
+              <a
+                className="btn btn-xs btn-primary"
+                href={googleMapsUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <XeroIcon emoji="🧭" size={12} />
+                <span>Navigate{distanceLabel ? ` · ${distanceLabel}` : ''}</span>
+              </a>
+            )}
+            {typeof onOpenShareHub === 'function' && (
+              <button
+                type="button"
+                className="btn btn-xs"
+                data-testid="overview-share-btn"
+                aria-label="Share this artwork"
+                title="Share"
+                onClick={() => onOpenShareHub('x')}
+              >
+                <ShareIcon size={13} />
+                <span>Share</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {hasCoords && (
+      {hasCoords && !hideMap && (
         <div
           className="mini-land-map-wrap"
           data-testid="mini-land-map-wrap"
@@ -125,10 +85,10 @@ export default function SculptureOverviewPanel({
             <span
               className="viewport-corner-view-label"
               data-testid="overview-map-view-label"
-              aria-label="Land view"
+              aria-label="2D map view"
             >
               <XeroIcon emoji="🗺️" size={12} />
-              <span>Land</span>
+              <span>2D Map</span>
             </span>
             <div
               className={`mini-land-map-info-corner ${

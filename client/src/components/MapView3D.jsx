@@ -24,11 +24,12 @@ import {
 import { api, resolveApiUrl } from '../utils/api.js';
 import { isRealGeoCoord } from '../utils/approvalNavigation.js';
 import {
-  buildLandShareToXUrl,
+  buildLandOgShareUrl,
   buildSculptureOgShareUrl,
   buildSculptureShareUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
+import { openShareHub } from '../utils/shareHistory.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
   registerDesktopZoomableMap,
@@ -105,7 +106,6 @@ import {
   computeNeighborEdgeArrows
 } from '../utils/neighborEdgeArrows.js';
 import { SnapshotCameraIcon } from './SnapshotActionIcons.jsx';
-import { X_LOGO_SVG_PATH } from './XLogoIcon.jsx';
 import {
   colorWithAlpha,
   compute3DLandDistanceFade,
@@ -129,7 +129,7 @@ import {
 } from '../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../utils/sculpture3dGeoJson.js';
 import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
-import { buildCopyLinkIconSvgHtml } from './CopyLinkIcon.jsx';
+import { buildShareIconSvgHtml } from './ShareIcon.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
@@ -3743,33 +3743,37 @@ export default function MapView3D({
           if (!pidUpper || !pendingPreviewParcelIds.has(pidUpper)) {
             const shareUrl =
               buildSculptureOgShareUrl({ sculptureId: sc.id }) || buildSculptureShareUrl(sc.id);
-            const copyBtn = document.createElement('button');
-            copyBtn.type = 'button';
-            copyBtn.className = 'map3d-artwork-action-btn';
-            copyBtn.dataset.testid = 'map3d-artwork-copy-btn';
-            copyBtn.dataset.sculptureId = sc.id;
-            if (shareUrl) copyBtn.dataset.shareUrl = shareUrl;
-            copyBtn.setAttribute('aria-label', `Copy share link for ${sc.title || 'artwork'}`);
-            copyBtn.title = `Share link for "${sc.title || '3D Artwork'}"`;
-            const linkIconSize = isLargeCallout ? 16 : 14;
-            copyBtn.innerHTML = buildCopyLinkIconSvgHtml(linkIconSize);
-            copyBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-            copyBtn.addEventListener('click', async (ev) => {
+            const shareArtBtn = document.createElement('button');
+            shareArtBtn.type = 'button';
+            shareArtBtn.className = 'map3d-artwork-action-btn map3d-artwork-share-btn';
+            shareArtBtn.dataset.testid = 'map3d-artwork-share-btn';
+            shareArtBtn.dataset.sculptureId = sc.id;
+            if (shareUrl) shareArtBtn.dataset.shareUrl = shareUrl;
+            shareArtBtn.setAttribute('aria-label', `Share ${sc.title || 'artwork'}`);
+            shareArtBtn.title = `Share "${sc.title || '3D Artwork'}"`;
+            const shareIconSize = isLargeCallout ? 15 : 13;
+            shareArtBtn.innerHTML = buildShareIconSvgHtml(shareIconSize);
+            shareArtBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+            shareArtBtn.addEventListener('click', async (ev) => {
               ev.stopPropagation();
-              if (typeof onCopySculptureLinkRef.current === 'function') {
-                onCopySculptureLinkRef.current(sc);
-              } else if (shareUrl) {
-                await copyToClipboard(shareUrl);
-                notifySettingsSaved(`Copied share link for "${sc.title || '3D Artwork'}"`);
+              const opened = openShareHub({
+                kind: 'sculpture',
+                sculptureId: sc.id,
+                parcelId: sc.parcelId || '',
+                title: sc.title || '3D Artwork',
+                landName: sc.parcelName || '',
+                shareUrl
+              });
+              if (!opened) {
+                if (typeof onCopySculptureLinkRef.current === 'function') {
+                  onCopySculptureLinkRef.current(sc);
+                } else if (shareUrl) {
+                  await copyToClipboard(shareUrl);
+                  notifySettingsSaved(`Copied share link for "${sc.title || '3D Artwork'}"`);
+                }
               }
-              copyBtn.textContent = '✓';
-              copyBtn.classList.add('is-copied');
-              setTimeout(() => {
-                copyBtn.innerHTML = buildCopyLinkIconSvgHtml(linkIconSize);
-                copyBtn.classList.remove('is-copied');
-              }, 1600);
             });
-            actionsWrap.appendChild(copyBtn);
+            actionsWrap.appendChild(shareArtBtn);
           }
 
           el.appendChild(actionsWrap);
@@ -3958,45 +3962,53 @@ export default function MapView3D({
         wrap.style.zIndex = '26';
       }
 
-      if (isOwned) {
-        const btnRow = document.createElement('div');
-        btnRow.className = 'map3d-owned-action-row';
+      const landTheme = resolveLandColorTheme(p);
+      const isPublicAdd = isLandPubliclyAddable(p);
+      const canAddModel = Boolean(
+        onAdd3DItemForParcelRef.current && (isOwned || isPublicAdd)
+      );
 
-        const plusBtn = document.createElement('button');
+      let plusBtn = null;
+      if (canAddModel) {
+        plusBtn = document.createElement('button');
         plusBtn.type = 'button';
-        plusBtn.className = `map3d-owned-plus-btn map3d-ui-stop ${p?.frozen ? 'is-frozen' : ''}`;
+        plusBtn.className = `map3d-owned-plus-btn map3d-land-label-corner-plus map3d-ui-stop ${
+          p?.frozen ? 'is-frozen' : ''
+        } ${isOwned ? '' : 'is-public'}`.trim();
+        plusBtn.dataset.testid = 'map3d-land-add-btn';
         plusBtn.dataset.parcelId = pid;
-        plusBtn.setAttribute('aria-label', `Add 3D item to ${landName}`);
+        plusBtn.setAttribute('aria-label', `Add 3D model to ${landName}`);
         plusBtn.title = p?.frozen
-          ? `${landName} is Frozen — click + to unfreeze or view agent prompt`
-          : `Add a 3D item to ${landName} (Model Link or Agent Prompt)`;
-        plusBtn.textContent = p?.frozen ? '+ ❄️' : '+';
+          ? `${landName} is Frozen — click + to unfreeze or add via prompt`
+          : `Add a 3D model to ${landName}`;
+        plusBtn.textContent = p?.frozen ? '+❄️' : '+';
         plusBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
         plusBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           onAdd3DItemForParcelRef.current?.(p);
         });
-        btnRow.appendChild(plusBtn);
+      }
 
-        const titleBtn = document.createElement('button');
+      let titleBtn = null;
+      if (isOwned) {
+        titleBtn = document.createElement('button');
         titleBtn.type = 'button';
-        titleBtn.className = 'map3d-owned-mini-btn map3d-ui-stop';
+        titleBtn.className = 'map3d-land-label-edit-btn map3d-ui-stop';
+        titleBtn.dataset.testid = 'map3d-land-edit-btn';
         titleBtn.dataset.parcelId = pid;
-        titleBtn.setAttribute('aria-label', `Title land ${landName}`);
-        titleBtn.title = `Title or describe ${landName}`;
+        titleBtn.setAttribute('aria-label', `Edit title or info for ${landName}`);
+        titleBtn.title = `Rename or describe ${landName}`;
         titleBtn.textContent = '✎';
         titleBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
         titleBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           onTitleParcelRef.current?.(p);
         });
-        btnRow.appendChild(titleBtn);
-
-        wrap.appendChild(btnRow);
       }
 
-      const landTheme = resolveLandColorTheme(p);
-      const isPublicAdd = isLandPubliclyAddable(p);
+      const pillAnchor = document.createElement('div');
+      pillAnchor.className = 'map3d-land-label-pill-anchor';
+
       const labelPill = document.createElement('div');
       labelPill.className = `map3d-land-label-pill map3d-ui-stop ${
         landTheme.needsHumanArt ? 'is-needs-human-art' : 'is-permanent-land'
@@ -4032,102 +4044,51 @@ export default function MapView3D({
         onSelectParcelRef.current?.(p);
       });
 
-      let searchAddBtn = null;
-      if (isPublicAdd && onAdd3DItemForParcelRef.current) {
-        searchAddBtn = document.createElement('button');
-        searchAddBtn.type = 'button';
-        searchAddBtn.className = 'map3d-land-label-search-btn map3d-ui-stop';
-        searchAddBtn.dataset.testid = 'map3d-land-search-add-btn';
-        searchAddBtn.dataset.parcelId = pid;
-        searchAddBtn.setAttribute('aria-label', `Search and add 3D item to ${landName}`);
-        searchAddBtn.title = `Open to public — Search & add a 3D item to ${landName}`;
-        const searchIconUrl = xeroemoji.get('🔍')?.svgUrl || '';
-        if (searchIconUrl) {
-          const img = document.createElement('img');
-          img.src = searchIconUrl;
-          img.alt = '';
-          img.setAttribute('aria-hidden', 'true');
-          img.width = 18;
-          img.height = 18;
-          img.className = 'xero-icon';
-          img.style.width = '18px';
-          img.style.height = '18px';
-          img.style.objectFit = 'contain';
-          searchAddBtn.appendChild(img);
-        } else {
-          searchAddBtn.appendChild(document.createTextNode('🔍'));
-        }
-        searchAddBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-        searchAddBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          onAdd3DItemForParcelRef.current?.(p);
-        });
-      }
-
       const shareBtn = document.createElement('button');
       shareBtn.type = 'button';
-      shareBtn.className = `map3d-parcel-share-btn map3d-land-label-copy-btn map3d-ui-stop ${
+      shareBtn.className = `map3d-parcel-share-btn map3d-land-label-share-btn map3d-ui-stop ${
         isOwned ? '' : 'is-public'
       } ${isEmptyLand ? 'is-empty-land' : ''}`.trim();
-      shareBtn.dataset.testid = 'map3d-land-copy-btn';
+      shareBtn.dataset.testid = 'map3d-land-share-btn';
       shareBtn.dataset.parcelId = pid;
-      shareBtn.setAttribute('aria-label', `Copy share link for ${landName}`);
-      shareBtn.title = `Copy shareable visit link for ${landName}`;
-      const idleCopyHtml = buildCopyLinkIconSvgHtml(18);
-      const renderIdleCopyContent = () => {
-        shareBtn.innerHTML = idleCopyHtml;
-      };
-      const copiedText = '✓';
-      renderIdleCopyContent();
+      shareBtn.setAttribute('aria-label', `Share ${landName}`);
+      shareBtn.title = `Share ${landName} (link, X, Instagram, QR & more)`;
+      shareBtn.innerHTML = buildShareIconSvgHtml(17);
       shareBtn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
       shareBtn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
-        if (onCopyParcelShareLinkRef.current) {
-          await onCopyParcelShareLinkRef.current(p);
-        } else {
-          const shareUrl = buildParcelShareUrl({
+        const ogUrl =
+          buildLandOgShareUrl({
+            parcelId: pid,
+            customName: p.customName || '',
+            landName
+          }) ||
+          buildParcelShareUrl({
             origin: window.location.origin,
             pathname: window.location.pathname,
             parcelId: pid,
             customName: p.customName || '',
             compact: true
           });
-          await copyToClipboard(shareUrl);
+        const opened = openShareHub({
+          kind: 'land',
+          parcelId: pid,
+          parcel: p,
+          title: landName,
+          landName,
+          subtitle: pid,
+          shareUrl: ogUrl,
+          isOwnLand: isOwned,
+          onOpenQrModal: () => setQrPopupParcel(p)
+        });
+        if (!opened) {
+          if (onCopyParcelShareLinkRef.current) {
+            await onCopyParcelShareLinkRef.current(p);
+          } else {
+            await copyToClipboard(ogUrl);
+          }
         }
-        shareBtn.textContent = copiedText;
-        shareBtn.classList.add('is-copied');
-        setTimeout(() => {
-          renderIdleCopyContent();
-          shareBtn.classList.remove('is-copied');
-        }, 1800);
       });
-
-      const xShareLink = document.createElement('a');
-      xShareLink.href = buildLandShareToXUrl({
-        parcelId: pid,
-        customName: p.customName || '',
-        landName
-      });
-      xShareLink.target = '_blank';
-      xShareLink.rel = 'noopener noreferrer';
-      xShareLink.className = 'map3d-land-label-x-btn map3d-ui-stop';
-      xShareLink.dataset.testid = 'map3d-land-x-share-btn';
-      xShareLink.dataset.parcelId = pid;
-      xShareLink.setAttribute('aria-label', `Share ${landName} on X`);
-      xShareLink.title = `Share ${landName} on X (Twitter)`;
-      const svgNs = 'http://www.w3.org/2000/svg';
-      const xSvg = document.createElementNS(svgNs, 'svg');
-      xSvg.setAttribute('viewBox', '0 0 24 24');
-      xSvg.setAttribute('width', '15');
-      xSvg.setAttribute('height', '15');
-      xSvg.setAttribute('fill', 'currentColor');
-      xSvg.setAttribute('aria-hidden', 'true');
-      const xPath = document.createElementNS(svgNs, 'path');
-      xPath.setAttribute('d', X_LOGO_SVG_PATH);
-      xSvg.appendChild(xPath);
-      xShareLink.appendChild(xSvg);
-      xShareLink.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-      xShareLink.addEventListener('click', (ev) => ev.stopPropagation());
 
       const navAccess = evaluateMobileLandDirectionsAccess({
         parcel: p,
@@ -4214,21 +4175,21 @@ export default function MapView3D({
         labelPill.dataset.shareHighlighted = 'true';
         shareBtn.classList.add('is-share-highlighted');
         shareBtn.dataset.shareHighlighted = 'true';
-        shareBtn.title = `Model is live! Copy share link for ${landName}`;
-        xShareLink.classList.add('is-share-highlighted');
-        xShareLink.dataset.shareHighlighted = 'true';
-        xShareLink.title = `Model is live! Share ${landName} on X (Twitter)`;
+        shareBtn.title = `Model is live! Share ${landName}`;
       }
       const pillChildren = [badge];
       if (detailsBtn) pillChildren.push(detailsBtn);
-      if (searchAddBtn) pillChildren.push(searchAddBtn);
       if (navLink) pillChildren.push(navLink);
+      // Pencil sits inside the label directly before QR code; Plus circle floats on the top-right corner
+      if (titleBtn) pillChildren.push(titleBtn);
       pillChildren.push(qrBtn);
       if (!parcelInPreviewMode) {
-        pillChildren.push(shareBtn, xShareLink);
+        pillChildren.push(shareBtn);
       }
       labelPill.append(...pillChildren);
-      wrap.appendChild(labelPill);
+      pillAnchor.appendChild(labelPill);
+      if (plusBtn) pillAnchor.appendChild(plusBtn);
+      wrap.appendChild(pillAnchor);
       wrap.style.display = 'none';
       pinLayer.appendChild(wrap);
       pinMap.set(pid, { el: wrap, parcel: p });

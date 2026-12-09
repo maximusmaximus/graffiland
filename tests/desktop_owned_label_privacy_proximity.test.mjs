@@ -283,13 +283,20 @@ describe('Desktop Owned-Artwork Label Actions, Privacy Hardening & Proximity Mod
     assert.ok(primaryLabel.contains(deleteBtn));
     assert.ok(primaryLabel.contains(copyBtn));
 
-    // Copy Link works
-    await RTL.act(async () => {
-      RTL.fireEvent.click(copyBtn);
-    });
+    // Share button opens unified Share Hub with direct URL containing the sculpture ID
+    const hubPayloads = [];
+    const onHubOpen = (ev) => hubPayloads.push(ev.detail);
+    dom.window.addEventListener('sprayland:open-share-hub', onHubOpen);
+    try {
+      await RTL.act(async () => {
+        RTL.fireEvent.click(copyBtn);
+      });
+    } finally {
+      dom.window.removeEventListener('sprayland:open-share-hub', onHubOpen);
+    }
     assert.ok(
-      String(globalThis.__lastCopiedText || '').includes('sc-desk-own'),
-      'Copy Link button should copy a direct URL containing the sculpture ID'
+      String(hubPayloads.at(-1)?.shareUrl || globalThis.__lastCopiedText || '').includes('sc-desk-own'),
+      'Share button should emit a direct URL containing the sculpture ID'
     );
 
     // Edit icon keeps Studio Editor open & focused
