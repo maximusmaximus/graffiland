@@ -631,6 +631,17 @@ export default function DesktopHub({
   const restoreDesktopWin = useCallback((id) => {
     setDesktopWinState((prev) => focusWindow(prev, id));
   }, []);
+  const openDesktopLandManagement = useCallback(
+    (parcelId = '', { singleLandOnly = false, hideWalletInfo = false } = {}) => {
+      const nextPid = parcelId || '';
+      setLandManageParcelId(nextPid);
+      setLandManageSingleOnly(Boolean(singleLandOnly && nextPid));
+      setLandManageHideWallet(Boolean(hideWalletInfo));
+      setLandManageOpen(true);
+      setDesktopWinState((prev) => focusWindow(prev, 'land-manage'));
+    },
+    []
+  );
   const toggleExpandDesktopWin = useCallback((id, defaultExpanded = false) => {
     setDesktopWinState((prev) => toggleExpandWindow(prev, id, defaultExpanded));
   }, []);
@@ -2441,10 +2452,10 @@ export default function DesktopHub({
       }
     } else if (item.actionType === 'open_land_manage' || item.actionType === 'manage_land') {
       dismissOverlaysForNotification();
-      setLandManageParcelId(item.parcelId || '');
-      setLandManageSingleOnly(Boolean(item.parcelId));
-      setLandManageHideWallet(Boolean(item.parcelId));
-      setLandManageOpen(true);
+      openDesktopLandManagement(item.parcelId || '', {
+        singleLandOnly: Boolean(item.parcelId),
+        hideWalletInfo: Boolean(item.parcelId)
+      });
     } else if (item.actionType === 'open_land_approval' && item.parcelId) {
       dismissOverlaysForNotification();
       const localParcel =
@@ -2481,8 +2492,7 @@ export default function DesktopHub({
         // Fallback to opening land if sculpture fetch fails
       }
       if (item.parcelId) {
-        setLandManageParcelId(item.parcelId);
-        setLandManageOpen(true);
+        openDesktopLandManagement(item.parcelId);
       }
     } else if (item.actionType === 'open_land' && item.parcelId) {
       dismissOverlaysForNotification();
@@ -3503,10 +3513,10 @@ export default function DesktopHub({
           actionLabel: 'Rename Land',
           actionType: 'open_land_manage',
           onAction: () => {
-            setLandManageParcelId(res.parcelId);
-            setLandManageSingleOnly(Boolean(res.parcelId));
-            setLandManageHideWallet(true);
-            setLandManageOpen(true);
+            openDesktopLandManagement(res.parcelId, {
+              singleLandOnly: Boolean(res.parcelId),
+              hideWalletInfo: true
+            });
           },
           extraActions: [
             {
@@ -3566,6 +3576,7 @@ export default function DesktopHub({
   }, [
     user?.id,
     myLands?.mintStatus,
+    openDesktopLandManagement,
     refreshData,
     refreshMyLands,
     applyDraftState,
@@ -3686,10 +3697,10 @@ export default function DesktopHub({
             actionLabel: 'Rename Land',
             actionType: 'open_land_manage',
             onAction: () => {
-              setLandManageParcelId(firstMinted.parcelId);
-              setLandManageSingleOnly(Boolean(firstMinted.parcelId));
-              setLandManageHideWallet(true);
-              setLandManageOpen(true);
+              openDesktopLandManagement(firstMinted.parcelId, {
+                singleLandOnly: Boolean(firstMinted.parcelId),
+                hideWalletInfo: true
+              });
             },
             extraActions: [
               {
@@ -3756,6 +3767,7 @@ export default function DesktopHub({
     draftParcels,
     user?.id,
     myLands?.mintStatus,
+    openDesktopLandManagement,
     refreshData,
     refreshMyLands,
     applyDraftState,
@@ -4065,8 +4077,7 @@ export default function DesktopHub({
       return;
     }
     if (actionType === 'manage_land' || actionType === 'open_land_manage') {
-      setLandManageParcelId(parcelId);
-      setLandManageOpen(true);
+      openDesktopLandManagement(parcelId);
       return;
     }
     if (actionType === 'view_land' && parcelId) {
@@ -4256,6 +4267,9 @@ export default function DesktopHub({
             id: 'land-manage',
             title: landManageSingleOnly ? 'Manage Land' : 'Land Management',
             emoji: landManageSingleOnly ? '⚙️' : '🗺️',
+            defaultExpanded: true,
+            badgeCount: pendingApprovals.filter((r) => r?.parcelId || r?.payload?.parcelId).length,
+            badgeTone: 'gold',
             canClose: true,
             blocksMap: true,
             onClose: () => {
@@ -4557,13 +4571,7 @@ export default function DesktopHub({
               className="btn"
               data-testid="nav-land-management-btn"
               style={{ borderColor: 'rgba(255, 209, 102, 0.6)', color: 'var(--accent-gold)' }}
-              onClick={() => {
-                setLandManageParcelId('');
-                setLandManageSingleOnly(false);
-                setLandManageHideWallet(false);
-                setLandManageOpen(true);
-                restoreDesktopWin('land-manage');
-              }}
+              onClick={() => openDesktopLandManagement()}
               title="Manage owned lands, IRL contributors, 3D models & agent permissions"
             >
               <XeroIcon emoji="🗺️" size={16} /> Land Management ({myLands.parcelCount || myLands.parcels.length})
@@ -5080,10 +5088,7 @@ export default function DesktopHub({
                 onOpenTitleOwned={(parcel) => setTitleModalTarget({ mode: 'owned', parcel })}
                 onCopyOwnedShareLink={handleCopyParcelShareLink}
                 onToggleFreezeParcel={handleToggleFreezeParcel}
-                onOpenLandManagement={(pid) => {
-                  setLandManageParcelId(pid || '');
-                  setLandManageOpen(true);
-                }}
+                onOpenLandManagement={(pid) => openDesktopLandManagement(pid || '')}
                 onOpenProfileLimits={
                   user
                     ? () => {
@@ -5482,8 +5487,7 @@ export default function DesktopHub({
                               data-testid="desktop-land-manage-btn"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setLandManageParcelId(land.parcelId);
-                                setLandManageOpen(true);
+                                openDesktopLandManagement(land.parcelId);
                               }}
                               title={`Manage ${liveTitle}`}
                             >
@@ -5927,10 +5931,7 @@ export default function DesktopHub({
             }
           }}
           onSelectSculpture={(sc) => openSculpture(sc)}
-          onOpenManageLand={(pid) => {
-            setLandManageParcelId(pid || '');
-            setLandManageOpen(true);
-          }}
+          onOpenManageLand={(pid) => openDesktopLandManagement(pid || '')}
           onOpenPair={() => {
             setVisitedParcel(null);
             setAgentPairExpanded(true);
@@ -6039,12 +6040,12 @@ export default function DesktopHub({
             refreshData();
             refreshMyLands();
           }}
-          onOpenLandManagement={(pid, opts = {}) => {
-            setLandManageParcelId(pid || '');
-            setLandManageSingleOnly(Boolean(opts?.singleLandOnly && pid));
-            setLandManageHideWallet(Boolean(opts?.hideWalletInfo));
-            setLandManageOpen(true);
-          }}
+          onOpenLandManagement={(pid, opts = {}) =>
+            openDesktopLandManagement(pid || '', {
+              singleLandOnly: Boolean(opts?.singleLandOnly && pid),
+              hideWalletInfo: Boolean(opts?.hideWalletInfo)
+            })
+          }
           onOpenAddLandItem={(pid) => handleOpenAddLandItem(pid)}
           onApprovePending={handleApprovePendingFromPreview}
           onRejectPending={handleRejectPendingFromPreview}
@@ -6111,12 +6112,12 @@ export default function DesktopHub({
             await Promise.all([refreshData(), refreshMyLands(), refreshVisitedParcelDetail()]);
           }}
           onSelectSculpture={(sc) => openSculpture(sc)}
-          onOpenLandManagement={(pid, opts = {}) => {
-            setLandManageParcelId(pid || '');
-            setLandManageSingleOnly(Boolean(opts?.singleLandOnly && pid));
-            setLandManageHideWallet(Boolean(opts?.hideWalletInfo));
-            setLandManageOpen(true);
-          }}
+          onOpenLandManagement={(pid, opts = {}) =>
+            openDesktopLandManagement(pid || '', {
+              singleLandOnly: Boolean(opts?.singleLandOnly && pid),
+              hideWalletInfo: Boolean(opts?.hideWalletInfo)
+            })
+          }
           onRequestLogin={() => setLoginOpen(true)}
           onClose={() => setAddItemParcelId('')}
         />
@@ -6165,6 +6166,7 @@ export default function DesktopHub({
         <DesktopWindowSlot
           id="land-manage"
           title={landManageSingleOnly ? 'Manage Land' : 'Land Management'}
+          defaultExpanded
         >
         <LandManagementModal
           key={`${landManageParcelId || 'all'}:${landManageSingleOnly ? 'single' : 'all'}`}
@@ -6215,9 +6217,7 @@ export default function DesktopHub({
           onOpenLogin={() => setLoginOpen(true)}
           onOpenLandManage={(pid) => {
             setGovernanceOpen(false);
-            setLandManageParcelId(pid || '');
-            setLandManageSingleOnly(Boolean(pid));
-            setLandManageOpen(true);
+            openDesktopLandManagement(pid || '', { singleLandOnly: Boolean(pid) });
           }}
           onOpenActivities={(pid) => {
             setGovernanceOpen(false);

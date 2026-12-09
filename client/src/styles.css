@@ -36875,3 +36875,1022 @@ body.is-whats-new-page {
     text-align: center;
   }
 }
+
+/* ==========================================================================
+   Full-Screen Land Management Workspace (Desktop Split + Portfolio Grid +
+   Collapsed Secondary Disclosure Cards)
+   ========================================================================== */
+.desktop-win-slot.is-expanded > .modal-backdrop.land-mgmt-backdrop-desktop {
+  padding: 0 0 var(--desktop-dock-h, 0px) !important;
+  background: rgba(5, 9, 19, 0.94);
+}
+
+.desktop-win-slot.is-expanded
+  > .modal-backdrop
+  > .modal-card.land-mgmt-modal.is-desktop-workspace {
+  width: 100vw !important;
+  max-width: none !important;
+  height: calc(100dvh - var(--desktop-dock-h, 0px)) !important;
+  max-height: calc(100dvh - var(--desktop-dock-h, 0px)) !important;
+  border-radius: 0 !important;
+  border: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  display: flex;
+  flex-direction: column;
+  background: #0a0f1e;
+}
+
+.desktop-win-slot:not(.is-expanded) > .modal-backdrop.land-mgmt-backdrop-desktop {
+  padding: 18px 20px calc(18px + var(--desktop-dock-h, 0px));
+}
+
+.desktop-win-slot:not(.is-expanded)
+  > .modal-backdrop
+  > .modal-card.land-mgmt-modal.is-desktop-workspace {
+  width: min(1140px, calc(100vw - 44px));
+  max-width: none;
+  height: min(86dvh, calc(100dvh - 40px - var(--desktop-dock-h, 0px)));
+  max-height: calc(100dvh - 40px - var(--desktop-dock-h, 0px));
+  border-radius: 16px;
+  border: 1px solid rgba(0, 245, 212, 0.32);
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #0a0f1e;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+}
+
+.land-mgmt-modal.is-desktop-workspace > .land-mgmt-modal-header {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 11px 16px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+  background: rgba(8, 13, 26, 0.98);
+  gap: 10px;
+}
+
+.land-mgmt-modal.is-desktop-workspace > .land-mgmt-modal-header .land-mgmt-modal-title {
+  flex: 0 1 auto;
+  font-size: 17px;
+  margin: 0;
+}
+
+.land-mgmt-modal.is-desktop-workspace > .land-mgmt-modal-header .modal-header-actions {
+  margin-left: auto;
+  gap: 7px;
+  align-items: center;
+}
+
+.land-mgmt-sidebar-toggle.is-active {
+  border-color: rgba(0, 245, 212, 0.48);
+  background: rgba(0, 245, 212, 0.12);
+  color: var(--accent, #00f5d4);
+}
+
+.land-mgmt-header-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.land-mgmt-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted, #94a3b8);
+  background: rgba(20, 29, 52, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  white-space: nowrap;
+}
+
+.land-mgmt-stat-chip.is-pending {
+  cursor: pointer;
+  color: #ffd166;
+  background: rgba(255, 209, 102, 0.14);
+  border-color: rgba(255, 209, 102, 0.5);
+  font-weight: 700;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.land-mgmt-stat-chip.is-pending:hover {
+  background: rgba(255, 209, 102, 0.24);
+  border-color: rgba(255, 209, 102, 0.8);
+}
+
+.land-mgmt-view-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  gap: 2px;
+}
+
+.land-mgmt-view-switch-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted, #94a3b8);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.land-mgmt-view-switch-btn:hover {
+  color: #f8fafc;
+}
+
+.land-mgmt-view-switch-btn.is-active {
+  background: rgba(0, 245, 212, 0.18);
+  color: var(--accent, #00f5d4);
+  box-shadow: inset 0 0 0 1px rgba(0, 245, 212, 0.42);
+}
+
+.land-mgmt-state-box {
+  flex: 1 1 0%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted, #94a3b8);
+}
+
+.land-mgmt-workspace-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.land-mgmt-split-shell {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.land-mgmt-split-shell.has-sidebar {
+  grid-template-columns: 300px minmax(0, 1fr);
+}
+
+.desktop-win-slot:not(.is-expanded) .land-mgmt-split-shell.has-sidebar {
+  grid-template-columns: 262px minmax(0, 1fr);
+}
+
+/* Organized left lands rail */
+.land-mgmt-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-right: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(7, 11, 22, 0.94);
+}
+
+.land-mgmt-sidebar-top {
+  flex: 0 0 auto;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.land-mgmt-lands-panel-filters {
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(12, 19, 36, 0.92);
+}
+
+.land-mgmt-filter-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.land-mgmt-filter-controls.is-grid {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.land-mgmt-filter-controls.is-grid .land-mgmt-search-wrap {
+  flex: 1 1 240px;
+  max-width: 360px;
+}
+
+.land-mgmt-filter-controls.is-grid .land-mgmt-filter-bar {
+  flex: 1 1 auto;
+}
+
+.land-mgmt-filter-controls.is-grid .land-mgmt-sort-row {
+  flex: 0 0 auto;
+  margin-left: auto;
+  gap: 10px;
+}
+
+.land-mgmt-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.land-mgmt-search-icon {
+  position: absolute;
+  left: 10px;
+  display: inline-flex;
+  color: var(--muted, #94a3b8);
+  pointer-events: none;
+}
+
+.land-mgmt-search-input {
+  width: 100%;
+  padding: 7px 28px 7px 31px !important;
+  font-size: 12.5px !important;
+  border-radius: 10px !important;
+  background: rgba(14, 21, 40, 0.95) !important;
+}
+
+.land-mgmt-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.land-mgmt-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #94a3b8);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.land-mgmt-search-clear:hover {
+  color: #ffffff;
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.land-mgmt-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.land-mgmt-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(15, 23, 42, 0.78);
+  color: rgba(226, 232, 240, 0.82);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.land-mgmt-filter-chip:hover {
+  border-color: rgba(0, 245, 212, 0.42);
+  color: #ffffff;
+}
+
+.land-mgmt-filter-chip.is-active {
+  background: rgba(0, 245, 212, 0.16);
+  border-color: rgba(0, 245, 212, 0.65);
+  color: var(--accent, #00f5d4);
+}
+
+.land-mgmt-filter-chip.is-gold.is-active {
+  background: rgba(255, 209, 102, 0.18);
+  border-color: rgba(255, 209, 102, 0.7);
+  color: #ffd166;
+}
+
+.land-mgmt-filter-chip.is-ice.is-active {
+  background: rgba(125, 211, 252, 0.16);
+  border-color: rgba(125, 211, 252, 0.66);
+  color: #7dd3fc;
+}
+
+.land-mgmt-filter-count {
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+.land-mgmt-sort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.land-mgmt-sort-count {
+  font-size: 11px;
+  color: var(--muted, #94a3b8);
+  white-space: nowrap;
+}
+
+.land-mgmt-sort-select {
+  width: auto !important;
+  min-width: 118px;
+  padding: 4px 8px !important;
+  font-size: 11px !important;
+  border-radius: 8px !important;
+  color-scheme: dark;
+  background-color: #0e1424 !important;
+}
+
+.land-mgmt-sidebar-list {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.land-mgmt-sidebar-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  transition: background 130ms ease, border-color 130ms ease;
+}
+
+.land-mgmt-sidebar-item:hover {
+  background: rgba(22, 33, 58, 0.72);
+  border-color: rgba(148, 163, 184, 0.18);
+}
+
+.land-mgmt-sidebar-item.is-active {
+  background: linear-gradient(90deg, rgba(0, 245, 212, 0.16), rgba(0, 245, 212, 0.05));
+  border-color: rgba(0, 245, 212, 0.56);
+  box-shadow: inset 3px 0 0 var(--accent, #00f5d4);
+}
+
+.land-mgmt-sidebar-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text, #f1f5f9);
+  text-align: left;
+  cursor: pointer;
+}
+
+.land-mgmt-row-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(18, 28, 52, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.land-mgmt-row-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.land-mgmt-row-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.land-mgmt-row-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.land-mgmt-row-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10.5px;
+  color: var(--muted, #94a3b8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.land-mgmt-mini-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.land-mgmt-mini-status.is-teal {
+  color: var(--accent, #00f5d4);
+  border-color: rgba(0, 245, 212, 0.34);
+  background: rgba(0, 245, 212, 0.1);
+}
+
+.land-mgmt-mini-status.is-gold {
+  color: #ffd166;
+  border-color: rgba(255, 209, 102, 0.48);
+  background: rgba(255, 209, 102, 0.14);
+}
+
+.land-mgmt-mini-status.is-ice {
+  color: #7dd3fc;
+  border-color: rgba(125, 211, 252, 0.44);
+  background: rgba(125, 211, 252, 0.12);
+}
+
+.land-mgmt-mini-status.is-violet {
+  color: #d8b4fe;
+  border-color: rgba(192, 132, 252, 0.44);
+  background: rgba(192, 132, 252, 0.12);
+}
+
+.land-mgmt-row-jump-btn {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  margin-right: 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted, #94a3b8);
+  font-size: 13px;
+  cursor: pointer;
+  opacity: 0.42;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 130ms ease, background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.land-mgmt-sidebar-item:hover .land-mgmt-row-jump-btn,
+.land-mgmt-sidebar-item.is-active .land-mgmt-row-jump-btn,
+.land-mgmt-row-jump-btn:focus-visible {
+  opacity: 1;
+}
+
+.land-mgmt-row-jump-btn:hover {
+  background: rgba(0, 245, 212, 0.14);
+  border-color: rgba(0, 245, 212, 0.45);
+  color: var(--accent, #00f5d4);
+}
+
+.land-mgmt-sidebar-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted, #94a3b8);
+}
+
+/* Right detail workspace */
+.land-mgmt-detail-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at top right, rgba(0, 245, 212, 0.06), transparent 40%),
+    #0a0f1e;
+}
+
+.land-mgmt-hero-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 22px 10px;
+}
+
+.land-mgmt-hero-identity {
+  min-width: 0;
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.land-mgmt-hero-title-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.land-mgmt-hero-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #f8fafc;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.land-mgmt-hero-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted, #94a3b8);
+}
+
+.land-mgmt-hero-pending-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: #ffd166;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.land-mgmt-hero-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.land-mgmt-section-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 22px 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  overflow-x: auto;
+}
+
+.land-mgmt-section-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 42, 0.72);
+  color: rgba(226, 232, 240, 0.8);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.land-mgmt-section-tab:hover {
+  border-color: rgba(0, 245, 212, 0.42);
+  color: #ffffff;
+}
+
+.land-mgmt-section-tab.is-active {
+  background: rgba(0, 245, 212, 0.15);
+  border-color: rgba(0, 245, 212, 0.62);
+  color: var(--accent, #00f5d4);
+}
+
+.land-mgmt-tab-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.land-mgmt-detail-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 22px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.land-mgmt-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  width: 100%;
+  max-width: 1460px;
+}
+
+.land-mgmt-overview-preview-col,
+.land-mgmt-overview-form-col {
+  min-width: 0;
+}
+
+.land-mgmt-inline-jump-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.land-mgmt-people-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+  width: 100%;
+  max-width: 1320px;
+}
+
+.land-mgmt-muted-card {
+  gap: 10px;
+  padding: 18px;
+}
+
+.land-mgmt-items-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 10px;
+}
+
+.land-mgmt-items-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.land-mgmt-empty-inline {
+  font-size: 11.5px;
+  color: var(--muted, #94a3b8);
+  padding: 10px 2px;
+}
+
+/* Full-screen All Lands portfolio grid */
+.land-mgmt-portfolio-wrap {
+  display: block;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 24px 30px;
+  background:
+    radial-gradient(circle at top right, rgba(0, 245, 212, 0.05), transparent 40%),
+    #0a0f1e;
+}
+
+.land-mgmt-portfolio-toolbar {
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.land-mgmt-portfolio-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(256px, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+.land-mgmt-grid-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0 !important;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(13, 20, 38, 0.92);
+  transition: border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.land-mgmt-grid-card:hover {
+  border-color: rgba(0, 245, 212, 0.48);
+  transform: translateY(-1px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.36);
+}
+
+.land-mgmt-grid-card.is-active {
+  border-color: rgba(0, 245, 212, 0.72);
+}
+
+.land-mgmt-grid-card-media {
+  position: relative;
+  width: 100%;
+  height: 138px;
+  flex: 0 0 auto;
+  border: none;
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+  background:
+    linear-gradient(135deg, rgba(0, 245, 212, 0.1), rgba(15, 23, 42, 0.96) 55%, rgba(99, 102, 241, 0.14));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.land-mgmt-grid-card-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.land-mgmt-grid-card-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: rgba(148, 163, 184, 0.85);
+}
+
+.land-mgmt-grid-status {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+  background: rgba(7, 11, 22, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #e2e8f0;
+}
+
+.land-mgmt-grid-status.is-teal {
+  color: var(--accent, #00f5d4);
+  border-color: rgba(0, 245, 212, 0.5);
+}
+
+.land-mgmt-grid-status.is-gold {
+  color: #ffd166;
+  border-color: rgba(255, 209, 102, 0.65);
+}
+
+.land-mgmt-grid-status.is-ice {
+  color: #7dd3fc;
+  border-color: rgba(125, 211, 252, 0.6);
+}
+
+.land-mgmt-grid-status.is-violet {
+  color: #d8b4fe;
+  border-color: rgba(192, 132, 252, 0.58);
+}
+
+.land-mgmt-grid-card-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 13px 13px;
+}
+
+.land-mgmt-grid-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.land-mgmt-grid-card-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.land-mgmt-grid-card-id {
+  font-size: 10px;
+  color: var(--muted, #94a3b8);
+}
+
+.land-mgmt-grid-card-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(203, 213, 225, 0.82);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.land-mgmt-grid-card-actions {
+  margin-top: auto;
+  padding-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Collapsed-by-default secondary disclosure cards */
+.land-mgmt-extras-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 980px;
+}
+
+.land-mgmt-extra-card {
+  padding: 0 !important;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(12, 19, 36, 0.88);
+}
+
+.land-mgmt-extra-card.is-open {
+  border-color: rgba(0, 245, 212, 0.36);
+}
+
+.land-mgmt-extra-card.is-danger {
+  border-color: rgba(255, 94, 126, 0.32);
+}
+
+.land-mgmt-extra-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: none;
+  background: transparent;
+  color: var(--text, #f1f5f9);
+  text-align: left;
+  cursor: pointer;
+  transition: background 130ms ease;
+}
+
+.land-mgmt-extra-toggle:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.land-mgmt-extra-toggle-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.land-mgmt-extra-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 30, 56, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.land-mgmt-extra-card.is-danger .land-mgmt-extra-icon {
+  background: rgba(255, 94, 126, 0.12);
+  border-color: rgba(255, 94, 126, 0.35);
+}
+
+.land-mgmt-extra-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.land-mgmt-extra-toggle-title {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.land-mgmt-extra-card.is-danger .land-mgmt-extra-toggle-title {
+  color: var(--danger, #ff5e7e);
+}
+
+.land-mgmt-extra-toggle-sub {
+  font-size: 11px;
+  color: var(--muted, #94a3b8);
+  line-height: 1.3;
+}
+
+.land-mgmt-extra-toggle-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.land-mgmt-extra-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.land-mgmt-extra-caret {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent, #00f5d4);
+  white-space: nowrap;
+}
+
+.land-mgmt-extra-card.is-danger .land-mgmt-extra-caret {
+  color: var(--danger, #ff5e7e);
+}
+
+.land-mgmt-extra-body {
+  padding: 14px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(8, 13, 25, 0.65);
+}
+
+@media (max-width: 1140px) {
+  .land-mgmt-overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 960px) {
+  .land-mgmt-header-stats,
+  .land-mgmt-extra-badges {
+    display: none;
+  }
+
+  .land-mgmt-people-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .land-mgmt-split-shell.has-sidebar {
+    grid-template-columns: 236px minmax(0, 1fr);
+  }
+
+  .land-mgmt-hero-bar,
+  .land-mgmt-section-tabs,
+  .land-mgmt-detail-scroll {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
