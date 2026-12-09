@@ -598,18 +598,25 @@ export function usePairing({
       setMcpPairBusy(true);
       setMcpPairNotice('');
       try {
-        await api.disconnectMcpPairing(code);
+        const res = await api.disconnectMcpPairing(code);
         await refreshMcpPairings();
-        hadDisconnectRef.current = true;
-        setMcpPairNotice('Disconnected MCP pairing — MCP service is now inactive.');
-        onConnectionStateChangeRef.current?.({
-          kind: 'mcp',
-          status: 'disconnected',
-          code: code || '',
-          manual: true
-        });
+        const remaining = Number(res?.activePairingsCount || 0);
+        if (remaining > 0) {
+          setMcpPairNotice(
+            `Revoked ${code} (${remaining} other agent${remaining === 1 ? '' : 's'} still connected).`
+          );
+        } else {
+          hadDisconnectRef.current = true;
+          setMcpPairNotice(`Revoked ${code} — MCP service is now inactive.`);
+          onConnectionStateChangeRef.current?.({
+            kind: 'mcp',
+            status: 'disconnected',
+            code: code || '',
+            manual: true
+          });
+        }
       } catch (err) {
-        setMcpPairNotice(err.message || 'Disconnect failed');
+        setMcpPairNotice(err.message || 'Revoke failed');
       } finally {
         setMcpPairBusy(false);
       }

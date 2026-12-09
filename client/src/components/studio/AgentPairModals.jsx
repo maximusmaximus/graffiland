@@ -20,6 +20,7 @@ import XeroIcon from '../XeroIcon.jsx';
 import DesktopQrScanner from './DesktopQrScanner.jsx';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import SupportedAgentLinks from '../SupportedAgentLinks.jsx';
+import McpPairingCodesList from '../McpPairingCodesList.jsx';
 
 export function PairDesktopMcpModal({
   user,
@@ -199,6 +200,14 @@ export function PairDesktopMcpModal({
                   </button>
                 )}
               </div>
+              <McpPairingCodesList
+                pairings={mcpPairingsState.pairings || []}
+                busy={mcpPairBusy}
+                onCopyCode={(code, ok) =>
+                  setMcpPairNotice(ok ? `Copied pairing code ${code}.` : 'Copy failed.')
+                }
+                onRevokeCode={(code) => onDisconnectMcpPairing?.(code)}
+              />
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

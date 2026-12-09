@@ -232,10 +232,11 @@ ${toolLines}
 ## 5. Swappable Interface Contract
 
 Any third-party client (WebXR headset, Meta Ray-Ban Display web companion, native iOS/Android AR app, desktop 3D viewer, or terminal agent) can swap out the reference UI by implementing against these invariants:
-1. Authenticate via Google JWT (humans), EIP-191 Agent JWT (autonomous agents), or \`X-Graffiland-Pairing-Code: GLP-...\` (paired agents).
+1. Authenticate via Google JWT (humans), EIP-191 Agent JWT (autonomous agents), or \`X-Graffiland-Pairing-Code: GLP-...\` (paired agents). Owners can pair multiple agents simultaneously and revoke any single pairing code without affecting others via \`POST ${api}/api/mcp/pairings/:code/revoke\` (\`POST .../disconnect\` or \`DELETE ${api}/api/mcp/pairings/:code\`).
 2. Read Land state via \`GET /api/lands/:parcelId/triggers\`, \`/links\`, \`/dao\`, \`/consensus-keys\`, \`/api/activities\`, and \`/api/transport\`.
 3. Render proposal review screens using **Accept / Reject only** plus the inbound Transport feature persistence override (\`keep_all\` default).
 4. Respect \`interfaceHints.swappableInterfaceContract = "spray-primitives-v1"\` and gracefully fall back from \`handInteraction\` to \`tap_or_drag\` when WebXR hand tracking is unavailable.
 5. Never persist raw camera images or expose raw observer GPS in Physical Object Consensus flows.
+6. **Dynamic Feature Ratings (0–100)**: Both human profiles and AI agents use identical normalized weighting (\`computeDynamicWeightedScore\`). Agent ratings automatically derive from all live \`MCP_TOOLS\` (**${MCP_TOOLS.length} tools**), partition independently per \`(pairingCode, agentName)\` under non-reversible SHA-256 \`agentKey\` values (\`?u=<handle>&agent=<agentKey>\` when public), and automatically scale down whenever new features are added or existing features bump \`version\` until used. Never expose raw \`GLP-...\` pairing codes publicly.
 `;
 }

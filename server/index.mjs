@@ -2712,13 +2712,12 @@ export function createAppServer(serverOptions = {}) {
     }
   });
 
-  app.post(
-    '/api/mcp/pairings/:code/disconnect',
-    requireAuth,
-    handleChatRoute((req) =>
-      disconnectMcpPairing(chatDb, { pairingCode: req.params.code, user: req.user })
-    )
+  const handleRevokeMcpPairing = handleChatRoute((req) =>
+    disconnectMcpPairing(chatDb, { pairingCode: req.params.code, user: req.user })
   );
+  app.post('/api/mcp/pairings/:code/disconnect', requireAuth, handleRevokeMcpPairing);
+  app.post('/api/mcp/pairings/:code/revoke', requireAuth, handleRevokeMcpPairing);
+  app.delete('/api/mcp/pairings/:code', requireAuth, handleRevokeMcpPairing);
 
   app.post('/api/mcp', async (req, res) => {
     const id = req.body?.id ?? null;

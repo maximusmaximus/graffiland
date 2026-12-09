@@ -434,5 +434,22 @@ npm run contract:deploy
 
 ---
 
+## Dynamic Feature Ratings (Humans & AI Agents, 0–100) & Pairing Code Revocation
+
+Both **Human Creator** and **AI Agent** profiles share the exact same dynamic weighting engine (`computeDynamicWeightedScore` in `shared/featureCatalog.mjs`):
+
+- **Normalized Out of 100**: Every active feature is apportioned weight so total points always sum to `100`. A score strictly reaches `100/100` only when **every** active feature is completed at its latest version (otherwise capped at `99`).
+- **Auto-Scales When Features Are Added or Updated**:
+  - **Humans** (`shared/featureCatalog.mjs` & `shared/profileRules.mjs`): Combines `CORE_FEATURE_MILESTONES` with auto-discovered merged feature releases (`shared/generatedChangelog.mjs`, regenerated on build via `scripts/sync-feature-changelog.mjs` with no 12-feature cap). Whenever a new feature ships — or an existing milestone's `version` is incremented — prior scores automatically decrease until the user explores the new/updated feature.
+  - **AI Agents** (`shared/agentFeatureCatalog.mjs` & `shared/agentFeatureService.mjs`): Automatically derived directly from **every live tool registered in `MCP_TOOLS`** (`shared/mcp/toolSchemas.mjs`). Any newly registered MCP tool immediately enters the denominator (even before custom metadata is added), and bumping a tool's `version` in `AGENT_TOOL_METADATA` marks older completions as **Updated** until the agent invokes the new version.
+- **Per-Agent Scoring for Multiple Pairing Codes**: Successful authenticated MCP `tools/call` executions are recorded in `agent_feature_usage` (migration `worker/migrations/0030_agent_feature_usage.sql`) and merged with retroactive `land_signature_requests` and `proposal_queues` history. Each distinct `(pairingCode, agentName)` tuple (or autonomous direct-wallet session) gets its own independent `0–100` rating keyed by a non-reversible SHA-256 `agentKey` (`ag_...` / `agw_...`).
+- **Expandable Profile Breakdown & Public Sharing**:
+  - Expand the **Feature Rating** bar or the **AI Agents** list inside `ProfileModal` to view per-category progress, unused/new/updated capabilities, and accomplished tool call counts for each agent.
+  - When the user's **Public Profile** is enabled, icon-only **Copy (`🔗`)** and **Share** buttons appear in the top bar of both the expanded human rating panel (`?u=<username>`) and each expanded agent rating panel (`?u=<username>&agent=<agentKey>`). Turning Public Profile **OFF** hides those buttons and hides all agent ratings from other visitors.
+  - Raw `GLP-...` pairing codes are never returned on profile responses or embedded in share URLs. Non-owner visitors see anonymized labels (`AI Agent #1`, etc.) unless the owner enables **Show Agent Names** in Settings.
+- **Revoking Individual Pairing Codes**: Inside the Agent Pairing (MCP) panel on both Desktop and Mobile (`McpPairingCodesList`), users can inspect active, pending, and past `GLP-...` codes and revoke any **single** code (with inline confirmation) via `POST /api/mcp/pairings/:code/revoke` (aliases: `POST /api/mcp/pairings/:code/disconnect`, `DELETE /api/mcp/pairings/:code`). Revoking one code permanently blocks reconnecting that code while leaving all other connected agents active.
+
+---
+
 ## Credits
 - Icons: **Xero Emoji** by Max Infeld (`xeroemoji`, CC BY 4.0)

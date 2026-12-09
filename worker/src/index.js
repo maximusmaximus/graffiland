@@ -4737,8 +4737,14 @@ export default {
       }
     }
 
-    const mcpDisconnectMatch = pathname.match(/^\/api\/mcp\/pairings\/([^/]+)\/disconnect$/);
-    if (mcpDisconnectMatch && request.method === 'POST') {
+    const mcpDisconnectMatch = pathname.match(
+      /^\/api\/mcp\/pairings\/([^/]+)(?:\/(disconnect|revoke))?$/
+    );
+    if (
+      mcpDisconnectMatch &&
+      ((mcpDisconnectMatch[2] && request.method === 'POST') ||
+        (!mcpDisconnectMatch[2] && request.method === 'DELETE'))
+    ) {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
