@@ -1,18 +1,23 @@
 import QRCode from 'qrcode';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { api } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { getOverlayPortalRoot } from '../utils/portalRoot.js';
 import {
   SHARE_HISTORY_UPDATED_EVENT,
   SHARE_HUB_OPEN_EVENT,
   buildStandardPlatformShareLinks,
+  clearAccountShareHistory,
   clearShareHistory,
   formatSharePlatformLabel,
   formatShareRelativeTime,
   loadShareHistory,
   normalizeShareHubPayload,
-  recordSharedItem
+  pushSharedItemToAccount,
+  reconcileShareHistoryOwner,
+  recordSharedItem,
+  syncShareHistoryWithAccount
 } from '../utils/shareHistory.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import BarcodeIcon from './BarcodeIcon.jsx';
@@ -57,12 +62,16 @@ function getDisplayHost(rawUrl = '') {
 export default function ShareHubModal({
   target: controlledTarget = null,
   onClose: controlledOnClose = null,
-  listenGlobal = true
+  listenGlobal = true,
+  user = null,
+  apiClient = null
 }) {
   const [globalTarget, setGlobalTarget] = useState(null);
   const [switchedTarget, setSwitchedTarget] = useState(null);
   const isControlled = Boolean(controlledTarget);
   const activeTarget = switchedTarget || controlledTarget || globalTarget;
+  const userId = String(user?.id || '').trim();
+  const effectiveApi = apiClient || api;
 
   useEffect(() => {
     setSwitchedTarget(null);
@@ -77,6 +86,9 @@ export default function ShareHubModal({
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [statusNote, setStatusNote] = useState('');
   const [history, setHistory] = useState(() => loadShareHistory());
+  const [accountSynced, setAccountSynced] = useState(false);
+  const historyEpochRef = useRef(0);
+  const lastSyncRef = useRef({ userId: '', at: 0 });
 
   const handleClose = useCallback(() => {
     setStatusNote('');
@@ -114,6 +126,36 @@ export default function ShareHubModal({
       window.removeEventListener('storage', sync);
     };
   }, []);
+
+  // Sync "Previously Shared" history across devices on sign-in / account switch / modal open
+  // Deduplicates back-to-back calls within 800ms and guards against stale responses after Clear.
+  useEffect(() => {
+    if (!userId) {
+      lastSyncRef.current = { userId: '', at: 0 };
+      setAccountSynced(false);
+      setHistory(reconcileShareHistoryOwner(''));
+      return undefined;
+    }
+    const now = Date.now();
+    const isSameUser = lastSyncRef.current.userId === userId;
+    if (isSameUser && !activeTarget) return undefined;
+    if (isSameUser && now - lastSyncRef.current.at < 800) return undefined;
+    lastSyncRef.current = { userId, at: now };
+
+    let cancelled = false;
+    const epoch = historyEpochRef.current;
+    if (!isSameUser) {
+      setHistory(reconcileShareHistoryOwner(userId));
+    }
+    syncShareHistoryWithAccount(userId, effectiveApi).then((res) => {
+      if (cancelled || historyEpochRef.current !== epoch) return;
+      if (res?.synced) setAccountSynced(true);
+      if (Array.isArray(res?.items)) setHistory(res.items);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, activeTarget, effectiveApi]);
 
   // Reset local editor state whenever the active shared target changes
   useEffect(() => {
@@ -204,13 +246,23 @@ export default function ShareHubModal({
       if (!activeTarget) return;
       const updated = recordSharedItem(activeTarget, platformId);
       setHistory(updated);
+      if (userId && updated[0]) {
+        const epoch = historyEpochRef.current;
+        pushSharedItemToAccount(updated[0], effectiveApi).then((merged) => {
+          if (historyEpochRef.current !== epoch) return;
+          if (Array.isArray(merged)) {
+            setAccountSynced(true);
+            setHistory(merged);
+          }
+        });
+      }
       activeTarget.onShared?.(platformId, activeTarget);
       if (noteText) {
         setStatusNote(noteText);
         notifySettingsSaved(noteText);
       }
     },
-    [activeTarget]
+    [activeTarget, userId, effectiveApi]
   );
 
   const handleCopyLink = async () => {
@@ -652,6 +704,15 @@ export default function ShareHubModal({
           <div className="share-hub-history-head">
             <span className="share-hub-history-label">
               Previously Shared{otherSharedItems.length > 0 ? ` (${otherSharedItems.length})` : ''}
+              {userId && accountSynced && (
+                <span
+                  className="share-hub-history-synced mono"
+                  data-testid="share-hub-history-synced"
+                  title="Synced across your signed-in devices"
+                >
+                  Synced
+                </span>
+              )}
             </span>
             <div className="share-hub-history-head-actions">
               {otherSharedItems.length > 0 && (
@@ -659,7 +720,13 @@ export default function ShareHubModal({
                   type="button"
                   className="share-hub-text-btn"
                   data-testid="share-hub-history-clear-btn"
-                  onClick={() => setHistory(clearShareHistory())}
+                  onClick={() => {
+                    historyEpochRef.current += 1;
+                    setHistory(clearShareHistory());
+                    if (userId) {
+                      clearAccountShareHistory('', effectiveApi);
+                    }
+                  }}
                 >
                   Clear
                 </button>

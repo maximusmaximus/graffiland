@@ -477,7 +477,7 @@ describe('Depth-Faded 3D Boundaries (>=25% Far-Side Fade Across MapLibre, Viewer
     assert.match(map3dSrc, /isCloseUpInView/);
     assert.match(map3dSrc, /planAngledLandLabelPlacement/);
 
-    // 3D viewport share buttons use crisp custom vector ShareIcon SVG; 2D MapView still uses vector CopyLinkIcon
+    // All 2D & 3D viewport share buttons use crisp custom vector ShareIcon SVG
     const shareIconSrc = fs.readFileSync(
       path.join(process.cwd(), 'client/src/components/ShareIcon.jsx'),
       'utf8'
@@ -485,7 +485,7 @@ describe('Depth-Faded 3D Boundaries (>=25% Far-Side Fade Across MapLibre, Viewer
     assert.match(copyIconSrc, /copy-link-svg-icon/);
     assert.match(shareIconSrc, /buildShareIconSvgHtml/);
     assert.match(map3dSrc, /buildShareIconSvgHtml/);
-    assert.match(map2dSrc, /buildCopyLinkIconSvgHtml/);
+    assert.match(map2dSrc, /buildShareIconSvgHtml/);
     assert.match(mobIsoSrc, /<ShareIcon/);
     assert.match(viewerSrc, /<ShareIcon/);
 

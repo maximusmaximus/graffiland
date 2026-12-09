@@ -10,7 +10,8 @@ import {
   resolveParcelVolumeForPlacement
 } from '../../../shared/sculpturePlacement.mjs';
 import { api, API_BASE } from '../utils/api.js';
-import { copyToClipboard } from '../utils/clipboard.js';
+import { buildLandOgShareUrl, copyToClipboard } from '../utils/clipboard.js';
+import { openShareHub } from '../utils/shareHistory.js';
 import { isLandOwnedByUser } from '../utils/landMapHelpers.js';
 import {
   evaluateDesktopLandModelPlacementGate,
@@ -28,7 +29,7 @@ import Catalog3DSearchBox from './Catalog3DSearchBox.jsx';
 import InfoTip from './InfoTip.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
-import CopyLinkIcon from './CopyLinkIcon.jsx';
+import ShareIcon from './ShareIcon.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -597,13 +598,27 @@ export default function AddLandItemModal({
   }
 
   async function handleCopyShareLink() {
-    const shareUrl = buildParcelShareUrl({
-      origin: typeof window !== 'undefined' ? window.location.origin : 'https://spray.land',
-      pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+    const shareUrl =
+      buildLandOgShareUrl({
+        parcelId: parcel.parcelId,
+        customName: parcel.customName || '',
+        landName: landDisplayName
+      }) ||
+      buildParcelShareUrl({
+        origin: typeof window !== 'undefined' ? window.location.origin : 'https://spray.land',
+        pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+        parcelId: parcel.parcelId,
+        customName: parcel.customName || '',
+        compact: true
+      });
+    const opened = openShareHub({
+      kind: 'land',
       parcelId: parcel.parcelId,
-      customName: parcel.customName || '',
-      compact: true
+      title: landDisplayName,
+      landName: landDisplayName,
+      shareUrl
     });
+    if (opened) return;
     const ok = await copyToClipboard(shareUrl);
     if (ok) {
       setShareLinkCopied(true);
@@ -754,11 +769,11 @@ export default function AddLandItemModal({
               type="button"
               className={`btn ${shareLinkCopied ? 'is-copy-confirmed' : ''}`}
               data-testid="add-item-header-copy-link-btn"
-              aria-label={`Copy share link for ${landDisplayName}`}
-              title="Copy shareable visit link for this minted parcel"
+              aria-label={`Share ${landDisplayName}`}
+              title="Share this minted parcel (link, X, Instagram, QR & more)"
               onClick={handleCopyShareLink}
             >
-              {shareLinkCopied ? '✓' : <CopyLinkIcon size={17} />}
+              {shareLinkCopied ? '✓' : <ShareIcon size={17} />}
             </button>
             <button
               type="button"

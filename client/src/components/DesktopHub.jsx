@@ -3645,11 +3645,12 @@ export default function DesktopHub({
 
   const handleCopyParcelShareLink = useCallback(async (parcel) => {
     if (!parcel?.parcelId) return;
+    const landLabel = getLiveLandName(parcel);
     const shareUrl =
       buildLandOgShareUrl({
         parcelId: parcel.parcelId,
         customName: parcel.customName || '',
-        landName: parcel.displayName || ''
+        landName: parcel.displayName || landLabel || ''
       }) ||
       buildParcelShareUrl({
         origin: window.location.origin,
@@ -3658,12 +3659,21 @@ export default function DesktopHub({
         customName: parcel.customName || '',
         compact: true
       });
-    const ok = await copyToClipboard(shareUrl);
-    setLandStatus({
-      text: ok
-        ? `Copied share link for "${getLiveLandName(parcel)}": ${shareUrl}`
-        : shareUrl
+    const opened = openShareHub({
+      kind: 'land',
+      parcelId: parcel.parcelId,
+      title: landLabel || parcel.parcelId,
+      landName: landLabel || parcel.parcelId,
+      shareUrl
     });
+    if (!opened) {
+      const ok = await copyToClipboard(shareUrl);
+      setLandStatus({
+        text: ok
+          ? `Copied share link for "${landLabel}": ${shareUrl}`
+          : shareUrl
+      });
+    }
   }, [getLiveLandName]);
 
   const handleCopySculptureShareLink = useCallback(async (sc) => {

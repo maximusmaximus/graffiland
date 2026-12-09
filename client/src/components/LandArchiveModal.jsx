@@ -3,10 +3,11 @@ import { api } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { isMobileDevice } from '../utils/device.js';
 import { formatDimensionTriple, useMeasurementUnits } from '../utils/measurementUnits.js';
+import { openShareHub } from '../utils/shareHistory.js';
 import BrandLogo from './BrandLogo.jsx';
 import InfoTip from './InfoTip.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
-import CopyLinkIcon from './CopyLinkIcon.jsx';
+import ShareIcon from './ShareIcon.jsx';
 import { DesktopWindowControls, useDesktopWindow } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -99,8 +100,16 @@ export default function LandArchiveModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [desktopWin?.isMinimized, onClose]);
 
-  async function handleCopyLink(id = '') {
-    const ok = await copyToClipboard(buildArchiveShareUrl(id));
+  async function handleCopyLink(id = '', label = '') {
+    const shareUrl = buildArchiveShareUrl(id);
+    const opened = openShareHub({
+      kind: 'page',
+      title: label || (id ? 'Archived Land' : 'SPRAY.LAND Land Archive'),
+      subtitle: id ? 'Reclaimed Land Snapshot' : 'Public Land Archive',
+      shareUrl
+    });
+    if (opened) return;
+    const ok = await copyToClipboard(shareUrl);
     if (ok) {
       setCopiedId(id || 'root');
       setTimeout(() => setCopiedId(''), 1800);
@@ -126,11 +135,11 @@ export default function LandArchiveModal({
               type="button"
               className={`btn btn-sm ${copiedId === 'root' ? 'is-copy-confirmed' : ''}`}
               data-testid="archive-header-copy-link-btn"
-              onClick={() => handleCopyLink('')}
-              aria-label="Copy link to Land Archive"
-              title="Copy link to Land Archive"
+              onClick={() => handleCopyLink('', 'SPRAY.LAND Land Archive')}
+              aria-label="Share Land Archive"
+              title="Share Land Archive (link, X, Instagram, QR & more)"
             >
-              {copiedId === 'root' ? '✓' : <CopyLinkIcon size={17} />}
+              {copiedId === 'root' ? '✓' : <ShareIcon size={17} />}
             </button>
             <button className="btn" onClick={onClose} aria-label="Close land archive">
               <XeroIcon emoji="❌" size={16} />
@@ -326,9 +335,10 @@ export default function LandArchiveModal({
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => handleCopyLink(item.id)}
+                        onClick={() => handleCopyLink(item.id, item.landName || item.parcelId || 'Archived Land')}
+                        title="Share archived land"
                       >
-                        {copiedId === item.id ? 'Copied' : 'Link'}
+                        <ShareIcon size={13} /> {copiedId === item.id ? 'Copied' : 'Share'}
                       </button>
                       <button
                         type="button"

@@ -10,6 +10,8 @@ import {
 } from '../../../shared/landVolume.mjs';
 import { buildLandAcquisitionAgentPrompt } from '../../../shared/landSignatureMessage.mjs';
 import { api } from '../utils/api.js';
+import { buildLandOgShareUrl } from '../utils/clipboard.js';
+import { openShareHub } from '../utils/shareHistory.js';
 import { formatRetryCountdown } from '../utils/landClaimErrors.js';
 import {
   formatArea,
@@ -21,7 +23,7 @@ import {
 } from '../utils/measurementUnits.js';
 import { EmojiInput } from './EmojiField.jsx';
 import InfoTip from './InfoTip.jsx';
-import CopyLinkIcon from './CopyLinkIcon.jsx';
+import ShareIcon from './ShareIcon.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -475,16 +477,32 @@ export function DesktopLandBuilderPanel({
       await onCopyOwnedShareLink(parcel);
       return;
     }
-    const shareUrl = buildParcelShareUrl({
-      origin,
-      pathname,
-      parcelId: parcel.parcelId,
-      customName: parcel.customName || '',
-      compact: true
-    });
-    const ok = await copyTextSafe(shareUrl);
     const label = resolveLandDisplayName(parcel, { defaultName: 'Land' });
-    flashCopy(ok ? `Copied link for "${label}"` : shareUrl);
+    const shareUrl =
+      buildLandOgShareUrl({
+        parcelId: parcel.parcelId,
+        customName: parcel.customName || '',
+        landName: label
+      }) ||
+      buildParcelShareUrl({
+        origin,
+        pathname,
+        parcelId: parcel.parcelId,
+        customName: parcel.customName || '',
+        compact: true
+      });
+    const opened = openShareHub({
+      kind: 'land',
+      parcelId: parcel.parcelId,
+      title: label,
+      landName: label,
+      shareUrl,
+      isOwnLand: true
+    });
+    if (!opened) {
+      const ok = await copyTextSafe(shareUrl);
+      flashCopy(ok ? `Copied link for "${label}"` : shareUrl);
+    }
   };
 
   const handleCopyMintedParcelLocation = async (parcel) => {
@@ -1024,14 +1042,14 @@ export function DesktopLandBuilderPanel({
                   className="btn btn-xs"
                   data-testid="land-editor-header-copy-link-btn"
                   onClick={() => handleCopyMintedParcelLink(activeOwned)}
-                  aria-label={`Copy share link for ${resolveLandDisplayName(activeOwned, {
+                  aria-label={`Share ${resolveLandDisplayName(activeOwned, {
                     defaultName: 'Land'
                   })}`}
-                  title={`Copy share link for ${resolveLandDisplayName(activeOwned, {
+                  title={`Share ${resolveLandDisplayName(activeOwned, {
                     defaultName: 'Land'
-                  })}`}
+                  })} (link, X, Instagram, QR & more)`}
                 >
-                  <CopyLinkIcon size={17} />
+                  <ShareIcon size={17} />
                 </button>
               )}
             </div>
@@ -1528,11 +1546,11 @@ export function DesktopLandBuilderPanel({
                     <button
                       type="button"
                       className="btn btn-xs btn-outline land-icon-btn"
-                      aria-label={`Copy share link for ${displayTitle}`}
-                      title="Copy share link"
+                      aria-label={`Share ${displayTitle}`}
+                      title="Share land (link, X, Instagram, QR & more)"
                       onClick={() => handleCopyMintedParcelLink(parcel)}
                     >
-                      <CopyLinkIcon size={17} />
+                      <ShareIcon size={17} />
                     </button>
                     <button
                       type="button"

@@ -130,6 +130,11 @@ import {
   updateUserProfile
 } from '../../shared/profileService.mjs';
 import {
+  deleteUserShareHistory,
+  listUserShareHistory,
+  upsertUserShareHistory
+} from '../../shared/shareHistoryService.mjs';
+import {
   createMarketplaceListing,
   executeMarketplacePurchase,
   getEconomySplitsSummary,
@@ -2842,6 +2847,60 @@ export default {
       } catch (err) {
         return jsonResponse(
           { error: err?.message || 'Failed to save tried features' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/profile/share-history' && request.method === 'GET') {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        const items = await listUserShareHistory(d1Adapter, user.id);
+        return jsonResponse({ ok: true, items }, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Failed to load share history' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/profile/share-history' && request.method === 'POST') {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        const body = await request.json().catch(() => ({}));
+        const result = await upsertUserShareHistory(d1Adapter, {
+          userSub: user.id,
+          item: body?.item && typeof body.item === 'object' ? body.item : null,
+          items: Array.isArray(body?.items) ? body.items : []
+        });
+        return jsonResponse(result, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Failed to sync share history' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/profile/share-history' && request.method === 'DELETE') {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        const id = url.searchParams.get('id') || '';
+        const result = await deleteUserShareHistory(d1Adapter, {
+          userSub: user.id,
+          id
+        });
+        return jsonResponse(result, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Failed to clear share history' },
           err?.statusCode || 400,
           request
         );
