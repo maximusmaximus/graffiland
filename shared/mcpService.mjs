@@ -88,6 +88,7 @@ import {
   updateLandOgSettings,
   updateLandSettings,
   updateSculptureOgPreview,
+  backfillSculptureThumbnailPreview,
   upsertSculptureModelRow,
   validateOrAutoFitMobilePublishOnLand
 } from './mcp/landMutations.mjs';
@@ -243,6 +244,7 @@ export {
   updateLandOgSettings,
   updateLandSettings,
   updateSculptureOgPreview,
+  backfillSculptureThumbnailPreview,
   upsertAnchorAndRevision,
   upsertSculptureModelRow,
   validateOrAutoFitMobilePublishOnLand,

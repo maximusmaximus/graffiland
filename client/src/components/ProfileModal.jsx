@@ -59,6 +59,7 @@ import { GlobalNotificationBell, useNotificationCenter } from './NotificationCen
 import PairWorkbench3D from './PairWorkbench3D.jsx';
 import ProfileMediaLightbox from './ProfileMediaLightbox.jsx';
 import ProfileObjectAngleEditor from './ProfileObjectAngleEditor.jsx';
+import { enqueueSculptureThumbnailBackfill } from '../utils/thumbnailBackfillQueue.js';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import SnapshotLightboxModal from './SnapshotLightboxModal.jsx';
 import SnapshotScrubBar from './SnapshotScrubBar.jsx';
@@ -188,6 +189,8 @@ export default function ProfileModal({
   const [copiedKey, setCopiedKey] = useState('');
   const [expandedMedia, setExpandedMedia] = useState(null);
   const [hydratedPickerSculptures, setHydratedPickerSculptures] = useState({});
+  const [avatarObjectQuery, setAvatarObjectQuery] = useState('');
+  const [headerObjectQuery, setHeaderObjectQuery] = useState('');
 
   const handleHydratedPickerSculpture = useCallback((full) => {
     if (!full?.id) return;
@@ -1044,6 +1047,8 @@ export default function ProfileModal({
       setAvatarDirty(false);
       setHeaderDirty(false);
       setActive3dEditor(null);
+      setAvatarObjectQuery('');
+      setHeaderObjectQuery('');
       setMediaError('');
       setSaveError('');
       setEditing(true);
@@ -1094,44 +1099,145 @@ export default function ProfileModal({
     [headerBgImageUrl, headerPreset, liveAvatarSrc, monogram, lightboxHandleLabel]
   );
 
+  const canBackfillThumbnails = Boolean(user?.id && (isOwner || user?.isAdmin || user?.is_admin));
+  const handleLiveRenderedThumbnail = useCallback(
+    (sc, renderedDataUrl) => {
+      if (!canBackfillThumbnails || !sc?.id || !renderedDataUrl) return;
+      if (String(sc.previewDataUrl || '').trim()) return;
+      enqueueSculptureThumbnailBackfill({
+        sculptureId: sc.id,
+        previewDataUrl: renderedDataUrl,
+        onSaved: (savedUrl) => {
+          setHydratedPickerSculptures((prev) => ({
+            ...prev,
+            [sc.id]: { ...(prev[sc.id] || {}), id: sc.id, previewDataUrl: savedUrl }
+          }));
+          setData((prev) => {
+            if (!prev || !Array.isArray(prev.sculptures)) return prev;
+            let changed = false;
+            const nextSculptures = prev.sculptures.map((item) => {
+              if (!item || item.id !== sc.id || item.previewDataUrl === savedUrl) return item;
+              changed = true;
+              return { ...item, previewDataUrl: savedUrl };
+            });
+            return changed ? { ...prev, sculptures: nextSculptures } : prev;
+          });
+        }
+      });
+    },
+    [canBackfillThumbnails]
+  );
+
   function renderProfileObjectPicker(kind, emptyCopy) {
     const isHeader = kind === 'header';
     const pickerTestId = isHeader ? 'profile-header-objects-picker' : 'profile-avatar-objects-picker';
     const cardPrefix = isHeader ? 'profile-header-pick-object-' : 'profile-avatar-pick-object-';
+    const searchTestId = isHeader ? 'profile-header-objects-search' : 'profile-avatar-objects-search';
+    const clearTestId = isHeader
+      ? 'profile-header-objects-search-clear'
+      : 'profile-avatar-objects-search-clear';
+    const rawQuery = isHeader ? headerObjectQuery : avatarObjectQuery;
+    const setQuery = isHeader ? setHeaderObjectQuery : setAvatarObjectQuery;
+    const normalizedQuery = rawQuery.trim().toLowerCase();
+    const showSearch = sculptures.length >= 8;
+    const filteredSculptures =
+      showSearch && normalizedQuery
+        ? sculptures.filter((sc) => {
+            const haystack = [
+              sc.title,
+              sc.parcelName,
+              sc.landDisplayName,
+              sc.description,
+              sc.modelType,
+              sc.customModel?.format
+            ]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase();
+            return haystack.includes(normalizedQuery);
+          })
+        : sculptures;
+
     return (
       <div className="profile-media-picker-panel" data-testid={pickerTestId}>
         {sculptures.length === 0 ? (
           <div className="profile-media-empty">{emptyCopy}</div>
         ) : (
-          <div className="profile-media-picker-grid">
-            {sculptures.map((sc) => {
-              const hydrated = hydratedPickerSculptures[sc.id];
-              const resolvedSc = hydrated ? { ...sc, ...hydrated } : sc;
-              const isActive =
-                active3dEditor?.kind === kind && active3dEditor?.sculpture?.id === sc.id;
-              return (
+          <>
+            {showSearch && (
+              <div className="profile-media-search-row">
+                <input
+                  type="search"
+                  className="input profile-media-search-input"
+                  data-testid={searchTestId}
+                  aria-label="Search my 3D objects"
+                  placeholder={`Search ${sculptures.length} 3D objects…`}
+                  value={rawQuery}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                {normalizedQuery && (
+                  <>
+                    <span className="profile-media-search-count mono" data-testid={`${searchTestId}-count`}>
+                      {filteredSculptures.length}/{sculptures.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-xs profile-media-search-clear"
+                      data-testid={clearTestId}
+                      aria-label="Clear 3D object search"
+                      onClick={() => setQuery('')}
+                    >
+                      ×
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            {filteredSculptures.length === 0 ? (
+              <div className="profile-media-empty">
+                No 3D objects match &ldquo;{rawQuery.trim()}&rdquo;.{' '}
                 <button
-                  key={sc.id}
                   type="button"
-                  className={`profile-media-pick-card ${isActive ? 'is-active' : ''}`}
-                  data-testid={`${cardPrefix}${sc.id}`}
-                  onClick={() => setActive3dEditor({ kind, sculpture: resolvedSc })}
+                  className="btn btn-xs"
+                  style={{ marginLeft: 6 }}
+                  onClick={() => setQuery('')}
                 >
-                  <div className="profile-media-pick-thumb">
-                    <SculptureThumbnail
-                      sculpture={resolvedSc}
-                      variant="square"
-                      allowWebgl
-                      preferDirectPreview
-                      hydrateOnVisible
-                      onHydrated={handleHydratedPickerSculpture}
-                    />
-                  </div>
-                  <span className="profile-media-pick-name">{sc.title || '3D Object'}</span>
+                  Clear search
                 </button>
-              );
-            })}
-          </div>
+              </div>
+            ) : (
+              <div className="profile-media-picker-grid">
+                {filteredSculptures.map((sc) => {
+                  const hydrated = hydratedPickerSculptures[sc.id];
+                  const resolvedSc = hydrated ? { ...sc, ...hydrated } : sc;
+                  const isActive =
+                    active3dEditor?.kind === kind && active3dEditor?.sculpture?.id === sc.id;
+                  return (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      className={`profile-media-pick-card ${isActive ? 'is-active' : ''}`}
+                      data-testid={`${cardPrefix}${sc.id}`}
+                      onClick={() => setActive3dEditor({ kind, sculpture: resolvedSc })}
+                    >
+                      <div className="profile-media-pick-thumb">
+                        <SculptureThumbnail
+                          sculpture={resolvedSc}
+                          variant="square"
+                          allowWebgl
+                          preferDirectPreview
+                          hydrateOnVisible
+                          onHydrated={handleHydratedPickerSculpture}
+                          onLiveRendered={canBackfillThumbnails ? handleLiveRenderedThumbnail : null}
+                        />
+                      </div>
+                      <span className="profile-media-pick-name">{sc.title || '3D Object'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
         {active3dEditor?.kind === kind && active3dEditor.sculpture && (
           <ProfileObjectAngleEditor
@@ -2753,6 +2859,8 @@ export default function ProfileModal({
                   <div className="profile-empty-box">No published sculptures on this account yet.</div>
                 ) : (
                   sculptures.map((sc) => {
+                    const hydrated = hydratedPickerSculptures[sc.id];
+                    const resolvedSc = hydrated ? { ...sc, ...hydrated } : sc;
                     const scUrl = resolveSculptureUrl(sc.id);
                     const chainLinks = getSculptureChainLinks(sc, config);
                     return (
@@ -2767,7 +2875,7 @@ export default function ProfileModal({
                           onSelectSculpture
                             ? () => {
                                 onClose?.();
-                                onSelectSculpture(sc);
+                                onSelectSculpture(resolvedSc);
                               }
                             : undefined
                         }
@@ -2777,14 +2885,27 @@ export default function ProfileModal({
                                 if (e.key === 'Enter' || e.key === ' ') {
                                   e.preventDefault();
                                   onClose?.();
-                                  onSelectSculpture(sc);
+                                  onSelectSculpture(resolvedSc);
                                 }
                               }
                             : undefined
                         }
                       >
                         <div className="profile-item-head">
-                          <div style={{ minWidth: 0 }}>
+                          <div className="profile-sculpture-head-main">
+                            <SculptureThumbnail
+                              sculpture={resolvedSc}
+                              variant="square"
+                              size={52}
+                              className="profile-sculpture-row-thumb"
+                              testId="profile-sculpture-row-thumb"
+                              allowWebgl
+                              preferDirectPreview
+                              hydrateOnVisible
+                              onHydrated={handleHydratedPickerSculpture}
+                              onLiveRendered={canBackfillThumbnails ? handleLiveRenderedThumbnail : null}
+                            />
+                            <div style={{ minWidth: 0 }}>
                             {onSelectSculpture ? (
                               <div
                                 className="profile-item-title artwork-title-link-btn"
@@ -2832,6 +2953,7 @@ export default function ProfileModal({
                               )}{' '}
                               · {formatShortDate(sc.createdAt)}
                             </div>
+                          </div>
                           </div>
                           <span className="badge" style={{ fontSize: 10 }}>
                             {formatSculptureAssetMeta(sc)}

@@ -74,8 +74,11 @@ export default function SculptureThumbnail({
   allowWebgl = true,
   preferDirectPreview = false,
   hydrateOnVisible = false,
-  onHydrated = null
+  onHydrated = null,
+  onLiveRendered = null
 }) {
+  const onLiveRenderedRef = useRef(onLiveRendered);
+  onLiveRenderedRef.current = onLiveRendered;
   const isSquare = variant === 'square';
   const [hydratedDetail, setHydratedDetail] = useState(() => {
     const id = String(sculpture?.id || '').trim();
@@ -200,6 +203,12 @@ export default function SculptureThumbnail({
       if (url) {
         setThumbUrl(url);
         setRenderedLive3d(true);
+        if (
+          url.startsWith('data:image/') &&
+          !String(effectiveSculpture?.previewDataUrl || '').trim()
+        ) {
+          onLiveRenderedRef.current?.(effectiveSculpture, url);
+        }
       }
     });
     return () => {

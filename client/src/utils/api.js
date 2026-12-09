@@ -510,6 +510,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
+  uploadSculptureThumbnailPreview: (sculptureId, payload) =>
+    request(`/api/sculptures/${encodeURIComponent(sculptureId)}/thumbnail-preview`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
   listLandContributors: (parcelId) =>
     request(`/api/lands/${encodeURIComponent(parcelId)}/contributors`),
   addLandContributor: (parcelId, payload) =>

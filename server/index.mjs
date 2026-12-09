@@ -276,6 +276,7 @@ import {
   updateLandOgSettings,
   updateLandSettings,
   updateSculptureOgPreview,
+  backfillSculptureThumbnailPreview,
   upsertAnchorAndRevision,
   upsertSculptureModelRow,
   validateOrAutoFitMobilePublishOnLand,
@@ -3301,6 +3302,20 @@ export function createAppServer(serverOptions = {}) {
           backfillOnly: Boolean(req.body?.backfillOnly)
         });
       },
+      { abuseScope: 'media_upload', resourceKey: (req) => req.params.id }
+    )
+  );
+
+  app.post(
+    '/api/sculptures/:id/thumbnail-preview',
+    requireAuth,
+    handleChatRoute(
+      (req) =>
+        backfillSculptureThumbnailPreview(chatDb, {
+          sculptureId: req.params.id,
+          user: req.user,
+          previewDataUrl: req.body?.previewDataUrl || ''
+        }),
       { abuseScope: 'media_upload', resourceKey: (req) => req.params.id }
     )
   );

@@ -8,7 +8,8 @@ import {
   isStaticAssetPath,
   NO_STORE_MISS_HEADERS,
   SERVICE_WORKER_CACHE_CONTROL,
-  shouldRejectStaticAssetResponse
+  shouldRejectStaticAssetResponse,
+  tryServeArchivedBundle
 } from './staticAssets.js';
 import { CID } from 'multiformats/cid';
 import * as raw from 'multiformats/codecs/raw';
@@ -302,6 +303,7 @@ import {
   updateLandOgSettings,
   updateLandSettings,
   updateSculptureOgPreview,
+  backfillSculptureThumbnailPreview,
   upsertAnchorAndRevision,
   upsertSculptureModelRow,
   validateOrAutoFitMobilePublishOnLand,
@@ -1635,6 +1637,8 @@ export default {
       }
       const bundleRes = await env.ASSETS.fetch(request);
       if (shouldRejectStaticAssetResponse(pathname, bundleRes)) {
+        const archivedRes = await tryServeArchivedBundle(env, pathname, request).catch(() => null);
+        if (archivedRes) return archivedRes;
         return buildMissingAssetResponse(pathname, request, corsHeaders(request));
       }
       const bundleHeaders = new Headers(bundleRes.headers);
@@ -5666,6 +5670,30 @@ export default {
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Sculpture OG preview upload failed', {
+          user,
+          scope: 'media_upload'
+        });
+      }
+    }
+
+    const sculptureThumbBackfillMatch = pathname.match(/^\/api\/sculptures\/([^/]+)\/thumbnail-preview$/);
+    if (sculptureThumbBackfillMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const sculptureId = decodeURIComponent(sculptureThumbBackfillMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        await guardWorkerWrite('media_upload', { user, resourceKey: sculptureId });
+        const out = await backfillSculptureThumbnailPreview(d1Adapter, {
+          sculptureId,
+          user,
+          previewDataUrl: body?.previewDataUrl || '',
+          offloadImageFn: ({ dataUrl, prefix, id, maxBytes }) =>
+            offloadDataUrlToR2(env, { dataUrl, prefix, id, origin: url.origin, maxBytes })
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Sculpture thumbnail preview backfill failed', {
           user,
           scope: 'media_upload'
         });

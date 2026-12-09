@@ -159,6 +159,12 @@ jobs:
           echo "version_id=$VERSION_ID" >> "$GITHUB_OUTPUT"
           echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
 
+      - name: Archive hashed Vite bundles to R2 (zero-skew fallback for open tabs)
+        run: |
+          if ! node scripts/archive-site-assets-r2.mjs; then
+            echo "::warning::Could not archive dist/assets/* to R2 (continuing atomic Worker promotion; active version assets remain bundled in Workers Static Assets)."
+          fi
+
       - name: Atomic 100% Promote -> Smoke & Asset Integrity Check (Auto-Rollback on Failure)
         run: |
           NEW_VER="${{ steps.upload.outputs.version_id }}"
