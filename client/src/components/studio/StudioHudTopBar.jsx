@@ -285,7 +285,11 @@ export default function StudioHudTopBar({
 
         {!isInteractingWithLand && dockOpen && (
           <div className="pol-pill">
-            <XeroIcon emoji={location ? '📍' : '⏳'} size={13} />
+            {location ? (
+              <XeroIcon emoji="📍" size={13} />
+            ) : (
+              <SprayCanPendingLoader size={13} testId="hud-gps-spray-loader" />
+            )}
             <span>
               {location
                 ? `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`
@@ -1323,7 +1327,11 @@ export default function StudioHudTopBar({
 
             {activePin?.status === 'loading' && (
               <div className="ar-select-pin locked">
-                <XeroIcon emoji="⏳" size={12} /> Unlocking pinned messages...
+                <SprayCanPendingLoader
+                  size={13}
+                  label="Unlocking pinned messages…"
+                  testId="hud-unlock-pins-spray-loader"
+                />
               </div>
             )}
 

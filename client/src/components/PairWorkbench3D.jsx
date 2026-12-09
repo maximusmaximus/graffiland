@@ -9,6 +9,7 @@ import { copyToClipboard } from '../utils/clipboard.js';
 import { getMobileLaunchUrl, getWsUrl } from '../utils/device.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import SculptureViewer3D from './SculptureViewer3D.jsx';
+import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const PAIR_VOXELS_STORAGE_KEY = 'graffiland_last_pair_voxels_v1';
@@ -579,7 +580,9 @@ export default function PairWorkbench3D({
             className="pair-qr-img"
           />
         ) : (
-          <div className="pair-qr-skeleton">Loading QR…</div>
+          <div className="pair-qr-skeleton">
+            <SprayCanPendingLoader size={22} label="Loading QR…" testId="pair-qr-spray-loader" />
+          </div>
         )}
         <div className="pair-code-block">
           <span className="pair-code-label">PHONE PAIRING CODE</span>

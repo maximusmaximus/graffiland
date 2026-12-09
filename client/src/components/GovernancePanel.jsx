@@ -890,7 +890,13 @@ export default function GovernancePanel({
                   )}
 
                   {loading && governedLands.length === 0 ? (
-                    <div className="gov-empty-card">Loading your governed lands…</div>
+                    <div className="gov-empty-card">
+                      <SprayCanPendingLoader
+                        size={20}
+                        label="Loading your governed lands…"
+                        testId="gov-lands-loading-spray-loader"
+                      />
+                    </div>
                   ) : governedLands.length === 0 ? (
                     <div className="gov-empty-card">
                       <strong>No governed lands yet</strong>

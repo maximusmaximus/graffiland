@@ -276,7 +276,9 @@ export default function LandDeedPanel({
             Deed #{deed.tokenId} · Permanent
           </span>
         ) : loading ? (
-          <span className="badge" style={{ fontSize: 10 }}>Loading…</span>
+          <span className="badge" style={{ fontSize: 10 }}>
+            <SprayCanPendingLoader size={12} label="Loading…" testId="land-deed-loading-spray-loader" />
+          </span>
         ) : (
           <span className="badge gold" data-testid="land-deed-pending-badge" style={{ fontSize: 10 }}>
             ⏳ Not Minted Yet

@@ -492,7 +492,11 @@ export function AgentHandoffModal({
 
           {agentBusy && (
             <div className="badge teal" style={{ alignSelf: 'flex-start' }}>
-              ⏳ Locking live GPS location code… (you can already copy the prompt above)
+              <SprayCanPendingLoader
+                size={13}
+                label="Locking live GPS location code… (you can already copy the prompt above)"
+                testId="agent-pair-gps-spray-loader"
+              />
             </div>
           )}
 

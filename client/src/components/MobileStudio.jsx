@@ -6208,6 +6208,10 @@ export default function MobileStudio({
         >
           {deepSculptureLoading ? (
             <>
+              <div className="land-models-loading-orbit" aria-hidden="true">
+                <span className="land-models-loading-pulse" />
+                <SprayCanPendingLoader size={48} testId="mobile-deep-sculpture-spray-loader" />
+              </div>
               <div style={{ fontSize: 16, fontWeight: 700, color: '#f3f6ff' }}>
                 Loading 3D Artwork…
               </div>

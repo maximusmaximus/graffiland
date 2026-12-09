@@ -16,6 +16,7 @@ import {
   snapPointToVoxelLattice
 } from '../../../../shared/voxelStroke.mjs';
 import SceneErrorBoundary from '../SceneErrorBoundary.jsx';
+import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
 import {
   createLiveEnvUpdater,
   deviceOrientationToQuaternion,
@@ -57,7 +58,6 @@ import {
   stepCameraStillnessTracker
 } from '../../utils/cameraStillnessDetector.js';
 import { captureCleanArCameraSnapshot } from '../../utils/cameraSnapshotCapture.js';
-import XeroIcon from '../XeroIcon.jsx';
 import ToolCenterReticle from './ToolCenterReticle.jsx';
 
 /**
@@ -2496,7 +2496,7 @@ function ARViewportCanvasInner({
               role="status"
             >
               <div className="scene-error-card card">
-                <XeroIcon emoji="⏳" size={20} />
+                <SprayCanPendingLoader size={28} testId="ar-webgl-recover-spray-loader" />
                 <p style={{ fontSize: 13 }}>Recovering mobile WebGL AR context...</p>
                 <button
                   type="button"

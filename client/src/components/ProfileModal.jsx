@@ -2019,16 +2019,14 @@ export default function ProfileModal({
                     role="status"
                     aria-live="polite"
                   >
-                    <XeroIcon
-                      emoji={
-                        availability.state === 'available'
-                          ? '✅'
-                          : availability.state === 'checking'
-                          ? '⏳'
-                          : '⚠️'
-                      }
-                      size={13}
-                    />
+                    {availability.state === 'checking' ? (
+                      <SprayCanPendingLoader size={13} testId="profile-username-check-spray-loader" />
+                    ) : (
+                      <XeroIcon
+                        emoji={availability.state === 'available' ? '✅' : '⚠️'}
+                        size={13}
+                      />
+                    )}
                     <span>{availability.message}</span>
                   </div>
                 </div>
