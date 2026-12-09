@@ -12,10 +12,12 @@ import ActivityBuilderModal from './ActivityBuilderModal.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import TriggerForm from './primitives/TriggerForm.jsx';
 import TriggerItemCard from './primitives/TriggerItemCard.jsx';
+import TriggerAuditDrawer from './primitives/TriggerAuditDrawer.jsx';
 import LinkForm from './primitives/LinkForm.jsx';
 import LinkItemCard from './primitives/LinkItemCard.jsx';
 import {
   formatTriggerFireOutcome,
+  linkDraftToPayload,
   triggerDraftToPayload
 } from './primitives/primitivesConstants.js';
 
@@ -54,8 +56,11 @@ export default function PrimitivesPanel({
   const [showAddLink, setShowAddLink] = useState(false);
   const [linkPreset, setLinkPreset] = useState(null);
   const [editingTriggerId, setEditingTriggerId] = useState('');
+  const [editingLinkId, setEditingLinkId] = useState('');
   const [confirmDeleteTriggerId, setConfirmDeleteTriggerId] = useState('');
   const [confirmDeleteLinkId, setConfirmDeleteLinkId] = useState('');
+  const [showAuditLog, setShowAuditLog] = useState(false);
+  const [auditRefreshToken, setAuditRefreshToken] = useState(0);
 
   const [previewMediaLink, setPreviewMediaLink] = useState(null);
   const [transportOpen, setTransportOpen] = useState(false);
@@ -110,8 +115,15 @@ export default function PrimitivesPanel({
     setShowAddLink(false);
     setLinkPreset(null);
     setEditingTriggerId('');
+    setEditingLinkId('');
     setConfirmDeleteTriggerId('');
     setConfirmDeleteLinkId('');
+  };
+
+  const bumpAuditIfOpen = () => {
+    if (showAuditLog) {
+      setAuditRefreshToken((n) => n + 1);
+    }
   };
 
   const handleFireTrigger = async (trg) => {
@@ -134,8 +146,10 @@ export default function PrimitivesPanel({
       const formatted = formatTriggerFireOutcome(trg, res, links);
       showNotice(formatted.text, formatted.actionUrl);
       await loadPrimitives(unlockInput, nextUnlocked);
+      bumpAuditIfOpen();
     } catch (err) {
       setErrorMsg(err?.message || 'Could not fire Trigger.');
+      bumpAuditIfOpen();
     } finally {
       setBusy('');
     }
@@ -159,6 +173,7 @@ export default function PrimitivesPanel({
       setShowAddTrigger(false);
       if (activeTab === 'links') setActiveTab('all');
       await loadPrimitives();
+      bumpAuditIfOpen();
       onChanged?.();
     } catch (err) {
       setErrorMsg(err?.message || 'Could not create Trigger.');
@@ -187,6 +202,7 @@ export default function PrimitivesPanel({
       showNotice(msg);
       setEditingTriggerId('');
       await loadPrimitives();
+      bumpAuditIfOpen();
       onChanged?.();
     } catch (err) {
       setErrorMsg(err?.message || 'Could not update Trigger.');
@@ -220,6 +236,7 @@ export default function PrimitivesPanel({
       setConfirmDeleteTriggerId('');
       if (editingTriggerId === trigger.id) setEditingTriggerId('');
       await loadPrimitives();
+      bumpAuditIfOpen();
       onChanged?.();
     } catch (err) {
       setErrorMsg(err?.message || 'Could not delete Trigger.');
@@ -235,34 +252,13 @@ export default function PrimitivesPanel({
     setErrorMsg('');
     setNotice(null);
     try {
-      const cleanTitle = draft.title.trim();
-      const res = await api.createLink(parcelId, {
-        sculptureId: sculptureId || undefined,
-        linkType: draft.linkType,
-        direction: draft.direction,
-        title: cleanTitle,
-        targetUrl: draft.targetUrl.trim(),
-        targetParcelId: draft.targetParcelId.trim(),
-        surfaceAttachment: { face: draft.face, shapeAnchor: sculptureId ? 'object' : 'land' },
-        isHidden: draft.isHidden,
-        unlockTriggerId: draft.unlockTriggerId,
-        fullResPolicy: draft.fullResPolicy,
-        ...(draft.preview
-          ? {
-              previewDataUrl: draft.preview.dataUrl,
-              previewWidth: draft.preview.width,
-              previewHeight: draft.preview.height
-            }
-          : {}),
-        ...(userLocation?.lat != null && userLocation?.lng != null
-          ? { lat: userLocation.lat, lng: userLocation.lng }
-          : {})
-      });
+      const payload = linkDraftToPayload(draft, { sculptureId, userLocation });
+      const res = await api.createLink(parcelId, payload);
       triggerHaptic('success');
       const msg =
         res?.status === 'pending_approval'
-          ? `Link "${cleanTitle}" submitted to the Link proposal queue!`
-          : `Link "${cleanTitle}" attached to ${draft.face} surface!`;
+          ? `Link "${payload.title}" submitted to the Link proposal queue!`
+          : `Link "${payload.title}" attached to ${draft.face} surface!`;
       showNotice(msg);
       setShowAddLink(false);
       setLinkPreset(null);
@@ -271,6 +267,34 @@ export default function PrimitivesPanel({
       onChanged?.();
     } catch (err) {
       setErrorMsg(err?.message || 'Could not attach Link.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleUpdateLink = async (link, draft) => {
+    if (!link?.id || !draft?.title?.trim()) return;
+    triggerHaptic('tap');
+    setBusy(`edit_lnk:${link.id}`);
+    setErrorMsg('');
+    setNotice(null);
+    try {
+      const payload = linkDraftToPayload(draft, {
+        sculptureId: link.sculptureId || sculptureId,
+        userLocation
+      });
+      const res = await api.updateLink(link.id, payload);
+      triggerHaptic('success');
+      const msg =
+        res?.status === 'pending_approval'
+          ? `Edit for "${payload.title}" submitted to the Link proposal queue!`
+          : `Updated link "${payload.title}".`;
+      showNotice(msg);
+      setEditingLinkId('');
+      await loadPrimitives();
+      onChanged?.();
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not update Link.');
     } finally {
       setBusy('');
     }
@@ -294,6 +318,7 @@ export default function PrimitivesPanel({
           : `Removed Link "${link.title}".`;
       showNotice(msg);
       setConfirmDeleteLinkId('');
+      if (editingLinkId === link.id) setEditingLinkId('');
       await loadPrimitives();
       onChanged?.();
     } catch (err) {
@@ -472,6 +497,19 @@ export default function PrimitivesPanel({
               >
                 {showAddLink ? 'Close' : '+ Link'}
               </button>
+              <button
+                type="button"
+                className={`btn btn-xs ${showAuditLog ? 'btn-primary' : 'btn-outline'}`}
+                data-testid="prim-toggle-audit-btn"
+                aria-expanded={showAuditLog}
+                title="View recent trigger activity log"
+                onClick={() => {
+                  triggerHaptic('tap');
+                  setShowAuditLog((prev) => !prev);
+                }}
+              >
+                {showAuditLog ? 'Hide Log' : '📜 Log'}
+              </button>
             </>
           )}
         </div>
@@ -645,6 +683,7 @@ export default function PrimitivesPanel({
                   onRequestDelete={(trg) => {
                     triggerHaptic('tap');
                     setEditingTriggerId('');
+                    setEditingLinkId('');
                     setConfirmDeleteLinkId('');
                     setConfirmDeleteTriggerId((prev) => (prev === trg.id ? '' : trg.id));
                   }}
@@ -666,9 +705,11 @@ export default function PrimitivesPanel({
                 <LinkItemCard
                   key={l.id}
                   link={l}
+                  triggers={triggers}
                   boundTrigger={l.unlockTriggerId ? triggerById.get(l.unlockTriggerId) || null : null}
                   canManage={Boolean(user)}
                   isProposalRole={isProposalRole}
+                  isEditing={editingLinkId === l.id}
                   isConfirmingDelete={confirmDeleteLinkId === l.id}
                   busyKey={busy}
                   onPreviewMedia={(item) => {
@@ -676,8 +717,18 @@ export default function PrimitivesPanel({
                     setPreviewMediaLink(item);
                   }}
                   onTeleport={onFocusParcel ? handleTeleportLink : null}
+                  onStartEdit={(item) => {
+                    triggerHaptic('tap');
+                    resetInlineModes();
+                    setEditingLinkId(item.id);
+                  }}
+                  onCancelEdit={() => setEditingLinkId('')}
+                  onSaveEdit={handleUpdateLink}
+                  onError={setErrorMsg}
                   onRequestDelete={(item) => {
                     triggerHaptic('tap');
+                    setEditingTriggerId('');
+                    setEditingLinkId('');
                     setConfirmDeleteTriggerId('');
                     setConfirmDeleteLinkId((prev) => (prev === item.id ? '' : item.id));
                   }}
@@ -702,6 +753,17 @@ export default function PrimitivesPanel({
             </div>
           )}
         </div>
+      )}
+
+      {showAuditLog && user && (
+        <TriggerAuditDrawer
+          parcelId={parcelId}
+          sculptureId={sculptureId}
+          triggers={triggers}
+          refreshToken={auditRefreshToken}
+          isManager={role === 'landholder' || role === 'dao_member'}
+          onClose={() => setShowAuditLog(false)}
+        />
       )}
 
       <MediaLinkPreviewModal

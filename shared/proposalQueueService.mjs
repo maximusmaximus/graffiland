@@ -37,6 +37,8 @@ import {
 import {
   disableLinkRecord,
   insertLinkRecord,
+  mergeLinkPatchInput,
+  updateLinkRecord,
   validateLinkInput
 } from './linkService.mjs';
 import { applyTransportConsentDecision } from './transportService.mjs';
@@ -851,6 +853,123 @@ export async function deleteTriggerOrPropose(
 }
 
 /**
+ * Unified Link update entry point:
+ * - Pre-DAO Landholder (or link creator on an `open_direct` Land with public links enabled): updates directly.
+ * - DAO Member / Other Human / AI Agent: routes into the typed `link` proposal queue (`update_link`).
+ */
+export async function updateLinkOrPropose(
+  db,
+  {
+    linkId,
+    input = {},
+    user,
+    signerAddress = '',
+    isAgentRequest = false,
+    pairing = null,
+    asProposal = false,
+    lat = null,
+    lng = null,
+    accuracy = null,
+    offloadPreviewFn = null,
+    notifyMobileFn = null
+  }
+) {
+  if (!user) throw new McpServiceError('Authentication required to modify a Link.', 401);
+  const cleanId = String(linkId || '').trim();
+  const existing = await db.get('SELECT * FROM entity_links WHERE id = ? AND enabled = 1', [cleanId]);
+  if (!existing) throw new McpServiceError('Link not found.', 404);
+
+  const roleCtx = await resolveActorLandRole(db, {
+    parcelId: existing.parcel_id,
+    user,
+    signerAddress,
+    isAgentRequest,
+    pairing
+  });
+
+  const rawInput = /** @type {Record<string, any>} */ (
+    input && typeof input === 'object' ? input : {}
+  );
+  const hasNewPreview = Boolean(
+    String(rawInput.previewDataUrl ?? rawInput.preview_data_url ?? '').trim()
+  );
+  const removePreview =
+    Boolean(rawInput.removePreview ?? rawInput.remove_preview ?? false) && !hasNewPreview;
+
+  const mergedInput = mergeLinkPatchInput(existing, rawInput);
+  const validated = await validateLinkInput(db, {
+    parcelId: roleCtx.parcel.parcelId,
+    input: mergedInput
+  });
+
+  const isOwnOpenDirect = Boolean(
+    !roleCtx.isDaoActive &&
+      !roleCtx.isAgent &&
+      existing.created_by_sub &&
+      existing.created_by_sub === roleCtx.actorSub &&
+      roleCtx.landSettings.publicEditMode === 'open_direct' &&
+      roleCtx.landSettings.allowPublicLinks
+  );
+  const canDirect = !asProposal && (roleCtx.canExecuteDirectly || isOwnOpenDirect);
+
+  if (canDirect) {
+    const link = await updateLinkRecord(db, {
+      linkId: existing.id,
+      validated,
+      existingRow: existing,
+      removePreview,
+      offloadPreviewFn
+    });
+    return { status: 'updated', executedDirectly: true, link };
+  }
+
+  return createProposal(db, {
+    parcelId: existing.parcel_id,
+    sculptureId: validated.sculptureId || existing.sculpture_id || '',
+    queueType: 'link',
+    action: 'update_link',
+    title: `Update Link: ${validated.title}`,
+    summary: `Modify Link ${existing.id} ("${existing.title}" -> "${validated.title}", ${validated.linkType} / ${validated.direction}) on ${existing.parcel_id}.`,
+    payload: {
+      linkId: existing.id,
+      removePreview,
+      linkInput: {
+        title: validated.title,
+        description: validated.description,
+        sculptureId: validated.sculptureId,
+        linkType: validated.linkType,
+        direction: validated.direction,
+        targetUrl: validated.targetUrl,
+        targetParcelId: validated.targetParcelId,
+        targetSculptureId: validated.targetSculptureId,
+        surfaceAttachment: validated.surfaceAttachment,
+        isHidden: validated.isHidden,
+        unlockTriggerId: validated.unlockTriggerId,
+        fullResPolicy: validated.fullResPolicy,
+        fullResUrl: validated.fullResUrl,
+        ...(validated.previewDataUrl
+          ? {
+              previewDataUrl: validated.previewDataUrl,
+              previewWidth: validated.previewWidth,
+              previewHeight: validated.previewHeight,
+              mediaMimeType: validated.mediaMimeType
+            }
+          : {}),
+        ...(removePreview ? { removePreview: true } : {})
+      }
+    },
+    user,
+    signerAddress: signerAddress || roleCtx.actorAddress,
+    isAgentRequest,
+    pairing,
+    lat,
+    lng,
+    accuracy,
+    notifyMobileFn
+  });
+}
+
+/**
  * Unified Link deletion entry point (pre-DAO Landholder deletes directly; DAO/Agents propose).
  */
 export async function deleteLinkOrPropose(
@@ -1091,7 +1210,7 @@ async function executeAcceptedProposal(
   if (action === 'update_trigger') {
     const targetId = String(payload.triggerId || '').trim();
     const existing = await db.get('SELECT * FROM land_triggers WHERE id = ? AND enabled = 1', [targetId]);
-    if (!existing) {
+    if (!existing || normalizeParcelId(existing.parcel_id) !== normalizeParcelId(row.parcel_id)) {
       throw new McpServiceError('Trigger not found or already deleted.', 404);
     }
     const merged = mergeTriggerPatchInput(existing, payload.triggerInput || payload);
@@ -1135,6 +1254,36 @@ async function executeAcceptedProposal(
       createdBySub: row.proposer_sub,
       createdByRole: row.proposer_role,
       creatorSignature: row.proposer_signature || '',
+      offloadPreviewFn
+    });
+    return { executed: true, action, link };
+  }
+
+  if (action === 'update_link') {
+    const targetId = String(payload.linkId || '').trim();
+    const existing = await db.get('SELECT * FROM entity_links WHERE id = ? AND enabled = 1', [
+      targetId
+    ]);
+    if (!existing || normalizeParcelId(existing.parcel_id) !== normalizeParcelId(row.parcel_id)) {
+      throw new McpServiceError('Link not found or already removed.', 404);
+    }
+    const rawPatch = payload.linkInput || payload;
+    const hasNewPreview = Boolean(
+      String(rawPatch.previewDataUrl ?? rawPatch.preview_data_url ?? '').trim()
+    );
+    const removePreview =
+      Boolean(payload.removePreview ?? rawPatch.removePreview ?? rawPatch.remove_preview ?? false) &&
+      !hasNewPreview;
+    const merged = mergeLinkPatchInput(existing, rawPatch);
+    const validated = await validateLinkInput(db, {
+      parcelId: row.parcel_id,
+      input: merged
+    });
+    const link = await updateLinkRecord(db, {
+      linkId: targetId,
+      validated,
+      existingRow: existing,
+      removePreview,
       offloadPreviewFn
     });
     return { executed: true, action, link };

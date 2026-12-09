@@ -9,7 +9,10 @@ import { JSDOM } from 'jsdom';
 
 import {
   formatActionLabel,
+  formatRelativeTimeShort,
   formatTriggerFireOutcome,
+  linkDraftToPayload,
+  linkToFormDraft,
   triggerDraftToPayload,
   triggerToFormDraft
 } from '../client/src/components/primitives/primitivesConstants.js';
@@ -731,5 +734,730 @@ describe('Triggers & Links Panel Refactor: Modify, Delete, Proposal Queues & UX'
     assert.match(workerSrc, /pathname\.match\(\/\^\\\/api\\\/triggers\\\/\(\[\^\/\]\+\)\$\/\)/);
     assert.match(workerSrc, /updateTriggerOrPropose\(d1Adapter/);
     assert.match(workerSrc, /deleteTriggerOrPropose\(d1Adapter/);
+    assert.match(workerSrc, /pathname\.match\(\/\^\\\/api\\\/links\\\/\(\[\^\/\]\+\)\$\/\)/);
+    assert.match(workerSrc, /updateLinkOrPropose\(d1Adapter/);
+    assert.match(workerSrc, /listTriggerAuditLog\(d1Adapter,\s*\{[\s\S]*?sculptureId[\s\S]*?\buser\b/);
+  });
+
+  test('5. Surface Link inline edit: preview preserve/replace/remove, proposal queue, open_direct creator, unsafe URL rejection, and Express PATCH/PUT', async () => {
+    // Pure helper round-trip
+    const lDraft = linkToFormDraft({
+      id: 'lnk_demo',
+      linkType: 'media',
+      direction: 'pull',
+      title: 'Poster',
+      description: 'Old note',
+      targetUrl: 'https://spray.land/poster',
+      surfaceAttachment: { face: 'north' },
+      isHidden: true,
+      unlockTriggerId: 'trg_9',
+      media: { previewUrl: 'https://cdn.spray.land/p.webp', fullResPolicy: 'on_land_unlock' }
+    });
+    assert.equal(lDraft.existingPreviewUrl, 'https://cdn.spray.land/p.webp');
+    assert.equal(lDraft.face, 'north');
+    const lPayload = linkDraftToPayload({ ...lDraft, isHidden: false, removePreview: true });
+    assert.equal(lPayload.unlockTriggerId, '');
+    assert.equal(lPayload.removePreview, true);
+    assert.equal(formatRelativeTimeShort(new Date(Date.now() - 180_000).toISOString()), '3m ago');
+
+    const tinyPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const tinyPngDataUrl2 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graffiland-lnk-edit-'));
+    const prevDb = process.env.GRAFFILAND_DB_PATH;
+    process.env.GRAFFILAND_DB_PATH = path.join(tmpDir, 'test.sqlite');
+
+    const { getDb } = await import('../server/db.mjs');
+    const { listLinks } = await import('../shared/linkService.mjs');
+    const {
+      createLinkOrPropose,
+      respondToProposal,
+      updateLinkOrPropose
+    } = await import('../shared/proposalQueueService.mjs');
+    const { createAppServer } = await import('../server/index.mjs');
+    const { issueSessionToken } = await import('../server/services/auth.mjs');
+
+    const { server } = createAppServer();
+    const rawDb = getDb();
+    const db = createSqliteAdapter(rawDb);
+    const nowIso = new Date().toISOString();
+
+    try {
+      const ownerUser = {
+        id: 'u-lnk-owner',
+        email: 'lnkowner@spray.land',
+        wallet_address: '0x5555555555555555555555555555555555555555'
+      };
+      const visitorUser = {
+        id: 'u-lnk-visitor',
+        email: 'lnkvisitor@spray.land',
+        wallet_address: '0x6666666666666666666666666666666666666666'
+      };
+      const thirdUser = {
+        id: 'u-lnk-third',
+        email: 'lnkthird@spray.land',
+        wallet_address: '0x7777777777777777777777777777777777777777'
+      };
+      for (const [u, uname] of [
+        [ownerUser, 'lnkowner'],
+        [visitorUser, 'lnkvisitor'],
+        [thirdUser, 'lnkthird']
+      ]) {
+        rawDb
+          .prepare(
+            `INSERT OR REPLACE INTO users (id, email, name, username, wallet_address, encrypted_wallet_json, created_at, last_login_at)
+             VALUES (?, ?, ?, ?, ?, '{}', ?, ?)`
+          )
+          .run(u.id, u.email, uname, uname, u.wallet_address, nowIso, nowIso);
+      }
+
+      const parcelId = 'GLAND-LNKEDIT1';
+      rawDb
+        .prepare(
+          `INSERT OR REPLACE INTO land_parcels (
+            parcel_id, geohash, center_lat, center_lng, first_claimant_sub, first_claimant_address,
+            latest_claimant_address, sculpture_count, updated_at
+          ) VALUES (?, '9q8yy', 39.7285, -121.8375, ?, ?, ?, 1, ?)`
+        )
+        .run(parcelId, ownerUser.id, ownerUser.wallet_address, ownerUser.wallet_address, nowIso);
+      rawDb
+        .prepare(
+          `INSERT OR REPLACE INTO land_volumes (
+            parcel_id, center_lat, center_lng, width_meters, depth_meters, height_meters, updated_at
+          ) VALUES (?, 39.7285, -121.8375, 20, 20, 12, ?)`
+        )
+        .run(parcelId, nowIso);
+
+      // 5a) Create media link with offloaded R2 preview + custom UV coordinates
+      const created = await createLinkOrPropose(db, {
+        parcelId,
+        user: ownerUser,
+        input: {
+          linkType: 'media',
+          direction: 'bidirectional',
+          title: 'Vinyl Cover',
+          targetUrl: 'https://soundcloud.com/voidride/ep1',
+          surfaceAttachment: { face: 'front', uv: { u: 0.25, v: 0.75 }, localOffset: { x: 1, y: 2, z: 0 } },
+          isHidden: true,
+          unlockTriggerId: 'trg_secret',
+          previewDataUrl: tinyPngDataUrl,
+          previewWidth: 256,
+          previewHeight: 256,
+          fullResPolicy: 'creator_url'
+        },
+        offloadPreviewFn: async ({ linkId }) => ({
+          url: `https://api.spray.land/media/link-previews/${linkId}-v1.png`,
+          key: `link-previews/${linkId}-v1.png`,
+          bytes: 68,
+          mimeType: 'image/png'
+        })
+      });
+      assert.equal(created.status, 'created');
+      const linkId = created.link.id;
+      assert.equal(created.link.media.previewR2Key, `link-previews/${linkId}-v1.png`);
+
+      // 5b) Partial edit without previewDataUrl preserves R2 preview & UV, updates default fullResUrl & clears unlockTriggerId when un-hidden
+      const upd1 = await updateLinkOrPropose(db, {
+        linkId,
+        user: ownerUser,
+        input: {
+          title: 'Vinyl Cover Deluxe',
+          description: 'Remastered artwork',
+          targetUrl: 'https://soundcloud.com/voidride/ep1-deluxe',
+          surfaceAttachment: { face: 'top' },
+          isHidden: false
+        }
+      });
+      assert.equal(upd1.status, 'updated');
+      assert.equal(upd1.link.title, 'Vinyl Cover Deluxe');
+      assert.equal(upd1.link.description, 'Remastered artwork');
+      assert.equal(upd1.link.targetUrl, 'https://soundcloud.com/voidride/ep1-deluxe');
+      assert.equal(upd1.link.media.fullResUrl, 'https://soundcloud.com/voidride/ep1-deluxe');
+      assert.equal(upd1.link.media.previewUrl, `https://api.spray.land/media/link-previews/${linkId}-v1.png`);
+      assert.equal(upd1.link.media.previewR2Key, `link-previews/${linkId}-v1.png`);
+      assert.equal(upd1.link.media.previewWidth, 256);
+      assert.equal(upd1.link.surfaceAttachment.face, 'top');
+      assert.equal(upd1.link.surfaceAttachment.uv.u, 0.25);
+      assert.equal(upd1.link.isHidden, false);
+      assert.equal(upd1.link.unlockTriggerId, '');
+
+      // 5c) Reject unsafe URLs on edit
+      for (const badUrl of [
+        'javascript:alert(1)',
+        'http://example.com/plain',
+        'https://127.0.0.1/internal'
+      ]) {
+        await assert.rejects(
+          () => updateLinkOrPropose(db, { linkId, user: ownerUser, input: { targetUrl: badUrl } }),
+          /https|Private|Invalid/i
+        );
+      }
+
+      // 5d) Visitor submits update_link proposal with replacement preview -> Owner approves -> offloads v2 preview!
+      const prop = await updateLinkOrPropose(db, {
+        linkId,
+        user: visitorUser,
+        input: {
+          title: 'Vinyl Cover Community Cut',
+          fullResPolicy: 'on_land_unlock',
+          previewDataUrl: tinyPngDataUrl2,
+          previewWidth: 128,
+          previewHeight: 128
+        }
+      });
+      assert.equal(prop.status, 'pending_approval');
+      assert.equal(prop.proposal.queueType, 'link');
+      assert.equal(prop.proposal.action, 'update_link');
+
+      await respondToProposal(db, {
+        proposalId: prop.proposal.id,
+        decision: 'accept',
+        user: ownerUser,
+        offloadPreviewFn: async ({ linkId: targetId }) => ({
+          url: `https://api.spray.land/media/link-previews/${targetId}-v2.png`,
+          key: `link-previews/${targetId}-v2.png`,
+          bytes: 67,
+          mimeType: 'image/png'
+        })
+      });
+      const listedAfter = await listLinks(db, { parcelId, user: ownerUser, includeHidden: true });
+      const afterLink = listedAfter.links.find((l) => l.id === linkId);
+      assert.equal(afterLink.title, 'Vinyl Cover Community Cut');
+      assert.equal(afterLink.media.fullResPolicy, 'on_land_unlock');
+      assert.equal(afterLink.media.previewR2Key, `link-previews/${linkId}-v2.png`);
+      assert.equal(afterLink.media.previewWidth, 128);
+
+      // 5e) Explicit removePreview clears preview fields
+      const cleared = await updateLinkOrPropose(db, {
+        linkId,
+        user: ownerUser,
+        input: { removePreview: true }
+      });
+      assert.equal(cleared.link.media.previewUrl, '');
+      assert.equal(cleared.link.media.previewR2Key, '');
+      assert.equal(cleared.link.media.previewStatus, 'pending');
+
+      // 5f) open_direct land with allow_public_links: creator edits own link directly; thirdUser queues proposal
+      rawDb
+        .prepare(
+          `INSERT OR REPLACE INTO land_settings (parcel_id, owner_sub, owner_address, public_edit_mode, allow_public_triggers, allow_public_links, updated_at)
+           VALUES (?, ?, ?, 'open_direct', 1, 1, ?)`
+        )
+        .run(parcelId, ownerUser.id, ownerUser.wallet_address, nowIso);
+      const visitorLink = await createLinkOrPropose(db, {
+        parcelId,
+        user: visitorUser,
+        input: { linkType: 'web', title: 'Visitor Blog', targetUrl: 'https://example.org/blog' }
+      });
+      assert.equal(visitorLink.status, 'created');
+      const thirdEdit = await updateLinkOrPropose(db, {
+        linkId: visitorLink.link.id,
+        user: thirdUser,
+        input: { title: 'Third Party Rename' }
+      });
+      assert.equal(thirdEdit.status, 'pending_approval');
+      const selfEdit = await updateLinkOrPropose(db, {
+        linkId: visitorLink.link.id,
+        user: visitorUser,
+        input: { title: 'Visitor Zine' }
+      });
+      assert.equal(selfEdit.status, 'updated');
+      assert.equal(selfEdit.link.title, 'Visitor Zine');
+
+      // 5g) Live Express HTTP PATCH & PUT /api/links/:id round-trip
+      const ownerToken = issueSessionToken(ownerUser);
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${server.address().port}`;
+      const unauth = await origFetch(`${baseUrl}/api/links/${linkId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'No Auth' })
+      });
+      assert.equal(unauth.status, 401);
+
+      const patchRes = await origFetch(`${baseUrl}/api/links/${linkId}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'HTTP Patched Link', direction: 'send' })
+      });
+      assert.equal(patchRes.status, 200);
+      const patchJson = await patchRes.json();
+      assert.equal(patchJson.status, 'updated');
+      assert.equal(patchJson.link.title, 'HTTP Patched Link');
+      assert.equal(patchJson.link.direction, 'send');
+
+      const putRes = await origFetch(`${baseUrl}/api/links/${linkId}`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${ownerToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'HTTP Put Link' })
+      });
+      assert.equal(putRes.status, 200);
+      const putJson = await putRes.json();
+      assert.equal(putJson.link.title, 'HTTP Put Link');
+    } finally {
+      server.closeAllConnections?.();
+      if (server.listening) {
+        await new Promise((resolve) => server.close(resolve));
+      }
+      if (prevDb === undefined) delete process.env.GRAFFILAND_DB_PATH;
+      else process.env.GRAFFILAND_DB_PATH = prevDb;
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // ignore open SQLite handle on Windows
+      }
+    }
+  });
+
+  test('6. MCP exposes update_trigger/delete_trigger/update_link (paired agent always proposes) & trigger audit log enforces hidden-trigger privacy + cross-parcel isolation', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graffiland-mcp-aud-'));
+    const prevDb = process.env.GRAFFILAND_DB_PATH;
+    process.env.GRAFFILAND_DB_PATH = path.join(tmpDir, 'test.sqlite');
+
+    const { getDb } = await import('../server/db.mjs');
+    const { MCP_TOOLS } = await import('../shared/mcp/toolSchemas.mjs');
+    const {
+      connectMcpPairing,
+      createLinkOrPropose,
+      createMcpPairing,
+      createTriggerOrPropose,
+      deleteTriggerOrPropose,
+      fireTrigger,
+      handleMcpJsonRpc,
+      listTriggerAuditLog
+    } = await import('../shared/mcpService.mjs');
+    const { createAppServer } = await import('../server/index.mjs');
+    const { issueSessionToken } = await import('../server/services/auth.mjs');
+
+    const toolMap = new Map(MCP_TOOLS.map((t) => [t.name, t]));
+    assert.deepEqual(toolMap.get('update_trigger')?.inputSchema?.required, ['triggerId']);
+    assert.deepEqual(toolMap.get('delete_trigger')?.inputSchema?.required, ['triggerId']);
+    assert.deepEqual(toolMap.get('update_link')?.inputSchema?.required, ['linkId']);
+
+    const { server } = createAppServer();
+    const rawDb = getDb();
+    const db = createSqliteAdapter(rawDb);
+    const nowIso = new Date().toISOString();
+
+    try {
+      const ownerUser = {
+        id: 'u-mcp-owner',
+        email: 'mcpowner@spray.land',
+        name: 'MCPOwner',
+        wallet_address: '0x8888888888888888888888888888888888888888'
+      };
+      const visitorUser = {
+        id: 'u-mcp-visitor',
+        email: 'mcpvisitor@spray.land',
+        name: 'MCPVisitor',
+        wallet_address: '0x9999999999999999999999999999999999999999'
+      };
+      for (const [u, uname] of [
+        [ownerUser, 'mcpowner'],
+        [visitorUser, 'mcpvisitor']
+      ]) {
+        rawDb
+          .prepare(
+            `INSERT OR REPLACE INTO users (id, email, name, username, wallet_address, encrypted_wallet_json, created_at, last_login_at)
+             VALUES (?, ?, ?, ?, ?, '{}', ?, ?)`
+          )
+          .run(u.id, u.email, uname, uname, u.wallet_address, nowIso, nowIso);
+      }
+
+      const parcelA = 'GLAND-MCPAUD1';
+      const parcelB = 'GLAND-MCPAUD2';
+      for (const pid of [parcelA, parcelB]) {
+        rawDb
+          .prepare(
+            `INSERT OR REPLACE INTO land_parcels (
+              parcel_id, geohash, center_lat, center_lng, first_claimant_sub, first_claimant_address,
+              latest_claimant_address, sculpture_count, updated_at
+            ) VALUES (?, '9q8yy', 39.7285, -121.8375, ?, ?, ?, 1, ?)`
+          )
+          .run(pid, ownerUser.id, ownerUser.wallet_address, ownerUser.wallet_address, nowIso);
+        rawDb
+          .prepare(
+            `INSERT OR REPLACE INTO land_volumes (
+              parcel_id, center_lat, center_lng, width_meters, depth_meters, height_meters, updated_at
+            ) VALUES (?, 39.7285, -121.8375, 20, 20, 12, ?)`
+          )
+          .run(pid, nowIso);
+      }
+
+      const pubTrg = await createTriggerOrPropose(db, {
+        parcelId: parcelA,
+        user: ownerUser,
+        input: { name: 'Public Bell', triggerType: 'press_tap', actionType: 'notify' }
+      });
+      const hidTrg = await createTriggerOrPropose(db, {
+        parcelId: parcelA,
+        user: ownerUser,
+        input: {
+          name: 'Vault Secret',
+          triggerType: 'press_tap',
+          actionType: 'reveal_hidden',
+          isHidden: true,
+          unlockMode: 'key',
+          unlockSecret: 'vault-pass-42'
+        }
+      });
+      const link = await createLinkOrPropose(db, {
+        parcelId: parcelA,
+        user: ownerUser,
+        input: { linkType: 'web', title: 'Main Link', targetUrl: 'https://spray.land/a' }
+      });
+
+      // Pair an AI agent belonging to the owner — MUST still queue proposals (never direct execute!)
+      const createdPairing = await createMcpPairing(db, {
+        user: ownerUser,
+        agentName: 'TestAgentBot',
+        ttlHours: 2
+      });
+      const pairingCode = createdPairing.pairing.code;
+      await connectMcpPairing(db, { pairingCode, agentName: 'TestAgentBot' });
+
+      const callPaired = async (name, args) => {
+        const res = await handleMcpJsonRpc(db, {
+          pairingCode,
+          rpcBody: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+          apiOrigin: 'https://api.spray.land'
+        });
+        return JSON.parse(res.result.content[0].text);
+      };
+
+      const mcpUpdTrg = await callPaired('update_trigger', {
+        triggerId: pubTrg.trigger.id,
+        name: 'Agent Renamed Bell',
+        isHidden: true,
+        unlockMode: 'key',
+        unlockSecret: 'agent-secret-no-plaintext'
+      });
+      assert.equal(mcpUpdTrg.status, 'pending_approval');
+      assert.equal(mcpUpdTrg.proposal.queueType, 'trigger');
+      assert.equal(mcpUpdTrg.proposal.action, 'update_trigger');
+      const propRow = rawDb
+        .prepare('SELECT payload_json FROM proposal_queues WHERE id = ?')
+        .get(mcpUpdTrg.proposal.id);
+      assert.equal(String(propRow.payload_json).includes('agent-secret-no-plaintext'), false);
+
+      const mcpDelTrg = await callPaired('delete_trigger', { triggerId: pubTrg.trigger.id });
+      assert.equal(mcpDelTrg.status, 'pending_approval');
+      assert.equal(mcpDelTrg.proposal.queueType, 'trigger');
+      assert.equal(mcpDelTrg.proposal.action, 'delete_trigger');
+
+      const mcpUpdLink = await callPaired('update_link', {
+        linkId: link.link.id,
+        title: 'Agent Link Title',
+        targetUrl: 'https://spray.land/agent'
+      });
+      assert.equal(mcpUpdLink.status, 'pending_approval');
+      assert.equal(mcpUpdLink.proposal.queueType, 'link');
+      assert.equal(mcpUpdLink.proposal.action, 'update_link');
+
+      // Generate audit events on public & hidden triggers, then soft-delete public trigger
+      await fireTrigger(db, { triggerId: pubTrg.trigger.id, user: visitorUser });
+      await assert.rejects(
+        () => fireTrigger(db, { triggerId: hidTrg.trigger.id, user: visitorUser, unlockSecret: 'nope' }),
+        /requires the matching/i
+      );
+      await fireTrigger(db, {
+        triggerId: hidTrg.trigger.id,
+        user: visitorUser,
+        unlockSecret: 'vault-pass-42'
+      });
+      await deleteTriggerOrPropose(db, { triggerId: pubTrg.trigger.id, user: ownerUser });
+
+      // Owner sees BOTH public and hidden triggers + triggerName preserved even after delete + actorAddress
+      const ownerAudit = await listTriggerAuditLog(db, { parcelId: parcelA, user: ownerUser });
+      assert.ok(ownerAudit.some((e) => e.triggerId === hidTrg.trigger.id && e.eventType === 'unlocked'));
+      assert.ok(ownerAudit.some((e) => e.triggerId === hidTrg.trigger.id && e.eventType === 'denied'));
+      const delEntry = ownerAudit.find(
+        (e) => e.triggerId === pubTrg.trigger.id && e.eventType === 'deleted'
+      );
+      assert.equal(delEntry?.triggerName, 'Public Bell');
+      assert.equal(delEntry?.triggerEnabled, false);
+      assert.equal(delEntry?.actorAddress, ownerUser.wallet_address);
+
+      // Visitor NEVER sees hidden trigger rows, actorAddress, or other users' actorSub
+      const visitorAudit = await listTriggerAuditLog(db, { parcelId: parcelA, user: visitorUser });
+      assert.equal(visitorAudit.some((e) => e.triggerId === hidTrg.trigger.id), false);
+      assert.equal(visitorAudit.some((e) => e.eventType === 'unlocked'), false);
+      assert.ok(visitorAudit.some((e) => e.triggerId === pubTrg.trigger.id && e.eventType === 'fired'));
+      const ownerCreatedForVisitor = visitorAudit.find(
+        (e) => e.triggerId === pubTrg.trigger.id && e.eventType === 'created'
+      );
+      assert.equal(ownerCreatedForVisitor?.actorAddress, '');
+      assert.equal(ownerCreatedForVisitor?.actorSub, '');
+      assert.equal(ownerCreatedForVisitor?.actorRole, 'landholder');
+
+      // Cross-land triggerId probing returns []
+      const crossParcel = await listTriggerAuditLog(db, {
+        parcelId: parcelB,
+        triggerId: pubTrg.trigger.id,
+        user: ownerUser
+      });
+      assert.equal(crossParcel.length, 0);
+
+      // Live Express HTTP audit route verifies privacy & auth
+      const visitorToken = issueSessionToken(visitorUser);
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${server.address().port}`;
+      const unauthRes = await origFetch(`${baseUrl}/api/lands/${parcelA}/triggers/audit`);
+      assert.equal(unauthRes.status, 401);
+      const httpVisRes = await origFetch(`${baseUrl}/api/lands/${parcelA}/triggers/audit`, {
+        headers: { Authorization: `Bearer ${visitorToken}` }
+      });
+      assert.equal(httpVisRes.status, 200);
+      const httpVisEntries = await httpVisRes.json();
+      assert.equal(httpVisEntries.some((e) => e.triggerId === hidTrg.trigger.id), false);
+      assert.ok(httpVisEntries.some((e) => e.triggerName === 'Public Bell'));
+    } finally {
+      server.closeAllConnections?.();
+      if (server.listening) {
+        await new Promise((resolve) => server.close(resolve));
+      }
+      if (prevDb === undefined) delete process.env.GRAFFILAND_DB_PATH;
+      else process.env.GRAFFILAND_DB_PATH = prevDb;
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // ignore open SQLite handle on Windows
+      }
+    }
+  });
+
+  test('7. PrimitivesPanel supports inline Link edit (with Esc cancel & removePreview) and lazy Trigger Audit Log drawer (filter, refresh, auto-refresh on fire, hidden for guests)', async () => {
+    let stateLinks = [
+      {
+        id: 'lnk_1',
+        linkType: 'media',
+        direction: 'bidirectional',
+        title: 'Flyer Preview',
+        description: 'First edition',
+        targetUrl: 'https://spray.land/flyer',
+        surfaceAttachment: { face: 'front' },
+        isHidden: false,
+        media: {
+          previewUrl: 'https://cdn.spray.land/flyer.webp',
+          fullResPolicy: 'creator_url'
+        }
+      }
+    ];
+    let auditEntries = [
+      {
+        id: 'aud_1',
+        triggerId: 't_alpha',
+        triggerName: 'Alpha Bell',
+        triggerEnabled: true,
+        triggerHidden: false,
+        eventType: 'updated',
+        actorRole: 'landholder',
+        detail: { changedFields: ['name', 'actionType', 'cooldownSec'] },
+        createdAt: new Date(Date.now() - 45_000).toISOString()
+      },
+      {
+        id: 'aud_2',
+        triggerId: 't_beta',
+        triggerName: 'Beta Gate',
+        triggerEnabled: true,
+        triggerHidden: false,
+        eventType: 'denied',
+        actorRole: 'other_human',
+        detail: { reason: 'cooldown', retryAfterSec: 12 },
+        createdAt: new Date(Date.now() - 120_000).toISOString()
+      }
+    ];
+    const calls = [];
+
+    globalThis.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      const method = String(opts.method || 'GET').toUpperCase();
+      calls.push({ url: u, method, body: opts.body ? JSON.parse(opts.body) : null });
+
+      if (u.includes('/triggers/audit') && method === 'GET') {
+        const parsed = new URL(u, 'https://spray.land');
+        const filterId = parsed.searchParams.get('triggerId') || '';
+        const filtered = filterId
+          ? auditEntries.filter((e) => e.triggerId === filterId)
+          : auditEntries;
+        return new Response(JSON.stringify(filtered), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (u.includes('/api/lands/GLAND-UI7/triggers') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            parcelId: 'GLAND-UI7',
+            role: 'landholder',
+            triggers: [
+              { id: 't_alpha', name: 'Alpha Bell', triggerType: 'press_tap', actionType: 'notify', fireCount: 2 },
+              { id: 't_beta', name: 'Beta Gate', triggerType: 'press_tap', actionType: 'reward', fireCount: 0 }
+            ],
+            hiddenCount: 0
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.includes('/api/lands/GLAND-UI7/links') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            parcelId: 'GLAND-UI7',
+            role: 'landholder',
+            links: stateLinks,
+            hiddenCount: 0
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.endsWith('/api/links/lnk_1') && method === 'PATCH') {
+        const body = JSON.parse(opts.body);
+        stateLinks = stateLinks.map((l) =>
+          l.id === 'lnk_1'
+            ? {
+                ...l,
+                title: body.title,
+                description: body.description || '',
+                targetUrl: body.targetUrl,
+                media: {
+                  ...l.media,
+                  previewUrl: body.removePreview ? '' : l.media.previewUrl
+                }
+              }
+            : l
+        );
+        return new Response(
+          JSON.stringify({ status: 'updated', executedDirectly: true, link: stateLinks[0] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.endsWith('/api/triggers/t_alpha/fire') && method === 'POST') {
+        auditEntries = [
+          {
+            id: 'aud_3',
+            triggerId: 't_alpha',
+            triggerName: 'Alpha Bell',
+            triggerEnabled: true,
+            triggerHidden: false,
+            eventType: 'fired',
+            actorRole: 'landholder',
+            detail: { actionType: 'notify' },
+            createdAt: new Date().toISOString()
+          },
+          ...auditEntries
+        ];
+        return new Response(
+          JSON.stringify({
+            fired: true,
+            outcome: { actionType: 'notify', actionPayload: {}, revealedLinks: [] }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    };
+
+    const { default: PrimitivesPanel } = await loadJsxModule(
+      'client/src/components/PrimitivesPanel.jsx'
+    );
+
+    // Signed-out visitor does not see Log toggle or link Edit button
+    const guestView = RTL.render(
+      React.createElement(PrimitivesPanel, { parcelId: 'GLAND-UI7', user: null })
+    );
+    await guestView.findByTestId('prim-link-row-lnk_1');
+    assert.equal(guestView.queryByTestId('prim-toggle-audit-btn'), null);
+    assert.equal(guestView.queryByTestId('prim-edit-link-lnk_1'), null);
+    guestView.unmount();
+
+    // Signed-in landholder: zero audit fetch before expanding drawer
+    calls.length = 0;
+    const view = RTL.render(
+      React.createElement(PrimitivesPanel, {
+        parcelId: 'GLAND-UI7',
+        sculptureId: 'sc_7',
+        user: { id: 'u-owner' }
+      })
+    );
+    await view.findByTestId('prim-link-row-lnk_1');
+    assert.equal(calls.filter((c) => c.url.includes('/triggers/audit')).length, 0);
+
+    // Inline Link Edit: Escape cancels without PATCH
+    RTL.fireEvent.click(view.getByTestId('prim-edit-link-lnk_1'));
+    const linkEditForm = view.getByTestId('prim-edit-link-form-lnk_1');
+    RTL.fireEvent.keyDown(linkEditForm, { key: 'Escape' });
+    assert.equal(view.queryByTestId('prim-edit-link-form-lnk_1'), null);
+    assert.equal(calls.filter((c) => c.method === 'PATCH').length, 0);
+
+    // Re-open Link Edit, change title/url/description + remove preview -> PATCH /api/links/lnk_1
+    RTL.fireEvent.click(view.getByTestId('prim-edit-link-lnk_1'));
+    RTL.fireEvent.change(view.getByTestId('prim-edit-link-title-input'), {
+      target: { value: 'Updated Flyer' }
+    });
+    RTL.fireEvent.change(view.getByTestId('prim-edit-link-url-input'), {
+      target: { value: 'https://spray.land/flyer-v2' }
+    });
+    RTL.fireEvent.change(view.getByTestId('prim-edit-link-desc-input'), {
+      target: { value: 'Second printing' }
+    });
+    RTL.fireEvent.click(view.getByTestId('prim-edit-link-remove-preview'));
+    RTL.fireEvent.submit(view.getByTestId('prim-edit-link-form-lnk_1'));
+
+    await RTL.waitFor(() => {
+      assert.ok(!view.queryByTestId('prim-edit-link-form-lnk_1'));
+      assert.ok(view.getByTestId('prim-link-row-lnk_1').textContent.includes('Updated Flyer'));
+    });
+    const linkPatch = calls.find((c) => c.method === 'PATCH' && c.url.endsWith('/api/links/lnk_1'));
+    assert.ok(linkPatch);
+    assert.equal(linkPatch.body.title, 'Updated Flyer');
+    assert.equal(linkPatch.body.targetUrl, 'https://spray.land/flyer-v2');
+    assert.equal(linkPatch.body.description, 'Second printing');
+    assert.equal(linkPatch.body.removePreview, true);
+    assert.ok(view.getByTestId('prim-link-row-lnk_1').textContent.includes('Second printing'));
+
+    // Expand Audit Log drawer -> lazy-fetches with sculptureId=sc_7
+    RTL.fireEvent.click(view.getByTestId('prim-toggle-audit-btn'));
+    const aud1 = await view.findByTestId('prim-audit-row-aud_1');
+    assert.ok(aud1.textContent.includes('Updated'));
+    assert.ok(aud1.textContent.includes('Alpha Bell'));
+    assert.ok(aud1.textContent.includes('Changed: name, action, cooldown'));
+    const aud2 = view.getByTestId('prim-audit-row-aud_2');
+    assert.ok(aud2.textContent.includes('Cooling down (12s left)'));
+    assert.ok(calls.some((c) => c.url.includes('/triggers/audit') && c.url.includes('sculptureId=sc_7')));
+
+    // Filter by triggerId -> refetches and narrows list
+    RTL.fireEvent.change(view.getByTestId('prim-audit-trigger-filter'), {
+      target: { value: 't_beta' }
+    });
+    await RTL.waitFor(() => {
+      assert.ok(!view.queryByTestId('prim-audit-row-aud_1'));
+      assert.ok(view.queryByTestId('prim-audit-row-aud_2'));
+    });
+
+    // Reset filter + click Refresh button
+    RTL.fireEvent.change(view.getByTestId('prim-audit-trigger-filter'), {
+      target: { value: '' }
+    });
+    await view.findByTestId('prim-audit-row-aud_1');
+    const beforeRefreshCount = calls.filter((c) => c.url.includes('/triggers/audit')).length;
+    RTL.fireEvent.click(view.getByTestId('prim-audit-refresh-btn'));
+    await RTL.waitFor(() => {
+      assert.ok(calls.filter((c) => c.url.includes('/triggers/audit')).length > beforeRefreshCount);
+    });
+
+    // Firing a trigger while drawer is open automatically refreshes and renders aud_3
+    RTL.fireEvent.click(view.getByTestId('prim-fire-trigger-t_alpha'));
+    const aud3 = await view.findByTestId('prim-audit-row-aud_3');
+    assert.ok(aud3.textContent.includes('Fired'));
+
+    // Close button collapses drawer
+    RTL.fireEvent.click(view.getByTestId('prim-audit-close-btn'));
+    assert.equal(view.queryByTestId('prim-audit-drawer'), null);
+    view.unmount();
   });
 });

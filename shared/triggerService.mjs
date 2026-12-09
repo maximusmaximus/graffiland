@@ -912,28 +912,113 @@ export async function fireTrigger(
 }
 
 /**
- * Lists recent audit entries for a Trigger or Land.
+ * Lists recent audit entries for a Trigger or Land, enriched with the trigger's name.
+ * When `user` is supplied (as on all HTTP routes), hides audit rows belonging to hidden triggers
+ * unless the caller is the pre-DAO Landholder or a DAO member, redacts other visitors' private
+ * identifiers, and scopes `triggerId` lookups to `parcelId` to prevent cross-land probing.
+ *
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{
+ *   parcelId?: string,
+ *   triggerId?: string,
+ *   sculptureId?: string,
+ *   limit?: number,
+ *   user?: Record<string, any> | null,
+ *   signerAddress?: string,
+ *   isAgentRequest?: boolean,
+ *   pairing?: Record<string, any> | null
+ * }} params
  */
-export async function listTriggerAuditLog(db, { parcelId, triggerId = '', limit = 50 }) {
+export async function listTriggerAuditLog(
+  db,
+  {
+    parcelId = '',
+    triggerId = '',
+    sculptureId = '',
+    limit = 50,
+    user = null,
+    signerAddress = '',
+    isAgentRequest = false,
+    pairing = null
+  }
+) {
   const cleanLimit = Math.min(200, Math.max(1, Number(limit || 50)));
-  const rows = triggerId
-    ? await db.all(
-        'SELECT * FROM trigger_audit_log WHERE trigger_id = ? ORDER BY created_at DESC LIMIT ?',
-        [String(triggerId).trim(), cleanLimit]
-      )
-    : await db.all(
-        'SELECT * FROM trigger_audit_log WHERE parcel_id = ? ORDER BY created_at DESC LIMIT ?',
-        [normalizeParcelId(parcelId), cleanLimit]
-      );
-  return (rows || []).map((r) => ({
-    id: r.id,
-    triggerId: r.trigger_id,
-    parcelId: r.parcel_id,
-    eventType: r.event_type,
-    actorSub: r.actor_sub,
-    actorRole: r.actor_role,
-    actorAddress: r.actor_address,
-    detail: parseJsonSafe(r.detail_json, {}),
-    createdAt: r.created_at
-  }));
+  const cleanTriggerId = String(triggerId || '').trim();
+  const cleanSculptureId = String(sculptureId || '').trim();
+  let cleanParcelId = normalizeParcelId(parcelId);
+
+  let canSeeHidden = true;
+  if (user) {
+    if (!cleanParcelId && cleanTriggerId) {
+      const trgRow = await db
+        .get('SELECT parcel_id FROM land_triggers WHERE id = ?', [cleanTriggerId])
+        .catch(() => null);
+      if (!trgRow) return [];
+      cleanParcelId = normalizeParcelId(trgRow.parcel_id);
+    }
+    const roleCtx = await resolveActorLandRole(db, {
+      parcelId: cleanParcelId,
+      user,
+      signerAddress,
+      isAgentRequest,
+      pairing
+    });
+    cleanParcelId = roleCtx.parcel.parcelId;
+    canSeeHidden = Boolean(roleCtx.isLandholderPreDao || roleCtx.isDaoMember);
+  }
+
+  const where = [];
+  const params = [];
+  if (cleanParcelId) {
+    where.push('tal.parcel_id = ?');
+    params.push(cleanParcelId);
+  }
+  if (cleanTriggerId) {
+    where.push('tal.trigger_id = ?');
+    params.push(cleanTriggerId);
+  }
+  if (cleanSculptureId) {
+    where.push("COALESCE(lt.sculpture_id, '') = ?");
+    params.push(cleanSculptureId);
+  }
+  if (!canSeeHidden) {
+    where.push('COALESCE(lt.is_hidden, 0) = 0');
+    where.push("tal.event_type != 'unlocked'");
+    where.push("NOT (tal.event_type = 'denied' AND tal.detail_json LIKE '%hidden_locked%')");
+  }
+
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const rows = await db.all(
+    `SELECT tal.*,
+            COALESCE(lt.name, '') AS trigger_name,
+            COALESCE(lt.is_hidden, 0) AS trigger_is_hidden,
+            COALESCE(lt.enabled, 0) AS trigger_enabled,
+            COALESCE(lt.sculpture_id, '') AS trigger_sculpture_id
+     FROM trigger_audit_log tal
+     LEFT JOIN land_triggers lt ON lt.id = tal.trigger_id
+     ${whereSql}
+     ORDER BY tal.created_at DESC
+     LIMIT ?`,
+    [...params, cleanLimit]
+  );
+
+  const callerSub = String(user?.id || user?.sub || '').trim();
+  return (rows || []).map((r) => {
+    const detail = parseJsonSafe(r.detail_json, {});
+    return {
+      id: r.id,
+      triggerId: r.trigger_id,
+      triggerName: String(r.trigger_name || detail?.name || '').trim(),
+      triggerHidden: Boolean(r.trigger_is_hidden),
+      triggerEnabled: Boolean(r.trigger_enabled),
+      sculptureId: String(r.trigger_sculpture_id || '').trim(),
+      parcelId: r.parcel_id,
+      eventType: r.event_type,
+      actorSub: canSeeHidden ? r.actor_sub : r.actor_sub === callerSub ? r.actor_sub : '',
+      actorRole: r.actor_role,
+      actorAddress: canSeeHidden ? r.actor_address : '',
+      detail,
+      createdAt: r.created_at
+    };
+  });
 }

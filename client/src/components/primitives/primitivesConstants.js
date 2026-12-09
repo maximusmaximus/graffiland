@@ -243,14 +243,84 @@ export function buildEmptyLinkDraft(preset = {}) {
     linkType: preset.linkType || 'web',
     direction: preset.direction || 'bidirectional',
     title: preset.title || '',
+    description: preset.description || '',
     targetUrl: preset.targetUrl || '',
     targetParcelId: preset.targetParcelId || '',
     face: preset.face || 'front',
     isHidden: Boolean(preset.isHidden),
     unlockTriggerId: preset.unlockTriggerId || '',
     fullResPolicy: preset.fullResPolicy || 'creator_url',
-    preview: null
+    preview: null,
+    existingPreviewUrl: '',
+    removePreview: false
   };
+}
+
+export function linkToFormDraft(link) {
+  if (!link) return buildEmptyLinkDraft();
+  return {
+    linkType: link.linkType || 'web',
+    direction: link.direction || 'bidirectional',
+    title: link.title || '',
+    description: link.description || '',
+    targetUrl: link.targetUrl || '',
+    targetParcelId: link.targetParcelId || '',
+    face: link.surfaceAttachment?.face || 'front',
+    isHidden: Boolean(link.isHidden),
+    unlockTriggerId: link.unlockTriggerId || '',
+    fullResPolicy: link.media?.fullResPolicy || 'creator_url',
+    preview: null,
+    existingPreviewUrl: link.media?.previewUrl || '',
+    removePreview: false
+  };
+}
+
+export function linkDraftToPayload(draft, { sculptureId = '', userLocation = null } = {}) {
+  const cleanTitle = String(draft?.title || '').trim();
+  const isHidden = Boolean(draft?.isHidden);
+  return {
+    ...(sculptureId ? { sculptureId } : {}),
+    linkType: draft?.linkType || 'web',
+    direction: draft?.direction || 'bidirectional',
+    title: cleanTitle,
+    description: String(draft?.description || '').trim(),
+    targetUrl: String(draft?.targetUrl || '').trim(),
+    targetParcelId: String(draft?.targetParcelId || '').trim(),
+    surfaceAttachment: {
+      face: draft?.face || 'front',
+      shapeAnchor: sculptureId ? 'object' : 'land'
+    },
+    isHidden,
+    unlockTriggerId: isHidden ? String(draft?.unlockTriggerId || '').trim() : '',
+    fullResPolicy: draft?.fullResPolicy || 'creator_url',
+    ...(draft?.preview
+      ? {
+          previewDataUrl: draft.preview.dataUrl,
+          previewWidth: draft.preview.width,
+          previewHeight: draft.preview.height
+        }
+      : draft?.removePreview
+        ? { removePreview: true }
+        : {}),
+    ...(userLocation?.lat != null && userLocation?.lng != null
+      ? { lat: userLocation.lat, lng: userLocation.lng }
+      : {})
+  };
+}
+
+export function formatRelativeTimeShort(isoString, nowMs = Date.now()) {
+  const parsed = Date.parse(String(isoString || ''));
+  if (!Number.isFinite(parsed)) return '';
+  const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (diffSec < 15) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 14) return `${diffDay}d ago`;
+  return new Date(parsed).toLocaleDateString();
 }
 
 /**

@@ -1,5 +1,6 @@
 import React from 'react';
 import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
+import LinkForm from './LinkForm.jsx';
 import {
   formatUrlHostPreview,
   getSafeHttpsUrl,
@@ -9,21 +10,49 @@ import {
 
 export default function LinkItemCard({
   link,
+  triggers = [],
   boundTrigger = null,
   canManage = false,
   isProposalRole = false,
+  isEditing = false,
   isConfirmingDelete = false,
   busyKey = '',
   onPreviewMedia,
   onTeleport,
+  onStartEdit,
+  onCancelEdit,
+  onSaveEdit,
+  onError,
   onRequestDelete,
   onCancelDelete,
   onConfirmDelete
 }) {
   const anyBusy = busyKey !== '';
+  const isSavingEdit = busyKey === `edit_lnk:${link.id}`;
   const isDeleting = busyKey === `del:${link.id}`;
   const safeTargetUrl = getSafeHttpsUrl(link.targetUrl);
   const hostPreview = safeTargetUrl ? formatUrlHostPreview(safeTargetUrl) : '';
+
+  if (isEditing) {
+    return (
+      <div
+        className="prim-item-card is-editing"
+        data-testid={`prim-link-row-${link.id}`}
+      >
+        <LinkForm
+          mode="edit"
+          initialLink={link}
+          triggers={triggers}
+          isProposalRole={isProposalRole}
+          busy={isSavingEdit}
+          disabled={anyBusy && !isSavingEdit}
+          onSubmit={(draft) => onSaveEdit?.(link, draft)}
+          onCancel={onCancelEdit}
+          onError={onError}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -53,6 +82,8 @@ export default function LinkItemCard({
             )}
             {link.isHidden && <span className="prim-chip is-hidden">🕵️ Hidden</span>}
           </div>
+
+          {link.description && <div className="prim-item-desc">{link.description}</div>}
 
           <div className="prim-item-meta">
             {hostPreview && <span>{hostPreview}</span>}
@@ -112,17 +143,30 @@ export default function LinkItemCard({
             </a>
           )}
           {canManage && (
-            <button
-              type="button"
-              className="btn btn-xs btn-danger-ghost prim-icon-btn"
-              data-testid={`prim-delete-link-${link.id}`}
-              disabled={anyBusy}
-              aria-label={`Remove link ${link.title}`}
-              title={isProposalRole ? 'Propose link removal' : 'Remove link'}
-              onClick={() => onRequestDelete?.(link)}
-            >
-              🗑️
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline prim-icon-btn"
+                data-testid={`prim-edit-link-${link.id}`}
+                disabled={anyBusy}
+                aria-label={`${isProposalRole ? 'Propose edit for' : 'Edit'} link ${link.title}`}
+                title={isProposalRole ? 'Propose link edit' : 'Edit link'}
+                onClick={() => onStartEdit?.(link)}
+              >
+                ✏️
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-danger-ghost prim-icon-btn"
+                data-testid={`prim-delete-link-${link.id}`}
+                disabled={anyBusy}
+                aria-label={`${isProposalRole ? 'Propose removal of' : 'Remove'} link ${link.title}`}
+                title={isProposalRole ? 'Propose link removal' : 'Remove link'}
+                onClick={() => onRequestDelete?.(link)}
+              >
+                🗑️
+              </button>
+            </>
           )}
         </div>
       </div>

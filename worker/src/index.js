@@ -299,6 +299,7 @@ import {
   createTriggerOrPropose,
   deleteLinkOrPropose,
   deleteTriggerOrPropose,
+  updateLinkOrPropose,
   updateTriggerOrPropose,
   fireTrigger,
   getLandDao,
@@ -5596,7 +5597,9 @@ export default {
         const out = await listTriggerAuditLog(d1Adapter, {
           parcelId,
           triggerId: url.searchParams.get('triggerId') || '',
-          limit: Number(url.searchParams.get('limit') || 50)
+          sculptureId: url.searchParams.get('sculptureId') || '',
+          limit: Number(url.searchParams.get('limit') || 50),
+          user
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
@@ -5765,25 +5768,52 @@ export default {
       }
     }
 
-    const deleteLinkMatch = pathname.match(/^\/api\/links\/([^/]+)$/);
-    if (deleteLinkMatch && request.method === 'DELETE') {
+    const mutateLinkMatch = pathname.match(/^\/api\/links\/([^/]+)$/);
+    if (
+      mutateLinkMatch &&
+      (request.method === 'PATCH' || request.method === 'PUT' || request.method === 'DELETE')
+    ) {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
-        const linkId = decodeURIComponent(deleteLinkMatch[1]);
+        const linkId = decodeURIComponent(mutateLinkMatch[1]);
         const body = await request.json().catch(() => ({}));
         await guardWorkerWrite('link_create', { user, resourceKey: linkId });
-        const out = await deleteLinkOrPropose(d1Adapter, {
+        if (request.method === 'DELETE') {
+          const out = await deleteLinkOrPropose(d1Adapter, {
+            linkId,
+            user,
+            lat: body?.lat,
+            lng: body?.lng,
+            accuracy: body?.accuracy,
+            notifyMobileFn: notifyWorkerMobile
+          });
+          return jsonResponse(out, 200, request);
+        }
+        const out = await updateLinkOrPropose(d1Adapter, {
           linkId,
+          input: body,
           user,
+          signerAddress: body?.signerAddress || '',
+          asProposal: Boolean(body?.asProposal),
           lat: body?.lat,
           lng: body?.lng,
           accuracy: body?.accuracy,
+          offloadPreviewFn: ({ dataUrl, linkId: targetLinkId }) =>
+            storeLinkMediaPreviewToR2(env, {
+              dataUrl,
+              linkId: targetLinkId,
+              origin: url.origin
+            }),
           notifyMobileFn: notifyWorkerMobile
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return workerWriteError(err, 'Link removal failed', { user, scope: 'link_create' });
+        return workerWriteError(
+          err,
+          request.method === 'DELETE' ? 'Link removal failed' : 'Link update failed',
+          { user, scope: 'link_create' }
+        );
       }
     }
 

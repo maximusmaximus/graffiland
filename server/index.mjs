@@ -284,6 +284,7 @@ import {
   createTriggerOrPropose,
   deleteLinkOrPropose,
   deleteTriggerOrPropose,
+  updateLinkOrPropose,
   updateTriggerOrPropose,
   fireTrigger,
   getLandDao,
@@ -3357,7 +3358,9 @@ export function createAppServer(serverOptions = {}) {
       listTriggerAuditLog(chatDb, {
         parcelId: req.params.parcelId,
         triggerId: String(req.query?.triggerId || ''),
-        limit: Number(req.query?.limit || 50)
+        sculptureId: String(req.query?.sculptureId || ''),
+        limit: Number(req.query?.limit || 50),
+        user: req.user
       })
     )
   );
@@ -3398,6 +3401,24 @@ export function createAppServer(serverOptions = {}) {
       { abuseScope: 'link_create', resourceKey: (req) => req.params.parcelId }
     )
   );
+
+  const handleUpdateLink = handleChatRoute(
+    (req) =>
+      updateLinkOrPropose(chatDb, {
+        linkId: req.params.id,
+        input: req.body || {},
+        user: req.user,
+        signerAddress: req.body?.signerAddress || '',
+        asProposal: Boolean(req.body?.asProposal),
+        lat: req.body?.lat,
+        lng: req.body?.lng,
+        accuracy: req.body?.accuracy,
+        notifyMobileFn: notifyPairedMobile
+      }),
+    { abuseScope: 'link_create', resourceKey: (req) => req.params.id }
+  );
+  app.patch('/api/links/:id', requireAuth, handleUpdateLink);
+  app.put('/api/links/:id', requireAuth, handleUpdateLink);
 
   app.delete(
     '/api/links/:id',

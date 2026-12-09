@@ -509,3 +509,208 @@ export async function disableLinkRecord(db, { linkId }) {
   await db.run('UPDATE entity_links SET enabled = 0, updated_at = ? WHERE id = ?', [now, cleanId]);
   return { deleted: true, linkId: cleanId, parcelId: existing.parcel_id };
 }
+
+/**
+ * Merges a partial Link update payload onto an existing `entity_links` DB row before validation.
+ * Preserves existing fields (including surfaceAttachment sub-keys & explicit fullResUrl) when omitted,
+ * clears `unlockTriggerId` if the Link is un-hidden, and allows replacing or removing low-res previews.
+ *
+ * @param {Record<string, any>} existing
+ * @param {Record<string, any>} [patch]
+ */
+export function mergeLinkPatchInput(existing, patch = {}) {
+  const src = patch && typeof patch === 'object' ? patch : {};
+  const has = (key) => Object.prototype.hasOwnProperty.call(src, key) && src[key] !== undefined;
+  const pick = (camel, snake, fallback) =>
+    has(camel) ? src[camel] : has(snake) ? src[snake] : fallback;
+
+  const isHidden = Boolean(pick('isHidden', 'is_hidden', Boolean(existing.is_hidden)));
+  const rawUnlockTriggerId = pick('unlockTriggerId', 'unlock_trigger_id', existing.unlock_trigger_id || '');
+  const unlockTriggerId = isHidden ? String(rawUnlockTriggerId || '').trim() : '';
+
+  const existingSurface = parseJsonSafe(existing.surface_attachment_json, {});
+  const patchSurface = pick('surfaceAttachment', 'surface_attachment', null);
+  const surfaceAttachment =
+    patchSurface && typeof patchSurface === 'object'
+      ? { ...existingSurface, ...patchSurface }
+      : existingSurface;
+
+  const targetUrl = pick('targetUrl', 'target_url', existing.target_url || '');
+  const targetUrlChanged =
+    String(targetUrl || '').trim() !== String(existing.target_url || '').trim();
+  const existingHadExplicitFullRes =
+    Boolean(existing.full_res_url) &&
+    String(existing.full_res_url) !== String(existing.target_url || '');
+  const fullResUrl =
+    has('fullResUrl') || has('full_res_url')
+      ? pick('fullResUrl', 'full_res_url', '')
+      : existingHadExplicitFullRes || !targetUrlChanged
+        ? existing.full_res_url || ''
+        : '';
+
+  const previewDataUrl = String(pick('previewDataUrl', 'preview_data_url', '') || '').trim();
+  const removePreview = Boolean(pick('removePreview', 'remove_preview', false)) && !previewDataUrl;
+
+  let previewWidth = Number(existing.preview_width || 0);
+  let previewHeight = Number(existing.preview_height || 0);
+  let mediaMimeType = existing.media_mime_type || '';
+  if (previewDataUrl) {
+    previewWidth = Number(pick('previewWidth', 'preview_width', 0));
+    previewHeight = Number(pick('previewHeight', 'preview_height', 0));
+    mediaMimeType = String(pick('mediaMimeType', 'media_mime_type', '') || '');
+  } else if (removePreview) {
+    previewWidth = 0;
+    previewHeight = 0;
+    mediaMimeType = '';
+  }
+
+  return {
+    sculptureId: pick('sculptureId', 'sculpture_id', existing.sculpture_id || ''),
+    linkType: pick('linkType', 'link_type', existing.link_type || 'web'),
+    direction: pick('direction', 'direction', existing.direction || 'bidirectional'),
+    title: pick('title', 'title', existing.title || ''),
+    description: pick('description', 'description', existing.description || ''),
+    targetUrl,
+    targetParcelId: pick('targetParcelId', 'target_parcel_id', existing.target_parcel_id || ''),
+    targetSculptureId: pick(
+      'targetSculptureId',
+      'target_sculpture_id',
+      existing.target_sculpture_id || ''
+    ),
+    surfaceAttachment,
+    isHidden,
+    unlockTriggerId,
+    fullResPolicy: pick('fullResPolicy', 'full_res_policy', existing.full_res_policy || 'creator_url'),
+    fullResUrl,
+    previewDataUrl,
+    previewWidth,
+    previewHeight,
+    mediaMimeType
+  };
+}
+
+/**
+ * Updates an active Link record in place. Preserves existing R2/inline media preview metadata
+ * unless a new `previewDataUrl` is supplied or `removePreview` is explicitly true.
+ *
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{
+ *   linkId: string,
+ *   validated: Record<string, any>,
+ *   existingRow?: Record<string, any> | null,
+ *   removePreview?: boolean,
+ *   offloadPreviewFn?: ((opts: { dataUrl: string, linkId: string }) => Promise<any>) | null
+ * }} params
+ */
+export async function updateLinkRecord(
+  db,
+  { linkId, validated, existingRow = null, removePreview = false, offloadPreviewFn = null }
+) {
+  const cleanId = String(linkId || '').trim();
+  const existing =
+    existingRow ||
+    (await db.get('SELECT * FROM entity_links WHERE id = ? AND enabled = 1', [cleanId]));
+  if (!existing) {
+    throw new McpServiceError('Link not found.', 404);
+  }
+
+  const now = new Date().toISOString();
+  const isMediaType = validated.linkType === 'media' || validated.linkType === 'old_medium';
+
+  let previewUrl = existing.preview_url || '';
+  let previewR2Key = existing.preview_r2_key || '';
+  let mediaByteLength = Number(existing.media_byte_length || 0);
+  let mediaMimeType = existing.media_mime_type || '';
+  let previewWidth = Number(existing.preview_width || 0);
+  let previewHeight = Number(existing.preview_height || 0);
+  let previewStatus = previewUrl
+    ? existing.preview_status || 'ready'
+    : isMediaType
+      ? 'pending'
+      : 'none';
+
+  if (validated.previewDataUrl) {
+    mediaByteLength = Number(validated.mediaByteLength || 0);
+    mediaMimeType = validated.mediaMimeType || '';
+    previewWidth = Number(validated.previewWidth || 0);
+    previewHeight = Number(validated.previewHeight || 0);
+    if (typeof offloadPreviewFn === 'function') {
+      const stored = await offloadPreviewFn({
+        dataUrl: validated.previewDataUrl,
+        linkId: cleanId
+      });
+      previewUrl = stored?.url || validated.previewDataUrl;
+      previewR2Key = stored?.key || '';
+      mediaByteLength = Number(stored?.bytes || mediaByteLength);
+      mediaMimeType = stored?.mimeType || mediaMimeType;
+      previewStatus = 'ready';
+    } else {
+      previewUrl = validated.previewDataUrl;
+      previewR2Key = '';
+      previewStatus = 'ready';
+    }
+  } else if (removePreview) {
+    previewUrl = '';
+    previewR2Key = '';
+    mediaByteLength = 0;
+    mediaMimeType = '';
+    previewWidth = 0;
+    previewHeight = 0;
+    previewStatus = isMediaType ? 'pending' : 'none';
+  }
+
+  await db.run(
+    `UPDATE entity_links
+     SET sculpture_id = ?,
+         entity_type = ?,
+         link_type = ?,
+         direction = ?,
+         title = ?,
+         description = ?,
+         target_url = ?,
+         target_parcel_id = ?,
+         target_sculpture_id = ?,
+         surface_attachment_json = ?,
+         is_hidden = ?,
+         unlock_trigger_id = ?,
+         media_mime_type = ?,
+         media_byte_length = ?,
+         preview_url = ?,
+         preview_r2_key = ?,
+         preview_width = ?,
+         preview_height = ?,
+         preview_status = ?,
+         full_res_policy = ?,
+         full_res_url = ?,
+         updated_at = ?
+     WHERE id = ? AND enabled = 1`,
+    [
+      validated.sculptureId,
+      validated.entityType,
+      validated.linkType,
+      validated.direction,
+      validated.title,
+      validated.description,
+      validated.targetUrl,
+      validated.targetParcelId,
+      validated.targetSculptureId,
+      validated.surfaceAttachmentJson,
+      validated.isHidden ? 1 : 0,
+      validated.unlockTriggerId,
+      mediaMimeType,
+      mediaByteLength,
+      previewUrl,
+      previewR2Key,
+      previewWidth,
+      previewHeight,
+      previewStatus,
+      validated.fullResPolicy,
+      validated.fullResUrl,
+      now,
+      cleanId
+    ]
+  );
+
+  const updated = await db.get('SELECT * FROM entity_links WHERE id = ?', [cleanId]);
+  return serializeLinkRow(updated);
+}

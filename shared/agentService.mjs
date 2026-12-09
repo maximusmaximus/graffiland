@@ -191,8 +191,8 @@ Autonomous AI agents do NOT need Google OAuth or human browser pairing:
 ## 5. Open Primitives Framework, Land DAO Governance & Declarative Activities (\`/primitives.md\`)
 - **Full Open Spec & 4-Role Matrix**: Read \`https://spray.land/primitives.md\` (roles: \`Landholder (pre-DAO)\`, \`DAO Member\`, \`Other Human User\`, \`AI Agent (Autonomous / Paired)\`).
 - **Default Public Proposing**: Every Land defaults to \`public_edit_mode = "proposal_required"\`. AI Agents propose freely into typed queues (\`edit\`, \`trigger\`, \`link\`, \`transport\`, \`dao_config\`, \`dao_treasury\`, \`activity\`) via MCP; human Landholders or active Land DAOs (\`3-of-5\`, \`5-of-9\`, \`6-of-11\` full delegation) decide strictly **Accept or Reject**.
-- **Primitives Endpoints & MCP Tools (56 tools total)**:
-  - Triggers & Links: \`create_trigger\`, \`list_triggers\`, \`fire_trigger\`, \`create_link\`, \`list_links\`, \`delete_link\` (\`GET/POST ${base}/api/lands/:parcelId/triggers|links\`; Media/Old-Medium previews capped at 512px / 150 KB in R2).
+- **Primitives Endpoints & MCP Tools (${MCP_TOOLS.length} tools total)**:
+  - Triggers & Links: \`create_trigger\`, \`list_triggers\`, \`fire_trigger\`, \`update_trigger\`, \`delete_trigger\`, \`create_link\`, \`list_links\`, \`update_link\`, \`delete_link\` (\`GET/POST ${base}/api/lands/:parcelId/triggers|links\`, \`PATCH/PUT/DELETE ${base}/api/triggers/:id|links/:id\`; Media/Old-Medium previews capped at 512px / 150 KB in R2).
   - Transport: \`propose_transport\`, \`execute_transport\`, \`list_transports\` (\`POST ${base}/api/transport/viewport|propose\`; size/cavity validation, single-use \`replayNonce\`, \`keep_all\` default persistence).
   - Physical Object Consensus Keys: \`register_consensus_key\`, \`get_consensus_status\` (D1 multi-camera sessions: 2+ human cameras on-land within 120s, PII-minimized; human cameras only).
   - Land DAO & Robinhood Chain Treasury: \`activate_land_dao\`, \`get_land_dao\`, \`create_dao_proposal\`, \`vote_dao_proposal\` (\`GET ${base}/api/lands/:parcelId/dao\`).
