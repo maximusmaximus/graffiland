@@ -50,7 +50,7 @@ import {
   disposeObject3D,
   VOXEL_STEP
 } from './VoxelEngine3D.js';
-import CopyLinkIcon from './CopyLinkIcon.jsx';
+import ShareIcon from './ShareIcon.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -2966,14 +2966,14 @@ export default function SculptureViewer3D({
                             linkCopied ? 'is-copied' : ''
                           }`.trim()}
                           data-testid="viewer-art-callout-copy-btn"
-                          aria-label={`Copy link to ${c.title}`}
-                          title={linkCopied ? 'Copied artwork link!' : `Copy direct link to "${c.title}"`}
+                          aria-label={`Share ${c.title}`}
+                          title={`Share "${c.title}"`}
                           onClick={(e) => {
                             e.stopPropagation();
                             onCopyArtworkLink();
                           }}
                         >
-                          {linkCopied ? '✓' : <CopyLinkIcon size={16} />}
+                          {linkCopied ? '✓' : <ShareIcon size={15} />}
                         </button>
                       )}
                     </span>

@@ -4,9 +4,9 @@ import { sanitizeApiErrorMessage } from '../../utils/api.js';
 import {
   buildSculptureOgShareUrl,
   buildSculptureShareUrl,
-  buildShareToXUrl,
   copyToClipboard
 } from '../../utils/clipboard.js';
+import { openShareHub } from '../../utils/shareHistory.js';
 import { hasWebGLSupport } from '../../utils/loadMapLibre.js';
 import { isWebAuthnSupported } from '../../utils/passkeyClient.js';
 import { useSafeBackdropClose } from '../../utils/modalBackdropGuard.js';
@@ -31,7 +31,7 @@ import {
 import { resolvePublishedShareTarget } from '../../utils/publishedShareHelpers.js';
 import { EmojiInput, EmojiTextarea } from '../EmojiField.jsx';
 import BarcodeIcon from '../BarcodeIcon.jsx';
-import CopyLinkIcon from '../CopyLinkIcon.jsx';
+import ShareIcon from '../ShareIcon.jsx';
 import EthAddressBadge from '../EthAddressBadge.jsx';
 import InfoTip from '../InfoTip.jsx';
 import InstagramIcon from '../InstagramIcon.jsx';
@@ -824,22 +824,36 @@ export default function PublishSculptureModal({
               <button
                 type="button"
                 className={`btn ${shareLinkCopied ? 'is-copy-confirmed' : ''}`}
-                data-testid="publish-header-copy-link-btn"
-                aria-label="Copy shareable link to published sculpture"
-                title="Copy shareable link to published sculpture"
+                data-testid="publish-header-share-btn"
+                aria-label="Share published sculpture"
+                title="Share (link, X, Instagram, QR & more)"
                 onClick={async () => {
-                  const ok = await copyToClipboard(
+                  const shareUrl =
                     buildSculptureOgShareUrl({ sculptureId: mintReceipt.sculpture.id }) ||
-                      buildSculptureShareUrl(mintReceipt.sculpture.id)
-                  );
-                  if (ok) {
-                    setShareLinkCopied(true);
-                    setTimeout(() => setShareLinkCopied(false), 1800);
+                    buildSculptureShareUrl(mintReceipt.sculpture.id);
+                  const opened = openShareHub({
+                    kind: 'sculpture',
+                    sculptureId: mintReceipt.sculpture.id,
+                    parcelId: mintReceipt.sculpture.parcelId || '',
+                    title: mintReceipt.sculpture.title || 'Published Art',
+                    landName: publishedShareTarget?.landName || '',
+                    subtitle: publishedShareTarget?.landName || '',
+                    shareUrl,
+                    isOwnLand: isOwnPublishedLand,
+                    onOpenInstaStory: () => setInstaStoryOpen(true),
+                    onOpenQrModal: () => setQrShareOpen(true)
+                  });
+                  if (!opened) {
+                    const ok = await copyToClipboard(shareUrl);
+                    if (ok) {
+                      setShareLinkCopied(true);
+                      setTimeout(() => setShareLinkCopied(false), 1800);
+                    }
+                    onShowHint?.(ok ? 'Copied shareable link with OG preview!' : 'Copy unavailable');
                   }
-                  onShowHint?.(ok ? 'Copied shareable link with OG preview!' : 'Copy unavailable');
                 }}
               >
-                {shareLinkCopied ? '✓' : <CopyLinkIcon size={16} />}
+                {shareLinkCopied ? '✓' : <ShareIcon size={16} />}
               </button>
             </div>
           )}
@@ -1167,21 +1181,31 @@ export default function PublishSculptureModal({
                   <XeroIcon emoji="👁️" size={16} /> AR
                 </button>
               )}
-              <a
+              <button
+                type="button"
                 className="btn"
-                data-testid="publish-share-x-btn"
-                href={buildShareToXUrl({
-                  title: mintReceipt.sculpture.title,
-                  landName: publishedShareTarget?.landName || '',
-                  parcelName: mintReceipt.sculpture.parcelName || '',
-                  sculptureId: mintReceipt.sculpture.id,
-                  isOwnLand: isOwnPublishedLand
-                })}
-                target="_blank"
-                rel="noreferrer"
+                data-testid="publish-share-btn"
+                aria-label="Share published artwork"
+                onClick={() => {
+                  const shareUrl =
+                    buildSculptureOgShareUrl({ sculptureId: mintReceipt.sculpture.id }) ||
+                    buildSculptureShareUrl(mintReceipt.sculpture.id);
+                  openShareHub({
+                    kind: 'sculpture',
+                    sculptureId: mintReceipt.sculpture.id,
+                    parcelId: mintReceipt.sculpture.parcelId || '',
+                    title: mintReceipt.sculpture.title || 'Published Art',
+                    landName: publishedShareTarget?.landName || '',
+                    subtitle: publishedShareTarget?.landName || '',
+                    shareUrl,
+                    isOwnLand: isOwnPublishedLand,
+                    onOpenInstaStory: () => setInstaStoryOpen(true),
+                    onOpenQrModal: () => setQrShareOpen(true)
+                  });
+                }}
               >
-                𝕏 Share to X
-              </a>
+                <ShareIcon size={15} /> Share
+              </button>
               <button
                 type="button"
                 className="btn publish-share-icon-btn"

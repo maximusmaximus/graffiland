@@ -676,12 +676,20 @@ describe('Land & Sculpture Previews + Centered-Logo OG Cards (Unit, API & UI)', 
       );
       assert.match(ownerView.getByTestId('land-og-mode-badge').textContent || '', /SPRAY\.LAND Logo/i);
 
-      // Click artwork tab -> shows square artwork preview in Artwork Details & X share link to /share/sculpture/:id
+      // Click artwork tab -> shows square artwork preview in Artwork Details & unified Share button opening ShareHubModal
       RTL.fireEvent.click(ownerView.getByTestId('plot-tab-artwork'));
       const artDetailThumb = await ownerView.findByTestId('plot-artwork-square-thumb');
       assert.equal(artDetailThumb.getAttribute('data-thumb-variant'), 'square');
-      const artShareX = ownerView.getByTestId('plot-artwork-share-x-btn');
-      assert.match(artShareX.getAttribute('href') || '', /share%2Fsculpture%2Fsc-plot-1/);
+      const artShareEvents = [];
+      const onShareHub = (ev) => artShareEvents.push(ev.detail);
+      globalThis.window.addEventListener('sprayland:open-share-hub', onShareHub);
+      try {
+        RTL.fireEvent.click(ownerView.getByTestId('plot-artwork-share-btn'));
+      } finally {
+        globalThis.window.removeEventListener('sprayland:open-share-hub', onShareHub);
+      }
+      assert.equal(artShareEvents.length, 1);
+      assert.match(artShareEvents[0]?.shareUrl || '', /\/share\/sculpture\/sc-plot-1/);
 
       RTL.cleanup();
 

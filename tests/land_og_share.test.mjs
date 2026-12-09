@@ -155,7 +155,7 @@ describe('Land Property Tag X (Twitter) Share & Dynamic 1200x630 PNG OG Cards', 
     );
   });
 
-  test('PlotVisitView property tag and header render X logo buttons linking to the land OG share intent', async () => {
+  test('PlotVisitView property tag and header render unified Share buttons opening ShareHubModal with the land OG URL', async () => {
     const { default: PlotVisitView } = await loadJsxModule('client/src/components/PlotVisitView.jsx');
     const parcel = {
       parcelId: 'GLAND-CIRCLE1',
@@ -179,6 +179,9 @@ describe('Land Property Tag X (Twitter) Share & Dynamic 1200x630 PNG OG Cards', 
       json: async () => ({ parcel, sculptures: [] })
     });
 
+    const openedPayloads = [];
+    const onShareHub = (ev) => openedPayloads.push(ev.detail);
+    globalThis.window.addEventListener('sprayland:open-share-hub', onShareHub);
     try {
       const view = RTL.render(
         React.createElement(PlotVisitView, {
@@ -190,19 +193,24 @@ describe('Land Property Tag X (Twitter) Share & Dynamic 1200x630 PNG OG Cards', 
         })
       );
 
-      const headerXBtn = view.getByTestId('plot-share-x-btn');
-      const labelXBtn = view.getByTestId('plot-land-label-x-btn');
-      for (const link of [headerXBtn, labelXBtn]) {
-        const href = link.getAttribute('href') || '';
-        assert.match(href, /^https:\/\/twitter\.com\/intent\/tweet\?/);
-        const u = new URL(href);
-        assert.match(u.searchParams.get('text') || '', /CIRCLE LAND/);
-        assert.match(u.searchParams.get('text') || '', /AI agent add 3D models/i);
-        assert.match(u.searchParams.get('url') || '', /\/share\/land\/GLAND-CIRCLE1/);
-        assert.ok(link.querySelector('svg'), 'X share button should render the X SVG logo');
+      const headerShareBtn = view.getByTestId('plot-share-btn');
+      const labelShareBtn = view.getByTestId('plot-land-label-share-btn');
+      assert.equal(view.queryByTestId('plot-share-x-btn'), null);
+      assert.equal(view.queryByTestId('plot-land-label-x-btn'), null);
+      for (const btn of [headerShareBtn, labelShareBtn]) {
+        assert.ok(btn.querySelector('svg'), 'Unified Share button should render the SVG share icon');
+        RTL.fireEvent.click(btn);
+      }
+      assert.equal(openedPayloads.length, 2);
+      for (const payload of openedPayloads) {
+        assert.equal(payload.kind, 'land');
+        assert.match(payload.title || '', /CIRCLE LAND/);
+        assert.match(payload.caption || '', /AI agent/i);
+        assert.match(payload.shareUrl || '', /\/share\/land\/GLAND-CIRCLE1/);
       }
       RTL.cleanup();
     } finally {
+      globalThis.window.removeEventListener('sprayland:open-share-hub', onShareHub);
       globalThis.fetch = origFetch;
     }
   });

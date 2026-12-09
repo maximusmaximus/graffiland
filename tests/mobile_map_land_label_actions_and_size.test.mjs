@@ -108,18 +108,7 @@ describe('Mobile Nearby Objects 3D Land Label: Copy Link, Magnifier Add-Model Bu
       'client/src/components/studio/MobileMapSheet.jsx'
     );
 
-    const copiedTexts = [];
-    Object.defineProperty(globalThis.navigator, 'clipboard', {
-      value: {
-        writeText: async (text) => {
-          copiedTexts.push(text);
-        }
-      },
-      configurable: true
-    });
-
     const addedForLands = [];
-    const hints = [];
 
     const view = RTL.render(
       React.createElement(MobileMapSheet, {
@@ -140,7 +129,7 @@ describe('Mobile Nearby Objects 3D Land Label: Copy Link, Magnifier Add-Model Bu
         onSelectParcel: () => {},
         onSelectSculpture: () => {},
         onOpenSearchAdd: (land) => addedForLands.push(land.parcelId),
-        onShowHint: (msg) => hints.push(msg),
+        onShowHint: () => {},
         onClose: () => {}
       })
     );
@@ -154,32 +143,37 @@ describe('Mobile Nearby Objects 3D Land Label: Copy Link, Magnifier Add-Model Bu
       'Floating land label must omit dimensions to stay narrow and compact'
     );
 
-    // Non-showcase MobileMapSheet keeps pill focused on Copy Link + Magnifier (no Nav / X clutter)
+    // Non-showcase MobileMapSheet keeps pill focused on unified Share + top-right (+) (no Nav / Magnifier / X clutter)
     assert.equal(view.queryByTestId('plot-land-label-nav-btn'), null);
     assert.equal(view.queryByTestId('plot-land-label-x-btn'), null);
+    assert.equal(view.queryByTestId('plot-land-label-search-add-btn'), null);
 
-    // Magnifier button triggers onOpenSearchAdd for this land
-    const searchAddBtn = view.getByTestId('plot-land-label-search-add-btn');
-    RTL.fireEvent.click(searchAddBtn);
+    // Top-right corner (+) button triggers onOpenSearchAdd for this land
+    const addBtn = view.getByTestId('plot-land-label-owner-add-btn');
+    assert.ok(addBtn.classList.contains('map3d-land-label-corner-plus'));
+    RTL.fireEvent.click(addBtn);
     assert.deepEqual(addedForLands, ['GLAND-NEWBTN1']);
 
-    // Copy Link button copies share URL and flashes checkmark + hint
-    const copyBtn = view.getByTestId('plot-land-label-copy-btn');
-    await RTL.act(async () => {
-      RTL.fireEvent.click(copyBtn);
-    });
-    assert.equal(copiedTexts.length, 1);
+    // Unified Share button dispatches ShareHubModal open event referencing this parcel
+    const shareEvents = [];
+    const onShareHub = (ev) => shareEvents.push(ev.detail);
+    globalThis.window.addEventListener('sprayland:open-share-hub', onShareHub);
+    try {
+      const shareBtn = view.getByTestId('plot-land-label-share-btn');
+      RTL.fireEvent.click(shareBtn);
+    } finally {
+      globalThis.window.removeEventListener('sprayland:open-share-hub', onShareHub);
+    }
+    assert.equal(shareEvents.length, 1);
     assert.ok(
-      copiedTexts[0].includes('GLAND-NEWBTN1') || copiedTexts[0].toLowerCase().includes('new-button'),
-      `Expected copied URL to reference parcel, got: ${copiedTexts[0]}`
+      (shareEvents[0]?.shareUrl || '').includes('GLAND-NEWBTN1'),
+      `Expected share URL to reference parcel, got: ${shareEvents[0]?.shareUrl}`
     );
-    assert.equal(copyBtn.textContent.trim(), '✓');
-    assert.ok(hints.some((m) => m.includes('Copied share link')));
 
     view.unmount();
   });
 
-  test('2. Owner can still use Magnifier on their own land with requireApproval=true, while non-owner sees Copy Link without Magnifier', async () => {
+  test('2. Owner gets top-right (+) on their own land with requireApproval=true, while non-owner sees unified Share without (+)', async () => {
     const { default: MobileMapSheet } = await loadJsxModule(
       'client/src/components/studio/MobileMapSheet.jsx'
     );
@@ -190,7 +184,7 @@ describe('Mobile Nearby Objects 3D Land Label: Copy Link, Magnifier Add-Model Bu
       settings: { requireApproval: true }
     };
 
-    // Owner view -> Magnifier visible
+    // Owner view -> corner (+) visible
     const added = [];
     const ownerView = RTL.render(
       React.createElement(MobileMapSheet, {
@@ -209,12 +203,12 @@ describe('Mobile Nearby Objects 3D Land Label: Copy Link, Magnifier Add-Model Bu
         onClose: () => {}
       })
     );
-    assert.ok(ownerView.getByTestId('plot-land-label-copy-btn'));
-    RTL.fireEvent.click(ownerView.getByTestId('plot-land-label-search-add-btn'));
+    assert.ok(ownerView.getByTestId('plot-land-label-share-btn'));
+    RTL.fireEvent.click(ownerView.getByTestId('plot-land-label-owner-add-btn'));
     assert.deepEqual(added, ['GLAND-NEWBTN1']);
     ownerView.unmount();
 
-    // Non-owner guest view on requireApproval parcel -> Copy Link stays, Magnifier hidden
+    // Non-owner guest view on requireApproval parcel -> Share stays, corner (+) hidden
     const guestView = RTL.render(
       React.createElement(MobileMapSheet, {
         user: { id: 'user-guest-2' },
@@ -232,7 +226,8 @@ describe('Mobile Nearby Objects 3D Land Label: Copy Link, Magnifier Add-Model Bu
         onClose: () => {}
       })
     );
-    assert.ok(guestView.getByTestId('plot-land-label-copy-btn'));
+    assert.ok(guestView.getByTestId('plot-land-label-share-btn'));
+    assert.equal(guestView.queryByTestId('plot-land-label-owner-add-btn'), null);
     assert.equal(guestView.queryByTestId('plot-land-label-search-add-btn'), null);
     guestView.unmount();
   });

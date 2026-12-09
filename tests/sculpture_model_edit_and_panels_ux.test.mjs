@@ -618,11 +618,15 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
       const isoMap = largeMapWrap.querySelector('[data-testid="mobile-iso-3d-map"]');
       assert.ok(isoMap, 'Expected 3D isometric map component inside sculpture-large-art-3d-map');
       assert.equal(isoMap.getAttribute('data-hide-controls'), 'true');
-      // Strictly ZERO map buttons rendered inside the embedded 3D map
+      // Combined bottom strip pairs the 2D map (left ~2/3) with the clean 3D Land pane (right ~1/3)
+      const land3dPane = largeMapWrap.querySelector('[data-testid="sculpture-land-3d-pane"]');
+      assert.ok(land3dPane, 'Expected right-third 3D land pane inside combined strip');
+      assert.ok(largeMapWrap.querySelector('[data-testid="mini-land-map-wrap"]'), 'Expected 2D map docked on left side');
+      // Strictly ZERO map buttons rendered inside the embedded 3D map pane
       assert.equal(
-        largeMapWrap.querySelectorAll('button').length,
+        land3dPane.querySelectorAll('button').length,
         0,
-        'Large-art 3D map under model view must NOT show any map buttons'
+        'Large-art 3D map pane under model view must NOT show any map buttons'
       );
       assert.equal(largeMapWrap.querySelector('[data-testid="mobile-map-2d-toggle-btn"]'), null);
       assert.equal(largeMapWrap.querySelector('[data-testid="mobile-map-fit-btn"]'), null);
@@ -716,22 +720,23 @@ describe('SculptureModal Refactored Panels & Model View UX (React + jsdom)', () 
 
       const largeMapWrap = await RTL.waitFor(() => view.getByTestId('sculpture-large-art-3d-map'));
 
-      // Top-left labels on Model view, Land 3D map, and Overview Land map
+      // Top-left labels on Model view, Land 3D map, and docked 2D Map
       assert.equal(view.getByTestId('viewer-view-label').textContent.trim(), 'Model');
       assert.equal(largeMapWrap.querySelector('[data-testid="land-map-view-label"]')?.textContent?.trim(), 'Land');
-      assert.equal(view.getByTestId('overview-map-view-label').textContent.trim(), 'Land');
+      assert.equal(view.getByTestId('overview-map-view-label').textContent.trim(), '2D Map');
 
       // Top-right Reset Origin View emoji button on EACH mobile map/view
       const modelResetBtn = view.getByTestId('mobile-model-reset-origin-btn');
-      const landResetBtn = largeMapWrap.querySelector('[data-testid="mobile-land-reset-origin-btn"]');
+      const land3dPane = largeMapWrap.querySelector('[data-testid="sculpture-land-3d-pane"]');
+      const landResetBtn = land3dPane.querySelector('[data-testid="mobile-land-reset-origin-btn"]');
       const overviewResetBtn = view.getByTestId('mobile-overview-map-reset-origin-btn');
       assert.ok(modelResetBtn, 'Expected top-right Reset Origin button on Model view');
       assert.ok(landResetBtn, 'Expected top-right Reset Origin button on Land 3D map');
-      assert.ok(overviewResetBtn, 'Expected top-right Reset Origin button on Overview Land map');
+      assert.ok(overviewResetBtn, 'Expected top-right Reset Origin button on 2D map');
       assert.equal(
-        largeMapWrap.querySelectorAll('button').length,
+        land3dPane.querySelectorAll('button').length,
         1,
-        'Embedded Land 3D map on mobile must ONLY show the single Reset Origin emoji button'
+        'Embedded Land 3D map pane on mobile must ONLY show the single Reset Origin emoji button'
       );
 
       // Clicking Reset Origin buttons triggers cleanly without throwing

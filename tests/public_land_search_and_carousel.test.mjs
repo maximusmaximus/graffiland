@@ -261,28 +261,30 @@ describe('Public Land Search Icon & Search-to-Add Random 6 Wheel/Swipe Carousel'
         })
       );
 
-      // Wait for floating land label pins to mount
+      // Wait for floating land label pins to mount — top-right (+) replaces the removed magnifying glass
       await RTL.waitFor(() => {
-        const searchBtns = view.container.querySelectorAll('[data-testid="map3d-land-search-add-btn"]');
-        assert.equal(searchBtns.length, 1, 'Only publicly-addable land should get a magnifying glass icon');
-        assert.equal(searchBtns[0].getAttribute('data-parcel-id'), 'GLAND-PUBLIC1');
+        const addBtns = view.container.querySelectorAll('[data-testid="map3d-land-add-btn"]');
+        assert.equal(addBtns.length, 1, 'Only publicly-addable land should get a top-right (+) add button');
+        assert.equal(addBtns[0].getAttribute('data-parcel-id'), 'GLAND-PUBLIC1');
+        assert.ok(addBtns[0].classList.contains('map3d-land-label-corner-plus'));
       });
+      assert.equal(view.container.querySelector('[data-testid="map3d-land-search-add-btn"]'), null);
 
-      // Verify Approval Only & Frozen lands do NOT have magnifying glass buttons
+      // Verify Approval Only & Frozen lands do NOT have top-right (+) buttons for non-owners
       assert.equal(
-        view.container.querySelector('[data-testid="map3d-land-search-add-btn"][data-parcel-id="GLAND-LOCKED1"]'),
+        view.container.querySelector('[data-testid="map3d-land-add-btn"][data-parcel-id="GLAND-LOCKED1"]'),
         null
       );
       assert.equal(
-        view.container.querySelector('[data-testid="map3d-land-search-add-btn"][data-parcel-id="GLAND-FROZEN1"]'),
+        view.container.querySelector('[data-testid="map3d-land-add-btn"][data-parcel-id="GLAND-FROZEN1"]'),
         null
       );
 
-      // Click the magnifying glass on Open Canvas Plaza -> opens "Add 3D Item to Open Canvas Plaza" modal!
-      const pubSearchBtn = view.container.querySelector(
-        '[data-testid="map3d-land-search-add-btn"][data-parcel-id="GLAND-PUBLIC1"]'
+      // Click the top-right (+) button on Open Canvas Plaza -> opens "Add 3D Item to Open Canvas Plaza" modal!
+      const pubAddBtn = view.container.querySelector(
+        '[data-testid="map3d-land-add-btn"][data-parcel-id="GLAND-PUBLIC1"]'
       );
-      RTL.fireEvent.click(pubSearchBtn);
+      RTL.fireEvent.click(pubAddBtn);
 
       await RTL.waitFor(() => {
         assert.ok(

@@ -231,7 +231,7 @@ describe('PlotVisitView flush top-right header actions, single-line tag row, and
     assert.equal(topRow.contains(tagsRow), false, 'Metadata tags must sit outside the top action row so they span full width');
     assert.ok(Boolean(topRow.compareDocumentPosition(tagsRow) & 4), 'Tags row must render below the top row');
     assert.ok(actionsEl.contains(view.getByTestId('plot-share-btn')));
-    assert.ok(actionsEl.contains(view.getByTestId('plot-share-x-btn')));
+    assert.equal(view.queryByTestId('plot-share-x-btn'), null);
     assert.ok(actionsEl.contains(view.getByTestId('plot-close-btn')));
     assert.ok(tagsRow.contains(view.getByTestId('plot-status-badge')));
     assert.ok(tagsRow.contains(view.getByTestId('plot-land-deed-badge')));

@@ -6,6 +6,7 @@ import LaunchSplashOverlay from './components/LaunchSplashOverlay.jsx';
 import MobilePortraitLockOverlay from './components/MobilePortraitLockOverlay.jsx';
 import SecurityNoticeBar from './components/SecurityNoticeBar.jsx';
 import SettingsSavedToast from './components/SettingsSavedToast.jsx';
+import ShareHubModal from './components/ShareHubModal.jsx';
 import SprayCanPendingLoader from './components/SprayCanPendingLoader.jsx';
 import UsernameOnboardingModal from './components/UsernameOnboardingModal.jsx';
 import { api, getStoredToken, setStoredToken } from './utils/api.js';
@@ -535,6 +536,7 @@ export default function App() {
       {!loading && onboardingModal}
       {effectiveMobile && isLandscapeLocked && <MobilePortraitLockOverlay />}
       <LaunchSplashOverlay appReady={!loading} />
+      <ShareHubModal />
       <SecurityNoticeBar />
       <SettingsSavedToast />
     </>

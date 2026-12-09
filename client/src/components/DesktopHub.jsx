@@ -32,9 +32,9 @@ import {
   buildLandOgShareUrl,
   buildSculptureOgShareUrl,
   buildSculptureShareUrl,
-  buildShareToXUrl,
   copyToClipboard
 } from '../utils/clipboard.js';
+import { openShareHub } from '../utils/shareHistory.js';
 import {
   computeViewportBboxFromCenter,
   DESKTOP_MAP_MAX_ACTIVE_LANDS,
@@ -115,7 +115,7 @@ import {
 import AddLandItemModal from './AddLandItemModal.jsx';
 import AdminPanel from './AdminPanel.jsx';
 import BrandLogo from './BrandLogo.jsx';
-import CopyLinkIcon from './CopyLinkIcon.jsx';
+import ShareIcon from './ShareIcon.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import DesktopCameraSnapshotModal from './DesktopCameraSnapshotModal.jsx';
 import DesktopLiveActivityTicker from './DesktopLiveActivityTicker.jsx';
@@ -5125,36 +5125,33 @@ export default function DesktopHub({
                                 <button
                                   type="button"
                                   className="btn gallery-card-action-btn"
-                                  title="Copy sculpture link"
+                                  data-testid="desktop-gallery-share-btn"
+                                  aria-label={`Share ${sc.title || '3D artwork'}`}
+                                  title="Share (link, X, Instagram, QR & more)"
                                   onClick={async (e) => {
                                     e.stopPropagation();
-                                    await copyToClipboard(
+                                    const shareUrl =
                                       buildSculptureOgShareUrl({ sculptureId: sc.id }) ||
-                                        buildSculptureShareUrl(sc.id)
-                                    );
-                                    setCopiedId(sc.id);
-                                    setTimeout(() => setCopiedId(''), 1800);
+                                      buildSculptureShareUrl(sc.id);
+                                    const opened = openShareHub({
+                                      kind: 'sculpture',
+                                      sculptureId: sc.id,
+                                      parcelId: sc.parcelId || '',
+                                      title: sc.title || '3D Sculpture',
+                                      landName: getLiveLandName(sc),
+                                      subtitle: getLiveLandName(sc),
+                                      shareUrl,
+                                      isOwnLand: Boolean(sc.parcelId && ownedParcelIds.includes(sc.parcelId))
+                                    });
+                                    if (!opened) {
+                                      await copyToClipboard(shareUrl);
+                                      setCopiedId(sc.id);
+                                      setTimeout(() => setCopiedId(''), 1800);
+                                    }
                                   }}
                                 >
-                                  {copiedId === sc.id ? '✓' : <CopyLinkIcon size={16} />}
+                                  {copiedId === sc.id ? '✓' : <ShareIcon size={15} />}
                                 </button>
-                                <a
-                                  className="btn gallery-card-action-btn"
-                                  title="Share on X"
-                                  href={buildShareToXUrl({
-                                    title: sc.title,
-                                    landName: getLiveLandName(sc),
-                                    parcelName: sc.parcelName || '',
-                                    parcelId: sc.parcelId,
-                                    sculptureId: sc.id,
-                                    isOwnLand: Boolean(sc.parcelId && ownedParcelIds.includes(sc.parcelId))
-                                  })}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  𝕏
-                                </a>
                               </div>
                             </div>
                           </div>
@@ -5270,18 +5267,35 @@ export default function DesktopHub({
                             <button
                               type="button"
                               className={`btn btn-xs ${copiedId === land.parcelId ? 'is-copy-confirmed' : ''}`}
-                              data-testid="desktop-land-copy-link-btn"
+                              data-testid="desktop-land-share-btn"
                               style={{ padding: '4px 8px', minWidth: 30, minHeight: 28 }}
                               onClick={async (e) => {
                                 e.stopPropagation();
-                                await handleCopyParcelShareLink(land);
-                                setCopiedId(land.parcelId);
-                                setTimeout(() => setCopiedId(''), 1800);
+                                const shareUrl = buildLandOgShareUrl({
+                                  parcelId: land.parcelId,
+                                  customName: land.customName || liveTitle,
+                                  landName: liveTitle
+                                });
+                                const opened = openShareHub({
+                                  kind: 'land',
+                                  parcelId: land.parcelId,
+                                  parcel: land,
+                                  title: liveTitle,
+                                  landName: liveTitle,
+                                  subtitle: land.parcelId,
+                                  shareUrl,
+                                  isOwnLand: Boolean(ownedParcelIds.includes(land.parcelId))
+                                });
+                                if (!opened) {
+                                  await handleCopyParcelShareLink(land);
+                                  setCopiedId(land.parcelId);
+                                  setTimeout(() => setCopiedId(''), 1800);
+                                }
                               }}
-                              aria-label={`Copy share link for ${liveTitle}`}
-                              title={`Copy share link for ${liveTitle}`}
+                              aria-label={`Share ${liveTitle}`}
+                              title={`Share ${liveTitle} (link, X, Instagram, QR & more)`}
                             >
-                              {copiedId === land.parcelId ? '✓' : <CopyLinkIcon size={16} />}
+                              {copiedId === land.parcelId ? '✓' : <ShareIcon size={15} />}
                             </button>
                           </div>
                         </div>

@@ -72,7 +72,8 @@ import {
   getMapLibreStyleForTheme,
   useMapTheme
 } from '../utils/mapTheme.js';
-import CopyLinkIcon from './CopyLinkIcon.jsx';
+import ShareIcon from './ShareIcon.jsx';
+import { openShareHub } from '../utils/shareHistory.js';
 import InfoTip from './InfoTip.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import PreviewCalloutActions from './PreviewCalloutActions.jsx';
@@ -506,17 +507,25 @@ function IsometricFallbackBlueprint({
                     <button
                       type="button"
                       className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                      data-testid="plot-artwork-label-copy-btn"
+                      data-testid="plot-artwork-label-share-btn"
                       data-sculpture-id={c.sculptureId}
                       data-share-url={c.shareUrl || c.sculptureUrl}
-                      aria-label={`Copy share link for ${c.title}`}
-                      title={isCopied ? 'Copied share link!' : `Share link for "${c.title}"`}
+                      aria-label={`Share ${c.title}`}
+                      title={`Share "${c.title}"`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onCopySculptureLink?.(c.sculpture);
+                        const opened = openShareHub({
+                          kind: 'sculpture',
+                          sculptureId: c.sculptureId,
+                          parcelId: c.sculpture?.parcelId || '',
+                          title: c.title || '3D Artwork',
+                          landName: c.sculpture?.parcelName || '',
+                          shareUrl: c.shareUrl || c.sculptureUrl
+                        });
+                        if (!opened) onCopySculptureLink?.(c.sculpture);
                       }}
                     >
-                      {isCopied ? '✓' : <CopyLinkIcon size={c.sizeTier === 'large' ? 15 : 13} />}
+                      <ShareIcon size={c.sizeTier === 'large' ? 14 : 12} />
                     </button>
                   )}
                   <a
@@ -2432,21 +2441,25 @@ export default function LandIsometricPreview({
                               <button
                                 type="button"
                                 className={`plot-iso-callout-share-btn ${isCopied ? 'is-copied' : ''}`.trim()}
-                                data-testid="plot-artwork-label-copy-btn"
+                                data-testid="plot-artwork-label-share-btn"
                                 data-sculpture-id={sc.id}
                                 data-share-url={shareUrl}
-                                aria-label={`Copy share link for ${sc.title || '3D Artwork'}`}
-                                title={
-                                  isCopied
-                                    ? 'Copied share link!'
-                                    : `Share link for "${sc.title || '3D Artwork'}"`
-                                }
+                                aria-label={`Share ${sc.title || '3D Artwork'}`}
+                                title={`Share "${sc.title || '3D Artwork'}"`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleCopyPreviewSculptureLink(sc);
+                                  const opened = openShareHub({
+                                    kind: 'sculpture',
+                                    sculptureId: sc.id,
+                                    parcelId: sc.parcelId || '',
+                                    title: sc.title || '3D Artwork',
+                                    landName: sc.parcelName || '',
+                                    shareUrl
+                                  });
+                                  if (!opened) handleCopyPreviewSculptureLink(sc);
                                 }}
                               >
-                                {isCopied ? '✓' : <CopyLinkIcon size={previewSizeTier === 'large' ? 15 : 13} />}
+                                <ShareIcon size={previewSizeTier === 'large' ? 14 : 12} />
                               </button>
                             )}
                             <a

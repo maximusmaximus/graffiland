@@ -47,7 +47,8 @@ import { GlobalNotificationBell, useNotificationCenter } from './NotificationCen
 import PrimitivesPanel from './PrimitivesPanel.jsx';
 import SculptureRevisionsPanel from './SculptureRevisionsPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
-import CopyLinkIcon from './CopyLinkIcon.jsx';
+import ShareIcon from './ShareIcon.jsx';
+import { openShareHub } from '../utils/shareHistory.js';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -1113,6 +1114,7 @@ export default function LandManagementModal({
                   { defaultName: 'Land' }
                 )}`}
                 onClick={async () => {
+                  const landTitle = customName || activeParcel.customName || activeParcel.parcelId;
                   const shareUrl = buildParcelShareUrl({
                     origin: window.location.origin,
                     pathname: window.location.pathname,
@@ -1120,15 +1122,26 @@ export default function LandManagementModal({
                     customName: customName || activeParcel.customName || '',
                     compact: true
                   });
-                  const ok = await copyToClipboard(shareUrl);
-                  if (ok) {
-                    setShareLinkCopied(true);
-                    setTimeout(() => setShareLinkCopied(false), 1800);
+                  const opened = openShareHub({
+                    kind: 'land',
+                    parcelId: activeParcel.parcelId,
+                    parcel: activeParcel,
+                    title: landTitle,
+                    landName: landTitle,
+                    subtitle: activeParcel.parcelId,
+                    isOwnLand: true
+                  });
+                  if (!opened) {
+                    const ok = await copyToClipboard(shareUrl);
+                    if (ok) {
+                      setShareLinkCopied(true);
+                      setTimeout(() => setShareLinkCopied(false), 1800);
+                    }
+                    setNotice(ok ? `Copied share link: ${shareUrl}` : shareUrl);
                   }
-                  setNotice(ok ? `Copied share link: ${shareUrl}` : shareUrl);
                 }}
               >
-                {shareLinkCopied ? '✓' : <CopyLinkIcon size={17} />}
+                {shareLinkCopied ? '✓' : <ShareIcon size={16} />}
               </button>
             )}
             <button

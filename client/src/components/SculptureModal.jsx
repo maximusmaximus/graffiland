@@ -111,14 +111,17 @@ import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import MobileIsometricMap from './studio/MobileIsometricMap.jsx';
 import InstagramStoryShareModal from './studio/InstagramStoryShareModal.jsx';
 import PublishQrShareModal from './studio/PublishQrShareModal.jsx';
-import PublishSculptureModal from './studio/PublishSculptureModal.jsx';
 import InlineIdentityPanel from './sculpture/InlineIdentityPanel.jsx';
 import SculptureOverviewPanel from './sculpture/SculptureOverviewPanel.jsx';
 import SculptureMetadataPanel from './sculpture/SculptureMetadataPanel.jsx';
 import SculptureTransferPanel from './sculpture/SculptureTransferPanel.jsx';
 import PrimitivesPanel from './PrimitivesPanel.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
-import CopyLinkIcon from './CopyLinkIcon.jsx';
+import BarcodeIcon from './BarcodeIcon.jsx';
+import InstagramIcon from './InstagramIcon.jsx';
+import ShareIcon from './ShareIcon.jsx';
+import XLogoIcon from './XLogoIcon.jsx';
+import { openShareHub } from '../utils/shareHistory.js';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import { DesktopWindowControls, useDesktopWindow } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -216,6 +219,13 @@ export default function SculptureModal({
   const lengthUnit = getLengthUnitSuffix(unitSystem);
   const moveSliderStep = unitSystem === 'imperial' ? 0.25 : 0.1;
   const landMapHostRef = useRef(null);
+  const [landMapMountEpoch, setLandMapMountEpoch] = useState(0);
+  const setLandMapHostRef = useCallback((node) => {
+    if (landMapHostRef.current !== node) {
+      landMapHostRef.current = node;
+      setLandMapMountEpoch((epoch) => epoch + 1);
+    }
+  }, []);
   const [busyAction, setBusyAction] = useState('');
   const [nftNotice, setNftNotice] = useState('');
   const [nftError, setNftError] = useState('');
@@ -286,7 +296,6 @@ export default function SculptureModal({
   const [deleteConfirmModalOpen, setDeleteConfirmModalOpen] = useState(false);
   const [shareQrOpen, setShareQrOpen] = useState(false);
   const [shareInstaOpen, setShareInstaOpen] = useState(false);
-  const [publishedArtShowcaseOpen, setPublishedArtShowcaseOpen] = useState(false);
   const modalCardRef = useRef(null);
   const mobileTopbarRef = useRef(null);
   const studioPanelRef = useRef(null);
@@ -655,7 +664,6 @@ export default function SculptureModal({
   useEffect(() => {
     setShareQrOpen(false);
     setShareInstaOpen(false);
-    setPublishedArtShowcaseOpen(false);
   }, [sculpture?.id]);
 
   const placementItems = useMemo(() => {
@@ -863,13 +871,26 @@ export default function SculptureModal({
       map.invalidateSize();
     }, 80);
 
+    let ro = null;
+    if (typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(() => {
+        try {
+          map.invalidateSize({ animate: false });
+        } catch {
+          // ignore during teardown
+        }
+      });
+      ro.observe(host);
+    }
+
     return () => {
       clearTimeout(timer);
+      ro?.disconnect();
       miniMapOverlayRef.current = null;
       miniMapRef.current = null;
       map.remove();
     };
-  }, [scMapId, scMapLat, scMapLng, mapTheme]);
+  }, [scMapId, scMapLat, scMapLng, mapTheme, landMapMountEpoch]);
 
   // Draw the authoritative oriented land boundary polygon & sculpture pin, fitting cleanly to the land
   useEffect(() => {
@@ -925,7 +946,7 @@ export default function SculptureModal({
         miniMapFitToLandRef.current = null;
       }
     };
-  }, [miniMapBoundary, scLandDisplayName, mapTheme]);
+  }, [miniMapBoundary, scLandDisplayName, mapTheme, landMapMountEpoch]);
 
   const pol = sculpture?.proofOfLocation || {};
   const geo = pol.geoInfo || {};
@@ -1427,9 +1448,7 @@ export default function SculptureModal({
   const deleteConfirmModalOpenRef = useRef(deleteConfirmModalOpen);
   deleteConfirmModalOpenRef.current = deleteConfirmModalOpen;
   const hasBlockingSubModalRef = useRef(false);
-  hasBlockingSubModalRef.current = Boolean(
-    deleteConfirmModalOpen || shareQrOpen || shareInstaOpen || publishedArtShowcaseOpen
-  );
+  hasBlockingSubModalRef.current = Boolean(deleteConfirmModalOpen || shareQrOpen || shareInstaOpen);
   const propBusyRef = useRef(propBusy);
   propBusyRef.current = propBusy;
   const switchingSiblingIdRef = useRef(switchingSiblingId);
@@ -2071,6 +2090,29 @@ export default function SculptureModal({
         // ignore jsdom / layout edge cases
       }
     }, 30);
+  }
+
+  function handleOpenSculptureShareHub(initialPlatform = 'x') {
+    if (!sculpture?.id) return;
+    const shareUrl =
+      buildSculptureOgShareUrl({ sculptureId: sculpture.id }) ||
+      buildSculptureShareUrl(sculpture.id);
+    const opened = openShareHub({
+      kind: 'sculpture',
+      sculptureId: sculpture.id,
+      parcelId: sculpture.parcelId || '',
+      title: editTitle || sculpture.title || '3D Sculpture',
+      landName: scLandDisplayName,
+      subtitle: scLandDisplayName,
+      shareUrl,
+      isOwnLand: !isPendingPreview && canModerateLand,
+      initialPlatform,
+      onOpenInstaStory: () => setShareInstaOpen(true),
+      onOpenQrModal: () => setShareQrOpen(true)
+    });
+    if (!opened) {
+      handleCopySculptureShareLink();
+    }
   }
 
   async function handleCopySculptureShareLink() {
@@ -2889,26 +2931,62 @@ export default function SculptureModal({
       </div>
       <div className="modal-header-actions sculpture-modal-top-actions" data-testid="sculpture-header-actions">
         <GlobalNotificationBell compact testId="sculpture-modal-notif-bell-btn" />
+        {!isPendingPreview && sculpture?.id && !user && (
+          <>
+            <button
+              type="button"
+              className="btn sculpture-header-quick-share-btn"
+              data-testid="sculpture-header-x-btn"
+              onClick={() => handleOpenSculptureShareHub('x')}
+              aria-label="Share on X"
+              title="Share on X (preview & post)"
+            >
+              <XLogoIcon size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn sculpture-header-quick-share-btn"
+              data-testid="sculpture-header-qr-btn"
+              onClick={() => handleOpenSculptureShareHub('qr')}
+              aria-label="Show QR code to share"
+              title="Show QR code to share"
+            >
+              <BarcodeIcon size={15} />
+            </button>
+            <button
+              type="button"
+              className="btn sculpture-header-quick-share-btn is-instagram"
+              data-testid="sculpture-header-insta-btn"
+              onClick={() => handleOpenSculptureShareHub('instagram')}
+              aria-label="Share to Instagram"
+              title="Share to Instagram (Story & Post guide)"
+            >
+              <InstagramIcon size={14} />
+            </button>
+          </>
+        )}
+        {!isPendingPreview && sculpture?.id && Boolean(user) && (
+          <button
+            type="button"
+            className="btn sculpture-header-quick-share-btn"
+            data-testid="sculpture-header-qr-btn"
+            onClick={() => handleOpenSculptureShareHub('qr')}
+            aria-label="Show QR code to share"
+            title="Show QR code to share"
+          >
+            <BarcodeIcon size={15} />
+          </button>
+        )}
         {!isPendingPreview && sculpture?.id && (
           <button
             type="button"
-            className={`btn ${shareLinkCopied ? 'is-copy-confirmed' : ''}`}
-            data-testid="sculpture-header-copy-link-btn"
-            onClick={async () => {
-              const shareUrl =
-                buildSculptureOgShareUrl({ sculptureId: sculpture.id }) ||
-                buildSculptureShareUrl(sculpture.id);
-              const ok = await copyToClipboard(shareUrl);
-              if (ok) {
-                setShareLinkCopied(true);
-                setTimeout(() => setShareLinkCopied(false), 1800);
-              }
-              setPropNotice(ok ? 'Copied social share link with OG preview!' : 'Copy unavailable');
-            }}
-            aria-label="Copy direct share link to this sculpture"
-            title="Copy direct share link to this sculpture"
+            className="btn sculpture-header-share-btn"
+            data-testid="sculpture-header-share-btn"
+            onClick={() => handleOpenSculptureShareHub('x')}
+            aria-label="Share this sculpture"
+            title="Share (link, X, Instagram, QR & more)"
           >
-            {shareLinkCopied ? '✓' : <CopyLinkIcon size={17} />}
+            <ShareIcon size={16} />
           </button>
         )}
         <button
@@ -3475,7 +3553,11 @@ export default function SculptureModal({
               onRequestDeleteArtwork={
                 !isPendingPreview && canModerateLand ? () => setDeleteConfirmModalOpen(true) : null
               }
-              onCopyArtworkLink={!isPendingPreview && sculpture?.id ? handleCopySculptureShareLink : null}
+              onCopyArtworkLink={
+                !isPendingPreview && sculpture?.id
+                  ? () => handleOpenSculptureShareHub('x')
+                  : null
+              }
               linkCopied={shareLinkCopied}
               canUndoEdit={undoStack.length > 0 && propBusy === '' && !switchingSiblingId}
               canRedoEdit={redoStack.length > 0 && propBusy === '' && !switchingSiblingId}
@@ -3514,24 +3596,91 @@ export default function SculptureModal({
               </div>
             )}
 
-            {/* For large artworks (> 25 ft / 7.62 m), render the clean 3D map directly beneath the model with no map buttons */}
+            {/* Combined Land strip: left ~2/3 2D map paired with right ~1/3 3D Land view */}
             {showModelView3dMap && (
               <div
-                className="sculpture-large-art-3d-map-wrap"
+                className={`sculpture-large-art-3d-map-wrap${hasCoords ? ' has-combined-2d-map' : ''}`}
                 data-testid="sculpture-large-art-3d-map"
-                aria-label="3D map under large artwork"
+                data-combined-2d-3d={hasCoords ? 'true' : 'false'}
+                aria-label="Combined 2D map and 3D land view"
               >
-                <MobileIsometricMap
-                  parcels={largeArtMapParcels}
-                  sculptures={largeArtMapSculptures}
-                  selectedParcelId={scParcelId}
-                  selectedSculptureId={sculpture.id}
-                  isDesktop={!isMobileViewer}
-                  showcaseMode={false}
-                  hideControls={true}
-                  viewLabel="Land"
-                  showResetOriginButton={Boolean(isMobileViewer || isCompactViewport)}
-                />
+                {hasCoords && (
+                  <div
+                    className="mini-land-map-wrap is-stage-docked"
+                    data-testid="mini-land-map-wrap"
+                    data-boundary-source={miniMapBoundary?.hasVolumeBoundary ? 'volume' : 'bounds'}
+                  >
+                    <div className="mini-land-map-stage">
+                      <div ref={setLandMapHostRef} className="mini-land-map" />
+                      <span
+                        className="viewport-corner-view-label"
+                        data-testid="overview-map-view-label"
+                        aria-label="2D map view"
+                      >
+                        <XeroIcon emoji="🗺️" size={12} />
+                        <span>2D Map</span>
+                      </span>
+                      <div
+                        className={`mini-land-map-info-corner ${
+                          isMobileViewer || isCompactViewport ? 'has-reset-btn' : ''
+                        }`.trim()}
+                        data-testid="overview-map-info-corner"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                      >
+                        <InfoTip title="Land & GPS" mode="popover" align="right">
+                          <div className="mini-land-map-info-body" data-testid="overview-map-info-body">
+                            <div className="mini-land-map-info-name">
+                              <XeroIcon emoji="🗺️" size={12} /> <strong>{scLandDisplayName}</strong>
+                            </div>
+                            {sculpture?.lat != null && sculpture?.lng != null && (
+                              <div className="mono mini-land-map-info-gps" data-testid="mini-land-map-gps">
+                                GPS {Number(sculpture.lat).toFixed(5)}, {Number(sculpture.lng).toFixed(5)}
+                              </div>
+                            )}
+                            {miniMapBoundary?.sw && (
+                              <div className="mono mini-land-map-info-gps" data-testid="mini-land-map-sw">
+                                SW {miniMapBoundary.sw[0].toFixed(5)},{miniMapBoundary.sw[1].toFixed(5)}
+                              </div>
+                            )}
+                          </div>
+                        </InfoTip>
+                      </div>
+                      {(isMobileViewer || isCompactViewport) && (
+                        <button
+                          type="button"
+                          className="btn viewport-reset-origin-btn"
+                          data-testid="mobile-overview-map-reset-origin-btn"
+                          aria-label="Reset overview map origin view"
+                          title="Reset to origin view"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onTouchStart={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleResetOverviewMapOrigin();
+                          }}
+                        >
+                          <XeroIcon emoji="🎯" size={16} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <div className="sculpture-land-3d-pane" data-testid="sculpture-land-3d-pane">
+                  <MobileIsometricMap
+                    parcels={largeArtMapParcels}
+                    sculptures={largeArtMapSculptures}
+                    selectedParcelId={scParcelId}
+                    selectedSculptureId={sculpture.id}
+                    isDesktop={!isMobileViewer}
+                    showcaseMode={false}
+                    hideControls={true}
+                    viewLabel="Land"
+                    showResetOriginButton={Boolean(isMobileViewer || isCompactViewport)}
+                  />
+                </div>
               </div>
             )}
 
@@ -3719,13 +3868,13 @@ export default function SculptureModal({
           </div>
         ) : (
         <>
-        {/* 1. Overview (FIRST panel on screen — formerly "Location & Land", with "More" unfolding stats under map) */}
+        {/* 1. Overview (compact summary when 2D map is docked side-by-side with 3D Land in the stage) */}
         <SculptureOverviewPanel
           sculpture={sculpture}
           scLandDisplayName={scLandDisplayName}
-          isOwnLand={!isPendingPreview && canModerateLand}
           hasCoords={hasCoords}
-          landMapHostRef={landMapHostRef}
+          hideMap={showModelView3dMap}
+          landMapHostRef={setLandMapHostRef}
           miniMapBoundary={miniMapBoundary}
           geo={geo}
           elevation={elevation}
@@ -3735,11 +3884,6 @@ export default function SculptureModal({
           distanceLabel={distanceLabel}
           showResetOriginButton={Boolean(isMobileViewer || isCompactViewport)}
           onResetOverviewMap={handleResetOverviewMapOrigin}
-          onOpenQrShare={!isPendingPreview && sculpture?.id ? () => setShareQrOpen(true) : null}
-          onOpenInstaStory={!isPendingPreview && sculpture?.id ? () => setShareInstaOpen(true) : null}
-          onOpenPublishedArt={
-            !isPendingPreview && sculpture?.id ? () => setPublishedArtShowcaseOpen(true) : null
-          }
         />
 
         {/* 1b. Save Artwork Changes Panel (separate panel ABOVE Modify, open by default) */}
@@ -4421,22 +4565,10 @@ export default function SculptureModal({
               </form>
             )}
           </section>
-        ) : !user && onRequestLogin ? (
-          <div className="sculpture-guest-signin-bar" data-testid="sculpture-guest-signin-bar">
-            <span>🔐 Sign in to modify, scale, move, or remove artworks you own.</span>
-            <button
-              type="button"
-              className="btn btn-xs btn-primary"
-              data-testid="sculpture-signin-btn"
-              onClick={onRequestLogin}
-            >
-              Sign In
-            </button>
-          </div>
         ) : null}
 
-        {/* 3. Triggers, Surface Links & Transport on this Object (Chat is Land-only, never on individual objects) */}
-        {sculpture?.parcelId && (
+        {/* 3. Triggers, Surface Links & Transport — signed-in visitors only (hidden behind Sign In gate on shared views) */}
+        {Boolean(user) && sculpture?.parcelId && (
           <PrimitivesPanel
             parcelId={sculpture.parcelId}
             sculptureId={sculpture.id}
@@ -4447,7 +4579,7 @@ export default function SculptureModal({
           />
         )}
 
-        {/* 4. Metadata (formerly "IPFS, 3D GLB & Robinhood Chain NFT") with nested "Proof of Location" */}
+        {/* 4. Metadata (collapsed by default) with nested "Proof of Location" */}
         <SculptureMetadataPanel
           sculpture={sculpture}
           ownerAddr={ownerAddr}
@@ -4479,22 +4611,53 @@ export default function SculptureModal({
           forceOpenTick={metadataOpenTick}
         />
 
-        {/* 5. Transfer (dedicated separate panel below Metadata with validations, confirmation check & Sent status) */}
-        <SculptureTransferPanel
-          sculpture={sculpture}
-          user={user}
-          ownerAddr={ownerAddr}
-          isEmbeddedOwner={isEmbeddedOwner}
-          isPropertyOwner={isPropertyOwner}
-          transfers={transfers}
-          explorerBaseUrl={config?.chain?.network?.explorerUrl || config?.chain?.network?.explorer || ''}
-          busyAction={busyAction}
-          onExecuteEmbeddedTransfer={handleEmbeddedTransfer}
-          onExecuteExternalTransfer={handleExternalWalletTransfer}
-          transferError={transferError}
-          lastSentTransfer={lastSentTransfer}
-          forceOpenTick={transferOpenTick}
-        />
+        {/* Signed-out Shared View Gate: covers triggers, links, transfer & edit actions cleanly below collapsed Metadata */}
+        {!user && (
+          <section
+            className="card sculpture-guest-signin-bar"
+            data-testid="sculpture-guest-signin-bar"
+            aria-label="Sign in for interactive actions"
+          >
+            <div className="sculpture-guest-signin-copy">
+              <strong>
+                <XeroIcon emoji="🔐" size={14} /> Sign in to unlock actions
+              </strong>
+              <span>
+                Sign in to interact with triggers &amp; links, transfer items, add 3D art, or edit
+                artworks on lands you own.
+              </span>
+            </div>
+            {onRequestLogin && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                data-testid="sculpture-signin-btn"
+                onClick={onRequestLogin}
+              >
+                Sign In
+              </button>
+            )}
+          </section>
+        )}
+
+        {/* 5. Transfer — signed-in visitors only (hidden behind Sign In gate on shared views) */}
+        {Boolean(user) && (
+          <SculptureTransferPanel
+            sculpture={sculpture}
+            user={user}
+            ownerAddr={ownerAddr}
+            isEmbeddedOwner={isEmbeddedOwner}
+            isPropertyOwner={isPropertyOwner}
+            transfers={transfers}
+            explorerBaseUrl={config?.chain?.network?.explorerUrl || config?.chain?.network?.explorer || ''}
+            busyAction={busyAction}
+            onExecuteEmbeddedTransfer={handleEmbeddedTransfer}
+            onExecuteExternalTransfer={handleExternalWalletTransfer}
+            transferError={transferError}
+            lastSentTransfer={lastSentTransfer}
+            forceOpenTick={transferOpenTick}
+          />
+        )}
 
         {/* 6. Land Owner Controls (collapsible to keep workspace tidy) */}
         {canModerateLand && (
@@ -4771,31 +4934,6 @@ export default function SculptureModal({
             onShowHint={(msg) => notifySettingsSaved(msg)}
             onClose={() => setShareInstaOpen(false)}
           />
-          {publishedArtShowcaseOpen && (
-            <PublishSculptureModal
-              config={config}
-              user={user}
-              voxels={Array.isArray(sculpture?.voxels) ? sculpture.voxels : []}
-              activeTargetLand={parcelDetail || matchedParcelForMap || null}
-              mintReceipt={publishedArtReceipt}
-              onOpenManageLand={
-                typeof onOpenLandManagement === 'function'
-                  ? (pid) => {
-                      setPublishedArtShowcaseOpen(false);
-                      onOpenLandManagement(pid || sculpture.parcelId || '', {
-                        singleLandOnly: true,
-                        hideWalletInfo: true
-                      });
-                    }
-                  : null
-              }
-              onShowHint={(msg) => notifySettingsSaved(msg)}
-              returnLabel="Back to Artwork"
-              elevated={true}
-              isMobile={Boolean(isMobileViewer)}
-              onClose={() => setPublishedArtShowcaseOpen(false)}
-            />
-          )}
         </>
       )}
     </div>
