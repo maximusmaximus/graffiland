@@ -118,6 +118,7 @@ jobs:
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0025_land_dao_eligibility_and_challenges.sql --yes
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0026_status_probe_history.sql --yes
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0027_admin_god_mode.sql --yes
+          retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0028_user_share_history.sql --yes
 
       - name: Upload immutable Worker + Static Assets version
         id: upload

@@ -8034,15 +8034,15 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
         onClose: () => {}
       })
     );
-    const shareIcon = mapView.getByTestId('land-card-share-btn').querySelector('svg.copy-link-svg-icon');
+    const shareIcon = mapView.getByTestId('land-card-share-btn').querySelector('svg.share-node-icon');
     const gearIcon = mapView.getByTestId('land-manage-gear-btn').querySelector('img');
-    assert.ok(shareIcon, 'Expected vector CopyLinkIcon SVG on land copy-link button');
-    assert.ok(Number(shareIcon.getAttribute('width')) >= 16, `Expected upsized copy icon >=16px, got ${shareIcon.getAttribute('width')}`);
+    assert.ok(shareIcon, 'Expected vector ShareIcon SVG on land share button');
+    assert.ok(Number(shareIcon.getAttribute('width')) >= 16, `Expected upsized share icon >=16px, got ${shareIcon.getAttribute('width')}`);
     assert.ok(gearIcon && String(gearIcon.getAttribute('src') || '').includes('2699'), 'Expected gear icon on land manage button');
     assert.ok(Number(gearIcon.getAttribute('width')) >= 16, `Expected upsized gear icon >=16px, got ${gearIcon.getAttribute('width')}`);
     cleanup();
 
-    // 2) ARLandInspectorPanel: copy link uses crisp vector CopyLinkIcon SVG & gear icon (2699) one size up (>= 18px)
+    // 2) ARLandInspectorPanel: share button uses crisp vector ShareIcon SVG & gear icon (2699) one size up (>= 18px)
     const arView = RTL.render(
       React.createElement(ARLandInspectorPanel, {
         land: ownedParcel,
@@ -8050,9 +8050,9 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
         onClose: () => {}
       })
     );
-    const arCopyIcon = arView.getByTestId('ar-land-copy-link-btn').querySelector('svg.copy-link-svg-icon');
+    const arCopyIcon = arView.getByTestId('ar-land-copy-link-btn').querySelector('svg.share-node-icon');
     const arGearIcon = arView.getByTestId('ar-land-manage-btn').querySelector('img');
-    assert.ok(arCopyIcon, 'Expected vector CopyLinkIcon SVG on AR land copy-link button');
+    assert.ok(arCopyIcon, 'Expected vector ShareIcon SVG on AR land share button');
     assert.ok(Number(arCopyIcon.getAttribute('width')) >= 18);
     assert.ok(arGearIcon && String(arGearIcon.getAttribute('src') || '').includes('2699'));
     assert.ok(Number(arGearIcon.getAttribute('width')) >= 18);

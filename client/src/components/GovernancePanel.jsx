@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { buildParcelShareUrl, resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
-import { copyToClipboard } from '../utils/clipboard.js';
+import { buildLandOgShareUrl, copyToClipboard } from '../utils/clipboard.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
+import { openShareHub } from '../utils/shareHistory.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
-import CopyLinkIcon from './CopyLinkIcon.jsx';
+import ShareIcon from './ShareIcon.jsx';
 import DaoStatsPanel from './DaoStatsPanel.jsx';
 import InfoTip from './InfoTip.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
@@ -395,10 +396,26 @@ export default function GovernancePanel({
   const handleCopyLandLink = async (land) => {
     if (!land?.parcelId) return;
     triggerHaptic('tap');
-    const url = buildParcelShareUrl({
+    const cleanName = land.customName || land.displayName || '';
+    const label = resolveLandDisplayName(land, { fallback: land.displayName || land.parcelId });
+    const url =
+      buildLandOgShareUrl({
+        parcelId: land.parcelId,
+        customName: cleanName,
+        landName: label
+      }) ||
+      buildParcelShareUrl({
+        parcelId: land.parcelId,
+        customName: cleanName
+      });
+    const opened = openShareHub({
+      kind: 'land',
       parcelId: land.parcelId,
-      customName: land.customName || land.displayName || ''
+      title: label,
+      landName: label,
+      shareUrl: url
     });
+    if (opened) return;
     const ok = await copyToClipboard(url);
     if (ok) {
       setCopiedParcelId(land.parcelId);
@@ -1040,13 +1057,13 @@ export default function GovernancePanel({
                                     type="button"
                                     className="btn btn-sm gov-icon-action"
                                     data-testid={`gov-land-copy-${land.parcelId}`}
-                                    title="Copy shareable link to this land"
-                                    aria-label={`Copy link for ${displayName}`}
+                                    title="Share this land (link, X, Instagram, QR & more)"
+                                    aria-label={`Share ${displayName}`}
                                     onClick={() => handleCopyLandLink(land)}
                                   >
-                                    <CopyLinkIcon size={14} />
+                                    <ShareIcon size={14} />
                                     <span>
-                                      {copiedParcelId === land.parcelId ? 'Copied' : 'Copy'}
+                                      {copiedParcelId === land.parcelId ? 'Copied' : 'Share'}
                                     </span>
                                   </button>
                                   {onOpenLandManage && (

@@ -536,7 +536,7 @@ export default function App() {
       {!loading && onboardingModal}
       {effectiveMobile && isLandscapeLocked && <MobilePortraitLockOverlay />}
       <LaunchSplashOverlay appReady={!loading} />
-      <ShareHubModal />
+      <ShareHubModal user={user} />
       <SecurityNoticeBar />
       <SettingsSavedToast />
     </>

@@ -1,5 +1,5 @@
 import { isGenericLandLabel, resolveLandDisplayName } from '../../../shared/landVolume.mjs';
-import { API_BASE } from './api.js';
+import { API_BASE, api } from './api.js';
 import {
   buildLandOgShareUrl,
   buildSculptureOgShareUrl,
@@ -7,6 +7,7 @@ import {
 } from './clipboard.js';
 
 export const SHARE_HISTORY_STORAGE_KEY = 'graffiland_share_history_v1';
+export const SHARE_HISTORY_OWNER_KEY = 'graffiland_share_history_owner_v1';
 export const SHARE_HISTORY_UPDATED_EVENT = 'sprayland:share-history-updated';
 export const SHARE_HUB_OPEN_EVENT = 'sprayland:open-share-hub';
 export const MAX_SHARE_HISTORY_ITEMS = 18;
@@ -402,6 +403,190 @@ export function removeShareHistoryItem(shareUrlOrId = '') {
 export function clearShareHistory() {
   saveShareHistory([]);
   return [];
+}
+
+function getStoredShareHistoryOwner() {
+  const storage = getStorage();
+  if (!storage) return '';
+  try {
+    return String(storage.getItem(SHARE_HISTORY_OWNER_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function setStoredShareHistoryOwner(userId = '') {
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    const clean = String(userId || '').trim();
+    if (clean) storage.setItem(SHARE_HISTORY_OWNER_KEY, clean);
+    else storage.removeItem(SHARE_HISTORY_OWNER_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Pure merge helper combining local & account-synced share history lists.
+ * Deduplicates by normalized URL (ignoring `?v=`), prefers the newer record's
+ * metadata/platform, preserves shareCount as max, sorts newest-first, caps at 18.
+ */
+export function mergeShareHistoryLists(localItems = [], remoteItems = []) {
+  const byKey = new Map();
+  const absorb = (item) => {
+    if (!item || typeof item !== 'object') return;
+    const cleanUrl = String(item.shareUrl || item.url || '').trim();
+    if (!cleanUrl) return;
+    const key = normalizeUrlKey(cleanUrl);
+    if (!key) return;
+    const ts = Number(item.sharedAt) || 0;
+    const count = Math.max(1, Number(item.shareCount) || 1);
+    const prev = byKey.get(key);
+    if (!prev) {
+      const cleanPlat = String(item.lastPlatform || 'copy').trim().toLowerCase() || 'copy';
+      const plats = Array.isArray(item.platforms) && item.platforms.length
+        ? item.platforms
+        : [cleanPlat];
+      byKey.set(key, {
+        id: key,
+        kind: VALID_KINDS.has(item.kind) ? item.kind : 'page',
+        title: String(item.title || 'SPRAY.LAND').trim().slice(0, 80) || 'SPRAY.LAND',
+        subtitle: String(item.subtitle || '').trim().slice(0, 60),
+        landName: String(item.landName || '').trim().slice(0, 60),
+        parcelId: String(item.parcelId || '').trim().toUpperCase(),
+        sculptureId: String(item.sculptureId || '').trim(),
+        shareUrl: cleanUrl,
+        previewImageUrl: String(item.previewImageUrl || '').trim(),
+        lastPlatform: cleanPlat,
+        platforms: plats.slice(0, 6),
+        sharedAt: ts,
+        shareCount: count
+      });
+      return;
+    }
+    const incomingNewer = ts >= prev.sharedAt;
+    const newer = incomingNewer ? item : prev;
+    const older = incomingNewer ? prev : item;
+    const platSet = [
+      String(newer.lastPlatform || 'copy').trim().toLowerCase() || 'copy',
+      ...(Array.isArray(newer.platforms) ? newer.platforms : []),
+      ...(Array.isArray(older.platforms) ? older.platforms : []),
+      String(older.lastPlatform || '').trim().toLowerCase()
+    ].filter(Boolean);
+    const mergedPlatforms = Array.from(new Set(platSet)).slice(0, 6);
+    byKey.set(key, {
+      id: key,
+      kind: VALID_KINDS.has(newer.kind) ? newer.kind : prev.kind,
+      title: String(newer.title || older.title || 'SPRAY.LAND').trim().slice(0, 80) || 'SPRAY.LAND',
+      subtitle: String(newer.subtitle || older.subtitle || '').trim().slice(0, 60),
+      landName: String(newer.landName || older.landName || '').trim().slice(0, 60),
+      parcelId: String(newer.parcelId || older.parcelId || '').trim().toUpperCase(),
+      sculptureId: String(newer.sculptureId || older.sculptureId || '').trim(),
+      shareUrl: String(newer.shareUrl || prev.shareUrl).trim(),
+      previewImageUrl: String(newer.previewImageUrl || older.previewImageUrl || '').trim(),
+      lastPlatform: mergedPlatforms[0] || 'copy',
+      platforms: mergedPlatforms,
+      sharedAt: Math.max(prev.sharedAt, ts),
+      shareCount: Math.max(prev.shareCount || 1, count)
+    });
+  };
+  for (const it of Array.isArray(remoteItems) ? remoteItems : []) absorb(it);
+  for (const it of Array.isArray(localItems) ? localItems : []) absorb(it);
+  return Array.from(byKey.values())
+    .sort((a, b) => (Number(b.sharedAt) || 0) - (Number(a.sharedAt) || 0))
+    .slice(0, MAX_SHARE_HISTORY_ITEMS);
+}
+
+/**
+ * Clears cached local share history on sign-out or when switching between two different
+ * signed-in accounts on a shared browser so histories never bleed across users.
+ * Anonymous pre-login guest shares (`prevOwner === ''`) are kept so they merge on login.
+ */
+export function reconcileShareHistoryOwner(userId = '') {
+  const nextOwner = String(userId || '').trim();
+  const prevOwner = getStoredShareHistoryOwner();
+  if (!nextOwner) {
+    if (prevOwner) {
+      setStoredShareHistoryOwner('');
+      saveShareHistory([]);
+      return [];
+    }
+    return loadShareHistory();
+  }
+  if (prevOwner && prevOwner !== nextOwner) {
+    setStoredShareHistoryOwner(nextOwner);
+    saveShareHistory([]);
+    return [];
+  }
+  return loadShareHistory();
+}
+
+/**
+ * Bidirectional sync of "Previously Shared" items with the signed-in user's account.
+ * Pulls remote items, uploads any local-only or newer items, saves merged cache locally.
+ */
+export async function syncShareHistoryWithAccount(userId = '', apiClient = api) {
+  const cleanUser = String(userId || '').trim();
+  if (!cleanUser || !apiClient?.getShareHistory) {
+    return { synced: false, items: loadShareHistory() };
+  }
+  const localItems = reconcileShareHistoryOwner(cleanUser);
+  try {
+    const res = await apiClient.getShareHistory();
+    const remoteItems = Array.isArray(res?.items) ? res.items : [];
+    const remoteByKey = new Map(
+      remoteItems.map((it) => [normalizeUrlKey(it?.shareUrl || ''), Number(it?.sharedAt) || 0])
+    );
+    const toUpload = localItems.filter((it) => {
+      const k = normalizeUrlKey(it?.shareUrl || '');
+      if (!k) return false;
+      const rTs = remoteByKey.get(k);
+      return rTs === undefined || (Number(it.sharedAt) || 0) > rTs;
+    });
+
+    let authoritativeRemote = remoteItems;
+    if (toUpload.length > 0 && apiClient.syncShareHistory) {
+      const up = await apiClient.syncShareHistory({ items: toUpload });
+      if (Array.isArray(up?.items)) authoritativeRemote = up.items;
+    }
+
+    const merged = mergeShareHistoryLists(localItems, authoritativeRemote);
+    setStoredShareHistoryOwner(cleanUser);
+    saveShareHistory(merged);
+    return { synced: true, items: merged };
+  } catch {
+    return { synced: false, items: loadShareHistory() };
+  }
+}
+
+export async function pushSharedItemToAccount(entry, apiClient = api) {
+  if (!entry || !entry.shareUrl || !apiClient?.syncShareHistory) return null;
+  try {
+    const res = await apiClient.syncShareHistory({ item: entry });
+    if (Array.isArray(res?.items)) {
+      const merged = mergeShareHistoryLists(loadShareHistory(), res.items);
+      saveShareHistory(merged);
+      return merged;
+    }
+  } catch {
+    // Non-blocking: local cache already has the entry
+  }
+  return null;
+}
+
+export async function clearAccountShareHistory(id = '', apiClient = api) {
+  if (!apiClient?.deleteShareHistory) return null;
+  try {
+    const res = await apiClient.deleteShareHistory(id);
+    if (Array.isArray(res?.items)) {
+      saveShareHistory(res.items);
+      return res.items;
+    }
+  } catch {
+    // Non-blocking
+  }
+  return null;
 }
 
 export function formatShareRelativeTime(timestampMs, nowMs = Date.now()) {
