@@ -213,7 +213,8 @@ describe('Publish Thumb-Through Preview, :tm: + OBEY Emojis, Save Camera Fix, Mo
       assert.equal(clearedPrompt, '');
       assert.equal(clearedAnswer, '');
 
-      // Passkey has an "i" right next to it explaining WHY and HOW Passkeys are used
+      // Expand Security fold-down: Passkey sits alongside Wallet with an "i" explaining WHY and HOW Passkeys are used
+      RTL.fireEvent.click(view.getByTestId('publish-security-toggle'));
       const passkeyGroup = view.getByTestId('publish-passkey-group');
       assert.ok(view.getByTestId('publish-passkey-btn'));
       const passkeyInfoBtn = passkeyGroup.querySelector('button[aria-expanded]');

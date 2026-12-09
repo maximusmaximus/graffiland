@@ -181,7 +181,7 @@ describe('Mobile AR tools, Publish layout, in-land preview, scroll depth fades, 
     ]) {
       const src = readRepo(rel);
       assert.match(src, /useScrollEdgeFade/, `${rel} should track vertical scroll overflow`);
-      assert.match(src, /ScrollEdgeFade/, `${rel} should render top/bottom depth fade gradients`);
+      assert.match(src, /has-scroll-edge-fade/, `${rel} should render top/bottom depth fade gradients`);
     }
   });
 

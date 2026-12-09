@@ -79,35 +79,41 @@ export function useScrollEdgeFade(deps = [], { thresholdPx = 4, enabled = true }
     const el = ref.current;
     if (!el) return undefined;
 
+    let disposed = false;
+    let rafId = null;
+    const scheduleRefresh = () => {
+      if (disposed || rafId !== null) return;
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (!disposed) refresh(el);
+        });
+      } else {
+        refresh(el);
+      }
+    };
+
     refresh(el);
-    const rafId =
-      typeof requestAnimationFrame === 'function'
-        ? requestAnimationFrame(() => refresh(el))
-        : null;
+    scheduleRefresh();
 
     let ro = null;
     if (typeof ResizeObserver === 'function') {
-      ro = new ResizeObserver(() => refresh(el));
+      ro = new ResizeObserver(scheduleRefresh);
       ro.observe(el);
     }
 
-    let mo = null;
-    if (typeof MutationObserver === 'function') {
-      mo = new MutationObserver(() => refresh(el));
-      mo.observe(el, { childList: true, subtree: true });
-    }
-
-    const handleWinResize = () => refresh(el);
+    const handleWinResize = scheduleRefresh;
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', handleWinResize, { passive: true });
     }
 
     return () => {
+      disposed = true;
       if (rafId !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafId);
+        rafId = null;
       }
       ro?.disconnect?.();
-      mo?.disconnect?.();
       if (typeof window !== 'undefined') {
         window.removeEventListener('resize', handleWinResize);
       }

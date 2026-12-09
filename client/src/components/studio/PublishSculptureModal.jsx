@@ -1981,6 +1981,7 @@ export default function PublishSculptureModal({
                   type="button"
                   className="btn btn-primary publish-submit-inline-btn"
                   data-testid="publish-submit-btn"
+                  aria-label="Sign in with Google to Publish"
                   onClick={onRequestLogin}
                 >
                   <XeroIcon emoji="🔐" size={15} />
@@ -1991,6 +1992,11 @@ export default function PublishSculptureModal({
                   type="submit"
                   className="btn btn-pink publish-submit-inline-btn"
                   data-testid="publish-submit-btn"
+                  aria-label={
+                    !publishing && !activePublishCooldown.active && !targetLandFrozen && effectiveTargetLand
+                      ? `Add Art to ${targetLandName}`
+                      : undefined
+                  }
                   disabled={
                     publishing ||
                     !hasPublishableArt ||

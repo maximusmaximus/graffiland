@@ -647,7 +647,8 @@ describe('WebXR Camera Fix, Cross-Device E2EE Chat Fix, Stable AR + Right Mode T
     assert.ok(!modalText.includes('24/7 Solo Unlock'), 'Verbose clue copy must live inside "i"');
     assert.ok(!modalText.includes('ORB Angles'), 'ORB telemetry jargon must live inside "i"');
 
-    // 4C) Wallet is abbreviated as 0x66E6…0Fe5 with a working copy button right next to it
+    // 4C) Expanding Security fold-down reveals abbreviated Wallet 0x66E6…0Fe5 with a working copy button right next to Passkey
+    RTL.fireEvent.click(view.getByTestId('publish-security-toggle'));
     const walletBadge = view.getByTestId('publish-recipient-wallet');
     assert.ok(walletBadge.textContent.includes('0x66E6…0Fe5'));
     const copyBtn = view.getByTestId('publish-wallet-copy-btn');
