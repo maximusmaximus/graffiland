@@ -30,6 +30,7 @@ import {
 } from '../utils/measurementUnits.js';
 import ArTrackingSettings from './ArTrackingSettings.jsx';
 import BrandLogo from './BrandLogo.jsx';
+import { requestLaunchSplashReplay } from './LaunchSplashOverlay.jsx';
 import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
 import MeasurementUnitSetting from './MeasurementUnitSetting.jsx';
@@ -58,6 +59,7 @@ export default function InfoTermsModal({
   onOpenArchive = null,
   onOpenPair = null,
   onOpenWelcome = null,
+  onReplaySplash = null,
   onStartMapMint = null,
   onStartMobileDraw = null,
   onOpenMobileMap = null,
@@ -1110,19 +1112,34 @@ export default function InfoTermsModal({
               </div>
 
               <div className="info-guide-footer">
-                {typeof onOpenWelcome === 'function' && (
+                <div className="info-guide-footer-actions">
+                  {typeof onOpenWelcome === 'function' && (
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      data-testid="info-reopen-intro-btn"
+                      onClick={() => {
+                        onClose?.();
+                        onOpenWelcome();
+                      }}
+                    >
+                      <XeroIcon emoji="👋" size={12} /> Intro Walkthrough
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-xs"
-                    data-testid="info-reopen-intro-btn"
+                    data-testid="info-replay-splash-btn"
+                    title="Replay the launch loading banner animation"
                     onClick={() => {
                       onClose?.();
-                      onOpenWelcome();
+                      if (typeof onReplaySplash === 'function') onReplaySplash();
+                      else requestLaunchSplashReplay();
                     }}
                   >
-                    <XeroIcon emoji="👋" size={12} /> Intro Walkthrough
+                    <XeroIcon emoji="🎬" size={12} /> Replay Intro
                   </button>
-                )}
+                </div>
                 <span className="info-footnote">
                   SPRAY.LAND Voxel Spray Can · Audiowide (SIL OFL 1.1) · Xero Emoji by Max Infeld
                   (CC BY 4.0)

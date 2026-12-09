@@ -358,6 +358,9 @@ describe('NotificationCenter UI: Bottom History Trigger, Swipe Up, Search, Filte
   test('3. Click & swipe-up open history from caught-up state, search/filter/paginate/delete work, and Back/swipe-down/Esc return to previous notifications', async () => {
     const { NotificationProvider, GlobalNotificationBell } = notifMod;
     const now = Date.now();
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayIso = new Date(Math.max(startOfToday.getTime(), now - 20 * 60_000)).toISOString();
     const deletedIds = [];
     const historyUrls = [];
 
@@ -373,7 +376,7 @@ describe('NotificationCenter UI: Bottom History Trigger, Swipe Up, Search, Filte
         actionLabel: 'Art',
         meta: { landTitle: 'The Butterscotch Giant', agentName: 'SecretBot99' },
         read: true,
-        createdAt: new Date(now - 20 * 60_000).toISOString()
+        createdAt: todayIso
       },
       {
         id: 'h-dao-1',
