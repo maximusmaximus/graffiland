@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AdminGuideTab from './AdminGuideTab.jsx';
+import AdminInfoBox from './AdminInfoBox.jsx';
 import {
   adminApi,
   clearAdminStepUpToken,
@@ -7,6 +9,17 @@ import {
   setAdminSessionToken
 } from './adminApi.js';
 
+const INFO_BOX_PREF_KEY = 'sprayland_admin_info_boxes';
+
+function readInfoBoxPref() {
+  try {
+    const raw = window.localStorage.getItem(INFO_BOX_PREF_KEY);
+    return raw === '0' ? false : true;
+  } catch {
+    return true;
+  }
+}
+
 const NAV_ITEMS = [
   { id: 'overview', icon: '⚡', label: 'Overview & Pulse' },
   { id: 'users', icon: '👤', label: 'Users 360°' },
@@ -14,7 +27,8 @@ const NAV_ITEMS = [
   { id: 'agents', icon: '🤖', label: 'AI Agents & MCP' },
   { id: 'actions', icon: '📡', label: 'Action Stream' },
   { id: 'schema', icon: '🗄️', label: 'Schema Vault' },
-  { id: 'access', icon: '🔐', label: 'RBAC & Audit Log' }
+  { id: 'access', icon: '🔐', label: 'RBAC & Audit Log' },
+  { id: 'guide', icon: '📖', label: 'Operator Guide' }
 ];
 
 function fmtTime(iso) {
@@ -47,6 +61,8 @@ export default function AdminPortalApp() {
   const [tokenDraft, setTokenDraft] = useState('');
 
   const [tab, setTab] = useState('overview');
+  const [showInfoBoxes, setShowInfoBoxes] = useState(readInfoBoxPref);
+  const [guideFocusSection, setGuideFocusSection] = useState('');
   const [notice, setNotice] = useState(null); // { tone: 'ok'|'warn'|'err', text: string }
   const [autoRefreshSec, setAutoRefreshSec] = useState(30);
   const [stepUpRem, setStepUpRem] = useState(0);
@@ -107,6 +123,23 @@ export default function AdminPortalApp() {
 
   const flash = useCallback((text, tone = 'ok') => {
     setNotice({ text, tone });
+  }, []);
+
+  const toggleInfoBoxes = useCallback(() => {
+    setShowInfoBoxes((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(INFO_BOX_PREF_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const openGuideSection = useCallback((sectionId = '') => {
+    setGuideFocusSection(sectionId);
+    setTab('guide');
   }, []);
 
   const loadSession = useCallback(async () => {
@@ -461,6 +494,9 @@ export default function AdminPortalApp() {
           Isolated operator console (<code>admin.spray.land</code>). Protected by Cloudflare Access,
           fail-closed RBAC, and Passkey step-up authentication.
         </p>
+        <div style={{ textAlign: 'left' }}>
+          <AdminInfoBox sectionKey="authGate" compact />
+        </div>
         {authError && (
           <div className="adm-banner err" role="alert" style={{ textAlign: 'left' }}>
             ⚠️ {authError}
@@ -600,6 +636,16 @@ export default function AdminPortalApp() {
                 {stepUpBusy ? 'Waiting for Passkey…' : '🔑 Elevate Passkey'}
               </button>
             )}
+            <button
+              type="button"
+              className={`adm-btn sm ${showInfoBoxes ? 'primary' : ''}`}
+              data-testid="admin-info-toggle-btn"
+              aria-pressed={showInfoBoxes}
+              onClick={toggleInfoBoxes}
+              title="Show or hide section explanation info boxes across all admin tabs"
+            >
+              ℹ️ Info: {showInfoBoxes ? 'ON' : 'OFF'}
+            </button>
             <select
               className="adm-select"
               aria-label="Auto-refresh interval"
@@ -644,6 +690,12 @@ export default function AdminPortalApp() {
                   </span>
                 </div>
               )}
+
+              <AdminInfoBox
+                sectionKey="overviewKpis"
+                visible={showInfoBoxes}
+                onOpenGuide={openGuideSection}
+              />
 
               <div className="adm-kpi-grid" data-testid="admin-overview-kpis">
                 <div className="adm-kpi" style={{ '--kpi-color': 'var(--accent)' }}>
@@ -700,6 +752,12 @@ export default function AdminPortalApp() {
                         : 'Audit Check Pending'}
                     </span>
                   </div>
+                  <AdminInfoBox
+                    sectionKey="securityPosture"
+                    visible={showInfoBoxes}
+                    compact
+                    onOpenGuide={openGuideSection}
+                  />
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 7, fontSize: 12.5 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span>Hardcoded ADMIN_EMAILS fallback</span>
@@ -749,6 +807,12 @@ export default function AdminPortalApp() {
                       Open Stream →
                     </button>
                   </div>
+                  <AdminInfoBox
+                    sectionKey="topActions"
+                    visible={showInfoBoxes}
+                    compact
+                    onOpenGuide={openGuideSection}
+                  />
                   {(overview?.topActions24h || []).length === 0 ? (
                     <div style={{ color: 'var(--muted)', fontSize: 12 }}>
                       No new events logged yet since migration 0027. Logins, MCP calls, approvals,
@@ -787,6 +851,12 @@ export default function AdminPortalApp() {
                       {fmtNum(overview.clientTelemetry.totals?.totalSessions)} sessions
                     </span>
                   </div>
+                  <AdminInfoBox
+                    sectionKey="clientTelemetry"
+                    visible={showInfoBoxes}
+                    compact
+                    onOpenGuide={openGuideSection}
+                  />
                   <div className="adm-kpi-grid">
                     <div className="adm-kpi" style={{ '--kpi-color': 'var(--accent)' }}>
                       <span className="adm-kpi-label">Calib Started / Locked</span>
@@ -825,6 +895,12 @@ export default function AdminPortalApp() {
                     View Full Chain →
                   </button>
                 </div>
+                <AdminInfoBox
+                  sectionKey="recentAudit"
+                  visible={showInfoBoxes}
+                  compact
+                  onOpenGuide={openGuideSection}
+                />
                 <div className="adm-table-wrap">
                   <table className="adm-table">
                     <thead>
@@ -859,6 +935,13 @@ export default function AdminPortalApp() {
                   </table>
                 </div>
               </section>
+
+              <AdminInfoBox
+                sectionKey="roadmap"
+                visible={showInfoBoxes}
+                compact
+                onOpenGuide={openGuideSection}
+              />
 
               <div className="adm-kpi-grid">
                 <div className="adm-kpi" style={{ '--kpi-color': '#9b5de5' }}>
@@ -897,6 +980,11 @@ export default function AdminPortalApp() {
                   Mask PII (screen-share safe)
                 </label>
               </div>
+              <AdminInfoBox
+                sectionKey="usersDirectory"
+                visible={showInfoBoxes}
+                onOpenGuide={openGuideSection}
+              />
               <div className="adm-toolbar">
                 <input
                   className="adm-input"
@@ -1026,6 +1114,13 @@ export default function AdminPortalApp() {
                 )}
               </div>
 
+              <AdminInfoBox
+                sectionKey="landsOpsHeader"
+                visible={showInfoBoxes}
+                compact
+                onOpenGuide={openGuideSection}
+              />
+
               <input
                 className="adm-input"
                 placeholder="Optional audit reason for next freeze / hide / cancel / mute action…"
@@ -1035,6 +1130,12 @@ export default function AdminPortalApp() {
 
               {opsSubtab === 'lands' && (
                 <>
+                  <AdminInfoBox
+                    sectionKey="landsSubtab"
+                    visible={showInfoBoxes}
+                    compact
+                    onOpenGuide={openGuideSection}
+                  />
                   <div className="adm-toolbar">
                     <input
                       className="adm-input"
@@ -1156,6 +1257,12 @@ export default function AdminPortalApp() {
 
               {opsSubtab === 'queue' && (
                 <>
+                  <AdminInfoBox
+                    sectionKey="queueSubtab"
+                    visible={showInfoBoxes}
+                    compact
+                    onOpenGuide={openGuideSection}
+                  />
                   <div className="adm-toolbar">
                     {['pending', 'cancelled', 'executed', 'rejected', 'all'].map((st) => (
                       <button
@@ -1247,6 +1354,12 @@ export default function AdminPortalApp() {
 
               {opsSubtab === 'sculptures' && (
                 <>
+                  <AdminInfoBox
+                    sectionKey="sculpturesSubtab"
+                    visible={showInfoBoxes}
+                    compact
+                    onOpenGuide={openGuideSection}
+                  />
                   <input
                     className="adm-input"
                     placeholder="Filter artworks by title, GLAND-*, UUID, or creator…"
@@ -1316,7 +1429,14 @@ export default function AdminPortalApp() {
               )}
 
               {opsSubtab === 'abuse' && (
-                <div className="adm-table-wrap">
+                <>
+                  <AdminInfoBox
+                    sectionKey="abuseSubtab"
+                    visible={showInfoBoxes}
+                    compact
+                    onOpenGuide={openGuideSection}
+                  />
+                  <div className="adm-table-wrap">
                   <table className="adm-table">
                     <thead>
                       <tr>
@@ -1397,6 +1517,7 @@ export default function AdminPortalApp() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </section>
           )}
@@ -1411,12 +1532,11 @@ export default function AdminPortalApp() {
                     {me.runtime?.opsMcpConfigured ? 'Active · Service Auth' : 'Disabled until CF Access set'}
                   </span>
                 </div>
-                <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>
-                  Endpoint: <code>POST https://api.spray.land/api/admin/mcp</code> (JSON-RPC 2.0).
-                  Fail-closed behind a Cloudflare Access <strong>Service Auth</strong> token (
-                  <code>CF-Access-Client-Id</code> / <code>CF-Access-Client-Secret</code>). All PII
-                  is redacted and every call is hash-chain logged to <code>admin_audit_log</code>.
-                </p>
+                <AdminInfoBox
+                  sectionKey="opsMcp"
+                  visible={showInfoBoxes}
+                  onOpenGuide={openGuideSection}
+                />
                 <div className="adm-kpi-grid">
                   {(me.opsMcpTools || []).map((t) => (
                     <div key={t.name} className="adm-kpi" style={{ '--kpi-color': 'var(--blue)' }}>
@@ -1439,6 +1559,12 @@ export default function AdminPortalApp() {
                     onChange={(e) => setAgentQuery(e.target.value)}
                   />
                 </div>
+                <AdminInfoBox
+                  sectionKey="pairedAgents"
+                  visible={showInfoBoxes}
+                  compact
+                  onOpenGuide={openGuideSection}
+                />
                 <div className="adm-table-wrap">
                   <table className="adm-table">
                     <thead>
@@ -1523,6 +1649,11 @@ export default function AdminPortalApp() {
                   </button>
                 </div>
               </div>
+              <AdminInfoBox
+                sectionKey="actionStream"
+                visible={showInfoBoxes}
+                onOpenGuide={openGuideSection}
+              />
               <div className="adm-toolbar">
                 <select
                   className="adm-select"
@@ -1649,12 +1780,11 @@ export default function AdminPortalApp() {
                   onChange={(e) => setSchemaQuery(e.target.value)}
                 />
               </div>
-              <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>
-                Columns marked <strong>VAULT BLOCKED</strong> (e.g.{' '}
-                <code>encrypted_wallet_json</code>, WebAuthn challenges, private keys) are
-                physically stripped by <code>shared/adminSecurity.mjs</code> across all APIs, audits,
-                and Phase 3 SQL exports — even for <code>super_admin</code>.
-              </p>
+              <AdminInfoBox
+                sectionKey="schemaVault"
+                visible={showInfoBoxes}
+                onOpenGuide={openGuideSection}
+              />
               <div className="adm-table-wrap">
                 <table className="adm-table">
                   <thead>
@@ -1729,6 +1859,12 @@ export default function AdminPortalApp() {
                     <h2 className="adm-card-title">👥 RBAC Role Assignments</h2>
                     <span className="adm-pill gold">Requires Passkey Step-Up</span>
                   </div>
+                  <AdminInfoBox
+                    sectionKey="rbacAssignments"
+                    visible={showInfoBoxes}
+                    compact
+                    onOpenGuide={openGuideSection}
+                  />
                   {isSuperAdmin && (
                     <form
                       onSubmit={async (e) => {
@@ -1864,6 +2000,12 @@ export default function AdminPortalApp() {
                   <div className="adm-card-head">
                     <h2 className="adm-card-title">📋 Least-Privilege Role Matrix</h2>
                   </div>
+                  <AdminInfoBox
+                    sectionKey="roleMatrix"
+                    visible={showInfoBoxes}
+                    compact
+                    onOpenGuide={openGuideSection}
+                  />
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {(rbacData.roles || []).map((r) => (
                       <div
@@ -1932,6 +2074,11 @@ export default function AdminPortalApp() {
                     </button>
                   </div>
                 </div>
+                <AdminInfoBox
+                  sectionKey="auditLog"
+                  visible={showInfoBoxes}
+                  onOpenGuide={openGuideSection}
+                />
                 {chainResult && (
                   <div className={`adm-banner ${chainResult.ok ? 'ok' : 'err'}`}>
                     <span className="mono">
@@ -1994,6 +2141,21 @@ export default function AdminPortalApp() {
               </section>
             </>
           )}
+
+          {/* 8. INTERACTIVE OPERATOR GUIDE */}
+          {tab === 'guide' && (
+            <AdminGuideTab
+              me={me}
+              stepUpRem={stepUpRem}
+              showInfoBoxes={showInfoBoxes}
+              onToggleInfoBoxes={toggleInfoBoxes}
+              focusSection={guideFocusSection}
+              onJumpToTab={(nextTab) => {
+                setGuideFocusSection('');
+                setTab(nextTab);
+              }}
+            />
+          )}
         </main>
       </div>
 
@@ -2043,6 +2205,15 @@ export default function AdminPortalApp() {
             </div>
             {selectedUser360 && (
               <>
+                <AdminInfoBox
+                  sectionKey="user360Drawer"
+                  visible={showInfoBoxes}
+                  compact
+                  onOpenGuide={(sec) => {
+                    setSelectedUser360(null);
+                    openGuideSection(sec);
+                  }}
+                />
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <span className="adm-pill mono">Wallet: {selectedUser360.user.walletAddress}</span>
                   <span className="adm-pill teal mono">

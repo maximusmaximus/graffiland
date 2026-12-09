@@ -5,6 +5,64 @@ import { api } from '../utils/api.js';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
+const INLINE_INFO_PREF_KEY = 'sprayland_inline_admin_info_boxes';
+
+const INFO_ACCENT = {
+  teal: { border: 'rgba(0,245,212,0.32)', bar: '#00f5d4', bg: 'rgba(0,245,212,0.06)' },
+  blue: { border: 'rgba(56,189,248,0.32)', bar: '#38bdf8', bg: 'rgba(56,189,248,0.06)' },
+  pink: { border: 'rgba(255,62,127,0.32)', bar: '#ff3e7f', bg: 'rgba(255,62,127,0.06)' },
+  gold: { border: 'rgba(255,209,102,0.32)', bar: '#ffd166', bg: 'rgba(255,209,102,0.06)' }
+};
+
+function PanelInfoBox({ id, emoji, title, summary, chips = [], tone = 'teal', visible = true }) {
+  if (!visible) return null;
+  const palette = INFO_ACCENT[tone] || INFO_ACCENT.teal;
+  return (
+    <aside
+      role="note"
+      aria-label={`About ${title}`}
+      data-testid={`inline-admin-info-${id}`}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 5,
+        padding: '8px 11px',
+        borderRadius: 9,
+        background: palette.bg,
+        border: `1px solid ${palette.border}`,
+        borderLeft: `3px solid ${palette.bar}`,
+        fontSize: 11.5,
+        lineHeight: 1.45
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--text)', fontWeight: 700 }}>
+        <span aria-hidden="true">{emoji}</span>
+        <span>{title}</span>
+      </div>
+      <div style={{ color: 'var(--muted)' }}>{summary}</div>
+      {chips.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+          {chips.map((c) => (
+            <span
+              key={c}
+              style={{
+                fontSize: 10.5,
+                padding: '1.5px 7px',
+                borderRadius: 99,
+                background: 'rgba(0,0,0,0.28)',
+                border: '1px solid rgba(255,255,255,0.1)',
+                color: 'var(--muted)'
+              }}
+            >
+              {c}
+            </span>
+          ))}
+        </div>
+      )}
+    </aside>
+  );
+}
+
 export default function AdminPanel({ user, config, onModerationChange, onSelectSculpture }) {
   const [items, setItems] = useState([]);
   const [metrics, setMetrics] = useState(null);
@@ -13,6 +71,25 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [reasonDrafts, setReasonDrafts] = useState({});
+  const [showInfo, setShowInfo] = useState(() => {
+    try {
+      return window.localStorage.getItem(INLINE_INFO_PREF_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+
+  function toggleShowInfo() {
+    setShowInfo((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(INLINE_INFO_PREF_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
 
   const loadAll = useCallback(async () => {
     if (!user?.isAdmin) return;
@@ -102,6 +179,16 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
           <strong>Moderation &amp; Chain Operations</strong>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button
+            type="button"
+            className="btn btn-xs"
+            data-testid="inline-admin-info-toggle"
+            aria-pressed={showInfo}
+            onClick={toggleShowInfo}
+            style={{ fontSize: 11 }}
+          >
+            ℹ️ Info: {showInfo ? 'ON' : 'OFF'}
+          </button>
           <a
             href="https://admin.spray.land"
             target="_blank"
@@ -120,6 +207,16 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
           <span className="badge">IPFS: {config?.ipfsProvider}</span>
         </div>
       </div>
+
+      <PanelInfoBox
+        id="overview"
+        emoji="🧭"
+        tone="blue"
+        visible={showInfo}
+        title="Quick Moderation Shortcut vs. Full God-Mode Portal"
+        summary="This inline panel covers fast moderation, telemetry, and abuse controls right inside spray.land. Open admin.spray.land for Users 360°, Land Freeze/OG Purge, Stuck Queue Rescue, Action Stream, Schema Vault, RBAC roles, Passkey step-up, the SHA-256 audit chain, and the full Operator Guide."
+        chips={['⚡ Fast inline triage', '⛓️ Same RBAC & audit log', '🛡️ Full console at admin.spray.land']}
+      />
 
       {error && (
         <div className="card" style={{ borderColor: 'rgba(255,77,109,0.5)', color: '#ffb3c1' }}>
@@ -141,6 +238,15 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
                 : 'Healthy'}
             </span>
           </div>
+          <PanelInfoBox
+            id="telemetry"
+            emoji="📡"
+            tone="teal"
+            visible={showInfo}
+            title="What Operational Telemetry Tracks"
+            summary="Shows live backend health: today’s gas-free relayer mint count, Pinata IPFS upload failures (24h), rate-limit trips (24h), and total sculptures / revisions / ORB landmark packs."
+            chips={['⛓️ Relayer ops today', '📌 Pinata 24h errors', '🚨 Active ops alerts']}
+          />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: 8, fontSize: 12 }}>
             <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
               <div style={{ color: 'var(--muted)', fontSize: 11 }}>Relayer Ops Today</div>
@@ -199,6 +305,15 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
               {metrics.clientTelemetry.totalSessions || 0} sessions · {metrics.clientTelemetry.totalEvents || 0} events
             </span>
           </div>
+          <PanelInfoBox
+            id="funnel"
+            emoji="📊"
+            tone="blue"
+            visible={showInfo}
+            title="What the Client Sensor & Activation Funnel Shows"
+            summary="Privacy-safe 14-day mobile AR rollup (zero PII, zero camera frames, 6-char ≈100m geohashes) tracking calibration lock rate, median lock time, first brushstroke → mint conversion, and top 'i' help taps."
+            chips={['🎯 Calib lock %', '🧱 Drop-off sensor', 'ℹ️ Top help friction']}
+          />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8, fontSize: 12 }}>
             <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
               <div style={{ color: 'var(--muted)', fontSize: 11 }}>Calibration Lock %</div>
@@ -280,6 +395,16 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
               {abuseReport.summary?.tickerSuppressedCount || 0} ticker muted
             </span>
           </div>
+
+          <PanelInfoBox
+            id="abuse"
+            emoji="🚫"
+            tone="gold"
+            visible={showInfo}
+            title="How Progressive Slowdown & Mutes Work"
+            summary="Automatic rate limits ramp gently (L1 Cooldown at 3 strikes: 5s→3m, L2 Micro-PoW at 15, L3 Cooling Box at 30; −1 strike every 30 min). Clear Strikes unblocks false positives; Mute 24h adds 5 strikes, locks for 24h, and hides the actor from the live ticker."
+            chips={['📉 −1 strike / 30 min', '✅ Clear = unblock user', '🔇 Mute = 24h + ticker off']}
+          />
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: 8, fontSize: 12 }}>
             <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
@@ -400,7 +525,16 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
         Physical-property safety complaints, DMCA/IP takedown notices, or severe policy violations can be hidden immediately with an explicit audit reason below. All on-chain ERC-721 provenance and IPFS revisions remain transparent while public map/AR feeds suppress hidden items.
       </div>
 
-      <div className="card" style={{ overflowX: 'auto' }}>
+      <div className="card" style={{ overflowX: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <PanelInfoBox
+          id="queue"
+          emoji="🗿"
+          tone="pink"
+          visible={showInfo}
+          title="3D Artwork Moderation Queue"
+          summary="Click any title to inspect the artwork in 3D, check its Proof-of-Location (PoL) score out of 100, enter an audit reason, and Hide or Unhide it. Hiding removes it from public feeds & purges OG previews without altering the on-chain NFT."
+          chips={['📍 PoL 0–100 score', '🔒 Soft-hide (reversible)', '🧹 Auto-purges OG cache']}
+        />
         {loading ? (
           <div style={{ padding: 20, color: 'var(--muted)' }}>Loading moderation queue...</div>
         ) : items.length === 0 ? (

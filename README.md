@@ -4,8 +4,9 @@
 
 - **Live App**: https://spray.land
 - **Live Edge API & WebSocket Hub**: https://api.spray.land *(Worker fallback: https://graffiland-api.maxinfeld-artshow.workers.dev)*
+- **Isolated Admin Console (`noindex`, Zero-Trust)**: https://admin.spray.land *(Specs: [`client/src/admin/README.md`](client/src/admin/README.md) · Guide: [`docs/ADMIN_PORTAL_SETUP.md`](docs/ADMIN_PORTAL_SETUP.md))*
 - **Agent Discovery & Docs**: [`/llms.txt`](https://spray.land/llms.txt) · [`/llms-full.txt`](https://spray.land/llms-full.txt) · [`/openapi.json`](https://spray.land/openapi.json) · [`/.well-known/agent-card.json`](https://spray.land/.well-known/agent-card.json) · [`/.well-known/mcp/server-card.json`](https://spray.land/.well-known/mcp/server-card.json) · [`/.well-known/agent-skills/index.json`](https://spray.land/.well-known/agent-skills/index.json)
-- **Deep Tooling & API Reference**: [`docs/TOOLING_AND_EXAMPLES.md`](docs/TOOLING_AND_EXAMPLES.md) · [`docs/ENCRYPTED_LOCATION_CHAT.md`](docs/ENCRYPTED_LOCATION_CHAT.md) · [`docs/AGENTIC_ARCHITECTURE_PROPOSAL.md`](docs/AGENTIC_ARCHITECTURE_PROPOSAL.md)
+- **Deep Tooling & API Reference**: [`docs/TOOLING_AND_EXAMPLES.md`](docs/TOOLING_AND_EXAMPLES.md) · [`docs/ENCRYPTED_LOCATION_CHAT.md`](docs/ENCRYPTED_LOCATION_CHAT.md) · [`docs/AGENTIC_ARCHITECTURE_PROPOSAL.md`](docs/AGENTIC_ARCHITECTURE_PROPOSAL.md) · [`docs/ADMIN_PORTAL_SETUP.md`](docs/ADMIN_PORTAL_SETUP.md)
 
 ---
 
@@ -18,7 +19,8 @@
 5. [Key Feature Examples](#key-feature-examples)
 6. [Land Lifecycle, Quests & 5% / 3% / 2% Economics](#land-lifecycle-quests--5--3--2-economics)
 7. [Spatial Tracking, Security & Privacy Guardrails](#spatial-tracking-security--privacy-guardrails)
-8. [Repository Structure, Local Dev, Testing & Deployment](#repository-structure-local-dev-testing--deployment)
+8. [🛡️ God-Mode Admin Portal (`admin.spray.land`)](#️-god-mode-admin-portal-adminsprayland)
+9. [Repository Structure, Local Dev, Testing & Deployment](#repository-structure-local-dev-testing--deployment)
 
 ---
 
@@ -62,11 +64,11 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Frontend UI** | React 19, Vite 6, Three.js (`0.174`), MapLibre GL 3D, Leaflet, XeroEmoji | `client/src/App.jsx`, `MobileStudio.jsx`, `DesktopHub.jsx`, `MapView3D.jsx`, `SculptureModal.jsx` |
 | **AR, Computer Vision & Sensor Fusion** | WebXR `immersive-ar` (`dom-overlay`), Web Worker ORB (`FAST` + `rBRIEF-256`), WMM-2025 True North + Gyro/Compass Fusion, Gyro-Compensated Visual Odometry, Live PMREM Reflections, Foreground Occlusion | `client/src/utils/arCalibrationManager.js`, `arSensorFusion.js`, `arSpatialDrawTracker.js`, `webxrArSession.js`, `client/src/workers/orbWorker.js`, `ProofOfLocation.js`, `ForegroundOcclusion.js` |
-| **Edge Backend & Local Dev** | Cloudflare Workers (`nodejs_compat`), D1 SQLite (48 tables), R2 Object Storage, KV, `PairCoordinator` Durable Object; standalone Node/Express + `node:sqlite` + `ws` for local HTTPS dev | `worker/src/index.js`, `worker/src/mediaStore.js`, `worker/schema.sql`, `server/index.mjs`, `server/db.mjs` |
+| **Edge Backend & Local Dev** | Cloudflare Workers (`nodejs_compat`), D1 SQLite (82 tables), R2 Object Storage, KV, `PairCoordinator` Durable Object; standalone Node/Express + `node:sqlite` + `ws` for local HTTPS dev | `worker/src/index.js`, `worker/src/mediaStore.js`, `worker/schema.sql`, `server/index.mjs`, `server/db.mjs` |
 | **Shared Domain Services** | Pure zero-Node-builtin ESM modules shared identically by Worker & Express | `shared/mcpService.mjs`, `shared/agentDiscovery.mjs`, `shared/agentQuestService.mjs`, `shared/landmarkService.mjs`, `shared/telemetryService.mjs`, `shared/sculpturePlacement.mjs`, `shared/chatService.mjs`, `shared/pinService.mjs` |
 | **Agent Tooling & Discovery** | HTTP JSON-RPC MCP (`/api/mcp`), Stdio MCP binary (`npx graffiland-mcp`), Autonomous CLI (`npx graffiland`), WebMCP (`navigator.modelContext`), RFC 9727 / SEP-2127 / A2A / Skills Index, Markdown content negotiation | `bin/graffiland-mcp.mjs`, `bin/graffiland.mjs`, `shared/mcp/toolSchemas.mjs`, `client/src/utils/webMcpBridge.js`, `scripts/generate-agent-discovery.mjs` |
 | **Smart Contracts** | Solidity + OpenZeppelin (`ERC-721`, `ERC-2981`, `ERC-4906`, `EIP-7572`) on Robinhood Chain Testnet (`46630`) / Mainnet (`4663`) | `contracts/GraffilandNFT.sol`, `GraffilandLandDeed.sol`, `GraffilandMarketplace.sol`, `GraffilandRoyaltyRouter.sol` |
-| **Observability & Telemetry** | Privacy-safe batched client sensor & funnel telemetry (`POST /api/telemetry/batch`), 14-day D1 rollups via 30-min cron, Admin Funnel Dashboard, sliding-window D1 rate limits | `client/src/utils/clientTelemetry.js`, `shared/telemetryService.mjs`, `shared/monitoringService.mjs`, `AdminPanel.jsx` |
+| **Observability, Admin & Telemetry** | Isolated Zero-Trust Admin Portal (`admin.spray.land`), 6-role RBAC, Passkey step-up, SHA-256 audit chain, 7-tool read-only Ops MCP, Cloudflare Basin export hook, privacy-safe 14-day AR funnel telemetry | `client/src/admin/*`, `shared/adminSecurity.mjs`, `shared/adminService.mjs`, `shared/adminMcpService.mjs`, `clientTelemetry.js`, `AdminPanel.jsx` |
 
 ---
 
@@ -176,7 +178,7 @@ Defined in [`bin/graffiland.mjs`](bin/graffiland.mjs) (configure `GRAFFILAND_API
 | **Sculptures, Models & Revisions** | `GET /api/sculptures`, `POST /api/sculptures/publish`, `GET /api/sculptures/:id/model.glb`, `GET /api/sculptures/:id/metadata.json`, `POST /api/sculptures/:id/visibility`, `POST /api/sculptures/:id/transfer` |
 | **ORB Landmarks, Chat & Pins** | `POST /api/lands/:parcelId/landmark-pack`, `POST /api/lands/:parcelId/landmark-pack/fetch`, `POST /api/sculptures/:id/chat/*`, `POST /api/sculptures/:id/pins/batch`, `POST /api/sculptures/:id/pins/unlock` |
 | **MCP, Pairing & Signatures** | `POST /api/mcp`, `POST /api/mcp/pairings/connect`, `POST /api/agent/sessions`, `POST /api/agent/sessions/:code/sculpture`, `POST /api/signatures/requests/:id/agent-sign` |
-| **Telemetry & Admin** | `POST /api/telemetry/batch`, `GET /api/admin/metrics`, `POST /api/admin/media/offload-batch`, `GET /api/admin/sculptures` |
+| **Telemetry & Admin** | `POST /api/telemetry/batch`, `/api/admin/v2/*` *(same-origin on `admin.spray.land`)*, `POST /api/admin/mcp` *(7 read-only Ops MCP tools)*, `GET /api/admin/metrics`, `GET/POST /api/admin/abuse*`, `POST /api/admin/media/offload-batch`, `GET /api/admin/sculptures` |
 
 ---
 
@@ -370,20 +372,40 @@ In addition to the original 34 spatial/asset/chat/deed MCP tools, the framework 
 
 ---
 
+## 🛡️ God-Mode Admin Portal (`admin.spray.land`)
+
+SPRAY.LAND ships a dedicated, isolated **Phase 1 God-Mode Admin Portal** (`client/admin/index.html` → `dist/admin/index.html`) served strictly from **`https://admin.spray.land`** so public `spray.land` users never download admin UI assets.
+
+- 📘 **Full Technical Specs & API Contract**: [`client/src/admin/README.md`](client/src/admin/README.md)
+- 📖 **Complete Operator Setup & Feature Guide**: [`docs/ADMIN_PORTAL_SETUP.md`](docs/ADMIN_PORTAL_SETUP.md)
+
+| Pillar | Specification |
+| :--- | :--- |
+| **🌐 Origin & Headers** | Same-origin API calls (`/api/admin/v2/*`), `no-store`, `noindex`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Content-Signal: search=no, ai-input=no, ai-train=no`, strict CSP |
+| **🪪 Edge Zero Trust** | Fail-closed `ADMIN_EMAILS` + RS256 Cloudflare Access JWT verification (`CF_ACCESS_TEAM_DOMAIN` & `CF_ACCESS_AUD`) with Google session email match check |
+| **🎭 6-Role RBAC + JIT** | `super_admin`, `ops_admin`, `feature_manager`, `trust_safety`, `analyst_readonly` *(auto PII-masked)*, `support_agent` — optional `4h / 24h / 7d / 30d` JIT expiry & last-`super_admin` lockout guard |
+| **🔑 Passkey Step-Up** | WebAuthn ES256 (`rpId: spray.land`), `10 min` opaque `stp_...` token (`sessionStorage`-only, SHA-256 hash in D1), enforces `428 STEP_UP_REQUIRED` on RBAC grant/revoke |
+| **🔒 Zero-Exposure Vault** | **26 exact secret columns** + **8 substring patterns** (`encrypted_wallet_json`, private keys, challenges, `token_hash`) stripped recursively — even for `super_admin` |
+| **⛓️ Audit Chain & CSV** | Append-only SHA-256 hash-chained `admin_audit_log` (18 canonical fields from `GENESIS`) + in-app verifier + RFC 4180 formula-injection-safe CSV exports |
+| **🧭 8 Built-In Sections** | ⚡ Overview & Pulse · 👤 Users 360° *(+ PII mask & slide-over drawer)* · 🗺️ Lands & Moderation *(Lands / Queue Rescue / 3D Art / Abuse)* · 🤖 AI Agents & MCP · 📡 Action Stream *(30d D1 + Basin hook)* · 🗄️ Schema Vault *(82 tables)* · 🔐 RBAC & Audit Log · 📖 Interactive Operator Guide — all with toggleable **ℹ️ section info boxes** |
+| **🔌 Read-Only Ops MCP** | `POST https://api.spray.land/api/admin/mcp` (JSON-RPC 2.0) — **7 strictly read-only, PII-redacted, hash-chain audited tools** gated behind Cloudflare Access Service Auth tokens |
+
+---
+
 ## Repository Structure, Local Dev, Testing & Deployment
 
 ### Repository Structure
 | Path | Purpose |
 | :--- | :--- |
-| `client/` | React 19 + Three.js + MapLibre GL + Vite frontend (`App.jsx`, `MobileStudio.jsx`, `DesktopHub.jsx`, `studio/*`, `hooks/*`, `utils/*`, `workers/orbWorker.js`) |
-| `worker/` | Cloudflare Worker API (`src/index.js`, `src/crypto.js`, `src/mediaStore.js`), `PairCoordinator` Durable Object, `wrangler.toml`, `schema.sql`, and additive D1 `migrations/0002..0018` |
+| `client/` | React 19 + Three.js + MapLibre GL + Vite frontend (`App.jsx`, `MobileStudio.jsx`, `DesktopHub.jsx`, `studio/*`, `hooks/*`, `utils/*`, `workers/orbWorker.js`, and isolated `admin/` portal) |
+| `worker/` | Cloudflare Worker API (`src/index.js`, `src/crypto.js`, `src/mediaStore.js`), `PairCoordinator` Durable Object, `wrangler.toml`, `schema.sql`, and additive D1 `migrations/0002..0027` |
 | `server/` | Standalone Node/Express + `node:sqlite` + WebSocket server for local HTTPS development |
 | `shared/` | Pure ESM domain services (MCP, Agent Discovery, Triggers, Links, Transport, Consensus Keys, Land DAO, Proposal Queues, Activity Builder & Templates, Quests, Landmarks, Telemetry, Placement, Chat, Pins, Passkeys, Marketplace) |
 | `bin/` | `graffiland-mcp.mjs` (Stdio MCP server) and `graffiland.mjs` (Autonomous Agent CLI) |
 | `contracts/` | `GraffilandNFT.sol`, `GraffilandLandDeed.sol`, `GraffilandSnapshotNFT.sol`, `GraffilandLandTreasury.sol`, `GraffilandMarketplace.sol`, `GraffilandRoyaltyRouter.sol` + compile/deploy scripts |
 | `scripts/` | `build-pages.mjs`, `deploy-pages.mjs`, `generate-agent-discovery.mjs`, `backfill-r2-media.mjs`, `export-testnet-snapshot.mjs`, `replay-mainnet-genesis.mjs` |
 | `tests/` | 128 automated suites (**535 tests**) covering backend, Worker hardening, MCP/CLI, AR/WebXR calibration, React JSDOM UI, and Headless Chrome multi-viewport overflow E2E |
-| `docs/` | [`TOOLING_AND_EXAMPLES.md`](docs/TOOLING_AND_EXAMPLES.md), [`ENCRYPTED_LOCATION_CHAT.md`](docs/ENCRYPTED_LOCATION_CHAT.md), [`AGENTIC_ARCHITECTURE_PROPOSAL.md`](docs/AGENTIC_ARCHITECTURE_PROPOSAL.md) |
+| `docs/` | [`ADMIN_PORTAL_SETUP.md`](docs/ADMIN_PORTAL_SETUP.md), [`TOOLING_AND_EXAMPLES.md`](docs/TOOLING_AND_EXAMPLES.md), [`ENCRYPTED_LOCATION_CHAT.md`](docs/ENCRYPTED_LOCATION_CHAT.md), [`AGENTIC_ARCHITECTURE_PROPOSAL.md`](docs/AGENTIC_ARCHITECTURE_PROPOSAL.md), [`DISASTER_RECOVERY.md`](docs/DISASTER_RECOVERY.md), [`SPRAY_LAND_FRAMEWORK_PRD.md`](docs/SPRAY_LAND_FRAMEWORK_PRD.md) |
 
 ### Local Development
 ```bash
