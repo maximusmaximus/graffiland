@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
+import { BRAND_TAGLINE, LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { buildAgenticQuickStartPrompt } from '../../../shared/landSignatureMessage.mjs';
 import { API_BASE } from '../utils/api.js';
 import { AR_WALKTHROUGH_SENSORS } from '../utils/arSensorPermissions.js';
@@ -596,7 +596,7 @@ export default function FirstVisitWelcomeOverlay({
             </div>
 
             <p className="welcome-hero-tagline" data-testid="welcome-hero-tagline">
-              Make art in 3D in the real world — make your own land and help develop others.
+              {BRAND_TAGLINE}
             </p>
 
             <div className="welcome-top-pills">

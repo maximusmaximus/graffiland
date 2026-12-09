@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
+import { BRAND_TAGLINE, LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import {
   buildAutonomousAgentPrompt,
   buildPropertyOwnerPrompt,
@@ -140,9 +140,7 @@ export default function DesktopIntroBanner({
       <div className="desktop-intro-headline-row">
         <div className="desktop-intro-headline">
           <BrandLogo variant="lockup" height={28} />
-          <span>
-            Make art in 3D in the real world — make your own land and help develop others.
-          </span>
+          <span>{BRAND_TAGLINE}</span>
         </div>
 
         <div className="desktop-intro-controls">

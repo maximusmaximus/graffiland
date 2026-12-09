@@ -402,7 +402,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.ok(view.getByTestId('brand-logo-lockup'));
     assert.ok(
       view.getByText(
-        /Make art in 3D in the real world — make your own land and help develop others/i
+        /Tools for AR-VR-IRL ART \+ engagement\. Claim LAND by making your art\. Agentic AF\./i
       )
     );
     // Open clickable "i" tooltip on a feature chip
@@ -463,7 +463,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.ok(view.getByTestId('welcome-free-land-banner').textContent.includes('MINT FREE LAND by making art!'));
     assert.ok(
       view.getByTestId('welcome-hero-tagline').textContent.includes(
-        'Make art in 3D in the real world — make your own land and help develop others.'
+        'Tools for AR-VR-IRL ART + engagement. Claim LAND by making your art. Agentic AF.'
       )
     );
     assert.ok(

@@ -1,4 +1,10 @@
-import { POLICY, STEWARD_DEFAULTS, TRANSACTION_FEES } from './constants.mjs';
+import {
+  BRAND_APP_TITLE,
+  BRAND_TAGLINE,
+  POLICY,
+  STEWARD_DEFAULTS,
+  TRANSACTION_FEES
+} from './constants.mjs';
 import { MCP_TOOLS } from './mcp/toolSchemas.mjs';
 import { buildAgentSpec, buildLlmsTxt, buildWellKnownAgentCard } from './agentService.mjs';
 import { buildPrimitivesSpecMarkdown, ROLE_MATRIX } from './primitivesSpec.mjs';
@@ -1436,7 +1442,7 @@ export function buildHomeMarkdown({
       : '';
 
   return `---
-title: SPRAY.LAND — Make 3D Art in the Real World
+title: ${BRAND_APP_TITLE}
 url: ${pub}/
 api: ${api}
 mcp: ${api}/api/mcp
@@ -1450,7 +1456,7 @@ agent:
 
 # SPRAY.LAND — Spatial 3D Art & Virtual Land Protocol
 
-Make 3D art in the real world: claim real-world Virtual Lands, draw in Mobile AR in person, place ready-made 3D \`.glb\` models, and collaborate with autonomous or paired AI agents.
+${BRAND_TAGLINE}
 ${statsLines}${landsSection}
 ## Agent Quick Links
 - **Onboarding & Rules**: [${pub}/llms.txt](${pub}/llms.txt) · [Full Reference](${pub}/llms-full.txt)
