@@ -282,8 +282,26 @@ export const ADMIN_SECTION_INFO = Object.freeze({
     endpoint: 'GET /api/admin/v2/agents',
     guideSection: 'agents',
     details: [
-      'Filter by agent name, @owner handle, or pairing code substring. Note: /api/admin/v2/agents also returns autonomous EIP-191 steward accounts in JSON while this table focuses on GLP-* pairings.',
+      'Filter by agent name, @owner handle, or pairing code substring — this same filter also searches the Autonomous EIP-191 Land Stewards table right below.',
       'For analyst_readonly callers, agent EVM wallet addresses returned by the API are automatically redacted.'
+    ]
+  },
+
+  autonomousStewards: {
+    id: 'autonomousStewards',
+    icon: '🏛️',
+    tone: 'purple',
+    title: 'Autonomous EIP-191 Land Stewards',
+    summary:
+      'Displays independent AI agent accounts registered via EIP-191 wallet challenge (zero Google OAuth), including land slots, awakened parcels, XP, and reputation.',
+    chips: ['🧩 Shows framework', '📦 Used / Max land slots', '⭐ Awakened + XP / Rep'],
+    permission: 'admin:agents:read',
+    endpoint: 'GET /api/admin/v2/agents (accounts)',
+    guideSection: 'agents',
+    details: [
+      'Starter agents begin with 3 dormant land slots and unlock +2 slots per human-awakened land (up to 50 max).',
+      'Shares the search box in the Paired AI Agents card above (matches steward name, framework, or agentId).',
+      'EVM wallet addresses are automatically masked (0x1234…abcd) for analyst_readonly callers.'
     ]
   },
 
@@ -293,13 +311,13 @@ export const ADMIN_SECTION_INFO = Object.freeze({
     tone: 'teal',
     title: 'Unified User & Agent Action Stream',
     summary:
-      'Chronological server-side activity tape across auth logins, MCP tool calls, and mobile/agent approvals — with click-to-expand JSON and safe CSV export.',
+      'Chronological server-side activity tape across all 6 categories (auth, mcp, approval, land, sculpture, moderation) — with expandable JSON and safe CSV export.',
     chips: ['🔥 30d hot in D1', '🖱️ Click row → full JSON', '🛡️ Formula-safe CSV export'],
     permission: 'admin:actions:read (flush: admin:media:offload)',
     endpoint: 'GET /api/admin/v2/actions · POST /actions/flush-basin',
     guideSection: 'actions',
     details: [
-      'Currently instrumented live emitters: auth.google_login, mcp.<tool>, approval.mobile_sign, and approval.agent_sign.',
+      'Live emitters cover all 6 filter categories: auth (google_login), mcp (mcp.<tool>), approval (mobile_sign, agent_sign), land (claim, volume_update, checkin, settings_update), sculpture (publish, visibility_update, edit, transfer), and moderation (land_freeze/unfreeze, queue_cancel, abuse_clear, abuse_mute, sculpture_hide/unhide).',
       'Export CSV downloads up to 250 filtered rows, neutralizes Excel formula injection (=, +, -, @, tab, CR), strips forbidden columns, and logs an audit entry.',
       'When Cloudflare Basin secrets are set, cron streams unexported rows to R2 Iceberg every 30 min (keeping a 60d outage buffer), or click 🌊 Flush to Basin to push 500 rows now.'
     ]
@@ -336,7 +354,7 @@ export const ADMIN_SECTION_INFO = Object.freeze({
     guideSection: 'access',
     details: [
       'Tap "🔑 Elevate Passkey" in the top bar BEFORE granting or revoking a role, otherwise the API returns 428 STEP_UP_REQUIRED.',
-      'A mandatory reason (at least 3 characters) is required on every grant and logged to the SHA-256 audit chain.',
+      'A mandatory reason (at least 3 characters) is required on every grant; use the dedicated revoke reason input right above the assignments table before clicking Revoke.',
       'Safety rails: autonomous agent:* accounts cannot receive human admin roles, and revoking the very last active super_admin is blocked (409) to prevent lockout.'
     ]
   },
@@ -618,11 +636,11 @@ export const ADMIN_GUIDE_SECTIONS = Object.freeze([
         ]
       },
       {
-        heading: '🤖 Paired AI Agents (GLP-*)',
+        heading: '🤖 Paired AI Agents (GLP-*) & 🏛️ Autonomous Stewards',
         items: [
-          'Tracks GLP-XXXX-XXXX-XXXX-XXXX pairing codes linking human property owners to personal AI assistants.',
-          'Filter by agent name, @owner handle, or pairing code to verify connected vs pending status and last active timestamp.',
-          'Tip: Public worldbuilding MCP lives at POST /api/mcp (60 tools); Ops MCP is exclusively for internal monitoring bots.'
+          'Paired Agents table tracks GLP-XXXX-XXXX-XXXX-XXXX pairing codes linking human property owners to personal AI assistants (connected vs pending + last active UTC).',
+          'Autonomous EIP-191 Land Stewards table lists independent agent accounts with framework badge, wallet (masked for analyst_readonly), used/max land slots, awakened lands count, XP/reputation, status, and last seen timestamp.',
+          'Both tables share the filter bar above. Public worldbuilding MCP lives at POST /api/mcp (60 tools); Ops MCP is exclusively for internal monitoring bots.'
         ]
       }
     ]
@@ -639,7 +657,7 @@ export const ADMIN_GUIDE_SECTIONS = Object.freeze([
         heading: '🎛️ Filters & Row Inspection',
         items: [
           'Filter by Category (auth, mcp, approval, land, sculpture, moderation), Action substring, GLAND-* parcel ID, Status (ok, error, blocked), and Time Window (1h, 24h, 7d, 30d, All retained).',
-          'Live emitters currently instrumented: auth.google_login, mcp.<toolName>, approval.mobile_sign, and approval.agent_sign.',
+          'Live emitters cover all 6 categories: auth.google_login · mcp.<toolName> · approval.mobile_sign / agent_sign · land.claim / volume_update / checkin / settings_update · sculpture.publish / visibility_update / edit / transfer · moderation.land_freeze / land_unfreeze / queue_cancel / abuse_clear / abuse_mute / sculpture_hide / sculpture_unhide.',
           'Click any row to unfold the full scrubbed JSON payload (latency, actor, country/CF colo, 6-char geohash, Basin checkpoint, meta).'
         ]
       },

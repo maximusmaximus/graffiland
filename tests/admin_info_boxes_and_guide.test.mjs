@@ -18,8 +18,13 @@ function jsonRes(body, status = 200) {
   });
 }
 
-function buildAdminFetchMock({ authenticated = true } = {}) {
-  return async (url) => {
+function buildAdminFetchMock({
+  authenticated = true,
+  role = 'super_admin',
+  permissions = ['*'],
+  onRevoke = null
+} = {}) {
+  return async (url, opts = {}) => {
     const u = String(url);
     if (u.endsWith('/api/config')) {
       return jsonRes({ allowDevGoogleAuth: true, googleClientId: '' });
@@ -31,11 +36,11 @@ function buildAdminFetchMock({ authenticated = true } = {}) {
       return jsonRes({
         user: { id: 'u-admin', email: 'ops@spray.land', username: 'opslead' },
         rbac: {
-          roles: ['super_admin'],
-          primaryRole: 'super_admin',
-          permissions: ['*'],
+          roles: [role],
+          primaryRole: role,
+          permissions,
           assignments: [],
-          inEnvAllowlist: true
+          inEnvAllowlist: permissions.includes('*')
         },
         security: {
           accessMode: 'cf_access+session',
@@ -123,7 +128,7 @@ function buildAdminFetchMock({ authenticated = true } = {}) {
         },
         passkeys: [{ id: 'pk-1' }],
         rbac: { roles: [] },
-        abuseStrikes: [],
+        abuseStrikes: [{ actor_key: 'user:u-1', strikes: 18 }],
         lands: [{ parcelId: 'GLAND-TEST0001', name: 'Neon Plaza', sculptureCount: 3 }],
         sculptures: [{ id: 'sc-1', title: 'Dragon' }],
         pairings: [],
@@ -169,15 +174,29 @@ function buildAdminFetchMock({ authenticated = true } = {}) {
     if (u.includes('/api/admin/abuse')) {
       return jsonRes({
         summary: {
-          activeThrottledCount: 0,
-          tickerSuppressedCount: 0,
+          activeThrottledCount: 1,
+          tickerSuppressedCount: 1,
           level1Count: 0,
-          level2Count: 0,
+          level2Count: 1,
           level3Count: 0,
-          powSolved24h: 0,
-          totalStrikes24h: 0
+          powSolved24h: 3,
+          totalStrikes24h: 18
         },
-        actors: []
+        actors: [
+          {
+            actorKey: 'user:u-spam',
+            username: 'spammer',
+            storedStrikes: 22,
+            effectiveStrikes: 18,
+            level: 2,
+            cooldownRemainingSec: 120,
+            cooldownUntil: '2026-12-08T18:00:00.000Z',
+            manualMuteUntil: '',
+            tickerSuppressed: true,
+            lastScope: 'publish',
+            lastReason: 'Burst rate exceeded'
+          }
+        ]
       });
     }
     if (u.includes('/api/admin/metrics')) {
@@ -206,7 +225,24 @@ function buildAdminFetchMock({ authenticated = true } = {}) {
       });
     }
     if (u.includes('/api/admin/v2/agents')) {
-      return jsonRes({ accounts: [], pairings: [] });
+      return jsonRes({
+        accounts: [
+          {
+            agentId: 'agent:0xabc123',
+            name: 'PlazaBot',
+            framework: 'hermes',
+            walletAddress: '0x2222222222222222222222222222222222222222',
+            usedSlots: 2,
+            maxSlots: 5,
+            activatedLandsCount: 1,
+            totalXp: 420,
+            reputationScore: 98,
+            status: 'active',
+            lastSeenAt: '2026-12-08T17:05:00.000Z'
+          }
+        ],
+        pairings: []
+      });
     }
     if (u.includes('/api/admin/v2/actions')) {
       return jsonRes({ total: 0, events: [] });
@@ -230,12 +266,28 @@ function buildAdminFetchMock({ authenticated = true } = {}) {
         ]
       });
     }
+    if (u.includes('/api/admin/v2/rbac/revoke')) {
+      const parsed = opts?.body ? JSON.parse(opts.body) : {};
+      onRevoke?.(parsed);
+      return jsonRes({ ok: true, id: parsed.assignmentId, reason: parsed.reason });
+    }
     if (u.includes('/api/admin/v2/rbac')) {
       return jsonRes({
         roles: [
-          { slug: 'super_admin', label: 'Super Admin (God Mode)', description: 'Full platform control.' }
+          { slug: 'super_admin', label: 'Super Admin (God Mode)', description: 'Full platform control.' },
+          { slug: 'trust_safety', label: 'Trust & Safety', description: 'Moderation and land freeze.' }
         ],
-        assignments: []
+        assignments: [
+          {
+            id: 'arole_qa_1',
+            userId: 'u-qa',
+            username: 'qahelper',
+            roleSlug: 'trust_safety',
+            status: 'active',
+            grantedBy: 'ops@spray.land',
+            expiresAt: ''
+          }
+        ]
       });
     }
     if (u.includes('/api/admin/v2/audit')) {
@@ -386,10 +438,14 @@ describe('Admin Portal Section Info Boxes, Interactive Guide & Spec Docs', () =>
     RTL.fireEvent.click(view.getByRole('button', { name: /Abuse & Mutes/i }));
     await view.findByTestId('admin-info-abuseSubtab');
 
-    // Agents, Action Stream, Schema Vault, RBAC & Audit Log
+    // Agents (includes Autonomous EIP-191 Stewards), Action Stream, Schema Vault, RBAC & Audit Log
     RTL.fireEvent.click(view.getByTestId('admin-nav-agents'));
     await view.findByTestId('admin-info-opsMcp');
     assert.ok(view.getByTestId('admin-info-pairedAgents'));
+    assert.ok(view.getByTestId('admin-info-autonomousStewards'));
+    const stewardRow = await view.findByTestId('admin-steward-row-agent:0xabc123');
+    assert.ok(stewardRow.textContent.includes('PlazaBot'));
+    assert.ok(stewardRow.textContent.includes('2 / 5'));
 
     RTL.fireEvent.click(view.getByTestId('admin-nav-actions'));
     await view.findByTestId('admin-info-actionStream');
@@ -478,5 +534,68 @@ describe('Admin Portal Section Info Boxes, Interactive Guide & Spec Docs', () =>
     assert.ok(rootReadme.includes('client/src/admin/README.md'));
     assert.ok(rootReadme.includes('docs/ADMIN_PORTAL_SETUP.md'));
     assert.ok(rootReadme.includes('admin.spray.land'));
+  });
+
+  test('5. trust_safety sees Clear Strikes via hasAdminPermission parity, Abuse renders decayed L1/L2/L3, and RBAC uses dedicated revoke reason', async () => {
+    dom.window.localStorage.clear();
+    // trust_safety has admin:moderate (WITHOUT explicit admin:moderate:clear)
+    globalThis.fetch = buildAdminFetchMock({
+      authenticated: true,
+      role: 'trust_safety',
+      permissions: [
+        'admin:read',
+        'admin:users:read',
+        'admin:lands:read',
+        'admin:lands:write',
+        'admin:moderate',
+        'admin:agents:read',
+        'admin:actions:read',
+        'admin:audit:read'
+      ]
+    });
+    const { default: AdminPortalApp } = await loadJsxModule('client/src/admin/AdminPortalApp.jsx');
+    const modView = RTL.render(React.createElement(AdminPortalApp));
+    await modView.findByTestId('admin-portal-shell');
+
+    // Abuse subtab renders summary KPIs, decayed L2 badge, ticker Suppressed, and Clear button!
+    RTL.fireEvent.click(modView.getByTestId('admin-nav-lands'));
+    await modView.findByTestId('admin-info-landsOpsHeader');
+    RTL.fireEvent.click(modView.getByRole('button', { name: /Abuse & Mutes/i }));
+    await modView.findByTestId('admin-abuse-summary-kpis');
+    const lvlBadge = await modView.findByTestId('admin-v2-abuse-level-user:u-spam');
+    assert.match(lvlBadge.textContent, /L2 · 18 strikes/);
+    const abuseRow = modView.getByTestId('admin-v2-abuse-row-user:u-spam');
+    assert.ok(abuseRow.textContent.includes('decayed from 22'));
+    assert.ok(abuseRow.textContent.includes('Suppressed'));
+    assert.ok(modView.getByTestId('admin-v2-abuse-clear-user:u-spam'));
+
+    // User 360 drawer also shows Clear Strikes for trust_safety
+    RTL.fireEvent.click(modView.getByTestId('admin-nav-users'));
+    const uRow = await modView.findByTestId('admin-user-row-u-1');
+    RTL.fireEvent.click(uRow);
+    await modView.findByTestId('admin-info-user360Drawer');
+    assert.ok(modView.getByRole('button', { name: /Clear Strikes/i }));
+    modView.unmount();
+
+    // Super Admin RBAC dedicated revoke reason input (independent of Lands reasonDraft)
+    const revokedPayloads = [];
+    globalThis.fetch = buildAdminFetchMock({
+      authenticated: true,
+      role: 'super_admin',
+      permissions: ['*'],
+      onRevoke: (p) => revokedPayloads.push(p)
+    });
+    const supView = RTL.render(React.createElement(AdminPortalApp));
+    await supView.findByTestId('admin-portal-shell');
+    RTL.fireEvent.click(supView.getByTestId('admin-nav-access'));
+    const revInput = await supView.findByTestId('admin-rbac-revoke-reason');
+    RTL.fireEvent.change(revInput, { target: { value: 'Rotated off weekend on-call' } });
+    const revBtn = await supView.findByRole('button', { name: /^Revoke$/i });
+    RTL.fireEvent.click(revBtn);
+    await RTL.waitFor(() => assert.equal(revokedPayloads.length, 1));
+    assert.equal(revokedPayloads[0].assignmentId, 'arole_qa_1');
+    assert.equal(revokedPayloads[0].reason, 'Rotated off weekend on-call');
+    await RTL.waitFor(() => assert.equal(revInput.value, ''));
+    supView.unmount();
   });
 });

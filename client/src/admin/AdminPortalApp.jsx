@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { formatCooldownDuration } from '../../../shared/abuseGuard.mjs';
+import { hasAdminPermission } from '../../../shared/adminSecurity.mjs';
 import AdminGuideTab from './AdminGuideTab.jsx';
 import AdminInfoBox from './AdminInfoBox.jsx';
 import {
@@ -113,6 +115,7 @@ export default function AdminPortalApp() {
   const [grantRoleSlug, setGrantRoleSlug] = useState('analyst_readonly');
   const [grantReason, setGrantReason] = useState('');
   const [grantHours, setGrantHours] = useState('0');
+  const [rbacRevokeReason, setRbacRevokeReason] = useState('');
   const [auditData, setAuditData] = useState({ total: 0, entries: [] });
   const [auditActionFilter, setAuditActionFilter] = useState('');
   const [auditActorFilter, setAuditActorFilter] = useState('');
@@ -355,7 +358,7 @@ export default function AdminPortalApp() {
 
   const perms = useMemo(() => new Set(me?.rbac?.permissions || []), [me]);
   const isSuperAdmin = perms.has('*');
-  const can = useCallback((p) => perms.has('*') || perms.has(p), [perms]);
+  const can = useCallback((p) => hasAdminPermission(perms, p), [perms]);
 
   async function openUser360(userId) {
     setUser360Loading(true);
@@ -1436,87 +1439,165 @@ export default function AdminPortalApp() {
                     compact
                     onOpenGuide={openGuideSection}
                   />
+                  {abuseReport?.summary && (
+                    <div className="adm-kpi-grid" data-testid="admin-abuse-summary-kpis">
+                      <div className="adm-kpi" style={{ '--kpi-color': 'var(--accent)' }}>
+                        <span className="adm-kpi-label">L1 Cooldown (3+)</span>
+                        <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                          {fmtNum(abuseReport.summary.level1Count)}
+                        </span>
+                      </div>
+                      <div className="adm-kpi" style={{ '--kpi-color': 'var(--gold)' }}>
+                        <span className="adm-kpi-label">L2 Micro-PoW (15+)</span>
+                        <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                          {fmtNum(abuseReport.summary.level2Count)}
+                        </span>
+                        <span className="adm-kpi-sub">
+                          {fmtNum(abuseReport.summary.powSolved24h)} solved (24h)
+                        </span>
+                      </div>
+                      <div className="adm-kpi" style={{ '--kpi-color': 'var(--danger)' }}>
+                        <span className="adm-kpi-label">L3 Cooling Box (30+)</span>
+                        <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                          {fmtNum(abuseReport.summary.level3Count)}
+                        </span>
+                      </div>
+                      <div className="adm-kpi" style={{ '--kpi-color': 'var(--pink)' }}>
+                        <span className="adm-kpi-label">Throttled / Ticker Muted</span>
+                        <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                          {fmtNum(abuseReport.summary.activeThrottledCount)} /{' '}
+                          {fmtNum(abuseReport.summary.tickerSuppressedCount)}
+                        </span>
+                        <span className="adm-kpi-sub">
+                          {fmtNum(abuseReport.summary.totalStrikes24h)} strike events (24h)
+                        </span>
+                      </div>
+                    </div>
+                  )}
                   <div className="adm-table-wrap">
-                  <table className="adm-table">
-                    <thead>
-                      <tr>
-                        <th>Actor</th>
-                        <th>Strikes</th>
-                        <th>Last Reason</th>
-                        <th>Mute / Cooldown</th>
-                        <th>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(abuseReport?.actors || []).map((a) => (
-                        <tr key={a.actorKey}>
-                          <td className="mono">
-                            <strong>{a.username ? `@${a.username}` : a.actorKey}</strong>
-                            <div style={{ fontSize: 10, color: 'var(--muted)' }}>{a.actorKey}</div>
-                          </td>
-                          <td className="mono">
-                            <span className="adm-pill danger">{a.strikes}</span>
-                          </td>
-                          <td>
-                            <span className="mono">{a.lastScope}:</span> {a.lastReason || '—'}
-                          </td>
-                          <td className="mono">{fmtTime(a.manualMuteUntil || a.cooldownUntil)}</td>
-                          <td>
-                            <div style={{ display: 'flex', gap: 5 }}>
-                              {can('admin:moderate:clear') && (
-                                <button
-                                  type="button"
-                                  className="adm-btn sm primary"
-                                  onClick={() =>
-                                    runAction(
-                                      `clr:${a.actorKey}`,
-                                      () =>
-                                        adminApi.clearAbuseActor(
-                                          a.actorKey,
-                                          reasonDraft || 'Cleared via Admin Console'
-                                        ),
-                                      `Cleared strikes for ${a.actorKey}`
-                                    )
-                                  }
-                                >
-                                  Clear
-                                </button>
-                              )}
-                              {can('admin:moderate') && (
-                                <button
-                                  type="button"
-                                  className="adm-btn sm danger"
-                                  onClick={() =>
-                                    runAction(
-                                      `mut:${a.actorKey}`,
-                                      () =>
-                                        adminApi.muteAbuseActor(a.actorKey, {
-                                          durationHours: 24,
-                                          suppressTicker: true,
-                                          addStrikes: 5,
-                                          note: reasonDraft || 'Muted 24h via Admin Console'
-                                        }),
-                                      `Muted ${a.actorKey} for 24h`
-                                    )
-                                  }
-                                >
-                                  Mute 24h
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                      {(abuseReport?.actors || []).length === 0 && (
+                    <table className="adm-table">
+                      <thead>
                         <tr>
-                          <td colSpan={5} style={{ color: 'var(--muted)' }}>
-                            No active abuse strikes right now.
-                          </td>
+                          <th>Actor</th>
+                          <th>Level / Strikes</th>
+                          <th>Last Reason</th>
+                          <th>Cooldown / Mute</th>
+                          <th>Ticker</th>
+                          <th>Actions</th>
                         </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {(abuseReport?.actors || []).map((a) => {
+                          const effStrikes = Number(
+                            a.effectiveStrikes ?? a.storedStrikes ?? a.strikes ?? 0
+                          );
+                          const storedStrikes = Number(a.storedStrikes ?? effStrikes);
+                          const level = Number(a.level ?? 0);
+                          const levelTone =
+                            level >= 3 ? 'danger' : level === 2 ? 'gold' : level === 1 ? 'teal' : '';
+                          return (
+                            <tr key={a.actorKey} data-testid={`admin-v2-abuse-row-${a.actorKey}`}>
+                              <td className="mono">
+                                <strong>{a.username ? `@${a.username}` : a.actorKey}</strong>
+                                <div style={{ fontSize: 10, color: 'var(--muted)' }}>{a.actorKey}</div>
+                              </td>
+                              <td className="mono">
+                                <span
+                                  className={`adm-pill ${levelTone}`}
+                                  data-testid={`admin-v2-abuse-level-${a.actorKey}`}
+                                >
+                                  L{level} · {effStrikes} strike{effStrikes === 1 ? '' : 's'}
+                                </span>
+                                {storedStrikes > effStrikes && (
+                                  <div style={{ fontSize: 10, color: 'var(--muted)', marginTop: 2 }}>
+                                    decayed from {storedStrikes}
+                                  </div>
+                                )}
+                              </td>
+                              <td>
+                                <span className="mono">{a.lastScope || 'api'}:</span>{' '}
+                                {a.lastReason || '—'}
+                              </td>
+                              <td className="mono">
+                                {Number(a.cooldownRemainingSec || 0) > 0 ? (
+                                  <>
+                                    <strong>{formatCooldownDuration(a.cooldownRemainingSec)}</strong>
+                                    <div style={{ fontSize: 10, color: 'var(--muted)' }}>
+                                      {fmtTime(a.manualMuteUntil || a.cooldownUntil)}
+                                    </div>
+                                  </>
+                                ) : (
+                                  fmtTime(a.manualMuteUntil || a.cooldownUntil)
+                                )}
+                              </td>
+                              <td>
+                                {a.tickerSuppressed ? (
+                                  <span className="adm-pill pink">Suppressed</span>
+                                ) : (
+                                  <span className="adm-pill teal">Visible</span>
+                                )}
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', gap: 5 }}>
+                                  {can('admin:moderate:clear') && (
+                                    <button
+                                      type="button"
+                                      className="adm-btn sm primary"
+                                      data-testid={`admin-v2-abuse-clear-${a.actorKey}`}
+                                      disabled={busyKey === `clr:${a.actorKey}`}
+                                      onClick={() =>
+                                        runAction(
+                                          `clr:${a.actorKey}`,
+                                          () =>
+                                            adminApi.clearAbuseActor(
+                                              a.actorKey,
+                                              reasonDraft || 'Cleared via Admin Console'
+                                            ),
+                                          `Cleared strikes for ${a.actorKey}`
+                                        )
+                                      }
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                                  {can('admin:moderate') && (
+                                    <button
+                                      type="button"
+                                      className="adm-btn sm danger"
+                                      data-testid={`admin-v2-abuse-mute-${a.actorKey}`}
+                                      disabled={busyKey === `mut:${a.actorKey}`}
+                                      onClick={() =>
+                                        runAction(
+                                          `mut:${a.actorKey}`,
+                                          () =>
+                                            adminApi.muteAbuseActor(a.actorKey, {
+                                              durationHours: 24,
+                                              suppressTicker: true,
+                                              addStrikes: 5,
+                                              note: reasonDraft || 'Muted 24h via Admin Console'
+                                            }),
+                                          `Muted ${a.actorKey} for 24h`
+                                        )
+                                      }
+                                    >
+                                      Mute 24h
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {(abuseReport?.actors || []).length === 0 && (
+                          <tr>
+                            <td colSpan={6} style={{ color: 'var(--muted)' }}>
+                              No active abuse strikes right now.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               )}
             </section>
@@ -1551,10 +1632,13 @@ export default function AdminPortalApp() {
 
               <section className="adm-card">
                 <div className="adm-card-head">
-                  <h2 className="adm-card-title">🤖 Paired Agents &amp; Autonomous Stewards</h2>
+                  <h2 className="adm-card-title">
+                    🤖 Paired AI Agents (GLP-*){' '}
+                    <span className="adm-pill mono">{fmtNum((agentsData.pairings || []).length)}</span>
+                  </h2>
                   <input
                     className="adm-input"
-                    placeholder="Filter agents, framework, @owner…"
+                    placeholder="Filter agents, framework, @owner, or GLP-*…"
                     value={agentQuery}
                     onChange={(e) => setAgentQuery(e.target.value)}
                   />
@@ -1577,7 +1661,7 @@ export default function AdminPortalApp() {
                       </tr>
                     </thead>
                     <tbody>
-                      {agentsData.pairings.map((p) => (
+                      {(agentsData.pairings || []).map((p) => (
                         <tr key={p.code}>
                           <td className="mono">{p.code}</td>
                           <td>{p.agentName || '—'}</td>
@@ -1590,10 +1674,84 @@ export default function AdminPortalApp() {
                           <td className="mono">{fmtTime(p.lastActiveAt)}</td>
                         </tr>
                       ))}
-                      {agentsData.pairings.length === 0 && (
+                      {(agentsData.pairings || []).length === 0 && (
                         <tr>
                           <td colSpan={5} style={{ color: 'var(--muted)' }}>
                             No MCP pairings matched.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="adm-card" data-testid="admin-autonomous-stewards-card">
+                <div className="adm-card-head">
+                  <h2 className="adm-card-title">
+                    🏛️ Autonomous EIP-191 Land Stewards{' '}
+                    <span className="adm-pill mono">{fmtNum((agentsData.accounts || []).length)}</span>
+                  </h2>
+                  <span className="adm-pill blue">
+                    Shares filter above
+                  </span>
+                </div>
+                <AdminInfoBox
+                  sectionKey="autonomousStewards"
+                  visible={showInfoBoxes}
+                  compact
+                  onOpenGuide={openGuideSection}
+                />
+                <div className="adm-table-wrap">
+                  <table className="adm-table">
+                    <thead>
+                      <tr>
+                        <th>Steward</th>
+                        <th>Framework</th>
+                        <th>Wallet</th>
+                        <th>Slots</th>
+                        <th>Awakened</th>
+                        <th>XP / Rep</th>
+                        <th>Status</th>
+                        <th>Last Seen</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(agentsData.accounts || []).map((acc) => (
+                        <tr key={acc.agentId} data-testid={`admin-steward-row-${acc.agentId}`}>
+                          <td>
+                            <strong>{acc.name || 'Autonomous Steward'}</strong>
+                            <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                              {acc.agentId}
+                            </div>
+                          </td>
+                          <td>
+                            <span className="adm-pill blue mono">{acc.framework || 'custom'}</span>
+                          </td>
+                          <td className="mono" style={{ fontSize: 11 }}>
+                            {acc.walletAddress || '—'}
+                          </td>
+                          <td className="mono">
+                            {fmtNum(acc.usedSlots)} / {fmtNum(acc.maxSlots)}
+                          </td>
+                          <td className="mono">{fmtNum(acc.activatedLandsCount)}</td>
+                          <td className="mono">
+                            {fmtNum(acc.totalXp)} · {fmtNum(acc.reputationScore)}
+                          </td>
+                          <td>
+                            <span
+                              className={`adm-pill ${acc.status === 'active' ? 'teal' : 'gold'}`}
+                            >
+                              {acc.status || 'active'}
+                            </span>
+                          </td>
+                          <td className="mono">{fmtTime(acc.lastSeenAt)}</td>
+                        </tr>
+                      ))}
+                      {(agentsData.accounts || []).length === 0 && (
+                        <tr>
+                          <td colSpan={8} style={{ color: 'var(--muted)' }}>
+                            No autonomous steward accounts matched.
                           </td>
                         </tr>
                       )}
@@ -1935,6 +2093,15 @@ export default function AdminPortalApp() {
                       </div>
                     </form>
                   )}
+                  {isSuperAdmin && (
+                    <input
+                      className="adm-input"
+                      data-testid="admin-rbac-revoke-reason"
+                      placeholder="Optional audit reason for next role revoke (e.g. rotated off on-call)…"
+                      value={rbacRevokeReason}
+                      onChange={(e) => setRbacRevokeReason(e.target.value)}
+                    />
+                  )}
                   <div className="adm-table-wrap">
                     <table className="adm-table">
                       <thead>
@@ -1973,17 +2140,19 @@ export default function AdminPortalApp() {
                                 <button
                                   type="button"
                                   className="adm-btn sm danger"
-                                  onClick={() =>
-                                    runAction(
+                                  onClick={async () => {
+                                    const ok = await runAction(
                                       `rev:${a.id}`,
                                       () =>
                                         adminApi.revokeRole({
                                           assignmentId: a.id,
-                                          reason: reasonDraft || 'Revoked in Admin Console'
+                                          reason:
+                                            rbacRevokeReason.trim() || 'Revoked in Admin Console'
                                         }),
                                       `Revoked ${a.roleSlug}`
-                                    )
-                                  }
+                                    );
+                                    if (ok) setRbacRevokeReason('');
+                                  }}
                                 >
                                   Revoke
                                 </button>

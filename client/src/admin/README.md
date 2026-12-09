@@ -137,9 +137,9 @@ flowchart LR
 Defined in `shared/adminSecurity.mjs` (`ADMIN_ROLE_DEFINITIONS`) and seeded into `admin_roles`.
 
 - **Additive Stacking**: Users with multiple active assignments receive the **union** of permissions; highest `rank` sets `primaryRole`.
-- **Server-Side Implied Permissions** (`hasAdminPermission`):
+- **Implied Permissions** (`hasAdminPermission` — shared identically by both Worker guard and UI `can()` helper):
   - `*` → grants every permission.
-  - `admin:moderate` → implies `admin:moderate:clear`.
+  - `admin:moderate` → implies `admin:moderate:clear` *(so `ops_admin` and `trust_safety` can clear strikes in both UI & API)*.
   - `admin:users:read` → implies `admin:users:read_redacted`.
 - **Safety Locks**:
   - Autonomous `agent:*` accounts **cannot** be granted admin roles (`400`).
@@ -327,11 +327,13 @@ Added by **`worker/migrations/0027_admin_god_mode.sql`** (idempotent, zero-downt
 
 ## 🌊 Action Stream & Cloudflare Basin Archival Spec
 
-- **Currently Instrumented Live Emitters** (`worker/src/index.js`):
+- **Live Instrumented Event Emitters** (`worker/src/index.js` — populates all 6 Action Stream dropdown categories):
   - `auth` → `auth.google_login`
   - `mcp` → `mcp.<toolName>` *(records `readOnly` flag, target `parcelId` / `sculptureId`, `ok` vs `error`)*
-  - `approval` → `approval.mobile_sign`
-  - `approval` → `approval.agent_sign`
+  - `approval` → `approval.mobile_sign`, `approval.agent_sign`
+  - `land` → `land.claim`, `land.volume_update`, `land.checkin`, `land.settings_update`
+  - `sculpture` → `sculpture.publish`, `sculpture.visibility_update`, `sculpture.edit`, `sculpture.transfer`
+  - `moderation` → `moderation.land_freeze`, `moderation.land_unfreeze`, `moderation.queue_cancel`, `moderation.abuse_clear`, `moderation.abuse_mute`, `moderation.sculpture_hide`, `moderation.sculpture_unhide` *(`actorType: "admin"`)*
 - **Hot Retention**: `30 days` (`ADMIN_ACTION_RETENTION_DAYS = 30`).
 - **Basin Outage Buffer**: When `BASIN_PIPELINE_ENDPOINT` is configured, rows older than 30 days are pruned **only** after `basin_exported_at != ''`, with a hard `60-day` (`2 × retentionDays`) cap if the pipeline stays unreachable.
 - **Ingest Format**: `POST` JSON array of `sprayland.admin.v1` event objects (`Content-Type: application/json`, optional `Authorization: Bearer <BASIN_PIPELINE_TOKEN>`, `User-Agent: sprayland-basin-exporter/1.0`). Batch size: `200` default, `500` via manual flush, max `1,000`; checkpoints stamped in `60`-ID chunks to stay within D1 SQL parameter limits.

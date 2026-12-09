@@ -2616,6 +2616,29 @@ export default {
       return null;
     };
     const stagedBlobStore = createWorkerStagedBlobStore(env);
+    const emitUserAction = (actor, ev) => {
+      if (!ev?.action) return;
+      const actorId = String(actor?.id || '');
+      const isAgentActor = actorId.startsWith('agent:');
+      const fallbackLabel = actor?.username
+        ? `@${actor.username}`
+        : actor?.name || (isAgentActor ? actorId : 'Creator');
+      const task = recordUserActionEvent(d1Adapter, {
+        userId: isAgentActor ? '' : actorId,
+        agentId: isAgentActor ? actorId : '',
+        actorLabel: fallbackLabel,
+        actorType: isAgentActor ? 'agent' : 'user',
+        status: 'ok',
+        country: String(request.cf?.country || ''),
+        cfColo: String(request.cf?.colo || ''),
+        ...ev
+      });
+      if (typeof ctx?.waitUntil === 'function') {
+        ctx.waitUntil(task);
+      } else {
+        task.catch(() => {});
+      }
+    };
     const abuseSecret = String(env.ABUSE_GUARD_SECRET || cfg.sessionSecret || '');
     const abusePowDifficultyOverride = Number(env.ABUSE_POW_DIFFICULTY_OVERRIDE || 0);
 
@@ -3837,6 +3860,13 @@ export default {
           txHash: body?.txHash || '',
           chainCfg: cfg
         });
+        emitUserAction(user, {
+          category: 'land',
+          action: 'land.claim',
+          parcelId: String(out?.parcel?.parcelId || out?.parcelId || body?.parcelId || ''),
+          geohash: String(out?.parcel?.geohash || ''),
+          meta: { hasCustomName: Boolean(body?.customName) }
+        });
         return jsonResponse(out, 201, request);
       } catch (err) {
         return workerWriteError(err, 'Land claim failed', { user, scope: 'land_create' });
@@ -3857,6 +3887,11 @@ export default {
           volume: body?.volume || body || {}
         });
         purgeOgEdgeCache({ parcelId });
+        emitUserAction(user, {
+          category: 'land',
+          action: 'land.volume_update',
+          parcelId
+        });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Could not update 3D land volume', {
@@ -3879,6 +3914,11 @@ export default {
           user,
           body,
           userAgent: request.headers.get('User-Agent') || ''
+        });
+        emitUserAction(user, {
+          category: 'land',
+          action: 'land.checkin',
+          parcelId
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
@@ -5453,6 +5493,12 @@ export default {
           body
         });
         purgeOgEdgeCache({ parcelId });
+        emitUserAction(user, {
+          category: 'land',
+          action: 'land.settings_update',
+          parcelId,
+          meta: { keys: Object.keys(body || {}).slice(0, 12) }
+        });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Settings update failed', { user, scope: 'land_settings' });
@@ -6730,6 +6776,13 @@ export default {
           reason: body?.reason || ''
         });
         purgeOgEdgeCache({ sculptureId, parcelId: out?.parcelId || out?.sculpture?.parcelId || '' });
+        emitUserAction(user, {
+          category: 'sculpture',
+          action: 'sculpture.visibility_update',
+          parcelId: String(out?.parcelId || out?.sculpture?.parcelId || ''),
+          sculptureId,
+          meta: { hidden: Boolean(body?.hidden) }
+        });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Visibility update failed', { user, scope: 'social_write' });
@@ -6752,6 +6805,12 @@ export default {
           emitMetadataUpdateFn: makeWorkerMetadataUpdateHook()
         });
         purgeOgEdgeCache({ sculptureId, parcelId: out?.parcelId || out?.sculpture?.parcelId || '' });
+        emitUserAction(user, {
+          category: 'sculpture',
+          action: 'sculpture.edit',
+          parcelId: String(out?.parcelId || out?.sculpture?.parcelId || ''),
+          sculptureId
+        });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Update sculpture failed', { user, scope: 'social_write' });
@@ -7717,6 +7776,18 @@ export default {
         }
         publishSucceeded = true;
         purgeOgEdgeCache({ parcelId: effectiveParcelId, sculptureId });
+        emitUserAction(user, {
+          category: 'sculpture',
+          action: 'sculpture.publish',
+          parcelId: String(effectiveParcelId || ''),
+          sculptureId: String(sculptureId || ''),
+          geohash: String(serializedSculpture?.geohash || ''),
+          meta: {
+            addedToExistingLand: Boolean(attachingToExistingLand),
+            mintedNewLand: !attachingToExistingLand,
+            awakened: Boolean(awakening?.awakened)
+          }
+        });
         return jsonResponse(responsePayload, 201, request);
       } catch (err) {
         if (err?.statusCode === 429 || err?.statusCode === 428) {
@@ -8216,6 +8287,13 @@ export default {
             before: { frozen: out.beforeFrozen },
             after: { frozen: out.frozen }
           });
+          emitUserAction(adm.user, {
+            actorType: 'admin',
+            category: 'moderation',
+            action: out.frozen ? 'moderation.land_freeze' : 'moderation.land_unfreeze',
+            parcelId: out.parcelId,
+            meta: { frozen: out.frozen, reason }
+          });
           return jsonResponse({ ok: true, ...out }, 200, request);
         } catch (err) {
           return jsonResponse(
@@ -8271,6 +8349,14 @@ export default {
             reason: out.reason || String(body?.reason || ''),
             before: { status: out.beforeStatus || out.status },
             after: { status: out.status, parcelId: out.parcelId, sculptureId: out.sculptureId || '' }
+          });
+          emitUserAction(adm.user, {
+            actorType: 'admin',
+            category: 'moderation',
+            action: 'moderation.queue_cancel',
+            parcelId: String(out.parcelId || ''),
+            sculptureId: String(out.sculptureId || ''),
+            meta: { requestId: out.id, reason: out.reason || String(body?.reason || '') }
           });
           return jsonResponse(out, 200, request);
         } catch (err) {
@@ -8538,6 +8624,12 @@ export default {
             targetId: String(body?.actorKey || ''),
             reason: String(note)
           });
+          emitUserAction(adm.user, {
+            actorType: 'admin',
+            category: 'moderation',
+            action: 'moderation.abuse_clear',
+            meta: { targetActorKey: String(body?.actorKey || ''), note: String(note) }
+          });
           return jsonResponse(out, 200, request);
         } catch (err) {
           return jsonResponse(
@@ -8569,6 +8661,17 @@ export default {
             targetId: String(body?.actorKey || ''),
             reason: String(note),
             after: { durationHours, suppressTicker: body?.suppressTicker !== false }
+          });
+          emitUserAction(adm.user, {
+            actorType: 'admin',
+            category: 'moderation',
+            action: 'moderation.abuse_mute',
+            meta: {
+              targetActorKey: String(body?.actorKey || ''),
+              durationHours,
+              suppressTicker: body?.suppressTicker !== false,
+              note: String(note)
+            }
           });
           return jsonResponse(out, 200, request);
         } catch (err) {
@@ -8635,6 +8738,14 @@ export default {
           reason: hidden ? reason || 'Moderated by admin' : 'Restored visible',
           before: { hidden: Number(existing.hidden || 0) === 1, parcelId: existing.parcel_id || '' },
           after: { hidden: Boolean(hidden), parcelId: existing.parcel_id || '' }
+        });
+        emitUserAction(adm.user, {
+          actorType: 'admin',
+          category: 'moderation',
+          action: hidden ? 'moderation.sculpture_hide' : 'moderation.sculpture_unhide',
+          parcelId: String(existing.parcel_id || ''),
+          sculptureId: id,
+          meta: { hidden: Boolean(hidden), reason: hidden ? reason || 'Moderated by admin' : 'Restored visible' }
         });
         const updated = await env.DB.prepare('SELECT * FROM sculptures WHERE id = ?').bind(id).first();
         return jsonResponse(
@@ -9008,6 +9119,12 @@ export default {
           decryptEmbeddedPrivateKey: async (u) =>
             decryptWalletPrivateKey(u.encrypted_wallet_json, cfg.walletEncryptionKey),
           chainCfg: cfg
+        });
+        emitUserAction(user, {
+          category: 'sculpture',
+          action: 'sculpture.transfer',
+          parcelId: String(result?.parcelId || ''),
+          sculptureId: id
         });
         return jsonResponse(result, 200, request);
       } catch (err) {

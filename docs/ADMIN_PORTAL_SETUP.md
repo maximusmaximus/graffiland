@@ -249,42 +249,51 @@ Every major card and subtab displays a color-coded **info box** directly below i
 - **`Hide` / `Unhide`** *(requires `admin:moderate`)*: **Soft, non-destructive** moderation — suppresses hidden items from public map, AR, and share feeds while keeping on-chain ERC-721 NFT provenance and IPFS history intact. Auto-purges both sculpture and parcel OG caches. *(Reason max `160` chars.)*
 
 ### 🚫 Subtab D — Abuse & Mutes
-- Lists actors flagged by SPRAY.LAND's 4-layer progressive slowdown (`shared/abuseGuard.mjs`):
+- Includes a **4-card summary strip** (`L1 Cooldown`, `L2 Micro-PoW + 24h solved`, `L3 Cooling Box`, `Throttled / Ticker Muted + 24h strike events`) plus a live actor table with color-coded **decayed `L0–L3 · N strikes`** pills *(shows `decayed from X` whenever decay has lowered stored strikes)*, formatted cooldown countdowns, and **Ticker (`Suppressed` / `Visible`)** status badges.
+- Progressive slowdown ladder (`shared/abuseGuard.mjs`):
   - 🟡 **L1 Cooldown (`3+` strikes)**: Gentle stateless backoff `5s → 10s → 20s → 45s → 90s → 180s` *(3 min max — automatic limits never cause 24h lockouts!)*.
   - 🔵 **L2 Micro-PoW (`15+` strikes)**: Requires signed client micro Proof-of-Work challenge.
   - 🔴 **L3 Cooling Box (`30+` strikes)**: Longer spacing between actions *(max stored strikes: `100`)*.
   - 📉 **Automatic Decay**: **`−1 strike` every 30 minutes** of clean behavior.
 - **Actions**:
-  - **`Clear`**: Resets strikes & cooldown immediately for legitimate users / QA testers.
-  - **`Mute 24h`**: Places actor in a **24-hour** manual mute, adds **5 strikes**, and **suppresses them from the live activity ticker**.
+  - **`Clear`**: Resets strikes & cooldown immediately for legitimate users / QA testers *(available to `super_admin`, `ops_admin`, `trust_safety`, and `support_agent`)*.
+  - **`Mute 24h`**: Places actor in a **24-hour** manual mute, adds **5 strikes**, and **suppresses them from the live activity ticker** *(available to `super_admin`, `ops_admin`, and `trust_safety`)*.
 
 ---
 
 ## 🤖 Tab 4: AI Agents & Read-Only Ops MCP
 
-> **Best for**: Reviewing Ops MCP readiness and monitoring `GLP-*` owner-paired AI assistants.
+> **Best for**: Reviewing Ops MCP readiness, monitoring `GLP-*` owner-paired AI assistants, and auditing autonomous EIP-191 Land Stewards.
 
 1. **🔌 Read-Only Ops MCP Server Card**:
    - Displays live active/disabled status (`Service Auth` vs `Disabled until CF Access set`) and lists all **7 read-only tools** with descriptions.
    - Separate from the public **60-tool** worldbuilding MCP at `POST /api/mcp`.
-2. **🤖 Paired Agents Table**:
+2. **🤖 Paired AI Agents (`GLP-*`) Table**:
    - Displays `GLP-XXXX-XXXX-XXXX-XXXX` pairings linking human property owners to assistants like Claude, Cursor, OpenClaw, GrokBot, or Hermes.
-   - Filter by agent name, `@owner`, or pairing code; shows `connected` (teal) vs `pending` (gold) and last active timestamp (UTC).
-   - *(Note: The backing API `GET /api/admin/v2/agents` also returns autonomous EIP-191 steward `accounts` in JSON.)*
+   - Shared search box filters **both** tables by agent name, framework, `@owner`, or pairing code; shows `connected` (teal) vs `pending` (gold) and last active timestamp (UTC).
+3. **🏛️ Autonomous EIP-191 Land Stewards Table**:
+   - Displays independent AI agent accounts (`agent_accounts`, registered via EIP-191 wallet challenge with zero Google OAuth).
+   - Columns: Steward name & `agentId` · Framework badge · Wallet *(masked for `analyst_readonly`)* · Land Slots (`used / max`) · Awakened Lands · `XP · Reputation` · Status · Last Seen (UTC).
 
 ---
 
 ## 📡 Tab 5: Action Stream & Safe CSV Export
 
-> **Best for**: Auditing recent logins, MCP tool calls, and signatures, exporting safe spreadsheets, and flushing events to Cloudflare Basin.
+> **Best for**: Auditing recent logins, MCP tool calls, land/sculpture activity, approvals, and admin moderation actions, exporting safe spreadsheets, and flushing events to Cloudflare Basin.
 
 - **🎛️ 5 Live Filters**:
   1. **Category**: `All` · `auth` · `mcp` · `approval` · `land` · `sculpture` · `moderation`
-  2. **Action substring**: e.g. `google_login`, `load_3d_model`, `mobile_sign`
+  2. **Action substring**: e.g. `google_login`, `load_3d_model`, `mobile_sign`, `land.claim`, `sculpture.publish`, `moderation.abuse_mute`
   3. **Parcel ID**: exact `GLAND-*` parcel filter
   4. **Status**: `All` · `ok` · `error` · `blocked`
   5. **Time Window**: `Last 1h` · `Last 24h` *(default)* · `Last 7d` · `Last 30d` · `All retained`
-- **Currently Instrumented Live Emitters**: `auth.google_login`, `mcp.<toolName>`, `approval.mobile_sign`, and `approval.agent_sign`.
+- **Live Emitters (All 6 Categories Populated)**:
+  - `auth`: `auth.google_login`
+  - `mcp`: `mcp.<toolName>`
+  - `approval`: `approval.mobile_sign`, `approval.agent_sign`
+  - `land`: `land.claim`, `land.volume_update`, `land.checkin`, `land.settings_update`
+  - `sculpture`: `sculpture.publish`, `sculpture.visibility_update`, `sculpture.edit`, `sculpture.transfer`
+  - `moderation`: `moderation.land_freeze`, `moderation.land_unfreeze`, `moderation.queue_cancel`, `moderation.abuse_clear`, `moderation.abuse_mute`, `moderation.sculpture_hide`, `moderation.sculpture_unhide`
 - **🖱️ Click Any Row**: Unfolds the full scrubbed JSON payload (`latencyMs`, `country`/`cfColo`, 6-char `geohash6`, `basinExportedAt`, `meta`).
 - **⬇️ `Export CSV`**: Downloads up to **250** matching rows as **formula-injection-hardened CSV** *(cells starting with `=`, `+`, `-`, `@`, tab, or CR are prefixed with `'`, forbidden columns are dropped)* and logs `export:user_actions_csv` in the audit trail.
 - **🌊 `Flush to Basin`** *(shown when Basin is configured + `admin:media:offload`)*: Immediately exports up to **500** unexported events to Cloudflare Basin Pipelines.
@@ -322,7 +331,7 @@ Every major card and subtab displays a color-coded **info box** directly below i
 | 🎧 `support_agent` | `30` | Support / QA helpers | Full | Clear cooldowns & rescue queues only |
 
 4. Enter a **mandatory reason** *(at least 3 characters, e.g. `Q4 QA cohort`)* and pick a duration: **`Permanent`**, **`JIT 4 hours`**, **`JIT 24 hours`**, **`JIT 7 days`**, or **`JIT 30 days`**.
-5. Click **`Grant`**. To remove an active role early, click **`Revoke`** *(cannot revoke the very last active `super_admin`!)*.
+5. Click **`Grant`**. To remove an active role early, enter an optional note in the **dedicated revoke reason box** directly above the assignments table and click **`Revoke`** *(cannot revoke the very last active `super_admin`!)*.
 
 ### ⛓️ Tamper-Evident SHA-256 Audit Log
 - Displays up to **80** audit entries with sequence `#`, UTC timestamp, actor + role + access mode *(plus **`🔑 step-up`** tag when elevated)*, action, target, reason, and 12-char hash tip.
