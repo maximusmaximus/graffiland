@@ -772,6 +772,16 @@ export const api = {
       body: JSON.stringify({ parcelId })
     }),
   listSnapshots: () => request('/api/snapshots'),
+  listPublicSnapshots: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (Number.isFinite(Number(params.limit))) qs.set('limit', String(Number(params.limit)));
+    if (Number.isFinite(Number(params.offset)) && Number(params.offset) > 0) {
+      qs.set('offset', String(Number(params.offset)));
+    }
+    if (params.parcelId) qs.set('parcelId', String(params.parcelId).trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/snapshots/public${suffix}`);
+  },
   getSnapshot: (id) => request(`/api/snapshots/${encodeURIComponent(id)}`),
   createSnapshot: (payload) =>
     request('/api/snapshots', {

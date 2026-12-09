@@ -765,6 +765,47 @@ describe(
               Math.abs(restoredState.artOpacity - 1) < 0.02,
               `${vp.label}: floating artwork labels should restore to 1.0 opacity after exiting Mint Land, got ${restoredState.artOpacity}`
             );
+
+            // 4b) Open Masonry Gallery in desktop sidebar and assert NO card collapses to thin horizontal slivers (height >= 120px)
+            const galleryBtn = page
+              .locator('.desktop-nearby-panel')
+              .getByRole('button', { name: /Gallery/i })
+              .first();
+            if (await galleryBtn.isVisible().catch(() => false)) {
+              await galleryBtn.click();
+              await page.locator('[data-testid="desktop-gallery-grid"]').waitFor({ timeout: 6000 });
+              await page.locator('[data-gallery-item="true"]').first().waitFor({ timeout: 6000 });
+              await page.waitForTimeout(200);
+              const galMetrics = await page.evaluate(() => {
+                const grid = document.querySelector('[data-testid="desktop-gallery-grid"]');
+                const cards = [...document.querySelectorAll('[data-gallery-item="true"]')];
+                return {
+                  layout: grid?.getAttribute('data-gallery-layout') || '',
+                  count: cards.length,
+                  minHeight: cards.length
+                    ? Math.round(Math.min(...cards.map((c) => c.getBoundingClientRect().height)))
+                    : 0,
+                  minWidth: cards.length
+                    ? Math.round(Math.min(...cards.map((c) => c.getBoundingClientRect().width)))
+                    : 0,
+                  overflowX: grid ? grid.scrollWidth - grid.clientWidth : 0
+                };
+              });
+              assert.equal(galMetrics.layout, 'masonry');
+              assert.ok(galMetrics.count >= 1, `${vp.label}: expected >=1 gallery item`);
+              assert.ok(
+                galMetrics.minHeight >= 120,
+                `${vp.label}: gallery card collapsed vertically (minHeight=${galMetrics.minHeight}px)`
+              );
+              assert.ok(
+                galMetrics.minWidth >= 80,
+                `${vp.label}: gallery card collapsed horizontally (minWidth=${galMetrics.minWidth}px)`
+              );
+              assert.ok(
+                galMetrics.overflowX <= 3,
+                `${vp.label}: gallery horizontal overflow=${galMetrics.overflowX}px`
+              );
+            }
           }
 
           // 5) Open seeded Plot / Land Visit (?p=...) and audit containment + InfoTips

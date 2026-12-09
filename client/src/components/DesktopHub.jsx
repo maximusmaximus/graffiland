@@ -118,6 +118,11 @@ import BrandLogo from './BrandLogo.jsx';
 import ShareIcon from './ShareIcon.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import DesktopCameraSnapshotModal from './DesktopCameraSnapshotModal.jsx';
+import DesktopGalleryMasonry, {
+  computeMasonryColumnCount,
+  extractPublicLandScreenshots,
+  matchesSnapshotFilterQuery
+} from './DesktopGalleryMasonry.jsx';
 import DesktopLiveActivityTicker from './DesktopLiveActivityTicker.jsx';
 import DesktopLandBuilderPanel from './DesktopLandBuilderPanel.jsx';
 import {
@@ -310,6 +315,7 @@ export default function DesktopHub({
   const [notifRefreshSignal, setNotifRefreshSignal] = useState(0);
   const [snapshotStatus, setSnapshotStatus] = useState(null);
   const [activeNotifSnapshot, setActiveNotifSnapshot] = useState(null);
+  const [activeSnapshotGalleryList, setActiveSnapshotGalleryList] = useState([]);
   const [snapshotHubOpen, setSnapshotHubOpen] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
   const [governanceTab, setGovernanceTab] = useState('lands');
@@ -498,14 +504,80 @@ export default function DesktopHub({
   const [interactedSculptureIds, setInteractedSculptureIds] = useState(() => new Set());
   const [sidebarVisibleCount, setSidebarVisibleCount] = useState(SIDEBAR_PAGE_SIZE);
   const [galleryVisibleCount, setGalleryVisibleCount] = useState(GALLERY_PAGE_SIZE);
+  const [galleryFilter, setGalleryFilter] = useState('all'); // 'all' | 'snapshots' | 'art'
+  const [publicSnapshots, setPublicSnapshots] = useState([]);
+  const [publicSnapshotsLoaded, setPublicSnapshotsLoaded] = useState(false);
+  const [publicSnapshotsLoading, setPublicSnapshotsLoading] = useState(false);
+  const [publicSnapshotsLoadingMore, setPublicSnapshotsLoadingMore] = useState(false);
+  const [publicSnapshotsError, setPublicSnapshotsError] = useState('');
+  const [publicSnapshotsHasMore, setPublicSnapshotsHasMore] = useState(false);
+  const [publicSnapshotsNextOffset, setPublicSnapshotsNextOffset] = useState(0);
+  const [galleryViewportWidth, setGalleryViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
   const galleryScrollRef = useRef(null);
   const galleryLoadMoreRef = useRef(null);
   const openAddLandItemRef = useRef(null);
 
   useEffect(() => {
     setSidebarVisibleCount(SIDEBAR_PAGE_SIZE);
-    setGalleryVisibleCount(GALLERY_PAGE_SIZE);
-  }, [sidebarTab, nearbyCategory, areaFilter, sidebarSearchQuery]);
+    setGalleryVisibleCount(galleryFilter === 'snapshots' ? 24 : GALLERY_PAGE_SIZE);
+  }, [sidebarTab, nearbyCategory, areaFilter, sidebarSearchQuery, galleryFilter]);
+
+  const fetchPublicSnapshotsPage = useCallback(async ({ offset = 0, append = false } = {}) => {
+    if (typeof api.listPublicSnapshots !== 'function') {
+      setPublicSnapshotsLoaded(true);
+      return;
+    }
+    if (append) {
+      setPublicSnapshotsLoadingMore(true);
+    } else {
+      setPublicSnapshotsLoading(true);
+      setPublicSnapshotsError('');
+    }
+    try {
+      const res = await api.listPublicSnapshots({ limit: 60, offset });
+      const incoming = Array.isArray(res?.snapshots) ? res.snapshots : [];
+      setPublicSnapshots((prev) => {
+        if (!append) return incoming;
+        const seen = new Set(prev.map((s) => s?.id));
+        const merged = [...prev];
+        for (const item of incoming) {
+          if (item?.id && !seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+      setPublicSnapshotsHasMore(Boolean(res?.hasMore));
+      setPublicSnapshotsNextOffset(Number(res?.nextOffset ?? offset + incoming.length));
+      setPublicSnapshotsLoaded(true);
+    } catch (err) {
+      if (!append) {
+        setPublicSnapshotsError(
+          sanitizeApiErrorMessage(err?.message, 'Could not load public screenshots right now.')
+        );
+      }
+      setPublicSnapshotsLoaded(true);
+    } finally {
+      setPublicSnapshotsLoading(false);
+      setPublicSnapshotsLoadingMore(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sidebarTab !== 'gallery' || publicSnapshotsLoaded || publicSnapshotsLoading) return;
+    fetchPublicSnapshotsPage({ offset: 0, append: false });
+  }, [sidebarTab, publicSnapshotsLoaded, publicSnapshotsLoading, fetchPublicSnapshotsPage]);
+
+  useEffect(() => {
+    if (sidebarTab !== 'gallery' || typeof window === 'undefined') return undefined;
+    const onResize = () => setGalleryViewportWidth(window.innerWidth);
+    onResize();
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, [sidebarTab]);
 
   const handleActive3DLandsChange = useCallback(({ parcelIds = [] } = {}) => {
     setHasMap3dLandGate(true);
@@ -2570,33 +2642,142 @@ export default function DesktopHub({
     [filteredSidebarSculptures, sidebarVisibleCount]
   );
 
-  const visibleGallerySculptures = useMemo(
-    () => filteredSidebarSculptures.slice(0, galleryVisibleCount),
-    [filteredSidebarSculptures, galleryVisibleCount]
+  const allPublicGallerySnapshots = useMemo(() => {
+    const publicOrigin =
+      config?.publicUrl || (typeof window !== 'undefined' ? window.location.origin : 'https://spray.land');
+    const landShots = extractPublicLandScreenshots(allKnownParcels, {
+      getLiveLandName,
+      publicOrigin
+    });
+    const merged = [];
+    const seenUrls = new Set();
+    for (const snap of publicSnapshots) {
+      if (!snap || (!snap.thumbUrl && !snap.imageUrl)) continue;
+      const key = String(snap.imageUrl || snap.thumbUrl).trim();
+      if (key) seenUrls.add(key);
+      merged.push(snap);
+    }
+    for (const shot of landShots) {
+      const key = String(shot.imageUrl || shot.thumbUrl).trim();
+      if (key && seenUrls.has(key)) continue;
+      if (key) seenUrls.add(key);
+      merged.push(shot);
+    }
+    return merged;
+  }, [publicSnapshots, allKnownParcels, getLiveLandName, config?.publicUrl]);
+
+  const displayedParcelIdSet = useMemo(() => {
+    const set = new Set();
+    for (const p of groupedLands.displayedLands || []) {
+      const pid = String(p?.parcelId || '').trim().toUpperCase();
+      if (pid) set.add(pid);
+    }
+    return set;
+  }, [groupedLands.displayedLands]);
+
+  const filteredGallerySnapshots = useMemo(() => {
+    const q = sidebarSearchQuery.trim();
+    const base =
+      q || areaFilter === 'all' || !userLocation
+        ? allPublicGallerySnapshots
+        : allPublicGallerySnapshots.filter((snap) => {
+            const pid = String(snap?.parcelId || '').trim().toUpperCase();
+            if (pid && displayedParcelIdSet.has(pid)) return true;
+            if (
+              Number.isFinite(Number(snap?.lat)) &&
+              Number.isFinite(Number(snap?.lng)) &&
+              isRealGeoCoord(snap.lat, snap.lng)
+            ) {
+              return (
+                haversineMeters(userLocation.lat, userLocation.lng, Number(snap.lat), Number(snap.lng)) <=
+                NEARBY_RADIUS_METERS
+              );
+            }
+            return false;
+          });
+    if (!q) return base;
+    return base.filter((snap) =>
+      matchesSnapshotFilterQuery(
+        snap,
+        q,
+        snap?.parcelId
+          ? getLiveLandName({ parcelId: snap.parcelId, customName: snap.landName }, snap.landName || '')
+          : snap?.landName || ''
+      )
+    );
+  }, [
+    sidebarSearchQuery,
+    areaFilter,
+    userLocation,
+    allPublicGallerySnapshots,
+    displayedParcelIdSet,
+    getLiveLandName
+  ]);
+
+  const galleryEntries = useMemo(() => {
+    const shotEntries = filteredGallerySnapshots.map((data) => ({ type: 'snapshot', data }));
+    const artEntries = filteredSidebarSculptures.map((data) => ({ type: 'sculpture', data }));
+    if (galleryFilter === 'snapshots') return shotEntries;
+    if (galleryFilter === 'art') return artEntries;
+    // 'all': show public screenshots first in masonry flow, followed by 3D artworks
+    return [...shotEntries, ...artEntries];
+  }, [galleryFilter, filteredGallerySnapshots, filteredSidebarSculptures]);
+
+  const visibleGalleryEntries = useMemo(
+    () => galleryEntries.slice(0, galleryVisibleCount),
+    [galleryEntries, galleryVisibleCount]
   );
 
-  const hasMoreGalleryItems = filteredSidebarSculptures.length > visibleGallerySculptures.length;
+  const hasMoreGalleryItems = galleryEntries.length > visibleGalleryEntries.length;
 
   const loadMoreGalleryItems = useCallback(() => {
-    setGalleryVisibleCount((c) => Math.min(filteredSidebarSculptures.length, c + GALLERY_PAGE_SIZE));
-  }, [filteredSidebarSculptures.length]);
+    const step = galleryFilter === 'snapshots' ? 24 : GALLERY_PAGE_SIZE;
+    setGalleryVisibleCount((c) => Math.min(galleryEntries.length, c + step));
+    if (
+      galleryFilter !== 'art' &&
+      publicSnapshotsHasMore &&
+      !publicSnapshotsLoadingMore &&
+      galleryVisibleCount + step >= filteredGallerySnapshots.length
+    ) {
+      fetchPublicSnapshotsPage({ offset: publicSnapshotsNextOffset, append: true });
+    }
+  }, [
+    galleryFilter,
+    galleryEntries.length,
+    publicSnapshotsHasMore,
+    publicSnapshotsLoadingMore,
+    galleryVisibleCount,
+    filteredGallerySnapshots.length,
+    publicSnapshotsNextOffset,
+    fetchPublicSnapshotsPage
+  ]);
 
   useEffect(() => {
-    if (sidebarTab !== 'gallery' || !hasMoreGalleryItems) return undefined;
+    if (sidebarTab !== 'gallery' || (!hasMoreGalleryItems && !(galleryFilter !== 'art' && publicSnapshotsHasMore))) {
+      return undefined;
+    }
     const sentinel = galleryLoadMoreRef.current;
     const scrollRoot = galleryScrollRef.current;
     if (!sentinel || typeof IntersectionObserver !== 'function') return undefined;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          loadMoreGalleryItems();
-        }
+        if (!entries.some((e) => e.isIntersecting)) return;
+        // Guard against runaway pagination if layout isn't measured yet
+        if (scrollRoot && scrollRoot.clientHeight > 0 && scrollRoot.scrollHeight <= 0) return;
+        loadMoreGalleryItems();
       },
       { root: scrollRoot || null, rootMargin: '120px' }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [sidebarTab, hasMoreGalleryItems, loadMoreGalleryItems, visibleGallerySculptures.length]);
+  }, [
+    sidebarTab,
+    galleryFilter,
+    hasMoreGalleryItems,
+    publicSnapshotsHasMore,
+    loadMoreGalleryItems,
+    visibleGalleryEntries.length
+  ]);
 
   const activeAddItemParcel = useMemo(() => {
     if (!addItemParcelId) return null;
@@ -4704,7 +4885,9 @@ export default function DesktopHub({
                     className="input desktop-sidebar-search-input"
                     data-testid="desktop-sidebar-search-input"
                     placeholder={
-                      nearbyCategory === 'land' && sidebarTab === 'list'
+                      sidebarTab === 'gallery'
+                        ? 'Search screenshots, lands, art, or @creators…'
+                        : nearbyCategory === 'land' && sidebarTab === 'list'
                         ? 'Search lands, @owners, GLAND-…, or art…'
                         : 'Search sculptures, lands, or @creators…'
                     }
@@ -5062,144 +5245,63 @@ export default function DesktopHub({
                 )}
               </div>
             ) : sidebarTab === 'gallery' ? (
-              <div
-                ref={galleryScrollRef}
-                className="desktop-nearby-list desktop-gallery-grid"
-                aria-label="Sculpture Gallery"
-                data-testid="desktop-gallery-grid"
-                data-gallery-page-size={String(GALLERY_PAGE_SIZE)}
-                onScroll={(e) => {
-                  if (!hasMoreGalleryItems) return;
-                  const el = e.currentTarget;
-                  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 96) {
-                    loadMoreGalleryItems();
-                  }
+              <DesktopGalleryMasonry
+                scrollRef={galleryScrollRef}
+                loadMoreRef={galleryLoadMoreRef}
+                pageSize={GALLERY_PAGE_SIZE}
+                galleryFilter={galleryFilter}
+                onChangeFilter={setGalleryFilter}
+                areaFilter={areaFilter}
+                onSwitchToGlobal={() => setAreaFilter('all')}
+                searchQuery={sidebarSearchQuery}
+                sidebarExpanded={sidebarExpanded}
+                onToggleExpand={() => toggleExpandDesktopWin(SIDEBAR_WINDOW_ID, false)}
+                columnCount={computeMasonryColumnCount({
+                  expanded: sidebarExpanded,
+                  viewportWidth: galleryViewportWidth
+                })}
+                publicSnapshotsLoading={publicSnapshotsLoading}
+                publicSnapshotsError={publicSnapshotsError}
+                onRetrySnapshots={() => fetchPublicSnapshotsPage({ offset: 0, append: false })}
+                totalSnapshotCount={filteredGallerySnapshots.length}
+                globalSnapshotCount={allPublicGallerySnapshots.length}
+                totalArtCount={filteredSidebarSculptures.length}
+                visibleEntries={visibleGalleryEntries}
+                totalEntryCount={galleryEntries.length}
+                hasMoreItems={hasMoreGalleryItems}
+                hasMoreServerSnapshots={publicSnapshotsHasMore}
+                loadingMoreServerSnapshots={publicSnapshotsLoadingMore}
+                onLoadMore={loadMoreGalleryItems}
+                activeSculptureId={selected?.id || lastSculpture?.id || ''}
+                ownedParcelIds={ownedParcelIds}
+                copiedId={copiedId}
+                onCopiedId={(id) => {
+                  setCopiedId(id);
+                  setTimeout(() => setCopiedId(''), 1800);
                 }}
-              >
-                {filteredSidebarSculptures.length === 0 ? (
-                  <div
-                    style={{
-                      gridColumn: '1 / -1',
-                      fontSize: 12,
-                      color: 'var(--muted)',
-                      padding: '12px 4px'
-                    }}
-                  >
-                    {sidebarSearchQuery.trim()
-                      ? `No sculptures match "${sidebarSearchQuery.trim()}".`
-                      : 'No published sculptures in the gallery yet.'}
-                  </div>
-                ) : (
-                  <>
-                    {visibleGallerySculptures.map((sc) => {
-                      const isActive = (selected?.id || lastSculpture?.id) === sc.id;
-                      return (
-                        <div
-                          key={sc.id}
-                          className={`desktop-gallery-card ${isActive ? 'is-selected' : ''}`}
-                          data-testid="desktop-gallery-card"
-                          data-sculpture-id={sc.id}
-                          onPointerEnter={() => markSculptureCardInteracted(sc.id)}
-                          onFocus={() => markSculptureCardInteracted(sc.id)}
-                          onClick={() => openSculpture(sc)}
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`Open ${sc.title || 'Sculpture'} in 3D`}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              openSculpture(sc);
-                            }
-                          }}
-                        >
-                          <SculptureThumbnail
-                            sculpture={sc}
-                            variant="square"
-                            allowWebgl={true}
-                          />
-                          <div className="gallery-card-body">
-                            <strong className="gallery-card-title" title={sc.title}>
-                              {sc.title}
-                            </strong>
-                            <span className="badge gold gallery-card-land" title={getLiveLandName(sc)}>
-                              {getLiveLandName(sc)}
-                            </span>
-                            <div className="gallery-card-footer">
-                              <UserHandleBadge
-                                user={{
-                                  id: sc.creatorSub,
-                                  username: sc.creatorUsername,
-                                  creatorName: sc.creatorName,
-                                  avatarImage: sc.creatorAvatar,
-                                  isAiPlaced: Boolean(sc.isAiPlaced),
-                                  collaboratorUsername: sc.collaboratorUsername,
-                                  collaboratorHandle: sc.collaboratorHandle,
-                                  collaboratorNote: sc.collaboratorNote,
-                                  showAgentName: Boolean(sc.showAgentName),
-                                  agentName: sc.agentName || '',
-                                  layerRole: sc.layerRole
-                                }}
-                                fallback="Creator"
-                                size="xs"
-                              />
-                              <div className="gallery-card-actions">
-                                <button
-                                  type="button"
-                                  className="btn gallery-card-action-btn"
-                                  data-testid="desktop-gallery-share-btn"
-                                  aria-label={`Share ${sc.title || '3D artwork'}`}
-                                  title="Share (link, X, Instagram, QR & more)"
-                                  onClick={async (e) => {
-                                    e.stopPropagation();
-                                    const shareUrl =
-                                      buildSculptureOgShareUrl({ sculptureId: sc.id }) ||
-                                      buildSculptureShareUrl(sc.id);
-                                    const opened = openShareHub({
-                                      kind: 'sculpture',
-                                      sculptureId: sc.id,
-                                      parcelId: sc.parcelId || '',
-                                      title: sc.title || '3D Sculpture',
-                                      landName: getLiveLandName(sc),
-                                      subtitle: getLiveLandName(sc),
-                                      shareUrl,
-                                      isOwnLand: Boolean(sc.parcelId && ownedParcelIds.includes(sc.parcelId))
-                                    });
-                                    if (!opened) {
-                                      await copyToClipboard(shareUrl);
-                                      setCopiedId(sc.id);
-                                      setTimeout(() => setCopiedId(''), 1800);
-                                    }
-                                  }}
-                                >
-                                  {copiedId === sc.id ? '✓' : <ShareIcon size={15} />}
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {hasMoreGalleryItems && (
-                      <div
-                        ref={galleryLoadMoreRef}
-                        className="desktop-gallery-load-more-wrap"
-                        data-testid="desktop-gallery-load-more-sentinel"
-                      >
-                        <button
-                          type="button"
-                          className="btn"
-                          data-testid="desktop-gallery-load-more-btn"
-                          style={{ width: '100%', justifyContent: 'center' }}
-                          onClick={loadMoreGalleryItems}
-                        >
-                          Load more ({filteredSidebarSculptures.length - visibleGallerySculptures.length}{' '}
-                          remaining)
-                        </button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
+                getLiveLandName={getLiveLandName}
+                onOpenSculpture={openSculpture}
+                onOpenSnapshot={(snap) => {
+                  setActiveSnapshotGalleryList(filteredGallerySnapshots);
+                  setActiveNotifSnapshot(snap);
+                }}
+                onVisitLand={(landTarget) => {
+                  if (!landTarget?.parcelId) return;
+                  setActiveNotifSnapshot(null);
+                  setActiveSnapshotGalleryList([]);
+                  if (sidebarExpanded) {
+                    toggleExpandDesktopWin(SIDEBAR_WINDOW_ID, false);
+                  }
+                  openLandShowcase(landTarget);
+                }}
+                onOpenProfile={(handle) => {
+                  if (!handle) return;
+                  setProfileInitialSection('');
+                  setProfileHandle(handle);
+                  restoreDesktopWin('profile');
+                }}
+                onMarkSculptureInteracted={markSculptureCardInteracted}
+              />
             ) : nearbyCategory === 'land' ? (
               <div
                 className="desktop-nearby-list"
@@ -6292,17 +6394,46 @@ export default function DesktopHub({
       <SnapshotLightboxModal
         open={Boolean(activeNotifSnapshot)}
         snapshot={activeNotifSnapshot}
+        snapshots={activeSnapshotGalleryList}
         snapshotStatus={snapshotStatus}
-        canDelete={Boolean(user?.id && activeNotifSnapshot?.userSub === user.id)}
-        onDeleteSnapshot={async (snapId) => {
+        canDelete={Boolean(
+          user?.id &&
+            activeNotifSnapshot?.userSub === user.id &&
+            !activeNotifSnapshot?.isLandPreviewShot
+        )}
+        onSelectSnapshot={(nextSnap) => {
+          if (nextSnap?.id) setActiveNotifSnapshot(nextSnap);
+        }}
+        onVisitLand={(snap) => {
+          if (!snap?.parcelId) return;
+          setActiveNotifSnapshot(null);
+          setActiveSnapshotGalleryList([]);
+          if (sidebarExpanded) {
+            toggleExpandDesktopWin(SIDEBAR_WINDOW_ID, false);
+          }
+          openLandShowcase({
+            parcelId: snap.parcelId,
+            customName: snap.landName || '',
+            displayName: snap.landName || 'Land',
+            centerLat: snap.lat,
+            centerLng: snap.lng
+          });
+        }}
+        onDeleteSnapshot={async (snapOrId) => {
+          const snapId = typeof snapOrId === 'string' ? snapOrId : snapOrId?.id || '';
           if (!snapId || typeof api.deleteSnapshot !== 'function') return;
           const res = await api.deleteSnapshot(snapId);
           if (res?.snapshotStatus) setSnapshotStatus(res.snapshotStatus);
+          setPublicSnapshots((prev) => prev.filter((item) => item?.id !== snapId));
+          setActiveSnapshotGalleryList((prev) => prev.filter((item) => item?.id !== snapId));
           setActiveNotifSnapshot(null);
           notifySettingsSaved('Snapshot deleted.');
         }}
         onShowHint={(msg) => notifySettingsSaved(msg)}
-        onClose={() => setActiveNotifSnapshot(null)}
+        onClose={() => {
+          setActiveNotifSnapshot(null);
+          setActiveSnapshotGalleryList([]);
+        }}
       />
 
       {infoOpen && (

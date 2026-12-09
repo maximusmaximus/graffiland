@@ -216,6 +216,7 @@ import {
   deleteUserSnapshot,
   getSnapshotById,
   getSnapshotEligibilityStatus,
+  listPublicSnapshots,
   listUserSnapshots,
   optInAndSignSnapshotTerms,
   recordSnapshotArtCreated,
@@ -4366,6 +4367,29 @@ export default {
         return jsonResponse(out, 201, request);
       } catch (err) {
         return workerWriteError(err, 'Could not save snapshot', { user, scope: 'social_write' });
+      }
+    }
+
+    if (pathname === '/api/snapshots/public' && request.method === 'GET') {
+      try {
+        const limit = Number(url.searchParams.get('limit') || 60);
+        const offset = Number(url.searchParams.get('offset') || 0);
+        const parcelId = String(url.searchParams.get('parcelId') || '').trim();
+        const out = await listPublicSnapshots(d1Adapter, {
+          publicUrl: cfg.publicUrl,
+          limit,
+          offset,
+          parcelId
+        });
+        const resp = jsonResponse(out, 200, request);
+        resp.headers.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+        return resp;
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not load public snapshots' },
+          err?.statusCode || 400,
+          request
+        );
       }
     }
 
