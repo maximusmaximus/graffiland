@@ -789,4 +789,186 @@ describe('Phase 1 God-Mode Admin Portal (Zero Trust, RBAC, Step-Up, Audit Chain,
       h.cleanup();
     }
   });
+
+  test('8. Worker emits land, sculpture & moderation action events into user_action_events', async () => {
+    const h = createTempWorkerEnv({ ADMIN_EMAILS: 'ops@spray.land' });
+    try {
+      seedUser(h.raw, {
+        id: 'u-ops',
+        email: 'ops@spray.land',
+        username: 'opslead',
+        userNumber: 1,
+        isAdmin: 1,
+        wallet: '0x1111111111111111111111111111111111111111'
+      });
+      const now = new Date().toISOString();
+      const token = await signJwt(
+        { sub: 'u-ops', email: 'ops@spray.land', isAdmin: true },
+        h.sessionSecret
+      );
+      const authHeaders = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      };
+
+      // 1) Land claim -> category: land
+      const rClaim = await worker.fetch(
+        new Request('https://api.spray.land/api/lands/claim', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ lat: 37.7749, lng: -122.4194, customName: 'Telemetry Plaza' })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rClaim.status, 201);
+      const claimData = await rClaim.json();
+      const parcelId = claimData?.parcel?.parcelId || claimData?.parcelId;
+      assert.ok(parcelId);
+
+      // Seed a sculpture on that parcel to test owner visibility (sculpture) & admin hide (moderation)
+      h.raw
+        .prepare(
+          `INSERT INTO sculptures (
+            id, title, description, creator_sub, creator_name, creator_email, recipient_address,
+            lat, lng, parcel_id, geohash, voxels_json, voxel_count, pol_score, pol_json, proof_hash,
+            ipfs_metadata_cid, ipfs_model_cid, ipfs_image_cid, ipfs_gateway_url,
+            chain_id, chain_name, contract_address, token_id, tx_hash, simulated_chain,
+            royalty_bps, royalty_receiver, hidden, terms_accepted_version, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 500, ?, 0, 'v1', ?)`
+        )
+        .run(
+          'sc-action-1',
+          'Test Totem',
+          'Test sculpture for action stream',
+          'u-ops',
+          'opslead',
+          'ops@spray.land',
+          '0x1111111111111111111111111111111111111111',
+          37.7749,
+          -122.4194,
+          parcelId,
+          '9q8yyk',
+          '[]',
+          0,
+          95,
+          '{}',
+          '0xproof',
+          'bafymeta',
+          'bafymodel',
+          'bafyimg',
+          'https://ipfs.example/ipfs/bafymeta',
+          46630,
+          'Robinhood Testnet',
+          '0x0000000000000000000000000000000000000001',
+          '1',
+          '0xtx1',
+          '0x1111111111111111111111111111111111111111',
+          now
+        );
+
+      // 2) Land settings update -> category: land
+      const rSet = await worker.fetch(
+        new Request(`https://api.spray.land/api/lands/${encodeURIComponent(parcelId)}/settings`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ chatName: 'Plaza Chat' })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rSet.status, 200);
+
+      // 3) Owner sculpture visibility toggle -> category: sculpture
+      const rVis = await worker.fetch(
+        new Request('https://api.spray.land/api/sculptures/sc-action-1/visibility', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ hidden: true, reason: 'Owner hiding draft' })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rVis.status, 200);
+
+      // 4) Admin moderation actions -> category: moderation
+      const rFrz = await worker.fetch(
+        new Request(`https://admin.spray.land/api/admin/v2/lands/${encodeURIComponent(parcelId)}/freeze`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ frozen: true, reason: 'QA freeze' })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rFrz.status, 200);
+
+      const rMute = await worker.fetch(
+        new Request('https://admin.spray.land/api/admin/abuse/mute', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ actorKey: 'user:u-troll', durationHours: 24, note: 'Spam' })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rMute.status, 200);
+
+      const rClear = await worker.fetch(
+        new Request('https://admin.spray.land/api/admin/abuse/clear', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ actorKey: 'user:u-troll', note: 'Resolved' })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rClear.status, 200);
+
+      const rAdmHide = await worker.fetch(
+        new Request('https://admin.spray.land/api/admin/sculptures/sc-action-1/visibility', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ hidden: false, reason: 'Restore' })
+        }),
+        h.env,
+        h.ctx
+      );
+      assert.equal(rAdmHide.status, 200);
+
+      await h.ctx.flush();
+
+      const checkCat = async (cat) => {
+        const res = await worker.fetch(
+          new Request(`https://admin.spray.land/api/admin/v2/actions?category=${cat}&limit=20`, {
+            headers: { Authorization: `Bearer ${token}` }
+          }),
+          h.env,
+          h.ctx
+        );
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        return (body.events || []).map((e) => e.action);
+      };
+
+      const landActions = await checkCat('land');
+      assert.ok(landActions.includes('land.claim'), `expected land.claim in ${landActions}`);
+      assert.ok(landActions.includes('land.settings_update'), `expected land.settings_update in ${landActions}`);
+
+      const scActions = await checkCat('sculpture');
+      assert.ok(scActions.includes('sculpture.visibility_update'), `expected sculpture.visibility_update in ${scActions}`);
+
+      const modActions = await checkCat('moderation');
+      for (const expected of [
+        'moderation.land_freeze',
+        'moderation.abuse_mute',
+        'moderation.abuse_clear',
+        'moderation.sculpture_unhide'
+      ]) {
+        assert.ok(modActions.includes(expected), `expected ${expected} in ${modActions}`);
+      }
+    } finally {
+      h.cleanup();
+    }
+  });
 });
