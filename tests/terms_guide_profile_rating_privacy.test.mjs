@@ -337,8 +337,8 @@ describe('Terms Disclaimer, Guide Calibration Tip, Profile Feature Rating & Publ
     assert.match(ratingInfoLink.getAttribute('href') || '', /(new\.spray\.land|\/new)/);
     assert.ok(ownerView.getByTestId('profile-feature-new-pill'), 'Expected new-features count pill');
 
-    // Public profile link is visible when profilePublic === true
-    assert.ok(ownerView.getByTestId('profile-share-copy-btn'));
+    // Public profile share button is visible when profilePublic === true
+    assert.ok(ownerView.getByTestId('profile-share-btn'));
     assert.equal(ownerView.queryByTestId('profile-private-owner-badge'), null);
 
     // Open ⚙️ Settings and toggle Public Profile OFF
@@ -356,7 +356,7 @@ describe('Terms Disclaimer, Guide Calibration Tip, Profile Feature Rating & Publ
     assert.equal(publicToggle.getAttribute('aria-checked'), 'false');
     assert.equal(publicToggle.textContent.trim(), 'OFF');
     assert.ok(ownerView.getByTestId('profile-private-owner-badge'));
-    assert.equal(ownerView.queryByTestId('profile-share-copy-btn'), null);
+    assert.equal(ownerView.queryByTestId('profile-share-btn'), null);
     cleanup();
 
     // Non-owner visiting a private profile sees the private lock gate and no profile content

@@ -187,8 +187,8 @@ describe('UI Toolbar & Module Cleanup (Copy Icons, Save 3D Volume, Refresh, Top 
     assert.equal(view.queryByLabelText(/Refresh land/i), null);
     assert.equal(view.container.querySelector('.desktop-nearby-refresh-btn'), null);
 
-    // Land card has icon-only copy button in .desktop-land-item-top and zero "Copy Link" buttons
-    const cardCopyBtn = view.getByTestId('desktop-land-copy-link-btn');
+    // Land card has icon-only share button in .desktop-land-item-top and zero "Copy Link" buttons
+    const cardCopyBtn = view.getByTestId('desktop-land-share-btn');
     assert.ok(
       cardCopyBtn.closest('.desktop-land-item-top'),
       'Land card copy icon must be placed in .desktop-land-item-top'
@@ -302,16 +302,24 @@ describe('UI Toolbar & Module Cleanup (Copy Icons, Save 3D Volume, Refresh, Top 
         onClose: () => {}
       })
     );
-    const scCopy = scView.getByTestId('sculpture-header-copy-link-btn');
+    const scCopy = scView.getByTestId('sculpture-header-share-btn');
     assert.ok(scCopy.closest('.sculpture-modal-top-actions'));
     assert.equal((scCopy.textContent || '').trim(), '');
     assert.equal(scView.container.textContent.includes('Copy Link'), false);
-    await RTL.act(async () => {
-      RTL.fireEvent.click(scCopy);
-    });
+    const scHubEvents = [];
+    const onScHub = (ev) => scHubEvents.push(ev.detail);
+    globalThis.window.addEventListener('sprayland:open-share-hub', onScHub);
+    try {
+      await RTL.act(async () => {
+        RTL.fireEvent.click(scCopy);
+      });
+    } finally {
+      globalThis.window.removeEventListener('sprayland:open-share-hub', onScHub);
+    }
+    const scSharedUrl = String(scHubEvents.at(-1)?.shareUrl || copiedTexts.at(-1) || '');
     assert.ok(
-      copiedTexts.at(-1)?.includes('/share/sculpture/sc-clean-1') ||
-        copiedTexts.at(-1)?.includes('sculpture=sc-clean-1')
+      scSharedUrl.includes('/share/sculpture/sc-clean-1') ||
+        scSharedUrl.includes('sculpture=sc-clean-1')
     );
     cleanup();
 
@@ -447,7 +455,7 @@ describe('UI Toolbar & Module Cleanup (Copy Icons, Save 3D Volume, Refresh, Top 
         onClose: () => {}
       })
     );
-    const pubCopy = pubView.getByTestId('publish-header-copy-link-btn');
+    const pubCopy = pubView.getByTestId('publish-header-share-btn');
     assert.ok(pubCopy.closest('.modal-header-actions'));
     assert.equal((pubCopy.textContent || '').trim(), '');
     assert.equal(pubView.container.textContent.includes('Copy Link'), false);

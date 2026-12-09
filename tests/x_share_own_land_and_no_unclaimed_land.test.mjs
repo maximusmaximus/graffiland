@@ -259,11 +259,14 @@ describe('X Share Own-Land Copy & Removal of Unclaimed/Unnamed/Claimed Land Labe
           onClose: () => {}
         })
       );
-      const xBtnNew = viewNew.getByTestId('publish-share-x-btn');
-      const newUrl = new URL(xBtnNew.getAttribute('href'));
+      const emittedShares = [];
+      const onShareHub = (ev) => emittedShares.push(ev.detail);
+      dom.window.addEventListener('sprayland:open-share-hub', onShareHub);
+
+      RTL.fireEvent.click(viewNew.getByTestId('publish-share-btn'));
       assert.equal(
-        newUrl.searchParams.get('text'),
-        'Check out "Sky Torch" on my land in 3D AR on Spray Land!'
+        emittedShares.at(-1)?.caption,
+        'Check out "Sky Torch" on my land in 3D AR on SPRAY.LAND!'
       );
       RTL.cleanup();
 
@@ -290,10 +293,10 @@ describe('X Share Own-Land Copy & Removal of Unclaimed/Unnamed/Claimed Land Labe
           onClose: () => {}
         })
       );
-      const ownExistingUrl = new URL(viewOwnExisting.getByTestId('publish-share-x-btn').getAttribute('href'));
+      RTL.fireEvent.click(viewOwnExisting.getByTestId('publish-share-btn'));
       assert.equal(
-        ownExistingUrl.searchParams.get('text'),
-        'Check out "L shape" on my land "Twin Palms" in 3D AR on Spray Land!'
+        emittedShares.at(-1)?.caption,
+        'Check out "L shape" on my land "Twin Palms" in 3D AR on SPRAY.LAND!'
       );
       RTL.cleanup();
 
@@ -320,11 +323,12 @@ describe('X Share Own-Land Copy & Removal of Unclaimed/Unnamed/Claimed Land Labe
           onClose: () => {}
         })
       );
-      const otherUrl = new URL(viewOther.getByTestId('publish-share-x-btn').getAttribute('href'));
+      RTL.fireEvent.click(viewOther.getByTestId('publish-share-btn'));
       assert.equal(
-        otherUrl.searchParams.get('text'),
-        'Check out "Golden Torch" on "Prometheus 🔥" in 3D AR on Spray Land!'
+        emittedShares.at(-1)?.caption,
+        'Check out "Golden Torch" on "Prometheus 🔥" in 3D AR on SPRAY.LAND!'
       );
+      dom.window.removeEventListener('sprayland:open-share-hub', onShareHub);
       RTL.cleanup();
     } finally {
       fs.rmSync(outTmpDir, { recursive: true, force: true });

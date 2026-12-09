@@ -502,7 +502,7 @@ describe('Publish Thumb-Through Preview, :tm: + OBEY Emojis, Save Camera Fix, Mo
       const actions = view.getByTestId('sculpture-header-actions');
       assert.ok(topbar.contains(header), 'Single-line header must sit inside mobile sticky topbar');
       assert.ok(header.contains(actions), 'Top-right action buttons must sit inside header on the same row');
-      assert.ok(view.getByTestId('sculpture-header-copy-link-btn'));
+      assert.ok(view.getByTestId('sculpture-header-share-btn'));
       assert.ok(view.getByTestId('sculpture-modal-close-btn'));
 
       // Large art (> 25 ft) still renders its clean 3D map underneath inside the unified scroll flow

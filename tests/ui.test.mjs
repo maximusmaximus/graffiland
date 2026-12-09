@@ -3200,8 +3200,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.equal(guestView.queryByTestId('plot-land-label-nav-btn'), null);
     const artworkCallouts = guestView.getAllByTestId('plot-artwork-label');
     assert.equal(artworkCallouts.length, 2);
-    // Every non-pending model label includes a Share Link button for all users, and <3 objects scales one size up
-    assert.equal(guestView.getAllByTestId('plot-artwork-label-copy-btn').length, 2);
+    // Every non-pending model label includes a unified Share button for all users, and <3 objects scales one size up
+    assert.equal(guestView.getAllByTestId('plot-artwork-label-share-btn').length, 2);
     assert.equal(
       artworkCallouts[0].closest('.plot-iso-artwork-callout')?.getAttribute('data-callout-size'),
       'large'
@@ -3252,28 +3252,31 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
         onClose: () => {}
       })
     );
-    const labelCopyBtn = emptyLandView.getByTestId('plot-land-label-copy-btn');
+    const labelShareBtn = emptyLandView.getByTestId('plot-land-label-share-btn');
     assert.equal(
-      labelCopyBtn.textContent.trim(),
+      labelShareBtn.textContent.trim(),
       '',
-      `Expected empty minted land top label copy button to be icon-only, got: "${labelCopyBtn.textContent}"`
+      `Expected empty minted land top label share button to be icon-only, got: "${labelShareBtn.textContent}"`
     );
     assert.ok(
-      labelCopyBtn.querySelector('svg'),
-      'Expected link icon SVG inside empty land label copy button'
+      labelShareBtn.querySelector('svg'),
+      'Expected share icon SVG inside empty land label share button'
     );
-    await RTL.act(async () => {
-      RTL.fireEvent.click(labelCopyBtn);
-    });
-    assert.equal(copiedEmptyLinks.length, 1);
+    const sharedPayloads = [];
+    const onShareOpen = (ev) => sharedPayloads.push(ev.detail);
+    globalThis.window.addEventListener('sprayland:open-share-hub', onShareOpen);
+    try {
+      await RTL.act(async () => {
+        RTL.fireEvent.click(labelShareBtn);
+      });
+    } finally {
+      globalThis.window.removeEventListener('sprayland:open-share-hub', onShareOpen);
+    }
+    assert.equal(sharedPayloads.length, 1);
+    const emittedUrl = String(sharedPayloads[0]?.shareUrl || '');
     assert.ok(
-      copiedEmptyLinks[0].includes('voyage') || copiedEmptyLinks[0].includes('GLAND-9R1652RD'),
-      `Expected copied share URL to point to the parcel, got: ${copiedEmptyLinks[0]}`
-    );
-    assert.equal(
-      labelCopyBtn.textContent.trim(),
-      '✓',
-      `Expected label copy button to show ✓ confirmation, got: "${labelCopyBtn.textContent}"`
+      emittedUrl.includes('voyage') || emittedUrl.includes('GLAND-9R1652RD'),
+      `Expected Share Hub URL to point to the parcel, got: ${emittedUrl}`
     );
     cleanup();
 

@@ -1,3 +1,4 @@
+import { isGenericLandLabel, resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { API_BASE } from './api.js';
 import {
   buildLandOgShareUrl,
@@ -65,15 +66,21 @@ export function resolveSharePreviewImageUrl({
   return `${fallbackOrigin.replace(/\/+$/, '')}/og-image.png`;
 }
 
+function resolveCleanCaptionLandName(rawName = '') {
+  const candidate = resolveLandDisplayName({ customName: rawName }, { fallback: '' }).trim();
+  if (!candidate || isGenericLandLabel(candidate)) return '';
+  return candidate;
+}
+
 export function buildDefaultShareCaption({
   kind = 'page',
   title = 'SPRAY.LAND',
   landName = '',
+  parcelName = '',
   username = '',
   isOwnLand = false
 } = {}) {
   const cleanTitle = String(title || '').trim() || 'SPRAY.LAND';
-  const cleanLand = String(landName || '').trim();
   const cleanHandle = String(username || '').trim().replace(/^@+/, '');
 
   if (kind === 'land') {
@@ -83,12 +90,24 @@ export function buildDefaultShareCaption({
     return `Check out "${cleanTitle}" on SPRAY.LAND! View it in 3D, add your own art, or have your AI agent build on it:`;
   }
   if (kind === 'sculpture') {
-    const onLand = cleanLand && cleanLand.toLowerCase() !== cleanTitle.toLowerCase()
-      ? isOwnLand
-        ? ` on my land "${cleanLand}"`
-        : ` on "${cleanLand}"`
-      : '';
-    return `Check out "${cleanTitle}"${onLand} in 3D AR on SPRAY.LAND!`;
+    const rawLand = resolveCleanCaptionLandName(landName || parcelName || '');
+    const hasExplicitParcelName = Boolean(resolveCleanCaptionLandName(parcelName || ''));
+    const autoTitleDerived =
+      Boolean(rawLand) &&
+      !hasExplicitParcelName &&
+      rawLand.toLowerCase() === `${cleanTitle} land`.toLowerCase();
+    const namedLand =
+      !autoTitleDerived && rawLand && rawLand.toLowerCase() !== cleanTitle.toLowerCase()
+        ? rawLand
+        : '';
+    if (isOwnLand) {
+      return namedLand
+        ? `Check out "${cleanTitle}" on my land "${namedLand}" in 3D AR on SPRAY.LAND!`
+        : `Check out "${cleanTitle}" on my land in 3D AR on SPRAY.LAND!`;
+    }
+    return namedLand
+      ? `Check out "${cleanTitle}" on "${namedLand}" in 3D AR on SPRAY.LAND!`
+      : `Check out "${cleanTitle}" in 3D AR on SPRAY.LAND!`;
   }
   if (kind === 'profile') {
     const label = cleanHandle ? `@${cleanHandle}` : cleanTitle;
@@ -150,12 +169,16 @@ export function normalizeShareHubPayload(raw = {}) {
         : '')
   ).trim();
 
+  const parcelName = String(
+    raw.parcelName ?? raw.sculpture?.parcelName ?? ''
+  ).trim();
   const caption = String(
     raw.caption ||
       buildDefaultShareCaption({
         kind,
         title,
         landName,
+        parcelName,
         username: raw.username || '',
         isOwnLand: Boolean(raw.isOwnLand)
       })

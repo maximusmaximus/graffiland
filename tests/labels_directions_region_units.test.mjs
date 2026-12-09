@@ -327,17 +327,23 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
     assert.equal(singleCalloutBox.getAttribute('data-callout-size'), 'large');
     assert.ok(singleCalloutBox.className.includes('is-callout-lg'));
 
-    const shareBtn = singleView.getByTestId('plot-artwork-label-copy-btn');
-    assert.ok(shareBtn, 'Visitors must see Share Link button directly on every object label');
-    await RTL.act(async () => {
-      RTL.fireEvent.click(shareBtn);
-    });
-    assert.equal(copied.length, 1);
+    const shareBtn = singleView.getByTestId('plot-artwork-label-share-btn');
+    assert.ok(shareBtn, 'Visitors must see unified Share button directly on every object label');
+    const hubPayloads = [];
+    const onHubOpen = (ev) => hubPayloads.push(ev.detail);
+    globalThis.window.addEventListener('sprayland:open-share-hub', onHubOpen);
+    try {
+      await RTL.act(async () => {
+        RTL.fireEvent.click(shareBtn);
+      });
+    } finally {
+      globalThis.window.removeEventListener('sprayland:open-share-hub', onHubOpen);
+    }
+    assert.equal(hubPayloads.length, 1);
     assert.ok(
-      copied[0].includes('/share/sculpture/sc-frog-1'),
-      `Expected sculpture OG share link, got ${copied[0]}`
+      String(hubPayloads[0]?.shareUrl || '').includes('/share/sculpture/sc-frog-1'),
+      `Expected sculpture OG share link in Share Hub payload, got ${hubPayloads[0]?.shareUrl}`
     );
-    assert.ok(shareBtn.className.includes('is-copied'));
     singleView.unmount();
 
     // 3 objects -> compact tier + Share Link button on all 3 labels
@@ -364,7 +370,7 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
       assert.equal(box.getAttribute('data-callout-size'), 'compact');
       assert.ok(box.className.includes('is-callout-sm'));
     }
-    assert.equal(multiView.getAllByTestId('plot-artwork-label-copy-btn').length, 3);
+    assert.equal(multiView.getAllByTestId('plot-artwork-label-share-btn').length, 3);
     multiView.unmount();
   });
 
@@ -749,9 +755,9 @@ describe('Fitted/Scaled Object Labels with Share Links, 10-Mile Directions Gate,
     assert.equal(scrollWrap.classList.contains('has-scroll-left'), true);
     assert.equal(scrollWrap.classList.contains('has-scroll-right'), false);
 
-    // 5C) Every non-pending object label includes 👀 button IMMEDIATELY to the left of the Share Link (🔗) button
+    // 5C) Every non-pending object label includes 👀 button IMMEDIATELY to the left of the unified Share button
     const detailsBtns = view.getAllByTestId('plot-artwork-details-btn');
-    const copyBtns = view.getAllByTestId('plot-artwork-label-copy-btn');
+    const copyBtns = view.getAllByTestId('plot-artwork-label-share-btn');
     assert.equal(detailsBtns.length, 2);
     assert.equal(copyBtns.length, 2);
     for (let i = 0; i < detailsBtns.length; i += 1) {
