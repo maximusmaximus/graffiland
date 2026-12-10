@@ -2957,7 +2957,7 @@ export default function MobileStudio({
                       testId: 'settings-toast-add-3d-item-btn',
                       onAction: () => {
                         if (movingTooFastRef.current.isTooFast) {
-                          enforceMovingTooFastBlock({ reason: 'attempt' });
+                          enforceMovingTooFastBlockRef.current?.({ reason: 'attempt' });
                           return;
                         }
                         setMintReceipt(null);
