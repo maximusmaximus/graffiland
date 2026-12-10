@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "sprayland.deployments.v1",
+  "status": "pending",
+  "network": "mainnet",
+  "networkName": "Robinhood Chain",
+  "chainId": 4663,
+  "explorerUrl": "https://robinhoodchain.blockscout.com",
+  "updatedAt": "2026-12-09T00:00:00.000Z",
+  "snapshotRepoUrl": "https://github.com/maximusmaximus/sprayland-snapshot",
+  "snapshotTag": "",
+  "genesisBlockNumber": null,
+  "genesisAt": "",
+  "owner": "",
+  "relayer": "",
+  "royaltyReceiver": "",
+  "notes": "Populated automatically when running `ROBINHOOD_NETWORK=mainnet node contracts/deploy-all.mjs --execute --confirm-mainnet-chain-4663`.",
+  "contracts": {
+    "royaltyRouter": {
+      "order": 1,
+      "contractName": "GraffilandRoyaltyRouter",
+      "symbol": null,
+      "envVar": "ROBINHOOD_ROYALTY_ROUTER_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    },
+    "nft": {
+      "order": 2,
+      "contractName": "GraffilandNFT",
+      "symbol": "GLAND",
+      "envVar": "ROBINHOOD_CONTRACT_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    },
+    "landDeed": {
+      "order": 3,
+      "contractName": "GraffilandLandDeed",
+      "symbol": "SLAND",
+      "envVar": "ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    },
+    "snapshotNft": {
+      "order": 4,
+      "contractName": "GraffilandSnapshotNFT",
+      "symbol": "SSNAP",
+      "envVar": "ROBINHOOD_SNAPSHOT_CONTRACT_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    },
+    "marketplace": {
+      "order": 5,
+      "contractName": "GraffilandMarketplace",
+      "symbol": null,
+      "envVar": "ROBINHOOD_MARKETPLACE_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    },
+    "landTreasury": {
+      "order": 6,
+      "contractName": "GraffilandLandTreasury",
+      "symbol": null,
+      "envVar": "ROBINHOOD_TREASURY_CONTRACT_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    }
+  }
+}

@@ -6,6 +6,7 @@ import {
 } from '../../../shared/transferMessage.mjs';
 import { api } from '../utils/api.js';
 import { getAddressExplorerUrl, getTxExplorerUrl } from '../utils/chainLinks.js';
+import { abbreviateEthAddress } from '../utils/ethAddress.js';
 import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
@@ -91,7 +92,7 @@ export default function LandDeedPanel({
         includeOwnedArtworks: Boolean(includeOwnedArtworks)
       });
       const bundledN = res?.bundledSculptureIds?.length || 0;
-      const msg = `Land Deed NFT #${res?.deed?.tokenId || deed?.tokenId} transferred to ${cleanTo.slice(0, 8)}…${cleanTo.slice(-4)}${
+      const msg = `Land Deed NFT #${res?.deed?.tokenId || deed?.tokenId} transferred to ${abbreviateEthAddress(cleanTo)}${
         bundledN > 0 ? ` (+ ${bundledN} artwork${bundledN === 1 ? '' : 's'})` : ''
       }.`;
       setLocalNotice(msg);
@@ -156,7 +157,7 @@ export default function LandDeedPanel({
 
       const fn = transferDeedFn || ((id, body) => api.transferLandDeed(id, body));
       const res = await fn(parcelId, payload);
-      const msg = `External wallet transfer confirmed for Land Deed #${deed.tokenId} -> ${cleanTo.slice(0, 8)}…${cleanTo.slice(-4)}.`;
+      const msg = `External wallet transfer confirmed for Land Deed #${deed.tokenId} -> ${abbreviateEthAddress(cleanTo)}.`;
       setLocalNotice(msg);
       onNotice?.(msg);
       setToAddress('');
@@ -233,8 +234,8 @@ export default function LandDeedPanel({
       const fn = syncDeedFn || ((id) => api.syncLandDeed(id));
       const res = await fn(parcelId);
       const msg = res?.changed
-        ? `Synced new on-chain owner: ${res.ownerAddress}`
-        : `On-chain owner verified (${res?.ownerAddress?.slice(0, 10) || 'synced'}…).`;
+        ? `Synced new on-chain owner: ${abbreviateEthAddress(res.ownerAddress)}`
+        : `On-chain owner verified (${res?.ownerAddress ? abbreviateEthAddress(res.ownerAddress) : 'synced'}).`;
       setLocalNotice(msg);
       onNotice?.(msg);
       await loadDeed();
@@ -311,26 +312,42 @@ export default function LandDeedPanel({
               Owner:{' '}
               <EthAddressBadge
                 address={deed.ownerAddress}
+                chainId={deed.chainId}
                 testId="land-deed-owner-wallet"
                 copyTestId="land-deed-owner-copy-btn"
               />
             </span>
             <span>·</span>
             <span>{deed.chainName}</span>
-            {contractExplorerUrl && !deed.simulated && (
+            {deed.contractAddress && !deed.simulated && (
               <>
                 <span>·</span>
-                <a href={contractExplorerUrl} target="_blank" rel="noreferrer">
-                  Contract ↗
-                </a>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  Contract{' '}
+                  <EthAddressBadge
+                    address={deed.contractAddress}
+                    chainId={deed.chainId}
+                    href={contractExplorerUrl || undefined}
+                    testId="land-deed-contract-address"
+                    copyTestId="land-deed-contract-copy-btn"
+                  />
+                </span>
               </>
             )}
-            {txExplorerUrl && !deed.simulated && (
+            {deed.txHash && !deed.simulated && (
               <>
                 <span>·</span>
-                <a href={txExplorerUrl} target="_blank" rel="noreferrer">
-                  Mint Tx ↗
-                </a>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  Mint Tx{' '}
+                  <EthAddressBadge
+                    address={deed.txHash}
+                    kind="tx"
+                    chainId={deed.chainId}
+                    href={txExplorerUrl || undefined}
+                    testId="land-deed-mint-tx"
+                    copyTestId="land-deed-mint-tx-copy-btn"
+                  />
+                </span>
               </>
             )}
             <button
@@ -366,6 +383,7 @@ export default function LandDeedPanel({
                 <span>Awakener Wallet:</span>
                 <EthAddressBadge
                   address={firstSpark.address}
+                  chainId={deed.chainId}
                   testId="land-deed-first-spark-wallet"
                   copyTestId="land-deed-first-spark-copy-btn"
                 />
@@ -529,8 +547,10 @@ export default function LandDeedPanel({
               </div>
               {transfers.slice(0, 5).map((tr) => (
                 <div key={tr.id} className="land-deed-history-row mono">
-                  <span>
-                    {tr.fromAddress.slice(0, 6)}… → {tr.toAddress.slice(0, 6)}…
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                    <EthAddressBadge address={tr.fromAddress} chainId={tr.chainId || deed.chainId} />
+                    <span>→</span>
+                    <EthAddressBadge address={tr.toAddress} chainId={tr.chainId || deed.chainId} />
                   </span>
                   <span>
                     {tr.method}

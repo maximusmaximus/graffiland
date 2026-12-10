@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "sprayland.deployments.v1",
+  "status": "active",
+  "network": "testnet",
+  "networkName": "Robinhood Chain Testnet",
+  "chainId": 46630,
+  "explorerUrl": "https://explorer.testnet.chain.robinhood.com",
+  "updatedAt": "2026-12-09T00:00:00.000Z",
+  "notes": "Runtime contract addresses are injected from Cloudflare Worker environment bindings when present; update this manifest via contracts/deploy-all.mjs after deploying additional contracts.",
+  "contracts": {
+    "royaltyRouter": {
+      "order": 1,
+      "contractName": "GraffilandRoyaltyRouter",
+      "symbol": null,
+      "envVar": "ROBINHOOD_ROYALTY_ROUTER_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    },
+    "nft": {
+      "order": 2,
+      "contractName": "GraffilandNFT",
+      "symbol": "GLAND",
+      "envVar": "ROBINHOOD_CONTRACT_ADDRESS",
+      "address": "0x6af29001302db349271dEE90890EdB60268Cf231",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    },
+    "landDeed": {
+      "order": 3,
+      "contractName": "GraffilandLandDeed",
+      "symbol": "SLAND",
+      "envVar": "ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    },
+    "snapshotNft": {
+      "order": 4,
+      "contractName": "GraffilandSnapshotNFT",
+      "symbol": "SSNAP",
+      "envVar": "ROBINHOOD_SNAPSHOT_CONTRACT_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    },
+    "marketplace": {
+      "order": 5,
+      "contractName": "GraffilandMarketplace",
+      "symbol": null,
+      "envVar": "ROBINHOOD_MARKETPLACE_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    },
+    "landTreasury": {
+      "order": 6,
+      "contractName": "GraffilandLandTreasury",
+      "symbol": null,
+      "envVar": "ROBINHOOD_TREASURY_CONTRACT_ADDRESS",
+      "address": "",
+      "deployTxHash": "",
+      "deployBlockNumber": null,
+      "verified": false
+    }
+  }
+}

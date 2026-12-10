@@ -409,7 +409,7 @@ export async function buildPublicStatusSnapshot(
           (SELECT COUNT(DISTINCT country) FROM sculptures WHERE hidden = 0 AND TRIM(country) != '') AS countries,
           (SELECT COALESCE(SUM(page_views), 0) FROM land_view_stats) AS total_page_views,
           (SELECT COALESCE(SUM(in_person_views), 0) FROM land_view_stats) AS total_irl_views,
-          (SELECT COUNT(*) FROM camera_snapshots) AS camera_snapshots,
+          (SELECT COUNT(*) FROM camera_snapshots WHERE deleted = 0) AS camera_snapshots,
           (SELECT COUNT(*) FROM land_daos) AS daos,
           (SELECT COUNT(*) FROM land_quests WHERE status = 'open') AS open_quests,
           (SELECT COUNT(*) FROM sculptures WHERE hidden = 0 AND simulated_chain = 0 AND TRIM(tx_hash) != '') AS onchain_mints,

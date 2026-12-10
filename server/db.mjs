@@ -1543,7 +1543,56 @@ export function getDb() {
 
     CREATE INDEX IF NOT EXISTS idx_user_share_history_user
       ON user_share_history (user_sub, shared_at_ms DESC);
+
+    CREATE TABLE IF NOT EXISTS mainnet_genesis_receipts (
+      id TEXT PRIMARY KEY,
+      asset_type TEXT NOT NULL,
+      asset_id TEXT NOT NULL,
+      parcel_id TEXT NOT NULL DEFAULT '',
+      recipient_address TEXT NOT NULL DEFAULT '',
+      testnet_chain_id INTEGER NOT NULL DEFAULT 46630,
+      testnet_contract_address TEXT NOT NULL DEFAULT '',
+      testnet_token_id TEXT NOT NULL DEFAULT '',
+      testnet_tx_hash TEXT NOT NULL DEFAULT '',
+      mainnet_chain_id INTEGER NOT NULL DEFAULT 4663,
+      mainnet_contract_address TEXT NOT NULL DEFAULT '',
+      mainnet_token_id TEXT NOT NULL DEFAULT '',
+      mainnet_tx_hash TEXT NOT NULL DEFAULT '',
+      mainnet_block_number INTEGER NOT NULL DEFAULT 0,
+      snapshot_tag TEXT NOT NULL DEFAULT '',
+      migrated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_mainnet_genesis_receipts_recipient
+      ON mainnet_genesis_receipts (LOWER(recipient_address));
+
+    CREATE INDEX IF NOT EXISTS idx_mainnet_genesis_receipts_parcel
+      ON mainnet_genesis_receipts (parcel_id);
+
+    CREATE INDEX IF NOT EXISTS idx_mainnet_genesis_receipts_type
+      ON mainnet_genesis_receipts (asset_type, snapshot_tag);
   `);
+
+  for (const alterSql of [
+    'ALTER TABLE sculptures ADD COLUMN testnet_chain_id INTEGER',
+    "ALTER TABLE sculptures ADD COLUMN testnet_contract_address TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE sculptures ADD COLUMN testnet_token_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE sculptures ADD COLUMN testnet_tx_hash TEXT NOT NULL DEFAULT ''",
+    'ALTER TABLE land_deed_nfts ADD COLUMN testnet_chain_id INTEGER',
+    "ALTER TABLE land_deed_nfts ADD COLUMN testnet_contract_address TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE land_deed_nfts ADD COLUMN testnet_token_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE land_deed_nfts ADD COLUMN testnet_tx_hash TEXT NOT NULL DEFAULT ''",
+    'ALTER TABLE camera_snapshots ADD COLUMN testnet_chain_id INTEGER',
+    "ALTER TABLE camera_snapshots ADD COLUMN testnet_contract_address TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE camera_snapshots ADD COLUMN testnet_token_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE camera_snapshots ADD COLUMN testnet_tx_hash TEXT NOT NULL DEFAULT ''"
+  ]) {
+    try {
+      db.exec(alterSql);
+    } catch {
+      // Column already exists
+    }
+  }
 
   try {
     db.exec('ALTER TABLE land_settings ADD COLUMN freeze_placements INTEGER NOT NULL DEFAULT 0');

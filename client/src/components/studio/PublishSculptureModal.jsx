@@ -32,6 +32,7 @@ import { resolvePublishedShareTarget } from '../../utils/publishedShareHelpers.j
 import { EmojiInput, EmojiTextarea } from '../EmojiField.jsx';
 import BarcodeIcon from '../BarcodeIcon.jsx';
 import ShareIcon from '../ShareIcon.jsx';
+import { abbreviateEthAddress } from '../../utils/ethAddress.js';
 import EthAddressBadge from '../EthAddressBadge.jsx';
 import InfoTip from '../InfoTip.jsx';
 import ScrollEdgeFade, { useScrollEdgeFade } from '../ScrollEdgeFade.jsx';
@@ -1101,6 +1102,7 @@ export default function PublishSculptureModal({
                       <strong>IPFS CID:</strong>{' '}
                       <EthAddressBadge
                         address={mintReceipt.ipfs.metadataCid}
+                        kind="raw"
                         prefixChars={8}
                         suffixChars={6}
                         testId="publish-receipt-cid"
@@ -1114,9 +1116,20 @@ export default function PublishSculptureModal({
                       <strong>Tx Hash:</strong>{' '}
                       <EthAddressBadge
                         address={mintReceipt.mint.txHash}
+                        kind="tx"
+                        chainId={mintReceipt.mint?.chainId}
+                        simulated={Boolean(mintReceipt.mint?.simulated)}
                         testId="publish-receipt-tx-hash"
                         copyTestId="publish-receipt-tx-copy-btn"
-                        onCopied={(ok) => onShowHint?.(ok ? 'Copied tx hash!' : 'Copy unavailable')}
+                        onCopied={(ok) =>
+                          onShowHint?.(
+                            ok
+                              ? mintReceipt.mint?.simulated
+                                ? 'Copied tx hash!'
+                                : 'Copied transaction link!'
+                              : 'Copy unavailable'
+                          )
+                        }
                       />
                     </div>
                   )}
@@ -1555,7 +1568,7 @@ export default function PublishSculptureModal({
                   </span>
                   <span className="publish-security-toggle-meta mono">
                     {!securityExpanded && recipientWallet
-                      ? `${recipientWallet.slice(0, 6)}…${recipientWallet.slice(-4)}`
+                      ? abbreviateEthAddress(recipientWallet)
                       : ''}
                     {!securityExpanded && recipientWallet && isWebAuthnSupported() ? ' · ' : ''}
                     {!securityExpanded && isWebAuthnSupported()

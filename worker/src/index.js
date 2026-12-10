@@ -59,6 +59,26 @@ import {
   renderLandExportMarkdown
 } from '../../shared/landArchiveExport.mjs';
 import {
+  MAINNET_DEPLOYMENT_MANIFEST,
+  TESTNET_DEPLOYMENT_MANIFEST
+} from '../../shared/deploymentManifests.mjs';
+import {
+  buildPublicSnapshotPortalData,
+  getMainnetCutoverFreezeMessage,
+  isChainMutatingRoute,
+  isMainnetCutoverFreezeEnabled,
+  renderSnapshotPortalMarkdown
+} from '../../shared/snapshotPortalService.mjs';
+import {
+  buildMigrationEmailContent,
+  buildMigrationNotificationCopy,
+  DEFAULT_EMAIL_FROM_ADDRESS,
+  DEFAULT_EMAIL_FROM_NAME,
+  isValidEmailAddress,
+  sendViaCloudflareEmailBinding,
+  VALID_MIGRATION_PHASES
+} from '../../shared/emailService.mjs';
+import {
   buildPublicStatusSnapshot,
   recordScheduledStatusProbe,
   renderStatusAtomFeed,
@@ -550,6 +570,7 @@ const PRODUCTION_WEB_ORIGINS = [
   'https://spray.land',
   'https://www.spray.land',
   'https://new.spray.land',
+  'https://snapshot.spray.land',
   'https://admin.spray.land'
 ];
 
@@ -742,6 +763,15 @@ function getRuntimeConfig(env) {
     resaleFeeBps,
     resaleFeePercent: resaleFeeBps / 100,
     contractAddress: env.ROBINHOOD_CONTRACT_ADDRESS || '0x0000000000000000000000000000000000466300',
+    landDeedContractAddress: String(env.ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS || '').trim(),
+    snapshotContractAddress: String(env.ROBINHOOD_SNAPSHOT_CONTRACT_ADDRESS || '').trim(),
+    royaltyRouterAddress: String(env.ROBINHOOD_ROYALTY_ROUTER_ADDRESS || '').trim(),
+    marketplaceAddress: String(env.ROBINHOOD_MARKETPLACE_ADDRESS || '').trim(),
+    treasuryContractAddress: String(env.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '').trim(),
+    mainnetCutoverFreeze: isMainnetCutoverFreezeEnabled(env),
+    mainnetCutoverMessage: isMainnetCutoverFreezeEnabled(env)
+      ? getMainnetCutoverFreezeMessage(env)
+      : '',
     liveChainReady: Boolean(env.ROBINHOOD_CONTRACT_ADDRESS && env.ROBINHOOD_RELAYER_PRIVATE_KEY),
     relayerAddress,
     royaltyReceiver:
@@ -2374,6 +2404,80 @@ export default {
       }
     }
 
+    // Short read-only cutover window guard: pauses only chain/asset-mutating writes during frozen genesis snapshot
+    if (cfg.mainnetCutoverFreeze && isChainMutatingRoute(request.method, pathname)) {
+      return new Response(
+        JSON.stringify({
+          error: cfg.mainnetCutoverMessage,
+          code: 'MAINNET_CUTOVER_FREEZE',
+          snapshotUrl: 'https://snapshot.spray.land'
+        }),
+        {
+          status: 503,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Retry-After': '300',
+            'Cache-Control': 'no-store',
+            ...corsHeaders(request)
+          }
+        }
+      );
+    }
+
+    // Public Mainnet Snapshot Hub API & LLM Markdown negotiation (zero-PII)
+    const isSnapshotApi = pathname === '/api/public/snapshot' || pathname === '/api/public/snapshot/';
+    const isSnapshotHostOrPath =
+      url.hostname.toLowerCase().startsWith('snapshot.') ||
+      pathname === '/snapshot' ||
+      pathname === '/snapshot/';
+    const wantSnapshotMd =
+      (isSnapshotApi || (isSnapshotHostOrPath && (pathname === '/' || pathname.startsWith('/snapshot')))) &&
+      isReadMethod &&
+      wantsMarkdownResponse(request.headers.get('Accept') || '', url.searchParams.get('format') || '');
+    if (isReadMethod && (isSnapshotApi || wantSnapshotMd)) {
+      try {
+        const lookupQuery = String(url.searchParams.get('q') || '').trim().slice(0, 128);
+        const requestedTier = String(url.searchParams.get('tier') || 'built').trim().toLowerCase();
+        const includeRpc = url.searchParams.get('rpc') !== '0';
+        const data = await buildPublicSnapshotPortalData(d1Adapter, {
+          env,
+          query: lookupQuery,
+          tier: requestedTier,
+          includeRpc,
+          mainnetManifest: MAINNET_DEPLOYMENT_MANIFEST,
+          testnetManifest: TESTNET_DEPLOYMENT_MANIFEST
+        });
+        const cacheControl = lookupQuery ? 'no-store' : 'public, max-age=30, s-maxage=60';
+        if (wantSnapshotMd) {
+          const md = renderSnapshotPortalMarkdown(data);
+          return makeGetOrHeadResponse(md, {
+            status: 200,
+            method: request.method,
+            headers: {
+              'Content-Type': 'text/markdown; charset=utf-8',
+              'Cache-Control': cacheControl,
+              ...corsHeaders(request)
+            }
+          });
+        }
+        return makeGetOrHeadResponse(JSON.stringify(data), {
+          status: 200,
+          method: request.method,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': cacheControl,
+            ...corsHeaders(request)
+          }
+        });
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Snapshot hub telemetry unavailable' },
+          500,
+          request
+        );
+      }
+    }
+
     // Public Status Portal API, Atom feed, SVG badges & LLM Markdown negotiation (zero-PII, cached 60s)
     const statusApiMatch = pathname.match(/^\/api\/public\/status(?:\/([a-z]+))?\/?$/i);
     const statusMdPageMatch = pathname.match(/^\/status(?:\/(network|models|features|stats|lands|backups))?\/?$/i);
@@ -2593,12 +2697,23 @@ export default {
           chain: {
             network: cfg.network,
             contractAddress: cfg.contractAddress,
+            contracts: {
+              nft: cfg.contractAddress,
+              landDeed: cfg.landDeedContractAddress,
+              snapshotNft: cfg.snapshotContractAddress,
+              royaltyRouter: cfg.royaltyRouterAddress,
+              marketplace: cfg.marketplaceAddress,
+              landTreasury: cfg.treasuryContractAddress
+            },
             liveReady: cfg.liveChainReady,
             relayerAddress: cfg.relayerAddress,
             royaltyReceiver: cfg.royaltyReceiver,
             resaleFeeBps: cfg.resaleFeeBps,
             resaleFeePercent: cfg.resaleFeePercent
           },
+          mainnetCutoverFreeze: cfg.mainnetCutoverFreeze,
+          mainnetCutoverMessage: cfg.mainnetCutoverMessage,
+          snapshotUrl: 'https://snapshot.spray.land',
           ipfsProvider: env.PINATA_JWT ? 'pinata' : 'cloudflare-cid',
           googleMapsSearchEnabled: Boolean(String(env.GOOGLE_MAPS_API_KEY || '').trim()),
           turnstileSiteKey: resolveTurnstileConfig(env).enabled
@@ -8205,6 +8320,280 @@ export default {
         return jsonResponse(rpcOut, 200, request);
       }
 
+      if (pathname === '/api/admin/v2/mainnet-migration/ipfs-audit' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const pinataJwt = String(env.PINATA_JWT || '').trim();
+          if (!pinataJwt) {
+            return jsonResponse(
+              { error: 'PINATA_JWT is not configured on this Worker.', code: 'PINATA_NOT_CONFIGURED' },
+              503,
+              request
+            );
+          }
+          const [scRows, snapRows] = await Promise.all([
+            d1Adapter.all(
+              'SELECT id, parcel_id, title, ipfs_metadata_cid, ipfs_model_cid, ipfs_image_cid, simulated_chain FROM sculptures WHERE hidden = 0'
+            ),
+            d1Adapter.all(
+              'SELECT id, parcel_id, ipfs_metadata_cid, ipfs_image_cid FROM camera_snapshots WHERE deleted = 0'
+            )
+          ]);
+          const pinned = new Set();
+          let offset = 0;
+          let pagesFetched = 0;
+          while (pagesFetched < 25) {
+            const res = await fetch(
+              `https://api.pinata.cloud/data/pinList?status=pinned&pageLimit=1000&pageOffset=${offset}`,
+              { headers: { Authorization: `Bearer ${pinataJwt}` } }
+            );
+            if (!res.ok) {
+              return jsonResponse(
+                { error: `Pinata pinList returned HTTP ${res.status}`, code: 'PINATA_API_ERROR' },
+                502,
+                request
+              );
+            }
+            const data = await res.json();
+            const rows = Array.isArray(data?.rows) ? data.rows : [];
+            for (const row of rows) {
+              if (row?.ipfs_pin_hash) pinned.add(String(row.ipfs_pin_hash));
+            }
+            pagesFetched += 1;
+            if (rows.length < 1000) break;
+            offset += 1000;
+          }
+          const missingMetadata = [];
+          const missingModels = [];
+          const missingImages = [];
+          for (const s of scRows) {
+            if (s.ipfs_metadata_cid && !pinned.has(s.ipfs_metadata_cid)) {
+              missingMetadata.push({ sculptureId: s.id, parcelId: s.parcel_id, title: s.title, cid: s.ipfs_metadata_cid, simulated: Number(s.simulated_chain || 0) !== 0 });
+            }
+            if (s.ipfs_model_cid && !pinned.has(s.ipfs_model_cid)) {
+              missingModels.push({ sculptureId: s.id, parcelId: s.parcel_id, cid: s.ipfs_model_cid });
+            }
+            if (s.ipfs_image_cid && !pinned.has(s.ipfs_image_cid)) {
+              missingImages.push({ sculptureId: s.id, parcelId: s.parcel_id, cid: s.ipfs_image_cid });
+            }
+          }
+          const missingSnapshots = snapRows
+            .filter((c) => c.ipfs_metadata_cid && !pinned.has(c.ipfs_metadata_cid))
+            .map((c) => ({ snapshotId: c.id, parcelId: c.parcel_id, cid: c.ipfs_metadata_cid }));
+          return jsonResponse(
+            {
+              ok: missingMetadata.length === 0 && missingModels.length === 0 && missingSnapshots.length === 0,
+              checkedAt: new Date().toISOString(),
+              pinataTotalPinned: pinned.size,
+              activeSculptures: scRows.length,
+              activeCameraSnapshots: snapRows.length,
+              missingMetadataCount: missingMetadata.length,
+              missingModelsCount: missingModels.length,
+              missingImagesCount: missingImages.length,
+              missingSnapshotsCount: missingSnapshots.length,
+              missingMetadata: missingMetadata.slice(0, 100),
+              missingModels: missingModels.slice(0, 100),
+              missingImages: missingImages.slice(0, 100),
+              missingSnapshots: missingSnapshots.slice(0, 100)
+            },
+            200,
+            request
+          );
+        } catch (err) {
+          return jsonResponse({ error: err?.message || 'IPFS pin audit failed' }, 500, request);
+        }
+      }
+
+      if (pathname === '/api/admin/v2/mainnet-migration/notify' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:flags:kill_switch');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const phase = String(body?.phase || 'pre_7d').trim().toLowerCase();
+          if (!VALID_MIGRATION_PHASES.includes(phase)) {
+            return jsonResponse(
+              { error: `Invalid phase "${phase}". Use one of: ${VALID_MIGRATION_PHASES.join(', ')}` },
+              400,
+              request
+            );
+          }
+          const tag = String(body?.tag || 'v1.0.0-migrated').trim().slice(0, 64);
+          const cutoff = String(body?.cutoff || '').trim().slice(0, 64);
+          const dryRun = body?.dryRun !== false;
+          const sendEmail = Boolean(body?.sendEmail);
+          const testTo = String(body?.testTo || '').trim();
+          const fromAddress = String(
+            body?.fromAddress || env.EMAIL_FROM_ADDRESS || DEFAULT_EMAIL_FROM_ADDRESS
+          ).trim();
+          const fromName = String(
+            body?.fromName || env.EMAIL_FROM_NAME || DEFAULT_EMAIL_FROM_NAME
+          ).trim();
+          const replyTo = String(body?.replyTo || env.EMAIL_REPLY_TO || '').trim();
+          const emailBindingConfigured = Boolean(env.EMAIL && typeof env.EMAIL.send === 'function');
+
+          // Safe single-recipient smoke test without mutating user_notifications
+          if (testTo) {
+            if (!isValidEmailAddress(testTo)) {
+              return jsonResponse({ error: 'Invalid testTo email address.' }, 400, request);
+            }
+            const sampleCopy = buildMigrationNotificationCopy({
+              phase,
+              tag,
+              cutoff,
+              walletAddress: adm.user?.wallet_address || '',
+              eligibleLands: 2,
+              emptyLands: 1,
+              sculptures: 5
+            });
+            const emailMsg = buildMigrationEmailContent(sampleCopy, {
+              recipientEmail: testTo,
+              fromAddress,
+              fromName,
+              replyTo
+            });
+            if (dryRun) {
+              return jsonResponse(
+                { ok: true, mode: 'test_preview', dryRun: true, emailBindingConfigured, fromAddress, subject: emailMsg.subject, text: emailMsg.text },
+                200,
+                request
+              );
+            }
+            const res = await sendViaCloudflareEmailBinding(env.EMAIL, emailMsg);
+            return jsonResponse(
+              { ok: res.ok, mode: 'test_send', emailBindingConfigured, fromAddress, result: res },
+              res.ok ? 200 : 502,
+              request
+            );
+          }
+
+          const [users, lands, sculptures, receipts, existing] = await Promise.all([
+            d1Adapter.all(
+              sendEmail
+                ? 'SELECT id, email, wallet_address, custom_payout_address FROM users'
+                : 'SELECT id, wallet_address, custom_payout_address FROM users'
+            ),
+            d1Adapter.all(
+              "SELECT steward_sub AS user_sub, parcel_id FROM land_steward_state WHERE status NOT IN ('archived', 'reclaimed')"
+            ),
+            d1Adapter.all('SELECT creator_sub AS user_sub, parcel_id FROM sculptures WHERE hidden = 0'),
+            d1Adapter
+              .all('SELECT asset_type, recipient_address, mainnet_tx_hash FROM mainnet_genesis_receipts WHERE snapshot_tag = ?', [tag])
+              .catch(() => []),
+            d1Adapter.all(
+              'SELECT user_sub, dedupe_key, read_at FROM user_notifications WHERE dedupe_key LIKE ?',
+              [`mainnet_migration:${tag}:%`]
+            )
+          ]);
+
+          const sentSet = new Set(existing.map((e) => `${e.user_sub}::${e.dedupe_key}`));
+          const readMigrated = new Set(
+            existing
+              .filter((e) => e.dedupe_key === `mainnet_migration:${tag}:migrated` && String(e.read_at || '').trim())
+              .map((e) => e.user_sub)
+          );
+          const artByParcel = new Map();
+          const scByUser = new Map();
+          for (const s of sculptures) {
+            const pid = String(s.parcel_id || '').toUpperCase();
+            artByParcel.set(pid, (artByParcel.get(pid) || 0) + 1);
+            scByUser.set(s.user_sub, (scByUser.get(s.user_sub) || 0) + 1);
+          }
+          const landsByUser = new Map();
+          for (const l of lands) {
+            if (!landsByUser.has(l.user_sub)) landsByUser.set(l.user_sub, []);
+            landsByUser.get(l.user_sub).push(String(l.parcel_id || '').toUpperCase());
+          }
+
+          const limit = Math.max(1, Math.min(500, Number(body?.limit || 200)));
+          const nowIso = new Date().toISOString();
+          let queued = 0;
+          let inAppInserted = 0;
+          let emailsSent = 0;
+          const emailFailures = [];
+
+          for (const u of users) {
+            if (queued >= limit) break;
+            if (phase === 'reminder_48h' && readMigrated.has(u.id)) continue;
+            const walletAddress = String(u.custom_payout_address || u.wallet_address || '').trim();
+            const wLower = walletAddress.toLowerCase();
+            const uLands = landsByUser.get(u.id) || [];
+            const builtLands = uLands.filter((pid) => (artByParcel.get(pid) || 0) > 0).length;
+            const emptyLands = uLands.length - builtLands;
+            let scCount = scByUser.get(u.id) || 0;
+            let deedCount = 0;
+            let snapCount = 0;
+            let sampleTxHash = '';
+            if ((phase === 'migrated' || phase === 'reminder_48h') && receipts.length > 0 && wLower) {
+              const mine = receipts.filter((r) => String(r.recipient_address || '').toLowerCase() === wLower);
+              scCount = mine.filter((r) => r.asset_type === 'sculpture').length;
+              deedCount = mine.filter((r) => r.asset_type === 'land_deed').length;
+              snapCount = mine.filter((r) => r.asset_type === 'camera_snapshot').length;
+              sampleTxHash = mine[0]?.mainnet_tx_hash || '';
+            }
+            const copy = buildMigrationNotificationCopy({
+              phase,
+              tag,
+              cutoff,
+              walletAddress,
+              eligibleLands: builtLands,
+              emptyLands,
+              sculptures: scCount,
+              landDeeds: deedCount,
+              cameraSnapshots: snapCount,
+              sampleTxHash
+            });
+            if (sentSet.has(`${u.id}::${copy.dedupeKey}`)) continue;
+            queued += 1;
+            if (dryRun) continue;
+
+            const nid = `notif_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+            await d1Adapter.run(
+              `INSERT INTO user_notifications (id, user_sub, category, severity, title, message, parcel_id, sculpture_id, action_type, action_label, meta_json, read_at, dedupe_key, created_at)
+               VALUES (?, ?, 'mainnet_migration', ?, ?, ?, '', '', ?, ?, ?, '', ?, ?)`,
+              [nid, u.id, copy.severity, copy.title, copy.message, copy.actionType, copy.actionLabel, JSON.stringify(copy.meta), copy.dedupeKey, nowIso]
+            );
+            inAppInserted += 1;
+
+            if (sendEmail && isValidEmailAddress(u.email)) {
+              const emailMsg = buildMigrationEmailContent(copy, {
+                recipientEmail: u.email,
+                fromAddress,
+                fromName,
+                replyTo
+              });
+              const sent = await sendViaCloudflareEmailBinding(env.EMAIL, emailMsg);
+              if (sent.ok) emailsSent += 1;
+              else if (emailFailures.length < 20) {
+                emailFailures.push({ userId: u.id, code: sent.code, retryable: sent.retryable, error: sent.error });
+              }
+            }
+          }
+
+          return jsonResponse(
+            {
+              ok: true,
+              dryRun,
+              phase,
+              tag,
+              totalUsers: users.length,
+              queued,
+              inAppInserted,
+              sendEmail,
+              emailBindingConfigured,
+              fromAddress,
+              emailsSent,
+              emailFailureCount: emailFailures.length,
+              emailFailures
+            },
+            200,
+            request
+          );
+        } catch (err) {
+          return jsonResponse({ error: err?.message || 'Migration notify failed' }, 500, request);
+        }
+      }
+
       if (pathname === '/api/admin/v2/me' && request.method === 'GET') {
         const adm = await requireAdminRequest('admin:read');
         if (adm.errorResponse) return adm.errorResponse;
@@ -9497,6 +9886,44 @@ export default {
               headers
             });
           }
+          const isSnapshotReq =
+            url.hostname.toLowerCase().startsWith('snapshot.') ||
+            pathname === '/snapshot' ||
+            pathname === '/snapshot/';
+          if (isHtml && isSnapshotReq) {
+            let fullHtmlRes = assetRes;
+            if (request.method === 'HEAD' || request.headers.has('Range') || assetRes.status === 206) {
+              fullHtmlRes = await env.ASSETS.fetch(
+                new Request(new URL('/', url.origin).toString(), {
+                  method: 'GET',
+                  headers: { Accept: 'text/html,application/xhtml+xml' }
+                })
+              );
+            }
+            const rawHtml = await fullHtmlRes.text();
+            const isMainnetLive = cfg.network?.chainId === ROBINHOOD_NETWORKS.mainnet.chainId;
+            const rewritten = injectOgMetaIntoSpaHtml(rawHtml, {
+              ogTitle: isMainnetLive
+                ? 'SPRAY.LAND — Robinhood Chain Mainnet Live & Genesis Snapshot'
+                : 'SPRAY.LAND — Robinhood Chain Mainnet Snapshot Hub',
+              ogDescription: isMainnetLive
+                ? 'Live Robinhood Chain (4663) blockchain stats, platform usage metrics, verified contract addresses, and verifiable Testnet genesis migration receipts.'
+                : 'Live Robinhood Chain Testnet (46630) snapshot stats, wallet/parcel eligibility lookup, verifiable Merkle archive, and the 6-contract Mainnet cutover runbook.',
+              ogImageUrl: `${String(cfg.publicUrl || 'https://spray.land').replace(/\/+$/, '')}/og-image.png`,
+              ogImageAlt: 'SPRAY.LAND Robinhood Chain Mainnet Snapshot Hub',
+              targetAppUrl: 'https://snapshot.spray.land/',
+              sharePageUrl: 'https://snapshot.spray.land/'
+            });
+            headers.delete('Content-Encoding');
+            headers.delete('Content-Length');
+            headers.delete('Content-Range');
+            headers.delete('ETag');
+            headers.set('Content-Type', 'text/html; charset=utf-8');
+            return new Response(request.method === 'HEAD' ? null : rewritten, {
+              status: 200,
+              headers
+            });
+          }
           const isDaoGuideReq =
             pathname === '/dao' ||
             pathname === '/dao/' ||
@@ -9725,9 +10152,10 @@ export default {
     await pruneExpiredAbuseRecords(d1Adapter).catch(() => {});
     await pruneExpiredPublishIdempotencyKeys(d1Adapter).catch(() => {});
     await compactSignatureRequestsMaintenance(d1Adapter, { stagedBlobStore }).catch(() => {});
+    const scheduledCfg = getRuntimeConfig(env);
     await recordScheduledStatusProbe(d1Adapter, {
       publicOrigin: String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, ''),
-      chainRpcUrl: String(env.ROBINHOOD_TESTNET_RPC || ''),
+      chainRpcUrl: String(scheduledCfg.network?.rpcUrl || ''),
       probeExternalModels: true
     }).catch(() => {});
     await pruneExpiredStagedBlobs(env, { maxDeletes: 100 }).catch(() => {});

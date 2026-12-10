@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { buildParcelShareUrl } from '../../../../shared/landVolume.mjs';
 import { api } from '../../utils/api.js';
 import { getSculptureChainLinks } from '../../utils/chainLinks.js';
+import EthAddressBadge from '../EthAddressBadge.jsx';
 import {
   buildLandOgShareUrl,
   buildSculptureOgShareUrl,
@@ -2204,9 +2205,6 @@ export default function MobileMapSheet({
                           <div className="mobile-land-sculpture-list">
                             {land.sculptures.map((sc) => {
                               const chainLinks = getSculptureChainLinks(sc, config);
-                              const txShort = sc.chain?.txHash
-                                ? `${sc.chain.txHash.slice(0, 8)}...`
-                                : '';
                               const assetMeta = formatSculptureAssetMeta(sc);
                               const polScore =
                                 sc.proofOfLocation?.score ?? sc.polScore ?? null;
@@ -2313,21 +2311,24 @@ export default function MobileMapSheet({
                                           <XeroIcon emoji="📅" size={10} /> {createdLabel}
                                         </span>
                                       )}
-                                      {chainLinks.txUrl ? (
-                                        <a
-                                          className="mobile-sc-chip is-link"
-                                          href={chainLinks.txUrl}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          onClick={(e) => e.stopPropagation()}
-                                          title="View mint transaction on chain"
+                                      {sc.chain?.txHash ? (
+                                        <span
+                                          className={`mobile-sc-chip${chainLinks.txUrl ? ' is-link' : ''}`}
+                                          style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
                                         >
-                                          <XeroIcon emoji="⛓️" size={10} /> Tx {txShort}
-                                        </a>
-                                      ) : txShort ? (
-                                        <span className="mobile-sc-chip">
-                                          <XeroIcon emoji="⛓️" size={10} />{' '}
-                                          {chainLinks.isSimulated ? 'Pre-chain' : 'Tx'} {txShort}
+                                          <XeroIcon emoji="⛓️" size={10} />
+                                          <EthAddressBadge
+                                            address={sc.chain.txHash}
+                                            kind="tx"
+                                            chainId={sc.chain?.chainId}
+                                            simulated={chainLinks.isSimulated}
+                                            href={chainLinks.txUrl || undefined}
+                                            prefixLabel={
+                                              chainLinks.isSimulated || !chainLinks.txUrl
+                                                ? 'Pre-chain '
+                                                : 'Tx '
+                                            }
+                                          />
                                         </span>
                                       ) : null}
                                     </div>

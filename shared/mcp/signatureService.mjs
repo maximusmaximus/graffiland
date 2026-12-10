@@ -6,6 +6,7 @@ import {
   resolveLandDisplayName,
   resolveMobilePublishParcel
 } from '../landVolume.mjs';
+import { abbreviateEthAddress } from '../ethAddress.mjs';
 import { extractCustomModelInput, validate3dModelUrl } from '../model3d.mjs';
 import { computeVerticalBounds } from '../sculpture.mjs';
 import {
@@ -363,7 +364,7 @@ export function describeSignatureAction({
   }
   if (action === 'transfer_land_deed') {
     const to = String(p.toAddress || '').trim();
-    const shortTo = to.length > 14 ? `${to.slice(0, 8)}…${to.slice(-4)}` : to || '0x…';
+    const shortTo = to ? abbreviateEthAddress(to) : '0x...';
     const bundleText = p.includeOwnedArtworks ? ' + your artworks on this land' : ' (land deed only)';
     return {
       summaryTitle: `⚠️ Transfer Land Deed to ${shortTo}`,

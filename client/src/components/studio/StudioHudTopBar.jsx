@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { buildWhatsNewUrl } from '../../../../shared/featureCatalog.mjs';
+import { buildSnapshotHubUrl } from '../../../../shared/emailService.mjs';
 import { formatVerticalOffsetLabel } from '../../../../shared/altitudeDatum.mjs';
 import { resolveLandDisplayName } from '../../../../shared/landVolume.mjs';
 import { shouldShowFloorElevationButton } from '../../utils/arLandHelpers.js';
@@ -441,6 +442,18 @@ export default function StudioHudTopBar({
                 aria-hidden="true"
               />
             )}
+          </a>
+
+          <a
+            href={buildSnapshotHubUrl()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="info-fab-inline mobile-snapshot-btn"
+            data-testid="mobile-snapshot-btn"
+            aria-label="Mainnet Snapshot Hub — live testnet stats and eligibility (opens in a new tab)"
+            title="Mainnet Snapshot Hub (snapshot.spray.land)"
+          >
+            <XeroIcon emoji="⛓️" size={15} alt="Snapshot" />
           </a>
 
           <button

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { buildWhatsNewUrl } from '../../../shared/featureCatalog.mjs';
+import { buildSnapshotHubUrl } from '../../../shared/emailService.mjs';
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import {
   buildParcelShareUrl,
@@ -4605,6 +4606,18 @@ export default function DesktopHub({
           >
             <XeroIcon emoji="✨" size={14} alt="What's New" />
             <span>New</span>
+          </a>
+          <a
+            href={buildSnapshotHubUrl()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn desktop-snapshot-btn"
+            data-testid="desktop-snapshot-btn"
+            aria-label="Mainnet Snapshot Hub — live testnet stats and wallet eligibility (opens in a new tab)"
+            title="Mainnet Snapshot Hub (snapshot.spray.land)"
+          >
+            <XeroIcon emoji="⛓️" size={14} alt="Snapshot" />
+            <span>Snapshot</span>
           </a>
           {user?.isAdmin && (
             <button

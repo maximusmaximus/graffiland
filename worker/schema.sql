@@ -1687,6 +1687,34 @@ CREATE INDEX IF NOT EXISTS idx_user_action_events_cat_ts
 CREATE INDEX IF NOT EXISTS idx_user_action_events_basin
   ON user_action_events (basin_exported_at, ts_ms ASC);
 
+CREATE TABLE IF NOT EXISTS mainnet_genesis_receipts (
+  id TEXT PRIMARY KEY,
+  asset_type TEXT NOT NULL,
+  asset_id TEXT NOT NULL,
+  parcel_id TEXT NOT NULL DEFAULT '',
+  recipient_address TEXT NOT NULL DEFAULT '',
+  testnet_chain_id INTEGER NOT NULL DEFAULT 46630,
+  testnet_contract_address TEXT NOT NULL DEFAULT '',
+  testnet_token_id TEXT NOT NULL DEFAULT '',
+  testnet_tx_hash TEXT NOT NULL DEFAULT '',
+  mainnet_chain_id INTEGER NOT NULL DEFAULT 4663,
+  mainnet_contract_address TEXT NOT NULL DEFAULT '',
+  mainnet_token_id TEXT NOT NULL DEFAULT '',
+  mainnet_tx_hash TEXT NOT NULL DEFAULT '',
+  mainnet_block_number INTEGER NOT NULL DEFAULT 0,
+  snapshot_tag TEXT NOT NULL DEFAULT '',
+  migrated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mainnet_genesis_receipts_recipient
+  ON mainnet_genesis_receipts (LOWER(recipient_address));
+
+CREATE INDEX IF NOT EXISTS idx_mainnet_genesis_receipts_parcel
+  ON mainnet_genesis_receipts (parcel_id);
+
+CREATE INDEX IF NOT EXISTS idx_mainnet_genesis_receipts_type
+  ON mainnet_genesis_receipts (asset_type, snapshot_tag);
+
 UPDATE users
 SET custom_payout_address = ''
 WHERE custom_payout_address != ''

@@ -14,6 +14,7 @@ import {
 import { api } from '../utils/api.js';
 import { buildSelectionUrlAndTitle } from '../utils/appUrlSync.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
+import EthAddressBadge from './EthAddressBadge.jsx';
 import {
   buildLandOgShareUrl,
   buildSculptureOgShareUrl,
@@ -4365,16 +4366,22 @@ export default function PlotVisitView({
                         </button>
                         {(() => {
                           const links = getSculptureChainLinks(selectedArtwork, config);
-                          return links.txUrl ? (
-                            <a
+                          return selectedArtwork?.chain?.txHash && links.txUrl ? (
+                            <span
                               className="btn btn-sm"
-                              href={links.txUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="View on-chain transaction"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                              title="View or copy on-chain transaction"
                             >
-                              ⛓️ On-Chain
-                            </a>
+                              ⛓️{' '}
+                              <EthAddressBadge
+                                address={selectedArtwork.chain.txHash}
+                                kind="tx"
+                                chainId={selectedArtwork.chain?.chainId}
+                                href={links.txUrl}
+                                testId="plot-artwork-tx-badge"
+                                copyTestId="plot-artwork-tx-copy-btn"
+                              />
+                            </span>
                           ) : null;
                         })()}
                       </div>

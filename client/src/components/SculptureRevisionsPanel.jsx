@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../utils/api.js';
+import EthAddressBadge from './EthAddressBadge.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
@@ -68,20 +69,18 @@ export default function SculptureRevisionsPanel({
           <XeroIcon emoji="📜" size={12} /> Revisions (Current: v{currentRev || 1})
         </span>
         {lastErc4906TxHash && (
-          <span className="badge teal" style={{ fontSize: 10 }}>
-            ERC-4906{' '}
-            {explorerUrl ? (
-              <a
-                href={`${explorerUrl.replace(/\/$/, '')}/tx/${lastErc4906TxHash}`}
-                target="_blank"
-                rel="noreferrer"
-                style={{ color: 'inherit', textDecoration: 'underline', marginLeft: 4 }}
-              >
-                {lastErc4906TxHash.slice(0, 10)}...
-              </a>
-            ) : (
-              lastErc4906TxHash.slice(0, 10)
-            )}
+          <span
+            className="badge teal"
+            style={{ fontSize: 10, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+          >
+            <span>ERC-4906</span>
+            <EthAddressBadge
+              address={lastErc4906TxHash}
+              kind="tx"
+              explorerBaseUrl={explorerUrl}
+              testId="revision-erc4906-tx"
+              copyTestId="revision-erc4906-tx-copy-btn"
+            />
           </span>
         )}
       </div>

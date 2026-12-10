@@ -133,6 +133,7 @@ export default function SculptureMetadataPanel({
                 <td className="mono">
                   <EthAddressBadge
                     address={ownerAddr}
+                    chainId={sculpture.chain?.chainId}
                     testId="sculpture-owner-wallet"
                     copyTestId="sculpture-owner-wallet-copy-btn"
                   />
@@ -145,7 +146,9 @@ export default function SculptureMetadataPanel({
                     <span>#{sculpture.chain?.tokenId} ·</span>
                     <EthAddressBadge
                       address={sculpture.chain?.contractAddress}
-                      href={explorerContractUrl || ''}
+                      chainId={sculpture.chain?.chainId}
+                      simulated={Boolean(sculpture.chain?.simulated)}
+                      href={explorerContractUrl || undefined}
                       testId="sculpture-contract-address"
                       copyTestId="sculpture-contract-copy-btn"
                     />
@@ -161,29 +164,61 @@ export default function SculptureMetadataPanel({
               <tr>
                 <th>Version &amp; ERC-4906</th>
                 <td className="mono">
-                  Rev v{sculpture.currentRev || 1}
-                  {sculpture.lastErc4906TxHash
-                    ? ` · ERC-4906 ${sculpture.lastErc4906TxHash.slice(0, 14)}...`
-                    : ''}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span>Rev v{sculpture.currentRev || 1}</span>
+                    {sculpture.lastErc4906TxHash ? (
+                      <>
+                        <span>· ERC-4906</span>
+                        <EthAddressBadge
+                          address={sculpture.lastErc4906TxHash}
+                          kind="tx"
+                          chainId={sculpture.chain?.chainId}
+                          simulated={Boolean(sculpture.chain?.simulated)}
+                          testId="sculpture-erc4906-tx"
+                          copyTestId="sculpture-erc4906-tx-copy-btn"
+                        />
+                      </>
+                    ) : null}
+                  </span>
                 </td>
               </tr>
               <tr>
                 <th>Tx Hash</th>
-                <td className="mono" style={{ wordBreak: 'break-all' }}>
-                  {explorerTxUrl ? (
-                    <a
-                      href={explorerTxUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ color: 'var(--accent)' }}
-                    >
-                      {sculpture.chain?.txHash}
-                    </a>
+                <td className="mono">
+                  {sculpture.chain?.txHash ? (
+                    <EthAddressBadge
+                      address={sculpture.chain.txHash}
+                      kind="tx"
+                      chainId={sculpture.chain?.chainId}
+                      simulated={Boolean(sculpture.chain?.simulated)}
+                      href={explorerTxUrl || undefined}
+                      testId="sculpture-tx-hash"
+                      copyTestId="sculpture-tx-hash-copy-btn"
+                    />
                   ) : (
-                    sculpture.chain?.txHash
+                    '—'
                   )}
                 </td>
               </tr>
+              {sculpture.chain?.testnetTxHash && (
+                <tr>
+                  <th>Testnet Genesis</th>
+                  <td className="mono">
+                    <EthAddressBadge
+                      address={sculpture.chain.testnetTxHash}
+                      kind="tx"
+                      chainId={sculpture.chain.testnetChainId || 46630}
+                      prefixLabel={
+                        sculpture.chain.testnetTokenId != null
+                          ? `#${sculpture.chain.testnetTokenId} · `
+                          : ''
+                      }
+                      testId="sculpture-testnet-tx-hash"
+                      copyTestId="sculpture-testnet-tx-copy-btn"
+                    />
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
 
