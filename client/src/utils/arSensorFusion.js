@@ -165,6 +165,7 @@ export class ArOrientationFusion {
     this.manualYawNudgeDeg = 0;
     this.orbYawCorrectionRad = 0;
     this.courseBiasDeg = 0;
+    this.yawDriftLockActive = false;
 
     this.lastAbsSensorTs = 0;
     this.lastMotionTs = 0;
@@ -195,7 +196,13 @@ export class ArOrientationFusion {
     return this.setManualYawNudgeDeg(this.manualYawNudgeDeg + (Number(deltaDeg) || 0));
   }
 
+  setYawDriftLock(active) {
+    this.yawDriftLockActive = Boolean(active);
+    return this.yawDriftLockActive;
+  }
+
   setOrbYawCorrectionRad(rad) {
+    if (this.yawDriftLockActive) return;
     if (Number.isFinite(rad)) {
       this.orbYawCorrectionRad = Math.max(-0.7, Math.min(0.7, rad));
     }
@@ -226,6 +233,10 @@ export class ArOrientationFusion {
       return this.quat;
     }
 
+    if (this.source === 'relative-gyro' && this.yawDriftLockActive) {
+      return this.quat;
+    }
+
     const curHeading = extractCameraHeadingDegFromQuat(this.quat);
     const yawJump = Math.abs(shortestSignedAngleDeg(targetHeading, curHeading));
     const dtSec = Math.max(0.01, (nowMs - (this.lastCompassTs || nowMs - 16)) / 1000);
@@ -235,6 +246,13 @@ export class ArOrientationFusion {
       nowMs - this.lastMotionTs < 400 &&
       yawJump > 22 &&
       yawJump > maxExpectedGyroYaw;
+    const isFastTickFlip = dtSec < 0.14 && yawJump > 38;
+
+    if (this.yawDriftLockActive && (isMagneticSpike || isFastTickFlip)) {
+      this.magneticInterference = true;
+      this.interferenceUntilMs = nowMs + 4500;
+      return this.quat;
+    }
 
     if (isMagneticSpike) {
       this.magneticInterference = true;
@@ -337,6 +355,10 @@ export class ArOrientationFusion {
         else yawGain = 0.16;
       }
 
+      if (this.yawDriftLockActive) {
+        yawGain = 0;
+      }
+
       // Apply pure Earth-vertical (+Y) yaw correction without disturbing pitch/roll smoothness
       _tmpQ2.setFromAxisAngle(UP_AXIS, -yawErrDeg * yawGain * DEG2RAD);
       this.quat.premultiply(_tmpQ2).normalize();
@@ -359,17 +381,32 @@ export class ArOrientationFusion {
       const absQuat = deviceOrientationToQuaternion(trueAlphaDeg, beta, gamma, screenOrientDeg);
       const targetHeading = extractCameraHeadingDegFromQuat(absQuat);
 
-      if (!this.initialized || this.source === 'relative-gyro') {
+      if (!this.initialized || (this.source === 'relative-gyro' && !this.yawDriftLockActive)) {
         this.quat.copy(absQuat);
         this.initialized = true;
+      } else if (this.source === 'relative-gyro' && this.yawDriftLockActive) {
+        return this.quat;
       } else {
         const curHeading = extractCameraHeadingDegFromQuat(this.quat);
         const jump = Math.abs(shortestSignedAngleDeg(targetHeading, curHeading));
+        const dtSec = Math.max(0.01, (nowMs - (this.lastCompassTs || nowMs - 16)) / 1000);
+        const maxExpectedGyroYaw = Math.max(12, this.lastGyroRateDegPerSec * dtSec * 2.2 + 8);
         const isSpike =
           this.lastMotionTs > 0 &&
           nowMs - this.lastMotionTs < 400 &&
           jump > 24 &&
           this.lastGyroRateDegPerSec < 12;
+        const isGyroMismatchSpike =
+          this.lastMotionTs > 0 &&
+          nowMs - this.lastMotionTs < 400 &&
+          jump > 22 &&
+          jump > maxExpectedGyroYaw;
+        const isFastTickFlip = dtSec < 0.14 && jump > 38;
+        if (this.yawDriftLockActive && (isSpike || isGyroMismatchSpike || isFastTickFlip)) {
+          this.magneticInterference = true;
+          this.interferenceUntilMs = nowMs + 4500;
+          return this.quat;
+        }
         if (isSpike) {
           this.magneticInterference = true;
           this.interferenceUntilMs = nowMs + 4500;
@@ -465,7 +502,7 @@ export class ArOrientationFusion {
    * the user is walking steadily outdoors (`speed >= 0.9 m/s`, good GPS fix).
    */
   updateFromGpsCourse({ headingDeg, speedMps, accuracyM } = {}) {
-    if (!this.initialized || !this.trueNorthLocked) return;
+    if (this.yawDriftLockActive || !this.initialized || !this.trueNorthLocked) return;
     const h = Number(headingDeg);
     const spd = Number(speedMps);
     const acc = Number(accuracyM);
