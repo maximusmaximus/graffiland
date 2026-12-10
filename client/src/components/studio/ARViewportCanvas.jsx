@@ -14,6 +14,7 @@ import {
   getVoxelCellStep,
   buildCalligraphySpraycanStamp,
   normalizeBlockScale,
+  normalizeBlockScaleForTool,
   snapPointToVoxelLattice,
   SPRAYCAN_VOXEL_SCALE
 } from '../../../../shared/voxelStroke.mjs';
@@ -1059,9 +1060,7 @@ function ARViewportCanvasInner({
         const isSpraycanTool = toolRef.current === 'spraycan';
         const curBlockScale = isSpraycanTool
           ? SPRAYCAN_VOXEL_SCALE
-          : isPencilTool
-          ? normalizeBlockScale(blockSizeRef?.current ?? 1)
-          : normalizeBlockScale(blockSizeRef?.current ?? 1, { maxScale: 2 });
+          : normalizeBlockScaleForTool(blockSizeRef?.current ?? 1, toolRef.current);
         const curCellStep = getVoxelCellStep(VOXEL_STEP, curBlockScale);
         const target = computeTargetVoxel(paintingRef.current);
         latestTarget = target;
