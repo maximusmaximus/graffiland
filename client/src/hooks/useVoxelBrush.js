@@ -71,6 +71,12 @@ import {
 import { evaluateMobileModelPlacementGate } from '../utils/modelPlacementGate.js';
 import { markModalOpenedFromPointerUp } from '../utils/modalBackdropGuard.js';
 import { computeSidePeekYawRad } from '../utils/drawSideViewPeek.js';
+import {
+  clampStableSurfaceDepth,
+  MAX_LOCKED_BRUSH_PLANE_DIST_M,
+  resolveLockedBrushPlanePoint,
+  shouldPreserveLockedSurfaceOnTap
+} from '../utils/arPaintAnchorLock.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { recordToolUsage } from '../utils/toolUsageOrder.js';
 
@@ -713,7 +719,7 @@ export function useVoxelBrush({
         const dz = camPos.z - az;
         const dist = Math.hypot(dx, dy, dz);
         if (dist > 0.05) {
-          depthM = Number(Math.max(0.5, Math.min(12, dist)).toFixed(2));
+          depthM = clampStableSurfaceDepth(dist, reachRef.current);
           const horiz = Math.hypot(dx, dz);
           if (horiz > 0.1) {
             nx = dx / horiz;
@@ -836,10 +842,18 @@ export function useVoxelBrush({
             });
           }
 
+          const lockedPencilMaxDist = Math.min(
+            6.0,
+            Math.max(
+              MAX_LOCKED_BRUSH_PLANE_DIST_M,
+              Number(surfaceAnchorRef.current?.depthM || reachRef.current || 1.8) + 2.4
+            )
+          );
           const projected = projectRayOntoLockedPlane({
             rayOrigin: origin,
             rayDir: dir,
-            planeFrame
+            planeFrame,
+            maxDistance: lockedPencilMaxDist
           });
           if (!projected) {
             return {
@@ -1049,41 +1063,20 @@ export function useVoxelBrush({
 
       const anchor = surfaceAnchorRef.current;
       if (anchor && anchor.locked) {
-        const normal = new THREE.Vector3(anchor.nx, anchor.ny, anchor.nz).normalize();
-        const denom = normal.dot(dir);
-        if (Math.abs(denom) > 0.045) {
-          const t =
-            ((anchor.x - origin.x) * normal.x +
-              (anchor.y - origin.y) * normal.y +
-              (anchor.z - origin.z) * normal.z) /
-            denom;
-          if (t >= 0.35 && t <= 12.0) {
-            const hitPt = origin
-              .clone()
-              .addScaledVector(dir, t)
-              .addScaledVector(normal, cellStep * 0.5);
-            return guardAgainstPlacedItems({
-              action: 'add',
-              x: snapToVoxelLattice(hitPt.x, VOXEL_STEP, activeScale),
-              y: snapToVoxelLattice(hitPt.y, VOXEL_STEP, activeScale),
-              z: snapToVoxelLattice(hitPt.z, VOXEL_STEP, activeScale),
-              scale: activeScale,
-              rawPoint: { x: hitPt.x, y: hitPt.y, z: hitPt.z }
-            });
-          }
-        }
-        const fallbackDepth = Math.min(
-          12,
-          Math.max(0.5, anchor.depthM || reachRef.current)
-        );
-        const fallbackPt = origin.clone().addScaledVector(dir, fallbackDepth);
+        const resolved = resolveLockedBrushPlanePoint({
+          origin,
+          dir,
+          anchor,
+          reachMeters: reachRef.current,
+          cellStep
+        });
         return guardAgainstPlacedItems({
           action: 'add',
-          x: snapToVoxelLattice(fallbackPt.x, VOXEL_STEP, activeScale),
-          y: snapToVoxelLattice(fallbackPt.y, VOXEL_STEP, activeScale),
-          z: snapToVoxelLattice(fallbackPt.z, VOXEL_STEP, activeScale),
+          x: snapToVoxelLattice(resolved.x, VOXEL_STEP, activeScale),
+          y: snapToVoxelLattice(resolved.y, VOXEL_STEP, activeScale),
+          z: snapToVoxelLattice(resolved.z, VOXEL_STEP, activeScale),
           scale: activeScale,
-          rawPoint: { x: fallbackPt.x, y: fallbackPt.y, z: fallbackPt.z }
+          rawPoint: { x: resolved.x, y: resolved.y, z: resolved.z }
         });
       }
 
@@ -2911,9 +2904,9 @@ export function useVoxelBrush({
           .clone()
           .transformDirection(hit.object.matrixWorld)
           .normalize();
-        const depthM = Math.max(0.45, Math.min(12, hit.distance));
+        const depthM = Math.max(0.45, Math.min(MAX_LOCKED_BRUSH_PLANE_DIST_M, hit.distance));
         const anchorPt =
-          hit.distance > 12
+          hit.distance > MAX_LOCKED_BRUSH_PLANE_DIST_M
             ? origin.clone().addScaledVector(dir, depthM)
             : hit.point;
         const roundedDepth = Number(depthM.toFixed(2));
@@ -2931,8 +2924,11 @@ export function useVoxelBrush({
           sharpnessScore: 1,
           locked: true
         };
-        reachRef.current = roundedDepth;
-        setReachMeters(roundedDepth);
+        if (!(voxelsRef.current?.length > 0 && surfaceAnchorRef.current?.locked)) {
+          const safeReach = clampStableSurfaceDepth(roundedDepth, reachRef.current);
+          reachRef.current = safeReach;
+          setReachMeters(safeReach);
+        }
         surfaceAnchorRef.current = nextAnchor;
         setSurfaceAnchor(nextAnchor);
         awaitingPlaneSwitchRef.current = false;
@@ -2976,8 +2972,11 @@ export function useVoxelBrush({
             depthM: adjSlot.rayDistance
           });
           if (nextAnchor) {
-            reachRef.current = nextAnchor.depthM;
-            setReachMeters(nextAnchor.depthM);
+            if (!(voxelsRef.current?.length > 0 && surfaceAnchorRef.current?.locked)) {
+              const safeReach = clampStableSurfaceDepth(nextAnchor.depthM, reachRef.current);
+              reachRef.current = safeReach;
+              setReachMeters(safeReach);
+            }
             surfaceAnchorRef.current = nextAnchor;
             setSurfaceAnchor(nextAnchor);
             awaitingPlaneSwitchRef.current = false;
@@ -3008,13 +3007,13 @@ export function useVoxelBrush({
         nx = 0;
         ny = 1;
         nz = 0;
-        depthM = Math.max(0.75, Math.min(12, 1.25 / -dir.y));
+        depthM = clampStableSurfaceDepth(Math.max(0.75, 1.25 / -dir.y), reachRef.current);
       } else if (dir.y < -0.12) {
         label = 'Table / Ledge';
         nx = 0;
         ny = 1;
         nz = 0;
-        depthM = Math.max(0.7, Math.min(12, 0.65 / -dir.y));
+        depthM = clampStableSurfaceDepth(Math.max(0.7, 0.65 / -dir.y), reachRef.current);
       } else if (sharpness >= 0.22) {
         label = 'Wall / Surface';
         const horizLen = Math.hypot(dir.x, dir.z);
@@ -3023,13 +3022,13 @@ export function useVoxelBrush({
           ny = 0;
           nz = -dir.z / horizLen;
         }
-        depthM = Math.max(0.85, Math.min(12, 2.2 - sharpness * 0.7));
+        depthM = clampStableSurfaceDepth(Math.max(0.85, 2.2 - sharpness * 0.7), reachRef.current);
       } else {
         const len = Math.hypot(nx, ny, nz) || 1;
         nx /= len;
         ny /= len;
         nz /= len;
-        depthM = Math.max(0.5, Math.min(12, depthM));
+        depthM = clampStableSurfaceDepth(depthM, reachRef.current);
       }
 
       const pt = origin.addScaledVector(dir, depthM);
@@ -3047,8 +3046,10 @@ export function useVoxelBrush({
         sharpnessScore: Number(sharpness.toFixed(2)),
         locked: true
       };
-      reachRef.current = roundedDepth;
-      setReachMeters(roundedDepth);
+      if (!(voxelsRef.current?.length > 0 && surfaceAnchorRef.current?.locked)) {
+        reachRef.current = roundedDepth;
+        setReachMeters(roundedDepth);
+      }
       surfaceAnchorRef.current = nextAnchor;
       setSurfaceAnchor(nextAnchor);
       awaitingPlaneSwitchRef.current = false;
@@ -3285,7 +3286,7 @@ export function useVoxelBrush({
         return;
       }
 
-      if (!dragStartRef.current || rawOrientationRef.current) return;
+      if (!dragStartRef.current || rawOrientationRef.current || paintingRef.current) return;
       const dx = e.clientX - dragStartRef.current.x;
       const dy = e.clientY - dragStartRef.current.y;
       dragStartRef.current = { x: e.clientX, y: e.clientY };
@@ -3416,6 +3417,15 @@ export function useVoxelBrush({
             if (tapTarget && tapTarget.action === 'erase') {
               eraseTargetVoxel(tapTarget);
             }
+            return;
+          }
+          if (
+            shouldPreserveLockedSurfaceOnTap({
+              tool: toolRef.current,
+              hasLockedAnchor: Boolean(surfaceAnchorRef.current?.locked),
+              hasPlacedVoxels: (voxelsRef.current?.length || 0) > 0
+            })
+          ) {
             return;
           }
           selectSurfaceAtScreenPoint(e.clientX, e.clientY);
