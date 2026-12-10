@@ -39,8 +39,38 @@ function normalizeCoordinateQuery(q) {
   return { lat, lng };
 }
 
+const NON_INTERSECTION_VENUE_RE =
+  /\b(museum|gallery|park|garden|gardens|zoo|aquarium|library|university|college|school|academy|institute|hospital|clinic|medical|center|centre|hall|theater|theatre|cinema|arena|stadium|auditorium|church|cathedral|temple|chapel|monastery|memorial|monument|historic|historical|landmark|forest|reserve|resort|hotel|motel|inn|lodge|spa|club|casino|brewery|winery|distillery|bakery|restaurant|grill|tavern|pub|bistro|diner|kitchen|steakhouse|deli|supermarket|farmers market|flea market|food market|meat market|fish market|night market|mini market|corner market|public market|grocery|pizza|cafe|coffee|bar|lounge|shop|store|boutique|salon|studio|office|bank|company|corp|corporation|inc|llc|associates|partners|foundation|society|association|department|agency|authority|service|services|supply|hardware|auto|motors|tire|repair|plumbing|heating|electric|law|dental|pharmacy|farm|ranch|vineyard|orchard|nursery|mining|mineral|science|history|arts|crafts|music|books|records|toys|pets|breakfast|wings|burgers|tacos|sushi|bbq|barbecue|wine|spirits|liquor|tobacco|furniture|feed|seed|hunting|fishing|camping|sports|fitness|health|wellness|fairgrounds|expo|convention|plaza|mall|apartments|suites|estates|tower|building|bridge|dam|lake|river|creek|falls|campground|airport|harbor|harbour|port|station|terminal)\b/i;
+
+const STREET_TOKEN_RE =
+  /\b(st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|ct|court|pl|place|pkwy|parkway|hwy|highway|fwy|freeway|cir|circle|ter|terrace|trl|trail|loop|row|alley|broadway|market|main|first|second|third|fourth|fifth|\d+(?:st|nd|rd|th))\b/i;
+
+const OSM_NON_INTERSECTION_CATEGORIES = new Set([
+  'tourism',
+  'historic',
+  'amenity',
+  'shop',
+  'leisure',
+  'office',
+  'building',
+  'natural',
+  'waterway',
+  'landuse',
+  'craft',
+  'healthcare',
+  'club'
+]);
+
 function looksLikeIntersection(q) {
-  return /\s(&|and|\/|at|@)\s/i.test(String(q || '')) || /&/.test(String(q || ''));
+  const s = String(q || '').trim();
+  if (!s) return false;
+  if (NON_INTERSECTION_VENUE_RE.test(s)) return false;
+  if (/&|\s\/\s|\s@\s/.test(s)) return true;
+  if (/\s(and|at)\s/i.test(s)) {
+    const words = s.split(/\s+/).filter(Boolean);
+    return STREET_TOKEN_RE.test(s) || words.length <= 4;
+  }
+  return false;
 }
 
 function extractGoogleAddressParts(components = []) {
@@ -72,7 +102,12 @@ function classifyOsmType(category = '', type = '', label = '', extraType = '') {
   const extraLower = String(extraType || '').trim().toLowerCase();
   const typeHay = `${catLower} ${typeLower} ${extraLower}`.trim();
   const hay = `${typeHay} ${String(label || '').toLowerCase()}`;
-  if (/streetint|intersection|junction|crossing/.test(hay) || (looksLikeIntersection(label) && !/deli|market|pizza|cafe|bar|shop/.test(hay))) {
+  if (
+    /\b(streetint|intersection|junction|crossing)\b/.test(typeHay) ||
+    (!OSM_NON_INTERSECTION_CATEGORIES.has(catLower) &&
+      !NON_INTERSECTION_VENUE_RE.test(label) &&
+      looksLikeIntersection(label))
+  ) {
     return 'intersection';
   }
   if (
@@ -133,15 +168,15 @@ function classifyOsmType(category = '', type = '', label = '', extraType = '') {
     if (/\b(county|parish)\b/i.test(String(label || ''))) return 'county';
     return 'region';
   }
+  if (/tourism|historic|park|plaza|square|monument|tower|stadium|landmark|bridge|attraction|museum|gallery/.test(hay)) {
+    return 'landmark';
+  }
   if (
-    /poi|amenity|shop|restaurant|cafe|coffee|bar|bank|hotel|mall|office|store|company|cinema|theatre|museum|studio|pharmacy|supermarket|food|retail/.test(
+    /poi|amenity|shop|restaurant|cafe|coffee|bar|bank|hotel|mall|office|store|company|cinema|theatre|studio|pharmacy|supermarket|food|retail/.test(
       hay
     )
   ) {
     return 'business';
-  }
-  if (/tourism|historic|park|plaza|square|monument|tower|stadium|landmark|bridge|attraction/.test(hay)) {
-    return 'landmark';
   }
   return 'address';
 }
@@ -154,7 +189,12 @@ function classifyGooglePlaceTypes(types = [], primaryType = '', label = '') {
   if (
     arr.includes('intersection') ||
     primary === 'intersection' ||
-    (looksLikeIntersection(label) && !arr.includes('establishment') && !arr.includes('point_of_interest'))
+    (!arr.includes('establishment') &&
+      !arr.includes('point_of_interest') &&
+      !arr.includes('museum') &&
+      !arr.includes('tourist_attraction') &&
+      !NON_INTERSECTION_VENUE_RE.test(label) &&
+      looksLikeIntersection(label))
   ) {
     return 'intersection';
   }
@@ -1218,7 +1258,7 @@ export async function searchLocations({
           props.street && props.housenumber ? `${props.housenumber} ${props.street}` : props.street
         ].filter(Boolean);
         const label = String(nameParts[0] || props.city || props.town || props.county || props.state || q).trim();
-        const category = classifyOsmType(props.osm_key, props.osm_value, `${q} ${label}`, props.type);
+        const category = classifyOsmType(props.osm_key, props.osm_value, label, props.type);
         const isArea = isAreaSearchCategory(category);
         const city = String(props.city || props.town || props.village || '').trim();
         const county = String(props.county || '').trim();
@@ -1271,7 +1311,7 @@ export async function searchLocations({
         const category = classifyOsmType(
           item.category || item.class,
           item.type,
-          `${q} ${label}`,
+          label,
           item.addresstype
         );
         const isArea = isAreaSearchCategory(category);

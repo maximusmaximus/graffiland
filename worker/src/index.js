@@ -5302,7 +5302,10 @@ export default {
                 );
                 for (const candidateUrl of candidates) {
                   const stored = await readStoredOgImageBytes(candidateUrl);
-                  if (stored?.bytes?.length && stored.mime === 'image/png') {
+                  if (
+                    stored?.bytes?.length &&
+                    (stored.mime === 'image/png' || stored.mime === 'image/jpeg' || stored.mime === 'image/jpg')
+                  ) {
                     previewImagesById[s.id] = stored.bytes;
                     break;
                   }
@@ -5383,6 +5386,53 @@ export default {
         maxLands: 8,
         maxObjectsPerLand: 3
       });
+      // Read up to 8 stored R2/inline PNG & JPEG 3D previews in parallel (1 hero preview per land prism)
+      const previewImagesById = {};
+      const landPreviewImagesById = {};
+      const featuredLands = (loaded.matched?.lands || []).slice(0, 8);
+      if (featuredLands.length > 0) {
+        const isSupportedRaster = (mime = '') => {
+          const m = String(mime || '').toLowerCase();
+          return m === 'image/png' || m === 'image/jpeg' || m === 'image/jpg';
+        };
+        await Promise.allSettled(
+          featuredLands.map(async (landEntry) => {
+            const keyObjs = (landEntry.keyObjects || []).slice(0, 2);
+            const hasInlineVoxelHero = keyObjs.some(
+              (o) => Array.isArray(o?.voxels) && o.voxels.length > 0
+            );
+            if (hasInlineVoxelHero) return;
+            for (const obj of keyObjs) {
+              if (!obj?.id) continue;
+              const urls = [obj.previewDataUrl, obj.ogPreviewUrl].filter(Boolean);
+              let foundObjThumb = false;
+              for (const u of urls) {
+                const stored = await readStoredOgImageBytes(u);
+                if (stored?.bytes?.length && isSupportedRaster(stored.mime)) {
+                  previewImagesById[obj.id] = stored.bytes;
+                  foundObjThumb = true;
+                  break;
+                }
+              }
+              if (foundObjThumb) return;
+            }
+            const p = landEntry.parcel || {};
+            const pMode = normalizeLandOgImageMode(p.ogImageMode);
+            if (pMode === 'logo') return;
+            const landUrls =
+              pMode === 'custom'
+                ? [p.ogCustomImageUrl]
+                : [p.ogPreviewImageUrl];
+            for (const u of landUrls.filter(Boolean)) {
+              const stored = await readStoredOgImageBytes(u);
+              if (stored?.bytes?.length && isSupportedRaster(stored.mime)) {
+                landPreviewImagesById[landEntry.parcelId] = stored.bytes;
+                return;
+              }
+            }
+          })
+        );
+      }
       const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '');
       const meta = buildRegionOgMetadata({
         region: regionSpec,
@@ -5392,8 +5442,12 @@ export default {
       });
       const outBytes = await renderRegionOgPng({
         region: regionSpec,
-        matched: loaded.matched
+        matched: loaded.matched,
+        previewImagesById,
+        landPreviewImagesById
       });
+      const thumbCount =
+        Object.keys(previewImagesById).length + Object.keys(landPreviewImagesById).length;
       const cacheControl = shareVer
         ? 'public, max-age=300, s-maxage=600'
         : 'public, max-age=60, s-maxage=60, must-revalidate';
@@ -5411,6 +5465,7 @@ export default {
           'X-OG-Source': 'dynamic-region-isometric',
           'X-OG-Content-Sig': meta?.contentSig || '',
           'X-OG-Region-Lands': String(loaded.matched?.totalLands ?? 0),
+          'X-OG-Region-Thumbs': String(thumbCount),
           'X-OG-Cache': 'MISS',
           ...corsHeaders(request)
         }

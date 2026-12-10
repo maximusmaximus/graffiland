@@ -1069,8 +1069,10 @@ function rankSculpturesForRegion(sculptures = []) {
   return [...(sculptures || [])]
     .filter((s) => s && !s.hidden)
     .sort((a, b) => {
-      const aGeom = (Array.isArray(a.voxels) && a.voxels.length > 0 ? 4 : 0) + (a.ogPreviewUrl || a.previewDataUrl ? 3 : 0);
-      const bGeom = (Array.isArray(b.voxels) && b.voxels.length > 0 ? 4 : 0) + (b.ogPreviewUrl || b.previewDataUrl ? 3 : 0);
+      const aHasThumb = Boolean(a.ogPreviewUrl || a.previewDataUrl || a.hasPreview);
+      const bHasThumb = Boolean(b.ogPreviewUrl || b.previewDataUrl || b.hasPreview);
+      const aGeom = (Array.isArray(a.voxels) && a.voxels.length > 0 ? 4 : 0) + (aHasThumb ? 3 : 0);
+      const bGeom = (Array.isArray(b.voxels) && b.voxels.length > 0 ? 4 : 0) + (bHasThumb ? 3 : 0);
       if (bGeom !== aGeom) return bGeom - aGeom;
       const aVox = Number(a.voxelCount ?? a.voxel_count ?? a.voxels?.length ?? 0);
       const bVox = Number(b.voxelCount ?? b.voxel_count ?? b.voxels?.length ?? 0);
@@ -1191,6 +1193,19 @@ export function filterParcelsAndObjectsInRegion({
     const keyObjects = rankedSc.slice(0, maxObjectsPerLand);
     const keyObjectTitles = keyObjects.map((s) => cleanText(s.title || '', 48)).filter(Boolean);
 
+    const hasVisualPreview = Boolean(
+      keyObjects.some(
+        (s) =>
+          (Array.isArray(s.voxels) && s.voxels.length > 0) ||
+          Number(s.voxelCount || 0) > 0 ||
+          s.hasPreview ||
+          s.ogPreviewUrl ||
+          s.previewDataUrl
+      ) ||
+        (String(parcel.ogImageMode || 'auto').toLowerCase() !== 'logo' &&
+          Boolean(parcel.ogCustomImageUrl || parcel.ogPreviewImageUrl))
+    );
+
     matched.push({
       parcel,
       parcelId: pid,
@@ -1199,6 +1214,7 @@ export function filterParcelsAndObjectsInRegion({
       lng: Number(coords.lng.toFixed(6)),
       distanceMeters,
       sculptureCount,
+      hasVisualPreview,
       sculptures: rankedSc,
       keyObjects,
       keyObjectTitles,
@@ -1211,6 +1227,9 @@ export function filterParcelsAndObjectsInRegion({
     const bHasArt = b.sculptureCount > 0 ? 1 : 0;
     if (bHasArt !== aHasArt) return bHasArt - aHasArt;
     if (b.sculptureCount !== a.sculptureCount) return b.sculptureCount - a.sculptureCount;
+    const aVis = a.hasVisualPreview ? 1 : 0;
+    const bVis = b.hasVisualPreview ? 1 : 0;
+    if (bVis !== aVis) return bVis - aVis;
     return a.distanceMeters - b.distanceMeters;
   });
 
@@ -1260,7 +1279,7 @@ export function filterParcelsAndObjectsInRegion({
   }
 
   const basis = [
-    'rv1',
+    'rv2',
     spec.name.toLowerCase(),
     spec.kind,
     serializeRegionBbox(spec.viewport),
@@ -1268,10 +1287,13 @@ export function filterParcelsAndObjectsInRegion({
     totalArtworks,
     matched
       .slice(0, 10)
-      .map((m) => `${m.parcelId}:${m.displayName}:${m.sculptureCount}:${m.keyObjectTitles.slice(0, 2).join(',')}:${m.updatedAt.slice(0, 19)}`)
+      .map(
+        (m) =>
+          `${m.parcelId}:${m.displayName}:${m.sculptureCount}:${m.hasVisualPreview ? 1 : 0}:${m.keyObjectTitles.slice(0, 2).join(',')}:${m.updatedAt.slice(0, 19)}`
+      )
       .join('|')
   ].join('#');
-  const contentSig = `rv1-${totalLands}l-${totalArtworks}a-${fnv1aHex(basis)}`;
+  const contentSig = `rv2-${totalLands}l-${totalArtworks}a-${fnv1aHex(basis)}`;
 
   return {
     region: spec,
@@ -1400,12 +1422,16 @@ export async function loadRegionLandsAndSculpturesFromDb(
       COALESCE(lv.rotation_deg, 0) AS rotation_deg,
       COALESCE(pc.custom_name, '') AS custom_name,
       COALESCE(pc.curation_note, '') AS curation_note,
+      COALESCE(ls.og_image_mode, 'auto') AS og_image_mode,
+      CASE WHEN LENGTH(COALESCE(ls.og_custom_image_url, '')) <= 450000 THEN ls.og_custom_image_url ELSE '' END AS og_custom_image_url,
+      CASE WHEN LENGTH(COALESCE(ls.og_preview_image_url, '')) <= 450000 THEN ls.og_preview_image_url ELSE '' END AS og_preview_image_url,
       COALESCE(lp.sculpture_count, 0) AS sculpture_count,
       COALESCE(lp.updated_at, '') AS updated_at,
       COALESCE(u.username, '') AS owner_username
      FROM land_parcels lp
      LEFT JOIN land_volumes lv ON lv.parcel_id = lp.parcel_id
      LEFT JOIN parcel_curations pc ON pc.parcel_id = lp.parcel_id
+     LEFT JOIN land_settings ls ON ls.parcel_id = lp.parcel_id
      LEFT JOIN users u ON u.id = COALESCE(NULLIF(pc.owner_sub, ''), lp.first_claimant_sub)
      ORDER BY lp.updated_at DESC
      LIMIT 600`
@@ -1419,6 +1445,7 @@ export async function loadRegionLandsAndSculpturesFromDb(
       COALESCE(s.place_name, '') AS place_name,
       COALESCE(s.country, '') AS country,
       COALESCE(s.voxel_count, 0) AS voxel_count,
+      CASE WHEN COALESCE(s.og_preview_url, '') != '' OR COALESCE(s.preview_data_url, '') != '' THEN 1 ELSE 0 END AS has_preview,
       COALESCE(s.created_at, '') AS created_at
      FROM sculptures s
      WHERE s.hidden = 0 AND s.parcel_id IS NOT NULL AND s.parcel_id != ''
@@ -1433,6 +1460,9 @@ export async function loadRegionLandsAndSculpturesFromDb(
     centerLng: Number(r.center_lng),
     customName: String(r.custom_name || ''),
     description: String(r.curation_note || ''),
+    ogImageMode: String(r.og_image_mode || 'auto'),
+    ogCustomImageUrl: typeof r.og_custom_image_url === 'string' ? r.og_custom_image_url : '',
+    ogPreviewImageUrl: typeof r.og_preview_image_url === 'string' ? r.og_preview_image_url : '',
     sculptureCount: Number(r.sculpture_count || 0),
     ownerUsername: String(r.owner_username || ''),
     updatedAt: String(r.updated_at || ''),
@@ -1453,6 +1483,7 @@ export async function loadRegionLandsAndSculpturesFromDb(
     placeName: String(r.place_name || ''),
     country: String(r.country || ''),
     voxelCount: Number(r.voxel_count || 0),
+    hasPreview: Boolean(r.has_preview),
     createdAt: String(r.created_at || ''),
     updatedAt: String(r.created_at || ''),
     hidden: false,

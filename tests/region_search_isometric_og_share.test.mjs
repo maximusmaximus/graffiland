@@ -16,12 +16,15 @@ import { searchLocations } from '../shared/geocodeService.mjs';
 import {
   buildRegionOgMetadata,
   buildRegionSharePageHtml,
+  computeRegionSlabLayout,
+  decodeRasterImageToRgba,
   injectOgMetaIntoSpaHtml,
   OG_IMAGE_HEIGHT,
   OG_IMAGE_WIDTH,
   parseOgImageDimensions,
   renderRegionOgPng
 } from '../shared/landOgImage.mjs';
+import { decodeJpegToRgba, isJpegBytes } from '../shared/jpegDecoder.mjs';
 import {
   buildLocalRegionSearchCandidates,
   buildRegionAppUrl,
@@ -629,5 +632,137 @@ describe('Region/Area Search (City, County, State) & Isometric OG/X Share', () =
     assert.ok(mobileSheetSrc.includes('mobile-active-region-banner'));
     assert.ok(mobileSheetSrc.includes('handleShareMobileLocation'));
     assert.ok(shareHubSrc.includes('region: {'));
+    assert.ok(workerSrc.includes('landPreviewImagesById'));
+    assert.ok(workerSrc.includes('X-OG-Region-Thumbs'));
+  });
+
+  test('museums and venues containing "and" do not misclassify as intersections while cross-streets still do', async () => {
+    const fakeFetch = async (url) => {
+      if (String(url).includes('photon.komoot.io')) {
+        return {
+          ok: true,
+          json: async () => ({
+            features: [
+              {
+                geometry: { coordinates: [-119.987, 37.468] },
+                properties: {
+                  osm_id: 101,
+                  name: 'California State Mining and Mineral Museum',
+                  osm_key: 'tourism',
+                  osm_value: 'museum',
+                  city: 'Mariposa',
+                  state: 'California',
+                  country: 'United States'
+                }
+              },
+              {
+                geometry: { coordinates: [-121.84, 39.73] },
+                properties: {
+                  osm_id: 102,
+                  name: 'California State Mining and Mineral Museum',
+                  city: 'Mariposa',
+                  state: 'California',
+                  country: 'United States'
+                }
+              },
+              {
+                geometry: { coordinates: [-122.408, 37.784] },
+                properties: {
+                  osm_id: 103,
+                  name: 'Market and 5th',
+                  osm_key: 'highway',
+                  osm_value: 'primary',
+                  city: 'San Francisco',
+                  state: 'California',
+                  country: 'United States'
+                }
+              }
+            ]
+          })
+        };
+      }
+      return { ok: true, json: async () => ({ candidates: [] }) };
+    };
+
+    const museumOut = await searchLocations({ query: 'Mining Museum', fetchImpl: fakeFetch });
+    const museums = museumOut.results.filter((r) => r.label.includes('Mining and Mineral Museum'));
+    assert.equal(museums.length, 2);
+    for (const m of museums) {
+      assert.equal(m.category, 'landmark', `Expected museum "${m.label}" to classify as landmark, got ${m.category}`);
+    }
+    const crossStreet = museumOut.results.find((r) => r.label === 'Market and 5th');
+    assert.equal(crossStreet?.category, 'intersection');
+  });
+
+  test('computeRegionSlabLayout centers outlier-skewed linear highway corridors symmetrically and separates prisms', () => {
+    // 7 lands lined strictly along an east-west corridor + 1 southern outlier
+    const corridor = [
+      { parcelId: 'P1', lat: 40.3510, lng: -121.620, sculptureCount: 1 },
+      { parcelId: 'P2', lat: 40.3511, lng: -121.612, sculptureCount: 1 },
+      { parcelId: 'P3', lat: 40.3509, lng: -121.604, sculptureCount: 1 },
+      { parcelId: 'P4', lat: 40.3512, lng: -121.596, sculptureCount: 1 },
+      { parcelId: 'P5', lat: 40.3510, lng: -121.588, sculptureCount: 1 },
+      { parcelId: 'P6', lat: 40.3511, lng: -121.580, sculptureCount: 1 },
+      { parcelId: 'P7', lat: 40.3509, lng: -121.572, sculptureCount: 1 },
+      { parcelId: 'P8', lat: 40.3200, lng: -121.590, sculptureCount: 1 }
+    ];
+    const nodes = computeRegionSlabLayout(corridor, 20, 13.5);
+    assert.equal(nodes.length, 8);
+    const xs = nodes.map((n) => n.x);
+    const zs = nodes.map((n) => n.z);
+    const midX = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const midZ = (Math.min(...zs) + Math.max(...zs)) / 2;
+    assert.ok(Math.abs(midX) < 1.25, `Expected centered midX near 0, got ${midX}`);
+    assert.ok(Math.abs(midZ) < 1.25, `Expected centered midZ near 0, got ${midZ}`);
+    assert.ok(Math.max(...zs) - Math.min(...zs) >= 5.5, 'Expected corridor lands to stagger across the depth axis');
+    for (let i = 0; i < nodes.length; i += 1) {
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const d = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].z - nodes[j].z);
+        assert.ok(d >= nodes[i].halfW * 2.2, `Expected separated prisms (${i},${j}), got dist=${d.toFixed(2)}`);
+      }
+    }
+  });
+
+  test('decodeJpegToRgba rejects invalid or progressive JPEG headers safely and renderRegionOgPng embeds provided raster thumbnails', async () => {
+    assert.equal(isJpegBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), true);
+    assert.equal(isJpegBytes(new Uint8Array([137, 80, 78, 71])), false);
+    assert.equal(decodeJpegToRgba(new Uint8Array([0, 1, 2, 3])), null);
+    // Minimal header carrying SOF2 (progressive) marker must safely return null
+    const progHeader = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xc2, 0x00, 0x0b, 0x08, 0x00, 0x08, 0x00, 0x08, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9
+    ]);
+    assert.equal(decodeJpegToRgba(progHeader), null);
+    assert.equal(await decodeRasterImageToRgba(new Uint8Array([1, 2, 3])), null);
+
+    // Minimal valid 1x1 PNG thumbnail (cyan pixel) decoded via previewImagesById & landPreviewImagesById
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+P+/HgAFhAJ/wlseKgAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const decoded = await decodeRasterImageToRgba(tinyPng, { maxDim: 64 });
+    assert.equal(decoded?.width, 1);
+    assert.equal(decoded?.height, 1);
+
+    const meshOnlyMatch = filterParcelsAndObjectsInRegion({
+      parcels: [
+        { parcelId: 'GLAND-9R4M1AA1', centerLat: 40.3482, centerLng: -121.5981, customName: 'OH DEER, MINERAL', sculptureCount: 1 },
+        { parcelId: 'GLAND-9R4M1BB2', centerLat: 40.3518, centerLng: -121.5892, customName: 'TINY HAYMAKER', sculptureCount: 1 }
+      ],
+      sculptures: [
+        { id: 'sc-mesh-1', parcelId: 'GLAND-9R4M1AA1', title: 'Mule Deer Buck', hidden: false, voxelCount: 0, voxels: [] },
+        { id: 'sc-mesh-2', parcelId: 'GLAND-9R4M1BB2', title: 'American Pika', hidden: false, voxelCount: 0, voxels: [] }
+      ],
+      region: MINERAL_REGION
+    });
+    const plainPng = await renderRegionOgPng({ region: MINERAL_REGION, matched: meshOnlyMatch });
+    const withThumbsPng = await renderRegionOgPng({
+      region: MINERAL_REGION,
+      matched: meshOnlyMatch,
+      previewImagesById: { 'sc-mesh-1': new Uint8Array(tinyPng) },
+      landPreviewImagesById: { 'GLAND-9R4M1BB2': new Uint8Array(tinyPng) }
+    });
+    assert.equal(parseOgImageDimensions(withThumbsPng, 'image/png')?.width, OG_IMAGE_WIDTH);
+    assert.equal(parseOgImageDimensions(withThumbsPng, 'image/png')?.height, OG_IMAGE_HEIGHT);
+    assert.notEqual(Buffer.compare(Buffer.from(plainPng), Buffer.from(withThumbsPng)), 0);
   });
 });
