@@ -9,6 +9,21 @@
 import PostalMime from 'postal-mime';
 
 export const EMAIL_DOMAIN = 'spray.land';
+export const SECURITY_TXT_EXPIRES = '2027-12-01T00:00:00.000Z';
+
+/**
+ * Generates an RFC 9116 security disclosure document pointing to `security@spray.land`.
+ */
+export function buildSecurityTxt(publicOrigin = `https://${EMAIL_DOMAIN}`) {
+  const origin = String(publicOrigin || `https://${EMAIL_DOMAIN}`).replace(/\/+$/, '');
+  return [
+    `Contact: mailto:security@${EMAIL_DOMAIN}`,
+    `Expires: ${SECURITY_TXT_EXPIRES}`,
+    'Preferred-Languages: en',
+    `Canonical: ${origin}/.well-known/security.txt`,
+    ''
+  ].join('\n');
+}
 
 export const CORE_SPRAYLAND_MAILBOXES = Object.freeze([
   {

@@ -144,13 +144,37 @@ export default function AdminPortalApp() {
   useEffect(() => {
     if (!me) {
       setInboxUnread(0);
-      return;
+      return undefined;
     }
-    adminApi
-      .getInboxSummary()
-      .then((s) => setInboxUnread(Number(s?.totalUnread || 0)))
-      .catch(() => {});
-  }, [me]);
+    if (tab === 'inbox') return undefined;
+    let cancelled = false;
+    const refreshUnread = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      adminApi
+        .getInboxSummary()
+        .then((s) => {
+          if (!cancelled) setInboxUnread(Number(s?.totalUnread || 0));
+        })
+        .catch(() => {});
+    };
+    refreshUnread();
+    if (autoRefreshSec <= 0) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const intervalMs = Math.max(15, Number(autoRefreshSec) || 30) * 1000;
+    const timer = window.setInterval(refreshUnread, intervalMs);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshUnread();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [me, autoRefreshSec, tab]);
 
   // Google Identity Services button when operator needs Google SSO sign-in
   useEffect(() => {
@@ -1741,6 +1765,7 @@ export default function AdminPortalApp() {
           {tab === 'inbox' && (
             <AdminEmailInboxTab
               canSend={can('admin:moderate')}
+              autoRefreshSec={autoRefreshSec}
               flash={flash}
               onUnreadChange={setInboxUnread}
             />

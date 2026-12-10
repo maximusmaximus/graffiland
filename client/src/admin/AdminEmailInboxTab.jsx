@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { adminApi } from './adminApi.js';
 
 const FOLDERS = [
@@ -33,7 +33,12 @@ function fmtBytes(n) {
  * Renders inbound messages as plain text by default; optional HTML preview uses an empty-sandbox
  * iframe (`sandbox=""`) with `referrerPolicy="no-referrer"` so untrusted email markup cannot run scripts.
  */
-export default function AdminEmailInboxTab({ canSend = false, flash = null, onUnreadChange = null }) {
+export default function AdminEmailInboxTab({
+  canSend = false,
+  autoRefreshSec = 30,
+  flash = null,
+  onUnreadChange = null
+}) {
   const [summary, setSummary] = useState(null);
   const [mailbox, setMailbox] = useState('all');
   const [folder, setFolder] = useState('inbox');
@@ -60,10 +65,24 @@ export default function AdminEmailInboxTab({ canSend = false, flash = null, onUn
   const [composeSubject, setComposeSubject] = useState('');
   const [composeBody, setComposeBody] = useState('');
   const [sendingCompose, setSendingCompose] = useState(false);
+  const pollInFlightRef = useRef(false);
+  const selectedThreadIdRef = useRef('');
+  const selectedLatestMsgIdRef = useRef('');
+
+  useEffect(() => {
+    selectedThreadIdRef.current = selectedThreadId;
+  }, [selectedThreadId]);
+
+  useEffect(() => {
+    const msgs = threadDetail?.messages;
+    selectedLatestMsgIdRef.current = Array.isArray(msgs) && msgs.length > 0 ? msgs[msgs.length - 1].id : '';
+  }, [threadDetail]);
 
   const loadList = useCallback(
-    async ({ nextMailbox = mailbox, nextFolder = folder, nextQuery = searchQuery } = {}) => {
-      setLoadingList(true);
+    async ({ nextMailbox = mailbox, nextFolder = folder, nextQuery = searchQuery, silent = false } = {}) => {
+      if (silent && pollInFlightRef.current) return;
+      if (silent) pollInFlightRef.current = true;
+      else setLoadingList(true);
       try {
         const [sumRes, listRes] = await Promise.all([
           adminApi.getInboxSummary(),
@@ -74,13 +93,28 @@ export default function AdminEmailInboxTab({ canSend = false, flash = null, onUn
             limit: 60
           })
         ]);
+        const nextThreads = Array.isArray(listRes?.threads) ? listRes.threads : [];
         setSummary(sumRes);
-        setThreads(Array.isArray(listRes?.threads) ? listRes.threads : []);
+        setThreads(nextThreads);
         onUnreadChange?.(Number(sumRes?.totalUnread || 0));
+
+        // If a new reply arrived on the currently open thread during background polling, refresh
+        // its messages quietly without disturbing an in-progress reply draft.
+        const activeId = selectedThreadIdRef.current;
+        if (silent && activeId) {
+          const match = nextThreads.find((t) => t.threadId === activeId);
+          if (match?.latestMessageId && match.latestMessageId !== selectedLatestMsgIdRef.current) {
+            const fresh = await adminApi.getInboxThread(activeId, { markRead: false }).catch(() => null);
+            if (fresh && selectedThreadIdRef.current === activeId) {
+              setThreadDetail(fresh);
+            }
+          }
+        }
       } catch (err) {
-        flash?.(err?.message || 'Could not load @spray.land inbox', 'err');
+        if (!silent) flash?.(err?.message || 'Could not load @spray.land inbox', 'err');
       } finally {
-        setLoadingList(false);
+        if (silent) pollInFlightRef.current = false;
+        else setLoadingList(false);
       }
     },
     [mailbox, folder, searchQuery, flash, onUnreadChange]
@@ -123,6 +157,24 @@ export default function AdminEmailInboxTab({ canSend = false, flash = null, onUn
   useEffect(() => {
     loadList();
   }, [loadList]);
+
+  useEffect(() => {
+    if (autoRefreshSec <= 0) return undefined;
+    const poll = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      loadList({ silent: true });
+    };
+    const intervalMs = Math.max(15, Number(autoRefreshSec) || 30) * 1000;
+    const timer = window.setInterval(poll, intervalMs);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') poll();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [autoRefreshSec, loadList]);
 
   const handleToggleHtml = (msgId) => {
     setHtmlViewIds((prev) => {

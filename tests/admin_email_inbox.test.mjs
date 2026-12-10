@@ -5,6 +5,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   CORE_SPRAYLAND_MAILBOXES,
+  SECURITY_TXT_EXPIRES,
+  buildSecurityTxt,
   deleteMailboxThread,
   getMailboxAttachmentDescriptor,
   getMailboxSummary,
@@ -412,4 +414,26 @@ test('admin email inbox UI enforces sandboxed iframe preview and schemas stay mi
   assert.match(workerSchema, /CREATE TABLE IF NOT EXISTS admin_email_messages/);
   assert.match(serverDb, /CREATE TABLE IF NOT EXISTS admin_email_messages/);
   assert.match(canaryWorkflow, /0032_admin_email_inbox\.sql/);
+  assert.match(portalSource, /visibilitychange/);
+  assert.match(portalSource, /autoRefreshSec=\{autoRefreshSec\}/);
+  assert.match(tabSource, /loadList\(\{ silent: true \}\)/);
+});
+
+test('buildSecurityTxt matches RFC 9116, static public file, and Worker route', () => {
+  const txt = buildSecurityTxt('https://spray.land/');
+  assert.match(txt, /^Contact: mailto:security@spray\.land$/m);
+  assert.match(txt, new RegExp(`^Expires: ${SECURITY_TXT_EXPIRES.replace(/\./g, '\\.')}$`, 'm'));
+  assert.match(txt, /^Preferred-Languages: en$/m);
+  assert.match(txt, /^Canonical: https:\/\/spray\.land\/\.well-known\/security\.txt$/m);
+  assert.equal(txt.endsWith('\n'), true);
+  assert.ok(Number.isFinite(Date.parse(SECURITY_TXT_EXPIRES)));
+
+  const staticTxt = fs
+    .readFileSync(path.join(REPO_ROOT, 'client', 'public', '.well-known', 'security.txt'), 'utf8')
+    .replace(/\r\n/g, '\n');
+  assert.equal(staticTxt, txt);
+
+  const workerSrc = fs.readFileSync(path.join(REPO_ROOT, 'worker', 'src', 'index.js'), 'utf8');
+  assert.match(workerSrc, /pathname === '\/\.well-known\/security\.txt'/);
+  assert.match(workerSrc, /buildSecurityTxt\(discoveryOrigin\)/);
 });

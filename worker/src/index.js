@@ -59,6 +59,7 @@ import {
   renderLandExportMarkdown
 } from '../../shared/landArchiveExport.mjs';
 import {
+  buildSecurityTxt,
   deleteMailboxThread,
   getMailboxAttachmentDescriptor,
   getMailboxSummary,
@@ -1843,6 +1844,17 @@ export default {
         headers: {
           'Content-Type': 'application/openapi+json; charset=utf-8',
           'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/.well-known/security.txt') {
+      return makeGetOrHeadResponse(buildSecurityTxt(discoveryOrigin), {
+        method: request.method,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'public, max-age=86400',
           ...discoveryHeaders()
         }
       });
