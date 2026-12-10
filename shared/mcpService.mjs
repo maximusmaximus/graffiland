@@ -63,6 +63,12 @@ import {
   requireActiveMcpPairing
 } from './mcp/pairingService.mjs';
 import {
+  listUserStarredLands,
+  starUserLand,
+  unstarUserLand,
+  updateUserStarredLand
+} from './starredLandsService.mjs';
+import {
   addLandChatWhitelistMember,
   addLandContributor,
   applyCreateSculptureOnLand,
@@ -392,6 +398,9 @@ export async function handleMcpJsonRpc(
       update_land_volume: 'land_settings',
       update_land_settings: 'land_settings',
       update_profile: 'profile_update',
+      star_land: 'profile_update',
+      update_starred_land: 'profile_update',
+      unstar_land: 'profile_update',
       update_land_sculpture: 'social_write',
       delete_land_sculpture: 'social_write',
       set_sculpture_visibility: 'social_write',
@@ -602,6 +611,90 @@ export async function handleMcpJsonRpc(
         profile: detail.profile,
         stats: detail.stats
       };
+    } else if (toolName === 'list_starred_lands') {
+      const publicOrigin = 'https://spray.land';
+      const items = await listUserStarredLands(db, ownerUser.id, {
+        origin: publicOrigin,
+        limit: args.limit
+      });
+      const profileUrl = ownerUser.username
+        ? buildPublicProfileUrl({
+            origin: publicOrigin,
+            pathname: '/',
+            username: ownerUser.username
+          })
+        : '';
+      toolResult = {
+        ok: true,
+        pairingCode: pairing.code,
+        profileUrl,
+        items,
+        parcelIds: items.map((entry) => entry.parcelId),
+        count: items.length
+      };
+    } else if (toolName === 'star_land') {
+      const publicOrigin = 'https://spray.land';
+      try {
+        const res = await starUserLand(db, {
+          userSub: ownerUser.id,
+          parcelId: args.parcelId || args.parcel_id || '',
+          note: args.note,
+          source: 'agent',
+          origin: publicOrigin
+        });
+        toolResult = {
+          ...res,
+          updatedBy: pairing.agentName || 'paired-agent',
+          pairingCode: pairing.code
+        };
+      } catch (err) {
+        throw new McpServiceError(
+          err?.message || 'Failed to star land.',
+          Number(err?.statusCode) || 400
+        );
+      }
+    } else if (toolName === 'update_starred_land') {
+      const publicOrigin = 'https://spray.land';
+      if (args.note === undefined) {
+        throw new McpServiceError('note is required (pass "" to clear the bookmark note).', 400);
+      }
+      try {
+        const res = await updateUserStarredLand(db, {
+          userSub: ownerUser.id,
+          parcelId: args.parcelId || args.parcel_id || '',
+          note: args.note,
+          origin: publicOrigin
+        });
+        toolResult = {
+          ...res,
+          updatedBy: pairing.agentName || 'paired-agent',
+          pairingCode: pairing.code
+        };
+      } catch (err) {
+        throw new McpServiceError(
+          err?.message || 'Failed to update starred land.',
+          Number(err?.statusCode) || 400
+        );
+      }
+    } else if (toolName === 'unstar_land') {
+      const publicOrigin = 'https://spray.land';
+      try {
+        const res = await unstarUserLand(db, {
+          userSub: ownerUser.id,
+          parcelId: args.parcelId || args.parcel_id || '',
+          origin: publicOrigin
+        });
+        toolResult = {
+          ...res,
+          updatedBy: pairing.agentName || 'paired-agent',
+          pairingCode: pairing.code
+        };
+      } catch (err) {
+        throw new McpServiceError(
+          err?.message || 'Failed to unstar land.',
+          Number(err?.statusCode) || 400
+        );
+      }
     } else if (toolName === 'list_my_lands') {
       toolResult = await listOwnerLandsAndSculptures(db, ownerUser);
     } else if (toolName === 'get_land') {

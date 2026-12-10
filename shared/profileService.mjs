@@ -20,6 +20,7 @@ import {
   resolveActorAttribution,
   sanitizeAgentDisplayName
 } from './userDisplay.mjs';
+import { listUserStarredLands } from './starredLandsService.mjs';
 
 const TRIED_FEATURE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
 const MAX_TRIED_FEATURE_IDS_PER_WRITE = 50;
@@ -571,6 +572,7 @@ export async function getPublicProfile(
       },
       stats: {
         landCount: 0,
+        starredLandCount: 0,
         sculptureCount: 0,
         activeListingCount: 0,
         questCount: 0,
@@ -580,6 +582,7 @@ export async function getPublicProfile(
         totalXp: 0
       },
       lands: [],
+      starredLands: [],
       sculptures: [],
       listings: [],
       quests: [],
@@ -1316,6 +1319,9 @@ export async function getPublicProfile(
     }
   }
   const landsVisitedIrl = irlVisitedParcelSet.size;
+  const starredLands = await listUserStarredLands(db, userId, {
+    origin: origin || 'https://spray.land'
+  }).catch(() => []);
 
   return {
     isPrivate: false,
@@ -1348,6 +1354,7 @@ export async function getPublicProfile(
     },
     stats: {
       landCount: ownedLands.length,
+      starredLandCount: starredLands.length,
       sculptureCount: sculptures.length,
       activeListingCount: listings.length,
       questCount: quests.length,
@@ -1369,6 +1376,7 @@ export async function getPublicProfile(
     },
     triedFeatureIds: Array.isArray(triedFeatureIds) ? triedFeatureIds : [],
     lands: ownedLands,
+    starredLands,
     sculptures,
     listings,
     quests,

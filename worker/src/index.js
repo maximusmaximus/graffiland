@@ -156,6 +156,14 @@ import {
   upsertUserShareHistory
 } from '../../shared/shareHistoryService.mjs';
 import {
+  listPublicStarredLandsByHandle,
+  listUserStarredLands,
+  replaceUserStarredLands,
+  starUserLand,
+  unstarUserLand,
+  updateUserStarredLand
+} from '../../shared/starredLandsService.mjs';
+import {
   createMarketplaceListing,
   executeMarketplacePurchase,
   getEconomySplitsSummary,
@@ -2951,6 +2959,144 @@ export default {
       } catch (err) {
         return jsonResponse(
           { error: err?.message || 'Failed to clear share history' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    const publicStarredMatch = pathname.match(/^\/api\/profiles\/([^/]+)\/starred-lands$/);
+    if (publicStarredMatch && request.method === 'GET') {
+      try {
+        const viewer = await getAuthUser(request, env, cfg).catch(() => null);
+        const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land');
+        const result = await listPublicStarredLandsByHandle(d1Adapter, {
+          identifier: decodeURIComponent(publicStarredMatch[1] || ''),
+          viewerUserId: viewer?.id || '',
+          origin: publicOrigin
+        });
+        return jsonResponse(result, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Failed to load starred lands' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/profile/starred-lands' && request.method === 'GET') {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land');
+        const items = await listUserStarredLands(d1Adapter, user.id, { origin: publicOrigin });
+        return jsonResponse(
+          { ok: true, items, parcelIds: items.map((i) => i.parcelId), count: items.length },
+          200,
+          request
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Failed to load starred lands' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/profile/starred-lands' && request.method === 'POST') {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        await guardWorkerWrite('profile_update', { user });
+        const body = await request.json().catch(() => ({}));
+        const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land');
+        const result = await starUserLand(d1Adapter, {
+          userSub: user.id,
+          parcelId: body?.parcelId || body?.parcel_id || '',
+          note: body?.note,
+          source: body?.source || 'ui',
+          origin: publicOrigin
+        });
+        return jsonResponse(result, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Failed to star land' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/profile/starred-lands' && request.method === 'PUT') {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        await guardWorkerWrite('profile_update', { user });
+        const body = await request.json().catch(() => ({}));
+        const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land');
+        const result = await replaceUserStarredLands(d1Adapter, {
+          userSub: user.id,
+          items: body?.items,
+          source: body?.source || 'ui',
+          origin: publicOrigin
+        });
+        return jsonResponse(result, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Failed to update starred lands' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    const starredItemMatch =
+      pathname.match(/^\/api\/profile\/starred-lands\/([^/]+)$/) ||
+      pathname.match(/^\/api\/lands\/([^/]+)\/star$/);
+    if (
+      (starredItemMatch && ['POST', 'PATCH', 'DELETE'].includes(request.method)) ||
+      (pathname === '/api/profile/starred-lands' && request.method === 'DELETE')
+    ) {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        await guardWorkerWrite('profile_update', { user });
+        const parcelId = starredItemMatch
+          ? decodeURIComponent(starredItemMatch[1] || '')
+          : url.searchParams.get('parcelId') || '';
+        const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land');
+        if (request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const result = await starUserLand(d1Adapter, {
+            userSub: user.id,
+            parcelId,
+            note: body?.note,
+            source: body?.source || 'ui',
+            origin: publicOrigin
+          });
+          return jsonResponse(result, 200, request);
+        }
+        if (request.method === 'PATCH') {
+          const body = await request.json().catch(() => ({}));
+          const result = await updateUserStarredLand(d1Adapter, {
+            userSub: user.id,
+            parcelId,
+            note: body?.note ?? '',
+            origin: publicOrigin
+          });
+          return jsonResponse(result, 200, request);
+        }
+        const result = await unstarUserLand(d1Adapter, {
+          userSub: user.id,
+          parcelId,
+          origin: publicOrigin
+        });
+        return jsonResponse(result, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Failed to update starred land' },
           err?.statusCode || 400,
           request
         );
