@@ -588,7 +588,7 @@ function MobileIsoSvgFallback({
               <div
                 className="plot-iso-land-label-stack"
                 data-land-label-pinned={!isDesktop ? 'top' : undefined}
-                style={{ left: '50%', top: 10, transform: 'translateX(-50%)' }}
+                style={{ left: '50%', top: 14, transform: 'translateX(-50%)' }}
               >
                 <div className="map3d-land-label-pill-anchor">
                   <div
@@ -2069,8 +2069,12 @@ export default function MobileIsometricMap({
               : Math.max(approxW / 2 + 8, Math.min(w - approxW / 2 - 8, w / 2))
             : landBox.centerX;
           const arrowFromX = pinLandLabelTop ? clampedCenterX : landBox.fromX;
-          const arrowFromY = pinLandLabelTop ? placedY + pillH : landBox.fromY;
-          if (!pinLandLabelTop || landBox.toY >= arrowFromY - 4) {
+          const rawArrowFromY = pinLandLabelTop ? placedY + pillH : landBox.fromY;
+          const isSouthPlacement = !pinLandLabelTop && landBox.placement === 'south';
+          const arrowFromY = isSouthPlacement
+            ? Math.round(rawArrowFromY) + 2
+            : Math.round(rawArrowFromY) - 2;
+          if (!pinLandLabelTop || landBox.toY >= rawArrowFromY - 4) {
             drawFloatingCenterArrow(ctx, {
               fromX: arrowFromX,
               fromY: arrowFromY,
