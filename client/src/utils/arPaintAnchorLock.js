@@ -82,14 +82,15 @@ export function resolveLockedBrushPlanePoint({
 
   const safeCell = Number.isFinite(Number(cellStep)) && Number(cellStep) > 0 ? Number(cellStep) : 0.05;
   const baseDepth = clampStableSurfaceDepth(anchor?.depthM || reachMeters, 1.8);
-  const maxPlaneDist = Math.min(
-    MAX_LOCKED_BRUSH_PLANE_DIST_M,
-    Math.max(baseDepth * 1.45, baseDepth + 0.9)
-  );
-  const softStart = Math.min(
-    maxPlaneDist - 0.35,
-    Math.max(baseDepth * 1.15, baseDepth + 0.25)
-  );
+  const rawExplicitReach = Number(reachMeters);
+  const hasExtendedExplicitReach =
+    Number.isFinite(rawExplicitReach) && rawExplicitReach > MAX_STABLE_SURFACE_LOCK_DEPTH_M;
+  const maxPlaneDist = hasExtendedExplicitReach
+    ? Math.min(12.0, rawExplicitReach)
+    : Math.min(MAX_LOCKED_BRUSH_PLANE_DIST_M, Math.max(baseDepth * 1.45, baseDepth + 0.9));
+  const softStart = hasExtendedExplicitReach
+    ? Math.max(baseDepth + 0.25, maxPlaneDist * 0.82)
+    : Math.min(maxPlaneDist - 0.35, Math.max(baseDepth * 1.15, baseDepth + 0.25));
   const span = Math.max(0.2, maxPlaneDist - softStart);
 
   const numer = (ax - ox) * nx + (ay - oy) * ny + (az - oz) * nz;

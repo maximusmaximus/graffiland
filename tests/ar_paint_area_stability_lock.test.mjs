@@ -81,6 +81,18 @@ describe('AR paint-area stability & initial artwork placement lock', () => {
       cellStep
     });
     assert.ok(Math.abs(coplanarPt.distance - 1.84) < 0.01);
+
+    // Explicit extended reach (> 3.6 m) remains respected without breaking smooth saturation
+    const farDirLen = Math.hypot(0, -1, -8);
+    const extendedPt = resolveLockedBrushPlanePoint({
+      origin: { x: 0, y: 1.0, z: 2.0 },
+      dir: { x: 0, y: -1 / farDirLen, z: -8 / farDirLen },
+      anchor: { x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, depthM: 2.0, locked: true },
+      reachMeters: 9.5,
+      cellStep
+    });
+    assert.ok(Math.hypot(extendedPt.x, extendedPt.y, extendedPt.z) > 5.0);
+    assert.ok(extendedPt.distance <= 9.5);
   });
 
   test('clampStableSurfaceDepth prevents shallow floor/table angles from pushing reach out to 5–12 m', () => {
