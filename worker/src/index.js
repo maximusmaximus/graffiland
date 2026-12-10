@@ -59,6 +59,17 @@ import {
   renderLandExportMarkdown
 } from '../../shared/landArchiveExport.mjs';
 import {
+  buildSecurityTxt,
+  deleteMailboxThread,
+  getMailboxAttachmentDescriptor,
+  getMailboxSummary,
+  getMailboxThread,
+  ingestInboundEmail,
+  listMailboxThreads,
+  sendMailboxEmail,
+  updateMailboxThreadState
+} from '../../shared/adminMailboxService.mjs';
+import {
   buildPublicStatusSnapshot,
   recordScheduledStatusProbe,
   renderStatusAtomFeed,
@@ -1833,6 +1844,17 @@ export default {
         headers: {
           'Content-Type': 'application/openapi+json; charset=utf-8',
           'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/.well-known/security.txt') {
+      return makeGetOrHeadResponse(buildSecurityTxt(discoveryOrigin), {
+        method: request.method,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'public, max-age=86400',
           ...discoveryHeaders()
         }
       });
@@ -8390,6 +8412,156 @@ export default {
         return jsonResponse(rpcOut, 200, request);
       }
 
+      // @spray.land Admin Email Inbox (Cloudflare Email Routing inbound + Email Sending outbound)
+      if (pathname === '/api/admin/v2/inbox/summary' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const summary = await getMailboxSummary(d1Adapter, { env });
+          return jsonResponse(summary, 200, request);
+        } catch (err) {
+          return jsonResponse({ error: err?.message || 'Mailbox summary unavailable' }, 500, request);
+        }
+      }
+
+      if (pathname === '/api/admin/v2/inbox/threads' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const result = await listMailboxThreads(d1Adapter, {
+            mailbox: url.searchParams.get('mailbox') || 'all',
+            folder: url.searchParams.get('folder') || 'inbox',
+            q: url.searchParams.get('q') || '',
+            limit: Number(url.searchParams.get('limit') || 50),
+            env
+          });
+          return jsonResponse(result, 200, request);
+        } catch (err) {
+          return jsonResponse({ error: err?.message || 'Could not list email threads' }, 500, request);
+        }
+      }
+
+      const inboxThreadMatch = pathname.match(/^\/api\/admin\/v2\/inbox\/threads\/([^/]+)$/);
+      if (inboxThreadMatch) {
+        const threadId = decodeURIComponent(inboxThreadMatch[1]);
+        if (request.method === 'GET') {
+          const adm = await requireAdminRequest('admin:read');
+          if (adm.errorResponse) return adm.errorResponse;
+          try {
+            const markRead = url.searchParams.get('markRead') !== '0';
+            const thread = await getMailboxThread(d1Adapter, threadId, { markRead });
+            if (!thread) return jsonResponse({ error: 'Thread not found' }, 404, request);
+            return jsonResponse(thread, 200, request);
+          } catch (err) {
+            return jsonResponse({ error: err?.message || 'Could not load email thread' }, 500, request);
+          }
+        }
+        if (request.method === 'PATCH') {
+          const adm = await requireAdminRequest('admin:moderate');
+          if (adm.errorResponse) return adm.errorResponse;
+          try {
+            const body = await request.json().catch(() => ({}));
+            const out = await updateMailboxThreadState(d1Adapter, threadId, {
+              isRead: typeof body?.isRead === 'boolean' ? body.isRead : undefined,
+              isArchived: typeof body?.isArchived === 'boolean' ? body.isArchived : undefined
+            });
+            return jsonResponse(out, 200, request);
+          } catch (err) {
+            return jsonResponse({ error: err?.message || 'Could not update thread' }, 500, request);
+          }
+        }
+        if (request.method === 'DELETE') {
+          const adm = await requireAdminRequest('admin:moderate');
+          if (adm.errorResponse) return adm.errorResponse;
+          try {
+            const out = await deleteMailboxThread(d1Adapter, threadId, {
+              mediaBucket: env.MEDIA_BUCKET || null
+            });
+            await recordAdminAuditEvent(d1Adapter, {
+              actorUserId: adm.user.id,
+              actorEmail: adm.user.email || '',
+              actorType: 'human',
+              actorRole: adm.rbac.primaryRole || 'admin',
+              accessMode: adm.accessMode,
+              action: 'admin:inbox:delete_thread',
+              targetType: 'email_thread',
+              targetId: threadId,
+              reason: `Deleted ${out.deleted} message(s)`,
+              ipHash: adm.ipHash,
+              cfColo: adm.cfColo
+            }).catch(() => null);
+            return jsonResponse(out, 200, request);
+          } catch (err) {
+            return jsonResponse({ error: err?.message || 'Could not delete thread' }, 500, request);
+          }
+        }
+      }
+
+      if (pathname === '/api/admin/v2/inbox/send' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:moderate');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const out = await sendMailboxEmail(d1Adapter, {
+            env,
+            fromMailbox: body?.fromMailbox,
+            toAddress: body?.toAddress,
+            subject: body?.subject,
+            bodyText: body?.bodyText,
+            replyToMessageId: body?.replyToMessageId,
+            sentByAdmin: adm.user?.email || adm.user?.username || adm.user?.id || 'admin'
+          });
+          if (out.ok) {
+            await recordAdminAuditEvent(d1Adapter, {
+              actorUserId: adm.user.id,
+              actorEmail: adm.user.email || '',
+              actorType: 'human',
+              actorRole: adm.rbac.primaryRole || 'admin',
+              accessMode: adm.accessMode,
+              action: body?.replyToMessageId ? 'admin:inbox:reply' : 'admin:inbox:compose',
+              targetType: 'email_thread',
+              targetId: out.threadId,
+              reason: `${out.message?.fromAddress || ''} -> ${out.message?.toAddress || ''}`,
+              ipHash: adm.ipHash,
+              cfColo: adm.cfColo
+            }).catch(() => null);
+          }
+          return jsonResponse(out, out.status || (out.ok ? 200 : 500), request);
+        } catch (err) {
+          return jsonResponse({ error: err?.message || 'Could not send email' }, 500, request);
+        }
+      }
+
+      const inboxAttMatch = pathname.match(/^\/api\/admin\/v2\/inbox\/messages\/([^/]+)\/attachments\/(\d+)$/);
+      if (inboxAttMatch && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const desc = await getMailboxAttachmentDescriptor(
+            d1Adapter,
+            decodeURIComponent(inboxAttMatch[1]),
+            Number(inboxAttMatch[2])
+          );
+          if (!desc || !env.MEDIA_BUCKET) {
+            return jsonResponse({ error: 'Attachment not found' }, 404, request);
+          }
+          const obj = await env.MEDIA_BUCKET.get(desc.r2Key);
+          if (!obj) return jsonResponse({ error: 'Attachment blob missing' }, 404, request);
+          return new Response(obj.body, {
+            status: 200,
+            headers: {
+              'Content-Type': desc.mimeType || 'application/octet-stream',
+              'Content-Disposition': `attachment; filename="${desc.filename.replace(/"/g, '_')}"`,
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'private, no-store',
+              ...corsHeaders(request)
+            }
+          });
+        } catch (err) {
+          return jsonResponse({ error: err?.message || 'Could not fetch attachment' }, 500, request);
+        }
+      }
+
       if (pathname === '/api/admin/v2/me' && request.method === 'GET') {
         const adm = await requireAdminRequest('admin:read');
         if (adm.errorResponse) return adm.errorResponse;
@@ -9895,6 +10067,27 @@ export default {
         );
       }
       throw err;
+    }
+  },
+
+  async email(message, env, ctx) {
+    if (!env?.DB) {
+      message.setReject('451 4.3.0 Temporary storage unavailable');
+      return;
+    }
+    const d1Adapter = createResilientD1Adapter(env.DB, {
+      env,
+      publicOrigin: String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, ''),
+      waitUntil: (p) => ctx?.waitUntil?.(p)
+    });
+    try {
+      await ingestInboundEmail(d1Adapter, message, {
+        env,
+        mediaBucket: env.MEDIA_BUCKET || null
+      });
+    } catch (err) {
+      console.error('[email] inbound ingest failed:', err?.message || err);
+      message.setReject('451 4.3.0 Temporary mail processing failure');
     }
   },
 

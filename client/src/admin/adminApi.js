@@ -306,5 +306,49 @@ export const adminApi = {
     if (actor) p.set('actor', actor);
     return adminDownloadCsv(`/api/admin/v2/audit?${p.toString()}`, `sprayland-audit-${Date.now()}.csv`);
   },
-  verifyAuditChain: (limit = 500) => adminFetch(`/api/admin/v2/audit/verify?limit=${limit}`)
+  verifyAuditChain: (limit = 500) => adminFetch(`/api/admin/v2/audit/verify?limit=${limit}`),
+  getInboxSummary: () => adminFetch('/api/admin/v2/inbox/summary'),
+  listInboxThreads: ({ mailbox = 'all', folder = 'inbox', q = '', limit = 50 } = {}) => {
+    const p = new URLSearchParams();
+    if (mailbox) p.set('mailbox', mailbox);
+    if (folder) p.set('folder', folder);
+    if (q) p.set('q', q);
+    p.set('limit', String(limit));
+    return adminFetch(`/api/admin/v2/inbox/threads?${p.toString()}`);
+  },
+  getInboxThread: (threadId, { markRead = true } = {}) =>
+    adminFetch(`/api/admin/v2/inbox/threads/${encodeURIComponent(threadId)}?markRead=${markRead ? '1' : '0'}`),
+  updateInboxThread: (threadId, payload) =>
+    adminFetch(`/api/admin/v2/inbox/threads/${encodeURIComponent(threadId)}`, {
+      method: 'PATCH',
+      body: payload
+    }),
+  deleteInboxThread: (threadId) =>
+    adminFetch(`/api/admin/v2/inbox/threads/${encodeURIComponent(threadId)}`, {
+      method: 'DELETE'
+    }),
+  sendInboxEmail: (payload) =>
+    adminFetch('/api/admin/v2/inbox/send', {
+      method: 'POST',
+      body: payload
+    }),
+  downloadInboxAttachment: async (messageId, index, filename = 'attachment') => {
+    const headers = {};
+    const token = getAdminSessionToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(
+      buildUrl(`/api/admin/v2/inbox/messages/${encodeURIComponent(messageId)}/attachments/${index}`),
+      { headers, credentials: 'include' }
+    );
+    if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 };
