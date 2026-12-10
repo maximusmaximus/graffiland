@@ -2,7 +2,7 @@ import { VOXEL_STEP } from '../../../shared/constants.mjs';
 import {
   formatBlockSizeLabel,
   getBlockSizePresetsForTool,
-  normalizeBlockScale,
+  normalizeBlockScaleForTool,
   normalizeSpraycanSizes
 } from '../../../shared/voxelStroke.mjs';
 
@@ -59,7 +59,7 @@ export function computeCenterToolReticleMetrics({
 } = {}) {
   const normalizedTool = String(tool || 'brush').trim().toLowerCase();
   const isSizedTool = isInteractiveDrawTool(normalizedTool);
-  const blockScale = normalizeBlockScale(blockSize);
+  const blockScale = normalizeBlockScaleForTool(blockSize, normalizedTool);
   const presets = getBlockSizePresetsForTool(normalizedTool);
   const matchedPreset = presets.find((p) => Math.abs(p.scale - blockScale) < 0.05);
   const sizePresetLabel = matchedPreset ? matchedPreset.label : formatBlockSizeLabel(blockScale);
@@ -572,4 +572,76 @@ export function collectReticleCaptionObstacles({
   }
 
   return rects;
+}
+
+const RING_DIAG_NEAR = 0.5 - Math.SQRT1_2 * 0.5;
+const RING_DIAG_FAR = 0.5 + Math.SQRT1_2 * 0.5;
+
+const RETICLE_BADGE_CORNERS = Object.freeze([
+  { id: 'top-left', rx: RING_DIAG_NEAR, ry: RING_DIAG_NEAR },
+  { id: 'top-right', rx: RING_DIAG_FAR, ry: RING_DIAG_NEAR },
+  { id: 'bottom-left', rx: RING_DIAG_NEAR, ry: RING_DIAG_FAR },
+  { id: 'bottom-right', rx: RING_DIAG_FAR, ry: RING_DIAG_FAR }
+]);
+
+/**
+ * Selects the clearest 45-degree perimeter quadrant (`top-left`, `top-right`,
+ * `bottom-left`, or `bottom-right`) on the circular tool reticle for the lock/unlock
+ * indicator dot. Defaults to `top-left` so it remains latched to the circle border and
+ * well clear of the right-side mode rail on compact 320–360px portrait viewports,
+ * flipping automatically whenever an obstacle or caption encroaches.
+ *
+ * @param {{
+ *   ringRect: { left: number, top: number, right: number, bottom: number },
+ *   viewportRect: { left: number, top: number, right: number, bottom: number },
+ *   obstacles?: Array<{ left: number, top: number, right: number, bottom: number }>,
+ *   badgeSizePx?: number,
+ *   pad?: number,
+ *   edgePad?: number
+ * }} params
+ * @returns {'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'}
+ */
+export function computeReticleBadgeCorner({
+  ringRect,
+  viewportRect,
+  obstacles = [],
+  badgeSizePx = 20,
+  pad = 4,
+  edgePad = 6
+}) {
+  if (!ringRect) return 'top-left';
+  const rW = Math.max(0, ringRect.right - ringRect.left);
+  const rH = Math.max(0, ringRect.bottom - ringRect.top);
+  if (rW < 10 || rH < 10) return 'top-left';
+
+  const half = Math.max(6, Number(badgeSizePx || 20) * 0.5);
+  const safeLeft = (viewportRect?.left ?? 0) + edgePad;
+  const safeTop = (viewportRect?.top ?? 0) + edgePad;
+  const safeRight = (viewportRect?.right ?? 390) - edgePad;
+  const safeBottom = (viewportRect?.bottom ?? 844) - edgePad;
+  const validObstacles = (Array.isArray(obstacles) ? obstacles : []).filter(
+    (o) => o && o.right > o.left + 1 && o.bottom > o.top + 1
+  );
+
+  let bestId = 'top-left';
+  let bestScore = Infinity;
+  for (let i = 0; i < RETICLE_BADGE_CORNERS.length; i += 1) {
+    const corner = RETICLE_BADGE_CORNERS[i];
+    const cx = ringRect.left + rW * corner.rx;
+    const cy = ringRect.top + rH * corner.ry;
+    const rect = { left: cx - half, top: cy - half, right: cx + half, bottom: cy + half };
+    const clipX = Math.max(0, safeLeft - rect.left) + Math.max(0, rect.right - safeRight);
+    const clipY = Math.max(0, safeTop - rect.top) + Math.max(0, rect.bottom - safeBottom);
+    const outPenalty = (clipX + clipY) * 100;
+    const overlap = totalObstacleOverlap(rect, validObstacles, pad);
+    if (outPenalty === 0 && overlap === 0) {
+      return /** @type {'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'} */ (corner.id);
+    }
+    const score = outPenalty + overlap + i * 0.01;
+    if (score < bestScore) {
+      bestScore = score;
+      bestId = corner.id;
+    }
+  }
+  return /** @type {'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'} */ (bestId);
 }
