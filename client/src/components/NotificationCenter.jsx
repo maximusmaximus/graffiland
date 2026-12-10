@@ -1847,6 +1847,7 @@ function useNotificationEngine({
     item,
     {
       autoFitScale = false,
+      targetParcelId: retargetParcelId = '',
       suppressNotice = false,
       isBatch = false,
       batchComplete = false,
@@ -1867,9 +1868,11 @@ function useNotificationEngine({
     });
 
     const executeSignCall = async () => {
+      const cleanRetargetParcelId = String(retargetParcelId || '').trim();
       let extSig = '';
       if (
         !autoFitScale &&
+        !cleanRetargetParcelId &&
         reqObj?.canonicalMessage &&
         reqObj?.ownerAddress &&
         user?.walletAddress &&
@@ -1884,7 +1887,8 @@ function useNotificationEngine({
       }
       const signPayload = {
         ...(extSig ? { signature: extSig } : {}),
-        ...(autoFitScale ? { autoFitScale: true } : {})
+        ...(autoFitScale ? { autoFitScale: true } : {}),
+        ...(cleanRetargetParcelId ? { targetParcelId: cleanRetargetParcelId } : {})
       };
       const signRes = await api.mobileSignRequest(requestId, signPayload);
       if (signRes?.ok === false || signRes?.status === 'failed') {
@@ -2026,10 +2030,13 @@ function useNotificationEngine({
       const alreadyRemoved = Boolean(
         signRes?.result?.alreadyDeleted || signRes?.result?.alreadyErased
       );
+      const alreadyPublished = Boolean(signRes?.result?.alreadyPublished);
       const msg = isDeleteOrErase
         ? alreadyRemoved
           ? `Already removed — cleared ${quotedTitle}${landSuffix}.`
           : `Approved ${quotedTitle}${landSuffix}!`
+        : alreadyPublished
+        ? `Already published — cleared duplicate alert for ${quotedTitle}${landSuffix}.`
         : isMintAction
         ? `Approved & minted ${quotedTitle}${fitSuffix}${landSuffix}!`
         : `Approved ${quotedTitle}${fitSuffix}${landSuffix}!`;
@@ -2037,6 +2044,8 @@ function useNotificationEngine({
         ? resolvedAction === 'erase_land'
           ? 'Land Erased'
           : 'Artwork Removed'
+        : alreadyPublished
+        ? 'Duplicate Alert Cleared'
         : isMintAction
         ? 'Model Approved & Live'
         : 'Request Approved';
@@ -2180,6 +2189,8 @@ function useNotificationEngine({
             err?.data?.code || ''
           );
       const maxSafe = Number(err?.data?.maxSafeScale ?? err?.data?.suggestedScale ?? 0);
+      const conflictParcelId = !authExpired ? String(err?.data?.conflictingParcelId || '').trim() : '';
+      const conflictLandName = !authExpired ? String(err?.data?.conflictingLandName || '').trim() : '';
       setApprovalErrors((prev) => ({
         ...prev,
         [requestId]: {
@@ -2187,7 +2198,9 @@ function useNotificationEngine({
           code: authExpired ? 'signed_out' : String(err?.data?.code || ''),
           isAuthError: authExpired,
           action: 'approve',
-          maxSafeScale: !authExpired && Number.isFinite(maxSafe) && maxSafe > 0 ? maxSafe : null
+          maxSafeScale: !authExpired && Number.isFinite(maxSafe) && maxSafe > 0 ? maxSafe : null,
+          conflictingParcelId: conflictParcelId || null,
+          conflictingLandName: conflictLandName || null
         }
       }));
       if (!authExpired && isTemporaryRetryableError(err)) {
@@ -2230,6 +2243,7 @@ function useNotificationEngine({
     try {
       await approveSingleRequest(reqObj, item, {
         autoFitScale: Boolean(options?.autoFitScale),
+        targetParcelId: String(options?.targetParcelId || '').trim(),
         suppressNotice: false,
         isBatch: false
       });
@@ -3419,6 +3433,12 @@ function useNotificationEngine({
         const canAutoFit =
           itemApprovalErr?.code === 'exceeds_land_bounds' &&
           Number(itemApprovalErr?.maxSafeScale) >= 0.001;
+        const canRetargetOverlapLand =
+          (itemApprovalErr?.code === 'new_land_overlaps_existing' ||
+            itemApprovalErr?.code === 'footprint_overlap') &&
+          Boolean(itemApprovalErr?.conflictingParcelId) &&
+          String(effectiveReq?.action || item?.meta?.action || '').trim().toLowerCase() ===
+            'publish_sculpture';
         const isRepairAlert = Boolean(item.meta?.needsRepair);
         const isGovProposal =
           !isLiveLandChat &&
@@ -3750,6 +3770,24 @@ function useNotificationEngine({
                         <SprayCanPendingLoader size={14} label="Fitting…" testId="notif-autofit-spray-loader" />
                       ) : (
                         `📐 Auto-Fit (${itemApprovalErr.maxSafeScale}×) & Approve`
+                      )}
+                    </button>
+                  ) : canRetargetOverlapLand && effectiveReq ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary"
+                      data-testid="notif-retarget-approve-btn"
+                      disabled={Boolean(approvalBusyId)}
+                      onClick={(e) =>
+                        handleInlineApprove(e, effectiveReq, item, {
+                          targetParcelId: itemApprovalErr.conflictingParcelId
+                        })
+                      }
+                    >
+                      {isBusyApproval ? (
+                        <SprayCanPendingLoader size={14} label="Adding to land…" testId="notif-retarget-spray-loader" />
+                      ) : (
+                        `📍 Add to "${itemApprovalErr.conflictingLandName || itemApprovalErr.conflictingParcelId}"`
                       )}
                     </button>
                   ) : effectiveReq ? (

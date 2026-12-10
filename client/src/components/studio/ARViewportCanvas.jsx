@@ -115,6 +115,7 @@ function ARViewportCanvasInner({
   spatialDrawTrackerRef = null,
   reachRef = null,
   webxrActive = false,
+  allowWalkWhilePainting = false,
   webxrControllerRef = null,
   onWebxrStateChange = null,
   fallbackEulerRef,
@@ -281,6 +282,11 @@ function ARViewportCanvasInner({
     onCameraRefreshNeededRef.current = onCameraRefreshNeeded;
     onArLandGuidanceRef.current = onArLandGuidance;
   }, [onCameraRefreshNeeded, onArLandGuidance]);
+
+  const allowWalkWhilePaintingRef = useRef(Boolean(allowWalkWhilePainting));
+  useEffect(() => {
+    allowWalkWhilePaintingRef.current = Boolean(allowWalkWhilePainting);
+  }, [allowWalkWhilePainting]);
 
   useEffect(() => {
     onVideoMounted?.();
@@ -853,7 +859,9 @@ function ARViewportCanvasInner({
 
       const isPaintingNow = Boolean(paintingRef.current);
       const hasPlacedVoxels = (voxelsRef.current?.length || 0) > 0;
-      const shouldLockDrawFrame = modeRef.current === 'draw' && (isPaintingNow || hasPlacedVoxels);
+      const allowWalkPaint = Boolean(allowWalkWhilePaintingRef.current);
+      const shouldLockDrawFrame =
+        !allowWalkPaint && modeRef.current === 'draw' && (isPaintingNow || hasPlacedVoxels);
       orientationFusionRef?.current?.setYawDriftLock?.(!activeXrSession && shouldLockDrawFrame);
 
       // 6-DoF World-Anchored Spatial Camera Translation (when WebXR is not driving pose):
@@ -890,7 +898,8 @@ function ARViewportCanvasInner({
               isViewingMode,
               isPainting: isPaintingNow,
               hasPlacedVoxels,
-              isActivelyWalking
+              isActivelyWalking,
+              allowWalkWhilePainting: allowWalkPaint
             }) &&
             videoRef.current
           ) {

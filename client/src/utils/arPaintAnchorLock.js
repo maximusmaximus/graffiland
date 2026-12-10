@@ -29,15 +29,33 @@ export function shouldRunMonocularDrawVio({
   isViewingMode = false,
   isPainting = false,
   hasPlacedVoxels = false,
-  isActivelyWalking = false
+  isActivelyWalking = false,
+  allowWalkWhilePainting = false
 } = {}) {
-  return Boolean(
-    !isViewingMode &&
-      mode === 'draw' &&
-      !isPainting &&
-      !hasPlacedVoxels &&
-      isActivelyWalking
-  );
+  if (isViewingMode || mode !== 'draw') return false;
+  if (allowWalkWhilePainting) return true;
+  return Boolean(!isPainting && !hasPlacedVoxels && isActivelyWalking);
+}
+
+/**
+ * Converts an AI quest plinth slot (`{ dx, dy, dz, label, depthM }`) into the flat
+ * locked surfaceAnchor format consumed by `useVoxelBrush`, `buildLockedPlaneFrame`, and
+ * `resolveLockedBrushPlanePoint`.
+ */
+export function buildPlinthSurfaceAnchor(slot) {
+  return {
+    x: Number(slot?.dx) || 0,
+    y: Number(slot?.dy) || 0,
+    z: Number(slot?.dz) || 0,
+    nx: 0,
+    ny: 1,
+    nz: 0,
+    depthM: clampStableSurfaceDepth(slot?.depthM ?? 1.5, 1.5),
+    label: String(slot?.label || 'AI Plinth'),
+    source: 'plinth',
+    sharpnessScore: 1,
+    locked: true
+  };
 }
 
 /**
