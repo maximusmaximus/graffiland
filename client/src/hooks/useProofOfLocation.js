@@ -386,14 +386,16 @@ export function useProofOfLocation({
               altitudeDatum: mergedAltNorm.datum,
               altitudeMsl: mergedAltNorm.altitudeMslM,
               altitudeMslNormalized: mergedAltNorm.normalized,
-              speed: kalmanLoc.speed
+              speed: kalmanLoc.speed,
+              rawSpeed: pos.coords.speed
             }
           : {
               ...polRefined,
               altitudeAccuracy: mergedAltAcc,
               altitudeDatum: mergedAltNorm.datum,
               altitudeMsl: mergedAltNorm.altitudeMslM,
-              altitudeMslNormalized: mergedAltNorm.normalized
+              altitudeMslNormalized: mergedAltNorm.normalized,
+              rawSpeed: pos.coords.speed
             };
         setLocation(refined);
         locationRef.current = refined;
@@ -1853,14 +1855,16 @@ export function useProofOfLocation({
               altitudeDatum: mergedAltNorm.datum,
               altitudeMsl: mergedAltNorm.altitudeMslM,
               altitudeMslNormalized: mergedAltNorm.normalized,
-              speed: kalmanLoc.speed
+              speed: kalmanLoc.speed,
+              rawSpeed: pos.coords.speed
             }
           : {
               ...polRefined,
               altitudeAccuracy: mergedAltAcc,
               altitudeDatum: mergedAltNorm.datum,
               altitudeMsl: mergedAltNorm.altitudeMslM,
-              altitudeMslNormalized: mergedAltNorm.normalized
+              altitudeMslNormalized: mergedAltNorm.normalized,
+              rawSpeed: pos.coords.speed
             };
         setLocation(refined);
         locationRef.current = refined;
