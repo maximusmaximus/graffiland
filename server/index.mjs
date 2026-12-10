@@ -131,6 +131,14 @@ import {
   upsertUserShareHistory
 } from '../shared/shareHistoryService.mjs';
 import {
+  listPublicStarredLandsByHandle,
+  listUserStarredLands,
+  replaceUserStarredLands,
+  starUserLand,
+  unstarUserLand,
+  updateUserStarredLand
+} from '../shared/starredLandsService.mjs';
+import {
   createMarketplaceListing,
   executeMarketplacePurchase,
   getEconomySplitsSummary,
@@ -1057,6 +1065,118 @@ export function createAppServer(serverOptions = {}) {
       res.json(result);
     } catch (err) {
       res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to clear share history' });
+    }
+  });
+
+  app.get('/api/profile/starred-lands', requireAuth, async (req, res) => {
+    try {
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const items = await listUserStarredLands(chatDb, req.user.id, { origin });
+      res.json({ ok: true, items, parcelIds: items.map((i) => i.parcelId), count: items.length });
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to load starred lands' });
+    }
+  });
+
+  app.post('/api/profile/starred-lands', requireAuth, async (req, res) => {
+    try {
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const result = await starUserLand(chatDb, {
+        userSub: req.user.id,
+        parcelId: body.parcelId || body.parcel_id || '',
+        note: body.note,
+        source: body.source || 'ui',
+        origin
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to star land' });
+    }
+  });
+
+  app.put('/api/profile/starred-lands', requireAuth, async (req, res) => {
+    try {
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const result = await replaceUserStarredLands(chatDb, {
+        userSub: req.user.id,
+        items: body.items,
+        source: body.source || 'ui',
+        origin
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to update starred lands' });
+    }
+  });
+
+  const handleStarParcelPost = async (req, res) => {
+    try {
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const result = await starUserLand(chatDb, {
+        userSub: req.user.id,
+        parcelId: decodeURIComponent(req.params.parcelId || ''),
+        note: body.note,
+        source: body.source || 'ui',
+        origin
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to star land' });
+    }
+  };
+  const handleStarParcelPatch = async (req, res) => {
+    try {
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const result = await updateUserStarredLand(chatDb, {
+        userSub: req.user.id,
+        parcelId: decodeURIComponent(req.params.parcelId || ''),
+        note: body.note ?? '',
+        origin
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to update starred land' });
+    }
+  };
+  const handleStarParcelDelete = async (req, res) => {
+    try {
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const parcelId = req.params.parcelId
+        ? decodeURIComponent(req.params.parcelId)
+        : typeof req.query?.parcelId === 'string'
+          ? req.query.parcelId
+          : '';
+      const result = await unstarUserLand(chatDb, { userSub: req.user.id, parcelId, origin });
+      res.json(result);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to unstar land' });
+    }
+  };
+
+  app.post('/api/profile/starred-lands/:parcelId', requireAuth, handleStarParcelPost);
+  app.patch('/api/profile/starred-lands/:parcelId', requireAuth, handleStarParcelPatch);
+  app.delete('/api/profile/starred-lands/:parcelId', requireAuth, handleStarParcelDelete);
+  app.delete('/api/profile/starred-lands', requireAuth, handleStarParcelDelete);
+  app.post('/api/lands/:parcelId/star', requireAuth, handleStarParcelPost);
+  app.patch('/api/lands/:parcelId/star', requireAuth, handleStarParcelPatch);
+  app.delete('/api/lands/:parcelId/star', requireAuth, handleStarParcelDelete);
+
+  app.get('/api/profiles/:handle/starred-lands', async (req, res) => {
+    try {
+      const viewer = getAuthUserFromRequest(req);
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const result = await listPublicStarredLandsByHandle(chatDb, {
+        identifier: decodeURIComponent(req.params.handle || ''),
+        viewerUserId: viewer?.id || '',
+        origin
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err?.message || 'Failed to load starred lands' });
     }
   });
 

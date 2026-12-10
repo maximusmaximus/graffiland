@@ -1127,7 +1127,7 @@ description: Connect a human creator GLP pairing code to read/update their SPRAY
 3. **Inspect capabilities & voxel rules**:
    - Call MCP \`get_spec\` (0.05m 4x grid, up to ${POLICY.maxVoxels} blocks, \`matte\` / \`neon\` / \`glass\` finishes).
 4. **Read or customize creator profile**:
-   - Call MCP \`get_my_profile\` or \`update_profile\` (\`username\`, \`bio\`, \`avatarImage\`, \`headerImage\`).
+   - Call MCP \`get_my_profile\` or \`update_profile\` (\`username\`, \`bio\`, \`avatarImage\`, \`headerImage\`), and manage public profile bookmarked lands via \`list_starred_lands\`, \`star_land\`, \`update_starred_land\`, and \`unstar_land\`.
 5. **Stage 3D art or place models**:
    - Call MCP \`put_sculpture_on_land\` or \`load_3d_model_on_land\` on any open unfrozen land; if \`requireApproval\` is enabled on another holder's land, the human owner receives a one-tap mobile approval notification.
    - Public site: \`${publicOrigin}\`.

@@ -97,6 +97,7 @@ import {
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { evaluateDesktopLandModelPlacementGate } from '../utils/modelPlacementGate.js';
 import { recordLastViewedItem, recordUserAction } from '../utils/userHistory.js';
+import { useBackgroundNearbyLandNotifications } from '../hooks/useBackgroundNearbyLandNotifications.js';
 import {
   NOTIFICATIONS_WINDOW_ID,
   SIDEBAR_WINDOW_ID,
@@ -2357,6 +2358,17 @@ export default function DesktopHub({
 
   async function handleNotificationAction(item) {
     if (!item) return;
+    if (item.actionType === 'open_ar_land' && item.parcelId) {
+      dismissOverlaysForNotification();
+      const targetUpper = String(item.parcelId || '').toUpperCase();
+      const match =
+        (parcels || []).find((p) => String(p.parcelId || '').toUpperCase() === targetUpper) || {
+          parcelId: item.parcelId,
+          customName: item.displayName || item.meta?.displayName || ''
+        };
+      focusLandOnMap(match);
+      return;
+    }
     if (
       item.actionType === 'open_governance_proposal' ||
       item.actionType === 'open_governance_land'
@@ -4401,6 +4413,32 @@ export default function DesktopHub({
 
   const sidebarMinimized = isWindowMinimized(desktopWinState, SIDEBAR_WINDOW_ID);
   const sidebarExpanded = isWindowExpanded(desktopWinState, SIDEBAR_WINDOW_ID, false);
+  const desktopVisibleSubViewCount = desktopOpenWindows.filter(
+    (w) => !isWindowMinimized(desktopWinState, w.id)
+  ).length;
+  const desktopHudVisibleParcelIds = useMemo(
+    () => (selectedLandParcelId ? [selectedLandParcelId] : []),
+    [selectedLandParcelId]
+  );
+  const desktopNearbyNotifs = useBackgroundNearbyLandNotifications({
+    user,
+    viewKind: 'desktop',
+    hudVisibleParcelIds: desktopHudVisibleParcelIds,
+    openViewCount: 1 + desktopVisibleSubViewCount,
+    enableBackgroundAlerts: false,
+    onViewArLand: (parcelId, notif) => {
+      const targetUpper = String(parcelId || '').toUpperCase();
+      const match =
+        (parcels || []).find((p) => String(p.parcelId || '').toUpperCase() === targetUpper) || {
+          parcelId,
+          customName: notif?.displayName || notif?.meta?.displayName || ''
+        };
+      focusLandOnMap(match);
+    },
+    onRequireSignIn: () => setLoginOpen(true),
+    onToast: (msg) => notifySettingsSaved(msg)
+  });
+
   const desktopDockVisible = shouldShowDesktopDock(desktopWinState, desktopOpenWindows);
 
   useEffect(() => {
@@ -4436,6 +4474,8 @@ export default function DesktopHub({
       user={user}
       variant="desktop"
       refreshSignal={notifRefreshSignal}
+      hudVisibleParcelIds={desktopHudVisibleParcelIds}
+      onStarNearbyLand={desktopNearbyNotifs.starLandFromNotification}
       pendingApprovals={pendingApprovals}
       pendingApprovalsLoaded={pendingApprovalsLoaded}
       onRequestPendingRefresh={refreshPairingAndApprovals}

@@ -260,6 +260,31 @@ export const api = {
     ),
   getPublicProfile: (handle) =>
     request(`/api/profiles/${encodeURIComponent(String(handle || ''))}`),
+  getStarredLands: () => request('/api/profile/starred-lands'),
+  getPublicStarredLands: (handle) =>
+    request(`/api/profiles/${encodeURIComponent(String(handle || ''))}/starred-lands`),
+  starLand: (parcelId, { note = undefined, source = 'ui' } = {}) =>
+    request(`/api/lands/${encodeURIComponent(String(parcelId || ''))}/star`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(note !== undefined ? { note } : {}),
+        source
+      })
+    }),
+  updateStarredLand: (parcelId, note = '') =>
+    request(`/api/lands/${encodeURIComponent(String(parcelId || ''))}/star`, {
+      method: 'PATCH',
+      body: JSON.stringify({ note })
+    }),
+  unstarLand: (parcelId) =>
+    request(`/api/lands/${encodeURIComponent(String(parcelId || ''))}/star`, {
+      method: 'DELETE'
+    }),
+  replaceStarredLands: (items = [], { source = 'ui' } = {}) =>
+    request('/api/profile/starred-lands', {
+      method: 'PUT',
+      body: JSON.stringify({ items, source })
+    }),
   setPayoutAddress: (address, proof = {}) =>
     request('/api/wallet/payout', {
       method: 'POST',

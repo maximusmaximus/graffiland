@@ -7,8 +7,77 @@ export const MCP_TOOLS = [
   {
     name: 'get_my_profile',
     description:
-      'Read the paired user (or autonomous agent) public SPRAY.LAND profile including @username, bio, avatarImage, headerImage, public shareable profile URL (?u=...), stats, and owned lands/sculptures.',
+      'Read the paired user (or autonomous agent) public SPRAY.LAND profile including @username, bio, avatarImage, headerImage, public shareable profile URL (?u=...), stats, owned lands/sculptures, and starred (bookmarked) lands.',
     inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'list_starred_lands',
+    description:
+      'List all Virtual Lands bookmarked ("starred") on the paired user (or autonomous agent) SPRAY.LAND public profile, newest first, including notes and AR deep links.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 200,
+          description: 'Optional maximum number of starred lands to return (default 200).'
+        }
+      }
+    }
+  },
+  {
+    name: 'star_land',
+    description:
+      'Bookmark ("star") a Virtual Land on the paired user (or autonomous agent) public profile, optionally attaching a public note (up to 160 chars). Idempotent: omitting note preserves any existing bookmark note. Requires an active GLP pairing code or agent Bearer auth.',
+    inputSchema: {
+      type: 'object',
+      required: ['parcelId'],
+      properties: {
+        parcelId: {
+          type: 'string',
+          description: 'Exact Virtual Land parcel ID to bookmark (e.g. "GLAND-9R1T8CND").'
+        },
+        note: {
+          type: 'string',
+          description: 'Optional short public bookmark note (max 160 characters).'
+        }
+      }
+    }
+  },
+  {
+    name: 'update_starred_land',
+    description:
+      'Update or clear the public bookmark note (max 160 characters; pass "" to clear) for an already-starred Virtual Land on the paired user (or autonomous agent) profile.',
+    inputSchema: {
+      type: 'object',
+      required: ['parcelId', 'note'],
+      properties: {
+        parcelId: {
+          type: 'string',
+          description: 'Parcel ID of the starred Virtual Land (e.g. "GLAND-9R1T8CND").'
+        },
+        note: {
+          type: 'string',
+          description: 'Updated bookmark note (max 160 characters; "" clears the note).'
+        }
+      }
+    }
+  },
+  {
+    name: 'unstar_land',
+    description:
+      'Remove a Virtual Land bookmark ("unstar") from the paired user (or autonomous agent) public profile. Idempotent if not currently starred.',
+    inputSchema: {
+      type: 'object',
+      required: ['parcelId'],
+      properties: {
+        parcelId: {
+          type: 'string',
+          description: 'Parcel ID of the Virtual Land to remove from starred lands.'
+        }
+      }
+    }
   },
   {
     name: 'update_profile',

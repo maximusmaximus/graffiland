@@ -98,6 +98,8 @@ import { useDrafts } from '../hooks/useDrafts.js';
 import { useLandManagement } from '../hooks/useLandManagement.js';
 import { usePairing } from '../hooks/usePairing.js';
 import { useProofOfLocation } from '../hooks/useProofOfLocation.js';
+import { useBackgroundNearbyLandNotifications } from '../hooks/useBackgroundNearbyLandNotifications.js';
+import { collectHudVisibleParcelIds } from '../utils/nearbyLandNotifications.js';
 import { useVoxelBrush } from '../hooks/useVoxelBrush.js';
 import AddLandItemModal from './AddLandItemModal.jsx';
 import GoogleLoginGate from './GoogleLoginGate.jsx';
@@ -4804,17 +4806,113 @@ export default function MobileStudio({
       if (item.parcelId) {
         await navigateToLandById(item.parcelId);
       }
+    } else if (item.actionType === 'open_ar_land' && item.parcelId) {
+      await openNearbyLandInAr(item.parcelId);
     } else if (item.actionType === 'open_land' && item.parcelId) {
       dismissMobileOverlaysForNotification();
       await navigateToLandById(item.parcelId);
     }
   };
 
+  const openNearbyLandInAr = useCallback(
+    async (parcelId) => {
+      const cleanId = String(parcelId || '').trim();
+      if (!cleanId) return;
+      dismissMobileOverlaysForNotification();
+      const upper = cleanId.toUpperCase();
+      let targetParcel =
+        (ar.nearbyParcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === upper) ||
+        (ar.mapParcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === upper) ||
+        (lands.myLands?.parcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === upper) ||
+        null;
+      let targetSculptures = Array.isArray(targetParcel?.sculptures) ? targetParcel.sculptures : [];
+      try {
+        const res = await api.getLandDetail(cleanId);
+        if (res?.parcel) targetParcel = { ...(targetParcel || {}), ...res.parcel };
+        if (Array.isArray(res?.sculptures)) targetSculptures = res.sculptures;
+      } catch {
+        // Use cached parcel metadata if network request fails
+      }
+      if (!targetParcel) {
+        await navigateToLandById(cleanId);
+        return;
+      }
+      if (pol.needsGyroTap) {
+        pol.enableIosGyro();
+      }
+      brush.stopBrushPainting();
+      setDockOpen(false);
+      setArSelectHint('');
+      setArViewSession({
+        source: 'map',
+        parcel: targetParcel,
+        sculptures: targetSculptures
+      });
+      setArInspectorExpanded(false);
+      brush.setMode('preview');
+      ar.setNearbyParcels((prev) => {
+        const existing = Array.isArray(prev) ? prev : [];
+        const idx = existing.findIndex(
+          (p) => String(p?.parcelId || '').toUpperCase() === upper
+        );
+        if (idx >= 0) {
+          const next = [...existing];
+          next[idx] = { ...next[idx], ...targetParcel };
+          return next;
+        }
+        return [...existing, targetParcel];
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ar.nearbyParcels, ar.mapParcels, lands.myLands?.parcels, pol.needsGyroTap]
+  );
+
+  const hudVisibleParcelIds = useMemo(
+    () =>
+      collectHudVisibleParcelIds({
+        primaryCameraLand: ar.primaryCameraLand,
+        activeInsideLand,
+        immediateCameraLands: ar.immediateCameraLands,
+        visibleCameraLands: ar.visibleCameraLands,
+        arViewSession,
+        visitingParcel: parcelVisit?.parcel || null
+      }),
+    [
+      ar.primaryCameraLand,
+      activeInsideLand,
+      ar.immediateCameraLands,
+      ar.visibleCameraLands,
+      arViewSession,
+      parcelVisit
+    ]
+  );
+
+  const mobileOpenViewCount =
+    1 + (ar.mapOpen ? 1 : 0) + (parcelVisit ? 1 : 0) + (arViewSession ? 1 : 0);
+
+  const nearbyLandNotifs = useBackgroundNearbyLandNotifications({
+    user,
+    viewKind: 'mobile',
+    location: pol.location,
+    locationPermission: pol.locationPermission,
+    parcels: ar.nearbyParcels,
+    hudVisibleParcelIds,
+    openViewCount: mobileOpenViewCount,
+    unitSystem,
+    enableBackgroundAlerts: true,
+    refreshLocation: pol.refreshLocationNow,
+    onViewArLand: openNearbyLandInAr,
+    onRequireSignIn: () => setLoginOpen(true),
+    onToast: (msg) => notifySettingsSaved(msg)
+  });
+
   return (
     <NotificationProvider
       user={user}
       variant="mobile"
       refreshSignal={lands.ownedLandCount + notifRefreshBump}
+      hudVisibleParcelIds={hudVisibleParcelIds}
+      onStarNearbyLand={nearbyLandNotifs.starLandFromNotification}
       pendingApprovals={pairing.pendingSignatures}
       pendingApprovalsLoaded={pairing.pendingSignaturesLoaded}
       liveLandChats={liveLandChats}

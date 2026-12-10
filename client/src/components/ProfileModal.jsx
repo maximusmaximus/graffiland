@@ -22,6 +22,10 @@ import { api, resolveApiUrl } from '../utils/api.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import { buildSculptureShareUrl, copyToClipboard } from '../utils/clipboard.js';
 import { openShareHub } from '../utils/shareHistory.js';
+import {
+  emitStarredLandsUpdated,
+  subscribeStarredLandsUpdated
+} from '../utils/starredLands.js';
 import ShareIcon from './ShareIcon.jsx';
 import {
   formatLandDimensions,
@@ -101,7 +105,10 @@ export default function ProfileModal({
   checkUsernameFn = null,
   saveProfileFn = null,
   reorderSnapshotsFn = null,
-  deleteSnapshotFn = null
+  deleteSnapshotFn = null,
+  starLandFn = null,
+  updateStarredLandFn = null,
+  unstarLandFn = null
 }) {
   const targetHandle = handle || user?.username || user?.id || '';
   const isOwnTarget = Boolean(
@@ -114,7 +121,17 @@ export default function ProfileModal({
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [activeTab, setActiveTab] = useState('lands'); // 'lands' | 'sculptures' | 'last-viewed' | 'actions'
+  const [activeTab, setActiveTab] = useState('lands'); // 'lands' | 'starred' | 'sculptures' | 'last-viewed' | 'actions'
+  const [starredAddOpen, setStarredAddOpen] = useState(false);
+  const [starredQuery, setStarredQuery] = useState('');
+  const [starredNoteDraft, setStarredNoteDraft] = useState('');
+  const [starredFilter, setStarredFilter] = useState('');
+  const [starredSearchResults, setStarredSearchResults] = useState([]);
+  const [starredSearchBusy, setStarredSearchBusy] = useState(false);
+  const [starredBusyId, setStarredBusyId] = useState('');
+  const [starredError, setStarredError] = useState('');
+  const [editingStarParcelId, setEditingStarParcelId] = useState('');
+  const [editingStarNote, setEditingStarNote] = useState('');
   const [editing, setEditing] = useState(Boolean(initialEditing));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyTick, setHistoryTick] = useState(0);
@@ -238,6 +255,14 @@ export default function ProfileModal({
     [data?.stats]
   );
   const lands = useMemo(() => data?.lands || [], [data?.lands]);
+  const starredLands = useMemo(
+    () => (Array.isArray(data?.starredLands) ? data.starredLands : []),
+    [data?.starredLands]
+  );
+  const starredParcelIdSet = useMemo(
+    () => new Set(starredLands.map((l) => String(l?.parcelId || '').toUpperCase())),
+    [starredLands]
+  );
   const sculptures = useMemo(() => data?.sculptures || [], [data?.sculptures]);
   const listings = useMemo(() => data?.listings || [], [data?.listings]);
   const actions = useMemo(() => data?.actions || [], [data?.actions]);
@@ -267,6 +292,175 @@ export default function ProfileModal({
   );
 
   const isOwner = Boolean(user?.id && profile?.id && String(user.id) === String(profile.id));
+
+  const applyStarredListUpdate = useCallback((nextItems, meta = {}) => {
+    const clean = Array.isArray(nextItems) ? nextItems : [];
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            starredLands: clean,
+            stats: { ...(prev.stats || {}), starredLandCount: clean.length }
+          }
+        : prev
+    );
+    emitStarredLandsUpdated({ items: clean, ...meta });
+  }, []);
+
+  useEffect(() => {
+    if (!isOwner) return undefined;
+    return subscribeStarredLandsUpdated((detail) => {
+      if (Array.isArray(detail?.items)) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                starredLands: detail.items,
+                stats: { ...(prev.stats || {}), starredLandCount: detail.items.length }
+              }
+            : prev
+        );
+      }
+    });
+  }, [isOwner]);
+
+  useEffect(() => {
+    if (!isOwner || !starredAddOpen) {
+      setStarredSearchResults([]);
+      setStarredSearchBusy(false);
+      return undefined;
+    }
+    const q = starredQuery.trim();
+    if (q.length < 2 || typeof api.searchLocations !== 'function') {
+      setStarredSearchResults([]);
+      setStarredSearchBusy(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setStarredSearchBusy(true);
+    const timer = window.setTimeout(() => {
+      api
+        .searchLocations(q, null, 8)
+        .then((res) => {
+          if (cancelled) return;
+          const raw = Array.isArray(res?.results) ? res.results : [];
+          const onlyLands = raw.filter(
+            (r) => r && r.parcelId && (r.source === 'virtual-land' || !r.isRegion)
+          );
+          setStarredSearchResults(onlyLands.slice(0, 6));
+        })
+        .catch(() => {
+          if (!cancelled) setStarredSearchResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setStarredSearchBusy(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOwner, starredAddOpen, starredQuery]);
+
+  const handleStarLandSubmit = useCallback(
+    async (rawParcelId, noteValue = '') => {
+      const cleanId = String(rawParcelId || '').trim().toUpperCase();
+      if (!isOwner || !cleanId) return;
+      setStarredError('');
+      setStarredBusyId(cleanId);
+      try {
+        const saver =
+          starLandFn || ((pid, opts) => api.starLand(pid, opts));
+        const res = await saver(cleanId, {
+          ...(noteValue.trim() ? { note: noteValue.trim() } : {}),
+          source: 'profile'
+        });
+        if (Array.isArray(res?.items)) {
+          applyStarredListUpdate(res.items, { parcelId: cleanId, starred: true });
+        }
+        setStarredQuery('');
+        setStarredNoteDraft('');
+        setStarredSearchResults([]);
+        onShowHint?.(`★ Starred ${res?.item?.displayName || cleanId}`);
+      } catch (err) {
+        setStarredError(err?.message || `Could not star ${cleanId}.`);
+      } finally {
+        setStarredBusyId('');
+      }
+    },
+    [isOwner, starLandFn, applyStarredListUpdate, onShowHint]
+  );
+
+  const handleSaveStarredNote = useCallback(
+    async (parcelId) => {
+      const cleanId = String(parcelId || '').trim().toUpperCase();
+      if (!isOwner || !cleanId) return;
+      setStarredError('');
+      setStarredBusyId(cleanId);
+      try {
+        const updater =
+          updateStarredLandFn || ((pid, nextNote) => api.updateStarredLand(pid, nextNote));
+        const res = await updater(cleanId, editingStarNote);
+        if (Array.isArray(res?.items)) {
+          applyStarredListUpdate(res.items, { parcelId: cleanId, starred: true });
+        } else {
+          const updated = starredLands.map((l) =>
+            String(l.parcelId).toUpperCase() === cleanId
+              ? { ...l, note: editingStarNote.trim() }
+              : l
+          );
+          applyStarredListUpdate(updated, { parcelId: cleanId, starred: true });
+        }
+        setEditingStarParcelId('');
+        setEditingStarNote('');
+      } catch (err) {
+        setStarredError(err?.message || 'Could not update bookmark note.');
+      } finally {
+        setStarredBusyId('');
+      }
+    },
+    [isOwner, updateStarredLandFn, editingStarNote, starredLands, applyStarredListUpdate]
+  );
+
+  const handleUnstarLand = useCallback(
+    async (parcelId, label = '') => {
+      const cleanId = String(parcelId || '').trim().toUpperCase();
+      if (!isOwner || !cleanId) return;
+      setStarredError('');
+      setStarredBusyId(cleanId);
+      try {
+        const remover = unstarLandFn || ((pid) => api.unstarLand(pid));
+        const res = await remover(cleanId);
+        if (Array.isArray(res?.items)) {
+          applyStarredListUpdate(res.items, { parcelId: cleanId, starred: false });
+        } else {
+          const remaining = starredLands.filter(
+            (l) => String(l.parcelId).toUpperCase() !== cleanId
+          );
+          applyStarredListUpdate(remaining, { parcelId: cleanId, starred: false });
+        }
+        if (editingStarParcelId === cleanId) {
+          setEditingStarParcelId('');
+          setEditingStarNote('');
+        }
+        onShowHint?.(`Removed ${label || cleanId} from Starred Lands`);
+      } catch (err) {
+        setStarredError(err?.message || `Could not unstar ${label || cleanId}.`);
+      } finally {
+        setStarredBusyId('');
+      }
+    },
+    [isOwner, unstarLandFn, starredLands, editingStarParcelId, applyStarredListUpdate, onShowHint]
+  );
+
+  const filteredStarredLands = useMemo(() => {
+    const q = starredFilter.trim().toLowerCase();
+    if (!q) return starredLands;
+    return starredLands.filter((l) => {
+      const hay = `${l.displayName || ''} ${l.parcelId || ''} ${l.note || ''} ${l.ownerHandle || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [starredLands, starredFilter]);
   useEffect(() => {
     if (!editing || !isOwner || snapshots.length > 0) return undefined;
     if (typeof api.listSnapshots !== 'function') return undefined;
@@ -2373,6 +2567,19 @@ export default function ProfileModal({
                 </button>
                 <button
                   type="button"
+                  className={`profile-stat-box is-interactive ${activeTab === 'starred' ? 'is-active-tab' : ''}`.trim()}
+                  data-testid="profile-stat-starred"
+                  aria-pressed={activeTab === 'starred'}
+                  title="Jump to Starred Lands tab"
+                  onClick={() => jumpToProfileTab('starred')}
+                >
+                  <div className="profile-stat-val mono">
+                    {starredLands.length || Number(stats.starredLandCount || 0)}
+                  </div>
+                  <div className="profile-stat-lbl">Starred</div>
+                </button>
+                <button
+                  type="button"
                   className={`profile-stat-box is-interactive ${activeTab === 'sculptures' ? 'is-active-tab' : ''}`.trim()}
                   data-testid="profile-stat-sculptures"
                   aria-pressed={activeTab === 'sculptures'}
@@ -2711,6 +2918,16 @@ export default function ProfileModal({
               <button
                 type="button"
                 role="tab"
+                aria-selected={activeTab === 'starred'}
+                className={`btn btn-xs ${activeTab === 'starred' ? 'btn-primary' : ''}`}
+                data-testid="profile-tab-starred"
+                onClick={() => setActiveTab('starred')}
+              >
+                <XeroIcon emoji="⭐" size={12} /> Starred ({starredLands.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={activeTab === 'sculptures'}
                 className={`btn btn-xs ${activeTab === 'sculptures' ? 'btn-primary' : ''}`}
                 onClick={() => setActiveTab('sculptures')}
@@ -2856,6 +3073,311 @@ export default function ProfileModal({
                       </div>
                     );
                   })
+                )}
+              </div>
+            )}
+
+            {/* Tab 1b: Starred (Bookmarked) Lands — public on profile, manageable by owner & paired agent */}
+            {activeTab === 'starred' && (
+              <div className="profile-section-list" data-testid="profile-starred-list">
+                {isOwner && (
+                  <div className="profile-starred-toolbar">
+                    {starredLands.length >= 4 && (
+                      <input
+                        type="search"
+                        className="input profile-starred-filter-input"
+                        data-testid="profile-starred-filter-input"
+                        placeholder="Filter starred lands..."
+                        value={starredFilter}
+                        onChange={(e) => setStarredFilter(e.target.value)}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className={`btn btn-xs ${starredAddOpen ? '' : 'btn-primary'}`}
+                      data-testid="profile-star-add-toggle"
+                      onClick={() => {
+                        setStarredAddOpen((v) => !v);
+                        setStarredError('');
+                      }}
+                    >
+                      {starredAddOpen ? 'Close' : '+ Star a Land'}
+                    </button>
+                  </div>
+                )}
+
+                {isOwner && starredAddOpen && (
+                  <form
+                    className="profile-starred-add-card"
+                    data-testid="profile-star-add-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = starredQuery.trim();
+                      if (/^GLAND-[A-Z0-9_-]{3,}$/i.test(clean)) {
+                        handleStarLandSubmit(clean, starredNoteDraft);
+                      } else if (starredSearchResults.length === 1) {
+                        handleStarLandSubmit(starredSearchResults[0].parcelId, starredNoteDraft);
+                      } else {
+                        setStarredError('Pick a matching land below or enter an exact GLAND-... ID.');
+                      }
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="input"
+                      data-testid="profile-star-add-input"
+                      placeholder="Search land name or enter GLAND-... ID"
+                      value={starredQuery}
+                      onChange={(e) => {
+                        setStarredQuery(e.target.value);
+                        if (starredError) setStarredError('');
+                      }}
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      data-testid="profile-star-add-note-input"
+                      maxLength={160}
+                      placeholder="Optional public note (e.g. Favorite mural spot)"
+                      value={starredNoteDraft}
+                      onChange={(e) => setStarredNoteDraft(e.target.value)}
+                    />
+                    {starredSearchBusy && (
+                      <div className="muted" style={{ fontSize: 11 }}>
+                        Searching lands…
+                      </div>
+                    )}
+                    {starredSearchResults.length > 0 && (
+                      <div className="profile-starred-search-results">
+                        {starredSearchResults.map((hit) => {
+                          const pid = String(hit.parcelId || '').toUpperCase();
+                          const already = starredParcelIdSet.has(pid);
+                          return (
+                            <div key={pid} className="profile-starred-search-row">
+                              <div className="profile-starred-search-meta">
+                                <span className="profile-starred-search-name">
+                                  {hit.label || hit.displayTitle || pid}
+                                </span>
+                                <span className="profile-starred-search-sub mono">{pid}</span>
+                              </div>
+                              <button
+                                type="button"
+                                className={`btn btn-xs ${already ? '' : 'btn-primary'}`}
+                                disabled={already || starredBusyId === pid}
+                                onClick={() => handleStarLandSubmit(pid, starredNoteDraft)}
+                              >
+                                {already ? '★ Starred' : starredBusyId === pid ? 'Saving…' : '★ Star'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div className="profile-starred-add-actions">
+                      <button
+                        type="submit"
+                        className="btn btn-xs btn-primary"
+                        data-testid="profile-star-add-submit"
+                        disabled={!starredQuery.trim() || Boolean(starredBusyId)}
+                      >
+                        {starredBusyId ? 'Saving…' : 'Save Bookmark'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {starredError && (
+                  <div className="approval-inline-error-msg" role="alert" data-testid="profile-starred-error">
+                    ⚠️ {starredError}
+                  </div>
+                )}
+
+                {filteredStarredLands.length === 0 ? (
+                  <div className="profile-empty-box">
+                    {starredLands.length === 0
+                      ? isOwner
+                        ? 'No starred lands yet. Tap ★ Star on a nearby-land alert, add one above, or ask your paired AI agent to bookmark lands.'
+                        : 'No starred lands on this profile yet.'
+                      : 'No starred lands match that filter.'}
+                  </div>
+                ) : (
+                  filteredStarredLands.map((land) => {
+                    const pid = String(land.parcelId || '').toUpperCase();
+                    const landName = resolveLandDisplayName(land, { defaultName: pid });
+                    const landUrl = land.url || resolveLandUrl(land);
+                    const arHref = land.arUrl || `/?parcel=${encodeURIComponent(pid)}&view=ar`;
+                    const thumbSrc = land.previewImageUrl ? resolveApiUrl(land.previewImageUrl) : '';
+                    const isEditingNote = editingStarParcelId === pid;
+                    const isBusy = starredBusyId === pid;
+                    return (
+                      <div
+                        key={pid}
+                        className="profile-item-card profile-starred-card"
+                        data-testid="profile-starred-item"
+                        data-parcel-id={pid}
+                      >
+                        <div className="profile-starred-head-row">
+                          {thumbSrc ? (
+                            <img
+                              src={thumbSrc}
+                              alt={landName}
+                              className="profile-starred-thumb"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="profile-starred-thumb is-placeholder" aria-hidden="true">
+                              ★
+                            </div>
+                          )}
+                          <div className="profile-starred-info">
+                            <div className="profile-item-title">{landName}</div>
+                            <div className="profile-item-sub">
+                              {land.ownerHandle ? `by ${land.ownerHandle}` : pid}
+                              {land.starredAt ? ` · Saved ${formatShortDate(land.starredAt)}` : ''}
+                            </div>
+                          </div>
+                        </div>
+
+                        {!isEditingNote && land.note && (
+                          <div className="profile-starred-note" data-testid="profile-starred-note">
+                            “{land.note}”
+                          </div>
+                        )}
+
+                        {isOwner && isEditingNote && (
+                          <form
+                            className="profile-starred-note-form"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              handleSaveStarredNote(pid);
+                            }}
+                          >
+                            <input
+                              type="text"
+                              className="input"
+                              data-testid="profile-starred-note-input"
+                              maxLength={160}
+                              placeholder="Add a short public note (leave blank to clear)"
+                              value={editingStarNote}
+                              onChange={(e) => setEditingStarNote(e.target.value)}
+                            />
+                            <div className="profile-starred-add-actions">
+                              <button
+                                type="submit"
+                                className="btn btn-xs btn-primary"
+                                data-testid="profile-starred-note-save-btn"
+                                disabled={isBusy}
+                              >
+                                {isBusy ? 'Saving…' : 'Save Note'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-xs"
+                                onClick={() => {
+                                  setEditingStarParcelId('');
+                                  setEditingStarNote('');
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </form>
+                        )}
+
+                        <div className="profile-item-chips">
+                          <span className="mobile-sc-chip">
+                            🎨 {land.sculptureCount} artwork{land.sculptureCount === 1 ? '' : 's'}
+                          </span>
+                          {land.frozen && <span className="mobile-sc-chip">❄️ Frozen</span>}
+                          {land.starredVia === 'agent' && (
+                            <span className="mobile-sc-chip">🤖 Saved by agent</span>
+                          )}
+                          {land.starredVia === 'notification' && (
+                            <span className="mobile-sc-chip">📍 Nearby alert</span>
+                          )}
+                        </div>
+
+                        <div className="profile-item-actions">
+                          <a
+                            className="btn btn-xs profile-public-link-btn is-icon-only-link"
+                            href={landUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label="Open public land link"
+                            title="Open public land link"
+                          >
+                            ↗
+                          </a>
+                          <button
+                            type="button"
+                            className={`btn btn-xs notif-copy-link-btn ${
+                              copiedKey === `star-${pid}` ? 'is-copy-confirmed' : ''
+                            }`.trim()}
+                            aria-label="Copy land link"
+                            title={copiedKey === `star-${pid}` ? 'Copied!' : 'Copy land link'}
+                            onClick={() => handleCopyUrl(`star-${pid}`, landUrl, 'land link')}
+                          >
+                            {copiedKey === `star-${pid}` ? (
+                              '✓'
+                            ) : (
+                              <XeroIcon emoji="🔗" size={12} alt="Copy land link" />
+                            )}
+                          </button>
+                          {onOpenLand ? (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-primary"
+                              data-testid="profile-starred-open-btn"
+                              onClick={() => {
+                                onClose?.();
+                                onOpenLand({ ...land, parcelId: pid });
+                              }}
+                            >
+                              <XeroIcon emoji="📍" size={11} /> Visit Land
+                            </button>
+                          ) : (
+                            <a className="btn btn-xs btn-primary" href={arHref}>
+                              👁️ See AR Land
+                            </a>
+                          )}
+                          {isOwner && !isEditingNote && (
+                            <button
+                              type="button"
+                              className="btn btn-xs"
+                              data-testid="profile-starred-edit-note-btn"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setEditingStarParcelId(pid);
+                                setEditingStarNote(String(land.note || ''));
+                                setStarredError('');
+                              }}
+                            >
+                              {land.note ? 'Edit Note' : 'Add Note'}
+                            </button>
+                          )}
+                          {isOwner && (
+                            <button
+                              type="button"
+                              className="btn btn-xs danger"
+                              data-testid="profile-starred-unstar-btn"
+                              disabled={isBusy}
+                              onClick={() => handleUnstarLand(pid, landName)}
+                            >
+                              {isBusy ? 'Removing…' : 'Unstar'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+
+                {isOwner && (
+                  <div className="profile-starred-agent-hint">
+                    Paired AI agents can manage these bookmarks with <code>list_starred_lands</code>,{' '}
+                    <code>star_land</code>, <code>update_starred_land</code>, and{' '}
+                    <code>unstar_land</code>.
+                  </div>
                 )}
               </div>
             )}

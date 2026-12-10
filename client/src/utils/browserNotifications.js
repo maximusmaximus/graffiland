@@ -308,6 +308,8 @@ export function buildClientNotificationTargetUrl(item) {
   let relativeUrl = '/?openNotifications=1';
   if (actionType === 'open_sculpture' && sculptureId) {
     relativeUrl = `/?sculpture=${encodeURIComponent(sculptureId)}`;
+  } else if (actionType === 'open_ar_land' && parcelId) {
+    relativeUrl = `/?parcel=${encodeURIComponent(parcelId)}&view=ar`;
   } else if (actionType === 'open_land_chat' && parcelId) {
     relativeUrl = `/?parcel=${encodeURIComponent(parcelId)}&chat=1`;
   } else if (
@@ -538,18 +540,36 @@ export async function forwardBellNotificationToBrowser(
   if (tag) forwardedTagSet.add(tag);
 
   const { relativeUrl, url } = buildClientNotificationTargetUrl(item);
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://spray.land';
+  const parcelId = String(item?.parcelId || '').trim();
+  const actions = Array.isArray(item?.actions)
+    ? item.actions
+        .filter((a) => a && typeof a === 'object' && a.action && a.title)
+        .slice(0, 3)
+        .map((a) => ({ action: String(a.action).slice(0, 32), title: String(a.title).slice(0, 48) }))
+    : [];
   const payloadData = {
     id: String(item?.id || tag || ''),
     tag: tag || undefined,
     url,
     relativeUrl,
+    arUrl: String(
+      item?.arUrl || (parcelId ? `${origin}/?parcel=${encodeURIComponent(parcelId)}&view=ar` : url)
+    ),
+    starUrl: String(
+      item?.starUrl || (parcelId ? `${origin}/?parcel=${encodeURIComponent(parcelId)}&star=1` : url)
+    ),
     title,
     message: body,
     category: String(item?.category || 'land_activity'),
     severity: String(item?.severity || 'info'),
     actionType: String(item?.actionType || ''),
     actionLabel: String(item?.actionLabel || ''),
-    parcelId: String(item?.parcelId || ''),
+    parcelId,
+    displayName: String(item?.displayName || item?.meta?.displayName || ''),
     sculptureId: String(item?.sculptureId || ''),
     meta: item?.meta && typeof item.meta === 'object' ? item.meta : {}
   };
@@ -559,15 +579,27 @@ export async function forwardBellNotificationToBrowser(
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       const reg = await registerNotificationServiceWorker();
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, {
+        const swOptions = {
           body,
           icon: '/icon-512.png',
           badge: '/favicon-32.png',
           tag: tag || undefined,
           renotify: false,
           silent: false,
-          data: payloadData
-        });
+          data: payloadData,
+          ...(actions.length > 0 ? { actions } : {})
+        };
+        try {
+          await reg.showNotification(title, swOptions);
+        } catch {
+          if (actions.length > 0) {
+            const fallbackSwOptions = { ...swOptions };
+            delete fallbackSwOptions.actions;
+            await reg.showNotification(title, fallbackSwOptions);
+          } else {
+            throw new Error('sw showNotification failed');
+          }
+        }
         return true;
       }
     }
@@ -611,7 +643,8 @@ export async function forwardBellNotificationToBrowser(
  */
 export function subscribeServiceWorkerNotificationEvents({
   onPushDelivered = null,
-  onNotificationClick = null
+  onNotificationClick = null,
+  onNotificationAction = null
 } = {}) {
   if (
     typeof navigator === 'undefined' ||
@@ -629,6 +662,13 @@ export function subscribeServiceWorkerNotificationEvents({
       if (deliveredId) {
         markBrowserNotificationAlreadyDelivered(deliveredId);
         onPushDelivered?.(deliveredId);
+      }
+    } else if (msg.type === 'SPRAYLAND_NOTIFICATION_ACTION' && msg.notification) {
+      const action = String(msg.action || 'default').trim();
+      if (typeof onNotificationAction === 'function') {
+        onNotificationAction(action, msg.notification);
+      } else if (action === 'view_ar' || action === 'default') {
+        onNotificationClick?.(msg.notification);
       }
     } else if (msg.type === 'SPRAYLAND_NOTIFICATION_CLICK' && msg.notification) {
       onNotificationClick?.(msg.notification);

@@ -45,6 +45,11 @@ import {
 } from '../utils/browserNotifications.js';
 import { getSlowdownExplanation, useAnyActiveCooldown } from '../utils/abusePow.js';
 import {
+  filterHudVisibleNearbyNotifications,
+  normalizeNearbyParcelId,
+  recordNearbyLandDismissed
+} from '../utils/nearbyLandNotifications.js';
+import {
   buildApprovalToastCopyActions,
   buildBatchApprovalSharePayload,
   buildLandOgShareUrl,
@@ -422,6 +427,8 @@ function useNotificationEngine({
   pendingGovernanceProposals = null,
   pendingGovernanceProposalsLoaded = true,
   liveLandChats = null,
+  hudVisibleParcelIds = null,
+  onStarNearbyLand = null,
   onRequestPendingRefresh = null,
   onApprovalResolved = null,
   onSnapshotOptInResolved = null,
@@ -431,6 +438,18 @@ function useNotificationEngine({
   usePortal = true
 }) {
   const desktopWinMgr = useDesktopWindowManager();
+  const hudVisibleParcelKey =
+    hudVisibleParcelIds instanceof Set
+      ? [...hudVisibleParcelIds].map(normalizeNearbyParcelId).filter(Boolean).sort().join(',')
+      : Array.isArray(hudVisibleParcelIds)
+        ? hudVisibleParcelIds.map(normalizeNearbyParcelId).filter(Boolean).sort().join(',')
+        : '';
+  const hudVisibleParcelSet = useMemo(
+    () => new Set(hudVisibleParcelKey ? hudVisibleParcelKey.split(',') : []),
+    [hudVisibleParcelKey]
+  );
+  const hudVisibleParcelSetRef = useRef(hudVisibleParcelSet);
+  hudVisibleParcelSetRef.current = hudVisibleParcelSet;
   const isDesktopDockable = variant === 'desktop' && usePortal && Boolean(desktopWinMgr);
   const notifWinMinimized = Boolean(
     isDesktopDockable && isWindowMinimized(desktopWinMgr.state, NOTIFICATIONS_WINDOW_ID)
@@ -768,23 +787,26 @@ function useNotificationEngine({
 
   const notifications = useMemo(
     () =>
-      allNotifications.filter((n) => {
-        if (n.actionType === 'open_land_approval' && n.meta?.requestId) {
-          if (resolvedRequestIds.has(n.meta.requestId)) return false;
-          if (pendingById.has(n.meta.requestId)) return true;
-          return !hasPendingSync && !n.read;
-        }
-        if (n.actionType === 'open_governance_proposal' && n.meta?.proposalId) {
-          const propId = String(n.meta.proposalId);
-          const isPendingPropAlert = !n.meta?.status || n.meta.status === 'pending';
-          if (isPendingPropAlert) {
-            if (pendingGovById.has(propId)) return true;
-            if (hasGovProposalsSync) return false;
-            return !n.read;
+      filterHudVisibleNearbyNotifications(
+        allNotifications.filter((n) => {
+          if (n.actionType === 'open_land_approval' && n.meta?.requestId) {
+            if (resolvedRequestIds.has(n.meta.requestId)) return false;
+            if (pendingById.has(n.meta.requestId)) return true;
+            return !hasPendingSync && !n.read;
           }
-        }
-        return !n.read || (open && viewedWhileOpenIds.has(n.id));
-      }),
+          if (n.actionType === 'open_governance_proposal' && n.meta?.proposalId) {
+            const propId = String(n.meta.proposalId);
+            const isPendingPropAlert = !n.meta?.status || n.meta.status === 'pending';
+            if (isPendingPropAlert) {
+              if (pendingGovById.has(propId)) return true;
+              if (hasGovProposalsSync) return false;
+              return !n.read;
+            }
+          }
+          return !n.read || (open && viewedWhileOpenIds.has(n.id));
+        }),
+        hudVisibleParcelSet
+      ),
     [
       allNotifications,
       resolvedRequestIds,
@@ -793,7 +815,8 @@ function useNotificationEngine({
       pendingGovById,
       hasGovProposalsSync,
       open,
-      viewedWhileOpenIds
+      viewedWhileOpenIds,
+      hudVisibleParcelSet
     ]
   );
 
@@ -943,6 +966,16 @@ function useNotificationEngine({
 
   const forwardNotificationItemToBrowser = useCallback((item, { force = false } = {}) => {
     if (!item) return Promise.resolve(false);
+    const isNearby = item.category === 'nearby_land' || item.actionType === 'open_ar_land';
+    if (isNearby && !force) {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        return Promise.resolve(false);
+      }
+      const pid = normalizeNearbyParcelId(item.parcelId || item.meta?.parcelId || '');
+      if (pid && hudVisibleParcelSetRef.current.has(pid)) {
+        return Promise.resolve(false);
+      }
+    }
     const id = String(item.id || item.tag || '').trim();
     if (!force && id && swPushedIdsRef.current.has(id)) {
       return Promise.resolve(false);
@@ -3355,6 +3388,7 @@ function useNotificationEngine({
         const isLiveLandChat = Boolean(item.isLiveLandChat);
         const isRetryReminder = Boolean(item.isRetryReminder || item.actionType === 'retry_scheduled_action');
         const isDriftWarning = Boolean(item.isDriftWarning || item.actionType === 'land_drift_warning');
+        const isNearbyLandAlert = Boolean(item.category === 'nearby_land' || item.actionType === 'open_ar_land');
         const liveChatAvail = item.chatAvailability || {
           canChat: true,
           code: 'ready',
@@ -3857,6 +3891,56 @@ function useNotificationEngine({
                         }}
                       >
                         <XeroIcon emoji="🌱" size={16} /> Claim
+                      </button>
+                    </>
+                  ) : isNearbyLandAlert ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary notif-action-btn"
+                        data-testid="notif-nearby-view-ar-btn"
+                        title="See this land in AR"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          trackNotificationResponse(item.id, { popoverWillClose: true });
+                          closePopover();
+                          onActionRef.current?.({ ...item, actionType: 'open_ar_land' });
+                        }}
+                      >
+                        <XeroIcon emoji="👁️" size={15} /> See AR Land
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs notif-action-btn"
+                        data-testid="notif-nearby-star-btn"
+                        title="Bookmark this land to your public profile"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const pid = String(item.parcelId || item.meta?.parcelId || '').trim();
+                          if (pid) recordNearbyLandDismissed(pid);
+                          trackNotificationResponse(item.id);
+                          onStarNearbyLand?.({
+                            parcelId: pid,
+                            displayName: String(item.displayName || item.meta?.displayName || '').trim(),
+                            source: 'notification'
+                          });
+                          handleDelete(e, item.id);
+                        }}
+                      >
+                        <XeroIcon emoji="⭐" size={14} /> Star
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs notif-action-btn"
+                        data-testid="notif-nearby-dismiss-btn"
+                        title="Dismiss nearby land notification"
+                        onClick={(e) => {
+                          const pid = String(item.parcelId || item.meta?.parcelId || '').trim();
+                          if (pid) recordNearbyLandDismissed(pid);
+                          handleDelete(e, item.id);
+                        }}
+                      >
+                        Dismiss
                       </button>
                     </>
                   ) : isLiveLandChat ? (
@@ -5503,6 +5587,8 @@ export function NotificationProvider({
   pendingGovernanceProposals = null,
   pendingGovernanceProposalsLoaded = true,
   liveLandChats = null,
+  hudVisibleParcelIds = null,
+  onStarNearbyLand = null,
   onRequestPendingRefresh = null,
   onApprovalResolved = null,
   onSnapshotOptInResolved = null,
@@ -5520,6 +5606,8 @@ export function NotificationProvider({
     pendingGovernanceProposals,
     pendingGovernanceProposalsLoaded,
     liveLandChats,
+    hudVisibleParcelIds,
+    onStarNearbyLand,
     onRequestPendingRefresh,
     onApprovalResolved,
     onSnapshotOptInResolved,
