@@ -39,6 +39,13 @@ import {
   DEFAULT_ATMOSPHERIC_HAZE_HEX
 } from '../../utils/arLandGuidance.js';
 import { estimateCameraVerticalFovDeg } from '../../utils/arSensorFusion.js';
+import {
+  clampStableSurfaceDepth,
+  DEFAULT_STROKE_BREAK_JUMP_M,
+  resolveLockedGridPosition,
+  shouldBreakStrokeSegment,
+  shouldRunMonocularDrawVio
+} from '../../utils/arPaintAnchorLock.js';
 import { resolveRelativeOrbBucket } from '../../utils/arCalibrationManager.js';
 import {
   computeApproachedLandOpacityProfile,
@@ -108,6 +115,7 @@ function ARViewportCanvasInner({
   spatialDrawTrackerRef = null,
   reachRef = null,
   webxrActive = false,
+  allowWalkWhilePainting = false,
   webxrControllerRef = null,
   onWebxrStateChange = null,
   fallbackEulerRef,
@@ -274,6 +282,11 @@ function ARViewportCanvasInner({
     onCameraRefreshNeededRef.current = onCameraRefreshNeeded;
     onArLandGuidanceRef.current = onArLandGuidance;
   }, [onCameraRefreshNeeded, onArLandGuidance]);
+
+  const allowWalkWhilePaintingRef = useRef(Boolean(allowWalkWhilePainting));
+  useEffect(() => {
+    allowWalkWhilePaintingRef.current = Boolean(allowWalkWhilePainting);
+  }, [allowWalkWhilePainting]);
 
   useEffect(() => {
     onVideoMounted?.();
@@ -677,7 +690,12 @@ function ARViewportCanvasInner({
     let lastSnapshotUiKey = '';
     const maxAnisotropy = Math.min(16, renderer.capabilities?.getMaxAnisotropy?.() || 8);
     const fusedQuat = new THREE.Quaternion();
+    const initialOrientationFusion = orientationFusionRef?.current || null;
     const baseCameraPos = { x: 0, y: 0.4, z: 2.2 };
+    let nonXrCamInitialized = false;
+    let lockedDrawCamPos = null;
+    let lockedNearbyPos = null;
+    let latchedGridPos = null;
     const scanFwdVec = new THREE.Vector3();
     const sprayFwdVec = new THREE.Vector3();
     const sprayUpVec = new THREE.Vector3();
@@ -839,10 +857,17 @@ function ARViewportCanvasInner({
         }
       }
 
+      const isPaintingNow = Boolean(paintingRef.current);
+      const hasPlacedVoxels = (voxelsRef.current?.length || 0) > 0;
+      const allowWalkPaint = Boolean(allowWalkWhilePaintingRef.current);
+      const shouldLockDrawFrame =
+        !allowWalkPaint && modeRef.current === 'draw' && (isPaintingNow || hasPlacedVoxels);
+      orientationFusionRef?.current?.setYawDriftLock?.(!activeXrSession && shouldLockDrawFrame);
+
       // 6-DoF World-Anchored Spatial Camera Translation (when WebXR is not driving pose):
-      // In Review / Inspect / View-Only modes, freeze noisy monocular VIO `localOffset` and
-      // stationary GPS jitter so items inside a land stay rock-solid still. Only run monocular
-      // VIO while actively drawing so strokes track hand motion without making land items slip.
+      // Keep the non-WebXR camera and nearby world completely locked while painting, once
+      // initial artwork voxels exist, or when standing still / viewing so monocular optical-flow
+      // parallax, IMU noise, and GPS jitter cannot slide or rescale the active painting area.
       if (!activeXrSession) {
         const spatial = spatialDrawTrackerRef?.current;
         const pf = positionFilterRef?.current;
@@ -859,7 +884,7 @@ function ARViewportCanvasInner({
             : { east: 0, north: 0 };
 
         if (spatial) {
-          if (pf?.initialized) {
+          if (pf?.initialized && !shouldLockDrawFrame) {
             spatial.updateFromKalmanWalk({
               east: pf.east,
               north: pf.north,
@@ -867,11 +892,25 @@ function ARViewportCanvasInner({
               dtSec: dtMs / 1000
             });
           }
-          if (!isViewingMode && modeRef.current === 'draw' && videoRef.current) {
-            const activeDepthM =
+          if (
+            shouldRunMonocularDrawVio({
+              mode: modeRef.current,
+              isViewingMode,
+              isPainting: isPaintingNow,
+              hasPlacedVoxels,
+              isActivelyWalking,
+              allowWalkWhilePainting: allowWalkPaint
+            }) &&
+            videoRef.current
+          ) {
+            lockedDrawCamPos = null;
+            lockedNearbyPos = null;
+            const activeDepthM = clampStableSurfaceDepth(
               surfaceAnchorRef.current?.locked && Number(surfaceAnchorRef.current?.depthM) > 0
-                ? Number(surfaceAnchorRef.current.depthM)
-                : Number(reachRef?.current || 1.8);
+                ? surfaceAnchorRef.current.depthM
+                : reachRef?.current,
+              1.8
+            );
             spatial.updateFromVideoElement({
               videoEl: videoRef.current,
               cameraQuat: camera.quaternion,
@@ -883,30 +922,70 @@ function ARViewportCanvasInner({
             spatial.getWorldCameraPosition(baseCameraPos, camera.position);
             const nearbyPos = spatial.getNearbyGroupPosition(baseCameraPos, subDelta);
             nearbyGroup.position.set(nearbyPos.x, nearbyPos.y, nearbyPos.z);
+            nonXrCamInitialized = true;
+          } else if (shouldLockDrawFrame) {
+            if (!lockedDrawCamPos || !lockedNearbyPos) {
+              const walkX = Number(spatial.walkOffset?.x) || 0;
+              const walkZ = Number(spatial.walkOffset?.z) || 0;
+              lockedDrawCamPos = nonXrCamInitialized
+                ? { x: camera.position.x, y: camera.position.y, z: camera.position.z }
+                : { x: baseCameraPos.x + walkX, y: baseCameraPos.y, z: baseCameraPos.z + walkZ };
+              lockedNearbyPos = nonXrCamInitialized
+                ? { x: nearbyGroup.position.x, y: nearbyGroup.position.y, z: nearbyGroup.position.z }
+                : { x: baseCameraPos.x + walkX, y: 0, z: baseCameraPos.z + walkZ };
+            }
+            camera.position.set(lockedDrawCamPos.x, lockedDrawCamPos.y, lockedDrawCamPos.z);
+            nearbyGroup.position.set(lockedNearbyPos.x, lockedNearbyPos.y, lockedNearbyPos.z);
+            nonXrCamInitialized = true;
           } else {
+            lockedDrawCamPos = null;
+            lockedNearbyPos = null;
             const walkX = Number(spatial.walkOffset?.x) || 0;
             const walkZ = Number(spatial.walkOffset?.z) || 0;
             camera.position.set(baseCameraPos.x + walkX, baseCameraPos.y, baseCameraPos.z + walkZ);
             nearbyGroup.position.set(baseCameraPos.x + walkX, 0, baseCameraPos.z + walkZ);
+            nonXrCamInitialized = true;
           }
         } else {
+          lockedDrawCamPos = null;
+          lockedNearbyPos = null;
           camera.position.set(baseCameraPos.x, baseCameraPos.y, baseCameraPos.z);
           nearbyGroup.position.set(
-            camera.position.x - subDelta.east,
+            camera.position.x - (shouldLockDrawFrame ? 0 : subDelta.east),
             0,
-            camera.position.z + subDelta.north
+            camera.position.z + (shouldLockDrawFrame ? 0 : subDelta.north)
           );
+          nonXrCamInitialized = true;
         }
+      } else {
+        lockedDrawCamPos = null;
+        lockedNearbyPos = null;
+        nonXrCamInitialized = false;
       }
 
       // Ensure camera world matrix is 100% current before raycasting / computeTargetVoxel
       camera.updateMatrixWorld(true);
 
-      // Keep ground reference grid snapped to fixed 1m world lines and directional shadows
-      // tracking the user's current position in BOTH WebXR 6-DoF and standard AR modes.
+      // Keep ground reference grid anchored once initial voxels exist (never hop mid-artwork)
       if (!surfaceAnchorRef.current) {
-        grid.position.set(Math.round(camera.position.x), -0.805, Math.round(camera.position.z));
-        shadowCatcher.position.set(camera.position.x, -0.8, camera.position.z);
+        const nextGridPos = resolveLockedGridPosition({
+          anchor: null,
+          placedVoxels: voxelsRef.current,
+          cameraPosition: camera.position,
+          fallbackY: -0.805,
+          latchedPos: latchedGridPos
+        });
+        if (hasPlacedVoxels && nextGridPos) {
+          latchedGridPos = nextGridPos;
+          grid.position.set(nextGridPos.x, nextGridPos.y, nextGridPos.z);
+          shadowCatcher.position.set(nextGridPos.x, -0.8, nextGridPos.z);
+        } else if (nextGridPos) {
+          latchedGridPos = null;
+          grid.position.set(nextGridPos.x, nextGridPos.y, nextGridPos.z);
+          shadowCatcher.position.set(camera.position.x, -0.8, camera.position.z);
+        }
+      } else {
+        latchedGridPos = null;
       }
       dirLight.target.position.set(camera.position.x, 0, camera.position.z - 1.6);
       dirLight.target.updateMatrixWorld();
@@ -959,6 +1038,9 @@ function ARViewportCanvasInner({
         if (snap.settled) {
           peek.snappingBack = false;
         }
+      } else if (modeRef.current === 'draw') {
+        draftGroup.position.set(0, 0, 0);
+        draftGroup.scale.set(1, 1, 1);
       }
 
       if (
@@ -1035,6 +1117,13 @@ function ARViewportCanvasInner({
 
           if (isActiveSprayBrush) {
             const rawPt = target.rawPoint || target;
+            const strokeRefPt = lastPaintPosRef.current || spraySmoothPos;
+            if (strokeRefPt && shouldBreakStrokeSegment(strokeRefPt, rawPt)) {
+              lastPaintPosRef.current = null;
+              spraySmoothPos = null;
+              strokeControlPos = null;
+              prevSprayPitchRad = null;
+            }
             sprayFwdVec.set(0, 0, -1).applyQuaternion(camera.quaternion);
             const curCamPitchRad = Math.asin(Math.max(-1, Math.min(1, sprayFwdVec.y)));
             spraySmoothPos = advanceFluidSprayPoint(spraySmoothPos, rawPt, {
@@ -1167,7 +1256,16 @@ function ARViewportCanvasInner({
               step: VOXEL_STEP,
               blockScale: curBlockScale
             });
-            const prev = lastPaintPosRef.current;
+            let prev = lastPaintPosRef.current;
+            if (
+              prev &&
+              shouldBreakStrokeSegment(prev, strokeTarget, {
+                maxJumpMeters: Math.max(DEFAULT_STROKE_BREAK_JUMP_M, curCellStep * 6)
+              })
+            ) {
+              lastPaintPosRef.current = null;
+              prev = null;
+            }
             const moveDist = prev
               ? Math.hypot(
                   strokeTarget.x - prev.x,
@@ -1225,7 +1323,12 @@ function ARViewportCanvasInner({
               }
             }
           } else if (paintingRef.current && (toolRef.current === 'brush' || toolRef.current === 'stack')) {
-            const prev = lastPaintPosRef.current;
+            let prev = lastPaintPosRef.current;
+            if (prev && shouldBreakStrokeSegment(prev, strokeTarget)) {
+              lastPaintPosRef.current = null;
+              strokeControlPos = null;
+              prev = null;
+            }
             const selfStackBlocked =
               toolRef.current === 'stack' &&
               prev &&
@@ -2357,6 +2460,7 @@ function ARViewportCanvasInner({
       }
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      initialOrientationFusion?.setYawDriftLock?.(false);
       envUpdaterRef.current?.dispose();
       disposeObject3D(nearbyGroup);
       ringGeo.dispose();

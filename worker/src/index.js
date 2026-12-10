@@ -320,6 +320,7 @@ import {
   removeLandContributor,
   signRequestByAgent,
   signRequestByMobile,
+  supersedeDuplicatePendingPublishes,
   updateLandOgSettings,
   updateLandSettings,
   updateSculptureOgPreview,
@@ -7151,6 +7152,7 @@ export default {
             signature: body?.signature || '',
             autoFitScale: Boolean(body?.autoFitScale),
             overrideScale: body?.overrideScale ?? null,
+            targetParcelId: String(body?.targetParcelId || '').trim(),
             decryptEmbeddedPrivateKey: async (u) =>
               decryptWalletPrivateKey(u.encrypted_wallet_json, cfg.walletEncryptionKey),
             pinSculptureFn: makeWorkerPinHook(),
@@ -7914,6 +7916,18 @@ export default {
         if (body?.draftId) {
           await consumeDraftOnPublish(d1Adapter, { draftId: body.draftId, user });
         }
+        await supersedeDuplicatePendingPublishes(d1Adapter, {
+          ownerSub: user.id,
+          ownerAddress: recipientAddress,
+          parcelId: effectiveParcelId,
+          title: validation.title,
+          voxelCount: publishedVoxels.length,
+          draftId: body?.draftId || '',
+          proofHash: locationBundle.proofHash || '',
+          lat: publishedLat,
+          lng: publishedLng,
+          nowIso: now
+        }).catch(() => []);
 
         let landDeed = awakening?.landDeed || null;
         if (!landDeed) {

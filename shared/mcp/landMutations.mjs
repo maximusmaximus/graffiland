@@ -2,6 +2,7 @@ import { ethers } from 'ethers';
 import { normalizeAltitudeToMsl } from '../altitudeDatum.mjs';
 import {
   DEFAULT_LAND_CHAT_ACCESS_MODE,
+  haversineMeters,
   normalizeLandChatAccessMode,
   normalizeLandChatAllowAgents,
   normalizeLandChatName,
@@ -3520,6 +3521,266 @@ export async function supersedePendingRequestsForDeletedSculptures(
   return supersededIds;
 }
 
+export function normalizePublishMatchTitle(title) {
+  return String(title || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+/**
+ * Returns true when a pending `publish_sculpture` request payload represents the same artwork
+ * as a newly or previously published sculpture (by draftId, proofHash, or matching title with
+ * corroborating parcel/voxel count/proximity).
+ */
+export function isMatchingDuplicatePublishPayload(
+  rawPayload,
+  {
+    rowParcelId = '',
+    parcelId = '',
+    title = '',
+    voxelCount = 0,
+    draftId = '',
+    proofHash = '',
+    lat = null,
+    lng = null,
+    maxDistanceMeters = 25
+  } = {}
+) {
+  let payload = rawPayload;
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload || '{}');
+    } catch {
+      return false;
+    }
+  }
+  if (!payload || typeof payload !== 'object') return false;
+
+  const cleanDraftId = String(draftId || '').trim();
+  const candDraftId = String(payload.draftId || '').trim();
+  if (cleanDraftId && candDraftId && cleanDraftId === candDraftId) {
+    return true;
+  }
+
+  const cleanProofHash = String(proofHash || '').trim();
+  const candProofHash = String(payload.locationBundle?.proofHash || '').trim();
+  if (cleanProofHash && candProofHash && cleanProofHash === candProofHash) {
+    return true;
+  }
+
+  const cleanTitle = normalizePublishMatchTitle(title);
+  const candTitle = normalizePublishMatchTitle(payload.title);
+  if (!cleanTitle || !candTitle || cleanTitle !== candTitle) {
+    return false;
+  }
+
+  const safeVoxels = Number.isFinite(Number(voxelCount)) ? Number(voxelCount) : 0;
+  const candVoxels = Array.isArray(payload.cleanVoxels)
+    ? payload.cleanVoxels.length
+    : Number.isFinite(Number(payload.voxelCount))
+    ? Number(payload.voxelCount)
+    : 0;
+  const cleanParcel = parcelId ? normalizeParcelId(parcelId) : '';
+  const candParcel = normalizeParcelId(
+    payload.targetParcelId || rowParcelId || payload.locationBundle?.parcelId || ''
+  );
+
+  if (
+    cleanParcel &&
+    candParcel &&
+    cleanParcel === candParcel &&
+    (!safeVoxels || !candVoxels || safeVoxels === candVoxels)
+  ) {
+    return true;
+  }
+
+  if (safeVoxels > 0 && candVoxels === safeVoxels) {
+    const latNum = lat === null || lat === undefined ? NaN : Number(lat);
+    const lngNum = lng === null || lng === undefined ? NaN : Number(lng);
+    const candLat =
+      payload.locationBundle?.lat === null || payload.locationBundle?.lat === undefined
+        ? NaN
+        : Number(payload.locationBundle.lat);
+    const candLng =
+      payload.locationBundle?.lng === null || payload.locationBundle?.lng === undefined
+        ? NaN
+        : Number(payload.locationBundle.lng);
+    const hasCoords = Number.isFinite(latNum) && Number.isFinite(lngNum);
+    const hasCandCoords = Number.isFinite(candLat) && Number.isFinite(candLng);
+    if (hasCoords && hasCandCoords) {
+      return haversineMeters(latNum, lngNum, candLat, candLng) <= maxDistanceMeters;
+    }
+    if (!hasCoords && !hasCandCoords) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Finds a visible sculpture already published by the same owner that matches a pending
+ * `publish_sculpture` payload, preventing stale duplicate approvals from deadlocking on 409.
+ */
+export async function findAlreadyPublishedDuplicateSculpture(
+  db,
+  {
+    ownerSub = '',
+    ownerAddress = '',
+    walletAddresses = [],
+    parcelId = '',
+    payload = null,
+    candidateRows = null,
+    columns = '*'
+  } = {}
+) {
+  if (!payload) return null;
+  let rows = Array.isArray(candidateRows) ? candidateRows : null;
+  if (!rows) {
+    if (!db || typeof db.all !== 'function') return null;
+    const cleanSub = String(ownerSub || '').trim();
+    const cleanWallets = Array.from(
+      new Set(
+        [ownerAddress, ...(Array.isArray(walletAddresses) ? walletAddresses : [])]
+          .map((w) => String(w || '').trim().toLowerCase())
+          .filter(Boolean)
+      )
+    );
+    const clauses = [];
+    const params = [];
+    if (cleanSub) {
+      clauses.push('creator_sub = ?');
+      params.push(cleanSub);
+    }
+    if (cleanWallets.length > 0) {
+      clauses.push(`LOWER(recipient_address) IN (${cleanWallets.map(() => '?').join(', ')})`);
+      params.push(...cleanWallets);
+    }
+    if (clauses.length === 0) return null;
+    rows = await db
+      .all(
+        `SELECT ${columns} FROM sculptures
+         WHERE hidden = 0 AND (${clauses.join(' OR ')})
+         ORDER BY created_at DESC
+         LIMIT 40`,
+        params
+      )
+      .catch(() => []);
+  }
+  for (const sc of rows || []) {
+    if (
+      isMatchingDuplicatePublishPayload(payload, {
+        rowParcelId: parcelId,
+        parcelId: sc?.parcel_id || '',
+        title: sc?.title || '',
+        voxelCount: Number(sc?.voxel_count || 0),
+        proofHash: sc?.proof_hash || '',
+        lat: sc?.lat,
+        lng: sc?.lng
+      })
+    ) {
+      return sc;
+    }
+  }
+  return null;
+}
+
+/**
+ * Marks matching pending `publish_sculpture` requests (and their `sigreq:*` notifications) as
+ * superseded once the same owner's artwork is live so duplicate approval alerts clear automatically.
+ * @returns {Promise<string[]>}
+ */
+export async function supersedeDuplicatePendingPublishes(
+  db,
+  {
+    ownerSub = '',
+    ownerAddress = '',
+    parcelId = '',
+    title = '',
+    voxelCount = 0,
+    draftId = '',
+    proofHash = '',
+    lat = null,
+    lng = null,
+    excludeRequestId = '',
+    nowIso = new Date().toISOString()
+  } = {}
+) {
+  if (!db || typeof db.all !== 'function' || typeof db.run !== 'function') return [];
+  const cleanSub = String(ownerSub || '').trim();
+  const cleanAddr = String(ownerAddress || '').trim().toLowerCase();
+  const cleanExclude = String(excludeRequestId || '').trim();
+  const clauses = [];
+  const params = [];
+  if (cleanSub) {
+    clauses.push('owner_sub = ?');
+    params.push(cleanSub);
+  }
+  if (cleanAddr) {
+    clauses.push(`(owner_address != '' AND LOWER(owner_address) = ?)`);
+    params.push(cleanAddr);
+  }
+  if (clauses.length === 0) return [];
+
+  const rows = await db
+    .all(
+      `SELECT id, parcel_id, payload_json
+       FROM land_signature_requests
+       WHERE status = 'pending'
+         AND action = 'publish_sculpture'
+         AND (${clauses.join(' OR ')})
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      params
+    )
+    .catch(() => []);
+
+  const supersededIds = [];
+  for (const r of rows || []) {
+    const rid = String(r?.id || '').trim();
+    if (!rid || rid === cleanExclude) continue;
+    if (
+      isMatchingDuplicatePublishPayload(r.payload_json, {
+        rowParcelId: r.parcel_id || '',
+        parcelId,
+        title,
+        voxelCount,
+        draftId,
+        proofHash,
+        lat,
+        lng
+      })
+    ) {
+      supersededIds.push(rid);
+    }
+  }
+  if (supersededIds.length === 0) return [];
+
+  for (let i = 0; i < supersededIds.length; i += 40) {
+    const chunk = supersededIds.slice(i, i + 40);
+    const placeholders = chunk.map(() => '?').join(', ');
+    await db
+      .run(
+        `UPDATE land_signature_requests
+         SET status = 'superseded', updated_at = ?
+         WHERE id IN (${placeholders}) AND status = 'pending'`,
+        [nowIso, ...chunk]
+      )
+      .catch(() => {});
+    const dedupeKeys = chunk.map((rid) => `sigreq:${rid}`);
+    await db
+      .run(
+        `UPDATE user_notifications
+         SET read_at = ?
+         WHERE dedupe_key IN (${placeholders}) AND (read_at IS NULL OR read_at = '')`,
+        [nowIso, ...dedupeKeys]
+      )
+      .catch(() => {});
+  }
+  return supersededIds;
+}
+
 export async function applyDeleteSculpture(
   db,
   {
@@ -3936,7 +4197,15 @@ export async function getPublicParcelDetail(
 
 export async function applyPublishOnBehalf(
   db,
-  { ownerUser, ownerAddress, payload, pinSculptureFn, mintSculptureFn, proofSignature = '' }
+  {
+    ownerUser,
+    ownerAddress,
+    payload,
+    pinSculptureFn,
+    mintSculptureFn,
+    proofSignature = '',
+    excludeRequestId = ''
+  }
 ) {
   const rawLocBundle = payload.locationBundle;
   const provisionalFittedVolume = buildObjectFittedLandVolume({
@@ -3963,6 +4232,35 @@ export async function applyPublishOnBehalf(
   });
 
   if (resolvedTarget.blockedOverlap) {
+    const existingDuplicate = await findAlreadyPublishedDuplicateSculpture(db, {
+      ownerSub: ownerUser?.id || '',
+      ownerAddress,
+      parcelId: resolvedTarget.conflictingParcelId || rawLocBundle.parcelId || '',
+      payload
+    });
+    if (existingDuplicate) {
+      const supersededRequestIds = await supersedeDuplicatePendingPublishes(db, {
+        ownerSub: ownerUser?.id || '',
+        ownerAddress,
+        parcelId: existingDuplicate.parcel_id || '',
+        title: existingDuplicate.title || payload.title || '',
+        voxelCount: Number(existingDuplicate.voxel_count || payload.cleanVoxels?.length || 0),
+        draftId: payload.draftId || '',
+        proofHash: existingDuplicate.proof_hash || rawLocBundle.proofHash || '',
+        lat: existingDuplicate.lat ?? rawLocBundle.lat,
+        lng: existingDuplicate.lng ?? rawLocBundle.lng,
+        excludeRequestId
+      });
+      return {
+        sculpture: serializeSculptureRow(existingDuplicate, { includeVoxels: false }),
+        alreadyPublished: true,
+        addedToExistingLand: true,
+        mintedNewLand: false,
+        parcelId: existingDuplicate.parcel_id || '',
+        landDisplayName: resolvedTarget.conflictingLandName || '',
+        ...(supersededRequestIds.length > 0 ? { supersededRequestIds } : {})
+      };
+    }
     const overlapCode =
       resolvedTarget.reason === 'new_land_overlaps_existing'
         ? 'new_land_overlaps_existing'
@@ -4156,6 +4454,20 @@ export async function applyPublishOnBehalf(
     await consumeDraftOnPublish(db, { draftId: payload.draftId, user: ownerUser });
   }
 
+  const supersededRequestIds = await supersedeDuplicatePendingPublishes(db, {
+    ownerSub: ownerUser?.id || '',
+    ownerAddress,
+    parcelId: locBundle.parcelId,
+    title: payload.title,
+    voxelCount: Array.isArray(payload.cleanVoxels) ? payload.cleanVoxels.length : 0,
+    draftId: payload.draftId || '',
+    proofHash: locBundle.proofHash || '',
+    lat: locBundle.lat,
+    lng: locBundle.lng,
+    excludeRequestId,
+    nowIso: now
+  }).catch(() => []);
+
   try {
     const visibleCntRow = await db
       .get('SELECT COUNT(*) AS cnt FROM sculptures WHERE parcel_id = ? AND hidden = 0', [
@@ -4193,7 +4505,8 @@ export async function applyPublishOnBehalf(
     ipfs: ipfsResult,
     addedToExistingLand: attachingToExistingLand,
     mintedNewLand: !attachingToExistingLand,
-    landDisplayName: resolvedTarget.displayName || ''
+    landDisplayName: resolvedTarget.displayName || '',
+    ...(supersededRequestIds.length > 0 ? { supersededRequestIds } : {})
   };
 }
 

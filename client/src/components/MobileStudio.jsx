@@ -84,6 +84,11 @@ import {
   useArSettings
 } from '../utils/arSettings.js';
 import { resolveNightViewCalibrationAction } from '../utils/arCalibrationManager.js';
+import {
+  buildPlinthSurfaceAnchor,
+  captureInitialArtPose,
+  resolveInitialPublishPose
+} from '../utils/arPaintAnchorLock.js';
 import { captureIsolatedDraftSnapshot } from '../utils/publishArtPreview.js';
 import { resolvePublishEdgeLandState } from '../utils/publishFitFormatting.js';
 import { useARPreview } from '../hooks/useARPreview.js';
@@ -660,6 +665,35 @@ export default function MobileStudio({
     onCommitCatalogTransform: handleCommitCatalogTransform,
     onClearCatalogItem: clearPlacedCatalogItem
   });
+
+  // Lock the True-North heading & reach when the user places the very first voxel so turning
+  // or lowering the phone afterwards while tapping Publish keeps the initial placement intact.
+  const initialArtPoseRef = useRef(null);
+  const hasInitializedHeading =
+    pol.sensorStatus?.headingDeg !== null && pol.sensorStatus?.headingDeg !== undefined;
+  useEffect(() => {
+    if (brush.voxels.length === 0) {
+      initialArtPoseRef.current = null;
+      return;
+    }
+    if (placedCatalogItem) return;
+    if (initialArtPoseRef.current && initialArtPoseRef.current.trueHeadingDeg !== null) return;
+    const liveHeading = pol.orientationFusionRef?.current?.initialized
+      ? pol.orientationFusionRef.current.getTrueHeadingDeg()
+      : null;
+    initialArtPoseRef.current = captureInitialArtPose({
+      liveHeadingDeg: liveHeading,
+      surfaceDepthM: brush.surfaceAnchorRef?.current?.depthM,
+      reachMeters: brush.reachRef?.current
+    });
+  }, [
+    brush.voxels.length,
+    brush.surfaceAnchorRef,
+    brush.reachRef,
+    placedCatalogItem,
+    pol.orientationFusionRef,
+    hasInitializedHeading
+  ]);
 
   // Allow moving a staged 3D model directly into the user's current spot whenever they walk
   // or change location (auto-avoiding existing sculptures so placement is always smooth).
@@ -1424,14 +1458,11 @@ export default function MobileStudio({
         offsetZ: Number(slot.dz || 0),
         rotYDeg: Math.round(((Number(slot.yaw || 0) * 180) / Math.PI) * 10) / 10
       }));
-      brush.setSurfaceAnchor({
-        label: slot.label || 'AI Plinth',
-        depthM: 1.5,
-        point: new THREE.Vector3(Number(slot.dx || 0), Number(slot.dy || 0), Number(slot.dz || 0)),
-        normal: new THREE.Vector3(0, 1, 0),
-        locked: true,
-        autoDetected: false
-      });
+      const nextPlinthAnchor = buildPlinthSurfaceAnchor(slot);
+      if (brush.surfaceAnchorRef) {
+        brush.surfaceAnchorRef.current = nextPlinthAnchor;
+      }
+      brush.setSurfaceAnchor(nextPlinthAnchor);
       showTemporaryHint(`Snapped canvas onto plinth "${slot.label}"! Draw & publish 3+ voxels.`);
     },
     [brush, showTemporaryHint]
@@ -3457,15 +3488,15 @@ export default function MobileStudio({
       // visitors see published art in the exact real-world direction & spot it was painted.
       const draftYawRad = Number(pol.draftYawOffsetRef?.current || 0);
       const localTransformYawRad = THREE.MathUtils.degToRad(Number(tr.rotYDeg || 0));
-      const trueHeadingDeg = pol.orientationFusionRef?.current?.initialized
+      const liveHeadingDeg = pol.orientationFusionRef?.current?.initialized
         ? pol.orientationFusionRef.current.getTrueHeadingDeg()
         : null;
-      const forwardReachM =
-        trueHeadingDeg !== null && brush.surfaceAnchorRef?.current?.depthM
-          ? Math.min(3.5, Math.max(0.5, Number(brush.surfaceAnchorRef.current.depthM)))
-          : trueHeadingDeg !== null
-          ? Math.min(3.0, Math.max(0.5, Number(brush.reachRef?.current || 1.8)))
-          : 0;
+      const { trueHeadingDeg, forwardReachM } = resolveInitialPublishPose({
+        initialPose: placedCat ? null : initialArtPoseRef.current,
+        liveHeadingDeg,
+        surfaceDepthM: brush.surfaceAnchorRef?.current?.depthM,
+        reachMeters: brush.reachRef?.current
+      });
       const headingRad = trueHeadingDeg !== null ? THREE.MathUtils.degToRad(trueHeadingDeg) : 0;
 
       // Enforce non-overlapping sculpture placement right before publish — if blocked and not
@@ -4876,6 +4907,7 @@ export default function MobileStudio({
         reachMeters={brush.reachMeters}
         surfaceAnchor={brush.surfaceAnchor}
         painting={brush.painting}
+        allowWalkWhilePainting={Boolean(arSettings.allowWalkWhilePainting)}
         voxelsRef={brush.voxelsRef}
         paintingRef={brush.paintingRef}
         sidePeekRef={brush.sidePeekRef}
