@@ -6,9 +6,11 @@ import {
   performPasskeyStepUp,
   setAdminSessionToken
 } from './adminApi.js';
+import AdminEmailInboxTab from './AdminEmailInboxTab.jsx';
 
 const NAV_ITEMS = [
   { id: 'overview', icon: '⚡', label: 'Overview & Pulse' },
+  { id: 'inbox', icon: '📬', label: 'Email Inbox' },
   { id: 'users', icon: '👤', label: 'Users 360°' },
   { id: 'lands', icon: '🗺️', label: 'Lands & Moderation' },
   { id: 'agents', icon: '🤖', label: 'AI Agents & MCP' },
@@ -101,6 +103,7 @@ export default function AdminPortalApp() {
   const [auditActionFilter, setAuditActionFilter] = useState('');
   const [auditActorFilter, setAuditActorFilter] = useState('');
   const [chainResult, setChainResult] = useState(null);
+  const [inboxUnread, setInboxUnread] = useState(0);
 
   const [busyKey, setBusyKey] = useState('');
   const googleBtnRef = useRef(null);
@@ -137,6 +140,17 @@ export default function AdminPortalApp() {
   useEffect(() => {
     loadSession();
   }, [loadSession]);
+
+  useEffect(() => {
+    if (!me) {
+      setInboxUnread(0);
+      return;
+    }
+    adminApi
+      .getInboxSummary()
+      .then((s) => setInboxUnread(Number(s?.totalUnread || 0)))
+      .catch(() => {});
+  }, [me]);
 
   // Google Identity Services button when operator needs Google SSO sign-in
   useEffect(() => {
@@ -535,6 +549,9 @@ export default function AdminPortalApp() {
               <span>{item.label}</span>
               {item.id === 'lands' && overview?.kpis?.pendingSignatures > 0 && (
                 <span className="adm-nav-badge">{overview.kpis.pendingSignatures}</span>
+              )}
+              {item.id === 'inbox' && inboxUnread > 0 && (
+                <span className="adm-nav-badge">{inboxUnread}</span>
               )}
             </button>
           ))}
@@ -1718,6 +1735,15 @@ export default function AdminPortalApp() {
                 </table>
               </div>
             </section>
+          )}
+
+          {/* EMAIL INBOX */}
+          {tab === 'inbox' && (
+            <AdminEmailInboxTab
+              canSend={can('admin:moderate')}
+              flash={flash}
+              onUnreadChange={setInboxUnread}
+            />
           )}
 
           {/* 7. ACCESS, RBAC & AUDIT LOG */}

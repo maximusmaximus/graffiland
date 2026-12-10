@@ -38,6 +38,12 @@ ALLOW_DEV_GOOGLE_AUTH = "false"
 ROBINHOOD_NETWORK = "testnet"
 ROBINHOOD_RESALE_FEE_BPS = "500"
 IPFS_GATEWAY = "https://gateway.pinata.cloud/ipfs"
+EMAIL_REPLY_TO = "support@spray.land"
+
+# Cloudflare Email Sending binding powering send/reply from @spray.land inside admin.spray.land
+# and transactional outbound alerts from notifications.spray.land.
+[[send_email]]
+name = "EMAIL"
 
 [[d1_databases]]
 binding = "DB"
