@@ -8,6 +8,7 @@ import {
   buildRegionOgShareUrl,
   buildRegionQueryString,
   dedupeLocationSubtitle,
+  expandAreaSearchQuery,
   filterParcelsAndObjectsInRegion,
   formatLocationCategoryBadge,
   isAreaLikeSearchQuery,
@@ -877,10 +878,23 @@ export function mergeLandAndLocationResults(
   );
 
   if (query && isAreaLikeSearchQuery(query)) {
-    const areaHits = places.filter((p) => isAreaSearchCategory(p.category));
+    const reqState = expandAreaSearchQuery(query).stateAbbr.toUpperCase();
+    const matchesReqState = (p) => {
+      if (!reqState) return true;
+      const pState = String(p.stateCode || resolveUsStateInfo(p.state || '')?.abbr || '').toUpperCase();
+      return pState === reqState;
+    };
+    const primaryAreas = places.filter((p) => isAreaSearchCategory(p.category) && matchesReqState(p));
+    const secondaryAreas = places.filter((p) => isAreaSearchCategory(p.category) && !matchesReqState(p));
     const otherPlaces = places.filter((p) => !isAreaSearchCategory(p.category));
-    const topAreas = areaHits.slice(0, Math.min(3, maxTotal));
-    return [...topAreas, ...combinedSpray, ...areaHits.slice(topAreas.length), ...otherPlaces].slice(0, maxTotal);
+    const topAreas = primaryAreas.slice(0, Math.min(3, maxTotal));
+    return [
+      ...topAreas,
+      ...combinedSpray,
+      ...primaryAreas.slice(topAreas.length),
+      ...otherPlaces,
+      ...secondaryAreas
+    ].slice(0, maxTotal);
   }
 
   const spraySlice = combinedSpray.slice(

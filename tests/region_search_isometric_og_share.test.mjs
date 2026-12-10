@@ -487,99 +487,115 @@ describe('Region/Area Search (City, County, State) & Isometric OG/X Share', () =
     }
   });
 
-  test('loadRegionLandsAndSculpturesFromDb hydrates only matched region lands and key object voxels', async () => {
+  test('loadRegionLandsAndSculpturesFromDb works directly against real worker/schema.sql and hydrates only matched region voxels', async () => {
     const rawDb = new DatabaseSync(':memory:');
-    rawDb.exec(`
-      CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT);
-      CREATE TABLE land_parcels (
-        parcel_id TEXT PRIMARY KEY,
-        geohash TEXT,
-        center_lat REAL,
-        center_lng REAL,
-        first_claimant_sub TEXT,
-        sculpture_count INTEGER,
-        created_at TEXT,
-        updated_at TEXT
-      );
-      CREATE TABLE land_volumes (
-        parcel_id TEXT PRIMARY KEY,
-        center_lat REAL,
-        center_lng REAL,
-        width_m REAL,
-        depth_m REAL,
-        height_m REAL,
-        rotation_deg REAL
-      );
-      CREATE TABLE parcel_curations (
-        parcel_id TEXT PRIMARY KEY,
-        owner_sub TEXT,
-        custom_name TEXT,
-        curation_note TEXT,
-        frozen INTEGER DEFAULT 0
-      );
-      CREATE TABLE sculptures (
-        id TEXT PRIMARY KEY,
-        parcel_id TEXT,
-        title TEXT,
-        place_name TEXT,
-        model_type TEXT,
-        voxel_count INTEGER,
-        voxels_json TEXT,
-        anchor_offset_json TEXT,
-        og_preview_url TEXT,
-        preview_data_url TEXT,
-        hidden INTEGER DEFAULT 0,
-        current_rev INTEGER DEFAULT 1,
-        created_at TEXT,
-        updated_at TEXT
-      );
-    `);
-    rawDb.prepare('INSERT INTO users (id, username) VALUES (?, ?)').run('u1', 'bigdog');
+    const realSchemaSql = fs.readFileSync(path.join(REPO_ROOT, 'worker/schema.sql'), 'utf8');
+    rawDb.exec(realSchemaSql);
+
     rawDb
-      .prepare('INSERT INTO land_parcels VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run('GLAND-9R4M1AA1', '9r4m1aa1', 40.3482, -121.5981, 'u1', 1, '2026-12-09T18:00:00Z', '2026-12-09T18:00:00Z');
+      .prepare(
+        `INSERT INTO users (id, email, name, username, wallet_address, encrypted_wallet_json, created_at, last_login_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run('u1', 'bigdog@example.com', 'Big Dog', 'bigdog', '0x1', '{}', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
     rawDb
-      .prepare('INSERT INTO land_parcels VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run('GLAND-DR5RU7TR', 'dr5ru7tr', 40.758, -73.9855, 'u1', 1, '2026-12-09T17:00:00Z', '2026-12-09T17:00:00Z');
+      .prepare(
+        `INSERT INTO land_parcels (
+          parcel_id, geohash, center_lat, center_lng,
+          first_claimant_sub, first_claimant_address, latest_claimant_address,
+          sculpture_count, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run('GLAND-9R4M1AA1', '9r4m1aa1', 40.3482, -121.5981, 'u1', '0x1', '0x1', 1, '2026-12-09T18:00:00Z');
     rawDb
-      .prepare('INSERT INTO parcel_curations VALUES (?, ?, ?, ?, ?)')
-      .run('GLAND-9R4M1AA1', 'u1', 'OH DEER, MINERAL', 'Meadow buck', 0);
+      .prepare(
+        `INSERT INTO land_parcels (
+          parcel_id, geohash, center_lat, center_lng,
+          first_claimant_sub, first_claimant_address, latest_claimant_address,
+          sculpture_count, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run('GLAND-DR5RU7TR', 'dr5ru7tr', 40.758, -73.9855, 'u1', '0x1', '0x1', 1, '2026-12-09T17:00:00Z');
     rawDb
-      .prepare('INSERT INTO sculptures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(
-        'sc-deer',
-        'GLAND-9R4M1AA1',
-        'Mule Deer Buck',
-        'Mineral, Tehama County, CA',
-        'voxel',
-        SAMPLE_VOXELS.length,
-        JSON.stringify(SAMPLE_VOXELS),
-        '{}',
-        '',
-        '',
-        0,
-        1,
-        '2026-12-09T18:00:00Z',
-        '2026-12-09T18:00:00Z'
-      );
-    rawDb
-      .prepare('INSERT INTO sculptures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(
-        'sc-quartz',
-        'GLAND-DR5RU7TR',
-        'Quartz',
-        'New York, NY',
-        'voxel',
-        120,
-        JSON.stringify(SAMPLE_VOXELS),
-        '{}',
-        '',
-        '',
-        0,
-        1,
-        '2026-12-09T17:00:00Z',
-        '2026-12-09T17:00:00Z'
-      );
+      .prepare(
+        `INSERT INTO parcel_curations (
+          parcel_id, owner_sub, owner_address, custom_name, curation_note, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run('GLAND-9R4M1AA1', 'u1', '0x1', 'OH DEER, MINERAL', 'Meadow buck', '2026-12-09T18:00:00Z');
+    const insertSc = rawDb.prepare(
+      `INSERT INTO sculptures (
+        id, title, description, creator_sub, creator_name, creator_email, recipient_address,
+        lat, lng, parcel_id, geohash, place_name, country, voxels_json, voxel_count,
+        pol_score, pol_json, proof_hash, ipfs_metadata_cid, ipfs_model_cid, ipfs_image_cid,
+        ipfs_gateway_url, chain_id, chain_name, contract_address, token_id, tx_hash,
+        royalty_receiver, terms_accepted_version, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    insertSc.run(
+      'sc-deer',
+      'Mule Deer Buck',
+      'Meadow buck',
+      'u1',
+      'Big Dog',
+      'bigdog@example.com',
+      '0x1',
+      40.3482,
+      -121.5981,
+      'GLAND-9R4M1AA1',
+      '9r4m1aa1',
+      'Mineral, Tehama County, CA',
+      'US',
+      JSON.stringify(SAMPLE_VOXELS),
+      SAMPLE_VOXELS.length,
+      100,
+      '{}',
+      'hash-1',
+      'cid-m1',
+      'cid-d1',
+      'cid-i1',
+      'https://example.com',
+      1,
+      'base',
+      '0x2',
+      '1',
+      '0xtx1',
+      '0x1',
+      'v1',
+      '2026-12-09T18:00:00Z'
+    );
+    insertSc.run(
+      'sc-quartz',
+      'Quartz',
+      'Carved mineral',
+      'u1',
+      'Big Dog',
+      'bigdog@example.com',
+      '0x1',
+      40.758,
+      -73.9855,
+      'GLAND-DR5RU7TR',
+      'dr5ru7tr',
+      'New York, NY',
+      'US',
+      JSON.stringify(SAMPLE_VOXELS),
+      120,
+      100,
+      '{}',
+      'hash-2',
+      'cid-m2',
+      'cid-d2',
+      'cid-i2',
+      'https://example.com',
+      1,
+      'base',
+      '0x2',
+      '2',
+      '0xtx2',
+      '0x1',
+      'v1',
+      '2026-12-09T17:00:00Z'
+    );
 
     const asyncDb = {
       all: async (sql, params = []) => rawDb.prepare(sql).all(...params.map((p) => (p === undefined ? null : p)))
