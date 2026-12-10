@@ -291,5 +291,14 @@ describe('Unified Share Hub, Land Label Layout, Combined 2D/3D Land View & Share
       css,
       /\.map3d-land-label-pill-anchor\s*>\s*\.plot-iso-land-label-pill\s*\{[^}]*position:\s*relative\s*;[^}]*max-width:\s*100%\s*;/
     );
+    // Solo (+) Land view mode hides the duplicate pill and places (+) in-flow centered on the stem
+    assert.match(
+      css,
+      /\.plot-iso-land-label-stack\.is-solo-plus-pin\s+\.plot-iso-land-label-pill\s*\{[^}]*display:\s*none\s*;/
+    );
+    assert.match(
+      css,
+      /\.plot-iso-land-label-stack\.is-solo-plus-pin\s+\.map3d-land-label-corner-plus\s*\{[^}]*position:\s*relative\s*;[^}]*top:\s*auto\s*;[^}]*right:\s*auto\s*;/
+    );
   });
 });

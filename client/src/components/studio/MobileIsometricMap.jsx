@@ -318,6 +318,50 @@ function MobileIsoSvgFallback({
 
   const topCenterX = (t[0][0] + t[1][0] + t[2][0] + t[3][0]) / 4;
   const topCenterY = (t[0][1] + t[1][1] + t[2][1] + t[3][1]) / 4;
+  const fallbackHostRef = useRef(null);
+  const [fallbackBoxSize, setFallbackBoxSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = fallbackHostRef.current;
+    if (!el) return undefined;
+    const sync = () => {
+      const r = el.getBoundingClientRect();
+      const nw = Math.round(r.width);
+      const nh = Math.round(r.height);
+      setFallbackBoxSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
+    };
+    sync();
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(sync);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    return undefined;
+  }, []);
+  const showFallbackCornerPlus = Boolean(
+    typeof onOpenAddLandItem === 'function' &&
+      ((showcaseMode && isPrimaryLandOwner) || canShowAddBtn)
+  );
+  const isFallbackSoloPlus = Boolean(showcaseMode && showFallbackCornerPlus);
+  const fallbackPinH = isFallbackSoloPlus ? 32 : 36;
+  const fallbackInsetPx = isFallbackSoloPlus ? 4 : 2;
+  const hasFallbackSize = fallbackBoxSize.w > 0 && fallbackBoxSize.h > 0;
+  const fallbackScale = hasFallbackSize
+    ? Math.min(fallbackBoxSize.w / 360, fallbackBoxSize.h / 220)
+    : 1;
+  const fallbackOffX = hasFallbackSize ? (fallbackBoxSize.w - 360 * fallbackScale) / 2 : 0;
+  const fallbackOffY = hasFallbackSize ? (fallbackBoxSize.h - 220 * fallbackScale) / 2 : 0;
+  const fallbackPinLeftStyle = hasFallbackSize
+    ? `${Math.round(fallbackOffX + topCenterX * fallbackScale)}px`
+    : '50%';
+  const fallbackPinTopPx = hasFallbackSize
+    ? Math.max(14, Math.round(fallbackOffY + 46 * fallbackScale - fallbackPinH))
+    : 14;
+  const fallbackLineTopY = hasFallbackSize
+    ? Math.min(
+        topCenterY - 2,
+        (fallbackPinTopPx + fallbackPinH - fallbackInsetPx - fallbackOffY) / fallbackScale
+      )
+    : 46;
 
   const [localCopiedSculptureId, setLocalCopiedSculptureId] = useState('');
   const activeCopiedSculptureId = copiedSculptureId || localCopiedSculptureId;
@@ -383,7 +427,7 @@ function MobileIsoSvgFallback({
       : [];
 
   return (
-    <div className="mobile-iso-fallback" data-testid="mobile-iso-svg-fallback">
+    <div ref={fallbackHostRef} className="mobile-iso-fallback" data-testid="mobile-iso-svg-fallback">
       <svg viewBox="0 0 360 220" width="100%" height="100%" aria-hidden="true">
         <defs>
           <pattern id="mobileIsoGrid" width="22" height="22" patternUnits="userSpaceOnUse">
@@ -447,7 +491,7 @@ function MobileIsoSvgFallback({
               data-testid="plot-land-leader-line"
               data-target="top-center"
               x1={topCenterX}
-              y1={46}
+              y1={fallbackLineTopY}
               x2={topCenterX}
               y2={topCenterY}
               stroke={landSelected ? '#ffd166' : stroke}
@@ -577,18 +621,16 @@ function MobileIsoSvgFallback({
                     primaryEntry.volume?.centerLng ?? primaryEntry.parcel?.centerLng
                   )
                 : '';
-            const showCornerPlus = Boolean(
-              typeof onOpenAddLandItem === 'function' &&
-                ((showcaseMode && isPrimaryLandOwner) || canShowAddBtn)
-            );
+            const showCornerPlus = showFallbackCornerPlus;
             const showInlineEdit = Boolean(
               showcaseMode && isPrimaryLandOwner && typeof onRenamePrimaryLand === 'function'
             );
             return (
               <div
-                className="plot-iso-land-label-stack"
+                className={`plot-iso-land-label-stack ${isFallbackSoloPlus ? 'is-solo-plus-pin' : ''}`.trim()}
+                data-solo-plus-pin={isFallbackSoloPlus ? 'true' : 'false'}
                 data-land-label-pinned={!isDesktop ? 'top' : undefined}
-                style={{ left: '50%', top: 14, transform: 'translateX(-50%)' }}
+                style={{ left: fallbackPinLeftStyle, top: fallbackPinTopPx, transform: 'translateX(-50%)' }}
               >
                 <div className="map3d-land-label-pill-anchor">
                   <div
@@ -2042,15 +2084,18 @@ export default function MobileIsometricMap({
         if (landBtn && landBtn.style.display === 'none') {
           landBtn.style.display = 'inline-flex';
         }
+        const isSoloPlus = landBtn?.dataset?.soloPlusPin === 'true';
+        const defaultW = isSoloPlus ? 32 : w < 520 ? 192 : 220;
+        const defaultH = isSoloPlus ? 32 : w < 520 ? 34 : 36;
         const measuredLand = landBtn?.getBoundingClientRect?.();
         const approxW =
           (measuredLand && measuredLand.width > 20 ? Math.ceil(measuredLand.width) : 0) ||
           landBtn?.offsetWidth ||
-          (w < 520 ? 192 : 220);
+          defaultW;
         const pillH =
           (measuredLand && measuredLand.height > 14 ? Math.ceil(measuredLand.height) : 0) ||
           landBtn?.offsetHeight ||
-          (w < 520 ? 34 : 36);
+          defaultH;
         const landBox = computeFloatingLandLabelBox(primaryGeom, {
           viewportWidth: w,
           viewportHeight: h,
@@ -2068,13 +2113,17 @@ export default function MobileIsometricMap({
               ? w / 2
               : Math.max(approxW / 2 + 8, Math.min(w - approxW / 2 - 8, w / 2))
             : landBox.centerX;
-          const arrowFromX = pinLandLabelTop ? clampedCenterX : landBox.fromX;
-          const rawArrowFromY = pinLandLabelTop ? placedY + pillH : landBox.fromY;
+          const placedCenterX = Math.round(clampedCenterX);
+          const placedTop = Math.round(placedY);
+          const arrowFromX = placedCenterX;
           const isSouthPlacement = !pinLandLabelTop && landBox.placement === 'south';
+          const rawArrowFromY = isSouthPlacement ? placedTop : placedTop + pillH;
+          const insetPx = isSoloPlus ? 4 : 2;
           const arrowFromY = isSouthPlacement
-            ? Math.round(rawArrowFromY) + 2
-            : Math.round(rawArrowFromY) - 2;
-          if (!pinLandLabelTop || landBox.toY >= rawArrowFromY - 4) {
+            ? rawArrowFromY + insetPx
+            : rawArrowFromY - insetPx;
+          const drewArrow = Boolean(!pinLandLabelTop || landBox.toY >= rawArrowFromY - 4);
+          if (drewArrow) {
             drawFloatingCenterArrow(ctx, {
               fromX: arrowFromX,
               fromY: arrowFromY,
@@ -2088,9 +2137,20 @@ export default function MobileIsometricMap({
             });
           }
           if (landBtn) {
-            landBtn.style.left = `${Math.round(clampedCenterX)}px`;
-            landBtn.style.top = `${Math.round(placedY)}px`;
+            landBtn.style.left = `${placedCenterX}px`;
+            landBtn.style.top = `${placedTop}px`;
             landBtn.style.display = 'inline-flex';
+            if (drewArrow) {
+              landBtn.dataset.leaderFromX = String(arrowFromX);
+              landBtn.dataset.leaderFromY = String(arrowFromY);
+              landBtn.dataset.leaderEdgeY = String(rawArrowFromY);
+              landBtn.dataset.leaderPlacement = isSouthPlacement ? 'south' : 'north';
+            } else {
+              delete landBtn.dataset.leaderFromX;
+              delete landBtn.dataset.leaderFromY;
+              delete landBtn.dataset.leaderEdgeY;
+              delete landBtn.dataset.leaderPlacement;
+            }
             if (pinLandLabelTop) landBtn.dataset.landLabelPinned = 'top';
             else delete landBtn.dataset.landLabelPinned;
           }
@@ -3970,10 +4030,12 @@ export default function MobileIsometricMap({
                 const showInlineEdit = Boolean(
                   showcaseMode && isPrimaryLandOwner && typeof onRenamePrimaryLand === 'function'
                 );
+                const isSoloPlusPin = Boolean(showcaseMode && showCornerPlus);
                 return (
                 <div
                   ref={landLabelBtnRef}
-                  className="plot-iso-land-label-stack"
+                  className={`plot-iso-land-label-stack ${isSoloPlusPin ? 'is-solo-plus-pin' : ''}`.trim()}
+                  data-solo-plus-pin={isSoloPlusPin ? 'true' : 'false'}
                   data-parcel-id={primaryEntry.parcel?.parcelId || undefined}
                   style={{ display: 'none', transform: 'translateX(-50%)' }}
                 >
