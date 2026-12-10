@@ -35,6 +35,12 @@ import {
   renderSnapshotPortalMarkdown
 } from '../shared/snapshotPortalService.mjs';
 import { buildMigrationNotificationCopy } from '../scripts/notify-mainnet-migration.mjs';
+import {
+  buildMigrationEmailContent,
+  buildSnapshotHubUrl,
+  sendViaCloudflareEmailBinding,
+  sendViaCloudflareEmailRest
+} from '../shared/emailService.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -556,5 +562,96 @@ describe('Snapshot portal service, freeze guard & migration notification copy', 
       globalThis.document = prevDoc;
       Object.defineProperty(globalThis, 'navigator', { value: prevNav, configurable: true });
     }
+  });
+});
+
+describe('Cloudflare Email Sending adapters, Snapshot Hub nav links & active camera snapshot count', () => {
+  test('builds paired HTML + text migration email and uses exact field names for Workers binding vs REST API', async () => {
+    const copy = buildMigrationNotificationCopy({
+      phase: 'migrated',
+      tag: 'v1.0.0-migrated',
+      walletAddress: SAMPLE_ADDR,
+      eligibleLands: 3,
+      sculptures: 9,
+      sampleTxHash: SAMPLE_TX
+    });
+    const msg = buildMigrationEmailContent(copy, {
+      recipientEmail: 'holder@example.com',
+      fromAddress: 'noreply@notifications.spray.land',
+      fromName: 'SPRAY.LAND',
+      replyTo: 'support@spray.land'
+    });
+    assert.ok(msg.html.includes('0x6...0Fe5'));
+    assert.ok(msg.html.includes(`https://robinhoodchain.blockscout.com/address/${SAMPLE_ADDR}`));
+    assert.ok(msg.html.includes(`https://robinhoodchain.blockscout.com/tx/${SAMPLE_TX}`));
+    assert.ok(msg.text.includes('Chain ID: 4663'));
+    assert.ok(msg.text.includes(buildSnapshotHubUrl(SAMPLE_ADDR)));
+
+    // Workers binding MUST use from.email and camelCase replyTo
+    let bindingPayload = null;
+    const bindingOk = await sendViaCloudflareEmailBinding(
+      {
+        send: async (p) => {
+          bindingPayload = p;
+          return { messageId: 'msg-worker-1' };
+        }
+      },
+      msg
+    );
+    assert.equal(bindingOk.ok, true);
+    assert.equal(bindingOk.messageId, 'msg-worker-1');
+    assert.deepEqual(bindingPayload.from, { email: 'noreply@notifications.spray.land', name: 'SPRAY.LAND' });
+    assert.equal(bindingPayload.replyTo, 'support@spray.land');
+    assert.equal('reply_to' in bindingPayload, false);
+
+    const bindingMissing = await sendViaCloudflareEmailBinding(null, msg);
+    assert.equal(bindingMissing.ok, false);
+    assert.equal(bindingMissing.code, 'EMAIL_BINDING_MISSING');
+
+    // REST API MUST use from.address and snake_case reply_to
+    let restReq = null;
+    const restOk = await sendViaCloudflareEmailRest({
+      accountId: 'acc_123',
+      apiToken: 'tok_test',
+      message: msg,
+      fetchImpl: async (url, init) => {
+        restReq = { url, headers: init.headers, body: JSON.parse(init.body) };
+        return new Response(JSON.stringify({ success: true, result: { message_id: 'msg-rest-1' } }), { status: 200 });
+      }
+    });
+    assert.equal(restOk.ok, true);
+    assert.equal(restOk.messageId, 'msg-rest-1');
+    assert.equal(restReq.url, 'https://api.cloudflare.com/client/v4/accounts/acc_123/email/sending/send');
+    assert.deepEqual(restReq.body.from, { address: 'noreply@notifications.spray.land', name: 'SPRAY.LAND' });
+    assert.equal(restReq.body.reply_to, 'support@spray.land');
+    assert.equal('replyTo' in restReq.body, false);
+
+    // Retryable 429 vs permanent 400
+    const rest429 = await sendViaCloudflareEmailRest({
+      accountId: 'acc_123',
+      apiToken: 'tok_test',
+      message: msg,
+      fetchImpl: async () => new Response(JSON.stringify({ success: false, errors: [{ code: 429, message: 'slow down' }] }), { status: 429 })
+    });
+    assert.equal(rest429.ok, false);
+    assert.equal(rest429.retryable, true);
+
+    const rest400 = await sendViaCloudflareEmailRest({
+      accountId: 'acc_123',
+      apiToken: 'tok_test',
+      message: msg,
+      fetchImpl: async () => new Response(JSON.stringify({ success: false, errors: [{ code: 1001, message: 'domain not onboarded' }] }), { status: 400 })
+    });
+    assert.equal(rest400.ok, false);
+    assert.equal(rest400.retryable, false);
+  });
+
+  test('wires Snapshot Hub buttons in Desktop & Mobile HUD and excludes deleted camera snapshots in status counts', () => {
+    const desktopSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/DesktopHub.jsx'), 'utf8');
+    const mobileSrc = fs.readFileSync(path.join(ROOT, 'client/src/components/studio/StudioHudTopBar.jsx'), 'utf8');
+    const statusSrc = fs.readFileSync(path.join(ROOT, 'shared/statusService.mjs'), 'utf8');
+    assert.ok(desktopSrc.includes('data-testid="desktop-snapshot-btn"'));
+    assert.ok(mobileSrc.includes('data-testid="mobile-snapshot-btn"'));
+    assert.ok(statusSrc.includes('FROM camera_snapshots WHERE deleted = 0'));
   });
 });

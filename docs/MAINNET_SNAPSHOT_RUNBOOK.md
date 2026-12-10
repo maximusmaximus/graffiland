@@ -26,7 +26,7 @@ This runbook documents the exact end-to-end procedure to snapshot **Robinhood Ch
    node scripts/notify-mainnet-migration.mjs --phase pre_7d --cutoff "<ISO-UTC>" --dry-run
    node scripts/notify-mainnet-migration.mjs --phase pre_7d --cutoff "<ISO-UTC>" --execute
    ```
-2. Compile contracts & confirm clean IPFS reachability:
+2. Compile contracts & confirm clean IPFS reachability (pass `PINATA_JWT` locally for instant `pinList` auditing without public gateway `429` limits, or call the authenticated Worker endpoint `GET https://api.spray.land/api/admin/v2/mainnet-migration/ipfs-audit`):
    ```bash
    npm run contract:compile
    node scripts/export-testnet-snapshot.mjs --tier built --check-ipfs
@@ -85,12 +85,23 @@ Replays `mintSculpture`, `activateLandByHuman`, `mintAwakenedLandDeed`/`mintLand
 3. Configure the 6 `ROBINHOOD_*` addresses + `ROBINHOOD_NETWORK = "mainnet"` + `MAINNET_GENESIS_AT` + `MAINNET_GENESIS_BLOCK` on `graffiland-api`, clear `MAINNET_CUTOVER_FREEZE = "false"`, and deploy.
 4. `snapshot.spray.land` automatically promotes Mainnet blockchain & usage stats side-by-side against Testnet Genesis.
 
-### 6. Notify Users & 48h Follow-Up
+### 6. Notify Users (In-App + Cloudflare Email Sending) & 48h Follow-Up
+
+One-time Cloudflare Email Sending onboarding (isolated subdomain so root `spray.land` MX/SPF stays untouched):
 ```bash
-node scripts/notify-mainnet-migration.mjs --phase migrated --tag v1.0.0-migrated --dry-run
-node scripts/notify-mainnet-migration.mjs --phase migrated --tag v1.0.0-migrated --execute
+npx wrangler email sending enable notifications.spray.land
+npx wrangler email sending dns get notifications.spray.land
+```
+Always send yourself a single preview email first via `--test-to`:
+```bash
+node scripts/notify-mainnet-migration.mjs --phase migrated --send-email --test-to you@example.com --execute
+```
+Then dispatch deduplicated in-app alerts + transactional HTML/text emails (via CLI REST API using `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN`, or from the Worker native `env.EMAIL` binding at `POST /api/admin/v2/mainnet-migration/notify`):
+```bash
+node scripts/notify-mainnet-migration.mjs --phase migrated --tag v1.0.0-migrated --send-email --dry-run
+node scripts/notify-mainnet-migration.mjs --phase migrated --tag v1.0.0-migrated --send-email --execute
 # 48 hours later (unread holders only):
-node scripts/notify-mainnet-migration.mjs --phase reminder_48h --tag v1.0.0-migrated --execute
+node scripts/notify-mainnet-migration.mjs --phase reminder_48h --tag v1.0.0-migrated --send-email --execute
 ```
 
 ### Emergency Rollback

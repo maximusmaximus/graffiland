@@ -244,7 +244,7 @@ async function fetchTestnetAnchor(skip) {
 }
 
 async function probeIpfsPins(snapshot, gatewayBase) {
-  const base = String(gatewayBase || '').replace(/\/+$/, '');
+  const primary = String(gatewayBase || '').replace(/\/+$/, '');
   const cids = new Set();
   for (const p of snapshot.parcels) {
     if (!p.includedForGenesis) continue;
@@ -256,22 +256,79 @@ async function probeIpfsPins(snapshot, gatewayBase) {
   for (const c of snapshot.cameraSnapshots || []) {
     if (c.includedForGenesis && c.ipfsMetadataCid) cids.add(c.ipfsMetadataCid);
   }
-  const brokenCids = [];
-  let checked = 0;
-  for (const cid of cids) {
-    checked += 1;
-    const url = `${base}/${cid}`;
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(url, { method: 'HEAD', signal: controller.signal });
-      clearTimeout(timer);
-      if (!res.ok) brokenCids.push({ cid, status: res.status });
-    } catch (err) {
-      brokenCids.push({ cid, error: err?.message || 'unreachable' });
+  const cidList = Array.from(cids);
+
+  // Fast authenticated path: query Pinata pinList directly (avoids public gateway 429 limits)
+  const pinataJwt = String(process.env.PINATA_JWT || '').trim();
+  if (pinataJwt) {
+    const pinned = new Set();
+    let offset = 0;
+    let apiOk = true;
+    while (true) {
+      const res = await fetch(
+        `https://api.pinata.cloud/data/pinList?status=pinned&pageLimit=1000&pageOffset=${offset}`,
+        { headers: { Authorization: `Bearer ${pinataJwt}` } }
+      );
+      if (!res.ok) {
+        apiOk = false;
+        console.warn(`[snapshot] Pinata pinList HTTP ${res.status}; falling back to multi-gateway HEAD probes.`);
+        break;
+      }
+      const data = await res.json();
+      const rows = Array.isArray(data?.rows) ? data.rows : [];
+      for (const row of rows) {
+        if (row?.ipfs_pin_hash) pinned.add(String(row.ipfs_pin_hash));
+      }
+      if (rows.length < 1000) break;
+      offset += 1000;
+    }
+    if (apiOk) {
+      const brokenCids = cidList.filter((cid) => !pinned.has(cid)).map((cid) => ({ cid, reason: 'not_in_pinata_pinlist' }));
+      return { method: 'pinata_pinlist', checked: cidList.length, verified: cidList.length - brokenCids.length, brokenCount: brokenCids.length, brokenCids };
     }
   }
-  return { checked, brokenCount: brokenCids.length, brokenCids };
+
+  // Fallback: bounded-concurrency rotation across public IPFS gateways
+  const gateways = Array.from(
+    new Set(['https://ipfs.io/ipfs', 'https://dweb.link/ipfs', 'https://4everland.io/ipfs', primary].filter(Boolean))
+  );
+  const brokenCids = [];
+  let verified = 0;
+  let cursor = 0;
+  const probeOne = async (cid, startIdx) => {
+    let lastError = 'unreachable';
+    for (let g = 0; g < gateways.length; g += 1) {
+      const gw = gateways[(startIdx + g) % gateways.length];
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(`${gw}/${cid}`, { method: 'HEAD', redirect: 'follow', signal: controller.signal });
+        clearTimeout(timer);
+        if (res.ok) {
+          verified += 1;
+          return;
+        }
+        lastError = `${gw} HTTP ${res.status}`;
+      } catch (err) {
+        clearTimeout(timer);
+        lastError = `${gw} ${err?.name || 'error'}`;
+      }
+    }
+    brokenCids.push({ cid, error: lastError });
+  };
+  const concurrency = Math.min(8, Math.max(1, cidList.length));
+  await Promise.all(
+    Array.from({ length: concurrency }, (_, w) =>
+      (async () => {
+        while (cursor < cidList.length) {
+          const i = cursor;
+          cursor += 1;
+          await probeOne(cidList[i], (w + i) % gateways.length);
+        }
+      })()
+    )
+  );
+  return { method: 'multi_gateway_head', checked: cidList.length, verified, brokenCount: brokenCids.length, brokenCids };
 }
 
 function sha256File(buf) {

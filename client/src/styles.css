@@ -39731,3 +39731,31 @@ body.is-whats-new-page {
     font-size: 20px;
   }
 }
+
+.desktop-snapshot-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  text-decoration: none;
+  border-color: rgba(0, 245, 212, 0.38);
+  background: rgba(0, 245, 212, 0.08);
+  color: #e8eefc;
+}
+.desktop-snapshot-btn:hover,
+.desktop-snapshot-btn:focus-visible {
+  border-color: rgba(0, 245, 212, 0.85);
+  background: rgba(0, 245, 212, 0.16);
+}
+.mobile-snapshot-btn {
+  text-decoration: none;
+  flex-shrink: 0;
+  border-color: rgba(0, 245, 212, 0.42);
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.14), rgba(0, 187, 249, 0.12)),
+    rgba(8, 12, 22, 0.78);
+}
+.mobile-snapshot-btn:hover,
+.mobile-snapshot-btn:focus-visible {
+  border-color: rgba(0, 245, 212, 0.9);
+  transform: translateY(-1px);
+}

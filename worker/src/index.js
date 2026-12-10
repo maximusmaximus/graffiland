@@ -70,6 +70,15 @@ import {
   renderSnapshotPortalMarkdown
 } from '../../shared/snapshotPortalService.mjs';
 import {
+  buildMigrationEmailContent,
+  buildMigrationNotificationCopy,
+  DEFAULT_EMAIL_FROM_ADDRESS,
+  DEFAULT_EMAIL_FROM_NAME,
+  isValidEmailAddress,
+  sendViaCloudflareEmailBinding,
+  VALID_MIGRATION_PHASES
+} from '../../shared/emailService.mjs';
+import {
   buildPublicStatusSnapshot,
   recordScheduledStatusProbe,
   renderStatusAtomFeed,
@@ -8295,6 +8304,280 @@ export default {
         const rpcBody = await request.json().catch(() => null);
         const rpcOut = await handleAdminOpsMcpJsonRpc(d1Adapter, rpcBody, authCtx);
         return jsonResponse(rpcOut, 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/mainnet-migration/ipfs-audit' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const pinataJwt = String(env.PINATA_JWT || '').trim();
+          if (!pinataJwt) {
+            return jsonResponse(
+              { error: 'PINATA_JWT is not configured on this Worker.', code: 'PINATA_NOT_CONFIGURED' },
+              503,
+              request
+            );
+          }
+          const [scRows, snapRows] = await Promise.all([
+            d1Adapter.all(
+              'SELECT id, parcel_id, title, ipfs_metadata_cid, ipfs_model_cid, ipfs_image_cid, simulated_chain FROM sculptures WHERE hidden = 0'
+            ),
+            d1Adapter.all(
+              'SELECT id, parcel_id, ipfs_metadata_cid, ipfs_image_cid FROM camera_snapshots WHERE deleted = 0'
+            )
+          ]);
+          const pinned = new Set();
+          let offset = 0;
+          let pagesFetched = 0;
+          while (pagesFetched < 25) {
+            const res = await fetch(
+              `https://api.pinata.cloud/data/pinList?status=pinned&pageLimit=1000&pageOffset=${offset}`,
+              { headers: { Authorization: `Bearer ${pinataJwt}` } }
+            );
+            if (!res.ok) {
+              return jsonResponse(
+                { error: `Pinata pinList returned HTTP ${res.status}`, code: 'PINATA_API_ERROR' },
+                502,
+                request
+              );
+            }
+            const data = await res.json();
+            const rows = Array.isArray(data?.rows) ? data.rows : [];
+            for (const row of rows) {
+              if (row?.ipfs_pin_hash) pinned.add(String(row.ipfs_pin_hash));
+            }
+            pagesFetched += 1;
+            if (rows.length < 1000) break;
+            offset += 1000;
+          }
+          const missingMetadata = [];
+          const missingModels = [];
+          const missingImages = [];
+          for (const s of scRows) {
+            if (s.ipfs_metadata_cid && !pinned.has(s.ipfs_metadata_cid)) {
+              missingMetadata.push({ sculptureId: s.id, parcelId: s.parcel_id, title: s.title, cid: s.ipfs_metadata_cid, simulated: Number(s.simulated_chain || 0) !== 0 });
+            }
+            if (s.ipfs_model_cid && !pinned.has(s.ipfs_model_cid)) {
+              missingModels.push({ sculptureId: s.id, parcelId: s.parcel_id, cid: s.ipfs_model_cid });
+            }
+            if (s.ipfs_image_cid && !pinned.has(s.ipfs_image_cid)) {
+              missingImages.push({ sculptureId: s.id, parcelId: s.parcel_id, cid: s.ipfs_image_cid });
+            }
+          }
+          const missingSnapshots = snapRows
+            .filter((c) => c.ipfs_metadata_cid && !pinned.has(c.ipfs_metadata_cid))
+            .map((c) => ({ snapshotId: c.id, parcelId: c.parcel_id, cid: c.ipfs_metadata_cid }));
+          return jsonResponse(
+            {
+              ok: missingMetadata.length === 0 && missingModels.length === 0 && missingSnapshots.length === 0,
+              checkedAt: new Date().toISOString(),
+              pinataTotalPinned: pinned.size,
+              activeSculptures: scRows.length,
+              activeCameraSnapshots: snapRows.length,
+              missingMetadataCount: missingMetadata.length,
+              missingModelsCount: missingModels.length,
+              missingImagesCount: missingImages.length,
+              missingSnapshotsCount: missingSnapshots.length,
+              missingMetadata: missingMetadata.slice(0, 100),
+              missingModels: missingModels.slice(0, 100),
+              missingImages: missingImages.slice(0, 100),
+              missingSnapshots: missingSnapshots.slice(0, 100)
+            },
+            200,
+            request
+          );
+        } catch (err) {
+          return jsonResponse({ error: err?.message || 'IPFS pin audit failed' }, 500, request);
+        }
+      }
+
+      if (pathname === '/api/admin/v2/mainnet-migration/notify' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:flags:kill_switch');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const phase = String(body?.phase || 'pre_7d').trim().toLowerCase();
+          if (!VALID_MIGRATION_PHASES.includes(phase)) {
+            return jsonResponse(
+              { error: `Invalid phase "${phase}". Use one of: ${VALID_MIGRATION_PHASES.join(', ')}` },
+              400,
+              request
+            );
+          }
+          const tag = String(body?.tag || 'v1.0.0-migrated').trim().slice(0, 64);
+          const cutoff = String(body?.cutoff || '').trim().slice(0, 64);
+          const dryRun = body?.dryRun !== false;
+          const sendEmail = Boolean(body?.sendEmail);
+          const testTo = String(body?.testTo || '').trim();
+          const fromAddress = String(
+            body?.fromAddress || env.EMAIL_FROM_ADDRESS || DEFAULT_EMAIL_FROM_ADDRESS
+          ).trim();
+          const fromName = String(
+            body?.fromName || env.EMAIL_FROM_NAME || DEFAULT_EMAIL_FROM_NAME
+          ).trim();
+          const replyTo = String(body?.replyTo || env.EMAIL_REPLY_TO || '').trim();
+          const emailBindingConfigured = Boolean(env.EMAIL && typeof env.EMAIL.send === 'function');
+
+          // Safe single-recipient smoke test without mutating user_notifications
+          if (testTo) {
+            if (!isValidEmailAddress(testTo)) {
+              return jsonResponse({ error: 'Invalid testTo email address.' }, 400, request);
+            }
+            const sampleCopy = buildMigrationNotificationCopy({
+              phase,
+              tag,
+              cutoff,
+              walletAddress: adm.user?.wallet_address || '',
+              eligibleLands: 2,
+              emptyLands: 1,
+              sculptures: 5
+            });
+            const emailMsg = buildMigrationEmailContent(sampleCopy, {
+              recipientEmail: testTo,
+              fromAddress,
+              fromName,
+              replyTo
+            });
+            if (dryRun) {
+              return jsonResponse(
+                { ok: true, mode: 'test_preview', dryRun: true, emailBindingConfigured, fromAddress, subject: emailMsg.subject, text: emailMsg.text },
+                200,
+                request
+              );
+            }
+            const res = await sendViaCloudflareEmailBinding(env.EMAIL, emailMsg);
+            return jsonResponse(
+              { ok: res.ok, mode: 'test_send', emailBindingConfigured, fromAddress, result: res },
+              res.ok ? 200 : 502,
+              request
+            );
+          }
+
+          const [users, lands, sculptures, receipts, existing] = await Promise.all([
+            d1Adapter.all(
+              sendEmail
+                ? 'SELECT id, email, wallet_address, custom_payout_address FROM users'
+                : 'SELECT id, wallet_address, custom_payout_address FROM users'
+            ),
+            d1Adapter.all(
+              "SELECT steward_sub AS user_sub, parcel_id FROM land_steward_state WHERE status NOT IN ('archived', 'reclaimed')"
+            ),
+            d1Adapter.all('SELECT creator_sub AS user_sub, parcel_id FROM sculptures WHERE hidden = 0'),
+            d1Adapter
+              .all('SELECT asset_type, recipient_address, mainnet_tx_hash FROM mainnet_genesis_receipts WHERE snapshot_tag = ?', [tag])
+              .catch(() => []),
+            d1Adapter.all(
+              'SELECT user_sub, dedupe_key, read_at FROM user_notifications WHERE dedupe_key LIKE ?',
+              [`mainnet_migration:${tag}:%`]
+            )
+          ]);
+
+          const sentSet = new Set(existing.map((e) => `${e.user_sub}::${e.dedupe_key}`));
+          const readMigrated = new Set(
+            existing
+              .filter((e) => e.dedupe_key === `mainnet_migration:${tag}:migrated` && String(e.read_at || '').trim())
+              .map((e) => e.user_sub)
+          );
+          const artByParcel = new Map();
+          const scByUser = new Map();
+          for (const s of sculptures) {
+            const pid = String(s.parcel_id || '').toUpperCase();
+            artByParcel.set(pid, (artByParcel.get(pid) || 0) + 1);
+            scByUser.set(s.user_sub, (scByUser.get(s.user_sub) || 0) + 1);
+          }
+          const landsByUser = new Map();
+          for (const l of lands) {
+            if (!landsByUser.has(l.user_sub)) landsByUser.set(l.user_sub, []);
+            landsByUser.get(l.user_sub).push(String(l.parcel_id || '').toUpperCase());
+          }
+
+          const limit = Math.max(1, Math.min(500, Number(body?.limit || 200)));
+          const nowIso = new Date().toISOString();
+          let queued = 0;
+          let inAppInserted = 0;
+          let emailsSent = 0;
+          const emailFailures = [];
+
+          for (const u of users) {
+            if (queued >= limit) break;
+            if (phase === 'reminder_48h' && readMigrated.has(u.id)) continue;
+            const walletAddress = String(u.custom_payout_address || u.wallet_address || '').trim();
+            const wLower = walletAddress.toLowerCase();
+            const uLands = landsByUser.get(u.id) || [];
+            const builtLands = uLands.filter((pid) => (artByParcel.get(pid) || 0) > 0).length;
+            const emptyLands = uLands.length - builtLands;
+            let scCount = scByUser.get(u.id) || 0;
+            let deedCount = 0;
+            let snapCount = 0;
+            let sampleTxHash = '';
+            if ((phase === 'migrated' || phase === 'reminder_48h') && receipts.length > 0 && wLower) {
+              const mine = receipts.filter((r) => String(r.recipient_address || '').toLowerCase() === wLower);
+              scCount = mine.filter((r) => r.asset_type === 'sculpture').length;
+              deedCount = mine.filter((r) => r.asset_type === 'land_deed').length;
+              snapCount = mine.filter((r) => r.asset_type === 'camera_snapshot').length;
+              sampleTxHash = mine[0]?.mainnet_tx_hash || '';
+            }
+            const copy = buildMigrationNotificationCopy({
+              phase,
+              tag,
+              cutoff,
+              walletAddress,
+              eligibleLands: builtLands,
+              emptyLands,
+              sculptures: scCount,
+              landDeeds: deedCount,
+              cameraSnapshots: snapCount,
+              sampleTxHash
+            });
+            if (sentSet.has(`${u.id}::${copy.dedupeKey}`)) continue;
+            queued += 1;
+            if (dryRun) continue;
+
+            const nid = `notif_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+            await d1Adapter.run(
+              `INSERT INTO user_notifications (id, user_sub, category, severity, title, message, parcel_id, sculpture_id, action_type, action_label, meta_json, read_at, dedupe_key, created_at)
+               VALUES (?, ?, 'mainnet_migration', ?, ?, ?, '', '', ?, ?, ?, '', ?, ?)`,
+              [nid, u.id, copy.severity, copy.title, copy.message, copy.actionType, copy.actionLabel, JSON.stringify(copy.meta), copy.dedupeKey, nowIso]
+            );
+            inAppInserted += 1;
+
+            if (sendEmail && isValidEmailAddress(u.email)) {
+              const emailMsg = buildMigrationEmailContent(copy, {
+                recipientEmail: u.email,
+                fromAddress,
+                fromName,
+                replyTo
+              });
+              const sent = await sendViaCloudflareEmailBinding(env.EMAIL, emailMsg);
+              if (sent.ok) emailsSent += 1;
+              else if (emailFailures.length < 20) {
+                emailFailures.push({ userId: u.id, code: sent.code, retryable: sent.retryable, error: sent.error });
+              }
+            }
+          }
+
+          return jsonResponse(
+            {
+              ok: true,
+              dryRun,
+              phase,
+              tag,
+              totalUsers: users.length,
+              queued,
+              inAppInserted,
+              sendEmail,
+              emailBindingConfigured,
+              fromAddress,
+              emailsSent,
+              emailFailureCount: emailFailures.length,
+              emailFailures
+            },
+            200,
+            request
+          );
+        } catch (err) {
+          return jsonResponse({ error: err?.message || 'Migration notify failed' }, 500, request);
+        }
       }
 
       if (pathname === '/api/admin/v2/me' && request.method === 'GET') {
