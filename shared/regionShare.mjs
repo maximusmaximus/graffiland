@@ -1394,15 +1394,14 @@ export async function loadRegionLandsAndSculpturesFromDb(
       lp.geohash,
       COALESCE(lv.center_lat, lp.center_lat) AS center_lat,
       COALESCE(lv.center_lng, lp.center_lng) AS center_lng,
-      COALESCE(lv.width_m, 10) AS width_m,
-      COALESCE(lv.depth_m, 10) AS depth_m,
-      COALESCE(lv.height_m, 8) AS height_m,
+      COALESCE(lv.width_meters, 14) AS width_meters,
+      COALESCE(lv.depth_meters, 14) AS depth_meters,
+      COALESCE(lv.height_meters, 18) AS height_meters,
       COALESCE(lv.rotation_deg, 0) AS rotation_deg,
       COALESCE(pc.custom_name, '') AS custom_name,
       COALESCE(pc.curation_note, '') AS curation_note,
-      COALESCE(pc.frozen, 0) AS frozen,
       COALESCE(lp.sculpture_count, 0) AS sculpture_count,
-      COALESCE(lp.updated_at, lp.created_at, '') AS updated_at,
+      COALESCE(lp.updated_at, '') AS updated_at,
       COALESCE(u.username, '') AS owner_username
      FROM land_parcels lp
      LEFT JOIN land_volumes lv ON lv.parcel_id = lp.parcel_id
@@ -1417,16 +1416,13 @@ export async function loadRegionLandsAndSculpturesFromDb(
       s.id,
       s.parcel_id,
       s.title,
-      s.place_name,
-      s.model_type,
-      s.voxel_count,
-      s.anchor_offset_json,
-      s.created_at,
-      s.updated_at,
-      s.current_rev
+      COALESCE(s.place_name, '') AS place_name,
+      COALESCE(s.country, '') AS country,
+      COALESCE(s.voxel_count, 0) AS voxel_count,
+      COALESCE(s.created_at, '') AS created_at
      FROM sculptures s
      WHERE s.hidden = 0 AND s.parcel_id IS NOT NULL AND s.parcel_id != ''
-     ORDER BY s.updated_at DESC
+     ORDER BY s.created_at DESC
      LIMIT 1200`
   );
 
@@ -1437,46 +1433,33 @@ export async function loadRegionLandsAndSculpturesFromDb(
     centerLng: Number(r.center_lng),
     customName: String(r.custom_name || ''),
     description: String(r.curation_note || ''),
-    frozen: Boolean(r.frozen),
     sculptureCount: Number(r.sculpture_count || 0),
     ownerUsername: String(r.owner_username || ''),
     updatedAt: String(r.updated_at || ''),
     volume: {
       centerLat: Number(r.center_lat),
       centerLng: Number(r.center_lng),
-      widthMeters: Number(r.width_m || 10),
-      depthMeters: Number(r.depth_m || 10),
-      heightMeters: Number(r.height_m || 8),
+      widthMeters: Number(r.width_meters || 14),
+      depthMeters: Number(r.depth_meters || 14),
+      heightMeters: Number(r.height_meters || 18),
       rotationDeg: Number(r.rotation_deg || 0)
     }
   }));
 
-  const sculptures = (sculptureMetaRows || []).map((r) => {
-    let anchorOffset = null;
-    if (r.anchor_offset_json) {
-      try {
-        anchorOffset = JSON.parse(String(r.anchor_offset_json));
-      } catch {
-        anchorOffset = null;
-      }
-    }
-    return {
-      id: String(r.id || ''),
-      parcelId: String(r.parcel_id || '').toUpperCase(),
-      title: String(r.title || ''),
-      placeName: String(r.place_name || ''),
-      modelType: String(r.model_type || 'voxel'),
-      voxelCount: Number(r.voxel_count || 0),
-      anchorOffset,
-      currentRev: Number(r.current_rev || 1),
-      createdAt: String(r.created_at || ''),
-      updatedAt: String(r.updated_at || ''),
-      hidden: false,
-      voxels: [],
-      ogPreviewUrl: '',
-      previewDataUrl: ''
-    };
-  });
+  const sculptures = (sculptureMetaRows || []).map((r) => ({
+    id: String(r.id || ''),
+    parcelId: String(r.parcel_id || '').toUpperCase(),
+    title: String(r.title || ''),
+    placeName: String(r.place_name || ''),
+    country: String(r.country || ''),
+    voxelCount: Number(r.voxel_count || 0),
+    createdAt: String(r.created_at || ''),
+    updatedAt: String(r.created_at || ''),
+    hidden: false,
+    voxels: [],
+    ogPreviewUrl: '',
+    previewDataUrl: ''
+  }));
 
   const initialMatch = filterParcelsAndObjectsInRegion({
     parcels,
@@ -1505,7 +1488,7 @@ export async function loadRegionLandsAndSculpturesFromDb(
         geomRows = await db.all(
           `SELECT
             s.id,
-            s.voxels_json,
+            CASE WHEN LENGTH(COALESCE(s.voxels_json, '')) <= 600000 THEN s.voxels_json ELSE '' END AS voxels_json,
             CASE WHEN LENGTH(COALESCE(s.og_preview_url, '')) <= 450000 THEN s.og_preview_url ELSE '' END AS og_preview_url,
             CASE WHEN LENGTH(COALESCE(s.preview_data_url, '')) <= 450000 THEN s.preview_data_url ELSE '' END AS preview_data_url
            FROM sculptures s
@@ -1516,7 +1499,11 @@ export async function loadRegionLandsAndSculpturesFromDb(
         // Older local test SQLite DBs may omit og_preview_url / preview_data_url columns
         try {
           geomRows = await db.all(
-            `SELECT s.id, s.voxels_json FROM sculptures s WHERE s.id IN (${placeholders})`,
+            `SELECT
+              s.id,
+              CASE WHEN LENGTH(COALESCE(s.voxels_json, '')) <= 600000 THEN s.voxels_json ELSE '' END AS voxels_json
+             FROM sculptures s
+             WHERE s.id IN (${placeholders})`,
             topIds
           );
         } catch {

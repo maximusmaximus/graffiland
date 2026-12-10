@@ -1471,10 +1471,23 @@ export async function searchLocations({
   // inspect or share the whole isometric region right away, followed by matching lands.
   let merged;
   if (isAreaLikeSearchQuery(q)) {
-    const areaPlaces = dedupedPlaces.filter((p) => isAreaSearchCategory(p.category));
+    const reqState = expandedQuery.stateAbbr ? expandedQuery.stateAbbr.toUpperCase() : '';
+    const matchesRequestedState = (p) => {
+      if (!reqState) return true;
+      const pState = String(p.stateCode || resolveUsStateInfo(p.state || '')?.abbr || '').toUpperCase();
+      return pState === reqState;
+    };
+    const primaryAreas = dedupedPlaces.filter((p) => isAreaSearchCategory(p.category) && matchesRequestedState(p));
+    const secondaryAreas = dedupedPlaces.filter((p) => isAreaSearchCategory(p.category) && !matchesRequestedState(p));
     const otherPlaces = dedupedPlaces.filter((p) => !isAreaSearchCategory(p.category));
-    const topAreas = areaPlaces.slice(0, Math.min(3, maxResults));
-    merged = [...topAreas, ...formattedLands, ...areaPlaces.slice(topAreas.length), ...otherPlaces].slice(0, maxResults);
+    const topAreas = primaryAreas.slice(0, Math.min(3, maxResults));
+    merged = [
+      ...topAreas,
+      ...formattedLands,
+      ...primaryAreas.slice(topAreas.length),
+      ...otherPlaces,
+      ...secondaryAreas
+    ].slice(0, maxResults);
   } else {
     const remainingPlaceSlots = Math.max(0, maxResults - formattedLands.length);
     merged = [...formattedLands, ...dedupedPlaces.slice(0, remainingPlaceSlots)];
