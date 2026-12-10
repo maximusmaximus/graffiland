@@ -955,20 +955,40 @@ body.webxr-ar-active::backdrop,
 
 .tool-reticle-caption {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(50% + var(--reticle-caption-offset-y, 56px));
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 20px);
   white-space: nowrap;
-  padding: 2px 8px;
+  text-align: center;
+  line-height: 1.24;
+  padding: 3px 9px;
   border-radius: 999px;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.01em;
-  background: rgba(6, 10, 20, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(6, 10, 20, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   color: #f8fafc;
   pointer-events: none;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+  user-select: none;
+  z-index: 9;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.46);
+  box-sizing: border-box;
+}
+
+.tool-reticle-caption.is-positioned {
+  transform: none;
+}
+
+.tool-reticle-caption.is-compact {
+  white-space: normal;
+  border-radius: 12px;
+  padding: 3px 8px;
+  line-height: 1.2;
 }
 
 .tool-reticle-caption.is-prompt {

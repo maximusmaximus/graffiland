@@ -384,4 +384,210 @@ describe('Center Tool & Block-Diameter Reticle Circle (Brush & Pencil)', () => {
     assert.equal(view.getByTestId('voxel-count').textContent, '1');
     cleanup();
   });
+
+  test('4. computeReticleCaptionPlacement keeps the tool caption unobstructed (below, above, left/right slide, side lane, compact wrap, and inside-top)', async () => {
+    const { computeReticleCaptionPlacement } = await import(
+      '../client/src/utils/toolReticleSizing.js'
+    );
+
+    const overlapsAny = (res, width, height, obstacles) =>
+      obstacles.some((o) => {
+        const ix = Math.min(res.left + width, o.right) - Math.max(res.left, o.left);
+        const iy = Math.min(res.top + height, o.bottom) - Math.max(res.top, o.top);
+        return ix > 0 && iy > 0;
+      });
+
+    // 4a. Default clear phone viewport keeps label centered below the ring
+    const clear = computeReticleCaptionPlacement({
+      anchorRect: { left: 166, top: 382, right: 246, bottom: 462 },
+      captionSize: { width: 152, height: 22 },
+      viewportRect: { left: 0, top: 0, right: 412, bottom: 844 },
+      obstacles: [{ left: 162, top: 680, right: 250, bottom: 722 }]
+    });
+    assert.equal(clear.placement, 'below');
+    assert.equal(clear.blocked, false);
+    assert.equal(clear.compact, false);
+
+    // 4b. Large 10x Brush ring on compact phone where calibration pill (🎯🔄) covers below -> flips cleanly above
+    const calFab = { left: 164, top: 492, right: 248, bottom: 534 };
+    const topHud = { left: 12, top: 12, right: 400, bottom: 62 };
+    const carousel = { left: 86, top: 542, right: 326, bottom: 686 };
+    const mobileBlockedBottom = computeReticleCaptionPlacement({
+      anchorRect: { left: 56, top: 204, right: 356, bottom: 504 },
+      captionSize: { width: 152, height: 22 },
+      viewportRect: { left: 0, top: 0, right: 412, bottom: 700 },
+      obstacles: [topHud, calFab, carousel],
+      coreHeightPx: 230
+    });
+    assert.equal(mobileBlockedBottom.placement, 'above');
+    assert.equal(mobileBlockedBottom.blocked, false);
+    assert.equal(overlapsAny(mobileBlockedBottom, 152, 22, [topHud, calFab, carousel]), false);
+    assert.ok(mobileBlockedBottom.top >= 10 && mobileBlockedBottom.left >= 10);
+
+    // 4c. Both below-center and above-center covered -> slides cleanly left or right of the bottom obstacle
+    const topBanner = { left: 40, top: 150, right: 372, bottom: 202 };
+    const slideSide = computeReticleCaptionPlacement({
+      anchorRect: { left: 56, top: 204, right: 356, bottom: 504 },
+      captionSize: { width: 136, height: 22 },
+      viewportRect: { left: 0, top: 0, right: 412, bottom: 700 },
+      obstacles: [topHud, topBanner, calFab, carousel],
+      coreHeightPx: 230
+    });
+    assert.ok(
+      slideSide.placement === 'below-left' || slideSide.placement === 'below-right',
+      `expected below-left or below-right, got ${slideSide.placement}`
+    );
+    assert.equal(slideSide.blocked, false);
+    assert.equal(overlapsAny(slideSide, 136, 22, [topHud, topBanner, calFab, carousel]), false);
+
+    // 4d. Short landscape viewport with top & bottom blocked and right mode rail close -> moves beside ring on the left
+    const landscapeObstacles = [
+      { left: 10, top: 8, right: 834, bottom: 58 },
+      { left: 260, top: 286, right: 584, bottom: 354 },
+      { left: 564, top: 64, right: 834, bottom: 300 }
+    ];
+    const landscapeLeft = computeReticleCaptionPlacement({
+      anchorRect: { left: 302, top: 56, right: 542, bottom: 296 },
+      captionSize: { width: 152, height: 22 },
+      viewportRect: { left: 0, top: 0, right: 844, bottom: 360 },
+      obstacles: landscapeObstacles
+    });
+    assert.equal(landscapeLeft.placement, 'left');
+    assert.equal(landscapeLeft.blocked, false);
+    assert.equal(overlapsAny(landscapeLeft, 152, 22, landscapeObstacles), false);
+
+    // 4e. Left side blocked in landscape -> shifts to the right side of the ring
+    const landscapeLeftBlocked = [
+      { left: 10, top: 8, right: 834, bottom: 58 },
+      { left: 260, top: 286, right: 584, bottom: 354 },
+      { left: 10, top: 64, right: 292, bottom: 300 }
+    ];
+    const landscapeRight = computeReticleCaptionPlacement({
+      anchorRect: { left: 302, top: 56, right: 542, bottom: 296 },
+      captionSize: { width: 152, height: 22 },
+      viewportRect: { left: 0, top: 0, right: 844, bottom: 360 },
+      obstacles: landscapeLeftBlocked
+    });
+    assert.equal(landscapeRight.placement, 'right');
+    assert.equal(landscapeRight.blocked, false);
+    assert.equal(overlapsAny(landscapeRight, 152, 22, landscapeLeftBlocked), false);
+
+    // 4f. Narrow side lane beside bottom obstacle triggers compact wrapping instead of overlapping
+    const wideBottomCenter = { left: 138, top: 492, right: 274, bottom: 544 };
+    const compactSide = computeReticleCaptionPlacement({
+      anchorRect: { left: 46, top: 184, right: 366, bottom: 486 },
+      captionSize: { width: 168, height: 22 },
+      viewportRect: { left: 0, top: 0, right: 412, bottom: 700 },
+      obstacles: [
+        { left: 0, top: 0, right: 412, bottom: 182 },
+        wideBottomCenter,
+        { left: 0, top: 552, right: 412, bottom: 700 }
+      ]
+    });
+    assert.equal(compactSide.blocked, false);
+    assert.equal(compactSide.compact, true);
+    assert.ok(compactSide.left >= 10 && compactSide.left + compactSide.maxWidth <= 402);
+    assert.equal(
+      overlapsAny(compactSide, compactSide.maxWidth, 42, [wideBottomCenter]),
+      false
+    );
+
+    // 4g. When every outer edge around an oversized ring is blocked, tucks cleanly inside the upper inner arc
+    const walledIn = [
+      { left: 0, top: 0, right: 390, bottom: 150 },
+      { left: 0, top: 440, right: 390, bottom: 600 },
+      { left: 0, top: 150, right: 58, bottom: 440 },
+      { left: 332, top: 150, right: 390, bottom: 440 }
+    ];
+    const inside = computeReticleCaptionPlacement({
+      anchorRect: { left: 45, top: 145, right: 345, bottom: 445 },
+      captionSize: { width: 148, height: 22 },
+      viewportRect: { left: 0, top: 0, right: 390, bottom: 600 },
+      obstacles: walledIn,
+      coreHeightPx: 220
+    });
+    assert.equal(inside.placement, 'inside-top');
+    assert.equal(inside.blocked, false);
+  });
+
+  test('5. ToolCenterReticle repositions its caption live away from overlapping HUD elements inside .mobile-fullscreen', async () => {
+    const { default: ToolCenterReticle } = await loadJsxModule(
+      'client/src/components/studio/ToolCenterReticle.jsx'
+    );
+    const makeRect = (left, top, right, bottom) => ({
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+      x: left,
+      y: top,
+      toJSON: () => ({})
+    });
+
+    function StudioHarness({ blockTop = false }) {
+      return React.createElement(
+        'div',
+        { className: 'mobile-fullscreen', 'data-testid': 'studio-root' },
+        React.createElement(ToolCenterReticle, {
+          tool: 'brush',
+          blockSize: 10,
+          viewportWidth: 412,
+          surfaceAnchor: null
+        }),
+        React.createElement(
+          'div',
+          { className: 'hud-layer' },
+          React.createElement('div', {
+            className: 'scene-scan-box hud-interactive collapsed minimized-fab',
+            'data-testid': 'mock-cal-fab'
+          }),
+          blockTop
+            ? React.createElement('div', {
+                className: 'mobile-hud-banner hud-interactive',
+                'data-testid': 'mock-top-banner'
+              })
+            : null
+        )
+      );
+    }
+
+    const origGbr = dom.window.HTMLElement.prototype.getBoundingClientRect;
+    dom.window.HTMLElement.prototype.getBoundingClientRect = function mockGbr() {
+      const tid = this.getAttribute?.('data-testid');
+      if (tid === 'studio-root') return makeRect(0, 0, 412, 700);
+      if (tid === 'tool-center-reticle') return makeRect(72, 210, 340, 490);
+      if (tid === 'tool-reticle-ring') return makeRect(62, 206, 350, 494);
+      if (tid === 'tool-reticle-caption') return makeRect(130, 502, 282, 524);
+      if (tid === 'mock-cal-fab') return makeRect(164, 490, 248, 534);
+      if (tid === 'mock-top-banner') return makeRect(30, 152, 382, 202);
+      return origGbr.call(this);
+    };
+
+    try {
+      const view = RTL.render(React.createElement(StudioHarness, { blockTop: false }));
+      const caption = view.getByTestId('tool-reticle-caption');
+      assert.equal(caption.getAttribute('data-placement'), 'above');
+      assert.equal(caption.getAttribute('data-blocked'), 'false');
+      assert.ok(parseFloat(caption.style.top) <= 198, `expected caption above ring, got ${caption.style.top}`);
+
+      // Mounting a blocking top banner dynamically pushes the caption beside the bottom calibration FAB (left/right)
+      view.rerender(React.createElement(StudioHarness, { blockTop: true }));
+      await RTL.waitFor(() => {
+        const movedEl = view.getByTestId('tool-reticle-caption');
+        const movedPlacement = movedEl.getAttribute('data-placement');
+        assert.ok(
+          movedPlacement === 'below-left' ||
+            movedPlacement === 'below-right' ||
+            movedPlacement === 'inside-top',
+          `expected lateral or inner dodge when top and bottom are blocked, got ${movedPlacement} (${movedEl.getAttribute('style')})`
+        );
+        assert.equal(movedEl.getAttribute('data-blocked'), 'false');
+      });
+    } finally {
+      dom.window.HTMLElement.prototype.getBoundingClientRect = origGbr;
+      cleanup();
+    }
+  });
 });
